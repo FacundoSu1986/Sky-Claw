@@ -50,13 +50,16 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar
 
 import psutil  # import de módulo completo: los tests reemplazan el objeto entero
 
+from sky_claw.app.db.locks import LockLeaseLostError
 from sky_claw.app.security.links import path_present
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.local.mo2.vfs import GameLaunchTimeoutError, MO2Controller
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
+    FenceAdquisicionError,
     FenceScope,
     adquirir_fence,
+    exigir_fence_propio,
 )
 from sky_claw.local.tools.grass_cache_safety import (
     EXTENSIONES_CACHE,
@@ -154,12 +157,13 @@ class _GamePid:
     MISMO proceso que atribuimos — no uno que el SO reusó después para otro
     ``SkyrimSE.exe`` de la misma instalación (p. ej. el usuario relanzó el
     juego manualmente entre la atribución y el kill — review Codex #316,
-    mismo patrón que ``vfs.py`` #302). ``create_time=None`` si no se pudo leer
-    al atribuir (AccessDenied puntual): el kill omite el chequeo de tiempo.
+    mismo patrón que ``vfs.py`` #302). Además del tiempo de creación, un kill
+    requiere haber observado el proceso en el árbol del lanzador del ritual.
     """
 
     pid: int
     create_time: float | None
+    en_arbol_del_lanzador: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +243,8 @@ class GrassCacheConfig:
     #: Cuánto esperar, después de matar, para poder DEMOSTRAR que el proceso terminó. Sin esto, la
     #: latencia normal de muerte degradaría a ``unknown`` un run perfecto (RD-10).
     terminality_wait_s: float = 10.0
+    fence_scope: FenceScope | None = None
+    fence_run_id: str | None = None
 
     @property
     def perfil_de_progreso(self) -> str:
@@ -436,10 +442,12 @@ class GrassCacheRunner:
         *,
         path_validator: PathValidator | None = None,
         on_progress: Callable[[GrassCacheProgress], Awaitable[None]] | None = None,
+        exigir_reserva: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._config = config
         self._mo2 = mo2
         self._on_progress = on_progress
+        self._exigir_reserva = exigir_reserva
         flag = config.game_path / _PRECACHE_FLAG
         self._flag_path = path_validator.validate(flag, strict_symlink=False) if path_validator else flag
         self._start_mono = 0.0
@@ -465,8 +473,6 @@ class GrassCacheRunner:
         #: Tri-estado de terminalidad del proceso del juego (RD-10 / H2).
         # H2/H5: ANTES de cualquier spawn el estado correcto es "sin_proceso", no "terminado".
         self._terminalidad: Terminalidad = "sin_proceso"
-        #: Último proceso ATRIBUIDO (sólo para el cierre síncrono del camino de excepción).
-        self._ultimo_atribuido: _GamePid | None = None
         #: Atribución POR INTENTO: un PID de un intento anterior no prueba nada sobre el actual.
         self._atribuciones: dict[int, _GamePid] = {}
         #: ¿Se pidió el spawn en este intento? y ¿desde qué epoch wall-clock buscarlo?
@@ -484,15 +490,15 @@ class GrassCacheRunner:
         #: PID de MO2 por intento: si el lanzador sigue vivo, una búsqueda vacía no es ausencia (B2).
         self._mo2_pid_del_intento: dict[int, int] = {}
         #: Identidad de la corrida y ámbito físico del fence (I1).
-        self._run_id = uuid.uuid4().hex
-        self._scope = FenceScope.desde_config(
+        self._run_id = config.fence_run_id or uuid.uuid4().hex
+        self._scope = config.fence_scope or FenceScope.desde_config(
             game_path=self._config.game_path,
             overwrite_grass_dir=self._config.overwrite_grass_dir,
         )
         #: Adquisición vigente de esta corrida (None = no se intentó o se compensó).
         self._fence: Adquisicion | None = None
         #: ¿Se demostró ausencia integral de procesos del intento al cerrar? (I3)
-        self._ausencia_integral = False
+        self._ausencia_integral = True  # todavía no se pidió ningún lanzamiento
         #: Worldspaces que NGIO DECLARÓ terminados (líneas `ws_` del flag): evidencia, no requisito.
         self._ws_declarados: set[str] = set()
         #: Offset de lectura incremental del flag y última muestra del watchdog.
@@ -698,6 +704,7 @@ class GrassCacheRunner:
             )
 
         try:
+            await self._comprobar_reserva()
             # P0 SAFE CACHE (F-01): NGIO borra .cgid/.dgid/.fail cuando el flag
             # no tiene progreso, así que escribir el flag es el punto sin
             # retorno. El plan lo decide grass_cache_safety (misma función que
@@ -764,6 +771,16 @@ class GrassCacheRunner:
                     veredicto=veredicto,
                     evidencia={**self._evidencia_a_dict(evidencia), **veredicto.a_dict()},
                 )
+            if self._config.fence_run_id is None:
+                adquisicion = await self._persistir_fence(0, lanzamiento="no_intentado")
+                if not adquisicion.ok:
+                    return self._resultado(
+                        "spawn_failed",
+                        f"No se pudo garantizar la exclusión del ritual. {adquisicion.bloqueo or ''}",
+                        0,
+                        (0, 0),
+                    )
+            await self._comprobar_reserva()
             # El try cubre DESDE la escritura del flag: una cancelación dura
             # durante el snapshot inicial o el primer progress (que propaga
             # CancelledError) también debe limpiar el flag en el finally.
@@ -792,7 +809,6 @@ class GrassCacheRunner:
 
             # ``intento`` = lanzamientos ya hechos: el 0 es el autorizado por el plan.
             for intento in range(self._config.max_restarts + 1):
-                self._intento_actual = intento
                 if time.monotonic() - self._start_mono >= self._config.max_runtime_s:
                     # Deadline global también entre relanzamientos: acota el
                     # overshoot a un relaunch_delay (auditoría #287).
@@ -845,12 +861,11 @@ class GrassCacheRunner:
                         crash_count,
                         await self._snapshot_cache(),
                     )
-                game_pid = None
                 # H2/H5: la atribución es POR INTENTO y ningún lanzamiento nuevo se autoriza si el
                 # estado del intento anterior es vivo o indeterminado. Un `launch_game` sobre un
                 # proceso potencialmente vivo duplica el crash-loop y puede escribir el caché con
                 # dos juegos a la vez.
-                if intento > 0 and self._terminalidad not in ("terminado", "sin_proceso"):
+                if intento > 0 and not self.terminalidad_integral:
                     return self._resultado(
                         "terminalidad_indeterminada",
                         "No se relanza: el intento anterior no tiene terminalidad demostrada "
@@ -859,35 +874,15 @@ class GrassCacheRunner:
                         crash_count,
                         await self._snapshot_cache(),
                     )
-                self._spawn_solicitado[intento] = True
-                self._epoch_del_intento[intento] = time.time() - _CREATE_TIME_EPSILON
                 # F1: el marcador se escribe ANTES de pedir el spawn. Si Sky-Claw muere entre acá y
                 # el kill, el próximo arranque encuentra incertidumbre en vez de silencio.
                 # F1 (contrato): el fence es OBLIGATORIO y fail-closed. Sin marcador persistido y
                 # verificado no se lanza Skyrim: un ritual sin fence podría dejar un proceso vivo que
                 # otro ritual no vería.
-                if self._config.backup_root is None:
-                    return self._resultado(
-                        "spawn_failed",
-                        "No se lanza: la configuración no permite persistir el fence de terminalidad "
-                        "(falta la raíz de estado). Un ritual sin fence no puede garantizar el cierre.",
-                        crash_count,
-                        await self._snapshot_cache(),
-                    )
                 # I2: adquisición EXCLUSIVA (O_EXCL) de TODOS los recursos del scope, antes del spawn
                 # y sin trabajo intermedio no controlado. Un marcador ajeno o ilegible bloquea.
-                adquisicion = await asyncio.to_thread(
-                    adquirir_fence,
-                    self._config.backup_root,
-                    self._scope,
-                    run_id=self._run_id,
-                    intento=intento,
-                    lanzamiento="solicitado",
-                    pid=self._pid_del_intento(intento),
-                    create_time=self._create_time_del_intento(intento),
-                    modo=self._config.mode,
-                    creado=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                )
+                await self._comprobar_reserva()
+                adquisicion = await self._persistir_fence(intento, lanzamiento="solicitado")
                 if not adquisicion.ok:
                     logger.error("Fence no adquirido: no se lanza. %s", adquisicion.bloqueo)
                     return self._resultado(
@@ -897,10 +892,28 @@ class GrassCacheRunner:
                         crash_count,
                         await self._snapshot_cache(),
                     )
-                self._fence = adquisicion
+                await self._comprobar_reserva()
+                if cancel.is_set() or time.monotonic() - self._start_mono >= self._config.max_runtime_s:
+                    await self._cerrar_y_verificar(game_pid, cancel)
+                    cancelado = cancel.is_set()
+                    return self._resultado(
+                        "cancelled" if cancelado else "timeout",
+                        "Cancelado antes del lanzamiento." if cancelado else "Deadline global antes del lanzamiento.",
+                        crash_count,
+                        await self._snapshot_cache(),
+                    )
+                # Sólo el spawn efectivo consume el índice. Hasta este punto cualquier salida
+                # debe conservar la evidencia del intento anterior.
+                game_pid = None
+                self._intento_actual = intento
+                self._lanzamiento = "solicitado_sin_atribucion"
+                self._terminalidad = "indeterminado"
+                self._ausencia_integral = False
+                self._spawn_solicitado[intento] = True
+                min_create_epoch = time.time() - _CREATE_TIME_EPSILON
+                self._epoch_del_intento[intento] = min_create_epoch
                 try:
-                    info: dict[str, Any] = await self._mo2.launch_game(self._config.profile)
-                    mo2_pid: int | None = int(info["pid"])
+                    mo2_pid: int | None = await esperar_terminar(self._lanzar(intento), descripcion="lanzar_mo2_grass")
                 except FileNotFoundError:
                     raise  # ModOrganizer.exe ausente: misconfiguración (contrato de run())
                 except (GameLaunchTimeoutError, OSError):
@@ -910,9 +923,6 @@ class GrassCacheRunner:
                     logger.warning("El lanzamiento de MO2 falló; se trata como no-spawn.", exc_info=True)
                     mo2_pid = None
                 t_spawn_mono = time.monotonic()
-                min_create_epoch = time.time() - _CREATE_TIME_EPSILON  # wall-clock para psutil
-                if mo2_pid is not None:
-                    self._mo2_pid_del_intento[self._intento_actual] = mo2_pid
 
                 # ---- Ventana de spawn: localizar SkyrimSE.exe (D1) ----
                 exito_temprano = False
@@ -939,6 +949,8 @@ class GrassCacheRunner:
                                 crash_count,
                                 await self._snapshot_cache(),
                             )
+                        if self._exigir_reserva is not None:
+                            await self._exigir_reserva()
                         if not await self._flag_exists():
                             # NGIO terminó durante el boot (reanudación casi
                             # completa): éxito, no spawn-fail.
@@ -993,11 +1005,10 @@ class GrassCacheRunner:
                     # recién con _verificar_terminalidad(), que re-escanea juego, candidatos y
                     # lanzador. Sin este orden, el lanzador todavía vivo convierte un crash
                     # demostrado en `indeterminado` y bloquea el relanzamiento.
-                    await self._matar_todo(game_pid)
                     # H2/H5: el ciclo terminó por muerte OBSERVADA, pero antes de decidir un
                     # relanzamiento se registra la terminalidad del intento que acaba de cerrar:
                     # el guard de la próxima iteración no puede basarse en una suposición.
-                    self._terminalidad = await self._verificar_terminalidad(game_pid, cancel)
+                    await self._cerrar_y_verificar(game_pid, cancel)
                     crash_count += 1
 
                 # ---- Post-crash ----
@@ -1036,6 +1047,19 @@ class GrassCacheRunner:
                 crash_count,
                 await self._snapshot_cache(),
             )
+        except (LockLeaseLostError, FenceAdquisicionError):
+            if not self.terminalidad_integral:
+                await self._cerrar_y_verificar(game_pid, cancel)
+            raise
+        except asyncio.CancelledError:
+            if not self.terminalidad_integral:
+                try:
+                    await esperar_terminar(self._cerrar_y_verificar(game_pid, cancel), descripcion="cancelar_grass")
+                except Exception:  # noqa: BLE001 — conservar la cancelación y la incertidumbre ante un fallo de cierre
+                    self._ausencia_integral = False
+                    self._terminalidad = "indeterminado"
+                    logger.exception("Falló el cierre del lanzador durante la cancelación del precache.")
+            raise
         except BaseException:
             # Cancelación dura o bug: jamás dejar huérfanos. Best-effort para
             # no enmascarar la excepción original.
@@ -1050,9 +1074,11 @@ class GrassCacheRunner:
             # configuración y fence, y `_neutralizar_flag_drenado` omite el archivado.
             # No se introduce un supervisor nuevo ni una espera para "demostrar" terminalidad.
             # B1: identidad del intento ACTUAL, nunca un PID de otro intento.
+            if self.terminalidad_integral:
+                raise  # ningún spawn pendiente, o cierre ya demostrado en el intento actual
             intento = self._intento_actual
             objetivo = game_pid if game_pid is not None else self._atribuciones.get(intento)
-            if objetivo is not None:
+            if objetivo is not None and objetivo.en_arbol_del_lanzador:
                 with contextlib.suppress(Exception):
                     self._kill_game_tree_sync(objetivo.pid, objetivo.create_time)
             self._ausencia_integral = False
@@ -1091,6 +1117,42 @@ class GrassCacheRunner:
             # limpieza incompleta antes de propagar.
             if flag_apropiado:
                 await self._neutralizar_flag_drenado()
+
+    async def _comprobar_reserva(self) -> None:
+        if self._exigir_reserva is not None:
+            await self._exigir_reserva()
+        elif self._config.backup_root is not None and (self._fence is not None or self._config.fence_run_id):
+            await asyncio.to_thread(exigir_fence_propio, self._config.backup_root, self._scope, self._run_id)
+
+    async def _lanzar(self, intento: int) -> int:
+        info = await self._mo2.launch_game(self._config.profile)
+        pid = int(info["pid"])
+        self._mo2_pid_del_intento[intento] = pid
+        return pid
+
+    async def _persistir_fence(self, intento: int, *, lanzamiento: str) -> Adquisicion:
+        raiz = self._config.backup_root
+        if raiz is None:
+            return Adquisicion(False, "No se puede persistir el fence: falta la raíz de estado.", (), ())
+
+        async def _persistir() -> Adquisicion:
+            resultado = await asyncio.to_thread(
+                adquirir_fence,
+                raiz,
+                self._scope,
+                run_id=self._run_id,
+                intento=intento,
+                lanzamiento=lanzamiento,
+                pid=None,
+                create_time=None,
+                modo=self._config.mode,
+                creado=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            )
+            if resultado.ok:
+                self._fence = resultado
+            return resultado
+
+        return await esperar_terminar(_persistir(), descripcion="persistir_fence_grass")
 
     async def _aplicar_plan_en_seccion_critica(self, plan: PlanArranque, estado: EstadoAplicacion) -> None:
         """Escribe el flag sin poder abandonar la escritura a medias.
@@ -1146,7 +1208,6 @@ class GrassCacheRunner:
                 return await self._salida_exito(crash_count, game_pid, cancel)
             if time.monotonic() - self._start_mono >= self._config.max_runtime_s:
                 await self._cerrar_y_verificar(game_pid, cancel)
-                self._terminalidad = await self._verificar_terminalidad(game_pid, cancel)
                 return self._resultado(
                     "timeout",
                     f"Deadline global de {self._config.max_runtime_s:.0f}s alcanzado; el cache parcial se conserva.",
@@ -1163,6 +1224,8 @@ class GrassCacheRunner:
                 )
             if not await self._pid_alive(game_pid.pid):
                 return None  # crash: murió con el flag presente
+            if self._exigir_reserva is not None:
+                await self._exigir_reserva()
             corte = await self._vigilar_progreso(game_pid, cancel, crash_count, t_spawn_mono=t_spawn_mono)
             if corte is not None:
                 return corte
@@ -1207,8 +1270,7 @@ class GrassCacheRunner:
             game_pid.pid,
             self._muestra_previa,
         )
-        await self._matar_todo(game_pid)
-        self._terminalidad = await self._verificar_terminalidad(game_pid, cancel)
+        await self._cerrar_y_verificar(game_pid, cancel)
         await self._emit_progress("finished", crash_count)
         return self._resultado(
             "stalled",
@@ -1334,8 +1396,8 @@ class GrassCacheRunner:
         """Búsqueda final del juego antes de una salida desde la spawn window.
 
         El flag puede borrarse (o llegar una cancelación/timeout) ANTES de que
-        el juego fuera atribuido: sin este intento final, un juego reparentado
-        quedaría vivo tras la salida (D7b — auditoría #287).
+        el juego fuera atribuido. La búsqueda conserva evidencia incluso cuando
+        sólo permite observar un candidato, como sucede tras un reparentado.
         """
         if game_pid is not None or mo2_pid is None:
             return game_pid
@@ -1344,11 +1406,12 @@ class GrassCacheRunner:
     async def _matar_todo(self, game_pid: _GamePid | None) -> None:
         """``close_game()`` (árbol MO2, M-8) + kill directo del juego (D7b).
 
-        Si MO2 salió tras lanzar, su PID está muerto y ``close_game`` no
-        alcanza al juego reparentado: el kill directo cierra ese hueco.
+        Si el juego se reparentó DESPUÉS de observarlo en el árbol, la identidad
+        capturada permite cerrarlo. La coincidencia global de ruta y tiempo
+        permite observar un candidato sin atribuirle propiedad al ritual.
         """
         await self._mo2.close_game()
-        if game_pid is not None and await self._pid_alive(game_pid.pid):
+        if game_pid is not None and game_pid.en_arbol_del_lanzador and await self._pid_alive(game_pid.pid):
             await asyncio.to_thread(self._kill_game_tree_sync, game_pid.pid, game_pid.create_time)
 
     # ------------------------------------------------------------------
@@ -1526,9 +1589,11 @@ class GrassCacheRunner:
     async def _find_game_pid(self, mo2_pid: int, min_create_epoch: float) -> _GamePid | None:
         pid = await asyncio.to_thread(self._scan_for_game_sync, mo2_pid, min_create_epoch)
         if pid is not None:
-            self._ultimo_atribuido = pid
             self._atribuciones[self._intento_actual] = pid
-            self._actualizar_fence_con_identidad(pid)
+            await self._comprobar_reserva()
+            await esperar_terminar(
+                asyncio.to_thread(self._actualizar_fence_con_identidad, pid), descripcion="atribuir_fence_grass"
+            )
         return pid
 
     def _actualizar_fence_con_identidad(self, pid: _GamePid) -> None:
@@ -1567,9 +1632,8 @@ class GrassCacheRunner:
         por nombre acotada por ``create_time >= min_create_epoch`` **y** por el
         exe residente en ``game_path`` — no adopta un Skyrim preexistente del
         usuario, ni uno de otra instalación lanzado en la ventana, ni pierde al
-        juego reparentado. La atribución perfecta post-reparent es imposible
-        (el vínculo padre-hijo se perdió); si el exe no es legible
-        (AccessDenied), se acepta por nombre+tiempo con warning.
+        juego reparentado. La búsqueda global detecta candidatos para vigilancia
+        y terminalidad. Sin genealogía, el candidato carece de autorización de kill.
 
         El ``create_time`` capturado ACÁ (no en el kill) es lo que le permite a
         ``_kill_game_tree_sync`` revalidar identidad más tarde — review Codex
@@ -1590,7 +1654,7 @@ class GrassCacheRunner:
                         creado = hijo.create_time()
                     except psutil.Error:
                         creado = None
-                    return _GamePid(pid=int(hijo.pid), create_time=creado)
+                    return _GamePid(pid=int(hijo.pid), create_time=creado, en_arbol_del_lanzador=True)
             except psutil.Error:
                 continue
         try:
@@ -1639,16 +1703,13 @@ class GrassCacheRunner:
         distinto al capturado en la atribución — matar su árbol a ciegas
         cerraría la sesión que el usuario acaba de abrir. Fail-closed: nombre
         que no matchea, exe ilegible (AccessDenied) o ``create_time`` que no
-        coincide ⇒ NO es nuestro juego, no se mata. ``expected_create_time=None``
-        (no se pudo leer al atribuir) omite ESE chequeo puntual — el proceso
-        casi siempre ya murió para cuando esto importa (mismo criterio que
-        ``vfs.MO2Controller._kill_process_tree``, review Codex #302).
+        coincide conserva el proceso. La identidad requiere el ``create_time`` observado al atribuir.
         """
         nombres = {n.lower() for n in self._config.game_exe_names}
         try:
             if proc.name().lower() not in nombres:
                 return False
-            if expected_create_time is not None and proc.create_time() != expected_create_time:
+            if expected_create_time is None or proc.create_time() != expected_create_time:
                 return False
             exe = proc.exe()
         except psutil.Error:
@@ -1732,6 +1793,14 @@ class GrassCacheRunner:
         """
 
         async def _archivar_y_registrar() -> NeutralizacionFlag:
+            try:
+                await self._comprobar_reserva()
+            except (LockLeaseLostError, FenceAdquisicionError) as exc:
+                resultado = NeutralizacionFlag(
+                    borrado=False, archivado=False, errores=(f"Neutralización omitida por pérdida de exclusión: {exc}",)
+                )
+                self._neutralizacion = resultado
+                return resultado
             resultado = await asyncio.to_thread(
                 neutralizar_flag,
                 flag_path=self._flag_path,
@@ -1740,7 +1809,7 @@ class GrassCacheRunner:
                 perfil=self._config.perfil_de_progreso,
                 # H2/H5: si la terminalidad no está demostrada, el caché puede seguir escribiéndose
                 # y NO se archiva esa foto como evidencia de reanudación. El flag igual se borra.
-                archivar=self._terminalidad in ("terminado", "sin_proceso"),
+                archivar=self.terminalidad_integral,
             )
             # Se registra ACÁ, no en el llamador: si la cancelación llega
             # mientras el hilo neutraliza, `esperar_terminar` espera a que
@@ -1804,31 +1873,25 @@ class GrassCacheRunner:
         """
         intento = self._intento_actual
         objetivo = game_pid if game_pid is not None else self._atribuciones.get(intento)
-        if objetivo is None and game_pid is not None:
-            self._atribuciones[intento] = game_pid
-            objetivo = game_pid
+        self._ausencia_integral = False
         if objetivo is None:
             if not self._spawn_solicitado.get(intento, False):
                 self._lanzamiento = "no_intentado"
                 self._ausencia_integral = True
                 return "sin_proceso"
-            resultado, encontrado = await asyncio.to_thread(
-                self._buscar_proceso_del_intento, intento, incluir_lanzador=False
-            )
-            if resultado == "encontrado" and encontrado is not None:
-                self._atribuciones[intento] = encontrado
-                self._lanzamiento = "atribuido"
-                return await self._esperar_muerte(encontrado, cancel)
+            resultado, encontrado = await asyncio.to_thread(self._buscar_proceso_del_intento, intento)
             if resultado == "ausente":
                 self._lanzamiento = "rechazado"
                 self._ausencia_integral = True
                 return "sin_proceso"
-            self._lanzamiento = "solicitado_sin_atribucion"
-            return "indeterminado"
+            if encontrado is None:
+                self._lanzamiento = "solicitado_sin_atribucion"
+                return "indeterminado"
+            objetivo = encontrado
+        self._atribuciones[intento] = objetivo
         self._lanzamiento = "atribuido"
         estado = await self._esperar_muerte(objetivo, cancel)
         if estado != "terminado":
-            self._ausencia_integral = False
             return estado
         # I3: la muerte del PID atribuido NO cierra el intento por sí sola. Se re-escanea: si queda
         # otro proceso relevante, un candidato ilegible o el lanzador todavía vivo, el intento sigue
@@ -1839,7 +1902,6 @@ class GrassCacheRunner:
         if resultado == "ausente":
             self._ausencia_integral = True
             return "terminado"
-        self._ausencia_integral = False
         if encontrado is not None:
             return "vivo"
         return "indeterminado"
@@ -1856,9 +1918,7 @@ class GrassCacheRunner:
             if await self._sleep_or_cancel(cancel, _ESPERA_TERMINALIDAD_S):
                 return "vivo"
 
-    def _buscar_proceso_del_intento(
-        self, intento: int, *, incluir_lanzador: bool = True
-    ) -> tuple[str, _GamePid | None]:
+    def _buscar_proceso_del_intento(self, intento: int) -> tuple[str, _GamePid | None]:
         """Busca un proceso del juego nacido en la ventana del intento.
 
         Devuelve ``("encontrado", pid)``, ``("ausente", None)`` cuando la búsqueda corrió completa y
@@ -1867,26 +1927,35 @@ class GrassCacheRunner:
         """
         minimo = self._epoch_del_intento.get(intento, 0.0)
         nombres = {nombre.lower() for nombre in self._config.game_exe_names}
+        auxiliares = {"skse64_loader.exe", "skyrimselauncher.exe"}
         game_dir = self._config.game_path.resolve()
         encontrados: list[_GamePid] = []
         incompleta = False
+        # Primero se observa el lanzador: si muere DESPUÉS de la enumeración,
+        # pudo crear un juego invisible para esa foto. PID vivo o desconocido
+        # conserva incertidumbre incluso cuando no se ve Skyrim.
+        mo2_pid = self._mo2_pid_del_intento.get(intento)
+        try:
+            lanzador_terminado = mo2_pid is not None and not psutil.pid_exists(mo2_pid)
+        except psutil.Error:
+            lanzador_terminado = False
         try:
             for proc in psutil.process_iter(["name", "create_time", "exe"]):
                 try:
                     nombre = proc.name().lower()
-                except psutil.AccessDenied:
-                    # B2: un candidato que no se puede identificar NO es ausencia.
-                    incompleta = True
+                except psutil.NoSuchProcess:
                     continue
                 except psutil.Error:
                     incompleta = True
                     continue
-                if nombre not in nombres:
+                if nombre not in nombres and nombre not in auxiliares:
                     continue
                 # Es un SkyrimSE.exe: si no se puede leer su identidad, la evidencia es incompleta.
                 try:
                     creado = proc.create_time()
                     exe = proc.exe()
+                except psutil.NoSuchProcess:
+                    continue
                 except psutil.Error:
                     incompleta = True
                     continue
@@ -1901,7 +1970,10 @@ class GrassCacheRunner:
                 except OSError:
                     incompleta = True
                     continue
-                encontrados.append(_GamePid(pid=int(proc.pid), create_time=creado))
+                if nombre in auxiliares:
+                    incompleta = True  # cada auxiliar aún puede crear Skyrim tras la enumeración
+                else:
+                    encontrados.append(_GamePid(pid=int(proc.pid), create_time=creado))
         except psutil.Error:
             logger.warning("No se pudo inspeccionar el sistema para verificar el lanzamiento.", exc_info=True)
             return ("incompleto", None)
@@ -1918,30 +1990,7 @@ class GrassCacheRunner:
             return ("incompleto", None)
         if encontrados:
             return ("encontrado", encontrados[0])
-        # B2: una búsqueda vacía no demuestra ausencia si el lanzador sigue vivo (aún puede crear
-        # procesos). Sin esa prueba, `incompleto` => indeterminado.
-        if not incluir_lanzador:
-            # `incompleta` ya se resolvió más arriba: acá la búsqueda corrió completa.
-            return ("ausente", None)
-        mo2_pid = self._mo2_pid_del_intento.get(intento)
-        if mo2_pid is None:
-            # F3: si `launch_game` timeouteó o falló sin devolver PID, NO se sabe si el lanzador
-            # llegó a crearse. Eso no demuestra ausencia.
-            return ("incompleto", None)
-        try:
-            if psutil.pid_exists(mo2_pid):
-                return ("incompleto", None)
-        except psutil.Error:
-            return ("incompleto", None)
-        return ("ausente", None)
-
-    def _pid_del_intento(self, intento: int) -> int | None:
-        atribuido = self._atribuciones.get(intento)
-        return atribuido.pid if atribuido is not None else None
-
-    def _create_time_del_intento(self, intento: int) -> float | None:
-        atribuido = self._atribuciones.get(intento)
-        return atribuido.create_time if atribuido is not None else None
+        return ("ausente" if lanzador_terminado else "incompleto", None)
 
     async def _cerrar_y_verificar(self, game_pid: _GamePid | None, cancel: asyncio.Event) -> None:
         """ÚNICO cierre de una salida terminal: pide el kill y DEMUESTRA (o declara) terminalidad.
@@ -1950,7 +1999,8 @@ class GrassCacheRunner:
         ritual —cancelación, disco, deadline, stall, spawn fallido, agotamiento de reintentos,
         cortes de contrato— pasa por acá antes de construir el resultado.
         """
-        await self._matar_todo(game_pid if game_pid is not None else self._atribuciones.get(self._intento_actual))
+        objetivo = game_pid if game_pid is not None else self._atribuciones.get(self._intento_actual)
+        await esperar_terminar(self._matar_todo(objetivo), descripcion="cerrar_mo2_grass")
         self._terminalidad = await self._verificar_terminalidad(game_pid, cancel)
         try:
             self._conteo_artefactos = await asyncio.to_thread(self._conteo_rapido_sync)
@@ -2007,10 +2057,12 @@ class GrassCacheRunner:
             return "terminado"
         except psutil.Error:
             return "indeterminado"
+        if game_pid.create_time is None:
+            return "indeterminado"
         try:
             if root.name().lower() not in {nombre.lower() for nombre in self._config.game_exe_names}:
                 return "terminado"
-            if game_pid.create_time is not None and root.create_time() != game_pid.create_time:
+            if root.create_time() != game_pid.create_time:
                 return "terminado"  # otro SkyrimSE.exe: el PID se recicló
             exe = root.exe()
         except psutil.Error:

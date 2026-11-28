@@ -114,6 +114,10 @@ def _servicio(
     (mo2_root / "overwrite").mkdir(parents=True, exist_ok=True)
 
     profile_manager = AsyncMock()
+    profile_manager.install_root = mo2_root
+    profile_manager.data_root = mo2_root
+    profile_manager.mods_dir = mo2_root / "mods"
+    profile_manager.config_mod_path = mo2_root / "mods" / "SkyClaw-GrassCache-Config"
     profile_manager.clone_profile = "SkyClaw-GrassCache"
     # El clon (LANZAMIENTO) y el perfil de ORIGEN (identidad del progreso)
     # son nombres distintos: el mock declara los dos.
@@ -122,7 +126,12 @@ def _servicio(
     profile_manager.teardown.return_value = []
 
     runner = AsyncMock()
+    runner.neutralizacion = None
     runner.run.return_value = runner_result if runner_result is not None else _resultado_runner()
+    runner.terminalidad_integral = (runner.run.return_value.evidencia or {}).get("terminalidad", "terminado") not in (
+        "vivo",
+        "indeterminado",
+    )
     runner_factory = MagicMock(return_value=runner)
 
     llamadas_lock: list[dict[str, Any]] = []
@@ -509,6 +518,10 @@ async def test_generate_cancelacion_hace_teardown_y_propaga(tmp_path: pathlib.Pa
     # La TX del journal no queda PENDING: rollback best-effort antes de
     # propagar la cancelación (review Codex #291).
     journal.mark_transaction_rolled_back.assert_awaited_once_with(77)
+    eventos = [llamada.args[0] for llamada in colab["event_bus"].publish.await_args_list]
+    assert [evento.topic for evento in eventos] == ["pipeline.grass_cache.started", "pipeline.grass_cache.completed"]
+    assert eventos[-1].payload["success"] is False
+    assert eventos[-1].payload["outcome"] == "cancelled"
 
 
 async def test_generate_fallo_loguea_stage_8(tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -845,13 +858,19 @@ async def test_generate_resuelve_deps_por_provider_lazy(tmp_path: pathlib.Path) 
     (tmp_path / "mo2" / "overwrite").mkdir(parents=True)
 
     profile_manager = AsyncMock()
+    profile_manager.install_root = tmp_path / "mo2"
+    profile_manager.data_root = tmp_path / "mo2"
+    profile_manager.mods_dir = tmp_path / "mo2" / "mods"
+    profile_manager.config_mod_path = tmp_path / "mo2" / "mods" / "SkyClaw-GrassCache-Config"
     profile_manager.clone_profile = "SkyClaw-GrassCache"
     # El clon (LANZAMIENTO) y el perfil de ORIGEN (identidad del progreso)
     # son nombres distintos: el mock declara los dos.
     profile_manager.source_profile = "Default"
     profile_manager.teardown.return_value = []
     runner = AsyncMock()
+    runner.neutralizacion = None
     runner.run.return_value = _resultado_runner()
+    runner.terminalidad_integral = True
     llamadas = {"provider": 0}
 
     def _provider() -> GrassRuntimeDeps:
@@ -955,7 +974,14 @@ def _lock_manager(info: Any = None, *, acquire_falla: bool = False) -> AsyncMock
     if acquire_falla:
         mgr.acquire_lock = AsyncMock(side_effect=LockAcquisitionError("grass-cache", "otra-instancia", "ocupado"))
     else:
-        mgr.acquire_lock = AsyncMock(return_value=MagicMock())
+        from dataclasses import replace
+
+        async def _adquirir(recurso: str, agente: str, *_args: Any, **_kwargs: Any) -> Any:
+            lease = replace(_lock_info_vivo(30.0), resource_id=recurso, agent_id=agente)
+            mgr.get_lock_info.return_value = lease
+            return lease
+
+        mgr.acquire_lock = AsyncMock(side_effect=_adquirir)
     mgr.release_lock = AsyncMock(return_value=True)
     return mgr
 
@@ -974,6 +1000,31 @@ async def test_reconcilia_flag_huerfano_sin_lock_lo_borra(tmp_path: pathlib.Path
     # El borrado se hizo bajo el lock, adquirido y liberado (atómico, no un simple check).
     mgr.acquire_lock.assert_awaited_once()
     mgr.release_lock.assert_awaited_once()
+
+
+async def test_p1_reconciliador_reserva_el_juego_mientras_borra_flag(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.tools.grass_cache_fence import leer_fence, ruta_fence_juego
+    from sky_claw.local.tools.grass_cache_service import GrassCacheService, reconcile_orphan_precache_flag
+
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    ruta = ruta_fence_juego(estado, tmp_path)
+    flag = tmp_path / "PrecacheGrass.txt"
+    flag.write_bytes("progreso huérfano".encode())
+    unlink = pathlib.Path.unlink
+
+    def _unlink(archivo: pathlib.Path, *args: Any, **kwargs: Any) -> None:
+        if archivo == flag:
+            assert leer_fence(ruta) is not None, "un segundo ritual podría adoptar este flag mientras se borra"
+        unlink(archivo, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", _unlink)
+
+    assert await reconcile_orphan_precache_flag(tmp_path, _lock_manager()) is True
+    assert not flag.exists()
+    assert leer_fence(ruta) is None
 
 
 async def test_no_toca_flag_con_ritual_activo(tmp_path: pathlib.Path) -> None:
@@ -1308,7 +1359,7 @@ async def test_cancelacion_al_anotar_el_teardown_incompleto_no_deja_la_tx_pendie
 
     journal.get_transaction.assert_awaited_once_with(77)
     journal.mark_transaction_rolled_back.assert_awaited_once_with(77)
-    colab["profile_manager"].teardown.assert_awaited()
+    colab["profile_manager"].teardown.assert_not_awaited()  # el flag residual conserva el entorno
 
 
 # ---------------------------------------------------------------------------
@@ -1465,7 +1516,7 @@ async def test_p1_el_resultado_propaga_veredicto_alcance_y_evidencia(tmp_path: p
     assert resultado["success"] is False
     assert resultado["verdict_razones"] == ["archivos_heredados_sin_procedencia"]
     assert resultado["alcance_certificado"] == "ninguno"
-    assert resultado["evidencia"] == evidencia
+    assert resultado["evidencia"] == {**evidencia, "exito_operacional": False}
     # `limpieza_errores` se perdería en la capa de servicio; P1 la propaga.
     assert resultado["limpieza_errores"] == ["unlink falló"]
 
@@ -1540,7 +1591,7 @@ async def test_p1_el_evento_completed_lleva_el_veredicto(tmp_path: pathlib.Path)
     runner_result = _resultado_runner(
         verdict="completed_unverified",
         certificado=False,
-        alcance_certificado="trabajo_de_la_corrida",
+        alcance_certificado="ninguno",
     )
     service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=runner_result)
     bus = colab["event_bus"]
@@ -1555,7 +1606,7 @@ async def test_p1_el_evento_completed_lleva_el_veredicto(tmp_path: pathlib.Path)
     assert payloads, "no se publicó pipeline.grass_cache.completed"
     assert payloads[-1]["verdict"] == "completed_unverified"
     assert payloads[-1]["certificado"] is False
-    assert payloads[-1]["alcance_certificado"] == "trabajo_de_la_corrida"
+    assert payloads[-1]["alcance_certificado"] == "ninguno"
 
 
 # ---------------------------------------------------------------------------
@@ -1756,21 +1807,39 @@ async def test_f1_revalidacion_bajo_locks_bloquea_al_segundo_ritual(
     Determinista: la primera consulta (antes de los locks) ve el camino libre; la segunda (ya con
     grass-cache + load-order tomados) encuentra un marcador activo. El servicio NO debe mutar nada.
     """
+    import contextlib
+    import sqlite3
+    import time
+
     import sky_claw.local.tools.grass_cache_service as gcs
+    from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
 
     journal = _journal_con_loot_completado()
     service, colab = _servicio(tmp_path, journal=journal)
     llamadas = {"n": 0}
+    db = tmp_path / "locks.db"
 
     def _fence_aparece_entre_chequeos(*args: object, **kwargs: object) -> str | None:
         llamadas["n"] += 1
         if llamadas["n"] == 1:
             return None  # el chequeo previo pasa
+        with contextlib.closing(sqlite3.connect(db)) as conexion:
+            dueños = conexion.execute(
+                "SELECT resource_id, agent_id FROM resource_locks WHERE expires_at > ?", (time.time(),)
+            ).fetchall()
+        assert set(dueños) == {("grass-cache", service.AGENT_ID), ("load-order", service.AGENT_ID)}
         return "Hay un ritual de grass previo SIN terminalidad demostrada (run_id=otro)"
 
     monkeypatch.setattr(gcs, "bloqueo_por_fence_scope", lambda *a, **k: _fence_aparece_entre_chequeos())
 
-    resultado = await service.generate(_PAYLOAD)
+    manager = DistributedLockManager(db)
+    await manager.initialize()
+    try:
+        service._lock_manager = manager
+        service._lock_factory = SnapshotTransactionLock
+        resultado = await service.generate(_PAYLOAD)
+    finally:
+        await manager.close()
 
     assert llamadas["n"] >= 2, "el fence se consulta también bajo los locks"
     assert resultado["success"] is False
@@ -1863,86 +1932,264 @@ async def test_p1_excepcion_dura_con_proceso_relevante_vivo_preserva_perfil_conf
     assert all(m.run_id == runner.fence_run_id for m in marcadores if m is not None)
 
 
+@pytest.mark.parametrize("recurso", ["grass-cache", "load-order"])
+@pytest.mark.parametrize("fase", ["preparar", "teardown"])
+async def test_p1_perdida_de_lease_en_db_conserva_fence_y_frena_mutaciones(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, recurso: str, fase: str
+) -> None:
+    import contextlib
+    import sqlite3
+
+    import sky_claw.local.tools.grass_cache_service as gcs
+    from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
+    from sky_claw.local.tools.grass_cache_fence import FenceScope, bloqueo_por_fence_scope
+
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(gcs.GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    db = tmp_path / "locks.db"
+    scope = FenceScope.desde_config(
+        game_path=tmp_path / "game", overwrite_grass_dir=tmp_path / "mo2" / "overwrite" / "Grass"
+    )
+    fence_durante_preparacion: list[str | None] = []
+
+    def _expirar() -> None:
+        with contextlib.closing(sqlite3.connect(db)) as conexion, conexion:
+            cursor = conexion.execute("UPDATE resource_locks SET expires_at = 0 WHERE resource_id = ?", (recurso,))
+            assert cursor.rowcount == 1
+
+    preparar = gcs.preparar_arranque
+
+    def _preparar(**kwargs: Any) -> Any:
+        fence_durante_preparacion.append(bloqueo_por_fence_scope(estado, scope))
+        plan = preparar(**kwargs)
+        if fase == "preparar":
+            _expirar()
+        return plan
+
+    async def _run() -> GrassCacheRunResult:
+        await asyncio.to_thread(_expirar)
+        return _resultado_runner(verdict="completed_verified", certificado=True, alcance_certificado="corrida_completa")
+
+    monkeypatch.setattr(gcs, "preparar_arranque", _preparar)
+    colab["runner"].run.side_effect = _run
+    lock_manager = DistributedLockManager(db)
+    await lock_manager.initialize()
+    try:
+        service._lock_manager = lock_manager
+        service._lock_factory = SnapshotTransactionLock
+        resultado = await service.generate(_PAYLOAD)
+    finally:
+        await lock_manager.close()
+
+    if fase == "preparar":
+        colab["profile_manager"].create_clone_profile.assert_not_awaited()
+        colab["runner"].run.assert_not_awaited()
+    else:
+        colab["runner"].run.assert_awaited_once()
+    colab["profile_manager"].teardown.assert_not_awaited()
+    assert fence_durante_preparacion and fence_durante_preparacion[0] is not None
+    assert bloqueo_por_fence_scope(estado, scope) is not None
+    assert resultado["success"] is False
+    assert resultado.get("certificado") is not True
+
+
+async def test_p1_reconciliador_no_borra_flag_con_fence_y_lease_expirado(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.tools.grass_cache_fence import FenceScope, adquirir_fence
+    from sky_claw.local.tools.grass_cache_service import GrassCacheService, reconcile_orphan_precache_flag
+
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado"))
+    flag = tmp_path / "PrecacheGrass.txt"
+    flag.write_bytes(b"cell_Tamriel_0_0\n")
+    scope = FenceScope.desde_config(game_path=tmp_path, overwrite_grass_dir=tmp_path / "overwrite" / "Grass")
+    assert adquirir_fence(
+        tmp_path / "estado",
+        scope,
+        run_id="interrumpida",
+        intento=0,
+        lanzamiento="solicitado",
+        pid=None,
+        create_time=None,
+        modo="new",
+        creado="2026-11-28T00:00:00Z",
+    ).ok
+    mgr = _lock_manager(_lock_info_vivo(-1.0))
+
+    assert await reconcile_orphan_precache_flag(tmp_path, mgr) is False
+    assert flag.read_bytes() == b"cell_Tamriel_0_0\n"
+
+
+async def test_p1_cancelar_adquisicion_drena_y_compensa_la_reserva_propia(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from threading import Event
+
+    import sky_claw.local.tools.grass_cache_service as gcs
+
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    listo = asyncio.Event()
+    retornar = Event()
+    bucle = asyncio.get_running_loop()
+    adquirir = gcs.adquirir_fence
+
+    def _adquirir(*args: Any, **kwargs: Any) -> Any:
+        reserva = adquirir(*args, **kwargs)
+        bucle.call_soon_threadsafe(listo.set)
+        assert retornar.wait(10), "la prueba debe soltar el resultado de la adquisición"
+        return reserva
+
+    monkeypatch.setattr(gcs, "adquirir_fence", _adquirir)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    tarea = asyncio.create_task(service.generate(_PAYLOAD))
+    try:
+        await asyncio.wait_for(listo.wait(), timeout=10)
+        assert list((estado / "fence").glob("*.json"))
+        tarea.cancel()
+        await asyncio.sleep(0)
+        assert not tarea.done()
+    finally:
+        retornar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(tarea, timeout=10)
+
+    assert not list((estado / "fence").glob("*.json"))
+    colab["profile_manager"].create_clone_profile.assert_not_awaited()
+    colab["runner"].run.assert_not_awaited()
+
+
+async def test_p1_excepcion_con_flag_residual_preserva_perfil_y_fence(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.tools.grass_cache_safety import NeutralizacionFlag
+
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    colab["runner"].run.side_effect = asyncio.CancelledError
+    colab["runner"].neutralizacion = NeutralizacionFlag(borrado=False, archivado=False)
+
+    with pytest.raises(asyncio.CancelledError):
+        await service.generate(_PAYLOAD)
+
+    colab["profile_manager"].teardown.assert_not_awaited()
+    assert list((estado / "fence").glob("*.json"))
+
+
+@pytest.mark.parametrize("lanzador_cierra", [False, True])
+async def test_p1_ciclo_real_del_servicio_libera_solo_con_cierre_integral(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, lanzador_cierra: bool
+) -> None:
+    import dataclasses
+
+    import sky_claw.local.tools.grass_cache_runner as gcr
+    from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
+    from sky_claw.local.tools.grass_cache_fence import exigir_fence_propio
+    from tests.test_grass_cache_runner import _MundoProcesos
+
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    mundo = _MundoProcesos()
+    mundo.game_dir = tmp_path / "game"
+    monkeypatch.setattr(gcr, "psutil", mundo)
+    mo2 = AsyncMock()
+    configs: list[gcr.GrassCacheConfig] = []
+    artefacto = tmp_path / "mo2" / "overwrite" / "Grass" / "Tamrielx0000y0000.cgid"
+
+    def _fabricar(cfg: gcr.GrassCacheConfig, controlador: Any, **kwargs: Any) -> GrassCacheRunner:
+        configs.append(cfg)
+        return GrassCacheRunner(dataclasses.replace(cfg, spawn_window_s=0.01, min_free_bytes=0), controlador, **kwargs)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        cfg = configs[-1]
+        assert cfg.fence_scope is not None and cfg.fence_run_id is not None
+        exigir_fence_propio(estado, cfg.fence_scope, cfg.fence_run_id)
+        pid_mo2 = 100 + len(configs)
+        mundo.vivos.add(pid_mo2)
+        mundo.lanzadores.add(pid_mo2)
+        if lanzador_cierra:
+            mundo.alta_juego(pid_mo2, pid_mo2 + 1000)
+            artefacto.parent.mkdir(exist_ok=True)
+            artefacto.write_bytes(b"cgid")
+            (cfg.game_path / "PrecacheGrass.txt").unlink()
+        return {"pid": pid_mo2, "profile": profile}
+
+    async def _close() -> None:
+        if lanzador_cierra:
+            mundo.cerrar_lanzadores()
+
+    mo2.launch_game.side_effect = _launch
+    mo2.close_game.side_effect = _close
+    service._mo2 = mo2
+    service._runner_factory = _fabricar
+    payload = {**_PAYLOAD, "worldspaces": ["Tamriel"]}
+    lock_manager = DistributedLockManager(tmp_path / "locks.db")
+    await lock_manager.initialize()
+    try:
+        service._lock_manager = lock_manager
+        service._lock_factory = SnapshotTransactionLock
+        resultado = await service.generate(payload)
+
+        assert resultado["success"] is lanzador_cierra
+        assert resultado["evidencia"]["terminalidad_integral"] is lanzador_cierra
+        if lanzador_cierra:
+            assert resultado["certificado"] is True
+            colab["profile_manager"].teardown.assert_awaited_once()
+            assert not list((estado / "fence").glob("*.json"))
+            artefacto.unlink()  # sólo el artefacto descartable de este test
+            assert (await service.generate(payload))["success"] is True
+            assert mo2.launch_game.await_count == 2
+        else:
+            cfg = configs[-1]
+            assert cfg.fence_scope is not None and cfg.fence_run_id is not None
+            exigir_fence_propio(estado, cfg.fence_scope, cfg.fence_run_id)
+            colab["profile_manager"].teardown.assert_not_awaited()
+            segundo = await service.generate(payload)
+            _assert_error_de_contrato(segundo, "previo SIN cierre")
+            mo2.launch_game.assert_awaited_once()
+            colab["profile_manager"].create_clone_profile.assert_awaited_once()
+    finally:
+        await lock_manager.close()
+
+
 async def test_h6_lease_perdida_antes_de_liberar_conserva_el_fence(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """C2/I5: perder el lease DESPUÉS de neutralizar y ANTES de liberar conserva el fence.
-
-    El runner dejó evidencia integral de cierre, así que el servicio llega a la liberación. Pero la
-    comprobación REAL de ownership falla JUSTO en ese punto: ``autorizado`` queda False y
-    ``liberar_fence_scope`` conserva TODOS los marcadores. Sustituir esa comprobación por ``True``
-    borraría el fence sin exclusividad demostrada.
-    """
-    import sky_claw.local.tools.grass_cache_service as gcs
+    """Ambos leases se revisan tras el teardown y antes de retirar el fence."""
     from sky_claw.app.db.locks import LockLeaseLostError
-    from sky_claw.local.tools.grass_cache_fence import (
-        FenceScope,
-        adquirir_fence,
-        leer_fence,
-        ruta_de_recurso,
-    )
+    from sky_claw.local.tools.grass_cache_fence import exigir_fence_propio
 
     estado = tmp_path / "estado_fence"
-    scope = FenceScope.desde_config(
-        game_path=tmp_path / "game",
-        overwrite_grass_dir=tmp_path / "mo2" / "overwrite" / "Grass",
-    )
-    runner_result = _resultado_runner(
-        success=True,
-        verdict="completed_verified",
-        certificado=True,
-        alcance_certificado="corrida_completa",
-        evidencia={"fence_run_id": "run-x", "terminalidad_integral": True, "terminalidad": "terminado"},
-    )
-    contador = {"n": 0}
-
-    class _LockEspia:
-        def __init__(self) -> None:
-            self.rollback_completed = False
-
-        async def __aenter__(self) -> _LockEspia:
-            return self
-
-        async def __aexit__(self, *_exc: object) -> bool:
-            return False
-
-        async def assert_owned(self, *, verify_db: bool = False) -> None:
-            contador["n"] += 1
-            if contador["n"] >= 3:
-                raise LockLeaseLostError("lease perdido durante la neutralización, antes de liberar")
-
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    load_order = _lock_tx_fake()
     service, colab = _servicio(
         tmp_path,
         journal=_journal_con_loot_completado(),
-        runner_result=runner_result,
-        lock_tx=_LockEspia(),
-        lock_txs={"load-order": _LockEspia()},
+        runner_result=_resultado_runner(
+            verdict="completed_verified",
+            certificado=True,
+            alcance_certificado="corrida_completa",
+            evidencia={"terminalidad_integral": True, "terminalidad": "terminado"},
+        ),
+        lock_txs={"load-order": load_order},
     )
-    monkeypatch.setattr(gcs.GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
-    monkeypatch.setattr(gcs, "bloqueo_por_fence_scope", lambda *a, **k: None)
 
-    async def _run(*_args: object, **_kwargs: object) -> GrassCacheRunResult:
-        # El fence queda persistido como si el runner lo hubiera adquirido.
-        adquirir_fence(
-            estado,
-            scope,
-            run_id="run-x",
-            intento=0,
-            lanzamiento="atribuido",
-            pid=None,
-            create_time=None,
-            modo="new",
-            creado="2026-11-27T00:00:00",
-        )
-        return runner_result
+    async def _assert_owned(*, verify_db: bool) -> None:
+        assert verify_db is True
+        if colab["profile_manager"].teardown.await_count:
+            raise LockLeaseLostError("lease perdido después del teardown")
 
-    colab["runner"].run.side_effect = _run
+    load_order.assert_owned.side_effect = _assert_owned
 
     resultado = await service.generate(_PAYLOAD)
 
-    assert contador["n"] >= 3, "se verificó ownership REAL antes de liberar"
-    assert any("fence conservado: lease perdido" in fallo for fallo in resultado.get("teardown_failures", []))
-    marcadores = [leer_fence(ruta_de_recurso(estado, rid)) for rid, _ in scope.recursos()]
-    assert marcadores and all(m is not None and m.run_id == "run-x" for m in marcadores), (
-        "sin autorización NO se borra ningún marcador"
-    )
+    colab["profile_manager"].teardown.assert_awaited_once()
+    assert resultado["success"] is False
+    assert resultado["certificado"] is False
+    assert any("lease perdido después del teardown" in fallo for fallo in resultado["teardown_failures"])
+    config = colab["runner_factory"].call_args.args[0]
+    exigir_fence_propio(estado, config.fence_scope, config.fence_run_id)

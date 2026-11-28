@@ -494,9 +494,8 @@ async def test_no_spawn_tras_ciclo_exitoso_cuenta_como_crash_y_reintenta(
 async def test_mo2_muerto_el_fallback_por_nombre_encuentra_al_juego(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
-    # MO2 lanza y sale de inmediato (config común): el juego reparentado se
-    # encuentra vía process_iter + filtro por create_time (D1-C). D7b: en la
-    # cancelación, el kill directo del game_pid mata al juego huérfano.
+    # El fallback encuentra un candidato aunque ya no exista MO2. La ruta y
+    # el tiempo permiten vigilarlo, pero no demuestran quién lo lanzó.
     async def _launch(profile: str) -> dict[str, Any]:
         juego = _ProcFake(mundo, 2000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
         mundo.vivos.add(2000)
@@ -522,7 +521,8 @@ async def test_mo2_muerto_el_fallback_por_nombre_encuentra_al_juego(
 
     assert resultado.outcome == "cancelled"
     assert resultado.crash_count == 0, "la muerte de MO2 no es un crash del juego"
-    assert 2000 not in mundo.vivos, "D7b: el juego huérfano debe morir aunque close_game no lo alcance"
+    assert 2000 in mundo.vivos, "el fallback no autoriza terminar el candidato"
+    assert resultado.evidencia["terminalidad_integral"] is False
 
 
 async def test_fallback_ignora_skyrim_de_otra_instalacion(
@@ -721,6 +721,162 @@ async def test_flag_borrado_justo_antes_del_crash_no_relanza(
     assert mo2.launch_game.await_count == 1, "el flag ausente post-crash no debe relanzar"
 
 
+@pytest.mark.parametrize("lanzador", ["vivo", "desconocido", "muerto"])
+async def test_p1_spawn_sin_skyrim_exige_cierre_del_lanzador(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, lanzador: str
+) -> None:
+    config = dataclasses.replace(config, spawn_window_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.vivos.add(100)
+        mundo.lanzadores.add(100)
+        if lanzador == "desconocido":
+            raise OSError("MO2 no informó PID")
+        return {"pid": 100, "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    if lanzador != "muerto":
+        mo2.close_game.side_effect = None  # el pedido de cierre no cambia el conjunto de vivos
+    runner = _runner(config, mo2)
+
+    resultado = await _correr(runner)
+
+    assert resultado.outcome == "spawn_failed"
+    assert runner.terminalidad == ("sin_proceso" if lanzador == "muerto" else "indeterminado")
+    assert runner.terminalidad_integral is (lanzador == "muerto")
+
+
+@pytest.mark.parametrize("segundo_candidato", [False, True])
+async def test_p1_atribucion_tardia_reescanea_tras_la_muerte(
+    config: GrassCacheConfig,
+    mo2: AsyncMock,
+    mundo: _MundoProcesos,
+    monkeypatch: pytest.MonkeyPatch,
+    segundo_candidato: bool,
+) -> None:
+    config = dataclasses.replace(config, spawn_window_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.vivos.add(100)
+        return {"pid": 100, "profile": profile}
+
+    async def _close() -> None:
+        mundo.alta_juego(100, 1100)
+        if segundo_candidato:
+            mundo.alta_juego(100, 1101)
+        mundo.cerrar_lanzadores()
+
+    obtener_proceso = mundo.Process
+
+    def _proceso(pid: int) -> _ProcFake:
+        if pid == 1100:
+            mundo.vivos.discard(pid)  # muere después de enumerarlo y antes de verificarlo
+        return obtener_proceso(pid)
+
+    mo2.launch_game.side_effect = _launch
+    mo2.close_game.side_effect = _close
+    monkeypatch.setattr(mundo, "Process", _proceso)
+    runner = _runner(config, mo2)
+
+    await _correr(runner)
+
+    assert runner.terminalidad == ("vivo" if segundo_candidato else "terminado")
+    assert runner.terminalidad_integral is (not segundo_candidato)
+    assert (1101 in mundo.vivos) is segundo_candidato
+
+
+async def test_p1_skse_vivo_impide_declarar_ausencia_de_skyrim(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    config = dataclasses.replace(config, spawn_window_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100, nombre="skse64_loader.exe")
+        return {"pid": 100, "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2)
+    await _correr(runner)
+
+    assert 100 not in mundo.vivos and 1100 in mundo.vivos
+    assert runner.terminalidad == "indeterminado"
+    assert runner.terminalidad_integral is False
+
+
+async def test_p1_cancelacion_dura_drena_spawn_y_pide_cierre_del_lanzador(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    import contextlib
+
+    entra = asyncio.Event()
+    salir = asyncio.Event()
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.vivos.add(100)
+        mundo.lanzadores.add(100)
+        entra.set()
+        await salir.wait()
+        return {"pid": 100, "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2)
+    tarea = asyncio.create_task(runner.run())
+    try:
+        # Esta espera sólo acota la preparación real (incluido fsync en NTFS).
+        # El momento de cancelar sigue fijado por la barrera del spawn.
+        await asyncio.wait_for(entra.wait(), timeout=20)
+        tarea.cancel()
+        await asyncio.sleep(0)
+        assert not tarea.done()
+    finally:
+        salir.set()
+        if not tarea.done() and not tarea.cancelling():
+            tarea.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(tarea, timeout=10)
+
+    assert tarea.cancelled()
+    mo2.close_game.assert_awaited_once()
+    assert 100 not in mundo.vivos
+    assert runner.terminalidad_integral is True
+
+
+@pytest.mark.parametrize("corte", ["timeout", "cancelled"])
+async def test_p1_corte_entre_intentos_conserva_spawn_sin_atribuir(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, corte: str
+) -> None:
+    cancel = asyncio.Event()
+    llamadas = itertools.count()
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        if next(llamadas) == 0:
+            _juego_escribe_cgid(config, "celda_0.cgid")
+            mundo.alta_juego(100, 1100, vidas=1)
+            return {"pid": 100, "profile": profile}
+        mundo.vivos.add(200)
+        raise OSError("segundo lanzador sin PID devuelto")
+
+    async def _progreso(info: GrassCacheProgress) -> None:
+        if info.phase == "relaunching" and info.crash_count == 2:
+            if corte == "timeout":
+                runner._start_mono = time.monotonic() - config.max_runtime_s - 1
+            else:
+                cancel.set()
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2, on_progress=_progreso)
+
+    resultado = await _correr(runner, cancel)
+
+    assert resultado.outcome == corte
+    assert mo2.launch_game.await_count == 2
+    assert 200 in mundo.vivos
+    assert runner._intento_actual == 1
+    assert runner.lanzamiento == "solicitado_sin_atribucion"
+    assert runner.terminalidad == "indeterminado"
+    assert runner.terminalidad_integral is False
+
+
 async def test_flag_borrado_en_el_ciclo_del_stall_gana_el_exito(
     config_rebuild: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
@@ -748,13 +904,11 @@ async def test_flag_borrado_en_el_ciclo_del_stall_gana_el_exito(
     assert resultado.stalled is False
 
 
-async def test_salida_exitosa_en_spawn_window_mata_al_juego_reparentado(
+async def test_salida_en_spawn_window_con_candidato_reparentado_preserva_el_proceso(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
-    # Auditoría adversarial #287 (D7b): si NGIO borra el flag durante la
-    # ventana de spawn ANTES de que el juego fuera atribuido, la salida de
-    # éxito hace una última búsqueda y mata al juego reparentado — sin ella
-    # quedaría un SkyrimSE huérfano corriendo en modo normal.
+    # La búsqueda posterior a un flag consumido puede descubrir un proceso
+    # ajeno de la misma instalación. El resultado conserva esa incertidumbre.
     async def _launch(profile: str) -> dict[str, Any]:
         juego = _ProcFake(mundo, 5000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
         mundo.vivos.add(5000)
@@ -768,8 +922,9 @@ async def test_salida_exitosa_en_spawn_window_mata_al_juego_reparentado(
     resultado = await _correr(_runner(config, mo2))
 
     assert resultado.outcome == "completed"
-    assert resultado.success is True
-    assert 5000 not in mundo.vivos, "la última atribución debe matar al juego reparentado"
+    assert resultado.success is False
+    assert resultado.evidencia["terminalidad_integral"] is False
+    assert 5000 in mundo.vivos
 
 
 async def test_pid_reusado_por_otro_proceso_no_se_mata(
@@ -781,13 +936,10 @@ async def test_pid_reusado_por_otro_proceso_no_se_mata(
     # NO se mata — cerrar un Steam/Discord/otro Skyrim ajeno sería el bug.
     otra_instalacion = tmp_path / "steam"
     otra_instalacion.mkdir()
-    # El pid 7000 se atribuye como el juego (exe bajo game_path)...
-    juego = _ProcFake(mundo, 7000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
-    mundo.vivos.add(7000)
-    mundo.globales.append(juego)
 
     async def _launch(profile: str) -> dict[str, Any]:
-        return {"pid": 999, "status": "launched", "profile": profile}  # MO2 ya muerto
+        mundo.alta_juego(999, 7000)
+        return {"pid": 999, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
 
@@ -820,12 +972,9 @@ async def test_pid_reusado_por_el_mismo_juego_relanzado_no_se_mata(
     # SkyrimSE.exe de la MISMA instalación (el usuario relanza el juego a mano
     # entre la atribución y el kill) pasaría ese chequeo igual. Debe comparar
     # también create_time contra el capturado al atribuir.
-    juego = _ProcFake(mundo, 8000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
-    mundo.vivos.add(8000)
-    mundo.globales.append(juego)
-
     async def _launch(profile: str) -> dict[str, Any]:
-        return {"pid": 999, "status": "launched", "profile": profile}  # MO2 ya muerto
+        mundo.alta_juego(999, 8000)
+        return {"pid": 999, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
 
@@ -1263,12 +1412,15 @@ async def test_resume_restaura_el_progreso_archivado(
     async def _launch(profile: str) -> dict[str, Any]:
         visto.append(flag.read_text(encoding="utf-8"))
         mundo.alta_juego(100, 1100)
+        # El deadline pertenece a la corrida, no al costo de persistir el fence en este host.
+        runner._start_mono = time.monotonic() - cfg.max_runtime_s - 1.0
         return {"pid": 100, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
-    cfg = dataclasses.replace(config, mode="resume", backup_root=estado, max_runtime_s=0.3)
+    cfg = dataclasses.replace(config, mode="resume", backup_root=estado)
+    runner = _runner(cfg, mo2)
 
-    resultado = await _correr(_runner(cfg, mo2))
+    resultado = await _correr(runner)
 
     assert resultado.outcome == "timeout"
     assert visto and visto[0] == progreso, "NGIO debe ver el progreso restaurado, no un flag vacío"
@@ -2758,18 +2910,23 @@ async def test_h1_fail_ilegible_no_certifica(
 
 
 async def test_h3_progreso_durante_la_gracia_se_registra(
-    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """H3: la gracia suspende la DECISIÓN de stall, no el registro de progreso."""
+    from types import SimpleNamespace
+
     config = dataclasses.replace(
         config,
-        max_runtime_s=0.6,
         poll_interval_s=0.01,
         progress_poll_interval_s=0.02,
         stall_progress_s=0.4,
         stall_grace_s=60.0,  # toda la corrida cae dentro de la gracia
     )
     llamada = itertools.count()
+    reloj = _RelojFalso()
+    monkeypatch.setattr(
+        gcr_mod, "time", SimpleNamespace(monotonic=reloj.monotonic, time=time.time, strftime=time.strftime)
+    )
 
     async def _launch(profile: str) -> dict[str, Any]:
         mundo.alta_juego(100, 1100)
@@ -2779,13 +2936,25 @@ async def test_h3_progreso_durante_la_gracia_se_registra(
         if pid != 1100:
             return
         n = next(llamada)
-        if n < 6:
-            _escribir_cgid(config.overwrite_grass_dir, f"celda_{n}.cgid")
+        reloj.ahora += 0.1
+        if n == 12:
+            # El deadline lógico llega tras el muestreo, independientemente del costo de preparar el fence.
+            runner._start_mono = reloj.monotonic() - config.max_runtime_s - 1.0
 
     mo2.launch_game.side_effect = _launch
     mundo.al_chequear_pid = _avanzar
+    runner = _runner(config, mo2)
+    muestrear = runner._muestrear_progreso
 
-    resultado = await _correr(_runner(config, mo2))
+    async def _muestrear_con_avance(*, linea_base: bool) -> None:
+        if not linea_base:
+            # Simula la escritura de NGIO entre dos muestras reales del watchdog.
+            _escribir_cgid(config.overwrite_grass_dir, "celda_0.cgid")
+        await muestrear(linea_base=linea_base)
+
+    monkeypatch.setattr(runner, "_muestrear_progreso", _muestrear_con_avance)
+
+    resultado = await _correr(runner)
 
     assert resultado.outcome == "timeout", "la gracia impide cortar por stall"
     assert resultado.evidencia["progreso_observado"] is True
@@ -3068,18 +3237,19 @@ async def test_hc_cache_parcial_de_dgid_y_fail_no_es_vacio(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
     """H-C: un caché parcial compuesto por `.dgid`/`.fail` no puede reportarse como vacío."""
-    config = dataclasses.replace(config, max_runtime_s=0.5)
 
     async def _launch(profile: str) -> dict[str, Any]:
         (config.overwrite_grass_dir).mkdir(parents=True, exist_ok=True)
         (config.overwrite_grass_dir / "Tamrielx0000y0000.dgid").write_bytes(b"dgid")
         (config.overwrite_grass_dir / "Tamrielx0001y0000.fail").write_bytes(b"1\n")
         mundo.alta_juego(100, 1100)
+        runner._start_mono = time.monotonic() - config.max_runtime_s - 1.0
         return {"pid": 100, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2)
 
-    resultado = await _correr(_runner(config, mo2))
+    resultado = await _correr(runner)
 
     assert resultado.outcome == "timeout"
     assert resultado.verdict == "partial", "hay artefactos conservados: no es un caché vacío"
@@ -3307,6 +3477,7 @@ async def test_f1_adquisicion_fallida_no_lanza_ni_toca_marcadores_ajenos(
         return Adquisicion(ok=False, bloqueo="marcador ajeno", rutas=(), recursos=())
 
     monkeypatch.setattr(gcr_mod, "adquirir_fence", _rechaza)
+    mo2.launch_game.side_effect = AssertionError("se pidió el spawn sin reserva persistida")
 
     resultado = await _correr(_runner(config, mo2))
 

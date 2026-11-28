@@ -690,24 +690,19 @@ class MO2Controller:
         Separado para envolver en ``asyncio.to_thread``. Best-effort: procesos ya
         muertos o sin permiso se ignoran.
 
-        Si se pasa *expected_create_time*, se verifica la identidad del proceso
-        antes de matar: un PID reusado por el SO (tras morir el MO2 original)
-        tendría otro ``create_time`` → no se mata un proceso ajeno del usuario
-        (review Codex #302). ``None`` (create_time no capturado al lanzar) omite
-        el chequeo: el proceso casi siempre ya murió (``NoSuchProcess``).
+        Exige la identidad observada al lanzar. Si sólo quedó el número de
+        PID, Windows pudo reasignarlo a otro proceso antes del cierre.
         """
         killed: list[str] = []
+        if expected_create_time is None:
+            logger.warning("No se mata el árbol MO2 de PID=%s: identidad del lanzador no registrada.", pid)
+            return killed
         try:
             root = psutil.Process(pid)
+            if root.create_time() != expected_create_time:
+                return killed
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return killed
-
-        if expected_create_time is not None:
-            try:
-                if root.create_time() != expected_create_time:
-                    return killed  # PID reusado: NO es el proceso que lanzamos
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                return killed
 
         # Recolectar el árbol (hijos primero) antes de matar, para no perder la
         # relación padre-hijo cuando el padre muere.

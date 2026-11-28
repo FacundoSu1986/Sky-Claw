@@ -108,10 +108,16 @@ def construir_servicio_grass(
     rutas = preparar_entorno_mo2(tmp_path)
 
     profile_manager = AsyncMock()
+    profile_manager.install_root = rutas["mo2_root"]
+    profile_manager.data_root = rutas["mo2_root"]
+    profile_manager.mods_dir = rutas["mo2_root"] / "mods"
+    profile_manager.config_mod_path = rutas["mo2_root"] / "mods" / "SkyClaw-GrassCache-Config"
     profile_manager.clone_profile = "SkyClaw-GrassCache"
     profile_manager.teardown.return_value = []
 
     runner = AsyncMock()
+    runner.neutralizacion = None
+    runner.terminalidad_integral = True
     # P1: el doble modela un run CERTIFICADO (verdict + alcance). El BDD exige
     # success is True y message == ""; con la política nueva esos dos valores son la
     # CONSECUENCIA de la evidencia, así que el doble tiene que traerla.

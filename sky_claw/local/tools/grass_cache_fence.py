@@ -84,32 +84,41 @@ class FenceScope:
     """Recursos físicos que un ritual puede mutar (I1)."""
 
     game_path: pathlib.Path
-    overwrite_grass_dir: pathlib.Path
+    overwrite_grass_dir: pathlib.Path | None
     mo2_root: pathlib.Path | None = None
+    otras_rutas_mo2: tuple[pathlib.Path, ...] = ()
 
     @classmethod
-    def desde_config(cls, *, game_path: pathlib.Path, overwrite_grass_dir: pathlib.Path) -> FenceScope:
-        """Scope derivado de los recursos REALES del ritual.
-
-        El perfil temporal y el mod de configuración viven bajo la raíz MO2, que no está en el DTO:
-        se deriva de ``<mo2>/overwrite/Grass`` (dos niveles arriba) sólo cuando la estructura es la
-        esperada. Si no lo es, el scope cubre juego + caché y la ausencia del recurso MO2 se declara
-        (no se inventa una ruta).
-        """
+    def desde_config(
+        cls,
+        *,
+        game_path: pathlib.Path,
+        overwrite_grass_dir: pathlib.Path,
+        rutas_mo2: tuple[pathlib.Path, ...] = (),
+    ) -> FenceScope:
+        """Fija las rutas físicas y conserva la clave MO2 del esquema anterior."""
         mo2_root: pathlib.Path | None = None
         if overwrite_grass_dir.parent.name.lower() == "overwrite":
-            mo2_root = overwrite_grass_dir.parent.parent
-        return cls(game_path=game_path, overwrite_grass_dir=overwrite_grass_dir, mo2_root=mo2_root)
+            mo2_root = overwrite_grass_dir.parent.parent.resolve()
+        return cls(
+            game_path=game_path.resolve(),
+            overwrite_grass_dir=overwrite_grass_dir.resolve(),
+            mo2_root=mo2_root,
+            otras_rutas_mo2=tuple(ruta.resolve() for ruta in rutas_mo2),
+        )
 
     def recursos(self) -> tuple[tuple[str, str], ...]:
         """``(resource_id, valor_físico)`` ordenados — el orden es el de adquisición."""
         pares: list[tuple[str, str]] = [
             (f"{RECURSO_JUEGO}:{_huella(self.game_path)}", str(self.game_path.resolve()).lower()),
-            (f"{RECURSO_CACHE}:{_huella(self.overwrite_grass_dir)}", str(self.overwrite_grass_dir.resolve()).lower()),
         ]
-        if self.mo2_root is not None:
-            pares.append((f"{RECURSO_MO2}:{_huella(self.mo2_root)}", str(self.mo2_root.resolve()).lower()))
-        return tuple(sorted(pares))
+        if self.overwrite_grass_dir is not None:
+            cache = self.overwrite_grass_dir.resolve()
+            pares.append((f"{RECURSO_CACHE}:{_huella(cache)}", str(cache).lower()))
+        for ruta in (self.mo2_root, *self.otras_rutas_mo2):
+            if ruta is not None:
+                pares.append((f"{RECURSO_MO2}:{_huella(ruta)}", str(ruta.resolve()).lower()))
+        return tuple(sorted(set(pares)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +155,11 @@ def ruta_de_recurso(raiz_estado: pathlib.Path, resource_id: str) -> pathlib.Path
     """Ruta del marcador de UN recurso (identidad física estable)."""
     tipo, _, huella = resource_id.partition(":")
     return raiz_estado / FENCE_DIR / f"fence_{tipo}_{huella}.json"
+
+
+def ruta_fence_juego(raiz_estado: pathlib.Path, game_path: pathlib.Path) -> pathlib.Path:
+    """Ruta compartida con el reconciliador del flag de la instalación."""
+    return ruta_de_recurso(raiz_estado, f"{RECURSO_JUEGO}:{_huella(game_path)}")
 
 
 def ruta_fence(
@@ -204,10 +218,14 @@ def _crear_exclusivo(ruta: pathlib.Path, fence: FenceProceso) -> None:
     ruta.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(ruta), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     try:
-        os.write(fd, _payload(fence))
+        carga = _payload(fence)
+        if os.write(fd, carga) != len(carga):
+            raise OSError(f"Escritura incompleta del marcador {ruta}")
         os.fsync(fd)
     finally:
         os.close(fd)
+    if leer_fence(ruta) != fence:
+        raise OSError(f"No se pudo verificar el marcador persistido {ruta}")
 
 
 def _actualizar_propio(ruta: pathlib.Path, fence: FenceProceso) -> bool:
@@ -273,7 +291,7 @@ def adquirir_fence(
             continue
         except FileExistsError:
             pass
-        except OSError as exc:
+        except (OSError, FenceCorruptoError) as exc:
             _compensar(creados, run_id)
             return Adquisicion(
                 ok=False,
@@ -300,7 +318,7 @@ def adquirir_fence(
                 _crear_exclusivo(ruta, fence)
                 creados.append((ruta, resource_id))
                 continue
-            except OSError as exc:
+            except (OSError, FenceCorruptoError) as exc:
                 _compensar(creados, run_id)
                 return Adquisicion(
                     ok=False,
@@ -364,7 +382,9 @@ def _compensar(creados: list[tuple[pathlib.Path, str]], run_id: str) -> None:
         except FenceCorruptoError:
             logger.warning("Compensación: %s ilegible, se conserva.", ruta)
             continue
-        if actual is not None and actual.run_id != run_id:
+        if actual is None:
+            continue
+        if actual.run_id != run_id:
             logger.warning("Compensación: %s es de otra corrida, no se toca.", ruta)
             continue
         with contextlib.suppress(OSError):
@@ -401,6 +421,18 @@ def bloqueo_por_fence_scope(raiz_estado: pathlib.Path, scope: FenceScope) -> str
             "registrado NO alcanza como prueba."
         )
     return None
+
+
+def exigir_fence_propio(raiz_estado: pathlib.Path, scope: FenceScope, run_id: str) -> None:
+    """Exige todos los marcadores persistidos y propios antes de mutar."""
+    for resource_id, _ in scope.recursos():
+        ruta = ruta_de_recurso(raiz_estado, resource_id)
+        try:
+            marca = leer_fence(ruta)
+        except FenceCorruptoError as exc:
+            raise FenceAdquisicionError(str(exc)) from exc
+        if marca is None or marca.run_id != run_id or marca.recurso != resource_id:
+            raise FenceAdquisicionError(f"El marcador {ruta} no acredita la reserva de esta corrida.")
 
 
 def liberar_fence_scope(

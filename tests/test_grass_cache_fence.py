@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import pathlib
+from typing import Any
 
 import psutil
 import pytest
@@ -41,6 +43,49 @@ def _adquirir(tmp_path: pathlib.Path, scope: FenceScope, run_id: str = "run-1", 
         modo="new",
         creado="2026-11-26T00:00:00",
     )
+
+
+def _competir_por_fence(raiz: pathlib.Path, scope: FenceScope, run_id: str, barrera: Any, resultados: Any) -> None:
+    barrera.wait(timeout=20)
+    resultados.put((run_id, _adquirir(raiz, scope, run_id=run_id).ok))
+
+
+@pytest.mark.parametrize("recurso", ["cache", "mods"])
+def test_p1_un_solo_ganador_entre_dos_procesos_con_un_recurso_compartido(tmp_path: pathlib.Path, recurso: str) -> None:
+    context = multiprocessing.get_context("spawn")
+    barrera = context.Barrier(2)
+    resultados = context.Queue()
+    scopes = {
+        nombre: FenceScope.desde_config(
+            game_path=tmp_path / nombre / "game",
+            overwrite_grass_dir=tmp_path / ("compartido" if recurso == "cache" else nombre) / "grass",
+            rutas_mo2=(tmp_path / ("compartido" if recurso == "mods" else nombre) / "mods",),
+        )
+        for nombre in ("a", "b")
+    }
+    procesos = [
+        context.Process(target=_competir_por_fence, args=(tmp_path, scope, nombre, barrera, resultados))
+        for nombre, scope in scopes.items()
+    ]
+    try:
+        for proceso in procesos:
+            proceso.start()
+        respuestas = dict(resultados.get(timeout=25) for _ in procesos)
+        for proceso in procesos:
+            proceso.join(timeout=5)
+            assert proceso.exitcode == 0
+        ganadores = [nombre for nombre, ok in respuestas.items() if ok]
+        assert len(ganadores) == 1
+        ganador = ganadores[0]
+        marcadores = {ruta.name: leer_fence(ruta) for ruta in (tmp_path / "estado" / "fence").glob("*.json")}
+        assert len(marcadores) == len(scopes[ganador].recursos())
+        assert all(marca is not None and marca.run_id == ganador for marca in marcadores.values())
+    finally:
+        for proceso in procesos:
+            if proceso.is_alive():
+                proceso.terminate()
+                proceso.join(timeout=5)
+        resultados.close()
 
 
 def test_scope_cubre_juego_cache_y_mo2(tmp_path: pathlib.Path) -> None:
