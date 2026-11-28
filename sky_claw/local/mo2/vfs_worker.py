@@ -455,10 +455,14 @@ def _loot_failure_execution(
     kind: str,
     message: str,
     outputs: tuple[pathlib.Path, ...],
+    terminality_unknown: bool = False,
 ) -> VfsToolExecution:
     """PR-2: fallo tipado de LOOT sin ``LOOTResult`` (ver ``LOOT_FAILURE_KINDS``)."""
     if kind not in LOOT_FAILURE_KINDS:
         raise ValueError(f"loot_failure_kind no permitido: {kind!r}")
+    tool_result: dict[str, JsonValue] = {"loot_failure_kind": kind}
+    if terminality_unknown:
+        tool_result["terminality_unknown"] = True
     return VfsToolExecution(
         success=False,
         message=message,
@@ -466,7 +470,7 @@ def _loot_failure_execution(
         stdout="",
         stderr=message,
         outputs=outputs,
-        tool_result={"loot_failure_kind": kind},
+        tool_result=tool_result,
     )
 
 
@@ -1098,10 +1102,12 @@ async def _loot_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     except LOOTTimeoutError as exc:
         # PR-2: tipado explícito en vez de caer al `_failure` genérico: el daemon
         # re-lanza LOOTTimeoutError y el servicio reporta TIMEOUT igual que en
-        # el camino directo. LOOT ya fue matado y reapeado por el runner, pero
-        # pudo haber mutado antes de colgarse → los targets siguen declarados.
+        # el camino directo. El runner informa si observó la salida.
         return _loot_failure_execution(
-            kind=LOOT_FAILURE_KIND_TIMEOUT, message=str(exc), outputs=manifest.job.mutation_targets
+            kind=LOOT_FAILURE_KIND_TIMEOUT,
+            message=str(exc),
+            outputs=manifest.job.mutation_targets,
+            terminality_unknown=exc.terminality_unknown,
         )
     except LOOTPreconditionError as exc:
         # PR-2: versión no atestiguable, settings o testigo no preparables → LOOT NO se lanzó.

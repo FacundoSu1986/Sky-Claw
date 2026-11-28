@@ -41,11 +41,13 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
+from sky_claw.app.db.load_order_coordination import LOAD_ORDER_RESOURCE_ID, LoadOrderCoordination
 from sky_claw.app.db.locks import (
     DistributedLockManager,
     LockAcquisitionError,
     SnapshotTransactionLock,
 )
+from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
 from sky_claw.local.loot.binary_version import LootBinaryVersionError, read_loot_binary_version
 from sky_claw.local.loot.cli import (
     DEFAULT_LOOT_INTERNAL_GAME_ID,
@@ -108,7 +110,6 @@ class LootRunnerProtocol(Protocol):
 #: Shared lock resource id for the Skyrim load order (``plugins.txt`` /
 #: ``loadorder.txt``). Used by this service AND the dry-run preview chain so a
 #: real sort and a preview serialize on the load order instead of racing.
-LOAD_ORDER_RESOURCE_ID = "load-order"
 
 #: Default LOOT timeout in seconds. Preserves the prior ``run_loot`` allowance
 #: (120s) rather than ``LOOTRunner``'s 60s default, so a slow masterlist update
@@ -495,7 +496,7 @@ class LootSortingService:
     def __init__(
         self,
         *,
-        lock_manager: DistributedLockManager,
+        lock_manager: DistributedLockManager | None = None,
         snapshot_manager: FileSnapshotManager,
         path_resolver: PathResolutionService | None = None,
         path_validator: PathValidator | None = None,
@@ -511,7 +512,6 @@ class LootSortingService:
         require_vfs: bool = False,
         masterlist_fetcher: MasterlistFetcher | None = None,
     ) -> None:
-        self._lock_manager = lock_manager
         # PR-B: egress del daemon para proveer masterlist/prelude (updateMasterlist=false).
         # None = superficie sin red cableada: sólo vale una copia previa vigente.
         self._masterlist_fetcher = masterlist_fetcher
@@ -1026,10 +1026,9 @@ class LootSortingService:
         # REAL del rollback (tx.rollback_completed) — un restore fallido en la
         # ruta de excepción solo se loguea, así que bool(target_files) mentiría
         # (review Codex PR #238).
-        tx = SnapshotTransactionLock(
-            lock_manager=self._lock_manager,
+        coordinacion = LoadOrderCoordination()
+        tx = coordinacion.transaccion(
             snapshot_manager=self._snapshot_manager,
-            resource_id=self.RESOURCE_ID,
             agent_id=self.AGENT_ID,
             target_files=target_files,
             metadata={
@@ -1047,7 +1046,8 @@ class LootSortingService:
         # (mark_transaction_rolled_back no valida el estado) — review Codex #249.
         journal_committed = False
         try:
-            async with tx:
+            async with coordinacion, tx:
+                tx.acreditar_cierre()
                 # PRECONDICIONES ANTES DE MUTAR (review adversarial #495 ronda 3):
                 # toda incertidumbre conocida antes de ejecutar LOOT debe bloquear
                 # ANTES — correr LOOT igual dejaría una mutación sin red (cero
@@ -1132,7 +1132,18 @@ class LootSortingService:
                 if self._journal is not None:
                     journal_tx_id = await self._emit_action_manifest(tx, target_files, loot_version)
                 inicio_corrida = time.time()
-                result = await runner.sort(update_masterlist=update_masterlist)
+                await tx.assert_owned()
+                tx.iniciar_mutacion()
+                try:
+                    result = await runner.sort(update_masterlist=update_masterlist)
+                except (Exception, asyncio.CancelledError) as exc:
+                    terminalidad = exception_confirms_terminality(exc) or isinstance(
+                        exc, (LOOTNotFoundError, LOOTPreconditionError, LOOTTimeoutError, LOOTWorkerProtocolError)
+                    )
+                    if terminalidad and not exception_forbids_rollback(exc):
+                        tx.acreditar_cierre()
+                    raise
+                tx.acreditar_cierre()
                 # A4: sólo con testigo fresco el log es de ESTA corrida.
                 testigo = result.execution_witness
                 if loot_data_path is not None and testigo is not None and testigo.fresh:

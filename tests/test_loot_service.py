@@ -135,11 +135,18 @@ async def test_holds_load_order_lock_during_sort(
     tmp_path: pathlib.Path,
 ) -> None:
     """While LOOT sorts, the shared load-order lock is held by this service."""
-    seen: dict[str, object] = {}
+    import contextlib
+    import sqlite3
+
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
+    vistos: list[tuple[str]] = []
     resolver, plugins = _preparar_load_order(tmp_path)
 
     async def on_sort(**_kwargs: object) -> LOOTResult:
-        seen["info"] = await lock_manager.get_lock_info(LOAD_ORDER_RESOURCE_ID)
+        ruta_db = LoadOrderCoordination().db_path
+        with contextlib.closing(sqlite3.connect(ruta_db)) as conexion:
+            vistos.extend(conexion.execute("SELECT agent FROM load_order_reservation").fetchall())
         for archivo in (plugins, plugins.with_name("loadorder.txt")):
             archivo.write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
         return LOOTResult(return_code=0, sorted_plugins=["Skyrim.esm"])
@@ -150,27 +157,31 @@ async def test_holds_load_order_lock_during_sort(
 
     await svc.sort_load_order()
 
-    info = seen["info"]
-    assert info is not None
-    assert info.agent_id == LootSortingService.AGENT_ID  # type: ignore[attr-defined]
-    # Lock released once the transaction context exits.
-    assert await lock_manager.get_lock_info(LOAD_ORDER_RESOURCE_ID) is None
+    assert vistos == [(LootSortingService.AGENT_ID,)]
+    async with (
+        LoadOrderCoordination() as coord,
+        coord.transaccion(agent_id="siguiente", snapshot_manager=snapshot_manager) as tx,
+    ):
+        tx.acreditar_cierre()
 
 
 @pytest.mark.asyncio
 async def test_serializes_when_load_order_lock_already_held(
     lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager
 ) -> None:
-    """A competing holder of the load-order lock blocks the sort (serialization)."""
-    await lock_manager.acquire_lock(LOAD_ORDER_RESOURCE_ID, "other-runner", ttl=30.0)
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
     runner = _runner_returning()
     svc = _make_service(lock_manager, snapshot_manager, runner)
-
-    result = await svc.sort_load_order()
-
-    assert result["success"] is False
-    assert "lock" in result["logs"].lower()
-    runner.sort.assert_not_awaited()  # never ran — lock could not be acquired
+    async with (
+        LoadOrderCoordination() as coord,
+        coord.transaccion(agent_id="otro-ritual", snapshot_manager=snapshot_manager) as tx,
+    ):
+        result = await svc.sort_load_order()
+        assert result["success"] is False
+        assert "reserva" in result["message"].lower()
+        runner.sort.assert_not_awaited()
+        tx.acreditar_cierre()
 
 
 @pytest.mark.asyncio
@@ -969,8 +980,8 @@ async def test_post_run_corre_dentro_del_lock_del_load_order(
     load order antes de la lectura post-run y el reporte quedaría atribuido a
     este sort. El spy intenta tomar el MISMO lock durante la validación: debe
     fallar (el sort todavía lo tiene)."""
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
     from sky_claw.app.db.locks import LockAcquisitionError
-    from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
 
     resolver, plugins = _preparar_load_order(tmp_path)
     runner = _runner_exitoso_atribuible()
@@ -980,9 +991,12 @@ async def test_post_run_corre_dentro_del_lock_del_load_order(
 
     async def _spy(self: LootSortingService) -> None:
         try:
-            info = await lock_manager.acquire_lock(LOAD_ORDER_RESOURCE_ID, agent_id="spy-post-run", ttl=1.0)
-            await lock_manager.release_lock(info.resource_id, info.agent_id, acquired_at=info.acquired_at)
-            lock_tomado_durante_post_run.append(False)  # se pudo tomar → estábamos FUERA
+            async with (
+                LoadOrderCoordination() as coord,
+                coord.transaccion(agent_id="spy-post-run", snapshot_manager=snapshot_manager) as tx,
+            ):
+                tx.acreditar_cierre()
+            lock_tomado_durante_post_run.append(False)
         except LockAcquisitionError:
             lock_tomado_durante_post_run.append(True)  # tomado → validamos ADENTRO
         return None

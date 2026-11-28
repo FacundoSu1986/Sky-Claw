@@ -36,6 +36,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
 from sky_claw.app.core.windows_interop import translate_path_if_wsl
+from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
 from sky_claw.local.loot.binary_version import LootBinaryVersionError, read_loot_binary_version
 from sky_claw.local.loot.execution_witness import (
     ArmedExecutionWitness,
@@ -164,6 +165,7 @@ class LOOTTimeoutError(RuntimeError):
     def __init__(self, timeout: int) -> None:
         super().__init__(f"LOOT timed out after {timeout}s")
         self.timeout = timeout
+        self.terminality_unknown = False
 
 
 #: PR-2: nombres tipados con los que el worker USVFS transporta las dos
@@ -392,6 +394,7 @@ class LOOTRunner:
 
         proc: asyncio.subprocess.Process | None = None
         completed = False
+        fallo: BaseException | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
@@ -407,7 +410,14 @@ class LOOTRunner:
         except FileNotFoundError:
             raise LOOTNotFoundError(f"LOOT executable not found at {loot_path}") from None
         except (AsyncTimeoutError, TimeoutError):
-            raise LOOTTimeoutError(self._config.timeout) from None
+            timeout_error = LOOTTimeoutError(self._config.timeout)
+            # Sólo reap confirmado permite que el daemon dé por terminada la escritura.
+            timeout_error.terminality_unknown = True
+            fallo = timeout_error
+            raise timeout_error from None
+        except (Exception, asyncio.CancelledError) as exc:
+            fallo = exc
+            raise
         finally:
             if proc is not None and not completed:
                 # Bajo WSL2 proc.pid es el PID Linux de interop: nunca usar taskkill.
@@ -437,6 +447,10 @@ class LOOTRunner:
                         exc_info=True,
                     )
                 else:
+                    if reaped and fallo is not None:
+                        if isinstance(fallo, LOOTTimeoutError):
+                            fallo.terminality_unknown = False
+                        mark_confirmed_terminality(fallo)
                     if not reaped:
                         logger.warning(
                             "LOOT cleanup: proc.wait() no terminó dentro de 3.0s; "

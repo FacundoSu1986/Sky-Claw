@@ -945,7 +945,7 @@ class VfsExecutionBroker:
 
                         mark_unknown_terminality(err, teardown_error=td_err)
                     raise err from exc
-                except asyncio.CancelledError:
+                except asyncio.CancelledError as exc:
                     td_err = None
                     try:
                         await self._send_cancel(job.job_id)
@@ -958,6 +958,9 @@ class VfsExecutionBroker:
                         mark_unknown_terminality(canc, teardown_error=td_err)
                         canc.__cause__ = td_err
                         raise canc from td_err
+                    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+                    mark_confirmed_terminality(exc)
                     raise
                 except Exception as exc:
                     # Un resultado inválido o un fallo de lifecycle tampoco
@@ -971,6 +974,10 @@ class VfsExecutionBroker:
                         from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 
                         mark_unknown_terminality(exc, teardown_error=td_err)
+                    else:
+                        from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+                        mark_confirmed_terminality(exc)
                     raise
             finally:
                 await self._limpiar_registro(job.job_id, manifest_path, result_future)
