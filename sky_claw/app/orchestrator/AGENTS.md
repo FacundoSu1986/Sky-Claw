@@ -31,3 +31,22 @@ canónico y aplican a `tool_strategies/`.
 Cubrir dispatcher, middleware, supervisor y cancelación con tests focalizados.
 Para reglas del dominio o ejecución real, aplicar además el SOP y el rig real.
 Las convenciones raíz están en [`../../../AGENTS.md`](../../../AGENTS.md).
+
+## Preservación de decisiones arquitectónicas
+
+Antes de modificar el Supervisor, dispatcher, middleware, lifecycle, locks,
+journal o rollback, consultar
+[`../../../docs/architecture/orchestrator_evolution.md`](../../../docs/architecture/orchestrator_evolution.md)
+e identificar los PRs, ADRs e invariantes afectados. Contrastar su vigencia con
+los callers productivos y los tests del árbol actual. No reintroducir
+arquitecturas retiradas deliberadamente ni revertir garantías históricas sin
+una decisión explícita del propietario. Enumerar las superficies y consumidores
+del recurso afectado. Distinguir defecto confirmado, decisión vigente,
+hipótesis y deuda aceptada. Ante contradicciones, aplicar
+[`../../../docs/documentation/source_of_truth.md`](../../../docs/documentation/source_of_truth.md)
+y registrar `DOCUMENTATION_DRIFT`.
+
+La reconstrucción histórica aporta contexto; no sustituye los `AGENTS.md`
+aplicables, ADRs aceptados ni la evidencia ejecutable. El DAG y las reglas
+operativas de modding siguen siendo responsabilidad del SOP canónico
+[`../../local/AGENTS.md`](../../local/AGENTS.md).
