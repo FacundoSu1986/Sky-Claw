@@ -52,14 +52,16 @@ from sky_claw.app.db.journal_contracts import (
     TEARDOWN_INCOMPLETE_KIND,
     is_flight_report_committed,
 )
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.db.locks import (
     LockAcquisitionError,
-    LockLeaseLostError,
+    LockError,
     LockReleaseError,
     SnapshotTransactionLock,
     adquirir_lease_definitiva,
     liberar_lease_definitiva,
 )
+from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.security.links import path_present
 from sky_claw.config import SystemPaths
 from sky_claw.local.tools.grass_cache_fence import (
@@ -88,7 +90,6 @@ from sky_claw.local.tools.grass_cache_verdict import (
     VeredictoCache,
     invalidar_certificacion,
 )
-from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
 from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
 if TYPE_CHECKING:
@@ -98,7 +99,6 @@ if TYPE_CHECKING:
     from sky_claw.app.core.event_bus import CoreEventBus
     from sky_claw.app.db.journal import OperationJournal
     from sky_claw.app.db.locks import DistributedLockManager
-    from sky_claw.app.db.snapshots import FileSnapshotManager
     from sky_claw.local.mo2.grass_profile import GrassProfileManager
     from sky_claw.local.mo2.vfs import MO2Controller
     from sky_claw.local.xedit.runner import XEditRunner
@@ -114,6 +114,13 @@ _RECONCILE_AGENT_ID = "precache-flag-reconciler"
 #: TTL corto: el lock solo cubre un exists()+unlink(). Si el proceso muere con él
 #: tomado, expira solo (el TTL se auto-recupera; no wedgea el próximo ritual).
 _RECONCILE_TTL_SECONDS = 30.0
+
+
+def _retirar_fence_propio(estado: pathlib.Path, scope: FenceScope, run_id: str) -> None:
+    liberacion = liberar_fence_scope(estado, scope, run_id=run_id, autorizado=True)
+    if not liberacion.ok:
+        detalle = ", ".join((*liberacion.conservados, *liberacion.fallos))
+        raise FenceAdquisicionError(f"No se pudo liberar el fence propio: {detalle}")
 
 
 async def reconcile_orphan_precache_flag(
@@ -183,51 +190,58 @@ async def reconcile_orphan_precache_flag(
             and not actual.is_expired
         )
 
-    async def _reconciliar() -> bool:
-        if not await _lease_vigente():
-            return False
-        # La reserva del juego es la misma que reclama el servicio. Un lease
-        # vencido durante unlink no puede dejar entrar a un nuevo precache.
-        reserva = await asyncio.to_thread(
-            adquirir_fence,
-            estado,
-            scope,
-            run_id=run_id,
-            intento=0,
-            lanzamiento="no_intentado",
-            pid=None,
-            create_time=None,
-            modo="reconciliar_flag",
-            creado=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        )
-        if not reserva.ok:
-            logger.warning("Se conserva el flag por un fence activo o indeterminado: %s", reserva.bloqueo)
-            return False
+    def _barrer() -> bool:
         try:
-            if not await _lease_vigente():
-                return False
-            await asyncio.to_thread(flag.unlink)
+            flag.unlink()
             return True
         except FileNotFoundError:
             return False
-        except OSError:
-            logger.warning("No se pudo borrar el PrecacheGrass.txt huérfano en %s", flag, exc_info=True)
-            return False
-        finally:
-            if await _lease_vigente():
-                liberacion = await asyncio.to_thread(liberar_fence_scope, estado, scope, run_id=run_id, autorizado=True)
-                if not liberacion.ok:
-                    logger.warning("No se pudo liberar el fence del reconciliador: %s", liberacion)
 
     try:
-        removed = await esperar_terminar(_reconciliar(), descripcion="reconciliar_flag")
-        if removed:
-            logger.info(
-                "PrecacheGrass.txt huérfano barrido de %s (sin ritual de grass activo): "
-                "evita que el juego arranque en modo precache tras una muerte dura previa.",
-                game_path,
+        async with (
+            LoadOrderCoordination() as autoridad,
+            autoridad.transaccion(
+                agent_id=_RECONCILE_AGENT_ID,
+                snapshot_manager=FileSnapshotManager(autoridad.db_path.parent),
+            ) as lo_tx,
+        ):
+            lo_tx.acreditar_cierre()
+            if not await _lease_vigente():
+                return False
+            await lo_tx.assert_owned()
+            lo_tx.iniciar_mutacion()
+            reserva = await lo_tx.drenar_mutacion(
+                asyncio.to_thread(
+                    adquirir_fence,
+                    estado,
+                    scope,
+                    run_id=run_id,
+                    intento=0,
+                    lanzamiento="no_intentado",
+                    pid=None,
+                    create_time=None,
+                    modo="reconciliar_flag",
+                    creado=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                )
             )
+            if not reserva.ok:
+                raise FenceAdquisicionError(reserva.bloqueo or "No se pudo reservar el fence del reconciliador")
+            if not await _lease_vigente():
+                return False
+            await lo_tx.assert_owned()
+            removed = await lo_tx.drenar_mutacion(asyncio.to_thread(_barrer))
+            if not await _lease_vigente():
+                return False
+            await lo_tx.retirar_fence(lambda: _retirar_fence_propio(estado, scope, run_id))
+            if not await _lease_vigente():
+                return False
+            lo_tx.acreditar_cierre()
+        if removed:
+            logger.info("PrecacheGrass.txt huérfano barrido de %s bajo admisión durable", game_path)
         return removed
+    except (LockError, FenceAdquisicionError, OSError):
+        logger.warning("Se conserva el estado del reconciliador sin cierre acreditado", exc_info=True)
+        return False
     finally:
         try:
             await liberar_lease_definitiva(
@@ -490,13 +504,13 @@ class GrassCacheService:
         # (review Codex #291). Orden de adquisición fijo (grass-cache →
         # load-order); nadie toma load-order → grass-cache, así que no hay
         # deadlock. LOOT queda bloqueado mientras dura el ritual — es correcto.
-        lo_tx = self._lock_factory(
-            lock_manager=self._lock_manager,
+        autoridad = LoadOrderCoordination()
+        lo_tx = autoridad.transaccion(
             snapshot_manager=self._snapshot_manager,
-            resource_id=LOAD_ORDER_RESOURCE_ID,
             agent_id=self.AGENT_ID,
             metadata={"source": "grass_cache"},
         )
+        config = dataclasses.replace(config, reserva_operacional=lo_tx)
         journal_tx: int | None = None
         run_result: GrassCacheRunResult | None = None
         error_msg: str | None = None
@@ -508,18 +522,25 @@ class GrassCacheService:
             await lo_tx.assert_owned(verify_db=True)
 
         async def _exigir_reserva() -> None:
-            await asyncio.to_thread(exigir_fence_propio, estado, scope, run_id)
+            await lo_tx.drenar_mutacion(asyncio.to_thread(exigir_fence_propio, estado, scope, run_id))
             await _exigir_leases()
 
         async def _publicar_interrupcion() -> None:
             if iniciado:
                 await self._publish(
                     "pipeline.grass_cache.completed",
-                    {"success": False, "outcome": "cancelled", "duration_seconds": time.monotonic() - inicio},
+                    {
+                        "success": False,
+                        "outcome": "cancelled",
+                        "duration_seconds": time.monotonic() - inicio,
+                        "reserva_load_order_pendiente": not lo_tx.reserva_liberada,
+                        "io_load_order_indeterminada": lo_tx.io_indeterminada,
+                    },
                 )
 
         try:
-            async with tx, lo_tx:
+            async with tx, autoridad, lo_tx:
+                lo_tx.acreditar_cierre()
                 await _exigir_leases()
                 bloqueo = await asyncio.to_thread(bloqueo_por_fence_scope, estado, scope)
                 if bloqueo is not None:
@@ -553,15 +574,16 @@ class GrassCacheService:
                     clone_creado = True
 
                 try:
-                    adquirida = await esperar_terminar(_reservar(), descripcion="reservar_fence")
+                    lo_tx.iniciar_mutacion()
+                    adquirida = await lo_tx.drenar_mutacion(_reservar())
                     if not adquirida.ok:
                         logger.error("No se adquirió el fence: %s", adquirida.bloqueo, extra={"pipeline_stage": 8})
-                        return self._error(adquirida.bloqueo or "No se pudo reservar el fence de grass.", inicio)
+                        raise FenceAdquisicionError(adquirida.bloqueo or "No se pudo reservar el fence de grass.")
                     await _exigir_reserva()
                     if await asyncio.to_thread(path_present, pm.config_mod_path):
                         raise GrassCacheServiceError(f"Ya existe el mod temporal {pm.config_mod_path}; se conserva.")
                     await _exigir_reserva()
-                    await esperar_terminar(
+                    await lo_tx.drenar_mutacion(
                         asyncio.to_thread(
                             preparar_arranque,
                             modo=config.mode,
@@ -572,7 +594,7 @@ class GrassCacheService:
                             ack_usvfs_no_verificado=config.ack_usvfs_no_verificado,
                             perfil=config.perfil_de_progreso,
                         ),
-                        descripcion="preparar_arranque",
+                        plazo=900.0,
                     )
                     if self._journal is not None:
                         journal_tx = await self._journal.begin_transaction(
@@ -585,15 +607,12 @@ class GrassCacheService:
                     )
                     await _exigir_reserva()
                     clone_iniciado = True
-                    await esperar_terminar(_crear_clon(), descripcion="clonar_perfil_grass")
+                    await lo_tx.drenar_mutacion(_crear_clon())
                     await _exigir_reserva()
-                    await esperar_terminar(pm.build_config_mod(params.worldspaces), descripcion="configurar_grass")
+                    await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
                     if params.conflicting_mods:
                         await _exigir_reserva()
-                        await esperar_terminar(
-                            pm.disable_conflicting_mods(params.conflicting_mods),
-                            descripcion="desactivar_conflictos_grass",
-                        )
+                        await lo_tx.drenar_mutacion(pm.disable_conflicting_mods(params.conflicting_mods))
                     runner = self._runner_factory(
                         config, mo2, on_progress=self._make_progress_publisher(), exigir_reserva=_exigir_reserva
                     )
@@ -610,6 +629,8 @@ class GrassCacheService:
                             run_result is not None
                             and (run_result.flag_residual or run_result.flag_alternativo_residual)
                         )
+                        if lo_tx.io_indeterminada:
+                            sin_verificar = sin_verificar or "io_indeterminada"
                         if sin_verificar is not None:
                             if run_result is not None and run_result.success:
                                 error_msg = f"Terminalidad integral sin demostrar ({sin_verificar})."
@@ -627,22 +648,13 @@ class GrassCacheService:
                             try:
                                 await _exigir_reserva()
                                 if clone_creado:
-                                    teardown_failures = await esperar_terminar(
-                                        self._teardown_best_effort(), descripcion="teardown_grass"
-                                    )
+                                    teardown_failures = await lo_tx.drenar_mutacion(self._teardown_best_effort())
                                 if not teardown_failures:
                                     await _exigir_reserva()
-                                    liberacion = await esperar_terminar(
-                                        asyncio.to_thread(
-                                            liberar_fence_scope, estado, scope, run_id=run_id, autorizado=True
-                                        ),
-                                        descripcion="liberar_fence_grass",
-                                    )
-                                    if not liberacion.ok:
-                                        error_msg = "No se pudo liberar el fence propio."
-                                        teardown_failures = [*liberacion.conservados, *liberacion.fallos]
+                                    await lo_tx.retirar_fence(lambda: _retirar_fence_propio(estado, scope, run_id))
                                     await _exigir_leases()
-                            except (LockLeaseLostError, FenceAdquisicionError) as exc:
+                                    lo_tx.acreditar_cierre()
+                            except (LockError, FenceAdquisicionError) as exc:
                                 error_msg = f"Se perdió la exclusión del ritual: {exc}"
                                 teardown_failures.append(f"fence conservado: {exc}")
         except LockAcquisitionError as exc:
@@ -664,7 +676,12 @@ class GrassCacheService:
             # desnudo, prohibido por coding_conventions §3) para no interceptar
             # excepciones interpreter-level inesperadas como GeneratorExit o
             # BaseExceptionGroup. Cierre best-effort ANTES de propagar (§1.3).
-            await self._journal_close(journal_tx, exito=False)
+            if lo_tx.reserva_liberada:
+                await self._journal_close(journal_tx, exito=False)
+            else:
+                await self._journalizar_teardown_incompleto(
+                    journal_tx, ["Reserva load-order pendiente tras interrupción"]
+                )
             await _publicar_interrupcion()
             raise
 
@@ -704,6 +721,8 @@ class GrassCacheService:
         if isinstance(resultado.get("evidencia"), dict):
             resultado["evidencia"] = {**resultado["evidencia"], "exito_operacional": exito}
         resultado["success"] = exito
+        resultado["reserva_load_order_pendiente"] = not lo_tx.reserva_liberada
+        resultado["io_load_order_indeterminada"] = lo_tx.io_indeterminada
         if run_result is not None and run_result.certificado and (not exito or teardown_failures):
             self._invalidar_certificacion(
                 resultado,
@@ -726,13 +745,15 @@ class GrassCacheService:
             await self._journalizar_teardown_incompleto(journal_tx, teardown_failures)
             # H6: se journaliza el veredicto RECONCILIADO, no el del runner.
             await self._journalizar_veredicto(journal_tx, resultado)
-            await self._journal_close(journal_tx, exito=exito)
+            if lo_tx.reserva_liberada:
+                await self._journal_close(journal_tx, exito=exito)
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             # Auditoría hostil (V-1): este cierre corre DESPUÉS de soltar los
             # locks, fuera del except de cancelación de arriba — sin este
             # reintento, una cancelación exacta durante el commit dejaría la
             # TX sin ningún intento de cierre.
-            await self._journal_rollback_si_sigue_pendiente(journal_tx)
+            if lo_tx.reserva_liberada:
+                await self._journal_rollback_si_sigue_pendiente(journal_tx)
             await _publicar_interrupcion()
             raise
         if iniciado:
@@ -746,6 +767,8 @@ class GrassCacheService:
                         "verdict": resultado.get("verdict"),
                         "certificado": resultado.get("certificado"),
                         "alcance_certificado": resultado.get("alcance_certificado"),
+                        "reserva_load_order_pendiente": resultado["reserva_load_order_pendiente"],
+                        "io_load_order_indeterminada": resultado["io_load_order_indeterminada"],
                     },
                 ),
                 descripcion="publicar_cierre_grass",
@@ -1054,27 +1077,11 @@ class GrassCacheService:
         self, run_result: GrassCacheRunResult | None, error_msg: str | None, inicio: float
     ) -> dict[str, Any]:
         duracion = time.monotonic() - inicio
-        if error_msg is not None:
-            # Prioridad al error aunque el runner haya terminado: un fallo
-            # posterior (lease perdido, teardown que propagó) invalida el
-            # éxito. Los datos del runner viajan como diagnóstico —incluido el
-            # veredicto, que el caller reconcilia después (H6)—.
-            resultado = self._error(error_msg, inicio)
-            if run_result is not None:
-                resultado["outcome"] = run_result.outcome
-                resultado["cgid_count"] = run_result.cgid_count
-                resultado["mode"] = run_result.mode
-                resultado["verdict"] = run_result.verdict
-                resultado["certificado"] = run_result.certificado
-                resultado["verdict_razones"] = list(run_result.verdict_razones)
-                resultado["alcance_certificado"] = run_result.alcance_certificado
-                resultado["evidencia"] = run_result.evidencia
-            return resultado
         if run_result is None:
-            return self._error("El ritual de grass no llegó a ejecutar el runner.", inicio)
+            return self._error(error_msg or "El ritual de grass no llegó a ejecutar el runner.", inicio)
         return {
-            "success": run_result.success,
-            "message": run_result.message,
+            "success": run_result.success and error_msg is None,
+            "message": run_result.message if error_msg is None else error_msg,
             "outcome": run_result.outcome,
             "crash_count": run_result.crash_count,
             "cgid_count": run_result.cgid_count,

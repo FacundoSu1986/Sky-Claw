@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from sky_claw.app.db.journal import OperationJournal, OperationType, TransactionStatus
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.orchestrator.dispatcher_dependencies import (
     OrchestrationDispatcherDependencies,
 )
@@ -147,6 +148,22 @@ def construir_servicio_grass(
         locks_creados[resource_id] = lock
         return lock
 
+    salida = runner.run.return_value
+
+    async def _observar_admision() -> GrassCacheRunResult:
+        import contextlib
+        import sqlite3
+
+        with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as con:
+            recurso = con.execute(
+                "SELECT resource_id FROM resource_locks WHERE agent_id=?", (GrassCacheService.AGENT_ID,)
+            ).fetchone()
+            titular = con.execute("SELECT agent FROM load_order_reservation").fetchone()
+        assert recurso == ("load-order",) and titular == (GrassCacheService.AGENT_ID,)
+        entradas_lock.append(recurso[0])
+        return salida
+
+    runner.run.side_effect = _observar_admision
     event_bus = AsyncMock()
     colaboradores: dict[str, Any] = {
         "profile_manager": profile_manager,

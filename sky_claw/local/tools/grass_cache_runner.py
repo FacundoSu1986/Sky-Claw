@@ -95,8 +95,9 @@ from sky_claw.local.tools.grass_cache_verdict import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Coroutine
 
+    from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
     from sky_claw.app.security.path_validator import PathValidator
 
 logger = logging.getLogger(__name__)
@@ -245,6 +246,7 @@ class GrassCacheConfig:
     terminality_wait_s: float = 10.0
     fence_scope: FenceScope | None = None
     fence_run_id: str | None = None
+    reserva_operacional: LoadOrderTransaction | None = dataclasses.field(default=None, compare=False, repr=False)
 
     @property
     def perfil_de_progreso(self) -> str:
@@ -714,7 +716,7 @@ class GrassCacheRunner:
             # servicio soltaría los dos locks y haría teardown del perfil con el
             # hilo todavía escribiendo. `esperar_terminar` retiene la cancelación
             # hasta que el hilo termina.
-            plan = await esperar_terminar(
+            plan = await self._drenar_mutacion(
                 asyncio.to_thread(
                     preparar_arranque,
                     modo=self._config.mode,
@@ -913,7 +915,9 @@ class GrassCacheRunner:
                 min_create_epoch = time.time() - _CREATE_TIME_EPSILON
                 self._epoch_del_intento[intento] = min_create_epoch
                 try:
-                    mo2_pid: int | None = await esperar_terminar(self._lanzar(intento), descripcion="lanzar_mo2_grass")
+                    mo2_pid: int | None = await self._drenar_mutacion(
+                        self._lanzar(intento), descripcion="lanzar_mo2_grass"
+                    )
                 except FileNotFoundError:
                     raise  # ModOrganizer.exe ausente: misconfiguración (contrato de run())
                 except (GameLaunchTimeoutError, OSError):
@@ -1048,13 +1052,16 @@ class GrassCacheRunner:
                 await self._snapshot_cache(),
             )
         except (LockLeaseLostError, FenceAdquisicionError):
-            if not self.terminalidad_integral:
+            reserva = self._config.reserva_operacional
+            if not self.terminalidad_integral and (reserva is None or not reserva.io_indeterminada):
                 await self._cerrar_y_verificar(game_pid, cancel)
             raise
         except asyncio.CancelledError:
             if not self.terminalidad_integral:
                 try:
-                    await esperar_terminar(self._cerrar_y_verificar(game_pid, cancel), descripcion="cancelar_grass")
+                    await self._drenar_mutacion(
+                        self._cerrar_y_verificar(game_pid, cancel), descripcion="cancelar_grass"
+                    )
                 except Exception:  # noqa: BLE001 — conservar la cancelación y la incertidumbre ante un fallo de cierre
                     self._ausencia_integral = False
                     self._terminalidad = "indeterminado"
@@ -1115,8 +1122,17 @@ class GrassCacheRunner:
             # (B11). La cancelación se propaga recién cuando el worker terminó, y
             # `self._neutralizacion` queda cargado para que `run()` publique la
             # limpieza incompleta antes de propagar.
-            if flag_apropiado:
+            if flag_apropiado and (
+                self._config.reserva_operacional is None or not self._config.reserva_operacional.io_indeterminada
+            ):
                 await self._neutralizar_flag_drenado()
+
+    async def _drenar_mutacion(self, trabajo: Coroutine[Any, Any, T], *, descripcion: str) -> T:
+        reserva = self._config.reserva_operacional
+        if reserva is None:
+            return await esperar_terminar(trabajo, descripcion=descripcion)
+        plazo = 900.0 if descripcion == "preparar_arranque" else None
+        return await reserva.drenar_mutacion(trabajo, plazo=plazo)
 
     async def _comprobar_reserva(self) -> None:
         if self._exigir_reserva is not None:
@@ -1152,7 +1168,7 @@ class GrassCacheRunner:
                 self._fence = resultado
             return resultado
 
-        return await esperar_terminar(_persistir(), descripcion="persistir_fence_grass")
+        return await self._drenar_mutacion(_persistir(), descripcion="persistir_fence_grass")
 
     async def _aplicar_plan_en_seccion_critica(self, plan: PlanArranque, estado: EstadoAplicacion) -> None:
         """Escribe el flag sin poder abandonar la escritura a medias.
@@ -1172,7 +1188,7 @@ class GrassCacheRunner:
         corre en un hilo para no bloquear el heartbeat de los locks, y se espera
         drenada para que la cancelación no la abandone a mitad de camino.
         """
-        await esperar_terminar(
+        await self._drenar_mutacion(
             asyncio.to_thread(aplicar_plan, plan, self._flag_path, estado=estado),
             descripcion="aplicar_plan",
         )
@@ -1591,7 +1607,7 @@ class GrassCacheRunner:
         if pid is not None:
             self._atribuciones[self._intento_actual] = pid
             await self._comprobar_reserva()
-            await esperar_terminar(
+            await self._drenar_mutacion(
                 asyncio.to_thread(self._actualizar_fence_con_identidad, pid), descripcion="atribuir_fence_grass"
             )
         return pid
@@ -1846,7 +1862,7 @@ class GrassCacheRunner:
                 )
             return resultado
 
-        return await esperar_terminar(_archivar_y_registrar(), descripcion="neutralizar_flag")
+        return await self._drenar_mutacion(_archivar_y_registrar(), descripcion="neutralizar_flag")
 
     # ------------------------------------------------------------------
     # P1: evidencia de egreso, terminalidad y veredicto
@@ -2000,7 +2016,7 @@ class GrassCacheRunner:
         cortes de contrato— pasa por acá antes de construir el resultado.
         """
         objetivo = game_pid if game_pid is not None else self._atribuciones.get(self._intento_actual)
-        await esperar_terminar(self._matar_todo(objetivo), descripcion="cerrar_mo2_grass")
+        await self._drenar_mutacion(self._matar_todo(objetivo), descripcion="cerrar_mo2_grass")
         self._terminalidad = await self._verificar_terminalidad(game_pid, cancel)
         try:
             self._conteo_artefactos = await asyncio.to_thread(self._conteo_rapido_sync)

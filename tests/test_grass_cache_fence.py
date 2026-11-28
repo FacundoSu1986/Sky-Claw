@@ -154,6 +154,54 @@ def test_marcador_corrupto_bloquea(tmp_path: pathlib.Path) -> None:
     assert bloqueo_por_fence_scope(tmp_path / "estado", scope) is not None
 
 
+def test_marcador_valido_en_json_pero_incompleto_bloquea(tmp_path: pathlib.Path) -> None:
+    """T06: un marcador con escritura incompleta no equivale a ausencia."""
+    scope = _scope(tmp_path)
+    ruta = ruta_de_recurso(tmp_path / "estado", scope.recursos()[0][0])
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    incompleto = b'{"run_id":"en-curso","intento":0}'
+    ruta.write_bytes(incompleto)
+    assert bloqueo_por_fence_scope(tmp_path / "estado", scope) is not None
+    assert ruta.read_bytes() == incompleto
+
+
+@pytest.mark.skipif(os.name != "nt", reason="control de apertura exclusiva en Windows")
+def test_marcador_sin_permiso_de_lectura_bloquea(tmp_path: pathlib.Path) -> None:
+    """T06: Windows rechaza la lectura real mientras otro handle protege el marcador."""
+    import ctypes
+    from ctypes import wintypes
+
+    scope = _scope(tmp_path)
+    estado = tmp_path / "estado"
+    assert _adquirir(tmp_path, scope, run_id="run-persistente").ok
+    ruta = ruta_de_recurso(estado, scope.recursos()[0][0])
+    antes = ruta.read_bytes()
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    abrir = kernel32.CreateFileW
+    abrir.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    abrir.restype = wintypes.HANDLE
+    handle = abrir(str(ruta), 0x80000000, 0, None, 3, 0, None)
+    assert handle not in (None, wintypes.HANDLE(-1).value), ctypes.get_last_error()
+    cerrar = kernel32.CloseHandle
+    cerrar.argtypes = [wintypes.HANDLE]
+    cerrar.restype = wintypes.BOOL
+    try:
+        with pytest.raises(PermissionError):
+            ruta.read_bytes()
+        assert bloqueo_por_fence_scope(estado, scope) is not None
+    finally:
+        assert cerrar(handle)
+    assert ruta.read_bytes() == antes
+
+
 def test_enlace_colgante_no_es_ausencia(tmp_path: pathlib.Path) -> None:
     """I6: un enlace (aunque su destino no exista) no equivale a «sin marcador»."""
     scope = _scope(tmp_path)

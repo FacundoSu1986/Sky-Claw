@@ -379,29 +379,44 @@ async def test_generate_toma_tambien_el_lock_de_load_order(tmp_path: pathlib.Pat
     """El ritual lee loadorder.txt durante horas: además del lock grass-cache
     debe tomar load-order para excluir un sort de LOOT concurrente (review
     Codex #291)."""
-    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    import contextlib
+    import sqlite3
 
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    observados = []
+    db = LoadOrderCoordination().db_path
+
+    async def _run() -> GrassCacheRunResult:
+        with contextlib.closing(sqlite3.connect(db)) as con:
+            observados.extend(con.execute("SELECT agent FROM load_order_reservation"))
+        return _resultado_runner()
+
+    colab["runner"].run.side_effect = _run
     resultado = await service.generate(_PAYLOAD)
 
     assert resultado["success"] is True, resultado["message"]
-    recursos = {c["resource_id"] for c in colab["llamadas_lock"]}
-    assert recursos == {"grass-cache", "load-order"}
+    assert observados == [(service.AGENT_ID,)]
+    assert {c["resource_id"] for c in colab["llamadas_lock"]} == {"grass-cache"}
 
 
 async def test_generate_load_order_ocupado_no_muta_ni_hace_teardown(tmp_path: pathlib.Path) -> None:
-    """Si LOOT tiene el lock load-order, el ritual aborta limpio: sin Fase B
-    y sin teardown (no se creó estado propio)."""
-    tx_lo = _lock_tx_fake()
-    tx_lo.__aenter__ = AsyncMock(side_effect=LockAcquisitionError("load-order", "loot-sorting-service"))
-    service, colab = _servicio(
-        tmp_path,
-        journal=_journal_con_loot_completado(),
-        lock_txs={"load-order": tx_lo},
-    )
+    """Si LOOT tiene la reserva, Grass aborta antes del clon o teardown."""
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 
-    resultado = await service.generate(_PAYLOAD)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    async with (
+        LoadOrderCoordination() as coord,
+        coord.transaccion(
+            agent_id="loot-sorting-service", snapshot_manager=FileSnapshotManager(tmp_path / "snaps")
+        ) as lo_tx,
+    ):
+        resultado = await service.generate(_PAYLOAD)
+        lo_tx.acreditar_cierre()
 
-    _assert_error_de_contrato(resultado, "lock")
+    _assert_error_de_contrato(resultado, "reserva")
     colab["profile_manager"].create_clone_profile.assert_not_awaited()
     colab["profile_manager"].teardown.assert_not_awaited()
 
@@ -623,7 +638,8 @@ async def test_generate_expone_teardown_failures(tmp_path: pathlib.Path) -> None
 
     resultado = await service.generate(_PAYLOAD)
 
-    assert resultado["success"] is True, resultado["message"]
+    assert resultado["success"] is False
+    assert resultado["reserva_load_order_pendiente"] is True
     assert resultado["teardown_failures"] == [str(trabado)]
 
 
@@ -659,17 +675,8 @@ def _entradas_de_veredicto(journal: AsyncMock) -> list[dict[str, Any]]:
     ]
 
 
-async def test_teardown_fallido_commitea_pero_deja_constancia_en_el_journal(tmp_path: pathlib.Path) -> None:
-    """U-09: el cache SÍ se generó, así que la TX se commitea — pero el journal
-    tiene que registrar que el cleanup quedó a medias.
-
-    Antes, ``teardown_failures`` solo viajaba en el dict de retorno y la TX se
-    commiteaba como éxito limpio: el audit trail afirmaba que el FS quedó
-    consistente cuando el clon/mod seguían en disco. NO se puede marcar la TX
-    ROLLED_BACK (mentiría en la otra dirección: el producto existe y se preserva),
-    así que el estado mixto se expresa como una operación FALLIDA dentro de la TX
-    committeada.
-    """
+async def test_teardown_fallido_conserva_reserva_y_constancia_en_el_journal(tmp_path: pathlib.Path) -> None:
+    """El caché existe pero los recursos del ritual siguen pendientes de recuperar."""
     journal = _journal_con_loot_completado()
     service, colab = _servicio(tmp_path, journal=journal)
     trabado = tmp_path / "mo2" / "profiles" / "SkyClaw-GrassCache"
@@ -677,9 +684,9 @@ async def test_teardown_fallido_commitea_pero_deja_constancia_en_el_journal(tmp_
 
     resultado = await service.generate(_PAYLOAD)
 
-    # El producto está: ni el resultado ni la TX se degradan.
-    assert resultado["success"] is True, resultado["message"]
-    journal.commit_transaction.assert_awaited_once_with(77)
+    assert resultado["success"] is False
+    assert resultado["reserva_load_order_pendiente"] is True
+    journal.commit_transaction.assert_not_awaited()
     journal.mark_transaction_rolled_back.assert_not_awaited()
 
     # ...pero queda constancia del cleanup pendiente, en la MISMA TX.
@@ -725,10 +732,10 @@ async def test_teardown_incompleto_se_registra_aunque_el_ritual_falle(tmp_path: 
 
     resultado = await service.generate(_PAYLOAD)
 
-    # El ritual fracasó y la TX se revierte...
     assert resultado["success"] is False
-    journal.mark_transaction_rolled_back.assert_awaited_once_with(77)
-    # ...pero los residuos en disco quedan registrados igual, en la misma TX.
+    assert resultado["reserva_load_order_pendiente"] is True
+    journal.mark_transaction_rolled_back.assert_not_awaited()
+    # Los residuos quedan registrados en la transacción pendiente.
     entradas = _entradas_de_teardown(journal)
     assert len(entradas) == 1
     assert entradas[0]["transaction_id"] == 77, "el residuo debe colgar de la TX del ritual"
@@ -740,22 +747,8 @@ async def test_teardown_incompleto_se_registra_aunque_el_ritual_falle(tmp_path: 
     assert resultado["teardown_failures"] == [str(trabado)]
 
 
-async def test_teardown_incompleto_sobrevive_al_rollback_en_el_journal_real(tmp_path: pathlib.Path) -> None:
-    """U-09 (review Qodo #377): la constancia PERSISTE en la DB real tras revertir la TX.
-
-    La objeción fue de "falsa confianza por mock": que en producción
-    ``mark_transaction_rolled_back`` descartaría físicamente las filas insertadas
-    bajo esa transacción, dejando al operador sin rastro. **No es así**, y este
-    test lo prueba contra SQLite en vez de argumentarlo: las "transacciones" del
-    journal son un concepto de DOMINIO (una fila en ``transactions`` con columna
-    ``status``), no transacciones de la base — ``mark_transaction_rolled_back``
-    hace ``UPDATE ... SET status='rolled_back'`` + ``commit()``, y no existe
-    ningún ``db.rollback()`` en ``journal.py``. Cada ``begin_operation`` commitea
-    su propio ``INSERT``.
-
-    El propio diseño depende de esto: el guard Stage 5→8 lee operaciones de LOOT
-    de TXs ya cerradas, y no funcionaría si el cierre las borrara.
-    """
+async def test_teardown_incompleto_queda_en_el_journal_real_pendiente(tmp_path: pathlib.Path) -> None:
+    """La reserva y el residuo se conservan aunque la ejecución falle antes del runner."""
     from sky_claw.app.db.journal import OperationJournal, OperationType
 
     journal = OperationJournal(tmp_path / "grass_journal.db")
@@ -781,16 +774,16 @@ async def test_teardown_incompleto_sobrevive_al_rollback_en_el_journal_real(tmp_
         resultado = await service.generate(_PAYLOAD)
         assert resultado["success"] is False
 
-        # La TX del ritual quedó revertida. Se busca por descripción y no por
+        # La TX del ritual queda pendiente. Se busca por descripción y no por
         # "la más reciente": la TX sembrada de LOOT comparte el mismo segundo
         # (``datetime('now')``) y el desempate no sería determinista.
         transacciones = await journal.list_recent_transactions(limit=10)
         (ritual,) = [tx for tx in transacciones if "Grass precache" in tx.description]
-        assert ritual.status == TransactionStatus.ROLLED_BACK
-        # ...y aun así la constancia del residuo SIGUE consultable en la DB.
+        assert ritual.status == TransactionStatus.PENDING
+        assert resultado["reserva_load_order_pendiente"] is True
         operaciones = await journal.get_operations_by_transaction(ritual.transaction_id)
         residuos = [op for op in operaciones if is_teardown_incomplete(op.metadata)]
-        assert len(residuos) == 1, "el rollback de la TX no debe borrar la constancia del residuo"
+        assert len(residuos) == 1, "la TX pendiente conserva la constancia del residuo"
         assert residuos[0].metadata["paths"] == [str(trabado)]
         assert residuos[0].status == OperationStatus.FAILED
     finally:
@@ -798,12 +791,7 @@ async def test_teardown_incompleto_sobrevive_al_rollback_en_el_journal_real(tmp_
 
 
 async def test_journalizar_el_teardown_incompleto_es_best_effort(tmp_path: pathlib.Path) -> None:
-    """El journal NUNCA enmascara el resultado del ritual (espejo de ``_journal_close``).
-
-    Si registrar la constancia falla, el cache generado sigue siendo un éxito y la
-    TX se commitea igual: perder la anotación es peor que perder el run, pero
-    romper el run por no poder anotar sería peor todavía.
-    """
+    """Un fallo del journal no oculta el teardown incompleto al llamador."""
     journal = _journal_con_loot_completado()
     journal.begin_operation.side_effect = OSError("journal caído")
     service, colab = _servicio(tmp_path, journal=journal)
@@ -812,9 +800,10 @@ async def test_journalizar_el_teardown_incompleto_es_best_effort(tmp_path: pathl
 
     resultado = await service.generate(_PAYLOAD)
 
-    assert resultado["success"] is True, resultado["message"]
+    assert resultado["success"] is False
+    assert resultado["reserva_load_order_pendiente"] is True
     assert resultado["teardown_failures"] == [str(trabado)]
-    journal.commit_transaction.assert_awaited_once_with(77)
+    journal.commit_transaction.assert_not_awaited()
 
 
 def test_contrato_flight_report_lectura_escritura() -> None:
@@ -1313,7 +1302,7 @@ async def test_cancelacion_durante_el_preflight_no_abandona_el_respaldo(
 
     def _preflight_lento(*args: Any, **kwargs: Any) -> Any:
         en_copia.set()
-        liberar.wait(timeout=10)
+        liberar.wait(timeout=30)
         termino.set()
         return MagicMock()
 
@@ -1321,10 +1310,13 @@ async def test_cancelacion_durante_el_preflight_no_abandona_el_respaldo(
     service, colaboradores = _servicio(tmp_path, journal=_journal_con_loot_completado())
 
     tarea = asyncio.ensure_future(service.generate(_PAYLOAD))
-    assert await asyncio.to_thread(en_copia.wait, 5.0), "el preflight no llegó a empezar"
-    tarea.cancel()
-    await asyncio.sleep(0)
-    liberar.set()
+    try:
+        assert await asyncio.to_thread(en_copia.wait, 25.0), "el preflight no llegó a empezar"
+        tarea.cancel()
+        await asyncio.sleep(0)
+        assert not tarea.done(), "el caller salió antes de drenar la copia"
+    finally:
+        liberar.set()
 
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(tarea, timeout=10)
@@ -1334,12 +1326,10 @@ async def test_cancelacion_durante_el_preflight_no_abandona_el_respaldo(
     assert colaboradores["llamadas_lock"], "los locks se pidieron antes del preflight"
 
 
-async def test_cancelacion_al_anotar_el_teardown_incompleto_no_deja_la_tx_pendiente(
+async def test_cancelacion_al_anotar_el_teardown_incompleto_conserva_la_tx_pendiente(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # La anotación U-09 ("limpieza incompleta") corre justo ANTES del cierre y
-    # fuera del handler de cancelación: una cancelación exacta ahí escapaba sin
-    # ningún intento de cerrar la TX, que quedaba PENDING hasta el sweep de 24 h.
+    """Una cancelación en el journal no acredita el cierre de una reserva con flag residual."""
     journal = _journal_con_loot_completado()
     journal.get_transaction.return_value = MagicMock(status=TransactionStatus.PENDING)
     journal.commit_transaction.side_effect = None
@@ -1357,8 +1347,8 @@ async def test_cancelacion_al_anotar_el_teardown_incompleto_no_deja_la_tx_pendie
     with pytest.raises(asyncio.CancelledError):
         await service.generate(_PAYLOAD)
 
-    journal.get_transaction.assert_awaited_once_with(77)
-    journal.mark_transaction_rolled_back.assert_awaited_once_with(77)
+    journal.mark_transaction_rolled_back.assert_not_awaited()
+    journal.commit_transaction.assert_not_awaited()
     colab["profile_manager"].teardown.assert_not_awaited()  # el flag residual conserva el entorno
 
 
@@ -1733,7 +1723,8 @@ async def test_h2_terminalidad_no_verificada_omite_el_teardown(tmp_path: pathlib
     assert any("teardown del clon/mod OMITIDO" in fallo for fallo in resultado["teardown_failures"])
     assert resultado["certificado"] is False
     journal.commit_transaction.assert_not_awaited()
-    journal.mark_transaction_rolled_back.assert_awaited_once_with(77)
+    journal.mark_transaction_rolled_back.assert_not_awaited()
+    assert resultado["reserva_load_order_pendiente"] is True
 
 
 async def test_h2_terminalidad_demostrada_hace_teardown_normal(tmp_path: pathlib.Path) -> None:
@@ -1812,6 +1803,7 @@ async def test_f1_revalidacion_bajo_locks_bloquea_al_segundo_ritual(
     import time
 
     import sky_claw.local.tools.grass_cache_service as gcs
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
     from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
 
     journal = _journal_con_loot_completado()
@@ -1827,7 +1819,14 @@ async def test_f1_revalidacion_bajo_locks_bloquea_al_segundo_ritual(
             dueños = conexion.execute(
                 "SELECT resource_id, agent_id FROM resource_locks WHERE expires_at > ?", (time.time(),)
             ).fetchall()
-        assert set(dueños) == {("grass-cache", service.AGENT_ID), ("load-order", service.AGENT_ID)}
+        assert set(dueños) == {("grass-cache", service.AGENT_ID)}
+        with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as conexion:
+            durable = conexion.execute(
+                "SELECT resource_id, agent_id FROM resource_locks WHERE expires_at > ?", (time.time(),)
+            ).fetchall()
+            reserva = conexion.execute("SELECT agent FROM load_order_reservation").fetchall()
+        assert durable == [("load-order", service.AGENT_ID)]
+        assert reserva == [(service.AGENT_ID,)]
         return "Hay un ritual de grass previo SIN terminalidad demostrada (run_id=otro)"
 
     monkeypatch.setattr(gcs, "bloqueo_por_fence_scope", lambda *a, **k: _fence_aparece_entre_chequeos())
@@ -1941,6 +1940,7 @@ async def test_p1_perdida_de_lease_en_db_conserva_fence_y_frena_mutaciones(
     import sqlite3
 
     import sky_claw.local.tools.grass_cache_service as gcs
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
     from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
     from sky_claw.local.tools.grass_cache_fence import FenceScope, bloqueo_por_fence_scope
 
@@ -1949,13 +1949,14 @@ async def test_p1_perdida_de_lease_en_db_conserva_fence_y_frena_mutaciones(
     journal = _journal_con_loot_completado()
     service, colab = _servicio(tmp_path, journal=journal)
     db = tmp_path / "locks.db"
+    recurso_db = LoadOrderCoordination().db_path if recurso == "load-order" else db
     scope = FenceScope.desde_config(
         game_path=tmp_path / "game", overwrite_grass_dir=tmp_path / "mo2" / "overwrite" / "Grass"
     )
     fence_durante_preparacion: list[str | None] = []
 
     def _expirar() -> None:
-        with contextlib.closing(sqlite3.connect(db)) as conexion, conexion:
+        with contextlib.closing(sqlite3.connect(recurso_db)) as conexion, conexion:
             cursor = conexion.execute("UPDATE resource_locks SET expires_at = 0 WHERE resource_id = ?", (recurso,))
             assert cursor.rowcount == 1
 
@@ -2160,12 +2161,14 @@ async def test_h6_lease_perdida_antes_de_liberar_conserva_el_fence(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ambos leases se revisan tras el teardown y antes de retirar el fence."""
-    from sky_claw.app.db.locks import LockLeaseLostError
+    import contextlib
+    import sqlite3
+
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
     from sky_claw.local.tools.grass_cache_fence import exigir_fence_propio
 
     estado = tmp_path / "estado_fence"
     monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
-    load_order = _lock_tx_fake()
     service, colab = _servicio(
         tmp_path,
         journal=_journal_con_loot_completado(),
@@ -2175,21 +2178,21 @@ async def test_h6_lease_perdida_antes_de_liberar_conserva_el_fence(
             alcance_certificado="corrida_completa",
             evidencia={"terminalidad_integral": True, "terminalidad": "terminado"},
         ),
-        lock_txs={"load-order": load_order},
     )
 
-    async def _assert_owned(*, verify_db: bool) -> None:
-        assert verify_db is True
-        if colab["profile_manager"].teardown.await_count:
-            raise LockLeaseLostError("lease perdido después del teardown")
+    def _expirar_despues_del_teardown() -> list[str]:
+        with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as conexion, conexion:
+            cursor = conexion.execute("UPDATE resource_locks SET expires_at=0 WHERE resource_id='load-order'")
+            assert cursor.rowcount == 1
+        return []
 
-    load_order.assert_owned.side_effect = _assert_owned
+    colab["profile_manager"].teardown.side_effect = _expirar_despues_del_teardown
 
     resultado = await service.generate(_PAYLOAD)
 
     colab["profile_manager"].teardown.assert_awaited_once()
     assert resultado["success"] is False
     assert resultado["certificado"] is False
-    assert any("lease perdido después del teardown" in fallo for fallo in resultado["teardown_failures"])
+    assert any("load-order" in fallo for fallo in resultado["teardown_failures"])
     config = colab["runner_factory"].call_args.args[0]
     exigir_fence_propio(estado, config.fence_scope, config.fence_run_id)
