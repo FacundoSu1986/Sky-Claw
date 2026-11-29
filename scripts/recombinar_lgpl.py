@@ -997,7 +997,9 @@ def recombinar_desde_paquete(
         wheels_snap_info: list[dict[str, Any]] = []
         for idx, info in enumerate(wheels_pre):
             src_w = Path(info["wheel_path"])
-            dst_w = snapshot_dir / f"{idx:02d}_{src_w.name}"
+            dst_dir = snapshot_dir / f"wheel_{idx:02d}"
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst_w = dst_dir / src_w.name
             shutil.copy2(src_w, dst_w)
             snap_info = inspeccionar_wheel_modificada(
                 dst_w,
