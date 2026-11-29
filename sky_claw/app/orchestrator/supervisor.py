@@ -7,6 +7,7 @@ from typing import Any
 
 from sky_claw.app.comms.interface import InterfaceAgent
 from sky_claw.app.core.contracts import PathValidatorProtocol
+from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.core.database import DatabaseAgent
 from sky_claw.app.core.event_bus import CoreEventBus, Event, create_bus_with_dlq
 from sky_claw.app.core.models import HitlApprovalRequest
@@ -45,6 +46,37 @@ security_logger = logging.getLogger(f"{__name__}.security")
 # record scan (el rollback la usa en _init_rollback_components), así que se queda
 # acá; PR6 le inyecta al scanner el subdirectorio de patches ya calculado.
 BACKUP_STAGING_DIR = ".skyclaw_backups/"
+
+
+def _base_de_coordinacion() -> pathlib.Path:
+    """Base DURABLE del estado de coordinación del rollback (``journal.db``/``locks.db``).
+
+    D-01 (auditoría 2026-11-28): el journal y el lock se resolvían bajo
+    ``BACKUP_STAGING_DIR``, relativo al cwd; dos instancias lanzadas desde
+    directorios distintos abrían dos bases y la exclusión cross-process era
+    imposible. Se resuelve al OPERAR (no al importar) contra el lugar cuya
+    ubicación no depende de desde dónde se lanzó el proceso.
+
+    NO se usa para ``snapshots/`` ni para ``patches/``: son artefactos, no
+    estado de coordinación. Ver ``_base_de_snapshots`` y el wiring del scanner.
+    """
+    from sky_claw.config import SystemPaths
+
+    return SystemPaths.lock_state_dir()
+
+
+def _base_de_snapshots() -> pathlib.Path:
+    """Ubicación CONSERVADA de ``snapshots/`` (artefacto, no coordinación).
+
+    ``FileSnapshotManager`` purga por antigüedad (``cleanup_old_snapshots``,
+    ``maintenance_daemon:140``, ``sync_engine:496``) y por política de tamaño
+    (``_enforce_size_limit``). Mover los snapshots a la base de coordinación
+    agruparía material de dominios distintos bajo una sola purga: retener o
+    borrar en uno podría dejar sin material el rollback de otro. Se mantiene la
+    ubicación original, que es la decisión aprobada.
+    """
+    return pathlib.Path(BACKUP_STAGING_DIR) / "snapshots"
+
 
 # PR6: DEEP_SCAN_TIMEOUT_SECONDS se mudó a
 # sky_claw/app/orchestrator/record_conflict_scan.py junto con la lógica que lo
@@ -306,9 +338,17 @@ class SupervisorAgent:
 
         Delega la construcción al factory method ``create_rollback_components``
         para desacoplar ``SupervisorAgent`` de la creación concreta de dependencias.
+
+        D-01 (F3): antes de construir componentes que ESCRIBEN (journal, locks,
+        snapshots), se evalúa la admisión del cutover. Es la superficie directa
+        que no pasa por ``AppContext``: si la compuerta viviera sólo en el ciclo
+        de arranque de la GUI/CLI, este camino mutaría sin haberla consultado.
+        Fail-closed: `exigir()` lanza y no se construye nada.
         """
+        evaluar_admision().exigir()
         components: RollbackComponents = create_rollback_components(
-            BACKUP_STAGING_DIR,
+            _base_de_coordinacion(),
+            snapshot_dir=_base_de_snapshots(),
             lifecycle=self._db_lifecycle,
         )
         self.journal = components.journal

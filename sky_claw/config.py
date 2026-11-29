@@ -174,6 +174,54 @@ class SystemPaths:
         """
         return Config.DEFAULT_CONFIG_DIR / "state"
 
+    @classmethod
+    def lock_state_dir(cls) -> pathlib.Path:
+        """Base ÚNICA de la coordinación cross-process: ``locks.db`` y ``journal.db``.
+
+        Subdirectorio de :meth:`runtime_state_dir` por el MISMO motivo que el
+        estado de etapa 9 vive ahí y **no** en ``.skyclaw_backups/``: esa ruta es
+        relativa al ``cwd`` del proceso, así que dos instancias lanzadas desde
+        directorios distintos abren dos ``locks.db`` y no se excluyen entre sí
+        (D-01 de la auditoría 2026-11-28). Un lock cuyo alcance depende de cómo
+        se invocó al binario no es un lock.
+
+        **Sólo coordinación.** ``snapshots/`` NO vive acá y no debe moverse: los
+        snapshots son ARTEFACTOS con retención por antigüedad
+        (``FileSnapshotManager.cleanup_old_snapshots``) y agruparlos bajo una raíz
+        común haría que la retención de un dominio pudiera borrar el material de
+        otro. Ver ``test_d01_base_de_locks_independiente_del_cwd.py``.
+
+        Es un **método** y no una constante de módulo a propósito: tiene que
+        resolverse al momento de OPERAR. Una constante evaluada al importar se
+        congelaría antes de que un test o un caller puedan redirigir
+        :meth:`runtime_state_dir`, y escondería el defecto detrás de un valor
+        capturado en el import. Los llamadores no deben congelarlo en un
+        ``default`` de función ni en otra constante de módulo.
+        """
+        return cls.runtime_state_dir() / "locks"
+
+    @classmethod
+    def legacy_staging_roots(cls, *, cwd: pathlib.Path | None = None) -> tuple[pathlib.Path, ...]:
+        """Raíces de estado LEGADO conocidas: ``.skyclaw_backups/`` relativo al ``cwd``.
+
+        Antes de la unificación de base, ``locks.db``/``journal.db``/``snapshots/``
+        vivían bajo ``.skyclaw_backups/`` **relativo al directorio de trabajo del
+        proceso**. Como esa ruta dependía del lanzamiento, un operador puede tener
+        legítimamente varias en disco, correspondientes a distintas formas de
+        arrancar el binario.
+
+        Se declaran como raíces CONOCIDAS, no como descubrimiento universal: el
+        programa no puede enumerar desde dónde se lanzó en el pasado. La lista es
+        explícita y ordenada (el ``cwd`` de esta sesión primero) para que el
+        inventario sea reproducible y no dependa de recorrer el filesystem.
+
+        No se adopta, mueve, borra ni fusiona nada de acá: es materia prima del
+        inventario que ve el operador (F2).
+        """
+        actual = pathlib.Path.cwd() if cwd is None else cwd
+        unica = actual / ".skyclaw_backups"
+        return (unica,)
+
 
 class _DatosConfig(dict[str, Any]):
     """Estado sincronizado de ``Config`` con generaciones por clave.

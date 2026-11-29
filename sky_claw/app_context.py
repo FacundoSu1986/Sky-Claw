@@ -36,6 +36,7 @@ from sky_claw.app.comms.telegram import (
 )
 from sky_claw.app.comms.telegram_polling import TelegramPolling, normalizar_operador_telegram_estricto
 from sky_claw.app.comms.telegram_sender import TelegramSender
+from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.core.metrics_server import (
     start_metrics_server,
     stop_metrics_server,
@@ -81,11 +82,76 @@ from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
 from sky_claw.local.tools_installer import ToolsInstaller, scan_common_paths
 
-# Audit #190: shared lock-DB staging dir. MUST match the orchestrator's
-# BACKUP_STAGING_DIR (sky_claw.app.orchestrator.supervisor) so the
-# agent-tools world (LLMRouter / Telegram / /api/chat) and the GUI
-# SupervisorAgent serialize LOOT load-order sorts on the SAME locks.db.
-_LOCK_STAGING_DIR = pathlib.Path(".skyclaw_backups")
+
+# Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
+# Debe ser la MISMA que usa el orquestador para que el mundo de agent-tools
+# (LLMRouter / Telegram / /api/chat) y el SupervisorAgent de la GUI serialicen
+# el sort de load-order sobre el MISMO archivo.
+#
+# D-01 (auditoría 2026-11-28): antes era `pathlib.Path(".skyclaw_backups")`,
+# RELATIVO al cwd. `DistributedLockManager` resuelve con `resolve()`, que ancla
+# una ruta relativa al cwd del PROCESO: dos instancias lanzadas desde
+# directorios distintos abrían dos locks.db y no se excluirían. Ahora resuelve
+# al OPERAR (no al importar) contra `SystemPaths.lock_state_dir()`.
+#
+# Se mantiene como objeto de módulo —y no como función— porque los tests lo
+# parchean por nombre. El descriptor conserva `/`, `mkdir()`, `__fspath__` e
+# `is_absolute()`, así que esos parches siguen funcionando sin editarlos.
+class _BaseDeCoordinacionDurable:
+    """Base de coordinación que resuelve el estado durable en cada uso.
+
+    Guarda el valor sustituido (tests) o delega en ``SystemPaths``. Evaluar
+    ``lock_state_dir()`` al importar congelaría la base antes de que una
+    fixture pueda redirigir ``runtime_state_dir``: el mismo defecto con otra
+    cara, así que se resuelve siempre al operar.
+    """
+
+    def __init__(self) -> None:
+        self._sustituto: pathlib.Path | None = None
+
+    def _valor(self) -> pathlib.Path:
+        if self._sustituto is not None:
+            return self._sustituto
+        from sky_claw.config import SystemPaths
+
+        return SystemPaths.lock_state_dir()
+
+    def __fspath__(self) -> str:
+        return str(self._valor())
+
+    def __truediv__(self, otro: object) -> pathlib.Path:
+        return self._valor() / otro
+
+    def __str__(self) -> str:
+        return str(self._valor())
+
+    def __repr__(self) -> str:
+        return repr(self._valor())
+
+    def mkdir(self, *args: object, **kwargs: object) -> None:
+        self._valor().mkdir(*args, **kwargs)
+
+    def is_absolute(self) -> bool:
+        return self._valor().is_absolute()
+
+    def resolve(self) -> pathlib.Path:
+        return self._valor().resolve()
+
+    @property
+    def name(self) -> str:
+        return self._valor().name
+
+
+_LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
+
+#: Frontera de DOMINIO (D-01 / R-04). `snapshots/` NO sigue a la base de
+#: coordinación: es un ARTEFACTO con retención por antigüedad
+#: (`FileSnapshotManager.cleanup_old_snapshots`, `maintenance_daemon:140`,
+#: `sync_engine:496`) y con política de tamaño (`_enforce_size_limit`). Agrupar
+#: los snapshots de todos los dominios bajo una raíz común haría que la purga de
+#: uno pudiera borrar el material de otro — y una TX cuyo rollback depende de un
+#: snapshot se quedaría sin él. Se CONSERVA la ubicación original.
+_SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 logger = logging.getLogger("sky_claw")
 
@@ -1366,6 +1432,17 @@ class AppContext:
             if requested_epoch != self._stop_epoch or self._stopping:
                 raise asyncio.CancelledError("startup superseded before ownership")
 
+            # D-01 (F3): compuerta ÚNICA del cutover. Se evalúa ANTES de que el
+            # arranque construya cualquier cosa que escriba estado protegido
+            # (locks.db / journal.db / snapshots). Cubre las cuatro superficies
+            # que entran por acá: GUI, CLI interactivo, oneshot y Telegram. Es
+            # fail-closed: si el estado legado no es admisible, `exigir()` lanza
+            # y no se construye ninguna superficie mutante.
+            #
+            # `raices` inyectable para tests/rig; el default son las raíces
+            # conocidas declaradas por SystemPaths (sin descubrimiento universal).
+            evaluar_admision().exigir()
+
             self._active_startup_task = task
             self._active_startup_epoch = requested_epoch
             self._minimal_started_epoch = None
@@ -1994,14 +2071,14 @@ class AppContext:
             # LootSortingService means the snapshot manager is never exercised
             # here, but SnapshotTransactionLock requires the instance.
             _LOCK_STAGING_DIR.mkdir(parents=True, exist_ok=True)
-            (_LOCK_STAGING_DIR / "snapshots").mkdir(parents=True, exist_ok=True)
+            _SNAPSHOT_STAGING_DIR.mkdir(parents=True, exist_ok=True)
             lock_manager = DistributedLockManager(
                 db_path=_LOCK_STAGING_DIR / "locks.db",
                 lifecycle=self.lifecycle.manager,
             )
             self._push_startup_cleanup(lock_manager.close)
             await self._await_startup(lock_manager.initialize())
-            snapshot_manager = FileSnapshotManager(snapshot_dir=_LOCK_STAGING_DIR / "snapshots")
+            snapshot_manager = FileSnapshotManager(snapshot_dir=_SNAPSHOT_STAGING_DIR)
             await self._await_startup(snapshot_manager.initialize())
 
             # U-03: barrer un PrecacheGrass.txt huérfano de una muerte dura previa
