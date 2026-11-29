@@ -616,6 +616,38 @@ x64 instalado):
       `AppContext` no cambian, así que la producción sigue en `standalone`.
   - **Límites:** la HITL post-run sobre el diff no aplica en brokered, porque la salida no se activa
     hasta PR-5 y la HITL de egress sigue en la Fase 1. Sigue dormido bajo el HOLD.
+- **PR-4a (config y cableado de arranque):** primer corte de PR-4. Cierra los dos desvíos de PR-2b3.
+  - **Config:** `synthesis_backend` (`standalone` por defecto), `synthesis_dotnet_path` y
+    `synthesis_git_path` en los defaults de `Config`. Se leen en el arranque, como
+    `dyndolod_backend`, y una config anterior sin las claves queda en `standalone`.
+  - **Resolución** (`synthesis_cableado.resolver_cableado_de_synthesis`, que nunca lanza):
+    - `standalone` no recibe broker, `instance_id` ni Fase 1 aunque existan: la presencia del broker
+      no elige el backend.
+    - Cualquier otro selector recibe el broker, el `instance_id` y un `PreparadorFase1` real con
+      `dotnet.exe` x64 validado (`validar_dotnet_x64`), `git` absoluto existente, el `HITLGuard` de
+      la sesión y la caché en `SystemPaths.runtime_state_dir() / "synthesis_cache"` (estado
+      durable por usuario, no `.skyclaw_backups/`; ORC-005).
+    - Si falta una pieza, el cableado queda sin preparador, con el `motivo` y un warning
+      `pipeline_stage=7`. El servicio falla cerrado sin Fase 1.
+    - Un selector inválido se conserva como texto (nunca se convierte en `standalone`) y lo rechaza
+      el guard del servicio.
+  - **Cadena:** `AppContext._resolver_cableado_de_synthesis` (después del broker y con el HITL de la
+    generación) → bootloader (`synthesis_cableado=ctx.synthesis_cableado`) → `SupervisorAgent` →
+    `build_orchestration_composition` (los cuatro kwargs de PR-2b3). `_close_vfs_broker` y
+    `_sanitize_full_references` retiran el cableado, como la strategy de DynDOLOD, porque retiene
+    el broker.
+  - **Anclas** (`tests/test_synthesis_cableado_arranque.py`):
+    - cadena productiva completa por AST;
+    - censo por igualdad de los `SupervisorAgent(...)` de producción;
+    - grilla de entradas faltantes;
+    - selector inválido;
+    - HOLD intacto con el cableado completo;
+    - limpieza al cerrar el broker.
+  - **Límites:**
+    - Los pins de `SynthesisPreset` (PR-3k) no se cargan todavía en el preparador (`pins=None`).
+      Quién los carga por perfil queda para PR-4b, junto con `setup_tools(tool="synthesis")`.
+    - El agente LLM y la GUI de rituales todavía no exponen Synthesis (PR-4b y PR-4c).
+    - Sigue dormido bajo el HOLD.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable
