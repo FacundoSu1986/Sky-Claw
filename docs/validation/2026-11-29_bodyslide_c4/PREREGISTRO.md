@@ -19,10 +19,10 @@
 
 | ID | Hipótesis | La refuta |
 |---|---|---|
-| H1 (D4) | Con los archivos **presentes** en el mod de BodySlide, BodySlide los lee y escribe **en ese mod**: los que cambian, cambian en `mods/BodySlide and Outfit Studio/CalienteTools/BodySlide/` | en C4-1 o C4-2, alguno de los tres XML (`Config.xml`, `BodySlide.xml`, `BuildSelection.xml`) aparece **creado** o **modificado** en el overwrite o en el scratch. `Log_BS.txt` no cuenta: se retira a propósito y se espera que se cree ahí |
+| H1 (D4) | Con los archivos **presentes** en el mod de BodySlide, lo que BodySlide **escribe** de ellos queda **en ese mod** (`mods/BodySlide and Outfit Studio/CalienteTools/BodySlide/`) | en C4-1 o C4-2, `inventario` del `*_cambios.json` muestra creado o modificado en el overwrite o el scratch algún archivo que no sea `Log_BS.txt` ni una malla. `Log_BS.txt` no cuenta: se retira a propósito y se espera que se cree ahí. **Qué archivo leyó BodySlide queda sin resolver por este sondeo**: las capturas prueban escrituras, no lecturas. Esa parte de D4 sigue siendo hipótesis salvo que `Log_BS.txt` nombre la ruta leída |
 | H2 | Con los archivos **ausentes**, los que BodySlide crea van al overwrite global (overwrite normal) | en C4-3 un archivo creado aparece en el mod de BodySlide o en el scratch |
-| H3 (D3) | Con el overwrite **forzado** al scratch, todo archivo **nuevo** va al scratch y el overwrite global no cambia | en C4-2 o C4-4 algo aparece en el overwrite global |
-| H4 (R-1) | Las mallas van al `-t` (staging fuera de `Data`) y nunca al overwrite ni al scratch | `mallas_nuevas` no vacío en cualquier corrida |
+| H3 (D3) | Con el overwrite **forzado** al scratch, todo archivo **nuevo** va al scratch y el overwrite global no cambia | en C4-2 o C4-4, `inventario.overwrite` no está vacío |
+| H4 (R-1) | Las mallas van al `-t` (staging fuera de `Data`) y nunca al overwrite ni al scratch | `mallas_nuevas.overwrite` o `mallas_nuevas.scratch` no vacíos. Además, H4 solo da `PASS` si `mallas_nuevas.staging` **no** está vacío: una corrida que no produjo mallas no prueba nada |
 | H5 (R-3) | MO2 acepta el mod scratch como destino forzado estando **habilitado** al final del orden | MO2 rechaza el destino o lo crea por su cuenta |
 
 Un archivo **ausente** en el mod de BodySlide significa que se retiran `Config.xml`,

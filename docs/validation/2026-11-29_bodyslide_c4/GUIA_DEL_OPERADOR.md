@@ -25,15 +25,20 @@
 
 ## Fase 1 — Sondeo C4 (ahora)
 
+Todos los comandos son de **`cmd.exe`** (no PowerShell: `set` y `^` no funcionan igual) y se corren
+desde la raíz de tu checkout de Sky-Claw.
+
 1. Completá los campos `<completar>` de `PREREGISTRO.md` y sellalo **antes** de abrir MO2:
-   `certutil -hashfile PREREGISTRO.md SHA256 > PREREGISTRO.md.sha256`.
+   `certutil -hashfile docs\validation\2026-11-29_bodyslide_c4\PREREGISTRO.md SHA256 > docs\validation\2026-11-29_bodyslide_c4\PREREGISTRO.md.sha256`.
 2. Creá los dos ejecutables de MO2 que describe el preregistro (overwrite normal y forzado).
-3. Por cada corrida C4-1 a C4-4, con MO2 **cerrado**:
+3. Por cada corrida, con MO2 **cerrado**. Los comandos muestran la C4-1: en las demás reemplazá
+   `c4-1` por `c4-2`, `c4-3` o `c4-4` en **todas** las rutas (capturas, comparación y staging).
 
    ```
    set SKYCLAW_ISOLATED=1
    python -I scripts\bodyslide_sondeo_c4.py captura --mo2 G:\SkyClaw_Rigs\BodySlide_Rig\mo2 ^
        --mod-bodyslide "BodySlide and Outfit Studio" --mod-scratch "Sky-Claw BodySlide Scratch" ^
+       --staging G:\SkyClaw_Rigs\BodySlide_Rig\c4_staging\c4-1 ^
        --salida docs\validation\2026-11-29_bodyslide_c4\c4-1_antes.json
    ```
 

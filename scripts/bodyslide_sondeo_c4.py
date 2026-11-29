@@ -69,7 +69,16 @@ def _mallas(raiz: pathlib.Path) -> list[str]:
     )
 
 
-def capturar(mo2: pathlib.Path, *, mod_bodyslide: str, mod_scratch: str) -> dict[str, Any]:
+def _inventario(raiz: pathlib.Path) -> dict[str, str]:
+    """Todo archivo de la capa con su hash: BodySlide puede escribir fuera de su subcarpeta (review #1051)."""
+    if not raiz.is_dir():
+        return {}
+    return {ruta.relative_to(raiz).as_posix(): _sha256(ruta) for ruta in sorted(raiz.rglob("*")) if ruta.is_file()}
+
+
+def capturar(
+    mo2: pathlib.Path, *, mod_bodyslide: str, mod_scratch: str, staging: pathlib.Path | None = None
+) -> dict[str, Any]:
     """Foto de los archivos de BodySlide en cada capa candidata y de las mallas fuera de lugar.
 
     Raises:
@@ -89,6 +98,9 @@ def capturar(mo2: pathlib.Path, *, mod_bodyslide: str, mod_scratch: str) -> dict
         }
         if aportados:
             otros[mod.name] = aportados
+    mallas = {"overwrite": _mallas(overwrite), "scratch": _mallas(scratch)}
+    if staging is not None:
+        mallas["staging"] = _mallas(staging)
     return {
         "archivos": list(ARCHIVOS),
         "capas": {
@@ -97,7 +109,8 @@ def capturar(mo2: pathlib.Path, *, mod_bodyslide: str, mod_scratch: str) -> dict
             "scratch": _capa(scratch),
         },
         "otros_mods": otros,
-        "mallas": {"overwrite": _mallas(overwrite), "scratch": _mallas(scratch)},
+        "inventario": {"overwrite": _inventario(overwrite), "scratch": _inventario(scratch)},
+        "mallas": mallas,
     }
 
 
@@ -139,9 +152,26 @@ def comparar(antes: dict[str, Any], despues: dict[str, Any]) -> dict[str, Any]:
             if cambio is not None:
                 archivos.setdefault(capa, {})[nombre] = cambio
     mallas = {
-        capa: sorted(set(despues["mallas"][capa]) - set(antes["mallas"][capa])) for capa in ("overwrite", "scratch")
+        capa: sorted(set(despues["mallas"][capa]) - set(antes["mallas"].get(capa, [])))
+        for capa in despues["mallas"]
+        if capa in antes["mallas"]
     }
-    return {"archivos": archivos, "otros_mods": _comparar_otros_mods(antes, despues), "mallas_nuevas": mallas}
+    inventario: dict[str, dict[str, str]] = {}
+    for capa, actuales in despues["inventario"].items():
+        previos = antes["inventario"].get(capa, {})
+        for ruta in sorted(set(previos) | set(actuales)):
+            if ruta not in actuales:
+                inventario.setdefault(capa, {})[ruta] = "borrado"
+            elif ruta not in previos:
+                inventario.setdefault(capa, {})[ruta] = "creado"
+            elif previos[ruta] != actuales[ruta]:
+                inventario.setdefault(capa, {})[ruta] = "modificado"
+    return {
+        "archivos": archivos,
+        "otros_mods": _comparar_otros_mods(antes, despues),
+        "inventario": inventario,
+        "mallas_nuevas": mallas,
+    }
 
 
 def _escribir(salida: pathlib.Path, datos: dict[str, Any]) -> None:
@@ -165,6 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     captura.add_argument("--mo2", type=pathlib.Path, required=True, help="carpeta raíz de MO2 portable del rig")
     captura.add_argument("--mod-bodyslide", required=True, help="nombre del mod que instala BodySlide")
     captura.add_argument("--mod-scratch", required=True, help="nombre del mod scratch")
+    captura.add_argument("--staging", type=pathlib.Path, help="carpeta del -t de la corrida (lista sus mallas)")
     captura.add_argument("--salida", type=pathlib.Path, required=True)
     comparacion = sub.add_parser("comparar", help="diferencias entre dos capturas")
     comparacion.add_argument("antes", type=pathlib.Path)
@@ -172,7 +203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     comparacion.add_argument("--salida", type=pathlib.Path, required=True)
     args = parser.parse_args(argv)
     if args.accion == "captura":
-        datos = capturar(args.mo2, mod_bodyslide=args.mod_bodyslide, mod_scratch=args.mod_scratch)
+        datos = capturar(args.mo2, mod_bodyslide=args.mod_bodyslide, mod_scratch=args.mod_scratch, staging=args.staging)
     else:
         datos = comparar(_leer(args.antes), _leer(args.despues))
     _escribir(args.salida, datos)

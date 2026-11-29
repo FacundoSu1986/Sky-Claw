@@ -118,12 +118,44 @@ def test_comparar_reporta_los_cambios_en_otros_mods(mo2: pathlib.Path) -> None:
     }
 
 
+def test_el_inventario_ve_archivos_fuera_de_calientetools(mo2: pathlib.Path) -> None:
+    """Review CodeRabbit #1051: BodySlide puede escribir en la raíz de la capa, no solo en su subcarpeta."""
+    antes = _capturar(mo2)
+    (mo2 / "overwrite" / "Log_BS.txt").write_bytes(b"log en la raiz")
+    (mo2 / "mods" / MOD_SCRATCH / "SliderPresets").mkdir()
+    (mo2 / "mods" / MOD_SCRATCH / "SliderPresets" / "nuevo.xml").write_bytes(b"<p/>")
+    despues = _capturar(mo2)
+
+    cambios = sondeo.comparar(antes, despues)
+
+    assert cambios["inventario"] == {
+        "overwrite": {"Log_BS.txt": "creado"},
+        "scratch": {"SliderPresets/nuevo.xml": "creado"},
+    }
+
+
+def test_con_staging_lista_las_mallas_que_llegaron_al_destino(mo2: pathlib.Path, tmp_path: pathlib.Path) -> None:
+    """Review CodeRabbit #1051: H4 solo pasa si las mallas llegaron al ``-t``, no solo si no salieron."""
+    staging = tmp_path / "c4_staging" / "c4-1"
+    staging.mkdir(parents=True)
+    antes = sondeo.capturar(mo2, mod_bodyslide=MOD_BS, mod_scratch=MOD_SCRATCH, staging=staging)
+    carpeta = staging / "meshes" / "actors" / "character" / "character assets"
+    carpeta.mkdir(parents=True)
+    (carpeta / "femalebody_1.nif").write_bytes(b"nif")
+    despues = sondeo.capturar(mo2, mod_bodyslide=MOD_BS, mod_scratch=MOD_SCRATCH, staging=staging)
+
+    cambios = sondeo.comparar(antes, despues)
+
+    assert cambios["mallas_nuevas"]["staging"] == ["meshes/actors/character/character assets/femalebody_1.nif"]
+
+
 def test_sin_cambios_la_comparacion_esta_vacia(mo2: pathlib.Path) -> None:
     captura = _capturar(mo2)
 
     assert sondeo.comparar(captura, captura) == {
         "archivos": {},
         "otros_mods": {},
+        "inventario": {},
         "mallas_nuevas": {"overwrite": [], "scratch": []},
     }
 
