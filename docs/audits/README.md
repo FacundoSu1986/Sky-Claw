@@ -23,6 +23,7 @@ ejecución. Un hallazgo puede haber sido corregido después. Antes de actuar:
 
 Archivos actuales:
 
+- `2026-11-28_orchestrator_audit.md` (snapshot histórico de la auditoría E2E S1–S8 del Supervisor/Orchestrator y revisión adversarial del Tech Lead sobre `18bbdbdf2568007c2270bf2ace67d3d986ed1d7d`; preserva D-01–D-11 con procedencia explícita)
 - `2026-11-21_pr977_gateway_agent_reconnect.md` (revisión adversarial del PR #977, `server.js` del gateway Node: el `close` del socket reemplazado ya no borra al agente activo; dictamen `DONE`, con dos hallazgos de la primera versión refutados en la verificación independiente)
 - `2026-11-12_p7_authorization_boundary.md` (P7: el binder consume una aprobación que liga la instancia y el INI de MO2; cierra el residual R-1 y la ventana del INI aprobado, Codex sobre #908; no habilita la emisión productiva)
 - `2026-11-11_p7_a5_pr3_hitl_wiring_scope_audit.md` (P7-A5 PR 3: auditoría de alcance del consumidor HITL en `autorizacion_hitl_transicion.py`, invariantes de `ApprovalScope` y límite respecto a PR 4)
