@@ -563,6 +563,8 @@ class AppContext:
         #: PR-4b1 (ADR 0019 §2.6): entrada del dispatcher de la GUI para `execute_synthesis_pipeline`,
         #: publicada por el bootloader con el supervisor listo. `None` = Synthesis no disponible.
         self.entrada_de_synthesis = None
+        #: Gestor de las corridas de Synthesis del agente; `stop()` lo cierra ANTES que al supervisor.
+        self.synthesis_jobs = None
 
         # ARC-02: AsyncExitStack para compensación atómica ante fallos
         self._exit_stack = AsyncExitStack()
@@ -935,6 +937,7 @@ class AppContext:
         #: Gestor de los trabajos de etapa 9 lanzados desde la superficie remota.
         self.lod_jobs = None
         self.entrada_de_synthesis = None
+        self.synthesis_jobs = None
 
     def publicar_servicio_de_etapa9(self, servicio) -> None:
         """Publica EL servicio de etapa 9 del supervisor para la superficie remota (#661).
@@ -2425,6 +2428,7 @@ class AppContext:
                 proveedor_de_entrada=lambda: self.entrada_de_synthesis,
                 notificar=hitl.notify_operator,
             )
+            self.synthesis_jobs = synthesis_jobs
             self._push_startup_cleanup(synthesis_jobs.cerrar)
 
             tool_registry = AsyncToolRegistry(
@@ -2739,6 +2743,10 @@ class AppContext:
                     # los locks y el bus DEL SUPERVISOR — que sí es task de fondo y
                     # los cierra al cancelarse. Por eso va primero.
                     lods_timeout = await self._cerrar_trabajos_de_lods()
+                    # PR-4b1 (review Codex #1045, P1): hermano de la etapa 9. La corrida de Synthesis del
+                    # agente corre la strategy del dispatcher DEL SUPERVISOR (journal, locks, TX diferida):
+                    # cancelarla después de cerrar el supervisor resolvería su TX contra recursos cerrados.
+                    synthesis_timeout = await self._cerrar_trabajos_de_synthesis()
                     background_tasks = set(self._background_tasks)
                     for background_task in background_tasks:
                         background_task.cancel()
@@ -2748,7 +2756,7 @@ class AppContext:
                     # sin desenrollar: WAL sin checkpoint, locks distribuidos sin
                     # liberar, broker / sesión HTTP / vault abiertos. Se difiere:
                     # primero se libera lo que sí se puede, después se propaga.
-                    tasks_timeout: TimeoutError | None = lods_timeout
+                    tasks_timeout: TimeoutError | None = lods_timeout or synthesis_timeout
                     if background_tasks:
                         done, pending = await asyncio.wait(
                             background_tasks,
@@ -2815,6 +2823,21 @@ class AppContext:
             )
         except Exception:  # noqa: BLE001 -- shutdown best-effort: el resto del apagado sigue
             logger.warning("el cierre del trabajo de etapa 9 falló durante stop()", exc_info=True)
+        return None
+
+    async def _cerrar_trabajos_de_synthesis(self) -> TimeoutError | None:
+        """Cancela la corrida remota de Synthesis (PR-4b1) con el plazo de ``stop()``; hermano de la etapa 9."""
+        synthesis_jobs = getattr(self, "synthesis_jobs", None)
+        if synthesis_jobs is None:
+            return None
+        try:
+            await asyncio.wait_for(synthesis_jobs.cerrar(), timeout=self._startup_shutdown_timeout_s)
+        except TimeoutError:
+            return TimeoutError(
+                f"la corrida de Synthesis no terminó en {self._startup_shutdown_timeout_s:.3f}s durante stop()"
+            )
+        except Exception:  # noqa: BLE001 -- shutdown best-effort: el resto del apagado sigue
+            logger.warning("el cierre de la corrida de Synthesis falló durante stop()", exc_info=True)
         return None
 
     def _resolve_config_path(self) -> None:

@@ -407,3 +407,87 @@ def test_sanear_el_contexto_retira_la_entrada_de_synthesis() -> None:
     asignados = {ast.unparse(t) for n in ast.walk(funcion) if isinstance(n, ast.Assign) for t in n.targets}
 
     assert "self.entrada_de_synthesis" in asignados
+
+
+# ---------------------------------------------------------------------------
+# Review Codex #1045 (P1): el trabajo se cierra ANTES de cancelar el supervisor
+# ---------------------------------------------------------------------------
+
+
+def test_stop_cierra_los_trabajos_de_synthesis_antes_de_cancelar_las_tasks_de_fondo() -> None:
+    """La corrida usa el dispatcher, el journal y los locks DEL SUPERVISOR (task de fondo que los cierra al
+    cancelarse): igual que la etapa 9, su gestor se cierra primero."""
+    arbol = ast.parse((_RAIZ / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
+    stop = next(n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "stop")
+    texto = ast.unparse(stop)
+
+    assert "self._cerrar_trabajos_de_synthesis()" in texto
+    assert texto.index("self._cerrar_trabajos_de_synthesis()") < texto.index("background_task.cancel()")
+    assert texto.index("self._cerrar_trabajos_de_lods()") < texto.index("background_task.cancel()")
+
+
+async def test_cerrar_trabajos_de_synthesis_cancela_la_corrida_y_tolera_ausencia() -> None:
+    from sky_claw.app_context import AppContext
+
+    ctx = object.__new__(AppContext)
+    ctx._startup_shutdown_timeout_s = 1.0
+    ctx.synthesis_jobs = None
+    assert await ctx._cerrar_trabajos_de_synthesis() is None
+
+    gestor = MagicMock()
+    gestor.cerrar = AsyncMock()
+    ctx.synthesis_jobs = gestor
+    assert await ctx._cerrar_trabajos_de_synthesis() is None
+    gestor.cerrar.assert_awaited_once()
+
+
+async def test_cerrar_trabajos_de_synthesis_devuelve_el_timeout_sin_abortar() -> None:
+    from sky_claw.app_context import AppContext
+
+    ctx = object.__new__(AppContext)
+    ctx._startup_shutdown_timeout_s = 0.05
+
+    async def colgado() -> None:
+        await asyncio.Event().wait()
+
+    gestor = MagicMock()
+    gestor.cerrar = colgado
+    ctx.synthesis_jobs = gestor
+
+    resultado = await ctx._cerrar_trabajos_de_synthesis()
+
+    assert isinstance(resultado, TimeoutError)
+
+
+# ---------------------------------------------------------------------------
+# Review Codex #1045 (P2): el estado entra en el límite del router
+# ---------------------------------------------------------------------------
+
+
+async def test_el_estado_acota_la_salida_de_consola_y_conserva_el_veredicto() -> None:
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+
+    resultado = {
+        "success": False,
+        "message": "falló el patcher X",
+        "stdout": "linea de consola\n" * 5000,
+        "stderr": "error\n" * 5000,
+        "output_esps": [f"Synthesis_{i}.esp" for i in range(200)],
+        "errors": [f"e{i}" * 50 for i in range(100)],
+        "sandbox": {"promoted": False, "decision": "denied"},
+        "reason": "SandboxRollbackFailed",
+    }
+    gestor = _gestor(AsyncMock(return_value=resultado))
+    await iniciar_run_synthesis(gestor, patcher_ids=None, create_snapshot=True)
+    await gestor.actual.tarea  # type: ignore[union-attr]
+
+    crudo = await synthesis_status(gestor)
+    estado = json.loads(crudo)["trabajo"]["resultado"]
+
+    assert len(crudo) < MAX_TOOL_RESULT_CHARS
+    assert estado["success"] is False
+    assert estado["message"] == "falló el patcher X"
+    assert estado["sandbox"] == {"promoted": False, "decision": "denied"}
+    assert estado["reason"] == "SandboxRollbackFailed"
+    assert "stdout" not in estado and "stderr" not in estado
+    assert estado["output_esps_total"] == 200

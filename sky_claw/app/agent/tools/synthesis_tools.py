@@ -50,6 +50,20 @@ MOTIVO_SIN_ENTRADA = (
 )
 
 _MAXIMO_DETALLE = 600
+#: Cuántas salidas y errores viajan en el estado (el router trunca toda respuesta a 4000 caracteres).
+_MAXIMO_ITEMS = 10
+#: Claves del resultado del dispatcher que viajan en ``synthesis_status``; la salida de consola
+#: (``stdout``/``stderr``) se omite: es lo que reventaba el límite y ocultaba el veredicto (review Codex #1045).
+_CLAVES_DEL_ESTADO = (
+    "success",
+    "message",
+    "reason",
+    "return_code",
+    "output_esp",
+    "patchers_executed",
+    "sandbox",
+    "activacion",
+)
 
 #: La entrada del dispatcher: ``payload → resultado``.
 EntradaDeSynthesis = Callable[[dict[str, Any]], Awaitable[Any]]
@@ -77,7 +91,7 @@ class TrabajoDeSynthesis:
             "duracion_segundos": round((self.terminado_en or time.time()) - self.iniciado_en, 1),
         }
         if self.resultado is not None:
-            datos["resultado"] = dict(self.resultado)
+            datos["resultado"] = _resultado_acotado(self.resultado)
         return datos
 
 
@@ -86,6 +100,25 @@ def _resultado_normalizado(crudo: object) -> dict[str, Any]:
     if not isinstance(crudo, dict):
         return {"success": False, "message": "la corrida devolvió una respuesta que no es un objeto"}
     return crudo
+
+
+def _acotar(valor: object) -> object:
+    if isinstance(valor, str):
+        return valor[:_MAXIMO_DETALLE]
+    if isinstance(valor, list):
+        return [_acotar(v) for v in valor[:_MAXIMO_ITEMS]]
+    return valor
+
+
+def _resultado_acotado(resultado: dict[str, Any]) -> dict[str, Any]:
+    """El veredicto sin la consola: entra en el límite del router y conserva lo que decide el operador."""
+    acotado: dict[str, Any] = {clave: _acotar(resultado[clave]) for clave in _CLAVES_DEL_ESTADO if clave in resultado}
+    for clave in ("output_esps", "errors"):
+        lista = resultado.get(clave)
+        if isinstance(lista, list):
+            acotado[clave] = _acotar(lista)
+            acotado[f"{clave}_total"] = len(lista)
+    return acotado
 
 
 def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
@@ -157,9 +190,10 @@ class GestorDeTrabajosDeSynthesis:
             "estado": trabajo.estado,
             "trabajo_id": trabajo.id,
             "instrucciones": (
-                "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina "
-                "(en standalone, además, le pide aprobar el resultado antes de aplicarlo), y synthesis_status "
-                "devuelve el estado y el resultado. No vuelvas a lanzarlo mientras tanto."
+                "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y "
+                "synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién "
+                "cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se "
+                "descarta. No vuelvas a lanzarlo mientras tanto."
             ),
         }
 
