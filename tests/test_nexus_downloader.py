@@ -1105,7 +1105,8 @@ class TestDownloadModSchema:
         # NP-A0k: evaluar_parallax_elegibilidad (elegibilidad de las salidas del generador nativo de parallax): 23 -> 24.
         # ADR 0018: auditar_plugin_nativo + admitir_plugin_nativo (xEdit Bridge): 24 -> 26.
         # PR 2c-2a: bodyslide_status (estado del trabajo de BodySlide en segundo plano): 26 -> 27.
-        assert len(tool_registry.tools) == 27
+        # PR-4b1 (ADR 0019 §2.6): run_synthesis + synthesis_status (Synthesis desde el agente): 27 -> 29.
+        assert len(tool_registry.tools) == 29
 
 
 # ---------------------------------------------------------------------------

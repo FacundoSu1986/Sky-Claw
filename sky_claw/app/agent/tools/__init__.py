@@ -47,6 +47,7 @@ from .schemas import (
     InstallModParams,
     PreviewInstallerParams,
     ResolveFomodParams,
+    RunSynthesisParams,
     SearchModParams,
     SearchNexusParams,
     SetupToolsParams,
@@ -54,6 +55,7 @@ from .schemas import (
     UninstallModParams,
     XEditAnalysisParams,
 )
+from .synthesis_tools import iniciar_run_synthesis, synthesis_status
 from .system_tools import (
     analyze_esp_conflicts,
     check_load_order,
@@ -158,9 +160,14 @@ class AsyncToolRegistry:
         # config en HOLD. Lo arma el AppContext con el aviso del guard y su cleanup;
         # None = run_bodyslide falla cerrada.
         bodyslide_jobs: Any | None = None,
+        # PR-4b1 (ADR 0019 §2.6): gestor de las corridas de Synthesis en segundo plano. Delega en la
+        # entrada del dispatcher de la GUI que publica el bootloader (una autoridad por recurso).
+        # Lo arma el AppContext con el aviso del guard y su cleanup; None = run_synthesis falla cerrada.
+        synthesis_jobs: Any | None = None,
     ) -> None:
         self._registry = registry
         self._bodyslide_jobs = bodyslide_jobs
+        self._synthesis_jobs = synthesis_jobs
         self._lod_jobs = lod_jobs
         self._admisiones_nativas = admisiones_nativas
         self._mo2 = mo2
@@ -676,6 +683,30 @@ class AsyncToolRegistry:
             ),
             params_model=None,
             fn=lambda: bodyslide_status(self._bodyslide_jobs),
+        )
+        # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente, como trabajo en segundo plano sobre la
+        # MISMA entrada del dispatcher de la GUI (sandbox + HITL post-run en standalone, raíz
+        # administrada en brokered, HOLD). La corrida supera el round de 120 s del router.
+        self._tools["run_synthesis"] = ToolDescriptor(
+            name="run_synthesis",
+            description=(
+                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id; "
+                "the operator is notified on their channel when it finishes (in standalone mode they also "
+                "approve the result before it is applied). Check the state and the result with synthesis_status."
+            ),
+            params_model=RunSynthesisParams,
+            fn=lambda patcher_ids=None, create_snapshot=True: iniciar_run_synthesis(
+                self._synthesis_jobs, patcher_ids=patcher_ids, create_snapshot=create_snapshot
+            ),
+        )
+        self._tools["synthesis_status"] = ToolDescriptor(
+            name="synthesis_status",
+            description=(
+                "Report the state of the current or last Synthesis background job and, once it ended, its "
+                "result (read-only)."
+            ),
+            params_model=None,
+            fn=lambda: synthesis_status(self._synthesis_jobs),
         )
         # FASE 6: Direct runner tools
         self._tools["generate_bashed_patch"] = ToolDescriptor(
