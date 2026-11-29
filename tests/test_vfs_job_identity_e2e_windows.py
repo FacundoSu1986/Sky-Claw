@@ -42,6 +42,7 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION, VfsJobResult
 from sky_claw.local.mo2.vfs_ipc import read_authenticated_message, write_authenticated_message
+from tests._vfs_envoltorio_assign import argv_que_espera_el_assign
 from tests.test_vfs_fence_de_supervision import _manifiesto
 from tests.test_vfs_fence_e2e_proceso_real import _Observador, _OrganizerQueLanzaElWorkerReal
 
@@ -79,6 +80,7 @@ async def _correr(
     cancelar_al_conectar: bool = False,
     retraso_del_ack_s: float = 0.0,
     arranque_lento_s: float = 0.0,
+    esperar_el_assign: bool = False,
 ) -> _Corrida:
     """Un launch completo del broker con el worker real; devuelve lo observable, sin interpretarlo."""
     inicio = time.time()
@@ -129,6 +131,9 @@ async def _correr(
                 "runpy.run_module('sky_claw.local.mo2.vfs_worker', run_name='__main__')"
             )
             return [python_directo, "-c", envoltorio, *base]
+        if esperar_el_assign:
+            # «assign a tiempo» construido, no apostado al reloj (ver ``tests/_vfs_envoltorio_assign.py``).
+            return argv_que_espera_el_assign(python_directo, "sky_claw.local.mo2.vfs_worker", base)
         return [python_directo, "-m", "sky_claw.local.mo2.vfs_worker", *base]
 
     organizer = _OrganizerQueLanzaElWorkerReal(armar_argv, entorno, retardo_s=retardo_assign_s)
@@ -315,8 +320,8 @@ def _es_el_mismo(pid: int, corrida: _Corrida) -> bool:
 async def test_con_el_assign_a_tiempo_el_worker_real_se_verifica_en_el_job_y_el_job_completa(
     tmp_path: pathlib.Path,
 ) -> None:
-    # Arrange / Act: assign inmediato (el retardo es el de un Popen).
-    corrida = await _correr(tmp_path, retardo_assign_s=0.0, congelado=None)
+    # Arrange / Act: assign inmediato, y el worker empieza a verificarse recién dentro del Job (envoltorio).
+    corrida = await _correr(tmp_path, retardo_assign_s=0.0, congelado=None, esperar_el_assign=True)
     # Assert
     assert corrida.error is None, corrida.error
     assert corrida.resultado is not None and corrida.resultado.success is True
@@ -414,8 +419,14 @@ async def test_cancelar_despues_de_verificarse_y_antes_de_ser_autorizado_termina
 ) -> None:
     # Arrange: el ack llega 20 s tarde → el worker se verifica, conecta y queda esperando `supervised`.
     # Act: se cancela en cuanto el broker acepta su `hello` (evento), con el worker VERIFICADO pero NO autorizado.
+    # El envoltorio garantiza el estado de partida: sin él, en main 4aff8a73 el worker se verificó ANTES del assign.
     corrida = await _correr(
-        tmp_path, retardo_assign_s=0.0, congelado=None, cancelar_al_conectar=True, retraso_del_ack_s=20.0
+        tmp_path,
+        retardo_assign_s=0.0,
+        congelado=None,
+        cancelar_al_conectar=True,
+        retraso_del_ack_s=20.0,
+        esperar_el_assign=True,
     )
     # Assert 1: el estado de partida es el que se quería probar (identidad aceptada por el broker, sin autorización).
     assert corrida.worker_conectado_al_cancelar is True, (
