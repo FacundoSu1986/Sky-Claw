@@ -433,19 +433,21 @@ class FomodInstaller:
             # falta la dependencia opcional.
             logger.warning("py7zr no está instalado — preview de .7z degradado a sin FOMOD (%s)", archive_path)
             return None
-        target: str | None = None
         try:
             with py7zr.SevenZipFile(archive_path, "r") as szf:
-                for member in szf.list():
-                    name = member.filename
-                    if getattr(member, "is_symlink", False):
-                        # Fail-closed: no extraemos ni leemos a través de un enlace.
-                        continue
-                    if _is_fomod_xml_name(name):
-                        target = name
-                        break
-                if target is None:
+                # Recolectar TODOS los miembros cuyo nombre es el XML FOMOD.
+                # extract(targets=[name]) selecciona por nombre, no por índice:
+                # si hay un regular y un symlink con el mismo nombre, materializa
+                # ambos. Por eso rechazamos el archive completo si CUALQUIER
+                # candidato es enlace o si hay nombres duplicados.
+                candidatos = [m for m in szf.list() if _is_fomod_xml_name(m.filename)]
+                if not candidatos:
                     return None
+                nombres = [m.filename for m in candidatos]
+                if len(set(nombres)) != len(nombres) or any(getattr(m, "is_symlink", False) for m in candidatos):
+                    # Fail-closed: no extraemos. Preview queda sin FOMOD.
+                    return None
+                target = candidatos[0].filename
                 with tempfile.TemporaryDirectory(prefix="skyclaw_preview_") as tmp:
                     szf.extract(path=tmp, targets=[target])
                     xml_path = pathlib.Path(tmp) / target
