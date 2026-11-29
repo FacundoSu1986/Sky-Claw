@@ -30,7 +30,8 @@ Steam Managed Source  ──(independiente)──  Frozen Runtime
                                             Stock verificado      (fuente preservada)
                                               └─ Generation        (inmutable lógica, verificada)
                                                    └─ Runtime Clone (copia escribible, independiente)
-                                                        └─ MO2 → SKSE → SkyrimSE
+                                                        └─ skse64_loader.exe → SkyrimSE.exe
+                                                           (MO2 se ejecuta desde su instalación)
 ```
 
 **Estado:** `GOLDEN_MASTER_CERTIFIED`, con dictámenes `P7F_PASS` y `P7G_PASS`, y estado de
@@ -54,10 +55,10 @@ anterior a `P7-G`; entre ambos no hay cambios en
 **Alcance de la garantía.** Lo que sigue está demostrado *dentro de las condiciones
 observadas*: el Clone sobrevive a una actualización real de Steam byte-idéntico; Sky-Claw no
 escribe superficies de Steam; el journal recupera, aborta y completa transiciones en las
-fronteras C3/C4/C6/C7 con kills reales; y la cadena MO2 → SKSE → SkyrimSE arranca desde el
-Clone sin administrador. Lo que **no** se garantiza está en §7 y §8: no hay garantía ante
-corte de energía, no se certifica el contenido de una partida cargada, y la observación
-productiva es una ventana acotada, no un monitoreo continuo.
+fronteras C3/C4/C6/C7 con kills reales; y la cadena MO2 → SKSE → SkyrimSE resuelve el juego
+dentro del Clone, sin administrador. Lo que **no** se garantiza está en §7 y §8: no hay
+garantía ante corte de energía, no se certifica el contenido de una partida cargada, y la
+observación productiva es una ventana acotada, no un monitoreo continuo.
 
 ## 2. Matriz P7-A…P7-G
 

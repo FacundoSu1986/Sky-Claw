@@ -510,7 +510,7 @@ detalles, las reconciliaciones y los límites están en
 | ID | Resultado | Evidencia acotada |
 |---|---|---|
 | P7-A | `PASS` | `gamePath` del INI = Clone; `active.json` sobre `clone-p7-01` / `1.6.1170.0__7949c58cfd27` |
-| P7-B | `PASS` | cadena MO2 → `skse64_loader.exe` → `SkyrimSE.exe` desde el Clone |
+| P7-B | `PASS` | MO2 desde su instalación; `skse64_loader.exe` y `SkyrimSE.exe` desde el Clone |
 | P7-C | `PASS` | `ExecutablePath` = `<clone>\SkyrimSE.exe`, `FileVersion 1.6.1170.0` |
 | P7-D | `PASS` 5/5 | 5 arranques consecutivos sin elevar, `39/39` hooks USVFS en loader y juego. Umbral D resuelto con `N = 5` |
 | P7-E | `FAIL` histórico → `PASS_AFTER_REMEDIATION` | Steam actualizó `buildid 13189953 → 24914197`; Clone byte-idéntico (`16.215/16.215`, 0 cambios). El criterio 5 falló por etiqueta MIC `Low` heredada y se remedió (`MIC_FIX_PASS`, 9/9) |
@@ -539,14 +539,28 @@ hacer cuando algo se desvía.
 
 ### 12.1 Arrancar el juego desde el Clone
 
-1. Abrir MO2 **sin elevar**. La elevación no es un requisito del producto: si MO2 corre con
-   integridad alta, la inyección de USVFS en el juego puede fallar y el síntoma es un Skyrim que
-   arranca sin mods y se cierra solo. Ese fue el incidente MIC de 2026-11-23.
+MO2 **no vive dentro del Clone**: se ejecuta desde su instalación existente. Lo que el Clone
+aporta es el runtime del juego —`skse64_loader.exe` y `SkyrimSE.exe`—, y lo que hace que la
+cadena de lanzamiento termine ahí es el `gamePath` de la instancia, no la ubicación del
+ejecutable de MO2.
+
+1. Abrir MO2 desde su instalación, sin elevarlo. La elevación no es un requisito del producto.
 2. Verificar que el `gamePath` de la instancia apunta al Clone, no a la instalación de Steam.
-3. Lanzar `SKSE` desde MO2. La cadena esperada es
-   `ModOrganizer.exe → skse64_loader.exe → SkyrimSE.exe`, los tres desde rutas del Clone.
+3. Lanzar `SKSE` desde MO2. La cadena esperada es `ModOrganizer.exe` (instalación) →
+   `skse64_loader.exe` (Clone) → `SkyrimSE.exe` (Clone): **solo los dos últimos** resuelven
+   dentro del Clone.
 4. Comprobar la ruta real del proceso: `SkyrimSE.exe` debe resolver a `<clone>\SkyrimSE.exe` con
    la versión que declara la Generation.
+
+**Sobre el incidente MIC (2026-11-23).** La causa registrada no fue la elevación de MO2: el Clone
+había heredado una etiqueta de integridad `Low` de una ACL aplicada sobre su directorio padre por
+un script de sandbox ajeno a Sky-Claw. Con esa etiqueta, USVFS no se inyectaba en el juego
+(`AccessCheck` → `ERROR_ACCESS_DENIED` sobre `__shm_sink_usvfs`, `mod_organizer_instance` y
+`C:/ProgramData/USVFS`) aunque sí se podía escribir dentro del Clone, también `Low`. La
+remediación fue operativa (`icacls /setintegritylevel M` sobre los dos ejecutables del Clone) y la
+prevención es el gate de #1014: rechaza `Low`/`Untrusted` en `skse64_loader.exe` y
+`SkyrimSE.exe`, y bloquea un `clone_parent` con etiqueta `Low` heredable **antes** de copiar. Ese
+gate verifica integridad; Sky-Claw no aplica ni restaura ACL (`ACL_UPDATE_GUARD=NO`).
 
 **Por qué importa el orden:** USVFS se inyecta en el árbol de procesos. Un lanzamiento directo
 del ejecutable (sin MO2) arranca el juego sin VFS; sirve como diagnóstico, no como operación.
@@ -608,10 +622,20 @@ Drift es que el árbol observado no coincide con lo registrado. Se detecta, no s
 3. Si cambió la **fuente** (Stock o la fuente candidata), `adoptar_copia_stock` falla cerrado y
    hay que decidir con el propietario: restaurar desde backup o construir una referencia nueva
    con su aprobación A1.
-4. Si cambió la **Generation**, `verificar_generation` deja de dar `VALID`: la Generation se
-   re-publica desde una fuente verificada, no se parchea.
-5. Si cambió el **Clone**, se recrea desde la Generation (`crear_runtime_clone_desde_generation`)
-   con el mismo `clone_id`, previa aprobación A4.
+4. Si cambió la **Generation**, `verificar_generation` deja de dar `VALID` y esa Generation deja
+   de ser fuente de Clones (`DRIFTED`, SFR-17). No se parchea **ni se sobrescribe**: el
+   `generation_id` se deriva de `(versión, tree_digest)` y `publicar_generation_desde_stock` es
+   no-clobber, así que una fuente distinta produce una Generation **nueva**, con su propio ID y
+   su propia aprobación A1/A4. La drifted se conserva como evidencia; no se borra.
+5. Si cambió el **Clone**, **no se recrea con el mismo `clone_id`**. El registro es no-clobber:
+   `crear_runtime_clone_desde_generation` rechaza un `clone_id` ya ocupado por un linaje o un
+   root incompatible. El procedimiento es: (a) preservar el Clone anterior y su registro; (b)
+   provisionar un Clone **nuevo** con `clone_id` distinto y un `clone_parent` admitido —con el
+   journal en `NONE`, porque el provisionamiento exige que no haya transición pendiente—; (c)
+   verificarlo (`verificar_runtime_clone` → `VALID`, `st_nlink == 1`, setup del build exacto);
+   (d) ejecutar una **transición autorizada** (A5) que lo registre como Desired Runtime. El
+   provisionamiento por sí solo no escribe `active.json`, no toca MO2 y no ejecuta el binder.
+   Ningún registro existente se borra ni se sobrescribe.
 
 ### 12.6 Transición pendiente: recuperar, abortar o continuar
 
@@ -639,15 +663,26 @@ Ante un journal distinto de `NONE`, el orden es siempre el mismo:
 
 ### 12.7 Qué corresponde en cada frontera
 
+La recuperación hacia adelante existe **solo** en C3, C4, C6 y C7. Fuera de esas cuatro
+fronteras no hay «continuar»: hay diagnóstico, recuperación conservadora o aborto autorizado.
+
 | Estado observado | Acción |
 |---|---|
-| `PENDING` sin registro de recuperación (`IP-0`) | Aborto autorizado, o recuperación hacia adelante si el propietario decide continuar |
-| Registro de recuperación `PREPARADO` (`IP-1`) | Recuperación en frío; si hay escritura no atribuible, `requiere_dueno` |
-| Marcador persistido, superficie **sin** escribir (`IP-2a`, `IP-3a`, `IP-4a`) | Continuar hacia adelante: la superficie no se tocó |
-| Superficie escrita, POST pendiente (`IP-5`/`C4`) | Continuar hacia adelante (C4) |
-| Reserva presente sin `FINALIZED` (`C6`) | Continuar hacia adelante (C6); reutiliza la reserva sin renumerar |
-| `FINALIZED` presente, journal sin rotar (`C7`) | Continuar hacia adelante (C7): completa **solo F2** |
+| `PENDING` sin registro de recuperación (`IP-0`) | **Aborto autorizado**, y solo con evidencia causal positiva: `contexto_ip0` válido, `approval_provenance` recomputada idéntica, `active.json` coherente con `source_activation`, oráculo observando el **origen** y ausencia de C6/C7. Sin esa evidencia, HOLD fail-closed sin mutaciones (`AbortoIp0EvidenciaInsuficienteError`) |
+| Registro de recuperación `PREPARADO` (`IP-1`) | Recuperación en frío (`recuperar_transicion_interrumpida`): no atribuye autoría, preserva lo divergente en `state/recovery_evidence/<transition_id>/` y emite `requiere_dueno` |
+| Marcador persistido, superficie **sin** escribir (`IP-2a`, `IP-3a`, `IP-4a`) | **No** es frontera de continuación. Diagnóstico del estado efectivo y, según lo observado, recuperación conservadora o aborto autorizado |
+| Superficie escrita (`IP-2`, `IP-3`, `IP-4`) | Igual que el caso anterior: diagnóstico y decisión. La escritura ya ocurrió y no se repite a ciegas |
+| `active.json` sin CAS (`IP-5a`/`C3`) | Continuar hacia adelante (C3): exige quiescencia, Clone `VALID`, setup del build exacto y oráculo autorizando el destino; persiste `active.json` y finaliza |
+| Superficie escrita, POST pendiente (`IP-5`/`C4`) | Continuar hacia adelante (C4): POST idempotente sin reescribir `active.json` |
+| Reserva propia sin `FINALIZED` (`C6`) | Continuar hacia adelante (C6): una sola reserva huérfana del mismo `transition_id` con `seq == next_seq`; reutiliza la reserva sin renumerar |
+| `FINALIZED` presente, journal sin rotar (`C7`) | Continuar hacia adelante (C7): completa **solo F2**; jamás recrea `FINALIZED` |
 | `UNKNOWN`, journal corrupto, store ilegible | **Detener**. No se resuelve "para seguir": se escala al propietario |
+
+**Lo que la continuación hacia adelante no hace.** No ejecuta las escrituras faltantes de INI,
+config ni entorno: si la transición se interrumpió antes de escribirlas, esas superficies siguen
+en el origen y `completar_transicion_pendiente` falla cerrado al revalidarlas en lugar de
+completarlas por su cuenta. Tampoco emite ni consume una aprobación nueva, y no repara un aborto
+incompleto: mientras exista un aborto sin cerrar, la continuación queda bloqueada.
 
 Desde Telegram, las operaciones equivalentes son `/gm_estado`, `/gm_reanudar`,
 `/gm_abandonar`, `/gm_abortar_pendiente` y `/gm_completar_pendiente`. Estas operaciones siguen
@@ -675,7 +710,7 @@ build de SKSE). El procedimiento es el de §3–§7, con estas reglas adicionale
 - **No se borra** una Generation al publicar la siguiente: es la autoridad de rollback.
 - El storage admite varias `versions/<generation-id>/`; el espacio se planifica con §3.
 - El Clone anterior puede retirarse cuando ya no sea el Desired Runtime **y** el propietario lo
-  autorice; la Generation que lo originó se conserva.
+  autorice; su registro se conserva y la Generation que lo originó también.
 - `state/finalization-seqs/` y `state/transitions/` son historia durable: no se limpian para
   "hacer lugar".
 
@@ -688,7 +723,7 @@ build de SKSE). El procedimiento es el de §3–§7, con estas reglas adicionale
 | Bloquear la red o poner Steam en offline | No aporta nada al aislamiento y degrada el diagnóstico |
 | Downgrade manual repetitivo | El runtime fijo vive en la Generation; repetir downgrades reintroduce el problema que el aislamiento elimina |
 | ACL restrictivas sobre el Clone | El Clone **debe** ser escribible: el juego escribe su propio log ahí. Restringirlo reproduce el incidente MIC |
-| Ejecutar Sky-Claw o MO2 permanentemente como administrador | Cambia la integridad del proceso y puede romper la inyección de USVFS; además amplía innecesariamente el radio de impacto |
+| Ejecutar Sky-Claw o MO2 permanentemente como administrador | No es un requisito del producto, amplía el radio de impacto de cualquier error y deja el entorno fuera de la configuración certificada (P7-D: 5/5 arranques sin elevar) |
 
 ## 13. Referencias
 
