@@ -130,11 +130,12 @@ borra automáticamente.
 | A2 | Inicializar el **storage** (`initialize_frozen_runtime_storage`) | `<storage-root>` | propietario (es una mutación productiva) |
 | A3 | Preparar la **fuente candidata** (copia Stock + SKSE/root files) | directorio nuevo fuera de Stock/Steam | propietario |
 | A4 | **Publicar Generation** y **crear Clone** (dos comandos separados) | storage + clone-parent | propietario; backup previo verificado |
-| A5 | Registrar **Desired Runtime** / **binding MO2** (binder) | `active.json`, `modorganizer.ini`, config Sky-Claw | **fuera de P7-A1**: requiere habilitar emisión productiva + Steam IDLE + HITL |
+| A5 | Registrar **Desired Runtime** / **binding MO2** (binder) | `active.json`, `modorganizer.ini`, config Sky-Claw | **fuera de P7-A1**: requiere emisión productiva habilitada (hoy `True`), Steam IDLE + HITL |
 | A6 | Ejecutar P7-A…P7-G reales | lanzamientos MO2/SKSE/Skyrim | propietario; sólo en ventana controlada |
 
-> `EMISION_PRODUCTIVA_HABILITADA` **no** se cambia en este runbook. Si A5 se
-> autoriza en el futuro, el cambio de esa constante es un PR propio con auditoría.
+> **Nota histórica (P7-A1, 2026-11-05):** `EMISION_PRODUCTIVA_HABILITADA` no se cambia en
+> este runbook. El cambio de esa constante fue un PR propio con auditoría y ya está aplicado:
+> hoy vale `True` (ver §10.1).
 
 ## 5. Backups con hashes SHA-256 (antes de cualquier mutación)
 
@@ -482,14 +483,15 @@ microsegundos frente a ellos.
      emisiones previas aún no consumidas (tras `PENDING`, completar una nueva
      transición sí exige nueva aprobación y queda bloqueado hasta habilitar la
      bandera).
-2. **P7-A … P7-G (ver §10).** Hasta que A5 no se ejecute efectivamente, el inspector P7 seguirá
-   `BLOCKED` (`listo_para_p7=False`: `desired_runtime`/`clone_record`/`version.skyrim`/`mo2.game_path`).
+2. **P7-A … P7-G (ver §10).** El inspector P7 quedó `BLOCKED` mientras A5 no se ejecutó
+   (`listo_para_p7=False`: `desired_runtime`/`clone_record`/`version.skyrim`/`mo2.game_path`);
+   A5 se ejecutó el 2026-11-23 (§10.1).
 
 ## 10. Matriz P7 y umbrales
 
 | ID | Prueba | Evidencia requerida | PASS | Abortar si |
 |---|---|---|---|---|
-| P7-A | abrir MO2 desde el Clone | log `mo_interface.log` «using game plugin … at <clone>»; INI `gamePath`; captura UI | abre y `gamePath`=Clone | persiste defaults, error visible, gamePath≠Clone |
+| P7-A | lanzar el juego desde MO2 con `gamePath` = Clone | log `mo_interface.log` «using game plugin … at <clone>»; INI `gamePath`; captura UI | abre y `gamePath`=Clone | persiste defaults, error visible, gamePath≠Clone |
 | P7-B | SKSE desde MO2 | `mo_interface.log` + `usvfs-*.log` con `skse64_loader.exe` y `SkyrimSE.exe` desde el Clone | cadena MO2→SKSE arranca | arranca desde Steam/launcher |
 | P7-C | ruta real del proceso | `Win32_Process`/psutil: `ExecutablePath` de `SkyrimSE.exe` y loader | ruta = `<clone>\SkyrimSE.exe` | ruta fuera del Clone |
 | P7-D | arranques repetidos sin pasos manuales | N arranques consecutivos; logs/PIDs; estado Steam; sin interacción manual | **N≥5** arranques OK (umbral propuesto; requiere aprobación) | prompt de Steam, downgrade manual, falla un arranque |
@@ -650,8 +652,8 @@ Ante un journal distinto de `NONE`, el orden es siempre el mismo:
 - **Recuperación en frío** (`recuperar_transicion_interrumpida`, desde un proceso nuevo): no hay
   huellas en memoria, así que **ninguna** superficie que difiera del snapshot es atribuible. No
   sobrescribe el archivo en disco: preserva el contenido divergente en
-  `state/recovery_evidence/<transition_id>/` y emite `requiere_dueno = True`. Es repetible y no
-  altera la evidencia en pasadas siguientes.
+  `<STORAGE_ROOT>/recovery_evidence/<transition_id>/` y emite `requiere_dueno = True`. Es
+  repetible y no altera la evidencia en pasadas siguientes.
 - **Aborto autorizado** (`abortar_transicion_pendiente`): aplica cuando el propietario decide no
   completar la transición. Persiste intención durable, revalida superficies y quiescencia, y
   rota `PENDING → NONE` sin crear un `FINALIZED` artificial. Falla cerrado si existe reserva C6
@@ -669,7 +671,7 @@ fronteras no hay «continuar»: hay diagnóstico, recuperación conservadora o a
 | Estado observado | Acción |
 |---|---|
 | `PENDING` sin registro de recuperación (`IP-0`) | **Aborto autorizado**, y solo con evidencia causal positiva: `contexto_ip0` válido, `approval_provenance` recomputada idéntica, `active.json` coherente con `source_activation`, oráculo observando el **origen** y ausencia de C6/C7. Sin esa evidencia, HOLD fail-closed sin mutaciones (`AbortoIp0EvidenciaInsuficienteError`) |
-| Registro de recuperación `PREPARADO` (`IP-1`) | Recuperación en frío (`recuperar_transicion_interrumpida`): no atribuye autoría, preserva lo divergente en `state/recovery_evidence/<transition_id>/` y emite `requiere_dueno` |
+| Registro de recuperación `PREPARADO` (`IP-1`) | Recuperación en frío (`recuperar_transicion_interrumpida`): no atribuye autoría, preserva lo divergente en `<STORAGE_ROOT>/recovery_evidence/<transition_id>/` y emite `requiere_dueno` |
 | Marcador persistido, superficie **sin** escribir (`IP-2a`, `IP-3a`, `IP-4a`) | **No** es frontera de continuación. Diagnóstico del estado efectivo y, según lo observado, recuperación conservadora o aborto autorizado |
 | Superficie escrita (`IP-2`, `IP-3`, `IP-4`) | Igual que el caso anterior: diagnóstico y decisión. La escritura ya ocurrió y no se repite a ciegas |
 | `active.json` sin CAS (`IP-5a`/`C3`) | Continuar hacia adelante (C3): exige quiescencia, Clone `VALID`, setup del build exacto y oráculo autorizando el destino; persiste `active.json` y finaliza |

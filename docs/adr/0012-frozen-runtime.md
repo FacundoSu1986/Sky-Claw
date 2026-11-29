@@ -10533,7 +10533,9 @@ Steam Managed Source  ──(independiente)──  Frozen Runtime
                                             Stock verificado
                                               └─ Generation
                                                    └─ Runtime Clone
-                                                        └─ MO2 → SKSE → SkyrimSE
+                                                        └─ skse64_loader.exe → SkyrimSE.exe
+
+MO2 (instalación existente, fuera del Clone) ──gamePath──▶ Runtime Clone
 ```
 
 | Artefacto | Qué garantiza | Qué **no** garantiza |

@@ -93,7 +93,7 @@ Se ejecuta antes de la primera mutación y su resultado se archiva.
 
 | # | Comprobación | Evidencia esperada |
 |---|---|---|
-| P1 | `HEAD` y `tree` del worktree coinciden con el SHA bajo prueba | `git rev-parse HEAD` y `git rev-parse HEAD^{tree}`; `git status` con 0 líneas |
+| P1 | `HEAD` y `tree` del worktree coinciden con el SHA bajo prueba | `git rev-parse HEAD` y `git rev-parse HEAD^{tree}`; `git status --porcelain` con 0 líneas |
 | P2 | CI y CodeQL del SHA en verde | *check-runs* del commit, no del PR; `total > 0` |
 | P3 | `origin/main` es ancestro del head probado | `git merge-base --is-ancestor origin/main HEAD` = 0 |
 | P4 | Ningún proceso MO2 / Skyrim / SKSE / Steam en ejecución cuando la ventana lo exija | `Get-CimInstance Win32_Process` |
@@ -101,7 +101,7 @@ Se ejecuta antes de la primera mutación y su resultado se archiva.
 | P6 | Clone verificado | `verificar_runtime_clone` → `valid` |
 | P7 | Superficies presentes y con atributos esperados | 9 superficies; appmanifest **escribible** |
 | P8 | Espacio suficiente y volumen de trazas sin contención | `shutil.disk_usage` + medición de throughput |
-| P9 | Herramientas del RIG parsean y tienen hash registrado | 10/10 con SHA-256 |
+| P9 | Herramientas del RIG parsean y tienen hash registrado | 11/11 con SHA-256: uno por cada script del arnés (§2.3) |
 | P10 | Autorizaciones registradas | Ver §5 |
 
 Si cualquiera falla: **no se ejecuta**. Un preflight incompleto no se compensa con más
@@ -312,6 +312,9 @@ Un paquete de campaña se compone de:
 Reglas de formato:
 
 - cada artefacto entra en `SHA256SUMS.txt`; un paquete sin manifiesto no es evidencia;
+- `SHA256SUMS.txt` **no se incluye a sí mismo**: queda excluido de sus propias entradas. Su hash
+  se registra fuera del paquete, en `<EVIDENCE_ROOT>/<campaign-id>.SHA256SUMS.sha256`, que el
+  manifiesto no cubre; sin ese ancla externa el manifiesto no es verificable;
 - los hashes son de **64** caracteres: un valor de 63 es un error de transcripción y no se
   «corrige» re-hasheando el archivo, se corrige declarando el valor válido y su fuente;
 - los informes históricos **no se reescriben**: una corrección se emite como documento nuevo que

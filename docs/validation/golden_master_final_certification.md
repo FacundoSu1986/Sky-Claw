@@ -55,16 +55,17 @@ anterior a `P7-G`; entre ambos no hay cambios en
 **Alcance de la garantía.** Lo que sigue está demostrado *dentro de las condiciones
 observadas*: el Clone sobrevive a una actualización real de Steam byte-idéntico; Sky-Claw no
 escribe superficies de Steam; el journal recupera, aborta y completa transiciones en las
-fronteras C3/C4/C6/C7 con kills reales; y la cadena MO2 → SKSE → SkyrimSE resuelve el juego
-dentro del Clone, sin administrador. Lo que **no** se garantiza está en §7 y §8: no hay
-garantía ante corte de energía, no se certifica el contenido de una partida cargada, y la
-observación productiva es una ventana acotada, no un monitoreo continuo.
+fronteras C3/C4/C6/C7, con terminaciones externas reales en IP-3, C4, C6 y C7; y la cadena
+MO2 → SKSE → SkyrimSE resuelve el juego dentro del Clone, sin administrador. Lo que **no** se
+garantiza está en §7 y §8: no hay garantía ante corte de energía, no se certifica el contenido
+de una partida cargada, y la observación productiva es una ventana acotada, no un monitoreo
+continuo.
 
 ## 2. Matriz P7-A…P7-G
 
 | Fase | Estado | Evidencia | Baseline | Fecha | Limitaciones |
 |---|---|---|---|---|---|
-| **P7-A** — abrir MO2 desde el Clone | `PASS` | AP-5: transición `FINALIZED`, `active.json` apuntando a `clone-p7-01` / `1.6.1170.0__7949c58cfd27`; `gamePath` del INI = Clone | No re-verificado en esta sesión; ver evidencia AP-5 | 2026-11-23 | Baseline histórico no fijado por SHA en este documento |
+| **P7-A** — lanzar el juego desde MO2 con `gamePath` = Clone | `PASS` | AP-5: transición `FINALIZED`, `active.json` apuntando a `clone-p7-01` / `1.6.1170.0__7949c58cfd27`; `gamePath` del INI = Clone | No re-verificado en esta sesión; ver evidencia AP-5 | 2026-11-23 | Baseline histórico no fijado por SHA en este documento |
 | **P7-B** — SKSE desde MO2 | `PASS` | `mo_interface.log` + `usvfs-*.log` con `skse64_loader.exe` y `SkyrimSE.exe` desde el Clone | Ídem P7-A | 2026-11-23 | Ídem P7-A |
 | **P7-C** — ruta real del proceso | `PASS` | `ExecutablePath` observado = `<clone>\SkyrimSE.exe`, `FileVersion 1.6.1170.0` | Ídem P7-A | 2026-11-23 | Ídem P7-A |
 | **P7-D** — arranques repetidos sin pasos manuales | `PASS` 5/5 | 5 arranques consecutivos, MO2 abierto sin elevar, `39/39` hooks USVFS en loader y juego | `9c0f12ec` (PR #1014) + post-remediación MIC | 2026-11-24 | Ejecutado **después** de la remediación MIC; el P7-D previo a la remediación no es válido para esta conclusión |
