@@ -598,6 +598,9 @@ def run_nicegui(
             # comparten la GUI (dispatcher) y el agente remoto (`generate_lods`),
             # así que una sola inyección cubre las dos superficies.
             dyndolod_spawn_strategy=ctx.dyndolod_spawn_strategy,
+            # PR-4a (ADR 0019): el MISMO cableado de Synthesis que `AppContext` resolvió del
+            # config (backend, broker, `instance_id`, Fase 1). `standalone` por defecto.
+            synthesis_cableado=ctx.synthesis_cableado,
             loot_runner=ctx.vfs_loot_runner,
             # La GUI es el path productivo: nunca degrada a un subprocess LOOT
             # standalone si el bridge/broker no quedo disponible.
