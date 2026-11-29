@@ -447,14 +447,17 @@ class FomodInstaller:
                 if len(set(nombres)) != len(nombres) or any(getattr(m, "is_symlink", False) for m in candidatos):
                     # Fail-closed: no extraemos. Preview queda sin FOMOD.
                     return None
-                target = candidatos[0].filename
+                # py7zr no tiene stubs: filename es Any. Forzamos str para que
+                # Path / target sea Path y read_text() sea str (evita no-any-return).
+                target = str(candidatos[0].filename)
                 with tempfile.TemporaryDirectory(prefix="skyclaw_preview_") as tmp:
                     szf.extract(path=tmp, targets=[target])
                     xml_path = pathlib.Path(tmp) / target
                     # Contención post-extract: el path resuelto debe quedar dentro del tmp.
                     if not xml_path.resolve().is_relative_to(pathlib.Path(tmp).resolve()):
                         return None
-                    return xml_path.read_text(encoding="utf-8", errors="replace")
+                    contenido: str = xml_path.read_text(encoding="utf-8", errors="replace")
+                    return contenido
         except (OSError, KeyError, Bad7zFile, CrcError, PasswordRequired, UnsupportedCompressionMethodError):
             return None
         return None
