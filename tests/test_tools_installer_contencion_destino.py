@@ -26,9 +26,11 @@ import pytest
 
 from sky_claw.app.security.path_validator import PathViolationError
 from sky_claw.local.tools_installer import (
+    ToolInstallError,
     _extract_7z_safe,
     _extract_7z_via_system,
     _extract_zip_safe,
+    _parse_7z_listing,
 )
 
 # ---------------------------------------------------------------------------
@@ -261,3 +263,34 @@ def test_un_junction_interno_no_se_rechaza(extractor: str, tmp_path: pathlib.Pat
         _extraer(extractor, archivo, dest)
 
     assert (real / "ok.txt").read_text(encoding="utf-8") == "contenido"
+
+
+# ---------------------------------------------------------------------------
+# El nombre validado del listado es el que 7z extrae
+# ---------------------------------------------------------------------------
+
+
+def test_el_listado_preserva_el_nombre_crudo_del_miembro() -> None:
+    """Un nombre con espacio inicial se valida TAL CUAL lo escribe ``7z x``.
+
+    Medido con 7z 25.01: la línea es ``Path =  lead.txt`` (un espacio separador
+    más uno del propio nombre) y el binario extrae `` lead.txt``. Con
+    ``.strip()`` se validaba ``lead.txt`` — un nombre distinto del que aterriza
+    en disco.
+    """
+    salida = "7-Zip\n--\nPath = a.7z\n\n----------\nPath =  lead.txt\nSize = 1\n"
+
+    assert _parse_7z_listing(salida) == [" lead.txt"]
+
+
+def test_rechaza_un_caracter_de_control_en_el_borde_del_nombre() -> None:
+    """El chequeo de control chars corre sobre el nombre CRUDO, no sobre el limpio.
+
+    ``strip()`` borraba el ``\\t`` final ANTES del chequeo, así que un nombre
+    con un carácter de control en el borde pasaba la validación y se extraía
+    igual.
+    """
+    salida = "7-Zip\n--\nPath = a.7z\n\n----------\nPath = evil.txt\t\nSize = 1\n"
+
+    with pytest.raises(ToolInstallError, match="caracteres de control"):
+        _parse_7z_listing(salida)

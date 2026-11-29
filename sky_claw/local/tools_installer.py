@@ -878,7 +878,13 @@ def _parse_7z_listing(stdout: str) -> list[str]:
                 "partido por un salto de línea — no se extrae."
             )
         if linea.startswith("Path = "):
-            nombre = linea[len("Path = ") :].strip()
+            # SIN strip(): el nombre que se valida tiene que ser el que `7z x`
+            # escribe. `strip()` borraba los espacios de los bordes y con ellos
+            # los caracteres de control que viven ahí, así que el chequeo de
+            # abajo aprobaba un nombre distinto del extraído. Medido con 7z
+            # 25.01: `Path =  lead.txt` se validaba como `lead.txt` y se
+            # escribía ` lead.txt`; `Path = evil.txt\t` pasaba el chequeo.
+            nombre = linea[len("Path = ") :]
             if any(ord(ch) < 32 for ch in nombre):
                 raise ToolInstallError(f"Nombre de miembro con caracteres de control: {nombre!r}. No se extrae.")
             members.append(nombre)
