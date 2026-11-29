@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "47db9932a2963a9800aa257b83ea77b6a23aebba0ea375ba51535c1bc60c0620",
-      "bytes": 12951,
+      "sha256": "39f1cfe887d0df6f11d17ce0a84382f333b68e2034611d15e9a2b598100b951f",
+      "bytes": 14565,
       "referenced_by": [
         "root_notice"
       ]
