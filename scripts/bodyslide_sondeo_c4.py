@@ -109,7 +109,11 @@ def capturar(
             "scratch": _capa(scratch),
         },
         "otros_mods": otros,
-        "inventario": {"overwrite": _inventario(overwrite), "scratch": _inventario(scratch)},
+        "inventario": {
+            "mod_bodyslide": _inventario(mods / mod_bodyslide),
+            "overwrite": _inventario(overwrite),
+            "scratch": _inventario(scratch),
+        },
         "mallas": mallas,
     }
 

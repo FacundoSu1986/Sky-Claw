@@ -134,6 +134,15 @@ def test_el_inventario_ve_archivos_fuera_de_calientetools(mo2: pathlib.Path) -> 
     }
 
 
+def test_el_inventario_tambien_cubre_el_mod_de_bodyslide(mo2: pathlib.Path) -> None:
+    """Review CodeRabbit #1051: H2 se refuta con un archivo creado en el mod de BodySlide, también en su raíz."""
+    antes = _capturar(mo2)
+    (mo2 / "mods" / MOD_BS / "Config.xml").write_bytes(b"<raiz/>")
+    despues = _capturar(mo2)
+
+    assert sondeo.comparar(antes, despues)["inventario"] == {"mod_bodyslide": {"Config.xml": "creado"}}
+
+
 def test_con_staging_lista_las_mallas_que_llegaron_al_destino(mo2: pathlib.Path, tmp_path: pathlib.Path) -> None:
     """Review CodeRabbit #1051: H4 solo pasa si las mallas llegaron al ``-t``, no solo si no salieron."""
     staging = tmp_path / "c4_staging" / "c4-1"
