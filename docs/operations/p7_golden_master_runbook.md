@@ -517,7 +517,7 @@ detalles, las reconciliaciones y los límites están en
 | P7-D | `PASS` 5/5 | 5 arranques consecutivos sin elevar, `39/39` hooks USVFS en loader y juego. Umbral D resuelto con `N = 5` |
 | P7-E | `FAIL` histórico → `PASS_AFTER_REMEDIATION` | Steam actualizó `buildid 13189953 → 24914197`; Clone byte-idéntico (`16.215/16.215`, 0 cambios). El criterio 5 falló por etiqueta MIC `Low` heredada y se remedió (`MIC_FIX_PASS`, 9/9) |
 | P7-F | `P7F_PASS` | 75/75 escenarios, 14/14 criterios, 4 kills externos reales. RIG sintético con procesos Windows reales |
-| P7-G | `P7G_PASS` | 382,46 s; 1.729/1.729 búferes; 0 eventos perdidos; controles 13/13 al inicio y al cierre; Sky-Claw: 123 eventos atribuidos, **0 escrituras atribuidas** sobre superficies protegidas |
+| P7-G | `P7G_PASS` | 382,46 s; 1.729/1.729 búferes; 0 eventos perdidos; controles 13/13 al inicio y al cierre; Sky-Claw: 123 eventos, **0 escrituras atribuidas** sobre superficies protegidas |
 
 **Lo que este resultado no autoriza.** Un `PASS` de P7-G es un dictamen sobre **una ventana
 observada**, no un permiso permanente. Repetir la certificación exige una ventana nueva, con

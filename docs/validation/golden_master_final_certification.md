@@ -311,7 +311,7 @@ nivel `0x4`, más `Microsoft-Windows-Kernel-Process` con `0x10`.
 | Eventos | 3.444.601 procesados, filas CSV == eventos; `EventsLost` = 0 en cabecera **y** en decoder |
 | Búferes `kernel_process` | **13 / 13**; 315 eventos; 0 perdidos |
 | Controles positivos | **13/13** al inicio (20:26:30–20:26:38) y **13/13** al cierre (20:32:40–20:32:48), atribución `EXACT` |
-| Sky-Claw sobre superficies protegidas | **123 eventos atribuidos; 0 escrituras, 0 renames, 0 borrados, 0 cambios de atributos atribuidos** (excluye operaciones por handles abiertos antes de la captura) |
+| Sky-Claw sobre superficies protegidas | **123 eventos; 0 escrituras atribuidas, 0 renames atribuidos, 0 borrados atribuidos, 0 cambios de atributos atribuidos** (excluye operaciones por handles abiertos antes de la captura) |
 | Integridad Stock/Generation | idénticos antes y después (`16.213` archivos, `18.213.815.431 B`) |
 | Integridad Clone | `IDENTITY_STABLE_DYNAMIC_ONLY`: único cambio `d3dx9_42.log`, mismo tamaño y **mismo SHA-256** |
 | Estado durable | journal `NONE`, lock `RELEASED`, aprobación `CONSUMED` (seq 1), `recovery` vacío |

@@ -68,7 +68,8 @@ Consecuencia práctica: reproducir una campaña exige el **arnés archivado** co
 bien **auditar la evidencia existente**. No existe un comando del producto que ejecute una
 campaña de certificación. Reconstruir el arnés a partir de §6 y §7 **no es un sustituto**: esas
 secciones describen escenarios, fronteras y estados, no *entrypoints*, comandos ni parámetros, y
-P9 exige los 11/11 SHA-256 del arnés original, que una reconstrucción no reproduce byte a byte.
+P9 exige que los 11/11 SHA-256 **igualen** los del arnés original, que una reconstrucción no
+reproduce byte a byte.
 
 ## 3. Separación entre laboratorio y producción
 
@@ -103,7 +104,7 @@ Se ejecuta antes de la primera mutación y su resultado se archiva.
 | P6 | Clone verificado | `verificar_runtime_clone` → `valid` |
 | P7 | Superficies presentes y con atributos esperados | 9 superficies; appmanifest **escribible** |
 | P8 | Espacio suficiente y volumen de trazas sin contención | `shutil.disk_usage` + medición de throughput |
-| P9 | Herramientas del RIG parsean y tienen hash registrado | 11/11 con SHA-256: uno por cada script del arnés (§2.3) |
+| P9 | Las herramientas del RIG parsean y sus hashes coinciden con la referencia | 11/11 con SHA-256, uno por cada script del arnés (§2.3). **Reproducción histórica:** cada hash debe **igualar** el del script correspondiente en el arnés archivado de la campaña original. **Campaña nueva:** se registran y verifican los hashes de todas las herramientas aplicables antes de la primera mutación |
 | P10 | Autorizaciones registradas | Ver §5 |
 
 Si cualquiera falla: **no se ejecuta**. Un preflight incompleto no se compensa con más
@@ -295,18 +296,18 @@ del inicio, no atribuibles por diseño.
 | Datos ajenos | 0 pérdida de archivos fuera del RIG | cualquier pérdida |
 
 **Regla del residual pre-captura.** El método no atribuye escrituras hechas por handles abiertos
-**antes** del inicio de la captura (§10). Ese residual no invalida por sí solo el criterio
-«Atribución» —el control positivo demuestra capacidad de ver y atribuir escrituras sobre objetos
-creados dentro de la ventana—, pero **acota lo que un PASS puede afirmar**:
+**antes** del inicio de la captura (§10). Ese residual **no se oculta ni se compensa con
+controles positivos**, y su efecto sobre el dictamen es explícito:
 
-- Todo resultado se enuncia como «**0 escrituras atribuidas**», nunca como «0 escrituras» a
-  secas.
-- Si durante la ventana existió un handle a una superficie protegida abierto antes del inicio,
-  la ausencia de escrituras sobre esa superficie es `NO_CONCLUYENTE` para esa superficie: el
-  handle y su PID se declaran en la evidencia.
-- Un PASS de «Aislamiento» o «Datos ajenos» no se apoya en la ausencia de escrituras
-  atribuidas: se apoya en guarda activa, 0 reparse, 0 hardlinks y 0 procesos productivos, que se
-  verifican por inspección directa y no por ETW.
+- Un resultado medido de cero se enuncia como «**0 escrituras atribuidas**», nunca como
+  «0 escrituras» a secas. Un conteo distinto de cero se informa tal como se midió.
+- Una operación mutante **sin ruta resuelta** que pueda afectar superficies protegidas y que
+  involucre procesos bajo prueba **impide declarar PASS de aislamiento**. El control positivo no
+  la compensa: demuestra capacidad de ver escrituras sobre objetos creados dentro de la ventana,
+  no sobre handles abiertos antes del inicio.
+- El dictamen es `FAIL` de aislamiento si la operación es atribuible a un proceso bajo prueba, y
+  `NO_CONCLUYENTE` —que tampoco es PASS— si no puede atribuirse ni descartarse. En ambos casos la
+  operación se declara en la evidencia con su PID, su objeto y su marca temporal.
 
 ## 12. Formato de evidencia
 
