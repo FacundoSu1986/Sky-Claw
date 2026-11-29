@@ -462,8 +462,34 @@ def _llamadas(nombre_atributo: str) -> set[str]:
 
 
 def test_la_gui_llega_al_dispatcher_por_un_unico_camino() -> None:
-    """``dispatch_tool`` solo se llama desde ``ritual_runner``: el botón nuevo no abre un segundo camino (#817)."""
-    assert _llamadas("dispatch_tool") == {"sky_claw/app/gui/controllers/ritual_runner.py"}
+    """``dispatch_tool`` se llama desde DOS sitios, congelados por igualdad (#817).
+
+    * ``ritual_runner``: el único camino de la GUI; el botón nuevo no abre un segundo.
+    * ``app_context``: PR-4b1 (ADR 0019 §2.6). ``run_synthesis`` del agente LLM corre la MISMA strategy del
+      dispatcher de la GUI en vez de construir su propio servicio (una autoridad por recurso). Esa llamada vive
+      solo en ``publicar_entrada_de_synthesis`` y solo nombra ``execute_synthesis_pipeline``: lo fija el test
+      de abajo, para que el agente no gane un acceso genérico al dispatcher.
+    """
+    assert _llamadas("dispatch_tool") == {
+        "sky_claw/app/gui/controllers/ritual_runner.py",
+        "sky_claw/app_context.py",
+    }
+
+
+def test_el_agente_llm_llega_al_dispatcher_solo_por_la_entrada_de_synthesis() -> None:
+    arbol = ast.parse((_RAIZ_DEL_REPO / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
+    sitios = [
+        (funcion.name, tuple(ast.unparse(a) for a in nodo.args))
+        for funcion in ast.walk(arbol)
+        if isinstance(funcion, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for nodo in ast.walk(funcion)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "dispatch_tool"
+    ]
+    # El ``_entrada`` anidado aparece también dentro de su función contenedora: se dedupe por contenedor.
+    assert sorted(set(sitios)) == [
+        ("_entrada", ("TOOL_DEL_DISPATCHER", "payload")),
+        ("publicar_entrada_de_synthesis", ("TOOL_DEL_DISPATCHER", "payload")),
+    ]
 
 
 def test_el_slot_del_diagnostico_se_escribe_desde_un_unico_lugar() -> None:
