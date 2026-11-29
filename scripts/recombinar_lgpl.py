@@ -1108,7 +1108,7 @@ def recombinar_desde_paquete(
         smoke_script = app_dir / "scripts" / "smoke_frozen_executable.py"
         if smoke_script.is_file():
             _ejecutar(
-                [str(venv_py), str(smoke_script), "--exe", str(exe_out)],
+                [str(venv_py), str(smoke_script), str(exe_out)],
                 cwd=app_dir,
                 env=env_limpio,
                 etiqueta="smoke_frozen_executable.py",
