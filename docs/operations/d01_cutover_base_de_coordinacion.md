@@ -16,10 +16,26 @@ falsa sensación de seguridad.
 | Garantiza el PROGRAMA | Exige el OPERADOR |
 |---|---|
 | Inventaría las raíces legadas **conocidas** y clasifica cada base | Cerrar toda instancia y **demostrar terminalidad** |
-| Bloquea el arranque mutante ante incertidumbre (fail-closed) | No relanzar el binario viejo con operaciones inciertas |
+| **Bloquea** si puede leer el estado y encuentra trabajo en vuelo: TX abiertas en `transactions`/`journal_entries`, o leases con vencimiento futuro | No relanzar el binario viejo con operaciones inciertas |
+| **Bloquea también cuando NO puede leer**: tabla del esquema ausente, error de consulta o base ilegible ⇒ `ILEGIBLE`, que no es admisible | — |
 | Backup consistente **a pedido explícito** (API de SQLite) | Conservar ese backup fuera de la máquina |
 | No borra, mueve, renombra, adopta ni fusiona estado legado | Decidir qué hacer con el journal histórico |
 | — | **No** puede excluir a un binario viejo no cooperante (§4) |
+
+> **Corrección R6 / REV-07.** Hasta R6 esta tabla afirmaba sin más que el programa
+> «bloquea el arranque ante incertidumbre». No era cierto: el inventario consultaba
+> `SELECT * FROM operations`, una tabla que **no existe** en el journal productivo
+> (`transactions` + `journal_entries`), convertía el error en «cero pendientes» y
+> respondía `OK` con una transacción abierta en disco. La garantía dependía de un
+> inventario ciego. Desde R6 las dos primeras filas se sostienen con tests que
+> construyen las bases con los constructores del producto.
+>
+> **Lo que sigue sin garantizarse:** que la retención de snapshots respete el
+> material de una TX abierta. `cleanup_old_snapshots` borra por antigüedad y no
+> consulta el journal; con `days_old=0` elimina la copia de la que depende un
+> rollback (medido: `deleted_count=2`). El test correspondiente está en
+> `xfail(strict=True)`. Mientras siga así, la conservación del material de rollback
+> es responsabilidad del **operador**.
 
 > **Límite duro, medido:** el lock nuevo **no excluye** a un binario viejo. Ambos
 > adquieren `load-order` porque abren bases distintas
