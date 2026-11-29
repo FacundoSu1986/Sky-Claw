@@ -445,7 +445,8 @@ async def test_cerrar_trabajos_de_synthesis_devuelve_el_timeout_sin_abortar() ->
     from sky_claw.app_context import AppContext
 
     ctx = object.__new__(AppContext)
-    ctx._startup_shutdown_timeout_s = 0.05
+    # >= 0.1 s: el runner de Windows pausa más de 10 ms (ancla test_tiempos_de_tests_invariant).
+    ctx._startup_shutdown_timeout_s = 0.2
 
     async def colgado() -> None:
         await asyncio.Event().wait()
