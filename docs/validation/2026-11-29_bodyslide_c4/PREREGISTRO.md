@@ -19,7 +19,7 @@
 
 | ID | Hipótesis | La refuta |
 |---|---|---|
-| H1 (D4) | Con los archivos **presentes** en el mod de BodySlide, BodySlide los lee y escribe **en ese mod**: los que cambian, cambian en `mods/BodySlide and Outfit Studio/CalienteTools/BodySlide/` | algún archivo aparece **creado** o **modificado** en el overwrite o en el scratch en C4-1 o C4-2 |
+| H1 (D4) | Con los archivos **presentes** en el mod de BodySlide, BodySlide los lee y escribe **en ese mod**: los que cambian, cambian en `mods/BodySlide and Outfit Studio/CalienteTools/BodySlide/` | en C4-1 o C4-2, alguno de los tres XML (`Config.xml`, `BodySlide.xml`, `BuildSelection.xml`) aparece **creado** o **modificado** en el overwrite o en el scratch. `Log_BS.txt` no cuenta: se retira a propósito y se espera que se cree ahí |
 | H2 | Con los archivos **ausentes**, los que BodySlide crea van al overwrite global (overwrite normal) | en C4-3 un archivo creado aparece en el mod de BodySlide o en el scratch |
 | H3 (D3) | Con el overwrite **forzado** al scratch, todo archivo **nuevo** va al scratch y el overwrite global no cambia | en C4-2 o C4-4 algo aparece en el overwrite global |
 | H4 (R-1) | Las mallas van al `-t` (staging fuera de `Data`) y nunca al overwrite ni al scratch | `mallas_nuevas` no vacío en cualquier corrida |
@@ -54,8 +54,8 @@ scratch y el staging.
 
 ## Reglas de parada
 
-- Algo **cambia** en un mod que no es ni el de BodySlide ni el scratch (`otros_mods` distinto
-  entre `antes` y `despues`) → se para y se registra.
+- Algo **cambia** en un mod que no es ni el de BodySlide ni el scratch (`otros_mods` no vacío en
+  `c4-<n>_cambios.json`) → se para y se registra.
 - Contacto con el rig de Synthesis, con `G:\SkyClaw_R0_Rig_G` o con la instalación real → se para.
 - BodySlide no termina, o pide interacción → se registra tal cual; no se reintenta con otros
   argumentos dentro de esta ronda.

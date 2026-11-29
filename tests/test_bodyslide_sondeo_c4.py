@@ -95,10 +95,37 @@ def test_comparar_clasifica_cada_cambio_por_archivo_y_capa(mo2: pathlib.Path) ->
     }
 
 
+def test_comparar_reporta_los_cambios_en_otros_mods(mo2: pathlib.Path) -> None:
+    """Review Codex #1051: es la condición de la regla de parada; no puede quedar fuera del informe."""
+    ajeno = mo2 / "mods" / "Otro Preset Pack" / "CalienteTools" / "BodySlide"
+    ajeno.mkdir(parents=True)
+    (ajeno / "Config.xml").write_bytes(b"<otro/>")
+    (ajeno / "BodySlide.xml").write_bytes(b"<otro2/>")
+    antes = _capturar(mo2)
+    (ajeno / "Config.xml").write_bytes(b"<otro cambiado/>")
+    (ajeno / "BodySlide.xml").unlink()
+    (ajeno / "Log_BS.txt").write_bytes(b"log")
+    tercero = mo2 / "mods" / "Tercero" / "CalienteTools" / "BodySlide"
+    tercero.mkdir(parents=True)
+    (tercero / "BuildSelection.xml").write_bytes(b"<sel/>")
+    despues = _capturar(mo2)
+
+    cambios = sondeo.comparar(antes, despues)
+
+    assert cambios["otros_mods"] == {
+        "Otro Preset Pack": {"Config.xml": "modificado", "BodySlide.xml": "borrado", "Log_BS.txt": "creado"},
+        "Tercero": {"BuildSelection.xml": "creado"},
+    }
+
+
 def test_sin_cambios_la_comparacion_esta_vacia(mo2: pathlib.Path) -> None:
     captura = _capturar(mo2)
 
-    assert sondeo.comparar(captura, captura) == {"archivos": {}, "mallas_nuevas": {"overwrite": [], "scratch": []}}
+    assert sondeo.comparar(captura, captura) == {
+        "archivos": {},
+        "otros_mods": {},
+        "mallas_nuevas": {"overwrite": [], "scratch": []},
+    }
 
 
 def test_un_mod_de_bodyslide_inexistente_falla_sin_escribir(mo2: pathlib.Path) -> None:

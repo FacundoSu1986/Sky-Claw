@@ -111,6 +111,25 @@ def _cambio(antes: dict[str, Any], despues: dict[str, Any]) -> str | None:
     return None
 
 
+def _comparar_otros_mods(antes: dict[str, Any], despues: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Cambios en mods ajenos: la condición de la regla de parada del preregistro (review Codex #1051)."""
+    cambios: dict[str, dict[str, str]] = {}
+    for mod in sorted(set(antes["otros_mods"]) | set(despues["otros_mods"])):
+        previos = antes["otros_mods"].get(mod, {})
+        actuales = despues["otros_mods"].get(mod, {})
+        for nombre in ARCHIVOS:
+            if nombre in previos and nombre not in actuales:
+                cambio = "borrado"
+            elif nombre not in previos and nombre in actuales:
+                cambio = "creado"
+            elif nombre in previos and previos[nombre] != actuales[nombre]:
+                cambio = "modificado"
+            else:
+                continue
+            cambios.setdefault(mod, {})[nombre] = cambio
+    return cambios
+
+
 def comparar(antes: dict[str, Any], despues: dict[str, Any]) -> dict[str, Any]:
     """Qué archivo cambió en qué capa, y qué mallas aparecieron en el overwrite o el scratch."""
     archivos: dict[str, dict[str, str]] = {}
@@ -122,7 +141,7 @@ def comparar(antes: dict[str, Any], despues: dict[str, Any]) -> dict[str, Any]:
     mallas = {
         capa: sorted(set(despues["mallas"][capa]) - set(antes["mallas"][capa])) for capa in ("overwrite", "scratch")
     }
-    return {"archivos": archivos, "mallas_nuevas": mallas}
+    return {"archivos": archivos, "otros_mods": _comparar_otros_mods(antes, despues), "mallas_nuevas": mallas}
 
 
 def _escribir(salida: pathlib.Path, datos: dict[str, Any]) -> None:
