@@ -104,6 +104,11 @@ class SupervisorAgent:
         # la construye ni la inspecciona. Sin anotar por la misma frontera de
         # dominio que `stage9_coordination`/`dyndolod_workspace`.
         dyndolod_spawn_strategy=None,  # DynDOLODSpawnStrategy | None
+        # PR-4a (ADR 0019): cableado del backend de Synthesis que `AppContext` resolvió
+        # desde la config. `None` conserva standalone. El supervisor sólo lo desarma en los
+        # kwargs del composition root: no lo construye ni lo reinterpreta. Sin anotar por la
+        # misma frontera de dominio que `stage9_coordination`.
+        synthesis_cableado=None,  # CableadoDeSynthesis | None
     ):
         self.db = DatabaseAgent()
         # C2: reutilizar el NetworkGateway del AppContext cuando se inyecta, para
@@ -231,6 +236,12 @@ class SupervisorAgent:
             stage9_coordination=stage9_coordination,
             dyndolod_workspace=dyndolod_workspace,
             dyndolod_spawn_strategy=dyndolod_spawn_strategy,
+            synthesis_backend=synthesis_cableado.backend if synthesis_cableado is not None else "standalone",
+            synthesis_vfs_broker=synthesis_cableado.vfs_broker if synthesis_cableado is not None else None,
+            synthesis_instance_id=synthesis_cableado.instance_id if synthesis_cableado is not None else None,
+            synthesis_preparador_fase1=(
+                synthesis_cableado.preparador_fase1 if synthesis_cableado is not None else None
+            ),
             # PR-B: el masterlist de LOOT sale por el MISMO gateway del daemon.
             gateway=self.gateway,
         )

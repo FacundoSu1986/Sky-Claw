@@ -21,6 +21,7 @@ Lectura recomendada:
 6. [Seguridad](security_boundaries.md)
 7. [MO2/USVFS](mo2_vfs_subprocesses.md)
 8. [GUI y comunicaciones](ui_comms.md)
+9. [Evolución arquitectónica del Supervisor / Orchestrator](orchestrator_evolution.md) — historia deduplicada, decisiones (`ORC-001`–`ORC-010`) y mapa de superficies (referencia derivada histórica, no normativa por sí sola).
 
 Para cambios que involucren SQLite gestionado, leer conjuntamente
 [runtime_lifecycle.md](runtime_lifecycle.md) y
