@@ -3013,7 +3013,7 @@ class OperationJournal:
                    status, snapshot_path, checksum, metadata
             FROM journal_entries
             WHERE transaction_id = ?
-            ORDER BY timestamp ASC
+            ORDER BY timestamp ASC, id ASC
             """
         if self._lifecycle is not None:
             async with (
@@ -3057,7 +3057,8 @@ class OperationJournal:
             "status, snapshot_path, checksum, metadata "
             "FROM journal_entries "
             f"WHERE agent_id = ? AND status IN ({placeholders}) "  # nosec
-            "ORDER BY timestamp DESC "
+            # El timestamp de SQLite tiene precisión de segundos. El id desempata por inserción.
+            "ORDER BY timestamp DESC, id DESC "
             "LIMIT 1"
         )
         if self._lifecycle is not None:
@@ -3130,7 +3131,7 @@ class OperationJournal:
                    status, snapshot_path, checksum, metadata
             FROM journal_entries
             WHERE agent_id = ?
-            ORDER BY timestamp DESC
+            ORDER BY timestamp DESC, id DESC
             LIMIT ?
             """
         if self._lifecycle is not None:
@@ -3167,7 +3168,7 @@ class OperationJournal:
                    status, snapshot_path, checksum, metadata
             FROM journal_entries
             WHERE target_path = ?
-            ORDER BY timestamp DESC
+            ORDER BY timestamp DESC, id DESC
             LIMIT ?
             """
         if self._lifecycle is not None:
