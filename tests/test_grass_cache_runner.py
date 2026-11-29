@@ -13,7 +13,8 @@ Arnés (patrones del repo):
 - Tiempos diminutos vía config (TODOS los intervalos son configurables: sin
   monkeypatch de constantes de módulo).
 - ``shutil.disk_usage`` mockeado con namedtuple (primer uso en el repo).
-- Toda corrida envuelta en ``asyncio.wait_for(..., 10)`` como red externa.
+- El watchdog general de pytest limita la duración de cada prueba. Los plazos que
+  forman parte del escenario se configuran y comprueban en el propio runner.
 """
 
 from __future__ import annotations
@@ -307,8 +308,7 @@ def _runner(config: GrassCacheConfig, mo2: AsyncMock, **kwargs: Any) -> GrassCac
 
 
 async def _correr(runner: GrassCacheRunner, cancel: asyncio.Event | None = None) -> GrassCacheRunResult:
-    """Red de seguridad externa: ningún test puede colgar más de 10s."""
-    return await asyncio.wait_for(runner.run(cancel), timeout=10)
+    return await runner.run(cancel)
 
 
 def _escribir_cgid(grass_dir: pathlib.Path, nombre: str, datos: bytes = b"cgid") -> None:
@@ -1670,9 +1670,8 @@ async def test_la_cancelacion_publica_la_limpieza_fallida(
     # medias. `_run_interno` propaga CancelledError, así que sin publicar ANTES de
     # propagar, el `unlink` fallido no llega a ningún lado: el flag queda en disco
     # y nadie lo dice.
-    import threading
-
-    en_escritura = threading.Event()
+    loop = asyncio.get_running_loop()
+    en_escritura = asyncio.Event()
     liberar = threading.Event()
 
     def _aplicar_lento(
@@ -1681,8 +1680,8 @@ async def test_la_cancelacion_publica_la_limpieza_fallida(
         estado = estado if estado is not None else EstadoAplicacion()
         flag_path.write_bytes(plan.contenido)
         estado.escrito = True
-        en_escritura.set()
-        liberar.wait(timeout=10)
+        loop.call_soon_threadsafe(en_escritura.set)
+        liberar.wait()
         estado.verificado = True
         return estado
 
@@ -1692,15 +1691,19 @@ async def test_la_cancelacion_publica_la_limpieza_fallida(
     monkeypatch.setattr(gcr_mod, "aplicar_plan", _aplicar_lento)
     monkeypatch.setattr(gcr_mod, "neutralizar_flag", _neutralizar_falla)
     caplog.set_level("WARNING", logger=gcr_mod.__name__)
-    tarea = asyncio.ensure_future(_correr(_runner(config, mo2)))
-
-    assert await asyncio.to_thread(en_escritura.wait, 5.0), "la escritura no llegó a empezar"
-    tarea.cancel()
-    await asyncio.sleep(0)
-    liberar.set()
+    tarea = asyncio.create_task(_correr(_runner(config, mo2)))
+    aviso = asyncio.create_task(en_escritura.wait())
+    try:
+        terminadas, _ = await asyncio.wait((aviso, tarea), return_when=asyncio.FIRST_COMPLETED)
+        assert aviso in terminadas, "el runner salió antes de empezar la escritura"
+        assert tarea.cancel(), "la cancelación debe llegar durante la escritura"
+    finally:
+        liberar.set()
+        aviso.cancel()
+        await asyncio.gather(aviso, return_exceptions=True)
 
     with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(tarea, timeout=10)
+        await tarea
 
     avisos = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     # El hecho tiene que quedar publicado ANTES de propagar; da igual cuál de los
