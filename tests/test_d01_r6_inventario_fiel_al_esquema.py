@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import pathlib
 import sqlite3
 import time
@@ -328,10 +329,8 @@ def test_inventario_lee_el_wal_cuando_existe(tmp_path: pathlib.Path) -> None:
         # Windows: cerrar ANTES del teardown y en modo seguro. Sin esto, la conexión
         # de escritura retiene el archivo y `tmp_path` no se puede borrar, lo que
         # hace fallar el shard por el teardown y no por el test.
-        try:
+        with contextlib.suppress(sqlite3.Error):
             escritor.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        except sqlite3.Error:  # pragma: no cover - mejor esfuerzo
-            pass
         escritor.close()
 
 
