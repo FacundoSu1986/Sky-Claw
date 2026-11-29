@@ -674,6 +674,15 @@ x64 instalado):
 
     Además, el censo de tools del registry (`TOOLS_CON_LAMBDA_EN_EL_REGISTRY`) y el conteo
     (27 → 29).
+  - **Cierre y estado** (triage de Codex en #1045):
+    - `stop()` cierra el gestor antes de cancelar el supervisor, hermano de la etapa 9.
+    - `synthesis_status` devuelve un resultado acotado, sin consola, que entra en el límite de 4000
+      caracteres del router.
+  - **Limitación declarada (🟡, decisión del propietario):** en standalone, la HITL post-run
+    (`sandbox_promotion`) solo se estaciona en el panel de la GUI (`make_gui_hitl_notify`, P1-7). Una
+    corrida lanzada desde Telegram no recibe el pedido por ese canal: sin aprobación en la GUI, vence
+    y se descarta. Falla cerrada; las `instrucciones` de `run_synthesis` lo dicen. El ruteo de esa
+    HITL por origen queda para un PR propio, revisado aparte porque toca P1-7 y ADR 0005.
   - **Pendiente (PR-4b2):** `setup_tools(tool="synthesis")` con HITL de egress (sobre
     `ToolsInstaller.ensure_synthesis_cli`) y la carga de los pins de `SynthesisPreset` en el
     preparador.
