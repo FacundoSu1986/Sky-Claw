@@ -758,6 +758,26 @@ def _is_safe_path(member_path: str) -> bool:
         return False
 
 
+def _validar_destino_resuelto(nombre: str, dest: pathlib.Path, dest_resuelto: pathlib.Path) -> None:
+    """Falla si ``dest / nombre`` resuelve FUERA de *dest*.
+
+    ``_is_safe_path`` es LEXICAL: rechaza ``..`` y rutas absolutas, pero un
+    junction (o symlink) que ya existe DENTRO de *dest* no aparece en el nombre.
+    El nombre pasa la validación y la escritura aterriza fuera del sandbox.
+    ``resolve()`` sigue el reparse point, así que comparar la ruta resuelta
+    contra la raíz resuelta cierra el hueco, con el MISMO criterio en los tres
+    extractores (``.zip``, ``py7zr`` y el ``7z`` del sistema).
+
+    Raises:
+        PathViolationError: Si la ruta resuelta del miembro no queda dentro de
+            *dest*. Es una falla de SEGURIDAD: el llamador no debe degradar a
+            otro extractor después de verla.
+    """
+    objetivo = (dest / nombre).resolve()
+    if not objetivo.is_relative_to(dest_resuelto):
+        raise PathViolationError(f"Zip-slip (resolved path escapes sandbox): {nombre!r} -> {str(objetivo)!r}")
+
+
 def _extract_zip_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
     """Extract a zip archive with zip-slip protection.
 
@@ -767,17 +787,14 @@ def _extract_zip_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
     Note: ZIP entries with symlink metadata are not extracted as symlinks by Python's
     zipfile module on Windows (the primary target platform), mitigating symlink-escape attacks.
     """
-    dest_resolved = dest.resolve()
+    dest_resuelto = dest.resolve()
     with zipfile.ZipFile(archive, "r") as zf:
         for info in zf.infolist():
             if info.is_dir():
                 continue
             if not _is_safe_path(info.filename):
                 raise PathViolationError(f"Zip-slip detected: {info.filename!r}")
-            # Secondary check: resolved path must stay inside dest
-            target = (dest / info.filename).resolve()
-            if not target.is_relative_to(dest_resolved):
-                raise PathViolationError(f"Zip-slip (resolved path escapes sandbox): {info.filename!r}")
+            _validar_destino_resuelto(info.filename, dest, dest_resuelto)
             zf.extract(info, dest)
 
 
@@ -861,7 +878,13 @@ def _parse_7z_listing(stdout: str) -> list[str]:
                 "partido por un salto de línea — no se extrae."
             )
         if linea.startswith("Path = "):
-            nombre = linea[len("Path = ") :].strip()
+            # SIN strip(): el nombre que se valida tiene que ser el que `7z x`
+            # escribe. `strip()` borraba los espacios de los bordes y con ellos
+            # los caracteres de control que viven ahí, así que el chequeo de
+            # abajo aprobaba un nombre distinto del extraído. Medido con 7z
+            # 25.01: `Path =  lead.txt` se validaba como `lead.txt` y se
+            # escribía ` lead.txt`; `Path = evil.txt\t` pasaba el chequeo.
+            nombre = linea[len("Path = ") :]
             if any(ord(ch) < 32 for ch in nombre):
                 raise ToolInstallError(f"Nombre de miembro con caracteres de control: {nombre!r}. No se extrae.")
             members.append(nombre)
@@ -922,9 +945,11 @@ def _extract_7z_via_system(archive: pathlib.Path, dest: pathlib.Path) -> None:
             f"No pude parsear el listado de 7z para {archive.name}: sin miembros que validar, "
             "no se extrae (posible versión o locale de 7z no soportado)."
         )
+    dest_resuelto = dest.resolve()
     for name in miembros:
         if not _is_safe_path(name):
             raise PathViolationError(f"Zip-slip detectado en el listado de 7z: {name!r}")
+        _validar_destino_resuelto(name, dest, dest_resuelto)
 
     try:
         subprocess.run(
@@ -942,7 +967,14 @@ def _extract_7z_via_system(archive: pathlib.Path, dest: pathlib.Path) -> None:
 
 
 def _extract_7z_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
-    """Extract a 7z archive with zip-slip protection."""
+    """Extract a 7z archive with zip-slip protection.
+
+    Valida el nombre (lexical) y el destino RESUELTO de cada miembro antes de
+    extraer: un junction dentro de *dest* no aparece en el nombre, pero sí en
+    ``resolve()``. Una violación de contención es una falla de SEGURIDAD y no
+    degrada al ``7z`` del sistema; un fallo de FORMATO (BCJ2) sí.
+    """
+    dest_resuelto = dest.resolve()
     try:
         import py7zr
 
@@ -953,6 +985,7 @@ def _extract_7z_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
                     raise PathViolationError(f"Zip-slip detected in 7z: {name!r}")
                 if member.is_symlink:
                     raise PathViolationError(f"El archive 7z contiene un enlace simbólico: {name!r}")
+                _validar_destino_resuelto(name, dest, dest_resuelto)
             szf.extractall(dest)
     except PathViolationError:
         # Una falla de SEGURIDAD nunca degrada a fallback: reintentar con otro
