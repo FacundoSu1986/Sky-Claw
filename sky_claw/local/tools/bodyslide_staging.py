@@ -54,6 +54,7 @@ _OPEN_EXISTING: Final[int] = 3
 _FILE_FLAG_BACKUP_SEMANTICS: Final[int] = 0x02000000
 _FILE_FLAG_OPEN_REPARSE_POINT: Final[int] = 0x00200000
 _INVALID_HANDLE_VALUE: Final[int] = (1 << (8 * 8)) - 1
+_ERROR_HANDLE_EOF: Final[int] = 38
 
 
 class StagingError(Exception):
@@ -107,6 +108,24 @@ def _exigir_carpeta_real(ruta: pathlib.Path, nombre: str) -> os.stat_result:
     return estado
 
 
+def _exigir_ancestros_reales(mods_dir: pathlib.Path) -> None:
+    """Ningún ancestro de ``mods_dir`` es un enlace (review Codex #1042).
+
+    El ``lstat`` de un componente no sigue SU enlace, pero sí los de sus padres: sin esto un
+    alias por encima de ``mods_dir`` redirigiría el staging y quedaría fuera de los handles que
+    retiene :func:`retener_staging`.
+    """
+    for ancestro in reversed(mods_dir.parents):
+        try:
+            estado = os.lstat(ancestro)
+        except OSError as exc:
+            raise StagingNoAdmitidoError(
+                f"no se pudo inspeccionar el ancestro '{ancestro}' de mods_dir: {exc}"
+            ) from exc
+        if _es_enlace(estado):
+            raise StagingNoAdmitidoError(f"un ancestro de mods_dir es un enlace o reparse point: '{ancestro}'")
+
+
 def _asegurar_ancestro(ruta: pathlib.Path) -> None:
     """Crea un ancestro compartido entre corridas si falta; nunca acepta un enlace."""
     with contextlib.suppress(FileExistsError):
@@ -129,6 +148,8 @@ def crear_staging(
     """
     if not isinstance(run_id, str) or _RUN_ID.fullmatch(run_id) is None:
         raise StagingNoAdmitidoError("el run_id del staging tiene que ser hexadecimal de 32 caracteres")
+    mods_dir = pathlib.Path(os.path.abspath(mods_dir))
+    _exigir_ancestros_reales(mods_dir)
     estado_mods = _exigir_carpeta_real(mods_dir, "mods_dir")
     raiz = raiz_de_staging(mods_dir)
     try:
@@ -194,6 +215,10 @@ def _flujos_alternos(ruta: pathlib.Path) -> list[str]:
             if datos.cStreamName != "::$DATA":
                 nombres.append(datos.cStreamName)
             if not kernel32.FindNextStreamW(handle, ctypes.byref(datos)):
+                codigo = ctypes.get_last_error()
+                if codigo != _ERROR_HANDLE_EOF:
+                    # Review Codex #1042: un 0 sin EOF es una enumeración incompleta, no "sin ADS".
+                    raise StagingAlteradoError(f"no se pudieron enumerar todos los flujos de '{ruta}' (Win32 {codigo})")
                 break
     finally:
         kernel32.FindClose(handle)
@@ -231,7 +256,9 @@ def revalidar_staging(staging: StagingDeCorrida) -> tuple[pathlib.PurePosixPath,
         for entrada in entradas:
             ruta = pathlib.Path(entrada.path)
             try:
-                estado = entrada.stat(follow_symlinks=False)
+                # ``os.lstat`` y no ``DirEntry.stat``: en Windows este devuelve ``st_nlink`` en 0
+                # (review Codex #1042) y todo artefacto limpio se rechazaría como hardlink.
+                estado = os.lstat(ruta)
             except OSError as exc:
                 raise StagingAlteradoError(f"no se pudo inspeccionar '{ruta}': {exc}") from exc
             if _es_enlace(estado):

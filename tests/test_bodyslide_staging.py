@@ -17,6 +17,7 @@ import pathlib
 import shutil
 import sys
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -116,6 +117,19 @@ def test_un_ancestro_del_staging_que_es_enlace_se_rechaza(
     with pytest.raises(StagingNoAdmitidoError, match="enlace"):
         _crear(mods_dir)
     assert list(ajeno.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="crear symlinks en Windows exige privilegios")
+def test_un_enlace_por_encima_de_mods_dir_se_rechaza(tmp_path: pathlib.Path) -> None:
+    """Review Codex #1042: el ``lstat`` de un componente sigue los enlaces de sus padres."""
+    real = tmp_path / "real"
+    (real / "mods").mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+
+    with pytest.raises(StagingNoAdmitidoError, match="enlace"):
+        _crear(alias / "mods")
+    assert not (real / ".skyclaw").exists()
 
 
 def test_otro_volumen_falla_antes_de_crear_la_corrida(mods_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,6 +290,38 @@ def test_windows_un_ads_o_un_junction_son_tampered(mods_dir: pathlib.Path, tmp_p
     )
     with pytest.raises(StagingAlteradoError, match="enlace"):
         revalidar_staging(otro)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="la enumeración de flujos es de NTFS")
+def test_windows_una_enumeracion_de_flujos_incompleta_no_pasa_por_limpia(
+    mods_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review Codex #1042: ``FindNextStreamW`` en 0 solo es fin normal con ``ERROR_HANDLE_EOF``."""
+    import ctypes
+
+    staging = _crear(mods_dir)
+    _poblar(staging.salida)
+
+    class _Kernel32:
+        def __init__(self) -> None:
+            self.FindFirstStreamW = self._primero
+            self.FindNextStreamW = lambda _h, _d: 0
+            self.FindClose = lambda _h: True
+
+        @staticmethod
+        def _primero(_ruta: str, _nivel: int, datos: Any, _flags: int) -> int:
+            # ``byref`` envuelve la estructura en ``_obj``: el primer flujo es el principal.
+            datos._obj.cStreamName = "::$DATA"
+            return 1
+
+        def __getattr__(self, _nombre: str) -> object:
+            return lambda *_a: None
+
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: _Kernel32())
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5)
+
+    with pytest.raises(StagingAlteradoError, match="flujos"):
+        revalidar_staging(staging)
 
 
 # --------------------------------------------------------- retención (D9, Windows)
