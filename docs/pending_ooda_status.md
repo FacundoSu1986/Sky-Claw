@@ -660,6 +660,17 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   `tool_id`, handlers, `VfsJob.create` e importadores del journal actualizados. Pendiente de 2d y del rig:
   registro de binarios atestiguados (D7), censo de procesos (D8), staging con handles (D2/D9), scratch
   como overwrite forzado (D3, hipótesis hasta C4) y publicación al mod de salida. Brief §13.6.
+- **BodySlide PR 2d-1 (2026-11-29, cierre PARCIAL de PR 2 — staging dormido):** primitiva
+  `sky_claw/local/tools/bodyslide_staging.py` (mypy estricto). `crear_staging` crea un staging vacío por
+  corrida en `<padre de mods_dir>/.skyclaw/bodyslide/<run_id>/out`, owner-only. Falla cerrado si queda en
+  otro volumen que `mods_dir` o si algún componente es un enlace. `retener_staging` retiene handles de la
+  salida y sus ancestros sin `FILE_SHARE_DELETE` (solo Windows; en POSIX solo verifica identidad).
+  `revalidar_staging` recorre con `lstat` y rechaza raíz reemplazada, enlaces, junctions, hardlinks,
+  extensiones fuera de `{.nif, .tri}` y ADS. Sin llamador productivo hasta 2d-2. Ancla:
+  `tests/test_bodyslide_staging.py` (tabla de alteraciones con su motivo y censo de importadores).
+  Pendiente de 2d-2: publicación con `DirectoryRollback(backup_dir=...)`, journal de publicación propio
+  (`PUBLISHING_ASIDE`), manifiesto de propiedad, `CONFLICT_BETWEEN_GROUPS`, productor del reconciliador,
+  `PUBLISHED` e informe `published_shadowed`. Brief §13.7.
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`
