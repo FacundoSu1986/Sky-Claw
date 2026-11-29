@@ -161,12 +161,35 @@ def _contar_no_terminales(conn: sqlite3.Connection) -> int:
     contrario bloquearía el cutover por una suposición.
     """
     try:
-        filas = conn.execute(
-            f"SELECT {_COLUMNA_ESTADO} FROM operations"  # noqa: S608 - nombre de columna constante
-        ).fetchall()
+        # SQL LITERAL, sin interpolación. El nombre de la columna es una constante
+        # de módulo, pero un f-string impide DEMOSTRARLO por lectura y obliga a
+        # confiar en quien lo mantenga; Bandit lo marcaba (B608) y tenía razón.
+        # Se selecciona la fila completa y el estado se lee por su posición, así
+        # el literal tampoco depende del orden de las columnas.
+        cursor = conn.execute("SELECT * FROM operations")
+        indice = _indice_de_la_columna(cursor)
+        filas = cursor.fetchall() if indice is not None else []
     except sqlite3.OperationalError:
         return 0
-    return sum(1 for (estado,) in filas if str(estado) not in _ESTADOS_TERMINALES)
+    if indice is None:
+        return 0
+    return sum(1 for fila in filas if str(fila[indice]) not in _ESTADOS_TERMINALES)
+
+
+def _indice_de_la_columna(cursor: sqlite3.Cursor) -> int | None:
+    """Posición de ``status`` en el resultado, o ``None`` si no está.
+
+    Se resuelve por nombre sobre ``cursor.description`` y no se asume un orden
+    fijo: una base ajena o una versión vieja del esquema puede tener las columnas
+    en otro orden, y leer por posición adivinada convertiría el inventario en una
+    fuente de falsos ``PENDIENTE``.
+    """
+    if cursor.description is None:
+        return None
+    for posicion, columna in enumerate(cursor.description):
+        if columna[0] == _COLUMNA_ESTADO:
+            return posicion
+    return None
 
 
 def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
