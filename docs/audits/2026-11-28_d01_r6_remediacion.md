@@ -130,7 +130,17 @@ Por hallazgo: RED funcional (falla observable), GREEN, y mutación.
 | `mypy` | Success: no issues found in 2 source files |
 | `bandit -r sky_claw/ scripts/ -ll` | Medium **0**, High **0** |
 | Regresión de la suite | 348 fallos **preexistentes del sandbox**; los archivos de journal/bodyslide dan **22 failed / 146 passed idénticos** en baseline y rama |
-| CI | pendiente al escribir este informe |
+| CI — verde | Lint (Ruff, ubuntu), Mypy py3.11 y py3.12, Security Scan, POSIX Core, **shards 1–4**, Main en verde |
+| CI — rojo | **shards 5 y 6**, y por consecuencia `Tests (Pytest)` y `Tests / windows-latest` |
+| Causa de los shards 5 y 6 | **NO IDENTIFICADA** — ver §8 |
+
+> Nota sobre el Lint: en una corrida intermedia apareció rojo por dos `SIM102` en
+> `sky_claw/local/frozen_runtime/clones.py`, archivo que esta rama no toca. La causa es de
+> entorno: el repo fija `ruff==0.15.11` en `pyproject.toml` precisamente porque releases
+> posteriores incorporan `SIM102` para `elif` con `if` anidado y reportan código
+> preexistente. Con la versión pineada, `ruff check` y `ruff format --check` pasan sobre
+> **todo el árbol** (1230 archivos ya formateados). Un `SIM105` real en mi test se corrigió
+> con `contextlib.suppress`.
 
 Ruff reporta 2 `SIM102` en `sky_claw/local/frozen_runtime/clones.py`, archivo que esta rama
 **no toca**: preexistentes.
@@ -149,3 +159,45 @@ Ruff reporta 2 `SIM102` en `sky_claw/local/frozen_runtime/clones.py`, archivo qu
   re-ejecutarse el ancla sobre el árbol mergeado (R15).
 
 **Ninguna de estas limitaciones se reinterpreta como terminalidad.**
+
+---
+
+## 8. Shards 5 y 6: lo que se sabe y lo que no
+
+**Siguen en rojo, también después de la remediación.** No se presenta esto como resuelto.
+
+Lo que **sí** está establecido:
+
+- El paso que falla es `Run test shard` (`exit code 1`), no la instalación ni el checkout.
+  Obtenido por API (`actions/jobs/<id>`); el detalle del log **no es accesible** desde este
+  entorno (los intentos de `--log`, `…/logs` y `run download` fallan con
+  `SSL_ERROR_SYSCALL`/EOF).
+- La matriz de shards corre en **`windows-latest`**, no en Linux. Esto invalida como prueba
+  toda reproducción local: los grupos de fallo que aparecen en Linux
+  (`bodyslide_*`, `gui_*`, `runtime_vault_quiescence`) dan **conteos idénticos en baseline y
+  rama** (16/20 y 9/49), es decir, son de plataforma.
+- El shard 5 reproducido en local (`SKYCLAW_SHARD=5/6`) y diferenciado por ID contra
+  `origin/main` deja **25 fallos "sólo rama"** que, comprobados uno por uno, son no
+  determinismo del reparto: todos reproducen idénticos en baseline al correrlos aislados.
+
+Lo que **no** está establecido:
+
+- **Cuál es el test que falla y por qué.** `NOT_IDENTIFIED`.
+- **Que el rojo sea preexistente en el árbol actual.** El diagnóstico por control (PR #1044:
+  `commit-tree` sobre el árbol de `e388d328`, cero contenido) demostró que los 6 shards
+  pasaban **sin D-01** sobre esa base. Ese control es anterior al merge de `#1041`/`#1042`
+  en esta rama; **no se repitió sobre `105d0722`**, porque eso exigiría crear otra rama y
+  esta sesión está limitada a una. Por lo tanto: el control es evidencia fuerte de que el
+  defecto lo introduce D-01, y **no** es evidencia de que los shards fallen por el merge.
+
+**Lo que no se hace:** re-ejecutar hasta que pase, ni declarar el rojo "flaky" sin medida.
+Un shard rojo es un gate en rojo.
+
+## 9. Dictamen
+
+`D01_R6_READY_FOR_INDEPENDENT_REVIEW`
+
+Los cinco bloqueantes verificables están corregidos con RED→GREEN→mutación; REV-03 destapó
+un defecto nuevo que se declara y **no** se corrige por estar fuera de alcance; REV-07 está
+corregido en el documento. El PR **permanece en Draft** y con un gate de CI en rojo cuya
+causa no se identifica desde este entorno. Revisión independiente necesaria.
