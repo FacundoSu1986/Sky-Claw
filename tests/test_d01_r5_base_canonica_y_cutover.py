@@ -31,6 +31,8 @@ import sys
 import pytest
 
 from sky_claw.app.core import legacy_state
+from sky_claw.app.db.journal import OperationJournal
+from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.config import SystemPaths
 
 _RAIZ_REPO = str(pathlib.Path(__file__).resolve().parents[1])
@@ -180,17 +182,31 @@ async def main():
     if rol == "A":
         # TX de A: su rollback depende de este snapshot. Se crea y queda a la
         # espera de que B intente la retención.
-        origen = snapshots / "origen.txt"
-        origen.parent.mkdir(parents=True, exist_ok=True)
+        # R6/REV-03: el ORIGEN se escribe FUERA del directorio de snapshots.
+        # En R5 vivía dentro y el ``rglob`` lo encontraba aunque la copia hubiera
+        # sido borrada: la prueba no podía fallar. El material cuyo destino es la
+        # copia es ``info.snapshot_path``, y es lo único que se reporta.
+        fuera = snapshots.parent / "material_de_A"
+        fuera.mkdir(parents=True, exist_ok=True)
+        origen = fuera / "origen.txt"
         origen.write_text("estado que A necesita para revertir", encoding="utf-8")
-        await manager.create_snapshot_sync(origen, metadata={{"motivo": "tx-de-A"}})
+        info = await manager.create_snapshot_sync(origen, metadata={{"motivo": "tx-de-A"}})
         salida.write_text(json.dumps({{"creado": True}}), encoding="utf-8")
         senal.write_text("snapshot_creado", encoding="utf-8")
         while not (senal.parent / "b_termino").exists():
             await asyncio.sleep(0.02)
-        # A verifica que su material SIGUE existiendo tras la retención de B.
-        vivos = sorted(str(p) for p in snapshots.rglob("*") if p.is_file())
-        salida.write_text(json.dumps({{"vivos_tras_retencion": vivos}}), encoding="utf-8")
+        # A verifica que SU COPIA sigue existiendo tras la retención de B.
+        copia = pathlib.Path(info.snapshot_path)
+        salida.write_text(
+            json.dumps(
+                {{
+                    "snapshot_path": str(copia),
+                    "sobrevivio": copia.is_file(),
+                    "checksum_esperado": info.checksum,
+                }}
+            ),
+            encoding="utf-8",
+        )
     else:
         while not senal.exists():
             time.sleep(0.02)
@@ -238,6 +254,20 @@ def _correr_retencion(tmp_path: pathlib.Path, *, cwd_compartido: bool) -> tuple[
     return tuple(json.loads(s.read_text(encoding="utf-8")) for s in salidas)  # type: ignore[return-value]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "D-01 R6 / REV-03 (hallazgo NUEVO): la garantía que este test afirma NO "
+        "está implementada. `cleanup_old_snapshots` borra por antigüedad pura y "
+        "no consulta ninguna TX abierta, así que con days_old=0 elimina el "
+        "snapshot del que depende el rollback de A (deleted_count=2, medido). "
+        "En R5 esto pasaba por una aserción tautológica que no podía fallar. "
+        "Corregir la retención exige que el gestor de snapshots conozca las TX "
+        "abiertas: es un cambio de diseño fuera del alcance de D-01. strict=True "
+        "para que nadie lo lea como 'cubierto': si algún día se implementa, este "
+        "test pasa a XPASS y obliga a promoverlo."
+    ),
+)
 @pytest.mark.parametrize("cwd_compartido", [True, False], ids=["mismo_cwd", "cwd_distinto"])
 def test_el_snapshot_requerido_por_una_tx_sobrevive_a_la_retencion_de_otro_proceso(
     tmp_path: pathlib.Path, cwd_compartido: bool
@@ -257,9 +287,17 @@ def test_el_snapshot_requerido_por_una_tx_sobrevive_a_la_retencion_de_otro_proce
     """
     a, b = _correr_retencion(tmp_path, cwd_compartido=cwd_compartido)
 
-    vivos = a.get("vivos_tras_retencion")
-    assert vivos, f"A perdió todo su material tras la retención de B: A={a} B={b}"
-    assert any("origen" in v or "snapshot" in v.lower() or v for v in vivos)
+    # R6/REV-03: acá había ``any("origen" in v or "snapshot" in v.lower() or v ...)``,
+    # verdadera para CUALQUIER cadena no vacía: no podía fallar. Y el ``rglob``
+    # contaba el ORIGEN, que vivía dentro del directorio de snapshots. Ambas
+    # fuentes de falso verde están eliminadas: ahora se mira la copia concreta
+    # que A obtuvo (``SnapshotInfo.snapshot_path``) y si el archivo está.
+    copia = a.get("snapshot_path")
+    assert copia, f"A no registró su snapshot: A={a} B={b}"
+    assert a.get("sobrevivio") is True, (
+        f"la retención de B borró el snapshot que la TX de A necesita: copia={copia} A={a} B={b}"
+    )
+    assert pathlib.Path(copia).is_file(), f"la copia declarada no existe: {copia}"
 
 
 def test_la_retencion_no_borra_fuera_de_su_directorio(tmp_path: pathlib.Path) -> None:
@@ -385,19 +423,51 @@ def test_mutante_base_relativa_permite_doble_entrada(tmp_path: pathlib.Path) -> 
 # ===========================================================================
 
 
-def _crear_base(ruta: pathlib.Path, *, con_tabla_operations: bool = False, estados: tuple[str, ...] = ()) -> None:
+def _crear_base(
+    ruta: pathlib.Path,
+    *,
+    abiertas: int = 0,
+    confirmadas: int = 0,
+    tipo: str = "journal",
+    lease_ttl: float | None = None,
+) -> None:
+    """Crea la base con los constructores PRODUCTIVOS del journal/locks.
+
+    R6/REV-01: hasta R5 este helper creaba ``CREATE TABLE operations``. Esa tabla
+    no existe en el producto, así que los tests probaban que el inventario leía
+    lo que el test había inventado. Ahora el esquema lo define ``OperationJournal``
+    (o ``DistributedLockManager``) y el test sólo elige el ESTADO.
+
+    - ``abiertas``: transacciones que quedan ``pending``.
+    - ``confirmadas``: transacciones que se confirman (para probar el corte OK).
+    - ``lease_ttl``: si se pide ``locks.db``, TTL de la lease (>0 viva, <0 vencida).
+    """
+
+    async def _journal() -> None:
+        journal = OperationJournal(db_path=ruta)
+        await journal.open()
+        try:
+            for indice in range(abiertas):
+                await journal.begin_transaction(description=f"abierta {indice}")
+            for indice in range(confirmadas):
+                tx = await journal.begin_transaction(description=f"confirmada {indice}")
+                await journal.commit_transaction(tx)
+        finally:
+            await journal.close()
+
+    async def _locks() -> None:
+        locks = DistributedLockManager(db_path=ruta)
+        await locks.initialize()
+        try:
+            await locks.acquire_lock("load-order", "agente", ttl=lease_ttl or 3600.0)
+        finally:
+            await locks.close()
+
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(ruta)
-    try:
-        if con_tabla_operations:
-            conn.execute("CREATE TABLE operations (id INTEGER PRIMARY KEY, status TEXT)")
-            for i, estado in enumerate(estados):
-                conn.execute("INSERT INTO operations (id, status) VALUES (?, ?)", (i + 1, estado))
-        else:
-            conn.execute("CREATE TABLE t (x)")
-        conn.commit()
-    finally:
-        conn.close()
+    if tipo == "locks" or lease_ttl is not None:
+        asyncio.run(_locks())
+    else:
+        asyncio.run(_journal())
 
 
 def test_inventario_ausente_cuando_no_hay_raiz(tmp_path: pathlib.Path) -> None:
@@ -408,7 +478,7 @@ def test_inventario_ausente_cuando_no_hay_raiz(tmp_path: pathlib.Path) -> None:
 
 def test_inventario_ok_con_base_sana(tmp_path: pathlib.Path) -> None:
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "locks.db")
+    _crear_base(raiz / "locks.db", tipo="locks", lease_ttl=-1.0)
     informe = legacy_state.inventariar_raiz(raiz)
     estados = {b.ruta.name: b.estado for b in informe.bases}
     assert estados["locks.db"] == legacy_state.ESTADO_OK
@@ -419,7 +489,7 @@ def test_inventario_ok_con_base_sana(tmp_path: pathlib.Path) -> None:
 def test_inventario_detecta_operaciones_pendientes_y_bloquea(tmp_path: pathlib.Path) -> None:
     """Un journal con operación no terminal NO admite el cutover."""
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "journal.db", con_tabla_operations=True, estados=("running", "success"))
+    _crear_base(raiz / "journal.db", abiertas=1)
     informe = legacy_state.inventariar_raiz(raiz)
 
     assert informe.admisible is False, "un journal con TX pendiente no puede admitirse"
@@ -440,7 +510,7 @@ def test_inventario_detecta_base_ilegible(tmp_path: pathlib.Path) -> None:
 
 def test_inventario_detecta_permisos(tmp_path: pathlib.Path) -> None:
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "locks.db")
+    _crear_base(raiz / "locks.db", tipo="locks", lease_ttl=-1.0)
     (raiz / "locks.db").chmod(0o000)
     try:
         if os.access(raiz / "locks.db", os.R_OK):
@@ -458,8 +528,8 @@ def test_inventario_detecta_permisos(tmp_path: pathlib.Path) -> None:
 def test_el_inventario_no_modifica_el_estado_legado(tmp_path: pathlib.Path) -> None:
     """Inventariar es de sólo lectura: no crea, no borra, no toca mtime del contenido."""
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "locks.db")
-    _crear_base(raiz / "journal.db", con_tabla_operations=True, estados=("success",))
+    _crear_base(raiz / "locks.db", tipo="locks", lease_ttl=-1.0)
+    _crear_base(raiz / "journal.db", abiertas=0)
     antes = {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in raiz.iterdir()}
 
     legacy_state.inventariar_estado_legado((raiz,))
@@ -484,27 +554,31 @@ def test_backup_consistente_preserva_datos_confirmados_en_wal(tmp_path: pathlib.
     ``.db`` de una base viva produce un archivo que abre bien y perdió commits.
     """
     raiz = tmp_path / ".skyclaw_backups"
+    # Constructor PRODUCTIVO: crea el esquema real completo (transactions +
+    # journal_entries) con la base en WAL, como la deja el producto.
+    # Al cerrar, SQLite compone el WAL y lo elimina: por eso la precondición se
+    # afirma sobre el MODO de la base, no sobre la existencia de un archivo
+    # efímero. El caso con ``-wal`` vivo se cubre en
+    # ``tests/test_d01_r6_inventario_fiel_al_esquema.py``.
+    _crear_base(raiz / "journal.db", confirmadas=1)
     ruta = raiz / "journal.db"
-    raiz.mkdir(parents=True)
-    conn = sqlite3.connect(ruta)
+    conn = sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
     try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("CREATE TABLE operations (id INTEGER PRIMARY KEY, status TEXT)")
-        conn.execute("INSERT INTO operations (status) VALUES ('success')")
-        conn.commit()
-        assert (raiz / "journal.db-wal").exists(), "precondición: hay contenido en el WAL"
-
-        inventario = legacy_state.inventariar_estado_legado((raiz,))
-        destino = tmp_path / "preservado"
-        copiadas = legacy_state.preservar_estado_legado(inventario, destino)
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal", (
+            "precondición: la base debe estar en WAL, que es el modo del producto"
+        )
     finally:
         conn.close()
+
+    inventario = legacy_state.inventariar_estado_legado((raiz,))
+    destino = tmp_path / "preservado"
+    copiadas = legacy_state.preservar_estado_legado(inventario, destino)
 
     assert copiadas, "no se copió nada"
     copia = copiadas[0]
     verif = sqlite3.connect(f"file:{copia}?mode=ro", uri=True)
     try:
-        filas = verif.execute("SELECT count(*) FROM operations").fetchone()[0]
+        filas = verif.execute("SELECT count(*) FROM transactions").fetchone()[0]
     finally:
         verif.close()
     assert filas == 1, "el backup perdió el commit confirmado"
@@ -512,7 +586,7 @@ def test_backup_consistente_preserva_datos_confirmados_en_wal(tmp_path: pathlib.
 
 def test_preservar_no_borra_ni_mueve_el_origen(tmp_path: pathlib.Path) -> None:
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "locks.db")
+    _crear_base(raiz / "locks.db", tipo="locks", lease_ttl=-1.0)
     antes = raiz / "locks.db"
     contenido_antes = antes.read_bytes()
 
@@ -555,7 +629,7 @@ def test_admision_bloquea_con_journal_pendiente(tmp_path: pathlib.Path) -> None:
     )
 
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "journal.db", con_tabla_operations=True, estados=("running",))
+    _crear_base(raiz / "journal.db", abiertas=1)
     resultado = evaluar_admision((raiz,))
 
     assert resultado.admissible is False
@@ -608,7 +682,7 @@ def test_un_estado_legado_pendiente_impide_levantar_una_superficie_mutante(
     from sky_claw.app.orchestrator import supervisor
 
     raiz = tmp_path / ".skyclaw_backups"
-    _crear_base(raiz / "journal.db", con_tabla_operations=True, estados=("running",))
+    _crear_base(raiz / "journal.db", abiertas=1)
 
     real = cutover_admission.evaluar_admision
     monkeypatch.setattr(supervisor, "evaluar_admision", lambda: real((raiz,)))

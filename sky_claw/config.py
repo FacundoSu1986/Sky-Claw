@@ -201,6 +201,40 @@ class SystemPaths:
         return cls.runtime_state_dir() / "locks"
 
     @classmethod
+    @classmethod
+    def legacy_staging_roots_declaradas(cls, adicionales: tuple[pathlib.Path, ...] = ()) -> tuple[pathlib.Path, ...]:
+        """Raíces legadas CONOCIDAS: la del ``cwd`` más las que declare el operador.
+
+        R6/REV-04: ``legacy_staging_roots`` sólo deriva UNA raíz del ``cwd`` de
+        esta sesión. Un operador que lanzó el binario desde dos directorios tiene
+        dos ``.skyclaw_backups`` y no tenía forma de que el inventario viera la
+        segunda: quedaba fuera del backup y del corte, en silencio.
+
+        ``adicionales`` son rutas DECLARADAS explícitamente —no se descubre nada
+        recorriendo el filesystem—, se normalizan y se deduplican conservando el
+        orden, con la del ``cwd`` primero para que el inventario sea reproducible.
+        Una ruta relativa se resuelve contra el ``cwd`` actual.
+        """
+        raices: list[pathlib.Path] = [cls.legacy_staging_roots()[0]]
+        for extra in adicionales:
+            candidata = pathlib.Path(extra)
+            if not candidata.is_absolute():
+                candidata = pathlib.Path.cwd() / candidata
+            raices.append(candidata)
+        vistas: set[pathlib.Path] = set()
+        unicas: list[pathlib.Path] = []
+        for raiz in raices:
+            try:
+                clave = raiz.resolve()
+            except OSError:  # pragma: no cover - ruta inaccesible
+                clave = raiz
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+            unicas.append(raiz)
+        return tuple(unicas)
+
+    @classmethod
     def legacy_staging_roots(cls, *, cwd: pathlib.Path | None = None) -> tuple[pathlib.Path, ...]:
         """Raíces de estado LEGADO conocidas: ``.skyclaw_backups/`` relativo al ``cwd``.
 

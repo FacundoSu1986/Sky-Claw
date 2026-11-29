@@ -47,8 +47,11 @@ from __future__ import annotations
 import logging
 import pathlib
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from typing import Final
+
+from sky_claw.app.db.journal import OperationStatus, TransactionStatus
 
 logger = logging.getLogger(__name__)
 
@@ -67,11 +70,30 @@ _ARCHIVO_LOCKS: Final[str] = "locks.db"
 _ARCHIVO_JOURNAL: Final[str] = "journal.db"
 _SUBDIR_SNAPSHOTS: Final[str] = "snapshots"
 
-#: Estados de operación que NO son terminales. Se leen por nombre de columna,
-#: no por valor: el contrato de estados lo define ``OperationStatus`` y este
-#: módulo no lo reinterpreta ni lo amplía.
-_COLUMNA_ESTADO: Final[str] = "status"
-_ESTADOS_TERMINALES: Final[frozenset[str]] = frozenset({"success", "failed", "rolled_back"})
+#: Estados CERRADOS de una transacción, derivados de ``TransactionStatus``.
+#: Todo lo demás —incluido un valor desconocido— cuenta como ABIERTO: ante un
+#: estado que este módulo no sabe interpretar, bloquear es lo correcto.
+_TX_CERRADAS: Final[frozenset[str]] = frozenset(
+    {TransactionStatus.COMMITTED.value, TransactionStatus.ROLLED_BACK.value}
+)
+
+#: Estados CERRADOS de una entrada de journal, derivados de ``OperationStatus``.
+#: ``started`` y ``completed`` NO son desenlaces: un ``started`` sobreviviente es
+#: una operación que se interrumpió. Un valor desconocido también cuenta abierto.
+_ENTRADAS_CERRADAS: Final[frozenset[str]] = frozenset({OperationStatus.FAILED.value, OperationStatus.ROLLED_BACK.value})
+
+#: Tablas del journal productivo y la columna que porta el estado en cada una.
+#: ESTA lista es el contrato con ``sky_claw/app/db/journal.py``: si una tabla
+#: declarada acá no existe en la base inspeccionada, el inventario NO puede
+#: afirmar que no hay trabajo pendiente y la marca ILEGIBLE.
+_TABLAS_JOURNAL: Final[tuple[str, ...]] = ("transactions", "journal_entries")
+
+#: Tabla de ``locks.db`` y su columna de vencimiento. ``resource_locks`` es un
+#: lease: una fila con ``expires_at`` en el pasado es residuo histórico, no un
+#: agente trabajando. Contar filas sin mirar el reloj convertiría cualquier
+#: lease vieja en un HOLD perpetuo.
+_TABLA_LOCKS: Final[str] = "resource_locks"
+_COLUMNA_VENCIMIENTO: Final[str] = "expires_at"
 
 
 @dataclass(frozen=True)
@@ -144,36 +166,97 @@ class InventarioLegado:
 
 
 def _abrir_solo_lectura(ruta: pathlib.Path) -> sqlite3.Connection:
-    """Abre una base existente en modo ``ro`` para no crear ni modificar archivos.
+    """Abre una base existente para LEER, sin modificar su contenido.
 
-    ``mode=ro`` es deliberado: con el modo por defecto, abrir una ruta
-    inexistente la CREARÍA, y este módulo no debe dejar rastro en el estado
-    del operador.
+    Hay dos modos, y la elección no es cosmética:
+
+    - **``immutable=1``** cuando NO hay ``-wal`` al lado. No crea ``-shm`` ni
+      toca nada: es la única forma de cumplir de verdad "no deja rastro en el
+      directorio del operador". Medido: ``mode=ro`` deja un ``-shm`` de 32 KiB.
+    - **``mode=ro``** cuando SÍ hay ``-wal``. ``immutable=1`` **ignora el WAL**
+      por contrato, así que leería un estado viejo y podría contar menos trabajo
+      pendiente del que hay: sería reintroducir el fail-open de REV-01 por otra
+      puerta. Acá la corrección manda sobre la prolijidad, y se acepta el
+      ``-shm`` que SQLite cree para poder leer el WAL.
+
+    ``mode=ro`` es deliberado en ambos casos: con el modo por defecto, abrir una
+    ruta inexistente la CREARÍA, y este módulo no debe crear estado.
     """
-    return sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+    wal = ruta.with_name(ruta.name + "-wal")
+    if wal.exists():
+        return sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
+    return sqlite3.connect(f"file:{ruta}?mode=ro&immutable=1", uri=True)
 
 
-def _contar_no_terminales(conn: sqlite3.Connection) -> int:
-    """Cuenta filas de ``operations`` cuyo estado no es terminal.
+class _TablaAusenteError(Exception):
+    """La base existe pero no tiene una tabla que el inventario necesita.
 
-    Si la base no tiene esa tabla (versión vieja o base ajena), devuelve 0: la
-    ausencia de la tabla no es evidencia de trabajo pendiente, y afirmar lo
-    contrario bloquearía el cutover por una suposición.
+    No es un error de lectura: es un **esquema desconocido**. Distinguirlo de
+    "cero pendientes" es el punto entero de REV-01.
     """
-    try:
-        # SQL LITERAL, sin interpolación. El nombre de la columna es una constante
-        # de módulo, pero un f-string impide DEMOSTRARLO por lectura y obliga a
-        # confiar en quien lo mantenga; Bandit lo marcaba (B608) y tenía razón.
-        # Se selecciona la fila completa y el estado se lee por su posición, así
-        # el literal tampoco depende del orden de las columnas.
-        cursor = conn.execute("SELECT * FROM operations")
-        indice = _indice_de_la_columna(cursor)
-        filas = cursor.fetchall() if indice is not None else []
-    except sqlite3.OperationalError:
+
+
+def _tablas_de(conn: sqlite3.Connection) -> frozenset[str]:
+    """Nombres de las tablas presentes en la base."""
+    cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    return frozenset(fila[0] for fila in cursor.fetchall())
+
+
+def _contar_abiertas(conn: sqlite3.Connection, tabla: str, cerradas: frozenset[str]) -> int:
+    """Filas cuyo ``status`` no está entre los CERRADOS. SQL literal.
+
+    Un estado que no se reconoce cuenta como abierto: es la lectura
+    fail-closed. El nombre de la tabla lo elige este módulo desde
+    ``_TABLAS_JOURNAL`` (constantes literales), nunca desde datos externos.
+    """
+    if tabla == "transactions":
+        cursor = conn.execute("SELECT status FROM transactions")
+    elif tabla == "journal_entries":
+        cursor = conn.execute("SELECT status FROM journal_entries")
+    else:  # pragma: no cover - defensa contra un mapa mal editado
+        raise _TablaAusenteError(f"tabla no contemplada: {tabla}")
+    return sum(1 for (estado,) in cursor.fetchall() if str(estado) not in cerradas)
+
+
+def _contar_leases_vivas(conn: sqlite3.Connection, ahora: float) -> int:
+    """Leases con ``expires_at`` en el futuro, medido contra ``ahora``.
+
+    El reloj es el mismo que usa ``DistributedLockManager`` (``time.time()``),
+    así que vencimiento acá y vencimiento allá coinciden. Una fila vieja NO
+    bloquea: es residuo, no un agente trabajando.
+    """
+    cursor = conn.execute("SELECT expires_at FROM resource_locks")
+    return sum(1 for (vence,) in cursor.fetchall() if float(vence) > ahora)
+
+
+#: Tablas que CADA base legada debe tener para que el inventario pueda afirmar
+#: algo. Si falta alguna, el veredicto es ILEGIBLE (bloquea), no "cero".
+_TABLAS_REQUERIDAS: Final[dict[str, tuple[str, ...]]] = {
+    _ARCHIVO_JOURNAL: _TABLAS_JOURNAL,
+    _ARCHIVO_LOCKS: (_TABLA_LOCKS,),
+}
+
+
+def _pendientes_de_la_base(conn: sqlite3.Connection, nombre: str, ahora: float) -> int:
+    """Señales de trabajo en vuelo en UNA base, según su nombre de archivo.
+
+    Lanza ``_TablaAusenteError`` si falta una tabla declarada: la ausencia del
+    esquema no es evidencia de que no haya trabajo pendiente. **Nunca** se
+    devuelve 0 por no haber podido consultar.
+    """
+    requeridas = _TABLAS_REQUERIDAS.get(nombre)
+    if requeridas is None:
+        # Base ajena al contrato: readable es todo lo que se puede afirmar.
         return 0
-    if indice is None:
-        return 0
-    return sum(1 for fila in filas if str(fila[indice]) not in _ESTADOS_TERMINALES)
+    presentes = _tablas_de(conn)
+    faltantes = [t for t in requeridas if t not in presentes]
+    if faltantes:
+        raise _TablaAusenteError(f"faltan tablas del esquema conocido: {', '.join(faltantes)}")
+    if nombre == _ARCHIVO_JOURNAL:
+        return _contar_abiertas(conn, "transactions", _TX_CERRADAS) + _contar_abiertas(
+            conn, "journal_entries", _ENTRADAS_CERRADAS
+        )
+    return _contar_leases_vivas(conn, ahora)
 
 
 def _indice_de_la_columna(cursor: sqlite3.Cursor) -> int | None:
@@ -187,7 +270,7 @@ def _indice_de_la_columna(cursor: sqlite3.Cursor) -> int | None:
     if cursor.description is None:
         return None
     for posicion, columna in enumerate(cursor.description):
-        if columna[0] == _COLUMNA_ESTADO:
+        if columna[0] == "status":
             return posicion
     return None
 
@@ -210,7 +293,18 @@ def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
         except sqlite3.DatabaseError as exc:
             return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
 
-        no_terminales = _contar_no_terminales(conn)
+        try:
+            no_terminales = _pendientes_de_la_base(conn, ruta.name, time.time())
+        except _TablaAusenteError as exc:
+            # Esquema desconocido ⇒ no se puede afirmar que no hay trabajo
+            # pendiente. Se declara ILEGIBLE, que NO es admisible: bloquear es
+            # la única respuesta honesta ante la incertidumbre (R6: los errores
+            # de consulta y los schemas desconocidos DEBEN bloquear).
+            return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
+        except sqlite3.Error as exc:
+            # Un error de consulta es incertidumbre, no un cero.
+            return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
+
         if no_terminales:
             return InformeDeBase(
                 ruta=ruta,
@@ -307,14 +401,27 @@ def preservar_estado_legado(
     - nunca se borra ni se mueve el origen.
     """
     copiadas: list[pathlib.Path] = []
+    # R6/REV-05: ``raiz.raiz.name`` NO identifica una raíz. El caso normal es que
+    # dos raíces legadas se llamen igual —``.skyclaw_backups`` de dos CWD
+    # distintos— y entonces la segunda copia PISABA a la primera: el operador
+    # quedaba con un backup, el de la raíz que no tenía trabajo pendiente, y
+    # creía tener dos. El sufijo sale de la ruta ABSOLUTA de la raíz, en orden
+    # de aparición, para que el destino sea estable entre corridas.
+    nombres_vistos: dict[str, int] = {}
     for raiz in inventario.raices:
         if not raiz.existe:
             continue
+        etiqueta = raiz.raiz.name
+        if etiqueta in nombres_vistos:
+            nombres_vistos[etiqueta] += 1
+            etiqueta = f"{etiqueta}__{nombres_vistos[etiqueta]}"
+        else:
+            nombres_vistos[etiqueta] = 1
         for base in raiz.bases:
             if base.estado in (ESTADO_AUSENTE, ESTADO_ILEGIBLE, ESTADO_SIN_PERMISO):
                 continue
             relativa = base.ruta.relative_to(raiz.raiz)
-            destino_base = destino / raiz.raiz.name / relativa
+            destino_base = destino / etiqueta / relativa
             _backup_consistente(base.ruta, destino_base)
             copiadas.append(destino_base)
             logger.info(
