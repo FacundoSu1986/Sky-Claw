@@ -15,3 +15,4 @@ runner.
 - [Gate UIA de Output (T5-v2.1) — rig limitado 2026-09-15](2026-09-15_uia_gate_v2_rig.md)
 - [P7-A5-COMPAT — MO2 2.5.2 vs FILE_SHARE_NONE — 2026-11-17 (INCONCLUSIVE; MO2 real no ejecutado)](2026-11-17_p7_a5_compat_report.md)
 - [R0 ronda 6 — R0-2, identidad del bundle del bridge en MO2 real — 2026-11-21 (pasos 1, 3 y 4 PASS; paso 2 FAIL contra el preregistro: rechazo verificado, sin `rc≠0`; exe `ef7777c1…9e55`)](2026-11-21_r0_recertificacion/final-report.md) · [addendum](2026-11-21_r0_recertificacion/addendum-reclasificacion-paso2.md)
+- [BodySlide C4 — ubicaciones físicas bajo USVFS — preregistro en BORRADOR, no ejecutado](2026-11-29_bodyslide_c4/PREREGISTRO.md) · [guía del operador](2026-11-29_bodyslide_c4/GUIA_DEL_OPERADOR.md)
