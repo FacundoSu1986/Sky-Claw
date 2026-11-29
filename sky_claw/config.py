@@ -395,6 +395,13 @@ class Config:
             # poder cumplirlo falla cerrado (nunca cae a standalone). Se lee en
             # el arranque: cambiarla se aplica en el PRÓXIMO arranque.
             "dyndolod_backend": "standalone",
+            # PR-4a (ADR 0019): backend de Synthesis, misma regla que `dyndolod_backend`.
+            # "brokered" sigue bloqueado en código por `_CONTENCION_SYNTHESIS_VERIFICADA`
+            # (HOLD) y exige la Fase 1: `dotnet.exe` x64 absoluto y `git` absoluto. Sin
+            # ellos el servicio falla cerrado; nunca cae a standalone. Se lee en el arranque.
+            "synthesis_backend": "standalone",
+            "synthesis_dotnet_path": "",
+            "synthesis_git_path": "",
             "llm_provider": "deepseek",
             "llm_model": "",  # legacy global model — migrated to {provider}_model on load
             "anthropic_model": "",
