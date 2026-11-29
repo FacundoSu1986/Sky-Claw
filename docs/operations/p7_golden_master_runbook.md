@@ -1,6 +1,12 @@
 # Runbook P7 — provisionar un Golden Master desde una copia Stock verificada
 
-- **Estado:** preparado por P7-A1 (2026-11-05). **No ejecutado** sobre instalaciones reales.
+- **Estado:** **implementado y certificado**. Preparado por P7-A1 (2026-11-05) como
+  procedimiento no ejecutado; las fases A1–A4 se ejecutaron el 2026-11-07, A5 el 2026-11-23 y la
+  certificación P7-A…P7-G cerró el 2026-11-28 con `GOLDEN_MASTER_CERTIFIED`. El procedimiento de
+  este documento sigue vigente para **provisionar un Golden Master nuevo**; los resultados
+  certificados y sus límites están en
+  [el certificado consolidado](../validation/golden_master_final_certification.md) y el protocolo
+  reproducible del rig en [el protocolo del RIG](../validation/golden_master_certification_rig.md).
 - **Alcance:** `Stock verificado → Generation registrada → Runtime Clone independiente`.
   El **Desired Runtime** y el **binding a MO2** siguen siendo operaciones del binder
   con aprobación del propietario y **NO** forman parte de este runbook.
@@ -421,17 +427,19 @@ microsegundos frente a ellos.
        `owner_consent.verificar_identidad_telegram` desde updates crudos, con
        coordinador single-flight fuera del event loop en `AppContext`,
        `telegram_mode` y `frontend_bridge` (`TRANSPORT_ADAPTER = WIRED_BUT_GATED`).
-     - **Estado real de cada gate (vigente):**
-       `EMISION_PRODUCTIVA_HABILITADA = True` (kill-switch reversible a `False`),
-       `HITL_PRODUCTIVE = WIRED_AND_ENABLED`,
-       `TRANSPORT_ADAPTER = WIRED_AND_ENABLED`,
-       `PRIMERA_TRANSICION_REAL = NOT_EXECUTED`,
-       `CANDIDATE_OBJECT = NOT_CREATED`,
-       `REANUDACION_POST_PENDING = REQUIERE_DUENO`,
-       `MODORGANIZER_EXE_COMPAT = P7_A5_REAL_MO2_GO` (certificado en VM aislada
-       con `ModOrganizer.exe` 2.5.2 en PR `#985`; requiere ventana acotada con
-       MO2 cerrado),
-       `POWER_LOSS_GUARANTEE = NOT_CLAIMED` (#911).
+     - **Estado real de cada gate (verificado contra el código el 2026-11-29):**
+
+       | Gate | Valor vigente | Lectura |
+       |---|---|---|
+       | `EMISION_PRODUCTIVA_HABILITADA` | **`True`** (`approval.py:163`, única definición, desde `b31203ec` / PR #989) | Gobierna **solo** la emisión de autorizaciones nuevas. En `False` actúa como kill-switch reversible; diagnóstico, consumo, abandono y recuperación sobre artefactos existentes siguen operativos |
+       | `HITL_PRODUCTIVE` | `WIRED_AND_ENABLED` | Emisión HITL cableada con consumidor autorizado |
+       | `TRANSPORT_ADAPTER` | `WIRED_AND_ENABLED` | Adaptador Telegram single-flight cableado en `AppContext`. **Nunca ejercido en una transición productiva real**: las campañas usaron las operaciones subyacentes |
+       | `PRIMERA_TRANSICION_REAL` | `NOT_EXECUTED` | **Alcance histórico del PR que cableó el HITL**, no estado vigente. AP-5 (2026-11-23) ejecutó la primera transición real: `7181077f-…` quedó `FINALIZED`, aprobación `CONSUMED` seq 1, journal `NONE`, `active.json` sobre `clone-p7-01`. La constante se conserva en código |
+       | `CANDIDATE_OBJECT` | `NOT_CREATED` | El camino Stock → Generation no crea un Candidate de P3; usa un surrogate content-bound `cand_<32 hex>` |
+       | `REANUDACION_POST_PENDING` | `REQUIERE_DUENO` | Con `PENDING` publicado, `reanudar` es solo diagnóstico y no escribe |
+       | `MODORGANIZER_EXE_COMPAT` | `P7_A5_REAL_MO2_GO` | Certificado en VM aislada con `ModOrganizer.exe` 2.5.2 (PR `#985`); requiere ventana acotada con MO2 cerrado |
+       | `POWER_LOSS_GUARANTEE` | `NOT_CLAIMED` | Decisión de alcance, no deuda (#911). Ver §8.1.4 |
+       | `P7F_PASS` / `P7G_PASS` | **certificados** | `8faa7eba` y `b896517a`, ambos ancestros de `main`. Resultados y límites en [el certificado consolidado](../validation/golden_master_final_certification.md) |
      - **Restricción `ACTIVE_GLOBAL` vs MO2 portable:** el preflight y la
        autorización (`evaluar_binder_preflight`, `MO2_INSTANCE_IDENTITY`) exigen
        que `mo2_instance_dir` coincida con la instancia activa global registrada
@@ -493,6 +501,27 @@ microsegundos frente a ellos.
 update pendiente y 3 después de la actualización real, o secuencia equivalente
 aprobada por el propietario) debe quedar aprobada antes de ejecutar P7-D.
 
+### 10.1 Resultado certificado (2026-11-28)
+
+La matriz de §10 es el contrato de aceptación; esto es lo que efectivamente se observó. Los
+detalles, las reconciliaciones y los límites están en
+[el certificado consolidado](../validation/golden_master_final_certification.md).
+
+| ID | Resultado | Evidencia acotada |
+|---|---|---|
+| P7-A | `PASS` | `gamePath` del INI = Clone; `active.json` sobre `clone-p7-01` / `1.6.1170.0__7949c58cfd27` |
+| P7-B | `PASS` | cadena MO2 → `skse64_loader.exe` → `SkyrimSE.exe` desde el Clone |
+| P7-C | `PASS` | `ExecutablePath` = `<clone>\SkyrimSE.exe`, `FileVersion 1.6.1170.0` |
+| P7-D | `PASS` 5/5 | 5 arranques consecutivos sin elevar, `39/39` hooks USVFS en loader y juego. Umbral D resuelto con `N = 5` |
+| P7-E | `FAIL` histórico → `PASS_AFTER_REMEDIATION` | Steam actualizó `buildid 13189953 → 24914197`; Clone byte-idéntico (`16.215/16.215`, 0 cambios). El criterio 5 falló por etiqueta MIC `Low` heredada y se remedió (`MIC_FIX_PASS`, 9/9) |
+| P7-F | `P7F_PASS` | 75/75 escenarios, 14/14 criterios, 4 kills externos reales. RIG sintético con procesos Windows reales |
+| P7-G | `P7G_PASS` | 382,46 s; 1.729/1.729 búferes; 0 eventos perdidos; controles 13/13 al inicio y al cierre; Sky-Claw: 123 eventos, **0 escrituras** sobre superficies protegidas |
+
+**Lo que este resultado no autoriza.** Un `PASS` de P7-G es un dictamen sobre **una ventana
+observada**, no un permiso permanente. Repetir la certificación exige una ventana nueva, con
+autorización nueva, y el protocolo de
+[el rig](../validation/golden_master_certification_rig.md).
+
 ## 11. Responsables y trazabilidad
 
 - Operador: `Facundo` (propietario de las instalaciones reales y aprobador).
@@ -501,3 +530,171 @@ aprobada por el propietario) debe quedar aprobada antes de ejecutar P7-D.
   cada comando, manifest de evidencias).
 - Este runbook **no autoriza** por sí mismo ninguna mutación: cada paso remite a
   una aprobación A1–A6.
+
+## 12. Guía operativa: usar el Golden Master ya provisionado
+
+Esta sección es para el uso diario, una vez que existe una Generation y un Clone
+`PROVISIONED`. No repite el provisionamiento (§6–§7): describe cómo operar, qué verificar y qué
+hacer cuando algo se desvía.
+
+### 12.1 Arrancar el juego desde el Clone
+
+1. Abrir MO2 **sin elevar**. La elevación no es un requisito del producto: si MO2 corre con
+   integridad alta, la inyección de USVFS en el juego puede fallar y el síntoma es un Skyrim que
+   arranca sin mods y se cierra solo. Ese fue el incidente MIC de 2026-11-23.
+2. Verificar que el `gamePath` de la instancia apunta al Clone, no a la instalación de Steam.
+3. Lanzar `SKSE` desde MO2. La cadena esperada es
+   `ModOrganizer.exe → skse64_loader.exe → SkyrimSE.exe`, los tres desde rutas del Clone.
+4. Comprobar la ruta real del proceso: `SkyrimSE.exe` debe resolver a `<clone>\SkyrimSE.exe` con
+   la versión que declara la Generation.
+
+**Por qué importa el orden:** USVFS se inyecta en el árbol de procesos. Un lanzamiento directo
+del ejecutable (sin MO2) arranca el juego sin VFS; sirve como diagnóstico, no como operación.
+
+### 12.2 Por qué Steam puede actualizar normalmente
+
+El runtime que ejecutás no está en la instalación de Steam: es una copia propia, en otra ruta,
+sin inodos compartidos. Cuando Steam actualiza, escribe en **sus** archivos; el Clone no los
+referencia. Eso se verificó de forma directa: Steam pasó de `buildid 13189953` a `24914197`
+(`SkyrimSE.exe` 1.6.1170.0 → 1.7.104.0, 28 archivos) y el Clone quedó byte-idéntico y siguió
+ejecutándose en 1.6.1170.0.
+
+**Consecuencia operativa:** no hay que impedir la actualización, ni posponerla, ni hacer
+downgrade. Si querés quedarte en una versión concreta de Skyrim, esa versión vive en tu
+Generation y en tu Clone, no en el estado de Steam.
+
+### 12.3 Por qué el appmanifest debe permanecer escribible
+
+`steamapps/appmanifest_489830.acf` es el descriptor de estado que Steam escribe para registrar
+`LastPlayed`, `StateFlags`, `buildid` y el resultado de sus actualizaciones. Si se marca como
+solo lectura:
+
+- Steam registra `Failed to write app state file … Access Denied` cada pocos segundos y muestra
+  un diálogo de «registro de Steam» al iniciar;
+- el cliente queda en un estado que el usuario no puede reparar sin intervención manual;
+- y **no** se gana nada: el Clone ya es independiente.
+
+Por eso el atributo se retiró una sola vez (autorización `G-A3`) y **no se restaura**. Una
+escritura de Steam sobre su propio manifiesto **no** viola SFR-21.
+
+### 12.4 Verificar el runtime efectivo
+
+El runtime efectivo es lo que realmente se está ejecutando, y puede diferir del deseado. Para
+comprobarlo, sin mutar nada:
+
+- `desired_runtime_from_storage(<STORAGE_ROOT>)` devuelve el Desired Runtime registrado en
+  `state/active.json` (Generation + Clone);
+- `assess_effective_runtime(...)` contrasta ese deseo contra la observación del sistema
+  (procesos vivos, rutas, identidad del runtime) y emite un veredicto. Un desacuerdo entre deseo
+  y observación **no se resuelve por sí solo**: se clasifica y se decide;
+- `verificar_generation(<STORAGE_ROOT>, <GENERATION_ID>)` y
+  `verificar_runtime_clone(<STORAGE_ROOT>, <CLONE_ID>, managed_source_root=<MANAGED_SOURCE>)`
+  confirman integridad del árbol e independencia física;
+- `diagnosticar_estado_durable(<STORAGE_ROOT>)` resume journal, lock, aprobación y recuperación
+  pendiente. Es la primera llamada ante cualquier duda.
+
+Regla de lectura: **`UNKNOWN` no es `COMPATIBLE`.** Si una verificación no puede observar la
+identidad física, el veredicto es `INDETERMINATE`, nunca `VALID`.
+
+### 12.5 Si aparece drift
+
+Drift es que el árbol observado no coincide con lo registrado. Se detecta, no se repara a mano.
+
+1. **No editar JSON, sidecar ni metadata.** Un sidecar o un registro editado a mano convierte un
+   problema detectable en un problema silencioso.
+2. Identificar el alcance: ¿cambió Stock, la Generation, el Clone, o solo un artefacto dinámico?
+   Un log del juego con el mismo tamaño y el mismo SHA-256 pero `mtime` distinto **no** es drift:
+   es un artefacto dinámico legítimo.
+3. Si cambió la **fuente** (Stock o la fuente candidata), `adoptar_copia_stock` falla cerrado y
+   hay que decidir con el propietario: restaurar desde backup o construir una referencia nueva
+   con su aprobación A1.
+4. Si cambió la **Generation**, `verificar_generation` deja de dar `VALID`: la Generation se
+   re-publica desde una fuente verificada, no se parchea.
+5. Si cambió el **Clone**, se recrea desde la Generation (`crear_runtime_clone_desde_generation`)
+   con el mismo `clone_id`, previa aprobación A4.
+
+### 12.6 Transición pendiente: recuperar, abortar o continuar
+
+Ante un journal distinto de `NONE`, el orden es siempre el mismo:
+
+```text
+1. diagnosticar_estado_durable(<STORAGE_ROOT>)      → ¿qué hay?
+2. reconciliar_journal(...)                          → solo lectura, no escribe
+3. decidir según la frontera (§12.7)
+```
+
+- **Recuperación en frío** (`recuperar_transicion_interrumpida`, desde un proceso nuevo): no hay
+  huellas en memoria, así que **ninguna** superficie que difiera del snapshot es atribuible. No
+  sobrescribe el archivo en disco: preserva el contenido divergente en
+  `state/recovery_evidence/<transition_id>/` y emite `requiere_dueno = True`. Es repetible y no
+  altera la evidencia en pasadas siguientes.
+- **Aborto autorizado** (`abortar_transicion_pendiente`): aplica cuando el propietario decide no
+  completar la transición. Persiste intención durable, revalida superficies y quiescencia, y
+  rota `PENDING → NONE` sin crear un `FINALIZED` artificial. Falla cerrado si existe reserva C6
+  o registro C7.
+- **Continuación hacia adelante** (`completar_transicion_pendiente`): aplica cuando la transición
+  es recuperable. Completa C3/C4/C6/C7 **sin consumir una aprobación nueva**.
+
+**Nunca editar journals a mano.** Un journal editado deja de ser autoridad.
+
+### 12.7 Qué corresponde en cada frontera
+
+| Estado observado | Acción |
+|---|---|
+| `PENDING` sin registro de recuperación (`IP-0`) | Aborto autorizado, o recuperación hacia adelante si el propietario decide continuar |
+| Registro de recuperación `PREPARADO` (`IP-1`) | Recuperación en frío; si hay escritura no atribuible, `requiere_dueno` |
+| Marcador persistido, superficie **sin** escribir (`IP-2a`, `IP-3a`, `IP-4a`) | Continuar hacia adelante: la superficie no se tocó |
+| Superficie escrita, POST pendiente (`IP-5`/`C4`) | Continuar hacia adelante (C4) |
+| Reserva presente sin `FINALIZED` (`C6`) | Continuar hacia adelante (C6); reutiliza la reserva sin renumerar |
+| `FINALIZED` presente, journal sin rotar (`C7`) | Continuar hacia adelante (C7): completa **solo F2** |
+| `UNKNOWN`, journal corrupto, store ilegible | **Detener**. No se resuelve "para seguir": se escala al propietario |
+
+Desde Telegram, las operaciones equivalentes son `/gm_estado`, `/gm_reanudar`,
+`/gm_abandonar`, `/gm_abortar_pendiente` y `/gm_completar_pendiente`. Estas operaciones siguen
+disponibles aunque `EMISION_PRODUCTIVA_HABILITADA` esté en `False`: la bandera gobierna **solo**
+la emisión de autorizaciones nuevas.
+
+### 12.8 Registrar y aprobar una Generation nueva
+
+Una Generation nueva se crea cuando cambia el runtime de origen (otra versión de Skyrim, otro
+build de SKSE). El procedimiento es el de §3–§7, con estas reglas adicionales:
+
+1. **No se reutiliza la aprobación anterior.** Cada Generation exige su propia referencia
+   aprobada (A1) y su propia autorización de publicación (A4).
+2. La referencia se construye sobre una **fuente candidata nueva**, nunca sobre la Generation
+   existente ni sobre el Clone en uso.
+3. `reference_digest` se aprueba y se registra en un archivo **aparte**; el loader solo prueba
+   integridad interna de la referencia, no que sea la aprobada.
+4. Se publica la Generation, se verifica `VALID`, y **después** se crea el Clone con un
+   `clone_id` nuevo.
+5. El Clone nuevo se verifica (`verificar_runtime_clone` → `VALID`, `st_nlink == 1`) **antes** de
+   registrarlo como Desired Runtime (A5).
+
+### 12.9 Conservar la Generation anterior
+
+- **No se borra** una Generation al publicar la siguiente: es la autoridad de rollback.
+- El storage admite varias `versions/<generation-id>/`; el espacio se planifica con §3.
+- El Clone anterior puede retirarse cuando ya no sea el Desired Runtime **y** el propietario lo
+  autorice; la Generation que lo originó se conserva.
+- `state/finalization-seqs/` y `state/transitions/` son historia durable: no se limpian para
+  "hacer lugar".
+
+### 12.10 Prácticas que este runbook **no** recomienda
+
+| No hacer | Por qué |
+|---|---|
+| Marcar el appmanifest como `ReadOnly` | Rompe el estado legítimo de Steam, no protege el runtime y genera fricción permanente (§12.3) |
+| Manipular `StateFlags` del appmanifest | Es estado del proveedor; editarlo produce un cliente inconsistente sin ganar independencia |
+| Bloquear la red o poner Steam en offline | No aporta nada al aislamiento y degrada el diagnóstico |
+| Downgrade manual repetitivo | El runtime fijo vive en la Generation; repetir downgrades reintroduce el problema que el aislamiento elimina |
+| ACL restrictivas sobre el Clone | El Clone **debe** ser escribible: el juego escribe su propio log ahí. Restringirlo reproduce el incidente MIC |
+| Ejecutar Sky-Claw o MO2 permanentemente como administrador | Cambia la integridad del proceso y puede romper la inyección de USVFS; además amplía innecesariamente el radio de impacto |
+
+## 13. Referencias
+
+- [Certificado consolidado P7-A…P7-G](../validation/golden_master_final_certification.md)
+- [Protocolo reproducible del RIG](../validation/golden_master_certification_rig.md)
+- [ADR 0012 — Frozen Runtime](../adr/0012-frozen-runtime.md)
+- [ADR 0015 — oráculo de Effective Runtime](../adr/0015-effective-runtime-oracle.md)
+- [ADR 0017 — exclusión MO2](../adr/0017-mo2-exclusion-gate.md)
+- [Recuperación](recovery.md)
