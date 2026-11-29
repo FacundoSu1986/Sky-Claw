@@ -1,50 +1,129 @@
-"""Recombinador standalone LGPL-2.1 §6(a) para SkyClawApp.exe (PR-LIC-02).
+"""Recombinador standalone de bibliotecas LGPL para SkyClawApp.exe onefile (PR-LIC-02).
 
-Diseñado para ejecutarse directamente desde el paquete acompañante ``compliance-sources.zip``
-sin ninguna dependencia del checkout del desarrollador (100% stdlib Python).
+Este script vive tanto en ``scripts/recombinar_lgpl.py`` como en la raíz del paquete
+acompañante ``SkyClawApp-<version>-<profile>-compliance-sources.zip`` y constituye el
+**contrato único de validación** (compartido por ``empaquetar_fuentes_copyleft.py`` y
+por el receptor limpio).
 
-Reconstruye ``SkyClawApp.exe`` (``onefile``) desde las fuentes entregadas sustituyendo 1..N
-bibliotecas LGPL autorizadas modificadas por el usuario (``py7zr``, ``multivolumefile``,
-``pybcj``, ``inflate64``, ``pyppmd``), manteniendo el resto de dependencias fijadas con
-``--require-hashes --no-deps --only-binary=:all:``.
-
-Todo binario producido se etiqueta ``EXPERIMENTAL / USER_MODIFIED`` (no es build oficial 03B).
+Reglas de diseño:
+- 100 % biblioteca estándar de Python (cero imports de ``sky_claw`` o ``scripts``).
+- Valida íntegramente el paquete acompañante (ZIP externo, ``SHA256SUMS.txt`` no vacío
+  ni duplicado, ``compliance_manifest.json`` estricto sin claves duplicadas, documentos
+  obligatorios, ``app_source`` y los 9 ``sdist`` anidados) **antes** de extraer código o
+  lanzar subprocesos.
+- Distingue integridad interna (checksums dentro del paquete) de autenticidad externa
+  (``--expected-bundle-sha256``): los checksums internos no autentican un paquete hostil.
+- Copia paquete y ruedas a un snapshot privado antes de validar e instalar (mitiga TOCTOU).
+- Soporta sustitución de 1..N ruedas LGPL modificadas con cobertura 100 % de ``RECORD``,
+  verificación de versión contra el manifiesto, detección de colisiones multi-wheel y
+  verificación post-instalación + post-promoción del EXE.
+- No promete sandbox frente a un adversario con control total del host ni certifica
+  cumplimiento legal (``legal_certification = False``).
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import csv
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
+import tarfile
+import tempfile
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-EXIT_OK = 0
-EXIT_FAIL_CLOSED = 1
-EXIT_ERROR = 2
+SCHEMA_VERSION = 1
 
-BIBLIOTECAS_LGPL_AUTORIZADAS: frozenset[str] = frozenset(
-    {
-        "py7zr",
-        "multivolumefile",
-        "pybcj",
-        "inflate64",
-        "pyppmd",
-    }
+PAQUETES_LGPL_AUTORIZADOS: frozenset[str] = frozenset({"py7zr", "multivolumefile", "pybcj", "inflate64", "pyppmd"})
+
+# Catálogo canónico de los 9 componentes copyleft requeridos en el paquete acompañante
+COMPONENTES_COPYLEFT_BASE: dict[str, dict[str, Any]] = {
+    "py7zr": {
+        "version": "1.1.3",
+        "grupo": "LGPL-2.1-or-later",
+        "licencia_concluida": "LGPL-2.1-or-later",
+        "es_pure_python": True,
+        "relink_requerido": True,
+    },
+    "multivolumefile": {
+        "version": "0.2.3",
+        "grupo": "LGPL-2.1-or-later",
+        "licencia_concluida": "LGPL-2.1-or-later",
+        "es_pure_python": True,
+        "relink_requerido": True,
+    },
+    "pybcj": {
+        "version": "1.0.7",
+        "grupo": "LGPL-2.1-or-later",
+        "licencia_concluida": "LGPL-2.1-or-later",
+        "es_pure_python": False,
+        "relink_requerido": True,
+    },
+    "inflate64": {
+        "version": "1.0.4",
+        "grupo": "LGPL-2.1-or-later",
+        "licencia_concluida": "LGPL-2.1-or-later",
+        "es_pure_python": False,
+        "relink_requerido": True,
+    },
+    "pyppmd": {
+        "version": "1.3.1",
+        "grupo": "LGPL-2.1-or-later",
+        "licencia_concluida": "LGPL-2.1-or-later",
+        "es_pure_python": False,
+        "relink_requerido": True,
+    },
+    "bidict": {
+        "version": "0.23.1",
+        "grupo": "MPL-2.0",
+        "licencia_concluida": "MPL-2.0",
+        "es_pure_python": True,
+        "relink_requerido": False,
+    },
+    "certifi": {
+        "version": "2026.10.19",
+        "grupo": "MPL-2.0",
+        "licencia_concluida": "MPL-2.0",
+        "es_pure_python": True,
+        "relink_requerido": False,
+    },
+    "grpcio": {
+        "version": "1.80.0",
+        "grupo": "MPL-2.0",
+        "licencia_concluida": "Apache-2.0 AND BSD-3-Clause AND MPL-2.0",
+        "es_pure_python": False,
+        "relink_requerido": False,
+    },
+    "orjson": {
+        "version": "3.11.9",
+        "grupo": "MPL-2.0",
+        "licencia_concluida": "MPL-2.0 AND (Apache-2.0 OR MIT)",
+        "es_pure_python": False,
+        "relink_requerido": False,
+    },
+}
+
+DOCUMENTOS_OBLIGATORIOS_PAQUETE: tuple[str, ...] = (
+    "compliance_manifest.json",
+    "REBUILD_WITH_MODIFIED_LGPL.md",
+    "recombinar_lgpl.py",
+    "licenses/THIRD_PARTY_NOTICES.md",
+    "licenses/pr_lic_01_manifest.json",
 )
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_NOMBRES_RESERVADOS_WIN = frozenset(
+
+_WINDOWS_RESERVED = frozenset(
     {
         "CON",
         "PRN",
@@ -54,119 +133,561 @@ _NOMBRES_RESERVADOS_WIN = frozenset(
         *(f"LPT{i}" for i in range(1, 10)),
     }
 )
-_SEGMENTOS_PROHIBIDOS = frozenset(
-    {
-        ".venv",
-        "venv",
-        "skyrim",
-        "skyrim special edition",
-        "mod organizer",
-        "mod organizer 2",
-        "mo2",
-        "golden master",
-        "windows",
-        "program files",
-        "program files (x86)",
-        "system32",
-    }
-)
-_PERFIL_A_LOCK: dict[str, str] = {
+_SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MUTABLE_REF_RE = re.compile(r"/(tree|blob)/(main|master|HEAD)(/|$)", re.IGNORECASE)
+_PERFIL_A_LOCK = {
     "base": "requirements.lock",
     "native-parallax": "requirements-native-parallax.lock",
 }
 
+MAX_ARCHIVE_ENTRIES = 60_000
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 1_500_000_000
+MAX_SINGLE_MEMBER_BYTES = 300_000_000
+MAX_COMPRESSION_RATIO = 100.0
+MAX_MEMBER_DEPTH = 24
+MAX_JSON_BYTES = 20_000_000
+
 
 class RecombinacionError(ValueError):
-    """Error fail-closed durante la validación o recombinación LGPL."""
+    """Error fail-closed del contrato de validación o recombinación LGPL."""
 
 
-def _normalizar_pep503(nombre: str) -> str:
-    return re.sub(r"[-_.]+", "-", nombre).lower()
+def normalizar_pep503(nombre: str) -> str:
+    return re.sub(r"[-_.]+", "-", nombre.strip()).lower()
 
 
-def _sha256_archivo(ruta: Path) -> str:
+def sha256_archivo(ruta: Path) -> tuple[str, int]:
     h = hashlib.sha256()
+    total = 0
     with ruta.open("rb") as fh:
-        while chunk := fh.read(1024 * 1024):
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(chunk)
-    return h.hexdigest()
+            total += len(chunk)
+    return h.hexdigest(), total
 
 
-def _es_reparse_o_symlink(ruta: Path) -> bool:
-    if ruta.is_symlink():
-        return True
+def es_int_estricto(valor: Any) -> bool:
+    return isinstance(valor, int) and not isinstance(valor, bool)
+
+
+def cargar_json_estricto(datos: bytes) -> Any:
+    """Parsea JSON UTF-8 rechazando claves duplicadas, NaN/Infinity y tamaños excesivos."""
+    if len(datos) > MAX_JSON_BYTES:
+        raise RecombinacionError(f"JSON excede tamaño máximo permitido ({len(datos)} bytes)")
+
+    def _sin_duplicados(pares: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pares:
+            if k in out:
+                raise RecombinacionError(f"Clave JSON duplicada: {k!r}")
+            out[k] = v
+        return out
+
+    def _sin_constantes_invalidas(const: str) -> Any:
+        raise RecombinacionError(f"Constante JSON no permitida: {const!r}")
+
+    try:
+        return json.loads(
+            datos.decode("utf-8"),
+            object_pairs_hook=_sin_duplicados,
+            parse_constant=_sin_constantes_invalidas,
+        )
+    except RecombinacionError:
+        raise
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RecombinacionError(f"JSON inválido: {exc}") from exc
+
+
+def es_reparse_o_symlink(ruta: Path) -> bool:
     try:
         st = os.lstat(ruta)
     except OSError:
         return False
-    attrs = getattr(st, "st_file_attributes", 0)
-    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
-    return bool(attrs & reparse_flag)
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return bool(file_attrs & reparse_flag)
 
 
-def _verificar_sin_reparse_en_cadena(ruta: Path, *, etiqueta: str) -> None:
-    abs_raw = Path(os.path.abspath(str(ruta)))
-    for cand in (abs_raw, *abs_raw.parents):
-        if _es_reparse_o_symlink(cand):
-            raise RecombinacionError(f"Ruta de {etiqueta} contiene symlink/junction/reparse: {cand}")
-        if cand == cand.parent:
-            break
+def verificar_sin_reparse_en_cadena(ruta: Path, *, etiqueta: str) -> None:
+    actual = ruta
+    for candidato in (actual, *actual.parents):
+        if candidato.exists() and es_reparse_o_symlink(candidato):
+            raise RecombinacionError(f"Enlace simbólico o reparse point prohibido en {etiqueta}: {candidato}")
 
 
-def _validar_nombre_miembro_zip(nombre: str, *, max_depth: int = 24) -> None:
-    if not nombre or "\x00" in nombre or "\\" in nombre or ":" in nombre:
-        raise RecombinacionError(f"Ruta interna insegura en ZIP: {nombre!r}")
-    if nombre.startswith(("/", "~")):
-        raise RecombinacionError(f"Ruta absoluta prohibida en ZIP: {nombre!r}")
-    partes = [p for p in nombre.rstrip("/").split("/") if p != ""]
-    if len(partes) > max_depth:
-        raise RecombinacionError(f"Profundidad excesiva en ZIP: {nombre!r}")
-    for p in partes:
-        if p in (".", ".."):
-            raise RecombinacionError(f"Path traversal en ZIP: {nombre!r}")
-        if p.endswith((" ", ".")):
-            raise RecombinacionError(f"Nombre de archivo inseguro en ZIP: {nombre!r}")
-        if p.split(".", 1)[0].upper() in _NOMBRES_RESERVADOS_WIN:
-            raise RecombinacionError(f"Nombre reservado Windows en ZIP: {nombre!r}")
+def validar_nombre_miembro_seguro(nombre: str, *, max_depth: int = MAX_MEMBER_DEPTH) -> str | None:
+    """Valida una ruta interna de ZIP/TAR/manifiesto contra traversal y alias peligrosos Windows."""
+    if not nombre or "\x00" in nombre or "\\" in nombre:
+        return f"unsafe_path:{nombre!r}"
+    if nombre.startswith("/") or re.match(r"^[A-Za-z]:", nombre):
+        return f"absolute_or_drive_path:{nombre!r}"
+    partes = [p for p in nombre.split("/") if p != ""]
+    if not partes or len(partes) > max_depth:
+        return f"invalid_depth:{nombre!r}"
+    for seg in partes:
+        if seg in (".", ".."):
+            return f"path_traversal:{nombre!r}"
+        if ":" in seg or seg.endswith((" ", ".")) or any(ord(c) < 32 for c in seg):
+            return f"unsafe_windows_segment:{nombre!r}"
+        base = seg.split(".", 1)[0].upper()
+        if base in _WINDOWS_RESERVED:
+            return f"windows_reserved_name:{nombre!r}"
+    return None
+
+
+def _registrar_conflicto_archivo_directorio(
+    archivos_cf: set[str], dirs_cf: set[str], nombre: str, *, es_dir: bool
+) -> str | None:
+    """Detecta conflictos archivo/directorio en cualquier orden (casefold Windows)."""
+    norm = nombre.rstrip("/")
+    partes = [p.casefold() for p in norm.split("/") if p]
+    if not partes:
+        return None
+    ruta_cf = "/".join(partes)
+    # Todos los prefijos padre son directorios implícitos
+    for i in range(1, len(partes)):
+        prefijo = "/".join(partes[:i])
+        if prefijo in archivos_cf:
+            return f"file_dir_conflict:{nombre}"
+        dirs_cf.add(prefijo)
+    if es_dir:
+        if ruta_cf in archivos_cf:
+            return f"file_dir_conflict:{nombre}"
+        dirs_cf.add(ruta_cf)
+    else:
+        if ruta_cf in dirs_cf:
+            return f"file_dir_conflict:{nombre}"
+        archivos_cf.add(ruta_cf)
+    return None
+
+
+def validar_archivo_comprimido_seguro(
+    ruta: Path,
+    *,
+    max_entries: int = MAX_ARCHIVE_ENTRIES,
+    max_total_bytes: int = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+    max_member_bytes: int = MAX_SINGLE_MEMBER_BYTES,
+    max_ratio: float = MAX_COMPRESSION_RATIO,
+) -> list[str]:
+    """Valida seguridad de un archivo ZIP o TAR.GZ de forma acotada e incremental (B02-07)."""
+    errores: list[str] = []
+    nombre_l = ruta.name.lower()
+    vistos_exactos: set[str] = set()
+    vistos_cf: set[str] = set()
+    archivos_cf: set[str] = set()
+    dirs_cf: set[str] = set()
+    total_bytes = 0
+    conteo = 0
+
+    if nombre_l.endswith((".zip", ".whl")):
+        try:
+            with zipfile.ZipFile(ruta, "r") as zf:
+                for info in zf.infolist():
+                    conteo += 1
+                    if conteo > max_entries:
+                        errores.append(f"max_entries_exceeded:{conteo}")
+                        break
+                    fn = info.filename
+                    err_n = validar_nombre_miembro_seguro(fn)
+                    if err_n:
+                        errores.append(err_n)
+                        continue
+                    mode = info.external_attr >> 16
+                    if stat.S_ISLNK(mode):
+                        errores.append(f"unsafe_symlink:{fn}")
+                    norm_fn = fn.rstrip("/")
+                    if norm_fn in vistos_exactos:
+                        errores.append(f"duplicate_member:{fn}")
+                    elif norm_fn.casefold() in vistos_cf:
+                        errores.append(f"case_collision:{fn}")
+                    vistos_exactos.add(norm_fn)
+                    vistos_cf.add(norm_fn.casefold())
+
+                    conf = _registrar_conflicto_archivo_directorio(archivos_cf, dirs_cf, fn, es_dir=info.is_dir())
+                    if conf:
+                        errores.append(conf)
+
+                    if info.file_size < 0 or info.file_size > max_member_bytes:
+                        errores.append(f"member_size_exceeded:{fn}")
+                    total_bytes += max(info.file_size, 0)
+                    if total_bytes > max_total_bytes:
+                        errores.append(f"total_size_exceeded:{total_bytes}")
+                        break
+                    if info.compress_size > 0 and info.file_size >= 1_048_576:
+                        ratio = info.file_size / info.compress_size
+                        if ratio > max_ratio:
+                            errores.append(f"zip_bomb_ratio:{fn}:{ratio:.1f}")
+        except (zipfile.BadZipFile, OSError) as exc:
+            errores.append(f"corrupt_zip:{exc}")
+        return errores
+
+    if nombre_l.endswith((".tar.gz", ".tgz")):
+        try:
+            with tarfile.open(ruta, "r:gz") as tf:
+                # Iteración incremental para evitar cargar metadatos sin límite con getmembers()
+                for member in tf:
+                    conteo += 1
+                    if conteo > max_entries:
+                        errores.append(f"max_entries_exceeded:{conteo}")
+                        break
+                    fn = member.name
+                    if fn in (".", "./"):
+                        continue
+                    fn_limpio = fn[2:] if fn.startswith("./") else fn
+                    err_n = validar_nombre_miembro_seguro(fn_limpio)
+                    if err_n:
+                        errores.append(err_n)
+                        continue
+                    if member.issym() or member.islnk():
+                        errores.append(f"unsafe_link:{fn_limpio}")
+                    elif not (member.isfile() or member.isdir()):
+                        errores.append(f"unsafe_special_file:{fn_limpio}")
+                    norm_fn = fn_limpio.rstrip("/")
+                    if norm_fn in vistos_exactos:
+                        errores.append(f"duplicate_member:{fn_limpio}")
+                    elif norm_fn.casefold() in vistos_cf:
+                        errores.append(f"case_collision:{fn_limpio}")
+                    vistos_exactos.add(norm_fn)
+                    vistos_cf.add(norm_fn.casefold())
+
+                    conf = _registrar_conflicto_archivo_directorio(
+                        archivos_cf, dirs_cf, fn_limpio, es_dir=member.isdir()
+                    )
+                    if conf:
+                        errores.append(conf)
+
+                    if member.size < 0 or member.size > max_member_bytes:
+                        errores.append(f"member_size_exceeded:{fn_limpio}")
+                    total_bytes += max(member.size, 0)
+                    if total_bytes > max_total_bytes:
+                        errores.append(f"total_size_exceeded:{total_bytes}")
+                        break
+                comp_bytes = ruta.stat().st_size
+                if comp_bytes > 0 and total_bytes >= 1_048_576 and (total_bytes / comp_bytes) > max_ratio:
+                    errores.append(f"tar_bomb_ratio:{total_bytes / comp_bytes:.1f}")
+        except (tarfile.TarError, OSError, EOFError) as exc:
+            errores.append(f"corrupt_tar:{exc}")
+        return errores
+
+    errores.append(f"unsupported_archive_format:{ruta.name}")
+    return errores
+
+
+def _validar_tar_en_memoria(datos: bytes, *, etiqueta: str) -> list[str]:
+    """Valida un sdist .tar.gz incrustado en el paquete sin extraerlo al disco del usuario."""
+    with tempfile.TemporaryDirectory(prefix="skyclaw-tar-check-") as td:
+        tmp_tar = Path(td) / Path(etiqueta).name
+        tmp_tar.write_bytes(datos)
+        return validar_archivo_comprimido_seguro(tmp_tar)
+
+
+def _validar_zip_en_memoria(datos: bytes, *, etiqueta: str) -> tuple[list[str], set[str]]:
+    """Valida un ZIP anidado (app_source) sin extraerlo al disco del usuario."""
+    with tempfile.TemporaryDirectory(prefix="skyclaw-zip-check-") as td:
+        tmp_zip = Path(td) / Path(etiqueta).name
+        tmp_zip.write_bytes(datos)
+        errs = validar_archivo_comprimido_seguro(tmp_zip)
+        nombres: set[str] = set()
+        if not errs:
+            with zipfile.ZipFile(tmp_zip, "r") as zf:
+                nombres = {i.filename for i in zf.infolist() if not i.is_dir()}
+        return errs, nombres
+
+
+def verificar_paquete_cumplimiento(
+    bundle_zip: Path,
+    *,
+    expected_bundle_sha256: str | None = None,
+    expected_commit: str | None = None,
+    expected_profile: str | None = None,
+    expected_exe_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Contrato único de verificación para ``pack``, ``verify`` y ``recombinar_lgpl.py`` (B02-07)."""
+    errores: list[str] = []
+    if not bundle_zip.is_file():
+        return {
+            "technical_bundle_valid": False,
+            "legal_certification": False,
+            "public_distribution_satisfied": False,
+            "errors": [f"missing_bundle_zip:{bundle_zip}"],
+        }
+    try:
+        verificar_sin_reparse_en_cadena(bundle_zip, etiqueta="bundle_zip")
+    except RecombinacionError as exc:
+        return {
+            "technical_bundle_valid": False,
+            "legal_certification": False,
+            "public_distribution_satisfied": False,
+            "errors": [str(exc)],
+        }
+
+    zip_sha, zip_bytes = sha256_archivo(bundle_zip)
+    if expected_bundle_sha256 and zip_sha.lower() != expected_bundle_sha256.strip().lower():
+        return {
+            "technical_bundle_valid": False,
+            "legal_certification": False,
+            "public_distribution_satisfied": False,
+            "zip_sha256": zip_sha,
+            "zip_bytes": zip_bytes,
+            "errors": [f"bundle_sha256_mismatch:{zip_sha[:12]}!={expected_bundle_sha256[:12]}"],
+        }
+
+    err_sec = validar_archivo_comprimido_seguro(bundle_zip)
+    if err_sec:
+        return {
+            "technical_bundle_valid": False,
+            "legal_certification": False,
+            "public_distribution_satisfied": False,
+            "zip_sha256": zip_sha,
+            "zip_bytes": zip_bytes,
+            "errors": err_sec,
+        }
+
+    manifest: dict[str, Any] | None = None
+    with zipfile.ZipFile(bundle_zip, "r") as zf:
+        nombres = [info.filename for info in zf.infolist() if not info.is_dir()]
+        set_nombres = set(nombres)
+
+        # 1. Documentos obligatorios en la raíz/licencias
+        for req_doc in DOCUMENTOS_OBLIGATORIOS_PAQUETE:
+            if req_doc not in set_nombres:
+                errores.append(f"missing_required_document:{req_doc}")
+        if "SHA256SUMS.txt" not in set_nombres:
+            errores.append("missing_sha256sums")
+        if any(
+            e.startswith(("missing_required_document:compliance_manifest.json", "missing_sha256sums")) for e in errores
+        ):
+            return {
+                "technical_bundle_valid": False,
+                "legal_certification": False,
+                "public_distribution_satisfied": False,
+                "zip_sha256": zip_sha,
+                "zip_bytes": zip_bytes,
+                "errors": errores,
+            }
+
+        # 2. Validación de SHA256SUMS.txt no vacío, sin duplicados, sin ciclo y cobertura 1:1
+        raw_sums = zf.read("SHA256SUMS.txt").decode("utf-8", errors="strict")
+        lineas_sums = [ln for ln in raw_sums.splitlines() if ln.strip()]
+        if not lineas_sums:
+            errores.append("empty_sha256sums")
+        mapa_sums: dict[str, str] = {}
+        for ln in lineas_sums:
+            partes = ln.split("  ", 1)
+            if len(partes) != 2 or not _SHA256_RE.fullmatch(partes[0]):
+                errores.append(f"malformed_sha256sums_line:{ln[:80]}")
+                continue
+            h_exp, rel = partes
+            err_rel = validar_nombre_miembro_seguro(rel)
+            if err_rel:
+                errores.append(f"unsafe_sha256sums_path:{rel}")
+                continue
+            if rel == "SHA256SUMS.txt":
+                errores.append("circular_sha256sums_entry")
+                continue
+            if rel in mapa_sums:
+                errores.append(f"duplicate_sha256sums_entry:{rel}")
+                continue
+            mapa_sums[rel] = h_exp
+
+        esperados_en_sums = set_nombres - {"SHA256SUMS.txt"}
+        for extra in sorted(esperados_en_sums - set(mapa_sums)):
+            errores.append(f"unlisted_file:{extra}")
+        for faltante in sorted(set(mapa_sums) - esperados_en_sums):
+            errores.append(f"missing_listed_file:{faltante}")
+
+        for rel, h_exp in sorted(mapa_sums.items()):
+            if rel not in set_nombres:
+                continue
+            act = hashlib.sha256(zf.read(rel)).hexdigest()
+            if act != h_exp:
+                errores.append(f"sha256sums_mismatch:{rel}")
+
+        # 3. Parseo estricto de compliance_manifest.json (sin claves duplicadas)
+        try:
+            manifest_raw = cargar_json_estricto(zf.read("compliance_manifest.json"))
+        except RecombinacionError as exc:
+            return {
+                "technical_bundle_valid": False,
+                "legal_certification": False,
+                "public_distribution_satisfied": False,
+                "zip_sha256": zip_sha,
+                "zip_bytes": zip_bytes,
+                "errors": [*errores, str(exc)],
+            }
+
+        if (
+            not isinstance(manifest_raw, dict)
+            or not es_int_estricto(manifest_raw.get("schema_version"))
+            or manifest_raw.get("schema_version") != SCHEMA_VERSION
+        ):
+            errores.append("invalid_manifest_schema_version")
+            return {
+                "technical_bundle_valid": False,
+                "legal_certification": False,
+                "public_distribution_satisfied": False,
+                "zip_sha256": zip_sha,
+                "zip_bytes": zip_bytes,
+                "errors": errores,
+            }
+        manifest = manifest_raw
+
+        # 4. Campos obligatorios, tipos estrictos e identidad
+        if manifest.get("technical_bundle_valid") is not True:
+            errores.append("invalid_technical_bundle_valid")
+        if manifest.get("legal_certification") is not False:
+            errores.append("invalid_legal_certification_must_be_false")
+        if manifest.get("public_distribution_satisfied") is not False:
+            errores.append("invalid_public_distribution_must_be_false")
+        if not es_int_estricto(manifest.get("exe_bytes")) or int(manifest["exe_bytes"]) <= 0:
+            errores.append("invalid_exe_bytes")
+        if not _SHA1_RE.fullmatch(str(manifest.get("commit_sha", ""))):
+            errores.append("invalid_commit_sha")
+        if not _SHA1_RE.fullmatch(str(manifest.get("tree_sha", ""))):
+            errores.append("invalid_tree_sha")
+        if not _SHA256_RE.fullmatch(str(manifest.get("exe_sha256", ""))):
+            errores.append("invalid_exe_sha256")
+        if manifest.get("profile") not in _PERFIL_A_LOCK:
+            errores.append(f"invalid_profile:{manifest.get('profile')!r}")
+        if not isinstance(manifest.get("app_version"), str) or not str(manifest.get("app_version")).strip():
+            errores.append("invalid_app_version")
+
+        if expected_commit and manifest.get("commit_sha") != expected_commit:
+            errores.append(f"commit_mismatch:{manifest.get('commit_sha')}!={expected_commit}")
+        if expected_profile and manifest.get("profile") != expected_profile:
+            errores.append(f"profile_mismatch:{manifest.get('profile')}!={expected_profile}")
+        if expected_exe_sha256 and manifest.get("exe_sha256") != expected_exe_sha256:
+            errores.append(f"exe_sha_mismatch:{manifest.get('exe_sha256')}!={expected_exe_sha256}")
+
+        # 5. Validar app_source_archive (ruta segura dentro del paquete + hash + integridad interna)
+        app_rel = str(manifest.get("app_source_archive", ""))
+        err_app_rel = validar_nombre_miembro_seguro(app_rel)
+        if err_app_rel or not app_rel.startswith("app_source/"):
+            errores.append(f"unsafe_manifest_ref:{app_rel}")
+        elif app_rel not in set_nombres:
+            errores.append(f"missing_app_source_archive:{app_rel}")
+        else:
+            app_bytes = zf.read(app_rel)
+            app_sha_act = hashlib.sha256(app_bytes).hexdigest()
+            if app_sha_act != manifest.get("app_source_sha256"):
+                errores.append("app_source_sha256_mismatch")
+            err_app_zip, app_members = _validar_zip_en_memoria(app_bytes, etiqueta=app_rel)
+            if err_app_zip:
+                errores.extend(f"app_source_unsafe:{e}" for e in err_app_zip)
+            else:
+                for req_app in ("sky_claw.spec", "pyproject.toml"):
+                    if req_app not in app_members:
+                        errores.append(f"app_source_missing:{req_app}")
+
+        # 6. Validar los 9 componentes copyleft (sin duplicados, exactos, versiones, ABI, fuentes anidadas)
+        comps = manifest.get("components")
+        if not isinstance(comps, list):
+            errores.append("invalid_components_list")
+            comps = []
+
+        nombres_vistos: set[str] = set()
+        for comp in comps:
+            if not isinstance(comp, dict):
+                errores.append("invalid_component_entry")
+                continue
+            nom = normalizar_pep503(str(comp.get("name", "")))
+            if nom in nombres_vistos:
+                errores.append(f"duplicate_component:{nom}")
+                continue
+            nombres_vistos.add(nom)
+            meta_esp = COMPONENTES_COPYLEFT_BASE.get(nom)
+            if meta_esp is None:
+                errores.append(f"unexpected_component:{nom}")
+                continue
+            if comp.get("version") != meta_esp["version"]:
+                errores.append(f"version_mismatch:{nom}:{comp.get('version')}!={meta_esp['version']}")
+            if comp.get("group") != meta_esp["grupo"]:
+                errores.append(f"group_mismatch:{nom}:{comp.get('group')}")
+            if comp.get("license_concluded") != meta_esp["licencia_concluida"]:
+                errores.append(f"license_mismatch:{nom}")
+            if comp.get("relink_required") is not meta_esp["relink_requerido"]:
+                errores.append(f"relink_flag_mismatch:{nom}")
+
+            url_ref = str(comp.get("upstream_source_ref", ""))
+            if not url_ref.startswith("https://") or _MUTABLE_REF_RE.search(url_ref):
+                errores.append(f"mutable_branch_ref:{nom}:{url_ref}")
+
+            # Compatibilidad ABI/plataforma (tanto wheel_filename legado como distribution_abi R1)
+            whl_fn = str(comp.get("wheel_filename", ""))
+            dist_abi = str(comp.get("distribution_abi", ""))
+            if whl_fn and (
+                "manylinux" in whl_fn
+                or "cp312" in whl_fn
+                or (not whl_fn.endswith(("py3-none-any.whl", "cp311-cp311-win_amd64.whl")))
+            ):
+                errores.append(f"abi_platform_mismatch:{nom}:{whl_fn}")
+            if dist_abi:
+                expected_abi = "py3-none-any" if meta_esp["es_pure_python"] else "cp311-win_amd64"
+                if dist_abi != expected_abi:
+                    errores.append(f"abi_platform_mismatch:{nom}:{dist_abi}!={expected_abi}")
+
+            rel_src = str(comp.get("bundle_source_path", ""))
+            err_src_rel = validar_nombre_miembro_seguro(rel_src)
+            if err_src_rel or not rel_src.startswith("sources/"):
+                errores.append(f"unsafe_manifest_ref:{nom}:{rel_src}")
+                continue
+            if rel_src not in set_nombres:
+                errores.append(f"missing_source_archive:{rel_src}")
+                continue
+            raw_src = zf.read(rel_src)
+            sha_src = hashlib.sha256(raw_src).hexdigest()
+            if sha_src != comp.get("sdist_sha256"):
+                errores.append(f"source_sha256_mismatch:{nom}")
+            err_tar = _validar_tar_en_memoria(raw_src, etiqueta=rel_src)
+            if err_tar:
+                errores.extend(f"nested_sdist_unsafe:{nom}:{e}" for e in err_tar)
+
+        if nombres_vistos != set(COMPONENTES_COPYLEFT_BASE):
+            faltan = sorted(set(COMPONENTES_COPYLEFT_BASE) - nombres_vistos)
+            sobran = sorted(nombres_vistos - set(COMPONENTES_COPYLEFT_BASE))
+            errores.append(f"incomplete_component_list:missing={faltan}:extra={sobran}")
+
+    return {
+        "technical_bundle_valid": len(errores) == 0,
+        "legal_certification": False,
+        "public_distribution_satisfied": False,
+        "zip_sha256": zip_sha,
+        "zip_bytes": zip_bytes,
+        "manifest": manifest if not errores else None,
+        "errors": errores,
+    }
 
 
 def _extraer_zip_seguro(
-    zip_path: Path,
+    ruta_zip: Path,
     destino: Path,
     *,
-    max_entries: int = 20_000,
-    max_total_bytes: int = 512 * 1024 * 1024,
-) -> None:
-    """Extrae un ZIP validando cada entrada contra traversal, enlaces, colisiones y zip-bombs."""
+    max_entries: int = MAX_ARCHIVE_ENTRIES,
+    max_bytes: int = MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+) -> list[str]:
+    """Extrae un ZIP ya prevalidado sin permitir traversal, symlinks ni escape de destino."""
+    errs = validar_archivo_comprimido_seguro(ruta_zip, max_entries=max_entries, max_total_bytes=max_bytes)
+    if errs:
+        raise RecombinacionError(f"ZIP rechazado por seguridad ({ruta_zip.name}): {errs[:5]}")
+
     destino.mkdir(parents=True, exist_ok=True)
     dest_res = destino.resolve()
-    vistos: set[str] = set()
-    total_bytes = 0
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        infos = zf.infolist()
-        if len(infos) > max_entries:
-            raise RecombinacionError(f"Demasiadas entradas en ZIP ({len(infos)} > {max_entries})")
-        for info in infos:
-            _validar_nombre_miembro_zip(info.filename)
-            modo_unix = (info.external_attr >> 16) & 0o170000
-            if modo_unix == stat.S_IFLNK:
-                raise RecombinacionError(f"Enlace simbólico prohibido en ZIP: {info.filename}")
+    extraidos: list[str] = []
+    with zipfile.ZipFile(ruta_zip, "r") as zf:
+        for info in zf.infolist():
             if info.is_dir():
                 continue
-            clave = info.filename.casefold()
-            if clave in vistos:
-                raise RecombinacionError(f"Colisión o duplicado en ZIP: {info.filename}")
-            vistos.add(clave)
-            total_bytes += info.file_size
-            if total_bytes > max_total_bytes:
-                raise RecombinacionError(f"Tamaño descomprimido excesivo en ZIP: {total_bytes}")
-            target = (dest_res / Path(*info.filename.split("/"))).resolve()
-            if dest_res not in target.parents:
-                raise RecombinacionError(f"Escape fuera de destino al extraer: {info.filename}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info, "r") as src, target.open("wb") as out:
-                while chunk := src.read(1024 * 1024):
-                    out.write(chunk)
+            objetivo = (dest_res / info.filename).resolve()
+            if dest_res not in objetivo.parents:
+                raise RecombinacionError(f"Escape de directorio detectado: {info.filename}")
+            objetivo.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, objetivo.open("wb") as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+            extraidos.append(info.filename)
+    return extraidos
 
 
 def _tag_compatible(tag: str, target_python_tag: str, target_platform: str) -> bool:
@@ -174,108 +695,168 @@ def _tag_compatible(tag: str, target_python_tag: str, target_platform: str) -> b
     if len(partes) != 3:
         return False
     py_tag, abi_tag, plat_tag = partes
-    py_ok = py_tag in (target_python_tag, "py3", "py2.py3") or target_python_tag in py_tag.split(".")
-    abi_ok = abi_tag in (target_python_tag, "none", "abi3")
-    plat_ok = plat_tag in (target_platform, "any")
+    py_ok = target_python_tag in py_tag.split(".") or "py3" in py_tag.split(".")
+    abi_ok = abi_tag in ("none", "abi3", target_python_tag)
+    plat_ok = plat_tag in ("any", target_platform)
     return py_ok and abi_ok and plat_ok
 
 
 def inspeccionar_wheel_modificada(
-    whl_path: Path,
+    wheel_path: Path,
     *,
     expected_sha256: str | None = None,
+    expected_versions: Mapping[str, str] | None = None,
+    allow_different_version: bool = False,
     target_python_tag: str = "cp311",
     target_platform: str = "win_amd64",
 ) -> dict[str, Any]:
-    """Valida una wheel modificada por el usuario inspeccionando METADATA, WHEEL (Tags) y RECORD."""
-    if not whl_path.is_file() or whl_path.suffix.lower() != ".whl":
-        raise RecombinacionError(f"Archivo de wheel inexistente o extensión inválida: {whl_path}")
-    _verificar_sin_reparse_en_cadena(whl_path, etiqueta="wheel")
+    """Valida una wheel LGPL modificada (PEP 427 completo, cobertura 100 % RECORD, versión y ABI, B02-08)."""
+    if not wheel_path.is_file():
+        raise RecombinacionError(f"Wheel no encontrada: {wheel_path}")
+    verificar_sin_reparse_en_cadena(wheel_path, etiqueta="wheel")
+    if wheel_path.suffix.lower() != ".whl":
+        raise RecombinacionError(f"Archivo no es una wheel (.whl): {wheel_path.name}")
 
-    actual_sha = _sha256_archivo(whl_path)
-    if expected_sha256 is not None:
-        exp_low = expected_sha256.lower()
-        if not _SHA256_RE.fullmatch(exp_low) or actual_sha != exp_low:
+    wheel_sha, wheel_bytes = sha256_archivo(wheel_path)
+    if expected_sha256 and wheel_sha.lower() != expected_sha256.strip().lower():
+        raise RecombinacionError(
+            f"SHA-256 de wheel {wheel_path.name} no coincide: actual={wheel_sha[:12]} esperado={expected_sha256[:12]}"
+        )
+
+    err_sec = validar_archivo_comprimido_seguro(wheel_path)
+    if err_sec:
+        raise RecombinacionError(f"Wheel insegura ({wheel_path.name}): {err_sec[:5]}")
+
+    with zipfile.ZipFile(wheel_path, "r") as zf:
+        nombres = [i.filename for i in zf.infolist() if not i.is_dir()]
+        dist_infos = sorted({n.split("/", 1)[0] for n in nombres if ".dist-info/" in n})
+        if len(dist_infos) != 1:
             raise RecombinacionError(
-                f"Hash SHA-256 de wheel no coincide para {whl_path.name}: esperado={exp_low[:12]} actual={actual_sha[:12]}"
+                f"Wheel debe tener exactamente un directorio .dist-info coherente, encontrados {dist_infos}: {wheel_path.name}"
+            )
+        dist_info = dist_infos[0]
+        meta_path = f"{dist_info}/METADATA"
+        wheel_meta_path = f"{dist_info}/WHEEL"
+        record_path = f"{dist_info}/RECORD"
+        for req in (meta_path, wheel_meta_path, record_path):
+            if req not in nombres:
+                raise RecombinacionError(f"Falta {req} en wheel: {wheel_path.name}")
+
+        # Parsear METADATA
+        pkg_name = ""
+        pkg_version = ""
+        for linea in zf.read(meta_path).decode("utf-8", errors="strict").splitlines():
+            if not linea.strip():
+                break
+            if linea.lower().startswith("name:"):
+                pkg_name = linea.split(":", 1)[1].strip()
+            elif linea.lower().startswith("version:"):
+                pkg_version = linea.split(":", 1)[1].strip()
+        norm_name = normalizar_pep503(pkg_name)
+        if not norm_name or not pkg_version:
+            raise RecombinacionError(f"METADATA sin Name o Version en {wheel_path.name}")
+        if norm_name not in PAQUETES_LGPL_AUTORIZADOS:
+            raise RecombinacionError(
+                f"Paquete {norm_name!r} fuera de las 5 bibliotecas LGPL autorizadas: {sorted(PAQUETES_LGPL_AUTORIZADOS)}"
             )
 
-    try:
-        with zipfile.ZipFile(whl_path, "r") as zf:
-            infos = zf.infolist()
-            nombres = [i.filename for i in infos if not i.is_dir()]
-            for n in nombres:
-                _validar_nombre_miembro_zip(n)
+        # Coherencia del nombre de directorio .dist-info con METADATA
+        prefijo_dist = dist_info.removesuffix(".dist-info")
+        if "-" not in prefijo_dist:
+            raise RecombinacionError(f"Nombre .dist-info inválido en {wheel_path.name}: {dist_info}")
+        di_name, di_ver = prefijo_dist.rsplit("-", 1)
+        if normalizar_pep503(di_name) != norm_name or di_ver != pkg_version:
+            raise RecombinacionError(f".dist-info ({dist_info}) no coincide con METADATA ({norm_name}=={pkg_version})")
 
-            meta_files = [n for n in nombres if n.endswith(".dist-info/METADATA") and n.count("/") == 1]
-            wheel_files = [n for n in nombres if n.endswith(".dist-info/WHEEL") and n.count("/") == 1]
-            rec_files = [n for n in nombres if n.endswith(".dist-info/RECORD") and n.count("/") == 1]
-            if len(meta_files) != 1 or len(wheel_files) != 1 or len(rec_files) != 1:
-                raise RecombinacionError(f"Wheel sin METADATA/WHEEL/RECORD válidos: {whl_path.name}")
-
-            # Parsear METADATA
-            meta_txt = zf.read(meta_files[0]).decode("utf-8", errors="replace")
-            pkg_name = ""
-            pkg_ver = ""
-            for linea in meta_txt.splitlines():
-                if not linea.strip():
-                    break
-                if linea.lower().startswith("name:"):
-                    pkg_name = _normalizar_pep503(linea.split(":", 1)[1].strip())
-                elif linea.lower().startswith("version:"):
-                    pkg_ver = linea.split(":", 1)[1].strip()
-            if not pkg_name or not pkg_ver:
-                raise RecombinacionError(f"METADATA incompleto en wheel: {whl_path.name}")
-            if pkg_name not in BIBLIOTECAS_LGPL_AUTORIZADAS:
+        # Política de versión respecto del manifiesto del paquete
+        if expected_versions and norm_name in expected_versions:
+            ver_manifest = expected_versions[norm_name]
+            if pkg_version != ver_manifest and not allow_different_version:
                 raise RecombinacionError(
-                    f"Paquete {pkg_name!r} fuera de las 5 bibliotecas LGPL autorizadas: {sorted(BIBLIOTECAS_LGPL_AUTORIZADAS)}"
+                    f"Versión de {norm_name} ({pkg_version}) difiere del manifiesto ({ver_manifest}); "
+                    "use --allow-different-lgpl-version para habilitar cambio explícito de versión"
                 )
 
-            # Parsear WHEEL Tags (no confiar solo en el nombre del archivo)
-            wheel_txt = zf.read(wheel_files[0]).decode("utf-8", errors="replace")
-            tags = [
-                linea.split(":", 1)[1].strip() for linea in wheel_txt.splitlines() if linea.lower().startswith("tag:")
-            ]
-            if not tags or not any(_tag_compatible(t, target_python_tag, target_platform) for t in tags):
-                raise RecombinacionError(
-                    f"ABI/Tag incompatible en WHEEL ({tags}) para {target_python_tag}-{target_platform}: {whl_path.name}"
-                )
+        # Parsear WHEEL y comprobar tags ABI/plataforma
+        tags: list[str] = []
+        for linea in zf.read(wheel_meta_path).decode("utf-8", errors="strict").splitlines():
+            if linea.lower().startswith("tag:"):
+                tags.append(linea.split(":", 1)[1].strip())
+        if not tags or not any(_tag_compatible(t, target_python_tag, target_platform) for t in tags):
+            raise RecombinacionError(
+                f"ABI/Tag incompatible en WHEEL ({tags}) para {target_python_tag}-{target_platform}: {wheel_path.name}"
+            )
 
-            # Verificar RECORD SHA-256 de todos los archivos internos
-            rec_txt = zf.read(rec_files[0]).decode("utf-8", errors="replace")
-            record_hashes: dict[str, str] = {}
-            for row in csv.reader(io.StringIO(rec_txt)):
-                if not row or not row[0].strip():
-                    continue
-                rel_member = row[0].strip()
-                if rel_member == rec_files[0]:
-                    continue
-                if rel_member not in nombres:
-                    raise RecombinacionError(f"Entrada de RECORD ausente en wheel: {rel_member}")
-                hash_col = row[1].strip() if len(row) > 1 else ""
-                if not hash_col.startswith("sha256="):
-                    raise RecombinacionError(f"RECORD sin sha256= para {rel_member} en {whl_path.name}")
-                b64_val = hash_col.split("=", 1)[1]
-                pad = "=" * (-len(b64_val) % 4)
-                try:
-                    exp_hex = base64.urlsafe_b64decode(b64_val + pad).hex()
-                except ValueError as exc:
-                    raise RecombinacionError(f"RECORD sha256 malformado para {rel_member}") from exc
-                act_hex = hashlib.sha256(zf.read(rel_member)).hexdigest()
-                if act_hex != exp_hex:
-                    raise RecombinacionError(f"Integridad RECORD falló para {rel_member} en {whl_path.name}")
-                record_hashes[rel_member] = act_hex
-    except zipfile.BadZipFile as exc:
-        raise RecombinacionError(f"Wheel corrupta (ZIP inválido): {whl_path.name}: {exc}") from exc
+        # Cobertura 100 % y sin duplicados de RECORD (B02-08)
+        record_raw = zf.read(record_path).decode("utf-8", errors="strict")
+        reader = csv.reader(io.StringIO(record_raw))
+        filas_record: dict[str, tuple[str, int]] = {}
+        vistos_record: set[str] = set()
+        for row in reader:
+            if not row:
+                continue
+            if len(row) != 3:
+                raise RecombinacionError(f"Fila RECORD malformada en {wheel_path.name}: {row!r}")
+            rel_member, digest_field, size_field = row
+            if rel_member in vistos_record:
+                raise RecombinacionError(f"Entrada duplicada en RECORD ({rel_member}) en {wheel_path.name}")
+            vistos_record.add(rel_member)
+            if rel_member not in nombres:
+                raise RecombinacionError(f"Entrada RECORD inexistente en wheel: {rel_member}")
+            if rel_member == record_path:
+                continue
+            if not digest_field.startswith("sha256="):
+                raise RecombinacionError(f"Falta digest sha256 en RECORD para {rel_member} ({wheel_path.name})")
+            if not size_field.isdigit():
+                raise RecombinacionError(
+                    f"Tamaño inválido en RECORD para {rel_member} ({wheel_path.name}): {size_field!r}"
+                )
+            data = zf.read(rel_member)
+            expected_size = int(size_field)
+            if len(data) != expected_size:
+                raise RecombinacionError(
+                    f"Tamaño RECORD no coincide para {rel_member}: real={len(data)} != RECORD={expected_size}"
+                )
+            raw_digest = hashlib.sha256(data).digest()
+            b64_actual = base64.urlsafe_b64encode(raw_digest).rstrip(b"=").decode("ascii")
+            if digest_field.split("=", 1)[1] != b64_actual:
+                raise RecombinacionError(f"Integridad RECORD falló para {rel_member} en {wheel_path.name}")
+            filas_record[rel_member] = (raw_digest.hex(), expected_size)
+
+        no_registrados = sorted(set(nombres) - vistos_record)
+        if no_registrados:
+            raise RecombinacionError(
+                f"Wheel contiene archivos no registrados en RECORD ({wheel_path.name}): {no_registrados[:5]}"
+            )
 
     return {
-        "name": pkg_name,
-        "version": pkg_ver,
+        "name": norm_name,
+        "version": pkg_version,
+        "wheel_path": str(wheel_path.resolve()),
+        "wheel_filename": wheel_path.name,
+        "wheel_sha256": wheel_sha,
+        "wheel_bytes": wheel_bytes,
         "tags": tags,
-        "wheel_path": str(whl_path.resolve()),
-        "wheel_sha256": actual_sha,
-        "record_hashes": record_hashes,
+        "dist_info": dist_info,
+        "recorded_files": filas_record,
     }
+
+
+def validar_colisiones_multi_wheel(wheels_info: Sequence[Mapping[str, Any]]) -> None:
+    """Rechaza paquetes duplicados y colisiones de archivos entre múltiples wheels LGPL (B02-08)."""
+    paquetes_vistos: set[str] = set()
+    archivos_propietario: dict[str, str] = {}
+    for info in wheels_info:
+        nom = str(info["name"])
+        if nom in paquetes_vistos:
+            raise RecombinacionError(f"Wheel duplicada para el paquete LGPL {nom!r}")
+        paquetes_vistos.add(nom)
+        for rel in info.get("recorded_files", {}):
+            rel_cf = str(rel).casefold()
+            prev = archivos_propietario.get(rel_cf)
+            if prev is not None:
+                raise RecombinacionError(f"Colisión de archivos entre wheels LGPL ({prev} y {nom}): {rel}")
+            archivos_propietario[rel_cf] = nom
 
 
 def _entorno_subproceso_limpio(venv_dir: Path, *, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -311,23 +892,49 @@ def _ejecutar(
         check=False,
     )
     if proc.returncode != 0:
-        detalle = (proc.stderr or proc.stdout or "").strip()[-1500:]
-        raise RecombinacionError(f"Falló paso '{etiqueta}' (rc={proc.returncode}): {detalle}")
+        cola = (proc.stderr or proc.stdout or "")[-2000:]
+        raise RecombinacionError(f"Falló {etiqueta} (rc={proc.returncode}): {cola}")
     return proc
 
 
-def _verificar_sha256sums_extraido(bundle_dir: Path) -> None:
-    sums_p = bundle_dir / "SHA256SUMS.txt"
-    if not sums_p.is_file():
-        raise RecombinacionError("Falta SHA256SUMS.txt en el paquete extraído")
-    for linea in sums_p.read_text(encoding="utf-8").splitlines():
-        s = linea.strip()
-        if not s:
-            continue
-        h_exp, rel = s.split("  ", 1)
-        cand = bundle_dir / Path(*rel.split("/"))
-        if not cand.is_file() or _sha256_archivo(cand) != h_exp:
-            raise RecombinacionError(f"Verificación SHA256SUMS falló en receptor para {rel}")
+def _verificar_interprete_objetivo(python_bin: Path) -> dict[str, str]:
+    """Comprueba identidad real del intérprete (CPython 3.11 x64 en Windows)."""
+    proc = subprocess.run(
+        [
+            str(python_bin),
+            "-c",
+            "import json, platform, sys; print(json.dumps({'major':sys.version_info[0],'minor':sys.version_info[1],'version':platform.python_version(),'machine':platform.machine(),'bits':64 if sys.maxsize>2**32 else 32}))",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RecombinacionError(f"No se pudo consultar identidad de Python ({python_bin}): {proc.stderr.strip()}")
+    info = json.loads(proc.stdout)
+    if info["major"] != 3 or info["minor"] != 11 or info["bits"] != 64:
+        raise RecombinacionError(f"Intérprete incompatible: se requiere Python 3.11 64-bit, detectado {info}")
+    return {k: str(v) for k, v in info.items()}
+
+
+def _verificar_instalacion_wheels_en_venv(venv_dir: Path, wheels_info: Sequence[Mapping[str, Any]]) -> None:
+    """Verifica en site-packages que cada archivo RECORD de las wheels modificadas esté instalado con su hash exacto."""
+    site_packages = venv_dir / ("Lib/site-packages" if os.name == "nt" else "lib/python3.11/site-packages")
+    if not site_packages.is_dir():
+        raise RecombinacionError(f"No se encontró site-packages en {site_packages}")
+    for info in wheels_info:
+        for rel, (exp_sha, exp_bytes) in info["recorded_files"].items():
+            # Los .pyc generados no invalidan los archivos fuente/.pyd del RECORD
+            instalado = site_packages / rel
+            if not instalado.is_file():
+                raise RecombinacionError(f"Archivo de wheel {info['name']} ausente tras instalación en venv: {rel}")
+            act_sha, act_bytes = sha256_archivo(instalado)
+            if act_sha != exp_sha or act_bytes != exp_bytes:
+                raise RecombinacionError(
+                    f"Contenido instalado difiere de la wheel {info['name']} en {rel}: "
+                    f"venv={act_sha[:12]} != wheel={exp_sha[:12]}"
+                )
 
 
 def recombinar_desde_paquete(
@@ -335,6 +942,8 @@ def recombinar_desde_paquete(
     bundle_zip: Path,
     work_dir: Path,
     wheels_modificados: Sequence[tuple[Path, str | None]],
+    expected_bundle_sha256: str | None = None,
+    allow_different_lgpl_version: bool = False,
     python_exe: Path | None = None,
     allow_unmodified_rebuild: bool = False,
     timeout_s: int = 600,
@@ -342,246 +951,295 @@ def recombinar_desde_paquete(
     """Reconstruye ``SkyClawApp.exe`` (``onefile``) en un entorno aislado desde ``compliance-sources.zip``."""
     if not wheels_modificados and not allow_unmodified_rebuild:
         raise RecombinacionError(
-            "Debe indicar al menos una --wheel LGPL modificada o especificar --allow-unmodified-rebuild"
+            "Debe proporcionar al menos una wheel LGPL modificada (--wheel) o --allow-unmodified-rebuild."
         )
-    if not bundle_zip.is_file():
-        raise RecombinacionError(f"Paquete de cumplimiento inexistente: {bundle_zip}")
 
-    _verificar_sin_reparse_en_cadena(bundle_zip, etiqueta="bundle_zip")
-    _verificar_sin_reparse_en_cadena(work_dir, etiqueta="work_dir")
-    work_res = work_dir.resolve()
-    if work_res.exists():
-        raise RecombinacionError(f"work_dir ya existe (se exige directorio nuevo exclusivo): {work_res}")
-    if {p.casefold() for p in work_res.parts} & _SEGMENTOS_PROHIBIDOS:
-        raise RecombinacionError(f"work_dir contiene segmentos prohibidos: {work_res}")
+    if work_dir.exists():
+        raise RecombinacionError(f"El directorio de trabajo ya existe (salida exclusiva requerida): {work_dir}")
+    verificar_sin_reparse_en_cadena(work_dir.parent, etiqueta="work_dir.parent")
 
-    # Validar todas las wheels modificadas (1..N) antes de tocar el disco
-    wheels_validadas: list[dict[str, Any]] = []
-    pkgs_vistos: set[str] = set()
-    for w_path, w_sha in wheels_modificados:
-        info = inspeccionar_wheel_modificada(w_path, expected_sha256=w_sha)
-        if info["name"] in pkgs_vistos:
-            raise RecombinacionError(f"Biblioteca LGPL duplicada en --wheel: {info['name']}")
-        pkgs_vistos.add(info["name"])
-        wheels_validadas.append(info)
-
-    os.mkdir(work_res)
-    bundle_dir = work_res / "bundle"
-    app_dir = work_res / "app"
-    venv_dir = work_res / "venv"
-    dist_dir = work_res / "dist"
-    pyi_work = work_res / "pyi_work"
-    exp_dir = work_res / "exported_licenses"
-
-    _extraer_zip_seguro(bundle_zip, bundle_dir)
-    _verificar_sha256sums_extraido(bundle_dir)
-
-    manifest = json.loads((bundle_dir / "compliance_manifest.json").read_text(encoding="utf-8"))
-    perfil = str(manifest["profile"])
-    app_version = str(manifest["app_version"])
-    if perfil not in _PERFIL_A_LOCK:
-        raise RecombinacionError(f"Perfil no soportado en manifest: {perfil!r}")
-
-    app_zip = bundle_dir / Path(*str(manifest["app_source_archive"]).split("/"))
-    if _sha256_archivo(app_zip) != str(manifest["app_source_sha256"]):
-        raise RecombinacionError("Hash de app_source_archive no coincide con compliance_manifest.json")
-    _extraer_zip_seguro(app_zip, app_dir)
-
-    py_base = (
-        python_exe
-        if python_exe is not None
-        else (Path(sys.base_prefix) / ("python.exe" if os.name == "nt" else "python"))
+    # 1. Prevalidar paquete acompañante antes de crear salidas o lanzar subprocesos (B02-07)
+    res_pre = verificar_paquete_cumplimiento(
+        bundle_zip,
+        expected_bundle_sha256=expected_bundle_sha256,
     )
-    _ejecutar(
-        [str(py_base), "-m", "venv", str(venv_dir)],
-        cwd=work_res,
-        env=_entorno_subproceso_limpio(venv_dir),
-        etiqueta="crear_venv",
-    )
-    py_venv = venv_dir / ("Scripts" if os.name == "nt" else "bin") / ("python.exe" if os.name == "nt" else "python")
-    env_venv = _entorno_subproceso_limpio(venv_dir)
+    if not res_pre["technical_bundle_valid"] or not isinstance(res_pre.get("manifest"), dict):
+        raise RecombinacionError(f"Paquete acompañante inválido: {res_pre['errors'][:8]}")
+    manifest = res_pre["manifest"]
+    expected_versions = {normalizar_pep503(str(c["name"])): str(c["version"]) for c in manifest.get("components", [])}
 
-    # Instalar locks exactos con --require-hashes --no-deps --only-binary=:all:
-    _ejecutar(
-        [
-            str(py_venv),
-            "-m",
-            "pip",
-            "install",
-            "--quiet",
-            "--require-hashes",
-            "--no-deps",
-            "--only-binary=:all:",
-            "-r",
-            str(app_dir / "requirements-build.lock"),
-        ],
-        cwd=app_dir,
-        env=env_venv,
-        etiqueta="pip_install_build_lock",
-        timeout_s=timeout_s,
-    )
-    _ejecutar(
-        [
-            str(py_venv),
-            "-m",
-            "pip",
-            "install",
-            "--quiet",
-            "--require-hashes",
-            "--no-deps",
-            "--only-binary=:all:",
-            "-r",
-            str(app_dir / _PERFIL_A_LOCK[perfil]),
-        ],
-        cwd=app_dir,
-        env=env_venv,
-        etiqueta="pip_install_runtime_lock",
-        timeout_s=timeout_s,
-    )
+    # 2. Prevalidar TODAS las wheels modificadas (cobertura RECORD, versión, ABI, colisiones 1..N) antes de crear salidas
+    wheels_pre: list[dict[str, Any]] = []
+    for whl_path, exp_sha in wheels_modificados:
+        info = inspeccionar_wheel_modificada(
+            whl_path,
+            expected_sha256=exp_sha,
+            expected_versions=expected_versions,
+            allow_different_version=allow_different_lgpl_version,
+        )
+        wheels_pre.append(info)
+    validar_colisiones_multi_wheel(wheels_pre)
 
-    # Instalar sky-claw con SETUPTOOLS_SCM_PRETEND_VERSION acotada SOLO a este subproceso
-    env_sc = _entorno_subproceso_limpio(venv_dir, extra={"SETUPTOOLS_SCM_PRETEND_VERSION": app_version})
-    _ejecutar(
-        [str(py_venv), "-m", "pip", "install", "--quiet", "--no-deps", "--no-build-isolation", "-e", "."],
-        cwd=app_dir,
-        env=env_sc,
-        etiqueta="pip_install_skyclaw",
-        timeout_s=timeout_s,
-    )
+    # 3. Crear work_dir exclusivo y copiar snapshot privado de bundle + wheels (mitiga TOCTOU)
+    work_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        snapshot_dir = work_dir / "_private_snapshot"
+        snapshot_dir.mkdir()
+        bundle_snap = snapshot_dir / bundle_zip.name
+        shutil.copy2(bundle_zip, bundle_snap)
+        res_snap = verificar_paquete_cumplimiento(
+            bundle_snap,
+            expected_bundle_sha256=res_pre["zip_sha256"],
+        )
+        if not res_snap["technical_bundle_valid"]:
+            raise RecombinacionError(f"Snapshot privado del bundle cambió durante la copia: {res_snap['errors']}")
 
-    # Sustituir SOLO las 1..N wheels LGPL modificadas sin índice remoto (impide fallback a PyPI)
-    site_packages = venv_dir / (
-        "Lib/site-packages"
-        if os.name == "nt"
-        else f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
-    )
-    for winfo in wheels_validadas:
+        wheels_snap_info: list[dict[str, Any]] = []
+        for idx, info in enumerate(wheels_pre):
+            src_w = Path(info["wheel_path"])
+            dst_w = snapshot_dir / f"{idx:02d}_{src_w.name}"
+            shutil.copy2(src_w, dst_w)
+            snap_info = inspeccionar_wheel_modificada(
+                dst_w,
+                expected_sha256=info["wheel_sha256"],
+                expected_versions=expected_versions,
+                allow_different_version=allow_different_lgpl_version,
+            )
+            wheels_snap_info.append(snap_info)
+
+        # 4. Extraer paquete y app_source desde el snapshot privado
+        bundle_dir = work_dir / "bundle"
+        _extraer_zip_seguro(bundle_snap, bundle_dir)
+
+        profile = str(manifest["profile"])
+        app_version = str(manifest["app_version"])
+        lock_name = _PERFIL_A_LOCK[profile]
+
+        app_zip = bundle_dir / str(manifest["app_source_archive"])
+        app_dir = work_dir / "app_source"
+        _extraer_zip_seguro(app_zip, app_dir)
+
+        # 5. Verificar identidad real del intérprete y crear venv aislado
+        py_base = Path(python_exe) if python_exe else Path(sys.executable)
+        py_info = _verificar_interprete_objetivo(py_base)
+
+        venv_dir = work_dir / "venv"
+        _ejecutar([str(py_base), "-m", "venv", str(venv_dir)], cwd=work_dir, env=dict(os.environ), etiqueta="venv")
+        venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        env_limpio = _entorno_subproceso_limpio(venv_dir)
+
+        # 6. Instalar build tools + runtime lock con --require-hashes
         _ejecutar(
-            [str(py_venv), "-m", "pip", "install", "--no-deps", "--force-reinstall", "--no-index", winfo["wheel_path"]],
-            cwd=work_res,
-            env=env_venv,
-            etiqueta=f"override_{winfo['name']}",
+            [str(venv_py), "-m", "pip", "install", "--require-hashes", "-r", "requirements-build.lock"],
+            cwd=app_dir,
+            env=env_limpio,
+            etiqueta="pip install requirements-build.lock",
             timeout_s=timeout_s,
         )
-        # Verificar anti-fallback: todos los archivos no-dist-info de la wheel están instalados con el hash exacto
-        for rel_member, exp_hex in winfo["record_hashes"].items():
-            if ".dist-info/" in rel_member:
-                continue
-            inst_file = site_packages / Path(*rel_member.split("/"))
-            if not inst_file.is_file() or _sha256_archivo(inst_file) != exp_hex:
-                raise RecombinacionError(
-                    f"Verificación anti-fallback falló para {winfo['name']} ({rel_member}): no coincide con la wheel modificada"
+        _ejecutar(
+            [str(venv_py), "-m", "pip", "install", "--require-hashes", "-r", lock_name],
+            cwd=app_dir,
+            env=env_limpio,
+            etiqueta=f"pip install {lock_name}",
+            timeout_s=timeout_s,
+        )
+
+        # 7. Instalar sky-claw editable sin aislamiento con SETUPTOOLS_SCM_PRETEND_VERSION acotado
+        env_app = _entorno_subproceso_limpio(venv_dir, extra={"SETUPTOOLS_SCM_PRETEND_VERSION": app_version})
+        _ejecutar(
+            [str(venv_py), "-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
+            cwd=app_dir,
+            env=env_app,
+            etiqueta="pip install -e . (sky-claw)",
+            timeout_s=timeout_s,
+        )
+
+        # 8. Sustituir 1..N wheels LGPL modificadas desde snapshot privado (--no-deps --no-index --force-reinstall)
+        for info in wheels_snap_info:
+            _ejecutar(
+                [
+                    str(venv_py),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-deps",
+                    "--no-index",
+                    "--force-reinstall",
+                    info["wheel_path"],
+                ],
+                cwd=app_dir,
+                env=env_limpio,
+                etiqueta=f"pip install LGPL override {info['name']}",
+                timeout_s=timeout_s,
+            )
+
+        # 9. Verificar integridad de dependencias y archivos instalados de TODAS las wheels sustituidas
+        _ejecutar([str(venv_py), "-m", "pip", "check"], cwd=app_dir, env=env_limpio, etiqueta="pip check")
+        if wheels_snap_info:
+            _verificar_instalacion_wheels_en_venv(venv_dir, wheels_snap_info)
+
+        # 10. Ejecutar PyInstaller onefile usando sky_claw.spec del snapshot
+        dist_dir = work_dir / "dist"
+        pyi_work = work_dir / "pyi_build"
+        _ejecutar(
+            [
+                str(venv_py),
+                "-m",
+                "PyInstaller",
+                "--clean",
+                "--noconfirm",
+                "--distpath",
+                str(dist_dir),
+                "--workpath",
+                str(pyi_work),
+                "sky_claw.spec",
+            ],
+            cwd=app_dir,
+            env=env_limpio,
+            etiqueta="PyInstaller sky_claw.spec",
+            timeout_s=timeout_s,
+        )
+        exe_out = dist_dir / "SkyClawApp.exe"
+        if not exe_out.is_file():
+            raise RecombinacionError(f"PyInstaller no generó {exe_out}")
+        exe_sha, exe_bytes = sha256_archivo(exe_out)
+
+        # 11. Smoke test oficial y --export-licenses en salida exclusiva
+        smoke_script = app_dir / "scripts" / "smoke_frozen_executable.py"
+        if smoke_script.is_file():
+            _ejecutar(
+                [str(venv_py), str(smoke_script), "--exe", str(exe_out)],
+                cwd=app_dir,
+                env=env_limpio,
+                etiqueta="smoke_frozen_executable.py",
+                timeout_s=180,
+            )
+
+        lic_export = work_dir / "exported_licenses"
+        _ejecutar(
+            [str(exe_out), "--export-licenses", str(lic_export)],
+            cwd=work_dir,
+            env=env_limpio,
+            etiqueta="SkyClawApp.exe --export-licenses",
+            timeout_s=120,
+        )
+        exported_files = sum(1 for p in lic_export.rglob("*") if p.is_file())
+        if exported_files == 0:
+            raise RecombinacionError("--export-licenses no exportó archivos de licencia")
+
+        # Re-hash final del EXE tras smoke y export para asegurar estabilidad post-promoción
+        exe_sha_final, exe_bytes_final = sha256_archivo(exe_out)
+        if exe_sha_final != exe_sha or exe_bytes_final != exe_bytes:
+            raise RecombinacionError("El ejecutable cambió tras las verificaciones post-build")
+
+        reporte: dict[str, Any] = {
+            "timestamp_utc": datetime.now(UTC).isoformat(),
+            "build_label": "EXPERIMENTAL_USER_MODIFIED" if wheels_snap_info else "UNMODIFIED_CLEAN_REBUILD",
+            "certifiable_official_build": False,
+            "legal_certification": False,
+            "interpreter": py_info,
+            "profile": profile,
+            "app_version": app_version,
+            "commit_sha": manifest["commit_sha"],
+            "baseline_exe_sha256": manifest["exe_sha256"],
+            "bundle_zip_sha256": res_pre["zip_sha256"],
+            "recombined_exe_path": str(exe_out),
+            "recombined_exe_sha256": exe_sha_final,
+            "recombined_exe_bytes": exe_bytes_final,
+            "smoke_passed": True,
+            "export_licenses_files": exported_files,
+            "overridden_lgpl_wheels": [
+                {
+                    "name": i["name"],
+                    "version": i["version"],
+                    "wheel_sha256": i["wheel_sha256"],
+                    "tags": i["tags"],
+                    "verified_record_files": len(i["recorded_files"]),
+                }
+                for i in wheels_snap_info
+            ],
+        }
+        (work_dir / "recombination_report.json").write_text(
+            json.dumps(reporte, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        return reporte
+    except Exception as exc:
+        # En fallo no emitir reporte exitoso; registrar estado explícito de fallo en el work_dir creado por nosotros
+        with contextlib.suppress(OSError):
+            (work_dir / "recombination_failed.json").write_text(
+                json.dumps(
+                    {
+                        "timestamp_utc": datetime.now(UTC).isoformat(),
+                        "status": "FAILED",
+                        "legal_certification": False,
+                        "error": str(exc),
+                    },
+                    indent=2,
+                    sort_keys=True,
                 )
-
-    _ejecutar([str(py_venv), "-m", "pip", "check"], cwd=app_dir, env=env_venv, etiqueta="pip_check")
-
-    # Reconstruir SkyClawApp.exe onefile
-    _ejecutar(
-        [
-            str(py_venv),
-            "-m",
-            "PyInstaller",
-            str(app_dir / "sky_claw.spec"),
-            "--clean",
-            "--noconfirm",
-            "--distpath",
-            str(dist_dir),
-            "--workpath",
-            str(pyi_work),
-        ],
-        cwd=app_dir,
-        env=env_venv,
-        etiqueta="pyinstaller_recombined_onefile",
-        timeout_s=timeout_s,
-    )
-    exe_out = dist_dir / ("SkyClawApp.exe" if os.name == "nt" else "SkyClawApp")
-    if not exe_out.is_file():
-        raise RecombinacionError(f"PyInstaller no produjo el ejecutable esperado: {exe_out}")
-
-    # Smoke + --export-licenses sobre el EXE recombinado
-    _ejecutar(
-        [str(py_venv), str(app_dir / "scripts/smoke_frozen_executable.py"), str(exe_out)],
-        cwd=app_dir,
-        env=env_venv,
-        etiqueta="smoke_recombined_exe",
-    )
-    _ejecutar(
-        [str(exe_out), "--export-licenses", str(exp_dir)],
-        cwd=work_res,
-        env=env_venv,
-        etiqueta="export_licenses_recombined_exe",
-    )
-
-    etiqueta_build = "EXPERIMENTAL_USER_MODIFIED" if wheels_validadas else "EXPERIMENTAL_UNMODIFIED_REBUILD"
-    reporte: dict[str, Any] = {
-        "timestamp_utc": datetime.now(UTC).isoformat(),
-        "build_label": etiqueta_build,
-        "certifiable_official_build": False,
-        "legal_certification": False,
-        "bundle_zip_sha256": _sha256_archivo(bundle_zip),
-        "commit_sha": manifest["commit_sha"],
-        "profile": perfil,
-        "app_version": app_version,
-        "recombined_exe_path": str(exe_out),
-        "recombined_exe_sha256": _sha256_archivo(exe_out),
-        "recombined_exe_bytes": exe_out.stat().st_size,
-        "baseline_exe_sha256": manifest["exe_sha256"],
-        "smoke_passed": True,
-        "export_licenses_files": sum(1 for f in exp_dir.rglob("*") if f.is_file()),
-        "overridden_lgpl_wheels": [
-            {"name": w["name"], "version": w["version"], "wheel_sha256": w["wheel_sha256"], "tags": w["tags"]}
-            for w in wheels_validadas
-        ],
-    }
-    (work_res / "recombination_report.json").write_text(
-        json.dumps(reporte, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    return reporte
+                + "\n",
+                encoding="utf-8",
+            )
+        raise
 
 
 def _parsear_arg_wheel(raw: str) -> tuple[Path, str | None]:
     if "=" in raw:
-        ruta_str, sha_str = raw.rsplit("=", 1)
-        return Path(ruta_str), sha_str.strip()
+        ruta_s, sha_s = raw.rsplit("=", 1)
+        if _SHA256_RE.fullmatch(sha_s.strip().lower()):
+            return Path(ruta_s), sha_s.strip().lower()
     return Path(raw), None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Recombinador standalone LGPL-2.1 §6(a) para SkyClawApp.exe.")
-    parser.add_argument("--bundle", type=Path, required=True, help="Ruta a SkyClawApp-*-compliance-sources.zip")
-    parser.add_argument("--work-dir", type=Path, required=True, help="Directorio nuevo exclusivo de trabajo")
+    parser = argparse.ArgumentParser(
+        description="Recombina 1..N ruedas LGPL modificadas en SkyClawApp.exe onefile desde compliance-sources.zip."
+    )
+    parser.add_argument("--bundle", type=Path, required=True, help="Ruta a SkyClawApp-*-compliance-sources.zip.")
+    parser.add_argument(
+        "--expected-bundle-sha256",
+        type=str,
+        default=None,
+        help="SHA-256 externo esperado del ZIP acompañante (autenticidad/origen confiable).",
+    )
+    parser.add_argument("--work-dir", type=Path, required=True, help="Directorio nuevo y exclusivo de reconstrucción.")
     parser.add_argument(
         "--wheel",
         action="append",
         default=[],
-        help="Ruta a wheel LGPL modificada (opcionalmente RUTA=SHA256). Repetible para 1..N sustituciones.",
+        help="Ruta a wheel LGPL modificada (puede repetirse 1..N; admite sufijo =<sha256>).",
     )
     parser.add_argument(
-        "--allow-unmodified-rebuild", action="store_true", help="Permite reconstruir sin sustituciones LGPL"
+        "--allow-different-lgpl-version",
+        action="store_true",
+        help="Permite explícitamente instalar una versión LGPL distinta a la fijada en compliance_manifest.json.",
     )
-    parser.add_argument("--python", type=Path, default=None, help="Intérprete Python 3.11.9 x64 base")
-    parser.add_argument("--timeout", type=int, default=600)
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--allow-unmodified-rebuild",
+        action="store_true",
+        help="Permite reconstrucción limpia sin sustituir wheels LGPL.",
+    )
+    parser.add_argument("--python", type=Path, default=None, help="Intérprete Python 3.11 base opcional.")
+    args = parser.parse_args(list(argv) if argv is not None else None)
 
+    wheels = [_parsear_arg_wheel(w) for w in args.wheel]
     try:
-        wheels = [_parsear_arg_wheel(item) for item in args.wheel]
-        res = recombinar_desde_paquete(
+        reporte = recombinar_desde_paquete(
             bundle_zip=args.bundle,
             work_dir=args.work_dir,
             wheels_modificados=wheels,
+            expected_bundle_sha256=args.expected_bundle_sha256,
+            allow_different_lgpl_version=args.allow_different_lgpl_version,
             python_exe=args.python,
             allow_unmodified_rebuild=args.allow_unmodified_rebuild,
-            timeout_s=args.timeout,
         )
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return EXIT_OK
     except RecombinacionError as exc:
         print(f"ERROR FAIL-CLOSED: {exc}", file=sys.stderr)
-        return EXIT_FAIL_CLOSED
-    except Exception as exc:  # noqa: BLE001
-        print(f"ERROR INESPERADO: {exc}", file=sys.stderr)
-        return EXIT_ERROR
+        return 1
+
+    print(json.dumps(reporte, indent=2, sort_keys=True))
+    return 0
 
 
 if __name__ == "__main__":

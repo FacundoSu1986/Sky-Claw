@@ -55,27 +55,40 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
 
 ## 3. Paso a paso: modificar una o más bibliotecas LGPL y compilar sus ruedas
 
-1. **Verificar integridad del paquete:**
-   Asegurate de que el SHA-256 de `SkyClawApp-<version>-<profile>-compliance-sources.zip` coincida
-   con el publicado junto al ejecutable.
+1. **Verificar origen confiable e integridad externa del paquete (antes de ejecutar cualquier script):**
+   Los checksums internos (`SHA256SUMS.txt`) detectan corrupción o incoherencia interna, pero **no**
+   autentican un paquete proveniente de un origen hostil. Antes de extraer o ejecutar `recombinar_lgpl.py`,
+   comprobá el SHA-256 externo del archivo `SkyClawApp-<version>-<profile>-compliance-sources.zip` contra
+   la publicación oficial (y pasalo luego vía `--expected-bundle-sha256 <SHA256>`):
 
-2. **Extraer el `sdist` de la biblioteca LGPL que deseás modificar** (por ejemplo, `sources/lgpl/pybcj-1.0.7.tar.gz`
-   o `sources/lgpl/py7zr-1.1.3.tar.gz`) en un directorio de trabajo nuevo (sin modificar el paquete original).
+   ```powershell
+   Get-FileHash .\SkyClawApp-0.2.4-base-compliance-sources.zip -Algorithm SHA256
+   ```
+
+2. **Extraer `app_source` y el `sdist` de la biblioteca LGPL que deseás modificar** en directorios de
+   trabajo nuevos (sin modificar el paquete original):
+
+   ```powershell
+   Expand-Archive .\SkyClawApp-0.2.4-base-compliance-sources.zip -DestinationPath .\paquete_extraido
+   Expand-Archive .\paquete_extraido\app_source\sky_claw_*.zip -DestinationPath .\app_src
+   mkdir .\src_lgpl
+   tar -xzf .\paquete_extraido\sources\lgpl\pybcj-1.0.7.tar.gz -C .\src_lgpl
+   ```
 
 3. **Aplicar tus modificaciones** compatibles con la interfaz pública de la biblioteca.
 
 4. **Compilar tu `.whl` modificada en un entorno virtual limpio** usando el `requirements-build.lock`
-   incluido en `app_source/sky_claw_<commit12>.zip` (incluye `setuptools==84.2.1`, requerido por PEP 639
-   en `py7zr==1.1.3`, y `setuptools-scm==10.3.4`):
+   extraído de `app_source` (incluye `setuptools==84.2.1`, requerido por PEP 639 en `py7zr==1.1.3`, y
+   `setuptools-scm==10.3.4`):
 
    ```powershell
    # Crear venv aislado para compilar la wheel modificada
    python -m venv .\wheel_venv
-   .\wheel_venv\Scripts\python.exe -m pip install --require-hashes --no-deps --only-binary=:all: -r .\app\requirements-build.lock
+   .\wheel_venv\Scripts\python.exe -m pip install --require-hashes -r .\app_src\requirements-build.lock
 
    # Fijar SETUPTOOLS_SCM_PRETEND_VERSION solo para el subproceso de compilación (sin carpeta .git)
    $env:SETUPTOOLS_SCM_PRETEND_VERSION = "1.0.7"   # usar la versión exacta de la biblioteca modificada
-   .\wheel_venv\Scripts\python.exe -m pip wheel --no-deps --no-build-isolation -w .\mis_wheels .\ruta_fuente_modificada
+   .\wheel_venv\Scripts\python.exe -m pip wheel --no-deps --no-build-isolation -w .\mis_wheels .\src_lgpl\pybcj-1.0.7
    Remove-Item Env:SETUPTOOLS_SCM_PRETEND_VERSION
    ```
 
@@ -86,12 +99,14 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
 
 ## 4. Recombinar `SkyClawApp.exe` (`onefile`) con `recombinar_lgpl.py`
 
-Ejecutá `recombinar_lgpl.py` desde un directorio limpio pasando el ZIP del paquete acompañante, un
-directorio de trabajo nuevo y de **1 a 5** opciones `--wheel` (con SHA-256 opcional `RUTA=SHA256`):
+Ejecutá `recombinar_lgpl.py` desde un directorio limpio pasando el ZIP del paquete acompañante, su
+SHA-256 externo esperado (`--expected-bundle-sha256`), un directorio de trabajo nuevo y exclusivo y
+de **1 a 5** opciones `--wheel` (con SHA-256 opcional `RUTA=SHA256`):
 
 ```powershell
-python .\recombinar_lgpl.py `
+python .\paquete_extraido\recombinar_lgpl.py `
   --bundle ".\SkyClawApp-0.2.4-base-compliance-sources.zip" `
+  --expected-bundle-sha256 "<SHA256_PUBLICADO_DEL_BUNDLE>" `
   --work-dir ".\recombinacion_salida" `
   --wheel ".\mis_wheels\pybcj-1.0.7-cp311-cp311-win_amd64.whl"
 ```
@@ -99,22 +114,33 @@ python .\recombinar_lgpl.py `
 Para sustituir **varias** bibliotecas LGPL en una misma recombinación (composición `1..N`), repetí `--wheel`:
 
 ```powershell
-python .\recombinar_lgpl.py `
+python .\paquete_extraido\recombinar_lgpl.py `
   --bundle ".\SkyClawApp-0.2.4-base-compliance-sources.zip" `
+  --expected-bundle-sha256 "<SHA256_PUBLICADO_DEL_BUNDLE>" `
   --work-dir ".\recombinacion_multi" `
   --wheel ".\mis_wheels\py7zr-1.1.3-py3-none-any.whl" `
   --wheel ".\mis_wheels\pybcj-1.0.7-cp311-cp311-win_amd64.whl"
 ```
 
+*(Si deliberadamente compilás una versión distinta a la fijada en `compliance_manifest.json`, agregá
+`--allow-different-lgpl-version`. Nunca instales ruedas de terceros que no hayas revisado o compilado vos mismo:
+`recombinar_lgpl.py` trata la wheel modificada como código elegido por el usuario y no actúa como sandbox de seguridad.)*
+
 Qué hace `recombinar_lgpl.py` de forma fail-closed:
-- Verifica `SHA256SUMS.txt` y `compliance_manifest.json` del paquete.
-- Valida `METADATA`, `WHEEL` (compatibilidad ABI `cp311-win_amd64` / `py3-none-any`) y `RECORD` SHA-256
-  de cada wheel aportada por el usuario (rechaza ABI incompatible o paquetes fuera de las 5 LGPL).
-- Instala todas las demás dependencias con `--require-hashes --no-deps --only-binary=:all:` en un venv aislado.
-- Sobrescribe únicamente las bibliotecas LGPL indicadas con `--no-deps --force-reinstall --no-index`
-  (impide fallback silencioso a PyPI) y comprueba los hashes instalados contra `RECORD`.
+- Verifica el contrato íntegro del paquete (hash externo opcional, seguridad ZIP/TAR, `SHA256SUMS.txt`
+  no vacío ni duplicado, `compliance_manifest.json` estricto sin claves duplicadas, documentos obligatorios,
+  `app_source` y los 9 `sdist` anidados) **antes** de crear salidas o ejecutar subprocesos.
+- Valida cada wheel aportada por el usuario (seguridad ZIP, único `.dist-info` coherente, `METADATA`,
+  `WHEEL` ABI `cp311-win_amd64` / `py3-none-any`, versión contra manifiesto, cobertura 100 % y sin
+  duplicados de `RECORD` con hashes SHA-256 y tamaños exactos, y ausencia de colisiones entre ruedas `1..N`).
+- Copia el paquete y las ruedas a un snapshot privado antes de instalar y re-verifica sus hashes (mitiga TOCTOU).
+- Instala `requirements-build.lock` y `requirements*.lock` con `--require-hashes` en un venv aislado
+  (`PYTHONNOUSERSITE=1`, sin `PYTHONPATH`/`PIP_*`).
+- Sobrescribe únicamente las bibliotecas LGPL indicadas con `--no-deps --no-index --force-reinstall`
+  (impide fallback silencioso a PyPI), ejecuta `pip check` y verifica cada archivo instalado en
+  `site-packages` contra su hash `RECORD`.
 - Genera `.\recombinacion_salida\dist\SkyClawApp.exe` (`onefile`), ejecuta `smoke_frozen_executable.py`
-  y `--export-licenses`, y emite `.\recombinacion_salida\recombination_report.json`.
+  y `--export-licenses`, re-verifica el SHA-256 final del EXE y emite `.\recombinacion_salida\recombination_report.json`.
 
 ---
 

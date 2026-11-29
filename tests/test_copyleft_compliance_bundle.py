@@ -128,6 +128,7 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
         ("REBUILD_WITH_MODIFIED_LGPL.md", b"# Rebuild\n"),
         ("recombinar_lgpl.py", b"print('ok')\n"),
         ("licenses/THIRD_PARTY_NOTICES.md", b"# Notices\n"),
+        ("licenses/pr_lic_01_manifest.json", b'{"schema_version": 1, "components": []}\n'),
     ):
         p = staging / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -290,38 +291,41 @@ def test_m1_a_m6_mutaciones_paquete_son_matadas(tmp_path: Path) -> None:
     z_m2 = _mutar_zip("m2.zip", _m2)
     assert verificar_paquete_cumplimiento(z_m2)["technical_bundle_valid"] is False
 
-    # M3: ABI equivocado (manylinux/cp312)
+    # M3: ABI equivocado (manylinux/cp312) — re-sellado para aislar control ABI (B02-10)
     def _m3(d: dict[str, bytes]) -> None:
         m = json.loads(d["compliance_manifest.json"].decode("utf-8"))
         m["components"][0]["wheel_filename"] = "bidict-0.23.1-cp312-cp312-manylinux_x86_64.whl"
         d["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
 
-    z_m3 = _mutar_zip("m3.zip", _m3)
+    z_m3 = _resellar_zip_bundle(bundle_zip, tmp_path / "m3.zip", _m3)
     res_m3 = verificar_paquete_cumplimiento(z_m3)
     assert res_m3["technical_bundle_valid"] is False
     assert any("abi_platform_mismatch" in e for e in res_m3["errors"])
+    assert not any("sha256sums_mismatch" in e for e in res_m3["errors"])
 
-    # M5: lista incompleta (omitir orjson)
+    # M5: lista incompleta (omitir orjson) — re-sellado para aislar control de cobertura (B02-10)
     def _m5(d: dict[str, bytes]) -> None:
         m = json.loads(d["compliance_manifest.json"].decode("utf-8"))
         m["components"] = [c for c in m["components"] if c["name"] != "orjson"]
         d["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
 
-    z_m5 = _mutar_zip("m5.zip", _m5)
+    z_m5 = _resellar_zip_bundle(bundle_zip, tmp_path / "m5.zip", _m5)
     res_m5 = verificar_paquete_cumplimiento(z_m5)
     assert res_m5["technical_bundle_valid"] is False
     assert any("incomplete_component_list" in e for e in res_m5["errors"])
+    assert not any("sha256sums_mismatch" in e for e in res_m5["errors"])
 
-    # M6: URL de rama mutable
+    # M6: URL de rama mutable — re-sellado para aislar control de referencia inmutable (B02-10)
     def _m6(d: dict[str, bytes]) -> None:
         m = json.loads(d["compliance_manifest.json"].decode("utf-8"))
         m["components"][0]["upstream_source_ref"] = "https://github.com/jab/bidict/tree/main"
         d["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
 
-    z_m6 = _mutar_zip("m6.zip", _m6)
+    z_m6 = _resellar_zip_bundle(bundle_zip, tmp_path / "m6.zip", _m6)
     res_m6 = verificar_paquete_cumplimiento(z_m6)
     assert res_m6["technical_bundle_valid"] is False
     assert any("mutable_branch_ref" in e for e in res_m6["errors"])
+    assert not any("sha256sums_mismatch" in e for e in res_m6["errors"])
 
 
 # ── B02-03 / M7: Seguridad de archivos ZIP/TAR/JSON ──────────────────────────
@@ -498,8 +502,8 @@ def test_b02_03_rechaza_claves_json_duplicadas_bool_como_tamano_y_zip_bomb(tmp_p
     assert any("zip_bomb_ratio" in e for e in errs_bomb)
 
 
-def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_perfiles() -> None:
-    """validar_identidad_build falla cerrado ante certifiable_controlled_build=False o mezcla de perfil/EXE/inventario."""
+def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_perfiles(tmp_path: Path) -> None:
+    """validar_identidad_build falla cerrado ante certifiable_controlled_build=False o mezcla de perfil/EXE."""
     from scripts.empaquetar_fuentes_copyleft import (
         COMPONENTES_COPYLEFT_REQUERIDOS,
         EmpaquetadoCopyleftError,
@@ -509,48 +513,125 @@ def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_p
 
     lock_rt_sha, _ = _sha256_archivo(REPO_ROOT / "requirements.lock")
     lock_bd_sha, _ = _sha256_archivo(REPO_ROOT / "requirements-build.lock")
+    bdir = tmp_path / "b02_01"
+    bdir.mkdir()
+    exe_path = tmp_path / "SkyClawApp.exe"
+    exe_data = b"MZ_TEST_B02_01"
+    exe_path.write_bytes(exe_data)
+    exe_sha = _sha256_bytes(exe_data)
     commit = "1" * 40
-    exe_sha = "b" * 64
+    tree = "2" * 40
 
-    def _fixtures(
-        *, certifiable: bool = True, inv_exe_sha: str = exe_sha, profile: str = "base"
-    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
-        bm = {
-            "profile": profile,
-            "git": {"commit": commit, "tree": "2" * 40, "source_tree_clean": True},
-            "verdict": {"technical_build_valid": True, "certifiable_controlled_build": certifiable},
-            "artifacts": {"exe": {"sha256": exe_sha, "bytes": 1024}},
-            "lockfiles": {
-                "runtime": {"sha256": lock_rt_sha},
-                "build": {"sha256": lock_bd_sha},
+    def _escribir(*, certifiable: bool = True, inv_exe_sha: str = exe_sha, profile: str = "base") -> None:
+        archivos = {
+            "exe_sha256.json": {"archivo": "SkyClawApp.exe", "sha256": exe_sha, "bytes": len(exe_data)},
+            "analysis_toc.json": {"entries": []},
+            "build_env.json": {
+                "python_version": "3.11.9",
+                "packages": [
+                    {
+                        "nombre": nom,
+                        "version": meta["version"],
+                        "archivos_record": [f"{nom}/__init__.py"]
+                        if meta["es_pure_python"]
+                        else [f"{nom}/_ext.cp311-win_amd64.pyd"],
+                        "record_hashes": {},
+                    }
+                    for nom, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items())
+                ],
+            },
+            "inventory.json": {"exe": {"sha256": inv_exe_sha, "bytes": len(exe_data)}},
+            "reconciliation_report.json": {
+                "exe": {"sha256": exe_sha, "bytes": len(exe_data)},
+                "packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)},
+            },
+            "sbom.spdx.json": {
+                "spdxVersion": "SPDX-2.3",
+                "dataLicense": "CC0-1.0",
+                "SPDXID": "SPDXRef-DOCUMENT",
+                "packages": [
+                    {
+                        "SPDXID": "SPDXRef-Package-SkyClawApp-Exe",
+                        "name": "SkyClawApp.exe",
+                        "checksums": [{"algorithm": "SHA256", "checksumValue": exe_sha}],
+                    },
+                    *[
+                        {"SPDXID": f"SPDXRef-Py-{nom}", "name": nom, "versionInfo": meta["version"]}
+                        for nom, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items())
+                    ],
+                ],
             },
         }
-        inv = {"exe": {"sha256": inv_exe_sha}}
-        rec = {
-            "exe": {"sha256": exe_sha},
-            "packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)},
-        }
-        sbom = {"spdxVersion": "SPDX-2.3"}
-        return bm, inv, rec, sbom
+        hashes: dict[str, str] = {}
+        for fn, obj in archivos.items():
+            raw = json.dumps(obj).encode("utf-8")
+            (bdir / fn).write_bytes(raw)
+            hashes[fn] = _sha256_bytes(raw)
 
-    bm, inv, rec, sbom = _fixtures()
-    ok = validar_identidad_build(bm, inv, rec, sbom, perfil="base", repo_root=REPO_ROOT)
+        inputs = {"requirements.lock": lock_rt_sha, "requirements-build.lock": lock_bd_sha}
+        src_snap = {
+            "commit": commit,
+            "tree": tree,
+            "source_tree_clean": True,
+            "dirty_entries_count": 0,
+            "inputs_sha256": inputs,
+        }
+        bm = {
+            "schema_version": 2,
+            "profile": profile,
+            "build_mode": "controlled_certifiable",
+            "smoke_passed": True,
+            "git": {"commit": commit, "tree": tree, "source_tree_clean": True, "dirty_entries_count": 0},
+            "source_identity": {
+                "pre_build": src_snap,
+                "post_build": src_snap,
+                "mutated_during_build": False,
+                "certifiable_controlled_build": certifiable,
+            },
+            "verdict": {
+                "technical_build_valid": True,
+                "certifiable_controlled_build": certifiable,
+                "legal_certification": False,
+                "source_mutated_during_build": False,
+            },
+            "spdx_internal_validation": {"passed": True, "errors": []},
+            "artifacts": {
+                "exe": {"name": "SkyClawApp.exe", "sha256": exe_sha, "bytes": len(exe_data)},
+                "exe_sha256_json": {"path": "exe_sha256.json", "sha256": hashes["exe_sha256.json"]},
+                "analysis_toc_json": {"path": "analysis_toc.json", "sha256": hashes["analysis_toc.json"]},
+                "build_env_json": {"path": "build_env.json", "sha256": hashes["build_env.json"]},
+                "inventory_json": {"path": "inventory.json", "sha256": hashes["inventory.json"]},
+                "sbom_spdx_json": {"path": "sbom.spdx.json", "sha256": hashes["sbom.spdx.json"]},
+                "reconciliation_report_json": {
+                    "path": "reconciliation_report.json",
+                    "sha256": hashes["reconciliation_report.json"],
+                },
+            },
+            "lockfiles": {
+                "runtime": {"path": "requirements.lock", "sha256": lock_rt_sha},
+                "build": {"path": "requirements-build.lock", "sha256": lock_bd_sha},
+            },
+        }
+        (bdir / "build_manifest.json").write_text(json.dumps(bm), encoding="utf-8")
+
+    _escribir()
+    ok = validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
     assert ok["commit_sha"] == commit
 
-    # Build no certificable (p. ej. árbol sucio o sin esquema SPDX)
-    bm, inv, rec, sbom = _fixtures(certifiable=False)
+    # Build no certificable
+    _escribir(certifiable=False)
     with pytest.raises(EmpaquetadoCopyleftError, match="certifiable_controlled_build"):
-        validar_identidad_build(bm, inv, rec, sbom, perfil="base", repo_root=REPO_ROOT)
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
 
     # Perfil mezclado
-    bm, inv, rec, sbom = _fixtures(profile="native-parallax")
+    _escribir(profile="native-parallax")
     with pytest.raises(EmpaquetadoCopyleftError, match="perfiles"):
-        validar_identidad_build(bm, inv, rec, sbom, perfil="base", repo_root=REPO_ROOT)
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
 
     # Inventario de otro EXE
-    bm, inv, rec, sbom = _fixtures(inv_exe_sha="9" * 64)
+    _escribir(inv_exe_sha="9" * 64)
     with pytest.raises(EmpaquetadoCopyleftError, match="Mezcla de EXE"):
-        validar_identidad_build(bm, inv, rec, sbom, perfil="base", repo_root=REPO_ROOT)
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
 
 
 def test_m9_recombinador_rechaza_destino_preexistente_y_limpia_entorno_subproceso(
@@ -605,3 +686,337 @@ def test_m9_recombinador_rechaza_destino_preexistente_y_limpia_entorno_subproces
         extra={"SETUPTOOLS_SCM_PRETEND_VERSION": "0.2.4"},
     )
     assert env_con_version["SETUPTOOLS_SCM_PRETEND_VERSION"] == "0.2.4"
+
+
+# ── R1 (B02-06, B02-07, B02-08, B02-10): Oráculos discriminantes re-sellados ──
+
+
+def _resellar_zip_bundle(src_zip: Path, dst_zip: Path, mutador: Any) -> Path:
+    """Aplica mutador(items) y recalcula SHA256SUMS.txt para aislar el control específico (B02-10)."""
+    with zipfile.ZipFile(src_zip, "r") as zin:
+        items = {info.filename: zin.read(info.filename) for info in zin.infolist()}
+    mutador(items)
+    items.pop("SHA256SUMS.txt", None)
+    sum_lines = [f"{_sha256_bytes(items[k])}  {k}" for k in sorted(items)]
+    items["SHA256SUMS.txt"] = ("\n".join(sum_lines) + "\n").encode("utf-8")
+    with zipfile.ZipFile(dst_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+        for k, v in sorted(items.items()):
+            zout.writestr(k, v)
+    return dst_zip
+
+
+def test_b02_06_identidad_real_exe_sbom_evidencias_03b_schema2(tmp_path: Path) -> None:
+    """B02-06: valida EXE real, hashes de los 6 artefactos 03B schema 2 y rechaza sustitución de SBOM/inventory/reconciliation."""
+    from scripts.empaquetar_fuentes_copyleft import (
+        COMPONENTES_COPYLEFT_REQUERIDOS,
+        EmpaquetadoCopyleftError,
+        _sha256_archivo,
+        validar_identidad_build,
+    )
+
+    lock_rt_sha, _ = _sha256_archivo(REPO_ROOT / "requirements.lock")
+    lock_bd_sha, _ = _sha256_archivo(REPO_ROOT / "requirements-build.lock")
+    bdir = tmp_path / "build_03b"
+    bdir.mkdir()
+    exe_path = tmp_path / "SkyClawApp.exe"
+    exe_bytes = b"MZ_REAL_EXE_CONTENT_03B"
+    exe_path.write_bytes(exe_bytes)
+    exe_sha = _sha256_bytes(exe_bytes)
+    commit = "a" * 40
+    tree = "b" * 40
+
+    def _crear_evidencias(
+        *,
+        alterar_exe_disco: bool = False,
+        sustituir_sbom: bool = False,
+        alterar_inventory_mismo_exe: bool = False,
+        alterar_tree_post: bool = False,
+    ) -> dict[str, Any]:
+        exe_sha_json = {"archivo": "SkyClawApp.exe", "sha256": exe_sha, "bytes": len(exe_bytes)}
+        toc_json = {"entries": []}
+        build_env_json = {
+            "python_version": "3.11.9",
+            "packages": [
+                {
+                    "nombre": nom,
+                    "version": meta["version"],
+                    "archivos_record": (
+                        [f"{nom}/__init__.py"] if meta["es_pure_python"] else [f"{nom}/_ext.cp311-win_amd64.pyd"]
+                    ),
+                    "record_hashes": {f"{nom}-{meta['version']}.dist-info/WHEEL": "1" * 64},
+                }
+                for nom, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items())
+            ],
+        }
+        inv_json = {"schema_version": 1, "exe": {"sha256": exe_sha, "bytes": len(exe_bytes)}, "entries": []}
+        rec_json = {
+            "schema_version": 1,
+            "exe": {"sha256": exe_sha, "bytes": len(exe_bytes)},
+            "packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)},
+        }
+        sbom_json = {
+            "spdxVersion": "SPDX-2.3",
+            "dataLicense": "CC0-1.0",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "packages": [
+                {
+                    "SPDXID": "SPDXRef-Package-SkyClawApp-Exe",
+                    "name": "SkyClawApp.exe",
+                    "checksums": [{"algorithm": "SHA256", "checksumValue": exe_sha}],
+                },
+                *[
+                    {"SPDXID": f"SPDXRef-Py-{nom}", "name": nom, "versionInfo": meta["version"]}
+                    for nom, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items())
+                ],
+            ],
+        }
+        archivos = {
+            "exe_sha256.json": exe_sha_json,
+            "analysis_toc.json": toc_json,
+            "build_env.json": build_env_json,
+            "inventory.json": inv_json,
+            "sbom.spdx.json": sbom_json,
+            "reconciliation_report.json": rec_json,
+        }
+        hashes: dict[str, str] = {}
+        for fn, obj in archivos.items():
+            raw = (json.dumps(obj, sort_keys=True) + "\n").encode("utf-8")
+            (bdir / fn).write_bytes(raw)
+            hashes[fn] = _sha256_bytes(raw)
+
+        inputs_sha = {"requirements.lock": lock_rt_sha, "requirements-build.lock": lock_bd_sha}
+        pre = {
+            "commit": commit,
+            "tree": tree,
+            "source_tree_clean": True,
+            "dirty_entries_count": 0,
+            "inputs_sha256": inputs_sha,
+        }
+        post = {
+            "commit": commit,
+            "tree": ("f" * 40) if alterar_tree_post else tree,
+            "source_tree_clean": True,
+            "dirty_entries_count": 0,
+            "inputs_sha256": inputs_sha,
+        }
+        bm = {
+            "schema_version": 2,
+            "profile": "base",
+            "build_mode": "controlled_certifiable",
+            "smoke_passed": True,
+            "git": {"commit": commit, "tree": tree, "source_tree_clean": True, "dirty_entries_count": 0},
+            "source_identity": {
+                "pre_build": pre,
+                "post_build": post,
+                "mutated_during_build": False,
+                "certifiable_controlled_build": True,
+            },
+            "verdict": {
+                "technical_build_valid": True,
+                "certifiable_controlled_build": True,
+                "legal_certification": False,
+                "source_mutated_during_build": False,
+            },
+            "spdx_internal_validation": {"passed": True, "errors": []},
+            "spdx_official_schema_validation": {"status": "passed", "errors": []},
+            "lockfiles": {
+                "runtime": {"path": "requirements.lock", "sha256": lock_rt_sha},
+                "build": {"path": "requirements-build.lock", "sha256": lock_bd_sha},
+            },
+            "artifacts": {
+                "exe": {"name": "SkyClawApp.exe", "sha256": exe_sha, "bytes": len(exe_bytes)},
+                "exe_sha256_json": {"path": "exe_sha256.json", "sha256": hashes["exe_sha256.json"]},
+                "analysis_toc_json": {"path": "analysis_toc.json", "sha256": hashes["analysis_toc.json"]},
+                "build_env_json": {"path": "build_env.json", "sha256": hashes["build_env.json"]},
+                "inventory_json": {"path": "inventory.json", "sha256": hashes["inventory.json"]},
+                "sbom_spdx_json": {"path": "sbom.spdx.json", "sha256": hashes["sbom.spdx.json"]},
+                "reconciliation_report_json": {
+                    "path": "reconciliation_report.json",
+                    "sha256": hashes["reconciliation_report.json"],
+                },
+            },
+        }
+        (bdir / "build_manifest.json").write_text(json.dumps(bm), encoding="utf-8")
+
+        if alterar_exe_disco:
+            exe_path.write_bytes(b"MZ_TAMPERED_EXE_ON_DISK")
+        else:
+            exe_path.write_bytes(exe_bytes)
+        if sustituir_sbom:
+            sbom_alt = dict(sbom_json)
+            sbom_alt["name"] = "otro-sbom-valido"
+            (bdir / "sbom.spdx.json").write_text(json.dumps(sbom_alt), encoding="utf-8")
+        if alterar_inventory_mismo_exe:
+            inv_alt = dict(inv_json)
+            inv_alt["entries"] = [{"name": "inyectado.pyd"}]
+            (bdir / "inventory.json").write_text(json.dumps(inv_alt), encoding="utf-8")
+        return bm
+
+    # Caso base válido
+    _crear_evidencias()
+    ok = validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
+    assert ok["exe_sha256"] == exe_sha
+    assert ok["tree_sha"] == tree
+
+    # 1. EXE alterado en disco con JSON intactos
+    _crear_evidencias(alterar_exe_disco=True)
+    with pytest.raises(EmpaquetadoCopyleftError, match="EXE real"):
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
+
+    # 2. SBOM sustituido por otro válido
+    _crear_evidencias(sustituir_sbom=True)
+    with pytest.raises(EmpaquetadoCopyleftError, match="sbom_spdx_json"):
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
+
+    # 3. inventory.json alterado manteniendo mismo exe.sha256
+    _crear_evidencias(alterar_inventory_mismo_exe=True)
+    with pytest.raises(EmpaquetadoCopyleftError, match="inventory_json"):
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
+
+    # 4. tree_sha mezclado entre pre_build y post_build con mismos locks
+    _crear_evidencias(alterar_tree_post=True)
+    with pytest.raises(EmpaquetadoCopyleftError, match="pre_build|post_build|tree"):
+        validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
+
+
+def test_b02_07_contrato_unico_resellado_y_cero_subprocesos_en_receptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B02-07/B02-10: verificador y receptor comparten contrato y matan paquetes re-sellados sin lanzar subprocesos."""
+    import subprocess as _sp
+
+    from scripts.recombinar_lgpl import (
+        RecombinacionError,
+        recombinar_desde_paquete,
+        validar_archivo_comprimido_seguro,
+        verificar_paquete_cumplimiento,
+    )
+
+    bundle_zip, _ = _construir_paquete_sintetico_valido(tmp_path)
+
+    # Prohibir cualquier subprocess.run al rechazar entradas inválidas
+    def _prohibido(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("No debe ejecutarse ningún subproceso ante un paquete inválido")
+
+    monkeypatch.setattr(_sp, "run", _prohibido)
+
+    # 1. Paquete re-sellado con componente duplicado
+    def _dup_comp(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        m["components"].append(dict(m["components"][0]))
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_dup_comp = _resellar_zip_bundle(bundle_zip, tmp_path / "res_dup_comp.zip", _dup_comp)
+    res_dc = verificar_paquete_cumplimiento(z_dup_comp)
+    assert res_dc["technical_bundle_valid"] is False
+    assert any("duplicate_component" in e for e in res_dc["errors"])
+    with pytest.raises(RecombinacionError):
+        recombinar_desde_paquete(
+            bundle_zip=z_dup_comp, work_dir=tmp_path / "w_dc", wheels_modificados=[], allow_unmodified_rebuild=True
+        )
+    assert not (tmp_path / "w_dc" / "recombination_report.json").exists()
+
+    # 2. Paquete re-sellado con versión alterada
+    def _bad_ver(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        m["components"][0]["version"] = "9.9.9"
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_bad_ver = _resellar_zip_bundle(bundle_zip, tmp_path / "res_bad_ver.zip", _bad_ver)
+    res_bv = verificar_paquete_cumplimiento(z_bad_ver)
+    assert res_bv["technical_bundle_valid"] is False
+    assert any("version_mismatch" in e for e in res_bv["errors"])
+    with pytest.raises(RecombinacionError):
+        recombinar_desde_paquete(
+            bundle_zip=z_bad_ver, work_dir=tmp_path / "w_bv", wheels_modificados=[], allow_unmodified_rebuild=True
+        )
+
+    # 3. Paquete re-sellado con referencia externa en app_source_archive
+    def _ext_ref(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        m["app_source_archive"] = "../fuera.zip"
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_ext_ref = _resellar_zip_bundle(bundle_zip, tmp_path / "res_ext_ref.zip", _ext_ref)
+    res_er = verificar_paquete_cumplimiento(z_ext_ref)
+    assert res_er["technical_bundle_valid"] is False
+    assert any("unsafe_manifest_ref" in e or "missing_app_source_archive" in e for e in res_er["errors"])
+
+    # 4. SHA256SUMS.txt vacío y con entradas duplicadas
+    z_empty_sums = tmp_path / "empty_sums.zip"
+    with zipfile.ZipFile(bundle_zip, "r") as zin, zipfile.ZipFile(z_empty_sums, "w") as zout:
+        for info in zin.infolist():
+            zout.writestr(info.filename, b"" if info.filename == "SHA256SUMS.txt" else zin.read(info.filename))
+    res_es = verificar_paquete_cumplimiento(z_empty_sums)
+    assert res_es["technical_bundle_valid"] is False
+    assert any("empty_sha256sums" in e for e in res_es["errors"])
+
+    z_dup_sums = tmp_path / "dup_sums.zip"
+    with zipfile.ZipFile(bundle_zip, "r") as zin, zipfile.ZipFile(z_dup_sums, "w") as zout:
+        for info in zin.infolist():
+            if info.filename == "SHA256SUMS.txt":
+                raw = zin.read(info.filename).decode("utf-8")
+                first = raw.splitlines()[0]
+                zout.writestr(info.filename, (raw + first + "\n").encode("utf-8"))
+            else:
+                zout.writestr(info.filename, zin.read(info.filename))
+    res_ds = verificar_paquete_cumplimiento(z_dup_sums)
+    assert res_ds["technical_bundle_valid"] is False
+    assert any("duplicate_sha256sums_entry" in e for e in res_ds["errors"])
+
+    # 5. Conflicto archivo/directorio en ZIP en ambos órdenes
+    z_conf1 = tmp_path / "conf1.zip"
+    with zipfile.ZipFile(z_conf1, "w") as zf:
+        zf.writestr("pkg", b"soy archivo")
+        zf.writestr("pkg/sub.py", b"soy hijo")
+    assert any("file_dir_conflict" in e for e in validar_archivo_comprimido_seguro(z_conf1))
+
+    z_conf2 = tmp_path / "conf2.zip"
+    with zipfile.ZipFile(z_conf2, "w") as zf:
+        zf.writestr("pkg/sub.py", b"soy hijo")
+        zf.writestr("pkg", b"soy archivo")
+    assert any("file_dir_conflict" in e for e in validar_archivo_comprimido_seguro(z_conf2))
+
+
+def test_b02_08_wheel_record_completo_version_y_colision_multi_wheel(tmp_path: Path) -> None:
+    """B02-08: exige cobertura 100% de RECORD, rechaza duplicados, versión incompatible y colisión entre 2 wheels."""
+    from scripts.recombinar_lgpl import (
+        RecombinacionError,
+        inspeccionar_wheel_modificada,
+        validar_colisiones_multi_wheel,
+    )
+
+    # 1. Archivo extra no listado en RECORD aunque el resto tenga hashes válidos
+    w_unrec = tmp_path / "py7zr-1.1.3-py3-none-any-extra.whl"
+    _crear_wheel_sintetica(
+        w_unrec, pkg="py7zr", version="1.1.3", tag="py3-none-any", archivos_extra={"py7zr/a.py": b"A=1"}
+    )
+    with zipfile.ZipFile(w_unrec, "a") as zf:
+        zf.writestr("py7zr/oculto_sin_record.py", b"SNEAKY=1")
+    with pytest.raises(RecombinacionError, match="no registrados en RECORD|cobertura"):
+        inspeccionar_wheel_modificada(w_unrec)
+
+    # 2. Versión incompatible contra manifest
+    w_ver = tmp_path / "py7zr-9.9.9-py3-none-any.whl"
+    _crear_wheel_sintetica(
+        w_ver, pkg="py7zr", version="9.9.9", tag="py3-none-any", archivos_extra={"py7zr/a.py": b"A=1"}
+    )
+    with pytest.raises(RecombinacionError, match="Versión"):
+        inspeccionar_wheel_modificada(w_ver, expected_versions={"py7zr": "1.1.3"})
+    # Política explícita: permitido solo con allow_different_version=True
+    info_ver = inspeccionar_wheel_modificada(w_ver, expected_versions={"py7zr": "1.1.3"}, allow_different_version=True)
+    assert info_ver["version"] == "9.9.9"
+
+    # 3. Dos wheels LGPL distintas con archivo en colisión
+    w_a = tmp_path / "py7zr-1.1.3-py3-none-any.whl"
+    w_b = tmp_path / "multivolumefile-0.2.3-py3-none-any.whl"
+    _crear_wheel_sintetica(
+        w_a, pkg="py7zr", version="1.1.3", tag="py3-none-any", archivos_extra={"shared/collide.py": b"1"}
+    )
+    _crear_wheel_sintetica(
+        w_b, pkg="multivolumefile", version="0.2.3", tag="py3-none-any", archivos_extra={"shared/collide.py": b"2"}
+    )
+    ia = inspeccionar_wheel_modificada(w_a)
+    ib = inspeccionar_wheel_modificada(w_b)
+    with pytest.raises(RecombinacionError, match="Colisión"):
+        validar_colisiones_multi_wheel([ia, ib])
