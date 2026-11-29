@@ -696,3 +696,49 @@ colgado muere con el proceso) y la evidencia del operador lo declara.
 
 No se encontró defecto P0/P1 en `main`; producción sigue apagada (`quiet_verified=False`, barrera en
 `False`).
+
+### 13.7 PR 2d — contrato aprobado
+
+Estado: `APROBADO` por el propietario el 2026-11-29. 2c-2b se mergeó en #1025 (`91f0149`).
+
+| PR | Contenido | Depende de |
+|---|---|---|
+| **2d-1** | Staging físico por corrida (D2) con handles retenidos y revalidación `lstat` (D9), como primitiva dormida | 2c-2b |
+| **2d-2** | Publicación al mod de salida (D10 + C2), journal de publicación, productor del reconciliador, `PUBLISHED` e informe `published_shadowed` | 2d-1 |
+
+Decisiones del propietario para 2d-2:
+
+- **Backup de C2:** `DirectoryRollback` suma un parámetro opcional `backup_dir`. Con `None` se
+  conserva el comportamiento actual de DynDOLOD, Pandora, Synthesis y el BodySlide legacy. Es una
+  sola implementación del move-aside, con un test de dos procesos reales y un ancla AST que prohíbe
+  a BodySlide construir rutas `.rollback-` bajo `mods_dir`. Se descarta una clase hermana: duplicaría
+  la restauración.
+- **Registro de `PUBLISHING_ASIDE`:** journal de publicación propio, con su schema v1 cerrado, en el
+  mismo almacén y con las mismas reglas de identidad (máquina, instancia, dueño muerto). El journal
+  de la config (schema v1) no cambia.
+
+#### 2d-1 — staging dormido (implementado)
+
+- **Módulo.** `sky_claw/local/tools/bodyslide_staging.py`, con mypy estricto.
+- **Ubicación (D2, P-2).** `<padre de mods_dir>/.skyclaw/bodyslide/<run_id>/out`. Es hermana de
+  `mods/`, no hija, porque MO2 agrega al modlist toda carpeta nueva de `mods/`. La raíz se deriva de
+  `mods_dir`, no de la base de MO2.
+- **`crear_staging`.** Exige un `run_id` hexadecimal de 32 caracteres (el formato del journal) y
+  `mods_dir` real. Ni `mods_dir` ni ningún ancestro puede ser enlace o reparse point. También exige
+  `st_dev(raíz) == st_dev(mods_dir)`; si no se cumple, falla **antes** de crear la carpeta de la
+  corrida. La carpeta de la corrida nace con `mkdir` sin `exist_ok` y se endurece a owner-only.
+- **`retener_staging` (D9).** En Windows abre la salida, la corrida, `bodyslide/` y `.skyclaw/` con
+  `FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT` y compartición `READ|WRITE`, sin
+  `DELETE`. Mientras dura el bloque nadie los renombra ni los reemplaza por un junction, y BodySlide
+  sigue pudiendo escribir adentro. Verifica la identidad después de tomar los handles. En POSIX no hay
+  compartición obligatoria: solo verifica identidad (límite declarado).
+- **`revalidar_staging` (D9).** Exige la misma `(st_dev, st_ino)` de la salida antes y después del
+  recorrido, y lo recorre con `lstat`. Cualquier enlace o reparse point es `STAGING_TAMPERED`. También
+  lo es cualquier archivo que no sea regular, que tenga `nlink != 1`, cuya extensión no sea `.nif` o
+  `.tri`, o que tenga un flujo alterno (ADS, vía `FindFirstStreamW`). Devuelve los artefactos
+  relativos y ordenados: es la lista que consume la publicación.
+- **Dormido.** Ningún módulo de `sky_claw/` lo importa; el ancla del censo se rompe con el primer
+  llamador. El cableado al servicio y al lanzador brokered (que hoy usa el destino legacy) llega con
+  2d-2, su único consumidor.
+- **Fuera de 2d-1.** Scratch como overwrite forzado (D3, hipótesis hasta el sondeo C4), registro de
+  binarios atestiguados (D7) y censo de procesos (D8).
