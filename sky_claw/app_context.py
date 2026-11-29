@@ -560,6 +560,9 @@ class AppContext:
         # arranque nunca haya llegado a armarlos.
         self.servicio_de_etapa9 = None
         self.lod_jobs = None
+        #: PR-4b1 (ADR 0019 §2.6): entrada del dispatcher de la GUI para `execute_synthesis_pipeline`,
+        #: publicada por el bootloader con el supervisor listo. `None` = Synthesis no disponible.
+        self.entrada_de_synthesis = None
 
         # ARC-02: AsyncExitStack para compensación atómica ante fallos
         self._exit_stack = AsyncExitStack()
@@ -931,6 +934,7 @@ class AppContext:
         self.servicio_de_etapa9 = None
         #: Gestor de los trabajos de etapa 9 lanzados desde la superficie remota.
         self.lod_jobs = None
+        self.entrada_de_synthesis = None
 
     def publicar_servicio_de_etapa9(self, servicio) -> None:
         """Publica EL servicio de etapa 9 del supervisor para la superficie remota (#661).
@@ -940,6 +944,20 @@ class AppContext:
         crea un segundo servicio en paralelo.
         """
         self.servicio_de_etapa9 = servicio
+
+    def publicar_entrada_de_synthesis(self, supervisor) -> None:
+        """Publica la entrada del dispatcher de Synthesis del supervisor para el agente LLM (PR-4b1).
+
+        Hermano de :meth:`publicar_servicio_de_etapa9`. No construye ningún servicio: liga la tool
+        ``run_synthesis`` a ``supervisor.dispatch_tool("execute_synthesis_pipeline", ...)``, la MISMA
+        strategy, middleware, sandbox, HITL post-run y HOLD que la GUI (una autoridad por recurso).
+        """
+        from sky_claw.app.agent.tools.synthesis_tools import TOOL_DEL_DISPATCHER
+
+        async def _entrada(payload: dict[str, Any]) -> Any:
+            return await supervisor.dispatch_tool(TOOL_DEL_DISPATCHER, payload)
+
+        self.entrada_de_synthesis = _entrada
 
     @staticmethod
     def _resolver_estrategia_de_dyndolod(*, local_cfg, broker, instance_id, active_profile, mo2, game, workspace):
@@ -2398,6 +2416,17 @@ class AppContext:
             bodyslide_jobs = GestorDeTrabajosDeBodySlide(notificar=hitl.notify_operator)
             self._push_startup_cleanup(bodyslide_jobs.cerrar)
 
+            # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente corre como trabajo en segundo plano
+            # sobre la entrada del dispatcher que el bootloader publica después (misma strategy que la
+            # GUI). El cleanup cancela la corrida viva al apagar; la strategy resuelve su TX diferida.
+            from sky_claw.app.agent.tools.synthesis_tools import GestorDeTrabajosDeSynthesis
+
+            synthesis_jobs = GestorDeTrabajosDeSynthesis(
+                proveedor_de_entrada=lambda: self.entrada_de_synthesis,
+                notificar=hitl.notify_operator,
+            )
+            self._push_startup_cleanup(synthesis_jobs.cerrar)
+
             tool_registry = AsyncToolRegistry(
                 registry=self.database.registry,
                 mo2=mo2,
@@ -2431,6 +2460,7 @@ class AppContext:
                 lod_jobs=lod_jobs,
                 admisiones_nativas=admisiones_nativas,
                 bodyslide_jobs=bodyslide_jobs,
+                synthesis_jobs=synthesis_jobs,
                 # ADR 0016 (H-1, PR B): el MISMO resolver que arma el dispatcher de la
                 # GUI. Sin esto la etapa 6 asistida del agente LLM no puede ubicar el
                 # `plugins.txt` del perfil ni la superposición del artefacto.

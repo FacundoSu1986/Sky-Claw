@@ -648,6 +648,35 @@ x64 instalado):
       Quién los carga por perfil queda para PR-4b, junto con `setup_tools(tool="synthesis")`.
     - El agente LLM y la GUI de rituales todavía no exponen Synthesis (PR-4b y PR-4c).
     - Sigue dormido bajo el HOLD.
+- **PR-4b1 (Synthesis desde el agente LLM, en segundo plano):** primer corte de PR-4b.
+  - **Una autoridad por recurso:** `run_synthesis` no construye un `SynthesisPipelineService`. Corre la
+    misma entrada del dispatcher de la GUI (`execute_synthesis_pipeline`, `TOOL_DEL_DISPATCHER`) y
+    hereda su middleware, el sandbox con HITL post-run en standalone, la raíz administrada en
+    brokered, el lock, el journal, el FlightReport y el HOLD.
+    - El bootloader la publica con `AppContext.publicar_entrada_de_synthesis(supervisor)` recién
+      después de `supervisor.esperar_listo()`, hermano de `publicar_servicio_de_etapa9`.
+    - Sin entrada publicada (por ejemplo `--mode telegram`) o sin gestor, la tool falla cerrada sin
+      lanzar nada.
+  - **Fuera del round del router:** `GestorDeTrabajosDeSynthesis` (patrón de etapa 9, xEdit Bridge y
+    BodySlide) corre una corrida a la vez y responde con `trabajo_id`.
+    - El fin se avisa por `notify_operator` y se consulta con `synthesis_status`.
+    - Un resultado que no es objeto, un `success` no booleano o una excepción cuentan como fallo.
+    - `AppContext` registra `cerrar()`, que cancela la corrida viva y no admite otra durante el
+      apagado.
+  - **Parámetros:** `RunSynthesisParams` (`strict`, `extra="forbid"`) acepta solo lo que acepta la
+    strategy: `patcher_ids` con ids seguros o ausente, que usa los habilitados, y `create_snapshot`.
+  - **Anclas** (`tests/test_synthesis_agente_llm.py`):
+    - la tool delegada es la strategy de la GUI;
+    - reenvío exacto de parámetros;
+    - todo `AsyncToolRegistry` de producción recibe el gestor y su cierre está registrado;
+    - el bootloader publica después de `esperar_listo`;
+    - la entrada publicada llama a `dispatch_tool`.
+
+    Además, el censo de tools del registry (`TOOLS_CON_LAMBDA_EN_EL_REGISTRY`) y el conteo
+    (27 → 29).
+  - **Pendiente (PR-4b2):** `setup_tools(tool="synthesis")` con HITL de egress (sobre
+    `ToolsInstaller.ensure_synthesis_cli`) y la carga de los pins de `SynthesisPreset` en el
+    preparador.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable
