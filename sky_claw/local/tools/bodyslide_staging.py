@@ -148,6 +148,10 @@ def crear_staging(
     """
     if not isinstance(run_id, str) or _RUN_ID.fullmatch(run_id) is None:
         raise StagingNoAdmitidoError("el run_id del staging tiene que ser hexadecimal de 32 caracteres")
+    if ".." in pathlib.PurePath(mods_dir).parts:
+        # Review CodeRabbit #1042: ``abspath`` colapsaría ``alias/..`` antes de revisar los
+        # ancestros y ocultaría el enlace. ``mods_dir`` sale de la config: no necesita ``..``.
+        raise StagingNoAdmitidoError(f"mods_dir no puede contener '..': '{mods_dir}'")
     mods_dir = pathlib.Path(os.path.abspath(mods_dir))
     _exigir_ancestros_reales(mods_dir)
     estado_mods = _exigir_carpeta_real(mods_dir, "mods_dir")
@@ -237,6 +241,20 @@ def _revisar_archivo(ruta: pathlib.Path, estado: os.stat_result) -> None:
         raise StagingAlteradoError(f"el staging contiene un archivo con flujos alternos {flujos}: '{ruta}'")
 
 
+def _exigir_misma_carpeta(carpeta: pathlib.Path, dispositivo: int, inodo: int) -> None:
+    """La carpeta recorrida es la misma que se inspeccionó al descubrirla (review PR-Agent #1042).
+
+    Entre el ``lstat`` que la clasificó como carpeta y su ``scandir`` pudieron cambiarla por un
+    enlace: ``scandir`` lo habría seguido y listado contenido de afuera del staging.
+    """
+    try:
+        estado = os.lstat(carpeta)
+    except OSError as exc:
+        raise StagingAlteradoError(f"la carpeta '{carpeta}' cambió durante el recorrido: {exc}") from exc
+    if _es_enlace(estado) or not stat.S_ISDIR(estado.st_mode) or (estado.st_dev, estado.st_ino) != (dispositivo, inodo):
+        raise StagingAlteradoError(f"la carpeta '{carpeta}' cambió durante el recorrido del staging")
+
+
 def revalidar_staging(staging: StagingDeCorrida) -> tuple[pathlib.PurePosixPath, ...]:
     """Recorre la salida después de la corrida y devuelve sus artefactos, relativos y ordenados.
 
@@ -246,13 +264,14 @@ def revalidar_staging(staging: StagingDeCorrida) -> tuple[pathlib.PurePosixPath,
     """
     _exigir_identidad(staging)
     artefactos: list[pathlib.PurePosixPath] = []
-    pendientes = [staging.salida]
+    pendientes = [(staging.salida, staging.dispositivo, staging.inodo)]
     while pendientes:
-        carpeta = pendientes.pop()
+        carpeta, dispositivo, inodo = pendientes.pop()
         try:
             entradas = list(os.scandir(carpeta))
         except OSError as exc:
             raise StagingAlteradoError(f"no se pudo recorrer el staging '{carpeta}': {exc}") from exc
+        _exigir_misma_carpeta(carpeta, dispositivo, inodo)
         for entrada in entradas:
             ruta = pathlib.Path(entrada.path)
             try:
@@ -264,7 +283,7 @@ def revalidar_staging(staging: StagingDeCorrida) -> tuple[pathlib.PurePosixPath,
             if _es_enlace(estado):
                 raise StagingAlteradoError(f"el staging contiene un enlace o reparse point: '{ruta}'")
             if stat.S_ISDIR(estado.st_mode):
-                pendientes.append(ruta)
+                pendientes.append((ruta, estado.st_dev, estado.st_ino))
                 continue
             _revisar_archivo(ruta, estado)
             artefactos.append(pathlib.PurePosixPath(ruta.relative_to(staging.salida).as_posix()))

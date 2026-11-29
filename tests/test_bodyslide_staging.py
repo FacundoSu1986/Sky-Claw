@@ -132,6 +132,16 @@ def test_un_enlace_por_encima_de_mods_dir_se_rechaza(tmp_path: pathlib.Path) -> 
     assert not (real / ".skyclaw").exists()
 
 
+@pytest.mark.parametrize("forma", ["{mods}/../mods", "{padre}/x/../mods"])
+def test_un_mods_dir_con_dos_puntos_se_rechaza_antes_de_normalizar(mods_dir: pathlib.Path, forma: str) -> None:
+    """Review CodeRabbit #1042: ``abspath`` colapsaría ``alias/..`` y ocultaría un ancestro enlazado."""
+    ruta = pathlib.Path(forma.format(mods=mods_dir, padre=mods_dir.parent))
+
+    with pytest.raises(StagingNoAdmitidoError, match=r"\.\."):
+        _crear(ruta)
+    assert not raiz_de_staging(mods_dir).exists()
+
+
 def test_otro_volumen_falla_antes_de_crear_la_corrida(mods_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     real = bst._dispositivo
 
@@ -253,6 +263,31 @@ MOTIVOS: dict[str, str] = {
     "salida_borrada": "desapareció",
     "salida_es_archivo": "ya no es una carpeta",
 }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="crear symlinks en Windows exige privilegios")
+def test_una_subcarpeta_reemplazada_durante_el_recorrido_es_tampered(
+    mods_dir: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review PR-Agent #1042: entre el ``lstat`` de una subcarpeta y su ``scandir`` la cambian por un enlace."""
+    staging = _crear(mods_dir)
+    _poblar(staging.salida)
+    afuera = tmp_path / "afuera"
+    afuera.mkdir()
+    (afuera / "ajeno.nif").write_bytes(b"x")
+    victima = staging.salida / "meshes"
+    real = os.scandir
+
+    def _scandir(ruta: object) -> object:
+        if pathlib.Path(str(ruta)) == victima and not victima.is_symlink():
+            victima.rename(staging.corrida / "meshes.real")
+            victima.symlink_to(afuera, target_is_directory=True)
+        return real(ruta)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    with pytest.raises(StagingAlteradoError, match="cambió durante el recorrido"):
+        revalidar_staging(staging)
 
 
 def test_la_tabla_de_alteraciones_esta_congelada() -> None:

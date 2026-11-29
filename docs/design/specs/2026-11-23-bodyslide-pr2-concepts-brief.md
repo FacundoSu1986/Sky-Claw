@@ -724,7 +724,8 @@ Decisiones del propietario para 2d-2:
   `mods/`, no hija, porque MO2 agrega al modlist toda carpeta nueva de `mods/`. La raíz se deriva de
   `mods_dir`, no de la base de MO2.
 - **`crear_staging`.** Exige un `run_id` hexadecimal de 32 caracteres (el formato del journal) y
-  `mods_dir` real. Ni `mods_dir` ni ningún ancestro puede ser enlace o reparse point. También exige
+  `mods_dir` real, sin componentes `..` (se rechazan antes de normalizar: `abspath` ocultaría un
+  ancestro enlazado). Ni `mods_dir` ni ningún ancestro puede ser enlace o reparse point. También exige
   `st_dev(raíz) == st_dev(mods_dir)`; si no se cumple, falla **antes** de crear la carpeta de la
   corrida. La carpeta de la corrida nace con `mkdir` sin `exist_ok` y se endurece a owner-only.
 - **`retener_staging` (D9).** En Windows abre la salida, la corrida, `bodyslide/` y `.skyclaw/` con
@@ -737,6 +738,8 @@ Decisiones del propietario para 2d-2:
   lo es cualquier archivo que no sea regular, que tenga `nlink != 1`, cuya extensión no sea `.nif` o
   `.tri`, o que tenga un flujo alterno (ADS, vía `FindFirstStreamW`). Devuelve los artefactos
   relativos y ordenados: es la lista que consume la publicación.
+  Cada subcarpeta se vuelve a verificar (misma identidad y sin enlace) después de su `scandir`: si la
+  cambiaron por un enlace entre su `lstat` y el recorrido, es `STAGING_TAMPERED`.
 - **Dormido.** Ningún módulo de `sky_claw/` lo importa; el ancla del censo se rompe con el primer
   llamador. El cableado al servicio y al lanzador brokered (que hoy usa el destino legacy) llega con
   2d-2, su único consumidor.
