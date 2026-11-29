@@ -678,6 +678,11 @@ x64 instalado):
     - `stop()` cierra el gestor antes de cancelar el supervisor, hermano de la etapa 9.
     - `synthesis_status` devuelve un resultado acotado, sin consola, que entra en el límite de 4000
       caracteres del router.
+    - El presupuesto es de la respuesta ENTERA (3500, como xEdit Bridge), no por valor (triage de
+      CodeRabbit en #1045). Las cotas se aprietan por escalones sobre parámetros, listas y dicts
+      anidados, y los `*_total` conservan cuánto se omitió. Si ni el escalón más chico entra, queda el
+      veredicto mínimo (`success`/`reason`/estado): el router corta por posición y nunca recibe JSON
+      que tenga que romper.
   - **Limitación declarada (🟡, decisión del propietario):** en standalone, la HITL post-run
     (`sandbox_promotion`) solo se estaciona en el panel de la GUI (`make_gui_hitl_notify`, P1-7). Una
     corrida lanzada desde Telegram no recibe el pedido por ese canal: sin aprobación en la GUI, vence

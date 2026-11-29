@@ -52,6 +52,15 @@ MOTIVO_SIN_ENTRADA = (
 _MAXIMO_DETALLE = 600
 #: Cuántas salidas y errores viajan en el estado (el router trunca toda respuesta a 4000 caracteres).
 _MAXIMO_ITEMS = 10
+#: Cuántas claves de un dict anidado (``sandbox``, ``activacion``) viajan en el estado.
+_MAXIMO_CLAVES = 20
+#: Presupuesto de la respuesta ENTERA de ``synthesis_status``, por debajo del recorte del router
+#: (``MAX_TOOL_RESULT_CHARS``), que corta por posición y deja JSON inválido (review CodeRabbit #1045).
+#: Mismo número y misma razón que ``xedit_bridge_tools.PRESUPUESTO_RESULTADO_LLM``.
+PRESUPUESTO_RESULTADO_LLM = 3500
+#: Escalones de cota (largo de texto, cantidad de ítems) que se prueban en orden hasta que el JSON entra.
+#: Los contadores ``*_total`` se calculan sobre el resultado original: el modelo sabe cuánto se omitió.
+_ESCALONES_DE_COTA = ((_MAXIMO_DETALLE, _MAXIMO_ITEMS), (300, 5), (120, 2), (40, 1))
 #: Claves del resultado del dispatcher que viajan en ``synthesis_status``; la salida de consola
 #: (``stdout``/``stderr``) se omite: es lo que reventaba el límite y ocultaba el veredicto (review Codex #1045).
 _CLAVES_DEL_ESTADO = (
@@ -81,17 +90,17 @@ class TrabajoDeSynthesis:
     resultado: dict[str, Any] | None = None
     tarea: asyncio.Task[None] | None = field(default=None, repr=False)
 
-    def resumen(self) -> dict[str, Any]:
-        """Estado serializable para ``synthesis_status`` (sin la task)."""
+    def resumen(self, *, detalle: int = _MAXIMO_DETALLE, items: int = _MAXIMO_ITEMS) -> dict[str, Any]:
+        """Estado serializable para ``synthesis_status`` (sin la task), con textos y listas acotados."""
         datos: dict[str, Any] = {
             "trabajo_id": self.id,
             "estado": self.estado,
-            "parametros": dict(self.parametros),
+            "parametros": _parametros_acotados(self.parametros, detalle=detalle, items=items),
             "iniciado_en": self.iniciado_en,
             "duracion_segundos": round((self.terminado_en or time.time()) - self.iniciado_en, 1),
         }
         if self.resultado is not None:
-            datos["resultado"] = _resultado_acotado(self.resultado)
+            datos["resultado"] = _resultado_acotado(self.resultado, detalle=detalle, items=items)
         return datos
 
 
@@ -102,23 +111,72 @@ def _resultado_normalizado(crudo: object) -> dict[str, Any]:
     return crudo
 
 
-def _acotar(valor: object) -> object:
+def _acotar(valor: object, *, detalle: int = _MAXIMO_DETALLE, items: int = _MAXIMO_ITEMS) -> object:
+    """Acota textos, listas y dicts a cualquier profundidad (``sandbox``/``activacion`` son anidados)."""
     if isinstance(valor, str):
-        return valor[:_MAXIMO_DETALLE]
-    if isinstance(valor, list):
-        return [_acotar(v) for v in valor[:_MAXIMO_ITEMS]]
+        return valor[:detalle]
+    if isinstance(valor, (list, tuple)):
+        return [_acotar(v, detalle=detalle, items=items) for v in valor[:items]]
+    if isinstance(valor, dict):
+        return {
+            str(k)[:detalle]: _acotar(v, detalle=detalle, items=items) for k, v in list(valor.items())[:_MAXIMO_CLAVES]
+        }
     return valor
 
 
-def _resultado_acotado(resultado: dict[str, Any]) -> dict[str, Any]:
+def _parametros_acotados(parametros: dict[str, Any], *, detalle: int, items: int) -> dict[str, Any]:
+    """Los parámetros del pedido: hasta 64 ids de 128 caracteres no entran enteros en el límite del router."""
+    acotado: dict[str, Any] = {
+        clave: _acotar(valor, detalle=detalle, items=items) for clave, valor in parametros.items()
+    }
+    ids = parametros.get("patcher_ids")
+    if isinstance(ids, list) and len(ids) > items:
+        acotado["patcher_ids_total"] = len(ids)
+    return acotado
+
+
+def _resultado_acotado(
+    resultado: dict[str, Any], *, detalle: int = _MAXIMO_DETALLE, items: int = _MAXIMO_ITEMS
+) -> dict[str, Any]:
     """El veredicto sin la consola: entra en el límite del router y conserva lo que decide el operador."""
-    acotado: dict[str, Any] = {clave: _acotar(resultado[clave]) for clave in _CLAVES_DEL_ESTADO if clave in resultado}
+    acotado: dict[str, Any] = {
+        clave: _acotar(resultado[clave], detalle=detalle, items=items)
+        for clave in _CLAVES_DEL_ESTADO
+        if clave in resultado
+    }
     for clave in ("output_esps", "errors"):
         lista = resultado.get(clave)
         if isinstance(lista, list):
-            acotado[clave] = _acotar(lista)
+            acotado[clave] = _acotar(lista, detalle=detalle, items=items)
             acotado[f"{clave}_total"] = len(lista)
     return acotado
+
+
+def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUPUESTO_RESULTADO_LLM) -> str:
+    """JSON VÁLIDO del estado que entra en ``limite``: aprieta las cotas por escalones.
+
+    Se mide DESPUÉS de serializar (lo que corta el router es el texto). Si ni el escalón más chico entra,
+    queda el veredicto mínimo —``success``/``reason`` y el estado del trabajo—, que nunca se pierde.
+    """
+    if trabajo is None:
+        return json.dumps({"success": True, "message": "", "trabajo": None}, ensure_ascii=False)
+    for detalle, items in _ESCALONES_DE_COTA:
+        texto = json.dumps(
+            {"success": True, "message": "", "trabajo": trabajo.resumen(detalle=detalle, items=items)},
+            ensure_ascii=False,
+            default=str,
+        )
+        if len(texto) <= limite:
+            return texto
+    crudo = trabajo.resultado or {}
+    minimo: dict[str, Any] = {"trabajo_id": trabajo.id, "estado": trabajo.estado, "detalle_omitido": True}
+    if trabajo.resultado is not None:
+        minimo["resultado"] = {
+            "success": crudo.get("success"),
+            "reason": str(crudo.get("reason") or "")[:120],
+            "message": str(crudo.get("message") or "")[:300],
+        }
+    return json.dumps({"success": True, "message": "", "trabajo": minimo}, ensure_ascii=False, default=str)
 
 
 def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
@@ -257,12 +315,7 @@ async def synthesis_status(gestor: GestorDeTrabajosDeSynthesis | None) -> str:
     """Tool ``synthesis_status``: la corrida en curso o la última, con su resultado (solo lectura)."""
     if gestor is None:
         return json.dumps({"success": False, "message": MOTIVO_SIN_GESTOR}, ensure_ascii=False)
-    trabajo = gestor.actual
-    return json.dumps(
-        {"success": True, "message": "", "trabajo": None if trabajo is None else trabajo.resumen()},
-        ensure_ascii=False,
-        default=str,
-    )
+    return _estado_serializado(gestor.actual)
 
 
 async def iniciar_run_synthesis(

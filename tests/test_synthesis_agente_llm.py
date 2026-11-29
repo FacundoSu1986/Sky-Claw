@@ -492,3 +492,72 @@ async def test_el_estado_acota_la_salida_de_consola_y_conserva_el_veredicto() ->
     assert estado["reason"] == "SandboxRollbackFailed"
     assert "stdout" not in estado and "stderr" not in estado
     assert estado["output_esps_total"] == 200
+
+
+# ---------------------------------------------------------------------------
+# Review CodeRabbit #1045 (Major): la respuesta COMPLETA entra en el límite del router
+# ---------------------------------------------------------------------------
+
+
+async def test_el_estado_completo_entra_en_el_limite_del_router_en_el_peor_caso() -> None:
+    """Peor caso admitido por el schema y el servicio: 64 ids de 128, errores y ESPs de 600, dicts anidados.
+
+    El router corta POR POSICIÓN y deja JSON inválido: el presupuesto es de la respuesta entera, no por valor.
+    """
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+
+    ids = [f"{i:02d}" + "p" * 126 for i in range(64)]
+    resultado = {
+        "success": False,
+        "message": "m" * 5000,
+        "reason": "SandboxRollbackFailed",
+        "output_esp": "o" * 5000,
+        "output_esps": ["E" * 900 for _ in range(50)],
+        "errors": ["x" * 900 for _ in range(50)],
+        "sandbox": {"promoted": False, "decision": "denied", "detalle": "d" * 5000, "rutas": ["r" * 900] * 50},
+        "activacion": {"estado": "pendiente", "notas": ["n" * 900] * 50},
+    }
+    gestor = _gestor(AsyncMock(return_value=resultado))
+    await iniciar_run_synthesis(gestor, patcher_ids=ids, create_snapshot=True)
+    await gestor.actual.tarea  # type: ignore[union-attr]
+
+    crudo = await synthesis_status(gestor)
+
+    assert len(crudo) <= MAX_TOOL_RESULT_CHARS
+    trabajo = json.loads(crudo)["trabajo"]
+    estado = trabajo["resultado"]
+    assert trabajo["estado"] == "fallido"
+    assert estado["success"] is False
+    assert estado["reason"] == "SandboxRollbackFailed"
+    assert estado["sandbox"]["promoted"] is False and estado["sandbox"]["decision"] == "denied"
+    assert estado["errors_total"] == 50 and estado["output_esps_total"] == 50
+    assert trabajo["parametros"]["patcher_ids_total"] == 64
+
+
+async def test_un_estado_que_ya_entra_no_se_poda() -> None:
+    gestor = _gestor(AsyncMock(return_value={"success": True, "message": "", "errors": ["e1", "e2"]}))
+    await iniciar_run_synthesis(gestor, patcher_ids=["a", "b"], create_snapshot=False)
+    await gestor.actual.tarea  # type: ignore[union-attr]
+
+    trabajo = json.loads(await synthesis_status(gestor))["trabajo"]
+
+    assert trabajo["resultado"]["errors"] == ["e1", "e2"]
+    assert trabajo["parametros"]["patcher_ids"] == ["a", "b"]
+
+
+async def test_si_ni_el_escalon_mas_chico_entra_queda_el_veredicto_minimo() -> None:
+    from sky_claw.app.agent.tools.synthesis_tools import _estado_serializado
+
+    gestor = _gestor(
+        AsyncMock(return_value={"success": False, "reason": "SandboxRollbackFailed", "message": "m" * 900})
+    )
+    await iniciar_run_synthesis(gestor, patcher_ids=None, create_snapshot=True)
+    await gestor.actual.tarea  # type: ignore[union-attr]
+
+    crudo = _estado_serializado(gestor.actual, limite=200)
+    trabajo = json.loads(crudo)["trabajo"]
+
+    assert trabajo["detalle_omitido"] is True
+    assert trabajo["estado"] == "fallido"
+    assert trabajo["resultado"]["success"] is False
+    assert trabajo["resultado"]["reason"] == "SandboxRollbackFailed"
