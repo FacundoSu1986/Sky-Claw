@@ -525,8 +525,11 @@ def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_p
                 "build": {"sha256": lock_bd_sha},
             },
         }
-        inv = {"exe_sha256": inv_exe_sha}
-        rec = {"packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)}}
+        inv = {"exe": {"sha256": inv_exe_sha}}
+        rec = {
+            "exe": {"sha256": exe_sha},
+            "packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)},
+        }
         sbom = {"spdxVersion": "SPDX-2.3"}
         return bm, inv, rec, sbom
 

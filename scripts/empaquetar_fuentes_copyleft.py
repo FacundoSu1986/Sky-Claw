@@ -592,10 +592,18 @@ def validar_identidad_build(
     if not _SHA256_RE.fullmatch(exe_sha) or not _es_int_estricto(exe_bytes) or exe_bytes <= 0:
         raise EmpaquetadoCopyleftError("Metadatos de EXE inválidos en build_manifest.json")
 
-    inv_sha = str(inventory.get("exe_sha256", ""))
+    inv_exe = inventory.get("exe")
+    inv_sha = str(inv_exe.get("sha256", "")) if isinstance(inv_exe, Mapping) else ""
     if inv_sha != exe_sha:
         raise EmpaquetadoCopyleftError(
-            f"Mezcla de EXE: inventory.exe_sha256={inv_sha[:12]} != build_manifest={exe_sha[:12]}"
+            f"Mezcla de EXE: inventory.exe.sha256={inv_sha[:12]} != build_manifest={exe_sha[:12]}"
+        )
+
+    rec_exe = reconciliation_report.get("exe")
+    rec_sha = str(rec_exe.get("sha256", "")) if isinstance(rec_exe, Mapping) else ""
+    if rec_sha != exe_sha:
+        raise EmpaquetadoCopyleftError(
+            f"Mezcla de EXE: reconciliation_report.exe.sha256={rec_sha[:12]} != build_manifest={exe_sha[:12]}"
         )
 
     if str(sbom.get("spdxVersion", "")) != "SPDX-2.3":
