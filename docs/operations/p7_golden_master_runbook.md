@@ -517,7 +517,7 @@ detalles, las reconciliaciones y los límites están en
 | P7-D | `PASS` 5/5 | 5 arranques consecutivos sin elevar, `39/39` hooks USVFS en loader y juego. Umbral D resuelto con `N = 5` |
 | P7-E | `FAIL` histórico → `PASS_AFTER_REMEDIATION` | Steam actualizó `buildid 13189953 → 24914197`; Clone byte-idéntico (`16.215/16.215`, 0 cambios). El criterio 5 falló por etiqueta MIC `Low` heredada y se remedió (`MIC_FIX_PASS`, 9/9) |
 | P7-F | `P7F_PASS` | 75/75 escenarios, 14/14 criterios, 4 kills externos reales. RIG sintético con procesos Windows reales |
-| P7-G | `P7G_PASS` | 382,46 s; 1.729/1.729 búferes; 0 eventos perdidos; controles 13/13 al inicio y al cierre; Sky-Claw: 123 eventos, **0 escrituras** sobre superficies protegidas |
+| P7-G | `P7G_PASS` | 382,46 s; 1.729/1.729 búferes; 0 eventos perdidos; controles 13/13 al inicio y al cierre; Sky-Claw: 123 eventos atribuidos, **0 escrituras atribuidas** sobre superficies protegidas |
 
 **Lo que este resultado no autoriza.** Un `PASS` de P7-G es un dictamen sobre **una ventana
 observada**, no un permiso permanente. Repetir la certificación exige una ventana nueva, con
@@ -632,9 +632,11 @@ Drift es que el árbol observado no coincide con lo registrado. Se detecta, no s
 5. Si cambió el **Clone**, **no se recrea con el mismo `clone_id`**. El registro es no-clobber:
    `crear_runtime_clone_desde_generation` rechaza un `clone_id` ya ocupado por un linaje o un
    root incompatible. El procedimiento es: (a) preservar el Clone anterior y su registro; (b)
-   provisionar un Clone **nuevo** con `clone_id` distinto y un `clone_parent` admitido —con el
-   journal en `NONE`, porque el provisionamiento exige que no haya transición pendiente—; (c)
-   verificarlo (`verificar_runtime_clone` → `VALID`, `st_nlink == 1`, setup del build exacto);
+   provisionar un Clone **nuevo** con `clone_id` distinto en un `clone_parent` **distinto,
+   vacío y admitido** —el Clone conservado no puede seguir en ese padre, porque el guard de
+   A4-prep aborta cuando encuentra contenido ajeno al Clone—, con el journal en `NONE`, porque
+   el provisionamiento exige que no haya transición pendiente; (c) verificarlo
+   (`verificar_runtime_clone` → `VALID`, `st_nlink == 1`, setup del build exacto);
    (d) ejecutar una **transición autorizada** (A5) que lo registre como Desired Runtime. El
    provisionamiento por sí solo no escribe `active.json`, no toca MO2 y no ejecuta el binder.
    Ningún registro existente se borra ni se sobrescribe.

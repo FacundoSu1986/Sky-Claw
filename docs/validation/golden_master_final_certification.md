@@ -311,16 +311,16 @@ nivel `0x4`, más `Microsoft-Windows-Kernel-Process` con `0x10`.
 | Eventos | 3.444.601 procesados, filas CSV == eventos; `EventsLost` = 0 en cabecera **y** en decoder |
 | Búferes `kernel_process` | **13 / 13**; 315 eventos; 0 perdidos |
 | Controles positivos | **13/13** al inicio (20:26:30–20:26:38) y **13/13** al cierre (20:32:40–20:32:48), atribución `EXACT` |
-| Sky-Claw sobre superficies protegidas | **123 eventos, 0 escrituras, 0 renames, 0 borrados, 0 cambios de atributos** |
+| Sky-Claw sobre superficies protegidas | **123 eventos atribuidos; 0 escrituras, 0 renames, 0 borrados, 0 cambios de atributos atribuidos** (excluye operaciones por handles abiertos antes de la captura) |
 | Integridad Stock/Generation | idénticos antes y después (`16.213` archivos, `18.213.815.431 B`) |
 | Integridad Clone | `IDENTITY_STABLE_DYNAMIC_ONLY`: único cambio `d3dx9_42.log`, mismo tamaño y **mismo SHA-256** |
 | Estado durable | journal `NONE`, lock `RELEASED`, aprobación `CONSUMED` (seq 1), `recovery` vacío |
 
-**SFR-21, dentro del alcance observado:** Sky-Claw abrió 6 superficies de Steam y no escribió
-ninguna; Steam escribió su propio manifiesto, que el runbook admite explícitamente como no
-violación. La afirmación es una **discriminación demostrada**, no una ausencia de eventos: en la
-misma captura y sobre las mismas superficies se observan y atribuyen 24 escrituras y 20 renames
-de `steam.exe`.
+**SFR-21, dentro del alcance observado:** Sky-Claw abrió 6 superficies de Steam y no se le
+atribuye ninguna escritura; Steam escribió su propio manifiesto, que el runbook admite
+explícitamente como no violación. La afirmación es una **discriminación demostrada**, no una
+ausencia de eventos: en la misma captura y sobre las mismas superficies se observan y atribuyen
+24 escrituras y 20 renames de `steam.exe`.
 
 ## 6. Reconciliaciones documentales
 
@@ -435,8 +435,8 @@ los PIDs de Sky-Claw (15084 shim, 2892 intérprete):
 valores suman **120** (4 + 1 + 1 + 114), cifra que **no se reproduce** desde el stream procesado
 —que rinde 56 eventos de apertura y 107 eventos totales sobre rutas de `FrozenRuntime`—. El
 total de 123 sí se reproduce y es el que se usa. **Limitación consecuente:** la afirmación
-respaldada es «6 aperturas sobre superficies de Steam y 0 escrituras», no el desglose por ruta
-del informe original. No se ejecutó ninguna captura nueva.
+respaldada es «6 aperturas sobre superficies de Steam y 0 escrituras atribuidas», no el desglose
+por ruta del informe original. No se ejecutó ninguna captura nueva.
 
 ### R-07 — Integridad de archivos: qué se re-hasheó y qué no
 
@@ -457,9 +457,11 @@ el manifest path/size/mtime idéntico, con la excepción dinámica declarada.
   correlacionada** por `FileObject`/`FileKey`/`Irp` en orden temporal y consumo único. No es una
   lectura del nombre desde el evento.
 - **Resolución global acotada.** En la ventana productiva, la resolución estricta fue del
-  **53,93 % global** y del **100 % para todo archivo abierto dentro de la ventana** — que es el
-  universo relevante. El residual son archivos abiertos **antes** de iniciar la captura, no
-  atribuibles por diseño.
+  **53,93 % global** y del **100 % para todo archivo abierto dentro de la ventana**. Ese 100 %
+  es el universo **atribuible**, no el universo completo: los archivos abiertos **antes** del
+  inicio quedan fuera por diseño, y una escritura hecha por uno de ellos no aparecería en el
+  conteo. Este certificado no afirma que esos handles no existieran ni que no pudieran alcanzar
+  superficies protegidas; afirma que **no se les atribuye** escritura alguna.
 - **La apertura no prueba intención de escritura.** El payload de `Create` no lleva
   `DesiredAccess`; por eso la atribución se apoya en `Write` / `SetInformation` /
   `RenamePath` / `DeletePath`, nunca en la apertura.

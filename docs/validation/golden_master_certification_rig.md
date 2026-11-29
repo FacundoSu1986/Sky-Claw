@@ -64,9 +64,11 @@ Los scripts que ejecutan las campañas —`capture_agent2.ps1`, `parse_etw2.py`,
 `surface_report.py`, `manifest_tree.py`, `diff_inventory.py`, `verify_etl.py`— **no se
 distribuyen con el repositorio**. Se conservan con la evidencia de cada campaña.
 
-Consecuencia práctica: quien quiera reproducir el protocolo debe **reconstruir el arnés** a
-partir de la descripción de §6 y §7, o auditar la evidencia existente. No existe un comando del
-producto que ejecute una campaña de certificación.
+Consecuencia práctica: reproducir una campaña exige el **arnés archivado** con su evidencia, o
+bien **auditar la evidencia existente**. No existe un comando del producto que ejecute una
+campaña de certificación. Reconstruir el arnés a partir de §6 y §7 **no es un sustituto**: esas
+secciones describen escenarios, fronteras y estados, no *entrypoints*, comandos ni parámetros, y
+P9 exige los 11/11 SHA-256 del arnés original, que una reconstrucción no reproduce byte a byte.
 
 ## 3. Separación entre laboratorio y producción
 
@@ -95,7 +97,7 @@ Se ejecuta antes de la primera mutación y su resultado se archiva.
 |---|---|---|
 | P1 | `HEAD` y `tree` del worktree coinciden con el SHA bajo prueba | `git rev-parse HEAD` y `git rev-parse HEAD^{tree}`; `git status --porcelain` con 0 líneas |
 | P2 | CI y CodeQL del SHA en verde | *check-runs* del commit, no del PR; `total > 0` |
-| P3 | `origin/main` es ancestro del head probado | `git merge-base --is-ancestor origin/main HEAD` = 0 |
+| P3 | La referencia de `main` de la campaña es ancestro del head probado | **Certificación nueva:** `git merge-base --is-ancestor origin/main HEAD` = 0. **Reproducción histórica:** la misma comprobación contra el SHA de `main` registrado para esa campaña, no contra el `origin/main` actual, que puede haber avanzado |
 | P4 | Ningún proceso MO2 / Skyrim / SKSE / Steam en ejecución cuando la ventana lo exija | `Get-CimInstance Win32_Process` |
 | P5 | Estado durable limpio | `transition.json` = `NONE`; lock `RELEASED`; `recovery` vacío |
 | P6 | Clone verificado | `verificar_runtime_clone` → `valid` |
@@ -291,6 +293,20 @@ del inicio, no atribuibles por diseño.
 | Idempotencia | repetir no cambia el estado durable | duplica reservas o finalizaciones |
 | Atribución | escrituras atribuidas por proceso, con control positivo en la misma captura | «0 escrituras» sin capacidad demostrada de ver escrituras |
 | Datos ajenos | 0 pérdida de archivos fuera del RIG | cualquier pérdida |
+
+**Regla del residual pre-captura.** El método no atribuye escrituras hechas por handles abiertos
+**antes** del inicio de la captura (§10). Ese residual no invalida por sí solo el criterio
+«Atribución» —el control positivo demuestra capacidad de ver y atribuir escrituras sobre objetos
+creados dentro de la ventana—, pero **acota lo que un PASS puede afirmar**:
+
+- Todo resultado se enuncia como «**0 escrituras atribuidas**», nunca como «0 escrituras» a
+  secas.
+- Si durante la ventana existió un handle a una superficie protegida abierto antes del inicio,
+  la ausencia de escrituras sobre esa superficie es `NO_CONCLUYENTE` para esa superficie: el
+  handle y su PID se declaran en la evidencia.
+- Un PASS de «Aislamiento» o «Datos ajenos» no se apoya en la ausencia de escrituras
+  atribuidas: se apoya en guarda activa, 0 reparse, 0 hardlinks y 0 procesos productivos, que se
+  verifican por inspección directa y no por ETW.
 
 ## 12. Formato de evidencia
 
