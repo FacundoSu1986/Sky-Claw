@@ -80,6 +80,11 @@ from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
+from sky_claw.local.tools.synthesis_cableado import (
+    CableadoDeSynthesis,
+    raiz_de_cache_de_synthesis,
+    resolver_cableado_de_synthesis,
+)
 from sky_claw.local.tools_installer import ToolsInstaller, scan_common_paths
 
 
@@ -573,6 +578,9 @@ class AppContext:
         #: = se pidió brokered y no se pudo cumplir (falla cerrado, no degrada).
         #: Retiene el broker, así que vive y muere con él (ver `_close_vfs_broker`).
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
+        #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
+        #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
+        self.synthesis_cableado: CableadoDeSynthesis | None = None
 
         self.hitl: HITLGuard | None = None
         # Registry efímero: request_id → mensaje Telegram exacto. Nunca se
@@ -955,6 +963,7 @@ class AppContext:
         self.vfs_instance_id = None
         self.vfs_loot_runner = None
         self.dyndolod_spawn_strategy = None
+        self.synthesis_cableado = None
         self.install_dir = None
         self.mo2_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
@@ -1026,6 +1035,26 @@ class AppContext:
             install_root=getattr(mo2, "install_root", None),
             game_data_dir=(game / "Data") if game is not None else None,
             external_work_root=getattr(workspace, "root", None),
+        )
+
+    @staticmethod
+    def _resolver_cableado_de_synthesis(*, local_cfg, broker, instance_id, hitl):
+        """Resuelve el cableado del backend de Synthesis de ESTE arranque (PR-4a, ADR 0019).
+
+        Hermano de :meth:`_resolver_estrategia_de_dyndolod`: el backend lo decide
+        ``synthesis_backend`` del config, no la disponibilidad del broker, y una config
+        anterior sin la clave queda en ``standalone``. Todo el criterio vive en
+        :func:`resolver_cableado_de_synthesis`; acá sólo se reúnen las entradas. La caché
+        de la Fase 1 vive en el estado durable por usuario, no en el ``cwd``.
+        """
+        return resolver_cableado_de_synthesis(
+            backend=getattr(local_cfg, "synthesis_backend", "standalone"),
+            broker=broker,
+            instance_id=instance_id,
+            dotnet=getattr(local_cfg, "synthesis_dotnet_path", ""),
+            git=getattr(local_cfg, "synthesis_git_path", ""),
+            cache_raiz=raiz_de_cache_de_synthesis(),
+            hitl=hitl,
         )
 
     @staticmethod
@@ -2378,6 +2407,16 @@ class AppContext:
                 workspace=self.dyndolod_workspace,
             )
 
+            # PR-4a (ADR 0019) — backend de Synthesis. Mismo momento y mismas fuentes que
+            # DynDOLOD: broker YA iniciado y el `HITLGuard` de esta generación (la Fase 1
+            # pide aprobación de egress). Siempre se ASIGNA.
+            self.synthesis_cableado = self._resolver_cableado_de_synthesis(
+                local_cfg=local_cfg,
+                broker=broker,
+                instance_id=instance_id,
+                hitl=hitl,
+            )
+
             # Auditoría FOMOD: el motor (parser/resolver/installer) existía pero
             # nunca se cableó — las tools preview_mod_installer /
             # install_mod_from_archive / resolve_fomod respondían "not configured".
@@ -2604,6 +2643,7 @@ class AppContext:
                 self.vfs_instance_id = None
                 self.vfs_loot_runner = None
                 self.dyndolod_spawn_strategy = None
+                self.synthesis_cableado = None
 
     async def _close_router(self, router: LLMRouter) -> None:
         """Callback for AsyncExitStack: close LLM router."""
