@@ -59,7 +59,8 @@ Desde PR-B, LOOT **no** descarga nada: `updateMasterlist = false` y el daemon pr
 - **R5:** requiere una regla de firewall acotada a `SkyClawApp.exe`/`LOOT.exe`, autorizada por el
   operador antes de la sesión.
 
-Criterios nuevos para **toda** corrida que lance LOOT: en `LOOTDebugLog.txt`, la línea
+Criterios nuevos para toda corrida con **testigo fresco** (LOOT realmente arrancó; R3, con el mutex
+tomado, queda exenta y conserva su chequeo `sentinel_intact`): en `LOOTDebugLog.txt`, la línea
 `Attempting to create a game handle … with game path "…"` nombra el juego del rig; los
 `files_touched` del journal no incluyen rutas de `%LOCALAPPDATA%`; `settings.toml` tiene una única
 entrada `[[games]]` para `Skyrim Special Edition` con `path` y `local_path` del rig.

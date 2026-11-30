@@ -158,12 +158,24 @@ def _origen(ruta: pathlib.Path) -> str | None:
         return None
 
 
-def _vigente(ruta: pathlib.Path, url: str, *, ttl: int, ahora: float) -> bool:
+def _copia_valida(ruta: pathlib.Path, url: str, clave: str) -> bool:
+    """Copia previa de la MISMA fuente y completa (CodeRabbit #1054: sin validar, una
+    copia truncada por el fetcher de un chunk se reutilizaba dentro del TTL o sin red)."""
+    if _origen(ruta) != url:
+        return False
+    try:
+        _validar_yaml(ruta.read_bytes(), url, clave)
+    except (OSError, LootMasterlistError):
+        return False
+    return True
+
+
+def _vigente(ruta: pathlib.Path, url: str, clave: str, *, ttl: int, ahora: float) -> bool:
     try:
         estado = ruta.stat()
     except OSError:
         return False
-    return estado.st_size > 0 and _origen(ruta) == url and ahora - estado.st_mtime < ttl
+    return ahora - estado.st_mtime < ttl and _copia_valida(ruta, url, clave)
 
 
 def _validar_yaml(contenido: bytes, url: str, clave_requerida: str) -> None:
@@ -221,10 +233,10 @@ async def provision_masterlist(
     avisos: list[str] = []
     ahora = reloj()
     for nombre, (ruta, url) in destinos.items():
-        if await asyncio.to_thread(_vigente, ruta, url, ttl=ttl, ahora=ahora):
+        if await asyncio.to_thread(_vigente, ruta, url, _CLAVE_REQUERIDA[nombre], ttl=ttl, ahora=ahora):
             acciones[nombre] = "vigente"
             continue
-        misma_fuente = await asyncio.to_thread(_origen, ruta) == url and await asyncio.to_thread(ruta.is_file)
+        misma_fuente = await asyncio.to_thread(_copia_valida, ruta, url, _CLAVE_REQUERIDA[nombre])
         try:
             if fetch is None:
                 raise LootMasterlistError("esta superficie no tiene egress cableado para descargarlo")

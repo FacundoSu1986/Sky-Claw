@@ -452,3 +452,34 @@ def test_la_superficie_gui_pasa_el_gateway_a_la_composicion() -> None:
     sitios = [(r, n) for r, n in _llamadas("build_orchestration_composition") if r.startswith("sky_claw/")]
     assert [r for r, _ in sitios] == ["sky_claw/app/orchestrator/supervisor.py"]
     assert "gateway" in _kwargs(sitios[0][1])
+
+
+def _copia_truncada(tmp_path: pathlib.Path, *, vieja: bool) -> None:
+    """Copia de la MISMA fuente pero incompleta (la que dejaba el fetcher de un chunk)."""
+    for ruta, url, contenido in (
+        (masterlist_path(tmp_path, JUEGO), URL_MASTERLIST, b"prelude:\n  common: []\nbash_tags: []\n"),
+        (prelude_path(tmp_path), URL_PRELUDE, PRELUDE),
+    ):
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_bytes(contenido)
+        ruta.with_name(ruta.name + ".skyclaw-source").write_text(url, encoding="utf-8")
+        if vieja:
+            os.utime(ruta, (1_000_000_000, 1_000_000_000))
+
+
+async def test_copia_vigente_pero_incompleta_se_vuelve_a_descargar(tmp_path: pathlib.Path) -> None:
+    # CodeRabbit en #1054: el TTL no alcanza para reutilizar una copia sin validarla.
+    _copia_truncada(tmp_path, vieja=False)
+    fetch = _ok()
+
+    informe = await provision_masterlist(tmp_path, game_folder=JUEGO, loot_version=VERSION, fetch=fetch)
+
+    assert informe.acciones["masterlist"] == "descargado"
+    assert masterlist_path(tmp_path, JUEGO).read_bytes() == MASTERLIST
+
+
+async def test_copia_incompleta_no_sirve_de_respaldo_sin_red(tmp_path: pathlib.Path) -> None:
+    _copia_truncada(tmp_path, vieja=True)
+
+    with pytest.raises(LootMasterlistError, match="masterlist"):
+        await provision_masterlist(tmp_path, game_folder=JUEGO, loot_version=VERSION, fetch=_caido())
