@@ -307,7 +307,8 @@ def _campos_de_juego(game: LootGameEntry) -> dict[str, str]:
 
 
 def _campos_de_ruta(game: LootGameEntry) -> dict[str, str]:
-    rutas = {"path": game.path}
+    """Campos que Sky-Claw impone en la entrada: tipo de juego, master y rutas (PR-Agent #1054)."""
+    rutas = {"gameId": game.game_id, "master": game.master, "path": game.path}
     if game.local_path is not None:
         rutas["local_path"] = game.local_path
     return rutas

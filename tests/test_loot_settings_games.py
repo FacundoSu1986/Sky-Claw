@@ -175,3 +175,17 @@ def test_rutas_no_representables_fallan_cerrado(tmp_path: pathlib.Path, ruta: st
 def test_sin_juego_la_politica_previa_no_cambia(tmp_path: pathlib.Path) -> None:
     ensure_loot_headless_settings(tmp_path, loot_version=VERSION)
     assert "games" not in tomllib.loads((tmp_path / "settings.toml").read_text(encoding="utf-8"))
+
+
+def test_entrada_con_gameid_o_master_ajenos_tambien_se_corrige(tmp_path: pathlib.Path) -> None:
+    # PR-Agent en #1054: no basta corregir las rutas si el tipo de juego es otro.
+    settings = tmp_path / "settings.toml"
+    original = _ESCRITO_POR_LOOT.replace("gameId = 'Skyrim Special Edition'", "gameId = 'Skyrim'").replace(
+        "master = 'Skyrim.esm'\nmasterlistSource", "master = 'Otro.esm'\nmasterlistSource"
+    )
+    settings.write_text(original, encoding="utf-8")
+
+    ensure_loot_headless_settings(tmp_path, loot_version=VERSION, game=_entrada())
+
+    juego = _games(settings)[1]
+    assert (juego["gameId"], juego["master"], juego["path"]) == ("Skyrim Special Edition", "Skyrim.esm", JUEGO)

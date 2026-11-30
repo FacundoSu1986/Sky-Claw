@@ -168,3 +168,15 @@ def test_sin_evidencia_de_que_juego_abrio_es_inobservable() -> None:
 
 def test_sin_expectativa_no_se_evalua() -> None:
     assert _clasificar(None, None).outcome is LootSortOutcome.CHANGED
+
+
+def test_la_ruta_del_juego_se_encuentra_aunque_el_log_supere_la_cola_leida(tmp_path: pathlib.Path) -> None:
+    # Codex en #1054: la línea del game handle va al principio; con >8 MiB de log
+    # después quedaba fuera de la cola leída y una corrida válida daba inobservable.
+    relleno = "[20:25:32.000001] [debug]: " + "x" * 100 + "\n"
+    (tmp_path / LOOT_DEBUG_LOG_FILENAME).write_text(
+        "[20:25:30.000001] [info]: Running 64-bit LOOT\n" + _LINEA_RIG + relleno * 90_000
+    )
+    hallazgos = read_loot_log_findings(tmp_path)
+    assert hallazgos is not None
+    assert hallazgos.game_path == "G:\\SkyClaw_R0_Rig_G\\skyrim"
