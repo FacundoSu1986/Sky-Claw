@@ -62,6 +62,13 @@ LOOT_LOG_FATAL_SIGNATURES: Final[Mapping[str, str]] = MappingProxyType(
 _NIVELES_DE_ERROR: Final[frozenset[str]] = frozenset({"error", "critical"})
 #: ``[%T.%f] [%l]: %v``.
 _LINEA: Final[re.Pattern[str]] = re.compile(r"^\[[^\]]*\] \[(?P<nivel>[a-z]+)\]: (?P<mensaje>.*)$")
+
+#: F-04 (smoke r0_loot_1): libloot registra en ``[info]`` el juego que abre, con la
+#: ruta entre comillas y las barras escapadas:
+#: ``Attempting to create a game handle for game type "…" with game path "G:\\…"``.
+_GAME_HANDLE: Final[re.Pattern[str]] = re.compile(
+    r'Attempting to create a game handle .* with game path "(?P<ruta>(?:[^"\\]|\\.)*)"'
+)
 #: Tope de líneas devueltas por categoría (se conservan las ÚLTIMAS: las más cercanas al fallo).
 MAX_LINEAS_DEL_LOG: Final[int] = 20
 #: Largo máximo de cada línea devuelta.
@@ -81,11 +88,14 @@ class LootLogFindings:
             :data:`MAX_LINEAS_DEL_LOG`.
         fatales: subconjunto con firma de :data:`LOOT_LOG_FATAL_SIGNATURES`.
         truncado: hubo más líneas (o más bytes) de los que se devuelven.
+        game_path: ruta del juego con la que LOOT creó su game handle (la ÚLTIMA
+            línea de la corrida), o ``None`` si el log no la registra (F-04).
     """
 
     errores: tuple[str, ...]
     fatales: tuple[str, ...]
     truncado: bool
+    game_path: str | None = None
 
     def to_payload(self) -> dict[str, list[str] | bool]:
         """Forma JSON para la respuesta del servicio."""
@@ -127,9 +137,15 @@ def read_loot_log_findings(
         lineas = lineas[1:]  # la primera quedó cortada al leer sólo la cola
     errores: list[str] = []
     fatales: list[str] = []
+    game_path: str | None = None
     for linea in lineas:
         coincidencia = _LINEA.match(linea)
-        if coincidencia is None or coincidencia["nivel"] not in _NIVELES_DE_ERROR:
+        if coincidencia is None:
+            continue
+        handle_del_juego = _GAME_HANDLE.search(coincidencia["mensaje"])
+        if handle_del_juego is not None:
+            game_path = re.sub(r"\\(.)", r"\1", handle_del_juego["ruta"])
+        if coincidencia["nivel"] not in _NIVELES_DE_ERROR:
             continue
         mensaje = coincidencia["mensaje"]
         citable = sanitize_for_prompt(f"[{coincidencia['nivel']}]: {mensaje}", max_length=_MAX_LARGO_DE_LINEA)
@@ -141,4 +157,5 @@ def read_loot_log_findings(
         errores=tuple(errores[-max_lineas:]),
         fatales=tuple(fatales[-max_lineas:]),
         truncado=truncado,
+        game_path=game_path,
     )

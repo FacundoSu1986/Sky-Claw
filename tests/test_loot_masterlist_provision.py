@@ -320,25 +320,94 @@ async def test_servicio_con_loot_sin_rama_verificada_no_lanza(lock_manager, snap
 # =============================================================================
 
 
+def _respuesta_en_chunks(status: int, chunks: list[bytes], *, error: BaseException | None = None) -> Any:
+    """Respuesta falsa de aiohttp que entrega el cuerpo en varios chunks (como con gzip).
+
+    ``read(n)`` devuelve SÓLO el primer chunk, igual que aiohttp con un cuerpo
+    comprimido: es el defecto F-01 del smoke r0_loot_1 (prelude de 173.654 B
+    devuelto como 41.177 B).
+    """
+    resp = MagicMock(status=status)
+
+    async def _iter(_tamano: int) -> Any:
+        for chunk in chunks:
+            yield chunk
+        if error is not None:
+            raise error
+
+    resp.content.iter_chunked = _iter
+    resp.content.read = AsyncMock(return_value=chunks[0] if chunks else b"")
+    resp.__aenter__ = AsyncMock(return_value=resp)
+    resp.__aexit__ = AsyncMock(return_value=False)
+    return resp
+
+
 async def test_fetcher_del_gateway_devuelve_el_cuerpo_y_rechaza_no_200() -> None:
     from sky_claw.app.security.network_gateway import NetworkGateway
 
-    def _respuesta(status: int, cuerpo: bytes) -> Any:
-        resp = MagicMock(status=status)
-        resp.content.read = AsyncMock(return_value=cuerpo)
-        resp.__aenter__ = AsyncMock(return_value=resp)
-        resp.__aexit__ = AsyncMock(return_value=False)
-        return resp
-
     gateway = NetworkGateway()
-    with patch.object(gateway, "request", AsyncMock(return_value=_respuesta(200, MASTERLIST))) as pedido:
+    respuesta = _respuesta_en_chunks(200, [MASTERLIST])
+    with patch.object(gateway, "request", AsyncMock(return_value=respuesta)) as pedido:
         assert await GatewayMasterlistFetcher(gateway)(URL_MASTERLIST) == MASTERLIST
     assert pedido.await_args.args[:2] == ("GET", URL_MASTERLIST)
     with (
-        patch.object(gateway, "request", AsyncMock(return_value=_respuesta(404, b""))),
+        patch.object(gateway, "request", AsyncMock(return_value=_respuesta_en_chunks(404, [b""]))),
         pytest.raises(LootMasterlistError, match="HTTP 404"),
     ):
         await GatewayMasterlistFetcher(gateway)(URL_MASTERLIST)
+
+
+async def test_fetcher_lee_el_cuerpo_completo_aunque_llegue_en_varios_chunks() -> None:
+    # Regresión F-01 (r0_loot_1): una sola read(n) devolvía el primer chunk.
+    from sky_claw.app.security.network_gateway import NetworkGateway
+
+    gateway = NetworkGateway()
+    cuerpo = MASTERLIST * 50
+    chunks = [cuerpo[i : i + 37] for i in range(0, len(cuerpo), 37)]
+    with patch.object(gateway, "request", AsyncMock(return_value=_respuesta_en_chunks(200, chunks))):
+        assert await GatewayMasterlistFetcher(gateway)(URL_MASTERLIST) == cuerpo
+
+
+async def test_fetcher_con_cuerpo_cortado_a_mitad_falla() -> None:
+    import aiohttp
+
+    from sky_claw.app.security.network_gateway import NetworkGateway
+
+    gateway = NetworkGateway()
+    respuesta = _respuesta_en_chunks(200, [MASTERLIST[:10]], error=aiohttp.ClientPayloadError("cortado"))
+    with (
+        patch.object(gateway, "request", AsyncMock(return_value=respuesta)),
+        pytest.raises(aiohttp.ClientPayloadError),
+    ):
+        await GatewayMasterlistFetcher(gateway)(URL_MASTERLIST)
+
+
+async def test_fetcher_rechaza_un_cuerpo_que_supera_el_tope() -> None:
+    from sky_claw.app.security.network_gateway import NetworkGateway
+
+    gateway = NetworkGateway()
+    with (
+        patch("sky_claw.local.loot.masterlist_provision.MAX_MASTERLIST_BYTES", 20),
+        patch.object(gateway, "request", AsyncMock(return_value=_respuesta_en_chunks(200, [b"x" * 15, b"x" * 15]))),
+        pytest.raises(LootMasterlistError, match="supera"),
+    ):
+        await GatewayMasterlistFetcher(gateway)(URL_MASTERLIST)
+
+
+@pytest.mark.parametrize(
+    ("respuestas", "falta"),
+    [
+        # Un masterlist truncado ANTES de ``plugins:`` (en v0.29 está en la línea 925) parsea igual.
+        ({URL_MASTERLIST: b"prelude:\n  common: []\nbash_tags: []\n", URL_PRELUDE: PRELUDE}, "plugins"),
+        ({URL_MASTERLIST: MASTERLIST, URL_PRELUDE: b"otra: 1\n"}, "common"),
+    ],
+    ids=["masterlist_sin_plugins", "prelude_sin_common"],
+)
+async def test_yaml_sin_la_clave_top_level_esperada_se_rechaza(
+    tmp_path: pathlib.Path, respuestas: dict[str, bytes], falta: str
+) -> None:
+    with pytest.raises(LootMasterlistError, match=falta):
+        await provision_masterlist(tmp_path, game_folder=JUEGO, loot_version=VERSION, fetch=_Fetch(respuestas))
 
 
 # =============================================================================

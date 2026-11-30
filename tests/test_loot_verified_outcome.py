@@ -59,6 +59,7 @@ from sky_claw.local.loot.headless_settings import (
     LootHeadlessSettingsAction,
     LootHeadlessSettingsError,
     ensure_loot_headless_settings,
+    loot_game_entry,
     managed_loot_settings,
 )
 from sky_claw.local.loot.outcome import (
@@ -274,6 +275,7 @@ def test_valores_enumerables_congelados() -> None:
         "protocol_error",
         # C1: el sort cambió qué plugins están habilitados (tests/test_loot_integridad_de_activos.py).
         "active_plugins_changed",
+        "wrong_game",
     }
     assert {s.value for s in LootExecutionWitnessState} == {
         "fresh",
@@ -798,7 +800,18 @@ async def test_runner_crea_el_data_root_si_falta_antes_de_armar(tmp_path: pathli
     ):
         resultado = await runner.sort()
     assert resultado.execution_witness == TESTIGO_FRESCO
-    assert (root / "settings.toml").read_text(encoding="utf-8") == _GESTIONADO
+    texto = (root / "settings.toml").read_text(encoding="utf-8")
+    assert texto.startswith(_GESTIONADO)
+    # F-04: la entrada del juego apunta al --game-path del runner (sin local_path en standalone).
+    assert tomllib.loads(texto)["games"] == [
+        {
+            "gameId": "Skyrim Special Edition",
+            "name": "TES V: Skyrim Special Edition",
+            "folder": "Skyrim Special Edition",
+            "master": "Skyrim.esm",
+            "path": str(tmp_path),
+        }
+    ]
 
 
 async def test_runner_segunda_instancia_deja_sentinel_intacto(tmp_path: pathlib.Path) -> None:
@@ -867,7 +880,11 @@ async def test_runner_sin_poder_armar_el_testigo_no_lanza_loot(tmp_path: pathlib
     root.mkdir()
     # Settings ya gestionado (UNCHANGED, sin escritura): el único os.replace de la
     # preparación es el del sentinel.
-    ensure_loot_headless_settings(root, loot_version=_VERSION)
+    ensure_loot_headless_settings(
+        root,
+        loot_version=_VERSION,
+        game=loot_game_entry("Skyrim Special Edition", path=str(tmp_path), local_path=None),
+    )
     sembrar_masterlist(root)
     runner = LOOTRunner(LOOTConfig(loot_exe=_loot_exe(tmp_path), game_path=tmp_path, loot_data_path=root))
     fake_exec = AsyncMock()
@@ -1110,6 +1127,24 @@ def _manifest_worker(tmp_path: pathlib.Path) -> Any:
         virtual_data_dir=game_data,
         descriptor_path=tmp_path / "descriptor.json",
     )
+
+
+async def test_worker_fija_el_juego_del_rig_y_el_perfil_de_mo2_en_settings(tmp_path: pathlib.Path) -> None:
+    """F-04 (r0_loot_1): el LOOT del worker ordena el juego de la instancia y el
+    plugins.txt del PERFIL, nunca la instalación ni el %LOCALAPPDATA% del host."""
+    from sky_claw.local.mo2.vfs_worker import _loot_handler
+
+    manifest = _manifest_worker(tmp_path)
+    _, fake_exec = _proceso_fake(_loot_que_supera_el_mutex)
+    with (
+        patch("sky_claw.local.loot.cli.asyncio.create_subprocess_exec", fake_exec),
+        patch("sky_claw.local.loot.cli.translate_path_if_wsl", side_effect=lambda x: str(x)),
+    ):
+        await _loot_handler(manifest)
+    data_root = pathlib.Path(manifest.job.payload["loot_data_path"])
+    (juego,) = tomllib.loads((data_root / "settings.toml").read_text(encoding="utf-8"))["games"]
+    assert juego["path"] == str(manifest.virtual_data_dir.parent.resolve())
+    assert juego["local_path"] == str((manifest.data_root / "profiles" / manifest.job.profile).resolve())
 
 
 async def test_worker_serializa_el_testigo_capturado_por_el_runner(tmp_path: pathlib.Path) -> None:

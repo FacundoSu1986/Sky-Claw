@@ -71,6 +71,11 @@ MAX_MASTERLIST_BYTES: Final[int] = 32 * 1024 * 1024
 
 _VERSION: Final[re.Pattern[str]] = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _SUFIJO_ORIGEN: Final[str] = ".skyclaw-source"
+_TAMANO_DE_CHUNK: Final[int] = 64 * 1024
+
+#: Clave top-level que todo archivo COMPLETO tiene (verificado sobre las ramas v0.29:
+#: el prelude es ``common:``; el masterlist de skyrimse termina en ``plugins:``).
+_CLAVE_REQUERIDA: Final[Mapping[str, str]] = MappingProxyType({"prelude": "common", "masterlist": "plugins"})
 
 #: Descarga una URL y devuelve el cuerpo (200). Lanza ante cualquier otro resultado.
 MasterlistFetcher = Callable[[str], Awaitable[bytes]]
@@ -161,7 +166,7 @@ def _vigente(ruta: pathlib.Path, url: str, *, ttl: int, ahora: float) -> bool:
     return estado.st_size > 0 and _origen(ruta) == url and ahora - estado.st_mtime < ttl
 
 
-def _validar_yaml(contenido: bytes, url: str) -> None:
+def _validar_yaml(contenido: bytes, url: str, clave_requerida: str) -> None:
     if not contenido or len(contenido) > MAX_MASTERLIST_BYTES:
         raise LootMasterlistError(f"{url}: tamaño fuera de rango ({len(contenido)} bytes).")
     try:
@@ -170,6 +175,9 @@ def _validar_yaml(contenido: bytes, url: str) -> None:
         raise LootMasterlistError(f"{url} no es YAML UTF-8 válido: {exc}") from exc
     if not isinstance(documento, dict):
         raise LootMasterlistError(f"{url} no tiene la forma de un masterlist/prelude de LOOT (mapping top-level).")
+    if clave_requerida not in documento:
+        # Un masterlist truncado parsea igual si el corte cae antes de ``plugins:``.
+        raise LootMasterlistError(f"{url} está incompleto: falta la clave top-level {clave_requerida!r}.")
 
 
 def _escribir_atomico(destino: pathlib.Path, contenido: bytes, url: str) -> None:
@@ -221,7 +229,7 @@ async def provision_masterlist(
             if fetch is None:
                 raise LootMasterlistError("esta superficie no tiene egress cableado para descargarlo")
             contenido = await fetch(url)
-            await asyncio.to_thread(_validar_yaml, contenido, url)
+            await asyncio.to_thread(_validar_yaml, contenido, url, _CLAVE_REQUERIDA[nombre])
             await asyncio.to_thread(_escribir_atomico, ruta, contenido, url)
         except asyncio.CancelledError:
             raise
@@ -261,7 +269,14 @@ class GatewayMasterlistFetcher:
             async with resp:
                 if resp.status != 200:
                     raise LootMasterlistError(f"{url}: HTTP {resp.status}")
-                contenido = await resp.content.read(MAX_MASTERLIST_BYTES + 1)
-        if len(contenido) > MAX_MASTERLIST_BYTES:
-            raise LootMasterlistError(f"{url}: supera {MAX_MASTERLIST_BYTES} bytes")
-        return contenido
+                # F-01 (r0_loot_1): ``read(n)`` devuelve lo que haya llegado, no n bytes;
+                # con gzip era sólo el primer chunk. Se lee hasta EOF (un cuerpo cortado
+                # levanta ``ClientPayloadError``) con el tope aplicado sobre lo acumulado.
+                partes: list[bytes] = []
+                total = 0
+                async for chunk in resp.content.iter_chunked(_TAMANO_DE_CHUNK):
+                    total += len(chunk)
+                    if total > MAX_MASTERLIST_BYTES:
+                        raise LootMasterlistError(f"{url}: supera {MAX_MASTERLIST_BYTES} bytes")
+                    partes.append(chunk)
+        return b"".join(partes)

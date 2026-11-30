@@ -40,6 +40,30 @@ Desde PR-B, LOOT **no** descarga nada: `updateMasterlist = false` y el daemon pr
 5. Data root de LOOT de Sky-Claw: `%USERPROFILE%\.sky_claw\state\loot\<instancia>\<perfil>`.
    Anotar si existe antes de R0.
 
+### Lecciones de r0_loot_1 (2026-11-26, BLOCKED → corregido en el código)
+
+- **F-01:** el fetcher leía un solo chunk del masterlist/prelude; ahora lee hasta EOF y exige
+  `plugins:`/`common:`. R0 vuelve a ser ejecutable.
+- **F-04:** LOOT ordenaba el Skyrim **del host**: sin entrada `[[games]]` en `settings.toml`,
+  `--game-path` no se aplica (loot_state.cpp:336-373). Sky-Claw ahora gestiona la entrada del juego
+  (`path` = juego del rig, `local_path` = perfil de MO2) y los archivos snapshoteados son **sólo**
+  los del perfil. Además, si el `LOOTDebugLog.txt` muestra otro juego, el resultado es
+  `failure_reason = wrong_game` con rollback. **No hace falta tocar el Steam del host.**
+- **Arnés (F-02):** lanzar MO2 fuera del Job Object del arnés (p. ej. `Win32_Process.Create`); con
+  `Start-Process` MO2 no puede hacer breakaway y el worker no arranca.
+- **Perfil (F-03):** MO2 normaliza `plugins.txt`/`loadorder.txt` (`.esm` antes de `.esp`) cuando el
+  perfil no lo escribió él; la atestación lo detecta como cambio y falla cerrada. Preparar el orden
+  «desordenado» **desde la UI de MO2** (o abrir MO2 una vez y tomar esa salida como baseline).
+- **R6 (F-05):** mover el `.esp` con **MO2 cerrado**; con MO2 abierto el mapping USVFS lo sigue
+  sirviendo y el escenario no se reproduce.
+- **R5:** requiere una regla de firewall acotada a `SkyClawApp.exe`/`LOOT.exe`, autorizada por el
+  operador antes de la sesión.
+
+Criterios nuevos para **toda** corrida que lance LOOT: en `LOOTDebugLog.txt`, la línea
+`Attempting to create a game handle … with game path "…"` nombra el juego del rig; los
+`files_touched` del journal no incluyen rutas de `%LOCALAPPDATA%`; `settings.toml` tiene una única
+entrada `[[games]]` para `Skyrim Special Edition` con `path` y `local_path` del rig.
+
 Cada escenario se corre por las **dos** superficies, porque las dos comparten el servicio y lo
 que se valida es la paridad:
 

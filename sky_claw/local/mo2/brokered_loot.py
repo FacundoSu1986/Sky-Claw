@@ -233,7 +233,7 @@ class BrokeredLootRunner:
         """
         if profile == self._profile:
             return self
-        resolver = LoadOrderFileResolver(mo2_root=self._data_root, profile=profile)
+        resolver = LoadOrderFileResolver(mo2_root=self._data_root, profile=profile, solo_perfil=True)
         new_loot_data_path: pathlib.Path | None = None
         if self._loot_data_path is not None:
             try:
@@ -448,7 +448,7 @@ def build_vfs_loot_runner(
     effective_data = data_root or mo2_root
     if effective_data is None:
         return VfsRequiredLootRunner("F8 guard: falta la ruta de datos de MO2 para ejecutar bajo USVFS.")
-    resolver = LoadOrderFileResolver(mo2_root=effective_data, profile=profile)
+    resolver = LoadOrderFileResolver(mo2_root=effective_data, profile=profile, solo_perfil=True)
     try:
         # PR-1: resolver loot_data_path si no viene explícito
         resolved_loot_data_path = loot_data_path
