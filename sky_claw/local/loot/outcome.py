@@ -90,6 +90,7 @@ con LOOT GUI real llega vacío.
 from __future__ import annotations
 
 import enum
+import ntpath
 import pathlib
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -119,6 +120,8 @@ class LootSortFailureReason(enum.StrEnum):
     PROTOCOL_ERROR = "protocol_error"
     #: C1: el sort cambió el conjunto de plugins habilitados (sólo debe cambiar el orden).
     ACTIVE_PLUGINS_CHANGED = "active_plugins_changed"
+    #: F-04: LOOT abrió (y ordenó) otro juego que el que se le pidió.
+    WRONG_GAME = "wrong_game"
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +287,11 @@ def describe_active_plugins_change(before: ActivePluginsState, after: ActivePlug
     return " ".join(partes)
 
 
+def _ruta_de_juego(ruta: str) -> str:
+    """Forma comparable de una ruta de Windows: separadores, mayúsculas y barra final."""
+    return ntpath.normcase(ntpath.normpath(ruta.replace("/", "\\"))).rstrip("\\")
+
+
 def classify_loot_sort(
     *,
     process_success: bool,
@@ -294,6 +302,8 @@ def classify_loot_sort(
     active_before: ActivePluginsState | None = None,
     active_after: ActivePluginsState | None = None,
     log_fatal: tuple[str, ...] = (),
+    game_path_expected: str | None = None,
+    game_path_logged: str | None = None,
 ) -> LootSortVerdict:
     """Aplica la matriz canónica (ver docstring del módulo). Función pura.
 
@@ -311,6 +321,9 @@ def classify_loot_sort(
             activación inobservable ⇒ ``STATE_UNOBSERVABLE``.
         log_fatal: líneas con firma fatal del log de ESTA corrida (caso H),
             ya saneadas por :func:`sky_claw.local.loot.debug_log.read_loot_log_findings`.
+        game_path_expected / game_path_logged: juego que se le pidió a LOOT y el que
+            el log de esta corrida dice que abrió (caso I, F-04). Con expectativa, una
+            ruta ausente es inobservable y una distinta es ``WRONG_GAME``.
     """
     if not process_success:
         return LootSortVerdict.fail(LootSortFailureReason.PROCESS_ERROR, process_detail)
@@ -347,6 +360,20 @@ def classify_loot_sort(
             if witness is not None and witness.state is not LootExecutionWitnessState.SENTINEL_INTACT:
                 detalle += " El log de LOOT quedó en un estado que su ciclo de vida no produce (anomalía)."
         return LootSortVerdict.fail(LootSortFailureReason.EXECUTION_NOT_ATTRIBUTABLE, detalle)
+    if game_path_expected is not None:
+        if game_path_logged is None:
+            return LootSortVerdict.fail(
+                LootSortFailureReason.STATE_UNOBSERVABLE,
+                "El log de esta corrida no registra qué juego abrió LOOT: no se puede confirmar "
+                "que haya ordenado el juego pedido y no otro instalado en el sistema.",
+            )
+        if _ruta_de_juego(game_path_logged) != _ruta_de_juego(game_path_expected):
+            return LootSortVerdict.fail(
+                LootSortFailureReason.WRONG_GAME,
+                "LOOT abrió otro juego que el pedido: "
+                f"{sanitize_for_prompt(game_path_logged, max_length=260)} "
+                f"(se pidió {sanitize_for_prompt(game_path_expected, max_length=260)}).",
+            )
     if active_before is not None and active_after is not None and active_before != active_after:
         return LootSortVerdict.fail(
             LootSortFailureReason.ACTIVE_PLUGINS_CHANGED,

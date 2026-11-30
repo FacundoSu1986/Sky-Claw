@@ -62,12 +62,21 @@ LOOT_LOG_FATAL_SIGNATURES: Final[Mapping[str, str]] = MappingProxyType(
 _NIVELES_DE_ERROR: Final[frozenset[str]] = frozenset({"error", "critical"})
 #: ``[%T.%f] [%l]: %v``.
 _LINEA: Final[re.Pattern[str]] = re.compile(r"^\[[^\]]*\] \[(?P<nivel>[a-z]+)\]: (?P<mensaje>.*)$")
+
+#: F-04 (smoke r0_loot_1): libloot registra en ``[info]`` el juego que abre, con la
+#: ruta entre comillas y las barras escapadas:
+#: ``Attempting to create a game handle for game type "…" with game path "G:\\…"``.
+_GAME_HANDLE: Final[re.Pattern[str]] = re.compile(
+    r'Attempting to create a game handle .* with game path "(?P<ruta>(?:[^"\\]|\\.)*)"'
+)
 #: Tope de líneas devueltas por categoría (se conservan las ÚLTIMAS: las más cercanas al fallo).
 MAX_LINEAS_DEL_LOG: Final[int] = 20
 #: Largo máximo de cada línea devuelta.
 _MAX_LARGO_DE_LINEA: Final[int] = 300
 #: Sólo se lee la cola del log: un log de debug puede pesar varios MB.
 _MAX_BYTES_LEIDOS: Final[int] = 8 * 1024 * 1024
+#: Cabeza leída aparte para la línea del game handle cuando el log supera la cola.
+_MAX_BYTES_DE_CABEZA: Final[int] = 1024 * 1024
 #: Tolerancia de reloj entre ``time.time()`` y el mtime del filesystem.
 _TOLERANCIA_DE_MTIME_SEGUNDOS: Final[float] = 0.05
 
@@ -81,11 +90,14 @@ class LootLogFindings:
             :data:`MAX_LINEAS_DEL_LOG`.
         fatales: subconjunto con firma de :data:`LOOT_LOG_FATAL_SIGNATURES`.
         truncado: hubo más líneas (o más bytes) de los que se devuelven.
+        game_path: ruta del juego con la que LOOT creó su game handle (la ÚLTIMA
+            línea de la corrida), o ``None`` si el log no la registra (F-04).
     """
 
     errores: tuple[str, ...]
     fatales: tuple[str, ...]
     truncado: bool
+    game_path: str | None = None
 
     def to_payload(self) -> dict[str, list[str] | bool]:
         """Forma JSON para la respuesta del servicio."""
@@ -94,6 +106,16 @@ class LootLogFindings:
 
 def _es_fatal(mensaje: str) -> bool:
     return any(mensaje.startswith(firma) for firma in LOOT_LOG_FATAL_SIGNATURES)
+
+
+def _ultima_ruta_de_juego(lineas: list[str]) -> str | None:
+    ruta: str | None = None
+    for linea in lineas:
+        coincidencia = _LINEA.match(linea)
+        handle_del_juego = _GAME_HANDLE.search(coincidencia["mensaje"]) if coincidencia is not None else None
+        if handle_del_juego is not None:
+            ruta = re.sub(r"\\(.)", r"\1", handle_del_juego["ruta"])
+    return ruta
 
 
 def read_loot_log_findings(
@@ -118,18 +140,28 @@ def read_loot_log_findings(
             if handle.read(len(LOOT_WITNESS_SENTINEL_PREFIX)) == LOOT_WITNESS_SENTINEL_PREFIX:
                 return None
             inicio = max(0, estado.st_size - _MAX_BYTES_LEIDOS)
+            # Codex en #1054: el game handle se registra al arrancar; con una cola
+            # acotada se perdería en logs grandes. La cabeza se lee aparte, acotada.
+            cabeza = handle.read(_MAX_BYTES_DE_CABEZA) if inicio > 0 else b""
             handle.seek(inicio)
             datos = handle.read(_MAX_BYTES_LEIDOS)
     except OSError:
         return None
+    game_path_de_cabeza = _ultima_ruta_de_juego(cabeza.decode("utf-8", errors="replace").splitlines())
     lineas = datos.decode("utf-8", errors="replace").splitlines()
     if inicio > 0 and lineas:
         lineas = lineas[1:]  # la primera quedó cortada al leer sólo la cola
     errores: list[str] = []
     fatales: list[str] = []
+    game_path: str | None = None
     for linea in lineas:
         coincidencia = _LINEA.match(linea)
-        if coincidencia is None or coincidencia["nivel"] not in _NIVELES_DE_ERROR:
+        if coincidencia is None:
+            continue
+        handle_del_juego = _GAME_HANDLE.search(coincidencia["mensaje"])
+        if handle_del_juego is not None:
+            game_path = re.sub(r"\\(.)", r"\1", handle_del_juego["ruta"])
+        if coincidencia["nivel"] not in _NIVELES_DE_ERROR:
             continue
         mensaje = coincidencia["mensaje"]
         citable = sanitize_for_prompt(f"[{coincidencia['nivel']}]: {mensaje}", max_length=_MAX_LARGO_DE_LINEA)
@@ -137,8 +169,11 @@ def read_loot_log_findings(
         if _es_fatal(mensaje):
             fatales.append(citable)
     truncado = inicio > 0 or len(errores) > max_lineas or len(fatales) > max_lineas
+    if game_path is None:
+        game_path = game_path_de_cabeza
     return LootLogFindings(
         errores=tuple(errores[-max_lineas:]),
         fatales=tuple(fatales[-max_lineas:]),
         truncado=truncado,
+        game_path=game_path,
     )
