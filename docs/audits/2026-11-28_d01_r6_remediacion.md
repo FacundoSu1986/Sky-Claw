@@ -299,12 +299,53 @@ Documentado en el protocolo §8 y **agregado como condición del gate NGIO** (mi
 | `supervisor.py:361` sweep cross-proceso | **R-A**, diferido y documentado (fuera del write-set) |
 | `app_context.py:1473` admisión síncrona en el event loop | 🟡 diferido: bloquea sólo durante el arranque y antes de construir superficies; moverla a un hilo toca `app_context.py`, fuera del write-set |
 
-**Write-set efectivo:** los 10 archivos aprobados; ningún archivo productivo adicional.
+**Write-set efectivo:** los 10 archivos aprobados + 2 anclas de test
+(`test_db_transaction_openers_invariant.py`, `test_dyndolod_handoff_durable.py`, ver §R7.5);
+ningún archivo productivo adicional.
 Sin cambios en B4/NGIO, Stage9, `native_parallax` ni `snapshot_manager.py`.
 
 ## R7.5 Gates
 
-<!-- R7_GATES -->
+Todo en Linux, Python 3.11.18, `HOME` desechable por proceso, `SKYCLAW_ISOLATED=1`.
+
+| Gate | Resultado |
+|---|---|
+| `ruff check sky_claw/ scripts/ tests/` (0.15.11) | All checks passed |
+| `ruff format --check sky_claw/ scripts/ tests/` | 1240 files already formatted |
+| `mypy --platform win32 sky_claw/ scripts/` | Success: no issues found in 494 source files |
+| `mypy sky_claw/ scripts/` en Linux | 694 errores, **todos** en módulos Windows-only (`runtime_vault/*`, `*_windows.py`); ninguno en archivos de D-01 |
+| Suites D-01 (`test_d01_r5…`, `test_d01_r6…`) | GREEN; los 2 `xfail(strict=True)` de retención siguen siendo XFAIL (no cuentan como garantía) |
+| Anclas del CI rojo de R6 (3) | GREEN |
+| Mutantes | 16/16 muertos |
+
+**Suite completa (6 shards con `scripts.ci_particion`, `--continue-on-collection-errors`):**
+233 node IDs fallan y 1 módulo no colecta en Linux
+(`test_runtime_vault_operator_verifier.py`, `ImportError` Windows-only). **Regresión
+diferencial por node ID** —la misma lista corrida en `main` `d5aac181` y en R7, mismo entorno—:
+229 fallan igual en `main` (plataforma Linux / rig: rutas bajo `gettempdir()`, frozen runtime,
+runtime_vault), 2 pasan aislados en ambos árboles (dependen del contexto del shard, no de R7) y
+**2 eran exclusivos de R7**, ambos anclas de censo que detectaron el código nuevo:
+
+- `test_db_transaction_openers_invariant::test_abridores_explicitos_estan_congelados` — el
+  `BEGIN` diferido de `inspeccionar_base`. Registrado con su decisión: la conexión es
+  `mode=ro`/`immutable` y no puede promoverse a escritura (no existe la ventana BUSY_SNAPSHOT).
+- `test_dyndolod_handoff_durable::test_los_escritores_de_la_tabla_deployment_handoffs_estan_congelados`
+  — el literal del nombre de la tabla en el contrato de lectura. Registrado como **no escritor**
+  (conexión de solo lectura, conexiones congeladas en el otro censo).
+
+Estas dos anclas son tests fuera del write-set de 10: es la **única extensión** (2 archivos de
+test, decisión explícita en cada uno; ningún archivo productivo adicional).
+
+Shard 6 terminó con `LIFECYCLE FAIL-FAST` (3 hilos `aiosqlite` sin cerrar). Los tests de D-01
+corren en el shard 4, que no lo presentó; la comparación con el shard 6 de `main` está en
+§R7.5.1.
+
+**Lo que esta tabla NO es:** CI Windows. Los shards windows-latest del SHA publicado son el gate
+que falta.
+
+### R7.5.1 `LIFECYCLE FAIL-FAST` del shard 6
+
+<!-- R7_FAILFAST -->
 
 ## R7.6 Lo que sigue sin estar certificado
 

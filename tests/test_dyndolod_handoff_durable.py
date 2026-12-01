@@ -3351,6 +3351,12 @@ def test_los_escritores_de_la_tabla_deployment_handoffs_estan_congelados() -> No
     assert escritores == {
         "app/db/journal.py",
         "app/db/handoffs.py",
+        # D-01 R7: NO escribe. El inventario del cutover lee `state` de la tabla
+        # de una journal.db LEGADA por una conexión `mode=ro`/`immutable=1` (las
+        # únicas conexiones del módulo están congeladas en
+        # tests/test_db_connection_invariant.py); el literal es el nombre de la
+        # tabla en su contrato de lectura (`_CONTRATO_JOURNAL`).
+        "app/core/legacy_state.py",
     }
 
 
