@@ -96,7 +96,8 @@ ruta relativa, claves de más, nombre que no corresponde a su raíz o una entrad
 el directorio **bloquea** el arranque; no se lee como «sin raíces». Declarar nunca
 reescribe ni borra lo que otro declaró, así que dos declaraciones simultáneas no pierden
 raíces, y repetir una declaración es idempotente.
-La huella es el SHA-256 de la ruta **exacta**, sin pasar a minúsculas: en un
+La huella es el SHA-256 de la ruta **exacta** (con un prefijo de dominio que la separa de
+los nombres legados), sin pasar a minúsculas: en un
 directorio NTFS sensible a mayúsculas `Foo` y `foo` son raíces distintas y cada una
 tiene su archivo (rig D-01, R2c). Dos grafías de la misma raíz dan dos archivos y el
 inventario las une por identidad física. Los archivos escritos por la primera versión

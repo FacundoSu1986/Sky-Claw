@@ -103,6 +103,9 @@ def _directorio_de_declaracion() -> pathlib.Path:
     return SystemPaths.cutover_declaration_dir()
 
 
+_DOMINIO_HUELLA = b"sky-claw/d01-declaracion/v2\0"
+
+
 def _huella(raiz: pathlib.Path) -> str:
     """Nombre del archivo de declaración de *raiz*: la ruta EXACTA, sin ``normcase``.
 
@@ -112,8 +115,12 @@ def _huella(raiz: pathlib.Path) -> str:
     MISMA raíz dan dos archivos; la deduplicación por identidad física
     (``SystemPaths.legacy_staging_roots_declaradas``) las une al inventariar.
     ``surrogateescape``: una ruta POSIX con bytes no UTF-8 se identifica por sus bytes.
+
+    El prefijo de dominio separa este espacio de nombres del legado: sin él, el
+    nombre legado de ``Foo`` (huella de ``foo`` en minúsculas) sería el nombre
+    nuevo de ``foo``, y declarar ``foo`` reemplazaría la declaración de ``Foo``.
     """
-    return hashlib.sha256(str(raiz).encode("utf-8", errors="surrogateescape")).hexdigest()
+    return hashlib.sha256(_DOMINIO_HUELLA + str(raiz).encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
 def _huella_legada(raiz: pathlib.Path) -> str:

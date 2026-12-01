@@ -857,7 +857,7 @@ def test_r7_declarar_no_pierde_raices_previas(tmp_path: pathlib.Path, estado_ais
 def _huella_de(raiz: str) -> str:
     import hashlib
 
-    return hashlib.sha256(raiz.encode("utf-8", errors="surrogateescape")).hexdigest()
+    return hashlib.sha256(b"sky-claw/d01-declaracion/v2\0" + raiz.encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
 _RAIZ_ABS = str(pathlib.Path("/historico/.skyclaw_backups").absolute())
@@ -1325,3 +1325,29 @@ def test_rig_ninguna_clave_de_identidad_de_raiz_pasa_por_normcase() -> None:
     # ``config._lock_de_config`` es el lock del archivo config.toml, no una raíz
     # del cutover: fusionar grafías ahí sólo serializa de más (conservador).
     assert encontrados == {"cutover_admission._huella_legada", "config._lock_de_config"}, encontrados
+
+
+def test_rig_declarar_minusculas_no_pisa_la_declaracion_legada_con_mayusculas(
+    estado_aislado: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El nombre legado de ``Foo`` (huella de ``foo``) no puede ser el nombre nuevo de ``foo``.
+
+    Sin un espacio de nombres disjunto, declarar ``foo`` hacía ``os.replace`` sobre
+    el archivo legado de ``Foo`` y esa raíz desaparecía del inventario.
+    """
+    import hashlib
+
+    from sky_claw.app.core import cutover_admission
+
+    monkeypatch.setattr(cutover_admission.os.path, "normcase", lambda s: s.lower())
+    mayus = pathlib.Path(str(pathlib.Path("/x/Foo/.skyclaw_backups").absolute()))
+    minus = pathlib.Path(str(mayus).lower())
+    legado = hashlib.sha256(str(mayus).lower().encode("utf-8")).hexdigest()
+    directorio = estado_aislado / "d01_cutover"
+    directorio.mkdir(parents=True)
+    (directorio / f"{legado}.json").write_text(json.dumps({"version": 1, "raiz": str(mayus)}), encoding="utf-8")
+
+    cutover_admission.declarar_raices_legadas((minus,))
+
+    declaradas = cutover_admission.leer_raices_declaradas()
+    assert mayus in declaradas and minus in declaradas, declaradas
