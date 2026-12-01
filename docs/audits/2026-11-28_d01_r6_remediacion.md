@@ -345,7 +345,11 @@ que falta.
 
 ### R7.5.1 `LIFECYCLE FAIL-FAST` del shard 6
 
-<!-- R7_FAILFAST -->
+**Preexistente en `main`, no lo introduce R7.** La partición por duración difiere entre los dos
+árboles, así que se corrió la MISMA lista de 118 archivos del shard 6 de R7 en `main` `d5aac181`
+y en R7, mismo entorno: ambos `10 failed, 3756 passed, 89 skipped` y el mismo
+`[LIFECYCLE FAIL-FAST] 3 hilo(s) non-daemon` (`_connection_worker_thread` de aiosqlite),
+exit 3. Ninguno de esos archivos es de D-01.
 
 ## R7.6 Lo que sigue sin estar certificado
 
