@@ -1247,6 +1247,8 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         # PR 2c-2b: la superficie del operador (``--mode bodyslide-recovery``).
         "sky_claw/local/tools/bodyslide_operador.py",
         "sky_claw/__main__.py",
+        # PR 2d-2b1: el journal de publicación comparte almacén, identidad y lectura endurecida.
+        "sky_claw/local/tools/bodyslide_publicacion.py",
     }
 
 
