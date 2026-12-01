@@ -36,6 +36,7 @@ from sky_claw.app.comms.telegram import (
 )
 from sky_claw.app.comms.telegram_polling import TelegramPolling, normalizar_operador_telegram_estricto
 from sky_claw.app.comms.telegram_sender import TelegramSender
+from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.core.metrics_server import (
     start_metrics_server,
     stop_metrics_server,
@@ -86,13 +87,81 @@ from sky_claw.local.tools.synthesis_cableado import (
 )
 from sky_claw.local.tools_installer import ToolsInstaller, scan_common_paths
 
-# Audit #190: shared lock-DB staging dir. MUST match the orchestrator's
-# BACKUP_STAGING_DIR (sky_claw.app.orchestrator.supervisor) so the
-# agent-tools world (LLMRouter / Telegram / /api/chat) and the GUI
-# SupervisorAgent serialize LOOT load-order sorts on the SAME locks.db.
-_LOCK_STAGING_DIR = pathlib.Path(".skyclaw_backups")
+
+# Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
+# Debe ser la MISMA que usa el orquestador para que el mundo de agent-tools
+# (LLMRouter / Telegram / /api/chat) y el SupervisorAgent de la GUI serialicen
+# el sort de load-order sobre el MISMO archivo.
+#
+# D-01 (auditoría 2026-11-28): antes era `pathlib.Path(".skyclaw_backups")`,
+# RELATIVO al cwd. `DistributedLockManager` resuelve con `resolve()`, que ancla
+# una ruta relativa al cwd del PROCESO: dos instancias lanzadas desde
+# directorios distintos abrían dos locks.db y no se excluirían. Ahora resuelve
+# al OPERAR (no al importar) contra `SystemPaths.lock_state_dir()`.
+#
+# Se mantiene como objeto de módulo —y no como función— porque los tests lo
+# parchean por nombre. El descriptor conserva `/`, `mkdir()`, `__fspath__` e
+# `is_absolute()`, así que esos parches siguen funcionando sin editarlos.
+class _BaseDeCoordinacionDurable:
+    """Base de coordinación que resuelve el estado durable en cada uso.
+
+    Guarda el valor sustituido (tests) o delega en ``SystemPaths``. Evaluar
+    ``lock_state_dir()`` al importar congelaría la base antes de que una
+    fixture pueda redirigir ``runtime_state_dir``: el mismo defecto con otra
+    cara, así que se resuelve siempre al operar.
+    """
+
+    def __init__(self) -> None:
+        self._sustituto: pathlib.Path | None = None
+
+    def _valor(self) -> pathlib.Path:
+        if self._sustituto is not None:
+            return self._sustituto
+        from sky_claw.config import SystemPaths
+
+        return SystemPaths.lock_state_dir()
+
+    def __fspath__(self) -> str:
+        return str(self._valor())
+
+    def __truediv__(self, otro: object) -> pathlib.Path:
+        return self._valor() / otro
+
+    def __str__(self) -> str:
+        return str(self._valor())
+
+    def __repr__(self) -> str:
+        return repr(self._valor())
+
+    def mkdir(self, *args: object, **kwargs: object) -> None:
+        self._valor().mkdir(*args, **kwargs)
+
+    def is_absolute(self) -> bool:
+        return self._valor().is_absolute()
+
+    def resolve(self) -> pathlib.Path:
+        return self._valor().resolve()
+
+    @property
+    def name(self) -> str:
+        return self._valor().name
+
+
+_LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
+
+#: Frontera de DOMINIO (D-01 / R-04). `snapshots/` NO sigue a la base de
+#: coordinación: es un ARTEFACTO con retención por antigüedad
+#: (`FileSnapshotManager.cleanup_old_snapshots`, `maintenance_daemon:140`,
+#: `sync_engine:496`) y con política de tamaño (`_enforce_size_limit`). Agrupar
+#: los snapshots de todos los dominios bajo una raíz común haría que la purga de
+#: uno pudiera borrar el material de otro — y una TX cuyo rollback depende de un
+#: snapshot se quedaría sin él. Se CONSERVA la ubicación original.
+_SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 logger = logging.getLogger("sky_claw")
+
+#: Cada cuánto la espera de la admisión D-01 mira si un stop() invalidó el arranque.
+_SONDEO_DE_ADMISION_S = 0.1
 
 _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
@@ -1395,6 +1464,29 @@ class AppContext:
         finally:
             self._sanitize_full_references()
 
+    async def _esperar_admision_del_cutover(self, requested_epoch: int) -> Any:
+        """Corre la admisión D-01 fuera del loop y la abandona si stop() llega.
+
+        Sondea la época cada ``_SONDEO_DE_ADMISION_S``: durante la espera
+        todavía no hay ``_active_startup_task``, así que stop() no puede
+        cancelar el arranque y sólo avanza la época. Lanzar ``CancelledError``
+        libera ``_lifecycle_lock`` y deja a stop() continuar.
+        """
+        futuro = asyncio.ensure_future(run_off_loop(evaluar_admision))
+        try:
+            while True:
+                hechos, _ = await asyncio.wait({futuro}, timeout=_SONDEO_DE_ADMISION_S)
+                # La época se mira SIEMPRE, también con la admisión ya terminada:
+                # un stop() que llegó entre que terminó y este punto invalida el
+                # resultado, y el arranque no debe registrarse como dueño.
+                if requested_epoch != self._stop_epoch or self._stopping:
+                    raise asyncio.CancelledError("startup superseded during cutover admission")
+                if hechos:
+                    return futuro.result()
+        finally:
+            if not futuro.done():
+                futuro.cancel()
+
     async def _run_startup(
         self,
         operation: Callable[[], Awaitable[None]],
@@ -1415,6 +1507,31 @@ class AppContext:
         async with self._lifecycle_lock:
             if requested_epoch != self._stop_epoch or self._stopping:
                 raise asyncio.CancelledError("startup superseded before ownership")
+
+            # D-01 (F3): compuerta ÚNICA del cutover. Se evalúa ANTES de que el
+            # arranque construya cualquier cosa que escriba estado protegido
+            # (locks.db / journal.db / snapshots). Cubre las cuatro superficies
+            # que entran por acá: GUI, CLI interactivo, oneshot y Telegram. Es
+            # fail-closed: si el estado legado no es admisible, `exigir()` lanza
+            # y no se construye ninguna superficie mutante.
+            #
+            # `raices` inyectable para tests/rig; el default son las raíces
+            # conocidas declaradas por SystemPaths (sin descubrimiento universal).
+            #
+            # R7: el inventario abre bases SQLite y recorre `snapshots/`; en el
+            # loop congelaría stop(), cancelaciones y timeouts mientras dura. Va
+            # al hilo DAEMON compartido (`run_off_loop`), nunca a
+            # `asyncio.to_thread`, por el mismo motivo que `_scan_tool_paths`
+            # (#337). Durante la espera todavía no hay `_active_startup_task`,
+            # así que stop() no puede cancelar este arranque: se revalida la
+            # época al volver y, si cambió, no se construye nada.
+            #
+            # Y la espera observa la época: si el inventario queda colgado
+            # (unidad o VFS bloqueados), stop() —que espera este mismo lock—
+            # no puede quedar colgado detrás. El hilo daemon se abandona; el
+            # arranque cancela sin haber construido nada.
+            admision = await self._esperar_admision_del_cutover(requested_epoch)
+            admision.exigir()
 
             self._active_startup_task = task
             self._active_startup_epoch = requested_epoch
@@ -2044,14 +2161,14 @@ class AppContext:
             # LootSortingService means the snapshot manager is never exercised
             # here, but SnapshotTransactionLock requires the instance.
             _LOCK_STAGING_DIR.mkdir(parents=True, exist_ok=True)
-            (_LOCK_STAGING_DIR / "snapshots").mkdir(parents=True, exist_ok=True)
+            _SNAPSHOT_STAGING_DIR.mkdir(parents=True, exist_ok=True)
             lock_manager = DistributedLockManager(
                 db_path=_LOCK_STAGING_DIR / "locks.db",
                 lifecycle=self.lifecycle.manager,
             )
             self._push_startup_cleanup(lock_manager.close)
             await self._await_startup(lock_manager.initialize())
-            snapshot_manager = FileSnapshotManager(snapshot_dir=_LOCK_STAGING_DIR / "snapshots")
+            snapshot_manager = FileSnapshotManager(snapshot_dir=_SNAPSHOT_STAGING_DIR)
             await self._await_startup(snapshot_manager.initialize())
 
             # U-03: barrer un PrecacheGrass.txt huérfano de una muerte dura previa

@@ -99,6 +99,7 @@ Política de propiedad (managed vs user):
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import enum
 import os
 import pathlib
@@ -193,13 +194,17 @@ def managed_loot_settings(loot_version: str) -> dict[str, bool | str]:
     return {**MANAGED_LOOT_HEADLESS_SETTINGS, LOOT_LAST_VERSION_KEY: loot_version}
 
 
-def ensure_loot_headless_settings(loot_data_path: pathlib.Path, *, loot_version: str) -> LootHeadlessSettingsAction:
+def ensure_loot_headless_settings(
+    loot_data_path: pathlib.Path, *, loot_version: str, game: LootGameEntry | None = None
+) -> LootHeadlessSettingsAction:
     """Garantiza las claves gestionadas para *loot_version* preservando todo lo demás.
 
     Args:
         loot_data_path: data root aislado propiedad de Sky-Claw (PR-1).
         loot_version: versión ATESTIGUADA del binario que se va a lanzar
             (:func:`~sky_claw.local.loot.binary_version.read_loot_binary_version`).
+        game: entrada ``[[games]]`` gestionada (F-04): sin ella ``--game-path`` no
+            tiene a qué aplicarse y LOOT ordena el juego que detecte en el host.
 
     Raises:
         LootHeadlessSettingsError: versión mal formada, o el archivo existe pero
@@ -213,7 +218,9 @@ def ensure_loot_headless_settings(loot_data_path: pathlib.Path, *, loot_version:
         raw = settings_path.read_bytes()
     except FileNotFoundError:
         contenido = "".join(f"{clave} = {_literal_toml(valor)}\n" for clave, valor in deseado.items())
-        _validar_edicion(contenido, antes={}, deseado=deseado)
+        if game is not None:
+            contenido += "\n" + _bloque_de_juego(game, "\n")
+        _validar_edicion(contenido, antes={}, deseado=deseado, game=game)
         _escribir_atomico(settings_path, contenido.encode("utf-8"))
         return LootHeadlessSettingsAction.CREATED
     except OSError as exc:
@@ -230,7 +237,8 @@ def ensure_loot_headless_settings(loot_data_path: pathlib.Path, *, loot_version:
     cuerpo = texto[len(bom) :]
     antes = _parsear_o_fallar(cuerpo, settings_path)
     pendientes = {clave: valor for clave, valor in deseado.items() if not _tiene_valor(antes, clave, valor)}
-    if not pendientes:
+    juego_pendiente = game is not None and not _juego_al_dia(antes, game, settings_path)
+    if not pendientes and not juego_pendiente:
         return LootHeadlessSettingsAction.UNCHANGED
 
     nuevo_cuerpo = cuerpo
@@ -246,9 +254,142 @@ def ensure_loot_headless_settings(loot_data_path: pathlib.Path, *, loot_version:
         nuevo_cuerpo = (
             "".join(f"{clave} = {_literal_toml(pendientes[clave])}{salto}" for clave in ausentes) + nuevo_cuerpo
         )
-    _validar_edicion(nuevo_cuerpo, antes=antes, deseado=deseado)
+    if game is not None and juego_pendiente:
+        nuevo_cuerpo = _editar_juego(nuevo_cuerpo, game, settings_path)
+    _validar_edicion(nuevo_cuerpo, antes=antes, deseado=deseado, game=game)
     _escribir_atomico(settings_path, (bom + nuevo_cuerpo).encode("utf-8"))
     return LootHeadlessSettingsAction.UPDATED
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class LootGameEntry:
+    """Entrada ``[[games]]`` gestionada (claves de ``convertGameTable``, loot_settings.cpp:652-700)."""
+
+    game_id: str
+    name: str
+    folder: str
+    master: str
+    path: str
+    local_path: str | None
+
+
+#: ``--game`` (= ``folder``) → ``(gameId, name, master)`` de upstream: ``toString``
+#: (game_id.cpp:72-85), ``getGameName`` (:149-162) y ``getMasterFilename`` (:114-125).
+_JUEGOS_DE_LOOT: Final[Mapping[str, tuple[str, str, str]]] = {
+    "Skyrim Special Edition": ("Skyrim Special Edition", "TES V: Skyrim Special Edition", "Skyrim.esm"),
+    "Skyrim VR": ("Skyrim VR", "TES V: Skyrim VR", "Skyrim.esm"),
+}
+
+
+def loot_game_entry(folder: str, *, path: str, local_path: str | None) -> LootGameEntry:
+    """La entrada de *folder* con su ``path`` y, si se da, su ``local_path`` (perfil de MO2)."""
+    try:
+        game_id, name, master = _JUEGOS_DE_LOOT[folder]
+    except KeyError:
+        raise LootHeadlessSettingsError(f"LOOT: juego sin entrada gestionada conocida: {folder!r}.") from None
+    for ruta in (path, local_path):
+        if ruta is not None and (not ruta or "'" in ruta or "\n" in ruta or "\r" in ruta):
+            raise LootHeadlessSettingsError(f"LOOT: ruta no representable como literal TOML: {ruta!r}.")
+    return LootGameEntry(game_id, name, folder, master, path, local_path)
+
+
+def _campos_de_juego(game: LootGameEntry) -> dict[str, str]:
+    campos = {
+        "gameId": game.game_id,
+        "name": game.name,
+        "folder": game.folder,
+        "master": game.master,
+        "path": game.path,
+    }
+    if game.local_path is not None:
+        campos["local_path"] = game.local_path
+    return campos
+
+
+def _campos_de_ruta(game: LootGameEntry) -> dict[str, str]:
+    """Campos que Sky-Claw impone en la entrada: tipo de juego, master y rutas (PR-Agent #1054)."""
+    rutas = {"gameId": game.game_id, "master": game.master, "path": game.path}
+    if game.local_path is not None:
+        rutas["local_path"] = game.local_path
+    return rutas
+
+
+def _bloque_de_juego(game: LootGameEntry, salto: str) -> str:
+    # Literales TOML ('...'): las rutas de Windows no necesitan escapes (comilla y salto ya rechazados).
+    return "[[games]]" + salto + "".join(f"{k} = '{v}'{salto}" for k, v in _campos_de_juego(game).items())
+
+
+def _entradas_del_juego(documento: Mapping[str, Any], game: LootGameEntry, settings_path: pathlib.Path) -> list[int]:
+    juegos = documento.get("games", [])
+    if not isinstance(juegos, list) or any(not isinstance(j, dict) for j in juegos):
+        raise LootHeadlessSettingsError(f"{settings_path}: 'games' no es un array de tablas; no se modifica.")
+    indices = [i for i, juego in enumerate(juegos) if juego.get("folder") == game.folder]
+    if len(indices) > 1:
+        raise LootHeadlessSettingsError(f"{settings_path}: más de una entrada [[games]] para {game.folder!r}.")
+    if indices and "local_folder" in juegos[indices[0]] and game.local_path is not None:
+        raise LootHeadlessSettingsError(
+            f"{settings_path}: la entrada de {game.folder!r} usa local_folder; LOOT rechaza local_path junto a él."
+        )
+    return indices
+
+
+def _juego_al_dia(documento: Mapping[str, Any], game: LootGameEntry, settings_path: pathlib.Path) -> bool:
+    indices = _entradas_del_juego(documento, game, settings_path)
+    if not indices:
+        return False
+    entrada = documento["games"][indices[0]]
+    return all(entrada.get(k) == v for k, v in _campos_de_ruta(game).items())
+
+
+_CABECERA_DE_JUEGO: Final[re.Pattern[str]] = re.compile(
+    r"^[ \t]*\[\[[ \t]*games[ \t]*\]\][ \t]*(?:#[^\r\n]*)?\r?$", re.M
+)
+_CABECERA_CUALQUIERA: Final[re.Pattern[str]] = re.compile(r"^[ \t]*\[", re.M)
+
+
+def _editar_juego(cuerpo: str, game: LootGameEntry, settings_path: pathlib.Path) -> str:
+    """Corrige ``path``/``local_path`` de la entrada del juego, o la agrega al final."""
+    documento = _parsear_o_fallar(cuerpo, settings_path)
+    indices = _entradas_del_juego(documento, game, settings_path)
+    cabeceras = list(_CABECERA_DE_JUEGO.finditer(cuerpo))
+    if len(cabeceras) != len(documento.get("games", [])):
+        raise LootHeadlessSettingsError(
+            f"{settings_path}: 'games' no está escrito como [[games]] uno por uno; no se edita a mano."
+        )
+    salto = "\r\n" if "\r\n" in cuerpo else "\n"
+    if not indices:
+        separador = "" if cuerpo.endswith(("\n", "\r\n")) or not cuerpo else salto
+        return cuerpo + separador + salto + _bloque_de_juego(game, salto)
+    cabecera = cabeceras[indices[0]]
+    siguiente = _CABECERA_CUALQUIERA.search(cuerpo, cabecera.end())
+    inicio, fin = cabecera.end(), siguiente.start() if siguiente is not None else len(cuerpo)
+    bloque = cuerpo[inicio:fin]
+    for clave, valor in _campos_de_ruta(game).items():
+        linea = _patron_de_linea(clave, _VALOR_STRING)
+        coincidencias = list(linea.finditer(bloque))
+        if len(coincidencias) > 1:
+            raise LootHeadlessSettingsError(f"{settings_path}: {clave!r} repetida en la entrada de {game.folder!r}.")
+        if coincidencias:
+            m = coincidencias[0]
+            bloque = f"{bloque[: m.start()]}{m['prefix']}'{valor}'{m['suffix']}{bloque[m.end() :]}"
+        else:
+            # El bloque arranca justo después de la cabecera: la clave queda primera en la tabla.
+            bloque = f"{salto}{clave} = '{valor}'{bloque}"
+    return cuerpo[:inicio] + bloque + cuerpo[fin:]
+
+
+def _juegos_validos(antes: object, despues: object, game: LootGameEntry) -> bool:
+    """Sólo cambió (o se agregó) la entrada del juego, y sólo en sus rutas."""
+    if not isinstance(antes, list) or not isinstance(despues, list):
+        return False
+    previos = [j for j in antes if isinstance(j, dict) and j.get("folder") == game.folder]
+    otros_antes = [j for j in antes if not (isinstance(j, dict) and j.get("folder") == game.folder)]
+    otros_despues = [j for j in despues if not (isinstance(j, dict) and j.get("folder") == game.folder)]
+    propios = [j for j in despues if isinstance(j, dict) and j.get("folder") == game.folder]
+    if otros_antes != otros_despues or len(propios) != 1:
+        return False
+    esperado = {**(previos[0] if previos else _campos_de_juego(game)), **_campos_de_ruta(game)}
+    return propios[0] == esperado
 
 
 def _literal_toml(valor: bool | str) -> str:
@@ -292,7 +433,13 @@ def _reemplazar_valor_top_level(cuerpo: str, clave: str, valor: bool | str, sett
     return f"{cuerpo[: match.start()]}{match['prefix']}{_literal_toml(valor)}{match['suffix']}{cuerpo[match.end() :]}"
 
 
-def _validar_edicion(nuevo_cuerpo: str, *, antes: Mapping[str, Any], deseado: Mapping[str, bool | str]) -> None:
+def _validar_edicion(
+    nuevo_cuerpo: str,
+    *,
+    antes: Mapping[str, Any],
+    deseado: Mapping[str, bool | str],
+    game: LootGameEntry | None = None,
+) -> None:
     """La edición sólo puede fijar las claves gestionadas: nada más cambia.
 
     Excluye SÓLO las claves gestionadas top-level: una clave homónima dentro de
@@ -303,9 +450,15 @@ def _validar_edicion(nuevo_cuerpo: str, *, antes: Mapping[str, Any], deseado: Ma
         despues = tomllib.loads(nuevo_cuerpo)
     except tomllib.TOMLDecodeError as exc:
         raise LootHeadlessSettingsError(f"La edición del settings de LOOT produciría TOML inválido ({exc}).") from exc
-    otras_antes = {k: v for k, v in antes.items() if k not in MANAGED_LOOT_SETTINGS_KEYS}
-    otras_despues = {k: v for k, v in despues.items() if k not in MANAGED_LOOT_SETTINGS_KEYS}
-    if otras_despues != otras_antes or not all(_tiene_valor(despues, k, v) for k, v in deseado.items()):
+    excluidas = MANAGED_LOOT_SETTINGS_KEYS | ({"games"} if game is not None else frozenset())
+    otras_antes = {k: v for k, v in antes.items() if k not in excluidas}
+    otras_despues = {k: v for k, v in despues.items() if k not in excluidas}
+    juegos_ok = game is None or _juegos_validos(antes.get("games", []), despues.get("games"), game)
+    if (
+        otras_despues != otras_antes
+        or not juegos_ok
+        or not all(_tiene_valor(despues, k, v) for k, v in deseado.items())
+    ):
         raise LootHeadlessSettingsError(
             "La edición del settings de LOOT no fijaría sólo las claves gestionadas; no se escribe."
         )
