@@ -1298,3 +1298,30 @@ def test_rig_etiqueta_de_backup_distingue_mayusculas(tmp_path: pathlib.Path, mon
     monkeypatch.setattr(legacy_state.os.path, "normcase", lambda s: s.lower())
     mayus, minus = tmp_path / "Foo" / ".skyclaw_backups", tmp_path / "foo" / ".skyclaw_backups"
     assert legacy_state._etiqueta_de_raiz(mayus) != legacy_state._etiqueta_de_raiz(minus)
+
+
+def test_rig_ninguna_clave_de_identidad_de_raiz_pasa_por_normcase() -> None:
+    """Ancla por AST: la familia entera, no sólo los tres casos de arriba.
+
+    Censo de las funciones de los módulos del cutover que llaman a
+    ``os.path.normcase``. La única admitida es ``_huella_legada`` (lectura de
+    nombres escritos por ffcaafc2). Una clave de identidad nueva con ``normcase``
+    rompe este test hasta que se decida si fusiona raíces distintas.
+    """
+    import inspect
+
+    import sky_claw.config as config_mod
+    from sky_claw.app.core import cutover_admission
+
+    encontrados: set[str] = set()
+    for modulo in (cutover_admission, legacy_state, config_mod):
+        arbol = ast.parse(inspect.getsource(modulo))
+        for funcion in ast.walk(arbol):
+            if not isinstance(funcion, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for nodo in ast.walk(funcion):
+                if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "normcase":
+                    encontrados.add(f"{modulo.__name__.rsplit('.', 1)[-1]}.{funcion.name}")
+    # ``config._lock_de_config`` es el lock del archivo config.toml, no una raíz
+    # del cutover: fusionar grafías ahí sólo serializa de más (conservador).
+    assert encontrados == {"cutover_admission._huella_legada", "config._lock_de_config"}, encontrados
