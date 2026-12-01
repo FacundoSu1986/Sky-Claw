@@ -201,3 +201,121 @@ Los cinco bloqueantes verificables están corregidos con RED→GREEN→mutación
 un defecto nuevo que se declara y **no** se corrige por estar fuera de alcance; REV-07 está
 corregido en el documento. El PR **permanece en Draft** y con un gate de CI en rojo cuya
 causa no se identifica desde este entorno. Revisión independiente necesaria.
+
+---
+
+# R7 — Integración local (integrador único)
+
+**Base:** Arena R6 `802aa68bfac09d0f707c664a571d9aa69c9f31f0` + `git merge origin/main --no-ff`
+(`d5aac181d55505f60ee864e12eb55c0a5e231794`) ⇒ merge `ddc0e1b`. Merge sin marcadores; la
+auditoría semántica del árbol mergeado está en §R7.4. Entorno: Linux, Python 3.11.18, `HOME`
+desechable por proceso y `SKYCLAW_ISOLATED=1`; **ninguna base real** se abrió.
+
+## R7.1 Causa del CI rojo de R6 (cerrada con log del SHA exacto)
+
+Logs de los jobs del run `46277420893` sobre `802aa68b`:
+
+| Job (windows-latest) | Resultado | Fallo |
+|---|---|---|
+| Shard 5/6 | 1 failed / 3714 passed | `test_borrado_recursivo::test_la_enumeracion_cubre_a_todo_el_que_mide_arboles` (`legacy_state.py` mide un árbol sin declarar política de enlaces) |
+| Shard 6/6 | 2 failed / 4279 passed | `test_db_connection_invariant::test_conexiones_directas_por_modulo_estan_congeladas` (`legacy_state.py` sin registrar) y `test_estado_ooda::test_toda_guia_de_operaciones_esta_en_el_indice_de_su_carpeta` (guía sin índice) |
+| Tests / windows-latest, Tests (Pytest) | agregadores | «Test shards failed» |
+
+A1 reprodujo las tres sobre Arena+main. Se corrigen **por decisión explícita**, sin relajar
+ninguna ancla: la medición de `snapshots/` pasa a la primitiva link-aware
+(`tamano_de_arbol_propio`) y se declara en el censo; las dos conexiones SQLite de solo lectura
+de bases legadas se registran con su justificación; la guía se indexa.
+
+## R7.2 Defectos corregidos (RED → GREEN → mutante)
+
+| ID | Defecto en R6 | Corrección | Test RED (nació rojo) |
+|---|---|---|---|
+| COMPLETED | `_ENTRADAS_CERRADAS` omitía `completed`: todo journal sano con TX confirmada quedaba en HOLD | cerradas = enum − {`started`} | `test_r7_entrada_completed_de_tx_confirmada_no_bloquea` (TX y entrada por `log_operation` productivo) |
+| C6 receipts | `stale_pending_sweep_receipts` no se leía: TX barrida con receipt `unresolved` ⇒ `OK` | contrato `_CONTRATO_JOURNAL` derivado de `SweepReceiptState` | `test_r7_receipt_de_sweep_sin_resolver_bloquea` (receipt producido por el sweep productivo) |
+| C6 handoffs | `deployment_handoffs` activos no bloqueaban | cerrados = enum − `HANDOFF_STATES_ACTIVOS` | `test_r7_handoff_activo_bloquea_y_terminal_no` (enumera los 5 estados) |
+| Esquema | sin tablas auxiliares ⇒ `OK` | ausencia ⇒ `ILEGIBLE` (el binario previo las crea desde #493) | `test_r7_journal_sin_tablas_auxiliares_no_admite` |
+| Datos | `expires_at` `NULL`/texto ⇒ `TypeError`/`ValueError` sin capturar (rompía el arranque); `NaN`/`inf` mal clasificados | `_DatoInvalidoError` ⇒ `ILEGIBLE` | `test_r7_vencimiento_invalido_no_admite_ni_revienta[null,nan,inf,texto]` |
+| H3 URI | `file:{ruta}?mode=ro` truncaba en `#`/`?` y decodificaba `%xx` | `_uri_solo_lectura`: `quote(..., safe="/:")`, POSIX/unidad/UNC | `test_r7_uri_canonica_lee_la_base_correcta[#,%,?]` |
+| Presencia | `Path.exists()` traga `PermissionError` en 3.14 ⇒ raíz «ausente» admitida | `_presente`: sólo inexistencia es ausencia; el resto propaga y bloquea | `test_r7_raiz_que_no_se_puede_examinar_no_es_ausente`, `test_r7_presencia_con_semantica_314_no_lee_ausencia` |
+| TOCTOU | rama `immutable=1` sin detección de escritura concurrente | una transacción de lectura + firma pre/post (tamaño, mtime, inodo, `-wal`) ⇒ `ILEGIBLE` si cambia | `test_r7_base_que_cambia_durante_el_inventario_no_admite` |
+| C4 raíces | `[0]` de `legacy_staging_roots()`; dedup por `resolve()` | unión completa; dedup por `(st_dev, st_ino)` | `test_r7_raices_declaradas_no_usan_solo_la_primera`, `test_r7_dedup_por_identidad_fisica` |
+| C2 declaración | las raíces extra sólo existían como argumento: el arranque nunca las veía | `d01_cutover.json` (esquema cerrado v1) bajo `runtime_state_dir`, unión atómica sin pérdida; inválido ⇒ bloquea | `test_r7_raiz_declarada_persiste_entre_arranques`, `test_r7_declarar_no_pierde_raices_previas`, `test_r7_declaracion_invalida_bloquea[5 casos]` |
+| C5 backup | sufijo por orden (contenido cruzado al invertir la lista) y `sqlite3.connect(destino)` sobrescribía | etiqueta por identidad; reserva `O_CREAT\|O_EXCL`; copia idéntica reconocida; `integrity_check` + huella lógica | `test_r7_etiqueta_de_raiz_no_depende_del_orden`, `test_r7_backup_nunca_sobrescribe_un_destino_ajeno`, `test_r7_backups_concurrentes_tienen_un_solo_ganador` |
+| Py 3.13 | `@classmethod` duplicado en `legacy_staging_roots_declaradas` (el encadenamiento se eliminó en 3.13; el proyecto declara `>=3.11`) | decorador único | cubierto por los tests de raíces |
+
+**Mutantes (16/16 muertos, cada uno con su ancla verificada antes de aplicarse):** COMPLETED
+abierto; URI cruda; `exists()`; vencimiento sin validar; receipts y handoffs fuera del contrato;
+reserva sin `O_EXCL`; etiqueta por nombre; sin firma pre/post; declaración inválida tratada como
+vacía; raíces `[0]`; declaración no leída al arrancar; base relativa en el agente
+(`_LOCK_STAGING_DIR`); base relativa en el supervisor; dedup sin identidad física; medición con
+`rglob` crudo. M3 (`exists()`) sobrevivía en 3.11 —el intérprete de CI propaga el
+`PermissionError`— y quedó muerto al agregar el test con la semántica de 3.14.
+
+## R7.3 Pruebas de proceso y wiring productivo
+
+- **Wiring GUI ↔ agente** (`test_wiring_productivo_gui_y_agente_comparten_autoridad_con_cwd_distinto`):
+  dos procesos OS con `cwd` distinto; A resuelve la base con `supervisor._base_de_coordinacion()`,
+  B con `app_context._LOCK_STAGING_DIR`. Misma base física (`samefile`), sólo A entra, B recibe
+  `LockAcquisitionError`. Los mutantes M13/M14 (base relativa en cualquiera de los dos) lo matan.
+- **Censo enumerado** (`test_r7_censo_de_constructores_de_coordinacion_congelado`): todo
+  constructor productivo de `DistributedLockManager`/`OperationJournal`/factory, por AST e
+  igualdad literal. Tras el merge con main (Synthesis #1045, LOOT #1054) no apareció ningún
+  constructor nuevo: Synthesis/LOD/BodySlide jobs operan a través del dispatcher del supervisor.
+- **Guardrail 1** (`test_r7_primer_arranque_cierre_y_readmision`): admisión → construcción
+  productiva de journal y locks → TX y lease → cierre → segunda admisión `admisible`.
+- **Subprocesos**: `_esperar_y_cosechar` termina y cosecha a todo hijo sobreviviente (hilo de
+  CodeRabbit sobre `test_d01_r5...:253`).
+
+## R7.4 Adjudicaciones
+
+**A5 / REV-03 — preexistente, D-01 no lo amplía.** `test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido`:
+A (cwd_a) toma snapshot con el wiring productivo, registra la operación en el journal compartido,
+muta el archivo y **muere con `os._exit`** (muerte abrupta, no excepción); B (cwd_b, otra raíz
+de snapshots) deshace la entrada: restauración byte-exacta y SHA-256 igual, porque el journal
+guarda la ruta absoluta del snapshot y `restore_snapshot` no exige contención en su directorio.
+La retención productiva usa `days_old=30` (> 24 h del sweep). El `xfail(strict=True)` de
+retención **sigue abierto**: documenta la deuda de `cleanup_old_snapshots`/`_enforce_size_limit`,
+que no consultan TX abiertas, y no se cuenta como garantía. Sin cambios en `snapshot_manager.py`.
+
+**R-A — sweep por antigüedad sobre el journal compartido: 🟡, fuera de D-01.**
+`sweep_stale_pending` (en cada `OperationJournal.open()`) pasa a `rolled_back` toda TX `pending`
+de más de 24 h sin verificar que su dueño esté muerto. D-01 amplía su alcance de «mismo `cwd`» a
+«todas las instancias». Se verificó la mitad garantizada (una TX reciente de otro proceso no se
+toca: `test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente`). El disparador exige
+una TX viva de más de 24 h (las aprobaciones HITL tienen timeout). La mitigación —titular/lease
+en la TX— cambia el esquema del journal (contratos #140/#1016/#493) y queda fuera del write-set.
+Documentado en el protocolo §8 y **agregado como condición del gate NGIO** (misma clase que B4).
+
+**Hilos vigentes de #1043 (8):**
+
+| Hilo | Adjudicación |
+|---|---|
+| doc §2 inventariar todas las raíces | corregido (declaración persistida, §2 del protocolo) |
+| doc §2 `mode=ro` puede crear `-wal`/`-shm` | corregido (se retira la promesa y se describe el efecto) |
+| doc §3 el backup no incluye `snapshots/` | corregido (explícito + paso aparte) |
+| doc §7 revertir el binario exige reconciliar | corregido |
+| `legacy_state.py:280` `exists()` en 3.14 | corregido (`_presente`) |
+| `test_d01_r5...:253` cosechar subprocesos | corregido |
+| `supervisor.py:361` sweep cross-proceso | **R-A**, diferido y documentado (fuera del write-set) |
+| `app_context.py:1473` admisión síncrona en el event loop | 🟡 diferido: bloquea sólo durante el arranque y antes de construir superficies; moverla a un hilo toca `app_context.py`, fuera del write-set |
+
+**Write-set efectivo:** los 10 archivos aprobados; ningún archivo productivo adicional.
+Sin cambios en B4/NGIO, Stage9, `native_parallax` ni `snapshot_manager.py`.
+
+## R7.5 Gates
+
+<!-- R7_GATES -->
+
+## R7.6 Lo que sigue sin estar certificado
+
+- **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.
+  Falta el CI del SHA exacto (shards 1–6 windows-latest) y un rig MO2 real.
+- **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
+- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
+  explícita del cutover (protocolo §1.5).
+- REV-03 y R-A abiertos como deuda declarada (arriba).
+
+## R7.7 Dictamen
+
+`D01_R7_LOCAL_READY_FOR_INDEPENDENT_REVIEW` — sujeto a la revisión independiente del SHA exacto,
+al CI Windows del head publicado y a la decisión del propietario sobre R-A.

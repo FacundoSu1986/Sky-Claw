@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import os
 import pathlib
 import sqlite3
 import time
@@ -544,3 +545,421 @@ def test_ninguna_constante_de_coordinacion_queda_relativa_al_cwd() -> None:
         if "lock_state_dir" not in valor and "runtime_state_dir" not in valor:
             mal.append(f"{clave} = {valor}")
     assert not mal, "constantes de coordinación relativas al cwd:\n  " + "\n  ".join(mal)
+
+
+# ===========================================================================
+# R7 — integración: hallazgos abiertos de R6 (COMPLETED, receipts/handoffs,
+# datos inválidos, URI canónica, presencia fail-closed, raíces persistidas y
+# backup sin sobrescritura). Cada test nació ROJO contra el árbol Arena R6 +
+# main (ver docs/audits/2026-11-28_d01_r6_remediacion.md §R7).
+# ===========================================================================
+
+
+def _journal_con_operacion_completa(raiz: pathlib.Path) -> pathlib.Path:
+    """TX confirmada + entrada ``completed`` por la API PRODUCTIVA (``log_operation``)."""
+
+    async def _correr() -> None:
+        journal = OperationJournal(db_path=raiz / "journal.db")
+        await journal.open()
+        try:
+            await journal.log_operation("agente", "file_modify", str(raiz / "x.esp"))
+        finally:
+            await journal.close()
+
+    raiz.mkdir(parents=True, exist_ok=True)
+    asyncio.run(_correr())
+    return raiz / "journal.db"
+
+
+def _journal_con_receipt_sin_resolver(raiz: pathlib.Path) -> pathlib.Path:
+    """Receipt ``unresolved`` producido por el stale sweep PRODUCTIVO.
+
+    La TX se crea pendiente, se envejece (sólo se mueve ``created_at``, el único
+    dato que el sweep mira) y el ``open()`` real la barre a ROLLED_BACK y deja el
+    receipt. La TX queda TERMINAL: lo único que señala evidencia sin resolver es
+    el receipt, que es justamente lo que R6 no leía.
+    """
+    ruta = _journal_con_transaccion(raiz, commit=False)
+    conn = sqlite3.connect(ruta)
+    try:
+        conn.execute("UPDATE transactions SET created_at = datetime('now', '-3 days')")
+        conn.commit()
+    finally:
+        conn.close()
+
+    async def _reabrir() -> None:
+        journal = OperationJournal(db_path=ruta)
+        await journal.open()
+        await journal.close()
+
+    asyncio.run(_reabrir())
+    return ruta
+
+
+def _estado_journal(raiz: pathlib.Path) -> legacy_state.InformeDeBase:
+    informe = legacy_state.inventariar_raiz(raiz)
+    return next(b for b in informe.bases if b.ruta.name == "journal.db")
+
+
+def test_r7_entrada_completed_de_tx_confirmada_no_bloquea(tmp_path: pathlib.Path) -> None:
+    """``completed`` ES un desenlace: omitirlo convertía todo journal sano en HOLD."""
+    raiz = tmp_path / "raiz"
+    ruta = _journal_con_operacion_completa(raiz)
+    conn = sqlite3.connect(ruta)
+    try:
+        filas = conn.execute(
+            "SELECT t.status, e.status FROM transactions t JOIN journal_entries e USING (transaction_id)"
+        )
+        assert filas.fetchall() == [("committed", "completed")], "precondición: TX committed + entrada completed"
+    finally:
+        conn.close()
+
+    assert _estado_journal(raiz).estado == legacy_state.ESTADO_OK
+
+
+def test_r7_receipt_de_sweep_sin_resolver_bloquea(tmp_path: pathlib.Path) -> None:
+    """Una TX barrida con receipt ``unresolved`` es evidencia viva: HOLD."""
+    raiz = tmp_path / "raiz"
+    ruta = _journal_con_receipt_sin_resolver(raiz)
+    conn = sqlite3.connect(ruta)
+    try:
+        assert conn.execute("SELECT status FROM transactions").fetchall() == [("rolled_back",)]
+        assert conn.execute("SELECT state FROM stale_pending_sweep_receipts").fetchall() == [("unresolved",)]
+    finally:
+        conn.close()
+
+    informe = _estado_journal(raiz)
+    assert informe.estado == legacy_state.ESTADO_PENDIENTE, informe
+
+
+def test_r7_handoff_activo_bloquea_y_terminal_no(tmp_path: pathlib.Path) -> None:
+    """``awaiting_deployment`` reclama un artifact físico; ``completed`` no."""
+    from sky_claw.app.db.handoffs import HANDOFF_STATES_ACTIVOS, HandoffState
+
+    for estado in HandoffState:
+        raiz = tmp_path / f"raiz_{estado.value}"
+        ruta = _journal_con_transaccion(raiz, commit=True)
+        conn = sqlite3.connect(ruta)
+        try:
+            # Fila que satisface TODOS los CHECK del DDL productivo; la tabla la
+            # creó ``OperationJournal.open()``, no el test.
+            con_identidad = estado not in (HandoffState.INDETERMINATE,)
+            conn.execute(
+                "INSERT INTO deployment_handoffs (source_tx_id, state, artifact_path, game_key, "
+                "mods_root_key, data_key, expected_profile, expected_digest, expected_files, expected_bytes) "
+                "VALUES (1, ?, '/m/TexGen Output', 'g', 'm', 'd', 'p', ?, ?, ?)",
+                (estado.value, *(("abc", 1, 1) if con_identidad else (None, None, None))),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        esperado = legacy_state.ESTADO_PENDIENTE if estado in HANDOFF_STATES_ACTIVOS else legacy_state.ESTADO_OK
+        assert _estado_journal(raiz).estado == esperado, estado
+
+
+def test_r7_journal_sin_tablas_auxiliares_no_admite(tmp_path: pathlib.Path) -> None:
+    """Sin ``deployment_handoffs``/receipts no se puede afirmar «sin evidencia viva»."""
+    raiz = tmp_path / "raiz"
+    ruta = _journal_con_transaccion(raiz, commit=True)
+    conn = sqlite3.connect(ruta)
+    try:
+        conn.execute("DROP TABLE orphan_evidence_absorptions")
+        conn.execute("DROP TABLE stale_pending_sweep_receipts")
+        conn.commit()
+    finally:
+        conn.close()
+
+    informe = _estado_journal(raiz)
+    assert informe.estado == legacy_state.ESTADO_ILEGIBLE
+    assert "stale_pending_sweep_receipts" in informe.detalle
+
+
+@pytest.mark.parametrize("valor", [None, "nan", "inf", "no-es-un-numero"], ids=["null", "nan", "inf", "texto"])
+def test_r7_vencimiento_invalido_no_admite_ni_revienta(tmp_path: pathlib.Path, valor: object) -> None:
+    """``float(None)`` reventaba el inventario; ``NaN`` contaba como lease vencida."""
+    raiz = tmp_path / "raiz"
+    ruta = _locks_con_lease(raiz, ttl=-60.0)
+    conn = sqlite3.connect(ruta)
+    try:
+        # ``expires_at`` es REAL NOT NULL en el DDL productivo: la fila inválida
+        # sólo existe en una base vieja o corrupta, que es justo el caso a cubrir.
+        conn.execute("PRAGMA ignore_check_constraints = ON")
+        conn.execute("PRAGMA writable_schema = OFF")
+        if valor is None:
+            conn.execute("CREATE TABLE r2 AS SELECT * FROM resource_locks")
+            conn.execute("DROP TABLE resource_locks")
+            conn.execute("ALTER TABLE r2 RENAME TO resource_locks")
+            conn.execute("UPDATE resource_locks SET expires_at = NULL")
+        else:
+            # SQLite guarda un ``float('nan')`` como NULL; el texto ``'NaN'`` es la
+            # forma en que un NaN sobrevive en disco (y ``float('NaN')`` lo lee).
+            conn.execute("UPDATE resource_locks SET expires_at = ?", ("NaN" if valor == "nan" else valor,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    informe = legacy_state.inventariar_raiz(raiz)
+    locks = next(b for b in informe.bases if b.ruta.name == "locks.db")
+    assert locks.estado == legacy_state.ESTADO_ILEGIBLE, locks
+    assert informe.admisible is False
+
+
+@pytest.mark.parametrize("nombre", ["con espacio", "con#numeral", "con%25porciento", "con?pregunta"])
+def test_r7_uri_canonica_lee_la_base_correcta(tmp_path: pathlib.Path, nombre: str) -> None:
+    """Interpolar la ruta en ``file:...?mode=ro`` la cortaba en ``#``/``?``/``%``.
+
+    Una ruta truncada abre OTRA base (o ninguna) y el veredicto deja de hablar
+    del archivo real. La TX pendiente obliga a leer el archivo correcto.
+    """
+    # La base se crea con un nombre neutro y el DIRECTORIO se renombra después:
+    # el constructor productivo rechaza ``%xx`` por su propio guard de traversal,
+    # pero una raíz legada con ese nombre puede existir en disco igual.
+    _journal_con_transaccion(tmp_path / "neutro" / ".skyclaw_backups", commit=False)
+    (tmp_path / "neutro").rename(tmp_path / nombre)
+    raiz = tmp_path / nombre / ".skyclaw_backups"
+    antes = sorted(p.name for p in tmp_path.rglob("*"))
+
+    assert _estado_journal(raiz).estado == legacy_state.ESTADO_PENDIENTE
+    assert sorted(p.name for p in tmp_path.rglob("*")) == antes, "el inventario creó archivos"
+
+
+def test_r7_uri_es_canonica_y_escapa_reservados(tmp_path: pathlib.Path) -> None:
+    uri = legacy_state._uri_solo_lectura(tmp_path / "a b#c?d%e" / "journal.db", inmutable=False)
+    assert uri.startswith("file:///") or uri.startswith("file:////")
+    assert "#" not in uri and " " not in uri and uri.count("?") == 1
+    assert uri.endswith("?mode=ro")
+
+
+def test_r7_raiz_que_no_se_puede_examinar_no_es_ausente(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``Path.exists()`` traga ``PermissionError`` (3.14): eso NO es «no hay estado»."""
+    raiz = tmp_path / ".skyclaw_backups"
+    _journal_con_transaccion(raiz, commit=False)
+    stat_real = legacy_state.os.stat
+
+    def _stat(ruta: object, *args: object, **kwargs: object) -> os.stat_result:
+        if pathlib.Path(str(ruta)) == raiz:
+            raise PermissionError(13, "denegado", str(ruta))
+        return stat_real(ruta, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(legacy_state.os, "stat", _stat)
+    inventario = legacy_state.inventariar_estado_legado((raiz,))
+    assert inventario.admisible is False
+    assert any("denegado" in m for m in inventario.bloqueos), inventario.bloqueos
+
+
+def test_r7_presencia_con_semantica_314_no_lee_ausencia(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Con la semántica de Python 3.14 (``exists()`` → ``False`` ante OSError).
+
+    CI corre 3.11, donde ``exists()`` todavía propaga ``PermissionError``: el
+    defecto no se ve. Se reproduce la conducta de 3.14 sobre ``Path.exists``
+    y se exige que el inventario siga sin leer «ausente».
+    """
+    raiz = tmp_path / ".skyclaw_backups"
+    _journal_con_transaccion(raiz, commit=False)
+    stat_real = os.stat
+
+    def _stat(ruta: object, *args: object, **kwargs: object) -> os.stat_result:
+        if pathlib.Path(str(ruta)) == raiz:
+            raise PermissionError(13, "denegado", str(ruta))
+        return stat_real(ruta, *args, **kwargs)  # type: ignore[arg-type]
+
+    def _exists_314(self: pathlib.Path, *args: object, **kwargs: object) -> bool:
+        try:
+            _stat(self)
+        except OSError:
+            return False
+        return True
+
+    monkeypatch.setattr(legacy_state.os, "stat", _stat)
+    monkeypatch.setattr(pathlib.Path, "exists", _exists_314)
+    assert legacy_state.inventariar_estado_legado((raiz,)).admisible is False
+
+
+def test_r7_base_que_cambia_durante_el_inventario_no_admite(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rama ``immutable``: si la firma cambia entre antes y después, no se afirma nada."""
+    raiz = tmp_path / "raiz"
+    ruta = _journal_con_transaccion(raiz, commit=True)
+    original = legacy_state._pendientes_de_la_base
+
+    def _con_escritor_concurrente(conn: sqlite3.Connection, nombre: str, ahora: float) -> int:
+        resultado = original(conn, nombre, ahora)
+        with ruta.open("ab") as archivo:  # otro proceso escribió durante la lectura
+            archivo.write(b"\0")
+        return resultado
+
+    monkeypatch.setattr(legacy_state, "_pendientes_de_la_base", _con_escritor_concurrente)
+    assert _estado_journal(raiz).estado == legacy_state.ESTADO_ILEGIBLE
+
+
+# --- Raíces declaradas y persistidas (C2 / C4) ------------------------------
+
+
+@pytest.fixture
+def estado_aislado(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Path:
+    """``runtime_state_dir`` desechable: la declaración nunca toca el perfil real."""
+    from sky_claw.config import SystemPaths
+
+    estado = tmp_path / "estado_runtime"
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: estado))
+    cwd = tmp_path / "cwd_actual"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    return estado
+
+
+def test_r7_raiz_declarada_persiste_entre_arranques(tmp_path: pathlib.Path, estado_aislado: pathlib.Path) -> None:
+    """Una raíz declarada UNA vez entra en TODA admisión posterior, sin reinyectarla."""
+    from sky_claw.app.core import cutover_admission
+
+    historica = tmp_path / "historico" / ".skyclaw_backups"
+    _journal_con_transaccion(historica, commit=False)
+    assert cutover_admission.evaluar_admision().admissible is True, "precondición: sin declarar no se ve"
+
+    cutover_admission.declarar_raices_legadas((historica,))
+
+    admision = cutover_admission.evaluar_admision()
+    assert admision.admissible is False
+    assert any(str(historica) in m for m in admision.inventario.bloqueos)
+
+
+def test_r7_declarar_no_pierde_raices_previas(tmp_path: pathlib.Path, estado_aislado: pathlib.Path) -> None:
+    from sky_claw.app.core import cutover_admission
+
+    uno, dos = tmp_path / "a" / ".skyclaw_backups", tmp_path / "b" / ".skyclaw_backups"
+    cutover_admission.declarar_raices_legadas((uno,))
+    cutover_admission.declarar_raices_legadas((dos,))
+    assert set(cutover_admission.leer_raices_declaradas()) == {uno.absolute(), dos.absolute()}
+
+
+@pytest.mark.parametrize(
+    "contenido",
+    [
+        "{no es json",
+        '{"version": 2, "raices": []}',
+        '{"version": 1, "raices": ["relativa/.skyclaw_backups"]}',
+        '{"version": 1, "raices": [], "extra": true}',
+        '{"version": 1, "raices": [3]}',
+    ],
+    ids=["json_roto", "version", "relativa", "campo_extra", "tipo"],
+)
+def test_r7_declaracion_invalida_bloquea(estado_aislado: pathlib.Path, contenido: str) -> None:
+    """Una declaración ilegible no se lee como «sin raíces extra»: fail-closed."""
+    from sky_claw.app.core import cutover_admission
+    from sky_claw.config import SystemPaths
+
+    archivo = SystemPaths.cutover_declaration_file()
+    archivo.parent.mkdir(parents=True, exist_ok=True)
+    archivo.write_text(contenido, encoding="utf-8")
+
+    admision = cutover_admission.evaluar_admision()
+    assert admision.admissible is False
+    assert any("d01_cutover.json" in m for m in admision.inventario.bloqueos)
+
+
+def test_r7_raices_declaradas_no_usan_solo_la_primera(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """REV-04: unir TODAS las raíces conocidas, no ``legacy_staging_roots()[0]``."""
+    from sky_claw.config import SystemPaths
+
+    conocidas = (tmp_path / "k1" / ".skyclaw_backups", tmp_path / "k2" / ".skyclaw_backups")
+    monkeypatch.setattr(SystemPaths, "legacy_staging_roots", classmethod(lambda cls, *, cwd=None: conocidas))
+    raices = SystemPaths.legacy_staging_roots_declaradas((tmp_path / "x",))
+    assert set(conocidas) <= set(raices)
+
+
+def test_r7_dedup_por_identidad_fisica(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un enlace a la misma raíz es la MISMA raíz: no se inventaría dos veces."""
+    from sky_claw.config import SystemPaths
+
+    real = tmp_path / "real" / ".skyclaw_backups"
+    real.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    raices = SystemPaths.legacy_staging_roots_declaradas((real, alias))
+    assert len([r for r in raices if r in (real, alias)]) == 1, raices
+
+
+# --- Backup: identidad estable y sin sobrescritura (C5) --------------------
+
+
+def test_r7_backup_nunca_sobrescribe_un_destino_ajeno(tmp_path: pathlib.Path) -> None:
+    """Si el destino ya existe con OTRO contenido, se rechaza en vez de pisarlo."""
+    uno, dos = _dos_raices_homonimas(tmp_path)
+    inventario = legacy_state.inventariar_estado_legado((uno,))
+    destino = tmp_path / "preservado"
+    (copia,) = legacy_state.preservar_estado_legado(inventario, destino)
+    ajeno = b"backup previo de otra corrida"
+    copia.write_bytes(ajeno)
+
+    with pytest.raises(legacy_state.DestinoDeBackupOcupadoError):
+        legacy_state.preservar_estado_legado(inventario, destino)
+    assert copia.read_bytes() == ajeno, "el backup previo fue sobrescrito"
+
+
+def test_r7_etiqueta_de_raiz_no_depende_del_orden(tmp_path: pathlib.Path) -> None:
+    """El destino sale de la identidad de la raíz, no de su posición en la lista."""
+    uno, dos = _dos_raices_homonimas(tmp_path)
+    destino_a, destino_b = tmp_path / "pa", tmp_path / "pb"
+    a = legacy_state.preservar_estado_legado(legacy_state.inventariar_estado_legado((uno, dos)), destino_a)
+    b = legacy_state.preservar_estado_legado(legacy_state.inventariar_estado_legado((dos, uno)), destino_b)
+
+    def _contenido(copias: tuple[pathlib.Path, ...], base: pathlib.Path) -> dict[pathlib.Path, list[str]]:
+        # Se compara RUTA -> CONTENIDO: con etiquetas por posición los nombres
+        # coinciden como conjunto pero el contenido queda cruzado entre raíces.
+        mapa = {}
+        for copia in copias:
+            conn = sqlite3.connect(copia)
+            try:
+                mapa[copia.relative_to(base)] = [f[0] for f in conn.execute("SELECT status FROM transactions")]
+            finally:
+                conn.close()
+        return mapa
+
+    assert _contenido(a, destino_a) == _contenido(b, destino_b)
+
+
+def test_r7_backups_concurrentes_tienen_un_solo_ganador(tmp_path: pathlib.Path) -> None:
+    """Dos preservaciones simultáneas al MISMO destino: una escribe, nadie pisa.
+
+    La reserva es ``O_CREAT | O_EXCL``. El segundo encuentra el destino ocupado
+    y, como el contenido aún no coincide o ya coincide, o rechaza o reconoce la
+    copia idéntica — nunca la reescribe.
+    """
+    import threading
+
+    uno, _ = _dos_raices_homonimas(tmp_path)
+    inventario = legacy_state.inventariar_estado_legado((uno,))
+    destino = tmp_path / "preservado"
+    barrera = threading.Barrier(2)
+    escritos: list[pathlib.Path] = []
+    rechazos: list[BaseException] = []
+    real = legacy_state._reservar_destino
+
+    def _reservar(ruta: pathlib.Path) -> None:
+        barrera.wait(timeout=10)
+        real(ruta)
+        escritos.append(ruta)
+
+    def _preservar() -> None:
+        try:
+            legacy_state.preservar_estado_legado(inventario, destino)
+        except legacy_state.DestinoDeBackupOcupadoError as exc:
+            rechazos.append(exc)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(legacy_state, "_reservar_destino", _reservar)
+        hilos = [threading.Thread(target=_preservar) for _ in range(2)]
+        for hilo in hilos:
+            hilo.start()
+        for hilo in hilos:
+            hilo.join(timeout=30)
+
+    assert len(escritos) == 1, f"más de un ganador reservó el destino: {escritos}"
+    assert len(rechazos) <= 1

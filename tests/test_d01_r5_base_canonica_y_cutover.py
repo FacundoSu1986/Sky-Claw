@@ -21,6 +21,7 @@ SIN cambiar la API: si esa prueba no falla con el mutante, el ancla no ancla nad
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import pathlib
@@ -36,6 +37,33 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.config import SystemPaths
 
 _RAIZ_REPO = str(pathlib.Path(__file__).resolve().parents[1])
+
+
+def _esperar_y_cosechar(procesos: list[subprocess.Popen[bytes]], *, plazo: float = 180.0) -> list[bytes]:
+    """Espera a TODOS los hijos y, pase lo que pase, no deja ninguno vivo.
+
+    Si B muere antes de escribir su señal, A espera para siempre: un
+    ``communicate(timeout=...)`` que lanza no lo termina, y una aserción fallida
+    sobre el primero dejaba al segundo corriendo. Acá cada hijo sobreviviente se
+    termina (con ``kill`` acotado de respaldo) y se cosecha en el ``finally``.
+    """
+    errores: list[bytes] = []
+    try:
+        for proceso in procesos:
+            _, err = proceso.communicate(timeout=plazo)
+            errores.append(err)
+    finally:
+        for proceso in procesos:
+            if proceso.poll() is None:
+                proceso.terminate()
+                try:
+                    proceso.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proceso.kill()
+                    proceso.wait(timeout=10)
+    for proceso, err in zip(procesos, errores, strict=True):
+        assert proceso.returncode == 0, err.decode(errors="replace")
+    return errores
 
 
 # ===========================================================================
@@ -248,9 +276,7 @@ def _correr_retencion(tmp_path: pathlib.Path, *, cwd_compartido: bool) -> tuple[
                 env=entorno,
             )
         )
-    for proceso in procesos:
-        _, err = proceso.communicate(timeout=180)
-        assert proceso.returncode == 0, err.decode(errors="replace")
+    _esperar_y_cosechar(procesos)
     return tuple(json.loads(s.read_text(encoding="utf-8")) for s in salidas)  # type: ignore[return-value]
 
 
@@ -334,8 +360,18 @@ from sky_claw.app.db.locks import DistributedLockManager
 salida = pathlib.Path(sys.argv[1])
 senal = pathlib.Path(sys.argv[2])
 rol = sys.argv[3]
-base = pathlib.Path(sys.argv[4])
 os.chdir(sys.argv[5])
+# R7: "@supervisor" y "@agente" resuelven la base con el WIRING PRODUCTIVO de
+# cada superficie (GUI vs agente LLM), DESPUÉS del chdir. Una ruta compartida
+# inyectada no prueba que las dos superficies elijan la misma autoridad.
+if sys.argv[4] == "@supervisor":
+    from sky_claw.app.orchestrator.supervisor import _base_de_coordinacion
+    base = _base_de_coordinacion()
+elif sys.argv[4] == "@agente":
+    from sky_claw.app_context import _LOCK_STAGING_DIR
+    base = pathlib.Path(os.fspath(_LOCK_STAGING_DIR))
+else:
+    base = pathlib.Path(sys.argv[4])
 
 async def main():
     base.mkdir(parents=True, exist_ok=True)
@@ -382,7 +418,12 @@ def _dos_procesos_sobre_base(tmp_path: pathlib.Path, resolver: str) -> list[dict
         cwd = tmp_path / f"cwd_{indice}"
         cwd.mkdir(exist_ok=True)
         # "relativa" es el defecto: cada proceso resuelve dentro de SU cwd.
-        base = tmp_path / "base_compartida" if resolver == "durable" else cwd / ".skyclaw_backups"
+        if resolver == "produccion":
+            base = "@supervisor" if rol == "A" else "@agente"
+        elif resolver == "durable":
+            base = tmp_path / "base_compartida"
+        else:
+            base = cwd / ".skyclaw_backups"
         salida = tmp_path / f"salida_{indice}.json"
         salidas.append(salida)
         procesos.append(
@@ -391,11 +432,10 @@ def _dos_procesos_sobre_base(tmp_path: pathlib.Path, resolver: str) -> list[dict
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 env=entorno,
+                cwd=str(cwd),
             )
         )
-    for proceso in procesos:
-        _, err = proceso.communicate(timeout=180)
-        assert proceso.returncode == 0, err.decode(errors="replace")
+    _esperar_y_cosechar(procesos)
     return [json.loads(s.read_text(encoding="utf-8")) for s in salidas]
 
 
@@ -403,6 +443,22 @@ def test_base_durable_impide_la_doble_entrada(tmp_path: pathlib.Path) -> None:
     primero, segundo = _dos_procesos_sobre_base(tmp_path, "durable")
     assert primero["entro"] is True
     assert segundo["entro"] is False, f"el segundo entró: {primero} / {segundo}"
+    assert segundo["error"] == "LockAcquisitionError"
+
+
+def test_wiring_productivo_gui_y_agente_comparten_autoridad_con_cwd_distinto(tmp_path: pathlib.Path) -> None:
+    """GUI (``SupervisorAgent``) y agente LLM (``AppContext``), CWD distinto: una autoridad.
+
+    Los dos procesos resuelven la base con el código PRODUCTIVO de su
+    superficie —no con una ruta inyectada— y sólo uno entra al recurso. Es la
+    propiedad de D-01 enunciada sobre el mecanismo: el lock cross-process sólo
+    excluye si TODOS los mutadores abren la MISMA base física.
+    """
+    primero, segundo = _dos_procesos_sobre_base(tmp_path, "produccion")
+    assert os.path.samefile(primero["base"], segundo["base"]), (primero, segundo)
+    assert pathlib.Path(primero["base"]).is_relative_to(tmp_path / "home"), primero
+    assert primero["entro"] is True
+    assert segundo["entro"] is False, f"el agente entró con la GUI dentro: {primero} / {segundo}"
     assert segundo["error"] == "LockAcquisitionError"
 
 
@@ -696,5 +752,225 @@ def _factory_que_no_debe_correr(*args: object, **kwargs: object) -> None:
     raise AssertionError("se construyeron componentes mutantes pese al bloqueo")
 
 
+# ===========================================================================
+# 7. R7 — readmisión, restauración cross-CWD (A5 / REV-03) y alcance del sweep
+# ===========================================================================
+
+
+def test_r7_primer_arranque_cierre_y_readmision(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guardrail 1: la autoridad NUEVA que crea el primer arranque no bloquea el segundo.
+
+    Se ejerce el ciclo real: admisión → construcción productiva de journal y
+    locks sobre ``lock_state_dir`` → TX confirmada y lease liberada → cierre →
+    admisión otra vez. Con una raíz legada sana presente en el ``cwd``.
+    """
+    from sky_claw.app.core.cutover_admission import evaluar_admision
+    from sky_claw.app.orchestrator.rollback_factory import create_rollback_components
+
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: tmp_path / "estado"))
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    _crear_base(cwd / ".skyclaw_backups" / "journal.db", confirmadas=1)
+
+    async def _primer_arranque() -> None:
+        componentes = create_rollback_components(SystemPaths.lock_state_dir(), snapshot_dir=tmp_path / "snaps")
+        await componentes.journal.open()
+        await componentes.lock_manager.initialize()
+        try:
+            tx = await componentes.journal.begin_transaction(description="primer arranque")
+            await componentes.journal.commit_transaction(tx)
+            await componentes.lock_manager.acquire_lock("load-order", "gui", ttl=30.0)
+            await componentes.lock_manager.release_lock("load-order", "gui")
+        finally:
+            await componentes.lock_manager.close()
+            await componentes.journal.close()
+
+    assert evaluar_admision().admissible is True, "primer arranque"
+    asyncio.run(_primer_arranque())
+    assert (SystemPaths.lock_state_dir() / "journal.db").is_file()
+    assert (SystemPaths.lock_state_dir() / "locks.db").is_file()
+    segunda = evaluar_admision()
+    assert segunda.admissible is True, f"la autoridad nueva bloqueó la readmisión: {segunda.inventario.bloqueos}"
+
+
+_GUION_RESTAURACION = """\
+import asyncio, hashlib, json, os, pathlib, sys
+sys.path.insert(0, {raiz!r})
+os.chdir(sys.argv[3])
+from sky_claw.app.db.journal import OperationType
+from sky_claw.app.orchestrator.rollback_factory import create_rollback_components
+from sky_claw.app.orchestrator.supervisor import _base_de_coordinacion, _base_de_snapshots
+
+salida = pathlib.Path(sys.argv[1])
+rol = sys.argv[2]
+objetivo = pathlib.Path(sys.argv[4])
+
+async def main():
+    comp = create_rollback_components(_base_de_coordinacion(), snapshot_dir=_base_de_snapshots())
+    await comp.journal.open()
+    await comp.snapshot_manager.initialize()
+    if rol == "A":
+        info = await comp.snapshot_manager.create_snapshot(objetivo)
+        tx = await comp.journal.begin_transaction(description="tx de A")
+        entrada = await comp.journal.begin_operation(
+            agent_id="A", operation_type=OperationType.FILE_MODIFY, target_path=str(objetivo),
+            transaction_id=tx, snapshot_path=str(info.snapshot_path), checksum=info.checksum,
+        )
+        await comp.journal.complete_operation(entrada)
+        objetivo.write_bytes(b"MUTADO POR A A MEDIAS")
+        salida.write_text(json.dumps({{
+            "entrada": entrada, "tx": tx, "snapshot_path": str(info.snapshot_path),
+            "base": str(_base_de_coordinacion()), "snapshots": str(_base_de_snapshots().resolve()),
+        }}), encoding="utf-8")
+        # Muerte ABRUPTA del proceso OS: sin finally, sin close, TX pendiente.
+        os._exit(0)
+    datos_a = json.loads(pathlib.Path(sys.argv[5]).read_text(encoding="utf-8"))
+    resultado = await comp.rollback_manager.undo_operation(datos_a["entrada"])
+    salida.write_text(json.dumps({{
+        "success": resultado.success, "restored": resultado.entries_restored, "errors": list(resultado.errors),
+        "sha": hashlib.sha256(objetivo.read_bytes()).hexdigest(),
+        "base": str(_base_de_coordinacion()), "snapshots": str(_base_de_snapshots().resolve()),
+    }}), encoding="utf-8")
+    await comp.journal.close()
+
+asyncio.run(main())
+"""
+
+
+def test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido(tmp_path: pathlib.Path) -> None:
+    """A5 / REV-03: separar ``snapshots/`` por CWD NO impide el rollback cross-CWD.
+
+    A (cwd_a) toma snapshot, registra la operación en el journal COMPARTIDO,
+    muta el archivo y MUERE abruptamente (``os._exit``, no una excepción). B
+    (cwd_b, otra raíz de snapshots) abre el mismo journal y deshace la entrada
+    de A: el archivo vuelve byte-exacto porque el journal guarda la ruta
+    ABSOLUTA del snapshot. El wiring es el productivo de ``supervisor.py``.
+    """
+    guion = tmp_path / "restauracion.py"
+    guion.write_text(_GUION_RESTAURACION.format(raiz=_RAIZ_REPO), encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    entorno = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "SKYCLAW_ISOLATED": "1"}
+    objetivo = tmp_path / "datos" / "Plugin.esp"
+    objetivo.parent.mkdir()
+    original = os.urandom(4096) + b"bytes originales"
+    objetivo.write_bytes(original)
+    salida_a, salida_b = tmp_path / "a.json", tmp_path / "b.json"
+    for rol, cwd, salida in (("A", tmp_path / "cwd_a", salida_a), ("B", tmp_path / "cwd_b", salida_b)):
+        cwd.mkdir()
+        proceso = subprocess.Popen(  # noqa: S603 - argv fijo
+            [sys.executable, str(guion), str(salida), rol, str(cwd), str(objetivo), str(salida_a)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=entorno,
+            cwd=str(cwd),
+        )
+        _esperar_y_cosechar([proceso])
+
+    a = json.loads(salida_a.read_text(encoding="utf-8"))
+    b = json.loads(salida_b.read_text(encoding="utf-8"))
+    assert os.path.samefile(a["base"], b["base"]), "A y B no compartieron journal"
+    assert a["snapshots"] != b["snapshots"], "precondición: raíces de snapshots distintas por CWD"
+    assert pathlib.Path(a["snapshot_path"]).is_relative_to(tmp_path / "cwd_a")
+    assert b["success"] is True and b["restored"] == 1, b
+    assert objetivo.read_bytes() == original, "la restauración cross-CWD no fue byte-exacta"
+    assert b["sha"] == hashlib.sha256(original).hexdigest()
+
+
+def test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-A (alcance verificado): con journal compartido, el ``open()`` de otro
+    proceso NO barre una TX PENDING de menos de 24 h.
+
+    El sweep es por antigüedad pura: una TX VIVA de más de 24 h SÍ sería
+    terminalizada por el arranque de cualquier otra instancia. Ese límite está
+    documentado (``docs/operations/d01_cutover_base_de_coordinacion.md`` §8) y
+    adjudicado como condición del gate NGIO; este test fija la mitad que sí se
+    garantiza para que un cambio del umbral no pase en silencio.
+    """
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: tmp_path / "estado"))
+    base = SystemPaths.lock_state_dir()
+    base.mkdir(parents=True)
+
+    async def _escenario() -> str:
+        a = OperationJournal(db_path=base / "journal.db")
+        await a.open()
+        try:
+            tx = await a.begin_transaction(description="TX viva de A")
+            b = OperationJournal(db_path=base / "journal.db")
+            await b.open()  # dispara sweep_stale_pending
+            await b.close()
+        finally:
+            await a.close()
+        conn = sqlite3.connect(base / "journal.db")
+        try:
+            return conn.execute("SELECT status FROM transactions WHERE transaction_id = ?", (tx,)).fetchone()[0]
+        finally:
+            conn.close()
+
+    assert asyncio.run(_escenario()) == "pending"
+
+
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+# ===========================================================================
+# 8. R7 — censo ENUMERADO de quién construye coordinación (journal / locks)
+# ===========================================================================
+
+#: Todo sitio productivo que construye un ``DistributedLockManager``, un
+#: ``OperationJournal`` o la factory de rollback, con la base que usa. Igualdad
+#: literal: un constructor nuevo (p. ej. una superficie que llega con un merge de
+#: main) rompe el test hasta que se decide sobre qué autoridad opera. Es la
+#: receta de AGENTS.md: el lock cross-process sólo excluye si TODOS los
+#: mutadores abren la MISMA base, y eso se enumera, no se muestrea.
+_CONSTRUCTORES_DE_COORDINACION: dict[str, tuple[int, str]] = {
+    # base genérica: recibe la base del llamador (supervisor → lock_state_dir).
+    "sky_claw/app/orchestrator/rollback_factory.py": (2, "parametro"),
+    "sky_claw/app/orchestrator/supervisor.py": (1, "lock_state_dir"),
+    # ToolsInstaller, LOOT del agente y journal del agente: `_LOCK_STAGING_DIR`.
+    "sky_claw/app_context.py": (3, "lock_state_dir"),
+    # Dominios propios, ya durables por usuario y separados a propósito.
+    "sky_claw/local/native_parallax/output_writer.py": (1, "runtime_state_dir/salida"),
+    "sky_claw/local/tools/dyndolod_workspace.py": (1, "runtime_state_dir/etapa9"),
+}
+_CLASES_DE_COORDINACION = {"DistributedLockManager", "OperationJournal", "create_rollback_components"}
+
+
+def _contar_constructores() -> dict[str, int]:
+    import ast
+
+    raiz = pathlib.Path(_RAIZ_REPO)
+    conteo: dict[str, int] = {}
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+        n = 0
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Call):
+                f = nodo.func
+                nombre = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
+                n += nombre in _CLASES_DE_COORDINACION
+        if n:
+            conteo[archivo.relative_to(raiz).as_posix()] = n
+    return conteo
+
+
+def test_r7_censo_de_constructores_de_coordinacion_congelado() -> None:
+    esperado = {modulo: cantidad for modulo, (cantidad, _) in _CONSTRUCTORES_DE_COORDINACION.items()}
+    assert _contar_constructores() == esperado
+
+
+def test_r7_el_agente_y_el_supervisor_resuelven_la_misma_base(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Las dos entradas de ``lock_state_dir`` del censo resuelven al MISMO lugar."""
+    from sky_claw import app_context
+    from sky_claw.app.orchestrator import supervisor
+
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: tmp_path / "estado"))
+    monkeypatch.chdir(tmp_path)
+    assert pathlib.Path(os.fspath(app_context._LOCK_STAGING_DIR)) == supervisor._base_de_coordinacion()
+    assert supervisor._base_de_coordinacion() == SystemPaths.lock_state_dir()

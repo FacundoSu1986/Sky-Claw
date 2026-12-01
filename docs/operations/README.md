@@ -34,6 +34,9 @@
 - [Runbook P7: provisionar un Golden Master](p7_golden_master_runbook.md) — provisionamiento
   Stock → Generation → Clone, con guía operativa (§12); **certificado** el 2026-11-28
   (`GOLDEN_MASTER_CERTIFIED`). Cada mutación exige aprobación explícita del propietario.
+- [Cutover en frío de la base de coordinación (D-01)](d01_cutover_base_de_coordinacion.md) —
+  procedimiento **propuesto**, no ejecutado: inventario de solo lectura, declaración de raíces,
+  backup consistente y límites (binarios viejos, sweep por antigüedad).
 - [Deployment y preflight](../../DEPLOYMENT.md)
 
 ## Regla operativa

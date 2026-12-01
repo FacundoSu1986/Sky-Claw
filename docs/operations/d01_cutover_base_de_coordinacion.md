@@ -16,8 +16,9 @@ falsa sensación de seguridad.
 | Garantiza el PROGRAMA | Exige el OPERADOR |
 |---|---|
 | Inventaría las raíces legadas **conocidas** y clasifica cada base | Cerrar toda instancia y **demostrar terminalidad** |
-| **Bloquea** si puede leer el estado y encuentra trabajo en vuelo: TX abiertas en `transactions`/`journal_entries`, o leases con vencimiento futuro | No relanzar el binario viejo con operaciones inciertas |
-| **Bloquea también cuando NO puede leer**: tabla del esquema ausente, error de consulta o base ilegible ⇒ `ILEGIBLE`, que no es admisible | — |
+| **Bloquea** si puede leer el estado y encuentra trabajo en vuelo: TX abiertas en `transactions`/`journal_entries`, handoffs activos en `deployment_handoffs`, receipts `unresolved` en `stale_pending_sweep_receipts`, o leases con vencimiento futuro | No relanzar el binario viejo con operaciones inciertas |
+| **Bloquea también cuando NO puede leer**: tabla del esquema ausente, error de consulta, dato fuera de contrato (`NULL`/no finito), base que cambió durante la lectura o base ilegible ⇒ `ILEGIBLE`; raíz que no se puede examinar ⇒ error de inventario. Ninguno es admisible | — |
+| Inventaría en **cada** arranque las raíces declaradas en `d01_cutover.json` | **Declarar** toda raíz desde la que se lanzó el binario viejo (§2) |
 | Backup consistente **a pedido explícito** (API de SQLite) | Conservar ese backup fuera de la máquina |
 | No borra, mueve, renombra, adopta ni fusiona estado legado | Decidir qué hacer con el journal histórico |
 | — | **No** puede excluir a un binario viejo no cooperante (§4) |
@@ -30,12 +31,18 @@ falsa sensación de seguridad.
 > inventario ciego. Desde R6 las dos primeras filas se sostienen con tests que
 > construyen las bases con los constructores del producto.
 >
-> **Lo que sigue sin garantizarse:** que la retención de snapshots respete el
-> material de una TX abierta. `cleanup_old_snapshots` borra por antigüedad y no
-> consulta el journal; con `days_old=0` elimina la copia de la que depende un
-> rollback (medido: `deleted_count=2`). El test correspondiente está en
-> `xfail(strict=True)`. Mientras siga así, la conservación del material de rollback
-> es responsabilidad del **operador**.
+> **Lo que sigue sin garantizarse (REV-03, adjudicado en R7):** que la retención de
+> snapshots respete el material de una TX abierta. `cleanup_old_snapshots` borra por
+> antigüedad y no consulta el journal; con `days_old=0` elimina la copia de la que
+> depende un rollback (medido: `deleted_count=2`, `xfail(strict=True)`). **Es
+> preexistente y D-01 no lo amplía:** `snapshots/` no se movió (sigue por `cwd`), los
+> llamadores productivos usan `days_old=30` (`maintenance_daemon`, default de
+> `sync_engine`), mayor que el umbral de 24 h del sweep, y el rollback cross-CWD desde
+> el journal compartido restaura byte-exacto porque el journal guarda la ruta
+> ABSOLUTA del snapshot (`test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido`,
+> con muerte abrupta del proceso A). Queda abierto como deuda de retención; la
+> conservación del material de rollback ante una retención manual agresiva o la
+> política de tamaño (`_enforce_size_limit`) sigue siendo responsabilidad del **operador**.
 
 > **Límite duro, medido:** el lock nuevo **no excluye** a un binario viejo. Ambos
 > adquieren `load-order` porque abren bases distintas
@@ -51,7 +58,13 @@ falsa sensación de seguridad.
 2. **Terminalidad demostrada**, no supuesta: no queda ningún proceso del árbol con
    la base abierta.
 3. El operador conoce **desde qué `cwd`** se lanzaba el binario, porque de eso
-   depende dónde quedó `.skyclaw_backups/`.
+   depende dónde quedó `.skyclaw_backups/`. **Que el inventario no encuentre estado
+   en las raíces conocidas NO prueba que la instalación sea nueva**: sólo que esas
+   raíces están vacías. Esta precondición la verifica el operador, no el programa.
+5. **Ninguna raíz legada está bajo un incidente abierto.** En particular,
+   `E:\Skyclaw_Main_Sync\.skyclaw_backups` está en `IMPACT_UNKNOWN` (incidente F0):
+   no se inventaría, respalda ni corta sobre ella hasta que el propietario cierre ese
+   incidente con su propia autorización.
 4. Espacio libre para el backup (≈ tamaño del estado legado).
 
 **Si cualquiera no se puede verificar ⇒ HOLD.** No se muta nada.
@@ -60,11 +73,34 @@ falsa sensación de seguridad.
 
 ## 2. Inventario (sólo lectura)
 
+**Primero declarar TODA raíz histórica.** `SystemPaths.legacy_staging_roots()` sólo
+deriva la del `cwd` actual: una TX pendiente en `.skyclaw_backups/` de otro directorio
+de lanzamiento quedaría fuera y el inventario diría `admisible`. Cada directorio desde
+el que se lanzó el binario viejo se declara una vez; la declaración persiste en
+`~/.sky_claw/state/d01_cutover.json` y la admisión del arranque la inventaría siempre:
+
+```python
+from pathlib import Path
+from sky_claw.app.core.cutover_admission import declarar_raices_legadas
+
+declarar_raices_legadas((
+    Path(r"<directorio_de_lanzamiento_1>") / ".skyclaw_backups",
+    Path(r"<directorio_de_lanzamiento_2>") / ".skyclaw_backups",
+))
+```
+
+Esquema cerrado v1 (`{"version": 1, "raices": [rutas absolutas]}`): un archivo
+ilegible, con otra versión, rutas relativas o claves de más **bloquea** el arranque;
+no se lee como «sin raíces». Declarar une con lo existente: nunca borra una raíz.
+
 ```python
 from sky_claw.config import SystemPaths
+from sky_claw.app.core.cutover_admission import leer_raices_declaradas
 from sky_claw.app.core.legacy_state import inventariar_estado_legado
 
-inventario = inventariar_estado_legado(SystemPaths.legacy_staging_roots())
+inventario = inventariar_estado_legado(
+    SystemPaths.legacy_staging_roots_declaradas(leer_raices_declaradas())
+)
 for raiz in inventario.raices:
     print(raiz.raiz, "existe" if raiz.existe else "ausente")
     for base in raiz.bases:
@@ -85,10 +121,15 @@ Vocabulario cerrado de estado y qué significa para el cutover:
 | `ILEGIBLE` | existe y no se puede leer como SQLite | **NO → HOLD** |
 | `SIN_PERMISO` | existe y no se puede abrir | **NO → HOLD** |
 
-**El inventario no modifica nada:** abre en `mode=ro` (no crea archivos), no toca
-`mtime` ni tamaño, y no genera `-wal`/`-shm` en el origen. Está anclado por
-`test_el_inventario_no_modifica_el_estado_legado` y
-`test_inventario_no_crea_la_base_que_no_existe`.
+**El inventario no modifica el contenido:** abre por URI canónica en sólo lectura
+(nunca crea la base), no toca `mtime` ni tamaño de las bases y lee todas las tablas
+en una sola transacción de lectura. Sin `-wal` usa `immutable=1` y no deja rastro;
+si la firma del archivo cambia durante la lectura, la base se declara `ILEGIBLE`.
+**Con `-wal` presente** abre en `mode=ro`, y SQLite **puede crear `-shm`** (y,
+con el directorio escribible, `-wal`) en el origen: es un efecto colateral aceptado
+para no leer un estado viejo, no una garantía de «cero rastro». Anclado por
+`test_el_inventario_no_modifica_el_estado_legado`,
+`test_inventario_no_crea_la_base_que_no_existe` y los `test_r7_*` del inventario.
 
 > **Si el inventario no es admisible: HOLD antes de mutar.** No se "repara" el
 > estado ilegible, no se convierte `PENDIENTE` en `rolled_back` por antigüedad, no
@@ -116,6 +157,18 @@ conexión, con una lectura consistente, sin exigir que el origen esté cerrado.
 
 Anclado por `test_backup_consistente_preserva_datos_confirmados_en_wal`
 (precondición verificada: hay contenido en el `-wal`; el backup recupera la fila).
+
+**Sólo se copian `locks.db` y `journal.db`. `snapshots/` NO entra en el backup.**
+Si el operador necesita ese material fuera de la máquina, copia
+`.skyclaw_backups/snapshots/` en un paso aparte y comprueba que la cantidad de
+archivos y bytes coincide con `snapshots` y `snapshots_bytes` del inventario.
+
+**Nunca sobrescribe.** Cada raíz va a `<destino>/<nombre>__<huella de su ruta>/`
+(estable entre corridas y entre órdenes del inventario). El destino se reserva con
+`O_CREAT | O_EXCL`; si ya existe con otro contenido, se rechaza
+(`DestinoDeBackupOcupadoError`); si existe con el mismo contenido lógico, se
+reconoce como la misma copia. Cada backup se valida con `integrity_check` y con la
+huella lógica del origen.
 
 **Bases `ILEGIBLE`/`SIN_PERMISO` NO se copian:** un backup de lo que no se pudo
 leer parece prueba y no lo es (`test_preservar_no_copia_bases_ilegibles`).
@@ -186,9 +239,14 @@ inciertas.
 
 ## 7. Rollback del propio cutover
 
-El cambio **no destruye** nada, así que revertir el binario devuelve el sistema a
-su estado anterior sin pérdida: el estado legado nunca se movió. Lo que queda es
-un `locks.db`/`journal.db` nuevos en la base durable, sin operaciones activas.
+El cambio **no destruye** estado legado: nunca se movió. **Pero revertir el binario
+sólo devuelve el sistema a su estado anterior si la versión nueva no completó
+trabajo.** Si la versión nueva registró operaciones, su journal durable contiene
+registros que el journal legado no recibe, y el binario viejo no los verá: hay que
+pasar primero por la reconciliación de §6. Además, ejecutar un binario viejo después
+de activar la autoridad nueva **reabre D-01** (vuelve a abrir bases relativas al
+`cwd`). Distinguir el rollback de **código** (revert del commit) del rollback
+**operacional** (volver a lanzar el binario viejo), que requiere autorización.
 
 ---
 
@@ -198,7 +256,17 @@ un `locks.db`/`journal.db` nuevos en la base durable, sin operaciones activas.
   (`SystemPaths.legacy_staging_roots()`). Si el operador lanzó el binario desde
   un directorio que ya no existe, esa raíz no aparece.
 - **No** migra el journal histórico ni fusiona IDs ni copia leases.
-- **No** convierte `PENDIENTE` en terminal por antigüedad.
+- **No** convierte `PENDIENTE` en terminal por antigüedad **en el estado legado**.
+- **Límite del journal compartido (R-A, adjudicado en R7):** el arranque de
+  cualquier instancia corre `sweep_stale_pending` sobre el journal **compartido** y
+  pasa a `rolled_back` (con receipt `unresolved`) toda TX `pending` con más de 24 h,
+  **sin comprobar si su dueño sigue vivo**. Antes de D-01 esto sólo alcanzaba a
+  procesos del mismo `cwd`; ahora alcanza a todos. Una TX de menos de 24 h no se toca
+  (`test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente`). Exige una
+  instancia con una TX abierta más de 24 h (las aprobaciones HITL tienen timeout);
+  la mitigación —titular o lease en la TX— cambia el esquema del journal y queda
+  fuera de D-01. Es condición del gate de liberación de NGIO B4, que trata la misma
+  clase (lease que vence sin cierre del titular).
 - **No** verifica permisos de escritura de la base durable (fuera de alcance de
   D-01; un fallo ahí se manifiesta como error de arranque, no como pérdida).
 - **No** certifica Windows: no se ejecutó en un rig Windows/MO2 real.
@@ -208,10 +276,12 @@ un `locks.db`/`journal.db` nuevos en la base durable, sin operaciones activas.
 ## 9. Checklist de una página
 
 ```
+[ ] 0. Toda raíz histórica declarada (declarar_raices_legadas); ninguna bajo IMPACT_UNKNOWN
 [ ] 1. Todas las instancias cerradas; terminalidad DEMOSTRADA
 [ ] 2. inventariar_estado_legado() -> admisible == True
         (si PENDIENTE / ILEGIBLE / SIN_PERMISO -> HOLD, escalar)
 [ ] 3. preservar_estado_legado() -> backup verificado, conservado fuera de la máquina
+        (+ snapshots/ copiados aparte si se necesitan; cantidad y bytes cotejados)
 [ ] 4. Un binario VIEJO no puede volver a arrancar mientras corre el nuevo
 [ ] 5. Arranque de la versión nueva -> no lanza CutoverNoAdmisibleError
 [ ] 6. Base nueva poblada en ~/.sky_claw/state/locks/

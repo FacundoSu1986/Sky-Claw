@@ -119,6 +119,24 @@ def _parse_toml_de_config_a_plano(texto: str) -> dict[str, Any]:
     return {**extraido, **file_data}
 
 
+def _identidad_fisica(ruta: pathlib.Path) -> object:
+    """Clave de deduplicación de una raíz: el archivo físico si existe.
+
+    ``(st_dev, st_ino)`` identifica la misma raíz aunque se nombre por un enlace,
+    un junction o con otra capitalización en Windows. Si no existe (o no se
+    puede examinar), se usa la ruta resuelta y normalizada: dedup conservador,
+    nunca une dos raíces distintas que existen.
+    """
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        try:
+            return os.path.normcase(str(ruta.resolve()))
+        except OSError:
+            return os.path.normcase(str(ruta.absolute()))
+    return (st.st_dev, st.st_ino)
+
+
 class SystemPaths:
     """Dynamic path resolution for Windows and WSL2 environments."""
 
@@ -201,6 +219,16 @@ class SystemPaths:
         return cls.runtime_state_dir() / "locks"
 
     @classmethod
+    def cutover_declaration_file(cls) -> pathlib.Path:
+        """Declaración PERSISTIDA de raíces legadas del cutover D-01 (``d01_cutover.json``).
+
+        Vive en :meth:`runtime_state_dir` —no relativa al ``cwd``— para que una
+        raíz declarada una vez entre en TODA admisión posterior, sin depender de
+        desde dónde se lance el binario. La escribe y la lee
+        ``sky_claw.app.core.cutover_admission``; este método sólo fija dónde.
+        """
+        return cls.runtime_state_dir() / "d01_cutover.json"
+
     @classmethod
     def legacy_staging_roots_declaradas(cls, adicionales: tuple[pathlib.Path, ...] = ()) -> tuple[pathlib.Path, ...]:
         """Raíces legadas CONOCIDAS: la del ``cwd`` más las que declare el operador.
@@ -215,19 +243,18 @@ class SystemPaths:
         orden, con la del ``cwd`` primero para que el inventario sea reproducible.
         Una ruta relativa se resuelve contra el ``cwd`` actual.
         """
-        raices: list[pathlib.Path] = [cls.legacy_staging_roots()[0]]
+        # R7/REV-04: TODAS las raíces conocidas, no sólo la primera: si mañana
+        # ``legacy_staging_roots`` devuelve más de una, un ``[0]`` las perdería.
+        raices: list[pathlib.Path] = list(cls.legacy_staging_roots())
         for extra in adicionales:
             candidata = pathlib.Path(extra)
             if not candidata.is_absolute():
                 candidata = pathlib.Path.cwd() / candidata
             raices.append(candidata)
-        vistas: set[pathlib.Path] = set()
+        vistas: set[object] = set()
         unicas: list[pathlib.Path] = []
         for raiz in raices:
-            try:
-                clave = raiz.resolve()
-            except OSError:  # pragma: no cover - ruta inaccesible
-                clave = raiz
+            clave = _identidad_fisica(raiz)
             if clave in vistas:
                 continue
             vistas.add(clave)

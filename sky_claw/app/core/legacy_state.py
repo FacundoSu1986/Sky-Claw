@@ -44,14 +44,20 @@ Sólo ``OK``/``AUSENTE`` permiten avanzar. El resto ⇒ HOLD (no mutar).
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import math
+import os
 import pathlib
 import sqlite3
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Final
 
+from sky_claw.app.db.handoffs import HANDOFF_STATES_ACTIVOS, HandoffState, SweepReceiptState
 from sky_claw.app.db.journal import OperationStatus, TransactionStatus
+from sky_claw.app.security.links import tamano_de_arbol_propio
 
 logger = logging.getLogger(__name__)
 
@@ -78,15 +84,43 @@ _TX_CERRADAS: Final[frozenset[str]] = frozenset(
 )
 
 #: Estados CERRADOS de una entrada de journal, derivados de ``OperationStatus``.
-#: ``started`` y ``completed`` NO son desenlaces: un ``started`` sobreviviente es
-#: una operación que se interrumpió. Un valor desconocido también cuenta abierto.
-_ENTRADAS_CERRADAS: Final[frozenset[str]] = frozenset({OperationStatus.FAILED.value, OperationStatus.ROLLED_BACK.value})
+#: Sólo ``started`` es trabajo en vuelo: un ``started`` sobreviviente es una
+#: operación que se interrumpió. ``completed`` ES un desenlace (R7: R6 lo omitía
+#: y cada TX confirmada con entradas completas quedaba en HOLD perpetuo). Se
+#: deriva por diferencia para que un estado NUEVO del enum cuente como abierto
+#: hasta que alguien decida lo contrario. Un valor desconocido también.
+_ENTRADAS_ABIERTAS: Final[frozenset[str]] = frozenset({OperationStatus.STARTED.value})
+_ENTRADAS_CERRADAS: Final[frozenset[str]] = frozenset(s.value for s in OperationStatus) - _ENTRADAS_ABIERTAS
 
-#: Tablas del journal productivo y la columna que porta el estado en cada una.
-#: ESTA lista es el contrato con ``sky_claw/app/db/journal.py``: si una tabla
-#: declarada acá no existe en la base inspeccionada, el inventario NO puede
-#: afirmar que no hay trabajo pendiente y la marca ILEGIBLE.
-_TABLAS_JOURNAL: Final[tuple[str, ...]] = ("transactions", "journal_entries")
+#: Handoffs de deployment: los estados ACTIVOS reclaman un artifact físico y son
+#: evidencia viva (``HANDOFF_STATES_ACTIVOS``, contrato de ``handoffs.py``). Se
+#: declaran cerrados sólo los TERMINALES del enum; un estado desconocido cuenta
+#: abierto.
+_HANDOFFS_CERRADOS: Final[frozenset[str]] = frozenset(s.value for s in HandoffState) - frozenset(
+    s.value for s in HANDOFF_STATES_ACTIVOS
+)
+
+#: Receipts de stale sweep: ``unresolved`` es evidencia de una corrida
+#: interrumpida que el reconciler todavía no adjudicó. Los otros tres estados
+#: son resoluciones durables.
+_RECEIPTS_CERRADOS: Final[frozenset[str]] = frozenset(s.value for s in SweepReceiptState) - {
+    SweepReceiptState.UNRESOLVED.value
+}
+
+#: Tablas del journal productivo que portan estado, con su columna y los
+#: valores CERRADOS. ESTA tabla es el contrato con ``journal.py`` y
+#: ``handoffs.py``: si una tabla declarada acá no existe en la base
+#: inspeccionada, el inventario NO puede afirmar que no hay trabajo pendiente y
+#: la marca ILEGIBLE. Las auxiliares (handoffs y receipts) se crean en cada
+#: ``OperationJournal.open()`` desde #493, así que el binario anterior a D-01
+#: siempre las tiene: su ausencia es un esquema desconocido, no «cero».
+_CONTRATO_JOURNAL: Final[dict[str, tuple[str, frozenset[str]]]] = {
+    "transactions": ("status", _TX_CERRADAS),
+    "journal_entries": ("status", _ENTRADAS_CERRADAS),
+    "deployment_handoffs": ("state", _HANDOFFS_CERRADOS),
+    "stale_pending_sweep_receipts": ("state", _RECEIPTS_CERRADOS),
+}
+_TABLAS_JOURNAL: Final[tuple[str, ...]] = tuple(_CONTRATO_JOURNAL)
 
 #: Tabla de ``locks.db`` y su columna de vencimiento. ``resource_locks`` es un
 #: lease: una fila con ``expires_at`` en el pasado es residuo histórico, no un
@@ -165,27 +199,71 @@ class InventarioLegado:
         return any(r.existe for r in self.raices)
 
 
+def _uri_solo_lectura(ruta: pathlib.Path, *, inmutable: bool) -> str:
+    """URI SQLite canónica de *ruta* (R7 / H3).
+
+    Interpolar la ruta cruda en ``file:{ruta}?mode=ro`` la corta en el primer
+    ``?`` o ``#`` y decodifica ``%xx``: con un directorio llamado ``a#b`` SQLite
+    intenta abrir ``a`` —otra base, o ninguna— y el veredicto deja de hablar del
+    archivo real. Se escapa toda la ruta salvo ``/`` y ``:`` (letra de unidad).
+    Forma resultante: POSIX ``file:///a/b``, Windows ``file:///C:/a/b`` y UNC
+    ``file:////srv/share/b`` (autoridad vacía; la ruta conserva el ``//``).
+    """
+    absoluta = ruta.absolute().as_posix()
+    if not absoluta.startswith("/"):
+        absoluta = "/" + absoluta
+    consulta = "mode=ro&immutable=1" if inmutable else "mode=ro"
+    return "file://" + urllib.parse.quote(absoluta, safe="/:") + "?" + consulta
+
+
 def _abrir_solo_lectura(ruta: pathlib.Path) -> sqlite3.Connection:
     """Abre una base existente para LEER, sin modificar su contenido.
 
     Hay dos modos, y la elección no es cosmética:
 
     - **``immutable=1``** cuando NO hay ``-wal`` al lado. No crea ``-shm`` ni
-      toca nada: es la única forma de cumplir de verdad "no deja rastro en el
-      directorio del operador". Medido: ``mode=ro`` deja un ``-shm`` de 32 KiB.
+      toca nada. A cambio, SQLite asume que nadie escribe: por eso
+      :func:`inspeccionar_base` compara la firma del archivo antes y después y
+      declara ILEGIBLE si cambió (no elimina la carrera TOCTOU; la detecta
+      cuando deja rastro, y el cutover en frío es la precondición real).
     - **``mode=ro``** cuando SÍ hay ``-wal``. ``immutable=1`` **ignora el WAL**
       por contrato, así que leería un estado viejo y podría contar menos trabajo
       pendiente del que hay: sería reintroducir el fail-open de REV-01 por otra
-      puerta. Acá la corrección manda sobre la prolijidad, y se acepta el
-      ``-shm`` que SQLite cree para poder leer el WAL.
+      puerta. Con ``mode=ro`` SQLite PUEDE crear ``-shm`` (y, si el directorio es
+      escribible, también ``-wal``) en el origen: es un efecto colateral
+      aceptado y documentado, no una garantía de «cero rastro».
 
     ``mode=ro`` es deliberado en ambos casos: con el modo por defecto, abrir una
     ruta inexistente la CREARÍA, y este módulo no debe crear estado.
     """
     wal = ruta.with_name(ruta.name + "-wal")
-    if wal.exists():
-        return sqlite3.connect(f"file:{ruta}?mode=ro", uri=True)
-    return sqlite3.connect(f"file:{ruta}?mode=ro&immutable=1", uri=True)
+    return sqlite3.connect(_uri_solo_lectura(ruta, inmutable=not _presente(wal)), uri=True)
+
+
+def _presente(ruta: pathlib.Path) -> bool:
+    """¿Hay algo en *ruta*? Sólo «no existe» cuenta como ausencia.
+
+    ``Path.exists()`` devuelve ``False`` ante CUALQUIER ``OSError`` (Python
+    3.14 incluye ``PermissionError``): una raíz bajo un directorio sin permiso
+    de búsqueda se leía como «no hay estado legado» y la admisión la aceptaba.
+    Acá un error distinto de inexistencia se PROPAGA y el llamador lo convierte
+    en bloqueo.
+    """
+    try:
+        os.stat(ruta)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _firma(ruta: pathlib.Path) -> tuple[tuple[int, int, int] | None, bool]:
+    """(tamaño, mtime_ns, inodo) de la base y presencia de su ``-wal``."""
+    try:
+        st = os.stat(ruta)
+        base: tuple[int, int, int] | None = (st.st_size, st.st_mtime_ns, st.st_ino)
+    except FileNotFoundError:
+        base = None
+    return base, _presente(ruta.with_name(ruta.name + "-wal"))
 
 
 class _TablaAusenteError(Exception):
@@ -196,26 +274,46 @@ class _TablaAusenteError(Exception):
     """
 
 
+class _DatoInvalidoError(Exception):
+    """Una fila tiene un valor que el contrato no admite (NULL, no finito, texto).
+
+    No se interpreta: un vencimiento ``NULL`` o ``NaN`` no es «vencida» ni
+    «viva», es una base que no se puede afirmar. ILEGIBLE.
+    """
+
+
 def _tablas_de(conn: sqlite3.Connection) -> frozenset[str]:
     """Nombres de las tablas presentes en la base."""
     cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
     return frozenset(fila[0] for fila in cursor.fetchall())
 
 
-def _contar_abiertas(conn: sqlite3.Connection, tabla: str, cerradas: frozenset[str]) -> int:
-    """Filas cuyo ``status`` no está entre los CERRADOS. SQL literal.
+def _contar_abiertas(conn: sqlite3.Connection, tabla: str) -> int:
+    """Filas cuyo estado no está entre los CERRADOS del contrato. SQL literal.
 
-    Un estado que no se reconoce cuenta como abierto: es la lectura
-    fail-closed. El nombre de la tabla lo elige este módulo desde
-    ``_TABLAS_JOURNAL`` (constantes literales), nunca desde datos externos.
+    Se filtra en Python y no con ``NOT IN``: en SQL ``NULL NOT IN (...)`` es
+    NULL y la fila desaparece del conteo. Un ``NULL`` o un estado que no se
+    reconoce cuenta como abierto: es la lectura fail-closed. El nombre de la
+    tabla sale de ``_CONTRATO_JOURNAL`` (constantes), nunca de datos externos.
     """
-    if tabla == "transactions":
-        cursor = conn.execute("SELECT status FROM transactions")
-    elif tabla == "journal_entries":
-        cursor = conn.execute("SELECT status FROM journal_entries")
-    else:  # pragma: no cover - defensa contra un mapa mal editado
+    if tabla not in _CONTRATO_JOURNAL:  # pragma: no cover - defensa contra un mapa mal editado
         raise _TablaAusenteError(f"tabla no contemplada: {tabla}")
-    return sum(1 for (estado,) in cursor.fetchall() if str(estado) not in cerradas)
+    columna, cerradas = _CONTRATO_JOURNAL[tabla]
+    cursor = conn.execute(f"SELECT {columna} FROM {tabla}")  # noqa: S608 - identificadores constantes
+    return sum(1 for (estado,) in cursor.fetchall() if estado is None or str(estado) not in cerradas)
+
+
+def _vencimiento(valor: object) -> float:
+    """Convierte ``expires_at`` o lanza ``_DatoInvalidoError``. Nunca adivina."""
+    if valor is None or isinstance(valor, bool):
+        raise _DatoInvalidoError(f"resource_locks.expires_at inválido: {valor!r}")
+    try:
+        numero = float(valor)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise _DatoInvalidoError(f"resource_locks.expires_at inválido: {valor!r}") from exc
+    if not math.isfinite(numero):
+        raise _DatoInvalidoError(f"resource_locks.expires_at no finito: {valor!r}")
+    return numero
 
 
 def _contar_leases_vivas(conn: sqlite3.Connection, ahora: float) -> int:
@@ -223,10 +321,11 @@ def _contar_leases_vivas(conn: sqlite3.Connection, ahora: float) -> int:
 
     El reloj es el mismo que usa ``DistributedLockManager`` (``time.time()``),
     así que vencimiento acá y vencimiento allá coinciden. Una fila vieja NO
-    bloquea: es residuo, no un agente trabajando.
+    bloquea: es residuo, no un agente trabajando. Una lease vencida tampoco
+    demuestra que su titular haya muerto: sólo que ya no reclama el recurso.
     """
     cursor = conn.execute("SELECT expires_at FROM resource_locks")
-    return sum(1 for (vence,) in cursor.fetchall() if float(vence) > ahora)
+    return sum(1 for (vence,) in cursor.fetchall() if _vencimiento(vence) > ahora)
 
 
 #: Tablas que CADA base legada debe tener para que el inventario pueda afirmar
@@ -253,9 +352,7 @@ def _pendientes_de_la_base(conn: sqlite3.Connection, nombre: str, ahora: float) 
     if faltantes:
         raise _TablaAusenteError(f"faltan tablas del esquema conocido: {', '.join(faltantes)}")
     if nombre == _ARCHIVO_JOURNAL:
-        return _contar_abiertas(conn, "transactions", _TX_CERRADAS) + _contar_abiertas(
-            conn, "journal_entries", _ENTRADAS_CERRADAS
-        )
+        return sum(_contar_abiertas(conn, tabla) for tabla in _TABLAS_JOURNAL)
     return _contar_leases_vivas(conn, ahora)
 
 
@@ -277,67 +374,85 @@ def _indice_de_la_columna(cursor: sqlite3.Cursor) -> int | None:
 
 def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
     """Inspecciona UNA base sin modificarla. Nunca lanza: clasifica."""
-    if not ruta.exists():
-        return InformeDeBase(ruta=ruta, estado=ESTADO_AUSENTE)
+    try:
+        if not _presente(ruta):
+            return InformeDeBase(ruta=ruta, estado=ESTADO_AUSENTE)
+        firma_antes = _firma(ruta)
+    except PermissionError as exc:
+        return InformeDeBase(ruta=ruta, estado=ESTADO_SIN_PERMISO, detalle=str(exc))
+    except OSError as exc:
+        return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
     try:
         conn = _abrir_solo_lectura(ruta)
     except PermissionError as exc:
         return InformeDeBase(ruta=ruta, estado=ESTADO_SIN_PERMISO, detalle=str(exc))
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, OSError) as exc:
         return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
     try:
         try:
-            # Consulta trivial que fuerza a SQLite a leer el encabezado y el
-            # esquema: un archivo corrupto o que no es SQLite falla acá.
+            # Una sola transacción de lectura: todas las tablas se leen sobre la
+            # MISMA instantánea (con WAL, sin esto cada SELECT podría ver un
+            # commit distinto). La consulta trivial fuerza a SQLite a leer el
+            # encabezado: un archivo corrupto o que no es SQLite falla acá.
+            conn.execute("BEGIN")
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
         except sqlite3.DatabaseError as exc:
             return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
 
         try:
             no_terminales = _pendientes_de_la_base(conn, ruta.name, time.time())
-        except _TablaAusenteError as exc:
-            # Esquema desconocido ⇒ no se puede afirmar que no hay trabajo
-            # pendiente. Se declara ILEGIBLE, que NO es admisible: bloquear es
-            # la única respuesta honesta ante la incertidumbre (R6: los errores
-            # de consulta y los schemas desconocidos DEBEN bloquear).
+        except (_TablaAusenteError, _DatoInvalidoError) as exc:
+            # Esquema desconocido o dato fuera de contrato ⇒ no se puede afirmar
+            # que no hay trabajo pendiente. ILEGIBLE, que NO es admisible.
             return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
         except sqlite3.Error as exc:
             # Un error de consulta es incertidumbre, no un cero.
             return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
-
-        if no_terminales:
-            return InformeDeBase(
-                ruta=ruta,
-                estado=ESTADO_PENDIENTE,
-                detalle=f"{no_terminales} operación(es) no terminal(es)",
-                operaciones_no_terminales=no_terminales,
-            )
-        return InformeDeBase(ruta=ruta, estado=ESTADO_OK)
     finally:
         conn.close()
 
+    try:
+        firma_despues = _firma(ruta)
+    except OSError as exc:
+        return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
+    if firma_despues != firma_antes:
+        # Alguien escribió mientras se leía: lo leído no describe el estado
+        # actual. Un proceso legado vivo es exactamente lo que el cutover en
+        # frío excluye; acá se declara en vez de contarlo.
+        return InformeDeBase(
+            ruta=ruta,
+            estado=ESTADO_ILEGIBLE,
+            detalle="la base cambió durante el inventario (¿proceso legado vivo?)",
+        )
+    if no_terminales:
+        return InformeDeBase(
+            ruta=ruta,
+            estado=ESTADO_PENDIENTE,
+            detalle=f"{no_terminales} operación(es) no terminal(es)",
+            operaciones_no_terminales=no_terminales,
+        )
+    return InformeDeBase(ruta=ruta, estado=ESTADO_OK)
+
 
 def _medir_snapshots(directorio: pathlib.Path) -> tuple[int, int]:
-    """Cuenta archivos y bytes bajo ``snapshots/`` sin seguir enlaces externos."""
-    if not directorio.is_dir():
+    """Cuenta archivos y bytes bajo ``snapshots/`` SIN atravesar enlaces.
+
+    Usa la primitiva link-aware (``tamano_de_arbol_propio``): ``rglob`` entra a
+    un junction de Windows y contaría bytes ajenos como material de rollback.
+    Un error de recorrido se PROPAGA: el inventario lo registra y deja de ser
+    admisible (una raíz que cambia mientras se mide no está en frío).
+    """
+    if not _presente(directorio):
         return 0, 0
-    archivos = 0
-    total = 0
-    for entrada in directorio.rglob("*"):
-        try:
-            if entrada.is_file() and not entrada.is_symlink():
-                archivos += 1
-                total += entrada.stat().st_size
-        except OSError:
-            # Un archivo ilegible no invalida el inventario: se cuenta lo que sí
-            # se ve. El estado de las BASES es lo que decide el cutover.
-            continue
+    total, archivos = tamano_de_arbol_propio(directorio)
     return archivos, total
 
 
 def inventariar_raiz(raiz: pathlib.Path) -> InformeDeRaiz:
     """Inventaría una raíz legada conocida. Nunca lanza."""
-    if not raiz.exists():
+    # ``_presente`` propaga todo OSError que no sea inexistencia: el llamador
+    # lo registra como error y el inventario deja de ser admisible.
+    if not _presente(raiz):
         return InformeDeRaiz(raiz=raiz, existe=False)
 
     bases = tuple(inspeccionar_base(raiz / nombre) for nombre in (_ARCHIVO_LOCKS, _ARCHIVO_JOURNAL))
@@ -365,22 +480,102 @@ def inventariar_estado_legado(raices: tuple[pathlib.Path, ...]) -> InventarioLeg
     return InventarioLegado(raices=tuple(informes), errores=tuple(errores))
 
 
+class DestinoDeBackupOcupadoError(FileExistsError):
+    """El destino del backup ya existe con contenido distinto: no se pisa.
+
+    Un backup previo —de otra corrida, de otra raíz o de un proceso
+    concurrente— es evidencia. Sobrescribirlo deja al operador creyendo tener
+    dos copias cuando tiene una.
+    """
+
+
+def _etiqueta_de_raiz(raiz: pathlib.Path) -> str:
+    """Nombre estable del subdirectorio de backup de *raiz*.
+
+    Sale de la IDENTIDAD de la raíz (su ruta absoluta resuelta), no de su
+    posición en el inventario: con un sufijo por orden de aparición, invertir
+    la lista cruzaba el contenido de dos raíces homónimas entre corridas.
+    """
+    try:
+        clave = str(raiz.resolve())
+    except OSError:
+        clave = str(raiz.absolute())
+    huella = hashlib.sha256(os.path.normcase(clave).encode("utf-8")).hexdigest()[:12]
+    return f"{raiz.name}__{huella}"
+
+
+def _reservar_destino(destino: pathlib.Path) -> None:
+    """Reserva *destino* creándolo vacío con ``O_CREAT | O_EXCL`` (single-winner).
+
+    Es la única primitiva que no reemplaza: dos backups concurrentes no pueden
+    ganar ambos, y un archivo previo nunca se trunca. Lanza ``FileExistsError``.
+    """
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(destino, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(descriptor)
+
+
+def _huella_logica(conn: sqlite3.Connection) -> str:
+    """SHA-256 del volcado SQL: igualdad de CONTENIDO, no de bytes de página."""
+    digest = hashlib.sha256()
+    for linea in conn.iterdump():
+        digest.update(linea.encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _huella_de(ruta: pathlib.Path) -> str | None:
+    """Huella lógica de una base; ``None`` si no se puede leer completa."""
+    try:
+        conn = _abrir_solo_lectura(ruta)
+    except (sqlite3.Error, OSError):
+        return None
+    try:
+        return _huella_logica(conn)
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
 def _backup_consistente(origen: pathlib.Path, destino: pathlib.Path) -> None:
     """Copia una base con la API de backup de SQLite (consistente, no bytes).
 
-    Mantiene la conexión de origen abierta y deja que SQLite componga el
-    destino. No se toca el origen: sólo lectura.
+    1. Reserva el destino con ``O_EXCL``. Si ya existe y su contenido lógico es
+       IDÉNTICO al del origen, es la misma copia (re-ejecución idempotente) y no
+       se toca; si difiere —o está a medio escribir por otro proceso— se rechaza
+       con :class:`DestinoDeBackupOcupadoError`. Nunca se sobrescribe.
+    2. Compone el destino con ``Connection.backup`` desde una lectura consistente
+       del origen (sólo lectura).
+    3. Valida: ``integrity_check`` y huella lógica igual al origen. Si falla, se
+       elimina SÓLO el archivo que esta llamada reservó (``O_EXCL`` prueba que es
+       propio) y se lanza: un backup que no coincide parece prueba y no lo es.
     """
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    src = _abrir_solo_lectura(origen)
     try:
-        dst = sqlite3.connect(destino)
+        _reservar_destino(destino)
+    except FileExistsError as exc:
+        if _huella_de(destino) == _huella_de(origen) is not None:
+            return
+        raise DestinoDeBackupOcupadoError(f"el destino del backup ya existe y difiere del origen: {destino}") from exc
+
+    try:
+        src = _abrir_solo_lectura(origen)
         try:
-            src.backup(dst)
+            dst = sqlite3.connect(destino)
+            try:
+                src.backup(dst)
+                estado = dst.execute("PRAGMA integrity_check").fetchone()
+                if estado is None or estado[0] != "ok":
+                    raise sqlite3.DatabaseError(f"integrity_check del backup: {estado!r}")
+                if _huella_logica(dst) != _huella_logica(src):
+                    raise sqlite3.DatabaseError("el backup no coincide con el origen (huella lógica)")
+            finally:
+                dst.close()
         finally:
-            dst.close()
-    finally:
-        src.close()
+            src.close()
+    except BaseException:
+        destino.unlink(missing_ok=True)
+        raise
 
 
 def preservar_estado_legado(
@@ -398,25 +593,18 @@ def preservar_estado_legado(
       pudo leer produciría un backup que parece prueba y no lo es;
     - una base ``PENDIENTE`` SÍ se copia (es justamente la evidencia que hay
       que conservar) pero el llamador debe haber hecho el HOLD antes;
-    - nunca se borra ni se mueve el origen.
+    - **sólo bases**: ``snapshots/`` NO se copia (el inventario informa su
+      cantidad y bytes para que el operador los preserve aparte);
+    - nunca se borra ni se mueve el origen, y nunca se sobrescribe un destino.
     """
     copiadas: list[pathlib.Path] = []
-    # R6/REV-05: ``raiz.raiz.name`` NO identifica una raíz. El caso normal es que
-    # dos raíces legadas se llamen igual —``.skyclaw_backups`` de dos CWD
-    # distintos— y entonces la segunda copia PISABA a la primera: el operador
-    # quedaba con un backup, el de la raíz que no tenía trabajo pendiente, y
-    # creía tener dos. El sufijo sale de la ruta ABSOLUTA de la raíz, en orden
-    # de aparición, para que el destino sea estable entre corridas.
-    nombres_vistos: dict[str, int] = {}
+    # R6/REV-05 + R7: dos raíces legadas se llaman igual en el caso normal
+    # (``.skyclaw_backups`` de dos CWD). La etiqueta sale de la identidad de cada
+    # raíz, así que no se pisan entre sí ni cambian con el orden del inventario.
     for raiz in inventario.raices:
         if not raiz.existe:
             continue
-        etiqueta = raiz.raiz.name
-        if etiqueta in nombres_vistos:
-            nombres_vistos[etiqueta] += 1
-            etiqueta = f"{etiqueta}__{nombres_vistos[etiqueta]}"
-        else:
-            nombres_vistos[etiqueta] = 1
+        etiqueta = _etiqueta_de_raiz(raiz.raiz)
         for base in raiz.bases:
             if base.estado in (ESTADO_AUSENTE, ESTADO_ILEGIBLE, ESTADO_SIN_PERMISO):
                 continue
