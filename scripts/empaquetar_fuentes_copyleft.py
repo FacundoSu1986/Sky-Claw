@@ -562,10 +562,20 @@ def validar_identidad_build(
 
     evidencia_env = _derivar_evidencia_build_env(cargados["build_env_json"])
 
-    # Verificar hashes de lockfiles declarados en build_manifest
+    # Verificar rutas y hashes de lockfiles declarados en build_manifest (B02-12)
     lock_rt_name = _PERFIL_A_LOCK[perfil]
-    lock_rt_bm = str(build_manifest.get("lockfiles", {}).get("runtime", {}).get("sha256", ""))
-    lock_bd_bm = str(build_manifest.get("lockfiles", {}).get("build", {}).get("sha256", ""))
+    lock_rt_obj = build_manifest.get("lockfiles", {}).get("runtime", {})
+    lock_bd_obj = build_manifest.get("lockfiles", {}).get("build", {})
+    if str(lock_rt_obj.get("path", "")) != lock_rt_name:
+        raise EmpaquetadoCopyleftError(
+            f"Ruta lockfiles.runtime.path inválida en build_manifest: {lock_rt_obj.get('path')!r} != {lock_rt_name!r}"
+        )
+    if str(lock_bd_obj.get("path", "")) != "requirements-build.lock":
+        raise EmpaquetadoCopyleftError(
+            f"Ruta lockfiles.build.path inválida en build_manifest: {lock_bd_obj.get('path')!r} != 'requirements-build.lock'"
+        )
+    lock_rt_bm = str(lock_rt_obj.get("sha256", ""))
+    lock_bd_bm = str(lock_bd_obj.get("sha256", ""))
     if not _SHA256_RE.fullmatch(lock_rt_bm) or not _SHA256_RE.fullmatch(lock_bd_bm):
         raise EmpaquetadoCopyleftError("lockfiles.runtime/build sin SHA-256 válidos en build_manifest.json")
 
@@ -845,6 +855,10 @@ def empaquetar_paquete_cumplimiento(
             "evidence_03b_sha256": {
                 "build_manifest_json": identidad["build_manifest_sha256"],
                 **identidad["artifacts_sha256"],
+            },
+            "lockfiles_sha256": {
+                "runtime": identidad["lock_rt_sha256"],
+                "build": identidad["lock_bd_sha256"],
             },
             "hash_normalization": {
                 "bundle_binary_files": "raw_bytes_sha256",

@@ -135,11 +135,30 @@ _WINDOWS_RESERVED = frozenset(
 )
 _SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_LOCK_PKG_RE = re.compile(r"^([A-Za-z0-9._-]+)==([A-Za-z0-9._+-]+)")
+_LOCK_HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 _MUTABLE_REF_RE = re.compile(r"/(tree|blob)/(main|master|HEAD)(/|$)", re.IGNORECASE)
 _PERFIL_A_LOCK = {
     "base": "requirements.lock",
     "native-parallax": "requirements-native-parallax.lock",
 }
+_APP_SOURCE_ARCHIVOS_OBLIGATORIOS: tuple[str, ...] = (
+    "sky_claw.spec",
+    "pyproject.toml",
+    "requirements.lock",
+    "requirements-native-parallax.lock",
+    "requirements-build.lock",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/third_party/manifest.json",
+    "docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md",
+    "scripts/recombinar_lgpl.py",
+)
+_EQUIVALENCIAS_SNAPSHOT: tuple[tuple[str, str], ...] = (
+    ("REBUILD_WITH_MODIFIED_LGPL.md", "docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md"),
+    ("recombinar_lgpl.py", "scripts/recombinar_lgpl.py"),
+    ("licenses/THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
+    ("licenses/pr_lic_01_manifest.json", "licenses/third_party/manifest.json"),
+)
 
 MAX_ARCHIVE_ENTRIES = 60_000
 MAX_ARCHIVE_UNCOMPRESSED_BYTES = 1_500_000_000
@@ -155,6 +174,53 @@ class RecombinacionError(ValueError):
 
 def normalizar_pep503(nombre: str) -> str:
     return re.sub(r"[-_.]+", "-", nombre.strip()).lower()
+
+
+def parsear_lockfile_texto(texto: str) -> dict[str, dict[str, Any]]:
+    """Parsea un requirements*.lock (texto) con pines exactos y hashes SHA-256 (contrato compartido B02-12)."""
+    paquetes: dict[str, dict[str, Any]] = {}
+    actual: str | None = None
+    for linea in texto.splitlines():
+        cruda = linea.strip()
+        if not cruda or cruda.startswith("#"):
+            continue
+        m_pkg = _LOCK_PKG_RE.match(cruda)
+        if m_pkg:
+            actual = normalizar_pep503(m_pkg.group(1))
+            paquetes[actual] = {"version": m_pkg.group(2), "hashes": set()}
+        if actual:
+            for h in _LOCK_HASH_RE.findall(cruda):
+                paquetes[actual]["hashes"].add(h.lower())
+    return paquetes
+
+
+def verificar_sdist_pkg_info_en_tar(ruta_tar: Path, *, expected_name: str, expected_version: str) -> str | None:
+    """Comprueba que un sdist .tar.gz contenga PKG-INFO de nivel superior coincidente con Name y Version."""
+    try:
+        with tarfile.open(ruta_tar, "r:gz") as tf:
+            for member in tf:
+                norm = member.name[2:] if member.name.startswith("./") else member.name
+                partes = norm.split("/")
+                if member.isfile() and len(partes) == 2 and partes[1] == "PKG-INFO":
+                    fh = tf.extractfile(member)
+                    if fh is None:
+                        continue
+                    texto = fh.read(256_000).decode("utf-8", errors="replace")
+                    nom_pkg = ""
+                    ver_pkg = ""
+                    for ln in texto.splitlines():
+                        if not ln.strip():
+                            break
+                        if ln.lower().startswith("name:"):
+                            nom_pkg = normalizar_pep503(ln.split(":", 1)[1].strip())
+                        elif ln.lower().startswith("version:"):
+                            ver_pkg = ln.split(":", 1)[1].strip()
+                    if nom_pkg != normalizar_pep503(expected_name) or ver_pkg != expected_version:
+                        return f"sdist_pkg_info_mismatch:{expected_name}:got={nom_pkg}=={ver_pkg}"
+                    return None
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        return f"sdist_pkg_info_read_error:{expected_name}:{exc}"
+    return f"sdist_pkg_info_mismatch:{expected_name}:missing_PKG-INFO"
 
 
 def sha256_archivo(ruta: Path) -> tuple[str, int]:
@@ -376,25 +442,35 @@ def validar_archivo_comprimido_seguro(
     return errores
 
 
-def _validar_tar_en_memoria(datos: bytes, *, etiqueta: str) -> list[str]:
-    """Valida un sdist .tar.gz incrustado en el paquete sin extraerlo al disco del usuario."""
+def _validar_tar_en_memoria(datos: bytes, *, etiqueta: str, expected_name: str, expected_version: str) -> list[str]:
+    """Valida seguridad y PKG-INFO de un sdist .tar.gz incrustado en el paquete sin extraerlo al disco del usuario."""
     with tempfile.TemporaryDirectory(prefix="skyclaw-tar-check-") as td:
         tmp_tar = Path(td) / Path(etiqueta).name
         tmp_tar.write_bytes(datos)
-        return validar_archivo_comprimido_seguro(tmp_tar)
+        errs = validar_archivo_comprimido_seguro(tmp_tar)
+        if not errs:
+            err_pkg = verificar_sdist_pkg_info_en_tar(
+                tmp_tar, expected_name=expected_name, expected_version=expected_version
+            )
+            if err_pkg:
+                errs.append(err_pkg)
+        return errs
 
 
-def _validar_zip_en_memoria(datos: bytes, *, etiqueta: str) -> tuple[list[str], set[str]]:
-    """Valida un ZIP anidado (app_source) sin extraerlo al disco del usuario."""
+def _validar_zip_en_memoria(datos: bytes, *, etiqueta: str) -> tuple[list[str], dict[str, bytes]]:
+    """Valida un ZIP anidado (app_source) sin extraerlo al disco del usuario y extrae archivos clave en memoria."""
     with tempfile.TemporaryDirectory(prefix="skyclaw-zip-check-") as td:
         tmp_zip = Path(td) / Path(etiqueta).name
         tmp_zip.write_bytes(datos)
         errs = validar_archivo_comprimido_seguro(tmp_zip)
-        nombres: set[str] = set()
+        archivos_clave: dict[str, bytes] = {}
         if not errs:
             with zipfile.ZipFile(tmp_zip, "r") as zf:
                 nombres = {i.filename for i in zf.infolist() if not i.is_dir()}
-        return errs, nombres
+                for req in _APP_SOURCE_ARCHIVOS_OBLIGATORIOS:
+                    if req in nombres:
+                        archivos_clave[req] = zf.read(req)
+        return errs, archivos_clave
 
 
 def verificar_paquete_cumplimiento(
@@ -562,9 +638,11 @@ def verificar_paquete_cumplimiento(
         if expected_exe_sha256 and manifest.get("exe_sha256") != expected_exe_sha256:
             errores.append(f"exe_sha_mismatch:{manifest.get('exe_sha256')}!={expected_exe_sha256}")
 
-        # 5. Validar app_source_archive (ruta segura dentro del paquete + hash + integridad interna)
+        # 5. Validar app_source_archive (ruta segura + hash + archivos obligatorios + locks + coherencia con materiales duplicados)
         app_rel = str(manifest.get("app_source_archive", ""))
         err_app_rel = validar_nombre_miembro_seguro(app_rel)
+        app_archivos: dict[str, bytes] = {}
+        lock_rt_parsed: dict[str, dict[str, Any]] | None = None
         if err_app_rel or not app_rel.startswith("app_source/"):
             errores.append(f"unsafe_manifest_ref:{app_rel}")
         elif app_rel not in set_nombres:
@@ -574,21 +652,46 @@ def verificar_paquete_cumplimiento(
             app_sha_act = hashlib.sha256(app_bytes).hexdigest()
             if app_sha_act != manifest.get("app_source_sha256"):
                 errores.append("app_source_sha256_mismatch")
-            err_app_zip, app_members = _validar_zip_en_memoria(app_bytes, etiqueta=app_rel)
+            err_app_zip, app_archivos = _validar_zip_en_memoria(app_bytes, etiqueta=app_rel)
             if err_app_zip:
                 errores.extend(f"app_source_unsafe:{e}" for e in err_app_zip)
             else:
-                for req_app in ("sky_claw.spec", "pyproject.toml"):
-                    if req_app not in app_members:
+                for req_app in _APP_SOURCE_ARCHIVOS_OBLIGATORIOS:
+                    if req_app not in app_archivos:
                         errores.append(f"app_source_missing:{req_app}")
+                # Coherencia entre materiales duplicados en la raíz del paquete y el snapshot inmutable app_source
+                for rel_bundle, rel_app in _EQUIVALENCIAS_SNAPSHOT:
+                    if (
+                        rel_bundle in set_nombres
+                        and rel_app in app_archivos
+                        and zf.read(rel_bundle) != app_archivos[rel_app]
+                    ):
+                        errores.append(f"snapshot_material_mismatch:{rel_bundle}!={rel_app}")
+                # Verificar huellas de locks del manifiesto contra los locks reales dentro de app_source
+                perfil_m = str(manifest.get("profile", ""))
+                lock_rt_name = _PERFIL_A_LOCK.get(perfil_m)
+                if lock_rt_name and lock_rt_name in app_archivos:
+                    lock_rt_parsed = parsear_lockfile_texto(
+                        app_archivos[lock_rt_name].decode("utf-8", errors="replace")
+                    )
+                    lockfiles_m = manifest.get("lockfiles_sha256")
+                    if isinstance(lockfiles_m, Mapping):
+                        rt_sha_app = hashlib.sha256(app_archivos[lock_rt_name]).hexdigest()
+                        if lockfiles_m.get("runtime") != rt_sha_app:
+                            errores.append("lockfile_runtime_sha256_mismatch")
+                        if "requirements-build.lock" in app_archivos:
+                            bd_sha_app = hashlib.sha256(app_archivos["requirements-build.lock"]).hexdigest()
+                            if lockfiles_m.get("build") != bd_sha_app:
+                                errores.append("lockfile_build_sha256_mismatch")
 
-        # 6. Validar los 9 componentes copyleft (sin duplicados, exactos, versiones, ABI, fuentes anidadas)
+        # 6. Validar los 9 componentes copyleft (sin duplicados, exactos, versiones, ABI obligatorio, PKG-INFO y lock del perfil)
         comps = manifest.get("components")
         if not isinstance(comps, list):
             errores.append("invalid_components_list")
             comps = []
 
         nombres_vistos: set[str] = set()
+        paths_vistos: set[str] = set()
         for comp in comps:
             if not isinstance(comp, dict):
                 errores.append("invalid_component_entry")
@@ -615,25 +718,30 @@ def verificar_paquete_cumplimiento(
             if not url_ref.startswith("https://") or _MUTABLE_REF_RE.search(url_ref):
                 errores.append(f"mutable_branch_ref:{nom}:{url_ref}")
 
-            # Compatibilidad ABI/plataforma (tanto wheel_filename legado como distribution_abi R1)
+            # Compatibilidad ABI/plataforma obligatoria (B02-12)
             whl_fn = str(comp.get("wheel_filename", ""))
-            dist_abi = str(comp.get("distribution_abi", ""))
+            dist_abi = str(comp.get("distribution_abi", "")).strip()
+            expected_abi = "py3-none-any" if meta_esp["es_pure_python"] else "cp311-win_amd64"
             if whl_fn and (
                 "manylinux" in whl_fn
                 or "cp312" in whl_fn
                 or (not whl_fn.endswith(("py3-none-any.whl", "cp311-cp311-win_amd64.whl")))
             ):
                 errores.append(f"abi_platform_mismatch:{nom}:{whl_fn}")
-            if dist_abi:
-                expected_abi = "py3-none-any" if meta_esp["es_pure_python"] else "cp311-win_amd64"
-                if dist_abi != expected_abi:
-                    errores.append(f"abi_platform_mismatch:{nom}:{dist_abi}!={expected_abi}")
+            if not dist_abi:
+                errores.append(f"missing_distribution_abi:{nom}")
+            elif dist_abi != expected_abi:
+                errores.append(f"abi_platform_mismatch:{nom}:{dist_abi}!={expected_abi}")
 
             rel_src = str(comp.get("bundle_source_path", ""))
             err_src_rel = validar_nombre_miembro_seguro(rel_src)
             if err_src_rel or not rel_src.startswith("sources/"):
                 errores.append(f"unsafe_manifest_ref:{nom}:{rel_src}")
                 continue
+            if rel_src.casefold() in paths_vistos:
+                errores.append(f"duplicate_source_path:{rel_src}")
+                continue
+            paths_vistos.add(rel_src.casefold())
             if rel_src not in set_nombres:
                 errores.append(f"missing_source_archive:{rel_src}")
                 continue
@@ -641,19 +749,35 @@ def verificar_paquete_cumplimiento(
             sha_src = hashlib.sha256(raw_src).hexdigest()
             if sha_src != comp.get("sdist_sha256"):
                 errores.append(f"source_sha256_mismatch:{nom}")
-            err_tar = _validar_tar_en_memoria(raw_src, etiqueta=rel_src)
+            sdist_bytes_m = comp.get("sdist_bytes")
+            if sdist_bytes_m is not None and (not es_int_estricto(sdist_bytes_m) or int(sdist_bytes_m) != len(raw_src)):
+                errores.append(f"sdist_size_mismatch:{nom}")
+            err_tar = _validar_tar_en_memoria(
+                raw_src,
+                etiqueta=rel_src,
+                expected_name=nom,
+                expected_version=meta_esp["version"],
+            )
             if err_tar:
                 errores.extend(f"nested_sdist_unsafe:{nom}:{e}" for e in err_tar)
+            if lock_rt_parsed is not None:
+                entry_lock = lock_rt_parsed.get(nom)
+                if entry_lock is None or entry_lock.get("version") != meta_esp["version"]:
+                    errores.append(f"lock_component_mismatch:{nom}")
+                elif sha_src not in entry_lock.get("hashes", set()):
+                    errores.append(f"sdist_hash_not_in_lock:{nom}")
 
         if nombres_vistos != set(COMPONENTES_COPYLEFT_BASE):
             faltan = sorted(set(COMPONENTES_COPYLEFT_BASE) - nombres_vistos)
             sobran = sorted(nombres_vistos - set(COMPONENTES_COPYLEFT_BASE))
             errores.append(f"incomplete_component_list:missing={faltan}:extra={sobran}")
 
+    authenticity = "EXTERNAL_SHA256_VERIFIED" if expected_bundle_sha256 else "UNAUTHENTICATED_LOCAL_INTEGRITY_ONLY"
     return {
         "technical_bundle_valid": len(errores) == 0,
         "legal_certification": False,
         "public_distribution_satisfied": False,
+        "bundle_authenticity": authenticity,
         "zip_sha256": zip_sha,
         "zip_bytes": zip_bytes,
         "manifest": manifest if not errores else None,
@@ -859,16 +983,14 @@ def validar_colisiones_multi_wheel(wheels_info: Sequence[Mapping[str, Any]]) -> 
             archivos_propietario[rel_cf] = nom
 
 
-def _entorno_subproceso_limpio(venv_dir: Path, *, extra: dict[str, str] | None = None) -> dict[str, str]:
+def _entorno_subproceso_base_limpio(*, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Construye un entorno saneado para la sonda inicial y creación de venv (B02-13)."""
     prohibidas = {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV"}
     env = {
         k: v
         for k, v in os.environ.items()
         if not k.upper().startswith(("PIP_", "SETUPTOOLS_SCM_PRETEND_VERSION")) and k.upper() not in prohibidas
     }
-    scripts_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
-    env["VIRTUAL_ENV"] = str(venv_dir)
-    env["PATH"] = str(scripts_dir) + os.pathsep + env.get("PATH", "")
     env["PYTHONNOUSERSITE"] = "1"
     env["PIP_CONFIG_FILE"] = os.devnull
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
@@ -877,6 +999,31 @@ def _entorno_subproceso_limpio(venv_dir: Path, *, extra: dict[str, str] | None =
     if extra:
         env.update(extra)
     return env
+
+
+def _entorno_subproceso_limpio(venv_dir: Path, *, extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = _entorno_subproceso_base_limpio()
+    scripts_dir = venv_dir / ("Scripts" if os.name == "nt" else "bin")
+    env["VIRTUAL_ENV"] = str(venv_dir)
+    env["PATH"] = str(scripts_dir) + os.pathsep + env.get("PATH", "")
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _construir_cmd_instalar_lock(venv_py: Path, lock_name: str) -> list[str]:
+    """Construye argv estricto para instalar lockfiles (B02-11): --require-hashes --no-deps --only-binary=:all:."""
+    return [
+        str(venv_py),
+        "-m",
+        "pip",
+        "install",
+        "--require-hashes",
+        "--no-deps",
+        "--only-binary=:all:",
+        "-r",
+        lock_name,
+    ]
 
 
 def _ejecutar(
@@ -898,13 +1045,25 @@ def _ejecutar(
 
 
 def _verificar_interprete_objetivo(python_bin: Path) -> dict[str, str]:
-    """Comprueba identidad real del intérprete (CPython 3.11 x64 en Windows)."""
+    """Comprueba identidad real del intérprete (CPython 3.11.x Windows AMD64 64-bit) con entorno saneado (B02-13)."""
+    if not python_bin.is_file():
+        raise RecombinacionError(f"Intérprete Python no encontrado: {python_bin}")
+    verificar_sin_reparse_en_cadena(python_bin, etiqueta="python_exe")
+    env_sonda = _entorno_subproceso_base_limpio()
     proc = subprocess.run(
         [
             str(python_bin),
+            "-I",
             "-c",
-            "import json, platform, sys; print(json.dumps({'major':sys.version_info[0],'minor':sys.version_info[1],'version':platform.python_version(),'machine':platform.machine(),'bits':64 if sys.maxsize>2**32 else 32}))",
+            (
+                "import json, platform, sys; print(json.dumps({"
+                "'major':sys.version_info[0],'minor':sys.version_info[1],'micro':sys.version_info[2],"
+                "'version':platform.python_version(),'implementation':platform.python_implementation(),"
+                "'system':platform.system(),'machine':platform.machine(),"
+                "'bits':64 if sys.maxsize>2**32 else 32}))"
+            ),
         ],
+        env=env_sonda,
         capture_output=True,
         text=True,
         timeout=30,
@@ -913,9 +1072,21 @@ def _verificar_interprete_objetivo(python_bin: Path) -> dict[str, str]:
     if proc.returncode != 0:
         raise RecombinacionError(f"No se pudo consultar identidad de Python ({python_bin}): {proc.stderr.strip()}")
     info = json.loads(proc.stdout)
-    if info["major"] != 3 or info["minor"] != 11 or info["bits"] != 64:
-        raise RecombinacionError(f"Intérprete incompatible: se requiere Python 3.11 64-bit, detectado {info}")
-    return {k: str(v) for k, v in info.items()}
+    machine = str(info.get("machine", "")).upper()
+    if (
+        info.get("implementation") != "CPython"
+        or info.get("system") != "Windows"
+        or machine not in ("AMD64", "X86_64")
+        or info.get("major") != 3
+        or info.get("minor") != 11
+        or info.get("bits") != 64
+    ):
+        raise RecombinacionError(
+            f"Intérprete incompatible: se requiere CPython 3.11.x Windows AMD64 (64-bit), detectado {info}"
+        )
+    out = {k: str(v) for k, v in info.items()}
+    out["compatibility_policy"] = "CPython 3.11.x Windows AMD64 (64-bit)"
+    return out
 
 
 def _verificar_instalacion_wheels_en_venv(venv_dir: Path, wheels_info: Sequence[Mapping[str, Any]]) -> None:
@@ -943,6 +1114,7 @@ def recombinar_desde_paquete(
     work_dir: Path,
     wheels_modificados: Sequence[tuple[Path, str | None]],
     expected_bundle_sha256: str | None = None,
+    allow_unauthenticated_local_bundle: bool = False,
     allow_different_lgpl_version: bool = False,
     python_exe: Path | None = None,
     allow_unmodified_rebuild: bool = False,
@@ -952,6 +1124,11 @@ def recombinar_desde_paquete(
     if not wheels_modificados and not allow_unmodified_rebuild:
         raise RecombinacionError(
             "Debe proporcionar al menos una wheel LGPL modificada (--wheel) o --allow-unmodified-rebuild."
+        )
+    if not expected_bundle_sha256 and not allow_unauthenticated_local_bundle:
+        raise RecombinacionError(
+            "Debe proporcionar --expected-bundle-sha256 (obtenido por canal confiable) para autenticar el paquete, "
+            "o habilitar explícitamente --allow-unauthenticated-local-bundle para modo diagnóstico local no autenticado."
         )
 
     if work_dir.exists():
@@ -1021,25 +1198,26 @@ def recombinar_desde_paquete(
         app_dir = work_dir / "app_source"
         _extraer_zip_seguro(app_zip, app_dir)
 
-        # 5. Verificar identidad real del intérprete y crear venv aislado
+        # 5. Verificar identidad real del intérprete y crear venv aislado con entorno saneado (B02-13)
         py_base = Path(python_exe) if python_exe else Path(sys.executable)
         py_info = _verificar_interprete_objetivo(py_base)
 
         venv_dir = work_dir / "venv"
-        _ejecutar([str(py_base), "-m", "venv", str(venv_dir)], cwd=work_dir, env=dict(os.environ), etiqueta="venv")
+        env_base_limpio = _entorno_subproceso_base_limpio()
+        _ejecutar([str(py_base), "-I", "-m", "venv", str(venv_dir)], cwd=work_dir, env=env_base_limpio, etiqueta="venv")
         venv_py = venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         env_limpio = _entorno_subproceso_limpio(venv_dir)
 
-        # 6. Instalar build tools + runtime lock con --require-hashes
+        # 6. Instalar build tools + runtime lock con --require-hashes --no-deps --only-binary=:all: (B02-11)
         _ejecutar(
-            [str(venv_py), "-m", "pip", "install", "--require-hashes", "-r", "requirements-build.lock"],
+            _construir_cmd_instalar_lock(venv_py, "requirements-build.lock"),
             cwd=app_dir,
             env=env_limpio,
             etiqueta="pip install requirements-build.lock",
             timeout_s=timeout_s,
         )
         _ejecutar(
-            [str(venv_py), "-m", "pip", "install", "--require-hashes", "-r", lock_name],
+            _construir_cmd_instalar_lock(venv_py, lock_name),
             cwd=app_dir,
             env=env_limpio,
             etiqueta=f"pip install {lock_name}",
@@ -1139,6 +1317,7 @@ def recombinar_desde_paquete(
             "build_label": "EXPERIMENTAL_USER_MODIFIED" if wheels_snap_info else "UNMODIFIED_CLEAN_REBUILD",
             "certifiable_official_build": False,
             "legal_certification": False,
+            "bundle_authenticity": res_pre["bundle_authenticity"],
             "interpreter": py_info,
             "profile": profile,
             "app_version": app_version,
@@ -1205,6 +1384,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="SHA-256 externo esperado del ZIP acompañante (autenticidad/origen confiable).",
     )
+    parser.add_argument(
+        "--allow-unauthenticated-local-bundle",
+        action="store_true",
+        help="Modo diagnóstico local: permite operar sin --expected-bundle-sha256 (integridad interna no autenticada).",
+    )
     parser.add_argument("--work-dir", type=Path, required=True, help="Directorio nuevo y exclusivo de reconstrucción.")
     parser.add_argument(
         "--wheel",
@@ -1232,6 +1416,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             work_dir=args.work_dir,
             wheels_modificados=wheels,
             expected_bundle_sha256=args.expected_bundle_sha256,
+            allow_unauthenticated_local_bundle=args.allow_unauthenticated_local_bundle,
             allow_different_lgpl_version=args.allow_different_lgpl_version,
             python_exe=args.python,
             allow_unmodified_rebuild=args.allow_unmodified_rebuild,

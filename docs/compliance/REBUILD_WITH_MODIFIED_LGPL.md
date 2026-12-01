@@ -84,7 +84,7 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
    ```powershell
    # Crear venv aislado para compilar la wheel modificada
    python -m venv .\wheel_venv
-   .\wheel_venv\Scripts\python.exe -m pip install --require-hashes -r .\app_src\requirements-build.lock
+   .\wheel_venv\Scripts\python.exe -m pip install --require-hashes --no-deps --only-binary=:all: -r .\app_src\requirements-build.lock
 
    # Fijar SETUPTOOLS_SCM_PRETEND_VERSION solo para el subproceso de compilación (sin carpeta .git)
    $env:SETUPTOOLS_SCM_PRETEND_VERSION = "1.0.7"   # usar la versión exacta de la biblioteca modificada
@@ -123,19 +123,28 @@ python .\paquete_extraido\recombinar_lgpl.py `
 ```
 
 *(Si deliberadamente compilás una versión distinta a la fijada en `compliance_manifest.json`, agregá
-`--allow-different-lgpl-version`. Nunca instales ruedas de terceros que no hayas revisado o compilado vos mismo:
-`recombinar_lgpl.py` trata la wheel modificada como código elegido por el usuario y no actúa como sandbox de seguridad.)*
+`--allow-different-lgpl-version`. Si necesitás correr en modo diagnóstico local sin hash externo, usá
+`--allow-unauthenticated-local-bundle`, sabiendo que los checksums internos quedan etiquetados como
+`UNAUTHENTICATED_LOCAL_INTEGRITY_ONLY`. Nunca instales ruedas de terceros que no hayas revisado o compilado
+vos mismo: el `venv` aislado **no es un sandbox de seguridad**, la wheel modificada y el código fuente del
+usuario son código elegido por el receptor, y este flujo no protege contra código hostil ni contra un
+adversario local concurrente con los mismos privilegios del usuario.)*
 
 Qué hace `recombinar_lgpl.py` de forma fail-closed:
-- Verifica el contrato íntegro del paquete (hash externo opcional, seguridad ZIP/TAR, `SHA256SUMS.txt`
-  no vacío ni duplicado, `compliance_manifest.json` estricto sin claves duplicadas, documentos obligatorios,
-  `app_source` y los 9 `sdist` anidados) **antes** de crear salidas o ejecutar subprocesos.
+- Exige `--expected-bundle-sha256` (o consentimiento explícito `--allow-unauthenticated-local-bundle`) y
+  verifica el contrato íntegro del paquete (seguridad ZIP/TAR, `SHA256SUMS.txt` no vacío ni duplicado,
+  `compliance_manifest.json` estricto sin claves duplicadas, documentos obligatorios, coherencia contra
+  `app_source`, `PKG-INFO` + hash en el lock del perfil para los 9 `sdist` anidados) **antes** de crear
+  salidas o ejecutar subprocesos.
+- Comprueba identidad real del intérprete (**CPython 3.11.x Windows AMD64 64-bit**, rechazando ARM64,
+  Linux, 32-bit o versiones incompatibles) y crea el `venv` con entorno saneado (`-I`, `PYTHONNOUSERSITE=1`,
+  sin `PYTHONPATH`/`PYTHONHOME`/`PIP_*`).
 - Valida cada wheel aportada por el usuario (seguridad ZIP, único `.dist-info` coherente, `METADATA`,
   `WHEEL` ABI `cp311-win_amd64` / `py3-none-any`, versión contra manifiesto, cobertura 100 % y sin
   duplicados de `RECORD` con hashes SHA-256 y tamaños exactos, y ausencia de colisiones entre ruedas `1..N`).
 - Copia el paquete y las ruedas a un snapshot privado antes de instalar y re-verifica sus hashes (mitiga TOCTOU).
-- Instala `requirements-build.lock` y `requirements*.lock` con `--require-hashes` en un venv aislado
-  (`PYTHONNOUSERSITE=1`, sin `PYTHONPATH`/`PIP_*`).
+- Instala `requirements-build.lock` y `requirements*.lock` con `--require-hashes --no-deps --only-binary=:all:`
+  en el `venv` aislado.
 - Sobrescribe únicamente las bibliotecas LGPL indicadas con `--no-deps --no-index --force-reinstall`
   (impide fallback silencioso a PyPI), ejecuta `pip check` y verifica cada archivo instalado en
   `site-packages` contra su hash `RECORD`.

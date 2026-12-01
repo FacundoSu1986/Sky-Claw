@@ -86,17 +86,29 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
     staging.mkdir(parents=True)
 
     componentes_manifest: list[dict[str, Any]] = []
+    lock_lines: list[str] = []
     for nombre, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items()):
         sub = "lgpl" if meta["grupo"] == "LGPL-2.1-or-later" else "mpl"
         sdist_name = f"{nombre}-{meta['version']}.tar.gz"
         rel_src = f"sources/{sub}/{sdist_name}"
         src_path = staging / rel_src
-        src_sha = _crear_tar_gz_simple(src_path, {f"{nombre}-{meta['version']}/LICENSE": b"License text"})
+        src_sha = _crear_tar_gz_simple(
+            src_path,
+            {
+                f"{nombre}-{meta['version']}/LICENSE": b"License text",
+                f"{nombre}-{meta['version']}/PKG-INFO": (
+                    f"Metadata-Version: 2.1\nName: {nombre}\nVersion: {meta['version']}\n"
+                ).encode(),
+            },
+        )
+        src_bytes = src_path.stat().st_size
+        lock_lines.append(f"{nombre}=={meta['version']} \\\n    --hash=sha256:{src_sha}\n")
         whl_name = (
             f"{nombre}-{meta['version']}-py3-none-any.whl"
             if meta["es_pure_python"]
             else f"{nombre}-{meta['version']}-cp311-cp311-win_amd64.whl"
         )
+        dist_abi = "py3-none-any" if meta["es_pure_python"] else "cp311-win_amd64"
         componentes_manifest.append(
             {
                 "component_id": f"pypi:{nombre}@{meta['version']}",
@@ -104,10 +116,12 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
                 "version": meta["version"],
                 "group": meta["grupo"],
                 "license_concluded": meta["licencia_concluida"],
+                "distribution_abi": dist_abi,
                 "wheel_filename": whl_name,
                 "wheel_sha256": "c" * 64,
                 "sdist_filename": sdist_name,
                 "sdist_sha256": src_sha,
+                "sdist_bytes": src_bytes,
                 "bundle_source_path": rel_src,
                 "upstream_source_ref": f"https://files.pythonhosted.org/packages/immutable/{sdist_name}",
                 "relink_required": meta["relink_requerido"],
@@ -117,18 +131,32 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
             }
         )
 
+    lock_rt_bytes = "".join(lock_lines).encode("utf-8")
+    lock_bd_bytes = b"setuptools==84.2.1 \\\n    --hash=sha256:" + (b"a" * 64) + b"\n"
+    docs_rebuild = b"# Rebuild\n"
+    script_recomb = b"print('ok')\n"
+    notices_bytes = b"# Notices\n"
+    pr_lic_01_bytes = b'{"schema_version": 1, "components": []}\n'
+
     app_zip = staging / "app_source" / f"sky_claw_{commit[:12]}.zip"
     app_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(app_zip, "w") as zf:
         zf.writestr("sky_claw.spec", "a = Analysis([])\n")
-        zf.writestr("pyproject.toml", "[project]\nname='sky-claw'\n")
+        zf.writestr("pyproject.toml", "[project]\nname='sky-claw'\nversion='0.2.4'\n")
+        zf.writestr("requirements.lock", lock_rt_bytes)
+        zf.writestr("requirements-native-parallax.lock", lock_rt_bytes)
+        zf.writestr("requirements-build.lock", lock_bd_bytes)
+        zf.writestr("THIRD_PARTY_NOTICES.md", notices_bytes)
+        zf.writestr("licenses/third_party/manifest.json", pr_lic_01_bytes)
+        zf.writestr("docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md", docs_rebuild)
+        zf.writestr("scripts/recombinar_lgpl.py", script_recomb)
     app_sha = _sha256_bytes(app_zip.read_bytes())
 
     for rel, content in (
-        ("REBUILD_WITH_MODIFIED_LGPL.md", b"# Rebuild\n"),
-        ("recombinar_lgpl.py", b"print('ok')\n"),
-        ("licenses/THIRD_PARTY_NOTICES.md", b"# Notices\n"),
-        ("licenses/pr_lic_01_manifest.json", b'{"schema_version": 1, "components": []}\n'),
+        ("REBUILD_WITH_MODIFIED_LGPL.md", docs_rebuild),
+        ("recombinar_lgpl.py", script_recomb),
+        ("licenses/THIRD_PARTY_NOTICES.md", notices_bytes),
+        ("licenses/pr_lic_01_manifest.json", pr_lic_01_bytes),
     ):
         p = staging / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -146,6 +174,10 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
         "technical_bundle_valid": True,
         "legal_certification": False,
         "public_distribution_satisfied": False,
+        "lockfiles_sha256": {
+            "runtime": _sha256_bytes(lock_rt_bytes),
+            "build": _sha256_bytes(lock_bd_bytes),
+        },
         "hash_normalization": {
             "bundle_binary_files": "raw_bytes_sha256",
             "pr_lic_01_text_documents": "lf_canonical_sha256",
@@ -278,18 +310,22 @@ def test_m1_a_m6_mutaciones_paquete_son_matadas(tmp_path: Path) -> None:
                 zout.writestr(k, v)
         return dst
 
-    # M1: eliminar fuente LGPL
-    z_m1 = _mutar_zip("m1.zip", lambda d: d.pop("sources/lgpl/py7zr-1.1.3.tar.gz"))
-    assert verificar_paquete_cumplimiento(z_m1)["technical_bundle_valid"] is False
+    # M1: eliminar fuente LGPL (re-sellado para aislar missing_source_archive)
+    z_m1 = _resellar_zip_bundle(bundle_zip, tmp_path / "m1.zip", lambda d: d.pop("sources/lgpl/py7zr-1.1.3.tar.gz"))
+    res_m1 = verificar_paquete_cumplimiento(z_m1)
+    assert res_m1["technical_bundle_valid"] is False
+    assert any("missing_source_archive" in e for e in res_m1["errors"])
 
-    # M2: alterar 1 byte de fuente MPL
+    # M2: alterar 1 byte de fuente MPL (verificar source_sha256_mismatch explícito)
     def _m2(d: dict[str, bytes]) -> None:
         raw = bytearray(d["sources/mpl/bidict-0.23.1.tar.gz"])
         raw[-1] ^= 0xFF
         d["sources/mpl/bidict-0.23.1.tar.gz"] = bytes(raw)
 
     z_m2 = _mutar_zip("m2.zip", _m2)
-    assert verificar_paquete_cumplimiento(z_m2)["technical_bundle_valid"] is False
+    res_m2 = verificar_paquete_cumplimiento(z_m2)
+    assert res_m2["technical_bundle_valid"] is False
+    assert any("source_sha256_mismatch" in e for e in res_m2["errors"])
 
     # M3: ABI equivocado (manylinux/cp312) — re-sellado para aislar control ABI (B02-10)
     def _m3(d: dict[str, bytes]) -> None:
@@ -655,6 +691,7 @@ def test_m9_recombinador_rechaza_destino_preexistente_y_limpia_entorno_subproces
             bundle_zip=bundle_zip,
             work_dir=out_existente,
             wheels_modificados=[],
+            allow_unauthenticated_local_bundle=True,
             allow_unmodified_rebuild=True,
         )
     assert ajeno.read_text(encoding="utf-8") == "no borrar"
@@ -669,6 +706,7 @@ def test_m9_recombinador_rechaza_destino_preexistente_y_limpia_entorno_subproces
             bundle_zip=bundle_zip,
             work_dir=tmp_path / "destino_nuevo_dup",
             wheels_modificados=[(w1, None), (w2, None)],
+            allow_unauthenticated_local_bundle=True,
         )
 
     # Entorno de subproceso limpio sin PYTHONPATH ni PIP_*, con PYTHONNOUSERSITE=1
@@ -912,7 +950,11 @@ def test_b02_07_contrato_unico_resellado_y_cero_subprocesos_en_receptor(
     assert any("duplicate_component" in e for e in res_dc["errors"])
     with pytest.raises(RecombinacionError):
         recombinar_desde_paquete(
-            bundle_zip=z_dup_comp, work_dir=tmp_path / "w_dc", wheels_modificados=[], allow_unmodified_rebuild=True
+            bundle_zip=z_dup_comp,
+            work_dir=tmp_path / "w_dc",
+            wheels_modificados=[],
+            allow_unauthenticated_local_bundle=True,
+            allow_unmodified_rebuild=True,
         )
     assert not (tmp_path / "w_dc" / "recombination_report.json").exists()
 
@@ -928,7 +970,11 @@ def test_b02_07_contrato_unico_resellado_y_cero_subprocesos_en_receptor(
     assert any("version_mismatch" in e for e in res_bv["errors"])
     with pytest.raises(RecombinacionError):
         recombinar_desde_paquete(
-            bundle_zip=z_bad_ver, work_dir=tmp_path / "w_bv", wheels_modificados=[], allow_unmodified_rebuild=True
+            bundle_zip=z_bad_ver,
+            work_dir=tmp_path / "w_bv",
+            wheels_modificados=[],
+            allow_unauthenticated_local_bundle=True,
+            allow_unmodified_rebuild=True,
         )
 
     # 3. Paquete re-sellado con referencia externa en app_source_archive
@@ -1020,3 +1066,247 @@ def test_b02_08_wheel_record_completo_version_y_colision_multi_wheel(tmp_path: P
     ib = inspeccionar_wheel_modificada(w_b)
     with pytest.raises(RecombinacionError, match="Colisión"):
         validar_colisiones_multi_wheel([ia, ib])
+
+
+# ── R2 (B02-11, B02-12, B02-13): Instalación controlada, correspondencia compartida y aislamiento inicial ──
+
+
+def test_b02_11_instalacion_locks_exige_require_hashes_no_deps_only_binary() -> None:
+    """B02-11: ambas instalaciones de locks usan --require-hashes --no-deps --only-binary=:all: y la guía coincide."""
+    from scripts.recombinar_lgpl import _construir_cmd_instalar_lock
+
+    venv_py = Path("C:/fake/venv/Scripts/python.exe")
+    for lock_name in ("requirements-build.lock", "requirements.lock", "requirements-native-parallax.lock"):
+        cmd = _construir_cmd_instalar_lock(venv_py, lock_name)
+        assert "--require-hashes" in cmd
+        assert "--no-deps" in cmd
+        assert "--only-binary=:all:" in cmd
+        assert "-r" in cmd and lock_name in cmd
+
+    guide = GUIDE_PATH.read_text(encoding="utf-8")
+    assert "--require-hashes --no-deps --only-binary=:all:" in guide
+
+
+def test_b02_12_verificacion_compartida_correspondencia_pkg_info_locks_y_autenticidad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B02-12: pack/verify/receptor rechazan PKG-INFO falso, hash fuera de lock, falta de lock/ABI y falta de hash externo."""
+    import subprocess as _sp
+
+    from scripts.recombinar_lgpl import (
+        RecombinacionError,
+        recombinar_desde_paquete,
+        verificar_paquete_cumplimiento,
+    )
+
+    bundle_zip, _ = _construir_paquete_sintetico_valido(tmp_path)
+    bundle_sha = _sha256_bytes(bundle_zip.read_bytes())
+
+    def _prohibido(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("No debe ejecutarse ningún subproceso ante entrada inválida (B02-12)")
+
+    monkeypatch.setattr(_sp, "run", _prohibido)
+
+    # 1. Sin expected_bundle_sha256 ni consentimiento explícito de modo local no autenticado -> falla cerrado
+    with pytest.raises(RecombinacionError, match="expected-bundle-sha256|autenticidad|no autenticado"):
+        recombinar_desde_paquete(
+            bundle_zip=bundle_zip,
+            work_dir=tmp_path / "w_no_auth",
+            wheels_modificados=[],
+            allow_unmodified_rebuild=True,
+        )
+    assert not (tmp_path / "w_no_auth" / "recombination_report.json").exists()
+
+    # 2. Sustituir sdist por otro TAR seguro con PKG-INFO de nombre/versión incorrectos y re-sellar
+    wrong_tar = tmp_path / "wrong_pkg_info.tar.gz"
+    wrong_sha = _crear_tar_gz_simple(
+        wrong_tar,
+        {"evilpkg-9.9.9/PKG-INFO": b"Metadata-Version: 2.1\nName: evilpkg\nVersion: 9.9.9\n"},
+    )
+    wrong_bytes = wrong_tar.read_bytes()
+
+    def _mut_wrong_pkg_info(items: dict[str, bytes]) -> None:
+        items["sources/lgpl/py7zr-1.1.3.tar.gz"] = wrong_bytes
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        for c in m["components"]:
+            if c["name"] == "py7zr":
+                c["sdist_sha256"] = wrong_sha
+                c["sdist_bytes"] = len(wrong_bytes)
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_wp = _resellar_zip_bundle(bundle_zip, tmp_path / "res_wrong_pkg.zip", _mut_wrong_pkg_info)
+    r_wp = verificar_paquete_cumplimiento(z_wp)
+    assert r_wp["technical_bundle_valid"] is False
+    assert any("sdist_pkg_info_mismatch" in e for e in r_wp["errors"])
+    assert not any("sha256sums_mismatch" in e for e in r_wp["errors"])
+    with pytest.raises(RecombinacionError):
+        recombinar_desde_paquete(
+            bundle_zip=z_wp,
+            work_dir=tmp_path / "w_wp",
+            wheels_modificados=[],
+            expected_bundle_sha256=_sha256_bytes(z_wp.read_bytes()),
+            allow_unmodified_rebuild=True,
+        )
+
+    # 3. sdist con PKG-INFO válido (py7zr==1.1.3) pero hash ausente del lock del perfil dentro de app_source, re-sellado
+    unpinned_tar = tmp_path / "unpinned_py7zr.tar.gz"
+    unpinned_sha = _crear_tar_gz_simple(
+        unpinned_tar,
+        {
+            "py7zr-1.1.3/PKG-INFO": b"Metadata-Version: 2.1\nName: py7zr\nVersion: 1.1.3\n",
+            "py7zr-1.1.3/EXTRA.txt": b"hash_no_en_lock\n",
+        },
+    )
+    unpinned_bytes = unpinned_tar.read_bytes()
+
+    def _mut_unpinned(items: dict[str, bytes]) -> None:
+        items["sources/lgpl/py7zr-1.1.3.tar.gz"] = unpinned_bytes
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        for c in m["components"]:
+            if c["name"] == "py7zr":
+                c["sdist_sha256"] = unpinned_sha
+                c["sdist_bytes"] = len(unpinned_bytes)
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_up = _resellar_zip_bundle(bundle_zip, tmp_path / "res_unpinned.zip", _mut_unpinned)
+    r_up = verificar_paquete_cumplimiento(z_up)
+    assert r_up["technical_bundle_valid"] is False
+    assert any("sdist_hash_not_in_lock" in e for e in r_up["errors"])
+    assert not any("sha256sums_mismatch" in e for e in r_up["errors"])
+
+    # 4. Omitir distribution_abi obligatorio y re-sellar
+    def _mut_no_abi(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        m["components"][0].pop("distribution_abi", None)
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_na = _resellar_zip_bundle(bundle_zip, tmp_path / "res_no_abi.zip", _mut_no_abi)
+    r_na = verificar_paquete_cumplimiento(z_na)
+    assert r_na["technical_bundle_valid"] is False
+    assert any("missing_distribution_abi" in e for e in r_na["errors"])
+
+    # 5. Omitir requirements.lock dentro de app_source y re-sellar
+    def _mut_no_lock(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        app_rel = m["app_source_archive"]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(items[app_rel]), "r") as zin, zipfile.ZipFile(buf, "w") as zout:
+            for info in zin.infolist():
+                if info.filename != "requirements.lock":
+                    zout.writestr(info.filename, zin.read(info.filename))
+        new_app = buf.getvalue()
+        items[app_rel] = new_app
+        m["app_source_sha256"] = _sha256_bytes(new_app)
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    z_nl = _resellar_zip_bundle(bundle_zip, tmp_path / "res_no_lock.zip", _mut_no_lock)
+    r_nl = verificar_paquete_cumplimiento(z_nl)
+    assert r_nl["technical_bundle_valid"] is False
+    assert any("app_source_missing:requirements.lock" in e for e in r_nl["errors"])
+    assert bundle_sha  # referencia usada
+
+
+def test_b02_13_aislamiento_inicial_interprete_x64_windows_y_entorno_saneado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B02-13: rechaza ARM64/Linux/PyPy/3.12 y sanea entorno en sonda inicial y creación de venv."""
+    import subprocess as _sp
+
+    from scripts.recombinar_lgpl import (
+        RecombinacionError,
+        _entorno_subproceso_base_limpio,
+        _verificar_interprete_objetivo,
+    )
+
+    monkeypatch.setenv("PYTHONPATH", "C:\\contaminado")
+    monkeypatch.setenv("PYTHONHOME", "C:\\mal_home")
+    monkeypatch.setenv("PIP_EXTRA_INDEX_URL", "https://evil.invalid/simple")
+    monkeypatch.setenv("SETUPTOOLS_SCM_PRETEND_VERSION", "9.9.9")
+
+    env_base = _entorno_subproceso_base_limpio()
+    assert "PYTHONPATH" not in env_base
+    assert "PYTHONHOME" not in env_base
+    assert "PIP_EXTRA_INDEX_URL" not in env_base
+    assert "SETUPTOOLS_SCM_PRETEND_VERSION" not in env_base
+    assert env_base["PYTHONNOUSERSITE"] == "1"
+
+    fake_py = tmp_path / "python.exe"
+    fake_py.write_bytes(b"MZ")
+    llamadas: list[dict[str, Any]] = []
+
+    def _simular_probe(payload: dict[str, Any]) -> Any:
+        def _fake_run(cmd: Any, **kwargs: Any) -> _sp.CompletedProcess[str]:
+            llamadas.append({"cmd": list(cmd), "env": dict(kwargs.get("env") or {})})
+            return _sp.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+
+        return _fake_run
+
+    # Caso válido: CPython 3.11.9 Windows AMD64 64-bit
+    monkeypatch.setattr(
+        _sp,
+        "run",
+        _simular_probe(
+            {
+                "major": 3,
+                "minor": 11,
+                "micro": 9,
+                "version": "3.11.9",
+                "implementation": "CPython",
+                "system": "Windows",
+                "machine": "AMD64",
+                "bits": 64,
+            }
+        ),
+    )
+    info = _verificar_interprete_objetivo(fake_py)
+    assert info["version"] == "3.11.9"
+    assert info["compatibility_policy"] == "CPython 3.11.x Windows AMD64 (64-bit)"
+    assert "PYTHONPATH" not in llamadas[-1]["env"]
+    assert llamadas[-1]["env"]["PYTHONNOUSERSITE"] == "1"
+
+    # Negativos: ARM64, Linux, 3.12, PyPy
+    for bad in (
+        {
+            "major": 3,
+            "minor": 11,
+            "micro": 9,
+            "version": "3.11.9",
+            "implementation": "CPython",
+            "system": "Windows",
+            "machine": "ARM64",
+            "bits": 64,
+        },
+        {
+            "major": 3,
+            "minor": 11,
+            "micro": 9,
+            "version": "3.11.9",
+            "implementation": "CPython",
+            "system": "Linux",
+            "machine": "AMD64",
+            "bits": 64,
+        },
+        {
+            "major": 3,
+            "minor": 12,
+            "micro": 1,
+            "version": "3.12.1",
+            "implementation": "CPython",
+            "system": "Windows",
+            "machine": "AMD64",
+            "bits": 64,
+        },
+        {
+            "major": 3,
+            "minor": 11,
+            "micro": 9,
+            "version": "3.11.9",
+            "implementation": "PyPy",
+            "system": "Windows",
+            "machine": "AMD64",
+            "bits": 64,
+        },
+    ):
+        monkeypatch.setattr(_sp, "run", _simular_probe(bad))
+        with pytest.raises(RecombinacionError, match="Intérprete incompatible"):
+            _verificar_interprete_objetivo(fake_py)
