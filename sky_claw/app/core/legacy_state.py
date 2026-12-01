@@ -262,11 +262,20 @@ def _presente(ruta: pathlib.Path) -> bool:
     except FileNotFoundError:
         # Un ENLACE roto (destino en una unidad desmontada o movido) no prueba que
         # no haya estado: sólo que hoy no se alcanza. Se distingue con ``lstat``.
-        try:
-            os.lstat(ruta)
-        except FileNotFoundError:
-            return False
-        raise OSError(f"enlace roto: el destino de {ruta} no existe o no está montado") from None
+        # El enlace roto puede ser la ruta o CUALQUIER ancestro (p. ej. un
+        # directorio de lanzamiento que apuntaba a una unidad desmontada): en
+        # ambos casos el estado puede existir y no alcanzarse.
+        for componente in (ruta, *ruta.parents):
+            try:
+                os.lstat(componente)
+            except FileNotFoundError:
+                continue
+            try:
+                os.stat(componente)
+            except FileNotFoundError:
+                raise OSError(f"enlace roto: el destino de {componente} no existe o no está montado") from None
+            break  # el ancestro más cercano que existe se resuelve: ausencia genuina
+        return False
     # ``NotADirectoryError`` NO es ausencia: significa que un componente de la
     # ruta es un archivo (p. ej. ``.skyclaw_backups`` no es un directorio). Es
     # un estado que nadie entiende y se propaga como bloqueo.
@@ -527,7 +536,9 @@ def _etiqueta_de_raiz(raiz: pathlib.Path) -> str:
         clave = str(raiz.resolve())
     except OSError:
         clave = str(raiz.absolute())
-    huella = hashlib.sha256(os.path.normcase(clave).encode("utf-8")).hexdigest()[:12]
+    # ``surrogateescape``: una ruta POSIX con bytes no UTF-8 se identifica por sus
+    # bytes originales; las rutas UTF-8 válidas conservan la misma etiqueta.
+    huella = hashlib.sha256(os.path.normcase(clave).encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
     return f"{raiz.name}__{huella}"
 
 

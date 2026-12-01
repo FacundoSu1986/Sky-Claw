@@ -1149,3 +1149,36 @@ def test_r7_copia_reutilizada_se_valida_con_integrity_check(
         legacy_state.preservar_estado_legado(inventario, destino)
     assert llamadas, "la copia existente se reutilizó sin integrity_check"
     monkeypatch.setattr(legacy_state, "_integridad_ok", real)
+
+
+# --- R7 ronda 6 (CodeRabbit sobre f9fbc4ff) --------------------------------
+
+
+def test_r7_ancestro_enlace_roto_no_es_ausente(tmp_path: pathlib.Path) -> None:
+    """Un ANCESTRO de la raíz declarada es un enlace roto: no se lee «ausente»."""
+    historico = tmp_path / "history"
+    try:
+        historico.symlink_to(tmp_path / "unidad_desmontada", target_is_directory=True)
+    except OSError:
+        pytest.skip("la plataforma no permite crear symlinks sin privilegio")
+    raiz = historico / ".skyclaw_backups"
+    assert legacy_state.inventariar_estado_legado((raiz,)).admisible is False
+
+
+def test_r7_ancestro_realmente_ausente_sigue_siendo_ausente(tmp_path: pathlib.Path) -> None:
+    """Sin enlaces de por medio, un directorio que no existe sigue siendo admisible."""
+    raiz = tmp_path / "nunca_existio" / "tampoco" / ".skyclaw_backups"
+    inventario = legacy_state.inventariar_estado_legado((raiz,))
+    assert inventario.admisible is True
+    assert inventario.raices[0].existe is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="los surrogates de ruta son una realidad POSIX")
+def test_r7_preservar_raiz_con_bytes_no_utf8(tmp_path: pathlib.Path) -> None:
+    """La etiqueta del backup se calcula sobre los bytes originales de la ruta."""
+    nombre = os.fsdecode(b"lanzamiento_\xfe")
+    _journal_con_transaccion(tmp_path / "neutro" / ".skyclaw_backups", commit=True)
+    (tmp_path / "neutro").rename(tmp_path / nombre)
+    raiz = tmp_path / nombre / ".skyclaw_backups"
+    copias = legacy_state.preservar_estado_legado(legacy_state.inventariar_estado_legado((raiz,)), tmp_path / "dst")
+    assert len(copias) == 1 and legacy_state._integridad_ok(copias[0])
