@@ -357,32 +357,46 @@ def _entrada_dir(nombre: str, file_id: bytes, *, nxt: int | None = None) -> byte
 
 
 class _KernelDePaginas:
-    """Inyecta buffers en GetFileInformationByHandleEx sin reemplazar el parser."""
+    """Inyecta buffers en GetFileInformationByHandleEx sin reemplazar el parser.
+
+    El código Win32 vive en el doble. ``ctypes.get_last_error`` y
+    ``set_last_error`` sólo existen en Windows; el parser productivo pregunta
+    ``_ultimo_error``, y el test sustituye esa seam.
+    """
 
     def __init__(self, paginas: list[bytes | int]) -> None:
         self._paginas = paginas
         self._i = 0
+        self.ultimo_codigo = 0
+
+    def codigo(self) -> int:
+        return self.ultimo_codigo
 
     def GetFileInformationByHandleEx(self, _handle: object, _clase: int, buf: object, size: int) -> int:  # noqa: N802
         if self._i >= len(self._paginas):
-            ctypes.set_last_error(18)
+            self.ultimo_codigo = 18
             return 0
         pagina = self._paginas[self._i]
         self._i += 1
         if isinstance(pagina, int):
-            ctypes.set_last_error(pagina)
+            self.ultimo_codigo = pagina
             return 0
+        self.ultimo_codigo = 0
         ctypes.memmove(buf, pagina, min(len(pagina), int(size)))
         return 1
 
 
 def _buscar_con(paginas: list[bytes | int], nombre: str = "modorganizer.ini") -> bytes | None:
+    kernel = _KernelDePaginas(paginas)
     anterior = exclusion._KERNEL32
-    exclusion._KERNEL32 = _KernelDePaginas(paginas)
+    error_anterior = exclusion._ultimo_error
+    exclusion._KERNEL32 = kernel
+    exclusion._ultimo_error = kernel.codigo
     try:
         return exclusion._buscar_file_id_por_nombre(1, nombre)
     finally:
         exclusion._KERNEL32 = anterior
+        exclusion._ultimo_error = error_anterior
 
 
 def test_fr01_un_offset_que_salta_el_buffer_no_acepta_la_identidad_ya_vista() -> None:
@@ -412,6 +426,25 @@ def test_fr03_el_nombre_en_la_pagina_siguiente_se_encuentra() -> None:
     segunda = _entrada_dir("modorganizer.ini", _id16(0xAB), nxt=0)
     crudo = _buscar_con([primera, segunda])
     assert crudo == _id16(0xAB)
+
+
+def test_fr06_el_simulador_no_depende_del_ultimo_error_de_ctypes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux no tiene ``ctypes.get_last_error`` ni ``set_last_error``.
+
+    El parser productivo igual tiene que ver ``ERROR_NO_MORE_FILES`` a través
+    de ``_ultimo_error``.
+    """
+
+    def prohibido(*_args: object, **_kwargs: object) -> int:
+        raise AttributeError("ctypes.get_last_error")
+
+    monkeypatch.setattr(ctypes, "get_last_error", prohibido, raising=False)
+    monkeypatch.setattr(ctypes, "set_last_error", prohibido, raising=False)
+    assert _buscar_con([_entrada_dir("otro.dat", _id16(3), nxt=0), 18]) is None
+    with pytest.raises(exclusion.Mo2IniExclusionError, match="WinError 5"):
+        _buscar_con([5])
+    with pytest.raises(exclusion.Mo2IniExclusionError, match="WinError 234"):
+        _buscar_con([234] * 12)
 
 
 def test_fr03_error_no_more_files_sin_el_nombre_devuelve_none() -> None:

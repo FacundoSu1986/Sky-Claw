@@ -631,11 +631,12 @@ def _abrir_directorio_de_identidad(ruta: pathlib.Path) -> int:
 def _offset_de_la_siguiente(off: int, largo_nombre: int, nxt: int, tamano: int) -> int | None:
     """Offset de la entrada siguiente, o ``None`` si esta cierra la cadena.
 
-    MS-FSCC alinea cada ``FILE_ID_EXTD_DIR_INFORMATION`` a 8 bytes y pone
-    ``NextEntryOffset`` en 0 en la última. En NTFS el valor no nulo es el
-    tamaño de esta entrada redondeado a esa frontera, no un salto arbitrario:
-    un offset que sale del buffer o que se saltea un registro posterior
-    terminaría la búsqueda y devolvería un FileId ya visto.
+    MS-FSCC alinea cada ``FILE_ID_EXTD_DIR_INFORMATION`` a 8 bytes, dice que el
+    lector use ``NextEntryOffset`` y que ignore el relleno de alineación. No
+    exige que el offset sea mayor que el tamaño alineado de esta entrada. En
+    NTFS medido el valor no nulo es exactamente ese tamaño: el relleno de 0 a 7
+    bytes ya entra ahí. Un hueco más grande no está demostrado en ReFS y
+    permitiría saltearse un registro posterior, así que se rechaza.
     """
     if nxt == 0:
         return None
