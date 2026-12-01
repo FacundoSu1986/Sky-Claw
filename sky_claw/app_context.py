@@ -36,6 +36,7 @@ from sky_claw.app.comms.telegram import (
 )
 from sky_claw.app.comms.telegram_polling import TelegramPolling, normalizar_operador_telegram_estricto
 from sky_claw.app.comms.telegram_sender import TelegramSender
+from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.core.metrics_server import (
     start_metrics_server,
     stop_metrics_server,
@@ -79,15 +80,88 @@ from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
+from sky_claw.local.tools.synthesis_cableado import (
+    CableadoDeSynthesis,
+    raiz_de_cache_de_synthesis,
+    resolver_cableado_de_synthesis,
+)
 from sky_claw.local.tools_installer import ToolsInstaller, scan_common_paths
 
-# Audit #190: shared lock-DB staging dir. MUST match the orchestrator's
-# BACKUP_STAGING_DIR (sky_claw.app.orchestrator.supervisor) so the
-# agent-tools world (LLMRouter / Telegram / /api/chat) and the GUI
-# SupervisorAgent serialize LOOT load-order sorts on the SAME locks.db.
-_LOCK_STAGING_DIR = pathlib.Path(".skyclaw_backups")
+
+# Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
+# Debe ser la MISMA que usa el orquestador para que el mundo de agent-tools
+# (LLMRouter / Telegram / /api/chat) y el SupervisorAgent de la GUI serialicen
+# el sort de load-order sobre el MISMO archivo.
+#
+# D-01 (auditoría 2026-11-28): antes era `pathlib.Path(".skyclaw_backups")`,
+# RELATIVO al cwd. `DistributedLockManager` resuelve con `resolve()`, que ancla
+# una ruta relativa al cwd del PROCESO: dos instancias lanzadas desde
+# directorios distintos abrían dos locks.db y no se excluirían. Ahora resuelve
+# al OPERAR (no al importar) contra `SystemPaths.lock_state_dir()`.
+#
+# Se mantiene como objeto de módulo —y no como función— porque los tests lo
+# parchean por nombre. El descriptor conserva `/`, `mkdir()`, `__fspath__` e
+# `is_absolute()`, así que esos parches siguen funcionando sin editarlos.
+class _BaseDeCoordinacionDurable:
+    """Base de coordinación que resuelve el estado durable en cada uso.
+
+    Guarda el valor sustituido (tests) o delega en ``SystemPaths``. Evaluar
+    ``lock_state_dir()`` al importar congelaría la base antes de que una
+    fixture pueda redirigir ``runtime_state_dir``: el mismo defecto con otra
+    cara, así que se resuelve siempre al operar.
+    """
+
+    def __init__(self) -> None:
+        self._sustituto: pathlib.Path | None = None
+
+    def _valor(self) -> pathlib.Path:
+        if self._sustituto is not None:
+            return self._sustituto
+        from sky_claw.config import SystemPaths
+
+        return SystemPaths.lock_state_dir()
+
+    def __fspath__(self) -> str:
+        return str(self._valor())
+
+    def __truediv__(self, otro: object) -> pathlib.Path:
+        return self._valor() / otro
+
+    def __str__(self) -> str:
+        return str(self._valor())
+
+    def __repr__(self) -> str:
+        return repr(self._valor())
+
+    def mkdir(self, *args: object, **kwargs: object) -> None:
+        self._valor().mkdir(*args, **kwargs)
+
+    def is_absolute(self) -> bool:
+        return self._valor().is_absolute()
+
+    def resolve(self) -> pathlib.Path:
+        return self._valor().resolve()
+
+    @property
+    def name(self) -> str:
+        return self._valor().name
+
+
+_LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
+
+#: Frontera de DOMINIO (D-01 / R-04). `snapshots/` NO sigue a la base de
+#: coordinación: es un ARTEFACTO con retención por antigüedad
+#: (`FileSnapshotManager.cleanup_old_snapshots`, `maintenance_daemon:140`,
+#: `sync_engine:496`) y con política de tamaño (`_enforce_size_limit`). Agrupar
+#: los snapshots de todos los dominios bajo una raíz común haría que la purga de
+#: uno pudiera borrar el material de otro — y una TX cuyo rollback depende de un
+#: snapshot se quedaría sin él. Se CONSERVA la ubicación original.
+_SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 logger = logging.getLogger("sky_claw")
+
+#: Cada cuánto la espera de la admisión D-01 mira si un stop() invalidó el arranque.
+_SONDEO_DE_ADMISION_S = 0.1
 
 _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
@@ -507,6 +581,9 @@ class AppContext:
         #: = se pidió brokered y no se pudo cumplir (falla cerrado, no degrada).
         #: Retiene el broker, así que vive y muere con él (ver `_close_vfs_broker`).
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
+        #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
+        #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
+        self.synthesis_cableado: CableadoDeSynthesis | None = None
 
         self.hitl: HITLGuard | None = None
         # Registry efímero: request_id → mensaje Telegram exacto. Nunca se
@@ -552,6 +629,11 @@ class AppContext:
         # arranque nunca haya llegado a armarlos.
         self.servicio_de_etapa9 = None
         self.lod_jobs = None
+        #: PR-4b1 (ADR 0019 §2.6): entrada del dispatcher de la GUI para `execute_synthesis_pipeline`,
+        #: publicada por el bootloader con el supervisor listo. `None` = Synthesis no disponible.
+        self.entrada_de_synthesis = None
+        #: Gestor de las corridas de Synthesis del agente; `stop()` lo cierra ANTES que al supervisor.
+        self.synthesis_jobs = None
 
         # ARC-02: AsyncExitStack para compensación atómica ante fallos
         self._exit_stack = AsyncExitStack()
@@ -889,6 +971,7 @@ class AppContext:
         self.vfs_instance_id = None
         self.vfs_loot_runner = None
         self.dyndolod_spawn_strategy = None
+        self.synthesis_cableado = None
         self.install_dir = None
         self.mo2_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
@@ -922,6 +1005,8 @@ class AppContext:
         self.servicio_de_etapa9 = None
         #: Gestor de los trabajos de etapa 9 lanzados desde la superficie remota.
         self.lod_jobs = None
+        self.entrada_de_synthesis = None
+        self.synthesis_jobs = None
 
     def publicar_servicio_de_etapa9(self, servicio) -> None:
         """Publica EL servicio de etapa 9 del supervisor para la superficie remota (#661).
@@ -931,6 +1016,20 @@ class AppContext:
         crea un segundo servicio en paralelo.
         """
         self.servicio_de_etapa9 = servicio
+
+    def publicar_entrada_de_synthesis(self, supervisor) -> None:
+        """Publica la entrada del dispatcher de Synthesis del supervisor para el agente LLM (PR-4b1).
+
+        Hermano de :meth:`publicar_servicio_de_etapa9`. No construye ningún servicio: liga la tool
+        ``run_synthesis`` a ``supervisor.dispatch_tool("execute_synthesis_pipeline", ...)``, la MISMA
+        strategy, middleware, sandbox, HITL post-run y HOLD que la GUI (una autoridad por recurso).
+        """
+        from sky_claw.app.agent.tools.synthesis_tools import TOOL_DEL_DISPATCHER
+
+        async def _entrada(payload: dict[str, Any]) -> Any:
+            return await supervisor.dispatch_tool(TOOL_DEL_DISPATCHER, payload)
+
+        self.entrada_de_synthesis = _entrada
 
     @staticmethod
     def _resolver_estrategia_de_dyndolod(*, local_cfg, broker, instance_id, active_profile, mo2, game, workspace):
@@ -960,6 +1059,26 @@ class AppContext:
             install_root=getattr(mo2, "install_root", None),
             game_data_dir=(game / "Data") if game is not None else None,
             external_work_root=getattr(workspace, "root", None),
+        )
+
+    @staticmethod
+    def _resolver_cableado_de_synthesis(*, local_cfg, broker, instance_id, hitl):
+        """Resuelve el cableado del backend de Synthesis de ESTE arranque (PR-4a, ADR 0019).
+
+        Hermano de :meth:`_resolver_estrategia_de_dyndolod`: el backend lo decide
+        ``synthesis_backend`` del config, no la disponibilidad del broker, y una config
+        anterior sin la clave queda en ``standalone``. Todo el criterio vive en
+        :func:`resolver_cableado_de_synthesis`; acá sólo se reúnen las entradas. La caché
+        de la Fase 1 vive en el estado durable por usuario, no en el ``cwd``.
+        """
+        return resolver_cableado_de_synthesis(
+            backend=getattr(local_cfg, "synthesis_backend", "standalone"),
+            broker=broker,
+            instance_id=instance_id,
+            dotnet=getattr(local_cfg, "synthesis_dotnet_path", ""),
+            git=getattr(local_cfg, "synthesis_git_path", ""),
+            cache_raiz=raiz_de_cache_de_synthesis(),
+            hitl=hitl,
         )
 
     @staticmethod
@@ -1345,6 +1464,29 @@ class AppContext:
         finally:
             self._sanitize_full_references()
 
+    async def _esperar_admision_del_cutover(self, requested_epoch: int) -> Any:
+        """Corre la admisión D-01 fuera del loop y la abandona si stop() llega.
+
+        Sondea la época cada ``_SONDEO_DE_ADMISION_S``: durante la espera
+        todavía no hay ``_active_startup_task``, así que stop() no puede
+        cancelar el arranque y sólo avanza la época. Lanzar ``CancelledError``
+        libera ``_lifecycle_lock`` y deja a stop() continuar.
+        """
+        futuro = asyncio.ensure_future(run_off_loop(evaluar_admision))
+        try:
+            while True:
+                hechos, _ = await asyncio.wait({futuro}, timeout=_SONDEO_DE_ADMISION_S)
+                # La época se mira SIEMPRE, también con la admisión ya terminada:
+                # un stop() que llegó entre que terminó y este punto invalida el
+                # resultado, y el arranque no debe registrarse como dueño.
+                if requested_epoch != self._stop_epoch or self._stopping:
+                    raise asyncio.CancelledError("startup superseded during cutover admission")
+                if hechos:
+                    return futuro.result()
+        finally:
+            if not futuro.done():
+                futuro.cancel()
+
     async def _run_startup(
         self,
         operation: Callable[[], Awaitable[None]],
@@ -1365,6 +1507,31 @@ class AppContext:
         async with self._lifecycle_lock:
             if requested_epoch != self._stop_epoch or self._stopping:
                 raise asyncio.CancelledError("startup superseded before ownership")
+
+            # D-01 (F3): compuerta ÚNICA del cutover. Se evalúa ANTES de que el
+            # arranque construya cualquier cosa que escriba estado protegido
+            # (locks.db / journal.db / snapshots). Cubre las cuatro superficies
+            # que entran por acá: GUI, CLI interactivo, oneshot y Telegram. Es
+            # fail-closed: si el estado legado no es admisible, `exigir()` lanza
+            # y no se construye ninguna superficie mutante.
+            #
+            # `raices` inyectable para tests/rig; el default son las raíces
+            # conocidas declaradas por SystemPaths (sin descubrimiento universal).
+            #
+            # R7: el inventario abre bases SQLite y recorre `snapshots/`; en el
+            # loop congelaría stop(), cancelaciones y timeouts mientras dura. Va
+            # al hilo DAEMON compartido (`run_off_loop`), nunca a
+            # `asyncio.to_thread`, por el mismo motivo que `_scan_tool_paths`
+            # (#337). Durante la espera todavía no hay `_active_startup_task`,
+            # así que stop() no puede cancelar este arranque: se revalida la
+            # época al volver y, si cambió, no se construye nada.
+            #
+            # Y la espera observa la época: si el inventario queda colgado
+            # (unidad o VFS bloqueados), stop() —que espera este mismo lock—
+            # no puede quedar colgado detrás. El hilo daemon se abandona; el
+            # arranque cancela sin haber construido nada.
+            admision = await self._esperar_admision_del_cutover(requested_epoch)
+            admision.exigir()
 
             self._active_startup_task = task
             self._active_startup_epoch = requested_epoch
@@ -1994,14 +2161,14 @@ class AppContext:
             # LootSortingService means the snapshot manager is never exercised
             # here, but SnapshotTransactionLock requires the instance.
             _LOCK_STAGING_DIR.mkdir(parents=True, exist_ok=True)
-            (_LOCK_STAGING_DIR / "snapshots").mkdir(parents=True, exist_ok=True)
+            _SNAPSHOT_STAGING_DIR.mkdir(parents=True, exist_ok=True)
             lock_manager = DistributedLockManager(
                 db_path=_LOCK_STAGING_DIR / "locks.db",
                 lifecycle=self.lifecycle.manager,
             )
             self._push_startup_cleanup(lock_manager.close)
             await self._await_startup(lock_manager.initialize())
-            snapshot_manager = FileSnapshotManager(snapshot_dir=_LOCK_STAGING_DIR / "snapshots")
+            snapshot_manager = FileSnapshotManager(snapshot_dir=_SNAPSHOT_STAGING_DIR)
             await self._await_startup(snapshot_manager.initialize())
 
             # U-03: barrer un PrecacheGrass.txt huérfano de una muerte dura previa
@@ -2301,6 +2468,16 @@ class AppContext:
                 workspace=self.dyndolod_workspace,
             )
 
+            # PR-4a (ADR 0019) — backend de Synthesis. Mismo momento y mismas fuentes que
+            # DynDOLOD: broker YA iniciado y el `HITLGuard` de esta generación (la Fase 1
+            # pide aprobación de egress). Siempre se ASIGNA.
+            self.synthesis_cableado = self._resolver_cableado_de_synthesis(
+                local_cfg=local_cfg,
+                broker=broker,
+                instance_id=instance_id,
+                hitl=hitl,
+            )
+
             # Auditoría FOMOD: el motor (parser/resolver/installer) existía pero
             # nunca se cableó — las tools preview_mod_installer /
             # install_mod_from_archive / resolve_fomod respondían "not configured".
@@ -2359,6 +2536,18 @@ class AppContext:
             bodyslide_jobs = GestorDeTrabajosDeBodySlide(notificar=hitl.notify_operator)
             self._push_startup_cleanup(bodyslide_jobs.cerrar)
 
+            # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente corre como trabajo en segundo plano
+            # sobre la entrada del dispatcher que el bootloader publica después (misma strategy que la
+            # GUI). El cleanup cancela la corrida viva al apagar; la strategy resuelve su TX diferida.
+            from sky_claw.app.agent.tools.synthesis_tools import GestorDeTrabajosDeSynthesis
+
+            synthesis_jobs = GestorDeTrabajosDeSynthesis(
+                proveedor_de_entrada=lambda: self.entrada_de_synthesis,
+                notificar=hitl.notify_operator,
+            )
+            self.synthesis_jobs = synthesis_jobs
+            self._push_startup_cleanup(synthesis_jobs.cerrar)
+
             tool_registry = AsyncToolRegistry(
                 registry=self.database.registry,
                 mo2=mo2,
@@ -2392,6 +2581,7 @@ class AppContext:
                 lod_jobs=lod_jobs,
                 admisiones_nativas=admisiones_nativas,
                 bodyslide_jobs=bodyslide_jobs,
+                synthesis_jobs=synthesis_jobs,
                 # ADR 0016 (H-1, PR B): el MISMO resolver que arma el dispatcher de la
                 # GUI. Sin esto la etapa 6 asistida del agente LLM no puede ubicar el
                 # `plugins.txt` del perfil ni la superposición del artefacto.
@@ -2527,6 +2717,7 @@ class AppContext:
                 self.vfs_instance_id = None
                 self.vfs_loot_runner = None
                 self.dyndolod_spawn_strategy = None
+                self.synthesis_cableado = None
 
     async def _close_router(self, router: LLMRouter) -> None:
         """Callback for AsyncExitStack: close LLM router."""
@@ -2669,6 +2860,10 @@ class AppContext:
                     # los locks y el bus DEL SUPERVISOR — que sí es task de fondo y
                     # los cierra al cancelarse. Por eso va primero.
                     lods_timeout = await self._cerrar_trabajos_de_lods()
+                    # PR-4b1 (review Codex #1045, P1): hermano de la etapa 9. La corrida de Synthesis del
+                    # agente corre la strategy del dispatcher DEL SUPERVISOR (journal, locks, TX diferida):
+                    # cancelarla después de cerrar el supervisor resolvería su TX contra recursos cerrados.
+                    synthesis_timeout = await self._cerrar_trabajos_de_synthesis()
                     background_tasks = set(self._background_tasks)
                     for background_task in background_tasks:
                         background_task.cancel()
@@ -2678,7 +2873,7 @@ class AppContext:
                     # sin desenrollar: WAL sin checkpoint, locks distribuidos sin
                     # liberar, broker / sesión HTTP / vault abiertos. Se difiere:
                     # primero se libera lo que sí se puede, después se propaga.
-                    tasks_timeout: TimeoutError | None = lods_timeout
+                    tasks_timeout: TimeoutError | None = lods_timeout or synthesis_timeout
                     if background_tasks:
                         done, pending = await asyncio.wait(
                             background_tasks,
@@ -2745,6 +2940,21 @@ class AppContext:
             )
         except Exception:  # noqa: BLE001 -- shutdown best-effort: el resto del apagado sigue
             logger.warning("el cierre del trabajo de etapa 9 falló durante stop()", exc_info=True)
+        return None
+
+    async def _cerrar_trabajos_de_synthesis(self) -> TimeoutError | None:
+        """Cancela la corrida remota de Synthesis (PR-4b1) con el plazo de ``stop()``; hermano de la etapa 9."""
+        synthesis_jobs = getattr(self, "synthesis_jobs", None)
+        if synthesis_jobs is None:
+            return None
+        try:
+            await asyncio.wait_for(synthesis_jobs.cerrar(), timeout=self._startup_shutdown_timeout_s)
+        except TimeoutError:
+            return TimeoutError(
+                f"la corrida de Synthesis no terminó en {self._startup_shutdown_timeout_s:.3f}s durante stop()"
+            )
+        except Exception:  # noqa: BLE001 -- shutdown best-effort: el resto del apagado sigue
+            logger.warning("el cierre de la corrida de Synthesis falló durante stop()", exc_info=True)
         return None
 
     def _resolve_config_path(self) -> None:

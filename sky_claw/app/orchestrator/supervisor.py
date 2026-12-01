@@ -7,6 +7,7 @@ from typing import Any
 
 from sky_claw.app.comms.interface import InterfaceAgent
 from sky_claw.app.core.contracts import PathValidatorProtocol
+from sky_claw.app.core.cutover_admission import AdmisionCutover, evaluar_admision
 from sky_claw.app.core.database import DatabaseAgent
 from sky_claw.app.core.event_bus import CoreEventBus, Event, create_bus_with_dlq
 from sky_claw.app.core.models import HitlApprovalRequest
@@ -46,6 +47,37 @@ security_logger = logging.getLogger(f"{__name__}.security")
 # acá; PR6 le inyecta al scanner el subdirectorio de patches ya calculado.
 BACKUP_STAGING_DIR = ".skyclaw_backups/"
 
+
+def _base_de_coordinacion() -> pathlib.Path:
+    """Base DURABLE del estado de coordinación del rollback (``journal.db``/``locks.db``).
+
+    D-01 (auditoría 2026-11-28): el journal y el lock se resolvían bajo
+    ``BACKUP_STAGING_DIR``, relativo al cwd; dos instancias lanzadas desde
+    directorios distintos abrían dos bases y la exclusión cross-process era
+    imposible. Se resuelve al OPERAR (no al importar) contra el lugar cuya
+    ubicación no depende de desde dónde se lanzó el proceso.
+
+    NO se usa para ``snapshots/`` ni para ``patches/``: son artefactos, no
+    estado de coordinación. Ver ``_base_de_snapshots`` y el wiring del scanner.
+    """
+    from sky_claw.config import SystemPaths
+
+    return SystemPaths.lock_state_dir()
+
+
+def _base_de_snapshots() -> pathlib.Path:
+    """Ubicación CONSERVADA de ``snapshots/`` (artefacto, no coordinación).
+
+    ``FileSnapshotManager`` purga por antigüedad (``cleanup_old_snapshots``,
+    ``maintenance_daemon:140``, ``sync_engine:496``) y por política de tamaño
+    (``_enforce_size_limit``). Mover los snapshots a la base de coordinación
+    agruparía material de dominios distintos bajo una sola purga: retener o
+    borrar en uno podría dejar sin material el rollback de otro. Se mantiene la
+    ubicación original, que es la decisión aprobada.
+    """
+    return pathlib.Path(BACKUP_STAGING_DIR) / "snapshots"
+
+
 # PR6: DEEP_SCAN_TIMEOUT_SECONDS se mudó a
 # sky_claw/app/orchestrator/record_conflict_scan.py junto con la lógica que lo
 # usaba — no tenía otro consumidor productivo.
@@ -79,6 +111,11 @@ class SupervisorAgent:
         # vía MO2_PATH/auto-detección (split-brain instalación-seleccionada !=
         # instalación-usada). None (standalone/tests) mantiene el legacy.
         mo2_install_dir: pathlib.Path | None = None,
+        # D-01 R7: admisión del cutover YA evaluada por un llamador async FUERA del
+        # event loop (la GUI construye el supervisor dentro de `_bootstrap()`).
+        # Con ella el ctor no vuelve a inventariar en el loop; sin ella (llamador
+        # síncrono) evalúa como siempre. Debe ser una `AdmisionCutover` admisible.
+        admision_del_cutover: AdmisionCutover | None = None,
         # P0 de ADR 0011: coordinación cross-process de etapa 9. Se INYECTA
         # (``AppContext`` ya construye la suya para el recovery de arranque y la
         # cierra en su cleanup) para que haya UNA sola por proceso, con dueño y
@@ -104,6 +141,11 @@ class SupervisorAgent:
         # la construye ni la inspecciona. Sin anotar por la misma frontera de
         # dominio que `stage9_coordination`/`dyndolod_workspace`.
         dyndolod_spawn_strategy=None,  # DynDOLODSpawnStrategy | None
+        # PR-4a (ADR 0019): cableado del backend de Synthesis que `AppContext` resolvió
+        # desde la config. `None` conserva standalone. El supervisor sólo lo desarma en los
+        # kwargs del composition root: no lo construye ni lo reinterpreta. Sin anotar por la
+        # misma frontera de dominio que `stage9_coordination`.
+        synthesis_cableado=None,  # CableadoDeSynthesis | None
     ):
         self.db = DatabaseAgent()
         # C2: reutilizar el NetworkGateway del AppContext cuando se inyecta, para
@@ -126,6 +168,7 @@ class SupervisorAgent:
         # None conserva los fallbacks directos pre-M-01 en tests/standalone).
         self._db_lifecycle = lifecycle
 
+        self._admision_del_cutover = admision_del_cutover
         # FASE 1.5: Inicializar componentes de rollback (también inicializa _path_validator)
         self._init_rollback_components()
 
@@ -231,6 +274,12 @@ class SupervisorAgent:
             stage9_coordination=stage9_coordination,
             dyndolod_workspace=dyndolod_workspace,
             dyndolod_spawn_strategy=dyndolod_spawn_strategy,
+            synthesis_backend=synthesis_cableado.backend if synthesis_cableado is not None else "standalone",
+            synthesis_vfs_broker=synthesis_cableado.vfs_broker if synthesis_cableado is not None else None,
+            synthesis_instance_id=synthesis_cableado.instance_id if synthesis_cableado is not None else None,
+            synthesis_preparador_fase1=(
+                synthesis_cableado.preparador_fase1 if synthesis_cableado is not None else None
+            ),
             # PR-B: el masterlist de LOOT sale por el MISMO gateway del daemon.
             gateway=self.gateway,
         )
@@ -306,9 +355,29 @@ class SupervisorAgent:
 
         Delega la construcción al factory method ``create_rollback_components``
         para desacoplar ``SupervisorAgent`` de la creación concreta de dependencias.
+
+        D-01 (F3): antes de construir componentes que ESCRIBEN (journal, locks,
+        snapshots), se evalúa la admisión del cutover. Es la superficie directa
+        que no pasa por ``AppContext``: si la compuerta viviera sólo en el ciclo
+        de arranque de la GUI/CLI, este camino mutaría sin haberla consultado.
+        Fail-closed: `exigir()` lanza y no se construye nada.
+
+        R7: la compuerta sigue ACÁ —y no en ``start()``— porque el journal abre su
+        base de forma perezosa: con la admisión diferida, un uso anterior a
+        ``start()`` escribiría sin ella. Un llamador async entrega la admisión ya
+        evaluada fuera del loop (``admision_del_cutover``) y se usa esa; sólo se
+        acepta una ``AdmisionCutover`` real (otro objeto con ``exigir()`` no
+        autoriza nada).
         """
+        admision = self._admision_del_cutover
+        if admision is None:
+            admision = evaluar_admision()
+        elif not isinstance(admision, AdmisionCutover):
+            raise TypeError(f"admision_del_cutover debe ser AdmisionCutover, no {type(admision).__name__}")
+        admision.exigir()
         components: RollbackComponents = create_rollback_components(
-            BACKUP_STAGING_DIR,
+            _base_de_coordinacion(),
+            snapshot_dir=_base_de_snapshots(),
             lifecycle=self._db_lifecycle,
         )
         self.journal = components.journal

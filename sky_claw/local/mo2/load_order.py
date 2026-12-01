@@ -63,6 +63,10 @@ class LoadOrderFileResolver:
             el origen sin fallar).
         mo2_root: Raíz de la instancia portable de MO2 (cubre LOOT-vía-VFS).
         profile: Nombre del profile de MO2; se valida contra path traversal.
+        solo_perfil: sólo el perfil de MO2 (y un ``explicit_dir``). Lo exige el camino
+            brokered (F-04, smoke r0_loot_1): bajo USVFS LOOT escribe en el perfil, y
+            snapshotear/restaurar el ``%LOCALAPPDATA%`` del host reescribiría archivos
+            reales que la corrida no toca.
     """
 
     def __init__(
@@ -72,6 +76,7 @@ class LoadOrderFileResolver:
         local_app_data: pathlib.Path | None = None,
         mo2_root: pathlib.Path | None = None,
         profile: str = "Default",
+        solo_perfil: bool = False,
     ) -> None:
         if mo2_root is not None:
             assert_safe_component(profile, field="profile")
@@ -79,6 +84,7 @@ class LoadOrderFileResolver:
         self._local_app_data = local_app_data
         self._mo2_root = mo2_root
         self._profile = profile
+        self._solo_perfil = solo_perfil
 
     def resolve(self) -> LoadOrderPaths:
         """Devuelve la unión de archivos de load order existentes por origen."""
@@ -115,8 +121,8 @@ class LoadOrderFileResolver:
         if self._explicit_dir is not None:
             candidates.append(("override", self._explicit_dir))
 
-        local_app_data = self._local_app_data
-        if local_app_data is None:
+        local_app_data = None if self._solo_perfil else self._local_app_data
+        if local_app_data is None and not self._solo_perfil:
             env_value = os.environ.get("LOCALAPPDATA")
             local_app_data = pathlib.Path(env_value) if env_value else None
         if local_app_data is not None:

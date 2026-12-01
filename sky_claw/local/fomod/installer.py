@@ -99,9 +99,21 @@ class FomodPreview:
 
 
 def _is_safe_path(member_path: str) -> bool:
-    """Reject paths containing traversal components (zip-slip)."""
-    parts = pathlib.PurePosixPath(member_path).parts
-    return ".." not in parts
+    """Reject paths with traversal, absolute, or drive-letter components (zip-slip).
+
+    Alineado con el criterio de ``tools_installer._is_safe_path``: lexical
+    estricto + ``validate_path_strict``. Un junction preexistente no se ve
+    aquí; lo cierra el chequeo resuelto posterior.
+    """
+    try:
+        from sky_claw.app.core.validators import validate_path_strict
+
+        if pathlib.PureWindowsPath(member_path).is_absolute() or pathlib.PurePosixPath(member_path).is_absolute():
+            return False
+        validate_path_strict(member_path)
+        return True
+    except Exception:
+        return False
 
 
 def _is_fomod_xml_name(member_path: str) -> bool:
@@ -142,6 +154,10 @@ def _extract_zip(archive: pathlib.Path, dest: pathlib.Path) -> None:
                 continue
             if not _is_safe_path(info.filename):
                 raise PathViolationError(f"Zip-slip detected: {info.filename!r}")
+            # Symlink metadata (Unix external_attr). En Windows zipfile no materializa
+            # symlinks, pero en POSIX sí: rechazamos de plano para paridad fail-closed.
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                raise PathViolationError(f"El archive zip contiene un enlace simbólico: {info.filename!r}")
             target_path = (dest_resolved / info.filename).resolve()
             if not target_path.is_relative_to(dest_resolved):
                 raise PathViolationError(f"Path traversal detected: {info.filename!r} escapes sandbox")
@@ -158,9 +174,15 @@ def _extract_7z(archive: pathlib.Path, dest: pathlib.Path) -> None:
 
     dest_resolved = dest.resolve()
     with py7zr.SevenZipFile(archive, "r") as szf:
-        for name in szf.getnames():
+        for member in szf.list():
+            name = member.filename
             if not _is_safe_path(name):
                 raise PathViolationError(f"Zip-slip detected in 7z: {name!r}")
+            # Rechazo explícito de symlink/reparse: un miembro 1 (symlink a fuera)
+            # + miembro 2 (archivo bajo ese nombre) pasa el resolve() pre-vuelo
+            # (el enlace aún no existe) y extractall escribe a través de él.
+            if getattr(member, "is_symlink", False):
+                raise PathViolationError(f"El archive 7z contiene un enlace simbólico: {name!r}")
             target_path = (dest_resolved / name).resolve()
             if not target_path.is_relative_to(dest_resolved):
                 raise PathViolationError(f"Path traversal detected in 7z: {name!r} escapes sandbox")
@@ -185,6 +207,8 @@ def _extract_rar(archive: pathlib.Path, dest: pathlib.Path) -> None:
                 continue
             if not _is_safe_path(info.filename):
                 raise PathViolationError(f"Zip-slip detected in rar: {info.filename!r}")
+            if getattr(info, "is_symlink", lambda: False)():
+                raise PathViolationError(f"El archive rar contiene un enlace simbólico: {info.filename!r}")
             target_path = (dest_resolved / info.filename).resolve()
             if not target_path.is_relative_to(dest_resolved):
                 raise PathViolationError(f"Path traversal detected in rar: {info.filename!r} escapes sandbox")
@@ -409,19 +433,31 @@ class FomodInstaller:
             # falta la dependencia opcional.
             logger.warning("py7zr no está instalado — preview de .7z degradado a sin FOMOD (%s)", archive_path)
             return None
-        target: str | None = None
         try:
             with py7zr.SevenZipFile(archive_path, "r") as szf:
-                for name in szf.getnames():
-                    if _is_fomod_xml_name(name):
-                        target = name
-                        break
-                if target is None:
+                # Recolectar TODOS los miembros cuyo nombre es el XML FOMOD.
+                # extract(targets=[name]) selecciona por nombre, no por índice:
+                # si hay un regular y un symlink con el mismo nombre, materializa
+                # ambos. Por eso rechazamos el archive completo si CUALQUIER
+                # candidato es enlace o si hay nombres duplicados.
+                candidatos = [m for m in szf.list() if _is_fomod_xml_name(m.filename)]
+                if not candidatos:
                     return None
+                nombres = [m.filename for m in candidatos]
+                if len(set(nombres)) != len(nombres) or any(getattr(m, "is_symlink", False) for m in candidatos):
+                    # Fail-closed: no extraemos. Preview queda sin FOMOD.
+                    return None
+                # py7zr no tiene stubs: filename es Any. Forzamos str para que
+                # Path / target sea Path y read_text() sea str (evita no-any-return).
+                target = str(candidatos[0].filename)
                 with tempfile.TemporaryDirectory(prefix="skyclaw_preview_") as tmp:
                     szf.extract(path=tmp, targets=[target])
                     xml_path = pathlib.Path(tmp) / target
-                    return xml_path.read_text(encoding="utf-8", errors="replace")
+                    # Contención post-extract: el path resuelto debe quedar dentro del tmp.
+                    if not xml_path.resolve().is_relative_to(pathlib.Path(tmp).resolve()):
+                        return None
+                    contenido: str = xml_path.read_text(encoding="utf-8", errors="replace")
+                    return contenido
         except (OSError, KeyError, Bad7zFile, CrcError, PasswordRequired, UnsupportedCompressionMethodError):
             return None
         return None

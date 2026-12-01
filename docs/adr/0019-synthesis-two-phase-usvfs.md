@@ -616,6 +616,81 @@ x64 instalado):
       `AppContext` no cambian, así que la producción sigue en `standalone`.
   - **Límites:** la HITL post-run sobre el diff no aplica en brokered, porque la salida no se activa
     hasta PR-5 y la HITL de egress sigue en la Fase 1. Sigue dormido bajo el HOLD.
+- **PR-4a (config y cableado de arranque):** primer corte de PR-4. Cierra los dos desvíos de PR-2b3.
+  - **Config:** `synthesis_backend` (`standalone` por defecto), `synthesis_dotnet_path` y
+    `synthesis_git_path` en los defaults de `Config`. Se leen en el arranque, como
+    `dyndolod_backend`, y una config anterior sin las claves queda en `standalone`.
+  - **Resolución** (`synthesis_cableado.resolver_cableado_de_synthesis`, que nunca lanza):
+    - `standalone` no recibe broker, `instance_id` ni Fase 1 aunque existan: la presencia del broker
+      no elige el backend.
+    - Cualquier otro selector recibe el broker, el `instance_id` y un `PreparadorFase1` real con
+      `dotnet.exe` x64 validado (`validar_dotnet_x64`), `git` absoluto existente, el `HITLGuard` de
+      la sesión y la caché en `SystemPaths.runtime_state_dir() / "synthesis_cache"` (estado
+      durable por usuario, no `.skyclaw_backups/`; ORC-005).
+    - Si falta una pieza, el cableado queda sin preparador, con el `motivo` y un warning
+      `pipeline_stage=7`. El servicio falla cerrado sin Fase 1.
+    - Un selector inválido se conserva como texto (nunca se convierte en `standalone`) y lo rechaza
+      el guard del servicio.
+  - **Cadena:** `AppContext._resolver_cableado_de_synthesis` (después del broker y con el HITL de la
+    generación) → bootloader (`synthesis_cableado=ctx.synthesis_cableado`) → `SupervisorAgent` →
+    `build_orchestration_composition` (los cuatro kwargs de PR-2b3). `_close_vfs_broker` y
+    `_sanitize_full_references` retiran el cableado, como la strategy de DynDOLOD, porque retiene
+    el broker.
+  - **Anclas** (`tests/test_synthesis_cableado_arranque.py`):
+    - cadena productiva completa por AST;
+    - censo por igualdad de los `SupervisorAgent(...)` de producción;
+    - grilla de entradas faltantes;
+    - selector inválido;
+    - HOLD intacto con el cableado completo;
+    - limpieza al cerrar el broker.
+  - **Límites:**
+    - Los pins de `SynthesisPreset` (PR-3k) no se cargan todavía en el preparador (`pins=None`).
+      Quién los carga por perfil queda para PR-4b, junto con `setup_tools(tool="synthesis")`.
+    - El agente LLM y la GUI de rituales todavía no exponen Synthesis (PR-4b y PR-4c).
+    - Sigue dormido bajo el HOLD.
+- **PR-4b1 (Synthesis desde el agente LLM, en segundo plano):** primer corte de PR-4b.
+  - **Una autoridad por recurso:** `run_synthesis` no construye un `SynthesisPipelineService`. Corre la
+    misma entrada del dispatcher de la GUI (`execute_synthesis_pipeline`, `TOOL_DEL_DISPATCHER`) y
+    hereda su middleware, el sandbox con HITL post-run en standalone, la raíz administrada en
+    brokered, el lock, el journal, el FlightReport y el HOLD.
+    - El bootloader la publica con `AppContext.publicar_entrada_de_synthesis(supervisor)` recién
+      después de `supervisor.esperar_listo()`, hermano de `publicar_servicio_de_etapa9`.
+    - Sin entrada publicada (por ejemplo `--mode telegram`) o sin gestor, la tool falla cerrada sin
+      lanzar nada.
+  - **Fuera del round del router:** `GestorDeTrabajosDeSynthesis` (patrón de etapa 9, xEdit Bridge y
+    BodySlide) corre una corrida a la vez y responde con `trabajo_id`.
+    - El fin se avisa por `notify_operator` y se consulta con `synthesis_status`.
+    - Un resultado que no es objeto, un `success` no booleano o una excepción cuentan como fallo.
+    - `AppContext` registra `cerrar()`, que cancela la corrida viva y no admite otra durante el
+      apagado.
+  - **Parámetros:** `RunSynthesisParams` (`strict`, `extra="forbid"`) acepta solo lo que acepta la
+    strategy: `patcher_ids` con ids seguros o ausente, que usa los habilitados, y `create_snapshot`.
+  - **Anclas** (`tests/test_synthesis_agente_llm.py`):
+    - la tool delegada es la strategy de la GUI;
+    - reenvío exacto de parámetros;
+    - todo `AsyncToolRegistry` de producción recibe el gestor y su cierre está registrado;
+    - el bootloader publica después de `esperar_listo`;
+    - la entrada publicada llama a `dispatch_tool`.
+
+    Además, el censo de tools del registry (`TOOLS_CON_LAMBDA_EN_EL_REGISTRY`) y el conteo
+    (27 → 29).
+  - **Cierre y estado** (triage de Codex en #1045):
+    - `stop()` cierra el gestor antes de cancelar el supervisor, hermano de la etapa 9.
+    - `synthesis_status` devuelve un resultado acotado, sin consola, que entra en el límite de 4000
+      caracteres del router.
+    - El presupuesto es de la respuesta ENTERA (3500, como xEdit Bridge), no por valor (triage de
+      CodeRabbit en #1045). Las cotas se aprietan por escalones sobre parámetros, listas y dicts
+      anidados, y los `*_total` conservan cuánto se omitió. Si ni el escalón más chico entra, queda el
+      veredicto mínimo (`success`/`reason`/estado): el router corta por posición y nunca recibe JSON
+      que tenga que romper.
+  - **Limitación declarada (🟡, decisión del propietario):** en standalone, la HITL post-run
+    (`sandbox_promotion`) solo se estaciona en el panel de la GUI (`make_gui_hitl_notify`, P1-7). Una
+    corrida lanzada desde Telegram no recibe el pedido por ese canal: sin aprobación en la GUI, vence
+    y se descarta. Falla cerrada; las `instrucciones` de `run_synthesis` lo dicen. El ruteo de esa
+    HITL por origen queda para un PR propio, revisado aparte porque toca P1-7 y ADR 0005.
+  - **Pendiente (PR-4b2):** `setup_tools(tool="synthesis")` con HITL de egress (sobre
+    `ToolsInstaller.ensure_synthesis_cli`) y la carga de los pins de `SynthesisPreset` en el
+    preparador.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable

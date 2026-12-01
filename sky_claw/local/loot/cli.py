@@ -46,6 +46,7 @@ from sky_claw.local.loot.execution_witness import (
 from sky_claw.local.loot.headless_settings import (
     LootHeadlessSettingsError,
     ensure_loot_headless_settings,
+    loot_game_entry,
 )
 from sky_claw.local.loot.masterlist_provision import LootMasterlistError, verify_masterlist_provisioned
 from sky_claw.local.loot.parser import LOOTOutputParser, LOOTResult
@@ -153,6 +154,9 @@ class LOOTConfig:
     game: str = DEFAULT_LOOT_INTERNAL_GAME_ID
     timeout: int = DEFAULT_TIMEOUT
     loot_data_path: pathlib.Path | None = None
+    #: F-04: directorio con el ``plugins.txt``/``loadorder.txt`` que LOOT tiene que
+    #: ordenar (el perfil de MO2 en brokered). ``None``: el default de LOOT.
+    game_local_path: pathlib.Path | None = None
 
 
 class LOOTNotFoundError(FileNotFoundError):
@@ -373,7 +377,16 @@ class LOOTRunner:
                 # LOOT crearía el root (createLootDataPath, un nivel), pero el
                 # settings gestionado y el sentinel se escriben ANTES del spawn.
                 loot_data_path.mkdir(parents=True, exist_ok=True)
-                settings_action = ensure_loot_headless_settings(loot_data_path, loot_version=loot_version)
+                # F-04 (r0_loot_1): sin una entrada [[games]] ``--game-path`` no tiene a
+                # qué aplicarse (loot_state.cpp:336-373) y LOOT ordena el juego que
+                # detecte en el HOST. Se fija la del juego, con su local_path.
+                local_path_win = (
+                    await translate_path_if_wsl(self._config.game_local_path)
+                    if self._config.game_local_path is not None
+                    else None
+                )
+                juego = loot_game_entry(game_cli_id, path=game_path_win, local_path=local_path_win)
+                settings_action = ensure_loot_headless_settings(loot_data_path, loot_version=loot_version, game=juego)
                 # PR-B: con updateMasterlist=false LOOT ordenaría SIN metadatos si
                 # faltan (game.cpp:945-962, en silencio). El daemon los provee antes.
                 verify_masterlist_provisioned(loot_data_path, game_cli_id)
