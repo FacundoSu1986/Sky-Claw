@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.gui import sky_claw_gui
 from sky_claw.app.gui.gui_event_adapter import EventType, SkyClawEvent
 from sky_claw.app.gui.gui_event_adapter import event_bus as gui_event_bus
@@ -561,9 +562,16 @@ def run_nicegui(
         ctx = await start_full(args)
         _runtime["ctx"] = ctx
 
+        # D-01 R7: la admisión del cutover inventaría bases y snapshots (I/O que
+        # puede colgarse). Se evalúa FUERA del event loop de NiceGUI y se le
+        # entrega al supervisor, que así no vuelve a inventariar en el loop.
+        admision_del_cutover = await run_off_loop(evaluar_admision)
+        admision_del_cutover.exigir()
+
         # M-01.1: el supervisor comparte el DatabaseLifecycleManager del
         # AppContext para journal/locks/DLQ (shutdown coordinado + pragmas).
         supervisor = SupervisorAgent(
+            admision_del_cutover=admision_del_cutover,
             # Mismo perfil MO2 que resolvió start_full para las tools del agente.
             # Sin esto el supervisor caía en su default "Default" y toda la
             # superficie de la GUI —rituales de LOOT, DynDOLOD, Pandora, Wrye Bash y

@@ -7,7 +7,7 @@ from typing import Any
 
 from sky_claw.app.comms.interface import InterfaceAgent
 from sky_claw.app.core.contracts import PathValidatorProtocol
-from sky_claw.app.core.cutover_admission import evaluar_admision
+from sky_claw.app.core.cutover_admission import AdmisionCutover, evaluar_admision
 from sky_claw.app.core.database import DatabaseAgent
 from sky_claw.app.core.event_bus import CoreEventBus, Event, create_bus_with_dlq
 from sky_claw.app.core.models import HitlApprovalRequest
@@ -111,6 +111,11 @@ class SupervisorAgent:
         # vía MO2_PATH/auto-detección (split-brain instalación-seleccionada !=
         # instalación-usada). None (standalone/tests) mantiene el legacy.
         mo2_install_dir: pathlib.Path | None = None,
+        # D-01 R7: admisión del cutover YA evaluada por un llamador async FUERA del
+        # event loop (la GUI construye el supervisor dentro de `_bootstrap()`).
+        # Con ella el ctor no vuelve a inventariar en el loop; sin ella (llamador
+        # síncrono) evalúa como siempre. Debe ser una `AdmisionCutover` admisible.
+        admision_del_cutover: AdmisionCutover | None = None,
         # P0 de ADR 0011: coordinación cross-process de etapa 9. Se INYECTA
         # (``AppContext`` ya construye la suya para el recovery de arranque y la
         # cierra en su cleanup) para que haya UNA sola por proceso, con dueño y
@@ -163,6 +168,7 @@ class SupervisorAgent:
         # None conserva los fallbacks directos pre-M-01 en tests/standalone).
         self._db_lifecycle = lifecycle
 
+        self._admision_del_cutover = admision_del_cutover
         # FASE 1.5: Inicializar componentes de rollback (también inicializa _path_validator)
         self._init_rollback_components()
 
@@ -355,8 +361,20 @@ class SupervisorAgent:
         que no pasa por ``AppContext``: si la compuerta viviera sólo en el ciclo
         de arranque de la GUI/CLI, este camino mutaría sin haberla consultado.
         Fail-closed: `exigir()` lanza y no se construye nada.
+
+        R7: la compuerta sigue ACÁ —y no en ``start()``— porque el journal abre su
+        base de forma perezosa: con la admisión diferida, un uso anterior a
+        ``start()`` escribiría sin ella. Un llamador async entrega la admisión ya
+        evaluada fuera del loop (``admision_del_cutover``) y se usa esa; sólo se
+        acepta una ``AdmisionCutover`` real (otro objeto con ``exigir()`` no
+        autoriza nada).
         """
-        evaluar_admision().exigir()
+        admision = self._admision_del_cutover
+        if admision is None:
+            admision = evaluar_admision()
+        elif not isinstance(admision, AdmisionCutover):
+            raise TypeError(f"admision_del_cutover debe ser AdmisionCutover, no {type(admision).__name__}")
+        admision.exigir()
         components: RollbackComponents = create_rollback_components(
             _base_de_coordinacion(),
             snapshot_dir=_base_de_snapshots(),

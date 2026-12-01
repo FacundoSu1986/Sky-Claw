@@ -406,6 +406,34 @@ hilo(s)`). Según qué tests corran antes, el GC las destruye dentro de
   interacción dentro del archivo también en `main`. 🟡 Fuera del alcance de D-01: arreglarla es
   tocar tests de AppContext que este PR no cambia; queda registrada para un PR propio.
 
+### R7.5.4 Ronda 4 — revisión de Codex al pasar a *ready* (`885db4e5`)
+
+**P1 confirmado (hermano omitido):** la GUI construye `SupervisorAgent` DENTRO de
+`async _bootstrap()` (`sky_claw/app/gui/_bootloader.py`), y su `_init_rollback_components`
+evaluaba la admisión síncrona: el arreglo de `AppContext` (ronda 1) no cubría a su hermano, y un
+inventario lento o colgado congelaba el event loop de NiceGUI.
+
+**Por qué la compuerta NO se movió a `start()`:** `OperationJournal` abre su base de forma
+perezosa (`_ensure_connected` → `open()`); con la admisión diferida, un uso anterior a `start()`
+(o posterior a un `start()` fallido) escribiría sin ella. Se conserva el invariante «no se
+construyen componentes de rollback sin admisión» y se elimina el bloqueo así:
+
+- el llamador async evalúa con `run_off_loop` y entrega `admision_del_cutover` al ctor;
+- el ctor sólo acepta una `AdmisionCutover` (otro objeto ⇒ `TypeError`) y llama `exigir()`;
+- sin admisión entregada (llamador síncrono) evalúa como antes.
+
+Tests (nacieron rojos): `test_r7_el_supervisor_acepta_una_admision_ya_evaluada_sin_reevaluar`,
+`…_rechaza_una_admision_no_admisible_sin_construir`, `…_rechaza_una_admision_que_no_es_tal` y el
+censo AST `test_r7_toda_construccion_async_del_supervisor_entrega_la_admision` (hoy sólo
+`_bootloader._bootstrap`; uno nuevo lo rompe). Mutantes muertos: bootloader sin entregar la
+admisión, ctor que la ignora, ctor sin chequeo de tipo. El ancla
+`test_no_pasa_self_como_service_locator` exigió leer el atributo directo (sin `getattr(self, …)`).
+Regresión: 65 archivos que tocan `SupervisorAgent`/bootloader + todos los `*invariant*`: sólo el
+artefacto conocido de `HOME` bajo `/tmp` (`test_dyndolod_workspace`, también rojo en `main`).
+
+**Write-set:** se suma `sky_claw/app/gui/_bootloader.py` (autorizado: hermano del mismo defecto).
+Qodo (Revisor Adversarial y Regression & Test Oracle) terminó `success` sobre `885db4e5`.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.

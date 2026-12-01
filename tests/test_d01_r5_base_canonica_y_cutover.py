@@ -771,7 +771,7 @@ def test_un_estado_legado_pendiente_impide_levantar_una_superficie_mutante(
     monkeypatch.setattr(supervisor, "create_rollback_components", _factory_que_no_debe_correr)
 
     with pytest.raises(CutoverNoAdmisibleError):
-        supervisor.SupervisorAgent._init_rollback_components(object())
+        supervisor.SupervisorAgent._init_rollback_components(type("S", (), {"_admision_del_cutover": None})())
 
 
 def _factory_que_no_debe_correr(*args: object, **kwargs: object) -> None:
@@ -1179,3 +1179,84 @@ async def test_r7_stop_no_queda_colgado_si_la_admision_no_vuelve(
     finally:
         nunca.set()
     assert corrio == []
+
+
+# ===========================================================================
+# 10. R7 — el Supervisor construido desde código ASYNC no bloquea el loop
+#     (hallazgo Codex P1 sobre 885db4e5: la GUI construye `SupervisorAgent`
+#     dentro de `async _bootstrap()`, y su admisión síncrona congelaba NiceGUI)
+# ===========================================================================
+
+
+def test_r7_el_supervisor_acepta_una_admision_ya_evaluada_sin_reevaluar(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El llamador async evalúa fuera del loop y la entrega: el ctor no vuelve a inventariar."""
+    from sky_claw.app.core.cutover_admission import AdmisionCutover
+    from sky_claw.app.core.legacy_state import InventarioLegado
+    from sky_claw.app.orchestrator import supervisor
+
+    def _no_debe_inventariar() -> None:
+        raise AssertionError("el supervisor re-inventarió en el loop pese a recibir la admisión")
+
+    construidos: list[bool] = []
+    monkeypatch.setattr(supervisor, "evaluar_admision", _no_debe_inventariar)
+    monkeypatch.setattr(
+        supervisor, "create_rollback_components", lambda *a, **k: construidos.append(True) or _Componentes()
+    )
+
+    falso_self = type(
+        "S",
+        (),
+        {
+            "_admision_del_cutover": AdmisionCutover(admissible=True, inventario=InventarioLegado()),
+            "_db_lifecycle": None,
+        },
+    )()
+    supervisor.SupervisorAgent._init_rollback_components(falso_self)
+    assert construidos == [True]
+
+
+def test_r7_el_supervisor_rechaza_una_admision_no_admisible_sin_construir(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sky_claw.app.core.cutover_admission import AdmisionCutover, CutoverNoAdmisibleError
+    from sky_claw.app.core.legacy_state import InventarioLegado
+    from sky_claw.app.orchestrator import supervisor
+
+    monkeypatch.setattr(supervisor, "create_rollback_components", _factory_que_no_debe_correr)
+    no_admisible = AdmisionCutover(admissible=False, inventario=InventarioLegado(errores=("x",)), motivo="M")
+    falso_self = type("S", (), {"_admision_del_cutover": no_admisible})()
+    with pytest.raises(CutoverNoAdmisibleError):
+        supervisor.SupervisorAgent._init_rollback_components(falso_self)
+
+
+def test_r7_el_supervisor_rechaza_una_admision_que_no_es_tal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un objeto cualquiera con `exigir()` no autoriza: fail-closed por tipo."""
+    from sky_claw.app.orchestrator import supervisor
+
+    monkeypatch.setattr(supervisor, "create_rollback_components", _factory_que_no_debe_correr)
+    impostor = type("Impostor", (), {"admissible": True, "exigir": lambda self: None})()
+    falso_self = type("S", (), {"_admision_del_cutover": impostor})()
+    with pytest.raises(TypeError):
+        supervisor.SupervisorAgent._init_rollback_components(falso_self)
+
+
+class _Componentes:
+    journal = snapshot_manager = rollback_manager = lock_manager = path_validator = None
+
+
+def test_r7_toda_construccion_async_del_supervisor_entrega_la_admision() -> None:
+    """Censo por AST: un `SupervisorAgent(...)` dentro de una función `async` (el loop
+    vivo de la GUI, hoy `_bootloader._bootstrap`) DEBE pasar `admision_del_cutover`,
+    evaluada fuera del loop; si no, el ctor inventaría en el event loop."""
+    import ast
+
+    raiz = pathlib.Path(_RAIZ_REPO)
+    sitios: dict[str, bool] = {}
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+        for funcion in ast.walk(arbol):
+            if not isinstance(funcion, ast.AsyncFunctionDef):
+                continue
+            for nodo in ast.walk(funcion):
+                if isinstance(nodo, ast.Call) and getattr(nodo.func, "id", None) == "SupervisorAgent":
+                    clave = f"{archivo.relative_to(raiz).as_posix()}:{funcion.name}"
+                    sitios[clave] = any(k.arg == "admision_del_cutover" for k in nodo.keywords)
+    assert sitios == {"sky_claw/app/gui/_bootloader.py:_bootstrap": True}, sitios
