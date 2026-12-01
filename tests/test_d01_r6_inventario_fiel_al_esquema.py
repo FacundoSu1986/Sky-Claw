@@ -426,7 +426,7 @@ def test_raices_declaradas_deduplican(tmp_path: pathlib.Path, monkeypatch: pytes
     assert raices == (propia,), f"no deduplicó: {raices}"
 
 
-def test_raiz_declarada_entra_en_el_inventario(tmp_path: pathlib.Path) -> None:
+def test_admision_con_tx_pendiente_en_raiz_historica_declarada_bloquea(tmp_path: pathlib.Path) -> None:
     """Una raíz declarada con trabajo pendiente BLOQUEA el cutover.
 
     Es el sentido de REV-04: si la segunda raíz queda fuera del inventario, su
