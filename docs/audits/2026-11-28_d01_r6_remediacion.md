@@ -481,6 +481,31 @@ rechaza el destino y un stat fallido bloquea igual); hilo daemon abandonado (lec
 | censo de argumentos sólo en 2 de 5 dominios | cubre los 5 (base y su origen dentro de la función) | un mutante por dominio / muertos |
 | XFAIL aceptaba `sobrevivio` ausente o no booleano; test de concurrencia no exigía la misma copia | sólo `False` es el defecto; éxitos idénticos | — |
 
+### R7.5.7 Rig Windows sobre `ffcaafc2` — hermano en la capa de declaración (R2c)
+
+El rig en Windows real (`G:\SkyClaw_R0_Rig_G\d01_lab`, NTFS, CPython 3.11.9) certificó
+R1a–e (inventario, backup doble idempotente, caso negativo con TX pendiente y readmisión)
+y la suite D-01 (97 passed, 7 skipped, 2 xfailed). R2c **falló**: `_huella` de
+`cutover_admission.py` aplicaba `normcase`, así que `Foo` y `foo` compartían
+`<huella>.json` y la segunda declaración reemplazaba a la primera. Es el hermano del fix
+de `_identidad_fisica` de R7.5.6, que no se aplicó a toda la familia. La propiedad que se
+ancla ahora es: *ninguna clave de identidad de raíz del cutover pasa por `normcase`*. La
+familia tiene tres miembros: dedup de `config.py` (ya cubierto), huella de la declaración
+y etiqueta del backup, que tenía el mismo defecto (dos raíces `Foo`/`foo` compartían
+destino; fallaba cerrado con `DestinoDeBackupOcupadoError`, sin pérdida). El test en rojo
+destapó un hermano más: declarar una raíz con bytes no UTF-8 lanzaba `UnicodeEncodeError`.
+
+- **Corrección:** huella y etiqueta sobre la ruta exacta con `surrogateescape`. Los nombres
+  legados con `normcase` se aceptan sólo al leer (`_huella_legada`), para no bloquear el
+  arranque de quien ya declaró con `ffcaafc2`.
+- **Tests:** `test_rig_declaraciones_que_solo_difieren_en_mayusculas_persisten_las_dos`,
+  `test_rig_etiqueta_de_backup_distingue_mayusculas` y `test_rig_declarar_raiz_con_bytes_no_utf8`
+  (rojos antes del fix), y `test_rig_declaracion_con_nombre_legado_normcase_sigue_siendo_valida`
+  (mutante «sin aceptación legada» muerto).
+- **Sigue sin verificar en el rig:** R2a (`setCaseSensitiveInfo` necesita elevación) y R3
+  (concurrencia GUI + agente: hacen falta LOOT standalone, MO2 abierto por el operador y una
+  copia autorizada).
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.

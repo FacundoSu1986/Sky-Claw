@@ -536,9 +536,11 @@ def _etiqueta_de_raiz(raiz: pathlib.Path) -> str:
         clave = str(raiz.resolve())
     except OSError:
         clave = str(raiz.absolute())
+    # Sin ``normcase``: en un directorio NTFS sensible a mayúsculas ``Foo`` y ``foo``
+    # son raíces distintas y no pueden compartir destino (rig D-01, R2c).
     # ``surrogateescape``: una ruta POSIX con bytes no UTF-8 se identifica por sus
     # bytes originales; las rutas UTF-8 válidas conservan la misma etiqueta.
-    huella = hashlib.sha256(os.path.normcase(clave).encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
+    huella = hashlib.sha256(clave.encode("utf-8", errors="surrogateescape")).hexdigest()[:12]
     return f"{raiz.name}__{huella}"
 
 
