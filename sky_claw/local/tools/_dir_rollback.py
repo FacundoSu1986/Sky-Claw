@@ -22,6 +22,7 @@ from typing import Any
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.security.links import (
     link_kind_and_identity_or_raise,
+    link_kind_and_identity_or_raise_with_retry,
     link_kind_or_raise,
     path_present,
     rmtree_link_aware,
@@ -251,6 +252,39 @@ async def _deshacer_rename_cancelado(
     return False
 
 
+def _dispositivo(ruta: pathlib.Path) -> int:
+    """``st_dev`` de *ruta* sin seguir enlaces: un rename sólo es atómico dentro del mismo volumen."""
+    return ruta.lstat().st_dev
+
+
+def _admitir_backup_externo(backup_dir: pathlib.Path, backup: pathlib.Path, target: pathlib.Path) -> None:
+    """Preflight del move-aside a ``backup_dir``: falla cerrado ANTES de mover el target.
+
+    Propiedad: *el move-aside externo sólo se intenta si puede ser un rename atómico y no pisa
+    nada*. Un ``backup_dir`` enlazado mandaría el árbol previo a otro lugar del que el journal
+    registró; uno en otro volumen convierte el rename en copia+borrado (o lo hace fallar a mitad);
+    y en POSIX ``rename`` de un directorio sobre uno VACÍO existente lo reemplaza en silencio.
+
+    Límite declarado: entre este chequeo y el rename queda una ventana TOCTOU; ``backup_dir`` es
+    un directorio por corrida que sólo escribe el dueño de la corrida.
+
+    Raises:
+        OSError: ``backup_dir`` no es un directorio real, está en otro volumen que el padre del
+            target o la ruta del backup ya existe.
+    """
+    tipo, identidad = link_kind_and_identity_or_raise_with_retry(backup_dir)
+    if tipo is not None:
+        raise OSError(f"'{backup_dir}' es un enlace ({tipo}): el backup externo exige una carpeta real.")
+    if identidad is None or not stat.S_ISDIR(identidad.st_mode):
+        raise OSError(f"'{backup_dir}' no existe o no es un directorio: el caller la crea antes del move-aside.")
+    if _dispositivo(backup_dir) != _dispositivo(target.parent):
+        raise OSError(
+            f"'{backup_dir}' está en otro volumen que '{target.parent}': el move-aside no sería un rename atómico."
+        )
+    if link_kind_and_identity_or_raise_with_retry(backup)[1] is not None:
+        raise OSError(f"'{backup}' ya existe: el move-aside no pisa un backup previo.")
+
+
 class DirectoryRollback:
     """Move-aside rollback para un directorio regenerado por completo.
 
@@ -265,6 +299,11 @@ class DirectoryRollback:
     ante fallos transitorios de Windows) para no bloquear el event loop. La
     restauración es best-effort con logging: nunca lanza desde ``__aexit__``, así
     no enmascara la excepción original del body.
+
+    Con ``backup_dir`` el backup va a ``backup_dir/<nombre del target>`` en vez de quedar como
+    hermano del target: la ruta es determinista (``backup_previsto``) para que un journal la
+    registre ANTES del rename, y no deja un ``.rollback-*`` donde otra herramienta lo vería (MO2
+    agrega al modlist toda carpeta de ``mods/``). Ver ``_admitir_backup_externo``.
     """
 
     def __init__(
@@ -275,8 +314,10 @@ class DirectoryRollback:
         should_rollback: Callable[[], bool] | None = None,
         validate_final_target: Callable[[], bool] | None = None,
         limpiar_readonly_al_borrar: bool = False,
+        backup_dir: pathlib.Path | None = None,
     ) -> None:
         self._target = target_dir
+        self._backup_dir = backup_dir
         self._enabled = enabled
         #: Veto consultado JUSTO ANTES de restaurar (review Codex #399). Existe
         #: porque el move-aside vive anidado DENTRO de un
@@ -318,6 +359,14 @@ class DirectoryRollback:
         """Directorio protegido — para que el caller lo nombre en sus logs sin
         tener que alcanzar el atributo privado."""
         return self._target
+
+    @property
+    def backup_previsto(self) -> pathlib.Path | None:
+        """Dónde quedará el backup externo si hay move-aside, o ``None`` sin ``backup_dir``.
+
+        Se conoce antes de ``__aenter__`` para que el caller lo journalee antes del rename.
+        """
+        return None if self._backup_dir is None else self._backup_dir / self._target.name
 
     @property
     def backup(self) -> pathlib.Path | None:
@@ -375,7 +424,15 @@ class DirectoryRollback:
                 f"'{self._target}' existe pero no es un directorio físico real; "
                 "el rollback move-aside sólo protege directorios administrados."
             )
-        backup = self._target.with_name(f"{self._target.name}.rollback-{time.time_ns()}")
+        backup_externo = self.backup_previsto
+        if backup_externo is not None:
+            assert self._backup_dir is not None  # invariante de ``backup_previsto``
+            # Sin ``_fs_op_with_retry``: los rechazos son deterministas y reintentarlos sólo
+            # demora el fallo; las inspecciones ya reintentan lo transitorio por su cuenta.
+            await asyncio.to_thread(_admitir_backup_externo, self._backup_dir, backup_externo, self._target)
+            backup = backup_externo
+        else:
+            backup = self._target.with_name(f"{self._target.name}.rollback-{time.time_ns()}")
         # Se publica ANTES del rename: si la corrutina se cancela mientras el hilo
         # mueve el árbol, el caller puede inspeccionar el destino del backup aunque
         # ``__aenter__`` nunca llegue a devolver.
