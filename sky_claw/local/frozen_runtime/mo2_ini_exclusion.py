@@ -494,13 +494,18 @@ def _abrir_exclusivo(ruta: pathlib.Path) -> _Apertura:
         codigo = _ultimo_error()
         raise _AperturaError(codigo, f"CreateFileW({ruta})")
 
+    retenido = int(handle)
+    entregado = False
     try:
-        identidad = _identidad_de_handle(int(handle))
+        identidad = _identidad_de_handle(retenido)
+        apertura = _Apertura(handle=retenido, identidad=identidad)
+        entregado = True
+        return apertura
     except Mo2IniExclusionError as exc:
-        _cerrar_handle(int(handle))
         raise _IdentidadNoDisponibleError(str(exc)) from exc
-
-    return _Apertura(handle=int(handle), identidad=identidad)
+    finally:
+        if not entregado:
+            _cerrar_handle(retenido)
 
 
 def _cerrar_handle(handle: int) -> None:
@@ -623,6 +628,26 @@ def _abrir_directorio_de_identidad(ruta: pathlib.Path) -> int:
     return int(handle)
 
 
+def _offset_de_la_siguiente(off: int, largo_nombre: int, nxt: int, tamano: int) -> int | None:
+    """Offset de la entrada siguiente, o ``None`` si esta cierra la cadena.
+
+    MS-FSCC alinea cada ``FILE_ID_EXTD_DIR_INFORMATION`` a 8 bytes y pone
+    ``NextEntryOffset`` en 0 en la última. En NTFS el valor no nulo es el
+    tamaño de esta entrada redondeado a esa frontera, no un salto arbitrario:
+    un offset que sale del buffer o que se saltea un registro posterior
+    terminaría la búsqueda y devolvería un FileId ya visto.
+    """
+    if nxt == 0:
+        return None
+    ocupado = _OFF_NOMBRE_EXTD + largo_nombre
+    resto = ocupado % 8
+    alineado = ocupado if resto == 0 else ocupado + (8 - resto)
+    siguiente = off + nxt
+    if nxt != alineado or siguiente + _OFF_NOMBRE_EXTD > tamano:
+        raise Mo2IniExclusionError("NextEntryOffset no respeta la cadena alineada a 8 bytes: identidad indeterminada")
+    return siguiente
+
+
 def _buscar_file_id_por_nombre(parent: int, nombre: str) -> bytes | None:
     """FileId de 16 bytes del nombre en ``parent``, o ``None`` si no está.
 
@@ -669,11 +694,10 @@ def _buscar_file_id_por_nombre(parent: int, nombre: str) -> bytes | None:
             avanzo = True
             if os.path.normcase(entrada) == objetivo:
                 encontrados.append(crudo)
-            if nxt == 0:
+            siguiente = _offset_de_la_siguiente(off, largo, nxt, len(data))
+            if siguiente is None:
                 break
-            if off + nxt <= off:
-                raise Mo2IniExclusionError("NextEntryOffset no avanza: identidad indeterminada")
-            off += nxt
+            off = siguiente
             if vistos > _TOPE_ENTRADAS_DIRECTORIO:
                 break
         if vistos > _TOPE_ENTRADAS_DIRECTORIO:
@@ -1004,99 +1028,104 @@ def adquirir_exclusion_ini(
                 time.sleep(espera_s)
             continue
 
-        # La ruta pudo convertirse en enlace entre la comprobación y la apertura.
-        reparse_post = es_reparse_point(destino)
-        if reparse_post is None or reparse_post:
-            _cerrar_handle(apertura.handle)
-            return ExclusionIni(
-                None,
-                DiagnosticoExclusion(
-                    estado=EstadoExclusion.NOT_ESTABLISHED if reparse_post else EstadoExclusion.INDETERMINATE,
-                    ruta=destino,
-                    motivo="la ruta cambió de naturaleza durante la apertura: no se puede afirmar qué archivo se retuvo",
-                    intentos=intento,
-                ),
-            )
-
-        # El handle tiene que ser el archivo que el path nombra AHORA. Los dos
-        # lados usan FileId de 128 bits y el serial de volumen de 64. Igualar
-        # ``st_ino`` con ``nFileIndex`` rechaza el mismo archivo cuando el
-        # volumen publica un identificador de 128 bits (CI py3.12, run
-        # 46685385251 intento 1) y aceptaría dos archivos que sólo comparten
-        # la proyección de 64.
+        # El handle es nuestro hasta transferirlo a ExclusionIni. Cualquier
+        # salida —prevista o una excepción que no conocemos— lo cierra. Cerrar
+        # dos veces reciclaría el valor si Windows lo reasigna.
+        entregado = False
         try:
-            volumen_ruta, indice_ruta = _clave_fisica_de_ruta(destino)
-        except _RutaNoCoincideError as exc:
-            _cerrar_handle(apertura.handle)
-            return ExclusionIni(
-                None,
-                DiagnosticoExclusion(
-                    estado=EstadoExclusion.NOT_ESTABLISHED,
-                    ruta=destino,
-                    motivo=str(exc),
-                    intentos=intento,
-                ),
-            )
-        except (Mo2IniExclusionError, _IdentidadNoDisponibleError) as exc:
-            _cerrar_handle(apertura.handle)
-            return ExclusionIni(
-                None,
-                DiagnosticoExclusion(
-                    estado=EstadoExclusion.INDETERMINATE,
-                    ruta=destino,
-                    motivo=f"no se pudo reidentificar el path tras abrir el handle: {exc}",
-                    intentos=intento,
-                ),
-            )
-        if volumen_ruta != apertura.identidad.volumen or indice_ruta != apertura.identidad.indice:
-            _cerrar_handle(apertura.handle)
-            return ExclusionIni(
-                None,
-                DiagnosticoExclusion(
-                    estado=EstadoExclusion.NOT_ESTABLISHED,
-                    ruta=destino,
-                    motivo=(
-                        "la identidad del path no coincide con la del handle "
-                        f"(volumen {volumen_ruta:016x} id {indice_ruta:032x} != "
-                        f"volumen {apertura.identidad.volumen:016x} id {apertura.identidad.indice:032x}): "
-                        "el path apunta a otro archivo o a otro volumen"
+            # La ruta pudo convertirse en enlace entre la comprobación y la apertura.
+            reparse_post = es_reparse_point(destino)
+            if reparse_post is None or reparse_post:
+                return ExclusionIni(
+                    None,
+                    DiagnosticoExclusion(
+                        estado=EstadoExclusion.NOT_ESTABLISHED if reparse_post else EstadoExclusion.INDETERMINATE,
+                        ruta=destino,
+                        motivo="la ruta cambió de naturaleza durante la apertura: no se puede afirmar qué archivo se retuvo",
+                        intentos=intento,
                     ),
-                    intentos=intento,
-                ),
-            )
+                )
 
-        # Un archivo con más de un nombre NO se muta: escribir por el handle
-        # cambia el objeto, y el objeto tiene dos nombres. MEDIDO en este repo:
-        # tras `os.link(ini, alias)`, `escribir_bytes` deja el mismo contenido
-        # nuevo en AMBOS. El alias cambia sin pedido y la recuperación por ruta
-        # no lo ve. Fail-closed antes de tocar nada.
-        if apertura.identidad.nlinks != 1:
-            _cerrar_handle(apertura.handle)
-            return ExclusionIni(
-                None,
-                DiagnosticoExclusion(
-                    estado=EstadoExclusion.NOT_ESTABLISHED,
-                    ruta=destino,
-                    motivo=(
-                        f"el INI tiene {apertura.identidad.nlinks} nombres (hardlinks) sobre el mismo objeto "
-                        f"{apertura.identidad}: escribir por el handle mutaría TODOS los alias, y la "
-                        "recuperación por ruta no puede revertirlos. Se rechaza antes de mutar"
+            # El handle tiene que ser el archivo que el path nombra AHORA. Los dos
+            # lados usan FileId de 128 bits y el serial de volumen de 64. Igualar
+            # ``st_ino`` con ``nFileIndex`` rechaza el mismo archivo cuando el
+            # volumen publica un identificador de 128 bits (CI py3.12, run
+            # 46685385251 intento 1) y aceptaría dos archivos que sólo comparten
+            # la proyección de 64.
+            try:
+                volumen_ruta, indice_ruta = _clave_fisica_de_ruta(destino)
+            except _RutaNoCoincideError as exc:
+                return ExclusionIni(
+                    None,
+                    DiagnosticoExclusion(
+                        estado=EstadoExclusion.NOT_ESTABLISHED,
+                        ruta=destino,
+                        motivo=str(exc),
+                        intentos=intento,
                     ),
+                )
+            except (Mo2IniExclusionError, _IdentidadNoDisponibleError) as exc:
+                return ExclusionIni(
+                    None,
+                    DiagnosticoExclusion(
+                        estado=EstadoExclusion.INDETERMINATE,
+                        ruta=destino,
+                        motivo=f"no se pudo reidentificar el path tras abrir el handle: {exc}",
+                        intentos=intento,
+                    ),
+                )
+            if volumen_ruta != apertura.identidad.volumen or indice_ruta != apertura.identidad.indice:
+                return ExclusionIni(
+                    None,
+                    DiagnosticoExclusion(
+                        estado=EstadoExclusion.NOT_ESTABLISHED,
+                        ruta=destino,
+                        motivo=(
+                            "la identidad del path no coincide con la del handle "
+                            f"(volumen {volumen_ruta:016x} id {indice_ruta:032x} != "
+                            f"volumen {apertura.identidad.volumen:016x} id {apertura.identidad.indice:032x}): "
+                            "el path apunta a otro archivo o a otro volumen"
+                        ),
+                        intentos=intento,
+                    ),
+                )
+
+            # Un archivo con más de un nombre NO se muta: escribir por el handle
+            # cambia el objeto, y el objeto tiene dos nombres. MEDIDO en este repo:
+            # tras `os.link(ini, alias)`, `escribir_bytes` deja el mismo contenido
+            # nuevo en AMBOS. El alias cambia sin pedido y la recuperación por ruta
+            # no lo ve. Fail-closed antes de tocar nada.
+            if apertura.identidad.nlinks != 1:
+                return ExclusionIni(
+                    None,
+                    DiagnosticoExclusion(
+                        estado=EstadoExclusion.NOT_ESTABLISHED,
+                        ruta=destino,
+                        motivo=(
+                            f"el INI tiene {apertura.identidad.nlinks} nombres (hardlinks) sobre el mismo objeto "
+                            f"{apertura.identidad}: escribir por el handle mutaría TODOS los alias, y la "
+                            "recuperación por ruta no puede revertirlos. Se rechaza antes de mutar"
+                        ),
+                        intentos=intento,
+                        identidad=apertura.identidad,
+                    ),
+                )
+
+            resultado = ExclusionIni(
+                apertura.handle,
+                DiagnosticoExclusion(
+                    estado=EstadoExclusion.ESTABLISHED,
+                    ruta=destino,
+                    motivo="exclusión de mutación establecida sobre el archivo retenido",
                     intentos=intento,
                     identidad=apertura.identidad,
                 ),
             )
-
-        return ExclusionIni(
-            apertura.handle,
-            DiagnosticoExclusion(
-                estado=EstadoExclusion.ESTABLISHED,
-                ruta=destino,
-                motivo="exclusión de mutación establecida sobre el archivo retenido",
-                intentos=intento,
-                identidad=apertura.identidad,
-            ),
-        )
+            entregado = True
+            return resultado
+        finally:
+            if not entregado:
+                _cerrar_handle(apertura.handle)
 
     assert ultimo is not None
     return ExclusionIni(None, _diagnostico_por_error(destino, ultimo, total))
