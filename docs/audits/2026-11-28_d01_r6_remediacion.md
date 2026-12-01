@@ -393,6 +393,19 @@ hilo(s)`). Según qué tests corran antes, el GC las destruye dentro de
 `test_cold_boot_con_key_cae_a_local_only_si_enriquecimiento_falla_total` y pytest le atribuye los
 `ResourceWarning`. Los tests de D-01 corren limpios con `-X dev -W error::ResourceWarning`.
 
+### R7.5.3 Estado final de CI y regresión (head `885db4e5`)
+
+- **CI de GitHub:** shards 1–6 de windows-latest, Security Scan, Lint (Ruff), Type Check (Mypy
+  3.11/3.12), POSIX Core y CodeQL **verdes**.
+- **Suite completa Linux (6 shards):** el conjunto de node IDs que fallan en Linux es el mismo
+  que en `main` (plataforma/rig), salvo un caso que cambia de test en cada partición:
+  `test_ci_particion::…total_de_shards_distinto` falló por *unraisable* `ResourceWarning` de 3
+  conexiones `aiosqlite` sin cerrar; pasa aislado y con el plugin de partición en ambos árboles.
+  Es la fuga **preexistente** de `test_app_context_arc01_arc03.py` (§R7.5.2), que el GC le
+  atribuye al test que esté corriendo. Ningún test de esa familia filtra solo; la fuga aparece por
+  interacción dentro del archivo también en `main`. 🟡 Fuera del alcance de D-01: arreglarla es
+  tocar tests de AppContext que este PR no cambia; queda registrada para un PR propio.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.
