@@ -857,7 +857,7 @@ def test_r7_declarar_no_pierde_raices_previas(tmp_path: pathlib.Path, estado_ais
 def _huella_de(raiz: str) -> str:
     import hashlib
 
-    return hashlib.sha256(os.path.normcase(raiz).encode("utf-8")).hexdigest()
+    return hashlib.sha256(raiz.encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
 _RAIZ_ABS = str(pathlib.Path("/historico/.skyclaw_backups").absolute())
@@ -1231,3 +1231,70 @@ def test_r7_raices_inexaminables_que_solo_difieren_en_mayusculas_no_se_fusionan(
     mayus, minus = tmp_path / "Foo" / ".skyclaw_backups", tmp_path / "foo" / ".skyclaw_backups"
     raices = SystemPaths.legacy_staging_roots_declaradas((mayus, minus))
     assert mayus in raices and minus in raices, raices
+
+
+# --- Rig Windows D-01 (R2c): Foo/foo en la capa de declaración y de backup ---
+#
+# El rig en Windows real encontró que ``_huella`` de la declaración aplicaba
+# ``normcase``: ``Foo`` y ``foo`` producían el MISMO ``<huella>.json`` y la
+# segunda declaración reemplazaba a la primera. Es el hermano del fix de
+# ``_identidad_fisica`` (config.py) que quedó sin aplicar. Propiedad: *ninguna
+# clave de identidad de raíz del cutover pasa por ``normcase``*; la etiqueta del
+# backup es el tercer miembro de la familia y se verifica igual.
+
+
+def test_rig_declaraciones_que_solo_difieren_en_mayusculas_persisten_las_dos(
+    estado_aislado: pathlib.Path, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """Se simula la ``normcase`` de Windows: declarar ``foo`` no puede borrar ``Foo``."""
+    from sky_claw.app.core import cutover_admission
+
+    monkeypatch.setattr(cutover_admission.os.path, "normcase", lambda s: s.lower())
+    mayus, minus = tmp_path / "cs" / "Foo" / ".skyclaw_backups", tmp_path / "cs" / "foo" / ".skyclaw_backups"
+
+    cutover_admission.declarar_raices_legadas((mayus,))
+    cutover_admission.declarar_raices_legadas((minus,))
+
+    declaradas = cutover_admission.leer_raices_declaradas()
+    assert mayus in declaradas and minus in declaradas, declaradas
+    archivos = [p for p in (estado_aislado / "d01_cutover").iterdir() if p.suffix == ".json"]
+    assert len(archivos) == 2, archivos
+
+
+def test_rig_declaracion_con_nombre_legado_normcase_sigue_siendo_valida(
+    estado_aislado: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un archivo escrito por ffcaafc2 (nombre con ``normcase``) no bloquea el arranque.
+
+    Sin esto, la corrección convertiría cada declaración ya hecha en Windows con
+    mayúsculas en una ``DeclaracionInvalidaError`` (arranque bloqueado).
+    """
+    import hashlib
+
+    from sky_claw.app.core import cutover_admission
+
+    monkeypatch.setattr(cutover_admission.os.path, "normcase", lambda s: s.lower())
+    raiz = str(pathlib.Path("/Historico/Lanzamiento/.skyclaw_backups").absolute())
+    legado = hashlib.sha256(raiz.lower().encode("utf-8")).hexdigest()
+    directorio = estado_aislado / "d01_cutover"
+    directorio.mkdir(parents=True)
+    (directorio / f"{legado}.json").write_text(json.dumps({"version": 1, "raiz": raiz}), encoding="utf-8")
+
+    assert cutover_admission.leer_raices_declaradas() == (pathlib.Path(raiz),)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="los surrogates de ruta son una realidad POSIX")
+def test_rig_declarar_raiz_con_bytes_no_utf8(estado_aislado: pathlib.Path, tmp_path: pathlib.Path) -> None:
+    """La huella de la declaración usa los bytes originales, como la etiqueta del backup."""
+    from sky_claw.app.core import cutover_admission
+
+    raiz = tmp_path / os.fsdecode(b"lanzamiento_\xfd") / ".skyclaw_backups"
+    assert cutover_admission.declarar_raices_legadas((raiz,)) == (raiz,)
+    assert cutover_admission.leer_raices_declaradas() == (raiz,)
+
+
+def test_rig_etiqueta_de_backup_distingue_mayusculas(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Dos raíces ``Foo``/``foo`` no comparten subdirectorio de backup."""
+    monkeypatch.setattr(legacy_state.os.path, "normcase", lambda s: s.lower())
+    mayus, minus = tmp_path / "Foo" / ".skyclaw_backups", tmp_path / "foo" / ".skyclaw_backups"
+    assert legacy_state._etiqueta_de_raiz(mayus) != legacy_state._etiqueta_de_raiz(minus)
