@@ -351,7 +351,9 @@ def test_el_snapshot_requerido_por_una_tx_sobrevive_a_la_retencion_de_otro_proce
     # que A obtuvo (``SnapshotInfo.snapshot_path``) y si el archivo está.
     copia = a.get("snapshot_path")
     assert copia, f"A no registró su snapshot: A={a} B={b}"
-    if a.get("sobrevivio") is not True:
+    sobrevivio = a.get("sobrevivio")
+    assert isinstance(sobrevivio, bool), f"resultado inválido de A (no es el defecto documentado): {a}"
+    if not sobrevivio:
         raise _SnapshotDeLaTxBorradoError(
             f"la retención de B borró el snapshot que la TX de A necesita: copia={copia} A={a} B={b}"
         )

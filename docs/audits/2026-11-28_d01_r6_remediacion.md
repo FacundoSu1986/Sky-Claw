@@ -470,6 +470,17 @@ del `cwd` (cubierto por `d01_cutover/`); rutas que difieren sólo en mayúsculas
 rechaza el destino y un stat fallido bloquea igual); hilo daemon abandonado (lectura, #337);
 `PathValidator` (resuelve sus raíces en la construcción, igual que `FileSnapshotManager`).
 
+### R7.5.6 Ronda 6 — hermanos señalados sobre `f9fbc4ff` (CI de ese head: 25/0 verde)
+
+| Hallazgo | Corrección | Test (nació rojo) / mutante |
+|---|---|---|
+| ancestro de la raíz como enlace roto ⇒ «ausente» | `_presente` recorre los ancestros con `lstat`/`stat` | `test_r7_ancestro_enlace_roto_no_es_ausente` (+ control de ausencia genuina) / muerto |
+| `_etiqueta_de_raiz` con bytes no UTF-8 ⇒ `UnicodeEncodeError` | `surrogateescape`, como la URI | `test_r7_preservar_raiz_con_bytes_no_utf8` / muerto |
+| `st_ino == 0` (FAT/exFAT, recursos de red en Windows) fusionaba raíces distintas ⇒ una sin inventariar | con inodo 0 la clave es la ruta | `test_r7_dedup_no_fusiona_raices_si_el_fs_no_da_inodo` / muerto |
+| clave de respaldo con `normcase` fusionaba `Foo`/`foo` inexaminables | clave sin `normcase` | `test_r7_raices_inexaminables_que_solo_difieren_en_mayusculas_no_se_fusionan` / muerto |
+| censo de argumentos sólo en 2 de 5 dominios | cubre los 5 (base y su origen dentro de la función) | un mutante por dominio / muertos |
+| XFAIL aceptaba `sobrevivio` ausente o no booleano; test de concurrencia no exigía la misma copia | sólo `False` es el defecto; éxitos idénticos | — |
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.

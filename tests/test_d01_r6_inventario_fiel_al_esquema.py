@@ -1014,6 +1014,7 @@ def test_r7_backups_concurrentes_tienen_un_solo_ganador(tmp_path: pathlib.Path) 
     assert len(exitos) + len(rechazos) == 2
     (copia,) = exitos[0]
     assert legacy_state._integridad_ok(copia)
+    assert all(resultado == exitos[0] for resultado in exitos), f"los éxitos no apuntan a la misma copia: {exitos}"
 
 
 # --- R7 ronda 2 (revisión CodeRabbit sobre 1aaa06d2) ------------------------
@@ -1182,3 +1183,51 @@ def test_r7_preservar_raiz_con_bytes_no_utf8(tmp_path: pathlib.Path) -> None:
     raiz = tmp_path / nombre / ".skyclaw_backups"
     copias = legacy_state.preservar_estado_legado(legacy_state.inventariar_estado_legado((raiz,)), tmp_path / "dst")
     assert len(copias) == 1 and legacy_state._integridad_ok(copias[0])
+
+
+def test_r7_dedup_no_fusiona_raices_si_el_fs_no_da_inodo(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FAT/exFAT o algunos recursos de red en Windows devuelven ``st_ino == 0``:
+    dos raíces DISTINTAS de la misma unidad no pueden fusionarse por eso."""
+    import sky_claw.config as config_mod
+    from sky_claw.config import SystemPaths
+
+    uno, dos = tmp_path / "a" / ".skyclaw_backups", tmp_path / "b" / ".skyclaw_backups"
+    uno.mkdir(parents=True)
+    dos.mkdir(parents=True)
+    stat_real = os.stat
+
+    def _stat_sin_inodo(ruta: object, *a: object, **k: object) -> os.stat_result:
+        st = stat_real(ruta, *a, **k)  # type: ignore[arg-type]
+        campos = list(st)
+        campos[1] = 0  # st_ino
+        return os.stat_result(campos)
+
+    monkeypatch.setattr(config_mod.os, "stat", _stat_sin_inodo)
+    monkeypatch.chdir(tmp_path)
+    raices = SystemPaths.legacy_staging_roots_declaradas((uno, dos))
+    assert uno in raices and dos in raices, raices
+
+
+def test_r7_raices_inexaminables_que_solo_difieren_en_mayusculas_no_se_fusionan(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NTFS con sensibilidad a mayúsculas: ``Foo`` y ``foo`` pueden ser raíces distintas.
+
+    Si ninguna se puede examinar, la clave de respaldo no puede pasar por
+    ``normcase`` (que en Windows pasa a minúsculas): la declarada se descartaría
+    antes del inventario. Se simula la ``normcase`` de Windows en cualquier plataforma.
+    """
+    import sky_claw.config as config_mod
+    from sky_claw.config import SystemPaths
+
+    def _stat_falla(ruta: object, *a: object, **k: object) -> os.stat_result:
+        raise PermissionError(13, "denegado", str(ruta))
+
+    monkeypatch.setattr(config_mod.os, "stat", _stat_falla)
+    monkeypatch.setattr(config_mod.os.path, "normcase", lambda s: s.lower())
+    monkeypatch.chdir(tmp_path)
+    mayus, minus = tmp_path / "Foo" / ".skyclaw_backups", tmp_path / "foo" / ".skyclaw_backups"
+    raices = SystemPaths.legacy_staging_roots_declaradas((mayus, minus))
+    assert mayus in raices and minus in raices, raices

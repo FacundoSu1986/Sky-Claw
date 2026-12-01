@@ -130,11 +130,19 @@ def _identidad_fisica(ruta: pathlib.Path) -> object:
     try:
         st = os.stat(ruta)
     except OSError:
-        try:
-            return os.path.normcase(str(ruta.resolve()))
-        except OSError:
-            return os.path.normcase(str(ruta.absolute()))
-    return (st.st_dev, st.st_ino)
+        st = None
+    # ``st_ino == 0``: el sistema de archivos no da índice de archivo (FAT/exFAT
+    # o algunos recursos de red en Windows). Usarlo fusionaría TODAS las raíces
+    # de la unidad en una sola y dejaría estado legado sin inventariar.
+    if st is not None and st.st_ino != 0:
+        return (st.st_dev, st.st_ino)
+    # Sin ``normcase``: en un directorio NTFS sensible a mayúsculas ``Foo`` y ``foo``
+    # pueden ser raíces DISTINTAS; fusionarlas dejaría una sin inventariar. Un
+    # duplicado de la misma raíz con otra grafía es inocuo para esta compuerta.
+    try:
+        return str(ruta.resolve())
+    except OSError:
+        return str(ruta.absolute())
 
 
 class SystemPaths:
