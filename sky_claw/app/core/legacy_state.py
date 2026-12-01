@@ -50,6 +50,7 @@ import math
 import os
 import pathlib
 import sqlite3
+import stat
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -460,6 +461,12 @@ def inventariar_raiz(raiz: pathlib.Path) -> InformeDeRaiz:
     # lo registra como error y el inventario deja de ser admisible.
     if not _presente(raiz):
         return InformeDeRaiz(raiz=raiz, existe=False)
+    # Una raíz que existe y NO es un directorio es un estado que nadie entiende.
+    # No se deja la decisión a cómo cada plataforma reporta el stat de sus
+    # hijos: en Windows ``archivo/locks.db`` da ``FileNotFoundError`` (no
+    # ``NotADirectoryError``) y las bases se leerían «ausentes».
+    if not stat.S_ISDIR(os.stat(raiz).st_mode):
+        raise NotADirectoryError(f"la raíz legada no es un directorio: {raiz}")
 
     bases = tuple(inspeccionar_base(raiz / nombre) for nombre in (_ARCHIVO_LOCKS, _ARCHIVO_JOURNAL))
     snapshots, snapshots_bytes = _medir_snapshots(raiz / _SUBDIR_SNAPSHOTS)

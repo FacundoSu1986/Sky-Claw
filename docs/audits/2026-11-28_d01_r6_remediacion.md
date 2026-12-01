@@ -373,7 +373,19 @@ literales completos; `bandit -r sky_claw/ scripts/ -ll` exit 0.
 | R-A probado intra-proceso | ahora DOS procesos OS con `cwd` distinto y wiring productivo | `test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente` | M20 (sweep sin guarda de antigüedad) muerto |
 | retención sin comparar bytes | el oráculo compara SHA-256 de la copia con el origen | (sigue `xfail(strict=True)`) | — |
 
-**Mutantes totales: 20/20 muertos** (más el equivalente declarado de la revalidación de época).
+**CI Windows de `d382ab83` (ronda 3):** shards 1, 2, 5 y 6 verdes y Security Scan verde. Dos rojos:
+- shard 3/6: `test_r7_raiz_que_es_un_archivo_no_se_admite` — **defecto real de Windows**: allí el
+  stat de `archivo/locks.db` da `FileNotFoundError` (ERROR_PATH_NOT_FOUND), no
+  `NotADirectoryError`, así que la raíz-archivo se seguía admitiendo. Corrección independiente de
+  la plataforma: `inventariar_raiz` exige que una raíz presente sea directorio. Test que reproduce
+  la semántica de Windows en cualquier plataforma:
+  `test_r7_raiz_archivo_con_semantica_windows_no_se_admite` (mutante sin la exigencia: muerto).
+- shard 4/6: ancla `test_las_esperas_del_ciclo_de_vida_del_appcontext_son_red_de_emergencia` —
+  `test_d01_r5…` pasó a envolver el ciclo de vida del `AppContext`; se registra en
+  `_CICLO_DE_VIDA_ARCHIVOS` (esperas de 15–35 s, ≥ 5 s). Antes del push se corrieron TODOS los
+  tests `*invariant*` del repo: 625 passed.
+
+**Mutantes totales: 21/21 muertos** (más el equivalente declarado de la revalidación de época).
 
 **Preexistente, fuera de alcance:** `tests/test_app_context_arc01_arc03.py` deja 3 conexiones
 `aiosqlite` sin cerrar **también en `main` `d5aac181`** corrido solo (`[LIFECYCLE FAIL-FAST] 3

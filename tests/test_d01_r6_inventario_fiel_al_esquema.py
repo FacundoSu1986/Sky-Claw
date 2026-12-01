@@ -1049,3 +1049,30 @@ def test_r7_declaraciones_concurrentes_no_pierden_raices(
     monkeypatch.setattr(cutover_admission, "leer_raices_declaradas", leer_real)
 
     assert set(cutover_admission.leer_raices_declaradas()) == {uno.absolute(), dos.absolute()}
+
+
+def test_r7_raiz_archivo_con_semantica_windows_no_se_admite(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """En Windows el stat de ``archivo/locks.db`` da ``FileNotFoundError``.
+
+    Ahí no hay ``NotADirectoryError`` que bloquee: si la raíz no se exige como
+    directorio, las bases se leen «ausentes» y se admite (lo encontró el shard
+    3/6 de windows-latest). Se reproduce esa semántica en cualquier plataforma.
+    """
+    import errno
+
+    raiz = tmp_path / ".skyclaw_backups"
+    raiz.write_bytes(b"no soy un directorio")
+    stat_real = os.stat
+
+    def _stat_como_windows(ruta: object, *args: object, **kwargs: object) -> os.stat_result:
+        try:
+            return stat_real(ruta, *args, **kwargs)  # type: ignore[arg-type]
+        except NotADirectoryError:
+            raise FileNotFoundError(errno.ENOENT, "ruta no encontrada (semántica Windows)", str(ruta)) from None
+
+    monkeypatch.setattr(legacy_state.os, "stat", _stat_como_windows)
+    inventario = legacy_state.inventariar_estado_legado((raiz,))
+    assert inventario.admisible is False
+    assert any("no es un directorio" in m for m in inventario.bloqueos), inventario.bloqueos
