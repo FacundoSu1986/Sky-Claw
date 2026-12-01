@@ -65,6 +65,12 @@ ABRIDORES_ESPERADOS: Counter[tuple[str, str, str]] = Counter(
         # si la copia/validación falla). Dos porque el boundary tiene las dos
         # ramas (lifecycle y standalone), que comparten la misma decisión.
         ("sky_claw/app/db/journal.py", "open", "BEGIN IMMEDIATE"): 2,
+        # D-01 R7: lectura CONSISTENTE de una base LEGADA ajena. La conexión es
+        # `mode=ro`/`immutable=1` (no puede escribir), así que el BEGIN diferido
+        # nunca se promueve a escritura y no existe la ventana BUSY_SNAPSHOT que
+        # este ancla vigila: sólo fija UNA instantánea para todas las tablas del
+        # inventario (sin él, con WAL, cada SELECT podría ver un commit distinto).
+        ("sky_claw/app/core/legacy_state.py", "inspeccionar_base", "BEGIN"): 1,
     }
 )
 

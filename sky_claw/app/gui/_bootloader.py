@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.gui import sky_claw_gui
 from sky_claw.app.gui.gui_event_adapter import EventType, SkyClawEvent
 from sky_claw.app.gui.gui_event_adapter import event_bus as gui_event_bus
@@ -561,9 +562,16 @@ def run_nicegui(
         ctx = await start_full(args)
         _runtime["ctx"] = ctx
 
+        # D-01 R7: la admisión del cutover inventaría bases y snapshots (I/O que
+        # puede colgarse). Se evalúa FUERA del event loop de NiceGUI y se le
+        # entrega al supervisor, que así no vuelve a inventariar en el loop.
+        admision_del_cutover = await run_off_loop(evaluar_admision)
+        admision_del_cutover.exigir()
+
         # M-01.1: el supervisor comparte el DatabaseLifecycleManager del
         # AppContext para journal/locks/DLQ (shutdown coordinado + pragmas).
         supervisor = SupervisorAgent(
+            admision_del_cutover=admision_del_cutover,
             # Mismo perfil MO2 que resolvió start_full para las tools del agente.
             # Sin esto el supervisor caía en su default "Default" y toda la
             # superficie de la GUI —rituales de LOOT, DynDOLOD, Pandora, Wrye Bash y
@@ -622,6 +630,9 @@ def run_nicegui(
             # `supervisor.start()` el lock manager y el journal no existen.
             await supervisor.esperar_listo()
             ctx.publicar_servicio_de_etapa9(supervisor.dyndolod_service)
+            # PR-4b1 (ADR 0019 §2.6): `run_synthesis` del agente corre la MISMA strategy del
+            # dispatcher de este supervisor (sandbox + HITL post-run, raíz administrada, HOLD).
+            ctx.publicar_entrada_de_synthesis(supervisor)
 
         # Phase 1: bridge the supervisor's telemetry onto the GUI store so the
         # Vitalidad bars + header HUD render real CPU/RAM/GPU. subscribe() only

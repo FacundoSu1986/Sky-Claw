@@ -180,10 +180,14 @@ TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     "run_bodyslide",
     "run_loot_sort",
     "run_pandora",
+    # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente (trabajo en segundo plano sobre la entrada del
+    # dispatcher de la GUI) y su estado.
+    "run_synthesis",
     "run_xedit_script",
     "search_mod",
     "search_nexus",
     "setup_tools",
+    "synthesis_status",
     "toggle_mod",
     "uninstall_mod",
 }

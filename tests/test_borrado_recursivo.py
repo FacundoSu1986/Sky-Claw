@@ -309,6 +309,12 @@ MECANISMO_DE_MEDICION: dict[str, str] = {
     # junction a un árbol ajeno, daría por ganadora una textura que el overlay no entrega. No
     # tiene contraparte que borre: solo lee.
     "sky_claw/local/mo2/ganadores.py": "link-aware",
+    # D-01 (inventario del estado legado): cuenta archivos y bytes de
+    # ``.skyclaw_backups/snapshots`` para que el operador vea qué material de
+    # rollback queda antes del cutover. Mide link-aware (``tamano_de_arbol_propio``):
+    # si el recorrido entrara por un junction a un árbol ajeno, el inventario
+    # reportaría como material de rollback bytes que no lo son. No borra: sólo lee.
+    "sky_claw/app/core/legacy_state.py": "link-aware",
     "sky_claw/local/assets/asset_scanner.py": "sin-contraparte-que-borre",
     "sky_claw/local/tools/grass_cache_runner.py": "sin-contraparte-que-borre",
 }

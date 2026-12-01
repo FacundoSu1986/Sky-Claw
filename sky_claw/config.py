@@ -119,6 +119,32 @@ def _parse_toml_de_config_a_plano(texto: str) -> dict[str, Any]:
     return {**extraido, **file_data}
 
 
+def _identidad_fisica(ruta: pathlib.Path) -> object:
+    """Clave de deduplicación de una raíz: el archivo físico si existe.
+
+    ``(st_dev, st_ino)`` identifica la misma raíz aunque se nombre por un enlace,
+    un junction o con otra capitalización en Windows. Si no existe (o no se
+    puede examinar), se usa la ruta resuelta y normalizada: dedup conservador,
+    nunca une dos raíces distintas que existen.
+    """
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        st = None
+    # ``st_ino == 0``: el sistema de archivos no da índice de archivo (FAT/exFAT
+    # o algunos recursos de red en Windows). Usarlo fusionaría TODAS las raíces
+    # de la unidad en una sola y dejaría estado legado sin inventariar.
+    if st is not None and st.st_ino != 0:
+        return (st.st_dev, st.st_ino)
+    # Sin ``normcase``: en un directorio NTFS sensible a mayúsculas ``Foo`` y ``foo``
+    # pueden ser raíces DISTINTAS; fusionarlas dejaría una sin inventariar. Un
+    # duplicado de la misma raíz con otra grafía es inocuo para esta compuerta.
+    try:
+        return str(ruta.resolve())
+    except OSError:
+        return str(ruta.absolute())
+
+
 class SystemPaths:
     """Dynamic path resolution for Windows and WSL2 environments."""
 
@@ -173,6 +199,98 @@ class SystemPaths:
         inyectar otro directorio por constructor para tests.
         """
         return Config.DEFAULT_CONFIG_DIR / "state"
+
+    @classmethod
+    def lock_state_dir(cls) -> pathlib.Path:
+        """Base ÚNICA de la coordinación cross-process: ``locks.db`` y ``journal.db``.
+
+        Subdirectorio de :meth:`runtime_state_dir` por el MISMO motivo que el
+        estado de etapa 9 vive ahí y **no** en ``.skyclaw_backups/``: esa ruta es
+        relativa al ``cwd`` del proceso, así que dos instancias lanzadas desde
+        directorios distintos abren dos ``locks.db`` y no se excluyen entre sí
+        (D-01 de la auditoría 2026-11-28). Un lock cuyo alcance depende de cómo
+        se invocó al binario no es un lock.
+
+        **Sólo coordinación.** ``snapshots/`` NO vive acá y no debe moverse: los
+        snapshots son ARTEFACTOS con retención por antigüedad
+        (``FileSnapshotManager.cleanup_old_snapshots``) y agruparlos bajo una raíz
+        común haría que la retención de un dominio pudiera borrar el material de
+        otro. Ver ``test_d01_base_de_locks_independiente_del_cwd.py``.
+
+        Es un **método** y no una constante de módulo a propósito: tiene que
+        resolverse al momento de OPERAR. Una constante evaluada al importar se
+        congelaría antes de que un test o un caller puedan redirigir
+        :meth:`runtime_state_dir`, y escondería el defecto detrás de un valor
+        capturado en el import. Los llamadores no deben congelarlo en un
+        ``default`` de función ni en otra constante de módulo.
+        """
+        return cls.runtime_state_dir() / "locks"
+
+    @classmethod
+    def cutover_declaration_dir(cls) -> pathlib.Path:
+        """Declaración PERSISTIDA de raíces legadas del cutover D-01 (``d01_cutover/``).
+
+        Un archivo por raíz, nombrado por su huella: declarar nunca reescribe lo
+        que otro declaró, así que dos declaraciones concurrentes no pueden perder
+        una raíz. Vive en :meth:`runtime_state_dir` —no relativa al ``cwd``— para
+        que una raíz declarada una vez entre en TODA admisión posterior. La
+        escribe y la lee ``sky_claw.app.core.cutover_admission``.
+        """
+        return cls.runtime_state_dir() / "d01_cutover"
+
+    @classmethod
+    def legacy_staging_roots_declaradas(cls, adicionales: tuple[pathlib.Path, ...] = ()) -> tuple[pathlib.Path, ...]:
+        """Raíces legadas CONOCIDAS: la del ``cwd`` más las que declare el operador.
+
+        R6/REV-04: ``legacy_staging_roots`` sólo deriva UNA raíz del ``cwd`` de
+        esta sesión. Un operador que lanzó el binario desde dos directorios tiene
+        dos ``.skyclaw_backups`` y no tenía forma de que el inventario viera la
+        segunda: quedaba fuera del backup y del corte, en silencio.
+
+        ``adicionales`` son rutas DECLARADAS explícitamente —no se descubre nada
+        recorriendo el filesystem—, se normalizan y se deduplican conservando el
+        orden, con la del ``cwd`` primero para que el inventario sea reproducible.
+        Una ruta relativa se resuelve contra el ``cwd`` actual.
+        """
+        # R7/REV-04: TODAS las raíces conocidas, no sólo la primera: si mañana
+        # ``legacy_staging_roots`` devuelve más de una, un ``[0]`` las perdería.
+        raices: list[pathlib.Path] = list(cls.legacy_staging_roots())
+        for extra in adicionales:
+            candidata = pathlib.Path(extra)
+            if not candidata.is_absolute():
+                candidata = pathlib.Path.cwd() / candidata
+            raices.append(candidata)
+        vistas: set[object] = set()
+        unicas: list[pathlib.Path] = []
+        for raiz in raices:
+            clave = _identidad_fisica(raiz)
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+            unicas.append(raiz)
+        return tuple(unicas)
+
+    @classmethod
+    def legacy_staging_roots(cls, *, cwd: pathlib.Path | None = None) -> tuple[pathlib.Path, ...]:
+        """Raíces de estado LEGADO conocidas: ``.skyclaw_backups/`` relativo al ``cwd``.
+
+        Antes de la unificación de base, ``locks.db``/``journal.db``/``snapshots/``
+        vivían bajo ``.skyclaw_backups/`` **relativo al directorio de trabajo del
+        proceso**. Como esa ruta dependía del lanzamiento, un operador puede tener
+        legítimamente varias en disco, correspondientes a distintas formas de
+        arrancar el binario.
+
+        Se declaran como raíces CONOCIDAS, no como descubrimiento universal: el
+        programa no puede enumerar desde dónde se lanzó en el pasado. La lista es
+        explícita y ordenada (el ``cwd`` de esta sesión primero) para que el
+        inventario sea reproducible y no dependa de recorrer el filesystem.
+
+        No se adopta, mueve, borra ni fusiona nada de acá: es materia prima del
+        inventario que ve el operador (F2).
+        """
+        actual = pathlib.Path.cwd() if cwd is None else cwd
+        unica = actual / ".skyclaw_backups"
+        return (unica,)
 
 
 class _DatosConfig(dict[str, Any]):

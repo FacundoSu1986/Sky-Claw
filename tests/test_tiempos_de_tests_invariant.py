@@ -441,7 +441,12 @@ def test_los_presupuestos_de_reloj_del_appcontext_esperan_el_arranque_del_cleanu
 # `asyncio.wait_for(ctx.stop(), timeout=1.0)` de
 # `test_stop_cancela_start_full_antes_de_tomar_lifecycle_lock` -> `TimeoutError`, con otros 11924
 # tests en verde y el mismo test en verde en las corridas vecinas.
-_CICLO_DE_VIDA_ARCHIVOS = frozenset({"test_app_context_arc01_arc03.py", "test_stop_cleanup_finally.py"})
+# D-01 R7: `test_d01_r5_base_canonica_y_cutover.py` arranca/detiene un AppContext para fijar que la
+# admisión del cutover corre fuera del loop y que `stop()` no queda colgado detrás de ella; sus
+# esperas son red de emergencia (15–35 s).
+_CICLO_DE_VIDA_ARCHIVOS = frozenset(
+    {"test_app_context_arc01_arc03.py", "test_d01_r5_base_canonica_y_cutover.py", "test_stop_cleanup_finally.py"}
+)
 _CICLO_DE_VIDA_METODOS = frozenset({"stop", "start", "start_full", "start_minimal"})
 # (archivo, test) cuya espera corta ES el comportamiento bajo prueba. Hoy ninguna: los presupuestos
 # que deben vencer se asignan a `_startup_shutdown_timeout_s`, no se esperan con `wait_for`.

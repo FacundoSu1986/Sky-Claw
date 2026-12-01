@@ -397,6 +397,9 @@ _FILAS_CON_EVIDENCIA_DE_RIG_EXTERNA = frozenset(
         # propietario, igual que la evidencia del levantamiento del HOLD).
         "F8 USVFS",
         "Etapa 6 (Wrye Bash) — vigencia del testigo durable y simetría M-04 (#866)",
+        # LOOT r0_loot_1 (rig G:, 2026-11-26): el BLOCKED por F-01/F-04 se afirma en la
+        # fila; el informe y la evidencia quedan en la máquina del operador.
+        "Contrato de veredicto de éxito",
     }
 )
 

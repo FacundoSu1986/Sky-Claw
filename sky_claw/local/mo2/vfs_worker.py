@@ -1090,6 +1090,8 @@ async def _loot_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             game=game,
             timeout=max(1, int(manifest.job.timeout_seconds)),
             loot_data_path=resolved_loot_data,
+            # F-04: LOOT ordena el perfil de ESTA instancia, nunca el %LOCALAPPDATA% del host.
+            game_local_path=(manifest.data_root / "profiles" / manifest.job.profile).resolve(),
         ),
         path_validator=validator,
     )
