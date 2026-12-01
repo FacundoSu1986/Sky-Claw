@@ -219,15 +219,16 @@ class SystemPaths:
         return cls.runtime_state_dir() / "locks"
 
     @classmethod
-    def cutover_declaration_file(cls) -> pathlib.Path:
-        """Declaración PERSISTIDA de raíces legadas del cutover D-01 (``d01_cutover.json``).
+    def cutover_declaration_dir(cls) -> pathlib.Path:
+        """Declaración PERSISTIDA de raíces legadas del cutover D-01 (``d01_cutover/``).
 
-        Vive en :meth:`runtime_state_dir` —no relativa al ``cwd``— para que una
-        raíz declarada una vez entre en TODA admisión posterior, sin depender de
-        desde dónde se lance el binario. La escribe y la lee
-        ``sky_claw.app.core.cutover_admission``; este método sólo fija dónde.
+        Un archivo por raíz, nombrado por su huella: declarar nunca reescribe lo
+        que otro declaró, así que dos declaraciones concurrentes no pueden perder
+        una raíz. Vive en :meth:`runtime_state_dir` —no relativa al ``cwd``— para
+        que una raíz declarada una vez entre en TODA admisión posterior. La
+        escribe y la lee ``sky_claw.app.core.cutover_admission``.
         """
-        return cls.runtime_state_dir() / "d01_cutover.json"
+        return cls.runtime_state_dir() / "d01_cutover"
 
     @classmethod
     def legacy_staging_roots_declaradas(cls, adicionales: tuple[pathlib.Path, ...] = ()) -> tuple[pathlib.Path, ...]:

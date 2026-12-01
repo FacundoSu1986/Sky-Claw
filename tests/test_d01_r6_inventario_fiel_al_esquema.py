@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import json
 import os
 import pathlib
 import sqlite3
@@ -705,7 +706,20 @@ def test_r7_vencimiento_invalido_no_admite_ni_revienta(tmp_path: pathlib.Path, v
     assert informe.admisible is False
 
 
-@pytest.mark.parametrize("nombre", ["con espacio", "con#numeral", "con%25porciento", "con?pregunta"])
+@pytest.mark.parametrize(
+    "nombre",
+    [
+        "con espacio",
+        "con#numeral",
+        "con%25porciento",
+        # `?` es inválido en nombres de Windows (WinError 123): allí esa ruta no
+        # puede existir y el defecto tampoco. En POSIX sí, y se prueba.
+        pytest.param(
+            "con?pregunta",
+            marks=pytest.mark.skipif(os.name == "nt", reason="'?' no es un carácter válido de ruta en Windows"),
+        ),
+    ],
+)
 def test_r7_uri_canonica_lee_la_base_correcta(tmp_path: pathlib.Path, nombre: str) -> None:
     """Interpolar la ruta en ``file:...?mode=ro`` la cortaba en ``#``/``?``/``%``.
 
@@ -838,29 +852,51 @@ def test_r7_declarar_no_pierde_raices_previas(tmp_path: pathlib.Path, estado_ais
     assert set(cutover_admission.leer_raices_declaradas()) == {uno.absolute(), dos.absolute()}
 
 
+def _huella_de(raiz: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(os.path.normcase(raiz).encode("utf-8")).hexdigest()
+
+
+_RAIZ_ABS = str(pathlib.Path("/historico/.skyclaw_backups").absolute())
+
+
 @pytest.mark.parametrize(
-    "contenido",
+    ("nombre", "contenido"),
     [
-        "{no es json",
-        '{"version": 2, "raices": []}',
-        '{"version": 1, "raices": ["relativa/.skyclaw_backups"]}',
-        '{"version": 1, "raices": [], "extra": true}',
-        '{"version": 1, "raices": [3]}',
+        (f"{_huella_de(_RAIZ_ABS)}.json", "{no es json"),
+        (f"{_huella_de(_RAIZ_ABS)}.json", json.dumps({"version": 2, "raiz": _RAIZ_ABS})),
+        (f"{_huella_de('relativa/.skyclaw_backups')}.json", '{"version": 1, "raiz": "relativa/.skyclaw_backups"}'),
+        (f"{_huella_de(_RAIZ_ABS)}.json", json.dumps({"version": 1, "raiz": _RAIZ_ABS, "extra": True})),
+        (f"{_huella_de(_RAIZ_ABS)}.json", '{"version": 1, "raiz": 3}'),
+        (f"{'0' * 64}.json", json.dumps({"version": 1, "raiz": _RAIZ_ABS})),
+        ("notas.txt", "un archivo ajeno"),
     ],
-    ids=["json_roto", "version", "relativa", "campo_extra", "tipo"],
+    ids=["json_roto", "version", "relativa", "campo_extra", "tipo", "nombre_no_corresponde", "entrada_ajena"],
 )
-def test_r7_declaracion_invalida_bloquea(estado_aislado: pathlib.Path, contenido: str) -> None:
+def test_r7_declaracion_invalida_bloquea(estado_aislado: pathlib.Path, nombre: str, contenido: str) -> None:
     """Una declaración ilegible no se lee como «sin raíces extra»: fail-closed."""
     from sky_claw.app.core import cutover_admission
     from sky_claw.config import SystemPaths
 
-    archivo = SystemPaths.cutover_declaration_file()
-    archivo.parent.mkdir(parents=True, exist_ok=True)
-    archivo.write_text(contenido, encoding="utf-8")
+    directorio = SystemPaths.cutover_declaration_dir()
+    directorio.mkdir(parents=True, exist_ok=True)
+    (directorio / nombre).write_text(contenido, encoding="utf-8")
 
     admision = cutover_admission.evaluar_admision()
     assert admision.admissible is False
-    assert any("d01_cutover.json" in m for m in admision.inventario.bloqueos)
+    assert any("d01_cutover" in m for m in admision.inventario.bloqueos)
+
+
+def test_r7_declarar_dos_veces_la_misma_raiz_es_idempotente(
+    tmp_path: pathlib.Path, estado_aislado: pathlib.Path
+) -> None:
+    from sky_claw.app.core import cutover_admission
+
+    raiz = tmp_path / "a" / ".skyclaw_backups"
+    cutover_admission.declarar_raices_legadas((raiz,))
+    cutover_admission.declarar_raices_legadas((raiz,))
+    assert cutover_admission.leer_raices_declaradas() == (raiz.absolute(),)
 
 
 def test_r7_raices_declaradas_no_usan_solo_la_primera(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -963,3 +999,53 @@ def test_r7_backups_concurrentes_tienen_un_solo_ganador(tmp_path: pathlib.Path) 
 
     assert len(escritos) == 1, f"más de un ganador reservó el destino: {escritos}"
     assert len(rechazos) <= 1
+
+
+# --- R7 ronda 2 (revisión CodeRabbit sobre 1aaa06d2) ------------------------
+
+
+def test_r7_raiz_que_es_un_archivo_no_se_admite(tmp_path: pathlib.Path) -> None:
+    """``.skyclaw_backups`` como ARCHIVO: stat de sus hijos da ``ENOTDIR``.
+
+    Tratar ``NotADirectoryError`` como ausencia hacía que las bases figuraran
+    «ausentes» y la admisión pasara sobre un estado que nadie entiende.
+    """
+    raiz = tmp_path / ".skyclaw_backups"
+    raiz.write_bytes(b"no soy un directorio")
+    assert legacy_state.inventariar_estado_legado((raiz,)).admisible is False
+
+
+def test_r7_declaraciones_concurrentes_no_pierden_raices(
+    tmp_path: pathlib.Path, estado_aislado: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dos declaraciones que leen el MISMO estado inicial: las dos raíces quedan.
+
+    Se fuerza el entrelazado que pierde actualizaciones en un read-modify-write:
+    ambas leen antes de que cualquiera escriba.
+    """
+    import threading
+
+    from sky_claw.app.core import cutover_admission
+
+    uno, dos = tmp_path / "a" / ".skyclaw_backups", tmp_path / "b" / ".skyclaw_backups"
+    barrera = threading.Barrier(2)
+    leer_real = cutover_admission.leer_raices_declaradas
+    primera_lectura: dict[int, bool] = {}
+
+    def _leer_sincronizado() -> tuple[pathlib.Path, ...]:
+        actuales = leer_real()
+        ident = threading.get_ident()
+        if not primera_lectura.get(ident):
+            primera_lectura[ident] = True
+            barrera.wait(timeout=10)
+        return actuales
+
+    monkeypatch.setattr(cutover_admission, "leer_raices_declaradas", _leer_sincronizado)
+    hilos = [threading.Thread(target=cutover_admission.declarar_raices_legadas, args=((r,),)) for r in (uno, dos)]
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join(timeout=30)
+    monkeypatch.setattr(cutover_admission, "leer_raices_declaradas", leer_real)
+
+    assert set(cutover_admission.leer_raices_declaradas()) == {uno.absolute(), dos.absolute()}

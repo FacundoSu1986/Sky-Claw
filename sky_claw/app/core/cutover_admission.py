@@ -31,10 +31,12 @@ explícitamente para no prometer una garantía que el código no puede dar.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
 import pathlib
+import re
 import tempfile
 from dataclasses import dataclass, replace
 from typing import Final
@@ -78,109 +80,118 @@ class AdmisionCutover:
             raise CutoverNoAdmisibleError(self.motivo, self.inventario.bloqueos)
 
 
-#: Versión del esquema CERRADO de ``d01_cutover.json``.
+#: Versión del esquema CERRADO de cada archivo de declaración.
 _VERSION_DECLARACION: Final[int] = 1
-_CLAVES_DECLARACION: Final[frozenset[str]] = frozenset({"version", "raices"})
-_REINTENTOS_DE_DECLARACION: Final[int] = 3
+_CLAVES_DECLARACION: Final[frozenset[str]] = frozenset({"version", "raiz"})
+#: ``<sha256 hex>.json``: el nombre ES la huella de la raíz que contiene.
+_PATRON_NOMBRE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}\.json$")
+#: Temporales de una escritura en curso o interrumpida (se ignoran al leer).
+_PREFIJO_TEMPORAL: Final[str] = ".tmp-"
 
 
 class DeclaracionInvalidaError(ValueError):
-    """``d01_cutover.json`` existe y no cumple el esquema cerrado v1.
+    """La declaración de raíces existe y no cumple el esquema cerrado v1.
 
     No se interpreta como «sin raíces declaradas»: perder una raíz en silencio
     es justo el defecto que la declaración existe para evitar.
     """
 
 
-def _archivo_de_declaracion() -> pathlib.Path:
+def _directorio_de_declaracion() -> pathlib.Path:
     from sky_claw.config import SystemPaths
 
-    return SystemPaths.cutover_declaration_file()
+    return SystemPaths.cutover_declaration_dir()
+
+
+def _huella(raiz: pathlib.Path) -> str:
+    return hashlib.sha256(os.path.normcase(str(raiz)).encode("utf-8")).hexdigest()
+
+
+def _leer_archivo(archivo: pathlib.Path) -> pathlib.Path:
+    try:
+        datos = json.loads(archivo.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DeclaracionInvalidaError(f"{archivo}: ilegible ({exc})") from exc
+    if not isinstance(datos, dict) or set(datos) != _CLAVES_DECLARACION:
+        raise DeclaracionInvalidaError(f"{archivo}: se esperaban exactamente las claves {sorted(_CLAVES_DECLARACION)}")
+    version = datos["version"]
+    if isinstance(version, bool) or version != _VERSION_DECLARACION:
+        raise DeclaracionInvalidaError(f"{archivo}: versión no soportada {version!r}")
+    texto = datos["raiz"]
+    if not isinstance(texto, str) or not texto:
+        raise DeclaracionInvalidaError(f"{archivo}: 'raiz' debe ser una ruta")
+    raiz = pathlib.Path(texto)
+    if not raiz.is_absolute():
+        raise DeclaracionInvalidaError(f"{archivo}: ruta no absoluta {texto!r}")
+    if archivo.name != f"{_huella(raiz)}.json":
+        raise DeclaracionInvalidaError(f"{archivo}: el nombre no corresponde a la raíz {texto!r}")
+    return raiz
 
 
 def leer_raices_declaradas() -> tuple[pathlib.Path, ...]:
     """Raíces legadas declaradas por el operador y persistidas entre arranques.
 
-    Esquema cerrado v1: ``{"version": 1, "raices": ["<ruta absoluta>", ...]}``.
-    Archivo ausente ⇒ ninguna raíz extra. **La ausencia de declaración no
+    Un archivo por raíz en ``d01_cutover/`` con esquema cerrado v1
+    (``{"version": 1, "raiz": "<ruta absoluta>"}``) y nombre ``<huella>.json``.
+    Directorio ausente ⇒ ninguna raíz extra. **La ausencia de declaración no
     prueba una instalación nueva**: sólo dice que nadie declaró otras raíces;
     la precondición del cutover (conocer desde qué ``cwd`` se lanzó el binario
-    viejo) la verifica el operador. Archivo presente e inválido ⇒
+    viejo) la verifica el operador. Cualquier archivo inválido o ajeno ⇒
     :class:`DeclaracionInvalidaError` (el llamador bloquea).
     """
-    archivo = _archivo_de_declaracion()
+    directorio = _directorio_de_declaracion()
     try:
-        texto = archivo.read_text(encoding="utf-8")
+        entradas = sorted(directorio.iterdir())
     except FileNotFoundError:
         return ()
     except OSError as exc:
-        raise DeclaracionInvalidaError(f"{archivo}: no se pudo leer ({exc})") from exc
-    try:
-        datos = json.loads(texto)
-    except json.JSONDecodeError as exc:
-        raise DeclaracionInvalidaError(f"{archivo}: JSON inválido ({exc})") from exc
-    if not isinstance(datos, dict) or set(datos) != _CLAVES_DECLARACION:
-        raise DeclaracionInvalidaError(f"{archivo}: se esperaban exactamente las claves {sorted(_CLAVES_DECLARACION)}")
-    if datos["version"] != _VERSION_DECLARACION or isinstance(datos["version"], bool):
-        raise DeclaracionInvalidaError(f"{archivo}: versión no soportada {datos['version']!r}")
-    raices = datos["raices"]
-    if not isinstance(raices, list) or not all(isinstance(r, str) and r for r in raices):
-        raise DeclaracionInvalidaError(f"{archivo}: 'raices' debe ser una lista de rutas")
-    rutas = tuple(pathlib.Path(r) for r in raices)
-    relativas = [str(r) for r in rutas if not r.is_absolute()]
-    if relativas:
-        raise DeclaracionInvalidaError(f"{archivo}: rutas no absolutas {relativas}")
-    return rutas
-
-
-def _escribir_declaracion(raices: tuple[pathlib.Path, ...]) -> None:
-    """Escritura atómica (temporal + ``os.replace`` en el mismo directorio).
-
-    Un lector concurrente ve la declaración anterior completa o la nueva
-    completa, nunca un JSON truncado.
-    """
-    archivo = _archivo_de_declaracion()
-    archivo.parent.mkdir(parents=True, exist_ok=True)
-    contenido = json.dumps({"version": _VERSION_DECLARACION, "raices": [str(r) for r in raices]}, indent=2)
-    descriptor, temporal = tempfile.mkstemp(prefix=".d01_cutover.", suffix=".tmp", dir=archivo.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as salida:
-            salida.write(contenido)
-            salida.flush()
-            os.fsync(salida.fileno())
-        os.replace(temporal, archivo)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(temporal)
-        raise
+        raise DeclaracionInvalidaError(f"{directorio}: no se pudo listar ({exc})") from exc
+    raices: list[pathlib.Path] = []
+    for entrada in entradas:
+        if entrada.name.startswith(_PREFIJO_TEMPORAL):
+            continue
+        if not _PATRON_NOMBRE.match(entrada.name) or not entrada.is_file():
+            raise DeclaracionInvalidaError(f"{entrada}: entrada ajena a la declaración")
+        raices.append(_leer_archivo(entrada))
+    return tuple(raices)
 
 
 def declarar_raices_legadas(raices: tuple[pathlib.Path, ...]) -> tuple[pathlib.Path, ...]:
-    """Agrega *raices* a la declaración persistida, sin perder las existentes.
+    """Agrega *raices* a la declaración persistida, sin tocar las existentes.
 
-    Operación EXPLÍCITA del operador (paso 2 del protocolo). Une con lo ya
-    declarado, normaliza a absolutas y verifica después de escribir que todas
-    las raíces pedidas quedaron: si un escritor concurrente reemplazó el
-    archivo entre la lectura y el ``os.replace``, se reintenta la unión; si no
-    se consigue, se lanza en vez de dar por declarada una raíz que no lo está.
-    Una declaración existente inválida se propaga: no se sobrescribe a ciegas.
+    Operación EXPLÍCITA del operador (paso 2 del protocolo). Cada raíz es un
+    archivo propio (temporal + ``os.replace`` sobre ``<huella>.json``): no hay
+    lectura-modificación-escritura, así que dos declaraciones concurrentes no
+    pueden perder una raíz, y repetir una declaración la deja idéntica. Una
+    declaración existente inválida se propaga: no se sobrescribe a ciegas.
     """
-    pedidas = tuple(r if r.is_absolute() else pathlib.Path.cwd() / r for r in map(pathlib.Path, raices))
-    for _ in range(_REINTENTOS_DE_DECLARACION):
-        actuales = leer_raices_declaradas()
-        union = actuales + tuple(r for r in pedidas if r not in actuales)
-        _escribir_declaracion(union)
-        persistidas = leer_raices_declaradas()
-        if all(r in persistidas for r in pedidas):
-            return persistidas
-    raise OSError("no se pudo persistir la declaración de raíces legadas (escritor concurrente)")
+    directorio = _directorio_de_declaracion()
+    directorio.mkdir(parents=True, exist_ok=True)
+    leer_raices_declaradas()  # fail-closed: no se agrega sobre una declaración rota
+    for cruda in raices:
+        raiz = pathlib.Path(cruda)
+        if not raiz.is_absolute():
+            raiz = pathlib.Path.cwd() / raiz
+        contenido = json.dumps({"version": _VERSION_DECLARACION, "raiz": str(raiz)}, indent=2)
+        descriptor, temporal = tempfile.mkstemp(prefix=_PREFIJO_TEMPORAL, suffix=".json", dir=directorio)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as salida:
+                salida.write(contenido)
+                salida.flush()
+                os.fsync(salida.fileno())
+            os.replace(temporal, directorio / f"{_huella(raiz)}.json")
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporal)
+            raise
+    return leer_raices_declaradas()
 
 
 def evaluar_admision(raices: tuple[pathlib.Path, ...] | None = None) -> AdmisionCutover:
     """Inventaría el estado legado y decide si el arranque puede mutar.
 
     ``raices=None`` usa las raíces conocidas: la del ``cwd`` (``SystemPaths``)
-    MÁS las declaradas en ``d01_cutover.json``, deduplicadas por identidad
+    MÁS las declaradas en ``d01_cutover/``, deduplicadas por identidad
     física. Una declaración inválida bloquea (fail-closed). Es inyectable para
     tests y para el rig; el valor por defecto NO descubre rutas por su cuenta
     (no se promete descubrimiento universal).

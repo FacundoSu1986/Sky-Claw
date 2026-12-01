@@ -353,6 +353,34 @@ y en R7, mismo entorno: ambos `10 failed, 3756 passed, 89 skipped` y el mismo
 `[LIFECYCLE FAIL-FAST] 3 hilo(s) non-daemon` (`_connection_worker_thread` de aiosqlite),
 exit 3. Ninguno de esos archivos es de D-01.
 
+### R7.5.2 Ronda 2 — CI de `1aaa06d2` y revisión de CodeRabbit
+
+**CI Windows de `1aaa06d2`:** shards 1–5 verdes; shard 6/6 rojo por un solo caso
+(`test_r7_uri_canonica_lee_la_base_correcta[con?pregunta]`, WinError 123: `?` no es un carácter
+de ruta válido en Windows, así que allí la ruta —y el defecto— no pueden existir). Se marca
+`skipif(os.name == "nt")` con esa razón; `#`, `%` y espacio pasan en Windows. **Security Scan**
+rojo por bandit B608 (consulta compuesta con f-string): las consultas del contrato pasan a ser
+literales completos; `bandit -r sky_claw/ scripts/ -ll` exit 0.
+
+**Hallazgos nuevos de CodeRabbit, verificados contra el código y corregidos (RED→GREEN):**
+
+| Hallazgo | Corrección | Test (nació rojo) | Mutante |
+|---|---|---|---|
+| `_presente` trataba `NotADirectoryError` como ausencia: `.skyclaw_backups` como ARCHIVO ⇒ bases «ausentes» ⇒ admitido | sólo `FileNotFoundError` es ausencia | `test_r7_raiz_que_es_un_archivo_no_se_admite` | M17 muerto |
+| `declarar_raices_legadas` era lectura-modificación-escritura: dos declaraciones concurrentes podían perder una raíz | un archivo por raíz (`d01_cutover/<huella>.json`, `os.replace`): sin RMW no hay pérdida posible; nombre ≠ huella o entrada ajena ⇒ bloquea | `test_r7_declaraciones_concurrentes_no_pierden_raices` (+ 7 casos inválidos, idempotencia) | M18 muerto |
+| inventario colgado ⇒ `stop()` colgado detrás del `_lifecycle_lock` | la espera de la admisión sondea la época (`_esperar_admision_del_cutover`) y cancela sin construir nada | `test_r7_stop_no_queda_colgado_si_la_admision_no_vuelve` | M19 muerto |
+| lanzamiento de subprocesos fuera del `finally` | `_hijos_cosechados()` | — (higiene de test) | — |
+| R-A probado intra-proceso | ahora DOS procesos OS con `cwd` distinto y wiring productivo | `test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente` | M20 (sweep sin guarda de antigüedad) muerto |
+| retención sin comparar bytes | el oráculo compara SHA-256 de la copia con el origen | (sigue `xfail(strict=True)`) | — |
+
+**Mutantes totales: 20/20 muertos** (más el equivalente declarado de la revalidación de época).
+
+**Preexistente, fuera de alcance:** `tests/test_app_context_arc01_arc03.py` deja 3 conexiones
+`aiosqlite` sin cerrar **también en `main` `d5aac181`** corrido solo (`[LIFECYCLE FAIL-FAST] 3
+hilo(s)`). Según qué tests corran antes, el GC las destruye dentro de
+`test_cold_boot_con_key_cae_a_local_only_si_enriquecimiento_falla_total` y pytest le atribuye los
+`ResourceWarning`. Los tests de D-01 corren limpios con `-X dev -W error::ResourceWarning`.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.

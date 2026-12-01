@@ -21,6 +21,7 @@ SIN cambiar la API: si esa prueba no falla con el mutante, el ancla no ancla nad
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -28,6 +29,7 @@ import pathlib
 import sqlite3
 import subprocess  # noqa: S404 - argv fijo, sin shell
 import sys
+from collections.abc import Iterator
 
 import pytest
 
@@ -37,6 +39,32 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.config import SystemPaths
 
 _RAIZ_REPO = str(pathlib.Path(__file__).resolve().parents[1])
+
+
+def _terminar_sobrevivientes(procesos: list[subprocess.Popen[bytes]]) -> None:
+    """Termina (``kill`` acotado de respaldo) y cosecha todo hijo todavía vivo."""
+    for proceso in procesos:
+        if proceso.poll() is None:
+            proceso.terminate()
+            try:
+                proceso.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proceso.kill()
+                proceso.wait(timeout=10)
+
+
+@contextlib.contextmanager
+def _hijos_cosechados() -> Iterator[list[subprocess.Popen[bytes]]]:
+    """Lista de hijos que se termina y cosecha AUNQUE falle el lanzamiento.
+
+    Si preparar o lanzar a B falla, A ya está corriendo: sin este ``finally``
+    quedaba vivo esperando una señal que nunca llega.
+    """
+    procesos: list[subprocess.Popen[bytes]] = []
+    try:
+        yield procesos
+    finally:
+        _terminar_sobrevivientes(procesos)
 
 
 def _esperar_y_cosechar(procesos: list[subprocess.Popen[bytes]], *, plazo: float = 180.0) -> list[bytes]:
@@ -53,14 +81,7 @@ def _esperar_y_cosechar(procesos: list[subprocess.Popen[bytes]], *, plazo: float
             _, err = proceso.communicate(timeout=plazo)
             errores.append(err)
     finally:
-        for proceso in procesos:
-            if proceso.poll() is None:
-                proceso.terminate()
-                try:
-                    proceso.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proceso.kill()
-                    proceso.wait(timeout=10)
+        _terminar_sobrevivientes(procesos)
     for proceso, err in zip(procesos, errores, strict=True):
         assert proceso.returncode == 0, err.decode(errors="replace")
     return errores
@@ -194,7 +215,7 @@ def test_el_wiring_productivo_pasa_un_directorio_de_snapshots_propio() -> None:
 # ===========================================================================
 
 _GUION_RETENCION = """\
-import asyncio, json, os, pathlib, sys, time
+import asyncio, hashlib, json, os, pathlib, sys, time
 sys.path.insert(0, {raiz!r})
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 
@@ -218,6 +239,7 @@ async def main():
         fuera.mkdir(parents=True, exist_ok=True)
         origen = fuera / "origen.txt"
         origen.write_text("estado que A necesita para revertir", encoding="utf-8")
+        sha_origen = hashlib.sha256(origen.read_bytes()).hexdigest()
         info = await manager.create_snapshot_sync(origen, metadata={{"motivo": "tx-de-A"}})
         salida.write_text(json.dumps({{"creado": True}}), encoding="utf-8")
         senal.write_text("snapshot_creado", encoding="utf-8")
@@ -231,6 +253,8 @@ async def main():
                     "snapshot_path": str(copia),
                     "sobrevivio": copia.is_file(),
                     "checksum_esperado": info.checksum,
+                    "sha_origen": sha_origen,
+                    "sha_copia": hashlib.sha256(copia.read_bytes()).hexdigest() if copia.is_file() else None,
                 }}
             ),
             encoding="utf-8",
@@ -261,22 +285,22 @@ def _correr_retencion(tmp_path: pathlib.Path, *, cwd_compartido: bool) -> tuple[
     home.mkdir(exist_ok=True)
     entorno = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "SKYCLAW_ISOLATED": "1"}
 
-    procesos = []
     salidas = []
-    for indice, rol in ((1, "A"), (2, "B")):
-        cwd = (tmp_path / "cwd_comun") if cwd_compartido else (tmp_path / f"cwd_{indice}")
-        cwd.mkdir(exist_ok=True)
-        salida = tmp_path / f"salida_{indice}.json"
-        salidas.append(salida)
-        procesos.append(
-            subprocess.Popen(  # noqa: S603 - argv fijo
-                [sys.executable, str(guion), str(salida), str(senal), rol, str(snapshots), str(cwd)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=entorno,
+    with _hijos_cosechados() as procesos:
+        for indice, rol in ((1, "A"), (2, "B")):
+            cwd = (tmp_path / "cwd_comun") if cwd_compartido else (tmp_path / f"cwd_{indice}")
+            cwd.mkdir(exist_ok=True)
+            salida = tmp_path / f"salida_{indice}.json"
+            salidas.append(salida)
+            procesos.append(
+                subprocess.Popen(  # noqa: S603 - argv fijo
+                    [sys.executable, str(guion), str(salida), str(senal), rol, str(snapshots), str(cwd)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=entorno,
+                )
             )
-        )
-    _esperar_y_cosechar(procesos)
+        _esperar_y_cosechar(procesos)
     return tuple(json.loads(s.read_text(encoding="utf-8")) for s in salidas)  # type: ignore[return-value]
 
 
@@ -324,6 +348,7 @@ def test_el_snapshot_requerido_por_una_tx_sobrevive_a_la_retencion_de_otro_proce
         f"la retención de B borró el snapshot que la TX de A necesita: copia={copia} A={a} B={b}"
     )
     assert pathlib.Path(copia).is_file(), f"la copia declarada no existe: {copia}"
+    assert a.get("sha_copia") == a.get("sha_origen"), f"la copia sobreviviente no conserva los bytes: {a}"
 
 
 def test_la_retencion_no_borra_fuera_de_su_directorio(tmp_path: pathlib.Path) -> None:
@@ -413,29 +438,30 @@ def _dos_procesos_sobre_base(tmp_path: pathlib.Path, resolver: str) -> list[dict
     home.mkdir(exist_ok=True)
     entorno = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "SKYCLAW_ISOLATED": "1"}
 
-    procesos, salidas = [], []
-    for indice, rol in ((1, "A"), (2, "B")):
-        cwd = tmp_path / f"cwd_{indice}"
-        cwd.mkdir(exist_ok=True)
-        # "relativa" es el defecto: cada proceso resuelve dentro de SU cwd.
-        if resolver == "produccion":
-            base = "@supervisor" if rol == "A" else "@agente"
-        elif resolver == "durable":
-            base = tmp_path / "base_compartida"
-        else:
-            base = cwd / ".skyclaw_backups"
-        salida = tmp_path / f"salida_{indice}.json"
-        salidas.append(salida)
-        procesos.append(
-            subprocess.Popen(  # noqa: S603 - argv fijo
-                [sys.executable, str(guion), str(salida), str(senal), rol, str(base), str(cwd)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=entorno,
-                cwd=str(cwd),
+    salidas = []
+    with _hijos_cosechados() as procesos:
+        for indice, rol in ((1, "A"), (2, "B")):
+            cwd = tmp_path / f"cwd_{indice}"
+            cwd.mkdir(exist_ok=True)
+            # "relativa" es el defecto: cada proceso resuelve dentro de SU cwd.
+            if resolver == "produccion":
+                base = "@supervisor" if rol == "A" else "@agente"
+            elif resolver == "durable":
+                base = tmp_path / "base_compartida"
+            else:
+                base = cwd / ".skyclaw_backups"
+            salida = tmp_path / f"salida_{indice}.json"
+            salidas.append(salida)
+            procesos.append(
+                subprocess.Popen(  # noqa: S603 - argv fijo
+                    [sys.executable, str(guion), str(salida), str(senal), rol, str(base), str(cwd)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=entorno,
+                    cwd=str(cwd),
+                )
             )
-        )
-    _esperar_y_cosechar(procesos)
+        _esperar_y_cosechar(procesos)
     return [json.loads(s.read_text(encoding="utf-8")) for s in salidas]
 
 
@@ -878,43 +904,87 @@ def test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido(
     assert b["sha"] == hashlib.sha256(original).hexdigest()
 
 
-def test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """R-A (alcance verificado): con journal compartido, el ``open()`` de otro
-    proceso NO barre una TX PENDING de menos de 24 h.
+_GUION_SWEEP = """\
+import asyncio, json, os, pathlib, sys, time
+sys.path.insert(0, {raiz!r})
+os.chdir(sys.argv[3])
+from sky_claw.app.db.journal import OperationJournal
+from sky_claw.app.orchestrator.supervisor import _base_de_coordinacion
+
+salida = pathlib.Path(sys.argv[1])
+rol = sys.argv[2]
+senales = pathlib.Path(sys.argv[4])
+
+async def main():
+    base = _base_de_coordinacion()
+    base.mkdir(parents=True, exist_ok=True)
+    journal = OperationJournal(db_path=base / "journal.db")
+    if rol == "A":
+        await journal.open()
+        tx = await journal.begin_transaction(description="TX viva de A")
+        salida.write_text(json.dumps({{"tx": tx, "base": str(base)}}), encoding="utf-8")
+        (senales / "a_lista").write_text("ok", encoding="utf-8")
+        while not (senales / "b_termino").exists():
+            await asyncio.sleep(0.02)
+        await journal.close()
+    else:
+        while not (senales / "a_lista").exists():
+            time.sleep(0.02)
+        await journal.open()  # dispara sweep_stale_pending sobre la base compartida
+        await journal.close()
+        salida.write_text(json.dumps({{"base": str(base)}}), encoding="utf-8")
+        (senales / "b_termino").write_text("ok", encoding="utf-8")
+
+asyncio.run(main())
+"""
+
+
+def test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente(tmp_path: pathlib.Path) -> None:
+    """R-A (alcance verificado, DOS procesos OS con ``cwd`` distinto): el
+    ``open()`` de B sobre el journal compartido NO barre la TX PENDING reciente
+    de A, que sigue viva.
 
     El sweep es por antigüedad pura: una TX VIVA de más de 24 h SÍ sería
     terminalizada por el arranque de cualquier otra instancia. Ese límite está
     documentado (``docs/operations/d01_cutover_base_de_coordinacion.md`` §8) y
     adjudicado como condición del gate NGIO; este test fija la mitad que sí se
-    garantiza para que un cambio del umbral no pase en silencio.
+    garantiza, para que un cambio del umbral no pase en silencio. No prueba
+    nada sobre TX vivas de más de 24 h.
     """
-    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: tmp_path / "estado"))
-    base = SystemPaths.lock_state_dir()
-    base.mkdir(parents=True)
+    guion = tmp_path / "sweep.py"
+    guion.write_text(_GUION_SWEEP.format(raiz=_RAIZ_REPO), encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    senales = tmp_path / "senales"
+    senales.mkdir()
+    entorno = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "SKYCLAW_ISOLATED": "1"}
+    salidas = {rol: tmp_path / f"{rol}.json" for rol in ("A", "B")}
+    with _hijos_cosechados() as procesos:
+        for rol in ("A", "B"):
+            cwd = tmp_path / f"cwd_{rol}"
+            cwd.mkdir()
+            procesos.append(
+                subprocess.Popen(  # noqa: S603 - argv fijo
+                    [sys.executable, str(guion), str(salidas[rol]), rol, str(cwd), str(senales)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    env=entorno,
+                    cwd=str(cwd),
+                )
+            )
+        _esperar_y_cosechar(procesos)
 
-    async def _escenario() -> str:
-        a = OperationJournal(db_path=base / "journal.db")
-        await a.open()
-        try:
-            tx = await a.begin_transaction(description="TX viva de A")
-            b = OperationJournal(db_path=base / "journal.db")
-            await b.open()  # dispara sweep_stale_pending
-            await b.close()
-        finally:
-            await a.close()
-        conn = sqlite3.connect(base / "journal.db")
-        try:
-            return conn.execute("SELECT status FROM transactions WHERE transaction_id = ?", (tx,)).fetchone()[0]
-        finally:
-            conn.close()
-
-    assert asyncio.run(_escenario()) == "pending"
-
-
-if __name__ == "__main__":  # pragma: no cover
-    sys.exit(pytest.main([__file__, "-v"]))
+    a = json.loads(salidas["A"].read_text(encoding="utf-8"))
+    b = json.loads(salidas["B"].read_text(encoding="utf-8"))
+    assert os.path.samefile(a["base"], b["base"]), "A y B no compartieron journal"
+    conn = sqlite3.connect(pathlib.Path(a["base"]) / "journal.db")
+    try:
+        estado = conn.execute("SELECT status FROM transactions WHERE transaction_id = ?", (a["tx"],)).fetchone()[0]
+        recibos = conn.execute("SELECT count(*) FROM stale_pending_sweep_receipts").fetchone()[0]
+    finally:
+        conn.close()
+    assert estado == "pending", "el arranque de B terminalizó la TX viva y reciente de A"
+    assert recibos == 0
 
 
 # ===========================================================================
@@ -1069,3 +1139,43 @@ async def test_r7_stop_durante_la_admision_invalida_el_arranque(
     assert parada is not None
     await asyncio.wait_for(parada, timeout=30)
     assert corrio == [], "el arranque construyó superficies después de un stop()"
+
+
+async def test_r7_stop_no_queda_colgado_si_la_admision_no_vuelve(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inventario colgado (VFS/unidad bloqueada): stop() igual termina.
+
+    El arranque sostiene `_lifecycle_lock` mientras espera la admisión y
+    stop() espera ese lock: si la espera no observa la época, un inventario
+    que no vuelve cuelga el apagado. La admisión sigue sin autorizar nada.
+    """
+    import threading
+
+    from sky_claw import app_context
+
+    entro = threading.Event()
+    nunca = threading.Event()
+
+    def _admision_colgada() -> object:
+        entro.set()
+        nunca.wait(timeout=60)
+        raise AssertionError("la admisión colgada no debía completarse")
+
+    monkeypatch.setattr(app_context, "evaluar_admision", _admision_colgada)
+    ctx = app_context.AppContext(_args_minimos(tmp_path))
+    ctx._startup_shutdown_timeout_s = 1.0
+    corrio: list[bool] = []
+
+    async def _operacion() -> None:
+        corrio.append(True)
+
+    arranque = asyncio.create_task(ctx._run_startup(_operacion, publishes_full=False))
+    try:
+        await asyncio.wait_for(asyncio.to_thread(entro.wait, 30), timeout=35)
+        await asyncio.wait_for(ctx.stop(), timeout=15)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(arranque, timeout=15)
+    finally:
+        nunca.set()
+    assert corrio == []

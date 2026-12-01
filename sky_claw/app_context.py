@@ -160,6 +160,9 @@ _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 logger = logging.getLogger("sky_claw")
 
+#: Cada cuánto la espera de la admisión D-01 mira si un stop() invalidó el arranque.
+_SONDEO_DE_ADMISION_S = 0.1
+
 _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
 
@@ -1461,6 +1464,26 @@ class AppContext:
         finally:
             self._sanitize_full_references()
 
+    async def _esperar_admision_del_cutover(self, requested_epoch: int) -> Any:
+        """Corre la admisión D-01 fuera del loop y la abandona si stop() llega.
+
+        Sondea la época cada ``_SONDEO_DE_ADMISION_S``: durante la espera
+        todavía no hay ``_active_startup_task``, así que stop() no puede
+        cancelar el arranque y sólo avanza la época. Lanzar ``CancelledError``
+        libera ``_lifecycle_lock`` y deja a stop() continuar.
+        """
+        futuro = asyncio.ensure_future(run_off_loop(evaluar_admision))
+        try:
+            while True:
+                hechos, _ = await asyncio.wait({futuro}, timeout=_SONDEO_DE_ADMISION_S)
+                if hechos:
+                    return futuro.result()
+                if requested_epoch != self._stop_epoch or self._stopping:
+                    raise asyncio.CancelledError("startup superseded during cutover admission")
+        finally:
+            if not futuro.done():
+                futuro.cancel()
+
     async def _run_startup(
         self,
         operation: Callable[[], Awaitable[None]],
@@ -1499,9 +1522,12 @@ class AppContext:
             # (#337). Durante la espera todavía no hay `_active_startup_task`,
             # así que stop() no puede cancelar este arranque: se revalida la
             # época al volver y, si cambió, no se construye nada.
-            admision = await run_off_loop(evaluar_admision)
-            if requested_epoch != self._stop_epoch or self._stopping:
-                raise asyncio.CancelledError("startup superseded during cutover admission")
+            #
+            # Y la espera observa la época: si el inventario queda colgado
+            # (unidad o VFS bloqueados), stop() —que espera este mismo lock—
+            # no puede quedar colgado detrás. El hilo daemon se abandona; el
+            # arranque cancela sin haber construido nada.
+            admision = await self._esperar_admision_del_cutover(requested_epoch)
             admision.exigir()
 
             self._active_startup_task = task

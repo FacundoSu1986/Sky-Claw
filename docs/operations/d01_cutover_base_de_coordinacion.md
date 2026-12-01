@@ -18,7 +18,7 @@ falsa sensación de seguridad.
 | Inventaría las raíces legadas **conocidas** y clasifica cada base | Cerrar toda instancia y **demostrar terminalidad** |
 | **Bloquea** si puede leer el estado y encuentra trabajo en vuelo: TX abiertas en `transactions`/`journal_entries`, handoffs activos en `deployment_handoffs`, receipts `unresolved` en `stale_pending_sweep_receipts`, o leases con vencimiento futuro | No relanzar el binario viejo con operaciones inciertas |
 | **Bloquea también cuando NO puede leer**: tabla del esquema ausente, error de consulta, dato fuera de contrato (`NULL`/no finito), base que cambió durante la lectura o base ilegible ⇒ `ILEGIBLE`; raíz que no se puede examinar ⇒ error de inventario. Ninguno es admisible | — |
-| Inventaría en **cada** arranque las raíces declaradas en `d01_cutover.json` | **Declarar** toda raíz desde la que se lanzó el binario viejo (§2) |
+| Inventaría en **cada** arranque las raíces declaradas en `d01_cutover/` | **Declarar** toda raíz desde la que se lanzó el binario viejo (§2) |
 | Backup consistente **a pedido explícito** (API de SQLite) | Conservar ese backup fuera de la máquina |
 | No borra, mueve, renombra, adopta ni fusiona estado legado | Decidir qué hacer con el journal histórico |
 | — | **No** puede excluir a un binario viejo no cooperante (§4) |
@@ -77,7 +77,8 @@ falsa sensación de seguridad.
 deriva la del `cwd` actual: una TX pendiente en `.skyclaw_backups/` de otro directorio
 de lanzamiento quedaría fuera y el inventario diría `admisible`. Cada directorio desde
 el que se lanzó el binario viejo se declara una vez; la declaración persiste en
-`~/.sky_claw/state/d01_cutover.json` y la admisión del arranque la inventaría siempre:
+`~/.sky_claw/state/d01_cutover/` (un archivo por raíz) y la admisión del arranque la
+inventaría siempre:
 
 ```python
 from pathlib import Path
@@ -89,9 +90,12 @@ declarar_raices_legadas((
 ))
 ```
 
-Esquema cerrado v1 (`{"version": 1, "raices": [rutas absolutas]}`): un archivo
-ilegible, con otra versión, rutas relativas o claves de más **bloquea** el arranque;
-no se lee como «sin raíces». Declarar une con lo existente: nunca borra una raíz.
+Cada raíz es un archivo `<huella>.json` con esquema cerrado v1
+(`{"version": 1, "raiz": "<ruta absoluta>"}`). Un archivo ilegible, con otra versión,
+ruta relativa, claves de más, nombre que no corresponde a su raíz o una entrada ajena en
+el directorio **bloquea** el arranque; no se lee como «sin raíces». Declarar nunca
+reescribe ni borra lo que otro declaró, así que dos declaraciones simultáneas no pierden
+raíces, y repetir una declaración es idempotente.
 
 ```python
 from sky_claw.config import SystemPaths

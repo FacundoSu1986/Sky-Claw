@@ -249,13 +249,16 @@ def _presente(ruta: pathlib.Path) -> bool:
     ``Path.exists()`` devuelve ``False`` ante CUALQUIER ``OSError`` (Python
     3.14 incluye ``PermissionError``): una raíz bajo un directorio sin permiso
     de búsqueda se leía como «no hay estado legado» y la admisión la aceptaba.
-    Acá un error distinto de inexistencia se PROPAGA y el llamador lo convierte
-    en bloqueo.
+    Acá sólo ``FileNotFoundError`` es ausencia; cualquier otro error se
+    PROPAGA y el llamador lo convierte en bloqueo.
     """
     try:
         os.stat(ruta)
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
         return False
+    # ``NotADirectoryError`` NO es ausencia: significa que un componente de la
+    # ruta es un archivo (p. ej. ``.skyclaw_backups`` no es un directorio). Es
+    # un estado que nadie entiende y se propaga como bloqueo.
     return True
 
 
