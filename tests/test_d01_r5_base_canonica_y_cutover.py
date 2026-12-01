@@ -974,3 +974,98 @@ def test_r7_el_agente_y_el_supervisor_resuelven_la_misma_base(
     monkeypatch.chdir(tmp_path)
     assert pathlib.Path(os.fspath(app_context._LOCK_STAGING_DIR)) == supervisor._base_de_coordinacion()
     assert supervisor._base_de_coordinacion() == SystemPaths.lock_state_dir()
+
+
+# ===========================================================================
+# 9. R7 — la admisión del arranque no bloquea el event loop (hilo de #1043,
+#    app_context.py:1473) y un stop() durante la admisión invalida el arranque
+# ===========================================================================
+
+
+def _args_minimos(tmp_path: pathlib.Path) -> object:
+    import argparse
+
+    return argparse.Namespace(
+        db_path=str(tmp_path / "test.db"),
+        mo2_root=tmp_path / "MO2",
+        staging_dir=tmp_path / "staging",
+        provider="ollama",
+        operator_chat_id=None,
+        loot_exe=None,
+        install_dir=None,
+        mode="cli",
+    )
+
+
+async def test_r7_la_admision_del_arranque_corre_fuera_del_event_loop(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El inventario abre bases y recorre ``snapshots/``: en el loop, congela
+    ``stop()``, cancelaciones y timeouts mientras dura."""
+    import threading
+
+    from sky_claw import app_context
+    from sky_claw.app.core.cutover_admission import evaluar_admision
+
+    hilos: list[int] = []
+
+    def _admision_observada() -> object:
+        hilos.append(threading.get_ident())
+        return evaluar_admision((tmp_path / "sin_estado_legado",))
+
+    monkeypatch.setattr(app_context, "evaluar_admision", _admision_observada)
+    ctx = app_context.AppContext(_args_minimos(tmp_path))
+    corrio: list[bool] = []
+
+    async def _operacion() -> None:
+        corrio.append(True)
+
+    await ctx._run_startup(_operacion, publishes_full=False)
+
+    assert corrio == [True]
+    assert hilos and hilos[0] != threading.get_ident(), "la admisión corrió en el hilo del event loop"
+
+
+async def test_r7_stop_durante_la_admision_invalida_el_arranque(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Edge case que abre el offload: durante la admisión todavía no hay
+    ``_active_startup_task``, así que ``stop()`` no puede cancelarlo. Al volver,
+    el arranque tiene que ver la época nueva y NO construir nada."""
+    import threading
+
+    from sky_claw import app_context
+    from sky_claw.app.core.cutover_admission import evaluar_admision
+
+    entro = threading.Event()
+    liberar = threading.Event()
+
+    def _admision_lenta() -> object:
+        entro.set()
+        liberar.wait(timeout=30)
+        return evaluar_admision((tmp_path / "sin_estado_legado",))
+
+    monkeypatch.setattr(app_context, "evaluar_admision", _admision_lenta)
+    ctx = app_context.AppContext(_args_minimos(tmp_path))
+    ctx._startup_shutdown_timeout_s = 1.0
+    corrio: list[bool] = []
+
+    async def _operacion() -> None:
+        corrio.append(True)
+
+    arranque = asyncio.create_task(ctx._run_startup(_operacion, publishes_full=False))
+    parada: asyncio.Task[None] | None = None
+    try:
+        await asyncio.wait_for(asyncio.to_thread(entro.wait, 30), timeout=35)
+        # stop() avanza la época y después espera el `_lifecycle_lock` que el
+        # arranque sostiene durante la admisión: es el orden real.
+        parada = asyncio.create_task(ctx.stop())
+        while not ctx._stopping:
+            await asyncio.sleep(0.01)
+    finally:
+        liberar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(arranque, timeout=30)
+    assert parada is not None
+    await asyncio.wait_for(parada, timeout=30)
+    assert corrio == [], "el arranque construyó superficies después de un stop()"

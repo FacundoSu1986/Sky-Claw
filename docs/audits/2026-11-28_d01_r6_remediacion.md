@@ -297,11 +297,13 @@ Documentado en el protocolo §8 y **agregado como condición del gate NGIO** (mi
 | `legacy_state.py:280` `exists()` en 3.14 | corregido (`_presente`) |
 | `test_d01_r5...:253` cosechar subprocesos | corregido |
 | `supervisor.py:361` sweep cross-proceso | **R-A**, diferido y documentado (fuera del write-set) |
-| `app_context.py:1473` admisión síncrona en el event loop | 🟡 diferido: bloquea sólo durante el arranque y antes de construir superficies; moverla a un hilo toca `app_context.py`, fuera del write-set |
+| `app_context.py:1473` admisión síncrona en el event loop | corregido con autorización del propietario (extensión del write-set): `run_off_loop` (hilo daemon, no `to_thread`, #337) + revalidación de época al volver. RED→GREEN: `test_r7_la_admision_del_arranque_corre_fuera_del_event_loop`, `test_r7_stop_durante_la_admision_invalida_el_arranque`. Mutante «admisión síncrona» muerto; mutante «sin revalidar la época» **equivalente** (el `_assert_startup_current()` previo a la operación ya cancela): la revalidación es defensa en profundidad |
 
 **Write-set efectivo:** los 10 archivos aprobados + 2 anclas de test
-(`test_db_transaction_openers_invariant.py`, `test_dyndolod_handoff_durable.py`, ver §R7.5);
-ningún archivo productivo adicional.
+(`test_db_transaction_openers_invariant.py`, `test_dyndolod_handoff_durable.py`, ver §R7.5) +
+`sky_claw/app_context.py` (admisión fuera del loop, autorizado por el propietario).
+`test_app_context_hitl_notify.py` es inestable en combinación también en `main` (falla un test
+distinto en cada corrida, sin D-01): preexistente.
 Sin cambios en B4/NGIO, Stage9, `native_parallax` ni `snapshot_manager.py`.
 
 ## R7.5 Gates

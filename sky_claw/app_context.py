@@ -1491,7 +1491,18 @@ class AppContext:
             #
             # `raices` inyectable para tests/rig; el default son las raíces
             # conocidas declaradas por SystemPaths (sin descubrimiento universal).
-            evaluar_admision().exigir()
+            #
+            # R7: el inventario abre bases SQLite y recorre `snapshots/`; en el
+            # loop congelaría stop(), cancelaciones y timeouts mientras dura. Va
+            # al hilo DAEMON compartido (`run_off_loop`), nunca a
+            # `asyncio.to_thread`, por el mismo motivo que `_scan_tool_paths`
+            # (#337). Durante la espera todavía no hay `_active_startup_task`,
+            # así que stop() no puede cancelar este arranque: se revalida la
+            # época al volver y, si cambió, no se construye nada.
+            admision = await run_off_loop(evaluar_admision)
+            if requested_epoch != self._stop_epoch or self._stopping:
+                raise asyncio.CancelledError("startup superseded during cutover admission")
+            admision.exigir()
 
             self._active_startup_task = task
             self._active_startup_epoch = requested_epoch
