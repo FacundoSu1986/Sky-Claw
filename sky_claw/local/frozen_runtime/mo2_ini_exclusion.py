@@ -177,6 +177,26 @@ _ERROR_SHARING_VIOLATION: Final = 32
 _ERROR_LOCK_VIOLATION: Final = 33
 _ERROR_FILE_EXISTS: Final = 80
 _ERROR_PATH_NOT_FOUND: Final = 3
+_ERROR_NO_MORE_FILES: Final = 18
+_ERROR_MORE_DATA: Final = 234
+
+#: ``FILE_INFO_BY_HANDLE_CLASS``. ``FileIdInfo`` existe desde Windows 8.
+_FILE_ID_INFO_CLASS: Final = 18
+_FILE_ID_EXTD_DIRECTORY_INFO: Final = 19
+_FILE_ID_EXTD_DIRECTORY_RESTART_INFO: Final = 20
+_FILE_LIST_DIRECTORY: Final = 0x0001
+_FILE_SHARE_READ: Final = 0x00000001
+_FILE_SHARE_WRITE: Final = 0x00000002
+_FILE_SHARE_DELETE: Final = 0x00000004
+_FILE_FLAG_BACKUP_SEMANTICS: Final = 0x02000000
+_FILE_ID_BYTES: Final = 16
+#: Layout medido de ``FILE_ID_EXTD_DIR_INFO`` (Win10 19045, NTFS): el FileId de
+#: 16 bytes empieza en 72 y el nombre UTF-16 en 88. ``FileNameLength`` es en bytes.
+_OFF_NOMBRE_EXTD: Final = 88
+_OFF_FILE_ID_EXTD: Final = 72
+_OFF_LARGO_NOMBRE_EXTD: Final = 60
+_TOPE_ENTRADAS_DIRECTORIO: Final = 100_000
+_TOPE_BUFFER_DIRECTORIO: Final = 1024 * 1024
 
 #: Acceso propio. ``DELETE`` no se usa para borrar: se usa porque es lo que
 #: impide que otro proceso abra con ``DELETE``, que es el permiso que habilita
@@ -201,9 +221,11 @@ ACCESO_EXCLUSIVO: Final = _GENERIC_READ | _GENERIC_WRITE | _DELETE
 #: Costo medido, y es acotado: la adquisición falla cerrado mientras un lector de
 #: esos tenga el archivo abierto (195/200 adquisiciones con un lector en bucle).
 #: El reintento acotado ya existente lo resuelve: 200/200 con 40 reintentos de
-#: 5 ms. ``os.stat`` por ruta sigue funcionando porque en Windows usa
-#: ``GetFileAttributesExW`` y no abre handle, así que la comprobación de
-#: identidad del gate no se rompe.
+#: 5 ms. La comprobación de identidad no abre el archivo: lista el directorio
+#: padre (``FileIdExtdDirectoryInfo``) y lee ``FileIdInfo`` del handle ya
+#: retenido. Por eso convive con ``share = 0``. No se compara ``os.stat().st_ino``
+#: con ``nFileIndex``: desde Python 3.12 ``st_ino`` puede ser el FileId de 128
+#: bits, y ``GetFileInformationByHandle`` sigue devolviendo el índice de 64.
 COMPARTICION_EXCLUSIVA: Final = 0
 
 #: Códigos que significan «no pude tomar la exclusión», no «no sé».
@@ -241,9 +263,15 @@ class ExclusionNoAutorizadaError(Mo2IniExclusionError):
 class IdentidadIni:
     """Identidad de archivo de grado handle.
 
-    ``volumen`` + ``indice`` identifican el OBJETO, no el nombre. Sobrevive a un
-    rename y es la misma para todos los hardlinks, así que sirve para detectar
-    que el path apunta a otro archivo que el que se abrió.
+    ``volumen`` es ``FILE_ID_INFO.VolumeSerialNumber`` (64 bits). No es el
+    ``dwVolumeSerialNumber`` de 32 bits: en NTFS medido el serial de 64 bits
+    tiene la mitad alta distinta de cero y sólo los 32 bajos coinciden.
+
+    ``indice`` es el ``FILE_ID_128`` completo, como entero little-endian (el
+    mismo orden que ``file_id_128_to_int``). No es ``nFileIndex``: desde Python
+    3.12 ``os.stat().st_ino`` puede traer los 128 bits, y el índice de 64 que
+    devuelve ``GetFileInformationByHandle`` identifica otro espacio. Truncar
+    perdería archivos distintos que comparten la proyección de 64 bits.
 
     ``nlinks`` es ``nNumberOfLinks`` de ``BY_HANDLE_FILE_INFORMATION``. Un INI con
     más de un nombre es un riesgo de integridad MEDIDO, no teórico: escribir por
@@ -257,7 +285,7 @@ class IdentidadIni:
     nlinks: int = 1
 
     def __str__(self) -> str:
-        return f"{self.volumen:08x}:{self.indice:016x}"
+        return f"{self.volumen:016x}:{self.indice:032x}"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -306,6 +334,19 @@ class _ByHandleFileInformation(ctypes.Structure):
         ("nNumberOfLinks", ctypes.c_uint32),
         ("nFileIndexHigh", ctypes.c_uint32),
         ("nFileIndexLow", ctypes.c_uint32),
+    ]
+
+
+class _FileIdInfo(ctypes.Structure):
+    """``FILE_ID_INFO``: serial de volumen de 64 bits + ``FILE_ID_128``.
+
+    El índice de ``BY_HANDLE_FILE_INFORMATION`` no entra en esta estructura a
+    propósito. Compararlo con ``st_ino`` es el defecto que este módulo no repite.
+    """
+
+    _fields_ = [
+        ("VolumeSerialNumber", ctypes.c_uint64),
+        ("FileId", ctypes.c_ubyte * _FILE_ID_BYTES),
     ]
 
 
@@ -359,6 +400,14 @@ def _cargar_kernel32() -> Any | None:
     kernel32.FlushFileBuffers.restype = ctypes.c_int
     kernel32.GetFileInformationByHandle.argtypes = [ctypes.c_void_p, ctypes.POINTER(_ByHandleFileInformation)]
     kernel32.GetFileInformationByHandle.restype = ctypes.c_int
+    if hasattr(kernel32, "GetFileInformationByHandleEx"):
+        kernel32.GetFileInformationByHandleEx.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+        ]
+        kernel32.GetFileInformationByHandleEx.restype = ctypes.c_int
     kernel32.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
     kernel32.GetFileAttributesW.restype = ctypes.c_uint32
     return kernel32
@@ -445,20 +494,13 @@ def _abrir_exclusivo(ruta: pathlib.Path) -> _Apertura:
         codigo = _ultimo_error()
         raise _AperturaError(codigo, f"CreateFileW({ruta})")
 
-    info = _ByHandleFileInformation()
-    if not _KERNEL32.GetFileInformationByHandle(ctypes.c_void_p(handle), ctypes.byref(info)):
-        codigo = _ultimo_error()
-        _KERNEL32.CloseHandle(ctypes.c_void_p(handle))
-        raise _AperturaError(codigo, f"GetFileInformationByHandle({ruta})")
+    try:
+        identidad = _identidad_de_handle(int(handle))
+    except Mo2IniExclusionError as exc:
+        _cerrar_handle(int(handle))
+        raise _IdentidadNoDisponibleError(str(exc)) from exc
 
-    return _Apertura(
-        handle=int(handle),
-        identidad=IdentidadIni(
-            volumen=int(info.dwVolumeSerialNumber),
-            indice=(int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow),
-            nlinks=int(info.nNumberOfLinks),
-        ),
-    )
+    return _Apertura(handle=int(handle), identidad=identidad)
 
 
 def _cerrar_handle(handle: int) -> None:
@@ -492,24 +534,189 @@ def _leer_handle(handle: int) -> bytes:
         trozos.append(buffer.raw[: leidos.value])
 
 
+class _IdentidadNoDisponibleError(Exception):
+    """La identidad de 128 bits no se pudo leer. No autoriza y no se reintenta."""
+
+
+class _RutaNoCoincideError(Exception):
+    """El nombre ya no está en el directorio que se abrió. Es sustitución, no duda."""
+
+    def __init__(self, motivo: str) -> None:
+        self.motivo = motivo
+        super().__init__(motivo)
+
+
+def _file_id_a_entero(crudo: bytes) -> int:
+    """``FILE_ID_128`` → entero. Little-endian, igual que ``file_id_128_to_int``."""
+    if len(crudo) != _FILE_ID_BYTES:
+        raise Mo2IniExclusionError(
+            f"FILE_ID_128 exige {_FILE_ID_BYTES} bytes y llegaron {len(crudo)}: identidad indeterminada"
+        )
+    return int.from_bytes(crudo, byteorder="little", signed=False)
+
+
+def _leer_par_file_id(handle: int) -> tuple[int, int]:
+    """``(VolumeSerialNumber de 64 bits, FileId de 128 bits)`` del handle.
+
+    No degrada a ``nFileIndex``. Si la API falta, falla o devuelve ceros en el
+    archivo que se va a mutar, el llamador corta en fail-closed. El cero se
+    rechaza en :func:`_identidad_de_handle`, no aquí: el directorio padre puede
+    tener un FileId que no usamos y sólo nos importa su serial de volumen.
+    """
+    if _KERNEL32 is None or not hasattr(_KERNEL32, "GetFileInformationByHandleEx"):
+        raise Mo2IniExclusionError("GetFileInformationByHandleEx no está disponible: identidad indeterminada")
+    info = _FileIdInfo()
+    ok = _KERNEL32.GetFileInformationByHandleEx(
+        ctypes.c_void_p(handle),
+        _FILE_ID_INFO_CLASS,
+        ctypes.byref(info),
+        ctypes.sizeof(info),
+    )
+    if not ok:
+        codigo = _ultimo_error()
+        raise Mo2IniExclusionError(f"GetFileInformationByHandleEx(FileIdInfo) falló con WinError {codigo}")
+    return int(info.VolumeSerialNumber), _file_id_a_entero(bytes(info.FileId))
+
+
 def _identidad_de_handle(handle: int) -> IdentidadIni:
     """Identidad del OBJETO retenido, leída AHORA.
 
     Se vuelve a consultar en vez de reusar la de la apertura: entre adquirir la
     exclusión y escribir pueden pasar minutos, y un hardlink creado en esa
     ventana convierte una escritura de un nombre en una escritura de dos.
+
+    El único constructor de :class:`IdentidadIni` vive aquí. La apertura y la
+    revalidación previa a escribir tienen que ver el mismo espacio —volumen de
+    64 bits y FileId de 128— o la segunda comparación rechaza un archivo sano.
     """
     if _KERNEL32 is None:
         raise Mo2IniExclusionError("kernel32 no disponible: no se puede leer la identidad del handle")
-    info = _ByHandleFileInformation()
-    if not _KERNEL32.GetFileInformationByHandle(ctypes.c_void_p(handle), ctypes.byref(info)):
+    links = _ByHandleFileInformation()
+    if not _KERNEL32.GetFileInformationByHandle(ctypes.c_void_p(handle), ctypes.byref(links)):
         codigo = _ultimo_error()
         raise Mo2IniExclusionError(f"GetFileInformationByHandle falló con WinError {codigo}")
-    return IdentidadIni(
-        volumen=int(info.dwVolumeSerialNumber),
-        indice=(int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow),
-        nlinks=int(info.nNumberOfLinks),
+    volumen, indice = _leer_par_file_id(handle)
+    if volumen == 0 or indice == 0:
+        raise Mo2IniExclusionError(
+            "FileIdInfo devolvió identidad nula "
+            f"(volumen={volumen}, indice={indice}): no se muta con la identidad indeterminada"
+        )
+    return IdentidadIni(volumen=volumen, indice=indice, nlinks=int(links.nNumberOfLinks))
+
+
+def _abrir_directorio_de_identidad(ruta: pathlib.Path) -> int:
+    """Abre el directorio para listarlo, sin tocar el archivo excluido."""
+    if _KERNEL32 is None:
+        raise Mo2IniExclusionError("kernel32 no disponible: no se puede identificar la ruta")
+    handle = _KERNEL32.CreateFileW(
+        os.fspath(ruta),
+        _FILE_LIST_DIRECTORY,
+        _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE,
+        None,
+        _OPEN_EXISTING,
+        _FILE_FLAG_BACKUP_SEMANTICS,
+        None,
     )
+    if not handle or int(handle) == _INVALID_HANDLE_VALUE:
+        codigo = _ultimo_error()
+        raise Mo2IniExclusionError(f"no se pudo abrir el directorio de la ruta (WinError {codigo})")
+    return int(handle)
+
+
+def _buscar_file_id_por_nombre(parent: int, nombre: str) -> bytes | None:
+    """FileId de 16 bytes del nombre en ``parent``, o ``None`` si no está.
+
+    Recorre el directorio completo: un homónimo con otro FileId es ambiguo y
+    no se puede decidir con la primera coincidencia.
+    """
+    if _KERNEL32 is None:
+        raise Mo2IniExclusionError("kernel32 no disponible: no se puede enumerar la ruta")
+    objetivo = os.path.normcase(nombre)
+    encontrados: list[bytes] = []
+    buffer_size = 16 * 1024
+    clase = _FILE_ID_EXTD_DIRECTORY_RESTART_INFO
+    vistos = 0
+    rondas = 0
+    while vistos <= _TOPE_ENTRADAS_DIRECTORIO and rondas <= _TOPE_ENTRADAS_DIRECTORIO:
+        rondas += 1
+        buf = ctypes.create_string_buffer(buffer_size)
+        ok = _KERNEL32.GetFileInformationByHandleEx(ctypes.c_void_p(parent), clase, buf, len(buf))
+        if not ok:
+            codigo = _ultimo_error()
+            if codigo == _ERROR_NO_MORE_FILES:
+                break
+            if codigo == _ERROR_MORE_DATA and buffer_size < _TOPE_BUFFER_DIRECTORIO:
+                buffer_size = min(buffer_size * 2, _TOPE_BUFFER_DIRECTORIO)
+                continue
+            raise Mo2IniExclusionError(f"FileIdExtdDirectoryInfo falló con WinError {codigo}")
+        data = buf.raw
+        off = 0
+        avanzo = False
+        while off + _OFF_NOMBRE_EXTD <= len(data):
+            nxt = int.from_bytes(data[off : off + 4], "little")
+            largo = int.from_bytes(data[off + _OFF_LARGO_NOMBRE_EXTD : off + _OFF_LARGO_NOMBRE_EXTD + 4], "little")
+            fin = off + _OFF_NOMBRE_EXTD + largo
+            if largo % 2 != 0 or fin > len(data):
+                raise Mo2IniExclusionError(
+                    "entrada de directorio con largo de nombre inválido: identidad indeterminada"
+                )
+            crudo = bytes(data[off + _OFF_FILE_ID_EXTD : off + _OFF_FILE_ID_EXTD + _FILE_ID_BYTES])
+            try:
+                entrada = data[off + _OFF_NOMBRE_EXTD : fin].decode("utf-16-le")
+            except UnicodeDecodeError as exc:
+                raise Mo2IniExclusionError("nombre de directorio ilegible: identidad indeterminada") from exc
+            vistos += 1
+            avanzo = True
+            if os.path.normcase(entrada) == objetivo:
+                encontrados.append(crudo)
+            if nxt == 0:
+                break
+            if off + nxt <= off:
+                raise Mo2IniExclusionError("NextEntryOffset no avanza: identidad indeterminada")
+            off += nxt
+            if vistos > _TOPE_ENTRADAS_DIRECTORIO:
+                break
+        if vistos > _TOPE_ENTRADAS_DIRECTORIO:
+            raise Mo2IniExclusionError("el directorio supera el tope de entradas: identidad indeterminada")
+        if not avanzo:
+            raise Mo2IniExclusionError("la enumeración del directorio no avanzó: identidad indeterminada")
+        clase = _FILE_ID_EXTD_DIRECTORY_INFO
+    else:
+        raise Mo2IniExclusionError("el directorio supera el tope de entradas: identidad indeterminada")
+    distintos = set(encontrados)
+    if len(distintos) > 1:
+        raise Mo2IniExclusionError("el nombre aparece con más de un FileId: identidad indeterminada")
+    if not distintos:
+        return None
+    return encontrados[0]
+
+
+def _clave_fisica_de_ruta(ruta: pathlib.Path) -> tuple[int, int]:
+    """Identidad del PATH sin abrir el archivo (la exclusión ya lo retiene).
+
+    Devuelve el mismo par que :func:`_leer_par_file_id` sobre el handle: serial
+    de volumen del directorio y FileId de 128 bits de la entrada con ese nombre.
+    ``GetFileInformationByName`` no está en Windows 10 19045, que es la línea
+    base medida de este gate; un segundo mecanismo de lectura quedaría sin la
+    misma receta. El directorio no es el archivo excluido, así que ``share = 0``
+    no impide listarlo.
+    """
+    parent = _abrir_directorio_de_identidad(ruta.parent)
+    try:
+        volumen, _file_id_del_directorio = _leer_par_file_id(parent)
+        if volumen == 0:
+            raise Mo2IniExclusionError("el directorio de la ruta no tiene serial de volumen: identidad indeterminada")
+        crudo = _buscar_file_id_por_nombre(parent, ruta.name)
+    finally:
+        _cerrar_handle(parent)
+    if crudo is None:
+        raise _RutaNoCoincideError(
+            "el nombre ya no está en el directorio del path: el archivo retenido y la ruta se separaron"
+        )
+    indice = _file_id_a_entero(crudo)
+    if indice == 0:
+        raise Mo2IniExclusionError("la entrada de directorio tiene FileId nulo: identidad indeterminada")
+    return volumen, indice
 
 
 def _escribir_handle(handle: int, datos: bytes, al_escribir: Callable[[], None] | None = None) -> None:
@@ -778,6 +985,16 @@ def adquirir_exclusion_ini(
     for intento in range(1, total + 1):
         try:
             apertura = _abrir_exclusivo(destino)
+        except _IdentidadNoDisponibleError as exc:
+            return ExclusionIni(
+                None,
+                DiagnosticoExclusion(
+                    estado=EstadoExclusion.INDETERMINATE,
+                    ruta=destino,
+                    motivo=f"identidad física indeterminada: {exc}",
+                    intentos=intento,
+                ),
+            )
         except _AperturaError as exc:
             ultimo = exc
             if exc.codigo in _ERRORES_DE_AUSENCIA:
@@ -801,22 +1018,37 @@ def adquirir_exclusion_ini(
                 ),
             )
 
-        # El handle tiene que ser el archivo que el path nombra AHORA. Si no,
-        # el path se movió y la exclusión protege a otro objeto.
+        # El handle tiene que ser el archivo que el path nombra AHORA. Los dos
+        # lados usan FileId de 128 bits y el serial de volumen de 64. Igualar
+        # ``st_ino`` con ``nFileIndex`` rechaza el mismo archivo cuando el
+        # volumen publica un identificador de 128 bits (CI py3.12, run
+        # 46685385251 intento 1) y aceptaría dos archivos que sólo comparten
+        # la proyección de 64.
         try:
-            en_disco = os.stat(destino)
-        except OSError as exc:
+            volumen_ruta, indice_ruta = _clave_fisica_de_ruta(destino)
+        except _RutaNoCoincideError as exc:
             _cerrar_handle(apertura.handle)
             return ExclusionIni(
                 None,
                 DiagnosticoExclusion(
                     estado=EstadoExclusion.NOT_ESTABLISHED,
                     ruta=destino,
-                    motivo=f"el archivo retenido dejó de estar visible en el path: {exc}",
+                    motivo=str(exc),
                     intentos=intento,
                 ),
             )
-        if int(en_disco.st_ino) != apertura.identidad.indice:
+        except (Mo2IniExclusionError, _IdentidadNoDisponibleError) as exc:
+            _cerrar_handle(apertura.handle)
+            return ExclusionIni(
+                None,
+                DiagnosticoExclusion(
+                    estado=EstadoExclusion.INDETERMINATE,
+                    ruta=destino,
+                    motivo=f"no se pudo reidentificar el path tras abrir el handle: {exc}",
+                    intentos=intento,
+                ),
+            )
+        if volumen_ruta != apertura.identidad.volumen or indice_ruta != apertura.identidad.indice:
             _cerrar_handle(apertura.handle)
             return ExclusionIni(
                 None,
@@ -825,7 +1057,9 @@ def adquirir_exclusion_ini(
                     ruta=destino,
                     motivo=(
                         "la identidad del path no coincide con la del handle "
-                        f"({en_disco.st_ino} != {apertura.identidad.indice}): el path apunta a otro archivo"
+                        f"(volumen {volumen_ruta:016x} id {indice_ruta:032x} != "
+                        f"volumen {apertura.identidad.volumen:016x} id {apertura.identidad.indice:032x}): "
+                        "el path apunta a otro archivo o a otro volumen"
                     ),
                     intentos=intento,
                 ),
