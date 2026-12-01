@@ -232,8 +232,12 @@ async def test_el_worker_real_no_crea_descendientes_antes_del_ack_y_todos_quedan
             job_id,
         ]
         if ES_WINDOWS:
-            # Worker de producción tal cual: la verificación de identidad contra el Job REAL del bridge.
-            return [python_directo, "-m", "sky_claw", "--vfs-worker", *base]
+            # Worker de producción tal cual: la verificación de identidad contra el Job REAL del bridge. El envoltorio
+            # solo espera el `assign` antes de entrar (``tests/_vfs_envoltorio_assign.py``): sin él, el test apostaba
+            # a que la asignación le gana al arranque del intérprete.
+            from tests._vfs_envoltorio_assign import argv_que_espera_el_assign
+
+            return argv_que_espera_el_assign(python_directo, "sky_claw", ["--vfs-worker", *base])
         # Sin Windows no hay Job Object que verificar y la verificación real falla cerrado (a propósito). El subproceso
         # sustituye SOLO esa función por una prueba; el resto del worker (hello, fence, attestation, herramienta) es real.
         return [python_directo, "-c", _LANZADOR_SIN_WINDOWS, *base]

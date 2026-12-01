@@ -102,6 +102,17 @@ class TestPathSafety:
     def test_root_path(self) -> None:
         assert _is_safe_path("file.txt") is True
 
+    def test_absolute_posix_rejected(self) -> None:
+        assert _is_safe_path("/etc/passwd") is False
+
+    def test_absolute_windows_rejected(self) -> None:
+        assert _is_safe_path("C:/Windows/evil.dll") is False
+        assert _is_safe_path("C:\\Windows\\evil.dll") is False
+
+    def test_drive_relative_rejected(self) -> None:
+        # PureWindowsPath("C:foo") is absolute in some interpretations; validate_path_strict lo cubre.
+        assert _is_safe_path("C:foo") is False
+
 
 # ------------------------------------------------------------------
 # Simple mod installation (no FOMOD)

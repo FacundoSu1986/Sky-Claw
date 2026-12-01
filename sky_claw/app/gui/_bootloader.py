@@ -622,6 +622,9 @@ def run_nicegui(
             # `supervisor.start()` el lock manager y el journal no existen.
             await supervisor.esperar_listo()
             ctx.publicar_servicio_de_etapa9(supervisor.dyndolod_service)
+            # PR-4b1 (ADR 0019 §2.6): `run_synthesis` del agente corre la MISMA strategy del
+            # dispatcher de este supervisor (sandbox + HITL post-run, raíz administrada, HOLD).
+            ctx.publicar_entrada_de_synthesis(supervisor)
 
         # Phase 1: bridge the supervisor's telemetry onto the GUI store so the
         # Vitalidad bars + header HUD render real CPU/RAM/GPU. subscribe() only

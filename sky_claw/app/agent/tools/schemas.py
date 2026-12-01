@@ -499,6 +499,41 @@ class BodySlideBatchParams(pydantic.BaseModel):
         return validar_nombre_de_grupo(v)
 
 
+class RunSynthesisParams(pydantic.BaseModel):
+    """Parámetros del tool LLM ``run_synthesis`` (PR-4b1, ADR 0019 §2.6).
+
+    Los mismos que acepta la strategy del dispatcher de la GUI (``execute_synthesis_pipeline``), y
+    nada más (``extra="forbid"``): el agente no puede pasarle a la corrida un campo que la GUI no
+    tenga.
+    """
+
+    model_config = pydantic.ConfigDict(strict=True, extra="forbid")
+
+    patcher_ids: list[str] | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description=("Synthesis patcher ids to run. Omit to run the patchers enabled in the pipeline settings."),
+    )
+    create_snapshot: bool = pydantic.Field(
+        default=True,
+        description="Protect pre-existing outputs before the run (Synthesis transactional rollback).",
+    )
+
+    @field_validator("patcher_ids")
+    @classmethod
+    def _ids_seguros(cls, v: list[str] | None) -> list[str] | None:
+        """Cada id con el vocabulario seguro de nombres del registry (sin separadores ni ``..``)."""
+        if v is None:
+            return v
+        for patcher_id in v:
+            if not (1 <= len(patcher_id) <= 128) or not re.fullmatch(_SAFE_NAME_PATTERN, patcher_id):
+                raise ValueError(f"patcher_id inválido: {patcher_id!r}")
+            if patcher_id.strip(" .") != patcher_id or ".." in patcher_id:
+                raise ValueError(f"patcher_id inválido: {patcher_id!r}")
+        return v
+
+
 class UninstallModParams(pydantic.BaseModel):
     """Parameters for the ``uninstall_mod`` tool."""
 
@@ -508,6 +543,7 @@ class UninstallModParams(pydantic.BaseModel):
 
 
 __all__ = [
+    "RunSynthesisParams",
     "AdmitirPluginNativoParams",
     "AnalyzeConflictsParams",
     "AuditarPluginNativoParams",

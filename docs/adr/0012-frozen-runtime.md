@@ -56,6 +56,14 @@ además el blocker **`RUNTIME_SETUP_ARTIFACT_AVAILABILITY`** (R3-B1; adjudicado 
 P4): el
 manifest declara procedencia, no disponibilidad futura. Registro: §31. Sin cambios
 de código de producción.
+**Enmienda P7 (2026-11-28):** cierre de la certificación **P7-A…P7-G**. Se declara
+`GOLDEN_MASTER_CERTIFIED` sobre dos baselines con CI acreditada (`8faa7eba` / tree `d59fc2da`
+para P7-F; `b896517a` / tree `1ba5c1d3` para P7-G) y se fija la arquitectura definitiva:
+**Stock** (fuente preservada) → **Generation** (inmutabilidad lógica verificada) → **Runtime
+Clone** (copia independiente y escribible) → MO2/SKSE. Se documenta que el bloqueo del
+actualizador de Steam fue **sustituido** por aislamiento físico, no implementado, y se registran
+`USES_ACL_MUTATION=NO`, `STEAM_UPDATE_BLOCKING=NO`, `ACL_UPDATE_GUARD=NO` para esta arquitectura.
+Ver §50 y el [certificado consolidado](../validation/golden_master_final_certification.md).
 **Contexto de origen:** `origin/main` `0103ee4f6de15207032d25c254ede5cf2c01bff9`
 (merge de RV-GP2/S4D, PR #666).
 **Relación con GP2-S4E:** el workstream archivado (rama
@@ -10502,3 +10510,136 @@ finalización ya comenzó:
   `/gm_completar_pendiente <transition_id>`.
 - **Alcance:** `POWER_LOSS_GUARANTEE = NOT_CLAIMED`. `P7F_PASS` queda pendiente
   de la certificación integral P7-F posterior a la integración de este PR.
+
+## 50. P7-A…P7-G — certificación de Golden Master y cierre arquitectónico (2026-11-28)
+
+### 50.1 Qué se certifica
+
+La campaña P7-A…P7-G cerró con `P7F_PASS` y `P7G_PASS` sobre dos baselines con CI acreditada:
+`8faa7ebacde1321f08c89abfc5901e1029fe761c` (tree `d59fc2da5bf8b0ae494791ae1b87135bb842bb85`)
+para P7-F y `b896517af316a5807306b956d327c179335d3d1c` (tree
+`1ba5c1d3869bac6749ec2caae8bc73c061da92fa`) para P7-G. Ambos son ancestros de `main` y ambos
+árboles se verificaron por igualdad exacta.
+
+El estado emitido es `GOLDEN_MASTER_CERTIFIED` / `DONE`. El detalle —matriz por fase,
+reconciliaciones, límites y matriz de issues— vive en
+[el certificado consolidado](../validation/golden_master_final_certification.md); este ADR
+registra **la decisión arquitectónica** que la certificación deja firme.
+
+### 50.2 Arquitectura definitiva: tres artefactos con garantías distintas
+
+```text
+Steam Managed Source  ──(independiente)──  Frozen Runtime
+                                            Stock verificado
+                                              └─ Generation
+                                                   └─ Runtime Clone
+                                                        └─ skse64_loader.exe → SkyrimSE.exe
+
+MO2 (instalación existente, fuera del Clone) ──gamePath──▶ Runtime Clone
+```
+
+| Artefacto | Qué garantiza | Qué **no** garantiza |
+|---|---|---|
+| **Stock** | Que la fuente no cambió: cualquier byte —o cualquier directorio vacío, vía `directory_membership`— distinto hace fallar la adopción contra la referencia aprobada en A1 | Que la copia provenga de Steam: la referencia es un ancla del operador, no una atestación del proveedor |
+| **Generation** | Inmutabilidad **lógica** y verificación de integridad (`verificar_generation` recalcula el árbol y contrasta contra referencia y metadata) | Inmutabilidad **física**: no hay ACL ni atributo que impida escribir ahí |
+| **Runtime Clone** | Independencia física: `st_nlink == 1` en todo el árbol, sin reparse points, sin inodos compartidos con la Generation ni con la Managed Source | Que el juego no escriba en su propio runtime: lo hace, y es legítimo (`d3dx9_42.log`) |
+
+**La independencia se verifica, no se impone.** `verificar_runtime_clone` comprueba
+post-condiciones; no existe una capa que impida a un tercero escribir en el Clone. Por eso el
+Clone es una **copia propia de trabajo**, no una bóveda.
+
+### 50.3 El bloqueo del actualizador se sustituyó, no se implementó
+
+El diseño original del *Skyrim Update Guard* (issue #494) proponía aplicar `READ_ONLY` sobre
+`steamapps/appmanifest_489830.acf` para impedir que Steam actualizara. **Ese mecanismo no se
+implementó y no forma parte de esta arquitectura.**
+
+Razones, todas medidas:
+
+1. **No protege el runtime.** El appmanifest es un descriptor de estado; bloquearlo no impide
+   que Steam escriba `staging/**`, `downloading/**`, `temp/**`, su configuración o el contenido
+   del juego.
+2. **Rompe el comportamiento legítimo del proveedor.** Con el manifiesto en solo lectura, Steam
+   registra `Failed to write app state file … Access Denied` cada pocos segundos y muestra un
+   diálogo de «registro de Steam».
+3. **Es innecesario con aislamiento físico.** P7-E lo midió: Steam pasó de `buildid 13189953` a
+   `24914197` (`SkyrimSE.exe` 1.6.1170.0 → 1.7.104.0, 28 archivos, `BytesStaged`
+   16.292.165.466) mientras el Clone permaneció byte-idéntico (`16.215/16.215`, 0 cambios) y
+   siguió ejecutándose en 1.6.1170.0 desde su propia ruta.
+4. **Tiene costo de reversibilidad.** Un `READ_ONLY` olvidado deja al usuario con un Steam que no
+   puede reparar su instalación.
+
+En consecuencia, el appmanifest **debe permanecer escribible**, y una escritura de Steam sobre
+su propio manifiesto **no** viola SFR-21. En la ventana productiva final se observó exactamente
+eso: `LastPlayed` cambió en el rename de `steam.exe` (2,4 s después del cierre normal del
+juego), con `StateFlags`, `buildid`, `TargetBuildID` y `UpdateResult` sin cambios. **No ocurrió
+una actualización de Skyrim durante esa ventana.**
+
+### 50.4 Declaraciones de la arquitectura
+
+```text
+USES_ACL_MUTATION=NO
+STEAM_UPDATE_BLOCKING=NO
+ACL_UPDATE_GUARD=NO
+```
+
+- **`USES_ACL_MUTATION=NO`:** `sky_claw/local/frozen_runtime/` no muta descriptores de
+  seguridad. La inspección MIC de `clones.py` es de solo lectura («sin mutar descriptores de
+  seguridad»); `independence.py` verifica enlaces e inodos sin tocar ACL. El gate de PR #1014
+  **rechaza** crear un Clone con etiqueta MIC incompatible; no la corrige.
+- **`STEAM_UPDATE_BLOCKING=NO`:** ningún componente bloquea, pausa, redirige ni condiciona una
+  actualización de Steam.
+- **`ACL_UPDATE_GUARD=NO`:** no existe guard que aplique o restaure ACL sobre el Clone ni sobre
+  superficies de Steam.
+
+**Alcance de estas declaraciones:** describen **Frozen Runtime**, no todos los subsistemas legacy
+de Sky-Claw. `sky_claw/local/runtime_vault/` conserva primitivas de construcción y aplicación de
+DACL (`trusted_namespace.py`) que pertenecen al camino archivado GP2-S4E y que no tienen
+importador productivo fuera de `runtime_vault/`. No se debe leer `USES_ACL_MUTATION=NO` como una
+afirmación sobre ese código archivado.
+
+**Nota sobre el incidente MIC (2026-11-23):** el Clone había heredado una etiqueta `Low` de una
+ACL aplicada sobre su directorio padre por un script de sandbox **ajeno a Sky-Claw**. La
+consecuencia fue que USVFS no se inyectaba en el juego (`AccessCheck` → `ERROR_ACCESS_DENIED`
+sobre `__shm_sink_usvfs`, `mod_organizer_instance` y `C:/ProgramData/USVFS`) mientras sí podía
+escribir dentro del Clone, también `Low`. La remediación fue operativa (`icacls
+/setintegritylevel M` sobre los dos ejecutables del Clone) y la prevención fue el gate de #1014.
+Esto **no** convierte a Sky-Claw en gestor de ACL: lo confirma como verificador.
+
+### 50.5 Qué no cambia
+
+- **`POWER_LOSS_GUARANTEE = NOT_CLAIMED`.** Sin WAL transaccional, sin `fsync` de directorio, sin
+  barreras de caché en el controlador físico. `PROCESS_CRASH_RECOVERY = DEMONSTRATED` es una
+  afirmación distinta y acotada: recuperación ante caída de proceso mediante `os.replace` atómico
+  dentro del mismo volumen.
+- **D1** (ventana residual *burn-first*) y **D7** (exclusión del SO no continua) se conservan
+  documentadas; la certificación **no** las elimina.
+- **Inmutabilidad lógica, no bloqueo físico NTFS.**
+- El `participant_lock` coordina participantes de Sky-Claw; no excluye a otro proceso ni a un
+  editor humano.
+
+### 50.6 Reconciliaciones que tocan este ADR
+
+- **`EMISION_PRODUCTIVA_HABILITADA = True`** en el baseline certificado
+  (`sky_claw/local/frozen_runtime/approval.py:163`, definición única, introducida en
+  `b31203ec` / PR #989 el 2026-11-22). Gobierna **solo** la emisión de autorizaciones nuevas; en
+  `False` actúa como kill-switch reversible, y las operaciones de diagnóstico, consumo, abandono
+  y recuperación sobre artefactos existentes siguen operativas. El docstring de
+  `autorizacion_hitl_transicion.py` que afirma lo contrario es un defecto documental pendiente de
+  un PR de código.
+- **`PRIMERA_TRANSICION_REAL = NOT_EXECUTED`** expresa el alcance histórico del PR que cableó el
+  HITL, no el estado vigente: AP-5 ejecutó la primera transición real el 2026-11-23
+  (`7181077f-…` → `FINALIZED`, aprobación `CONSUMED` seq 1, journal `NONE`, `active.json` sobre
+  `clone-p7-01`). La constante se conserva.
+- **`CANDIDATE_OBJECT = NOT_CREATED`** se mantiene: el camino Stock → Generation no crea un
+  Candidate de P3 y usa un surrogate content-bound `cand_<32 hex>`. No es un bloqueante.
+- El cierre de `P7F_PASS` declarado pendiente al final de §49 quedó satisfecho por la campaña
+  P7-F del 2026-11-28 (§2 del certificado).
+
+### 50.7 Referencias
+
+- [Certificado consolidado P7-A…P7-G](../validation/golden_master_final_certification.md)
+- [Protocolo reproducible del RIG](../validation/golden_master_certification_rig.md)
+- [Runbook P7](../operations/p7_golden_master_runbook.md)
+- [ADR 0015 — oráculo de Effective Runtime](0015-effective-runtime-oracle.md)
+- [ADR 0017 — exclusión MO2](0017-mo2-exclusion-gate.md)
