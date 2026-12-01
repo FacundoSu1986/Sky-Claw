@@ -257,13 +257,19 @@ def _dispositivo(ruta: pathlib.Path) -> int:
     return ruta.lstat().st_dev
 
 
-def _admitir_backup_externo(backup_dir: pathlib.Path, backup: pathlib.Path, target: pathlib.Path) -> None:
+def _admitir_backup_externo(
+    backup_dir: pathlib.Path, backup: pathlib.Path, target: pathlib.Path, dispositivo_target: int
+) -> None:
     """Preflight del move-aside a ``backup_dir``: falla cerrado ANTES de mover el target.
 
     Propiedad: *el move-aside externo sólo se intenta si puede ser un rename atómico y no pisa
     nada*. Un ``backup_dir`` enlazado mandaría el árbol previo a otro lugar del que el journal
     registró; uno en otro volumen convierte el rename en copia+borrado (o lo hace fallar a mitad);
     y en POSIX ``rename`` de un directorio sobre uno VACÍO existente lo reemplaza en silencio.
+
+    El volumen de origen es el del propio target (``dispositivo_target``, de su ``lstat`` ya
+    verificado como carpeta real), no el de su padre: si el padre fuera un enlace, su ``lstat``
+    mediría el volumen del enlace y no el del rename (review #1057).
 
     Límite declarado: entre este chequeo y el rename queda una ventana TOCTOU; ``backup_dir`` es
     un directorio por corrida que sólo escribe el dueño de la corrida.
@@ -277,10 +283,8 @@ def _admitir_backup_externo(backup_dir: pathlib.Path, backup: pathlib.Path, targ
         raise OSError(f"'{backup_dir}' es un enlace ({tipo}): el backup externo exige una carpeta real.")
     if identidad is None or not stat.S_ISDIR(identidad.st_mode):
         raise OSError(f"'{backup_dir}' no existe o no es un directorio: el caller la crea antes del move-aside.")
-    if _dispositivo(backup_dir) != _dispositivo(target.parent):
-        raise OSError(
-            f"'{backup_dir}' está en otro volumen que '{target.parent}': el move-aside no sería un rename atómico."
-        )
+    if _dispositivo(backup_dir) != dispositivo_target:
+        raise OSError(f"'{backup_dir}' está en otro volumen que '{target}': el move-aside no sería un rename atómico.")
     if link_kind_and_identity_or_raise_with_retry(backup)[1] is not None:
         raise OSError(f"'{backup}' ya existe: el move-aside no pisa un backup previo.")
 
@@ -370,7 +374,8 @@ class DirectoryRollback:
 
     @property
     def backup(self) -> pathlib.Path | None:
-        """Residuo move-aside actual (``<name>.rollback-<nonce>``), o ``None``.
+        """Residuo move-aside actual, o ``None``: ``<name>.rollback-<nonce>`` junto al target, o
+        ``backup_dir/<name>`` si se pasó ``backup_dir``.
 
         Mismo motivo que ``target``: el caller tiene que poder NOMBRAR el residuo
         recuperable en su contrato de fallo —"el backup quedó acá"— sin alcanzar
@@ -429,7 +434,9 @@ class DirectoryRollback:
             assert self._backup_dir is not None  # invariante de ``backup_previsto``
             # Sin ``_fs_op_with_retry``: los rechazos son deterministas y reintentarlos sólo
             # demora el fallo; las inspecciones ya reintentan lo transitorio por su cuenta.
-            await asyncio.to_thread(_admitir_backup_externo, self._backup_dir, backup_externo, self._target)
+            await asyncio.to_thread(
+                _admitir_backup_externo, self._backup_dir, backup_externo, self._target, identidad_target.st_dev
+            )
             backup = backup_externo
         else:
             backup = self._target.with_name(f"{self._target.name}.rollback-{time.time_ns()}")
