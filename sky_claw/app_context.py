@@ -1476,10 +1476,13 @@ class AppContext:
         try:
             while True:
                 hechos, _ = await asyncio.wait({futuro}, timeout=_SONDEO_DE_ADMISION_S)
-                if hechos:
-                    return futuro.result()
+                # La época se mira SIEMPRE, también con la admisión ya terminada:
+                # un stop() que llegó entre que terminó y este punto invalida el
+                # resultado, y el arranque no debe registrarse como dueño.
                 if requested_epoch != self._stop_epoch or self._stopping:
                     raise asyncio.CancelledError("startup superseded during cutover admission")
+                if hechos:
+                    return futuro.result()
         finally:
             if not futuro.done():
                 futuro.cancel()

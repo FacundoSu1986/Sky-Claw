@@ -436,15 +436,17 @@ def test_raiz_declarada_entra_en_el_inventario(tmp_path: pathlib.Path) -> None:
 
     actual = tmp_path / "actual"
     actual.mkdir()
-    _journal_con_transaccion(actual / ".skyclaw_backups", commit=False)
+    # R7: lo pendiente vive en la raíz HISTÓRICA; la del cwd está sana. Así la
+    # diferencia entre los dos veredictos sólo puede venir de la declarada.
+    _journal_con_transaccion(actual / ".skyclaw_backups", commit=True)
     historica = tmp_path / "historico" / ".skyclaw_backups"
-    _journal_con_transaccion(historica, commit=True)
+    _journal_con_transaccion(historica, commit=False)
 
     solo_cwd = evaluar_admision((actual / ".skyclaw_backups",))
     con_declarada = evaluar_admision((actual / ".skyclaw_backups", historica))
 
-    assert solo_cwd.admissible is False, "la raíz del cwd tiene TX pendiente"
-    assert con_declarada.admissible is False
+    assert solo_cwd.admissible is True, "la raíz del cwd está sana"
+    assert con_declarada.admissible is False, "la TX pendiente de la raíz declarada no bloqueó"
     assert len(con_declarada.inventario.raices) == 2, "la raíz declarada no se inventarió"
 
 
@@ -916,7 +918,10 @@ def test_r7_dedup_por_identidad_fisica(tmp_path: pathlib.Path, monkeypatch: pyte
     real = tmp_path / "real" / ".skyclaw_backups"
     real.mkdir(parents=True)
     alias = tmp_path / "alias"
-    alias.symlink_to(real, target_is_directory=True)
+    try:
+        alias.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("la plataforma no permite crear symlinks sin privilegio")
     monkeypatch.chdir(tmp_path)
     raices = SystemPaths.legacy_staging_roots_declaradas((real, alias))
     assert len([r for r in raices if r in (real, alias)]) == 1, raices
@@ -983,11 +988,16 @@ def test_r7_backups_concurrentes_tienen_un_solo_ganador(tmp_path: pathlib.Path) 
         real(ruta)
         escritos.append(ruta)
 
+    exitos: list[tuple[pathlib.Path, ...]] = []
+    otros: list[BaseException] = []
+
     def _preservar() -> None:
         try:
-            legacy_state.preservar_estado_legado(inventario, destino)
+            exitos.append(legacy_state.preservar_estado_legado(inventario, destino))
         except legacy_state.DestinoDeBackupOcupadoError as exc:
             rechazos.append(exc)
+        except BaseException as exc:  # noqa: BLE001 - se reporta en la aserción
+            otros.append(exc)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(legacy_state, "_reservar_destino", _reservar)
@@ -997,8 +1007,13 @@ def test_r7_backups_concurrentes_tienen_un_solo_ganador(tmp_path: pathlib.Path) 
         for hilo in hilos:
             hilo.join(timeout=30)
 
+    assert all(not hilo.is_alive() for hilo in hilos), "un worker no terminó"
+    assert not otros, f"fallo inesperado: {otros}"
     assert len(escritos) == 1, f"más de un ganador reservó el destino: {escritos}"
-    assert len(rechazos) <= 1
+    assert len(exitos) >= 1, "ningún backup terminó bien: la reserva no alcanza si falla la validación"
+    assert len(exitos) + len(rechazos) == 2
+    (copia,) = exitos[0]
+    assert legacy_state._integridad_ok(copia)
 
 
 # --- R7 ronda 2 (revisión CodeRabbit sobre 1aaa06d2) ------------------------
@@ -1076,3 +1091,61 @@ def test_r7_raiz_archivo_con_semantica_windows_no_se_admite(
     inventario = legacy_state.inventariar_estado_legado((raiz,))
     assert inventario.admisible is False
     assert any("no es un directorio" in m for m in inventario.bloqueos), inventario.bloqueos
+
+
+# --- R7 ronda 5 (revisión completa de CodeRabbit/Qodo al pasar a ready) -----
+
+
+def test_r7_wal_sin_base_no_es_ausente(tmp_path: pathlib.Path) -> None:
+    """Un ``journal.db-wal`` sin ``journal.db`` puede tener commits: no es «ausente»."""
+    raiz = tmp_path / "raiz"
+    raiz.mkdir()
+    (raiz / "journal.db-wal").write_bytes(b"WAL huerfano con commits")
+    informe = legacy_state.inventariar_raiz(raiz)
+    journal = next(b for b in informe.bases if b.ruta.name == "journal.db")
+    assert journal.estado == legacy_state.ESTADO_ILEGIBLE, journal
+    assert informe.admisible is False
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="sin symlinks")
+def test_r7_raiz_que_es_un_enlace_roto_no_es_ausente(tmp_path: pathlib.Path) -> None:
+    """Un enlace roto (unidad desmontada, destino movido) puede esconder estado legado."""
+    raiz = tmp_path / ".skyclaw_backups"
+    try:
+        raiz.symlink_to(tmp_path / "unidad_desmontada" / ".skyclaw_backups", target_is_directory=True)
+    except OSError:
+        pytest.skip("la plataforma no permite crear symlinks sin privilegio")
+    assert legacy_state.inventariar_estado_legado((raiz,)).admisible is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="los surrogates de ruta son una realidad POSIX")
+def test_r7_ruta_con_bytes_no_utf8_se_clasifica_sin_reventar(tmp_path: pathlib.Path) -> None:
+    """``quote`` estricto reventaba con ``UnicodeEncodeError`` ante bytes no UTF-8."""
+    nombre = os.fsdecode(b"lanzamiento_\xff")
+    _journal_con_transaccion(tmp_path / "neutro" / ".skyclaw_backups", commit=False)
+    (tmp_path / "neutro").rename(tmp_path / nombre)
+    raiz = tmp_path / nombre / ".skyclaw_backups"
+    assert _estado_journal(raiz).estado == legacy_state.ESTADO_PENDIENTE
+
+
+def test_r7_copia_reutilizada_se_valida_con_integrity_check(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reusar un destino con la MISMA huella lógica exige que además esté íntegro."""
+    uno, _ = _dos_raices_homonimas(tmp_path)
+    inventario = legacy_state.inventariar_estado_legado((uno,))
+    destino = tmp_path / "preservado"
+    legacy_state.preservar_estado_legado(inventario, destino)
+
+    real = legacy_state._integridad_ok
+    llamadas: list[pathlib.Path] = []
+
+    def _espia(ruta: pathlib.Path) -> bool:
+        llamadas.append(ruta)
+        return False  # la copia existente está dañada
+
+    monkeypatch.setattr(legacy_state, "_integridad_ok", _espia)
+    with pytest.raises(legacy_state.DestinoDeBackupOcupadoError):
+        legacy_state.preservar_estado_legado(inventario, destino)
+    assert llamadas, "la copia existente se reutilizó sin integrity_check"
+    monkeypatch.setattr(legacy_state, "_integridad_ok", real)

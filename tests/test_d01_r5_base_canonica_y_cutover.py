@@ -304,8 +304,15 @@ def _correr_retencion(tmp_path: pathlib.Path, *, cwd_compartido: bool) -> tuple[
     return tuple(json.loads(s.read_text(encoding="utf-8")) for s in salidas)  # type: ignore[return-value]
 
 
+class _SnapshotDeLaTxBorradoError(AssertionError):
+    """La retención borró el snapshot de la TX viva: el ÚNICO fallo que el XFAIL documenta."""
+
+
 @pytest.mark.xfail(
     strict=True,
+    # R7: acotado a la causa conocida. Un hijo que no importa, un timeout o un
+    # retorno distinto de 0 ya NO se leen como «el defecto documentado».
+    raises=_SnapshotDeLaTxBorradoError,
     reason=(
         "D-01 R6 / REV-03 (hallazgo NUEVO): la garantía que este test afirma NO "
         "está implementada. `cleanup_old_snapshots` borra por antigüedad pura y "
@@ -344,9 +351,10 @@ def test_el_snapshot_requerido_por_una_tx_sobrevive_a_la_retencion_de_otro_proce
     # que A obtuvo (``SnapshotInfo.snapshot_path``) y si el archivo está.
     copia = a.get("snapshot_path")
     assert copia, f"A no registró su snapshot: A={a} B={b}"
-    assert a.get("sobrevivio") is True, (
-        f"la retención de B borró el snapshot que la TX de A necesita: copia={copia} A={a} B={b}"
-    )
+    if a.get("sobrevivio") is not True:
+        raise _SnapshotDeLaTxBorradoError(
+            f"la retención de B borró el snapshot que la TX de A necesita: copia={copia} A={a} B={b}"
+        )
     assert pathlib.Path(copia).is_file(), f"la copia declarada no existe: {copia}"
     assert a.get("sha_copia") == a.get("sha_origen"), f"la copia sobreviviente no conserva los bytes: {a}"
 
@@ -1260,3 +1268,53 @@ def test_r7_toda_construccion_async_del_supervisor_entrega_la_admision() -> None
                     clave = f"{archivo.relative_to(raiz).as_posix()}:{funcion.name}"
                     sitios[clave] = any(k.arg == "admision_del_cutover" for k in nodo.keywords)
     assert sitios == {"sky_claw/app/gui/_bootloader.py:_bootstrap": True}, sitios
+
+
+async def test_r7_stop_entre_el_fin_de_la_admision_y_su_lectura_invalida_el_arranque(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La admisión TERMINA y, antes de que el arranque la lea, stop() avanza la época:
+    el resultado ya no autoriza nada (no se registra `_active_startup_task`)."""
+    from sky_claw import app_context
+    from sky_claw.app.core.cutover_admission import evaluar_admision
+
+    ctx = app_context.AppContext(_args_minimos(tmp_path))
+
+    def _admision_que_ve_un_stop() -> object:
+        resultado = evaluar_admision((tmp_path / "sin_estado_legado",))
+        ctx._stop_epoch += 1  # stop() llegó mientras se completaba
+        return resultado
+
+    monkeypatch.setattr(app_context, "evaluar_admision", _admision_que_ve_un_stop)
+    with pytest.raises(asyncio.CancelledError):
+        await ctx._esperar_admision_del_cutover(ctx._stop_epoch)
+
+
+def test_r7_cada_constructor_de_coordinacion_usa_la_base_durable() -> None:
+    """El censo cuenta constructores; éste verifica su ARGUMENTO de base.
+
+    Cambiar sólo el ``db_path`` de un constructor (p. ej. el lock del
+    ToolsInstaller a ``.skyclaw_backups/locks.db``) dejaría verde al conteo. Acá
+    cada sitio de ``lock_state_dir`` debe nombrar su base durable.
+    """
+    import ast
+
+    raiz = pathlib.Path(_RAIZ_REPO)
+    esperado = {
+        "sky_claw/app_context.py": "_LOCK_STAGING_DIR",
+        "sky_claw/app/orchestrator/supervisor.py": "_base_de_coordinacion",
+    }
+    for modulo, base in esperado.items():
+        arbol = ast.parse((raiz / modulo).read_text(encoding="utf-8"))
+        sitios = [
+            nodo
+            for nodo in ast.walk(arbol)
+            if isinstance(nodo, ast.Call)
+            and (nodo.func.id if isinstance(nodo.func, ast.Name) else getattr(nodo.func, "attr", None))
+            in _CLASES_DE_COORDINACION
+        ]
+        assert sitios, modulo
+        for nodo in sitios:
+            argumentos = [*nodo.args, *(k.value for k in nodo.keywords if k.arg in {"db_path", "backup_dir"})]
+            textos = [ast.unparse(a) for a in argumentos]
+            assert any(base in t for t in textos), f"{modulo}:{nodo.lineno} no usa {base}: {textos}"

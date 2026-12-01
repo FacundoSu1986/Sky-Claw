@@ -217,7 +217,11 @@ def _uri_solo_lectura(ruta: pathlib.Path, *, inmutable: bool) -> str:
     if not absoluta.startswith("/"):
         absoluta = "/" + absoluta
     consulta = "mode=ro&immutable=1" if inmutable else "mode=ro"
-    return "file://" + urllib.parse.quote(absoluta, safe="/:") + "?" + consulta
+    # ``surrogateescape``: en POSIX una ruta real puede traer bytes no UTF-8
+    # (Python los representa como surrogates). Se codifican a sus bytes
+    # ORIGINALES, que es lo que SQLite tiene que abrir; un ``quote`` estricto
+    # lanzaba ``UnicodeEncodeError`` y el inventario reventaba sin clasificar.
+    return "file://" + urllib.parse.quote(absoluta, safe="/:", errors="surrogateescape") + "?" + consulta
 
 
 def _abrir_solo_lectura(ruta: pathlib.Path) -> sqlite3.Connection:
@@ -256,7 +260,13 @@ def _presente(ruta: pathlib.Path) -> bool:
     try:
         os.stat(ruta)
     except FileNotFoundError:
-        return False
+        # Un ENLACE roto (destino en una unidad desmontada o movido) no prueba que
+        # no haya estado: sólo que hoy no se alcanza. Se distingue con ``lstat``.
+        try:
+            os.lstat(ruta)
+        except FileNotFoundError:
+            return False
+        raise OSError(f"enlace roto: el destino de {ruta} no existe o no está montado") from None
     # ``NotADirectoryError`` NO es ausencia: significa que un componente de la
     # ruta es un archivo (p. ej. ``.skyclaw_backups`` no es un directorio). Es
     # un estado que nadie entiende y se propaga como bloqueo.
@@ -383,6 +393,10 @@ def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
     """Inspecciona UNA base sin modificarla. Nunca lanza: clasifica."""
     try:
         if not _presente(ruta):
+            # Un ``-wal`` huérfano (restauración incompleta) puede contener commits
+            # que nadie compuso todavía: no es «no hay base».
+            if _presente(ruta.with_name(ruta.name + "-wal")):
+                return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle="hay -wal sin su base")
             return InformeDeBase(ruta=ruta, estado=ESTADO_AUSENTE)
         firma_antes = _firma(ruta)
     except PermissionError as exc:
@@ -393,7 +407,7 @@ def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
         conn = _abrir_solo_lectura(ruta)
     except PermissionError as exc:
         return InformeDeBase(ruta=ruta, estado=ESTADO_SIN_PERMISO, detalle=str(exc))
-    except (sqlite3.Error, OSError) as exc:
+    except (sqlite3.Error, OSError, UnicodeError) as exc:
         return InformeDeBase(ruta=ruta, estado=ESTADO_ILEGIBLE, detalle=str(exc))
     try:
         try:
@@ -537,6 +551,21 @@ def _huella_logica(conn: sqlite3.Connection) -> str:
     return digest.hexdigest()
 
 
+def _integridad_ok(ruta: pathlib.Path) -> bool:
+    """``PRAGMA integrity_check`` de una base existente, sin modificarla."""
+    try:
+        conn = _abrir_solo_lectura(ruta)
+    except (sqlite3.Error, OSError):
+        return False
+    try:
+        fila = conn.execute("PRAGMA integrity_check").fetchone()
+        return fila is not None and fila[0] == "ok"
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+
+
 def _huella_de(ruta: pathlib.Path) -> str | None:
     """Huella lógica de una base; ``None`` si no se puede leer completa."""
     try:
@@ -567,7 +596,9 @@ def _backup_consistente(origen: pathlib.Path, destino: pathlib.Path) -> None:
     try:
         _reservar_destino(destino)
     except FileExistsError as exc:
-        if _huella_de(destino) == _huella_de(origen) is not None:
+        # Misma huella lógica NO basta: una copia con índices dañados vuelca las
+        # mismas filas. Se reutiliza sólo si además pasa ``integrity_check``.
+        if _huella_de(destino) == _huella_de(origen) is not None and _integridad_ok(destino):
             return
         raise DestinoDeBackupOcupadoError(f"el destino del backup ya existe y difiere del origen: {destino}") from exc
 

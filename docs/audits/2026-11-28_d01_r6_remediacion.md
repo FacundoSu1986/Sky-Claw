@@ -434,6 +434,42 @@ artefacto conocido de `HOME` bajo `/tmp` (`test_dyndolod_workspace`, también ro
 **Write-set:** se suma `sky_claw/app/gui/_bootloader.py` (autorizado: hermano del mismo defecto).
 Qodo (Revisor Adversarial y Regression & Test Oracle) terminó `success` sobre `885db4e5`.
 
+### R7.5.5 Ronda 5 — revisión completa de CodeRabbit y Qodo al pasar a *ready*
+
+24 hilos nuevos. Triage contra el código (`CLAIM → EXTRACT → DOUBT → RECONCILE`):
+
+**Corregidos (RED→GREEN, mutante muerto en cada uno):**
+
+| Hallazgo | Corrección | Test |
+|---|---|---|
+| `journal.db-wal` sin `journal.db` ⇒ `AUSENTE` (puede contener commits) | ⇒ `ILEGIBLE` | `test_r7_wal_sin_base_no_es_ausente` |
+| raíz que es un enlace roto (unidad desmontada) ⇒ ausente | `lstat` distingue el enlace roto ⇒ bloquea | `test_r7_raiz_que_es_un_enlace_roto_no_es_ausente` |
+| ruta POSIX con bytes no UTF-8 ⇒ `UnicodeEncodeError` sin clasificar | `quote(..., errors="surrogateescape")` (bytes originales) | `test_r7_ruta_con_bytes_no_utf8_se_clasifica_sin_reventar` |
+| copia reutilizada validada sólo por huella lógica | además `integrity_check` | `test_r7_copia_reutilizada_se_valida_con_integrity_check` |
+| admisión terminada + `stop()` antes de leerla ⇒ el arranque se registraba como dueño | la época se mira también con la admisión ya completa | `test_r7_stop_entre_el_fin_de_la_admision_y_su_lectura_invalida_el_arranque` |
+
+**Oráculos endurecidos:** el XFAIL de retención queda acotado a `_SnapshotDeLaTxBorradoError`
+(un hijo que no importa o un timeout ya no cuentan como «el defecto documentado»); el censo de
+constructores verifica además el ARGUMENTO de base de cada sitio (mutante: lock del
+ToolsInstaller a `.skyclaw_backups/locks.db` ⇒ muerto); el test REV-04 pone lo pendiente en la
+raíz HISTÓRICA; guarda de symlink en Windows; el test de backups concurrentes exige un éxito
+íntegro y que ambos workers terminen.
+
+**Diferidos 🟡 (decisión del propietario, documentados):**
+- *Rollback cruzado entre instalaciones*: con el journal por usuario, dos instalaciones de MO2 del
+  mismo usuario comparten `journal.db`; `undo_last_operation(agent_id)` podría elegir una entrada
+  de la otra instalación. Mitigación = particionar el journal por instalación (cambio de esquema y
+  de contrato de rollback). Misma familia que R-A; condición del gate NGIO.
+- `snapshots/` como junction reporta 0 en el inventario (informativo; no decide la admisión).
+- Test de retención que registre el snapshot en una TX del journal (se ajusta cuando se corrija
+  la retención).
+
+**Descartados 🟢 con evidencia:** interfaz parcial de `_BaseDeCoordinacionDurable` (sus únicos
+usos son `mkdir` y `/`); pragmas WAL en el destino del backup (no es base primaria); raíces sólo
+del `cwd` (cubierto por `d01_cutover/`); rutas que difieren sólo en mayúsculas (fail-closed: `O_EXCL`
+rechaza el destino y un stat fallido bloquea igual); hilo daemon abandonado (lectura, #337);
+`PathValidator` (resuelve sus raíces en la construcción, igual que `FileSnapshotManager`).
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.
