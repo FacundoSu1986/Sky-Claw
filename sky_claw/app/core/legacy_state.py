@@ -114,11 +114,14 @@ _RECEIPTS_CERRADOS: Final[frozenset[str]] = frozenset(s.value for s in SweepRece
 #: la marca ILEGIBLE. Las auxiliares (handoffs y receipts) se crean en cada
 #: ``OperationJournal.open()`` desde #493, así que el binario anterior a D-01
 #: siempre las tiene: su ausencia es un esquema desconocido, no «cero».
+#: Cada entrada lleva su consulta como LITERAL completo: no se compone SQL en
+#: runtime (ni con nombres constantes), así no hay superficie de inyección que
+#: auditar (bandit B608).
 _CONTRATO_JOURNAL: Final[dict[str, tuple[str, frozenset[str]]]] = {
-    "transactions": ("status", _TX_CERRADAS),
-    "journal_entries": ("status", _ENTRADAS_CERRADAS),
-    "deployment_handoffs": ("state", _HANDOFFS_CERRADOS),
-    "stale_pending_sweep_receipts": ("state", _RECEIPTS_CERRADOS),
+    "transactions": ("SELECT status FROM transactions", _TX_CERRADAS),
+    "journal_entries": ("SELECT status FROM journal_entries", _ENTRADAS_CERRADAS),
+    "deployment_handoffs": ("SELECT state FROM deployment_handoffs", _HANDOFFS_CERRADOS),
+    "stale_pending_sweep_receipts": ("SELECT state FROM stale_pending_sweep_receipts", _RECEIPTS_CERRADOS),
 }
 _TABLAS_JOURNAL: Final[tuple[str, ...]] = tuple(_CONTRATO_JOURNAL)
 
@@ -294,12 +297,12 @@ def _contar_abiertas(conn: sqlite3.Connection, tabla: str) -> int:
     Se filtra en Python y no con ``NOT IN``: en SQL ``NULL NOT IN (...)`` es
     NULL y la fila desaparece del conteo. Un ``NULL`` o un estado que no se
     reconoce cuenta como abierto: es la lectura fail-closed. El nombre de la
-    tabla sale de ``_CONTRATO_JOURNAL`` (constantes), nunca de datos externos.
+    consulta sale de ``_CONTRATO_JOURNAL`` (literales), nunca de datos externos.
     """
     if tabla not in _CONTRATO_JOURNAL:  # pragma: no cover - defensa contra un mapa mal editado
         raise _TablaAusenteError(f"tabla no contemplada: {tabla}")
-    columna, cerradas = _CONTRATO_JOURNAL[tabla]
-    cursor = conn.execute(f"SELECT {columna} FROM {tabla}")  # noqa: S608 - identificadores constantes
+    consulta, cerradas = _CONTRATO_JOURNAL[tabla]
+    cursor = conn.execute(consulta)
     return sum(1 for (estado,) in cursor.fetchall() if estado is None or str(estado) not in cerradas)
 
 
