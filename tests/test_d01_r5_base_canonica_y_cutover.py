@@ -1291,30 +1291,54 @@ async def test_r7_stop_entre_el_fin_de_la_admision_y_su_lectura_invalida_el_arra
 
 
 def test_r7_cada_constructor_de_coordinacion_usa_la_base_durable() -> None:
-    """El censo cuenta constructores; éste verifica su ARGUMENTO de base.
+    """El censo cuenta constructores; éste verifica la BASE de cada uno, en los cinco dominios.
 
-    Cambiar sólo el ``db_path`` de un constructor (p. ej. el lock del
-    ToolsInstaller a ``.skyclaw_backups/locks.db``) dejaría verde al conteo. Acá
-    cada sitio de ``lock_state_dir`` debe nombrar su base durable.
+    Cambiar sólo el ``db_path`` de un constructor (p. ej. el lock del ToolsInstaller a
+    ``.skyclaw_backups/locks.db``, o el directorio de etapa 9) dejaría verde al conteo.
+    Para cada sitio se exige que el argumento de base nombre su variable de base y que
+    esa variable, dentro de la MISMA función, salga de la fuente durable de su dominio.
     """
     import ast
 
     raiz = pathlib.Path(_RAIZ_REPO)
-    esperado = {
-        "sky_claw/app_context.py": "_LOCK_STAGING_DIR",
-        "sky_claw/app/orchestrator/supervisor.py": "_base_de_coordinacion",
+    # módulo -> (nombre que debe aparecer en el argumento, origen exigido de ese nombre o None)
+    esperado: dict[str, tuple[str, str | None]] = {
+        "sky_claw/app_context.py": ("_LOCK_STAGING_DIR", None),
+        "sky_claw/app/orchestrator/supervisor.py": ("_base_de_coordinacion", None),
+        "sky_claw/app/orchestrator/rollback_factory.py": ("backup_path", "pathlib.Path(backup_dir)"),
+        "sky_claw/local/native_parallax/output_writer.py": ("directorio", "ruta_de_estado_de_salida(base)"),
+        "sky_claw/local/tools/dyndolod_workspace.py": ("directorio", "ruta_de_estado_de_etapa9(base)"),
     }
-    for modulo, base in esperado.items():
+    assert set(esperado) == set(_CONSTRUCTORES_DE_COORDINACION), "el censo y esta receta deben cubrir lo mismo"
+    for modulo, (nombre, origen) in esperado.items():
         arbol = ast.parse((raiz / modulo).read_text(encoding="utf-8"))
-        sitios = [
-            nodo
-            for nodo in ast.walk(arbol)
-            if isinstance(nodo, ast.Call)
-            and (nodo.func.id if isinstance(nodo.func, ast.Name) else getattr(nodo.func, "attr", None))
-            in _CLASES_DE_COORDINACION
-        ]
-        assert sitios, modulo
-        for nodo in sitios:
-            argumentos = [*nodo.args, *(k.value for k in nodo.keywords if k.arg in {"db_path", "backup_dir"})]
-            textos = [ast.unparse(a) for a in argumentos]
-            assert any(base in t for t in textos), f"{modulo}:{nodo.lineno} no usa {base}: {textos}"
+        sitios = 0
+        for funcion in ast.walk(arbol):
+            if not isinstance(funcion, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            asignaciones = {
+                t.id: ast.unparse(n.value)
+                for n in ast.walk(funcion)
+                if isinstance(n, ast.Assign)
+                for t in n.targets
+                if isinstance(t, ast.Name)
+            }
+            for nodo in ast.walk(funcion):
+                if not isinstance(nodo, ast.Call):
+                    continue
+                llamado = nodo.func.id if isinstance(nodo.func, ast.Name) else getattr(nodo.func, "attr", None)
+                if (
+                    llamado not in _CLASES_DE_COORDINACION
+                    or modulo == "sky_claw/app/orchestrator/rollback_factory.py"
+                    and llamado == "create_rollback_components"
+                ):
+                    continue
+                sitios += 1
+                argumentos = [*nodo.args, *(k.value for k in nodo.keywords if k.arg in {"db_path", "backup_dir"})]
+                textos = [ast.unparse(a) for a in argumentos]
+                assert any(nombre in t for t in textos), f"{modulo}:{nodo.lineno} no usa {nombre}: {textos}"
+                if origen is not None:
+                    assert asignaciones.get(nombre) == origen, (
+                        f"{modulo}:{nodo.lineno} {nombre} = {asignaciones.get(nombre)!r}, se esperaba {origen!r}"
+                    )
+        assert sitios == _CONSTRUCTORES_DE_COORDINACION[modulo][0], (modulo, sitios)
