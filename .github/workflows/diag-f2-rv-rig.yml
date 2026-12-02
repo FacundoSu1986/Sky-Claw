@@ -14,7 +14,7 @@ permissions:
 
 env:
   SHA_BASE: 923e9e215ebbd920e997771d85b7d6cfa2b8e54d
-  SHA_CAND: f1863f27b67caf5c5cd0e63bd9acd86c99592e7d
+  SHA_CAND: 0502137761ddc7c10caadf664b3497f49f71f9e8
   PYTHONUTF8: "1"
 
 jobs:
