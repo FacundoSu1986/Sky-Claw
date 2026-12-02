@@ -1089,9 +1089,9 @@ class TestIntegracionWindowsYBackend:
     """Tests de integración en Windows usando temp_dir y backend ctypes."""
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_gp_t08_inspeccion_readonly_temp_dir(self, tmp_path: pathlib.Path) -> None:
+    def test_gp_t08_inspeccion_readonly_temp_dir(self, tmp_path_ntfs: pathlib.Path) -> None:
         """GP-T08: inspección read-only en directorio temporal."""
-        sub = tmp_path / "golden_dir"
+        sub = tmp_path_ntfs / "golden_dir"
         sub.mkdir()
         (sub / "archivo.txt").write_text("datos", encoding="utf-8")
 
@@ -1122,9 +1122,9 @@ class TestIntegracionWindowsYBackend:
         assert res.evidence.nodes is None
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_gp_t31_idempotencia(self, tmp_path: pathlib.Path) -> None:
+    def test_gp_t31_idempotencia(self, tmp_path_ntfs: pathlib.Path) -> None:
         """GP-T31: dos inspecciones consecutivas producen resultados equivalentes y no modifican el árbol."""
-        sub = tmp_path / "golden_idempotent"
+        sub = tmp_path_ntfs / "golden_idempotent"
         sub.mkdir()
         archivo = sub / "test.bin"
         archivo.write_bytes(b"content")
@@ -1141,11 +1141,11 @@ class TestIntegracionWindowsYBackend:
         assert stat_antes.st_size == stat_despues.st_size
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_gp_t23_reparse_point_falla_unknown(self, tmp_path: pathlib.Path) -> None:
+    def test_gp_t23_reparse_point_falla_unknown(self, tmp_path_ntfs: pathlib.Path) -> None:
         """GP-T23: si hay un symlink/junction dentro del árbol -> UNKNOWN fail-closed."""
-        sub = tmp_path / "golden_symlink"
+        sub = tmp_path_ntfs / "golden_symlink"
         sub.mkdir()
-        target = tmp_path / "target_file.txt"
+        target = tmp_path_ntfs / "target_file.txt"
         target.write_text("externo", encoding="utf-8")
         link = sub / "link.txt"
         try:
@@ -1159,9 +1159,9 @@ class TestIntegracionWindowsYBackend:
         assert "enlace" in res.message.lower() or "reparse" in res.message.lower()
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_gp_t50_metadata_identica_antes_despues(self, tmp_path: pathlib.Path) -> None:
+    def test_gp_t50_metadata_identica_antes_despues(self, tmp_path_ntfs: pathlib.Path) -> None:
         """GP-T50: inspect no muta metadata, mtime, tamaño ni bytes crudos de Security Descriptors en ningún nodo ni parent."""
-        sub = tmp_path / "golden_meta"
+        sub = tmp_path_ntfs / "golden_meta"
         sub.mkdir()
         f1 = sub / "f1.txt"
         f1.write_text("contenido 1", encoding="utf-8")
@@ -1170,7 +1170,7 @@ class TestIntegracionWindowsYBackend:
         f2 = d1 / "f2.txt"
         f2.write_text("contenido 2", encoding="utf-8")
 
-        all_paths = [tmp_path, sub, f1, d1, f2]
+        all_paths = [tmp_path_ntfs, sub, f1, d1, f2]
         stats_antes = {p: p.stat() for p in all_paths}
 
         # Capturar bytes crudos de Security Descriptor (OWNER | GROUP | DACL) antes de la inspección
@@ -1439,14 +1439,16 @@ class TestAntiMutacionYAllowlist:
         assert _detectar_mutadores_python(limpio) == set()
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_gp_t20_monkeypatch_python_mutators(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_gp_t20_monkeypatch_python_mutators(
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """GP-T20: inspect_golden_protection no invoca NINGÚN mutador de Python (os/pathlib) en runtime.
 
         Complementa la denylist AST: parcha en runtime el conjunto completo de mutadores de
         os y pathlib.Path (incluidos rename/replace/mkdir/touch/symlink_to/hardlink_to, no sólo
         remove/unlink/chmod) para que cualquier llamada mutante durante la inspección falle.
         """
-        sub = tmp_path / "golden_safe"
+        sub = tmp_path_ntfs / "golden_safe"
         sub.mkdir()
         (sub / "test.txt").write_text("safe", encoding="utf-8")
 
@@ -2374,7 +2376,7 @@ class TestMutacionesAdversariales:
         assert res_false.state is GoldenProtectionState.HARDENED
 
     def test_m_gp1_33_volume_info_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-33: fallo en GetVolumeInformationByHandleW debe producir UNKNOWN, no UNSUPPORTED."""
         if sys.platform != "win32":
@@ -2382,13 +2384,13 @@ class TestMutacionesAdversariales:
         from sky_claw.local.runtime_vault import protection
 
         monkeypatch.setattr(protection._kernel32, "GetVolumeInformationByHandleW", lambda *args: False)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert res.state is not GoldenProtectionState.UNSUPPORTED
         assert "GetVolumeInformationByHandleW" in res.message
 
     def test_m_gp1_34_create_file_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-34: fallo en CreateFileW debe producir UNKNOWN, no UNSUPPORTED."""
         if sys.platform != "win32":
@@ -2396,13 +2398,13 @@ class TestMutacionesAdversariales:
         from sky_claw.local.runtime_vault import protection
 
         monkeypatch.setattr(protection._kernel32, "CreateFileW", lambda *args: 0)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert res.state is not GoldenProtectionState.UNSUPPORTED
         assert "CreateFileW" in res.message
 
     def test_m_gp1_35_open_thread_token_error_non_1008_no_process_fallback(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-35: OpenThreadToken con error != 1008 no debe caer al token de proceso -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2423,11 +2425,13 @@ class TestMutacionesAdversariales:
         monkeypatch.setattr(protection._advapi32, "OpenThreadToken", _mock_ott)
         monkeypatch.setattr(protection._advapi32, "OpenProcessToken", _mock_opt)
 
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert process_token_called is False
 
-    def test_m_gp1_36_token_user_failure_unknown(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_m_gp1_36_token_user_failure_unknown(
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """M-GP1-36: fallo en TokenUser -> UNKNOWN."""
         if sys.platform != "win32":
             pytest.skip("Requiere Windows")
@@ -2441,12 +2445,12 @@ class TestMutacionesAdversariales:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenUser" in res.message
 
     def test_m_gp1_37_token_groups_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-37: fallo en TokenGroups -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2461,12 +2465,12 @@ class TestMutacionesAdversariales:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenGroups" in res.message
 
     def test_m_gp1_38_token_elevation_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-38: fallo en TokenElevation -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2481,12 +2485,12 @@ class TestMutacionesAdversariales:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenElevation" in res.message
 
     def test_m_gp1_39_token_privileges_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-39: fallo en TokenPrivileges -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2501,12 +2505,12 @@ class TestMutacionesAdversariales:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenPrivileges" in res.message
 
     def test_m_gp1_40_lookup_privilege_value_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-40: fallo en LookupPrivilegeValueW -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2517,12 +2521,12 @@ class TestMutacionesAdversariales:
             return priv_name != "SeTakeOwnershipPrivilege"
 
         monkeypatch.setattr(protection._advapi32, "LookupPrivilegeValueW", _mock_lpv)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "LookupPrivilegeValueW" in res.message
 
     def test_m_gp1_41_get_security_descriptor_control_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-41: fallo en GetSecurityDescriptorControl -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2530,12 +2534,12 @@ class TestMutacionesAdversariales:
         from sky_claw.local.runtime_vault import protection
 
         monkeypatch.setattr(protection._advapi32, "GetSecurityDescriptorControl", lambda *args: False)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "GetSecurityDescriptorControl" in res.message
 
     def test_m_gp1_42_get_ace_middle_index_failure_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-42: fallo en GetAce en un índice intermedio -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2550,7 +2554,7 @@ class TestMutacionesAdversariales:
             return orig_get_ace(dacl, idx, out_ace)
 
         monkeypatch.setattr(protection._advapi32, "GetAce", _mock_get_ace)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
 
     def test_m_gp1_43_mutator_prohibited_api_in_ast(self) -> None:
@@ -2579,14 +2583,14 @@ class TestMutacionesAdversariales:
                 assert isinstance(nodo.args[4], ast.Constant) and nodo.args[4].value == 3
 
     def test_m_gp1_46_real_reparse_tag_pre_scan_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-46: reparse tag != 0 en PRE scan (p. ej. OneDrive Cloud 0x9000001A) -> UNKNOWN."""
         if sys.platform != "win32":
             pytest.skip("Requiere Windows")
         from sky_claw.local.runtime_vault import protection
 
-        real_st = tmp_path.stat()
+        real_st = tmp_path_ntfs.stat()
 
         class _MockStatWithReparse:
             st_mode = real_st.st_mode
@@ -2596,26 +2600,26 @@ class TestMutacionesAdversariales:
                 return getattr(real_st, name)
 
         def _mock_link(p: pathlib.Path) -> tuple[str | None, Any]:
-            if p == tmp_path:
+            if p == tmp_path_ntfs:
                 return None, _MockStatWithReparse()
             return None, real_st
 
         monkeypatch.setattr(protection, "link_kind_and_identity_or_raise", _mock_link)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "0x9000001A" in res.message or "reanálisis" in res.message or "reparse" in res.message.lower()
 
     def test_m_gp1_47_real_reparse_tag_parent_scan_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-47: reparse tag != 0 en Parent scan -> UNKNOWN."""
         if sys.platform != "win32":
             pytest.skip("Requiere Windows")
         from sky_claw.local.runtime_vault import protection
 
-        sub = tmp_path / "golden_sub"
+        sub = tmp_path_ntfs / "golden_sub"
         sub.mkdir()
-        parent_st = tmp_path.stat()
+        parent_st = tmp_path_ntfs.stat()
 
         class _MockParentStat:
             st_mode = parent_st.st_mode
@@ -2625,7 +2629,7 @@ class TestMutacionesAdversariales:
                 return getattr(parent_st, name)
 
         def _mock_link(p: pathlib.Path) -> tuple[str | None, Any]:
-            if p == tmp_path:
+            if p == tmp_path_ntfs:
                 return None, _MockParentStat()
             return None, p.stat()
 
@@ -2635,7 +2639,7 @@ class TestMutacionesAdversariales:
         assert "0x9000001A" in res.message or "Parent" in res.message
 
     def test_m_gp1_48_real_reparse_tag_post_scan_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """M-GP1-48: reparse tag != 0 apareciendo durante POST scan genera drift estructural -> UNKNOWN."""
         if sys.platform != "win32":
@@ -2643,7 +2647,7 @@ class TestMutacionesAdversariales:
         from sky_claw.local.runtime_vault import protection
 
         call_count = 0
-        real_st = tmp_path.stat()
+        real_st = tmp_path_ntfs.stat()
 
         class _MockDriftStat:
             st_mode = real_st.st_mode
@@ -2655,12 +2659,12 @@ class TestMutacionesAdversariales:
         def _mock_link(p: pathlib.Path) -> tuple[str | None, Any]:
             nonlocal call_count
             call_count += 1
-            if call_count > 2 and p == tmp_path:
+            if call_count > 2 and p == tmp_path_ntfs:
                 return None, _MockDriftStat()
             return None, p.stat()
 
         monkeypatch.setattr(protection, "link_kind_and_identity_or_raise", _mock_link)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
 
     def test_m_gp1_49_root_identity_not_first_in_nodes_order_inherits_parent_unprotected(self) -> None:
@@ -2880,7 +2884,9 @@ class TestTokenInspectionFailClosed:
     """Demuestra que cualquier fallo en la cadena de inspección de token produce UNKNOWN."""
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_token_user_falla_retorna_unknown(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_token_user_falla_retorna_unknown(
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Fallo en TokenUser -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
@@ -2892,12 +2898,14 @@ class TestTokenInspectionFailClosed:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenUser" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_token_groups_falla_retorna_unknown(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_token_groups_falla_retorna_unknown(
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Fallo en TokenGroups -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
@@ -2909,13 +2917,13 @@ class TestTokenInspectionFailClosed:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenGroups" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_token_elevation_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en TokenElevation -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
@@ -2928,13 +2936,13 @@ class TestTokenInspectionFailClosed:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenElevation" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_token_privileges_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en TokenPrivileges -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
@@ -2947,13 +2955,13 @@ class TestTokenInspectionFailClosed:
             return orig(h, info_cls, buf, buf_sz, ret_sz)
 
         monkeypatch.setattr(protection._advapi32, "GetTokenInformation", _mock_gti)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "TokenPrivileges" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_lookup_privilege_value_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en LookupPrivilegeValueW -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
@@ -2962,13 +2970,13 @@ class TestTokenInspectionFailClosed:
             return priv_name != "SeRestorePrivilege"
 
         monkeypatch.setattr(protection._advapi32, "LookupPrivilegeValueW", _mock_lpv)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "LookupPrivilegeValueW" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_open_thread_token_error_distinto_1008_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """OpenThreadToken fallando con ERROR_ACCESS_DENIED (5) no cae al token de proceso -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
@@ -2978,7 +2986,7 @@ class TestTokenInspectionFailClosed:
             return False
 
         monkeypatch.setattr(protection._advapi32, "OpenThreadToken", _mock_ott)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "token" in res.message.lower()
 
@@ -2988,43 +2996,43 @@ class TestDaclCallsFailClosed:
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_get_security_descriptor_control_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en GetSecurityDescriptorControl -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
         monkeypatch.setattr(protection._advapi32, "GetSecurityDescriptorControl", lambda *args: False)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "GetSecurityDescriptorControl" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_get_security_descriptor_dacl_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en GetSecurityDescriptorDacl -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
         monkeypatch.setattr(protection._advapi32, "GetSecurityDescriptorDacl", lambda *args: False)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "GetSecurityDescriptorDacl" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_get_acl_information_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en GetAclInformation -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
         monkeypatch.setattr(protection._advapi32, "GetAclInformation", lambda *args: False)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "GetAclInformation" in res.message
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_get_ace_primer_indice_falla_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Fallo en GetAce(0) -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
@@ -3033,7 +3041,7 @@ class TestDaclCallsFailClosed:
             return idx != 0
 
         monkeypatch.setattr(protection._advapi32, "GetAce", _mock_get_ace)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "GetAce" in res.message
 
@@ -3042,32 +3050,34 @@ class TestLstatAndReparseFailClosed:
     """Demuestra que fallos de lstat o reparse tags en PRE, POST o Parent producen UNKNOWN."""
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_pre_lstat_oserror_retorna_unknown(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_pre_lstat_oserror_retorna_unknown(
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """OSError durante PRE-scan lstat -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
         def _mock_lstat(p: pathlib.Path) -> tuple[str | None, os.stat_result | None]:
-            if p == tmp_path:
+            if p == tmp_path_ntfs:
                 raise OSError("Fallo simulado de disco")
             return None, None
 
         monkeypatch.setattr(protection, "link_kind_and_identity_or_raise", _mock_lstat)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "lstat" in res.message.lower()
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_parent_lstat_oserror_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """OSError durante Parent lstat -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
-        sub = tmp_path / "sub_dir"
+        sub = tmp_path_ntfs / "sub_dir"
         sub.mkdir()
 
         def _mock_lstat(p: pathlib.Path) -> tuple[str | None, os.stat_result | None]:
-            if p == tmp_path:
+            if p == tmp_path_ntfs:
                 raise OSError("Fallo simulado en parent")
             return None, p.stat()
 
@@ -3078,12 +3088,12 @@ class TestLstatAndReparseFailClosed:
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_reparse_tag_inesperado_pre_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Reparse point inesperado (tag 0x9000001A) detectado en PRE -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
-        real_st = tmp_path.stat()
+        real_st = tmp_path_ntfs.stat()
 
         class _MockReparseStat:
             st_mode = real_st.st_mode
@@ -3093,25 +3103,25 @@ class TestLstatAndReparseFailClosed:
                 return getattr(real_st, name)
 
         def _mock_link(p: pathlib.Path) -> tuple[str | None, Any]:
-            if p == tmp_path:
+            if p == tmp_path_ntfs:
                 return None, _MockReparseStat()
             return None, real_st
 
         monkeypatch.setattr(protection, "link_kind_and_identity_or_raise", _mock_link)
-        res = inspect_golden_protection(tmp_path)
+        res = inspect_golden_protection(tmp_path_ntfs)
         assert res.state is GoldenProtectionState.UNKNOWN
         assert "0x9000001A" in res.message or "reanálisis" in res.message or "reparse" in res.message.lower()
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
     def test_reparse_tag_inesperado_parent_retorna_unknown(
-        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path_ntfs: pathlib.Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Reparse point inesperado (tag 0x9000001A) detectado en Parent -> UNKNOWN."""
         from sky_claw.local.runtime_vault import protection
 
-        sub = tmp_path / "sub_dir"
+        sub = tmp_path_ntfs / "sub_dir"
         sub.mkdir()
-        parent_st = tmp_path.stat()
+        parent_st = tmp_path_ntfs.stat()
 
         class _MockParentReparseStat:
             st_mode = parent_st.st_mode
@@ -3121,7 +3131,7 @@ class TestLstatAndReparseFailClosed:
                 return getattr(parent_st, name)
 
         def _mock_link(p: pathlib.Path) -> tuple[str | None, Any]:
-            if p == tmp_path:
+            if p == tmp_path_ntfs:
                 return None, _MockParentReparseStat()
             return None, p.stat()
 
@@ -3243,9 +3253,9 @@ class TestNativeWindowsAclOracles:
         return control.value
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_oracle_controlled_explicit_writable_dacl_unprotected(self, tmp_path: pathlib.Path) -> None:
+    def test_oracle_controlled_explicit_writable_dacl_unprotected(self, tmp_path_ntfs: pathlib.Path) -> None:
         """Escenario A: DACL explícita con permisos mutadores (GA) -> exact UNPROTECTED."""
-        sub = tmp_path / "oracle_writable_a"
+        sub = tmp_path_ntfs / "oracle_writable_a"
         sub.mkdir()
         f = sub / "test.txt"
         f.write_text("data", encoding="utf-8")
@@ -3270,9 +3280,9 @@ class TestNativeWindowsAclOracles:
             self._restore_full_control(paths)
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_oracle_controlled_explicit_parent_delete_child_unprotected(self, tmp_path: pathlib.Path) -> None:
+    def test_oracle_controlled_explicit_parent_delete_child_unprotected(self, tmp_path_ntfs: pathlib.Path) -> None:
         """Escenario B: parent con permiso explícito DELETE_CHILD -> exact UNPROTECTED."""
-        parent_dir = tmp_path / "parent_b"
+        parent_dir = tmp_path_ntfs / "parent_b"
         parent_dir.mkdir()
         sub = parent_dir / "golden_b"
         sub.mkdir()
@@ -3296,9 +3306,9 @@ class TestNativeWindowsAclOracles:
             self._restore_full_control(paths)
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_oracle_controlled_null_dacl_unprotected(self, tmp_path: pathlib.Path) -> None:
+    def test_oracle_controlled_null_dacl_unprotected(self, tmp_path_ntfs: pathlib.Path) -> None:
         """Escenario C: NULL DACL explícita (acceso incondicional para todos) -> exact UNPROTECTED."""
-        sub = tmp_path / "oracle_null_c"
+        sub = tmp_path_ntfs / "oracle_null_c"
         sub.mkdir()
         f = sub / "test.txt"
         f.write_text("data", encoding="utf-8")
@@ -3321,9 +3331,9 @@ class TestNativeWindowsAclOracles:
             self._restore_full_control(paths)
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_oracle_controlled_owner_token_write_dac_unprotected(self, tmp_path: pathlib.Path) -> None:
+    def test_oracle_controlled_owner_token_write_dac_unprotected(self, tmp_path_ntfs: pathlib.Path) -> None:
         """Escenario D: objeto con WRITE_DAC (0x40000) concedido al usuario -> exact UNPROTECTED."""
-        parent_dir = tmp_path / "parent_d"
+        parent_dir = tmp_path_ntfs / "parent_d"
         parent_dir.mkdir()
         sub = parent_dir / "golden_d"
         sub.mkdir()
@@ -3349,7 +3359,7 @@ class TestNativeWindowsAclOracles:
             self._restore_full_control(paths)
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Requiere Windows")
-    def test_oracle_controlled_restrictive_dacl_protected_inheritance(self, tmp_path: pathlib.Path) -> None:
+    def test_oracle_controlled_restrictive_dacl_protected_inheritance(self, tmp_path_ntfs: pathlib.Path) -> None:
         """Escenario E: DACL restrictiva protegida de herencia con OWNER_RIGHTS read-only.
 
         Evidencia nativa exacta (DACL protegida, sin derechos mutadores). El estado final está
@@ -3389,7 +3399,7 @@ class TestNativeWindowsAclOracles:
         fn_close_handle.argtypes = [ctypes.wintypes.HANDLE]
         fn_local_free = kernel32.LocalFree
 
-        parent_dir = tmp_path / "parent_e"
+        parent_dir = tmp_path_ntfs / "parent_e"
         parent_dir.mkdir()
         sub = parent_dir / "golden_e"
         sub.mkdir()

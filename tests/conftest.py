@@ -34,6 +34,7 @@ from sky_claw.app.security.network_gateway import NetworkGateway
 from sky_claw.config import SystemPaths
 from sky_claw.logging_config import correlation_id_var
 from tests._lifecycle_guard import close_registry_then_lifecycle, find_leaked_threads
+from tests._raiz_ntfs import crear_raiz_ntfs_propia, limpiar_raiz_propia
 
 #: Flag que enciende el GC determinista por test. Ver ``_gc_al_cerrar_cada_test``.
 GC_POR_TEST = "--gc-por-test"
@@ -256,6 +257,25 @@ def estado_durable_real(
     de cómo pytest resuelve autouse.
     """
     monkeypatch.setattr(SystemPaths, "runtime_state_dir", _RUNTIME_STATE_DIR_REAL)
+
+
+@pytest.fixture()
+def tmp_path_ntfs() -> Iterator[pathlib.Path]:
+    """Raíz temporal propia en un volumen NTFS VERIFICADO con la admisión de Runtime Vault (ver ``tests/_raiz_ntfs.py``).
+
+    Para los tests que llegan a una sonda nativa (``inspect_golden_protection``, ``probe_node_evidence``) sobre el
+    filesystem real. ``tmp_path`` vive bajo ``--basetemp`` (el workspace), que en los runners Windows puede ser ReFS
+    desde 2026-11-30; esta raíz nace bajo ``tempfile.gettempdir()`` y se mide antes y después de crearla. Si no hay
+    NTFS admitido, el test FALLA con el diagnóstico: nunca se omite por filesystem. Fuera de Windows replica la omisión
+    por plataforma que esos tests ya tenían (la medición nativa no existe ahí). Limpia sólo su propia raíz.
+    """
+    if sys.platform != "win32":
+        pytest.skip("tmp_path_ntfs: la sonda nativa de Runtime Vault sólo existe en Windows")
+    raiz = crear_raiz_ntfs_propia()
+    try:
+        yield raiz
+    finally:
+        limpiar_raiz_propia(raiz, base=raiz.parent)
 
 
 @pytest.fixture()

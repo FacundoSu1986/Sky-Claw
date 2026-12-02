@@ -59,6 +59,11 @@ def _abortar_si_raiz_peligrosa(rig_root: pathlib.Path) -> None:
         raise SystemExit(f"la raíz del rig debe vivir bajo %TEMP%: {rig_root}") from exc
     if "skyclaw-s4c-rig-" not in texto:
         raise SystemExit(f"la raíz del rig debe llevar el prefijo SkyClaw-S4C-RIG-: {rig_root}")
+    # La raíz heredada del controller se vuelve a medir acá: la sonda de este proceso exige NTFS (ADR 0009).
+    # Import diferido: ``tests`` es importable recién después de insertar la raíz del repo en ``sys.path``.
+    from tests._raiz_ntfs import exigir_raiz_ntfs
+
+    exigir_raiz_ntfs(rig_root)
 
 
 class _Breadcrumbs:
