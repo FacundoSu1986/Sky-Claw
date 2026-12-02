@@ -1,0 +1,54 @@
+name: Diagnóstico FS runners (read-only, F1)
+
+# MAIN RECOVERY F1 — diagnóstico desechable. Sólo corre en la rama de la sesión de diagnóstico; no toca main ni PRs.
+# Mide el filesystem de C:/D: y la identidad de archivo por volumen en 12 VMs (flota mezclada NTFS/ReFS, #15315).
+# No crea VHD, no formatea, no cambia configuración persistente; sólo archivos sonda efímeros bajo raíces temporales.
+on:
+  push:
+    branches: [ccr-56ab6dff-yo01gv]
+    paths:
+      - ".github/workflows/diag-fs-runners.yml"
+      - ".github/diag/fs_probe.py"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: "FS probe ${{ matrix.replica }} / py${{ matrix.python-version }}"
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+        replica: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Volúmenes y rutas
+        run: |
+          Get-Volume | Select-Object DriveLetter, FileSystemLabel, FileSystem, FileSystemType, DriveType, HealthStatus, Size | Format-Table -AutoSize | Out-String -Width 200
+          Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize | Out-String -Width 200
+          "GITHUB_WORKSPACE=$env:GITHUB_WORKSPACE"
+          "RUNNER_TEMP=$env:RUNNER_TEMP"
+          "TEMP=$env:TEMP"
+          "TMP=$env:TMP"
+          fsutil fsinfo volumeinfo C:
+          fsutil fsinfo volumeinfo D:
+          fsutil devdrv query D:
+          python --version
+          exit 0
+      - name: Identidad de archivo, hardlinks y enumeración por volumen
+        run: python .github/diag/fs_probe.py "$env:RUNNER_TEMP\fs-probe.json"
+      - name: Subir resultado
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fs-probe-py${{ matrix.python-version }}-${{ matrix.replica }}
+          path: ${{ runner.temp }}/fs-probe.json
+          retention-days: 7
