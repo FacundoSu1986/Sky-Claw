@@ -69,6 +69,7 @@ from sky_claw.local.runtime_vault.target_dacl import (
     verify_restored_security_descriptor_by_handle,
     verify_target_dacl_by_handle,
 )
+from tests._raiz_ntfs import exigir_raiz_ntfs
 
 if sys.platform == "win32":
     from ctypes import wintypes
@@ -209,6 +210,17 @@ def _recolectar_diagnostico_t18(ruta: pathlib.Path) -> str:
         token=_texto_de_comando(["whoami", "/all"]),
         sondeos=_sondeos_createfile_t18(ruta),
     )
+
+
+def _temp_ntfs_verificado() -> str:
+    """``tempfile.gettempdir()`` medido con la admisión de Runtime Vault antes de sembrar el árbol de la sonda.
+
+    Es la misma ubicación que usaba ``TemporaryDirectory()``; ahora un TEMP fuera de NTFS falla con diagnóstico en
+    vez de dejar que la sonda conteste ``NativeEvidenceUnsupportedError`` (ver ``tests/_raiz_ntfs.py``).
+    """
+    base = pathlib.Path(tempfile.gettempdir())
+    exigir_raiz_ntfs(base)
+    return str(base)
 
 
 class TestT18LecturaPreviaHermetica:
@@ -525,7 +537,7 @@ class TestTargetDaclNativeStructuralRoundTrip:
 
     def test_roundtrip_estructural_archivo_descartable(self) -> None:
         """Demuestra APPLY → VERIFY estructural → RESTORE sobre 1 archivo descartable."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "disposable_test_file.bin"
             test_file.write_bytes(b"sky_claw_gp2_s1b_disposable_file_content")
 
@@ -557,7 +569,7 @@ class TestTargetDaclNativeStructuralRoundTrip:
 
     def test_roundtrip_estructural_directorio_descartable(self) -> None:
         """Demuestra APPLY → VERIFY estructural → RESTORE sobre 1 directorio descartable."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_dir = pathlib.Path(tmpdir) / "disposable_dir"
             test_dir.mkdir()
 
@@ -586,7 +598,7 @@ class TestTargetDaclNativeStructuralRoundTrip:
 
     def test_roundtrip_pre_ya_protegido_restaura_flag_protegido(self) -> None:
         """Verifica que un nodo PRE que ya poseía SE_DACL_PROTECTED se restaura como protegido."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "protected_pre.txt"
             test_file.write_text("data")
 
@@ -621,7 +633,7 @@ class TestTargetDaclNativeStructuralRoundTrip:
 
     def test_roundtrip_pre_heredado_restaura_flag_desprotegido(self) -> None:
         """Verifica que un nodo PRE sin SE_DACL_PROTECTED se restaura con flag desprotegido."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "inherited_pre.txt"
             test_file.write_text("data")
 
@@ -648,7 +660,7 @@ class TestTargetDaclEffectiveAccessOracle:
 
     def test_accesscheck_token_restringido_archivo(self) -> None:
         """Verifica que un usuario no elevado bajo token restringido no puede mutar un archivo protegido."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "access_check_file.txt"
             test_file.write_text("sensible_game_asset")
 
@@ -688,7 +700,7 @@ class TestTargetDaclEffectiveAccessOracle:
 
     def test_accesscheck_token_restringido_directorio(self) -> None:
         """Verifica que un usuario no elevado bajo token restringido no puede mutar un directorio protegido."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_dir = pathlib.Path(tmpdir) / "access_check_dir"
             test_dir.mkdir()
 
@@ -727,7 +739,7 @@ class TestTargetDaclEffectiveAccessOracle:
 
     def test_reabrir_handle_post_hardening_bajo_token_restringido_falla_access_denied(self) -> None:
         """Bajo contexto no elevado/restringido, intentar abrir un nuevo handle con WRITE_DAC falla con ACCESS_DENIED."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "reopen_check.txt"
             test_file.write_text("data")
 
@@ -827,7 +839,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_m9_cerrar_restore_handle_antes_de_apply_falla(self) -> None:
         """M9: Usar un handle cerrado produce TargetDaclApplyError."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "closed_handle.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -842,7 +854,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_m10_reabrir_nuevo_handle_para_restore_falla_bajo_token_restringido(self) -> None:
         """M10: Intentar reabrir un nuevo handle para el restore en lugar del pre-abierto falla."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "reopen_restore_test.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -880,7 +892,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_m11_drift_de_file_id_en_restore_es_detectado(self) -> None:
         """M11: Un desajuste de FileId en restore es rechazado inmediatamente."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "drift_test.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -901,7 +913,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_m12_error_set_security_info_lanza_excepcion_dominio(self) -> None:
         """M12: SetSecurityInfo con retorno de error lanza TargetDaclApplyError."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "err_test.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -929,7 +941,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_m14_access_check_fallido_lanza_excepcion_dominio(self) -> None:
         """M14: Si AccessCheck falla en el sistema operativo, verify_target_dacl_by_handle falla cerrado."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "accesscheck_fail.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -949,7 +961,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_m15_error_en_apply_libera_recursos_nativos_fail_closed(self) -> None:
         """M15: Causal test: inyección de fallo intermedio durante apply no corrompe el nodo ni fuga memoria."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "exception_restore.txt"
             test_file.write_text("content")
 
@@ -980,7 +992,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t1_extra_ace_en_verify_es_rechazado(self) -> None:
         """T1: Si la DACL contiene una 5ª ACE no permitida, verify_target_dacl_by_handle rechaza fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t1_extra_ace.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1013,7 +1025,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t2_missing_ace_en_verify_es_rechazado(self) -> None:
         """T2: Si la DACL contiene menos de 4 ACEs, verify_target_dacl_by_handle rechaza fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t2_missing_ace.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1045,7 +1057,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t3_reordered_ace_en_verify_es_rechazado(self) -> None:
         """T3: Si el orden canónico de las ACEs está alterado, verify_target_dacl_by_handle rechaza fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t3_reorder.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1076,7 +1088,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t4_wrong_mask_en_verify_es_rechazado(self) -> None:
         """T4: Si una ACE posee una máscara alterada, verify_target_dacl_by_handle rechaza fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t4_mask.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1108,7 +1120,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t5_wrong_ace_flags_en_verify_es_rechazado(self) -> None:
         """T5: Si una ACE posee banderas de herencia no deseadas, verify rechaza fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_dir = pathlib.Path(tmpdir) / "t5_dir"
             test_dir.mkdir()
             evidences = probe_node_evidence(tmpdir)
@@ -1140,7 +1152,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t6_wrong_ace_type_en_verify_es_rechazado(self) -> None:
         """T6: Si una ACE posee un tipo distinto a ACCESS_ALLOWED (ej. ACCESS_DENIED), verify rechaza."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t6_type.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1166,7 +1178,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t7_wrong_volume_serial_aborta_antes_de_set_security_info(self) -> None:
         """T7: Desajuste de VolumeSerialNumber aborta en paso 1 sin llamar a SetSecurityInfo."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t7_vol.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1189,7 +1201,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t8_wrong_file_id_aborta_antes_de_set_security_info(self) -> None:
         """T8: Desajuste de FileId aborta en paso 1 sin llamar a SetSecurityInfo."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t8_fid.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1212,7 +1224,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t9_pre_sd_hash_drift_aborta_antes_de_set_security_info(self) -> None:
         """T9: Drift de PRE SD entre captura y mutación aborta sin mutar."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t9_drift.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1238,7 +1250,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t10_hardlink_externo_en_archivo_aborta_antes_de_set_security_info(self) -> None:
         """T10: Si un archivo regular posee NumberOfLinks > 1, apply aborta fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t10_file.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1262,7 +1274,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t11_invalid_binary_sd_rechazado_antes_de_parseo_nativo(self) -> None:
         """T11: Un SD corrupto (con Base64, SHA y length coherentes) es rechazado por IsValidSecurityDescriptor."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t11_invalid_sd.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1291,7 +1303,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t12_forged_pre_dacl_protected_metadata_rechazado(self) -> None:
         """T12: Discrepancia entre metadata y bytes autoritativos en restore es rechazada."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t12_forged.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1317,7 +1329,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t13_open_thread_token_error_distinto_a_no_token_falla_cerrado(self) -> None:
         """T13: Si OpenThreadToken falla con un error distinto a ERROR_NO_TOKEN (ej. ERROR_ACCESS_DENIED), falla cerrado."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t13_token_err.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1344,7 +1356,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t14_semantic_restore_file_pass(self) -> None:
         """T14: Restauración semántica en archivo pasa round-trip."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t14_file.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1361,7 +1373,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t15_semantic_restore_dir_pass(self) -> None:
         """T15: Restauración semántica en directorio pasa round-trip."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_dir = pathlib.Path(tmpdir) / "t15_dir"
             test_dir.mkdir()
             evidences = probe_node_evidence(tmpdir)
@@ -1378,7 +1390,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_t16_semantic_restore_independiente_de_serializacion_raw(self) -> None:
         """T16: El oráculo post-restore es semántico e independiente de si los bytes raw difieren."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t16_oracle.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1405,7 +1417,7 @@ class TestTargetDaclOraclesAndMutations:
     )
     def test_t17_actual_drift_en_restore_falla_verificacion(self, node_kind: GoldenProtectionNodeKind) -> None:
         """T17: Desviación real en componentes (owner, group, DACL, protection) hace fallar la verificación."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             if node_kind is GoldenProtectionNodeKind.FILE:
                 target_path = pathlib.Path(tmpdir) / "t17_drift.txt"
                 target_path.write_text("data")
@@ -1448,7 +1460,7 @@ class TestTargetDaclOraclesAndMutations:
         Verifica que tanto apply_target_dacl_by_handle como verify_restored_security_descriptor_by_handle
         aborten inmediatamente fail-closed sin interpretar raw_ace + 8 como SID y sin mutar el disco.
         """
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "t18_unsupported_ace.txt"
             test_file.write_text("data")
 
@@ -1568,7 +1580,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_discordancia_node_kind_falla_apply_y_verify(self) -> None:
         """Discordancia entre node_kind en backup y el tipo de nodo real del handle (archivo vs dir) falla cerrado."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             file_path = pathlib.Path(tmpdir) / "node_file.txt"
             file_path.write_text("data")
             dir_path = pathlib.Path(tmpdir) / "node_dir"
@@ -1604,7 +1616,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_verify_target_dacl_rechaza_drift_de_identidad_fisica(self) -> None:
         """verify_target_dacl_by_handle valida que VolumeSerialNumber y FileId coincidan con el backup."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             file_path = pathlib.Path(tmpdir) / "fid_verify.txt"
             file_path.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1631,7 +1643,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_apply_y_verify_rechazan_discrepancia_de_owner_group_en_metadata_vs_bytes(self) -> None:
         """apply y verify rechazan fail-closed si backup.owner_sid o group_sid no coincide con los bytes PRE."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             file_path = pathlib.Path(tmpdir) / "owner_drift.txt"
             file_path.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1670,7 +1682,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_restore_rechaza_dacl_ausente_o_null(self) -> None:
         """restore_security_descriptor_by_handle rechaza fail-closed descriptors PRE con DACL ausente o NULL."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             file_path = pathlib.Path(tmpdir) / "dacl_null_test.txt"
             file_path.write_text("data")
             evidences = probe_node_evidence(tmpdir)
@@ -1735,7 +1747,7 @@ class TestTargetDaclOraclesAndMutations:
         """
         import sky_claw.local.runtime_vault.target_dacl as target_dacl
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             file_path = pathlib.Path(tmpdir) / "toctou_restore.txt"
             file_path.write_text("data")
             link_path = pathlib.Path(tmpdir) / "toctou_restore_externo.txt"
@@ -1778,7 +1790,7 @@ class TestTargetDaclOraclesAndMutations:
         (el inventario rechaza FileId duplicados por diseño, igual que el
         planner), de modo que lo único bajo prueba es la barrera del restore.
         """
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             raiz = pathlib.Path(tmpdir)
             datos = raiz / "datos"
             datos.mkdir()
@@ -1813,7 +1825,7 @@ class TestTargetDaclOraclesAndMutations:
         """
         import sky_claw.local.runtime_vault.target_dacl as target_dacl
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             sub = pathlib.Path(tmpdir) / "sub"
             sub.mkdir()
             (sub / "dato.txt").write_text("x")
@@ -1836,7 +1848,7 @@ class TestTargetDaclOraclesAndMutations:
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
     def test_reparse_point_rechazado_fail_closed(self) -> None:
         """Si un nodo es un reparse point / symlink (ReparseTag != 0), apply_target_dacl_by_handle rechaza fail-closed."""
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=_temp_ntfs_verificado()) as tmpdir:
             test_file = pathlib.Path(tmpdir) / "reparse_test.txt"
             test_file.write_text("data")
             evidences = probe_node_evidence(tmpdir)
