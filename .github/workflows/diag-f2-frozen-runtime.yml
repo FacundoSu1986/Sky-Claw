@@ -1,0 +1,89 @@
+name: Diagnóstico F2 — #1056 sobre NTFS/ReFS medido por job
+
+# MAIN RECOVERY F2, línea A. Desechable: sólo corre en la rama de la sesión de diagnóstico. Hace checkout de los SHAs
+# EXACTOS (baseline main y candidato #1056) en carpetas separadas, sin modificar ninguno, mide el filesystem efectivo de
+# cada carril EN LA MISMA VM y corre los tests prioritarios de Frozen Runtime + Telegram GM HITL.
+on:
+  push:
+    branches: [ccr-56ab6dff-yo01gv]
+    paths:
+      - ".github/workflows/diag-f2-frozen-runtime.yml"
+
+permissions:
+  contents: read
+
+env:
+  SHA_BASE: 923e9e215ebbd920e997771d85b7d6cfa2b8e54d
+  SHA_CAND: 696a0c4d14a8b471fec4b764d47d25b0dadb3ee6
+  PYTHONUTF8: "1"
+
+jobs:
+  validar:
+    name: "F2 ${{ matrix.replica }} / py${{ matrix.python-version }}"
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+        replica: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: diag
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_BASE }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_CAND }}
+          path: cand
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Verificar SHAs exactos e instalar dependencias
+        run: |
+          $b = git -C base rev-parse HEAD; $c = git -C cand rev-parse HEAD
+          "SHA|base|$b"; "SHA|cand|$c"
+          if ($b -ne $env:SHA_BASE -or $c -ne $env:SHA_CAND) { throw "SHA distinto del autorizado" }
+          python -c "import sys; print('PYVER|' + sys.version)"
+          pip install -q -e "./cand[dev]"
+      - name: Volúmenes de la VM
+        run: |
+          Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter, FileSystemLabel, FileSystem, DriveType | Format-Table -AutoSize | Out-String -Width 200
+          "RUNNER_TEMP=$env:RUNNER_TEMP"; "TEMP=$env:TEMP"
+      - name: "L1 baseline main en el workspace"
+        continue-on-error: true
+        working-directory: base
+        run: |
+          $bt = Join-Path (Get-Location) ".pytest-tmp-f2"
+          python ..\diag\.github\diag\fs_of.py L1 (Get-Location).Path $bt
+          python -c "import sky_claw, os; print('IMPORT|L1|' + os.path.dirname(sky_claw.__file__))"
+          $t = @(Get-ChildItem tests\test_frozen_runtime_*.py | ForEach-Object { "tests\" + $_.Name }) + "tests\test_telegram_golden_master_hitl.py"
+          python -m pytest -p no:cacheprovider -q -rA --basetemp=$bt @t 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\L1.txt"
+          "L1_EXIT|$LASTEXITCODE"
+      - name: "L2 candidato #1056 en el workspace"
+        continue-on-error: true
+        working-directory: cand
+        run: |
+          $bt = Join-Path (Get-Location) ".pytest-tmp-f2"
+          python ..\diag\.github\diag\fs_of.py L2 (Get-Location).Path $bt
+          python -c "import sky_claw, os; print('IMPORT|L2|' + os.path.dirname(sky_claw.__file__))"
+          $t = @(Get-ChildItem tests\test_frozen_runtime_*.py | ForEach-Object { "tests\" + $_.Name }) + "tests\test_telegram_golden_master_hitl.py"
+          python -m pytest -p no:cacheprovider -q -rA --basetemp=$bt @t 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\L2.txt"
+          "L2_EXIT|$LASTEXITCODE"
+      - name: "L3 candidato #1056 en la raíz temporal del perfil (%TEMP%)"
+        continue-on-error: true
+        working-directory: cand
+        run: |
+          $bt = Join-Path ([System.IO.Path]::GetTempPath()) "skyclaw-f2-cand"
+          python ..\diag\.github\diag\fs_of.py L3 (Get-Location).Path $bt
+          python -c "import sky_claw, os; print('IMPORT|L3|' + os.path.dirname(sky_claw.__file__))"
+          $t = @(Get-ChildItem tests\test_frozen_runtime_*.py | ForEach-Object { "tests\" + $_.Name }) + "tests\test_telegram_golden_master_hitl.py"
+          python -m pytest -p no:cacheprovider -q -rA --basetemp=$bt @t 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\L3.txt"
+          "L3_EXIT|$LASTEXITCODE"
