@@ -103,8 +103,33 @@ def _directorio_de_declaracion() -> pathlib.Path:
     return SystemPaths.cutover_declaration_dir()
 
 
+_DOMINIO_HUELLA = b"sky-claw/d01-declaracion/v2\0"
+
+
 def _huella(raiz: pathlib.Path) -> str:
-    return hashlib.sha256(os.path.normcase(str(raiz)).encode("utf-8")).hexdigest()
+    """Nombre del archivo de declaración de *raiz*: la ruta EXACTA, sin ``normcase``.
+
+    En Windows ``normcase`` pasa a minúsculas, y en un directorio NTFS sensible a
+    mayúsculas ``Foo`` y ``foo`` son raíces distintas: con ``normcase`` comparten
+    archivo y declarar una reemplaza a la otra (rig D-01, R2c). Dos grafías de la
+    MISMA raíz dan dos archivos; la deduplicación por identidad física
+    (``SystemPaths.legacy_staging_roots_declaradas``) las une al inventariar.
+    ``surrogateescape``: una ruta POSIX con bytes no UTF-8 se identifica por sus bytes.
+
+    El prefijo de dominio separa este espacio de nombres del legado: sin él, el
+    nombre legado de ``Foo`` (huella de ``foo`` en minúsculas) sería el nombre
+    nuevo de ``foo``, y declarar ``foo`` reemplazaría la declaración de ``Foo``.
+    """
+    return hashlib.sha256(_DOMINIO_HUELLA + str(raiz).encode("utf-8", errors="surrogateescape")).hexdigest()
+
+
+def _huella_legada(raiz: pathlib.Path) -> str:
+    """Nombre con ``normcase`` que escribió la primera versión de D-01 (ffcaafc2).
+
+    Sólo se ACEPTA al leer, para que una declaración ya hecha no bloquee el
+    arranque; nunca se escribe.
+    """
+    return hashlib.sha256(os.path.normcase(str(raiz)).encode("utf-8", errors="surrogateescape")).hexdigest()
 
 
 def _leer_archivo(archivo: pathlib.Path) -> pathlib.Path:
@@ -123,7 +148,7 @@ def _leer_archivo(archivo: pathlib.Path) -> pathlib.Path:
     raiz = pathlib.Path(texto)
     if not raiz.is_absolute():
         raise DeclaracionInvalidaError(f"{archivo}: ruta no absoluta {texto!r}")
-    if archivo.name != f"{_huella(raiz)}.json":
+    if archivo.name not in {f"{_huella(raiz)}.json", f"{_huella_legada(raiz)}.json"}:
         raise DeclaracionInvalidaError(f"{archivo}: el nombre no corresponde a la raíz {texto!r}")
     return raiz
 
