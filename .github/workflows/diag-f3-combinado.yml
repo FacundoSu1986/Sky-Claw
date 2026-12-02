@@ -1,0 +1,159 @@
+name: Diagnóstico F3 — árbol combinado con filesystem medido por job
+
+# MAIN RECOVERY F3. Desechable: sólo corre en la rama de la sesión de diagnóstico. Hace checkout del SHA EXACTO del árbol
+# combinado (main + #1058 + #1056, rama validacion/f3-integracion) y de main, sin modificarlos, y mide el filesystem
+# efectivo (cwd, basetemp, %TEMP%) EN CADA JOB.
+# - suite: la suite COMPLETA repartida con el mismo particionador que ci.yml (scripts.ci_particion, 6 shards × py).
+# - verificar: completitud de la partición (cada test en exactamente un shard), como el job `test` de ci.yml.
+# - familias: Frozen Runtime + Telegram GM HITL + censo de Runtime Vault, baseline main vs combinado en la MISMA VM.
+on:
+  push:
+    branches: [ccr-56ab6dff-yo01gv]
+    paths:
+      - ".github/workflows/diag-f3-combinado.yml"
+
+permissions:
+  contents: read
+
+env:
+  SHA_BASE: 923e9e215ebbd920e997771d85b7d6cfa2b8e54d
+  SHA_COMB: 39df468993ce03b3e5a9dafeced8bb8ebf70b357
+  PYTHONUTF8: "1"
+
+jobs:
+  suite:
+    name: "F3 suite ${{ matrix.shard }}/6 / py${{ matrix.python-version }}"
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: diag
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_COMB }}
+          path: comb
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Verificar SHA e instalar
+        working-directory: comb
+        run: |
+          $c = git rev-parse HEAD; "SHA|comb|$c"
+          if ($c -ne $env:SHA_COMB) { throw "SHA distinto del autorizado" }
+          python -c "import sys; print('PYVER|' + sys.version)"
+          pip install -q -e ".[dev]"
+      - name: "COMB suite completa (shard)"
+        continue-on-error: true
+        working-directory: comb
+        env:
+          SKYCLAW_SHARD: ${{ matrix.shard }}/6
+          SKYCLAW_SHARD_MANIFEST: shard-out/shard-manifest.json
+        run: |
+          New-Item -ItemType Directory -Force shard-out | Out-Null
+          $bt = Join-Path (Get-Location) ".pytest-tmp"
+          python ..\diag\.github\diag\fs_of.py COMB (Get-Location).Path $bt ([System.IO.Path]::GetTempPath())
+          python -c "import sky_claw, os; print('IMPORT|COMB|' + os.path.dirname(sky_claw.__file__))"
+          python -m pytest -p scripts.ci_particion -p no:cacheprovider -q -rA tests/ 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\COMB.txt"
+          "COMB_EXIT|$LASTEXITCODE"
+      - name: Subir manifiesto del shard
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: f3-shard-py${{ matrix.python-version }}-${{ matrix.shard }}
+          path: comb/shard-out/
+          retention-days: 3
+          overwrite: true
+
+  verificar:
+    name: "F3 completitud de la partición / py${{ matrix.python-version }}"
+    needs: [suite]
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_COMB }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Instalar
+        run: pip install -q -e ".[dev]"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: f3-shard-py${{ matrix.python-version }}-*
+          path: shards
+      - name: Verificar que cada test corrió en exactamente un shard
+        shell: bash
+        run: python -m scripts.ci_particion verificar shards --total 6
+
+  familias:
+    name: "F3 familias ${{ matrix.replica }} / py${{ matrix.python-version }}"
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+        replica: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: diag
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_BASE }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_COMB }}
+          path: comb
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Verificar SHAs e instalar
+        run: |
+          $b = git -C base rev-parse HEAD; $c = git -C comb rev-parse HEAD
+          "SHA|base|$b"; "SHA|comb|$c"
+          if ($b -ne $env:SHA_BASE -or $c -ne $env:SHA_COMB) { throw "SHA distinto del autorizado" }
+          python -c "import sys; print('PYVER|' + sys.version)"
+          pip install -q -e "./comb[dev]"
+      - name: "BASE (main) — familias"
+        continue-on-error: true
+        working-directory: base
+        run: |
+          $bt = Join-Path (Get-Location) ".pytest-tmp"
+          python ..\diag\.github\diag\fs_of.py BASE (Get-Location).Path $bt ([System.IO.Path]::GetTempPath())
+          python -c "import sky_claw, os; print('IMPORT|BASE|' + os.path.dirname(sky_claw.__file__))"
+          $t = @(Get-ChildItem tests\test_frozen_runtime_*.py | ForEach-Object { "tests\" + $_.Name }) + @("tests\test_telegram_golden_master_hitl.py", "tests\test_runtime_vault_protection.py", "tests\test_runtime_vault_node_evidence.py", "tests\test_runtime_vault_target_dacl.py", "tests\test_runtime_vault_mutation_executor.py", "tests\test_runtime_vault_s4c_windows_rig.py", "tests\test_runtime_vault_s4d_windows_rig.py")
+          python -m pytest -p no:cacheprovider -q -rA @t 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\BASE.txt"
+          "BASE_EXIT|$LASTEXITCODE"
+      - name: "COMB (main + #1058 + #1056) — familias + ancla"
+        continue-on-error: true
+        working-directory: comb
+        run: |
+          $bt = Join-Path (Get-Location) ".pytest-tmp"
+          python ..\diag\.github\diag\fs_of.py COMB (Get-Location).Path $bt ([System.IO.Path]::GetTempPath())
+          python -c "import sky_claw, os; print('IMPORT|COMB|' + os.path.dirname(sky_claw.__file__))"
+          $t = @(Get-ChildItem tests\test_frozen_runtime_*.py | ForEach-Object { "tests\" + $_.Name }) + @("tests\test_telegram_golden_master_hitl.py", "tests\test_runtime_vault_protection.py", "tests\test_runtime_vault_node_evidence.py", "tests\test_runtime_vault_target_dacl.py", "tests\test_runtime_vault_mutation_executor.py", "tests\test_runtime_vault_s4c_windows_rig.py", "tests\test_runtime_vault_s4d_windows_rig.py", "tests\test_runtime_vault_raiz_ntfs_invariant.py")
+          python -m pytest -p no:cacheprovider -q -rA @t 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\COMB.txt"
+          "COMB_EXIT|$LASTEXITCODE"
