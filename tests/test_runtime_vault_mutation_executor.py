@@ -79,6 +79,7 @@ from sky_claw.local.runtime_vault.target_dacl import (
     FILE_TARGET_MASK_OWNER_RIGHTS,
     TargetDaclVerificationResult,
 )
+from tests._raiz_ntfs import exigir_raiz_ntfs
 
 _OPERATION_ID = "3f6b0be2-1c2a-4d3e-8f4a-9b7c6d5e4f3a"
 _OTRA_OPERATION_ID = "7a1c9e55-4b2d-4f60-9c31-2d8e5f6a7b90"
@@ -1632,8 +1633,10 @@ class TestRigRealSobreArbolDescartable:
     """
 
     def _arbol(self, tmp_path: pathlib.Path) -> pathlib.Path:
+        exigir_raiz_ntfs(pathlib.Path(tempfile.gettempdir()))
         base = pathlib.Path(tempfile.gettempdir()) / f"SkyClaw-S4B-RIG-{uuid.uuid4().hex}"
         (base / "Data" / "Scripts").mkdir(parents=True)
+        exigir_raiz_ntfs(base)
         (base / "Data" / "Skyrim.esm").write_bytes(b"esm-descartable-s4b")
         (base / "Data" / "quest.esp").write_bytes(b"esp-descartable-s4b")
         (base / "Data" / "Scripts" / "deep.pex").write_bytes(b"pex-descartable-s4b")
