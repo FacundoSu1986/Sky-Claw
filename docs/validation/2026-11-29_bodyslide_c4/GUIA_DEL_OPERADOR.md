@@ -50,22 +50,18 @@ powershell -NoProfile -Command "(Get-ChildItem 'G:\SkyClaw_Rigs\BodySlide_Rig\sk
 
 ### 0.3 — MO2 2.5.2 portable
 
-No hay instalador de MO2 en el rig: se copian **solo los binarios** del MO2 del R0, sin su
-`gamePath`, sin sus perfiles y sin sus mods.
+El rig ya trae el MO2 portable armado: binarios 2.5.2, `portable.txt`, `ModOrganizer.ini` con
+`gamePath` al Skyrim del paso 0.2 y el perfil **`C4`** creado (verificado: la barra inferior dice
+`Skyrim Special Edition - Portable - C4`).
+
+Si hubiera que rearmarlo de cero, se copian **solo los binarios** del MO2 del R0, sin su
+`gamePath`, sin sus perfiles y sin sus mods:
 
 ```bat
-robocopy G:\SkyClaw_R0_Rig_G\mo2 G:\SkyClaw_Rigs\BodySlide_Rig\mo2 /E /XD mods profiles overwrite downloads logs crashDumps webcache /XF ModOrganizer.ini
+robocopy G:\SkyClaw_R0_Rig_G\mo2 G:\SkyClaw_Rigs\BodySlide_Rig\mo2 /E /XD mods profiles overwrite downloads logs crashDumps webcache tools_dyndolod /XF ModOrganizer.ini
 ```
 
-Abrí `G:\SkyClaw_Rigs\BodySlide_Rig\mo2\ModOrganizer.exe`. Como no hay `ModOrganizer.ini`, MO2
-pide instancia/juego:
-
-- Elegí **Browse / Examinar** y apuntá a `G:\SkyClaw_Rigs\BodySlide_Rig\skyrim` (la raíz, la que
-  tiene `SkyrimSE.exe` y `Data`).
-- **No** aceptes la instalación real de Skyrim si aparece sugerida.
-- Creá el perfil **`C4`** y dejala seleccionada.
-
-Verificá que el MO2 nuevo no sepa nada del R0:
+Verificá que el MO2 del rig no sepa nada del R0:
 
 ```bat
 findstr /i "gamePath" G:\SkyClaw_Rigs\BodySlide_Rig\mo2\ModOrganizer.ini
@@ -73,7 +69,8 @@ findstr /i "SkyClaw_R0_Rig_G" G:\SkyClaw_Rigs\BodySlide_Rig\mo2\ModOrganizer.ini
 ```
 
 La primera línea tiene que mostrar `...\BodySlide_Rig\skyrim`; la segunda **no** debe encontrar
-nada (exit 1).
+nada (exit 1). Si abrís MO2 y no dice `Portable - C4`, no sigas: corregí el perfil o el `gamePath`
+antes de la primera captura, y no aceptes la instalación real de Skyrim si la sugiere.
 
 ### 0.4 — BodySlide and Outfit Studio (P-5)
 
@@ -119,12 +116,14 @@ Anotá **grupo exacto**, origen y licencia. El grupo se valida en 0.8: si no apa
 
 Con MO2 cerrado:
 
+Ya está creado y habilitado al final del orden de carga. Verificá:
+
 ```bat
-mkdir "G:\SkyClaw_Rigs\BodySlide_Rig\mo2\mods\Sky-Claw BodySlide Scratch"
+type G:\SkyClaw_Rigs\BodySlide_Rig\mo2\profiles\C4\modlist.txt | findstr /i "Sky-Claw BodySlide Scratch"
 ```
 
-Abrí MO2, buscalo al final de la lista y habilitalo. Verificá que sea la última línea de
-`mo2\profiles\C4\modlist.txt` y que empiece con `+`.
+Tiene que salir `+Sky-Claw BodySlide Scratch` como última línea. Si falta, creá la carpeta con MO2
+cerrado y habilitala en la GUI.
 
 ### 0.7 — Respaldo base
 

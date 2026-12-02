@@ -101,9 +101,11 @@ con un perfil nuevo `C4` y `gamePath` apuntando al Skyrim del paso 2”.
 P-5 prohíbe: compartir `gamePath` y estado con el rig de R0.
 
 **Corrección aplicada.** Comando `robocopy` que copia **solo los binarios** de MO2 (excluye
-`mods profiles overwrite downloads logs crashDumps webcache` y `ModOrganizer.ini`), creación de
-instancia nueva eligiendo a mano `G:\SkyClaw_Rigs\BodySlide_Rig\skyrim`, y **dos verificaciones**:
-`gamePath` nuevo y ausencia de cualquier ruta del R0 en el ini.
+`mods profiles overwrite downloads logs crashDumps webcache tools_dyndolod` y
+`ModOrganizer.ini`) y quita los plugins `mo2aibridge`/`skyclaw_bridge`, instancia nueva con
+`gamePath` verificado y perfil `C4` (en este rig quedó pre-sembrada y comprobada por el título
+`Skyrim Special Edition - Portable - C4`), más **dos verificaciones**: `gamePath` nuevo y ausencia
+de cualquier ruta del R0 en el ini.
 
 ### B-4 🔴 P-5: el artefacto no tiene procedencia registrada
 
