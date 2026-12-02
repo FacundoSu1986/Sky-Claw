@@ -155,6 +155,13 @@ def crear_raiz_ntfs_propia(*, base: pathlib.Path | None = None, medir: Medidor =
     return raiz
 
 
+def crear_directorio_de_test(raiz_de_sesion: pathlib.Path, *, medir: Medidor = medir_volumen) -> pathlib.Path:
+    """Directorio propio de un test dentro de la raíz NTFS de la sesión, medido al crearlo (no se borra acá)."""
+    directorio = pathlib.Path(tempfile.mkdtemp(prefix="t-", dir=raiz_de_sesion))
+    exigir_raiz_ntfs(directorio, medir=medir)
+    return directorio
+
+
 def limpiar_raiz_propia(raiz: pathlib.Path, *, base: pathlib.Path) -> None:
     """Borra ``raiz`` sólo si es una raíz propia directamente bajo ``base``; nunca atraviesa enlaces."""
     from sky_claw.app.security.links import rmtree_link_aware

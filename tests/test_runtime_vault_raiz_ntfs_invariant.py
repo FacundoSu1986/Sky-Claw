@@ -33,6 +33,7 @@ from tests._raiz_ntfs import (
     RaizTemporalNoAdmitidaError,
     VolumenMedido,
     admitir,
+    crear_directorio_de_test,
     crear_raiz_ntfs_propia,
     exigir_raiz_ntfs,
     limpiar_raiz_propia,
@@ -290,6 +291,50 @@ def test_la_raiz_propia_se_crea_bajo_la_base_y_se_reverifica_despues_de_crearla(
     assert not raiz.exists()
 
 
+def test_el_directorio_de_test_se_crea_dentro_de_la_raiz_de_sesion_y_se_mide(tmp_path: pathlib.Path) -> None:
+    # Arrange
+    medidas: list[str] = []
+
+    def medir(ruta: pathlib.Path) -> VolumenMedido:
+        medidas.append(str(ruta))
+        return _vol("NTFS", True, DRIVE_FIXED)
+
+    # Act
+    directorio = crear_directorio_de_test(tmp_path, medir=medir)
+    # Assert
+    assert directorio.parent == tmp_path
+    assert medidas == [str(directorio)]
+
+
+def test_el_directorio_de_test_falla_si_cae_fuera_de_ntfs(tmp_path: pathlib.Path) -> None:
+    # Arrange / Act / Assert
+    with pytest.raises(RaizTemporalNoAdmitidaError):
+        crear_directorio_de_test(tmp_path, medir=lambda _ruta: _vol("ReFS", True, DRIVE_FIXED))
+
+
+def test_la_limpieza_vive_en_un_finalizador_de_sesion_no_en_el_fixture_por_test() -> None:
+    # Arrange: un test puede parchear os.unlink/os.rmdir y el monkeypatch se deshace DESPUÉS de los fixtures pedidos
+    # por el test (regresión real: ERROR at teardown de test_gp_t20_monkeypatch_python_mutators en la ronda 1).
+    arbol = ast.parse((_TESTS / "conftest.py").read_text(encoding="utf-8"))
+    fixtures = {n.name: n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)}
+    por_test = fixtures["tmp_path_ntfs"]
+    de_sesion = fixtures["_raiz_ntfs_de_sesion"]
+    # Act
+    limpia_por_test = _llama_a(por_test, frozenset({"limpiar_raiz_propia", "rmtree_link_aware", "rmtree"}))
+    limpia_en_sesion = _llama_a(de_sesion, frozenset({"limpiar_raiz_propia"}))
+    alcance = [
+        k.value.value
+        for d in de_sesion.decorator_list
+        if isinstance(d, ast.Call)
+        for k in d.keywords
+        if k.arg == "scope" and isinstance(k.value, ast.Constant)
+    ]
+    # Assert
+    assert not limpia_por_test
+    assert limpia_en_sesion
+    assert alcance == ["session"]
+
+
 def test_si_la_raiz_creada_cae_en_otro_volumen_se_borra_y_falla(tmp_path: pathlib.Path) -> None:
     # Arrange
     def medir(ruta: pathlib.Path) -> VolumenMedido:
@@ -339,8 +384,8 @@ def test_tmp_path_ntfs_entrega_una_raiz_propia_ntfs_admitida(tmp_path_ntfs: path
     assert medicion.filesystem == "NTFS"
     assert medicion.persistent_acls is True
     assert medicion.drive_type == DRIVE_FIXED
-    assert tmp_path_ntfs.name.startswith(PREFIJO_RAIZ_PROPIA)
-    assert tmp_path_ntfs.parent == pathlib.Path(tempfile.gettempdir()).resolve()
+    assert tmp_path_ntfs.parent.name.startswith(PREFIJO_RAIZ_PROPIA)
+    assert tmp_path_ntfs.parent.parent == pathlib.Path(tempfile.gettempdir()).resolve()
 
 
 @_SOLO_WINDOWS
