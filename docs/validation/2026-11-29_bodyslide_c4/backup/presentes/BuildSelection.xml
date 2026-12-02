@@ -1,0 +1,4 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<BuildSelection>
+    <OutputChoice path="meshes\actors\character\character assets\femalebody" choice="CBBE Body"/>
+</BuildSelection>

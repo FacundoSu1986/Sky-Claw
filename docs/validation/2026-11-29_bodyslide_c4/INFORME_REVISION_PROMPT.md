@@ -385,3 +385,18 @@ HostUrl=https://codeload.github.com/ousnius/BodySlide-and-Outfit-Studio/zip/refs
 Conclusión: **cuatro archivos van con el ejecutable; las mallas van al data path o al `-t`.**
 La tilde de MO2 solo puede tocar lo segundo. Cualquier lectura de H1/H3 que ignore esa separación
 va a confundir “no cambió” con “no se probó”.
+
+## Addendum 2026-12-02 — el sondeo se ejecutó
+
+Se corrieron las seis celdas con el runner `moshortcut` (ver `RESULTADOS_C4.md`). Dos correcciones
+a este informe:
+
+- **E-9 estaba al revés:** cuando `Log_BS.txt` falta (todas las corridas), se crea en el
+  overwrite o en el scratch, no en el mod. La matriz original del preregistro acertaba; la
+  corrección v2 introdujo esa expectativa equivocada.
+- **“Presente” implica write-through:** los archivos que ya existen en un mod se escriben **en ese
+  mod**; solo los nuevos van al overwrite o al scratch forzado. H1 y H2 se cumplen, pero D3 no
+  protege los archivos existentes.
+
+Además, el arnés necesita `GameDataPath` con barra final: sin ella, los builds sin `-t` escriben en
+`skyrim\Datameshes` (concatenación `Data` + `meshes\...`).

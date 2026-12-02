@@ -1,0 +1,18 @@
+﻿<BodySlideConfig>
+    <BuildMorphs>false</BuildMorphs>
+    <RegexFilterOutfits>false</RegexFilterOutfits>
+    <BodySlideFrame width="1040" height="840" previewVisible="false" previewPoppedOut="false" maximized="false"></BodySlideFrame>
+    <PreviewFrame></PreviewFrame>
+    <ForceBodyNormals>false</ForceBodyNormals>
+    <Favorites>
+        <SkyrimSpecialEdition>
+            <Outfits></Outfits>
+            <Presets></Presets>
+        </SkyrimSpecialEdition>
+    </Favorites>
+    <SelectedOutfit>CBBE Body</SelectedOutfit>
+    <SelectedPreset></SelectedPreset>
+    <LastPresetFilter></LastPresetFilter>
+    <LastGroupFilter></LastGroupFilter>
+    <LastOutfitFilter></LastOutfitFilter>
+</BodySlideConfig>
