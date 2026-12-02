@@ -1,0 +1,73 @@
+name: Diagnóstico F2 — RED/GREEN del rig NTFS de Runtime Vault
+
+# MAIN RECOVERY F2, línea B. Desechable: sólo corre en la rama de la sesión de diagnóstico. En CADA VM mide el
+# filesystem del workspace, del basetemp y de %TEMP% y corre los módulos del censo de Runtime Vault con el baseline de
+# main (RED esperado si D: es ReFS) y con el candidato fix/runtime-vault-rig-ntfs (GREEN esperado en ambos volúmenes).
+on:
+  push:
+    branches: [ccr-56ab6dff-yo01gv]
+    paths:
+      - ".github/workflows/diag-f2-rv-rig.yml"
+
+permissions:
+  contents: read
+
+env:
+  SHA_BASE: 923e9e215ebbd920e997771d85b7d6cfa2b8e54d
+  SHA_CAND: f1863f27b67caf5c5cd0e63bd9acd86c99592e7d
+  PYTHONUTF8: "1"
+
+jobs:
+  validar:
+    name: "RV rig ${{ matrix.replica }} / py${{ matrix.python-version }}"
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+        replica: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: diag
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_BASE }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA_CAND }}
+          path: cand
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Verificar SHAs exactos e instalar dependencias
+        run: |
+          $b = git -C base rev-parse HEAD; $c = git -C cand rev-parse HEAD
+          "SHA|base|$b"; "SHA|cand|$c"
+          if ($b -ne $env:SHA_BASE -or $c -ne $env:SHA_CAND) { throw "SHA distinto del autorizado" }
+          python -c "import sys; print('PYVER|' + sys.version)"
+          pip install -q -e "./cand[dev]"
+      - name: "BASE (main) — módulos del censo de Runtime Vault"
+        continue-on-error: true
+        working-directory: base
+        run: |
+          $bt = Join-Path (Get-Location) ".pytest-tmp"
+          python ..\diag\.github\diag\fs_of.py BASE (Get-Location).Path $bt ([System.IO.Path]::GetTempPath())
+          python -c "import sky_claw, os; print('IMPORT|BASE|' + os.path.dirname(sky_claw.__file__))"
+          python -m pytest -p no:cacheprovider -q -rA tests\test_runtime_vault_protection.py tests\test_runtime_vault_node_evidence.py tests\test_runtime_vault_target_dacl.py tests\test_runtime_vault_mutation_executor.py tests\test_runtime_vault_s4c_windows_rig.py tests\test_runtime_vault_s4d_windows_rig.py 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\BASE.txt"
+          "BASE_EXIT|$LASTEXITCODE"
+      - name: "CAND (fix/runtime-vault-rig-ntfs) — censo + ancla + oráculo real"
+        continue-on-error: true
+        working-directory: cand
+        run: |
+          $bt = Join-Path (Get-Location) ".pytest-tmp"
+          python ..\diag\.github\diag\fs_of.py CAND (Get-Location).Path $bt ([System.IO.Path]::GetTempPath())
+          python -c "import sky_claw, os; print('IMPORT|CAND|' + os.path.dirname(sky_claw.__file__))"
+          python -m pytest -p no:cacheprovider -q -rA tests\test_runtime_vault_raiz_ntfs_invariant.py tests\test_runtime_vault_protection.py tests\test_runtime_vault_node_evidence.py tests\test_runtime_vault_target_dacl.py tests\test_runtime_vault_mutation_executor.py tests\test_runtime_vault_s4c_windows_rig.py tests\test_runtime_vault_s4d_windows_rig.py tests\test_project_config.py tests\test_borrado_recursivo.py 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\CAND.txt"
+          "CAND_EXIT|$LASTEXITCODE"
