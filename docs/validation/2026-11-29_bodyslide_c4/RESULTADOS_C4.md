@@ -18,10 +18,10 @@
 
 | Corrida | Archivos en el mod | Overwrite | `-t` | Archivos de app observados | Mallas | CBBE |
 |---|---|---|---|---|---|---|
-| C4-1 | presentes | normal | sí | `overwrite: Log_BS.txt creado` | staging 21; overwrite 0; scratch 0 | sin cambios |
-| C4-2 | presentes | forzado al scratch | sí | `scratch: Log_BS.txt creado` | staging 21; overwrite 0; scratch 0 | sin cambios |
-| C4-3 | ausentes | normal | sí | `overwrite: BodySlide.xml, BuildSelection.xml, Log_BS.txt creados` | staging 21 | sin cambios |
-| C4-4 | ausentes | forzado al scratch | sí | `scratch: BodySlide.xml, BuildSelection.xml, Log_BS.txt creados` | staging 21 | sin cambios |
+| C4-1 | presentes | normal | sí | `overwrite: Log_BS.txt creado` | staging 21; overwrite 0; scratch 0 | sin inventario (no verificado) |
+| C4-2 | presentes | forzado al scratch | sí | `scratch: Log_BS.txt creado` | staging 21; overwrite 0; scratch 0 | sin inventario (no verificado) |
+| C4-3 | ausentes | normal | sí | `overwrite: BodySlide.xml, BuildSelection.xml, Log_BS.txt creados` | staging 21 | sin inventario (no verificado) |
+| C4-4 | ausentes | forzado al scratch | sí | `scratch: BodySlide.xml, BuildSelection.xml, Log_BS.txt creados` | staging 21 | sin inventario (no verificado) |
 | C4-5 | presentes | normal | **no** | `mod_bodyslide: BuildSelection.xml modificado`; `overwrite: Log_BS.txt + 7 .tri` | overwrite 7; staging 0 | **4 NIF modificados en el mod CBBE** (solo informe del operador) |
 | C4-6 | presentes | forzado al scratch | **no** | `mod_bodyslide: BuildSelection.xml modificado`; `scratch: Log_BS.txt + 7 .tri` | scratch 7; staging 0 | sin inventario en el JSON (ver «Límites de la evidencia») |
 
@@ -46,7 +46,7 @@ Las seis corridas registran `Executable directory: G:\SkyClaw_Rigs\BodySlide_Rig
    scratch forzado. D3 no puede asumir que el scratch protege los archivos existentes; D4 debe
    sembrar/restaurar **el mod ganador**, no solo el overwrite.
 2. **`-t` no es opcional para el sondeo.** Sin `-t`, las mallas existentes se escriben en el mod
-   `CBBE` (C4-5). Con `-t`, todo va al staging (C4-1..C4-4). Si el objetivo es no tocar mods, `-t`
+   `CBBE` (C4-5). Con `-t`, las mallas nuevas van al staging y ninguna aparece en overwrite ni scratch (C4-1..C4-4); que el mod `CBBE` no cambió no se verificó (ver «Límites de la evidencia»). Si el objetivo es no tocar mods, `-t`
    tiene que estar en todas las corridas.
 3. **`Config.xml` necesita barra final en `GameDataPath`.** Con `G:\...\skyrim\Data` (sin `\`),
    BodySlide concatena `Data` + `meshes\...` y escribe en `G:\...\skyrim\Datameshes`. Pasó en la
