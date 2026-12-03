@@ -1331,6 +1331,78 @@ async def adquirir_lease_definitiva(
     raise cancelacion
 
 
+async def _latido_de_lease(
+    lock_manager: Any,
+    resource_id: str,
+    agent_id: str,
+    *,
+    ttl: float,
+    acquired_at: float,
+    renew_divisor: float,
+) -> None:
+    """Renueva la lease a ``TTL/renew_divisor`` hasta que la cancelen o se pierda."""
+    intervalo = max(ttl / renew_divisor, _MIN_HEARTBEAT_INTERVAL_SECONDS)
+    while True:
+        await asyncio.sleep(intervalo)
+        try:
+            renovada = await lock_manager.renew_lock(resource_id, agent_id, ttl=ttl, acquired_at=acquired_at)
+        except Exception:
+            # ``renew_lock`` ya traga la familia sqlite3.Error; esto es la última red ante otra
+            # excepción (la conexión cerrándose a mitad del shutdown): se degrada a lease perdida.
+            logger.critical("El latido de la lease '%s' falló al renovar", resource_id, exc_info=True)
+            renovada = False
+        if not renovada:
+            logger.critical(
+                "Lease '%s' PERDIDA con la mutación en vuelo: otro proceso pudo reclamar el recurso.",
+                resource_id,
+                extra={"resource_id": resource_id, "agent_id": agent_id},
+            )
+            return
+
+
+@contextlib.asynccontextmanager
+async def sostener_lease(
+    lock_manager: Any,
+    resource_id: str,
+    agent_id: str,
+    *,
+    ttl: float,
+    acquired_at: float,
+    renew_divisor: float = 3.0,
+) -> AsyncGenerator[None, None]:
+    """Mantiene viva una lease tomada a mano mientras corre el bloque.
+
+    ``acquire_lock`` da TTL FIJO: una mutación que lo excede (un ``rmtree`` de un backup grande en un
+    disco lento) deja la lease vencida y otro proceso reclama el recurso con la primera todavía
+    escribiendo. Es el equivalente de ``SnapshotTransactionLock(auto_renew=True)`` para quien toma la
+    lease con :func:`adquirir_lease_definitiva` y la libera con :func:`liberar_lease_definitiva`.
+
+    Si una renovación falla, se loguea CRÍTICO y el bloque NO se aborta: la mutación ya está en un hilo
+    retenido hasta terminal y no se puede interrumpir sin dejarla a medias. El latido se detiene en el
+    ``finally`` antes de que el llamador libere la lease, y ninguna falla suya escapa del bloque.
+    Ancla: ``tests/test_lease_renovacion_invariant.py`` (censo de quienes toman una lease a mano).
+    """
+    divisor = max(renew_divisor, _MIN_RENEW_DIVISOR)
+    latido = asyncio.create_task(
+        _latido_de_lease(lock_manager, resource_id, agent_id, ttl=ttl, acquired_at=acquired_at, renew_divisor=divisor),
+        name=f"latido-lease-{resource_id}",
+    )
+    try:
+        yield
+    finally:
+        latido.cancel()
+        try:
+            await latido
+        except asyncio.CancelledError:
+            # La cancelación del latido es la nuestra; la del llamador (llegada durante este await) no
+            # se traga.
+            actual = asyncio.current_task()
+            if actual is not None and actual.cancelling():
+                raise
+        except Exception:
+            logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=True)
+
+
 # =============================================================================
 # SNAPSHOT TRANSACTION LOCK (Context Manager)
 # =============================================================================

@@ -53,6 +53,7 @@ from sky_claw.app.db.locks import (
     SnapshotTransactionLock,
     adquirir_lease_definitiva,
     liberar_lease_definitiva,
+    sostener_lease,
 )
 from sky_claw.config import SystemPaths
 from sky_claw.local.tools.grass_cache_runner import (
@@ -92,7 +93,8 @@ GRASS_CACHE_RESOURCE_ID = "grass-cache"
 #: lock que toma para barrer el flag no se confunde con el del ritual en sí.
 _RECONCILE_AGENT_ID = "precache-flag-reconciler"
 #: TTL corto: el lock solo cubre un exists()+unlink(). Si el proceso muere con él
-#: tomado, expira solo (el TTL se auto-recupera; no wedgea el próximo ritual).
+#: tomado, expira solo (no wedgea el próximo ritual); mientras vive, ``sostener_lease``
+#: lo renueva hasta que el borrado termina.
 _RECONCILE_TTL_SECONDS = 30.0
 
 
@@ -151,27 +153,36 @@ async def reconcile_orphan_precache_flag(
         return False
 
     try:
-        # Re-chequeo bajo el lock: entre el primer exists() y la adquisición el
-        # estado pudo cambiar; solo borramos un flag que sigue presente.
-        if not await asyncio.to_thread(flag.exists):
-            return False
-
-        def _unlink() -> bool:
-            try:
-                flag.unlink(missing_ok=True)
-                return True
-            except OSError:
-                logger.warning("No se pudo borrar el PrecacheGrass.txt huérfano en %s", flag, exc_info=True)
+        # La lease vive hasta que el borrado llega a terminal: un unlink bloqueado (antivirus, disco
+        # lento) puede pasar el TTL (tests/test_lease_renovacion_invariant.py).
+        async with sostener_lease(
+            lock_manager,
+            GRASS_CACHE_RESOURCE_ID,
+            _RECONCILE_AGENT_ID,
+            ttl=_RECONCILE_TTL_SECONDS,
+            acquired_at=lease.acquired_at,
+        ):
+            # Re-chequeo bajo el lock: entre el primer exists() y la adquisición el
+            # estado pudo cambiar; solo borramos un flag que sigue presente.
+            if not await asyncio.to_thread(flag.exists):
                 return False
 
-        removed = await asyncio.to_thread(_unlink)
-        if removed:
-            logger.info(
-                "PrecacheGrass.txt huérfano barrido de %s (sin ritual de grass activo): "
-                "evita que el juego arranque en modo precache tras una muerte dura previa.",
-                game_path,
-            )
-        return removed
+            def _unlink() -> bool:
+                try:
+                    flag.unlink(missing_ok=True)
+                    return True
+                except OSError:
+                    logger.warning("No se pudo borrar el PrecacheGrass.txt huérfano en %s", flag, exc_info=True)
+                    return False
+
+            removed = await asyncio.to_thread(_unlink)
+            if removed:
+                logger.info(
+                    "PrecacheGrass.txt huérfano barrido de %s (sin ritual de grass activo): "
+                    "evita que el juego arranque en modo precache tras una muerte dura previa.",
+                    game_path,
+                )
+            return removed
     finally:
         try:
             await liberar_lease_definitiva(
