@@ -690,6 +690,14 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   Pendiente de 2d-2: publicación con `DirectoryRollback(backup_dir=...)`, journal de publicación propio
   (`PUBLISHING_ASIDE`), manifiesto de propiedad, `CONFLICT_BETWEEN_GROUPS`, productor del reconciliador,
   `PUBLISHED` e informe `published_shadowed`. Brief §13.7.
+- **BodySlide PR 2d-2c-2a (2026-12-03, cierre PARCIAL de PR 2 — destino en el staging, dormido):** el
+  runner acepta `staging=` y entonces escribe, confina el argv y siembra `OutputDataPath` sobre
+  `staging.salida`; el worker VFS deriva esa misma ruta con su `mods_dir` y el `run_id` del payload
+  (`bodyslide_staging.salida_de_corrida`, derivación única) y rechaza cualquier otro destino, incluida la
+  carpeta legacy. Ancla: `tests/test_bodyslide_destino_staging.py` (censo de validadores del destino con
+  su receta, censo de la derivación). Pendiente de 2d-2c-2b: el servicio crea, retiene y revalida el
+  staging, arma y publica el mod de salida (`PUBLISHED` como único éxito) e informa `published_shadowed`,
+  detrás de `_CONTENCION_BODYSLIDE_VERIFICADA`. Brief §13.7.
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`
