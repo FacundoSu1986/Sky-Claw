@@ -105,3 +105,21 @@ def test_valores_no_validos_no_agregan_nada(
     monkeypatch.setenv("LOOT_EXE", valor)
 
     assert _raices(tmp_path) == sin_variable
+
+
+def test_una_ruta_irresoluble_no_impide_el_arranque(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex #1070: un symlink en bucle hacía lanzar ``resolve()`` y tumbaba ``start_minimal``."""
+    _limpiar(monkeypatch)
+    sin_variable = _raices(tmp_path)
+    exe = _exe(tmp_path, "LOOT_EXE")
+    monkeypatch.setenv("LOOT_EXE", str(exe))
+    resolver_real = pathlib.Path.resolve
+
+    def resolver(self: pathlib.Path, strict: bool = False) -> pathlib.Path:
+        if self.name == exe.name:
+            raise RuntimeError("Symlink loop from " + str(self))
+        return resolver_real(self, strict=strict)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", resolver)
+
+    assert _raices(tmp_path) == sin_variable

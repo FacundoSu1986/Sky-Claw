@@ -532,11 +532,16 @@ def _carpeta_de_ejecutable_declarado(var: str) -> pathlib.Path | None:
     candidata = pathlib.Path(valor)
     if not candidata.is_absolute():
         return None
-    resuelta = candidata.resolve(strict=False)
-    carpeta = resuelta.parent
-    if carpeta == pathlib.Path(carpeta.anchor):
+    # Un bucle de symlinks o un error del filesystem no puede impedir el arranque: la ruta queda
+    # sin raíz y la validación propia de la herramienta reporta el problema (Codex #1070).
+    try:
+        resuelta = candidata.resolve(strict=False)
+        carpeta = resuelta.parent
+        if carpeta == pathlib.Path(carpeta.anchor):
+            return None
+        return carpeta if resuelta.is_file() else None
+    except (OSError, RuntimeError):
         return None
-    return carpeta if resuelta.is_file() else None
 
 
 def _construir_raices_sandbox(
