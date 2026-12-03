@@ -159,6 +159,13 @@ DEFAULT_BACKOFF_MAX: float = 5.0
 #: background so the caller is never hung indefinitely.
 DEFAULT_CANCEL_CLEANUP_TIMEOUT_SECONDS: float = 5.0
 
+#: Plazo (segundos) para un ``release_lock`` SIN cancelación del llamador. Un DELETE normal tarda
+#: milisegundos; este techo existe para cuando la base no responde (p.ej. una renovación colgada
+#: retiene el lock del lifecycle y el DELETE espera ese mismo lock). Holgado respecto del
+#: ``busy_timeout`` del lifecycle. Vencido, la liberación queda ``INDETERMINADO`` y supervisada; la
+#: lease expira por TTL. Se lee en tiempo de llamada (no como default de parámetro).
+DEFAULT_RELEASE_TIMEOUT_SECONDS: float = 30.0
+
 
 class EstadoDeCleanupDeLease(StrEnum):
     """Resultado explícito de la compensación/liberación de una lease (#741)."""
@@ -1019,16 +1026,24 @@ async def liberar_lease_definitiva(
     propagar_cancelacion: bool = True,
     fallo_silencioso: bool = False,
     on_estado: Callable[[EstadoDeCleanupDeLease], None] | None = None,
+    release_timeout: float | None = None,
     _usar_kwargs: bool = False,
 ) -> bool:
-    """Libera una lease por su token ``acquired_at`` con espera acotada ante cancelación.
+    """Libera una lease por su token ``acquired_at`` con espera acotada, haya cancelación o no.
 
     Si la tarea llamadora se cancela mientras el DELETE está en vuelo, espera
     hasta ``cleanup_timeout`` segundos para obtener un resultado definitivo. Si
     vence el plazo con la operación aún bloqueada en SQLite, registra estado
     ``INDETERMINADO`` (nunca afirma que la lease fue liberada) y transfiere la
     operación en vuelo a una tarea supervisada antes de propagar ``CancelledError``.
+
+    Sin cancelación, la espera también está acotada por ``release_timeout`` (por defecto
+    :data:`DEFAULT_RELEASE_TIMEOUT_SECONDS`): vencido, mismo camino ``INDETERMINADO`` + supervisión y
+    devuelve ``False``. Sin este techo, un DELETE que espera un lock del lifecycle que no se suelta
+    colgaba al llamador con la lease tomada (review #1063).
     """
+    techo = DEFAULT_RELEASE_TIMEOUT_SECONDS if release_timeout is None else release_timeout
+    limite_sin_cancelacion = time.monotonic() + max(0.0, techo)
     tarea = asyncio.ensure_future(
         _invocar_release_lock(
             lock_manager,
@@ -1046,7 +1061,11 @@ async def liberar_lease_definitiva(
         while True:
             try:
                 if cancelacion is None:
-                    resultado = await asyncio.shield(tarea)
+                    restante = max(0.0, limite_sin_cancelacion - time.monotonic())
+                    # ``asyncio.timeout`` y no ``wait_for``: en 3.11, ``wait_for`` devuelve el resultado
+                    # si el futuro ya terminó cuando llega la cancelación y se traga la del llamador.
+                    async with asyncio.timeout(restante):
+                        resultado = await asyncio.shield(tarea)
                 else:
                     assert plazo is not None
                     restante = max(0.0, plazo - time.monotonic())
@@ -1060,10 +1079,11 @@ async def liberar_lease_definitiva(
                 if on_estado is not None:
                     on_estado(EstadoDeCleanupDeLease.INDETERMINADO)
                 logger.warning(
-                    "Timeout (%.3fs) esperando release_lock de '%s' durante cancelación; "
+                    "Timeout (%.3fs) esperando release_lock de '%s' %s; "
                     "estado INDETERMINADO (supervisando en segundo plano hasta completar o expirar por TTL)",
-                    cleanup_timeout,
+                    techo if cancelacion is None else cleanup_timeout,
                     resource_id,
+                    "sin cancelación" if cancelacion is None else "durante cancelación",
                     extra={"resource_id": resource_id, "agent_id": agent_id},
                 )
                 supervisora = asyncio.create_task(
