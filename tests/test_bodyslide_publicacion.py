@@ -472,7 +472,12 @@ def test_la_publicacion_no_es_un_productor_de_move_aside(tmp_path: pathlib.Path)
     assert "bodyslide-publicacion" not in nombres
 
 
-def test_el_consumidor_no_tiene_call_site_productivo_hasta_2d2c() -> None:
+def test_censo_de_call_sites_productivos_de_la_publicacion() -> None:
+    """2d-2c cablea SOLO el consumidor del reconciliador, en el arranque.
+
+    ``abrir_publicacion`` sigue sin llamador productivo: la corrida que publica llega con el
+    cableado del servicio. Igualdad literal: un llamador nuevo rompe el ancla hasta decidir su receta.
+    """
     llamadores = set()
     for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
         for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
@@ -480,7 +485,54 @@ def test_el_consumidor_no_tiene_call_site_productivo_hasta_2d2c() -> None:
                 llamado = nodo.func.id if isinstance(nodo.func, ast.Name) else getattr(nodo.func, "attr", "")
                 if llamado in {"reconcile_bodyslide_publicaciones", "abrir_publicacion"}:
                     llamadores.add((llamado, archivo.relative_to(RAIZ).as_posix()))
-    assert llamadores == set()
+    assert llamadores == {("reconcile_bodyslide_publicaciones", "sky_claw/app_context.py")}
+
+
+def _llamadas_del_arranque(nombres: set[str]) -> tuple[ast.Module, dict[str, ast.Call]]:
+    arbol = ast.parse((RAIZ / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
+    llamadas = {
+        nodo.func.id: nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id in nombres
+    }
+    return arbol, llamadas
+
+
+def test_el_arranque_corre_la_recuperacion_de_publicaciones_despues_del_barrido_y_sin_bloquear() -> None:
+    """La recuperación corre DESPUÉS del barrido de move-aside, en un try best-effort PROPIO.
+
+    Hermanos enumerados: el try propio no contiene al barrido ni al consumidor de la config, y el
+    del consumidor de la config no la contiene a ella. Un fallo de uno no saltea al otro.
+    """
+    nombres = {
+        "reconcile_orphan_rollback_backups",
+        "reconcile_bodyslide_config_journals",
+        "reconcile_bodyslide_publicaciones",
+    }
+    arbol, llamadas = _llamadas_del_arranque(nombres)
+    assert set(llamadas) == nombres
+    publicacion = llamadas["reconcile_bodyslide_publicaciones"]
+    assert publicacion.lineno > llamadas["reconcile_orphan_rollback_backups"].lineno
+
+    def _try_propio(llamada: ast.Call) -> ast.Try:
+        tries = [n for n in ast.walk(arbol) if isinstance(n, ast.Try) and any(m is llamada for m in ast.walk(n))]
+        return min(tries, key=lambda t: (t.end_lineno or t.lineno) - t.lineno)
+
+    propio = _try_propio(publicacion)
+    assert any(isinstance(h.type, ast.Name) and h.type.id == "Exception" for h in propio.handlers)
+    for hermano in ("reconcile_orphan_rollback_backups", "reconcile_bodyslide_config_journals"):
+        assert not any(n is llamadas[hermano] for n in ast.walk(propio)), hermano
+        assert not any(n is publicacion for n in ast.walk(_try_propio(llamadas[hermano]))), hermano
+
+
+def test_el_arranque_pasa_el_mods_dir_de_mo2_y_la_identidad_de_maquina() -> None:
+    """Los argumentos salen de la instancia de MO2 y de ``identidad_de_maquina``, no de literales."""
+    _arbol, llamadas = _llamadas_del_arranque({"reconcile_bodyslide_publicaciones"})
+    argumentos = {k.arg: ast.unparse(k.value) for k in llamadas["reconcile_bodyslide_publicaciones"].keywords}
+    assert argumentos["mods_dir"] == "mo2.mods_dir"
+    assert "identidad_de_maquina" in argumentos["maquina"]
+    assert argumentos["lock_manager"] == "lock_manager"
+    assert argumentos["almacen"] == "AlmacenDeJournal()"
 
 
 # ------------------------------------------------------------------ anclas

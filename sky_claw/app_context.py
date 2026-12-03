@@ -2409,6 +2409,38 @@ class AppContext:
                     exc_info=True,
                 )
 
+            # BodySlide PR 2d-2c — consumidor `bodyslide-publicacion` del journal de
+            # publicación del mod de salida (brief C2/D10). Hermano del de arriba, en su
+            # PROPIO try: un fallo de uno no saltea al otro. Mismo lock
+            # `bodyslide-meshes`; restaura o descarta el backup sólo con la máquina, la
+            # carpeta física de `mods_dir` y el dueño muerto probados, si no HOLD. No
+            # depende de `bodyslide_exe`: un journal pendiente protege un mod habilitado
+            # aunque la herramienta ya no esté configurada. Sin journals es un no-op.
+            try:
+                from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_maquina
+                from sky_claw.local.tools.rollback_reconciler import reconcile_bodyslide_publicaciones
+
+                resultado_publicacion = await self._await_startup(
+                    reconcile_bodyslide_publicaciones(
+                        almacen=AlmacenDeJournal(),
+                        mods_dir=mo2.mods_dir,
+                        maquina=await asyncio.to_thread(identidad_de_maquina),
+                        lock_manager=lock_manager,
+                    )
+                )
+                for informe in resultado_publicacion.informes:
+                    logger.info(
+                        "Publicación de BodySlide '%s': %s %s",
+                        informe.journal.name,
+                        informe.veredicto.value,
+                        informe.detalle,
+                    )
+            except Exception:
+                logger.warning(
+                    "Recuperación de publicaciones de BodySlide falló (no bloquea el arranque)",
+                    exc_info=True,
+                )
+
             # P0 de ADR 0011 — propiedad del `external_work_root`.
             #
             # Corre DESPUÉS del journal y del barrido de residuo, y las dos cosas
