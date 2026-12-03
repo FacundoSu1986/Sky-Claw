@@ -1339,8 +1339,8 @@ async def _latido_de_lease(
     ttl: float,
     acquired_at: float,
     renew_divisor: float,
-) -> None:
-    """Renueva la lease a ``TTL/renew_divisor`` hasta que la cancelen o se pierda."""
+) -> bool:
+    """Renueva la lease a ``TTL/renew_divisor`` hasta que la cancelen; devuelve ``True`` si se perdió."""
     intervalo = max(ttl / renew_divisor, _MIN_HEARTBEAT_INTERVAL_SECONDS)
     while True:
         await asyncio.sleep(intervalo)
@@ -1357,7 +1357,7 @@ async def _latido_de_lease(
                 resource_id,
                 extra={"resource_id": resource_id, "agent_id": agent_id},
             )
-            return
+            return True
 
 
 @contextlib.asynccontextmanager
@@ -1378,8 +1378,10 @@ async def sostener_lease(
     lease con :func:`adquirir_lease_definitiva` y la libera con :func:`liberar_lease_definitiva`.
 
     Si una renovación falla, se loguea CRÍTICO y el bloque NO se aborta: la mutación ya está en un hilo
-    retenido hasta terminal y no se puede interrumpir sin dejarla a medias. El latido se detiene en el
-    ``finally`` antes de que el llamador libere la lease, y ninguna falla suya escapa del bloque.
+    retenido hasta terminal y no se puede interrumpir sin dejarla a medias. Pero tampoco se confirma: en
+    una salida limpia se levanta :class:`LockLeaseLostError` (pérdida de lease impide confirmar la
+    operación, igual que ``SnapshotTransactionLock``); una excepción del propio bloque nunca se tapa. El
+    latido se detiene en el ``finally`` antes de que el llamador libere la lease.
     Ancla: ``tests/test_lease_renovacion_invariant.py`` (censo de quienes toman una lease a mano).
     """
     divisor = max(renew_divisor, _MIN_RENEW_DIVISOR)
@@ -1387,16 +1389,30 @@ async def sostener_lease(
         _latido_de_lease(lock_manager, resource_id, agent_id, ttl=ttl, acquired_at=acquired_at, renew_divisor=divisor),
         name=f"latido-lease-{resource_id}",
     )
+    fallo_del_bloque = False
     try:
         yield
+    except BaseException:
+        fallo_del_bloque = True
+        raise
     finally:
         latido.cancel()
         # ``asyncio.wait`` no relanza la cancelación del latido (es la nuestra) y sí deja pasar la del
         # llamador si llega durante la espera. ``Task.cancelling()`` no sirve para distinguirlas: queda
         # marcado tras una cancelación previa ya manejada (el arranque de ``AppContext`` lo hace).
         await asyncio.wait({latido})
-        if not latido.cancelled() and latido.exception() is not None:
-            logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=latido.exception())
+        perdida = False
+        if not latido.cancelled():
+            if latido.exception() is not None:
+                logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=latido.exception())
+                perdida = True  # sin latido no hay garantía de exclusividad
+            else:
+                perdida = latido.result()
+        if perdida and not fallo_del_bloque:
+            raise LockLeaseLostError(
+                f"La lease de '{resource_id}' (agente '{agent_id}') se perdió con la operación en vuelo: "
+                "no se puede garantizar exclusividad para este resultado"
+            )
 
 
 # =============================================================================

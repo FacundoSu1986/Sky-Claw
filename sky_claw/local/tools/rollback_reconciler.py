@@ -466,6 +466,11 @@ async def _bajo_el_lock_del_ritual(
     Es **por productor**, no global: un ritual de Pandora en curso no debe frenar
     el barrido del residuo de DynDOLOD, y —sobre todo— el residuo de Pandora no
     puede barrerse mirando el lock de DynDOLOD.
+
+    La lease se sostiene hasta que ``accion`` termina (:func:`sostener_lease`). Si
+    aun así se pierde, ``accion`` termina igual pero sube ``LockLeaseLostError``: el
+    resultado no se confirma, y el barrido de arranque que lo llamó corta ahí (lo
+    contiene su try best-effort; lo que quede se reintenta en el próximo arranque).
     """
     info = await lock_manager.get_lock_info(resource_id)
     if info is not None and not info.is_expired:

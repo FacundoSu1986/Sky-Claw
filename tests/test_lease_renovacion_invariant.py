@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from sky_claw.app.db.locks import DistributedLockManager, sostener_lease
+from sky_claw.app.db.locks import DistributedLockManager, LockLeaseLostError, sostener_lease
 from sky_claw.local.tools import grass_cache_service, rollback_reconciler
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 
@@ -162,19 +162,81 @@ async def test_el_reconciliador_del_flag_de_precache_sostiene_su_lease_durante_e
 # ------------------------------------------------------------------ el sostenedor
 
 
-async def test_una_lease_perdida_se_loguea_critica_sin_abortar_el_bloque(
+async def test_una_lease_perdida_no_corta_el_bloque_pero_impide_confirmarlo(
     lock_manager: DistributedLockManager, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Otro dueño reclamó el recurso: el latido lo reporta y el bloque termina igual (la mutación no se corta)."""
+    """Otro dueño reclamó el recurso: el bloque termina (la mutación no se corta) y la salida limpia
+    levanta ``LockLeaseLostError``. Invariante de ``sky_claw/app/db/AGENTS.md``: pérdida de lease
+    impide confirmar la operación (review Codex #1063)."""
     lease = await lock_manager.acquire_lock("recurso", "dueno", ttl=_TTL_DE_PRUEBA)
     await lock_manager.release_lock("recurso", "dueno", acquired_at=lease.acquired_at)
     terminado = False
-    async with sostener_lease(lock_manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=lease.acquired_at):
-        await asyncio.sleep(_TTL_DE_PRUEBA)
-        terminado = True
+    with pytest.raises(LockLeaseLostError):
+        async with sostener_lease(lock_manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=lease.acquired_at):
+            await asyncio.sleep(_TTL_DE_PRUEBA)
+            terminado = True
 
     assert terminado
     assert any(r.levelname == "CRITICAL" and "PERDIDA" in r.getMessage() for r in caplog.records)
+
+
+async def test_con_la_lease_perdida_la_excepcion_del_bloque_no_queda_tapada(
+    lock_manager: DistributedLockManager,
+) -> None:
+    lease = await lock_manager.acquire_lock("recurso", "dueno", ttl=_TTL_DE_PRUEBA)
+    await lock_manager.release_lock("recurso", "dueno", acquired_at=lease.acquired_at)
+    with pytest.raises(RuntimeError, match="del bloque"):
+        async with sostener_lease(lock_manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=lease.acquired_at):
+            await asyncio.sleep(_TTL_DE_PRUEBA)
+            raise RuntimeError("falla del bloque")
+
+
+async def _renovacion_que_falla(*_args: object, **_kwargs: object) -> bool:
+    return False
+
+
+async def test_el_reconciliador_de_rollback_no_confirma_con_la_lease_perdida(
+    lock_manager: DistributedLockManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La mutación termina, pero el resultado no se confirma: el error sube a quien lo llamó."""
+    monkeypatch.setattr(rollback_reconciler, "_RECONCILE_TTL_SECONDS", _TTL_DE_PRUEBA)
+    monkeypatch.setattr(lock_manager, "renew_lock", _renovacion_que_falla)
+    terminada = False
+
+    async def _mutacion() -> None:
+        nonlocal terminada
+        await asyncio.sleep(_TTL_DE_PRUEBA)
+        terminada = True
+
+    with pytest.raises(LockLeaseLostError):
+        await rollback_reconciler._bajo_el_lock_del_ritual(
+            nombre="prueba",
+            resource_id="bodyslide-meshes",
+            lock_manager=lock_manager,
+            acc=rollback_reconciler._Acumulador(),
+            accion=_mutacion,
+        )
+    assert terminada
+
+
+async def test_el_reconciliador_del_flag_de_precache_no_confirma_con_la_lease_perdida(
+    lock_manager: DistributedLockManager, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(grass_cache_service, "_RECONCILE_TTL_SECONDS", _TTL_DE_PRUEBA)
+    monkeypatch.setattr(lock_manager, "renew_lock", _renovacion_que_falla)
+    juego = tmp_path / "juego"
+    juego.mkdir()
+    (juego / grass_cache_service._PRECACHE_FLAG).write_text("x", encoding="utf-8")
+    unlink_real = pathlib.Path.unlink
+
+    def _unlink_lento(self: pathlib.Path, missing_ok: bool = False) -> None:
+        __import__("time").sleep(_TTL_DE_PRUEBA * 2)
+        unlink_real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", _unlink_lento)
+
+    with pytest.raises(LockLeaseLostError):
+        await grass_cache_service.reconcile_orphan_precache_flag(juego, lock_manager)
 
 
 async def test_la_cancelacion_del_llamador_no_se_traga_al_detener_el_latido(
