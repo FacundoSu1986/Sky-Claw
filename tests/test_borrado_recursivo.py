@@ -113,6 +113,7 @@ MECANISMO_DE_BORRADO: dict[str, str] = {
     # mod de salida previo. 2d-2b2: el armado borra su PROPIO destino (lo creó él) ante cualquier fallo.
     "sky_claw/local/tools/bodyslide_publicacion.py": "link-aware",
     "sky_claw/local/tools/bodyslide_salida.py": "link-aware",
+    "sky_claw/local/tools/bodyslide_service.py": "link-aware",
     # T5-v2.1: borra su PROPIO directorio temporal de canal (lo creó `mkdtemp`).
     # Entra igual por la primitiva: un junction plantado ahí a mitad de la
     # observación no debe llevarse su destino. Que el árbol sea propio no
@@ -485,6 +486,9 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     # del manifiesto) o tocar el operador: puede traer FILE_ATTRIBUTE_READONLY.
     "sky_claw/local/tools/bodyslide_publicacion.py": "requiere",
     "sky_claw/local/tools/bodyslide_salida.py": "no-requiere",
+    # BodySlide 2d-2c-2b: el staging de la corrida lo escribe BodySlide (herramienta externa), que
+    # puede dejar archivos con FILE_ATTRIBUTE_READONLY; `_descartar_staging` pasa `limpiar_readonly=True`.
+    "sky_claw/local/tools/bodyslide_service.py": "requiere",
     "sky_claw/local/tools/dyndolod_uia_ejecutor.py": "no-requiere",
     "sky_claw/local/tools/dyndolod_uia_driver_ejecutor.py": "no-requiere",
     "sky_claw/local/tools/dyndolod_presets.py": "no-requiere",
