@@ -62,7 +62,10 @@ def test_toda_variable_que_el_resolver_valida_esta_clasificada() -> None:
     fuente = (RAIZ_REPO / "sky_claw" / "app" / "core" / "path_resolver.py").read_text(encoding="utf-8")
     vistas: set[str] = set()
     for nodo in ast.walk(ast.parse(fuente)):
-        if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "validate_env_path":
+        func = nodo.func if isinstance(nodo, ast.Call) else None
+        # Método (``self.validate_env_path``) o función suelta importada: las dos cuentan (PR-Agent #1070).
+        nombre_func = getattr(func, "attr", None) or getattr(func, "id", None)
+        if nombre_func == "validate_env_path":
             nombre = nodo.args[1] if len(nodo.args) > 1 else None
             assert isinstance(nombre, ast.Constant), f"línea {nodo.lineno}: var_name no literal"
             vistas.add(nombre.value)
