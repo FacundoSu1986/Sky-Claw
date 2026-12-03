@@ -544,6 +544,21 @@ def test_exigir_sin_cambios_detecta_todo_cambio_desde_la_admision(rig: _Rig, cam
         exigir_sin_cambios(rig.mod, admitido)
 
 
+def test_exigir_sin_cambios_rechaza_un_mod_reemplazado_por_un_enlace(rig: _Rig, tmp_path: pathlib.Path) -> None:
+    # Arrange: el árbol de destino es idéntico; lo que cambió es que el mod ahora es un enlace.
+    rig.poblar({"CBBE": {CUERPO: b"cuerpo"}})
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    real = tmp_path / "real"
+    rig.mod.rename(real)
+    try:
+        rig.mod.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("este sistema no permite crear enlaces simbólicos")
+    # Act / Assert
+    with pytest.raises(ModDeSalidaAjenoError, match="carpeta real"):
+        exigir_sin_cambios(rig.mod, admitido)
+
+
 def test_exigir_sin_cambios_acepta_la_primera_publicacion_sin_manifiesto(rig: _Rig) -> None:
     _escribir(rig.mod / "meta.ini", b"[General]\n")
     admitido = exigir_mod_de_salida(rig.mods, rig.modlist)

@@ -515,6 +515,35 @@ async def test_un_cambio_ajeno_durante_la_corrida_no_se_pierde(
 
 
 @pytest.mark.usefixtures("barrera_alta")
+async def test_si_marcar_publicada_falla_tras_verificar_se_restaura(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La verificación pasó, pero el journal no llegó a ``PUBLISHED``: sin esa prueba el
+    backup no es redundante, así que se restaura y no se publica."""
+    # Arrange
+    from sky_claw.local.tools import bodyslide_publicacion
+
+    instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
+    antes = instancia.foto_del_mod()
+
+    def _journal_roto(_self: Any) -> None:
+        raise OSError("journal ilegible")
+
+    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", _journal_roto)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLED_BACK
+    assert instancia.foto_del_mod() == antes
+    assert listar_publicaciones(instancia.almacen) == []
+    assert instancia.backups() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
 async def test_si_el_rollback_falla_el_journal_queda_para_el_arranque(
     tmp_path: pathlib.Path,
     instancia: Instancia,
@@ -635,10 +664,14 @@ async def test_lease_perdida_durante_la_publicacion_no_restaura_y_deja_el_journa
     monkeypatch.setattr(bodyslide_salida, "verificar_mod_publicado", _pierde_y_falla)
     # Act
     resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
-    # Assert: otro dueño puede haber tocado el mod; el backup y el journal quedan.
+    # Assert: otro dueño puede haber tocado el mod; el backup y el journal quedan, y el mod queda
+    # con la salida sin confirmar. Es la fila «PUBLISHING_ASIDE, backup presente, mod con datos» de la
+    # matriz de recuperación: HOLD que preserva ambos (ver ``test_bodyslide_publicacion.py``).
     assert resultado.estado is EstadoBodySlide.HOLD_LEASE_LOST
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
+    assert (instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA / "meta.ini").read_bytes() == b"[General]\n"
 
 
 @pytest.mark.usefixtures("barrera_alta")
