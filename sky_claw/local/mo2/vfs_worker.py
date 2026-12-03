@@ -950,6 +950,9 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     exe_sha256 = _payload_string(payload, "exe_sha256")
     group = _payload_string(payload, "group")
     target_crudo = pathlib.Path(_payload_string(payload, "target"))
+    # Hermano del exe (review PR-Agent #1065): la comparación con la ruta derivada es léxica; un enlace
+    # en la cadena (p. ej. ``.skyclaw``) desviaría la salida aunque las rutas coincidan.
+    _validar_ruta_worker_sin_enlaces(target_crudo, field="payload.target")
     run_id = payload["run_id"]
     try:
         esperado = salida_de_corrida(manifest.mods_dir, run_id)

@@ -315,6 +315,28 @@ async def test_el_worker_no_lanza_un_destino_que_no_derivo(tmp_path: pathlib.Pat
     assert falso.llamadas == []
 
 
+async def test_el_worker_no_lanza_si_el_staging_atraviesa_un_enlace(tmp_path: pathlib.Path) -> None:
+    """Review PR-Agent #1065: la ruta derivada coincide léxicamente, pero ``.skyclaw`` es un enlace que
+    desvía la salida a otra carpeta. Hermano del exe: el worker no confía en el IPC y rechaza el destino
+    que atraviesa un enlace, igual que ya hacía con el ejecutable."""
+    rutas = _escenario(tmp_path)
+    afuera = tmp_path / "afuera"
+    afuera.mkdir()
+    try:
+        (rutas["mo2"] / ".skyclaw").symlink_to(afuera, target_is_directory=True)
+    except OSError:
+        pytest.skip("la plataforma no permite crear enlaces simbólicos")
+    falso = _RunCaptureFalso()
+
+    with (
+        patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso),
+        pytest.raises(ValueError, match="enlace|link"),
+    ):
+        await _bodyslide_handler(_manifiesto(rutas, target=salida_de_corrida(rutas["mods"], RUN_ID)))
+
+    assert falso.llamadas == []
+
+
 @pytest.mark.parametrize("run_id", ["", "abc", RUN_ID.upper(), None, 3])
 async def test_el_worker_rechaza_un_run_id_mal_formado(tmp_path: pathlib.Path, run_id: Any) -> None:
     rutas = _escenario(tmp_path)
