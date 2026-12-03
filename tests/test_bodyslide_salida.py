@@ -506,3 +506,25 @@ def test_el_modulo_no_escribe_en_mods_fuera_del_destino() -> None:
                 usados = {n.id for n in ast.walk(nodo) if isinstance(n, ast.Name)}
                 assert "mod_vigente" not in usados, ast.unparse(nodo)
                 assert "mod" not in usados, ast.unparse(nodo)
+
+
+@pytest.mark.skipif(not pathlib.Path("/proc/self/fd").is_dir(), reason="cuenta descriptores por /proc")
+def test_un_origen_que_falla_no_filtra_el_descriptor_del_destino(rig: _Rig) -> None:
+    """Review Codex #1060: si abrir el origen falla, el destino ya abierto se cierra igual.
+
+    En Windows un descriptor abierto además impediría borrar el destino fallido.
+    """
+    antes = len(os.listdir("/proc/self/fd"))
+
+    with pytest.raises(FileNotFoundError):
+        armar_mod_nuevo(
+            mod_vigente=rig.mod,
+            manifiesto=ManifiestoDePropiedad(grupos={}),
+            grupo="CBBE",
+            staging_salida=rig.staging,
+            artefactos=(pathlib.PurePosixPath(CUERPO),),
+            destino=rig.destino,
+        )
+
+    assert len(os.listdir("/proc/self/fd")) == antes
+    assert not rig.destino.exists()

@@ -482,7 +482,7 @@ def recuperar_publicacion(
     mods = pathlib.Path(absoluto)
     backup_dir = _backup_dir_de(mods, documento.run_id)
     backup = backup_dir / NOMBRE_DEL_MOD_DE_SALIDA
-    if documento.backup != str(backup):
+    if not _mismo_backup(documento.backup, backup):
         return _hold(Veredicto.HOLD_RUTA_NO_CONFIABLE, ruta, "el backup registrado no es el que se deriva de mods_dir")
     try:
         return _decidir(ruta, documento, mods / NOMBRE_DEL_MOD_DE_SALIDA, backup, backup_dir)
@@ -492,6 +492,16 @@ def recuperar_publicacion(
         return _hold(Veredicto.RESTORE_FAILED, ruta, f"no se pudo completar la recuperación ({exc})")
 
 
+def _mismo_backup(registrado: str, derivado: pathlib.Path) -> bool:
+    """El backup registrado es el derivado de ``mods_dir``, con la grafía que el sistema no distingue.
+
+    ``_identidad_fisica`` canoniza ``mods_dir`` con ``normcase``; ``abrir_publicacion`` registra el
+    backup con la grafía con que lo recibió. En Windows ``C:\\MO2`` y ``c:\\mo2`` son la misma
+    carpeta (review Codex #1060).
+    """
+    return os.path.normcase(registrado) == os.path.normcase(str(derivado))
+
+
 def _decidir(
     ruta: pathlib.Path,
     documento: DocumentoDePublicacion,
@@ -499,7 +509,9 @@ def _decidir(
     backup: pathlib.Path,
     backup_dir: pathlib.Path,
 ) -> InformeDeRecuperacion:
-    for carpeta in (backup_dir, backup):
+    # Toda la cadena, no solo las dos puntas (review Codex #1060): un ``.skyclaw/``, ``bodyslide/``
+    # o ``backups/`` reemplazado por un enlace redirige el borrado o el rename a un árbol ajeno.
+    for carpeta in (*reversed(backup_dir.parents[:3]), backup_dir, backup):
         if _tipo_de_enlace(carpeta) not in {None, AUSENTE}:
             raise JournalError(f"'{carpeta}' es un enlace: un backup legítimo nunca lo es")
     tipo_target = _tipo_de_enlace(target)

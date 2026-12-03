@@ -334,7 +334,9 @@ def _copiar_con_hash(origen: pathlib.Path, destino: pathlib.Path) -> str:
     destino.parent.mkdir(parents=True, exist_ok=True)
     resumen = hashlib.sha256()
     fd_destino = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    with open(_abrir_sin_seguir(origen), "rb", closefd=True) as fuente, open(fd_destino, "wb", closefd=True) as salida:
+    # El destino entra a su ``with`` ANTES de abrir el origen (review Codex #1060): si el origen
+    # falla, el descriptor no queda abierto, y en Windows no bloquea la limpieza del destino.
+    with open(fd_destino, "wb", closefd=True) as salida, open(_abrir_sin_seguir(origen), "rb", closefd=True) as fuente:
         while bloque := fuente.read(_BLOQUE):
             resumen.update(bloque)
             salida.write(bloque)

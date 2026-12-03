@@ -531,3 +531,52 @@ def test_el_duenio_se_registra_con_pid_y_hora_de_creacion(almacen: AlmacenDeJour
 
     yo = IdentidadDeProceso.actual()
     assert (datos["duenio_pid"], datos["duenio_creado"]) == (yo.pid, yo.creado)
+
+
+# ------------------------------------------------------------------ review Codex #1060
+
+
+def _publicada_con_backup(almacen: AlmacenDeJournal, mods: pathlib.Path) -> pub.PublicacionEnCurso:
+    """Publicación confirmada con el backup todavía presente (muerte entre confirmar y cerrar)."""
+    tx = _abrir(almacen, mods)
+    _target(mods).rename(tx.backup)
+    _target(mods).mkdir()
+    (_target(mods) / "meta.ini").write_text("nuevo", encoding="utf-8")
+    tx.marcar_publicada()
+    return tx
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="crear symlinks en Windows exige privilegios")
+@pytest.mark.parametrize("ancestro", [".skyclaw", "bodyslide", "backups"])
+def test_un_ancestro_del_backup_enlazado_es_hold_y_preserva_todo(
+    almacen: AlmacenDeJournal, mods: pathlib.Path, ancestro: str
+) -> None:
+    """Review Codex #1060: un ancestro redirigido haría borrar un árbol ajeno a través del enlace."""
+    tx = _publicada_con_backup(almacen, mods)
+    cadena = {
+        ".skyclaw": tx.backup_dir.parents[2],
+        "bodyslide": tx.backup_dir.parents[1],
+        "backups": tx.backup_dir.parent,
+    }
+    real = cadena[ancestro]
+    desviado = real.with_name(real.name + "_real")
+    real.rename(desviado)
+    real.symlink_to(desviado, target_is_directory=True)
+
+    (informe,) = _recuperar(almacen, mods)
+
+    assert informe.veredicto is Veredicto.HOLD_RUTA_NO_CONFIABLE
+    assert tx.ruta.exists()
+    assert (tx.backup / "meta.ini").read_text(encoding="utf-8") == "previo"
+
+
+def test_el_backup_se_compara_sin_distinguir_la_grafia_del_sistema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review Codex #1060: en Windows ``mods_dir`` se canoniza con ``normcase`` y el backup registrado no.
+
+    ``C:\\MO2\\...`` y ``c:\\mo2\\...`` son la misma carpeta: compararlos como strings dejaba la
+    publicación en HOLD para siempre.
+    """
+    monkeypatch.setattr(pub.os.path, "normcase", str.lower)
+
+    assert pub._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/x"))
+    assert not pub._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/y"))
