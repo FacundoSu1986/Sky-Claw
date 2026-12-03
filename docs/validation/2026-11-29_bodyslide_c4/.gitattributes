@@ -1,0 +1,7 @@
+# Evidencia sellada por hash: se guarda BYTE A BYTE.
+#
+# `backup/presentes/manifest.sha256` y los snapshots `C4-*_antes.json` registran los bytes CRLF
+# que BodySlide escribió en el rig; la normalización de `core.autocrlf` los dejaba en LF y la
+# verificación fallaba (review CodeRabbit #1059). Mismo criterio que
+# `docs/validation/2026-09-20_pr601_ini_source_por_modo/.gitattributes`.
+backup/** -text
