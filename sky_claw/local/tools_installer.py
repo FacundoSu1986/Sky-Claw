@@ -167,16 +167,12 @@ async def _bajo_lock_de_instalacion(
     lease = await adquirir_lease_definitiva(lock_manager, resource_id, _INSTALL_AGENT_ID, ttl=ttl)
     token = _cadena_de_locks.set(_cadena_de_locks.get() | {resource_id})
     try:
-        if getattr(lock_manager, "renew_lock", None) is not None:
-            # Sin renovación la lease vence con la instalación en vuelo; con la lease perdida el
-            # resultado NO se confirma: ``sostener_lease`` levanta ``LockLeaseLostError`` en la salida
-            # limpia (antes se logueaba CRÍTICO y se confirmaba igual). El ``finally`` de abajo corre
-            # igual: limpia la cadena de reentrada y libera.
-            async with sostener_lease(
-                lock_manager, resource_id, _INSTALL_AGENT_ID, ttl=ttl, acquired_at=lease.acquired_at
-            ):
-                yield
-        else:
+        # Sin renovación la lease vence con la instalación en vuelo; con la lease perdida el
+        # resultado NO se confirma: ``sostener_lease`` levanta ``LockLeaseLostError`` en la salida
+        # limpia (antes se logueaba CRÍTICO y se confirmaba igual). Sin rama "sin heartbeat": un
+        # manager que no sabe renovar no puede probar la lease y la salida falla cerrada. El
+        # ``finally`` de abajo corre igual: limpia la cadena de reentrada y libera.
+        async with sostener_lease(lock_manager, resource_id, _INSTALL_AGENT_ID, ttl=ttl, acquired_at=lease.acquired_at):
             yield
     finally:
         _cadena_de_locks.reset(token)
