@@ -745,3 +745,47 @@ Decisiones del propietario para 2d-2:
   2d-2, su único consumidor.
 - **Fuera de 2d-1.** Scratch como overwrite forzado (D3, hipótesis hasta el sondeo C4), registro de
   binarios atestiguados (D7) y censo de procesos (D8).
+
+### 13.8 Resultado del sondeo C4 (2026-11-29) — ajustes a D3 y D4
+
+Evidencia: PR #1059, `docs/validation/2026-11-29_bodyslide_c4/` (seis corridas, JSON de hashes
+antes/después por capa). El preregistro **no se selló**: las corridas son exploratorias. Orientan el
+diseño, pero no certifican nada. La certificación es del rig completo posterior a 2d-2.
+
+**Lo que C4 confirma.**
+
+- **D4 queda confirmado.** USVFS escribe un archivo existente **en el mod que lo provee**, no en el
+  overwrite: `BuildSelection.xml` cambió dentro del mod de BodySlide (C4-5, C4-6). Sembrar y
+  restaurar sobre el ganador físico es el contrato correcto.
+- **D3 vale solo para archivos nuevos**, como ya decía. El scratch forzado recibió los archivos
+  creados en las corridas C4-4 y C4-6. No protege nada que ya exista.
+- **`-t` no es opcional.** Sin `-t`, BodySlide escribió las mallas existentes en el mod que las
+  provee (C4-5). Con `-t`, las 21 mallas quedaron en el staging (C4-1 a C4-4). El argv productivo
+  ya emite `-t` siempre (`construir_argv`).
+- **AppDir.** Resuelve a la ruta virtual `<Data>\CalienteTools\BodySlide`. Cierra la pregunta abierta
+  de D4 sobre dónde busca BodySlide su configuración.
+
+**Ajustes obligatorios.**
+
+1. **D3: la lista de entradas permitidas del scratch se amplía.** Cuando `BodySlide.xml` o
+   `BuildSelection.xml` no existían en el mod de BodySlide, BodySlide los **crea** en el scratch (u
+   overwrite) (C4-3, C4-4). Junto a `Log_BS.txt`, quedan permitidos solo si el snapshot de D4 los
+   registró como ausentes. La restauración de D4 los **elimina**. Para restaurar, «ausente antes»
+   significa «borrar lo creado»: no se restaura dejando el archivo. Cualquier malla en el scratch
+   sigue siendo `WRITE_OUTSIDE_STAGING`.
+2. **Separador final en las rutas sembradas.** Con `GameDataPath=...\Data`, sin barra final,
+   BodySlide escribió en `...\Datameshes`, fuera del área administrada. La siembra emite
+   `GameDataPath` y `OutputDataPath` con separador final (implementado junto a 2d-2b1, con un test
+   parametrizado sobre las dos claves).
+
+**Lo que C4 no midió y pasa al preregistro del rig completo.**
+
+- **Modal «Choose output set» con `-q`.** Las seis corridas fueron sin `-q`, y el diálogo se cerró
+  con un clic Win32. El runner productivo exige `-q` verificado o no lanza el proceso, pero no hay
+  evidencia de que `-q` suprima ese modal. Hipótesis del rig: con `-q`, el grupo con sets en
+  conflicto compila sin modal y deja el conflicto en el log. Si el modal aparece, el proceso cuelga
+  hasta el timeout. Eso es un `HOLD`, y bloquea la activación.
+- **Mallas en otros mods.** Según el informe del operador, en C4-5 se reescribieron 4 NIF del mod
+  CBBE. Los JSON no lo registran: el script de C4 solo vigilaba los cuatro archivos de config en
+  otros mods. El preregistro del rig completo inventaría con hashes **todo** el árbol de cada mod
+  que provea mallas del grupo, no solo la config.

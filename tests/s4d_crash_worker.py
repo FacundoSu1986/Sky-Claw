@@ -548,6 +548,10 @@ def main(argv: list[str] | None = None) -> int:
     global _CICLO
     _CICLO = args.ciclo or "-"
     rig = pathlib.Path(args.rig_root)
+    # La raíz heredada del controller se vuelve a medir acá: la sonda de este proceso exige NTFS (ADR 0009).
+    from tests._raiz_ntfs import exigir_raiz_ntfs
+
+    exigir_raiz_ntfs(rig)
     operation_id = args.operation_id
     programdata = _resolver(rig)
     golden = rig / "golden"

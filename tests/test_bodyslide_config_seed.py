@@ -23,6 +23,7 @@ claves que Sky-Claw necesita y preserve todo lo demás.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import xml.etree.ElementTree as ET
 
@@ -57,6 +58,25 @@ def _texto(raiz: ET.Element, clave: str) -> str | None:
     return None if nodo is None else (nodo.text or "")
 
 
+@pytest.mark.parametrize("clave", ["GameDataPath", "OutputDataPath"])
+def test_las_rutas_sembradas_terminan_en_separador(tmp_path: pathlib.Path, clave: str) -> None:
+    """BodySlide concatena estas rutas con ``meshes\\...`` sin insertar separador.
+
+    Rig C4 (#1059, 2026-11-29): con ``GameDataPath=...\\Data`` (sin barra final)
+    BodySlide escribió en ``...\\Datameshes`` — un directorio FUERA del área
+    administrada. El valor sembrado termina siempre en el separador nativo.
+    """
+    exe_dir = tmp_path / "tools" / "BodySlide"
+    exe_dir.mkdir(parents=True)
+    (exe_dir / "Config.xml").write_text(_CONFIG_DEL_USUARIO, encoding="utf-8")
+
+    sembrar_config_de_bodyslide(exe_dir=exe_dir, game_path=tmp_path / "game", output_root=tmp_path / "salida")
+
+    valor = _texto(_leer(exe_dir / "Config.xml"), clave)
+    assert valor.endswith(os.sep)
+    assert not valor.endswith(os.sep * 2)
+
+
 def test_siembra_las_claves_que_evitan_los_modales(tmp_path: pathlib.Path) -> None:
     """Las claves que apagan los chequeos modales quedan seteadas."""
     exe_dir = tmp_path / "tools" / "BodySlide"
@@ -71,8 +91,8 @@ def test_siembra_las_claves_que_evitan_los_modales(tmp_path: pathlib.Path) -> No
     assert sembrar_config_de_bodyslide(exe_dir=exe_dir, game_path=tmp_path / "game", output_root=salida) is True
 
     raiz = _leer(exe_dir / "Config.xml")
-    assert _texto(raiz, "GameDataPath") == str((tmp_path / "game" / "Data").resolve())
-    assert _texto(raiz, "OutputDataPath") == str(salida.resolve())
+    assert _texto(raiz, "GameDataPath") == str((tmp_path / "game" / "Data").resolve()) + os.sep
+    assert _texto(raiz, "OutputDataPath") == str(salida.resolve()) + os.sep
     assert _texto(raiz, "WarnMissingGamePath") == "false"
     # PR 1: LogLevel=3 (wxLogMessage) — el nivel minimo para ver los markers de
     # fallo parcial y conflicto del log post-check.
@@ -192,7 +212,7 @@ async def test_run_batch_siembra_antes_de_spawnear(tmp_path: pathlib.Path) -> No
     assert sembrado_al_spawnear["si"] is True
     # La siembra efectivamente ESTABA en vigor en el instante del spawn.
     assert sembrado_en_el_instante["WarnMissingGamePath"] == "false"
-    assert sembrado_en_el_instante["OutputDataPath"] == str((tmp_path / "game" / "BodySlide_Output").resolve())
+    assert sembrado_en_el_instante["OutputDataPath"] == str((tmp_path / "game" / "BodySlide_Output").resolve()) + os.sep
     # P0-1 (auditoría): post-run el Config.xml queda restaurado al ORIGINAL —
     # el snapshot anterior al seed lo garantiza (esta transformación es lo que
     # este test original no verificaba: seed-antes-de-spawn + restore-al-final).

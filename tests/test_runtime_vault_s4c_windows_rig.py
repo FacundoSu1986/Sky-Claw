@@ -53,6 +53,7 @@ from sky_claw.local.runtime_vault.operation_lock_binding import (
 from sky_claw.local.runtime_vault.protection_journal import NodeWalState, parse_journal_bytes
 from sky_claw.local.runtime_vault.protection_journal_store import derive_protection_journal_path
 from sky_claw.local.runtime_vault.target_dacl import TargetDaclVerificationError
+from tests._raiz_ntfs import exigir_raiz_ntfs
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _WORKER_MODULE = "tests.s4c_crash_worker"
@@ -77,8 +78,10 @@ _SKIP_POR_PLATAFORMA = pytest.mark.skipif(
 
 
 def _rig_root() -> pathlib.Path:
+    exigir_raiz_ntfs(pathlib.Path(tempfile.gettempdir()))
     base = pathlib.Path(tempfile.gettempdir()) / f"SkyClaw-S4C-RIG-{uuid.uuid4().hex}"
     base.mkdir(parents=True)
+    exigir_raiz_ntfs(base)
     return base
 
 
