@@ -679,8 +679,8 @@ async def reconcile_bodyslide_publicaciones(
     """Recupera las publicaciones interrumpidas del mod de salida bajo el lock ``bodyslide-meshes``.
 
     Mismo guard y mismo hilo retenido hasta terminal que :func:`reconcile_bodyslide_config_journals`.
-    2d-2b1 lo deja **sin call site productivo** (ancla en ``tests/test_bodyslide_publicacion.py``):
-    lo cablea 2d-2c junto con la publicación en la corrida.
+    Call site productivo: el barrido de arranque de ``app_context`` (2d-2c), después del barrido de
+    move-aside y en su propio try best-effort (ancla en ``tests/test_bodyslide_publicacion.py``).
     """
     acc = _Acumulador()
     informes: list[InformeDeRecuperacion] = []

@@ -746,6 +746,23 @@ Decisiones del propietario para 2d-2:
 - **Fuera de 2d-1.** Scratch como overwrite forzado (D3, hipótesis hasta el sondeo C4), registro de
   binarios atestiguados (D7) y censo de procesos (D8).
 
+#### 2d-2c-1 — recuperación de publicaciones en el arranque (implementado)
+
+- **Alcance autorizado por el propietario (2026-12-03, opción 1):** en `app_context.py` solo se
+  agrega la llamada al consumidor `bodyslide-publicacion` (`reconcile_bodyslide_publicaciones`) en
+  el barrido de arranque. No se toca nada más del trabajo de #1043.
+- **Ubicación.** Después del barrido de move-aside y del consumidor `bodyslide-config`, en su
+  **propio** `try` best-effort: un fallo de uno no saltea al otro. Recibe `mo2.mods_dir`,
+  `identidad_de_maquina()` y el `lock_manager` del arranque. No depende de `bodyslide_exe`: un
+  journal pendiente protege un mod habilitado aunque la herramienta ya no esté configurada. Sin
+  journals es un no-op.
+- **Anclas** (`tests/test_bodyslide_publicacion.py`): censo de call sites por igualdad literal
+  (`reconcile_bodyslide_publicaciones` solo en `app_context.py`; `abrir_publicacion` sin llamador),
+  orden y aislamiento de los `try` enumerando los dos hermanos, y origen de los argumentos.
+- **Pendiente (2d-2c-2):** la corrida que publica (servicio + runner sobre el staging de 2d-1,
+  `PUBLISHED` como único éxito, informe `published_shadowed`), detrás de la barrera
+  `_CONTENCION_BODYSLIDE_VERIFICADA`.
+
 ### 13.8 Resultado del sondeo C4 (2026-11-29) — ajustes a D3 y D4
 
 Evidencia: PR #1059, `docs/validation/2026-11-29_bodyslide_c4/` (seis corridas, JSON de hashes
