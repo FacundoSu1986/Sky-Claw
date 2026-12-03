@@ -168,13 +168,19 @@ async def test_la_migracion_agrega_las_columnas_a_un_journal_previo(tmp_path: pa
 
 
 def test_todo_insert_de_transacciones_registra_el_dueno() -> None:
-    """Censo de ``INSERT INTO transactions`` en ``sky_claw/``: congelado por igualdad.
+    """Censo de ``INSERT INTO transactions`` en ``sky_claw/``, ``scripts/`` y ``local_scripts/``.
+
+    Mismos tres árboles que el ancla de conversión WAL; congelado por igualdad.
 
     Un productor nuevo que no registre ``owner_pid`` dejaría filas que el barrido
     trata como legadas y terminaliza por antigüedad aunque su dueño viva.
     """
     hallados: dict[str, int] = {}
-    for archivo in sorted((_RAIZ_REPO / "sky_claw").rglob("*.py")):
+    archivos = sorted(
+        archivo for base in ("sky_claw", "scripts", "local_scripts") for archivo in (_RAIZ_REPO / base).rglob("*.py")
+    )
+    assert archivos, "el censo no encontró fuentes: revisar las raíces"
+    for archivo in archivos:
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
         for nodo in ast.walk(arbol):
             if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str):
