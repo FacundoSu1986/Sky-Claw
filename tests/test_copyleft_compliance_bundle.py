@@ -1310,3 +1310,119 @@ def test_b02_13_aislamiento_inicial_interprete_x64_windows_y_entorno_saneado(
         monkeypatch.setattr(_sp, "run", _simular_probe(bad))
         with pytest.raises(RecombinacionError, match="Intérprete incompatible"):
             _verificar_interprete_objetivo(fake_py)
+
+
+def test_pkg01_exige_lockfiles_sha256_y_sdist_bytes_obligatorios_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PKG-01 (BLK-09): exige lockfiles_sha256 y sdist_bytes válidos, resella negativos, sin subprocesos ni reporte."""
+    import subprocess as _sp
+
+    from scripts.recombinar_lgpl import (
+        RecombinacionError,
+        recombinar_desde_paquete,
+        verificar_paquete_cumplimiento,
+    )
+
+    # Arrange — Paquetes válidos de ambos perfiles (base y native-parallax)
+    bundle_base, _ = _construir_paquete_sintetico_valido(tmp_path / "base_ok")
+    res_base = verificar_paquete_cumplimiento(
+        bundle_base, expected_bundle_sha256=_sha256_bytes(bundle_base.read_bytes())
+    )
+    assert res_base["technical_bundle_valid"] is True
+
+    def _mut_a_native_parallax(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+        m["profile"] = "native-parallax"
+        items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+    bundle_np = _resellar_zip_bundle(
+        bundle_base, tmp_path / "SkyClawApp-0.2.4-native-parallax-compliance-sources.zip", _mut_a_native_parallax
+    )
+    res_np = verificar_paquete_cumplimiento(bundle_np, expected_bundle_sha256=_sha256_bytes(bundle_np.read_bytes()))
+    assert res_np["technical_bundle_valid"] is True
+
+    def _prohibido(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("No debe ejecutarse ningún subproceso ante entrada rechazada (PKG-01)")
+
+    monkeypatch.setattr(_sp, "run", _prohibido)
+
+    # Casos negativos de lockfiles_sha256 (re-sellados para probar el control semántico, no SHA256SUMS)
+    casos_lockfiles: list[tuple[str, Any, str]] = [
+        ("ausente", "__POP__", "missing_lockfiles_sha256"),
+        ("none", None, "missing_lockfiles_sha256"),
+        ("lista", ["abc"], "invalid_lockfiles_sha256_type"),
+        ("bool", True, "invalid_lockfiles_sha256_type"),
+        ("runtime_ausente", {"build": "a" * 64}, "invalid_lockfile_runtime_sha256"),
+        ("runtime_invalido", {"runtime": "no-es-sha256", "build": "a" * 64}, "invalid_lockfile_runtime_sha256"),
+        ("build_none", {"runtime": "a" * 64, "build": None}, "invalid_lockfile_build_sha256"),
+        ("build_mismatch", {"runtime": "__KEEP__", "build": "0" * 64}, "lockfile_build_sha256_mismatch"),
+    ]
+    for idx, (etiqueta, valor_lock, error_esperado) in enumerate(casos_lockfiles):
+
+        def _mut_lock(items: dict[str, bytes], v: Any = valor_lock) -> None:
+            m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+            if v == "__POP__":
+                m.pop("lockfiles_sha256", None)
+            elif isinstance(v, dict) and v.get("runtime") == "__KEEP__":
+                m["lockfiles_sha256"] = {"runtime": m["lockfiles_sha256"]["runtime"], "build": v["build"]}
+            else:
+                m["lockfiles_sha256"] = v
+            items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+        z_mut = _resellar_zip_bundle(bundle_base, tmp_path / f"mut_lock_{idx}_{etiqueta}.zip", _mut_lock)
+        r_mut = verificar_paquete_cumplimiento(z_mut)
+        assert r_mut["technical_bundle_valid"] is False, f"Debió fallar {etiqueta}"
+        assert not any("sha256sums_mismatch" in e for e in r_mut["errors"]), f"Fallo por checksum en {etiqueta}"
+        assert any(error_esperado in e for e in r_mut["errors"]), f"{etiqueta}: {r_mut['errors']}"
+
+        w_dir = tmp_path / f"w_lock_{idx}_{etiqueta}"
+        with pytest.raises(RecombinacionError):
+            recombinar_desde_paquete(
+                bundle_zip=z_mut,
+                work_dir=w_dir,
+                wheels_modificados=[],
+                expected_bundle_sha256=_sha256_bytes(z_mut.read_bytes()),
+                allow_unmodified_rebuild=True,
+            )
+        assert not (w_dir / "recombination_report.json").exists()
+
+    # Casos negativos de sdist_bytes (re-sellados)
+    casos_sdist_bytes: list[tuple[str, Any, str]] = [
+        ("ausente", "__POP__", "missing_sdist_bytes:py7zr"),
+        ("none", None, "missing_sdist_bytes:py7zr"),
+        ("bool_true", True, "invalid_sdist_bytes:py7zr"),
+        ("bool_false", False, "invalid_sdist_bytes:py7zr"),
+        ("str", "123", "invalid_sdist_bytes:py7zr"),
+        ("cero", 0, "invalid_sdist_bytes:py7zr"),
+        ("negativo", -5, "invalid_sdist_bytes:py7zr"),
+        ("mismatch", 999999, "sdist_size_mismatch:py7zr"),
+    ]
+    for idx, (etiqueta, valor_bytes, error_esperado) in enumerate(casos_sdist_bytes):
+
+        def _mut_bytes(items: dict[str, bytes], v: Any = valor_bytes) -> None:
+            m = json.loads(items["compliance_manifest.json"].decode("utf-8"))
+            for c in m["components"]:
+                if c["name"] == "py7zr":
+                    if v == "__POP__":
+                        c.pop("sdist_bytes", None)
+                    else:
+                        c["sdist_bytes"] = v
+            items["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
+
+        z_mut = _resellar_zip_bundle(bundle_base, tmp_path / f"mut_bytes_{idx}_{etiqueta}.zip", _mut_bytes)
+        r_mut = verificar_paquete_cumplimiento(z_mut)
+        assert r_mut["technical_bundle_valid"] is False, f"Debió fallar {etiqueta}"
+        assert not any("sha256sums_mismatch" in e for e in r_mut["errors"]), f"Fallo por checksum en {etiqueta}"
+        assert any(error_esperado in e for e in r_mut["errors"]), f"{etiqueta}: {r_mut['errors']}"
+
+        w_dir = tmp_path / f"w_bytes_{idx}_{etiqueta}"
+        with pytest.raises(RecombinacionError):
+            recombinar_desde_paquete(
+                bundle_zip=z_mut,
+                work_dir=w_dir,
+                wheels_modificados=[],
+                expected_bundle_sha256=_sha256_bytes(z_mut.read_bytes()),
+                allow_unmodified_rebuild=True,
+            )
+        assert not (w_dir / "recombination_report.json").exists()
