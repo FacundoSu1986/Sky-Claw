@@ -672,18 +672,20 @@ class BodySlidePipelineService:
                 EstadoBodySlide.HOLD_LEASE_LOST,
                 "Se perdió la lease de 'bodyslide-meshes' antes de publicar: el mod no se tocó.",
             )
-        # Una vez que el journal dice ``PUBLISHED``, restaurar el mod viejo contradice al journal: si el
+        # Una vez INTENTADO ``PUBLISHED``, restaurar el mod viejo puede contradecir al journal: si el
         # proceso muere a mitad de esa restauración, el arranque descarta el backup que todavía hacía
-        # falta (review CodeRabbit #1066). La marca la pone el MISMO hilo que escribe el journal: una
-        # cancelación retenida por ``mutar_hasta_terminal`` llega después, con la marca ya puesta. El
-        # veto solo cambia si el cuerpo SALE POR EXCEPCIÓN ya publicado; la salida limpia (que también
-        # consulta el veto para descartar el backup) sigue igual.
-        publicada = threading.Event()
+        # falta (review CodeRabbit #1066). Intentado y no confirmado es igual de peligroso: el journal
+        # se reemplaza y RECIÉN DESPUÉS se relee, así que un fallo puede dejar ``PUBLISHED`` en disco.
+        # La marca la pone el MISMO hilo que escribe, antes de escribir: una cancelación retenida por
+        # ``mutar_hasta_terminal`` llega con la marca ya puesta. El veto solo cambia si el cuerpo SALE
+        # POR EXCEPCIÓN tras el intento; la salida limpia (que también consulta el veto para descartar
+        # el backup) sigue igual. El arranque resuelve ambos journals sin perder nada.
+        intento_de_publicar = threading.Event()
         abortada_tras_publicar = threading.Event()
 
         def _marcar_publicada() -> None:
+            intento_de_publicar.set()
             pub.marcar_publicada()
-            publicada.set()
 
         rollback = DirectoryRollback(
             mod,
@@ -714,7 +716,7 @@ class BodySlidePipelineService:
                 try:
                     await mutar_hasta_terminal(_marcar_publicada)
                 except BaseException:
-                    if publicada.is_set():
+                    if intento_de_publicar.is_set():
                         abortada_tras_publicar.set()
                     raise
         except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
@@ -731,6 +733,12 @@ class BodySlidePipelineService:
                 return _fallo(
                     EstadoBodySlide.HOLD_LEASE_LOST,
                     f"Se perdió la lease durante la publicación; el backup y el journal quedan: {detalle}",
+                )
+            if abortada_tras_publicar.is_set():
+                return _fallo(
+                    EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,
+                    "No se pudo confirmar el journal de la publicación; el mod verificado, el backup y el "
+                    f"journal quedan para el arranque: {detalle}",
                 )
             return _fallo(
                 EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,

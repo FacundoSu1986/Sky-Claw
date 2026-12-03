@@ -629,7 +629,12 @@ def test_los_consumidores_de_la_elegibilidad_estan_congelados() -> None:
 
 def test_el_indice_de_mallas_lo_arma_solo_la_pieza_que_ya_es_dueña_del_resolutor() -> None:
     assert _llamadores_de("cargar_mallas_del_perfil") == {"sky_claw/local/native_parallax/elegibilidad.py"}
-    assert _llamadores_de("indexar_ganadores") == {"sky_claw/local/native_parallax/diagnostico_perfil.py"}
+    # BodySlide 2d-2c-2b (``published_shadowed``) usa el MISMO resolutor, fuera de native_parallax y solo
+    # para informar; ver ``test_el_resolutor_de_ganadores_se_llama_solo_desde_el_diagnostico``.
+    assert _llamadores_de("indexar_ganadores") == {
+        "sky_claw/local/native_parallax/diagnostico_perfil.py",
+        "sky_claw/local/tools/bodyslide_service.py",
+    }
 
 
 def test_la_lectura_de_archivos_de_nif_vive_solo_en_el_lector_y_la_usa_solo_la_elegibilidad() -> None:

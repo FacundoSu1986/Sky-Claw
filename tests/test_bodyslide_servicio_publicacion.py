@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import pathlib
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -515,33 +516,61 @@ async def test_un_cambio_ajeno_durante_la_corrida_no_se_pierde(
     assert instancia.backups() == []
 
 
+def _journal_ilegible_antes_de_escribir(original: Any) -> Any:
+    def _falla(_self: Any) -> None:
+        raise OSError("journal ilegible")
+
+    return _falla
+
+
+def _journal_publicado_pero_la_relectura_falla(original: Any) -> Any:
+    from sky_claw.local.tools import bodyslide_publicacion
+
+    def _escribe_y_falla(self: Any) -> None:
+        # El reemplazo atómico ya dejó ``PUBLISHED`` en disco; falla la verificación posterior.
+        real = bodyslide_publicacion._leer
+        try:
+            bodyslide_publicacion._leer = lambda *_a: (_ for _ in ()).throw(OSError("relectura fallida"))
+            original(self)
+        finally:
+            bodyslide_publicacion._leer = real
+
+    return _escribe_y_falla
+
+
 @pytest.mark.usefixtures("barrera_alta")
-async def test_si_marcar_publicada_falla_tras_verificar_se_restaura(
+@pytest.mark.parametrize(
+    "falla",
+    [_journal_ilegible_antes_de_escribir, _journal_publicado_pero_la_relectura_falla],
+    ids=["antes_de_escribir", "publicado_y_relectura_fallida"],
+)
+async def test_si_marcar_publicada_falla_no_se_restaura_y_el_journal_queda_al_arranque(
     tmp_path: pathlib.Path,
     instancia: Instancia,
     lock_manager: Any,
     snapshot_manager: Any,
     monkeypatch: pytest.MonkeyPatch,
+    falla: Callable[[Any], Any],
 ) -> None:
-    """La verificación pasó, pero el journal no llegó a ``PUBLISHED``: sin esa prueba el
-    backup no es redundante, así que se restaura y no se publica."""
+    """Review CodeRabbit #1066: ``marcar_publicada`` reemplaza el journal y RECIÉN DESPUÉS lo relee.
+    Si falla, el journal en disco puede ser ``PUBLISHED`` o ``PUBLISHING_ASIDE``: no se sabe. Restaurar
+    con un journal posiblemente publicado deja al arranque descartando el backup si el proceso muere a
+    mitad. Una vez intentado, no se restaura: el mod verificado, el backup y el journal quedan para
+    el arranque, que resuelve los dos casos sin perder nada (descarta el backup redundante o HOLD)."""
     # Arrange
     from sky_claw.local.tools import bodyslide_publicacion
 
     instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
-    antes = instancia.foto_del_mod()
-
-    def _journal_roto(_self: Any) -> None:
-        raise OSError("journal ilegible")
-
-    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", _journal_roto)
+    original = bodyslide_publicacion.PublicacionEnCurso.marcar_publicada
+    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", falla(original))
     # Act
     resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     # Assert
-    assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLED_BACK
-    assert instancia.foto_del_mod() == antes
-    assert listar_publicaciones(instancia.almacen) == []
-    assert instancia.backups() == []
+    assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLBACK_PENDING
+    assert resultado.success is False
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
+    assert len(listar_publicaciones(instancia.almacen)) == 1
+    assert len(instancia.backups()) == 1
 
 
 @pytest.mark.usefixtures("barrera_alta")

@@ -815,10 +815,14 @@ Decisiones del propietario para 2d-2:
      `marcar_publicada`. Sin ese fence, una lease perdida durante la verificación llegaría al journal
      publicado y el servicio reportaría `PUBLISHED` sin ser dueño. Sale por excepción: el veto
      conserva el backup y el journal nunca llega a `PUBLISHED` (`HOLD_LEASE_LOST`).
-  6. Una vez escrito `PUBLISHED`, el rollback ya no restaura: restaurar el mod viejo contradiría al
-     journal, y si el proceso muriera a mitad de esa restauración, el arranque descartaría el backup
-     que todavía hacía falta. Una cancelación que llega con el journal ya publicado deja el mod
-     verificado, el journal `PUBLISHED` y el backup, que descarta el arranque.
+  6. Una vez intentado `PUBLISHED`, el rollback ya no restaura. Restaurar el mod viejo podría
+     contradecir al journal, y si el proceso muriera a mitad de esa restauración, el arranque
+     descartaría el backup que todavía hacía falta. Intentado y no confirmado cuenta igual:
+     `marcar_publicada` reemplaza el journal y recién después lo relee, así que un fallo puede dejar
+     `PUBLISHED` en disco. Una cancelación o un fallo de `marcar_publicada` dejan el mod verificado,
+     el backup y el journal (`PUBLISH_ROLLBACK_PENDING` si falló). El arranque resuelve los dos
+     journals posibles sin perder nada: con `PUBLISHED` descarta el backup redundante y con
+     `PUBLISHING_ASIDE` hace HOLD y preserva ambos.
   5. Cada paso del commit corre con `mutar_hasta_terminal`: cancelar un `to_thread` no detiene el
      hilo, y el rollback no puede restaurar mientras un rename todavía corre. La cancelación se
      propaga recién cuando el hilo terminó. Un ancla AST exige que todo `await` del commit pase por
