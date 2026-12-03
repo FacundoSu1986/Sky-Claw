@@ -344,7 +344,18 @@ def exigir_mod_de_salida(
     return manifiesto
 
 
-def exigir_sin_cambios(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad) -> None:
+def sha_de_meta_ini(mod: pathlib.Path) -> str | None:
+    """Hash del ``meta.ini`` de ``mod`` sin seguir enlaces, o ``None`` si no existe.
+
+    Raises:
+        OSError: el ``meta.ini`` o la carpeta son enlaces, o no se pudo leer.
+    """
+    if not os.path.lexists(mod / META_INI):
+        return None
+    return _sha256_de(_origen_sin_enlaces(mod, META_INI))
+
+
+def exigir_sin_cambios(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad, *, meta_ini_sha: str | None) -> None:
     """Exige que ``mod`` siga siendo el que admitió :func:`exigir_mod_de_salida` con ``manifiesto``.
 
     La admisión ocurre antes de correr BodySlide; la publicación, después. Un cambio en el medio
@@ -352,8 +363,12 @@ def exigir_sin_cambios(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad) -> 
     camino de éxito descarta ese backup. El servicio lo llama sobre el backup, ya fuera de
     ``mods/``, antes del rename: si no coincide, se restaura en vez de publicar.
 
+    ``meta.ini`` no figura en el manifiesto, pero el armado copia el vigente al mod nuevo:
+    ``meta_ini_sha`` es el hash de esa copia (``None`` si no había), y el del backup tiene que
+    coincidir, o la edición del operador se perdería con el backup (review Codex #1066).
+
     Raises:
-        ModDeSalidaAjenoError: el árbol o el manifiesto en disco no son los admitidos.
+        ModDeSalidaAjenoError: el árbol, el manifiesto o el ``meta.ini`` no son los admitidos.
     """
     try:
         estado = os.lstat(mod)
@@ -364,6 +379,11 @@ def exigir_sin_cambios(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad) -> 
     problemas = _diferencias(mod, manifiesto)
     if _leer_manifiesto(mod) != manifiesto:
         problemas.append("el manifiesto en disco cambió desde la admisión")
+    try:
+        if sha_de_meta_ini(mod) != meta_ini_sha:
+            problemas.append(f"'{META_INI}' cambió desde el armado")
+    except OSError as exc:
+        problemas.append(f"'{META_INI}' no se pudo leer: {exc}")
     if problemas:
         raise ModDeSalidaAjenoError("el mod de salida cambió durante la corrida: " + "; ".join(problemas[:10]))
 

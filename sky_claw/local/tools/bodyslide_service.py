@@ -267,6 +267,10 @@ def _fallo(estado: EstadoBodySlide, detalle: str) -> ResultadoDelServicio:
     return ResultadoDelServicio(estado=estado, payload={"success": False, "message": detalle, "error": detalle})
 
 
+class _LeasePerdidaError(Exception):
+    """La lease se perdió dentro del commit: sale por excepción para que el veto conserve el backup."""
+
+
 @dataclass(frozen=True, slots=True)
 class DestinoDePublicacion:
     """Lo que la publicación necesita de la instancia MO2 (2d-2c-2b). Inyectado, nunca del LLM.
@@ -646,7 +650,7 @@ class BodySlidePipelineService:
         result: Any,
     ) -> ResultadoDelServicio:
         from sky_claw.local.tools import bodyslide_salida as salida
-        from sky_claw.local.tools._dir_rollback import DirectoryRollback
+        from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
         from sky_claw.local.tools.bodyslide_journal import JournalError
         from sky_claw.local.tools.bodyslide_publicacion import abrir_publicacion
 
@@ -672,13 +676,24 @@ class BodySlidePipelineService:
             async with rollback:
                 # El backup es el mod que se admitió antes de correr BodySlide: si cambió en el medio,
                 # el camino de éxito lo descartaría con el cambio adentro. Se restaura en su lugar.
+                # Cada paso muta ``mods/`` o decide sobre él en un hilo: ``mutar_hasta_terminal``
+                # retiene una cancelación hasta que el hilo terminó, así el rollback no restaura
+                # mientras un rename todavía corre (review Codex #1066).
                 apartado = rollback.backup
                 if apartado is None:
                     raise salida.ModDeSalidaNoListoError(f"el mod de salida desapareció durante la corrida: '{mod}'")
-                await asyncio.to_thread(salida.exigir_sin_cambios, apartado, admitido)
-                await asyncio.to_thread(os.rename, mod_nuevo, mod)
-                await asyncio.to_thread(salida.verificar_mod_publicado, mod, manifiesto)
-                await asyncio.to_thread(pub.marcar_publicada)
+                meta_ini = await mutar_hasta_terminal(salida.sha_de_meta_ini, mod_nuevo)
+                await mutar_hasta_terminal(
+                    functools.partial(salida.exigir_sin_cambios, apartado, admitido, meta_ini_sha=meta_ini)
+                )
+                await mutar_hasta_terminal(os.rename, mod_nuevo, mod)
+                await mutar_hasta_terminal(salida.verificar_mod_publicado, mod, manifiesto)
+                # Fence de lease antes de ``PUBLISHED``: la salida limpia descarta el backup sin
+                # consultar el veto, así que una lease perdida tiene que salir por excepción
+                # (el veto lo conserva) y no llegar al journal publicado (review Codex #1066).
+                if tx.lease_lost:
+                    raise _LeasePerdidaError("se perdió la lease de 'bodyslide-meshes' antes de confirmar")
+                await mutar_hasta_terminal(pub.marcar_publicada)
         except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
             detalle = sanitize_for_prompt(str(exc))
             if rollback.rollback_completed:

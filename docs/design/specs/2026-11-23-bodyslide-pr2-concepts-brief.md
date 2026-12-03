@@ -811,12 +811,21 @@ Decisiones del propietario para 2d-2:
      journal se cierra sin haber tocado `mods/` (`HOLD_LEASE_LOST`).
   4. `DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=not lease_lost)`. Después,
      `exigir_sin_cambios` sobre el backup: tiene que seguir siendo el mod admitido en el paso 1.
-     Luego vienen el rename de `mod_nuevo`, `verificar_mod_publicado` y `marcar_publicada`.
+     Luego vienen el rename de `mod_nuevo`, `verificar_mod_publicado`, un tercer fence de lease y
+     `marcar_publicada`. La salida limpia del rollback descarta el backup sin consultar el veto, así
+     que una lease perdida durante la verificación sale por excepción: el veto conserva el backup y
+     el journal nunca llega a `PUBLISHED` (`HOLD_LEASE_LOST`).
+  5. Cada paso del commit corre con `mutar_hasta_terminal`: cancelar un `to_thread` no detiene el
+     hilo, y el rollback no puede restaurar mientras un rename todavía corre. La cancelación se
+     propaga recién cuando el hilo terminó. Un ancla AST exige que todo `await` del commit pase por
+     esa función.
 - **Cambios durante la corrida.** BodySlide corre entre la admisión y el commit. Si alguien cambia
   el mod en ese intervalo (un archivo agregado, un hash editado, el manifiesto reescrito), el
   cambio quedaría en el backup, y el camino de éxito descarta el backup. Por eso se comprueba sobre
   el backup, que ya está fuera de `mods/`, y si no coincide se restaura en vez de publicar
-  (`PUBLISH_ROLLED_BACK`).
+  (`PUBLISH_ROLLED_BACK`). `meta.ini` no figura en el manifiesto, pero el armado copia el de ese
+  momento: su hash (o su ausencia) en `mod_nuevo` tiene que coincidir con el del backup, o la
+  edición del operador se perdería.
 - **Desenlaces del commit.** Restaurado: `PUBLISH_ROLLED_BACK`, y se cierra el journal. Lease
   perdida: `HOLD_LEASE_LOST`, con el backup y el journal preservados. Restauración incompleta:
   `PUBLISH_ROLLBACK_PENDING`, y el journal queda para el arranque. Éxito: `PUBLISHED`. Si el backup

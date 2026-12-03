@@ -705,7 +705,9 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   liberan ocho estados reservados; siguen reservados `WRITE_OUTSIDE_STAGING`, `TIMEOUT` y `CANCELLED`. Con
   la barrera baja, el camino legacy no cambia. Anclas: `tests/test_bodyslide_servicio_publicacion.py`
   (desenlaces enumerados) y los censos de `bodyslide_publicacion`, `bodyslide_salida` y
-  `bodyslide_staging`. Pendiente de 2d-2c-2c: la tool del agente construye el `DestinoDePublicacion`
+  `bodyslide_staging`. Tras la revisión de Codex, el commit tiene un fence de lease antes de `PUBLISHED`,
+  retiene las cancelaciones con `mutar_hasta_terminal` (ancla AST sobre todo `await` del commit) y exige
+  que `meta.ini` no haya cambiado. Pendiente de 2d-2c-2c: la tool del agente construye el `DestinoDePublicacion`
   desde la instancia MO2. Brief §13.7.
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un

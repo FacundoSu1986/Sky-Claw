@@ -18,6 +18,7 @@ Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.7
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import pathlib
 from types import SimpleNamespace
@@ -672,6 +673,140 @@ async def test_lease_perdida_durante_la_publicacion_no_restaura_y_deja_el_journa
     assert len(instancia.backups()) == 1
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert (instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA / "meta.ini").read_bytes() == b"[General]\n"
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_lease_perdida_en_una_verificacion_que_pasa_no_publica_ni_descarta_el_backup(
+    tmp_path: pathlib.Path, instancia: Instancia, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review Codex #1066: la lease se pierde y la verificación PASA. Sin un fence antes de
+    ``marcar_publicada``, la salida limpia del rollback descartaría el backup (sin consultar el
+    veto) y el servicio reportaría ``PUBLISHED`` sin dueño."""
+    # Arrange
+    from sky_claw.app.db import locks
+    from sky_claw.local.tools import bodyslide_publicacion, bodyslide_salida
+
+    monkeypatch.setattr(locks, "SnapshotTransactionLock", _LockConLeaseQueSePierde)
+    original = bodyslide_salida.verificar_mod_publicado
+
+    def _pierde_y_pasa(mod: pathlib.Path, m: Any) -> None:
+        assert _LockConLeaseQueSePierde.instancia is not None
+        _LockConLeaseQueSePierde.instancia.lease_lost = True
+        original(mod, m)
+
+    monkeypatch.setattr(bodyslide_salida, "verificar_mod_publicado", _pierde_y_pasa)
+    marcar = MagicMock(side_effect=bodyslide_publicacion.PublicacionEnCurso.marcar_publicada, autospec=True)
+    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", marcar)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
+    # Assert: HOLD que preserva backup y journal; el journal nunca llegó a PUBLISHED.
+    assert resultado.estado is EstadoBodySlide.HOLD_LEASE_LOST
+    marcar.assert_not_called()
+    assert len(listar_publicaciones(instancia.almacen)) == 1
+    assert len(instancia.backups()) == 1
+    assert (instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA / "meta.ini").read_bytes() == b"[General]\n"
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_una_edicion_de_meta_ini_durante_la_corrida_no_se_pierde(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review Codex #1066: el armado copia el ``meta.ini`` de ese momento; si el operador lo
+    edita después, la edición iría al backup y el éxito la descartaría. Se restaura."""
+    # Arrange
+    from sky_claw.local.tools import bodyslide_salida
+
+    original = bodyslide_salida.armar_mod_nuevo
+
+    def _el_operador_edita_meta_ini(**k: Any) -> Any:
+        nuevo = original(**k)
+        (instancia.mod / "meta.ini").write_bytes(b"[General]\nnotes=del operador\n")
+        return nuevo
+
+    monkeypatch.setattr(bodyslide_salida, "armar_mod_nuevo", _el_operador_edita_meta_ini)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLED_BACK
+    foto = instancia.foto_del_mod()
+    assert foto["meta.ini"] == b"[General]\nnotes=del operador\n"
+    assert MALLA not in foto
+    assert listar_publicaciones(instancia.almacen) == []
+    assert instancia.backups() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_una_cancelacion_en_el_commit_espera_al_hilo_antes_de_restaurar(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review Codex #1066: cancelar un ``to_thread`` no detiene el hilo. Si el rollback
+    restaurara mientras el hilo del commit sigue mutando ``mods/``, los dos se pisarían. La
+    restauración empieza recién cuando el hilo terminó, y la cancelación se propaga."""
+    # Arrange
+    import threading
+
+    from sky_claw.local.tools import bodyslide_salida
+
+    instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
+    antes = instancia.foto_del_mod()
+    orden: list[str] = []
+    entro, soltar = threading.Event(), threading.Event()
+    original_verificar = bodyslide_salida.verificar_mod_publicado
+    original_restaurar = _dir_rollback.DirectoryRollback._restore_backup
+
+    def _verificacion_lenta(mod: pathlib.Path, m: Any) -> None:
+        entro.set()
+        soltar.wait(10)
+        orden.append("hilo_terminal")
+        original_verificar(mod, m)
+
+    async def _restaurar(self: Any) -> None:
+        orden.append("restaura")
+        await original_restaurar(self)
+
+    monkeypatch.setattr(bodyslide_salida, "verificar_mod_publicado", _verificacion_lenta)
+    monkeypatch.setattr(_dir_rollback.DirectoryRollback, "_restore_backup", _restaurar)
+    tarea = asyncio.ensure_future(_ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino()))
+    assert await asyncio.to_thread(entro.wait, 10)
+    # Act: se cancela con el hilo todavía adentro; recién después se lo suelta.
+    tarea.cancel()
+    await asyncio.sleep(0.1)
+    orden.append("soltado")
+    soltar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    # Assert
+    assert orden == ["soltado", "hilo_terminal", "restaura"]
+    assert instancia.foto_del_mod() == antes
+
+
+def test_todo_await_del_commit_retiene_la_cancelacion_hasta_que_el_hilo_termina() -> None:
+    """Enumera, no muestrea: el test de cancelación ejercita la verificación; este exige que
+    TODO ``await`` dentro del ``async with`` del rollback en ``_confirmar`` pase por
+    ``mutar_hasta_terminal`` (el rename y ``marcar_publicada`` son sus hermanos)."""
+    import ast
+    import inspect
+    import textwrap
+
+    arbol = ast.parse(textwrap.dedent(inspect.getsource(BodySlidePipelineService._confirmar)))
+    bloques = [n for n in ast.walk(arbol) if isinstance(n, ast.AsyncWith)]
+    assert len(bloques) == 1, "se esperaba un único 'async with rollback' en _confirmar"
+    llamadas = []
+    for nodo in ast.walk(bloques[0]):
+        if isinstance(nodo, ast.Await):
+            assert isinstance(nodo.value, ast.Call)
+            funcion = nodo.value.func
+            llamadas.append(funcion.id if isinstance(funcion, ast.Name) else ast.unparse(funcion))
+    assert llamadas, "el commit no tiene awaits: el ancla dejó de mirar el lugar correcto"
+    assert set(llamadas) == {"mutar_hasta_terminal"}, llamadas
 
 
 @pytest.mark.usefixtures("barrera_alta")
