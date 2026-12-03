@@ -536,6 +536,22 @@ Hallazgos del rig, revisados contra el código:
 - **H2** (el worker congelado no arranca desde `E:` y sí desde `G:`): `NO_VERIFICADO`; falta el
   sistema de archivos de `E:`.
 
+### R7.5.9 R-A cerrado — el sweep no terminaliza la TX de un dueño vivo
+
+`transactions` gana `owner_pid` y `owner_create_time` (migración idempotente dentro del boundary
+de `open()`, en las dos ramas). Los dos `INSERT` de `begin_transaction` usan un único literal
+que registra el dueño. `sweep_stale_pending` elige candidatas por antigüedad y descarta las de
+dueño vivo o no verificable, con la regla de `proceso_dueno_sigue_vivo` (movida a
+`sky_claw/app/core/vida_de_proceso.py`; el broker la reexporta). Las filas sin dueño (previas a
+R-A) se barren como antes.
+
+- **Propiedad:** *una TX `pending` sólo es huérfana si su proceso dueño ya no existe*.
+- **Anclas:** `tests/test_journal_sweep_dueno_vivo.py`. Dos procesos OS: B arranca con A vivo
+  y no toca su TX de 48 h; C arranca con A muerto y la barre. Censo de `INSERT INTO
+  transactions` congelado.
+- **Tests existentes:** los que simulaban una «sesión anterior caída» con una TX del propio
+  proceso ahora marcan además el dueño como muerto (`owner_create_time = -1`).
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
@@ -544,7 +560,7 @@ Hallazgos del rig, revisados contra el código:
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
   explícita del cutover (protocolo §1.5).
-- REV-03, R-A y el rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) abiertos
+- REV-03 y el rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) abiertos
   como deuda declarada; condicionan el cutover real y la liberación de NGIO.
 
 ## R7.7 Dictamen

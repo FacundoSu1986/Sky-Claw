@@ -27,10 +27,10 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.local.mo2.vfs_broker import (
     VfsBrokerError,
     lock_de_instancia_tiene_dueno_vivo,
-    proceso_dueno_sigue_vivo,
 )
 
 logger = logging.getLogger(__name__)
