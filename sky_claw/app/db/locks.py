@@ -1062,7 +1062,10 @@ async def liberar_lease_definitiva(
             try:
                 if cancelacion is None:
                     restante = max(0.0, limite_sin_cancelacion - time.monotonic())
-                    resultado = await asyncio.wait_for(asyncio.shield(tarea), timeout=restante)
+                    # ``asyncio.timeout`` y no ``wait_for``: en 3.11, ``wait_for`` devuelve el resultado
+                    # si el futuro ya terminó cuando llega la cancelación y se traga la del llamador.
+                    async with asyncio.timeout(restante):
+                        resultado = await asyncio.shield(tarea)
                 else:
                     assert plazo is not None
                     restante = max(0.0, plazo - time.monotonic())

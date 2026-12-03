@@ -157,3 +157,33 @@ async def test_la_salida_de_cada_tomador_termina_con_el_release_colgado(
     await asyncio.wait_for(RECETAS[clave](lock_manager, tmp_path), timeout=_TECHO)
 
     assert tareas_de_cleanup_pendientes(lock_manager), "el DELETE en vuelo quedó sin supervisión"
+
+
+async def test_una_cancelacion_que_llega_cuando_el_release_ya_termino_no_se_traga(
+    lock_manager: DistributedLockManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review CodeRabbit #1064: en 3.11, ``wait_for`` devuelve el resultado si el futuro interno ya
+    terminó cuando llega la cancelación, y la cancelación del llamador se pierde. La espera acotada
+    sin cancelación no puede tragársela."""
+    lease = await lock_manager.acquire_lock("recurso", "dueno", ttl=30.0)
+    release_real = lock_manager.release_lock
+    llamador: asyncio.Task[bool] | None = None
+
+    async def _release_que_cancela_al_llamador(*args: object, **kwargs: object) -> bool:
+        resultado = await release_real(*args, **kwargs)  # type: ignore[arg-type]
+        assert llamador is not None
+        objetivo = llamador
+        loop = asyncio.get_running_loop()
+        # Dos saltos del loop: la cancelación cae DESPUÉS de que el shield quedó resuelto y ANTES de
+        # que ``wait_for`` despierte por su cuenta (la ventana exacta donde 3.11 se la traga).
+        loop.call_soon(lambda: loop.call_soon(objetivo.cancel))
+        return resultado
+
+    monkeypatch.setattr(lock_manager, "release_lock", _release_que_cancela_al_llamador)
+    llamador = asyncio.create_task(
+        liberar_lease_definitiva(lock_manager, "recurso", "dueno", acquired_at=lease.acquired_at)
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await llamador
+    assert await lock_manager.get_lock_info("recurso") is None  # el DELETE sí se hizo
