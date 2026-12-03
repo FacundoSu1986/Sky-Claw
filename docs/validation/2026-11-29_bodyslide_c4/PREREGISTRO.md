@@ -1,5 +1,26 @@
 # PREREGISTRO — BodySlide C4: ubicaciones físicas bajo USVFS
 
+> **Estado 2026-12-03: histórico.** C4 ya corrió (ver `RESULTADOS_C4.md`); esta guía y el
+> `PREREGISTRO.md` quedan como registro de lo que se hizo y **no se reescriben**. La review de #1059
+> dejó correcciones válidas para una **próxima** corrida, que pasan al preregistro del rig completo
+> (brief §13.8):
+>
+> 1. El calentamiento no compila, así que no genera `BuildSelection.xml`: el respaldo de
+>    `backup/presentes/` necesita un build previo.
+> 2. Verificar el scratch en la **primera** entrada habilitada de `modlist.txt` (MO2 lo escribe de
+>    mayor a menor prioridad; contrato de `read_enabled_mods`).
+> 3. Correr sin `-t` solo con destinos nuevos: si el mod de cuerpo ya aporta una malla de salida, la
+>    corrida escribe en ese mod.
+> 4. Crear el directorio de evidencia (`logs/`) antes de copiar los logs.
+> 5. Generar `backup/presentes/manifest.sha256` dentro del procedimiento, y guardarlo sin BOM.
+> 6. Fijar `SKYCLAW_ISOLATED=1` para todo proceso de Sky-Claw del rig.
+> 7. Retirar `Log_BS.txt` también del mod de BodySlide antes de cada corrida.
+> 8. Refutar H3 ante **cualquier** cambio en el overwrite, no solo ante mallas nuevas.
+> 9. Aclarar que los controles sin `-t` (C4-5/C4-6) no usan el argv de producción
+>    (`construir_argv` siempre emite `-t`).
+> 10. Inventariar las mallas en **todos** los mods proveedores y restaurarlas entre corridas
+>     (ver «Límites de la evidencia» en `RESULTADOS_C4.md`).
+
 - **Estado:** `BORRADOR`. Se sella el día de la corrida, **antes** de abrir MO2: se completan los
   campos marcados `<completar>`, se calcula `PREREGISTRO.md.sha256` y no se edita después. Toda
   desviación va a un addendum aparte.
