@@ -538,7 +538,9 @@ Hallazgos del rig, revisados contra el código:
 
 ## R7.6 Lo que sigue sin estar certificado
 
-- **Windows nativo**: certificado por CI windows-latest y por el rig de R7.5.8 (R0, R2 y R3).
+- **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
+  (R0, R2 y R3 sobre NTFS en `G:`). El arranque del worker congelado desde `E:` (H2) sigue
+  `NO_VERIFICADO`.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
   explícita del cutover (protocolo §1.5).
