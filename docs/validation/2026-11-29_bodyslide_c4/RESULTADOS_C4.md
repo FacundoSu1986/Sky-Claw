@@ -74,8 +74,8 @@ Las seis corridas registran `Executable directory: G:\SkyClaw_Rigs\BodySlide_Rig
 
 `run_c4.ps1` (en la raíz del rig) hace, por corrida: restaura el estado desde
 `backup/presentes/`, limpia overwrite/scratch/staging, captura, lanza por `moshortcut`, cierra el
-diálogo si aparece, espera el cierre, copia el log y compara. Los JSON y logs de esta ronda están
-en este directorio. Los logs no están en el repo (ver «Límites de la evidencia»).
+diálogo si aparece, espera el cierre, copia el log y compara. Los JSON de esta ronda están en
+este directorio; los logs quedaron en el rig (ver «Límites de la evidencia»).
 
 ## Límites de la evidencia (agregado al tomar el PR, review CodeRabbit #1059)
 
