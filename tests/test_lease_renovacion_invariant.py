@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from sky_claw.app.db.locks import DistributedLockManager, LockLeaseLostError, sostener_lease
+from sky_claw.local import tools_installer
 from sky_claw.local.tools import grass_cache_service, rollback_reconciler
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 
@@ -38,7 +39,7 @@ TOMADORES_DE_LEASE_A_MANO = {
 }
 
 #: Las piezas que renuevan una lease tomada a mano mientras el bloque corre.
-SOSTENEDORES = {"sostener_lease", "_mantener_lock_vivo"}
+SOSTENEDORES = {"sostener_lease"}
 
 #: TTL diminuto y mutación cuatro veces más larga: sin renovación, la lease vence en vuelo.
 _TTL_DE_PRUEBA = 0.3
@@ -322,3 +323,38 @@ async def test_un_latido_que_no_termina_no_bloquea_la_salida_y_queda_supervisado
     for tarea in [t for t in asyncio.all_tasks() if t.get_name() == "latido-lease-recurso"] + list(pendientes):
         tarea.cancel()
         tarea.cancel()
+
+
+async def test_el_lock_de_instalacion_sostiene_su_lease_durante_la_instalacion(
+    lock_manager: DistributedLockManager,
+) -> None:
+    """Hermano del instalador: la lease sigue siendo propia con la instalación más larga que el TTL."""
+    recurso = "install:prueba"
+
+    async def _instalacion_larga() -> None:
+        async with tools_installer._bajo_lock_de_instalacion(lock_manager, recurso, ttl=_TTL_DE_PRUEBA):
+            await asyncio.sleep(_DURACION_DE_LA_MUTACION)
+
+    _, (viva, dueno) = await asyncio.gather(
+        _instalacion_larga(), _lease_viva_a_mitad(lock_manager, recurso, tools_installer._INSTALL_AGENT_ID)
+    )
+    assert viva, f"la lease venció con la instalación en vuelo (dueño visto: {dueno})"
+    assert await lock_manager.get_lock_info(recurso) is None
+
+
+async def test_el_lock_de_instalacion_no_confirma_con_la_lease_perdida(
+    lock_manager: DistributedLockManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1063: antes el instalador logueaba CRÍTICO y confirmaba igual. Ahora el error sube, la
+    cadena de reentrada se limpia y la lease se libera."""
+    monkeypatch.setattr(lock_manager, "renew_lock", _renovacion_que_falla)
+    recurso = "install:prueba"
+    terminada = False
+
+    with pytest.raises(LockLeaseLostError):
+        async with tools_installer._bajo_lock_de_instalacion(lock_manager, recurso, ttl=_TTL_DE_PRUEBA):
+            await asyncio.sleep(_TTL_DE_PRUEBA)
+            terminada = True
+    assert terminada
+    assert recurso not in tools_installer._cadena_de_locks.get()
+    assert await lock_manager.get_lock_info(recurso) is None
