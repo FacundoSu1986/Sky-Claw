@@ -193,3 +193,23 @@ async def test_la_cancelacion_del_llamador_no_se_traga_al_detener_el_latido(
     with pytest.raises(asyncio.CancelledError):
         await tarea
     assert not [t for t in asyncio.all_tasks() if t.get_name() == "latido-lease-recurso"]
+
+
+async def test_una_cancelacion_previa_ya_manejada_no_aborta_al_salir_del_bloque(
+    lock_manager: DistributedLockManager,
+) -> None:
+    """Regresión: ``Task.cancelling()`` queda marcado tras una cancelación ya manejada (el arranque de
+    ``AppContext`` lo hace); salir del bloque no puede convertir eso en una ``CancelledError`` nueva."""
+    lease = await lock_manager.acquire_lock("recurso", "dueno", ttl=_TTL_DE_PRUEBA)
+
+    async def _con_cancelacion_previa() -> str:
+        try:
+            asyncio.current_task().cancel()  # type: ignore[union-attr]
+            await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            pass  # manejada sin ``uncancel()``: ``cancelling()`` sigue en 1
+        async with sostener_lease(lock_manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=lease.acquired_at):
+            await asyncio.sleep(0.01)
+        return "terminado"
+
+    assert await asyncio.create_task(_con_cancelacion_previa()) == "terminado"

@@ -1391,16 +1391,12 @@ async def sostener_lease(
         yield
     finally:
         latido.cancel()
-        try:
-            await latido
-        except asyncio.CancelledError:
-            # La cancelación del latido es la nuestra; la del llamador (llegada durante este await) no
-            # se traga.
-            actual = asyncio.current_task()
-            if actual is not None and actual.cancelling():
-                raise
-        except Exception:
-            logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=True)
+        # ``asyncio.wait`` no relanza la cancelación del latido (es la nuestra) y sí deja pasar la del
+        # llamador si llega durante la espera. ``Task.cancelling()`` no sirve para distinguirlas: queda
+        # marcado tras una cancelación previa ya manejada (el arranque de ``AppContext`` lo hace).
+        await asyncio.wait({latido})
+        if not latido.cancelled() and latido.exception() is not None:
+            logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=latido.exception())
 
 
 # =============================================================================
