@@ -358,3 +358,28 @@ async def test_el_lock_de_instalacion_no_confirma_con_la_lease_perdida(
     assert terminada
     assert recurso not in tools_installer._cadena_de_locks.get()
     assert await lock_manager.get_lock_info(recurso) is None
+
+
+async def test_cancelar_al_llamador_mientras_espera_al_latido_lo_deja_supervisado() -> None:
+    """Review CodeRabbit #1063: si la cancelación del llamador llega durante la espera acotada del
+    latido, el latido que no terminó queda supervisado igual y la cancelación se propaga."""
+    from sky_claw.app.db.locks import tareas_de_cleanup_pendientes
+
+    manager = _ManagerQueNoSuelta()
+
+    async def _bloque() -> None:
+        async with sostener_lease(
+            manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=1.0, cleanup_timeout=30.0
+        ):
+            await asyncio.sleep(_TTL_DE_PRUEBA)  # el latido ya está adentro de renew_lock
+
+    tarea = asyncio.create_task(_bloque())
+    await asyncio.sleep(_TTL_DE_PRUEBA + 0.2)  # el bloque salió y el finally espera al latido
+    tarea.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    pendientes = tareas_de_cleanup_pendientes(manager)
+    assert pendientes, "el latido que no terminó quedó sin supervisión"
+    for t in list(pendientes):
+        t.cancel()
+        t.cancel()

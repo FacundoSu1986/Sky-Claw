@@ -1405,7 +1405,14 @@ async def sostener_lease(
         # ``asyncio.wait`` no relanza la cancelación del latido (es la nuestra) y sí deja pasar la del
         # llamador si llega durante la espera. ``Task.cancelling()`` no sirve para distinguirlas: queda
         # marcado tras una cancelación previa ya manejada (el arranque de ``AppContext`` lo hace).
-        await asyncio.wait({latido}, timeout=cleanup_timeout)
+        try:
+            await asyncio.wait({latido}, timeout=cleanup_timeout)
+        except BaseException:
+            # la cancelación del llamador llega durante la espera: el latido que no terminó queda
+            # supervisado (sin otra espera) y la cancelación se propaga.
+            if not latido.done():
+                _registrar_tarea_supervisada(lock_manager, cast("asyncio.Task[None]", latido))
+            raise
         perdida = False
         causa: BaseException | None = None
         if not latido.done():
