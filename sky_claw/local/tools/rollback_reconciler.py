@@ -41,7 +41,12 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from sky_claw.app.db.locks import LockAcquisitionError, adquirir_lease_definitiva, liberar_lease_definitiva
+from sky_claw.app.db.locks import (
+    LockAcquisitionError,
+    adquirir_lease_definitiva,
+    liberar_lease_definitiva,
+    sostener_lease,
+)
 from sky_claw.app.security.links import is_link, path_present, rmtree_link_aware
 from sky_claw.local.tools._dir_rollback import descartar_si_es_carpeta_vacia, mutar_hasta_terminal
 from sky_claw.local.tools.bodyslide_journal import (
@@ -74,8 +79,8 @@ logger = logging.getLogger(__name__)
 #: toma para barrer no se confunda con el del ritual en sí (espejo de U-03).
 _RECONCILE_AGENT_ID = "rollback-backup-reconciler"
 
-#: TTL corto: el lock solo cubre un scan + rename/rmtree. Si el proceso muere con
-#: él tomado, expira solo y no wedgea el próximo ritual.
+#: TTL corto: si el proceso muere con el lock tomado, expira solo y no wedgea el próximo
+#: ritual. Mientras el proceso vive, ``sostener_lease`` lo renueva hasta que la mutación termina.
 _RECONCILE_TTL_SECONDS = 60.0
 
 #: Sufijo que ``DirectoryRollback.__aenter__`` le pone al directorio movido aparte:
@@ -461,6 +466,11 @@ async def _bajo_el_lock_del_ritual(
     Es **por productor**, no global: un ritual de Pandora en curso no debe frenar
     el barrido del residuo de DynDOLOD, y —sobre todo— el residuo de Pandora no
     puede barrerse mirando el lock de DynDOLOD.
+
+    La lease se sostiene hasta que ``accion`` termina (:func:`sostener_lease`). Si
+    aun así se pierde, ``accion`` termina igual pero sube ``LockLeaseLostError``: el
+    resultado no se confirma, y el barrido de arranque que lo llamó corta ahí (lo
+    contiene su try best-effort; lo que quede se reintenta en el próximo arranque).
     """
     info = await lock_manager.get_lock_info(resource_id)
     if info is not None and not info.is_expired:
@@ -489,7 +499,16 @@ async def _bajo_el_lock_del_ritual(
         return
 
     try:
-        await accion()
+        # La lease vive hasta que la mutación llega a terminal: un ``rmtree`` de un backup grande puede
+        # pasar el TTL (tests/test_lease_renovacion_invariant.py).
+        async with sostener_lease(
+            lock_manager,
+            resource_id,
+            _RECONCILE_AGENT_ID,
+            ttl=_RECONCILE_TTL_SECONDS,
+            acquired_at=lease.acquired_at,
+        ):
+            await accion()
     finally:
         await liberar_lease_definitiva(
             lock_manager,
