@@ -1,0 +1,39 @@
+{
+  "archivos": {
+    "mod_bodyslide": {
+      "BuildSelection.xml": "modificado"
+    },
+    "scratch": {
+      "Log_BS.txt": "creado"
+    }
+  },
+  "inventario": {
+    "mod_bodyslide": {
+      "CalienteTools/BodySlide/BuildSelection.xml": "modificado"
+    },
+    "scratch": {
+      "CalienteTools/BodySlide/Log_BS.txt": "creado",
+      "meshes/actors/character/character assets/1stpersonfemalebody.tri": "creado",
+      "meshes/actors/character/character assets/1stpersonfemalehands.tri": "creado",
+      "meshes/actors/character/character assets/1stpersonfemalehandsargonian.tri": "creado",
+      "meshes/actors/character/character assets/femalebody.tri": "creado",
+      "meshes/actors/character/character assets/femalefeet.tri": "creado",
+      "meshes/actors/character/character assets/femalehands.tri": "creado",
+      "meshes/actors/character/character assets/femalehandsargonian.tri": "creado"
+    }
+  },
+  "mallas_nuevas": {
+    "overwrite": [],
+    "scratch": [
+      "meshes/actors/character/character assets/1stpersonfemalebody.tri",
+      "meshes/actors/character/character assets/1stpersonfemalehands.tri",
+      "meshes/actors/character/character assets/1stpersonfemalehandsargonian.tri",
+      "meshes/actors/character/character assets/femalebody.tri",
+      "meshes/actors/character/character assets/femalefeet.tri",
+      "meshes/actors/character/character assets/femalehands.tri",
+      "meshes/actors/character/character assets/femalehandsargonian.tri"
+    ],
+    "staging": []
+  },
+  "otros_mods": {}
+}
