@@ -691,6 +691,10 @@ class BodySlidePipelineService:
             mod,
             backup_dir=pub.backup_dir,
             should_rollback=lambda: not tx.lease_lost and not abortada_tras_publicar.is_set(),
+            # El backup es el mod previo (legacy o tocado por el operador): puede traer archivos
+            # read-only. El arranque ya lo borra con el flag; sin él el descarte falla en Windows y
+            # el journal bloquea la corrida siguiente (review CodeRabbit #1066).
+            limpiar_readonly_al_borrar=True,
         )
         try:
             async with rollback:
@@ -706,6 +710,11 @@ class BodySlidePipelineService:
                 await mutar_hasta_terminal(
                     functools.partial(salida.exigir_sin_cambios, apartado, admitido, meta_ini_sha=meta_ini)
                 )
+                # Fence de lease antes de instalar: si se perdió mientras se validaba el backup, sin
+                # dueño ``mods/`` no se toca más. El veto conserva backup y journal; el mod queda
+                # apartado y el arranque lo restaura (review CodeRabbit #1066).
+                if tx.lease_lost:
+                    raise _LeasePerdidaError("se perdió la lease de 'bodyslide-meshes' antes de instalar")
                 await mutar_hasta_terminal(os.rename, mod_nuevo, mod)
                 await mutar_hasta_terminal(salida.verificar_mod_publicado, mod, manifiesto)
                 # Fence de lease antes de ``PUBLISHED``: sin él, una lease perdida durante la
@@ -742,7 +751,7 @@ class BodySlidePipelineService:
                 )
             return _fallo(
                 EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,
-                f"La publicación falló y la restauración no terminó; la completa el arranque: {detalle}",
+                f"La publicación falló y la restauración no terminó; el arranque restaura o deja el journal en HOLD: {detalle}",
             )
 
         if rollback.finalization_completed:

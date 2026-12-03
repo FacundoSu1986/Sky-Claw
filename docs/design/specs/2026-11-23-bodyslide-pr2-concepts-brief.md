@@ -809,10 +809,12 @@ Decisiones del propietario para 2d-2:
      en `<corrida>/mod_nuevo` (`CONFLICT_BETWEEN_GROUPS`).
   3. `abrir_publicacion` (`PUBLISHING_ASIDE`) y un segundo fence de lease. Si se perdió la lease, el
      journal se cierra sin haber tocado `mods/` (`HOLD_LEASE_LOST`).
-  4. `DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=not lease_lost)`. Después,
-     `exigir_sin_cambios` sobre el backup: tiene que seguir siendo el mod admitido en el paso 1.
-     Luego vienen el rename de `mod_nuevo`, `verificar_mod_publicado`, un tercer fence de lease y
-     `marcar_publicada`. Sin ese fence, una lease perdida durante la verificación llegaría al journal
+  4. `DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=not lease_lost,
+     limpiar_readonly_al_borrar=True)`: el backup es el mod previo y puede traer archivos read-only,
+     igual que en el arranque. Después, `exigir_sin_cambios` sobre el backup: tiene que seguir
+     siendo el mod admitido en el paso 1. Un fence de lease antes del rename: sin dueño, `mods/` no
+     se toca más y el mod queda apartado para el arranque. Luego vienen el rename de `mod_nuevo`,
+     `verificar_mod_publicado`, otro fence de lease y `marcar_publicada`. Sin ese fence, una lease perdida durante la verificación llegaría al journal
      publicado y el servicio reportaría `PUBLISHED` sin ser dueño. Sale por excepción: el veto
      conserva el backup y el journal nunca llega a `PUBLISHED` (`HOLD_LEASE_LOST`).
   6. Una vez intentado `PUBLISHED`, el rollback ya no restaura. Restaurar el mod viejo podría

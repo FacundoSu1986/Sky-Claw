@@ -737,6 +737,59 @@ async def test_lease_perdida_en_una_verificacion_que_pasa_no_publica_ni_descarta
 
 
 @pytest.mark.usefixtures("barrera_alta")
+async def test_lease_perdida_antes_del_rename_no_instala_el_mod_nuevo(
+    tmp_path: pathlib.Path, instancia: Instancia, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review CodeRabbit #1066: si la lease se pierde mientras se valida el backup, el rename no
+    corre. Sin dueño, ``mods/`` no se toca más: el mod queda apartado con backup y journal, y el
+    arranque lo restaura."""
+    # Arrange
+    from sky_claw.app.db import locks
+    from sky_claw.local.tools import bodyslide_salida
+
+    monkeypatch.setattr(locks, "SnapshotTransactionLock", _LockConLeaseQueSePierde)
+    original = bodyslide_salida.exigir_sin_cambios
+
+    def _pierde_y_pasa(*args: Any, **kwargs: Any) -> None:
+        assert _LockConLeaseQueSePierde.instancia is not None
+        _LockConLeaseQueSePierde.instancia.lease_lost = True
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(bodyslide_salida, "exigir_sin_cambios", _pierde_y_pasa)
+    verificar = MagicMock(side_effect=bodyslide_salida.verificar_mod_publicado)
+    monkeypatch.setattr(bodyslide_salida, "verificar_mod_publicado", verificar)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
+    # Assert: el mod nuevo nunca se instaló; backup y journal quedan para el arranque.
+    assert resultado.estado is EstadoBodySlide.HOLD_LEASE_LOST
+    verificar.assert_not_called()
+    assert not instancia.mod.exists()
+    assert len(listar_publicaciones(instancia.almacen)) == 1
+    assert len(instancia.backups()) == 1
+
+
+def test_el_rollback_de_la_publicacion_limpia_solo_lectura_como_el_arranque() -> None:
+    """Review CodeRabbit #1066: el backup es el mod previo (legacy o tocado por el operador) y
+    puede traer FILE_ATTRIBUTE_READONLY. El arranque ya lo borra con ``limpiar_readonly=True``;
+    el servicio, hermano del mismo backup, tiene que hacer lo mismo o el descarte falla y el
+    journal bloquea la corrida siguiente."""
+    import ast
+    import inspect
+    import textwrap
+
+    arbol = ast.parse(textwrap.dedent(inspect.getsource(BodySlidePipelineService._confirmar)))
+    construcciones = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "DirectoryRollback"
+    ]
+    assert len(construcciones) == 1
+    flags = {k.arg: k.value for k in construcciones[0].keywords}
+    assert isinstance(flags.get("limpiar_readonly_al_borrar"), ast.Constant)
+    assert flags["limpiar_readonly_al_borrar"].value is True
+
+
+@pytest.mark.usefixtures("barrera_alta")
 async def test_una_edicion_de_meta_ini_durante_la_corrida_no_se_pierde(
     tmp_path: pathlib.Path,
     instancia: Instancia,
