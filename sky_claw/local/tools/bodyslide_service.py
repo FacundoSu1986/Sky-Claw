@@ -35,6 +35,7 @@ import logging
 import os
 import pathlib
 import secrets
+import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -671,7 +672,24 @@ class BodySlidePipelineService:
                 EstadoBodySlide.HOLD_LEASE_LOST,
                 "Se perdió la lease de 'bodyslide-meshes' antes de publicar: el mod no se tocó.",
             )
-        rollback = DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=lambda: not tx.lease_lost)
+        # Una vez que el journal dice ``PUBLISHED``, restaurar el mod viejo contradice al journal: si el
+        # proceso muere a mitad de esa restauración, el arranque descarta el backup que todavía hacía
+        # falta (review CodeRabbit #1066). La marca la pone el MISMO hilo que escribe el journal: una
+        # cancelación retenida por ``mutar_hasta_terminal`` llega después, con la marca ya puesta. El
+        # veto solo cambia si el cuerpo SALE POR EXCEPCIÓN ya publicado; la salida limpia (que también
+        # consulta el veto para descartar el backup) sigue igual.
+        publicada = threading.Event()
+        abortada_tras_publicar = threading.Event()
+
+        def _marcar_publicada() -> None:
+            pub.marcar_publicada()
+            publicada.set()
+
+        rollback = DirectoryRollback(
+            mod,
+            backup_dir=pub.backup_dir,
+            should_rollback=lambda: not tx.lease_lost and not abortada_tras_publicar.is_set(),
+        )
         try:
             async with rollback:
                 # El backup es el mod que se admitió antes de correr BodySlide: si cambió en el medio,
@@ -688,12 +706,17 @@ class BodySlidePipelineService:
                 )
                 await mutar_hasta_terminal(os.rename, mod_nuevo, mod)
                 await mutar_hasta_terminal(salida.verificar_mod_publicado, mod, manifiesto)
-                # Fence de lease antes de ``PUBLISHED``: la salida limpia descarta el backup sin
-                # consultar el veto, así que una lease perdida tiene que salir por excepción
-                # (el veto lo conserva) y no llegar al journal publicado (review Codex #1066).
+                # Fence de lease antes de ``PUBLISHED``: sin él, una lease perdida durante la
+                # verificación llegaría al journal publicado y el servicio reportaría ``PUBLISHED``
+                # sin ser dueño. Por excepción, el veto conserva el backup (review Codex #1066).
                 if tx.lease_lost:
                     raise _LeasePerdidaError("se perdió la lease de 'bodyslide-meshes' antes de confirmar")
-                await mutar_hasta_terminal(pub.marcar_publicada)
+                try:
+                    await mutar_hasta_terminal(_marcar_publicada)
+                except BaseException:
+                    if publicada.is_set():
+                        abortada_tras_publicar.set()
+                    raise
         except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
             detalle = sanitize_for_prompt(str(exc))
             if rollback.rollback_completed:

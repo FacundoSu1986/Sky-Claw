@@ -812,9 +812,13 @@ Decisiones del propietario para 2d-2:
   4. `DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=not lease_lost)`. Después,
      `exigir_sin_cambios` sobre el backup: tiene que seguir siendo el mod admitido en el paso 1.
      Luego vienen el rename de `mod_nuevo`, `verificar_mod_publicado`, un tercer fence de lease y
-     `marcar_publicada`. La salida limpia del rollback descarta el backup sin consultar el veto, así
-     que una lease perdida durante la verificación sale por excepción: el veto conserva el backup y
-     el journal nunca llega a `PUBLISHED` (`HOLD_LEASE_LOST`).
+     `marcar_publicada`. Sin ese fence, una lease perdida durante la verificación llegaría al journal
+     publicado y el servicio reportaría `PUBLISHED` sin ser dueño. Sale por excepción: el veto
+     conserva el backup y el journal nunca llega a `PUBLISHED` (`HOLD_LEASE_LOST`).
+  6. Una vez escrito `PUBLISHED`, el rollback ya no restaura: restaurar el mod viejo contradiría al
+     journal, y si el proceso muriera a mitad de esa restauración, el arranque descartaría el backup
+     que todavía hacía falta. Una cancelación que llega con el journal ya publicado deja el mod
+     verificado, el journal `PUBLISHED` y el backup, que descarta el arranque.
   5. Cada paso del commit corre con `mutar_hasta_terminal`: cancelar un `to_thread` no detiene el
      hilo, y el rollback no puede restaurar mientras un rename todavía corre. La cancelación se
      propaga recién cuando el hilo terminó. Un ancla AST exige que todo `await` del commit pase por

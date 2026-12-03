@@ -788,6 +788,56 @@ async def test_una_cancelacion_en_el_commit_espera_al_hilo_antes_de_restaurar(
     assert instancia.foto_del_mod() == antes
 
 
+@pytest.mark.usefixtures("barrera_alta")
+async def test_una_cancelacion_despues_de_published_no_restaura_y_deja_el_backup_al_arranque(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review CodeRabbit #1066: la cancelación llega cuando el hilo ya escribió ``PUBLISHED``.
+    Restaurar el mod viejo con el journal en ``PUBLISHED`` deja al arranque descartando el
+    backup que todavía hace falta (si muere a mitad de la restauración). Una vez publicado, el
+    rollback no corre: queda el mod verificado, y el backup redundante es del arranque."""
+    # Arrange
+    import threading
+
+    from sky_claw.local.tools import bodyslide_publicacion
+    from sky_claw.local.tools.bodyslide_publicacion import EstadoDePublicacion
+
+    instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
+    entro, soltar = threading.Event(), threading.Event()
+    original_marcar = bodyslide_publicacion.PublicacionEnCurso.marcar_publicada
+    restaurar = MagicMock()
+
+    def _marca_y_se_demora(self: Any) -> None:
+        original_marcar(self)
+        entro.set()
+        soltar.wait(10)
+
+    async def _restaurar(_self: Any) -> None:
+        restaurar()
+
+    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", _marca_y_se_demora)
+    monkeypatch.setattr(_dir_rollback.DirectoryRollback, "_restore_backup", _restaurar)
+    tarea = asyncio.ensure_future(_ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino()))
+    assert await asyncio.to_thread(entro.wait, 10)
+    # Act
+    tarea.cancel()
+    await asyncio.sleep(0.1)
+    soltar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    # Assert: sin restauración; el mod es el publicado y verificado; journal PUBLISHED + backup.
+    restaurar.assert_not_called()
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
+    publicaciones = listar_publicaciones(instancia.almacen)
+    estados = [bodyslide_publicacion._leer(instancia.almacen, ruta).estado for ruta in publicaciones]
+    assert estados == [EstadoDePublicacion.PUBLICADA]
+    assert len(instancia.backups()) == 1
+
+
 def test_todo_await_del_commit_retiene_la_cancelacion_hasta_que_el_hilo_termina() -> None:
     """Enumera, no muestrea: el test de cancelación ejercita la verificación; este exige que
     TODO ``await`` dentro del ``async with`` del rollback en ``_confirmar`` pase por
