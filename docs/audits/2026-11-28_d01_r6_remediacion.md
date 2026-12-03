@@ -506,14 +506,46 @@ destapó un hermano más: declarar una raíz con bytes no UTF-8 lanzaba `Unicode
   (concurrencia GUI + agente: hacen falta LOOT standalone, MO2 abierto por el operador y una
   copia autorizada).
 
+### R7.5.8 Rig Windows sobre `bf2ee9f6` — R0, R2 y R3 certificados
+
+Rig en Windows real (`G:\SkyClaw_R0_Rig_G\d01_lab`, NTFS, CPython 3.11.9, Windows 10 19045) sobre
+`bf2ee9f6` (#1064), descendiente de `923e9e21` (#1055) y `7bd38313` (#1056). Dos corridas del
+2026-12-03; informes y evidencia fuera del repo, en la máquina del operador
+(`INFORME_D01_R3.md`, `INFORME_D01_R3b.md`). Suite D-01 en cada corrida: 102 passed, 8 skipped,
+2 xfailed (REV-03). Manifiestos de juego, MO2 y LOOT idénticos antes y después.
+
+- **R0 (declaración legada):** el `.json` con nombre `normcase` escrito por `ffcaafc2` se lee y la
+  admisión da OK. Verifica en Windows la compatibilidad de lectura de #1055.
+- **R2 (NTFS sensible a mayúsculas, `setCaseSensitiveInfo` elevado):** `Foo` y `foo` persisten como
+  dos declaraciones; la admisión bloquea sólo por `Foo` (TX pendiente) y retirar `Foo` deja `foo`.
+  R2e (opcional): el deny sobre la carpeta no impide atravesarla, así que el bloqueo fue por la TX
+  pendiente y no por falta de permiso; el caso sin permiso queda cubierto por los tests.
+- **R3 (GUI + agente desde cwd distintos):** el agente se armó con `AsyncToolRegistry` sin LLM.
+  GUI primero: el agente espera el lock. Agente primero: la GUI es rechazada por `lock_contention`
+  sin lanzar LOOT ni abrir TX. Máximo un `LOOT.exe` vivo, journal 7 `committed` / 0 `PENDING`,
+  ningún `locks.db` en los cwd. La base del rig coincide con la de producción
+  (`_BaseDeCoordinacionDurable` en `app_context.py`).
+
+Hallazgos del rig, revisados contra el código:
+
+- **H3** (`files_touched` en el `%LOCALAPPDATA%` del host): artefacto del arnés, que usó un
+  `LOOTRunner` directo. Producción construye siempre `BrokeredLootRunner` o `VfsRequiredLootRunner`
+  y resuelve con `solo_perfil=True`.
+- **H1** (preflight de LOOT amarillo en la GUI): preexistente y ajeno a D-01; queda 🟡 en
+  `pending_ooda_status.md`.
+- **H2** (el worker congelado no arranca desde `E:` y sí desde `G:`): `NO_VERIFICADO`; falta el
+  sistema de archivos de `E:`.
+
 ## R7.6 Lo que sigue sin estar certificado
 
-- **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.
-  Falta el CI del SHA exacto (shards 1–6 windows-latest) y un rig MO2 real.
+- **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
+  (R0, R2 y R3 sobre NTFS en `G:`). El arranque del worker congelado desde `E:` (H2) sigue
+  `NO_VERIFICADO`.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
   explícita del cutover (protocolo §1.5).
-- REV-03 y R-A abiertos como deuda declarada (arriba).
+- REV-03, R-A y el rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) abiertos
+  como deuda declarada; condicionan el cutover real y la liberación de NGIO.
 
 ## R7.7 Dictamen
 
