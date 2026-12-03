@@ -45,7 +45,6 @@ import enum
 import hashlib
 import json
 import logging
-import math
 import os
 import pathlib
 import re
@@ -75,6 +74,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     _identidad_fisica,
     _leer_bytes_propios,
     _publicar_temporal,
+    _real_finito,
     _retirar,
     _serializar,
     _tipo_de_enlace,
@@ -255,8 +255,9 @@ def _parsear(ruta: pathlib.Path, crudo: bytes) -> DocumentoDePublicacion:
     if not _entero(datos["duenio_pid"]) or datos["duenio_pid"] <= 0:
         raise _corrupto(ruta, "duenio_pid inválido")
     creado = datos["duenio_creado"]
-    # Finito, como en el journal de config (review CodeRabbit #1060): ``Infinity`` no es NaN.
-    if isinstance(creado, bool) or not isinstance(creado, int | float) or not math.isfinite(creado):
+    # La misma regla que el journal de config (review CodeRabbit #1060): ``Infinity`` no es NaN y
+    # ``10**400`` desbordaría el ``float`` de abajo.
+    if not _real_finito(creado):
         raise _corrupto(ruta, "duenio_creado inválido")
     return DocumentoDePublicacion(
         run_id=datos["run_id"],

@@ -377,7 +377,17 @@ def _entero(valor: Any) -> bool:
 
 
 def _real_finito(valor: Any) -> bool:
-    return (isinstance(valor, float) or _entero(valor)) and math.isfinite(valor)
+    """Real JSON finito y representable como float (``True``/``False`` no cuentan).
+
+    ``10**400`` es JSON válido de pocos bytes, pero ``math.isfinite`` lanza ``OverflowError`` al
+    convertirlo (review CodeRabbit #1060): ese error escapaba de la recuperación en vez de ser HOLD.
+    """
+    if not (isinstance(valor, float) or _entero(valor)):
+        return False
+    try:
+        return math.isfinite(valor)
+    except OverflowError:
+        return False
 
 
 def _texto_hex(valor: Any, patron: re.Pattern[str]) -> bool:

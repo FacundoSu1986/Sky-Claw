@@ -280,11 +280,11 @@ def _forzar_hold(
         sin = {k: v for k, v in datos.items() if k != "integridad"}
         datos["integridad"] = pub._integridad(sin)
         tx.ruta.write_text(json.dumps(datos), encoding="utf-8")
-    elif caso == "duenio_creado_infinito":
-        # Review CodeRabbit #1060: ``Infinity`` es JSON válido para Python y no es NaN; el journal de
-        # config ya lo rechaza con ``math.isfinite`` y este hermano no.
+    elif caso in ("duenio_creado_infinito", "duenio_creado_enorme"):
+        # Review CodeRabbit #1060: ``Infinity`` es JSON válido para Python y no es NaN, y ``10**400`` cabe
+        # en pocos bytes pero no en un float (``OverflowError`` escapaba de la recuperación).
         datos = json.loads(tx.ruta.read_text(encoding="utf-8"))
-        datos["duenio_creado"] = float("inf")
+        datos["duenio_creado"] = float("inf") if caso == "duenio_creado_infinito" else 10**400
         sin = {k: v for k, v in datos.items() if k != "integridad"}
         datos["integridad"] = pub._integridad(sin)
         tx.ruta.write_text(json.dumps(datos), encoding="utf-8")
@@ -318,6 +318,7 @@ HOLDS = {
     "corrupto": Veredicto.HOLD_JOURNAL_CORRUPTO,
     "campo_de_mas": Veredicto.HOLD_JOURNAL_CORRUPTO,
     "duenio_creado_infinito": Veredicto.HOLD_JOURNAL_CORRUPTO,
+    "duenio_creado_enorme": Veredicto.HOLD_JOURNAL_CORRUPTO,
     "backup_ajeno": Veredicto.HOLD_RUTA_NO_CONFIABLE,
     "backup_enlazado": Veredicto.HOLD_RUTA_NO_CONFIABLE,
     "cuarentena": Veredicto.HOLD_CUARENTENA,
