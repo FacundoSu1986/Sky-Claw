@@ -234,6 +234,24 @@ def _abrir_sin_seguir(ruta: pathlib.Path) -> int:
     return os.open(ruta, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
 
 
+def _origen_sin_enlaces(base: pathlib.Path, relativa: str) -> pathlib.Path:
+    """``base / relativa`` tras exigir que ni ``base`` ni un directorio intermedio sean enlaces.
+
+    :func:`_abrir_sin_seguir` sólo mira el componente final: un directorio enlazado más arriba
+    (review CodeRabbit #1060) haría leer un árbol de afuera como si fuera del staging o del mod.
+
+    Raises:
+        OSError: un ancestro es enlace, reparse point o no es carpeta.
+    """
+    carpeta = base
+    for componente in ("", *pathlib.PurePosixPath(relativa).parts[:-1]):
+        carpeta = carpeta / componente if componente else carpeta
+        estado = os.lstat(carpeta)
+        if _es_enlace(estado) or not stat.S_ISDIR(estado.st_mode):
+            raise OSError(f"'{carpeta}' es un enlace o no es una carpeta")
+    return base / relativa
+
+
 def _diferencias(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad) -> list[str]:
     """Lo que separa el árbol del mod de lo que declara el manifiesto (vacío si coinciden)."""
     try:
@@ -394,13 +412,13 @@ def armar_mod_nuevo(
             if otro == grupo:
                 continue
             for ruta, sha in archivos_de_otro.archivos.items():
-                if _copiar_con_hash(mod_vigente / ruta, destino / ruta) != sha:
+                if _copiar_con_hash(_origen_sin_enlaces(mod_vigente, ruta), destino / ruta) != sha:
                     raise ModDeSalidaAjenoError(f"'{ruta}' del grupo '{otro}' cambió después de la precondición")
             grupos[otro] = archivos_de_otro
         meta = mod_vigente / META_INI
         if os.path.lexists(meta):
-            _copiar_con_hash(meta, destino / META_INI)
-        nuevos = {ruta: _copiar_con_hash(staging_salida / ruta, destino / ruta) for ruta in rutas}
+            _copiar_con_hash(_origen_sin_enlaces(mod_vigente, META_INI), destino / META_INI)
+        nuevos = {ruta: _copiar_con_hash(_origen_sin_enlaces(staging_salida, ruta), destino / ruta) for ruta in rutas}
         grupos[grupo] = ArchivosDeGrupo(archivos=nuevos, obligatorios=obligatorios)
         nuevo = ManifiestoDePropiedad(grupos=grupos)
         _escribir_manifiesto(destino, nuevo)
@@ -430,6 +448,16 @@ def verificar_mod_publicado(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad
         PublicacionNoVerificadaError: archivo de más, faltante, con otro hash, o manifiesto en
             disco distinto del esperado.
     """
+    # Hermano de :func:`exigir_mod_de_salida` (review CodeRabbit #1060): una raíz enlazada haría
+    # verificar el árbol de su destino, no el que se publicó.
+    try:
+        estado = os.lstat(mod)
+    except OSError as exc:
+        raise PublicacionNoVerificadaError(f"no se pudo inspeccionar el mod publicado '{mod}': {exc}") from exc
+    if _es_enlace(estado):
+        raise PublicacionNoVerificadaError(f"el mod publicado es un enlace o reparse point: '{mod}'")
+    if not stat.S_ISDIR(estado.st_mode):
+        raise PublicacionNoVerificadaError(f"el mod publicado no es una carpeta: '{mod}'")
     problemas = _diferencias(mod, manifiesto)
     try:
         en_disco = _leer_manifiesto(mod)

@@ -428,6 +428,32 @@ def test_artefacto_que_es_enlace_no_se_copia(rig: _Rig, tmp_path: pathlib.Path) 
     assert not rig.destino.exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="crear symlinks en Windows exige privilegios")
+@pytest.mark.parametrize("enlazado", ["raiz", "intermedio"])
+def test_un_ancestro_enlazado_del_artefacto_no_se_atraviesa(rig: _Rig, tmp_path: pathlib.Path, enlazado: str) -> None:
+    """Review CodeRabbit #1060: el ``lstat`` del archivo final no ve un directorio enlazado más arriba."""
+    afuera = tmp_path / "afuera"
+    _escribir(afuera / CUERPO, b"de afuera")
+    if enlazado == "raiz":
+        staging = tmp_path / "staging_enlazado"
+        staging.symlink_to(afuera, target_is_directory=True)
+    else:
+        staging = rig.staging
+        (staging / "meshes").symlink_to(afuera / "meshes", target_is_directory=True)
+
+    with pytest.raises(OSError, match="enlace"):
+        armar_mod_nuevo(
+            mod_vigente=rig.mod,
+            manifiesto=ManifiestoDePropiedad(grupos={}),
+            grupo="CBBE",
+            staging_salida=staging,
+            artefactos=(pathlib.PurePosixPath(CUERPO),),
+            destino=rig.destino,
+        )
+
+    assert not rig.destino.exists()
+
+
 @pytest.mark.parametrize("grupo", ["", " CBBE", "CBBE\n", "a/b"], ids=["vacio", "espacio", "control", "barra"])
 def test_grupo_invalido_se_rechaza(rig: _Rig, grupo: str) -> None:
     with pytest.raises(ValueError, match="grupo"):
@@ -461,6 +487,28 @@ def test_verificacion_detecta_un_arbol_distinto(rig: _Rig, dano: str) -> None:
 
     with pytest.raises(PublicacionNoVerificadaError):
         verificar_mod_publicado(rig.mod, manifiesto)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="crear symlinks en Windows exige privilegios")
+def test_verificacion_rechaza_una_raiz_enlazada(rig: _Rig, tmp_path: pathlib.Path) -> None:
+    """Review CodeRabbit #1060: un mod publicado que es enlace verificaba el árbol de su destino.
+
+    Hermano de :func:`exigir_mod_de_salida`, que ya lo rechaza como ``OUTPUT_MOD_NOT_READY``.
+    """
+    manifiesto = rig.poblar({"CBBE": {CUERPO: b"cuerpo"}})
+    enlace = tmp_path / "mod_enlazado"
+    enlace.symlink_to(rig.mod, target_is_directory=True)
+
+    with pytest.raises(PublicacionNoVerificadaError, match="enlace"):
+        verificar_mod_publicado(enlace, manifiesto)
+
+
+def test_verificacion_rechaza_una_raiz_que_no_es_carpeta(rig: _Rig, tmp_path: pathlib.Path) -> None:
+    archivo = tmp_path / "no_es_carpeta"
+    archivo.write_bytes(b"x")
+
+    with pytest.raises(PublicacionNoVerificadaError, match="carpeta"):
+        verificar_mod_publicado(archivo, ManifiestoDePropiedad(grupos={}))
 
 
 # --- anclas ---------------------------------------------------------------

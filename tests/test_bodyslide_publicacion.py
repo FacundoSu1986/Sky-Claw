@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import json
+import ntpath
 import os
 import pathlib
 import subprocess
@@ -279,6 +280,14 @@ def _forzar_hold(
         sin = {k: v for k, v in datos.items() if k != "integridad"}
         datos["integridad"] = pub._integridad(sin)
         tx.ruta.write_text(json.dumps(datos), encoding="utf-8")
+    elif caso == "duenio_creado_infinito":
+        # Review CodeRabbit #1060: ``Infinity`` es JSON válido para Python y no es NaN; el journal de
+        # config ya lo rechaza con ``math.isfinite`` y este hermano no.
+        datos = json.loads(tx.ruta.read_text(encoding="utf-8"))
+        datos["duenio_creado"] = float("inf")
+        sin = {k: v for k, v in datos.items() if k != "integridad"}
+        datos["integridad"] = pub._integridad(sin)
+        tx.ruta.write_text(json.dumps(datos), encoding="utf-8")
     elif caso == "backup_enlazado":
         real = tx.backup_dir.parent / "real"
         tx.backup.rename(real)
@@ -308,6 +317,7 @@ def _forzar_hold(
 HOLDS = {
     "corrupto": Veredicto.HOLD_JOURNAL_CORRUPTO,
     "campo_de_mas": Veredicto.HOLD_JOURNAL_CORRUPTO,
+    "duenio_creado_infinito": Veredicto.HOLD_JOURNAL_CORRUPTO,
     "backup_ajeno": Veredicto.HOLD_RUTA_NO_CONFIABLE,
     "backup_enlazado": Veredicto.HOLD_RUTA_NO_CONFIABLE,
     "cuarentena": Veredicto.HOLD_CUARENTENA,
@@ -576,7 +586,9 @@ def test_el_backup_se_compara_sin_distinguir_la_grafia_del_sistema(monkeypatch: 
     ``C:\\MO2\\...`` y ``c:\\mo2\\...`` son la misma carpeta: compararlos como strings dejaba la
     publicación en HOLD para siempre.
     """
-    monkeypatch.setattr(pub.os.path, "normcase", str.lower)
+    # ``ntpath.normcase`` es el de Windows en cualquier plataforma: también unifica los separadores,
+    # así que el caso vale igual en el runner de Windows y en el de Linux (review CodeRabbit #1060).
+    monkeypatch.setattr(pub.os.path, "normcase", ntpath.normcase)
 
     assert pub._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/x"))
     assert not pub._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/y"))

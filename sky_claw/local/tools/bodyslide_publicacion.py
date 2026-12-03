@@ -45,6 +45,7 @@ import enum
 import hashlib
 import json
 import logging
+import math
 import os
 import pathlib
 import re
@@ -254,7 +255,8 @@ def _parsear(ruta: pathlib.Path, crudo: bytes) -> DocumentoDePublicacion:
     if not _entero(datos["duenio_pid"]) or datos["duenio_pid"] <= 0:
         raise _corrupto(ruta, "duenio_pid inválido")
     creado = datos["duenio_creado"]
-    if isinstance(creado, bool) or not isinstance(creado, int | float) or creado != creado:
+    # Finito, como en el journal de config (review CodeRabbit #1060): ``Infinity`` no es NaN.
+    if isinstance(creado, bool) or not isinstance(creado, int | float) or not math.isfinite(creado):
         raise _corrupto(ruta, "duenio_creado inválido")
     return DocumentoDePublicacion(
         run_id=datos["run_id"],
@@ -395,7 +397,6 @@ def abrir_publicacion(
         backup_dir.mkdir()
     except FileExistsError as exc:
         raise PrecondicionDelJournalError(f"la carpeta de backup de la corrida ya existe: '{backup_dir}'") from exc
-    endurecer(backup_dir)
     yo = duenio if duenio is not None else IdentidadDeProceso.actual()
     documento = DocumentoDePublicacion(
         run_id=run_id,
@@ -411,6 +412,8 @@ def abrir_publicacion(
         duenio_creado=yo.creado,
     )
     try:
+        # Dentro del ``try`` (review PR-Agent #1060): si endurecer falla, la carpeta vacía no queda.
+        endurecer(backup_dir)
         almacen.asegurar_directorio()
         _escribir_y_sincronizar(ruta, _blob(documento))  # O_EXCL: una sola publicación por mods_dir
         _fsync_directorio(ruta.parent)
@@ -524,7 +527,7 @@ def _decidir(
         if not hay_target:
             return _hold(Veredicto.RESTORE_FAILED, ruta, "publicación confirmada pero el mod de salida no está")
         if hay_backup:
-            rmtree_link_aware(backup)
+            rmtree_link_aware(backup, limpiar_readonly=True)
         _cerrar(ruta, backup_dir)
         logger.info("BodySlide: publicación '%s' confirmada; backup redundante descartado.", ruta.name)
         return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "publicación confirmada")
