@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import sys
+from collections.abc import Callable
 
 import pytest
 
@@ -39,6 +40,7 @@ from sky_claw.local.tools.bodyslide_salida import (
     PublicacionNoVerificadaError,
     armar_mod_nuevo,
     exigir_mod_de_salida,
+    exigir_sin_cambios,
     verificar_mod_publicado,
 )
 
@@ -511,10 +513,48 @@ def test_verificacion_rechaza_una_raiz_que_no_es_carpeta(rig: _Rig, tmp_path: pa
         verificar_mod_publicado(archivo, ManifiestoDePropiedad(grupos={}))
 
 
+# --- exigir_sin_cambios (2d-2c-2b) ---------------------------------------
+
+
+def _ajeno(rig: _Rig) -> None:
+    _escribir(rig.mod / "textures" / "ajeno.dds", b"del usuario")
+
+
+def _hash_editado(rig: _Rig) -> None:
+    (rig.mod / CUERPO).write_bytes(b"editado")
+
+
+def _archivo_borrado(rig: _Rig) -> None:
+    (rig.mod / CUERPO).unlink()
+
+
+def _manifiesto_reescrito(rig: _Rig) -> None:
+    _escribir(rig.mod / MANIFIESTO_EN_EL_MOD, ManifiestoDePropiedad(grupos={}).a_bytes())
+
+
+@pytest.mark.parametrize("cambio", [_ajeno, _hash_editado, _archivo_borrado, _manifiesto_reescrito])
+def test_exigir_sin_cambios_detecta_todo_cambio_desde_la_admision(rig: _Rig, cambio: Callable[[_Rig], None]) -> None:
+    # Arrange
+    rig.poblar({"CBBE": {CUERPO: b"cuerpo"}})
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    exigir_sin_cambios(rig.mod, admitido)  # sin cambios: pasa
+    cambio(rig)
+    # Act / Assert
+    with pytest.raises(ModDeSalidaAjenoError):
+        exigir_sin_cambios(rig.mod, admitido)
+
+
+def test_exigir_sin_cambios_acepta_la_primera_publicacion_sin_manifiesto(rig: _Rig) -> None:
+    _escribir(rig.mod / "meta.ini", b"[General]\n")
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    exigir_sin_cambios(rig.mod, admitido)
+
+
 # --- anclas ---------------------------------------------------------------
 
 
-def test_dormido_ningun_modulo_productivo_lo_importa() -> None:
+def test_solo_el_servicio_lo_importa() -> None:
+    """Desde 2d-2c-2b el único usuario es el servicio, y solo detrás de la barrera productiva."""
     importadores = []
     for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
@@ -526,7 +566,7 @@ def test_dormido_ningun_modulo_productivo_lo_importa() -> None:
                 nombres = [a.name for a in nodo.names]
             if any(n.endswith("bodyslide_salida") for n in nombres):
                 importadores.append(archivo.relative_to(RAIZ).as_posix())
-    assert importadores == []
+    assert sorted(set(importadores)) == ["sky_claw/local/tools/bodyslide_service.py"]
 
 
 def test_el_modulo_no_escribe_en_mods_fuera_del_destino() -> None:

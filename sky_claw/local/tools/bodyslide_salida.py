@@ -27,8 +27,8 @@ TOCTOU. En POSIX se cierra con ``O_NOFOLLOW``; en Windows no existe ese flag. Po
 copiado se compara contra el manifiesto **después** de escribir, y la verificación final recorre
 el árbol publicado entero.
 
-Dormido: ningún módulo productivo lo importa hasta 2d-2c (ancla en
-``tests/test_bodyslide_salida.py``).
+Único usuario: el servicio (``BodySlidePipelineService``, 2d-2c-2b), solo con la barrera
+productiva alta (ancla en ``tests/test_bodyslide_salida.py``).
 """
 
 from __future__ import annotations
@@ -342,6 +342,30 @@ def exigir_mod_de_salida(
     if problemas:
         raise ModDeSalidaAjenoError(f"el mod de salida '{mod}' tiene contenido ajeno: " + "; ".join(problemas[:10]))
     return manifiesto
+
+
+def exigir_sin_cambios(mod: pathlib.Path, manifiesto: ManifiestoDePropiedad) -> None:
+    """Exige que ``mod`` siga siendo el que admitió :func:`exigir_mod_de_salida` con ``manifiesto``.
+
+    La admisión ocurre antes de correr BodySlide; la publicación, después. Un cambio en el medio
+    (un archivo que el operador agregó, un hash editado) iría al backup del move-aside, y el
+    camino de éxito descarta ese backup. El servicio lo llama sobre el backup, ya fuera de
+    ``mods/``, antes del rename: si no coincide, se restaura en vez de publicar.
+
+    Raises:
+        ModDeSalidaAjenoError: el árbol o el manifiesto en disco no son los admitidos.
+    """
+    try:
+        estado = os.lstat(mod)
+    except OSError as exc:
+        raise ModDeSalidaAjenoError(f"no se pudo inspeccionar '{mod}': {exc}") from exc
+    if _es_enlace(estado) or not stat.S_ISDIR(estado.st_mode):
+        raise ModDeSalidaAjenoError(f"'{mod}' ya no es una carpeta real")
+    problemas = _diferencias(mod, manifiesto)
+    if _leer_manifiesto(mod) != manifiesto:
+        problemas.append("el manifiesto en disco cambió desde la admisión")
+    if problemas:
+        raise ModDeSalidaAjenoError("el mod de salida cambió durante la corrida: " + "; ".join(problemas[:10]))
 
 
 # --- armado ---------------------------------------------------------------

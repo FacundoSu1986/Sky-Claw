@@ -29,10 +29,10 @@ Estado                 Backup       Mod          Acción
 ``PUBLISHED``          ausente      presente     se cierra el journal
 =====================  ===========  ===========  =============================================
 
-**Cableado parcial (2d-2c):** la recuperación corre en el arranque (consumidor
-``bodyslide-publicacion`` del reconciliador). ``abrir_publicacion`` todavía no tiene llamador
-productivo: la corrida que publica llega con el cableado del servicio. Ancla del censo en
-``tests/test_bodyslide_publicacion.py``.
+**Cableado (2d-2c):** la recuperación corre en el arranque (consumidor ``bodyslide-publicacion``
+del reconciliador) y ``abrir_publicacion`` la llama la corrida del servicio
+(``BodySlidePipelineService._confirmar``, 2d-2c-2b), solo con la barrera productiva alta. Ancla
+del censo en ``tests/test_bodyslide_publicacion.py``.
 
 **Límites declarados:** los mismos del journal de la config (sin ``fsync`` de directorio en
 Windows; el checksum detecta corrupción, no a un adversario con escritura sobre el directorio de

@@ -698,6 +698,15 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   su receta, censo de la derivación). Pendiente de 2d-2c-2b: el servicio crea, retiene y revalida el
   staging, arma y publica el mod de salida (`PUBLISHED` como único éxito) e informa `published_shadowed`,
   detrás de `_CONTENCION_BODYSLIDE_VERIFICADA`. Brief §13.7.
+- **BodySlide PR 2d-2c-2b (2026-12-03, cierre PARCIAL de PR 2 — el servicio publica, dormido):** con la
+  barrera alta, `BodySlidePipelineService` crea, retiene y revalida el staging, arma `mod_nuevo`, abre el
+  journal de publicación, aplica el fence de lease, aparta el mod con `DirectoryRollback(backup_dir=...)`,
+  renombra, verifica y emite `PUBLISHED`, el único éxito de ese camino; informa `published_shadowed`. Se
+  liberan ocho estados reservados; siguen reservados `WRITE_OUTSIDE_STAGING`, `TIMEOUT` y `CANCELLED`. Con
+  la barrera baja, el camino legacy no cambia. Anclas: `tests/test_bodyslide_servicio_publicacion.py`
+  (desenlaces enumerados) y los censos de `bodyslide_publicacion`, `bodyslide_salida` y
+  `bodyslide_staging`. Pendiente de 2d-2c-2c: la tool del agente construye el `DestinoDePublicacion`
+  desde la instancia MO2. Brief §13.7.
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`

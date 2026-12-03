@@ -13,7 +13,16 @@ comportamiento: mismo orden, mismos mensajes, mismo dict de salida. Lo nuevo es
 el estado tipado (:class:`EstadoBodySlide`) en :class:`ResultadoDelServicio`;
 el dict que ve el agente no lo lleva (estados tipados al agente = PR 3).
 
-Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.3.
+**Publicación (2d-2c-2b, detrás de la barrera).** Con ``_CONTENCION_BODYSLIDE_VERIFICADA``
+alta, la corrida publica al mod de salida (brief D10): precondición del mod → staging nuevo
+(D2) retenido (D9) → runner sobre el staging → revalidación → armado en ``mod_nuevo`` → journal
+``PUBLISHING_ASIDE`` → fence de lease → move-aside externo (C2) → rename → verificación →
+``PUBLISHED``. Propiedad: *el mod de salida solo cambia por un rename journaleado de un árbol que
+se verificó completo*; cualquier otro desenlace lo deja como estaba o en manos del journal, que
+resuelve el arranque. Con la barrera baja, el camino legacy no cambia. Ancla:
+``tests/test_bodyslide_servicio_publicacion.py`` (desenlaces enumerados).
+
+Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.3 y §13.7.
 """
 
 from __future__ import annotations
@@ -21,14 +30,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
+import functools
+import logging
 import os
 import pathlib
+import secrets
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
+
+if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+    from sky_claw.local.tools.bodyslide_salida import ManifiestoDePropiedad
+
+logger = logging.getLogger("SkyClaw.BodySlideService")
 
 #: Barrera productiva de la ejecución brokered de BodySlide (brief §13.2 C5).
 #: En PR 2a no hay backend brokered que habilitar; la barrera existe para que el
@@ -43,7 +61,8 @@ class EstadoBodySlide(enum.StrEnum):
     """Vocabulario CERRADO de estados de una corrida de BodySlide.
 
     Congelado por igualdad literal en ``tests/test_bodyslide_servicio.py``.
-    Sólo :attr:`SUCCESS` es éxito en 2a (en 2d el éxito pasa a ser ``PUBLISHED``).
+    Los éxitos son :data:`ESTADOS_DE_EXITO`: ``SUCCESS`` en el camino legacy (barrera baja) y
+    ``PUBLISHED`` cuando se publica (barrera alta).
     """
 
     # Contrato y runner de PR 1 (``bodyslide_headless`` / ``bodyslide_runner``).
@@ -86,12 +105,22 @@ class EstadoBodySlide(enum.StrEnum):
 #: emite con el journal: PRECONDITION_FAILED, CONFIG_IO_HUNG, CONCURRENT_MODIFICATION y
 #: RESTORE_FAILED. PR 2c-2b liberó HOLD_TERMINALITY_UNKNOWN: lo emite el runner cuando el
 #: lanzador no puede probar que el proceso terminó.
+#: PR 2d-2c-2b liberó los ocho que emite la publicación: STAGING_TAMPERED, HOLD_LEASE_LOST,
+#: OUTPUT_MOD_NOT_READY, OUTPUT_MOD_NOT_OWNED, CONFLICT_BETWEEN_GROUPS, PUBLISH_ROLLED_BACK,
+#: PUBLISH_ROLLBACK_PENDING y PUBLISHED.
 ESTADOS_RESERVADOS: frozenset[EstadoBodySlide] = frozenset(
     {
         EstadoBodySlide.WRITE_OUTSIDE_STAGING,
-        EstadoBodySlide.STAGING_TAMPERED,
         EstadoBodySlide.TIMEOUT,
         EstadoBodySlide.CANCELLED,
+    }
+)
+
+#: Estados que solo emite la publicación del servicio. Un runner que los reporte no se acepta
+#: (``RESULT_WITHOUT_STATE``): no puede declarar que publicó ni que el mod no estaba listo.
+ESTADOS_DE_LA_PUBLICACION: frozenset[EstadoBodySlide] = frozenset(
+    {
+        EstadoBodySlide.STAGING_TAMPERED,
         EstadoBodySlide.HOLD_LEASE_LOST,
         EstadoBodySlide.OUTPUT_MOD_NOT_READY,
         EstadoBodySlide.OUTPUT_MOD_NOT_OWNED,
@@ -102,6 +131,10 @@ ESTADOS_RESERVADOS: frozenset[EstadoBodySlide] = frozenset(
     }
 )
 
+#: Los únicos estados con ``success=True``. ``SUCCESS`` es el éxito del camino legacy (barrera
+#: baja); con la barrera alta el único éxito es ``PUBLISHED`` (brief §6.4).
+ESTADOS_DE_EXITO: frozenset[EstadoBodySlide] = frozenset({EstadoBodySlide.SUCCESS, EstadoBodySlide.PUBLISHED})
+
 
 @dataclass(frozen=True, slots=True)
 class ResultadoDelServicio:
@@ -110,8 +143,8 @@ class ResultadoDelServicio:
     ``payload`` es EXACTAMENTE el dict que la tool del agente serializaba antes de
     PR 2a (contrato ``success``/``message`` de AGENTS.md, salvo la rama legacy
     ``{"error": ...}`` de runner ausente / protección faltante, que se conserva).
-    Invariante: ``success`` es verdadero si y sólo si ``estado`` es ``SUCCESS``;
-    cualquier otra combinación falla cerrada al construir.
+    Invariante: ``success`` es verdadero si y sólo si ``estado`` está en
+    :data:`ESTADOS_DE_EXITO`; cualquier otra combinación falla cerrada al construir.
     """
 
     estado: EstadoBodySlide
@@ -119,14 +152,14 @@ class ResultadoDelServicio:
 
     def __post_init__(self) -> None:
         if self.estado in ESTADOS_RESERVADOS:
-            raise ValueError(f"estado reservado para 2b–2d: {self.estado}")
+            raise ValueError(f"estado reservado: {self.estado}")
         exito_del_payload = self.payload.get("success") is True
-        if exito_del_payload != (self.estado is EstadoBodySlide.SUCCESS):
+        if exito_del_payload != (self.estado in ESTADOS_DE_EXITO):
             raise ValueError(f"resultado incoherente: estado={self.estado} success={self.payload.get('success')!r}")
 
     @property
     def success(self) -> bool:
-        return self.estado is EstadoBodySlide.SUCCESS
+        return self.estado in ESTADOS_DE_EXITO
 
     @property
     def message(self) -> str:
@@ -152,6 +185,7 @@ class RunnerDeBodySlide(Protocol):
         *,
         preset: str | None = ...,
         build_morphs: bool = ...,
+        staging: Any = ...,
     ) -> Any: ...
 
 
@@ -224,13 +258,71 @@ def _estado_del_resultado(result: Any) -> EstadoBodySlide:
             estado = EstadoBodySlide(crudo)
         except ValueError:
             return EstadoBodySlide.RESULT_WITHOUT_STATE
-        if estado is not EstadoBodySlide.SUCCESS and estado not in ESTADOS_RESERVADOS:
+        if estado not in ESTADOS_DE_EXITO | ESTADOS_RESERVADOS | ESTADOS_DE_LA_PUBLICACION:
             return estado
     return EstadoBodySlide.RESULT_WITHOUT_STATE
 
 
 def _fallo(estado: EstadoBodySlide, detalle: str) -> ResultadoDelServicio:
     return ResultadoDelServicio(estado=estado, payload={"success": False, "message": detalle, "error": detalle})
+
+
+@dataclass(frozen=True, slots=True)
+class DestinoDePublicacion:
+    """Lo que la publicación necesita de la instancia MO2 (2d-2c-2b). Inyectado, nunca del LLM.
+
+    Attributes:
+        mods_dir: ``<instancia>/mods``; el mod de salida y el staging cuelgan de acá.
+        modlist: ``modlist.txt`` del perfil: el mod de salida tiene que estar habilitado.
+        data_root: raíz de datos de MO2 (``overwrite``), para el informe ``published_shadowed``.
+        almacen: almacén de journals (el mismo de la recuperación del arranque).
+        maquina: identidad de la máquina; sin ella no se journalea, así que no se publica.
+    """
+
+    mods_dir: pathlib.Path
+    modlist: pathlib.Path
+    data_root: pathlib.Path
+    almacen: AlmacenDeJournal
+    maquina: str | None
+
+
+def _descartar_staging(corrida: pathlib.Path) -> None:
+    """Borra la carpeta de la corrida sin seguir enlaces. Best-effort: un residuo no cambia el desenlace."""
+    from sky_claw.app.security.links import rmtree_link_aware
+
+    try:
+        rmtree_link_aware(corrida, limpiar_readonly=True)
+    except OSError:
+        logger.warning("BodySlide: no se pudo descartar el staging '%s'", corrida, exc_info=True)
+
+
+def _informe_de_sombra(
+    destino: DestinoDePublicacion, manifiesto: ManifiestoDePropiedad, grupo: str
+) -> tuple[list[dict[str, str]] | None, str | None]:
+    """Archivos publicados del grupo que otro mod de mayor prioridad tapa (solo lectura, D10).
+
+    Informativo: sin obligatorios declarados (PR 3) no bloquea ``PUBLISHED``. Un fallo del índice
+    no deshace una publicación ya verificada: se informa como ``published_shadowed_error``.
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError, indexar_ganadores
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
+    from sky_claw.local.tools.bodyslide_salida import NOMBRE_DEL_MOD_DE_SALIDA
+
+    try:
+        ganadores = indexar_ganadores(
+            mods_dir=destino.mods_dir,
+            data_root=destino.data_root,
+            enabled=read_enabled_mods(destino.modlist),
+            prefijo="meshes",
+        )
+        sombras: list[dict[str, str]] = []
+        for ruta in sorted(manifiesto.grupos[grupo].archivos):
+            ganador = ganadores.ganador(ruta)
+            if ganador is not None and ganador.capa != NOMBRE_DEL_MOD_DE_SALIDA:
+                sombras.append({"ruta": ruta, "ganador": ganador.capa})
+    except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
+        return None, sanitize_for_prompt(str(exc))
+    return sombras, None
 
 
 class BodySlidePipelineService:
@@ -240,6 +332,8 @@ class BodySlidePipelineService:
         runner: ``BodySlideRunner`` (o ``None`` si no está configurado).
         lock_manager: gestor de locks distribuidos; sin él, falla cerrada.
         snapshot_manager: gestor de snapshots; sin él, falla cerrada.
+        publicacion: destino de la publicación (2d-2c-2b). Solo se usa con la barrera
+            ``_CONTENCION_BODYSLIDE_VERIFICADA`` alta; con la barrera alta y sin destino, falla cerrada.
     """
 
     def __init__(
@@ -248,10 +342,12 @@ class BodySlidePipelineService:
         runner: RunnerDeBodySlide | None,
         lock_manager: Any | None,
         snapshot_manager: Any | None,
+        publicacion: DestinoDePublicacion | None = None,
     ) -> None:
         self._runner = runner
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
+        self._publicacion = publicacion
 
     async def ejecutar(self, *, group: str, preset: str | None, build_morphs: bool) -> ResultadoDelServicio:
         """Corre BodySlide para ``group`` bajo el lock ``bodyslide-meshes``.
@@ -287,6 +383,24 @@ class BodySlidePipelineService:
             )
         lock_manager: Any = self._lock_manager
         snapshot_manager: Any = self._snapshot_manager
+
+        # La barrera se lee en cada corrida (como ``resolve_bodyslide_lanzador``): una sola
+        # barrera para toda la tool. Con ella baja, el camino legacy de abajo no cambia.
+        if _CONTENCION_BODYSLIDE_VERIFICADA:
+            if self._publicacion is None:
+                return _fallo(
+                    EstadoBodySlide.PROTECTION_MISSING,
+                    "BodySlide con la barrera alta publica al mod de salida; falta el destino de publicación.",
+                )
+            return await self._publicar(
+                runner,
+                self._publicacion,
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                group=group,
+                preset=preset,
+                build_morphs=build_morphs,
+            )
 
         # Imports diferidos, como en la tool original: los tests (y los dobles)
         # parchean ``sky_claw.app.db.locks.SnapshotTransactionLock`` en su módulo.
@@ -366,3 +480,235 @@ class BodySlidePipelineService:
             return _fallo(EstadoBodySlide.EXECUTION_ERROR, sanitize_for_prompt(str(exc)))
 
         return ResultadoDelServicio(estado=_estado_del_resultado(result), payload=_dict_de_resultado(result))
+
+    async def _publicar(
+        self,
+        runner: RunnerDeBodySlide,
+        destino: DestinoDePublicacion,
+        *,
+        lock_manager: Any,
+        snapshot_manager: Any,
+        group: str,
+        preset: str | None,
+        build_morphs: bool,
+    ) -> ResultadoDelServicio:
+        """Corrida que publica al mod de salida (2d-2c-2b, brief D10 y §13.7).
+
+        Propiedad: *el mod de salida solo cambia por un rename journaleado de un árbol que se
+        verificó completo*. Todo ocurre bajo el lock ``bodyslide-meshes``, el mismo de la
+        recuperación del arranque.
+        """
+        from sky_claw.app.db.locks import LockAcquisitionError, SnapshotTransactionLock
+
+        if not destino.maquina:
+            return _fallo(
+                EstadoBodySlide.PRECONDITION_FAILED,
+                "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó.",
+            )
+        try:
+            async with SnapshotTransactionLock(
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                resource_id=BODYSLIDE_MESHES_RESOURCE_ID,
+                agent_id="bodyslide-tool",
+                target_files=[],
+                metadata={"source": "bodyslide_publicacion", "group": group},
+            ) as tx:
+                return await self._publicar_bajo_el_lock(
+                    runner, destino, tx, group=group, preset=preset, build_morphs=build_morphs
+                )
+        except LockAcquisitionError as exc:
+            return _fallo(
+                EstadoBodySlide.LOCK_UNAVAILABLE,
+                sanitize_for_prompt(f"Could not acquire '{BODYSLIDE_MESHES_RESOURCE_ID}' lock: {exc}"),
+            )
+        except Exception as exc:  # noqa: BLE001 — boundary de la tool: el contrato devuelve dict, nunca propaga
+            return _fallo(EstadoBodySlide.EXECUTION_ERROR, sanitize_for_prompt(str(exc)))
+
+    async def _publicar_bajo_el_lock(
+        self,
+        runner: RunnerDeBodySlide,
+        destino: DestinoDePublicacion,
+        tx: Any,
+        *,
+        group: str,
+        preset: str | None,
+        build_morphs: bool,
+    ) -> ResultadoDelServicio:
+        from sky_claw.local.tools import bodyslide_salida as salida
+        from sky_claw.local.tools.bodyslide_headless import (
+            HeadlessContractError,
+            exigir_identidad_de_grupo_unica,
+            validar_nombre_de_grupo,
+        )
+        from sky_claw.local.tools.bodyslide_publicacion import listar_publicaciones
+        from sky_claw.local.tools.bodyslide_staging import (
+            StagingAlteradoError,
+            StagingNoAdmitidoError,
+            crear_staging,
+            retener_staging,
+            revalidar_staging,
+        )
+
+        # 1. Precondiciones, sin mutar nada: grupo, mod de salida y ninguna publicación pendiente.
+        try:
+            validar_nombre_de_grupo(group)
+            manifiesto = await asyncio.to_thread(salida.exigir_mod_de_salida, destino.mods_dir, destino.modlist)
+            exigir_identidad_de_grupo_unica(group, manifiesto.grupos)
+        except HeadlessContractError as exc:
+            return _fallo(EstadoBodySlide.ARGS_INVALID, sanitize_for_prompt(f"BodySlide no se lanzó: {exc}"))
+        except salida.ModDeSalidaNoListoError as exc:
+            return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_READY, sanitize_for_prompt(str(exc)))
+        except salida.ModDeSalidaAjenoError as exc:
+            return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_OWNED, sanitize_for_prompt(str(exc)))
+        if await asyncio.to_thread(listar_publicaciones, destino.almacen):
+            return _fallo(
+                EstadoBodySlide.PRECONDITION_FAILED,
+                "Hay una publicación de BodySlide sin recuperar: la resuelve el arranque antes de otra corrida.",
+            )
+
+        # 2. Staging nuevo de la corrida (D2) y BodySlide sobre él, con los handles retenidos (D9).
+        run_id = secrets.token_hex(16)
+        try:
+            staging = await asyncio.to_thread(crear_staging, destino.mods_dir, run_id)
+        except StagingNoAdmitidoError as exc:
+            return _fallo(EstadoBodySlide.PRECONDITION_FAILED, sanitize_for_prompt(str(exc)))
+        mod = destino.mods_dir / salida.NOMBRE_DEL_MOD_DE_SALIDA
+        mod_nuevo = staging.corrida / "mod_nuevo"
+        # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
+        # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
+        conservar_staging = True
+        try:
+            try:
+                with retener_staging(staging):
+                    result = await runner.run_batch(
+                        group, str(staging.salida), preset=preset, build_morphs=build_morphs, staging=staging
+                    )
+                    terminalidad_desconocida = (
+                        getattr(result, "estado", None) == EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN
+                    )
+                    conservar_staging = terminalidad_desconocida
+                    if not result.success:
+                        return ResultadoDelServicio(
+                            estado=_estado_del_resultado(result), payload=_dict_de_resultado(result)
+                        )
+                    if tx.lease_lost:
+                        return _fallo(
+                            EstadoBodySlide.HOLD_LEASE_LOST,
+                            "Se perdió la lease de 'bodyslide-meshes' durante la corrida: no se publica.",
+                        )
+                    artefactos = await asyncio.to_thread(revalidar_staging, staging)
+                    nuevo = await asyncio.to_thread(
+                        functools.partial(
+                            salida.armar_mod_nuevo,
+                            mod_vigente=mod,
+                            manifiesto=manifiesto,
+                            grupo=group,
+                            staging_salida=staging.salida,
+                            artefactos=artefactos,
+                            destino=mod_nuevo,
+                        )
+                    )
+            except StagingAlteradoError as exc:
+                return _fallo(EstadoBodySlide.STAGING_TAMPERED, sanitize_for_prompt(str(exc)))
+            except salida.ConflictoEntreGruposError as exc:
+                return _fallo(EstadoBodySlide.CONFLICT_BETWEEN_GROUPS, sanitize_for_prompt(str(exc)))
+            except salida.ModDeSalidaAjenoError as exc:
+                return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_OWNED, sanitize_for_prompt(str(exc)))
+
+            # 3. Commit: journal, fence de lease, move-aside externo, rename, verificación.
+            return await self._confirmar(
+                destino,
+                tx,
+                run_id=run_id,
+                mod=mod,
+                mod_nuevo=mod_nuevo,
+                admitido=manifiesto,
+                manifiesto=nuevo,
+                group=group,
+                result=result,
+            )
+        finally:
+            if not conservar_staging:
+                await asyncio.to_thread(_descartar_staging, staging.corrida)
+
+    async def _confirmar(
+        self,
+        destino: DestinoDePublicacion,
+        tx: Any,
+        *,
+        run_id: str,
+        mod: pathlib.Path,
+        mod_nuevo: pathlib.Path,
+        admitido: ManifiestoDePropiedad,
+        manifiesto: ManifiestoDePropiedad,
+        group: str,
+        result: Any,
+    ) -> ResultadoDelServicio:
+        from sky_claw.local.tools import bodyslide_salida as salida
+        from sky_claw.local.tools._dir_rollback import DirectoryRollback
+        from sky_claw.local.tools.bodyslide_journal import JournalError
+        from sky_claw.local.tools.bodyslide_publicacion import abrir_publicacion
+
+        maquina = destino.maquina
+        assert maquina  # lo exige ``_publicar`` antes del lock
+        try:
+            pub = await asyncio.to_thread(
+                functools.partial(
+                    abrir_publicacion, destino.almacen, mods_dir=destino.mods_dir, run_id=run_id, maquina=maquina
+                )
+            )
+        except (JournalError, OSError) as exc:
+            return _fallo(EstadoBodySlide.PRECONDITION_FAILED, sanitize_for_prompt(f"No se journaleó: {exc}"))
+        # Fence de lease antes del primer cambio sobre ``mods/`` (D10).
+        if tx.lease_lost:
+            await asyncio.to_thread(pub.cerrar)
+            return _fallo(
+                EstadoBodySlide.HOLD_LEASE_LOST,
+                "Se perdió la lease de 'bodyslide-meshes' antes de publicar: el mod no se tocó.",
+            )
+        rollback = DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=lambda: not tx.lease_lost)
+        try:
+            async with rollback:
+                # El backup es el mod que se admitió antes de correr BodySlide: si cambió en el medio,
+                # el camino de éxito lo descartaría con el cambio adentro. Se restaura en su lugar.
+                apartado = rollback.backup
+                if apartado is None:
+                    raise salida.ModDeSalidaNoListoError(f"el mod de salida desapareció durante la corrida: '{mod}'")
+                await asyncio.to_thread(salida.exigir_sin_cambios, apartado, admitido)
+                await asyncio.to_thread(os.rename, mod_nuevo, mod)
+                await asyncio.to_thread(salida.verificar_mod_publicado, mod, manifiesto)
+                await asyncio.to_thread(pub.marcar_publicada)
+        except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
+            detalle = sanitize_for_prompt(str(exc))
+            if rollback.rollback_completed:
+                try:
+                    await asyncio.to_thread(pub.cerrar)
+                except (JournalError, OSError):
+                    logger.warning("BodySlide: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+                return _fallo(
+                    EstadoBodySlide.PUBLISH_ROLLED_BACK, f"La publicación falló y el mod se restauró: {detalle}"
+                )
+            if tx.lease_lost:
+                return _fallo(
+                    EstadoBodySlide.HOLD_LEASE_LOST,
+                    f"Se perdió la lease durante la publicación; el backup y el journal quedan: {detalle}",
+                )
+            return _fallo(
+                EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,
+                f"La publicación falló y la restauración no terminó; la completa el arranque: {detalle}",
+            )
+
+        if rollback.finalization_completed:
+            try:
+                await asyncio.to_thread(pub.cerrar)
+            except (JournalError, OSError):
+                logger.warning("BodySlide: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+        else:
+            # El journal sigue en PUBLISHED: el arranque descarta el backup redundante.
+            logger.warning("BodySlide: el backup de '%s' no se descartó; lo descarta el arranque", mod)
+        sombras, error_de_sombra = await asyncio.to_thread(_informe_de_sombra, destino, manifiesto, group)
+        payload = {**_dict_de_resultado(result), "published_shadowed": sombras}
+        if error_de_sombra is not None:
+            payload["published_shadowed_error"] = error_de_sombra
+        return ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload=payload)

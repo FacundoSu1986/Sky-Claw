@@ -788,6 +788,58 @@ Decisiones del propietario para 2d-2:
   derivación; y la tabla de destinos rechazados (carpeta legacy, otra corrida, subcarpeta, otro
   `mods_dir`) en los dos validadores.
 
+#### 2d-2c-2b — el servicio publica al mod de salida (implementado, dormido)
+
+- **Propiedad.** *El mod de salida solo cambia por un rename journaleado de un árbol que se verificó
+  completo.* Cualquier otro desenlace deja el mod como estaba, o lo deja al journal de publicación
+  para que lo resuelva el arranque.
+- **Barrera.** El servicio lee `_CONTENCION_BODYSLIDE_VERIFICADA` en cada corrida. Con la barrera
+  baja (producción), el camino legacy no cambia aunque reciba destino. Con la barrera alta y sin
+  `DestinoDePublicacion`, falla cerrado (`PROTECTION_MISSING`) antes de lanzar.
+- **`DestinoDePublicacion`** (inyectado, nunca del LLM): `mods_dir`, `modlist` del perfil,
+  `data_root`, `almacen` de journals e identidad de máquina. Sin identidad de máquina no se
+  journalea y no se lanza (`PRECONDITION_FAILED`).
+- **Orden, todo bajo el lock `bodyslide-meshes`:**
+  1. Precondiciones sin mutar: nombre del grupo, `exigir_mod_de_salida`
+     (`OUTPUT_MOD_NOT_READY` / `OUTPUT_MOD_NOT_OWNED`), identidad del grupo contra los grupos del
+     manifiesto (`ARGS_INVALID` si solo cambian las mayúsculas) y ninguna publicación sin
+     recuperar (`PRECONDITION_FAILED`). Si alguna falla, el runner no corre.
+  2. `crear_staging` con un `run_id` nuevo. Con `retener_staging` activo: el runner sobre
+     `staging.salida`, el fence de lease, `revalidar_staging` (`STAGING_TAMPERED`) y `armar_mod_nuevo`
+     en `<corrida>/mod_nuevo` (`CONFLICT_BETWEEN_GROUPS`).
+  3. `abrir_publicacion` (`PUBLISHING_ASIDE`) y un segundo fence de lease. Si se perdió la lease, el
+     journal se cierra sin haber tocado `mods/` (`HOLD_LEASE_LOST`).
+  4. `DirectoryRollback(mod, backup_dir=pub.backup_dir, should_rollback=not lease_lost)`. Después,
+     `exigir_sin_cambios` sobre el backup: tiene que seguir siendo el mod admitido en el paso 1.
+     Luego vienen el rename de `mod_nuevo`, `verificar_mod_publicado` y `marcar_publicada`.
+- **Cambios durante la corrida.** BodySlide corre entre la admisión y el commit. Si alguien cambia
+  el mod en ese intervalo (un archivo agregado, un hash editado, el manifiesto reescrito), el
+  cambio quedaría en el backup, y el camino de éxito descarta el backup. Por eso se comprueba sobre
+  el backup, que ya está fuera de `mods/`, y si no coincide se restaura en vez de publicar
+  (`PUBLISH_ROLLED_BACK`).
+- **Desenlaces del commit.** Restaurado: `PUBLISH_ROLLED_BACK`, y se cierra el journal. Lease
+  perdida: `HOLD_LEASE_LOST`, con el backup y el journal preservados. Restauración incompleta:
+  `PUBLISH_ROLLBACK_PENDING`, y el journal queda para el arranque. Éxito: `PUBLISHED`. Si el backup
+  no se pudo descartar, el journal sigue en `PUBLISHED` y lo descarta el arranque.
+- **Staging.** Se descarta cuando el runner devolvió un resultado con la terminalidad probada. Se
+  preserva si la terminalidad es desconocida (`HOLD_TERMINALITY_UNKNOWN`) o si no hubo resultado
+  (excepción o cancelación), porque BodySlide puede seguir escribiendo ahí.
+- **`published_shadowed`.** Se calcula después de publicar, con `indexar_ganadores(prefijo="meshes")`:
+  lista los archivos del grupo cuyo ganador es otro mod. Es informativo: sin obligatorios (PR 3) no
+  bloquea. Si el índice falla, va `published_shadowed: null` con `published_shadowed_error`, y la
+  publicación verificada no se deshace.
+- **Estados.** Se liberan ocho estados (`ESTADOS_DE_LA_PUBLICACION`) que solo emite el servicio; un
+  runner que los reporte da `RESULT_WITHOUT_STATE`. Siguen reservados `WRITE_OUTSIDE_STAGING`,
+  `TIMEOUT` y `CANCELLED`. `success` es verdadero solo con `SUCCESS` (legacy) o `PUBLISHED`.
+- **Fuera de 2d-2c-2b.** La tool del agente todavía no construye el `DestinoDePublicacion`: lo hace
+  2d-2c-2c, desde la instancia MO2 del registry. Hasta entonces, la barrera alta sin destino falla
+  cerrado.
+- **Anclas.** `tests/test_bodyslide_servicio_publicacion.py` enumera los desenlaces: precondiciones,
+  runner fallido, terminalidad desconocida, staging alterado, verificación fallida, rollback
+  incompleto y lease perdida en cada uno de sus tres puntos. Además: censos por igualdad de los
+  usuarios de `bodyslide_publicacion` (por referencia, no solo por llamada directa), `bodyslide_salida`
+  y `bodyslide_staging`, y el congelado de `ESTADOS_DE_EXITO` / `ESTADOS_DE_LA_PUBLICACION`.
+
 ### 13.8 Resultado del sondeo C4 (2026-11-29) — ajustes a D3 y D4
 
 Evidencia: PR #1059, `docs/validation/2026-11-29_bodyslide_c4/` (seis corridas, JSON de hashes
