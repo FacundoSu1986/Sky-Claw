@@ -723,3 +723,42 @@ def test_pillow_es_dependencia_dev_declarada_para_research_parallax() -> None:
 
     runtime = [Requirement(d).name for d in pyproject["project"]["dependencies"]]
     assert "pillow" not in runtime, "pillow es dev-only (research) o del extra opcional: no debe estar en runtime"
+
+
+def test_lxml_html_clean_piso_de_seguridad_declarado_y_bloqueado() -> None:
+    """lxml-html-clean debe mantener el piso seguro >=0.4.7 ante CVE-2026-141555 (0.4.5 vulnerable).
+
+    Es transitiva vía nicegui (que solo pide ``>=0.4.4``): sin el piso en ``pyproject.toml`` un
+    ``pip install -e .`` sobre un entorno existente queda satisfecho con la 0.4.5. ``pip-audit --strict``
+    del job «Security Scan» la detectó y dejó en rojo a ``main`` y a todos los PRs. Se verifican los TRES
+    locks que la pinean (``requirements.lock``, ``requirements-native-parallax.lock`` y ``uv.lock``).
+    """
+    from packaging.version import Version
+
+    piso_minimo = Version("0.4.7")
+    vulnerable = Version("0.4.5")
+
+    # 1. pyproject.toml
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        pyproject = tomllib.load(file)
+    runtime_deps = [Requirement(d) for d in pyproject["project"]["dependencies"]]
+    candidatos = [d for d in runtime_deps if d.name == "lxml-html-clean"]
+    assert len(candidatos) == 1, f"se esperaba exactamente un lxml-html-clean en runtime, hay {candidatos}"
+    req = candidatos[0]
+    assert not req.specifier.contains(vulnerable), f"el rango de lxml-html-clean admite la versión vulnerable: {req}"
+    assert req.specifier.contains(piso_minimo), f"el rango de lxml-html-clean no cubre el piso {piso_minimo}: {req}"
+
+    # 2. los dos requirements*.lock
+    for nombre in ("requirements.lock", "requirements-native-parallax.lock"):
+        pines = _versiones_pineadas((REPO_ROOT / nombre).read_text(encoding="utf-8"))
+        assert "lxml-html-clean" in pines, f"lxml-html-clean no está pineado en {nombre}"
+        version = Version(pines["lxml-html-clean"])
+        assert version >= piso_minimo, f"{nombre} tiene lxml-html-clean {version} < {piso_minimo}"
+
+    # 3. uv.lock
+    with (REPO_ROOT / "uv.lock").open("rb") as file:
+        uv_data = tomllib.load(file)
+    paquetes = [p for p in uv_data.get("package", []) if p.get("name") == "lxml-html-clean"]
+    assert len(paquetes) == 1, f"se esperaba 1 paquete lxml-html-clean en uv.lock, hay {len(paquetes)}"
+    version_uv = Version(paquetes[0]["version"])
+    assert version_uv >= piso_minimo, f"uv.lock tiene lxml-html-clean {version_uv} < {piso_minimo}"
