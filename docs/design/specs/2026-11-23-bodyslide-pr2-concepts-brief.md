@@ -763,6 +763,31 @@ Decisiones del propietario para 2d-2:
   `PUBLISHED` como único éxito, informe `published_shadowed`), detrás de la barrera
   `_CONTENCION_BODYSLIDE_VERIFICADA`.
 
+#### 2d-2c-2a — destino de la corrida en el staging (implementado, dormido)
+
+- **Corte (2026-12-03).** 2d-2c-2 se parte en dos PRs: 2d-2c-2a (este) lleva el destino de
+  BodySlide al staging de 2d-1; 2d-2c-2b (siguiente) publica desde ahí.
+- **Propiedad.** *El destino solo queda confinado si TODOS los caminos que lo validan aceptan el
+  MISMO staging, derivado de la misma fuente.* Los validadores son dos: el runner (standalone, y el
+  que siembra `OutputDataPath`) y el worker VFS (brokered).
+- **Derivación única.** `bodyslide_staging.salida_de_corrida(mods_dir, run_id)` es pura y la usan
+  `crear_staging` y el worker.
+- **Runner.** `run_batch(..., staging=...)`. Con staging, el destino, la raíz del confinamiento del
+  argv y el `OutputDataPath` sembrado son exactamente `staging.salida`, y la cadena física se prueba
+  desde la carpeta de la corrida. El pedido al lanzador lleva el `run_id`. Sin staging, el destino
+  legacy no cambia.
+- **Worker VFS (decisión del propietario, 2026-12-03).** El payload cerrado suma `run_id`. El
+  worker deriva la salida con el `mods_dir` de **su** manifiesto y ese `run_id`, y acepta `target`
+  solo si coincide. La carpeta legacy deja de ser un destino brokered: brokered solo existe con la
+  barrera alta, y con la barrera alta se publica desde el staging. El lanzador brokered sin `run_id`
+  falla cerrado antes del broker.
+- **Fuera de 2d-2c-2a.** Crear y retener el staging, revalidarlo y publicar: lo hace el servicio en
+  2d-2c-2b. Hasta entonces ningún llamador productivo pasa `staging`.
+- **Anclas** (`tests/test_bodyslide_destino_staging.py`): censo AST de los validadores del destino
+  (llamadores de `exigir_destino_canonico`) por igualdad con su receta en modo staging; censo de la
+  derivación; y la tabla de destinos rechazados (carpeta legacy, otra corrida, subcarpeta, otro
+  `mods_dir`) en los dos validadores.
+
 ### 13.8 Resultado del sondeo C4 (2026-11-29) — ajustes a D3 y D4
 
 Evidencia: PR #1059, `docs/validation/2026-11-29_bodyslide_c4/` (seis corridas, JSON de hashes
