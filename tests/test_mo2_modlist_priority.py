@@ -387,6 +387,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # para saber si `+Sky-Claw Synthesis Output` está habilitado (más `-Nombre` para distinguir deshabilitado
         # de ausente); no interpreta la prioridad. Ninguna primitiva de escritura (ancla en test_synthesis_activacion).
         "sky_claw/local/tools/synthesis_activacion.py",
+        # BodySlide 2d-2b2 (brief D10): `exigir_mod_de_salida` lee `modlist.txt` sólo para exigir que
+        # `+Sky-Claw BodySlide Output` figure UNA vez y habilitado; no interpreta la prioridad. Solo lectura.
+        "sky_claw/local/tools/bodyslide_salida.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {

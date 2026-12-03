@@ -50,6 +50,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     InformeDeRecuperacion,
     recuperar_todos,
 )
+from sky_claw.local.tools.bodyslide_publicacion import recuperar_publicaciones
 from sky_claw.local.tools.dyndolod_runner import DynDOLODRunner
 from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination
 from sky_claw.local.tools.output_targets import (
@@ -658,6 +659,49 @@ async def reconcile_bodyslide_config_journals(
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
         omitido_por_lock=PRODUCTOR_BODYSLIDE_CONFIG in acc.omitidos,
+    )
+
+
+#: Consumidor del journal de publicación del mod de salida de BodySlide (2d-2b1, brief C2).
+#: Tampoco es un productor de move-aside: su backup vive FUERA de ``mods/``
+#: (``.skyclaw/bodyslide/backups/<run_id>/``) y se encuentra por el journal, nunca escaneando.
+#: Comparte el lock ``bodyslide-meshes`` porque es el mismo ritual.
+PRODUCTOR_BODYSLIDE_PUBLICACION: Final[str] = "bodyslide-publicacion"
+
+
+async def reconcile_bodyslide_publicaciones(
+    *,
+    almacen: AlmacenDeJournal,
+    mods_dir: pathlib.Path,
+    maquina: str | None,
+    lock_manager: DistributedLockManager,
+) -> ResultadoDeConfigBodySlide:
+    """Recupera las publicaciones interrumpidas del mod de salida bajo el lock ``bodyslide-meshes``.
+
+    Mismo guard y mismo hilo retenido hasta terminal que :func:`reconcile_bodyslide_config_journals`.
+    2d-2b1 lo deja **sin call site productivo** (ancla en ``tests/test_bodyslide_publicacion.py``):
+    lo cablea 2d-2c junto con la publicación en la corrida.
+    """
+    acc = _Acumulador()
+    informes: list[InformeDeRecuperacion] = []
+
+    async def _recuperar() -> None:
+        informes.extend(
+            await mutar_hasta_terminal(
+                lambda: recuperar_publicaciones(almacen=almacen, mods_dir=mods_dir, maquina=maquina)
+            )
+        )
+
+    await _bajo_el_lock_del_ritual(
+        nombre=PRODUCTOR_BODYSLIDE_PUBLICACION,
+        resource_id=BODYSLIDE_MESHES_RESOURCE_ID,
+        lock_manager=lock_manager,
+        acc=acc,
+        accion=_recuperar,
+    )
+    return ResultadoDeConfigBodySlide(
+        informes=tuple(informes),
+        omitido_por_lock=PRODUCTOR_BODYSLIDE_PUBLICACION in acc.omitidos,
     )
 
 

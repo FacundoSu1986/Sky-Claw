@@ -398,7 +398,8 @@ def test_retener_y_revalidar_un_staging_intacto(mods_dir: pathlib.Path) -> None:
 
 
 def test_ningun_modulo_productivo_usa_el_staging_hasta_2d2() -> None:
-    """Dormido: su único consumidor es la publicación (2d-2). Un llamador nuevo rompe el ancla."""
+    """Dormido: su único consumidor es la publicación (2d-2b1, que sólo toma la raíz para los backups,
+    y también está dormida). Un llamador nuevo rompe el ancla."""
     usuarios: set[str] = set()
     for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
         if ruta.name == "bodyslide_staging.py":
@@ -410,4 +411,4 @@ def test_ningun_modulo_productivo_usa_el_staging_hasta_2d2() -> None:
                 usuarios.add(ruta.relative_to(RAIZ).as_posix())
             if isinstance(nodo, ast.Import) and any(a.name.endswith("bodyslide_staging") for a in nodo.names):
                 usuarios.add(ruta.relative_to(RAIZ).as_posix())
-    assert usuarios == set()
+    assert usuarios == {"sky_claw/local/tools/bodyslide_publicacion.py"}
