@@ -275,3 +275,50 @@ async def test_una_cancelacion_previa_ya_manejada_no_aborta_al_salir_del_bloque(
         return "terminado"
 
     assert await asyncio.create_task(_con_cancelacion_previa()) == "terminado"
+
+
+async def test_una_lease_robada_antes_del_primer_latido_no_se_confirma(
+    lock_manager: DistributedLockManager,
+) -> None:
+    """Review CodeRabbit #1063: el bloque termina antes de que el latido renueve una sola vez y, entre
+    medio, otro dueño se quedó con el recurso. El resultado del latido cancelado no lo ve; la
+    verificación final de la salida sí."""
+    lease = await lock_manager.acquire_lock("recurso", "dueno", ttl=_TTL_DE_PRUEBA)
+    with pytest.raises(LockLeaseLostError):
+        async with sostener_lease(lock_manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=lease.acquired_at):
+            await lock_manager.release_lock("recurso", "dueno", acquired_at=lease.acquired_at)
+            await lock_manager.acquire_lock("recurso", "otro", ttl=30.0)
+
+
+class _ManagerQueNoSuelta:
+    """``renew_lock`` que no termina ni ante la cancelación (una base colgada a mitad del commit)."""
+
+    def __init__(self) -> None:
+        self._pending_cleanup_tasks: set[asyncio.Task[None]] = set()
+
+    async def renew_lock(self, *_args: object, **_kwargs: object) -> bool:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            await asyncio.sleep(3600)
+        return True
+
+
+async def test_un_latido_que_no_termina_no_bloquea_la_salida_y_queda_supervisado() -> None:
+    """Review CodeRabbit #1063: la espera del latido cancelado está acotada; vencido el plazo, el
+    resultado no se confirma y el latido queda bajo supervisión (no se pierde)."""
+    from sky_claw.app.db.locks import tareas_de_cleanup_pendientes
+
+    manager = _ManagerQueNoSuelta()
+    inicio = asyncio.get_running_loop().time()
+    with pytest.raises(LockLeaseLostError):
+        async with sostener_lease(
+            manager, "recurso", "dueno", ttl=_TTL_DE_PRUEBA, acquired_at=1.0, cleanup_timeout=0.2
+        ):
+            await asyncio.sleep(_TTL_DE_PRUEBA)  # el latido ya está adentro de renew_lock
+    assert asyncio.get_running_loop().time() - inicio < 2.0
+    pendientes = tareas_de_cleanup_pendientes(manager)
+    assert pendientes, "el latido que no terminó quedó sin supervisión"
+    for tarea in [t for t in asyncio.all_tasks() if t.get_name() == "latido-lease-recurso"] + list(pendientes):
+        tarea.cancel()
+        tarea.cancel()

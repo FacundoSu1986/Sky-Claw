@@ -60,7 +60,7 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import aiosqlite
 
@@ -1369,6 +1369,7 @@ async def sostener_lease(
     ttl: float,
     acquired_at: float,
     renew_divisor: float = 3.0,
+    cleanup_timeout: float = DEFAULT_CANCEL_CLEANUP_TIMEOUT_SECONDS,
 ) -> AsyncGenerator[None, None]:
     """Mantiene viva una lease tomada a mano mientras corre el bloque.
 
@@ -1381,7 +1382,11 @@ async def sostener_lease(
     retenido hasta terminal y no se puede interrumpir sin dejarla a medias. Pero tampoco se confirma: en
     una salida limpia se levanta :class:`LockLeaseLostError` (pérdida de lease impide confirmar la
     operación, igual que ``SnapshotTransactionLock``); una excepción del propio bloque nunca se tapa. El
-    latido se detiene en el ``finally`` antes de que el llamador libere la lease.
+    latido se detiene en el ``finally`` antes de que el llamador libere la lease. La espera del latido
+    cancelado está acotada por ``cleanup_timeout``: si no termina, el resultado no se confirma y el latido
+    queda supervisado (:func:`tareas_de_cleanup_pendientes`). Una salida limpia además verifica, con una
+    renovación final acotada, que la lease SIGUE siendo propia: el latido sólo mira cada ``TTL/divisor`` y
+    la lease pudo vencer y ser reclamada entre su última renovación y el fin del bloque.
     Ancla: ``tests/test_lease_renovacion_invariant.py`` (censo de quienes toman una lease a mano).
     """
     divisor = max(renew_divisor, _MIN_RENEW_DIVISOR)
@@ -1400,19 +1405,71 @@ async def sostener_lease(
         # ``asyncio.wait`` no relanza la cancelación del latido (es la nuestra) y sí deja pasar la del
         # llamador si llega durante la espera. ``Task.cancelling()`` no sirve para distinguirlas: queda
         # marcado tras una cancelación previa ya manejada (el arranque de ``AppContext`` lo hace).
-        await asyncio.wait({latido})
+        await asyncio.wait({latido}, timeout=cleanup_timeout)
         perdida = False
-        if not latido.cancelled():
-            if latido.exception() is not None:
-                logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=latido.exception())
+        causa: BaseException | None = None
+        if not latido.done():
+            logger.critical("El latido de la lease '%s' no terminó tras cancelarlo; queda supervisado", resource_id)
+            _registrar_tarea_supervisada(lock_manager, cast("asyncio.Task[None]", latido))
+            perdida = True
+        elif not latido.cancelled():
+            causa = latido.exception()
+            if causa is not None:
+                logger.error("El latido de la lease '%s' terminó con error", resource_id, exc_info=causa)
                 perdida = True  # sin latido no hay garantía de exclusividad
             else:
                 perdida = latido.result()
+        if not perdida and not fallo_del_bloque:
+            perdida, causa = await _verificar_lease_propia(
+                lock_manager, resource_id, agent_id, ttl=ttl, acquired_at=acquired_at, timeout=cleanup_timeout
+            )
         if perdida and not fallo_del_bloque:
             raise LockLeaseLostError(
                 f"La lease de '{resource_id}' (agente '{agent_id}') se perdió con la operación en vuelo: "
                 "no se puede garantizar exclusividad para este resultado"
-            )
+            ) from causa
+
+
+async def _verificar_lease_propia(
+    lock_manager: Any,
+    resource_id: str,
+    agent_id: str,
+    *,
+    ttl: float,
+    acquired_at: float,
+    timeout: float,
+) -> tuple[bool, BaseException | None]:
+    """Fence final de :func:`sostener_lease`: ``(perdida, causa)`` según una renovación acotada.
+
+    Se corre como tarea propia con ``asyncio.wait`` (no ``wait_for``, que espera a que la cancelación
+    termine y colgaría con una base que no responde); si vence el plazo queda supervisada.
+    """
+    fence = asyncio.create_task(
+        lock_manager.renew_lock(resource_id, agent_id, ttl=ttl, acquired_at=acquired_at),
+        name=f"fence-lease-{resource_id}",
+    )
+    try:
+        await asyncio.wait({fence}, timeout=timeout)
+    except BaseException:
+        # la cancelación del llamador llega durante la espera: no dejar el fence huérfano
+        fence.cancel()
+        _registrar_tarea_supervisada(lock_manager, cast("asyncio.Task[None]", fence))
+        raise
+    if not fence.done():
+        fence.cancel()
+        logger.critical("La verificación final de la lease '%s' no respondió a tiempo", resource_id)
+        _registrar_tarea_supervisada(lock_manager, cast("asyncio.Task[None]", fence))
+        return True, None
+    if fence.cancelled():
+        return True, None
+    causa = fence.exception()
+    if causa is not None:
+        logger.critical("La verificación final de la lease '%s' falló", resource_id, exc_info=causa)
+        return True, causa
+    if not fence.result():
+        logger.critical("Lease '%s' PERDIDA al cerrar el bloque: otro proceso pudo reclamarla.", resource_id)
+        return True, None
+    return False, None
 
 
 # =============================================================================
