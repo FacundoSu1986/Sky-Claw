@@ -786,3 +786,24 @@ def test_los_reintentos_se_cortan_al_agotar_el_presupuesto_del_proceso(monkeypat
     with pytest.raises(subprocess.CalledProcessError):
         gate._gh(["run", "view", "2"])
     assert proceso.llamadas == 1
+
+
+def test_un_reintento_no_dura_mas_que_lo_que_queda_del_presupuesto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit #1078: el tope acota el tiempo total de los reintentos, no sólo cuándo arrancan."""
+    reloj = [0.0]
+    timeouts: list[float] = []
+
+    def run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        timeouts.append(kwargs["timeout"])
+        reloj[0] += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(list(argv), kwargs["timeout"])
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    monkeypatch.setattr(gate.time, "sleep", lambda s: reloj.__setitem__(0, reloj[0] + s))
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate._gh(["run", "view", "1"])
+
+    assert timeouts[0] == 60.0
+    assert reloj[0] - timeouts[0] <= gate.PRESUPUESTO_DE_REINTENTOS_DE_GH

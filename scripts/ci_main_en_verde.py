@@ -79,13 +79,19 @@ def _gh(argumentos: Sequence[str]) -> str:
     global _limite_de_reintentos
     intentos = 1 if tuple(argumentos[:2]) in MUTACIONES_DE_GH else INTENTOS_DE_GH
     for intento in range(1, intentos + 1):
+        # Un reintento no puede durar más que lo que queda del presupuesto: el tope acota el tiempo, no sólo el arranque.
+        plazo = (
+            60.0
+            if _limite_de_reintentos is None or intento == 1
+            else max(1.0, _limite_de_reintentos - time.monotonic())
+        )
         try:
             resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
                 ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
                 capture_output=True,
                 text=True,
                 check=True,
-                timeout=60,
+                timeout=min(60.0, plazo),
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             pausa = PAUSA_ENTRE_INTENTOS_DE_GH * intento
