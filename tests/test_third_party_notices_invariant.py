@@ -543,3 +543,266 @@ def test_export_licenses_rechaza_symlink_en_destino(tmp_path: Path) -> None:
     codigo = exportar_licencias_terceros(enlace / "salida", origen_base=REPO_ROOT)
     assert codigo != 0
     assert not (objetivo / "salida").exists()
+
+
+# ── 4. Invariantes y negativos AAA de PKG-02 (frontend nicegui==3.12.0) ──────
+
+
+def validar_integridad_manifiesto_pkg02(
+    manifiesto: dict[str, Any],
+    raiz_repo: Path,
+    paquetes_lock: dict[str, str] | None = None,
+) -> list[str]:
+    """Valida ausencia de documentos, hashes, versiones compatibles y referencias completas."""
+    errores: list[str] = []
+    docs_por_ruta: dict[str, dict[str, Any]] = {}
+    for doc in manifiesto.get("documents", []):
+        rel = doc.get("path", "")
+        docs_por_ruta[rel] = doc
+        ruta = raiz_repo / rel
+        if not ruta.is_file():
+            errores.append(f"Documento ausente en disco: {rel}")
+            continue
+        datos = ruta.read_bytes().replace(b"\r\n", b"\n")
+        if len(datos) != doc.get("bytes"):
+            errores.append(f"Tamaño incompatible para {rel}: real={len(datos)} manifiesto={doc.get('bytes')}")
+        sha_real = hashlib.sha256(datos).hexdigest()
+        if sha_real != doc.get("sha256"):
+            errores.append(f"Hash SHA-256 incorrecto para {rel}: real={sha_real} manifiesto={doc.get('sha256')}")
+        if not doc.get("referenced_by"):
+            errores.append(f"Referencia incompleta (referenced_by vacío) en documento: {rel}")
+
+    for comp in manifiesto.get("components", []):
+        cid = comp.get("component_id", "<sin-id>")
+        tipo = comp.get("type")
+        version = str(comp.get("version", "")).strip()
+        cobertura = comp.get("document_coverage")
+        docs_ref = comp.get("license_documents") or []
+        if not docs_ref:
+            errores.append(f"Referencia incompleta (sin license_documents) en componente: {cid}")
+        for ref in docs_ref:
+            if ref not in docs_por_ruta:
+                errores.append(f"Referencia incompleta: {cid} apunta a documento ausente del índice: {ref}")
+
+        if paquetes_lock is not None and tipo == "pypi_package":
+            nombre = comp.get("name", "")
+            ver_lock = paquetes_lock.get(nombre)
+            if ver_lock is None or version != ver_lock:
+                errores.append(f"Versión incompatible para {cid}: manifiesto={version!r} lock={ver_lock!r}")
+
+        if tipo == "vendored_frontend_asset" and cobertura == "FULL_TEXT_VERIFIED":
+            if version.lower() in ("", "unverified", "bundled"):
+                errores.append(f"Versión incompatible para componente FULL_TEXT_VERIFIED {cid}: {version!r}")
+            if comp.get("license_concluded") == "NOASSERTION":
+                errores.append(f"FULL_TEXT_VERIFIED incompatible con NOASSERTION en {cid}")
+            if comp.get("compliance_status") == "LEGAL_REVIEW_REQUIRED":
+                errores.append(f"FULL_TEXT_VERIFIED incompatible con LEGAL_REVIEW_REQUIRED en {cid}")
+
+    return errores
+
+
+def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta() -> None:
+    """PKG-02: versiones exactas en nicegui==3.12.0, ECharts/ECharts GL separados, NOTICE y cobertura honesta."""
+    manifiesto = _cargar_manifiesto()
+    lock_np = _parsear_paquetes_lock(REPO_ROOT / "requirements-native-parallax.lock")
+    lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
+
+    # lxml-html-clean==0.4.7 reconciliado en locks y mantenido como no redistribuido
+    assert lock_base["lxml-html-clean"] == "0.4.7"
+    assert lock_np["lxml-html-clean"] == "0.4.7"
+    assert "lxml-html-clean" in manifiesto["verified_not_redistributed_pypi"]
+
+    # Cero errores de integridad general en el manifiesto real
+    assert validar_integridad_manifiesto_pkg02(manifiesto, REPO_ROOT, paquetes_lock=lock_np) == []
+
+    vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
+
+    # js:immutable actualizado desde 'bundled' a la versión exacta 5.1.5
+    assert vendorizados["js:immutable"]["version"] == "5.1.5"
+    assert vendorizados["js:immutable"]["license_concluded"] == "MIT"
+    assert vendorizados["js:immutable"]["document_coverage"] == "FULL_TEXT_VERIFIED"
+
+    # Ningún componente frontend queda en 'unverified' o 'bundled'
+    for vid, vcomp in vendorizados.items():
+        assert str(vcomp["version"]).strip().lower() not in ("", "unverified", "bundled"), (
+            f"{vid} conserva versión sin verificar: {vcomp['version']!r}"
+        )
+
+    # 6 de los 9 componentes resueltos con cobertura documental completa (incluyendo transitivos y NOTICE)
+    esperados_verificados: dict[str, tuple[str, str]] = {
+        "js:tailwindcss": ("4.1.13", "MIT"),
+        "js:sass": ("1.94.0", "MIT AND BSD-3-Clause AND Apache-2.0"),
+        "js:unocss": ("66.6.0", "MIT"),
+        "js:xterm": ("5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0", "MIT"),
+        "js:echarts": ("echarts 6.0.0 / echarts-gl 2.0.9", "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD"),
+        "js:ag-grid-community": ("34.2.0", "MIT"),
+    }
+    for vid, (ver_esperada, lic_esperada) in esperados_verificados.items():
+        comp = vendorizados[vid]
+        assert comp["version"] == ver_esperada, f"Versión inesperada en {vid}: {comp['version']!r}"
+        assert comp["license_concluded"] == lic_esperada, f"SPDX inesperado en {vid}: {comp['license_concluded']!r}"
+        assert comp["document_coverage"] == "FULL_TEXT_VERIFIED", f"{vid} debería ser FULL_TEXT_VERIFIED"
+        assert comp["compliance_status"] == "REQUIRES_NOTICE_PACKAGING"
+
+    # ECharts preserva licencias individuales de ECharts, ECharts GL, NOTICE de Apache y transitivos reales
+    docs_echarts = " ".join(vendorizados["js:echarts"]["license_documents"])
+    for marca in (
+        "echarts_6.0.0_LICENSE",
+        "echarts_6.0.0_NOTICE",
+        "echarts_gl_2.0.9_LICENSE",
+        "zrender",
+        "claygl",
+        "tslib",
+    ):
+        assert marca in docs_echarts, f"Falta documento individual de ECharts ({marca}) en {docs_echarts}"
+
+    # Xterm preserva los 3 textos verbatim (xterm + addon-fit + addon-web-links)
+    docs_xterm = " ".join(vendorizados["js:xterm"]["license_documents"])
+    for marca in ("xterm_5.5.0_LICENSE", "addon_fit_0.10.0_LICENSE", "addon_web_links_0.11.0_LICENSE"):
+        assert marca in docs_xterm, f"Falta documento verbatim de Xterm ({marca}) en {docs_xterm}"
+
+    # 3 componentes con transitivos sin cobertura verbatim completa NO deben declararse FULL_TEXT_VERIFIED
+    pendientes_honestos: dict[str, tuple[str, str]] = {
+        "js:codemirror": ("6.0.2", "MIT"),
+        "js:mermaid": ("11.15.0", "NOASSERTION"),
+        "js:plotly": ("3.1.1", "NOASSERTION"),
+    }
+    for vid, (ver_esperada, lic_esperada) in pendientes_honestos.items():
+        comp = vendorizados[vid]
+        assert comp["version"] == ver_esperada, f"Versión inesperada en {vid}: {comp['version']!r}"
+        assert comp["license_concluded"] == lic_esperada, f"SPDX inesperado en {vid}: {comp['license_concluded']!r}"
+        assert comp["document_coverage"] == "PENDING_DOCUMENTARY_EVIDENCE", (
+            f"{vid} tiene obligaciones transitivas sin resolver y no puede declararse FULL_TEXT_VERIFIED"
+        )
+        assert comp["unresolved_questions"], f"{vid} debe documentar sus obligaciones transitivas pendientes"
+        assert len(comp["license_documents"]) >= 2, f"{vid} debe incluir su LICENSE principal además del índice"
+
+
+def test_negativo_ausencia_de_documento_frontend_falla(tmp_path: Path) -> None:
+    """AAA negativo: la ausencia en disco de un LICENSE frontend se detecta y bloquea --export-licenses."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_ausente")
+    (origen / "licenses" / "third_party" / "texts" / "demo.txt").unlink()
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+    codigo_export = exportar_licencias_terceros(tmp_path / "export_ausente", origen_base=origen)
+
+    # Assert
+    assert any("Documento ausente en disco" in e for e in errores)
+    assert codigo_export != 0
+    assert not (tmp_path / "export_ausente").exists()
+
+
+def test_negativo_hash_incorrecto_en_documento_frontend_falla(tmp_path: Path) -> None:
+    """AAA negativo: un hash SHA-256 incorrecto en manifest.json se detecta y bloquea --export-licenses."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_hash")
+    mp = origen / "licenses" / "third_party" / "manifest.json"
+    manifiesto = json.loads(mp.read_text(encoding="utf-8"))
+    manifiesto["documents"][-1]["sha256"] = "0" * 64
+    mp.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+    codigo_export = exportar_licencias_terceros(tmp_path / "export_hash", origen_base=origen)
+
+    # Assert
+    assert any("Hash SHA-256 incorrecto" in e for e in errores)
+    assert codigo_export != 0
+    assert not (tmp_path / "export_hash").exists()
+
+
+def test_negativo_version_incompatible_y_bundled_en_full_text_falla(tmp_path: Path) -> None:
+    """AAA negativo: versión incompatible contra lock o 'bundled' en FULL_TEXT_VERIFIED fallan."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_ver")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].append(
+        {
+            "component_id": "js:immutable",
+            "name": "immutable",
+            "version": "bundled",
+            "type": "vendored_frontend_asset",
+            "license_concluded": "MIT",
+            "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "license_documents": ["licenses/third_party/texts/demo.txt"],
+        }
+    )
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen, paquetes_lock={"demo": "2.0.0"})
+
+    # Assert
+    assert any("Versión incompatible para pypi:demo@1.0.0" in e for e in errores)
+    assert any("Versión incompatible para componente FULL_TEXT_VERIFIED js:immutable" in e for e in errores)
+
+
+def test_negativo_referencia_incompleta_en_componente_frontend_falla(tmp_path: Path) -> None:
+    """AAA negativo: un componente que referencia un NOTICE ausente del índice falla cerrado."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_ref")
+    mp = origen / "licenses" / "third_party" / "manifest.json"
+    manifiesto = json.loads(mp.read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].append(
+        {
+            "component_id": "js:echarts",
+            "name": "apache-echarts",
+            "version": "echarts 6.0.0 / echarts-gl 2.0.9",
+            "type": "vendored_frontend_asset",
+            "license_concluded": "Apache-2.0 AND BSD-3-Clause",
+            "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "license_documents": ["licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_inexistente.txt"],
+        }
+    )
+    mp.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+    codigo_export = exportar_licencias_terceros(tmp_path / "export_ref", origen_base=origen)
+
+    # Assert
+    assert any("Referencia incompleta: js:echarts apunta a documento ausente" in e for e in errores)
+    assert codigo_export != 0
+    assert not (tmp_path / "export_ref").exists()
+
+
+def test_negativo_full_text_verified_con_obligacion_sin_resolver_falla(tmp_path: Path) -> None:
+    """AAA negativo: declarar FULL_TEXT_VERIFIED sobre un componente NOASSERTION o LEGAL_REVIEW_REQUIRED falla."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_falso_verde")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].append(
+        {
+            "component_id": "js:mermaid",
+            "name": "mermaid",
+            "version": "11.15.0",
+            "type": "vendored_frontend_asset",
+            "license_concluded": "NOASSERTION",
+            "compliance_status": "LEGAL_REVIEW_REQUIRED",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "license_documents": ["licenses/third_party/texts/demo.txt"],
+        }
+    )
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+
+    # Assert
+    assert any("FULL_TEXT_VERIFIED incompatible con NOASSERTION en js:mermaid" in e for e in errores)
+    assert any("FULL_TEXT_VERIFIED incompatible con LEGAL_REVIEW_REQUIRED en js:mermaid" in e for e in errores)
