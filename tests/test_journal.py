@@ -252,7 +252,7 @@ class TestTransactionContextManager:
         """El sweeper marca ROLLED_BACK solo las PENDING más viejas que el umbral."""
         tx_old = await journal.begin_transaction("stale orphan")
         await journal._db.execute(
-            "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+            "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
             (tx_old,),
         )
         await journal._db.commit()
@@ -277,7 +277,7 @@ class TestTransactionContextManager:
             await j1.open()
             tx_id = await j1.begin_transaction("orphan from previous session")
             await j1._db.execute(
-                "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+                "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
                 (tx_id,),
             )
             await j1._db.commit()

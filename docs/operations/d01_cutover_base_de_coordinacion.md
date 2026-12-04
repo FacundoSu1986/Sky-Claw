@@ -37,7 +37,7 @@ falsa sensación de seguridad.
 > depende un rollback (medido: `deleted_count=2`, `xfail(strict=True)`). **Es
 > preexistente y D-01 no lo amplía:** `snapshots/` no se movió (sigue por `cwd`), los
 > llamadores productivos usan `days_old=30` (`maintenance_daemon`, default de
-> `sync_engine`), mayor que el umbral de 24 h del sweep, y el rollback cross-CWD desde
+> `sync_engine`), mayor que el umbral de 6 h del sweep, y el rollback cross-CWD desde
 > el journal compartido restaura byte-exacto porque el journal guarda la ruta
 > ABSOLUTA del snapshot (`test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido`,
 > con muerte abrupta del proceso A). Queda abierto como deuda de retención; la
@@ -267,16 +267,15 @@ de activar la autoridad nueva **reabre D-01** (vuelve a abrir bases relativas al
   un directorio que ya no existe, esa raíz no aparece.
 - **No** migra el journal histórico ni fusiona IDs ni copia leases.
 - **No** convierte `PENDIENTE` en terminal por antigüedad **en el estado legado**.
-- **Límite del journal compartido (R-A, adjudicado en R7):** el arranque de
-  cualquier instancia corre `sweep_stale_pending` sobre el journal **compartido** y
-  pasa a `rolled_back` (con receipt `unresolved`) toda TX `pending` con más de 24 h,
-  **sin comprobar si su dueño sigue vivo**. Antes de D-01 esto sólo alcanzaba a
-  procesos del mismo `cwd`; ahora alcanza a todos. Una TX de menos de 24 h no se toca
-  (`test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente`). Exige una
-  instancia con una TX abierta más de 24 h (las aprobaciones HITL tienen timeout);
-  la mitigación —titular o lease en la TX— cambia el esquema del journal y queda
-  fuera de D-01. Es condición del gate de liberación de NGIO B4, que trata la misma
-  clase (lease que vence sin cierre del titular).
+- **Journal compartido (R-A, cerrado):** el arranque de cualquier instancia corre
+  `sweep_stale_pending` sobre el journal **compartido**. Una TX `pending` sólo pasa a
+  `rolled_back` (con receipt `unresolved`) si tiene más de 6 h (`UMBRAL_PENDING_HUERFANA_HORAS`) **y** su proceso dueño
+  ya no existe: cada TX registra `owner_pid` + `owner_create_time` y el sweep usa la
+  misma regla que el lock de instancia del broker
+  (`sky_claw/app/core/vida_de_proceso.py`; ante la duda, vivo). Las filas escritas
+  antes de R-A (sin dueño) conservan el barrido por antigüedad; no se soporta correr
+  versiones mezcladas sobre la misma base. Anclas en
+  `tests/test_journal_sweep_dueno_vivo.py` (incluye dos procesos OS reales).
 - **No** verifica permisos de escritura de la base durable (fuera de alcance de
   D-01; un fallo ahí se manifiesta como error de arranque, no como pérdida).
 - **No** certifica Windows: no se ejecutó en un rig Windows/MO2 real.
