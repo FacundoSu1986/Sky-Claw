@@ -461,9 +461,17 @@ _CLI = "sky_claw/local/native_parallax/cli.py"
 _ELEGIBILIDAD = "sky_claw/local/native_parallax/elegibilidad.py"
 
 
+_BODYSLIDE = "sky_claw/local/tools/bodyslide_service.py"
+
+
 def test_el_resolutor_de_ganadores_se_llama_solo_desde_el_diagnostico() -> None:
-    """Un consumidor que resolviera ``indexar_ganadores`` por su cuenta contestaría distinto: el resolutor es de esta pieza."""
-    assert _llamadores_de("indexar_ganadores") == {_MODULO}
+    """Un consumidor que resolviera ``indexar_ganadores`` por su cuenta contestaría distinto: el resolutor es de esta pieza.
+
+    BodySlide 2d-2c-2b es el único otro llamador declarado: ``published_shadowed`` pregunta otra
+    cosa (qué mod tapa las mallas publicadas, prefijo ``meshes``), con el MISMO resolutor y solo
+    para informar. Cualquier tercer llamador rompe esto hasta que se lo declare acá.
+    """
+    assert _llamadores_de("indexar_ganadores") == {_MODULO, _BODYSLIDE}
 
 
 def test_los_consumidores_del_diagnostico_estan_congelados() -> None:

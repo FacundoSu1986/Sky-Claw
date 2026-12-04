@@ -473,19 +473,23 @@ def test_la_publicacion_no_es_un_productor_de_move_aside(tmp_path: pathlib.Path)
 
 
 def test_censo_de_call_sites_productivos_de_la_publicacion() -> None:
-    """2d-2c cablea SOLO el consumidor del reconciliador, en el arranque.
+    """El consumidor del reconciliador corre en el arranque (2d-2c-1) y la corrida del servicio
+    abre la publicación (2d-2c-2b, detrás de la barrera productiva).
 
-    ``abrir_publicacion`` sigue sin llamador productivo: la corrida que publica llega con el
-    cableado del servicio. Igualdad literal: un llamador nuevo rompe el ancla hasta decidir su receta.
+    Cuenta toda REFERENCIA, no solo las llamadas directas: el servicio pasa ``abrir_publicacion``
+    a un hilo con ``functools.partial``, y un censo de ``ast.Call`` no lo veía. Igualdad literal:
+    un usuario nuevo rompe el ancla hasta decidir su receta.
     """
-    llamadores = set()
+    usos = set()
     for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
         for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
-            if isinstance(nodo, ast.Call):
-                llamado = nodo.func.id if isinstance(nodo.func, ast.Name) else getattr(nodo.func, "attr", "")
-                if llamado in {"reconcile_bodyslide_publicaciones", "abrir_publicacion"}:
-                    llamadores.add((llamado, archivo.relative_to(RAIZ).as_posix()))
-    assert llamadores == {("reconcile_bodyslide_publicaciones", "sky_claw/app_context.py")}
+            nombre = nodo.id if isinstance(nodo, ast.Name) else nodo.attr if isinstance(nodo, ast.Attribute) else ""
+            if nombre in {"reconcile_bodyslide_publicaciones", "abrir_publicacion"}:
+                usos.add((nombre, archivo.relative_to(RAIZ).as_posix()))
+    assert usos == {
+        ("reconcile_bodyslide_publicaciones", "sky_claw/app_context.py"),
+        ("abrir_publicacion", "sky_claw/local/tools/bodyslide_service.py"),
+    }
 
 
 def _llamadas_del_arranque(nombres: set[str]) -> tuple[ast.Module, dict[str, ast.Call]]:
@@ -577,7 +581,7 @@ def test_los_move_aside_de_bodyslide_sin_backup_dir_estan_congelados() -> None:
     assert sin_backup_dir == ["sky_claw/local/tools/bodyslide_service.py"]
 
 
-def test_la_publicacion_no_tiene_llamadores_productivos_hasta_2d2c() -> None:
+def test_los_importadores_productivos_de_la_publicacion_estan_congelados() -> None:
     usuarios: set[str] = set()
     for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
         if ruta.name == "bodyslide_publicacion.py":
@@ -585,7 +589,8 @@ def test_la_publicacion_no_tiene_llamadores_productivos_hasta_2d2c() -> None:
         for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
             if isinstance(nodo, ast.ImportFrom) and nodo.module and nodo.module.endswith("bodyslide_publicacion"):
                 usuarios.add(ruta.relative_to(RAIZ).as_posix())
-    assert usuarios == {"sky_claw/local/tools/rollback_reconciler.py"}
+    # 2d-2c-2b: el servicio abre la publicación (detrás de la barrera productiva).
+    assert usuarios == {"sky_claw/local/tools/rollback_reconciler.py", "sky_claw/local/tools/bodyslide_service.py"}
 
 
 def test_el_duenio_se_registra_con_pid_y_hora_de_creacion(almacen: AlmacenDeJournal, mods: pathlib.Path) -> None:
