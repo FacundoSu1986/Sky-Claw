@@ -152,7 +152,9 @@ async def test_una_ruta_relativa_no_cuenta_aunque_el_cwd_caiga_bajo_la_raiz(
     assert await journal.get_last_operation(_AGENTE, [OperationStatus.COMPLETED], bajo_raiz=perfil) is None
 
 
-async def test_metadata_legacy_no_objeto_no_rompe_el_recorrido(journal: OperationJournal, tmp_path: pathlib.Path) -> None:
+async def test_metadata_legacy_no_objeto_no_rompe_el_recorrido(
+    journal: OperationJournal, tmp_path: pathlib.Path
+) -> None:
     """Una fila ajena con metadata JSON-lista se saltea; la propia, más vieja, se encuentra igual."""
     perfil = tmp_path / "mia" / "profiles" / "Default"
     propia = await _operacion(journal, perfil / "loadorder.txt")
