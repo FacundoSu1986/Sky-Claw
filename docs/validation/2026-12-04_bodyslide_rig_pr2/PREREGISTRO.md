@@ -309,7 +309,7 @@ Se declaran **antes** de correr; si alguno no se usa, se dice en RESULTADOS.
 9. **Smoke con HOME real.** Un smoke del 2026-12-04T19:58Z del exe corrió con `HOME` real por un
    choque con la variable automática `$HOME` de PowerShell. Fue solo `--mode bodyslide-recovery
    status` (no muta), con `SKYCLAW_ISOLATED=1` activo, y solo escribió líneas de log en
-   `C:\Users\Facu2\.sky_claw\logs\sky_claw.log`. No se limpia (decisión del propietario); queda
+   `%USERPROFILE%\.sky_claw\logs\sky_claw.log`. No se limpia (decisión del propietario); queda
    declarado. El smoke se repitió con HOME aislado correcto (rc=0).
 10. **A7 NO MEDIDO** y **N1 BLOCKED** (no se corren), **A14 automática NO MEDIDA** (§1, §8.1, §8.2).
 11. **`output_path`/destino legacy:** el servicio con barrera alta publica desde el staging de 2d-1;
@@ -490,9 +490,10 @@ registra aparte.
 **Criterio PASS:** `A16-rec` veredicto `RESTAURADO`; `mods\Sky-Claw BodySlide Output` existe, está
 habilitado en `modlist.txt` y su árbol coincide **byte a byte** con el estado previo de A16 (40
 `.nif` + manifiesto de propiedad si lo hubiera); el journal de publicación queda cerrado; no queda
-ningún `<mod>` ausente ni vacío; la config del mod BodySlide sigue byte-idéntica al estado inicial
-(se restauró antes de publicar); el `.rollback-*`/backup queda resuelto por el journal, no por escaneo
-manual. **FAIL:** mod habilitado sin carpeta, árbol distinto, journal pendiente/corrupto o cualquier
+ningún `<mod>` ausente ni vacío; el `Config.xml` de `scenario\A16\` (el `exe_dir` del sustituto) vuelve
+a su hash original (se restauró antes de publicar); el mod BodySlide real **no participa** en A16 y
+sigue byte-idéntico al estado inicial; el `.rollback-*`/backup queda resuelto por el journal, no por
+escaneo manual. **FAIL:** mod habilitado sin carpeta, árbol distinto, journal pendiente/corrupto o cualquier
 recuperación que necesite tocar `mods/` a mano. **NO MEDIDO:** la certificación del manifiesto (PR 3)
 y el BodySlide real (sustituto declarado).
 
@@ -510,7 +511,9 @@ Sin MO2 abierto de más: se usa el perfil PR2.
 marcadores del log) o si el worker devolvió `bodyslide_failure_kind=timeout` (modal colgado). En el
 segundo caso el resultado del servicio se registra tal cual (`EXECUTION_ERROR`/timeout, journal
 `TERMINAL` restaurado) y se informa como **HOLD de activación**, sin reintento ni cambio de argv. No
-es PASS/FAIL de §7; alimenta el límite “modal con `-q` no medido” del brief.
+es PASS/FAIL de §7; alimenta el límite “modal con `-q` no medido” del brief. **Excepción al criterio
+de corrida inválida (§10, punto 7):** si durante R-Q cambia el hash de `CBBE`, `overwrite`, scratch o
+`Data`, la corrida NO se invalida: se registra como hallazgo observacional (es parte de lo medido).
 
 ---
 
@@ -522,7 +525,7 @@ Entre corridas se ejecuta §11 y su verificación debe dar OK.
 | Orden | Run ID | Escenario | MO2 | Fixture identidad | Exe BodySlide | Resultado esperado |
 |---|---|---|---|---|---|---|
 | 1 | `C-ID-1` | control negativo identidad (§8.3) | no | **no** | sustituto dormir (no llega a spawn) | `PRECONDITION_FAILED` / `CONFIG_PRECONDITION_FAILED` |
-| 2 | `A1-1` | A1 (§8.4) | sí | sí | sustituto dormir | `HOLD_TERMINALITY_UNKNOWN` |
+| 2 | `A1-1` | A1 (§8.4) | sí | sí | sustituto dormir+huérfano | `HOLD_TERMINALITY_UNKNOWN` |
 | 3 | `A2-1` | A2 (§8.5) | sí | sí | sustituto dormir | `HOLD_TERMINALITY_UNKNOWN` |
 | 4 | `A13-1` + `A13-1-rec` | A13 (§8.6) | sí (crash), no (rec) | sí | sustituto dormir | `HOLD_TERMINALITY_UNKNOWN` |
 | 5 | `A14-1` + `A14-1-rec` | A14 (§8.7) | no | sí | sustituto dormir | `TERMINAL` → `RESTAURADO` |
@@ -554,7 +557,10 @@ si ocurre cualquiera de estas:
    kill; A16: rename observado primero; 3 intentos máximo).
 7. Se detecta un cambio de hash en una capa que el escenario no debe tocar (mods distintos de
    Output/scratch cuando corresponde, `overwrite`, `Data`, escenario) — **cualquier** cambio, no solo
-   mallas (corrección C4 #8).
+   mallas (corrección C4 #8). **Excepción R-Q (§8.9):** un cambio de hash en `CBBE`, `overwrite`,
+   scratch o `Data` durante R-Q **no** invalida la corrida: se registra como hallazgo observacional,
+   porque observar escrituras fuera del staging es exactamente lo que R-Q mide. En R-Q solo son
+   inválidos los puntos 1-6 y 8-10.
 8. La identidad del journal no es `MAQUINA_SINTETICA` o la recuperación devuelve `HOLD_IDENTIDAD`
    inesperado (fixture inconsistente entre procesos).
 9. Hay un timeout global de corrida (orquestador: 300 s; recuperación: 180 s; R-Q 240 s) sin llegar
