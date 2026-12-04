@@ -712,3 +712,18 @@ def test_un_timeout_persistente_de_gh_se_propaga(monkeypatch: pytest.MonkeyPatch
 
     with pytest.raises(subprocess.TimeoutExpired):
         gate._gh(["run", "view", "1"])
+
+
+@pytest.mark.parametrize("subcomando,entorno", [("evaluar", {"PR": "7"}), ("reevaluar", {})])
+def test_los_dos_subcomandos_con_gh_caido_fallan_cerrado_nombrando_el_error(
+    subcomando: str, entorno: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``_gh`` es un recurso de dos superficies: ninguna puede caer con traceback mudo (PR-Agent #1078)."""
+
+    def gh(argumentos: Sequence[str]) -> str:
+        raise gate.ErrorDeGh(1, ["gh", *argumentos], "", "HTTP 502: Bad Gateway")
+
+    assert gate.main([subcomando], entorno, gh) == 1
+    err = capsys.readouterr().err
+    assert "HTTP 502: Bad Gateway" in err
+    assert "Traceback" not in err

@@ -322,11 +322,24 @@ def _aviso_de_borrador(motivo: str) -> str:
     )
 
 
+#: Lo que puede salir de hablar con GitHub. Las DOS superficies (``evaluar`` y ``reevaluar``) lo atrapan igual.
+_FALLAS_DE_GH = (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError)
+
+
+def _motivo(exc: BaseException) -> str:
+    return (getattr(exc, "stderr", None) or str(exc)).strip()
+
+
 def main(argumentos: Sequence[str], entorno: Mapping[str, str] | None = None, ejecutar: Ejecutor = _gh) -> int:
     entorno = os.environ if entorno is None else entorno
     subcomando = argumentos[0] if argumentos else ""
     if subcomando == "reevaluar":
-        return reevaluar(ejecutar)
+        try:
+            return reevaluar(ejecutar)
+        except _FALLAS_DE_GH as exc:
+            # Sin la lista de PRs no se re-evalúa ninguno: falla cerrado, nombrando lo que contestó GitHub.
+            print(f"ERROR: no se pudo listar los PRs a re-evaluar: {_motivo(exc)}", file=sys.stderr)
+            return 1
     if subcomando == "evaluar":
         pr = entorno.get("PR", "")
         if not pr.isdigit():
@@ -334,10 +347,9 @@ def main(argumentos: Sequence[str], entorno: Mapping[str, str] | None = None, ej
             return 2
         try:
             veredicto = evaluar(int(pr), ejecutar)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as exc:
+        except _FALLAS_DE_GH as exc:
             # Falla cerrado (no saber no es «está en verde»), pero diciendo qué contestó GitHub y sin traceback.
-            motivo = (getattr(exc, "stderr", None) or str(exc)).strip()
-            print(f"ERROR: no se pudo consultar el estado de main: {motivo}", file=sys.stderr)
+            print(f"ERROR: no se pudo consultar el estado de main: {_motivo(exc)}", file=sys.stderr)
             return 1
         print(veredicto.mensaje, file=sys.stdout if veredicto.verde else sys.stderr)
         return 0 if veredicto.verde else 1
