@@ -571,6 +571,11 @@ antes del guard. `undo_last_operation` y `execute_rollback` no tienen consumidor
 censo AST de `tests/test_seleccion_por_instalacion.py` congela eso y exige `bajo_raiz` en toda
 llamada nueva a `get_last_operation`.
 
+Diferido 🟡 (previo, de LOOT): sin raíz de instancia, `LootSortingService._ensure_load_order_resolver`
+usa el perfil `Default` aunque el activo sea otro. En ese entorno, el sort deja evidencia bajo un perfil
+distinto del que el guard de grass exige, y el guard bloquea (fail-closed; el escape es `force_stage_guard`).
+La corrección corresponde al resolver de LOOT, no a este cambio.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8

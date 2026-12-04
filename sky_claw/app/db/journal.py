@@ -742,7 +742,9 @@ def _bajo(ruta: str, raiz: pathlib.Path) -> bool:
 def _toco_algo_bajo(entry: JournalEntry, raiz: pathlib.Path) -> bool:
     """``target_path`` o algún ``metadata.files_touched`` de la entrada vive bajo ``raiz``."""
     rutas: list[str] = [entry.target_path]
-    tocados = (entry.metadata or {}).get("files_touched")
+    # Metadata legacy puede ser un JSON no-objeto (lista, string): no aporta
+    # rutas, pero tampoco puede romper el recorrido (cuenta sólo target_path).
+    tocados = entry.metadata.get("files_touched") if isinstance(entry.metadata, dict) else None
     if isinstance(tocados, list):
         rutas.extend(r for r in tocados if isinstance(r, str))
     return any(_bajo(r, raiz) for r in rutas)
