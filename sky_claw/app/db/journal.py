@@ -1488,13 +1488,18 @@ class OperationJournal:
                     if ids_barridos:
                         await self._escribir_receipts_de_sweep(db, ids_barridos)
                     await db.commit()
-                except sqlite3.Error as e:
+                except BaseException as e:
                     # Principio 2: el UPDATE y el INSERT caen JUNTOS — un fallo
                     # del commit/receipt deshace también la conversión, y la
-                    # conexión no queda con una transacción a medias.
+                    # conexión no queda con una transacción a medias. Incluye
+                    # la cancelación (como la rama lifecycle): sin rollback, el
+                    # próximo commit de otro escritor confirmaría un
+                    # ROLLED_BACK sin su receipt.
                     with contextlib.suppress(sqlite3.Error):
                         await db.rollback()
-                    raise JournalTransactionError(f"Failed to sweep stale transactions: {e}") from e
+                    if isinstance(e, sqlite3.Error):
+                        raise JournalTransactionError(f"Failed to sweep stale transactions: {e}") from e
+                    raise
 
         self._swept_pending_transaction_ids_this_open.update(ids_barridos)
         count = len(ids_barridos)

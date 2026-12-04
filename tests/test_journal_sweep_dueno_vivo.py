@@ -340,3 +340,28 @@ async def test_open_barre_la_pending_de_dueno_muerto_de_7_horas(tmp_path: pathli
         assert j2.swept_pending_transaction_ids_this_open == {vieja}
     finally:
         await j2.close()
+
+
+async def test_un_sweep_cancelado_no_deja_un_rolled_back_sin_receipt(
+    journal: OperationJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rama standalone: si el sweep se cancela entre el UPDATE y el receipt, la
+    conexión hace rollback. Si no, el próximo commit de otro escritor
+    confirmaría un ROLLED_BACK sin su receipt (la rama lifecycle ya lo cubre)."""
+    import asyncio
+
+    tx = await journal.begin_transaction("muerta")
+    await _envejecer(journal, tx, owner_create_time=-1)
+
+    async def _cancelar(*_a: object, **_k: object) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(journal, "_escribir_receipts_de_sweep", _cancelar)
+    with pytest.raises(asyncio.CancelledError):
+        await journal.sweep_stale_pending()
+    monkeypatch.undo()
+
+    await journal.begin_transaction("otro escritor")  # commitea en la misma conexión
+    assert journal._db is not None
+    cursor = await journal._db.execute("SELECT status FROM transactions WHERE transaction_id = ?", (tx,))
+    assert (await cursor.fetchone())[0] == TransactionStatus.PENDING.value
