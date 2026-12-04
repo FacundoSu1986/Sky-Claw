@@ -16,8 +16,8 @@ de ese HOLD es del operador (``--mode bodyslide-recovery``).
 ``False`` y ningún sitio productivo llama a :func:`resolve_bodyslide_lanzador` (ancla AST en
 ``tests/test_brokered_bodyslide.py``). Fuera de 2c-2b: registro de binarios atestiguados
 (D7), censo de procesos (D8), staging con handles (D2/D9) y scratch como overwrite forzado
-(D3). Hasta entonces el destino es el legacy ``<game>/BodySlide_Output/<grupo>``, que está
-fuera del ``Data`` virtual.
+(D3). Desde 2d-2c-2a el destino brokered es el staging de la corrida (2d-1), hermano de
+``mods/`` y fuera del ``Data`` virtual; el worker lo deriva con el ``run_id`` del pedido.
 """
 
 from __future__ import annotations
@@ -141,6 +141,7 @@ class BrokeredBodySlideLanzador:
             "exe_sha256": exe_sha256,
             "group": pedido.group,
             "target": pedido.target,
+            "run_id": pedido.run_id,
             "preset": pedido.preset,
             "preset_verified": pedido.preset_verified,
             "build_morphs": pedido.build_morphs,
@@ -151,6 +152,10 @@ class BrokeredBodySlideLanzador:
         """Despacha el job. Ver la tabla de terminalidad en ``bodyslide_lanzador``."""
         if pedido.exe.name.casefold() not in BODYSLIDE_EXECUTABLE_NAMES:
             raise RuntimeError(f"ejecutable incompatible con BodySlide brokered: {pedido.exe.name}")
+        if pedido.run_id is None:
+            # 2d-2c-2a: brokered solo existe con la barrera alta, y entonces el destino es el staging de
+            # la corrida. Sin run_id el worker no puede derivarlo: error común, no se lanzó nada.
+            raise RuntimeError("BodySlide brokered exige el staging de la corrida (run_id): no se lanza")
         exe_sha256 = await asyncio.to_thread(_sha256_de, pedido.exe)
         expected_plugins = await self._expected_plugins()
         challenge = await asyncio.to_thread(

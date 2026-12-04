@@ -505,6 +505,45 @@ def _raiz_declarada_del_xedit_bridge() -> pathlib.Path | None:
     return resuelta if resuelta.is_dir() else None
 
 
+#: Variables de ejecutable que ``PathResolutionService`` valida contra el sandbox (H1, rig D-01 R3b).
+#: Una herramienta instalada fuera de MO2/Skyrim sólo resuelve si su carpeta es raíz; la familia la
+#: enumera por AST ``tests/test_raiz_de_ejecutables_sandbox.py``.
+_VARIABLES_DE_EJECUTABLES: tuple[str, ...] = (
+    "LOOT_EXE",
+    "XEDIT_PATH",
+    "PANDORA_EXE",
+    "WRYE_BASH_PATH",
+    "SYNTHESIS_EXE",
+    "DYNDLOD_EXE",
+    "TEXGEN_EXE",
+)
+
+
+def _carpeta_de_ejecutable_declarado(var: str) -> pathlib.Path | None:
+    """Carpeta del ejecutable que el operador declaró en ``var``, o ``None``.
+
+    Misma regla que :func:`_raiz_declarada_del_xedit_bridge`: configuración del operador, no entrada
+    externa. Se suma sólo la carpeta que CONTIENE al ejecutable (no la de arriba), y nunca la raíz de
+    una unidad, que abriría la unidad entera. Vacía, relativa, inexistente o un directorio = nada.
+    """
+    valor = os.environ.get(var, "").strip()
+    if not valor:
+        return None
+    candidata = pathlib.Path(valor)
+    if not candidata.is_absolute():
+        return None
+    # Un bucle de symlinks o un error del filesystem no puede impedir el arranque: la ruta queda
+    # sin raíz y la validación propia de la herramienta reporta el problema (Codex #1070).
+    try:
+        resuelta = candidata.resolve(strict=False)
+        carpeta = resuelta.parent
+        if carpeta == pathlib.Path(carpeta.anchor):
+            return None
+        return carpeta if resuelta.is_file() else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def _construir_raices_sandbox(
     mo2_root: pathlib.Path,
     install_dir: pathlib.Path | None,
@@ -531,6 +570,10 @@ def _construir_raices_sandbox(
     raiz_bridge = _raiz_declarada_del_xedit_bridge()
     if raiz_bridge and raiz_bridge not in roots:
         roots.append(raiz_bridge)
+    for var in _VARIABLES_DE_EJECUTABLES:
+        carpeta = _carpeta_de_ejecutable_declarado(var)
+        if carpeta and carpeta not in roots:
+            roots.append(carpeta)
     raiz_instancia = _raiz_datos_instancia_para_sandbox(mo2_root)
     if raiz_instancia and raiz_instancia not in roots:
         roots.append(raiz_instancia)
@@ -2406,6 +2449,38 @@ class AppContext:
             except Exception:
                 logger.warning(
                     "Recuperación del journal de config de BodySlide falló (no bloquea el arranque)",
+                    exc_info=True,
+                )
+
+            # BodySlide PR 2d-2c — consumidor `bodyslide-publicacion` del journal de
+            # publicación del mod de salida (brief C2/D10). Hermano del de arriba, en su
+            # PROPIO try: un fallo de uno no saltea al otro. Mismo lock
+            # `bodyslide-meshes`; restaura o descarta el backup sólo con la máquina, la
+            # carpeta física de `mods_dir` y el dueño muerto probados, si no HOLD. No
+            # depende de `bodyslide_exe`: un journal pendiente protege un mod habilitado
+            # aunque la herramienta ya no esté configurada. Sin journals es un no-op.
+            try:
+                from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_maquina
+                from sky_claw.local.tools.rollback_reconciler import reconcile_bodyslide_publicaciones
+
+                resultado_publicacion = await self._await_startup(
+                    reconcile_bodyslide_publicaciones(
+                        almacen=AlmacenDeJournal(),
+                        mods_dir=mo2.mods_dir,
+                        maquina=await asyncio.to_thread(identidad_de_maquina),
+                        lock_manager=lock_manager,
+                    )
+                )
+                for informe in resultado_publicacion.informes:
+                    logger.info(
+                        "Publicación de BodySlide '%s': %s %s",
+                        informe.journal.name,
+                        informe.veredicto.value,
+                        informe.detalle,
+                    )
+            except Exception:
+                logger.warning(
+                    "Recuperación de publicaciones de BodySlide falló (no bloquea el arranque)",
                     exc_info=True,
                 )
 

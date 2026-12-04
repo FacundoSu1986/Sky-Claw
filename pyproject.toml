@@ -72,6 +72,10 @@ dependencies = [
     # Transitive (via aiohttp/yarl); floor at >=6.9.1,<7 to fix CVE-2026-104874
     # (>=6.9.1 fixes CVE-2026-104874; 6.7.1 flagged by pip-audit).
     "multidict>=6.9.1,<7",
+    # Transitiva (vía nicegui, que pide >=0.4.4); piso >=0.4.7 para corregir
+    # CVE-2026-141555 (0.4.5 reportada por pip-audit). Ancla:
+    # tests/test_project_config.py::test_lxml_html_clean_piso_de_seguridad_declarado_y_bloqueado.
+    "lxml-html-clean>=0.4.7",
     # T5-v2: backend real de UI Automation puro-Python/COM para el rig Windows.
     # MIT. NO se carga en CIs Linux (import perezoso en
     # ``dyndolod_uia_windows.construir_observador_windows``); esto es
@@ -383,6 +387,8 @@ module = [
     "sky_claw.local.tools.bodyslide_lanzador",  # BodySlide PR 2c-2b: contrato del lanzador, nace estricto
     "sky_claw.local.tools.exe_retenido",  # BodySlide PR 2c-2b: re-hash con handle retenido (D7), nace estricto
     "sky_claw.local.tools.bodyslide_staging",  # BodySlide PR 2d-1: staging nuevo y revalidado (D2/D9), nace estricto
+    "sky_claw.local.tools.bodyslide_publicacion",  # BodySlide PR 2d-2b1: journal de publicación (C2), nace estricto
+    "sky_claw.local.tools.bodyslide_salida",  # BodySlide PR 2d-2b2: propiedad y armado del mod de salida (D10), nace estricto
     "sky_claw.local.tools.dyndolod_uia_preflight",  # T5A: preflight UIA read-only, nace estricto
     "sky_claw.local.tools.dyndolod_uia_windows",  # T5-v2: backend COM real, nace estricto
     "sky_claw.local.tools.dyndolod_uia_gate",  # T5-v2: gate del preflight, nace estricto

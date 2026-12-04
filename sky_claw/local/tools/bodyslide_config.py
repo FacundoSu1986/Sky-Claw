@@ -171,10 +171,10 @@ def calcular_config_sembrada(
     valores = {
         # Sin esto BodySlide resuelve el Data por clave de registro y, si falla,
         # abre el modal de la línea 2798.
-        "GameDataPath": str((game_path / "Data").resolve()),
+        "GameDataPath": _ruta_de_directorio(game_path / "Data"),
         # Lo que apaga el chequeo de escritura de la línea 243: apunta la ruta que
         # BodySlide considera "su salida" al subárbol administrado.
-        "OutputDataPath": str(output_root.resolve()),
+        "OutputDataPath": _ruta_de_directorio(output_root),
         # Se fuerza a "false" para apagar el "Continue saving files to the working
         # directory?" de BuildListBodies.
         "WarnMissingGamePath": "false",
@@ -213,6 +213,17 @@ def calcular_config_sembrada(
     salida = io.BytesIO()
     ET.ElementTree(raiz).write(salida, encoding="utf-8", xml_declaration=False)
     return salida.getvalue()
+
+
+def _ruta_de_directorio(ruta: pathlib.Path) -> str:
+    """Ruta absoluta con separador final, como la guarda el diálogo de BodySlide.
+
+    BodySlide concatena estas rutas con ``meshes\\...`` sin insertar separador.
+    Rig C4 (#1059): ``...\\Data`` sin barra final terminó escribiendo en
+    ``...\\Datameshes``, fuera del área administrada.
+    """
+    texto = str(ruta.resolve())
+    return texto if texto.endswith(os.sep) else texto + os.sep
 
 
 def _exigir_config_inequivoca(raiz: ET.Element, config: pathlib.Path, *, claves: tuple[str, ...]) -> None:

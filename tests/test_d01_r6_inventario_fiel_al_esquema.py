@@ -577,15 +577,15 @@ def _journal_con_operacion_completa(raiz: pathlib.Path) -> pathlib.Path:
 def _journal_con_receipt_sin_resolver(raiz: pathlib.Path) -> pathlib.Path:
     """Receipt ``unresolved`` producido por el stale sweep PRODUCTIVO.
 
-    La TX se crea pendiente, se envejece (sólo se mueve ``created_at``, el único
-    dato que el sweep mira) y el ``open()`` real la barre a ROLLED_BACK y deja el
-    receipt. La TX queda TERMINAL: lo único que señala evidencia sin resolver es
+    La TX se crea pendiente, se envejece y se marca con dueño muerto (R-A: el
+    sweep mira ``created_at`` y la vida del proceso dueño) y el ``open()`` real
+    la barre a ROLLED_BACK y deja el receipt. La TX queda TERMINAL: lo único que señala evidencia sin resolver es
     el receipt, que es justamente lo que R6 no leía.
     """
     ruta = _journal_con_transaccion(raiz, commit=False)
     conn = sqlite3.connect(ruta)
     try:
-        conn.execute("UPDATE transactions SET created_at = datetime('now', '-3 days')")
+        conn.execute("UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-3 days')")
         conn.commit()
     finally:
         conn.close()

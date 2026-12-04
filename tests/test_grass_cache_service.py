@@ -116,6 +116,7 @@ def _servicio(
     # El clon (LANZAMIENTO) y el perfil de ORIGEN (identidad del progreso)
     # son nombres distintos: el mock declara los dos.
     profile_manager.source_profile = "Default"
+    profile_manager.data_root = mo2_root
     # teardown() ahora devuelve la lista de paths que no pudo borrar (§1.6).
     profile_manager.teardown.return_value = []
 
@@ -738,7 +739,7 @@ async def test_teardown_incompleto_sobrevive_al_rollback_en_el_journal_real(tmp_
         loot_op = await journal.begin_operation(
             agent_id=GrassCacheService.LOOT_AGENT_ID,
             operation_type=OperationType.FILE_MODIFY,
-            target_path="plugins.txt",
+            target_path=str(tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt"),
             transaction_id=loot_tx,
             metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
         )
@@ -1416,3 +1417,31 @@ async def test_dos_perfiles_de_origen_no_se_prestan_el_progreso(tmp_path: pathli
             perfil=config_b.perfil_de_progreso,
         )
     assert excinfo.value.codigo == "progreso_de_otra_instalacion"
+
+
+async def test_el_guard_no_acepta_el_sort_de_loot_de_otra_instalacion(tmp_path: pathlib.Path) -> None:
+    """D-01: con el journal compartido, un sort commiteado en OTRA instalación no
+    satisface el guard Stage 5→8 de ésta (el orden de carga propio no se ordenó)."""
+    from sky_claw.app.db.journal import OperationJournal, OperationType
+
+    journal = OperationJournal(tmp_path / "compartido.db")
+    await journal.open()
+    try:
+        tx = await journal.begin_transaction("LOOT sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
+        op = await journal.begin_operation(
+            agent_id=GrassCacheService.LOOT_AGENT_ID,
+            operation_type=OperationType.FILE_MODIFY,
+            target_path=str(tmp_path / "otra_mo2" / "profiles" / "Default" / "loadorder.txt"),
+            transaction_id=tx,
+            metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
+        )
+        await journal.complete_operation(op)
+        await journal.commit_transaction(tx)
+
+        service, _colab = _servicio(tmp_path, journal=journal)
+        resultado = await service.generate(_PAYLOAD)
+
+        assert resultado["success"] is False
+        assert "Stage 5 (LOOT) no consta como completado" in resultado["message"]
+    finally:
+        await journal.close()

@@ -1,0 +1,24 @@
+{
+  "archivos": {
+    "mod_bodyslide": {
+      "BuildSelection.xml": "modificado"
+    },
+    "scratch": {
+      "Log_BS.txt": "creado"
+    }
+  },
+  "inventario": {
+    "mod_bodyslide": {
+      "CalienteTools/BodySlide/BuildSelection.xml": "modificado"
+    },
+    "scratch": {
+      "CalienteTools/BodySlide/Log_BS.txt": "creado"
+    }
+  },
+  "mallas_nuevas": {
+    "overwrite": [],
+    "scratch": [],
+    "staging": []
+  },
+  "otros_mods": {}
+}

@@ -353,6 +353,10 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # `output_targets.bashed_patch_en_overlay` recorre esas capas de MAYOR a MENOR prioridad para resolver
         # qué copia del `Bashed Patch, 0.esp` carga el juego. Interpreta la prioridad ⇒ Family A; es solo lectura.
         "sky_claw/local/tools/wrye_bash_service.py",
+        # BodySlide 2d-2c-2b: `published_shadowed` lee el perfil con `read_enabled_mods` y `indexar_ganadores`
+        # resuelve qué mod de MAYOR prioridad tapa cada malla publicada. Interpreta la prioridad ⇒ Family A;
+        # es solo lectura e informativo (no bloquea la publicación).
+        "sky_claw/local/tools/bodyslide_service.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
@@ -387,6 +391,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # para saber si `+Sky-Claw Synthesis Output` está habilitado (más `-Nombre` para distinguir deshabilitado
         # de ausente); no interpreta la prioridad. Ninguna primitiva de escritura (ancla en test_synthesis_activacion).
         "sky_claw/local/tools/synthesis_activacion.py",
+        # BodySlide 2d-2b2 (brief D10): `exigir_mod_de_salida` lee `modlist.txt` sólo para exigir que
+        # `+Sky-Claw BodySlide Output` figure UNA vez y habilitado; no interpreta la prioridad. Solo lectura.
+        "sky_claw/local/tools/bodyslide_salida.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {

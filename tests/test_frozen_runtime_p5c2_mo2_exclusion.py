@@ -83,8 +83,11 @@ def test_adquisicion_establece_exclusion_y_reporta_identidad(tmp_path: pathlib.P
         assert gate.autoriza is True
         assert gate.identidad is not None
         # La identidad del handle es la del path: si no, el gate estaría
-        # protegiendo otro archivo.
-        assert gate.identidad.indice == os.stat(ini).st_ino
+        # protegiendo otro archivo. Cuando el FileId cabe en 64 bits (NTFS)
+        # coincide con ``st_ino``. Un volumen de 128 bits no: Python 3.11 sigue
+        # publicando el índice legado y no es el contrato.
+        if gate.identidad.indice.bit_length() <= 64:
+            assert gate.identidad.indice == os.stat(ini).st_ino
     finally:
         gate.cerrar()
 

@@ -109,6 +109,11 @@ MECANISMO_DE_BORRADO: dict[str, str] = {
     "sky_claw/local/mo2/vfs.py": "link-aware",
     "sky_claw/local/runtime_vault/clone.py": "link-aware",
     "sky_claw/local/tools/_dir_rollback.py": "link-aware",
+    # BodySlide 2d-2b1: la recuperación de una publicación CONFIRMADA descarta el backup redundante del
+    # mod de salida previo. 2d-2b2: el armado borra su PROPIO destino (lo creó él) ante cualquier fallo.
+    "sky_claw/local/tools/bodyslide_publicacion.py": "link-aware",
+    "sky_claw/local/tools/bodyslide_salida.py": "link-aware",
+    "sky_claw/local/tools/bodyslide_service.py": "link-aware",
     # T5-v2.1: borra su PROPIO directorio temporal de canal (lo creó `mkdtemp`).
     # Entra igual por la primitiva: un junction plantado ahí a mitad de la
     # observación no debe llevarse su destino. Que el árbol sea propio no
@@ -477,6 +482,13 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     "sky_claw/local/mo2/bridge_installer.py": "no-requiere",
     "sky_claw/local/mo2/vfs.py": "requiere",
     "sky_claw/local/runtime_vault/clone.py": "requiere",
+    # BodySlide 2d-2b1: el backup es el mod de salida PREVIO, que pudo escribir BodySlide (legacy, antes
+    # del manifiesto) o tocar el operador: puede traer FILE_ATTRIBUTE_READONLY.
+    "sky_claw/local/tools/bodyslide_publicacion.py": "requiere",
+    "sky_claw/local/tools/bodyslide_salida.py": "no-requiere",
+    # BodySlide 2d-2c-2b: el staging de la corrida lo escribe BodySlide (herramienta externa), que
+    # puede dejar archivos con FILE_ATTRIBUTE_READONLY; `_descartar_staging` pasa `limpiar_readonly=True`.
+    "sky_claw/local/tools/bodyslide_service.py": "requiere",
     "sky_claw/local/tools/dyndolod_uia_ejecutor.py": "no-requiere",
     "sky_claw/local/tools/dyndolod_uia_driver_ejecutor.py": "no-requiere",
     "sky_claw/local/tools/dyndolod_presets.py": "no-requiere",
@@ -508,6 +520,11 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
 
 #: Motivo, para los que NO lo requieren.
 MOTIVO_DE_NO_REQUIERE: dict[str, str] = {
+    "sky_claw/local/tools/bodyslide_salida.py": (
+        "armar_mod_nuevo sólo borra su propio destino, que crea con mkdir y llena con archivos que abre "
+        "este mismo proceso con os.open(O_CREAT | O_EXCL, 0o600): nada se copia con copy2 ni propaga el "
+        "modo de la fuente, así que ningún archivo del árbol nace read-only."
+    ),
     "sky_claw/local/mo2/bridge_installer.py": (
         "staging/backup salen de copiar self._bundle -del propio repo, no de "
         "una herramienta externa- y _harden_tree los endurece con "
