@@ -1,6 +1,11 @@
-[2026-12-04 20:05:01.609 D] command line: '"G:\SkyClaw_Rigs\BodySlide_Rig\mo2\ModOrganizer.exe" '
-[2026-12-04 20:05:01.610 I] starting Mod Organizer version 2.5.2 revision 9c130cbf in G:/SkyClaw_Rigs/BodySlide_Rig/mo2, usvfs: 0.5.6.1
-[2026-12-04 20:05:01.610 I] data path: G:/SkyClaw_Rigs/BodySlide_Rig/mo2
-[2026-12-04 20:05:01.610 I] working directory: G:/SkyClaw_Rigs/BodySlide_Rig/mo2
-[2026-12-04 20:05:01.610 D] timing: MOApplication setup() 4 ms
-[2026-12-04 20:05:02.296 I] using game plugin 'Skyrim Special Edition' ('SkyrimSE', variant Steam, steam id '489830') at G:/SkyClaw_Rigs/BodySlide_Rig/skyrim
+[2026-12-04 20:53:49.244 D] command line: '"G:\SkyClaw_Rigs\BodySlide_Rig\mo2\ModOrganizer.exe" '
+[2026-12-04 20:53:49.244 I] starting Mod Organizer version 2.5.2 revision 9c130cbf in G:/SkyClaw_Rigs/BodySlide_Rig/mo2, usvfs: 0.5.6.1
+[2026-12-04 20:53:49.244 I] data path: G:/SkyClaw_Rigs/BodySlide_Rig/mo2
+[2026-12-04 20:53:49.244 I] working directory: G:/SkyClaw_Rigs/BodySlide_Rig/mo2
+[2026-12-04 20:53:49.244 D] timing: MOApplication setup() 0 ms
+[2026-12-04 20:53:49.762 I] [plugin.py:255] Sky-Claw VFS Bridge iniciado
+[2026-12-04 20:53:49.773 I] using game plugin 'Skyrim Special Edition' ('SkyrimSE', variant Steam, steam id '489830') at G:/SkyClaw_Rigs/BodySlide_Rig/skyrim
+[2026-12-04 20:53:50.059 I] [plugin.py:276] Sky-Claw VFS Bridge launch timings ts=2026-12-04T20:53:50.058469+00:00 job_id=00aea9d2-416d-4c9f-88b0-9cab6a7ae247 job_object=Local\SkyClawVfs-817f492280ad006b526828c98a38c9d6 create_job_ms=0.973 startApplication_ms=42.975 assign_ms=0.033 adopt_ms=4.785 adopted=0 total_to_ack_ms=48.795
+[2026-12-04 20:53:54.512 W] [plugin.py:45] Sky-Claw bridge desconectado: [WinError 10054] Se ha forzado la interrupci\xf3n de una conexi\xf3n existente por el host remoto
+[2026-12-04 20:53:55.381 I] [plugin.py:276] Sky-Claw VFS Bridge worker_exit confirmed ts=2026-12-04T20:53:55.381181+00:00 job_id=00aea9d2-416d-4c9f-88b0-9cab6a7ae247 wait_ok=True exit_code=70 wait_ms=5321.520 job_empty=True
+[2026-12-04 20:53:57.068 W] [plugin.py:45] Sky-Claw bridge desconectado: [WinError 10061] No se puede establecer una conexi\xf3n ya que el equipo de destino deneg\xf3 expresamente dicha conexi\xf3n

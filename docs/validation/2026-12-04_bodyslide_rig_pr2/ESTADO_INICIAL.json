@@ -1,7 +1,7 @@
 {
   "schema": "bodyslide-rig-pr2-estado-inicial-v1",
-  "fecha_local": "2026-12-04T17:07:09-0300",
-  "fecha_utc": "2026-12-04T20:07:09Z",
+  "fecha_local": "2026-12-04T17:56:50-0300",
+  "fecha_utc": "2026-12-04T20:56:50Z",
   "rig": {
     "raiz": "G:\\SkyClaw_Rigs\\BodySlide_Rig",
     "mo2": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2",
@@ -14,7 +14,7 @@
     "revision_log": "9c130cbf",
     "usvfs_log": "0.5.6.1",
     "portable_txt": true,
-    "modorganizer_ini_sha256": "e4804d40ba0696ac310eb93ac91f6d98465351dadb5eb7bb3deccecbec91ab17",
+    "modorganizer_ini_sha256": "e0d7eab5fe492d8cffdbad129041d4f7c6b19750ad999a387846d5eacfc9a072",
     "selected_profile_linea": "selected_profile=@ByteArray(PR2)",
     "game_path_linea": "gamePath=@ByteArray(G:\\\\SkyClaw_Rigs\\\\BodySlide_Rig\\\\skyrim)",
     "perfil": "PR2",
@@ -272,7 +272,7 @@
     "procesos_mo2_body": []
   },
   "evidencia_prep": {
-    "mo_interface.log": "4fdb24dc835fb679723c8059d376ec7748fcee85c3284bd3f882dcdfa0233989"
+    "mo_interface.log": "8d30b63184c464996a9e4664c235bef59c9dc0c2d90f1c090fa03361f6f8f6c9"
   },
   "manifiestos": {
     "mallas__mod__BodySlide_and_Outfit_Studio.sha256": {

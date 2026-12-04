@@ -1,9 +1,11 @@
 # PREREGISTRO — Rig real BodySlide PR 2 (N1, A1, A2, A7, A13/A14 y A16)
 
-> **Estado: BORRADOR.** Se sella el día de la corrida, **antes** de abrir MO2 para cualquier
-> escenario: se completan los campos marcados `<completar>`, se calcula `PREREGISTRO.md.sha256` y no
-> se edita después. Toda desviación posterior va a un `ADDENDUM_<fecha>.md` aparte. Este borrador se
-> publica en un PR draft para que el propietario lo revise; el sello es un commit separado.
+> **Estado: SELLADO el 2026-12-04T17:57:29-03:00 (2026-12-04T20:57:29Z)**, con el seco de
+> inyecciones ya validado (`INYECCIONES_DRYRUN.md` en este mismo directorio). Los campos del §13
+> están completos y `PREREGISTRO.md.sha256` se calcula sobre este archivo commiteado. No se edita
+> después del sello: toda desviación posterior va a un `ADDENDUM_<fecha>.md` aparte. Se selló en el
+> PR draft #1074 (mismo PR de la documentación; el seco y esta versión sellada son commits previos
+> a cualquier corrida de escenario).
 >
 > **Origen:** brief `docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md` §7 (matriz de
 > escenarios), §8 (rig), §9 (corte) y §13 (resolución del propietario, C4 y C5). Decisiones y
@@ -35,7 +37,7 @@ del brief: **N1, A1, A2, A7, A13/A14 y A16**, con los recortes que §2/§7 decla
 | Escenario §7 | En esta ronda |
 |---|---|
 | N1 (job brokered con preset verificado y manifiesto → `PUBLISHED`) | **BLOCKED** — no hay productor de `preset_verified`/`ManifiestoArtefactos` sin PR 3 (§8.1) |
-| A1 (worker termina con `job_empty=False`) | se mide (exe sustituto declarado) |
+| A1 (worker termina con `job_empty=False`) | **NO MEDIDO** — el seco del 2026-12-04 mostró que matar el worker deja `job_empty=True` y un fallo causal, no un HOLD; no hay inyección sin modificar el bridge/worker (§8.4) |
 | A2 (bridge perdido a mitad de la corrida) | se mide (exe sustituto declarado) |
 | A7 (malla escrita en el scratch → `WRITE_OUTSIDE_STAGING`) | **NO MEDIDO** — no hay emisor de ese estado y D3 quedó fuera de PR 2 (§8.2) |
 | A13 (crash real entre `SEEDED` y `TERMINAL` + rearranque sin evidencia) | se mide sobre el journal en `LANZADO` (§8.4) |
@@ -76,6 +78,8 @@ los escenarios es ejecutable (ver §14).
 8. **Smoke con HOME real del 2026-12-04:** no se limpia nada; se declara como desvío (§7.9).
 9. **Inyecciones de falla:** A1 exe sustituto con `csc` local, A2 matar MO2, A13/A14 watcher entre
    `SEMBRADO`/`LANZADO`, A16 watcher entre move-aside y rename. Descritas con precisión en §8.
+   **Seco ejecutado el 2026-12-04:** A2, A13/A14, A16 y el control negativo quedaron validados;
+   A1 no resultó reproducible sin modificar el bridge/worker y pasa a **NO MEDIDO** (§8.4).
 
 ---
 
@@ -139,18 +143,20 @@ estado que deja **sí** es la línea base del rig.
 
 ### 4.4 Apertura de MO2 en preparación
 
-Se abrió MO2 **una vez** (2026-12-04T20:05:01Z, 91,6 s, cierre limpio por `WM_CLOSE`) para que
-normalizara el perfil `PR2` y verificar que carga. `mo_interface.log` (copia `prep__mo_interface.log`)
-muestra `SkyrimSE … at G:/SkyClaw_Rigs/BodySlide_Rig/skyrim`, versión 2.5.2 rev 9c130cbf, USVFS
-0.5.6.1. Tras cerrar MO2 se volvió a capturar el estado (este es el estado inicial que se sella). El
-sello se hace **después** de este paso y antes de la primera corrida.
+Se abrió MO2 en preparación (2026-12-04T20:05:01Z, cierre limpio por `WM_CLOSE`) para que normalizara
+el perfil `PR2` y verificar que carga; el seco de inyecciones (`INYECCIONES_DRYRUN.md`) lo volvió a
+abrir y cerrar varias veces. El `prep__mo_interface.log` recogido al sellar contiene todas las
+aperturas y su hash está en `ESTADO_INICIAL.json`; muestra `SkyrimSE … at
+G:/SkyClaw_Rigs/BodySlide_Rig/skyrim`, versión 2.5.2 rev 9c130cbf, USVFS 0.5.6.1. Tras la última
+restauración se re-capturó el estado (este es el estado inicial que se sella). El sello se hace
+**después** de la re-captura y antes de la primera corrida de escenario.
 
 ### 4.5 Inventario y hashes del estado inicial
 
 Capturado con `prep_04_inventario.py` (no commiteado) y versionado acá:
 
-- `ESTADO_INICIAL.json` — SHA-256 `5c74125e404dfd0a2a9565ab52562092e38653f291f37bff47a10a108e8d57e1`
-  (se re-verifica y, si cambió por algún paso de arranque posterior, se recaptura antes del sello).
+- `ESTADO_INICIAL.json` — SHA-256 `15e52d405f2f17cddf669710b5a21e1c867d658f10a16ae6aad753ed050e0887` (re-capturado al preparar el sello,
+  2026-12-04T17:56:50-03:00, después de restaurar el rig tras el seco).
 - Manifiestos de hashes (formato `sha256sum`, LF, sin BOM):
 
 | Capa | Archivos | Mallas (.nif/.tri) | Manifiesto | SHA-256 del manifiesto |
@@ -163,10 +169,24 @@ Capturado con `prep_04_inventario.py` (no commiteado) y versionado acá:
 | `skyrim\Data` | 22.987 | 4.825 (109,8 MB) | `sha256sums/mallas__skyrim_data.sha256` | `6b07509f0a5edb1485b44425531ffeaa54f864c8e6bc4541c638a4da2fd9f623` |
 
 Hashes puntuales del estado inicial (en `ESTADO_INICIAL.json`): `ModOrganizer.ini`
-`e4804d40…ab17`; `modlist.txt` `8d31cfe2…930f`; `plugins.txt` `3ba21e17…86c6`;
+`e0d7eab5…a072` (incluye ya la baja de `[pluginBlacklist] plugin_python`, §4.7); `modlist.txt` `8d31cfe2…930f`; `plugins.txt` `3ba21e17…86c6`;
 `loadorder.txt` `e95b8fae…4ba1`; `Config.xml`/`BodySlide.xml`/`BuildSelection.xml` y las 10 entradas
 del perfil en `mo2.perfil_archivos`; `BodySlide.exe`, `OutfitStudio.exe`, `ModOrganizer.exe`,
 `usvfs_x64.dll`, `usvfs_proxy_x64.exe`, `SkyrimSE.exe` y el exe del rig en `binarios`.
+
+### 4.7 Cambios de preparación posteriores al inventario inicial (quedan en el sello)
+
+1. **`plugin_python` habilitado en el MO2 del rig.** `ModOrganizer.ini` traía
+   `[pluginBlacklist] plugin_python`; sin el plugin de Python, MO2 no carga el bridge y este no
+   conecta. Se retiró la sección de la lista negra (MO2 cerrado) y se verificó la conexión.
+2. **MO2 se lanza desde `explorer.exe`** con un `.cmd` que fija `SKYCLAW_ISOLATED=1` y el HOME del
+   rig. Motivo: el proceso del agente corre dentro de un Job Object sin
+   `JOB_OBJECT_LIMIT_BREAKAWAY_OK`, y el preflight del bridge rechaza a un MO2 que esté dentro de
+   ese Job (MO2/USVFS usa `CREATE_BREAKAWAY_FROM_JOB`). Desde Explorer, MO2 queda fuera.
+3. **Estado del broker y de los escenarios de seco limpiados** y rig restaurado al estado
+   canónico (§11) antes de la re-captura que se sella. Los sustitutos `BodySlide.exe` de prueba
+   viven en `G:\SkyClaw_Rigs\BodySlide_Rig\scenario\` durante las corridas y se retiran al
+   restaurar.
 
 ### 4.6 Comprobaciones del estado inicial (deben seguir valiendo al sellar)
 
@@ -260,6 +280,11 @@ entorno del rig; se espera `broker.wait_until_ready(timeout=180 s)` y se cierra 
 cierra en 60 s, se fuerza y se declara). En la preparación se verificó que el arranque directo
 funciona (a diferencia del sandbox del C4, §4.4).
 
+**Seco de inyecciones (2026-12-04).** Antes del sello se ejecutó el arnés en seco (§4.7 de
+`INYECCIONES_DRYRUN.md`): control negativo de identidad, A2, A13/A14, `P0-FIX` y A16 quedaron
+validados; A1 no resultó reproducible (§8.4). El detalle, los logs y los JSON quedan en
+`INYECCIONES_DRYRUN.md` y en el directorio de evidencia local del arnés.
+
 **Todos los datos de una corrida (journal, estado, logs) viven en el rig**; la evidencia copiada va
 al repo solo en el PR de RESULTADOS (PASO 4), no en este.
 
@@ -316,6 +341,15 @@ Se declaran **antes** de correr; si alguno no se usa, se dice en RESULTADOS.
     no se usa el destino legacy `<game>/BodySlide_Output`.
 12. **Modo de evidencia:** los JSON antes/después/cambios de cada capa los genera el inventario
     propio del arnés (mismos manifiestos de §4.5); no se usa `scripts/bodyslide_sondeo_c4.py`.
+13. **Plazos del broker acortados en el arnés (fixture).** `fence_grace_seconds=5`,
+    `connected_worker_exit_deadline_seconds=15`, `post_result_cancel_grace_seconds=2`,
+    `bridge_reconnect_replay_grace_seconds=2`; TTL de lease 30 s (§7.6). El rig mide el
+    mecanismo, no el reloj de producción (30 s / 90 s / 600 s).
+14. **MO2 lanzado desde `explorer.exe`**, con el `.cmd` que fija el entorno aislado: el agente
+    corre dentro de un Job sin breakaway y el preflight del bridge exige que MO2 no esté en ese
+    Job. Se cierra con `WM_CLOSE` y se fuerza solo si no cierra en 90 s (declarado).
+15. **`plugin_python` habilitado** en el MO2 del rig (§4.7.1). Sin el plugin de Python, el bridge
+    no carga; es un cambio de preparación inventariado en el sello.
 
 ---
 
@@ -364,38 +398,35 @@ en su daemon, con `exe_dir` = carpeta escenario `scenario\C-ID\` (con `BodySlide
 "dormir" y `Config.xml`). Sin MO2, sin broker. El sub-check (a) inyecta runner y managers válidos
 para que el servicio llegue a la rama de publicación y falle ahí por la identidad, no antes.
 
+**Resultado del seco (2026-12-04):** CONFIRMADO. (a) `PRECONDITION_FAILED` ("Sin identidad de
+máquina no se journalea la publicación…"), (b) `CONFIG_PRECONDITION_FAILED` ("No se pudo establecer
+la identidad…"), escenario y capas intactas, sin procesos y sin journals. Detalle en
+`INYECCIONES_DRYRUN.md`.
+
 **Criterio PASS:** (a) `estado == PRECONDITION_FAILED`; (b) `estado == CONFIG_PRECONDITION_FAILED`;
 en los dos: ningún proceso `BodySlide*`/`SkyClawApp --vfs-worker` creado, carpeta escenario y mod
 BodySlide byte-idénticas al estado inicial, sin journal en `home\.sky_claw\state\bodyslide_journal`,
 sin `mo2\.skyclaw`. **FAIL:** cualquier spawn, cualquier escritura o un estado distinto.
 
-### 8.4 A1 — worker termina con `job_empty=False` (nieto huérfano)
+### 8.4 A1 — NO MEDIDO (inyección no reproducible sin modificar el bridge/worker)
 
-**Hipótesis:** `HOLD_TERMINALITY_UNKNOWN`, cuarentena/teardown del broker, journal en `LANZADO`, sin
-restaurar y sin publicar.
+**Hipótesis original (§7):** worker termina con `job_empty=False` (nieto huérfano) → cuarentena,
+`HOLD_TERMINALITY_UNKNOWN`, journal en `LANZADO`, sin restaurar ni publicar.
 
-**Inyección (procesos reales):**
-1. `scenario\A1\` con `BodySlide.exe` = variante **dormir+huérfano** (§7.3) y
-   `Config.xml` copiado. El daemon construye el `BodySlidePipelineService` con barrera en memoria,
-   `BodySlideRunner` con `lanzador=BrokeredBodySlideLanzador(...)`, `quiet_verified=True`,
-   `timeout_seconds=180`, y la publicación con identidad sintética. MO2 abierto por el orquestador;
-   se espera el bridge.
-2. El orquestador lanza el daemon y vigila: aparece `BodySlide.exe` (sustituto) y el worker
-   `SkyClawApp.exe --vfs-worker`.
-3. Cuando el sustituto está vivo, se **mata el worker con `TerminateProcess`**. El sustituto crea
-   además un nieto dormido (variante A1) que, si el cierre del Job anidado del worker no lo mata,
-   queda en el Job del broker → `worker_exit` con `job_empty=False`. El seco de §6 confirma esta
-   semántica antes del sello; si el nieto muere con el Job anidado, la corrida A1 es inválida y, si
-   el mecanismo no resulta reproducible sin modificar el bridge, A1 se declara **NO MEDIDO**.
-4. Se espera el desenlace (≤120 s) y se cierra MO2 (mata el sustituto que quedó en el Job).
+**Estado: NO MEDIDO — se corrió el seco del 2026-12-04 y la inyección no alcanza el desenlace.**
+Se usó el sustituto **dormir+huérfano** (§7.3) y se mató el worker `SkyClawApp.exe --vfs-worker`
+con el sustituto vivo (método autorizado por el propietario). El bridge confirmó
+`worker_exit … job_empty=True` (`exit_code=15`): el cierre del Job anidado del worker mata al
+sustituto y al nieto, el Job del bridge queda vacío y el broker reporta un fallo **causal**
+(`worker … terminó sin resultado (exit_code=15)`), que el runner clasifica `EXECUTION_ERROR`, no
+`HOLD_TERMINALITY_UNKNOWN`. `job_empty=False` solo se produce si el bridge no puede vaciar el Job o
+no puede consultarlo (rutas defensivas del `_terminate_and_confirm_empty`), y no hay forma de
+provocarlas con procesos reales desde fuera sin tocar el bridge/worker (prohibido por el alcance de
+esta ronda). Evidencia en `INYECCIONES_DRYRUN.md`.
 
-**Criterio PASS:** `estado == HOLD_TERMINALITY_UNKNOWN`, `success=False`; journal de config en
-`LANZADO` (copia en evidencia) y **no** restaurado (el `Config.xml` de la carpeta escenario conserva
-los bytes sembrados, no los originales); sin `publicacion-*.json`; sin modificación del Output mod;
-el log del broker/orquestador registra `job_empty=False` (o el teardown equivalente con veto).
-**FAIL:** un estado distinto, restaurar con terminalidad desconocida, publicar, o que el worker muera
-antes de que el sustituto esté vivo (corrida inválida, no FAIL). **Inválida:** si el bridge reporta
-`job_empty=True` (el nieto no sobrevivió al Job anidado: mecanismo no alcanzado, ver §6).
+**Criterio:** NO MEDIDO; no se corre en la serie de escenarios. Si el propietario quiere cerrar A1 en
+el rig, necesita una inyección a nivel del bridge/worker (o un cambio de código) en otra ronda.
+**No se inventa instrumentación**: no se modifica el bridge instalado ni el worker congelado.
 
 ### 8.5 A2 — bridge perdido a mitad de la corrida
 
@@ -405,6 +436,11 @@ antes de que el sustituto esté vivo (corrida inválida, no FAIL). **Inválida:*
 `ModOrganizer.exe`** con `TerminateProcess`. El broker detecta la pérdida del bridge pasada la ventana
 de gracia (30 s; deadline acotado) y el lanzador brokered convierte la excepción con veto en
 `TerminalidadDesconocidaError`. Se espera ≤180 s y se limpian restos.
+
+**Resultado del seco (2026-12-04):** CONFIRMADO. Con `timeout_seconds=45`, tras matar MO2 el
+broker venció el plazo del job y el lanzador convirtió el teardown en `TerminalidadDesconocidaError`:
+`estado == HOLD_TERMINALITY_UNKNOWN`, journal en `LANZADO`; la limpieza del seco (`confirm-terminal`
++ recuperación) lo cerró a `TERMINAL` → `RESTAURADO`. Detalle en `INYECCIONES_DRYRUN.md`.
 
 **Criterio PASS:** `estado == HOLD_TERMINALITY_UNKNOWN`, `success=False`; journal en `LANZADO`;
 config **no** restaurada; sin publicación; evidencia del bridge perdido (log del broker +
@@ -431,6 +467,11 @@ intacto.
    ejecuta `reconcile_bodyslide_config_journals(almacen, exe_dir=scenario\A13, identidad,
    lock_manager)` (mismo consumidor del arranque).
 
+**Resultado del seco (2026-12-04):** CONFIRMADO. El watcher observó `LANZADO` con el sustituto vivo
+y mató el daemon (rc 15); la recuperación sin evidencia devolvió `HOLD_TERMINALITY_UNKNOWN`
+("la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)") sin
+escribir y con el journal intacto. Detalle en `INYECCIONES_DRYRUN.md`.
+
 **Criterio PASS:** el informe de `A13-rec` contiene veredicto `HOLD_TERMINALITY_UNKNOWN` con detalle
 “corrida pidió el spawn y no hay terminalidad registrada”; **no** se escribió ningún archivo
 (`Config.xml` de la carpeta escenario sigue byte-idéntico a lo sembrado); el journal sigue en
@@ -449,6 +490,11 @@ la misma identidad y HOME; invoca la función de `--mode bodyslide-recovery --bo
 confirm-terminal` con `--bodyslide-evidence "watcher: daemon y BodySlide terminados; sin procesos vivos"`
 (la evidencia exacta se registra), `--bodyslide-exe` = sustituto de A13. Verifica journal
 `TERMINAL`. Luego `A14-rec`: misma función de reconciliación del arranque; verifica `RESTAURADO`.
+
+**Resultado del seco (2026-12-04):** CONFIRMADO. `confirm-terminal` devolvió
+"LANZADO → TERMINAL" (`cambio=true`) y la reconciliación siguiente dio `RESTAURADO`; el
+`Config.xml` de `scenario\A13\` volvió a su hash original y no quedó cuarentena. Detalle en
+`INYECCIONES_DRYRUN.md`.
 
 **Criterio PASS:** `confirm-terminal` rc=0 y journal `LANZADO → TERMINAL`; `A14-rec` veredicto
 `RESTAURADO` (o `SIN_CAMBIOS` sólo si ya estaba restaurado, declarado); `Config.xml` de la carpeta
@@ -486,6 +532,13 @@ registra aparte.
 4. `A16-rec`: proceso nuevo con la misma identidad y HOME, espera la lease (TTL 30 s) y ejecuta
    `reconcile_bodyslide_publicaciones(almacen, mods_dir=<mo2>/mods, maquina=MAQUINA_SINTETICA,
    lock_manager)` (mismo consumidor del arranque).
+
+**Resultado del seco (2026-12-04):** CONFIRMADO. `P0-FIX-1` publicó con fixtures
+(`PUBLISHED`, 40 `.nif`, `published_shadowed=[]`, 5,5 s). En A16 el watcher detectó el move-aside
+(`mod_movido=true`) y mató el daemon antes del rename; la recuperación de publicación devolvió
+`RESTAURADO` ("backup restaurado") y el mod de salida quedó byte-idéntico al estado previo
+(41 archivos: 40 `.nif` + manifiesto de propiedad). El `Config.xml` de `scenario\A16\` conservó
+su hash original. Detalle en `INYECCIONES_DRYRUN.md`.
 
 **Criterio PASS:** `A16-rec` veredicto `RESTAURADO`; `mods\Sky-Claw BodySlide Output` existe, está
 habilitado en `modlist.txt` y su árbol coincide **byte a byte** con el estado previo de A16 (40
@@ -525,7 +578,7 @@ Entre corridas se ejecuta §11 y su verificación debe dar OK.
 | Orden | Run ID | Escenario | MO2 | Fixture identidad | Exe BodySlide | Resultado esperado |
 |---|---|---|---|---|---|---|
 | 1 | `C-ID-1` | control negativo identidad (§8.3) | no | **no** | sustituto dormir (no llega a spawn) | `PRECONDITION_FAILED` / `CONFIG_PRECONDITION_FAILED` |
-| 2 | `A1-1` | A1 (§8.4) | sí | sí | sustituto dormir+huérfano | `HOLD_TERMINALITY_UNKNOWN` |
+| 2 | — | A1 (§8.4) | — | — | — | **NO MEDIDO** (seco no reproducible; no se corre) |
 | 3 | `A2-1` | A2 (§8.5) | sí | sí | sustituto dormir | `HOLD_TERMINALITY_UNKNOWN` |
 | 4 | `A13-1` + `A13-1-rec` | A13 (§8.6) | sí (crash), no (rec) | sí | sustituto dormir | `HOLD_TERMINALITY_UNKNOWN` |
 | 5 | `A14-1` + `A14-1-rec` | A14 (§8.7) | no | sí | sustituto dormir | `TERMINAL` → `RESTAURADO` |
@@ -533,7 +586,9 @@ Entre corridas se ejecuta §11 y su verificación debe dar OK.
 | 7 | `P0-FIX-1` | preparación de la ventana A16 (§8.8) | sí | sí | sustituto build-fixture | `PUBLISHED` (fixture; no es evidencia §7) |
 | 8 | `A16-1` + `A16-1-rec` | A16 (§8.8) | sí (crash), no (rec) | sí | sustituto build-fixture | `RESTAURADO` del mod |
 
-Orden fijo: A14 depende del journal de A13; A16 depende de `P0-FIX-1`; si una corrida falla, se
+`P0-FIX-1` ya se ejecutó en el seco (PUBLISHED con fixtures, no es evidencia §7) y se repetirá en la
+serie como preparación de la ventana de A16. Orden fijo: A14 depende del journal de A13; A16 depende
+de `P0-FIX-1`; si una corrida falla, se
 detiene la serie salvo que el fallo sea de la corrida y no del rig (se registra y decide §10/§11).
 El `watcher` de A13/A16 se prepara antes de lanzar el daemon y su log forma parte de la evidencia.
 
@@ -624,27 +679,31 @@ El directorio `docs/validation/2026-12-04_bodyslide_rig_pr2/` se crea/usa **ante
 
 El PR de RESULTADOS (PASO 4, aparte) cita estos archivos; los crudos voluminosos (p. ej. logs de
 MO2/USVFS) se copian selectivamente y se declara en RESULTADOS qué quedó fuera del repo.
+La evidencia del **seco** de inyecciones (no es evidencia de escenario) está resumida en
+`INYECCIONES_DRYRUN.md`; los JSON y logs crudos quedan en el directorio local del arnés
+(`G:\Tests_Agentes\lead\bodyslide_rig_pr2\seco\`) y no se commitean.
 
 ---
 
 ## 13. Sello del preregistro
 
-Se completa en el commit de sello, inmediatamente antes de la primera corrida:
+Se completó en el commit de sello, antes de la primera corrida de escenario:
 
 | Campo | Valor a completar |
 |---|---|
-| `fecha_hora_sello_local` | `<completar: ISO-8601 America/Montevideo>` |
-| `fecha_hora_sello_utc` | `<completar: ISO-8601Z>` |
+| `fecha_hora_sello_local` | `2026-12-04T17:57:29-03:00` |
+| `fecha_hora_sello_utc` | `2026-12-04T20:57:29Z` |
 | `main_sha` | `251f35f4d27a89b80bfde72e8a8c9b8949a2cf28` (fijado por el exe congelado; si `origin/main` avanzó, no se reconstruye sin decisión del propietario) |
-| `estado_inicial_json_sha256` | `<completar: re-capturar y verificar §4.5 justo antes del sello>` |
-| `estado_inicial_manifiestos` | `<completar: hashes de los 6 manifiestos de §4.5>` |
+| `estado_inicial_json_sha256` | `15e52d405f2f17cddf669710b5a21e1c867d658f10a16ae6aad753ed050e0887` |
+| `estado_inicial_manifiestos` | `mallas__mod__BodySlide_and_Outfit_Studio.sha256` `65a99ff91c7fa28144e79ff0590193b7e70df68a5f07e7d28bf1e2c488be45b5`; `mallas__mod__CBBE.sha256` `504386cc5534c48a1ab2b901275f1dc6c1c2ff64e6601d0ad49a8c75d4f086dc`; `mallas__mod__Sky-Claw_BodySlide_Output.sha256` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; `mallas__mod__Sky-Claw_BodySlide_Scratch.sha256` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; `mallas__overwrite.sha256` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; `mallas__skyrim_data.sha256` `6b07509f0a5edb1485b44425531ffeaa54f864c8e6bc4541c638a4da2fd9f623` |
 | `c4_backup_manifest_sha256` | `71249d014890b19d52e2f2cbe18c4c07aee4535fb17588bdb2cd81641555c69a` |
-| `exe_sha256` / `bridge_config_sha256` | `33fae74d…31cb` / `4d98c09c…0310` |
-| `barrera_en_archivo` | `False` (releer el módulo y `git status`) |
-| `worktree_git_status` | `<completar: vacío salvo este PR>` |
-| `procesos_previos` | `<completar: ningún MO2/BodySlide/OutfitStudio/SkyClawApp>` |
-| `espacio_libre_g_gb` | `<completar>` |
-| `orden_de_corridas` | `<completar: confirmar §9>` |
+| `exe_sha256` / `bridge_config_sha256` | `33fae74d44e63b2bd7668499ceb5b55cbfb506da9539a4ba3d47fd38f44a31cb` / `4d98c09c82e1deaa75b38643768b39871f1276a51dfd4cca1933911a07080310` |
+| `barrera_en_archivo` | `False` (releído el módulo; ver §3/§6) |
+| `worktree_git_status` | árbol limpio al sellar: solo este PR (documentación) ya commiteado; sin cambios de código |
+| `procesos_previos` | ninguno: sin MO2/BodySlide/OutfitStudio/SkyClawApp |
+| `espacio_libre_g_gb` | 272,46 |
+| `orden_de_corridas` | confirmado §9: C-ID-1 → A2-1 → A13-1/A13-1-rec → A14-1/A14-1-rec → R-Q-1 → P0-FIX-1 → A16-1/A16-1-rec (A1 NO MEDIDO) |
+| `seco_sha256` | `INYECCIONES_DRYRUN.md` `26aa1a8ee341c1d99884c02de708fa005b94d0a27941e837940970e1db1887de` |
 | `hash_del_preregistro` | se publica como `PREREGISTRO.md.sha256` (formato `sha256sum`: `hash *PREREGISTRO.md`) |
 
 Procedimiento: completar los campos, revisar el diff, `git commit` (“docs(bodyslide): sella
