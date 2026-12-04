@@ -1,0 +1,5 @@
+# Evidencia por hashes: se guarda BYTE A BYTE (mismo criterio que C4, review CodeRabbit #1059).
+# Sin normalizacion de EOL para que los manifiestos sha256 y el preregistro verifiquen igual tras un checkout.
+* -text
+** -text
+
