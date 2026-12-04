@@ -108,7 +108,7 @@ def test_la_ventana_usa_el_mismo_umbral_que_el_sweep() -> None:
 # Ancla: todo método que borra consulta la ventana (enumera, no muestrea)
 # ---------------------------------------------------------------------------
 
-_BORRADORES = {"rmtree_link_aware", "unlink", "rmtree"}
+_BORRADORES = {"rmtree_link_aware", "unlink", "rmtree", "remove", "rmdir"}
 
 
 def _metodos_que_borran() -> dict[str, bool]:
