@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "39f1cfe887d0df6f11d17ce0a84382f333b68e2034611d15e9a2b598100b951f",
-      "bytes": 14565,
+      "sha256": "4d9914f695d8c5bb6d07abdb558acdea7034f3ceaf40fe2c6c9ecbf941a677dd",
+      "bytes": 21112,
       "referenced_by": [
         "root_notice"
       ]
@@ -891,6 +891,70 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_ag_grid_community_34.2.0_LICENSE_1cb5ddc0b89c.txt",
+      "sha256": "1cb5ddc0b89c5bf0c5ccdf3a387edc4a1408c922968d633c719265c8ccdd354b",
+      "bytes": 1077,
+      "referenced_by": [
+        "js:ag-grid-community"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_babel_runtime_7.28.4_LICENSE_117da2af0d4c.txt",
+      "sha256": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76",
+      "bytes": 1106,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_claygl_1.3.0_LICENSE_c8fa058cba98.txt",
+      "sha256": "c8fa058cba98f7f288b5d8fa4116f441d6dacb25b96da859e518c973fff41d0c",
+      "bytes": 1289,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_6.0.2_LICENSE_05c6130cda97.txt",
+      "sha256": "05c6130cda97e7600ca91427a41e8a065efcf82365fc0293e7de80faec494c07",
+      "bytes": 1118,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_634293835b43.txt",
+      "sha256": "634293835b43a6dd2094fa39182a3d9a6b9ca43b7fdb9ac354e8037af2a3093a",
+      "bytes": 11990,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt",
+      "sha256": "e1211892da0b0e0585b7aebe8f98c1274fba15bafe47fa1f4ee8a7a502c06304",
+      "bytes": 1475,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_dc0d9176413c.txt",
+      "sha256": "dc0d9176413c3d96d0ac40b39b1dbb11e3043b7b010be560f5dfe66bd3774ae1",
+      "bytes": 168,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
+      "sha256": "55ea01207028f76d844678511f29fc800f8a1e67a8a0fe80470128677847ad32",
+      "bytes": 1510,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_immutable_LICENSE_7909331e4685.txt",
       "sha256": "7909331e4685b02bf402cf0526e0f3cb381075b7daa7c76b2c3173024615540c",
       "bytes": 1177,
@@ -915,11 +979,35 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
+      "sha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
+      "bytes": 1089,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+      "sha256": "8c45d9eaf50c2f72dd9c7ab9ef440788ba58a3538484b5c51c1f17d5128752e7",
+      "bytes": 1086,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_quasar_2.18.5_LICENSE_830424149e83.txt",
       "sha256": "830424149e83c3b9caa4243c36e73ac1b024b501fea99f8a22138b86eedc8d47",
       "bytes": 1091,
       "referenced_by": [
         "js:quasar@2.18.5"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_sass_1.94.0_LICENSE_a6f293f5cb73.txt",
+      "sha256": "a6f293f5cb7317d2988aeec93b235f131ab5c0296b344e3e62c380b19afe8f8b",
+      "bytes": 86087,
+      "referenced_by": [
+        "js:sass"
       ]
     },
     {
@@ -939,6 +1027,14 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_tailwindcss_browser_4.1.13_LICENSE_60e0b68c0f35.txt",
+      "sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
+      "bytes": 1071,
+      "referenced_by": [
+        "js:tailwindcss"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_threejs_r180_LICENSE_bfe119ea4fd4.txt",
       "sha256": "bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601",
       "bytes": 1081,
@@ -947,11 +1043,59 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_tslib_2.3.0_LICENSE_0e8d2550baea.txt",
+      "sha256": "0e8d2550baea17eb3072c4f919b36fbf9852bb49dba948549872e713863c0834",
+      "bytes": 644,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_unocss_66.6.0_LICENSE_b702fad0bff2.txt",
+      "sha256": "b702fad0bff2bd12186b3ce2568284a27c617b0cd16264089b730e98ebd8afa0",
+      "bytes": 1102,
+      "referenced_by": [
+        "js:unocss"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_vue_3.5.22_LICENSE_49190d1f742d.txt",
       "sha256": "49190d1f742dd61e47fe816df4963e5186a2a62100d9122f9883a60ea32973ac",
       "bytes": 1112,
       "referenced_by": [
         "js:vue@3.5.22"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_xterm_5.5.0_LICENSE_b569f629d00f.txt",
+      "sha256": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd",
+      "bytes": 1261,
+      "referenced_by": [
+        "js:xterm"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_xterm_addon_fit_0.10.0_LICENSE_e256f01188af.txt",
+      "sha256": "e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f",
+      "bytes": 1103,
+      "referenced_by": [
+        "js:xterm"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_xterm_addon_web_links_0.11.0_LICENSE_689ceb10716b.txt",
+      "sha256": "689ceb10716bd7a87a804c14951d7c2b818cbd60aab83d540902470ce3b13444",
+      "bytes": 1103,
+      "referenced_by": [
+        "js:xterm"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_zrender_6.0.0_LICENSE_a681e9d183c7.txt",
+      "sha256": "a681e9d183c72b4af4856935893805eb48c08f0f5a3f260203db7444c20fb98a",
+      "bytes": 1509,
+      "referenced_by": [
+        "js:echarts"
       ]
     },
     {
@@ -3156,7 +3300,7 @@
     {
       "component_id": "js:immutable",
       "name": "immutable",
-      "version": "bundled",
+      "version": "5.1.5",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3167,7 +3311,7 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "PR-LIC-04-PKG02",
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
@@ -3266,8 +3410,8 @@
     },
     {
       "component_id": "js:xterm",
-      "name": "xterm.js",
-      "version": "bundled",
+      "name": "xterm.js + addons",
+      "version": "5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3276,14 +3420,17 @@
       "license_declared": "MIT",
       "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "SUPPORTED_BY_METADATA",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "Banner in xterm.css declares MIT but exact xterm.js version is unverified; full upstream LICENSE pending PR-LIC-04",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_xterm_5.5.0_LICENSE_b569f629d00f.txt",
+        "licenses/third_party/texts/vendored_xterm_addon_fit_0.10.0_LICENSE_e256f01188af.txt",
+        "licenses/third_party/texts/vendored_xterm_addon_web_links_0.11.0_LICENSE_689ceb10716b.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:tailwindcss",
@@ -3295,63 +3442,66 @@
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/static/tailwindcss.min.js; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_tailwindcss_browser_4.1.13_LICENSE_60e0b68c0f35.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:sass",
       "name": "sass (dart-sass)",
-      "version": "unverified",
+      "version": "1.94.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
-      "license_declared": "NOASSERTION",
-      "license_concluded": "NOASSERTION",
+      "license_declared": "MIT",
+      "license_concluded": "MIT AND BSD-3-Clause AND Apache-2.0",
       "source_obligation": "NO",
-      "evidence_status": "EVIDENCE_MISSING",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner or version in nicegui/static/sass.dart.js (3.1 MB)",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_sass_1.94.0_LICENSE_a6f293f5cb73.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:unocss",
       "name": "unocss",
-      "version": "unverified",
+      "version": "66.6.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/static/unocss/*.js; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_unocss_66.6.0_LICENSE_b702fad0bff2.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:mermaid",
       "name": "mermaid",
-      "version": "unverified",
+      "version": "11.15.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3360,11 +3510,12 @@
       "license_declared": "MIT",
       "license_concluded": "NOASSERTION",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
+      "evidence_status": "PARTIAL_PRIMARY_SOURCE",
       "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/mermaid/dist/*; MIT inferred from upstream",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "mermaid@11.15.0 top-level MIT LICENSE is bundled, but nicegui/elements/mermaid/dist/ embeds pre-bundled runtime code from 109 non-dev npm packages (incl. d3-* ISC/BSD-3-Clause, dompurify MPL-2.0 OR Apache-2.0, @chevrotain/types Apache-2.0, khroma, robust-predicates Unlicense) whose verbatim third-party license texts are not included in mermaid@11.15.0 LICENSE.",
       "license_documents": [
+        "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
       "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
@@ -3372,50 +3523,58 @@
     {
       "component_id": "js:codemirror",
       "name": "codemirror",
-      "version": "unverified",
+      "version": "6.0.2",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
+      "evidence_status": "PARTIAL_PRIMARY_SOURCE",
       "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/codemirror/dist/*; MIT inferred from upstream",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "codemirror@6.0.2 and @babel/runtime@7.28.4 verbatim MIT LICENSE files are bundled, but source maps of nicegui/elements/codemirror/dist/*.js.map confirm 89 bundled MIT npm packages including @uiw/codemirror-themes@4.25.2 and 36 @uiw/codemirror-theme-* packages whose npm tarballs omit verbatim LICENSE files; full transitive verbatim coverage remains pending.",
       "license_documents": [
+        "licenses/third_party/texts/vendored_codemirror_6.0.2_LICENSE_05c6130cda97.txt",
+        "licenses/third_party/texts/vendored_babel_runtime_7.28.4_LICENSE_117da2af0d4c.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
       "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
     },
     {
       "component_id": "js:echarts",
-      "name": "apache-echarts",
-      "version": "unverified",
+      "name": "apache-echarts + echarts-gl",
+      "version": "echarts 6.0.0 / echarts-gl 2.0.9",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
-      "license_declared": "Apache-2.0",
-      "license_concluded": "NOASSERTION",
+      "license_declared": "Apache-2.0 AND BSD-3-Clause",
+      "license_concluded": "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/echart/dist/*; Apache-2.0 inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
-        "licenses/third_party/texts/Apache-2.0_cb5e8e7e5f4a.txt"
+        "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_634293835b43.txt",
+        "licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_dc0d9176413c.txt",
+        "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt",
+        "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
+        "licenses/third_party/texts/vendored_zrender_6.0.0_LICENSE_a681e9d183c7.txt",
+        "licenses/third_party/texts/vendored_claygl_1.3.0_LICENSE_c8fa058cba98.txt",
+        "licenses/third_party/texts/vendored_tslib_2.3.0_LICENSE_0e8d2550baea.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:plotly",
       "name": "plotly.js",
-      "version": "unverified",
+      "version": "3.1.1",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3424,11 +3583,12 @@
       "license_declared": "MIT",
       "license_concluded": "NOASSERTION",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
+      "evidence_status": "PARTIAL_PRIMARY_SOURCE",
       "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/plotly/dist/*; MIT inferred from upstream",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "plotly.js@3.1.1 top-level MIT LICENSE is bundled, but nicegui/elements/plotly/dist/index.js embeds pre-bundled runtime code from 241 non-dev npm packages (incl. BSD-3-Clause d3-*/@plotly/d3/ieee754, BSD-2-Clause, ISC, Apache-2.0, Zlib, and @plotly/mapbox-gl/mapbox-gl SEE LICENSE IN LICENSE.txt) whose verbatim third-party license texts are not included in plotly.js@3.1.1 LICENSE.",
       "license_documents": [
+        "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
       "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
@@ -3436,23 +3596,24 @@
     {
       "component_id": "js:ag-grid-community",
       "name": "ag-grid-community",
-      "version": "unverified",
+      "version": "34.2.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/aggrid/dist/*; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_ag_grid_community_34.2.0_LICENSE_1cb5ddc0b89c.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "font:nicegui-roboto-material",
