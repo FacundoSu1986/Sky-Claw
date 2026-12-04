@@ -683,3 +683,32 @@ def test_evaluar_con_gh_caido_falla_cerrado_y_nombra_el_error_sin_traceback(
     err = capsys.readouterr().err
     assert "HTTP 502: Bad Gateway" in err
     assert "Traceback" not in err
+
+
+def test_un_timeout_transitorio_de_gh_tambien_se_reintenta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR-Agent #1078: un ``TimeoutExpired`` es tan transitorio como un 5xx y debe entrar a la misma política."""
+    llamadas = 0
+
+    def run(argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal llamadas
+        llamadas += 1
+        if llamadas < gate.INTENTOS_DE_GH:
+            raise subprocess.TimeoutExpired(list(argv), 60)
+        return subprocess.CompletedProcess(list(argv), 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    assert gate._gh(["run", "view", "1"]) == "ok"
+    assert llamadas == gate.INTENTOS_DE_GH
+
+
+def test_un_timeout_persistente_de_gh_se_propaga(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(list(argv), 60)
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate._gh(["run", "view", "1"])

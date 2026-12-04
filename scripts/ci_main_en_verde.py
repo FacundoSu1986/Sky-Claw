@@ -74,11 +74,14 @@ def _gh(argumentos: Sequence[str]) -> str:
                 check=True,
                 timeout=60,
             )
-        except subprocess.CalledProcessError as exc:
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             if intento == INTENTOS_DE_GH:
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    raise
                 raise ErrorDeGh(exc.returncode, exc.cmd, exc.output, exc.stderr) from exc
+            detalle = (exc.stderr or "").strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
             print(
-                f"AVISO: gh {' '.join(argumentos[:2])} falló (intento {intento}): {(exc.stderr or '').strip()}",
+                f"AVISO: gh {' '.join(argumentos[:2])} falló (intento {intento}): {detalle}",
                 file=sys.stderr,
             )
             time.sleep(PAUSA_ENTRE_INTENTOS_DE_GH * intento)
