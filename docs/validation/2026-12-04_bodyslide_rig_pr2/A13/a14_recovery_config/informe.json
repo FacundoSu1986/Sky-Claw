@@ -1,0 +1,11 @@
+{
+  "accion": "config",
+  "omitido_por_lock": false,
+  "informes": [
+    {
+      "journal": "65f13840619e42111ac2cfa43694815a.json",
+      "veredicto": "RESTAURADO",
+      "detalle": ""
+    }
+  ]
+}
