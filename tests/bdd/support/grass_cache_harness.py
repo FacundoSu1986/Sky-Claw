@@ -106,6 +106,8 @@ def construir_servicio_grass(
 
     profile_manager = AsyncMock()
     profile_manager.clone_profile = "SkyClaw-GrassCache"
+    profile_manager.data_root = rutas["mo2_root"]
+    profile_manager.source_profile = "Default"
     profile_manager.teardown.return_value = []
 
     runner = AsyncMock()
@@ -222,13 +224,17 @@ async def abrir_journal_real(db_path: pathlib.Path) -> OperationJournal:
     return journal
 
 
-async def sembrar_loot_completado(journal: OperationJournal) -> None:
-    """Registra el FlightReport commiteado que satisface el guard Stage 5→8."""
+async def sembrar_loot_completado(journal: OperationJournal, perfil: pathlib.Path) -> None:
+    """Registra el FlightReport commiteado que satisface el guard Stage 5→8.
+
+    ``perfil`` es el directorio del perfil de MO2 que el sort tocó: desde D-01
+    el guard sólo cuenta operaciones de LOOT sobre el perfil de SU instalación.
+    """
     loot_tx = await journal.begin_transaction("LOOT sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
     loot_op = await journal.begin_operation(
         agent_id=GrassCacheService.LOOT_AGENT_ID,
         operation_type=OperationType.FILE_MODIFY,
-        target_path="plugins.txt",
+        target_path=str(perfil / "loadorder.txt"),
         transaction_id=loot_tx,
         metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
     )

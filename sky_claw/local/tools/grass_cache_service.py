@@ -403,10 +403,6 @@ class GrassCacheService:
         except Exception as exc:  # noqa: BLE001 — ValidationError y afines → contrato
             return self._error(f"Payload inválido para generate_grass_cache: {exc}", inicio)
 
-        guard = await self._stage_guard(force=params.force_stage_guard)
-        if guard is not None:
-            return self._error(guard, inicio)
-
         try:
             self._ensure_runtime_deps()  # resuelve MO2/paths lazy (post-hidratación)
             pm = self._require(self._profile_manager, "profile_manager (GrassProfileManager)")
@@ -414,6 +410,15 @@ class GrassCacheService:
             config = self._build_runner_config(params, pm)
         except (GrassCacheServiceError, RuntimeError) as exc:
             return self._error(str(exc), inicio)
+
+        # D-01: el journal es compartido entre instalaciones; el guard sólo
+        # cuenta el sort de LOOT que tocó el perfil de ESTA instalación.
+        guard = await self._stage_guard(
+            force=params.force_stage_guard,
+            perfil=pm.data_root / "profiles" / pm.source_profile,
+        )
+        if guard is not None:
+            return self._error(guard, inicio)
 
         await self._publish(
             "pipeline.grass_cache.started",
@@ -583,7 +588,7 @@ class GrassCacheService:
     # Internos
     # ------------------------------------------------------------------
 
-    async def _stage_guard(self, *, force: bool) -> str | None:
+    async def _stage_guard(self, *, force: bool, perfil: pathlib.Path) -> str | None:
         """Guard Stage 5→8: LOOT completado según el journal, o mensaje de error."""
         if force:
             logger.warning("Guard Stage 5→8 SALTEADO por force_stage_guard=True (visible en HITL).")
@@ -593,7 +598,9 @@ class GrassCacheService:
                 "Guard Stage 5→8: sin journal no puede verificarse que LOOT (Stage 5) haya "
                 "completado. Configurá el journal o pasá force_stage_guard=True (visible en HITL)."
             )
-        entry = await self._journal.get_last_operation(self.LOOT_AGENT_ID, statuses=[OperationStatus.COMPLETED])
+        entry = await self._journal.get_last_operation(
+            self.LOOT_AGENT_ID, statuses=[OperationStatus.COMPLETED], bajo_raiz=perfil
+        )
         if entry is None:
             return (
                 "Stage 5 (LOOT) no consta como completado en el journal: corré "

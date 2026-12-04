@@ -456,7 +456,7 @@ raíz HISTÓRICA; guarda de symlink en Windows; el test de backups concurrentes 
 íntegro y que ambos workers terminen.
 
 **Diferidos 🟡 (decisión del propietario, documentados):**
-- *Rollback cruzado entre instalaciones*: con el journal por usuario, dos instalaciones de MO2 del
+- *Rollback cruzado entre instalaciones* (**cerrado en §R7.5.11**): con el journal por usuario, dos instalaciones de MO2 del
   mismo usuario comparten `journal.db`; `undo_last_operation(agent_id)` podría elegir una entrada
   de la otra instalación. Mitigación = particionar el journal por instalación (cambio de esquema y
   de contrato de rollback). Misma familia que R-A; condición del gate NGIO.
@@ -559,6 +559,18 @@ umbral del sweep). Los tres caminos que borran consultan `en_ventana_de_tx`, y u
 congela. El test de dos procesos dejó de ser `xfail(strict=True)`. Mutante (ventana desactivada):
 8 tests fallan.
 
+### R7.5.11 Selección por agente acotada a la instalación
+
+Con el journal compartido, `get_last_operation(agent_id)` podía devolver la fila de otra
+instalación. Se resolvió acotando la selección en vez de particionar el esquema:
+`get_last_operation(..., bajo_raiz=...)` sólo cuenta operaciones cuyo `target_path` o algún
+`metadata.files_touched` está bajo esa raíz (comparación por componentes, `Default2` no está bajo
+`Default`). El único consumidor productivo, el guard Stage 5→8 de grass, la acota al perfil de
+origen de su instalación (`data_root/profiles/<source_profile>`) y ahora resuelve las dependencias
+antes del guard. `undo_last_operation` y `execute_rollback` no tienen consumidor productivo; el
+censo AST de `tests/test_seleccion_por_instalacion.py` congela eso y exige `bajo_raiz` en toda
+llamada nueva a `get_last_operation`.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
@@ -567,9 +579,8 @@ congela. El test de dos procesos dejó de ser `xfail(strict=True)`. Mutante (ven
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
   explícita del cutover (protocolo §1.5).
-- El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) sigue abierto
-  como deuda declarada; condiciona el cutover real y la liberación de NGIO. REV-03 se cerró en
-  §R7.5.10.
+- El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) se cerró en
+  §R7.5.11; REV-03 se cerró en §R7.5.10.
 
 ## R7.7 Dictamen
 
