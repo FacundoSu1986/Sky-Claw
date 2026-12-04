@@ -37,7 +37,7 @@ falsa sensación de seguridad.
 > depende un rollback (medido: `deleted_count=2`, `xfail(strict=True)`). **Es
 > preexistente y D-01 no lo amplía:** `snapshots/` no se movió (sigue por `cwd`), los
 > llamadores productivos usan `days_old=30` (`maintenance_daemon`, default de
-> `sync_engine`), mayor que el umbral de 24 h del sweep, y el rollback cross-CWD desde
+> `sync_engine`), mayor que el umbral de 6 h del sweep, y el rollback cross-CWD desde
 > el journal compartido restaura byte-exacto porque el journal guarda la ruta
 > ABSOLUTA del snapshot (`test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido`,
 > con muerte abrupta del proceso A). Queda abierto como deuda de retención; la
@@ -269,7 +269,7 @@ de activar la autoridad nueva **reabre D-01** (vuelve a abrir bases relativas al
 - **No** convierte `PENDIENTE` en terminal por antigüedad **en el estado legado**.
 - **Journal compartido (R-A, cerrado):** el arranque de cualquier instancia corre
   `sweep_stale_pending` sobre el journal **compartido**. Una TX `pending` sólo pasa a
-  `rolled_back` (con receipt `unresolved`) si tiene más de 24 h **y** su proceso dueño
+  `rolled_back` (con receipt `unresolved`) si tiene más de 6 h (`UMBRAL_PENDING_HUERFANA_HORAS`) **y** su proceso dueño
   ya no existe: cada TX registra `owner_pid` + `owner_create_time` y el sweep usa la
   misma regla que el lock de instancia del broker
   (`sky_claw/app/core/vida_de_proceso.py`; ante la duda, vivo). Las filas escritas

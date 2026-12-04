@@ -241,6 +241,12 @@ async def _migrar_dueno_de_transacciones_en_conn(conn: aiosqlite.Connection) -> 
             await conn.execute(f"ALTER TABLE transactions ADD COLUMN {nombre} {tipo}")
 
 
+#: Antigüedad (horas) a partir de la cual una TX PENDING de dueño muerto, o
+#: legada sin dueño, se considera huérfana. Decisión del propietario
+#: (2026-12-04): ninguna operación real dura más de ~6 h (DynDOLOD con listas
+#: enormes: 3-4 h). La TX de dueño vivo nunca se barre, sea cual sea su edad.
+UMBRAL_PENDING_HUERFANA_HORAS: float = 6.0
+
 _INSERT_SWEEP_RECEIPT_SQL = "INSERT INTO stale_pending_sweep_receipts (transaction_id, state) VALUES (?, 'unresolved')"
 
 #: INSERT de absorción legacy (compatibilidad).
@@ -1392,7 +1398,7 @@ class OperationJournal:
 
     async def sweep_stale_pending(
         self,
-        max_age_hours: float = 24.0,
+        max_age_hours: float | None = None,
         *,
         _conn: aiosqlite.Connection | None = None,
     ) -> int:
@@ -1411,12 +1417,15 @@ class OperationJournal:
         RAM; ya no es la fuente de seguridad.
 
         Args:
-            max_age_hours: Antigüedad mínima (horas) para considerar huérfana.
+            max_age_hours: Antigüedad mínima (horas) para considerar huérfana;
+                ``None`` usa :data:`UMBRAL_PENDING_HUERFANA_HORAS`.
             _conn: Conexión interna opcional (usada durante ``open()`` antes de publicar).
 
         Returns:
             Cantidad de transacciones barridas.
         """
+        if max_age_hours is None:
+            max_age_hours = UMBRAL_PENDING_HUERFANA_HORAS
         self._swept_pending_transaction_ids_this_open = set()
         db = _conn if _conn is not None else await self._ensure_connected()
 

@@ -302,3 +302,41 @@ def test_el_arranque_de_otro_proceso_no_barre_la_tx_vieja_de_un_dueno_vivo(tmp_p
     estado, recibos = _estado(a["base"], a["tx"])
     assert estado == "rolled_back", "con A muerto, el arranque de C debía barrer su TX huérfana"
     assert recibos == 1
+
+
+# ---------------------------------------------------------------------------
+# Umbral por defecto (decisión del propietario, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+
+def test_el_umbral_por_defecto_del_sweep_es_6_horas() -> None:
+    """Ninguna operación real dura más de ~6 h (DynDOLOD con listas enormes: 3-4 h).
+
+    El umbral sólo decide cuándo una PENDING de dueño muerto (o legada, sin
+    dueño) se declara huérfana: la de dueño vivo nunca se barre.
+    """
+    assert modulo_journal.UMBRAL_PENDING_HUERFANA_HORAS == 6.0
+
+
+async def test_open_barre_la_pending_de_dueno_muerto_de_7_horas(tmp_path: pathlib.Path) -> None:
+    """El arranque (``open()`` con el default) barre una huérfana de 7 h y no una de 5 h."""
+    ruta = tmp_path / "journal.db"
+    j = OperationJournal(ruta)
+    await j.open()
+    vieja = await j.begin_transaction("muerta 7 h")
+    nueva = await j.begin_transaction("muerta 5 h")
+    assert j._db is not None
+    for tx, horas in ((vieja, 7), (nueva, 5)):
+        await j._db.execute(
+            "UPDATE transactions SET created_at = datetime('now', ?), owner_create_time = -1 WHERE transaction_id = ?",
+            (f"-{horas} hours", tx),
+        )
+    await j._db.commit()
+    await j.close()
+
+    j2 = OperationJournal(ruta)
+    await j2.open()
+    try:
+        assert j2.swept_pending_transaction_ids_this_open == {vieja}
+    finally:
+        await j2.close()
