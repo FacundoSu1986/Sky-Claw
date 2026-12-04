@@ -727,3 +727,62 @@ def test_los_dos_subcomandos_con_gh_caido_fallan_cerrado_nombrando_el_error(
     err = capsys.readouterr().err
     assert "HTTP 502: Bad Gateway" in err
     assert "Traceback" not in err
+
+
+@pytest.fixture(autouse=True)
+def _presupuesto_de_reintentos_limpio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El tope de reintentos es estado del proceso: cada test arranca con el presupuesto entero."""
+    monkeypatch.setattr(gate, "_limite_de_reintentos", None)
+
+
+@pytest.mark.parametrize("mutacion", sorted(gate.MUTACIONES_DE_GH))
+def test_una_mutacion_de_gh_no_se_reintenta(mutacion: tuple[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit #1078: un timeout no dice si GitHub aplicó el cambio; repetir ``pr comment`` duplica el aviso."""
+    proceso = _ProcesoFalso(fallas=1)
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh([*mutacion, "7"])
+
+    assert proceso.llamadas == 1
+
+
+def test_las_mutaciones_congeladas_son_todas_las_que_el_script_ejecuta() -> None:
+    """Censo por AST: todo ``ejecutar([...])`` con verbo que no sea de lectura está en ``MUTACIONES_DE_GH``."""
+    import ast
+
+    arbol = ast.parse(Path(gate.__file__).read_text(encoding="utf-8"))
+    pares: set[tuple[str, str]] = set()
+    for nodo in ast.walk(arbol):
+        if (
+            isinstance(nodo, ast.Call)
+            and isinstance(nodo.func, ast.Name)
+            and nodo.func.id == "ejecutar"
+            and nodo.args
+            and isinstance(nodo.args[0], ast.List)
+        ):
+            verbo, accion = (cast(ast.Constant, e).value for e in nodo.args[0].elts[:2])
+            pares.add((str(verbo), str(accion)))
+    lecturas = {par for par in pares if par[1] in {"view", "list"}}
+    assert pares - lecturas == gate.MUTACIONES_DE_GH
+
+
+def test_los_reintentos_se_cortan_al_agotar_el_presupuesto_del_proceso(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit #1078: los reintentos no salen del ``Presupuesto`` de esperas; sin tope, un GitHub caído consume el
+    timeout del job antes de llegar al resto de los PRs."""
+    reloj = [0.0]
+    proceso = _ProcesoFalso(fallas=99)
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    monkeypatch.setattr(gate.time, "sleep", lambda s: reloj.__setitem__(0, reloj[0] + s))
+
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh(["run", "view", "1"])
+    assert proceso.llamadas == gate.INTENTOS_DE_GH
+
+    reloj[0] = gate.PRESUPUESTO_DE_REINTENTOS_DE_GH  # el proceso ya gastó su presupuesto
+    proceso.llamadas = 0
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh(["run", "view", "2"])
+    assert proceso.llamadas == 1

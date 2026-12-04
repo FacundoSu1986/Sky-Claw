@@ -53,6 +53,14 @@ Espera = Callable[[float], None]
 #: Intentos por llamada a ``gh``: un 5xx o un corte de GitHub no puede tumbar el gate (episodio 2026-12-04).
 INTENTOS_DE_GH = 3
 PAUSA_ENTRE_INTENTOS_DE_GH = 5.0
+#: Segundos que TODOS los reintentos del proceso pueden sumar, contados desde la primera falla: los reintentos no salen
+#: del ``Presupuesto`` de esperas, y sin tope un GitHub caído consumiría el timeout del job antes de llegar al resto de
+#: los PRs (que quedarían con su veredicto viejo, sin nadie que los retome).
+PRESUPUESTO_DE_REINTENTOS_DE_GH = 90.0
+#: Subcomandos de ``gh`` que MUTAN: se intentan una sola vez. Un timeout no dice si GitHub aplicó el cambio, y repetir
+#: ``pr comment`` publica el mismo aviso dos o tres veces. Ancla: el censo por AST de ``tests/test_ci_main_en_verde.py``.
+MUTACIONES_DE_GH = frozenset({("pr", "ready"), ("pr", "comment"), ("run", "rerun")})
+_limite_de_reintentos: float | None = None
 
 
 class ErrorDeGh(subprocess.CalledProcessError):
@@ -64,8 +72,13 @@ class ErrorDeGh(subprocess.CalledProcessError):
 
 
 def _gh(argumentos: Sequence[str]) -> str:
-    """Corre ``gh`` sin shell y devuelve su salida, reintentando fallas; si persisten lanza ``ErrorDeGh``."""
-    for intento in range(1, INTENTOS_DE_GH + 1):
+    """Corre ``gh`` sin shell y devuelve su salida, reintentando fallas; si persisten lanza ``ErrorDeGh``.
+
+    Sólo reintenta lecturas, y sólo mientras quede ``PRESUPUESTO_DE_REINTENTOS_DE_GH`` en el proceso.
+    """
+    global _limite_de_reintentos
+    intentos = 1 if tuple(argumentos[:2]) in MUTACIONES_DE_GH else INTENTOS_DE_GH
+    for intento in range(1, intentos + 1):
         try:
             resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
                 ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
@@ -75,7 +88,10 @@ def _gh(argumentos: Sequence[str]) -> str:
                 timeout=60,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-            if intento == INTENTOS_DE_GH:
+            pausa = PAUSA_ENTRE_INTENTOS_DE_GH * intento
+            if _limite_de_reintentos is None:
+                _limite_de_reintentos = time.monotonic() + PRESUPUESTO_DE_REINTENTOS_DE_GH
+            if intento == intentos or time.monotonic() + pausa > _limite_de_reintentos:
                 if isinstance(exc, subprocess.TimeoutExpired):
                     raise
                 raise ErrorDeGh(exc.returncode, exc.cmd, exc.output, exc.stderr) from exc
@@ -84,7 +100,7 @@ def _gh(argumentos: Sequence[str]) -> str:
                 f"AVISO: gh {' '.join(argumentos[:2])} falló (intento {intento}): {detalle}",
                 file=sys.stderr,
             )
-            time.sleep(PAUSA_ENTRE_INTENTOS_DE_GH * intento)
+            time.sleep(pausa)
             continue
         return resultado.stdout
     raise AssertionError("inalcanzable")
