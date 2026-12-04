@@ -3,7 +3,7 @@
 > **Fecha de la serie:** 2026-12-04 (America/Montevideo, 18:18–18:23). 
 > **Preregistro:** `PREREGISTRO.md` sellado el 2026-12-04T17:57:29-03:00, SHA-256
 > `a255114dd1a926992cb36c6bfe4ea92a5ba085b3dee903d1ab5a34bfbd9e505e` (PR #1074).
-> **Addendum de la serie:** [ADDENDUM_2026-12-04.md](https://github.com/FacundoSu1986/Sky-Claw/blob/docs/bodyslide-rig-pr2-preregistro/docs/validation/2026-12-04_bodyslide_rig_pr2/ADDENDUM_2026-12-04.md)
+> **Addendum de la serie:** [ADDENDUM_2026-12-04.md](ADDENDUM_2026-12-04.md)
 > (PR #1074; no se editó el preregistro).
 > **Base de código:** `main` `251f35f4d27a89b80bfde72e8a8c9b8949a2cf28`; exe congelado
 > `exe_33fae74d` SHA-256 `33fae74d44e63b2bd7668499ceb5b55cbfb506da9539a4ba3d47fd38f44a31cb`.
@@ -117,7 +117,7 @@ El rig quedó restaurado y sin MO2/BodySlide/SkyClawApp al terminar.
 
 ## Desvíos declarados
 
-- Ver [`ADDENDUM_2026-12-04.md`](https://github.com/FacundoSu1986/Sky-Claw/blob/docs/bodyslide-rig-pr2-preregistro/docs/validation/2026-12-04_bodyslide_rig_pr2/ADDENDUM_2026-12-04.md)
+- Ver [`ADDENDUM_2026-12-04.md`](ADDENDUM_2026-12-04.md)
   (PR #1074): falso negativo de evidencia en A2-1 (no fue un desenlace distinto y no se repitió),
   excepción cosmética de logging al final de la serie reanudada, y R-Q tratado como observación.
 - No se editó `PREREGISTRO.md` después del sello; el hash firmado sigue siendo
