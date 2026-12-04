@@ -628,3 +628,58 @@ def test_el_gate_no_interpola_expresiones_en_run_y_le_pasa_lo_que_el_script_lee(
         "PR": "${{ github.event.pull_request.number }}",
     }
     assert paso_reevaluar["env"] == {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}"}
+
+
+# --- Fallas de ``gh`` (episodio del 2026-12-04: ``gh run view --json jobs`` salió con 1 durante ~1 h y el log solo
+# mostró un traceback, sin el mensaje de GitHub). La propiedad: *una falla de gh se reintenta y, si persiste, el gate
+# falla cerrado DICIENDO qué contestó GitHub* — nunca traceback mudo, nunca «verde» por no saber.
+
+
+class _ProcesoFalso:
+    """Reemplazo de ``subprocess.run`` que falla las primeras ``fallas`` veces con un stderr de GitHub."""
+
+    def __init__(self, fallas: int, stderr: str = "HTTP 502: Bad Gateway") -> None:
+        self.fallas = fallas
+        self.stderr = stderr
+        self.llamadas = 0
+
+    def __call__(self, argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        self.llamadas += 1
+        if self.llamadas <= self.fallas:
+            raise subprocess.CalledProcessError(1, list(argv), output="", stderr=self.stderr)
+        return subprocess.CompletedProcess(list(argv), 0, stdout='{"ok": true}', stderr="")
+
+
+def test_una_falla_transitoria_de_gh_se_reintenta(monkeypatch: pytest.MonkeyPatch) -> None:
+    proceso = _ProcesoFalso(fallas=gate.INTENTOS_DE_GH - 1)
+    pausas: list[float] = []
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "sleep", pausas.append)
+
+    assert gate._gh(["run", "view", "1", "--json", "jobs"]) == '{"ok": true}'
+    assert proceso.llamadas == gate.INTENTOS_DE_GH
+    assert len(pausas) == gate.INTENTOS_DE_GH - 1
+
+
+def test_una_falla_persistente_de_gh_lleva_el_mensaje_de_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    proceso = _ProcesoFalso(fallas=99, stderr="HTTP 502: Bad Gateway")
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        gate._gh(["run", "view", "1", "--json", "jobs"])
+
+    assert proceso.llamadas == gate.INTENTOS_DE_GH
+    assert "HTTP 502: Bad Gateway" in str(exc.value)
+
+
+def test_evaluar_con_gh_caido_falla_cerrado_y_nombra_el_error_sin_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def gh(argumentos: Sequence[str]) -> str:
+        raise subprocess.CalledProcessError(1, ["gh", *argumentos], stderr="HTTP 502: Bad Gateway")
+
+    assert gate.main(["evaluar"], {"PR": "7"}, gh) == 1
+    err = capsys.readouterr().err
+    assert "HTTP 502: Bad Gateway" in err
+    assert "Traceback" not in err

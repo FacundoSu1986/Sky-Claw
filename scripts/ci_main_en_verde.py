@@ -50,16 +50,41 @@ Ejecutor = Callable[[Sequence[str]], str]
 Espera = Callable[[float], None]
 
 
+#: Intentos por llamada a ``gh``: un 5xx o un corte de GitHub no puede tumbar el gate (episodio 2026-12-04).
+INTENTOS_DE_GH = 3
+PAUSA_ENTRE_INTENTOS_DE_GH = 5.0
+
+
+class ErrorDeGh(subprocess.CalledProcessError):
+    """``CalledProcessError`` cuyo texto incluye lo que contestó GitHub (el stderr de ``gh``)."""
+
+    def __str__(self) -> str:
+        detalle = (self.stderr or "").strip()
+        return f"{super().__str__()} — gh dijo: {detalle}" if detalle else super().__str__()
+
+
 def _gh(argumentos: Sequence[str]) -> str:
-    """Corre ``gh`` sin shell y devuelve su salida; un código distinto de 0 lanza ``CalledProcessError``."""
-    resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
-        ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
-    return resultado.stdout
+    """Corre ``gh`` sin shell y devuelve su salida, reintentando fallas; si persisten lanza ``ErrorDeGh``."""
+    for intento in range(1, INTENTOS_DE_GH + 1):
+        try:
+            resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
+                ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60,
+            )
+        except subprocess.CalledProcessError as exc:
+            if intento == INTENTOS_DE_GH:
+                raise ErrorDeGh(exc.returncode, exc.cmd, exc.output, exc.stderr) from exc
+            print(
+                f"AVISO: gh {' '.join(argumentos[:2])} falló (intento {intento}): {(exc.stderr or '').strip()}",
+                file=sys.stderr,
+            )
+            time.sleep(PAUSA_ENTRE_INTENTOS_DE_GH * intento)
+            continue
+        return resultado.stdout
+    raise AssertionError("inalcanzable")
 
 
 def _json(ejecutar: Ejecutor, argumentos: Sequence[str]) -> Any:
@@ -304,7 +329,13 @@ def main(argumentos: Sequence[str], entorno: Mapping[str, str] | None = None, ej
         if not pr.isdigit():
             print(f"ERROR: falta el número de PR en la variable PR (valor: {pr!r})", file=sys.stderr)
             return 2
-        veredicto = evaluar(int(pr), ejecutar)
+        try:
+            veredicto = evaluar(int(pr), ejecutar)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as exc:
+            # Falla cerrado (no saber no es «está en verde»), pero diciendo qué contestó GitHub y sin traceback.
+            motivo = (getattr(exc, "stderr", None) or str(exc)).strip()
+            print(f"ERROR: no se pudo consultar el estado de main: {motivo}", file=sys.stderr)
+            return 1
         print(veredicto.mensaje, file=sys.stdout if veredicto.verde else sys.stderr)
         return 0 if veredicto.verde else 1
     print("uso: ci_main_en_verde.py {evaluar|reevaluar}", file=sys.stderr)
