@@ -50,9 +50,12 @@ addendum, reutilizando la evidencia de C-ID-1 y A2-1):
 
 ## Restauración verificada entre corridas (§11)
 
-Después de **cada** corrida se restauró y verificó el rig contra el estado inicial sellado:
-`restauracion_pre.json`/`restauracion_post.json` por corrida y `restauracion_final.json`, todos con
-`ok=true` y `errores=[]`. La verificación incluye:
+La restauración completa y su verificación se aplicaron **después de cada corrida o par dependiente
+(A13→A14, P0-FIX→A16)**, nunca *entre* los miembros de un par: A14 necesita el journal `LANZADO` de
+A13 y A16 necesita el mod `Sky-Claw BodySlide Output` poblado por P0-FIX. Esto **corrige** la frase
+«después de cada corrida» del addendum anterior, que ya está mergeado y no se reedita. Evidencia:
+`restauracion_pre.json`/`restauracion_post.json` por corrida/pare y `restauracion_final.json`, todos
+con `ok=true` y `errores=[]`. La verificación incluye:
 
 - las 6 capas de mallas contra sus manifiestos (BodySlide mod 9, CBBE 37, Output 0, Scratch 0,
   `overwrite` 0 y `Data` 4.825 archivos/109,8 MB);
@@ -90,6 +93,24 @@ El rig quedó restaurado y sin MO2/BodySlide/SkyClawApp al terminar.
   (§4.7 del preregistro), no del producto.
 - **Exe congelado:** build local con el venv del checkout principal; único desvío de dependencias
   `lxml-html-clean 0.4.5` (main pide ≥0.4.7). El código del exe es `251f35f4`.
+- **Pares dependientes sin restauración §11 intermedia:** A13→A14 y P0-FIX→A16 se corrieron como
+  pares dependientes: A14 necesita el journal `LANZADO` que deja A13 y A16 necesita el mod
+  `Sky-Claw BodySlide Output` poblado por P0-FIX. No hay restauración §11 completa *entre* los dos
+  miembros del par (sería incompatible con el escenario). La restauración completa y su verificación
+  se aplicaron antes y después de cada par (`A13/restauracion_pre.json` + `A13/restauracion_post.json`;
+  `P0-FIX/restauracion_pre.json` + `A16/restauracion_post.json`). La recolección de evidencia y el
+  censo de procesos se mantuvieron en ambas transiciones. (Review CodeRabbit #1074.)
+- **Censo de procesos en las transiciones de los pares:** en **P0-FIX→A16** sí quedó un censo
+  persistido al cerrar P0-FIX y antes de abrir A16 (`P0-FIX/procesos_transicion_a_A16.json` = `[]`).
+  En **A13→A14** el arnés ejecutó la espera de cierre tras matar el daemon y cerrar MO2, antes de
+  `confirm-terminal`, pero **no persistió un censo JSON en esa transición**: `A13/procesos_post_par.json`
+  (`[]`) es posterior al par. Límite declarado.
+- **Alcance de la verificación de capas:** `restauracion_*.json` compara los manifiestos de **mallas**
+  (CBBE 37, `Data` 4.825, mod BodySlide 9, Output/Scratch/overwrite) más las configs y el perfil
+  listados en `ESTADO_INICIAL.json`. Los archivos no-malla de CBBE (p. ej. `CBBE.osp`) y de `Data`
+  **no tienen digest**, así que el criterio “cualquier cambio” de §10.7 se aplicó solo sobre lo
+  inventariado. No afecta A2/A13/A14/A16 (el sustituto escribe solo en `-t`); es un límite de la
+  observación R-Q. Para un próximo rig: inventariar la capa completa. (Review CodeRabbit #1074.)
 - **Evidencia cruda**: los JSON/logs completos viven en el rig/arnés local; este PR incluye la
   selección declarada en `MANIFIESTO_EVIDENCIA.sha256`. Los logs de USVFS por corrida quedaron
   vacíos (0 B) y no aportan.
