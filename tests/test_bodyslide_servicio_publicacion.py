@@ -310,6 +310,32 @@ async def test_un_informe_de_ganadores_que_falla_no_deshace_la_publicacion(
     assert "Fantasma" in resultado.payload["published_shadowed_error"]
 
 
+@pytest.mark.usefixtures("barrera_alta")
+async def test_una_excepcion_no_declarada_del_informe_no_convierte_el_exito_en_error(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review PR-Agent #1066: el informe es posterior a una publicación verificada y con el journal
+    cerrado. Un error que no es de E/S (un bug del índice) no puede salir como EXECUTION_ERROR."""
+    # Arrange
+    from sky_claw.local.mo2 import ganadores
+
+    def _rompe(**_kwargs: Any) -> Any:
+        raise RuntimeError("índice inconsistente")
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _rompe)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert resultado.payload["published_shadowed"] is None
+    assert "índice inconsistente" in resultado.payload["published_shadowed_error"]
+    assert listar_publicaciones(instancia.almacen) == []
+
+
 # ---------------------------------------------------------------------------
 # Desenlaces de fallo, enumerados: el mod queda como estaba
 # ---------------------------------------------------------------------------

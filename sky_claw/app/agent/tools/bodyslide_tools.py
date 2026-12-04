@@ -261,11 +261,13 @@ async def iniciar_run_bodyslide(
     build_morphs: bool,
     lock_manager: Any | None,
     snapshot_manager: Any | None,
+    destino: Callable[[], Any] | None = None,
 ) -> str:
     """Tool ``run_bodyslide``: lanza la corrida como trabajo y responde con su ``trabajo_id``.
 
     Sin runner configurado responde enseguida (no hay nada que correr ni que esperar). Sin
     gestor falla cerrada: correr dentro del round del router es justo lo que este módulo evita.
+    ``destino`` arma el ``DestinoDePublicacion`` de la instancia MO2 del registry (2d-2c-2c).
     """
     if runner is None:
         return await run_bodyslide_batch(None, group, output_path, preset, build_morphs)
@@ -273,6 +275,8 @@ async def iniciar_run_bodyslide(
         return json.dumps({"success": False, "message": MOTIVO_SIN_GESTOR, "error": MOTIVO_SIN_GESTOR})
 
     async def _ejecutar() -> str:
+        # 2d-2c-2c: el destino se resuelve al correr (lee la identidad de la máquina), en un hilo.
+        publicacion = None if destino is None else await asyncio.to_thread(destino)
         return await run_bodyslide_batch(
             runner,
             group,
@@ -281,6 +285,7 @@ async def iniciar_run_bodyslide(
             build_morphs,
             lock_manager=lock_manager,
             snapshot_manager=snapshot_manager,
+            publicacion=publicacion,
         )
 
     parametros = {"group": group, "preset": preset, "build_morphs": build_morphs}

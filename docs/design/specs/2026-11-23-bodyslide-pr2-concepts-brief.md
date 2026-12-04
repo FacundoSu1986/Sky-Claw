@@ -850,9 +850,11 @@ Decisiones del propietario para 2d-2:
 - **Estados.** Se liberan ocho estados (`ESTADOS_DE_LA_PUBLICACION`) que solo emite el servicio; un
   runner que los reporte da `RESULT_WITHOUT_STATE`. Siguen reservados `WRITE_OUTSIDE_STAGING`,
   `TIMEOUT` y `CANCELLED`. `success` es verdadero solo con `SUCCESS` (legacy) o `PUBLISHED`.
-- **Fuera de 2d-2c-2b.** La tool del agente todavía no construye el `DestinoDePublicacion`: lo hace
-  2d-2c-2c, desde la instancia MO2 del registry. Hasta entonces, la barrera alta sin destino falla
-  cerrado.
+- **2d-2c-2c (cableado).** La tool del agente construye el `DestinoDePublicacion` desde la instancia
+  MO2 del registry (`destino_de_instancia`), al correr y en un hilo; sin instancia el destino es `None`
+  y la barrera alta falla cerrado (`PROTECTION_MISSING`). Censo AST por igualdad de los constructores
+  productivos del servicio: todos pasan `publicacion=`. El informe `published_shadowed` absorbe también
+  excepciones no declaradas del índice: es informativo y posterior a una publicación ya cerrada.
 - **Anclas.** `tests/test_bodyslide_servicio_publicacion.py` enumera los desenlaces: precondiciones,
   runner fallido, terminalidad desconocida, staging alterado, verificación fallida, rollback
   incompleto y lease perdida en cada uno de sus tres puntos. Además: censos por igualdad de los

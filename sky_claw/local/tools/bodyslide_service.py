@@ -291,6 +291,31 @@ class DestinoDePublicacion:
     maquina: str | None
 
 
+def identidad_de_maquina() -> str | None:
+    """Identidad de la máquina para el journal (indirección para que los tests la fijen)."""
+    from sky_claw.local.tools.bodyslide_journal import identidad_de_maquina as _identidad
+
+    return _identidad()
+
+
+def destino_de_instancia(*, mods_dir: pathlib.Path, data_root: pathlib.Path, perfil: str) -> DestinoDePublicacion:
+    """El destino de la publicación para una instancia MO2 (2d-2c-2c). Bloqueante: llamar en un hilo.
+
+    Sale de la instancia que el registry ya resolvió, nunca de argumentos del LLM. El almacén es
+    el mismo que recorre la recuperación del arranque (``AlmacenDeJournal()``); sin identidad de
+    máquina el servicio falla cerrado antes del lock.
+    """
+    from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+
+    return DestinoDePublicacion(
+        mods_dir=mods_dir,
+        modlist=data_root / "profiles" / perfil / "modlist.txt",
+        data_root=data_root,
+        almacen=AlmacenDeJournal(),
+        maquina=identidad_de_maquina(),
+    )
+
+
 def _descartar_staging(corrida: pathlib.Path) -> None:
     """Borra la carpeta de la corrida sin seguir enlaces. Best-effort: un residuo no cambia el desenlace."""
     from sky_claw.app.security.links import rmtree_link_aware
@@ -326,6 +351,11 @@ def _informe_de_sombra(
             if ganador is not None and ganador.capa != NOMBRE_DEL_MOD_DE_SALIDA:
                 sombras.append({"ruta": ruta, "ganador": ganador.capa})
     except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
+        return None, sanitize_for_prompt(str(exc))
+    except Exception as exc:  # noqa: BLE001 — paso informativo tras una publicación verificada y cerrada
+        # Un error no declarado del índice (un bug, no E/S) no puede convertir el éxito en
+        # EXECUTION_ERROR: el mod ya está publicado y el journal cerrado (review PR-Agent #1066).
+        logger.warning("BodySlide: el informe published_shadowed falló de forma inesperada", exc_info=True)
         return None, sanitize_for_prompt(str(exc))
     return sombras, None
 
