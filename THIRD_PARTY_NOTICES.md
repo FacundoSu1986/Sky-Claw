@@ -236,7 +236,7 @@ is **not** treated as complete transitive bundle coverage).
   with its individual verbatim license and required `NOTICE` preserved in `licenses/third_party/texts/`:
   - **Apache ECharts (`echarts@6.0.0`, `Apache-2.0` + `BSD-3-Clause` subcomponent `d3.js`):**
     `Apache ECharts — Copyright 2017-2025 The Apache Software Foundation. This product includes software developed at The Apache Software Foundation (https://www.apache.org/).`
-    Includes verbatim `LICENSE`, `NOTICE`, and `licenses/LICENSE-d3` (Copyright 2010-2016 Mike Bostock).
+    Includes verbatim `LICENSE`, `NOTICE`, and `licenses/LICENSE-d3` (`licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt`, Copyright 2010-2016 Mike Bostock).
   - **`echarts-gl@2.0.9` (`BSD-3-Clause`):** Copyright (c) 2017, Baidu Inc.
   - **`zrender@6.0.0` (`BSD-3-Clause`):** Copyright (c) 2017, Baidu Inc.
   - **`claygl@1.3.0` (`BSD-2-Clause`):** Copyright (c) 2014, Yi Shen.
