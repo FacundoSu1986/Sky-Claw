@@ -698,6 +698,27 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   su receta, censo de la derivación). Pendiente de 2d-2c-2b: el servicio crea, retiene y revalida el
   staging, arma y publica el mod de salida (`PUBLISHED` como único éxito) e informa `published_shadowed`,
   detrás de `_CONTENCION_BODYSLIDE_VERIFICADA`. Brief §13.7.
+- **BodySlide PR 2d-2c-2b (2026-12-03, cierre PARCIAL de PR 2 — el servicio publica, dormido):** con la
+  barrera alta, `BodySlidePipelineService` crea, retiene y revalida el staging, arma `mod_nuevo`, abre el
+  journal de publicación, aplica el fence de lease, aparta el mod con `DirectoryRollback(backup_dir=...)`,
+  renombra, verifica y emite `PUBLISHED`, el único éxito de ese camino; informa `published_shadowed`. Se
+  liberan ocho estados reservados; siguen reservados `WRITE_OUTSIDE_STAGING`, `TIMEOUT` y `CANCELLED`. Con
+  la barrera baja, el camino legacy no cambia. Anclas: `tests/test_bodyslide_servicio_publicacion.py`
+  (desenlaces enumerados) y los censos de `bodyslide_publicacion`, `bodyslide_salida` y
+  `bodyslide_staging`. Tras la revisión de Codex, el commit tiene un fence de lease antes de `PUBLISHED`,
+  retiene las cancelaciones con `mutar_hasta_terminal` (ancla AST sobre todo `await` del commit) y exige
+  que `meta.ini` no haya cambiado. Tras CodeRabbit: fence de lease antes del rename y
+  `limpiar_readonly_al_borrar=True` en el rollback de la publicación. Brief §13.7.
+- **BodySlide PR 2d-2c-2c (2026-12-04, cierre PARCIAL de PR 2 — cableado, dormido):** la tool del agente
+  (`run_bodyslide` → `iniciar_run_bodyslide` → `run_bodyslide_batch`) le pasa al servicio el
+  `DestinoDePublicacion` de la instancia MO2 del registry (`destino_de_instancia`: `mods_dir`, `data_root`,
+  `profiles/<perfil>/modlist.txt`, `AlmacenDeJournal()` e identidad de máquina), resuelto al correr y en un
+  hilo; sin `mo2` el destino es `None`. La barrera sigue en `False`: el camino legacy no cambia. El
+  informe `published_shadowed` ya no convierte una excepción no declarada del índice en
+  `EXECUTION_ERROR` tras una publicación verificada. Anclas:
+  `test_todo_constructor_productivo_del_servicio_recibe_el_destino` (censo AST por igualdad: la GUI de
+  PR 4 lo rompe hasta decidir su destino) y `test_el_registry_construye_el_destino_desde_la_instancia_mo2`.
+  Siguen pendientes: el rig real (preregistro) y la activación (PR 3 + firma del propietario).
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`

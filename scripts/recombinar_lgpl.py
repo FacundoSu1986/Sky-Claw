@@ -674,15 +674,23 @@ def verificar_paquete_cumplimiento(
                     lock_rt_parsed = parsear_lockfile_texto(
                         app_archivos[lock_rt_name].decode("utf-8", errors="replace")
                     )
-                    lockfiles_m = manifest.get("lockfiles_sha256")
-                    if isinstance(lockfiles_m, Mapping):
-                        rt_sha_app = hashlib.sha256(app_archivos[lock_rt_name]).hexdigest()
-                        if lockfiles_m.get("runtime") != rt_sha_app:
-                            errores.append("lockfile_runtime_sha256_mismatch")
-                        if "requirements-build.lock" in app_archivos:
-                            bd_sha_app = hashlib.sha256(app_archivos["requirements-build.lock"]).hexdigest()
-                            if lockfiles_m.get("build") != bd_sha_app:
-                                errores.append("lockfile_build_sha256_mismatch")
+                lockfiles_m = manifest.get("lockfiles_sha256")
+                if lockfiles_m is None:
+                    errores.append("missing_lockfiles_sha256")
+                elif not isinstance(lockfiles_m, Mapping):
+                    errores.append("invalid_lockfiles_sha256_type")
+                else:
+                    for clave_lock, archivo_lock in (
+                        ("runtime", lock_rt_name),
+                        ("build", "requirements-build.lock"),
+                    ):
+                        sha_m = lockfiles_m.get(clave_lock)
+                        if not isinstance(sha_m, str) or not _SHA256_RE.fullmatch(sha_m):
+                            errores.append(f"invalid_lockfile_{clave_lock}_sha256")
+                        elif archivo_lock and archivo_lock in app_archivos:
+                            sha_app = hashlib.sha256(app_archivos[archivo_lock]).hexdigest()
+                            if sha_m != sha_app:
+                                errores.append(f"lockfile_{clave_lock}_sha256_mismatch")
 
         # 6. Validar los 9 componentes copyleft (sin duplicados, exactos, versiones, ABI obligatorio, PKG-INFO y lock del perfil)
         comps = manifest.get("components")
@@ -750,7 +758,11 @@ def verificar_paquete_cumplimiento(
             if sha_src != comp.get("sdist_sha256"):
                 errores.append(f"source_sha256_mismatch:{nom}")
             sdist_bytes_m = comp.get("sdist_bytes")
-            if sdist_bytes_m is not None and (not es_int_estricto(sdist_bytes_m) or int(sdist_bytes_m) != len(raw_src)):
+            if sdist_bytes_m is None:
+                errores.append(f"missing_sdist_bytes:{nom}")
+            elif not es_int_estricto(sdist_bytes_m) or int(sdist_bytes_m) <= 0:
+                errores.append(f"invalid_sdist_bytes:{nom}")
+            elif int(sdist_bytes_m) != len(raw_src):
                 errores.append(f"sdist_size_mismatch:{nom}")
             err_tar = _validar_tar_en_memoria(
                 raw_src,
