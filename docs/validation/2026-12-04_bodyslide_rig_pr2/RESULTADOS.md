@@ -42,7 +42,7 @@ addendum, reutilizando la evidencia de C-ID-1 y A2-1):
 | `C-ID-1` | 18:19:03 | `PRECONDITION_FAILED` / `CONFIG_PRECONDITION_FAILED`; escenario y capas intactos; sin procesos ni journals | `C-ID/resumen.json`, `resultado_*.json`, `restauracion_*` |
 | `A2-1` | 18:19:11 | `HOLD_TERMINALITY_UNKNOWN` (job 0c77e5f4…, 45 s de plazo, hitos `launch_ack +0,235 s`, `worker_hello +3,235 s`); MO2 asesinado a 9 s del stand-in | `A2/resultado_servicio.json`, `resumen.json`, `recovery_confirm-terminal/`, `primer_intento_DETENIDA.json` |
 | `A13-1`/`A14-1` | 18:20:53 | `HOLD_TERMINALITY_UNKNOWN`; `LANZADO → TERMINAL`; `RESTAURADO`; `Config.xml`=`decc27d4…` | `A13/resumen.json`, `journals_lanzado/`, `recovery_*/`, `watcher_journal/` |
-| `R-Q-1` | 18:21:39 | real: rc=0, 22,36 s, `EVIDENCE_INCOMPLETE`; sin cuelgue; sin journals pendientes | `R-Q/resumen.json`, `resultado_servicio.json`, `mo2_mo_interface.log`, `biopsia_bodyslide_mod.json` |
+| `R-Q-1` | 18:21:39 | real: rc=0, 22,36 s, `EVIDENCE_INCOMPLETE`; sin cuelgue; sin journals pendientes | `R-Q/resumen.json`, `resultado_servicio.json`, `biopsia_bodyslide_mod.json` (`mo2_mo_interface.log`: solo local, ver abajo) |
 | `P0-FIX-1` | 18:22:12 | `PUBLISHED` (fixture), 5,95 s, `published_shadowed=[]` | `P0-FIX/resumen.json`, `resultado_servicio.json` |
 | `A16-1` | 18:22:22 | daemon muerto (rc 15) tras el move-aside; recuperación `RESTAURADO` ("backup restaurado"); mod previo restaurado byte a byte | `A16/resumen.json`, `watcher_backup/eventos.json`, `recovery_publicacion/`, `journals/` |
 
@@ -114,6 +114,19 @@ El rig quedó restaurado y sin MO2/BodySlide/SkyClawApp al terminar.
 - **Evidencia cruda**: los JSON/logs completos viven en el rig/arnés local; este PR incluye la
   selección declarada en `MANIFIESTO_EVIDENCIA.sha256`. Los logs de USVFS por corrida quedaron
   vacíos (0 B) y no aportan.
+- **Logs solo locales (no versionados):** estos seis logs se citaron como evidencia pero no entran
+  al repo (los excluye la regla `*.log` del `.gitignore` raíz y no se revisaron por datos
+  personales). Quedan en `corridas\` del rig con estos SHA-256, para verificarlos allí; no
+  figuran en `MANIFIESTO_EVIDENCIA.sha256`, que lista solo archivos versionados. (Review Codex #1076.)
+
+  | Archivo | SHA-256 |
+  |---|---|
+  | `A13/mo2_mo_interface.log` | `4f4a5f2273c1176d7c8de3e9fd04571edd77f5c432663067718f47b9965f7189` |
+  | `A16/mo2_mo_interface.log` | `3e17bf16d933f3ab0338d5db6ab30024e6d1d4bec9ce973c632761d0dbb42bbc` |
+  | `A2/daemon_stdout.log` | `9b491bd15d5079de0edf9c012b71d5c57d7ac437eac33545987fe94050223f9f` |
+  | `A2/mo2_mo_interface.log` | `97a4bdba407d57ac0344d9eac6ef9fd17f96350a8b42c6d37c4c0a4670eda364` |
+  | `R-Q/daemon_stdout.log` | `6ce7ff22dce84eb4ad40b9663bd57da48afd403781d66d1f8150f5e41bb9a87a` |
+  | `R-Q/mo2_mo_interface.log` | `f68d9086eb78d2d5b4d3d8abf79ba3b42d1048675bfffa839d531eee12265770` |
 
 ## Hallazgos para PR 4 (guía del operador) y para el diseño
 
