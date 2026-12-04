@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import pathlib
 import sqlite3
 from collections.abc import AsyncIterator, Iterable
@@ -720,6 +721,33 @@ class JournalEntry:
     snapshot_path: str | None = None
     checksum: str | None = None
     metadata: dict[str, Any] | None = None
+
+
+def _bajo(ruta: str, raiz: pathlib.Path) -> bool:
+    """¿``ruta`` está bajo ``raiz``? Por componentes y sin distinguir mayúsculas en Windows.
+
+    Una ruta relativa no cuenta (fail-closed): resolverla contra el cwd actual
+    haría depender la respuesta de desde dónde se consulta.
+    """
+    try:
+        if not os.path.isabs(ruta):
+            return False
+        candidata = pathlib.Path(os.path.normcase(os.path.normpath(ruta)))
+        base = pathlib.Path(os.path.normcase(os.path.abspath(raiz)))
+    except (OSError, ValueError):
+        return False
+    return candidata == base or base in candidata.parents
+
+
+def _toco_algo_bajo(entry: JournalEntry, raiz: pathlib.Path) -> bool:
+    """``target_path`` o algún ``metadata.files_touched`` de la entrada vive bajo ``raiz``."""
+    rutas: list[str] = [entry.target_path]
+    # Metadata legacy puede ser un JSON no-objeto (lista, string): no aporta
+    # rutas, pero tampoco puede romper el recorrido (cuenta sólo target_path).
+    tocados = entry.metadata.get("files_touched") if isinstance(entry.metadata, dict) else None
+    if isinstance(tocados, list):
+        rutas.extend(r for r in tocados if isinstance(r, str))
+    return any(_bajo(r, raiz) for r in rutas)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3091,7 +3119,11 @@ class OperationJournal:
         return entries
 
     async def get_last_operation(
-        self, agent_id: str, statuses: list[OperationStatus] | None = None
+        self,
+        agent_id: str,
+        statuses: list[OperationStatus] | None = None,
+        *,
+        bajo_raiz: pathlib.Path | None = None,
     ) -> JournalEntry | None:
         """
         Obtener la última operación de un agente.
@@ -3099,6 +3131,11 @@ class OperationJournal:
         Args:
             agent_id: ID del agente.
             statuses: Lista de estados a buscar (por defecto: COMPLETED, FAILED)
+            bajo_raiz: Si se pasa, sólo cuentan operaciones que tocaron un
+                archivo bajo esa raíz (``target_path`` o ``metadata.files_touched``).
+                D-01: el journal es compartido entre instalaciones y los
+                ``agent_id`` son constantes; sin acotar, «la última del agente»
+                puede ser de otra instalación.
 
         Returns:
             La última entrada encontrada o None.
@@ -3116,23 +3153,28 @@ class OperationJournal:
             "status, snapshot_path, checksum, metadata "
             "FROM journal_entries "
             f"WHERE agent_id = ? AND status IN ({placeholders}) "  # nosec
-            "ORDER BY timestamp DESC "
-            "LIMIT 1"
+            "ORDER BY timestamp DESC, id DESC" + ("" if bajo_raiz is not None else " LIMIT 1")
         )
         if self._lifecycle is not None:
             async with (
                 self._lifecycle.operation(self._db_path) as conn,
                 conn.execute(query, (agent_id, *status_values)) as cursor,
             ):
-                row = await cursor.fetchone()
-        else:
-            async with self._lock, db.execute(query, (agent_id, *status_values)) as cursor:
-                row = await cursor.fetchone()
+                return await self._primera_bajo(cursor, bajo_raiz)
+        async with self._lock, db.execute(query, (agent_id, *status_values)) as cursor:
+            return await self._primera_bajo(cursor, bajo_raiz)
 
-        if row is None:
-            return None
+    async def _primera_bajo(self, cursor: aiosqlite.Cursor, bajo_raiz: pathlib.Path | None) -> JournalEntry | None:
+        """Primera fila (más reciente) que cumple el acotamiento; corta sin leer el resto.
 
-        return self._row_to_entry(row)
+        Sin tope fijo: un ``LIMIT N`` perdería en silencio la fila propia más
+        vieja que las N más recientes de otras instalaciones.
+        """
+        async for row in cursor:
+            entry = self._row_to_entry(row)
+            if bajo_raiz is None or _toco_algo_bajo(entry, bajo_raiz):
+                return entry
+        return None
 
     async def get_operation_by_id(self, entry_id: int) -> JournalEntry | None:
         """
