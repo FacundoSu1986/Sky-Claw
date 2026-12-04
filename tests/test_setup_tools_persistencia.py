@@ -453,6 +453,7 @@ RAMAS_DE_SETUP_TOOLS = {
     "bodyslide": (True, "bodyslide", "bodyslide", True),
     "ngio": (True, "ngio", "ngio", True),
     "community_shaders": (True, "community_shaders", "community_shaders", True),
+    "synthesis": (True, "synthesis", "synthesis", True),
 }
 
 

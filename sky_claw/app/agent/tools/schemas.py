@@ -247,7 +247,10 @@ class SetupToolsParams(pydantic.BaseModel):
             "Address Library + SSE Engine Fixes; requiere Skyrim SE 1.5.97 o AE 1.6.1170+, "
             "SKSE instalado, sin ENB, y el preloader de Engine Fixes en la raíz del juego). "
             "'community_shaders' NO está en el default: sus prerrequisitos no los puede "
-            "satisfacer Sky-Claw solo — se despacha por nombre explícito."
+            "satisfacer Sky-Claw solo — se despacha por nombre explícito. "
+            "'synthesis' (Synthesis CLI compilado desde fuentes; requiere synthesis_dotnet_path "
+            "x64 y synthesis_git_path en la config, y cada acceso de red pide aprobación) "
+            "tampoco está en el default: se pide por nombre explícito."
         ),
     )
 

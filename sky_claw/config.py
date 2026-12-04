@@ -520,6 +520,8 @@ class Config:
             "synthesis_backend": "standalone",
             "synthesis_dotnet_path": "",
             "synthesis_git_path": "",
+            # Ruta del Synthesis CLI que deja `setup_tools` (PR-4b2). El servicio lo lee de SYNTHESIS_EXE.
+            "synthesis_exe": "",
             "llm_provider": "deepseek",
             "llm_model": "",  # legacy global model — migrated to {provider}_model on load
             "anthropic_model": "",
