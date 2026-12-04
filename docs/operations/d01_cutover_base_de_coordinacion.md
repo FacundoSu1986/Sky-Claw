@@ -31,18 +31,19 @@ falsa sensación de seguridad.
 > inventario ciego. Desde R6 las dos primeras filas se sostienen con tests que
 > construyen las bases con los constructores del producto.
 >
-> **Lo que sigue sin garantizarse (REV-03, adjudicado en R7):** que la retención de
-> snapshots respete el material de una TX abierta. `cleanup_old_snapshots` borra por
-> antigüedad y no consulta el journal; con `days_old=0` elimina la copia de la que
-> depende un rollback (medido: `deleted_count=2`, `xfail(strict=True)`). **Es
-> preexistente y D-01 no lo amplía:** `snapshots/` no se movió (sigue por `cwd`), los
-> llamadores productivos usan `days_old=30` (`maintenance_daemon`, default de
-> `sync_engine`), mayor que el umbral de 6 h del sweep, y el rollback cross-CWD desde
-> el journal compartido restaura byte-exacto porque el journal guarda la ruta
-> ABSOLUTA del snapshot (`test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido`,
-> con muerte abrupta del proceso A). Queda abierto como deuda de retención; la
-> conservación del material de rollback ante una retención manual agresiva o la
-> política de tamaño (`_enforce_size_limit`) sigue siendo responsabilidad del **operador**.
+> **REV-03 (cerrado):** la retención de snapshots respeta el material de una TX que
+> puede estar viva. Ninguna operación real supera `UMBRAL_PENDING_HUERFANA_HORAS` (6 h),
+> así que ningún camino que borra (`cleanup_old_snapshots`, `_enforce_size_limit`,
+> `cleanup_by_pattern`) toca una carpeta de fecha posterior a `ahora - 6 h`
+> (`snapshot_manager.en_ventana_de_tx`). La protección vive dentro del gestor: participa
+> todo sitio que lo construya, tenga o no un journal a mano, y cubre la ventana entre
+> crear el snapshot y anotarlo en el journal. El límite de tamaño puede quedar excedido
+> mientras dure esa ventana: perder espacio es recuperable, perder el rollback no. Anclas:
+> `tests/test_snapshot_retencion_ventana_tx.py` (los tres caminos, el borde de medianoche y
+> el censo AST de métodos que borran) y el test de dos procesos de
+> `test_d01_r5_base_canonica_y_cutover.py`, promovido de `xfail(strict=True)`. El rollback
+> cross-CWD restaura byte-exacto porque el journal guarda la ruta ABSOLUTA del snapshot
+> (`test_r7_rollback_cross_cwd_restaura_byte_exacto_desde_el_journal_compartido`).
 
 > **Límite duro, medido:** el lock nuevo **no excluye** a un binario viejo. Ambos
 > adquieren `load-order` porque abren bases distintas

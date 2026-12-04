@@ -552,6 +552,13 @@ R-A) se barren como antes.
 - **Tests existentes:** los que simulaban una «sesión anterior caída» con una TX del propio
   proceso ahora marcan además el dueño como muerto (`owner_create_time = -1`).
 
+### R7.5.10 REV-03 cerrado
+
+La retención de snapshots ya no borra material dentro de la ventana de TX viva (6 h, el mismo
+umbral del sweep). Los tres caminos que borran consultan `en_ventana_de_tx`, y un censo AST lo
+congela. El test de dos procesos dejó de ser `xfail(strict=True)`. Mutante (ventana desactivada):
+8 tests fallan.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
@@ -560,8 +567,9 @@ R-A) se barren como antes.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
   explícita del cutover (protocolo §1.5).
-- REV-03 y el rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) abiertos
-  como deuda declarada; condicionan el cutover real y la liberación de NGIO.
+- El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) sigue abierto
+  como deuda declarada; condiciona el cutover real y la liberación de NGIO. REV-03 se cerró en
+  §R7.5.10.
 
 ## R7.7 Dictamen
 
