@@ -209,6 +209,22 @@ components without verifiable upstream text or version remain explicitly marked 
 
 ## 7. Retained Legal Reviews & Pending Phases
 
-- **PR-LIC-02 (Copyleft Source & Relinking Mechanisms):** `LGPL-2.1-or-later` (`py7zr`, `inflate64`, `multivolumefile`, `pybcj`, `pyppmd`) and `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`, `orjson`).
+- **PR-LIC-02 (Copyleft Source & Relinking Mechanisms — Technical Preparation):**
+  - Companion source & recombination package format: `SkyClawApp-<version>-<profile>-compliance-sources.zip`
+    (profiles `base` and `native-parallax`), assembled via `scripts/empaquetar_fuentes_copyleft.py`
+    and recombined via `scripts/recombinar_lgpl.py` following `docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md`.
+  - Covers the 5 `LGPL-2.1-or-later` libraries (`py7zr==1.1.3`, `inflate64==1.0.4`, `multivolumefile==0.2.3`,
+    `pybcj==1.0.7`, `pyppmd==1.3.1` — LGPL-2.1 §6(a) materials; upstream vendored notices preserved verbatim
+    inside their source archives, including `inflate64` `docs/LICENSES.txt` [Zlib] and `pyppmd`
+    `docs/license_notices.rst` [7-zip/p7zip & pyzstd]) and the 4 `MPL-2.0` / composite libraries
+    (`bidict==0.23.1`, `certifi==2026.10.19`, `grpcio==1.80.0` [full sdist preserving consolidated `LICENSE`
+    and `etc/roots.pem`], `orjson==3.11.9` [73/88 `src/*.rs` MPL-2.0 + 34 permissive vendored crates]).
+  - `js:dompurify@3.4.0` preserves its declared dual expression `Apache-2.0 OR MPL-2.0`; electing
+    `Apache-2.0` is documented as the candidate option pending formal legal confirmation in `PR-LIC-04`.
+  - **Public distribution status:** `RELEASE_PUBLICATION_HOLD` and `GPL_MIGRATION_HOLD` remain **ACTIVE**.
+    No public release or download link is active yet; upon future authorized public distribution (`PR-LIC-04`/`PR-LIC-05`),
+    the companion `compliance-sources.zip` will be offered with equivalent access from the same distribution
+    point (LGPL-2.1 §6(d) and MPL-2.0 §3.2(a)). Technical bundle readiness (`technical_bundle_valid`) does
+    **not** grant legal certification (`B-LIC02-03` pending).
 - **Separate Clean-Room Mission:** `sky_claw/local/assets/auto_parallax_regla.py` (`LEGAL_REVIEW_REQUIRED`, upstream `doodlum/skyrim-auto-parallax` `GPL-3.0-only`).
-- **PR-LIC-04 (Legal Gate & Boundaries):** `skyclaw-mo2-bridge-plugin` (in-process MO2/`mobase`/`PyQt6` boundary), GUI AI-generated images (`alduin_menace_bg.jpg`, `stone_bg.png`, `parchment.png`), and Microsoft Windows Runtime DLLs.
+- **PR-LIC-04 (Legal Gate & Boundaries):** `skyclaw-mo2-bridge-plugin` (in-process MO2/`mobase`/`PyQt6` boundary), 9 NiceGUI vendored frontend assets in `PENDING_DOCUMENTARY_EVIDENCE`, GUI AI-generated images (`alduin_menace_bg.jpg`, `stone_bg.png`, `parchment.png`), and Microsoft Windows Runtime DLLs.

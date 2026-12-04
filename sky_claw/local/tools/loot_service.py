@@ -844,7 +844,7 @@ class LootSortingService:
                 raise LOOTNotFoundError("Cannot run LOOT under USVFS: MO2, Skyrim or LOOT path is not configured.")
             from sky_claw.local.mo2.brokered_loot import BrokeredLootRunner
 
-            resolver = LoadOrderFileResolver(mo2_root=data_root, profile=profile)
+            resolver = LoadOrderFileResolver(mo2_root=data_root, profile=profile, solo_perfil=True)
             # PR-1: resolver LOOT data root propiedad de Sky-Claw
             try:
                 loot_data_path = resolve_loot_data_path(
@@ -1171,6 +1171,13 @@ class LootSortingService:
                     active_before=activos_antes,
                     active_after=activos_despues,
                     log_fatal=hallazgos_log.fatales if hallazgos_log is not None else (),
+                    # F-04 (caso I): el juego que LOOT abrió tiene que ser el del runner. Sólo
+                    # hay log que lo pruebe con data root aislado (un runner sin él no
+                    # produce testigo fresco en una corrida real).
+                    game_path_expected=(
+                        str(game_data_dir.parent) if game_data_dir is not None and loot_data_path is not None else None
+                    ),
+                    game_path_logged=hallazgos_log.game_path if hallazgos_log is not None else None,
                 )
                 if verdict.outcome is LootSortOutcome.FAIL:
                     # Lanzar DENTRO del lock para que __aexit__ restaure el snapshot.

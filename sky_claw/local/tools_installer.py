@@ -30,6 +30,7 @@ from sky_claw.app.db.locks import (
     DistributedLockManager,
     adquirir_lease_definitiva,
     liberar_lease_definitiva,
+    sostener_lease,
 )
 from sky_claw.app.security.hitl import Decision, HITLGuard, new_hitl_request_id
 from sky_claw.app.security.links import rmtree_link_aware
@@ -135,11 +136,12 @@ async def _bajo_lock_de_instalacion(
     ``finally`` es el único lugar seguro para liberar — espejo de
     ``SnapshotTransactionLock.__aexit__``.
 
-    Mientras la zona crítica corre, un heartbeat renueva el lease en
+    Mientras la zona crítica corre, :func:`sostener_lease` renueva el lease en
     ``TTL/3``: ``DistributedLockManager.acquire_lock`` usa TTL FIJO sin
     reanudar, así que una instalación que exceda el TTL expiraría su propio
     lease y otro proceso podría reclamar el recurso con la primera todavía
-    escribiendo (audit T-31, V7).
+    escribiendo (audit T-31, V7). Si la lease se pierde, la salida limpia
+    levanta ``LockLeaseLostError``: la instalación no se confirma.
 
     El release es a prueba de cancelación: una segunda ``CancelledError``
     durante el ``await release_lock`` (que hace ``conn.commit``) abortaría el
@@ -164,31 +166,15 @@ async def _bajo_lock_de_instalacion(
 
     lease = await adquirir_lease_definitiva(lock_manager, resource_id, _INSTALL_AGENT_ID, ttl=ttl)
     token = _cadena_de_locks.set(_cadena_de_locks.get() | {resource_id})
-    heartbeat: asyncio.Task[None] | None = None
     try:
-        if getattr(lock_manager, "renew_lock", None) is not None:
-            heartbeat = asyncio.create_task(
-                _mantener_lock_vivo(lock_manager, resource_id, ttl, acquired_at=lease.acquired_at),
-                name=f"tools-installer-heartbeat-{resource_id}",
-            )
-        yield
+        # Sin renovación la lease vence con la instalación en vuelo; con la lease perdida el
+        # resultado NO se confirma: ``sostener_lease`` levanta ``LockLeaseLostError`` en la salida
+        # limpia (antes se logueaba CRÍTICO y se confirmaba igual). Sin rama "sin heartbeat": un
+        # manager que no sabe renovar no puede probar la lease y la salida falla cerrada. El
+        # ``finally`` de abajo corre igual: limpia la cadena de reentrada y libera.
+        async with sostener_lease(lock_manager, resource_id, _INSTALL_AGENT_ID, ttl=ttl, acquired_at=lease.acquired_at):
+            yield
     finally:
-        if heartbeat is not None:
-            heartbeat.cancel()
-            try:
-                await heartbeat
-            except asyncio.CancelledError:
-                pass
-            except Exception as exc:  # noqa: BLE001 — el heartbeat NO puede abortar el finally
-                # `_mantener_lock_vivo` deja almacenada cualquier excepcion que
-                # `renew_lock` no atrape (sqlite3.Error si esta cubierto, pero no
-                # una conexion cerrada a mitad del shutdown), y `await heartbeat`
-                # la re-lanza. Si escapara de aca se saltearian las DOS lineas
-                # que siguen: el `reset` dejaria el resource_id colgado en la
-                # cadena —y una reentrada posterior se saltearia el lock, que es
-                # justo lo que este modulo existe para impedir— y el release no
-                # correria, reteniendo el recurso hasta que venza el TTL de 1 h.
-                logger.error("Heartbeat del lock de instalacion '%s' fallo: %s", resource_id, exc)
         _cadena_de_locks.reset(token)
         try:
             # El release también es cancelable (await + commit): una segunda
@@ -211,52 +197,6 @@ async def _bajo_lock_de_instalacion(
 # puede romper la instalación en runtime sin romper el import time del paquete.
 install_lock_resource_id = _install_lock_resource_id
 bajo_lock_de_instalacion = _bajo_lock_de_instalacion
-
-
-async def _mantener_lock_vivo(
-    lock_manager: DistributedLockManager,
-    resource_id: str,
-    ttl: float,
-    *,
-    acquired_at: float,
-) -> None:
-    """Renueva el lease del lock de instalación mientras la zona crítica corre.
-
-    ``DistributedLockManager.acquire_lock`` usa TTL fijo (sin heartbeat): una
-    instalación que exceda el TTL expira su propio lease y un segundo proceso
-    lo reclama con la primera todavía escribiendo (fail-open temporal). Este
-    heartbeat renueva a ``TTL/3``; si un renewal falla (lease vencida o
-    reclamada por otro), el loop termina y se loguea CRÍTICO — no se aborta la
-    instalación (un hilo de extracción en vuelo no se puede matar), pero el
-    evento queda en el registro para que el operador sepa que pudo haber
-    concurrencia.
-
-    Managers que no exponen ``renew_lock`` (mocks viejos de tests) degradan a
-    "sin heartbeat" en vez de romper: el primer ``await renew_fn`` lanza
-    ``TypeError`` y el loop retorna.
-    """
-    divisor = 3.0
-    intervalo = max(ttl / divisor, 0.05)
-    try:
-        while True:
-            await asyncio.sleep(intervalo)
-            renew_fn = getattr(lock_manager, "renew_lock", None)
-            if renew_fn is None:
-                return
-            try:
-                renovado = await renew_fn(resource_id, _INSTALL_AGENT_ID, ttl=ttl, acquired_at=acquired_at)
-            except TypeError:
-                # renew_lock presente pero no awaitable (MagicMock de tests).
-                return
-            if not renovado:
-                logger.critical(
-                    "Lock de instalación '%s' PERDIDO durante la operación: otro "
-                    "proceso pudo reclamar el recurso (lease vencida).",
-                    resource_id,
-                )
-                return
-    except asyncio.CancelledError:
-        raise
 
 
 # GitHub API endpoints for official releases.

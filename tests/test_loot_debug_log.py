@@ -323,3 +323,52 @@ async def test_con_testigo_fresco_el_veredicto_no_depende_del_reloj(lock_manager
     assert res["success"] is False
     assert res["failure_reason"] == "process_error"
     assert res["loot_log"]["fatales"]
+
+
+# =============================================================================
+# F-04 (r0_loot_1): el servicio rechaza un sort que abrió otro juego (caso I)
+# =============================================================================
+
+
+def _log_con_juego(ruta: str) -> str:
+    escapada = ruta.replace("\\", "\\\\")
+    return (
+        "[20:25:30.000001] [info]: Running 64-bit LOOT\n"
+        '[20:25:31.000002] [info]: Attempting to create a game handle for game type "The Elder Scrolls V: '
+        f'Skyrim Special Edition" with game path "{escapada}"\n'
+    )
+
+
+async def test_servicio_revierte_un_sort_que_abrio_el_juego_del_host(lock_manager, snapshot_manager, tmp_path) -> None:  # noqa: ANN001
+    plugins_ref: dict[str, pathlib.Path] = {}
+
+    def reordenar() -> None:
+        plugins_ref["p"].write_bytes(b"*Mod B.esp\n*Mod A.esp\n")
+
+    runner = _runner(
+        tmp_path / "loot_data",
+        _log_con_juego(r"G:\SteamLibrary\steamapps\common\Skyrim Special Edition"),
+        efecto=reordenar,
+    )
+    runner.game_data_dir = tmp_path / "skyrim" / "Data"
+    svc, plugins = _servicio(lock_manager, snapshot_manager, runner, tmp_path)
+    plugins_ref["p"] = plugins
+
+    res = await svc.sort_load_order()
+
+    assert res["success"] is False
+    assert res["failure_reason"] == "wrong_game"
+    assert "SteamLibrary" in res["outcome_detail"]
+    assert res["rolled_back"] is True
+    assert plugins.read_bytes() == _PLUGINS
+
+
+async def test_servicio_acepta_el_sort_del_juego_pedido(lock_manager, snapshot_manager, tmp_path) -> None:  # noqa: ANN001
+    juego = tmp_path / "skyrim"
+    runner = _runner(tmp_path / "loot_data", _log_con_juego(str(juego)))
+    runner.game_data_dir = juego / "Data"
+    svc, _ = _servicio(lock_manager, snapshot_manager, runner, tmp_path)
+
+    res = await svc.sort_load_order()
+
+    assert res["success"] is True, res

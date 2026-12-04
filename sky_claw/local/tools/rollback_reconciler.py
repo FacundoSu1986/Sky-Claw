@@ -41,7 +41,12 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from sky_claw.app.db.locks import LockAcquisitionError, adquirir_lease_definitiva, liberar_lease_definitiva
+from sky_claw.app.db.locks import (
+    LockAcquisitionError,
+    adquirir_lease_definitiva,
+    liberar_lease_definitiva,
+    sostener_lease,
+)
 from sky_claw.app.security.links import is_link, path_present, rmtree_link_aware
 from sky_claw.local.tools._dir_rollback import descartar_si_es_carpeta_vacia, mutar_hasta_terminal
 from sky_claw.local.tools.bodyslide_journal import (
@@ -50,6 +55,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     InformeDeRecuperacion,
     recuperar_todos,
 )
+from sky_claw.local.tools.bodyslide_publicacion import recuperar_publicaciones
 from sky_claw.local.tools.dyndolod_runner import DynDOLODRunner
 from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination
 from sky_claw.local.tools.output_targets import (
@@ -73,8 +79,8 @@ logger = logging.getLogger(__name__)
 #: toma para barrer no se confunda con el del ritual en sí (espejo de U-03).
 _RECONCILE_AGENT_ID = "rollback-backup-reconciler"
 
-#: TTL corto: el lock solo cubre un scan + rename/rmtree. Si el proceso muere con
-#: él tomado, expira solo y no wedgea el próximo ritual.
+#: TTL corto: si el proceso muere con el lock tomado, expira solo y no wedgea el próximo
+#: ritual. Mientras el proceso vive, ``sostener_lease`` lo renueva hasta que la mutación termina.
 _RECONCILE_TTL_SECONDS = 60.0
 
 #: Sufijo que ``DirectoryRollback.__aenter__`` le pone al directorio movido aparte:
@@ -460,6 +466,11 @@ async def _bajo_el_lock_del_ritual(
     Es **por productor**, no global: un ritual de Pandora en curso no debe frenar
     el barrido del residuo de DynDOLOD, y —sobre todo— el residuo de Pandora no
     puede barrerse mirando el lock de DynDOLOD.
+
+    La lease se sostiene hasta que ``accion`` termina (:func:`sostener_lease`). Si
+    aun así se pierde, ``accion`` termina igual pero sube ``LockLeaseLostError``: el
+    resultado no se confirma, y el barrido de arranque que lo llamó corta ahí (lo
+    contiene su try best-effort; lo que quede se reintenta en el próximo arranque).
     """
     info = await lock_manager.get_lock_info(resource_id)
     if info is not None and not info.is_expired:
@@ -488,7 +499,16 @@ async def _bajo_el_lock_del_ritual(
         return
 
     try:
-        await accion()
+        # La lease vive hasta que la mutación llega a terminal: un ``rmtree`` de un backup grande puede
+        # pasar el TTL (tests/test_lease_renovacion_invariant.py).
+        async with sostener_lease(
+            lock_manager,
+            resource_id,
+            _RECONCILE_AGENT_ID,
+            ttl=_RECONCILE_TTL_SECONDS,
+            acquired_at=lease.acquired_at,
+        ):
+            await accion()
     finally:
         await liberar_lease_definitiva(
             lock_manager,
@@ -658,6 +678,49 @@ async def reconcile_bodyslide_config_journals(
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
         omitido_por_lock=PRODUCTOR_BODYSLIDE_CONFIG in acc.omitidos,
+    )
+
+
+#: Consumidor del journal de publicación del mod de salida de BodySlide (2d-2b1, brief C2).
+#: Tampoco es un productor de move-aside: su backup vive FUERA de ``mods/``
+#: (``.skyclaw/bodyslide/backups/<run_id>/``) y se encuentra por el journal, nunca escaneando.
+#: Comparte el lock ``bodyslide-meshes`` porque es el mismo ritual.
+PRODUCTOR_BODYSLIDE_PUBLICACION: Final[str] = "bodyslide-publicacion"
+
+
+async def reconcile_bodyslide_publicaciones(
+    *,
+    almacen: AlmacenDeJournal,
+    mods_dir: pathlib.Path,
+    maquina: str | None,
+    lock_manager: DistributedLockManager,
+) -> ResultadoDeConfigBodySlide:
+    """Recupera las publicaciones interrumpidas del mod de salida bajo el lock ``bodyslide-meshes``.
+
+    Mismo guard y mismo hilo retenido hasta terminal que :func:`reconcile_bodyslide_config_journals`.
+    Call site productivo: el barrido de arranque de ``app_context`` (2d-2c), después del barrido de
+    move-aside y en su propio try best-effort (ancla en ``tests/test_bodyslide_publicacion.py``).
+    """
+    acc = _Acumulador()
+    informes: list[InformeDeRecuperacion] = []
+
+    async def _recuperar() -> None:
+        informes.extend(
+            await mutar_hasta_terminal(
+                lambda: recuperar_publicaciones(almacen=almacen, mods_dir=mods_dir, maquina=maquina)
+            )
+        )
+
+    await _bajo_el_lock_del_ritual(
+        nombre=PRODUCTOR_BODYSLIDE_PUBLICACION,
+        resource_id=BODYSLIDE_MESHES_RESOURCE_ID,
+        lock_manager=lock_manager,
+        acc=acc,
+        accion=_recuperar,
+    )
+    return ResultadoDeConfigBodySlide(
+        informes=tuple(informes),
+        omitido_por_lock=PRODUCTOR_BODYSLIDE_PUBLICACION in acc.omitidos,
     )
 
 

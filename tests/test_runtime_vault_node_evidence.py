@@ -258,11 +258,15 @@ class TestNativeNodeEvidenceWindowsReal:
     """Suite de tests autoritativos sobre Windows real con filesystem NTFS."""
 
     @pytest.fixture
-    def tree_descartable(self) -> pathlib.Path:
-        """Crea un directorio temporal dentro del volumen actual para garantizar NTFS."""
-        with tempfile.TemporaryDirectory(dir=".") as td:
-            base = pathlib.Path(os.path.abspath(td))
-            yield base
+    def tree_descartable(self, tmp_path_ntfs: pathlib.Path) -> pathlib.Path:
+        """Árbol descartable sobre NTFS VERIFICADO (``tmp_path_ntfs``).
+
+        Antes se creaba con ``TemporaryDirectory(dir=".")`` dando por hecho que el volumen del cwd era NTFS; en los
+        runners con ``D:`` ReFS eso hacía que la sonda devolviera, con razón, ``NativeEvidenceUnsupportedError``.
+        """
+        base = tmp_path_ntfs / "arbol"
+        base.mkdir()
+        return base
 
     def test_w1_identidad_real(self, tree_descartable: pathlib.Path) -> None:
         """W1 — VolumeSerialNumber consistente dentro del volumen y FileId != 0 único por archivo."""
@@ -351,18 +355,19 @@ class TestNativeNodeEvidenceWindowsReal:
 
     def test_w5_hardlink_externo(self, tree_descartable: pathlib.Path) -> None:
         """W5 — Hardlink externo: archivo con NumberOfLinks != 1 produce DuplicateFileIdError (ADR 0010)."""
-        with tempfile.TemporaryDirectory(dir=".") as td_outside:
-            outside_dir = pathlib.Path(os.path.abspath(td_outside))
-            internal_file = tree_descartable / "internal.dat"
-            internal_file.write_text("hardlink externo", encoding="utf-8")
-            outside_file = outside_dir / "outside.dat"
+        # Fuera del árbol sondeado pero en el MISMO volumen NTFS verificado: os.link no cruza volúmenes.
+        outside_dir = tree_descartable.parent / "fuera"
+        outside_dir.mkdir()
+        internal_file = tree_descartable / "internal.dat"
+        internal_file.write_text("hardlink externo", encoding="utf-8")
+        outside_file = outside_dir / "outside.dat"
 
-            os.link(internal_file, outside_file)
+        os.link(internal_file, outside_file)
 
-            # En el árbol tree_descartable el FileId es único, pero NumberOfLinks == 2
-            # La Fase 3 debe detectar NumberOfLinks != 1 y lanzar DuplicateFileIdError según ADR 0010
-            with pytest.raises(DuplicateFileIdError, match="NumberOfLinks=2.*hardlink externo"):
-                probe_node_evidence(tree_descartable)
+        # En el árbol tree_descartable el FileId es único, pero NumberOfLinks == 2
+        # La Fase 3 debe detectar NumberOfLinks != 1 y lanzar DuplicateFileIdError según ADR 0010
+        with pytest.raises(DuplicateFileIdError, match="NumberOfLinks=2.*hardlink externo"):
+            probe_node_evidence(tree_descartable)
 
     def test_w6_symlink(self, tree_descartable: pathlib.Path) -> None:
         """W6 — Symlink real dentro del árbol es detectado y produce InventoryLinkError."""

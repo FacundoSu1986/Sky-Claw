@@ -48,6 +48,11 @@ CONEXIONES_ESPERADAS = {
     "sky_claw/app/agent/context_manager.py": 1,
     # legacy sin usos en producción.
     "sky_claw/app/db/registry.py": 1,
+    # D-01 (cutover): lectura de SOLO LECTURA de bases LEGADAS ajenas (URI
+    # canónica, `mode=ro`/`immutable=1`) y destino del backup con la API de
+    # backup de SQLite. No es una base del producto: el lifecycle aplicaría
+    # pragmas y recovery WAL sobre estado que este módulo no debe modificar.
+    "sky_claw/app/core/legacy_state.py": 2,
 }
 
 # Se matchea por paquete raíz, no por nombre exacto: `sqlite3.dbapi2` expone el

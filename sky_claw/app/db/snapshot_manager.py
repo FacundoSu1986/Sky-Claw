@@ -15,10 +15,10 @@ import pathlib
 import shutil
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sky_claw.app.db.journal import JournalSnapshotError
+from sky_claw.app.db.journal import UMBRAL_PENDING_HUERFANA_HORAS, JournalSnapshotError
 from sky_claw.app.security.links import (
     iter_archivos_propios,
     link_kind_and_identity_or_raise,
@@ -71,6 +71,27 @@ class CleanupResult:
 # =============================================================================
 # FILE SNAPSHOT MANAGER
 # =============================================================================
+
+
+def en_ventana_de_tx(dia: datetime, *, ahora: datetime | None = None) -> bool:
+    """¿La carpeta de snapshots del ``dia`` (UTC) puede tener material de una TX viva?
+
+    REV-03. Ninguna operación real dura más de ``UMBRAL_PENDING_HUERFANA_HORAS``
+    (decisión del propietario, 2026-12-04): una TX viva empezó después de
+    ``ahora - umbral``, y su snapshot cayó en la carpeta de esa fecha o en una
+    posterior. Esas carpetas no se borran por ningún camino de retención. Es
+    el mismo umbral con el que el sweep declara huérfana una TX.
+    """
+    referencia = ahora if ahora is not None else datetime.now(UTC)
+    limite = (referencia - timedelta(hours=UMBRAL_PENDING_HUERFANA_HORAS)).date()
+    return dia.date() >= limite
+
+
+def _fecha_de_carpeta(nombre: str) -> datetime | None:
+    try:
+        return datetime.strptime(nombre, "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        return None
 
 
 class FileSnapshotManager:
@@ -421,6 +442,9 @@ class FileSnapshotManager:
 
                     if dir_timestamp >= cutoff_time:
                         continue
+                    if en_ventana_de_tx(dir_dt):
+                        # REV-03: puede tener material de una TX viva.
+                        continue
 
                     dir_size, file_count = await asyncio.to_thread(_scan_dir_stats, date_dir)
 
@@ -503,7 +527,9 @@ class FileSnapshotManager:
                     # afuera, de medir con el.
                     propios = dict(iter_archivos_propios(self._snapshot_dir))
                     candidatos = [
-                        (ruta, propios[ruta]) for ruta in self._snapshot_dir.rglob(pattern) if ruta in propios
+                        (ruta, propios[ruta])
+                        for ruta in self._snapshot_dir.rglob(pattern)
+                        if ruta in propios and not self._en_carpeta_protegida(ruta)
                     ]
 
                     borrados = 0
@@ -555,6 +581,15 @@ class FileSnapshotManager:
     # SIZE MANAGEMENT
     # =========================================================================
 
+    def _en_carpeta_protegida(self, ruta: pathlib.Path) -> bool:
+        """REV-03: ¿``ruta`` vive en una carpeta de fecha dentro de la ventana de TX viva?"""
+        try:
+            primera = ruta.relative_to(self._snapshot_dir).parts[0]
+        except (ValueError, IndexError):
+            return False
+        dia = _fecha_de_carpeta(primera)
+        return dia is not None and en_ventana_de_tx(dia)
+
     async def _enforce_size_limit(self) -> None:
         """
         Elimina snapshots más antiguos si se excede el límite de tamaño.
@@ -582,6 +617,11 @@ class FileSnapshotManager:
                     # SSP-003: Usar UTC consistentemente (no time.mktime que asume timezone local)
                     dir_dt = datetime.strptime(date_dir.name, "%Y-%m-%d").replace(tzinfo=UTC)
                     dir_timestamp = dir_dt.timestamp()
+                    if en_ventana_de_tx(dir_dt):
+                        # REV-03: material posible de una TX viva. El store
+                        # puede quedar sobre el límite: perder espacio es
+                        # recuperable, perder el rollback no.
+                        continue
                     date_dirs.append((date_dir, dir_timestamp))
                 except ValueError:
                     continue

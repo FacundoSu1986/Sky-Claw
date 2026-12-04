@@ -43,7 +43,8 @@ scenarios(FEATURE)
 
 @given("que LOOT tiene un FlightReport commiteado en el journal")
 def loot_con_flight_report_commiteado(bdd_loop: asyncio.AbstractEventLoop, ctx: dict[str, Any]) -> None:
-    run(bdd_loop, sembrar_loot_completado(ctx["journal"]))
+    pm = ctx["colaboradores"]["profile_manager"]
+    run(bdd_loop, sembrar_loot_completado(ctx["journal"], pm.data_root / "profiles" / pm.source_profile))
 
 
 @given("que LOOT no tiene un FlightReport commiteado en el journal")

@@ -397,8 +397,10 @@ def test_retener_y_revalidar_un_staging_intacto(mods_dir: pathlib.Path) -> None:
 # ----------------------------------------------------------------------- anclas
 
 
-def test_ningun_modulo_productivo_usa_el_staging_hasta_2d2() -> None:
-    """Dormido: su único consumidor es la publicación (2d-2). Un llamador nuevo rompe el ancla."""
+def test_los_modulos_productivos_que_usan_el_staging_estan_censados() -> None:
+    """La publicación (2d-2b1) toma la raíz para los backups; desde 2d-2c-2a el runner recibe el
+    staging (solo el tipo) y el worker VFS deriva su salida; desde 2d-2c-2b el servicio lo crea,
+    lo retiene y lo revalida (detrás de la barrera). Un usuario nuevo rompe el ancla."""
     usuarios: set[str] = set()
     for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
         if ruta.name == "bodyslide_staging.py":
@@ -410,4 +412,9 @@ def test_ningun_modulo_productivo_usa_el_staging_hasta_2d2() -> None:
                 usuarios.add(ruta.relative_to(RAIZ).as_posix())
             if isinstance(nodo, ast.Import) and any(a.name.endswith("bodyslide_staging") for a in nodo.names):
                 usuarios.add(ruta.relative_to(RAIZ).as_posix())
-    assert usuarios == set()
+    assert usuarios == {
+        "sky_claw/local/tools/bodyslide_publicacion.py",
+        "sky_claw/local/tools/bodyslide_runner.py",
+        "sky_claw/local/mo2/vfs_worker.py",
+        "sky_claw/local/tools/bodyslide_service.py",
+    }
