@@ -112,7 +112,7 @@ del broker); se corrieron secuencialmente con MO2 abierto.
 | Perfil `R0_Descartable` | restaurado al baseline de la sesión (`plugins.txt` `76f4574e…`, `loadorder.txt` `68102619…`) |
 | Journal | TX1–4 `committed`, TX5–9 `rolled_back` (fail/rollback), TX10 `pending` (R8, esperado). 0 rastros de `%LOCALAPPDATA%` |
 | Host | `C:\Users\<usuario>\AppData\Local\Skyrim Special Edition` y `…\Local\LOOT` con mtimes previos a la sesión |
-| Rig canónico (`G:\SkyClaw_R0_Rig_G\skyrim`, `…\mo2`, `…\LOOT`) | inventario de `skyrim` pre/post **idéntico** (22.992 archivos, 0 diferencias); **ningún** archivo de los tres árboles tiene mtime posterior al inicio de la sesión (máximo: 2026-12-03T20:40Z); re-hash SHA-256 completo de control en `_cierre\post` para comparar con los manifiestos certificados (`skyrim b665d754…`, `mo2 f82818a6…`, `LOOT a0ca6c7c…`) |
+| Rig canónico (`G:\SkyClaw_R0_Rig_G\skyrim`, `…\mo2`, `…\LOOT`) | **SHA-256 completo igual al baseline certificado**: `skyrim b665d754…` (22.992 archivos), `mo2 f82818a6…` (9.682), `LOOT a0ca6c7c…` (201); inventario pre/post idéntico (0 diferencias) y ningún archivo con mtime posterior al inicio de la sesión (`_cierre\comparacion_manifiestos_certificados.txt`, `_cierre\write_check_mtimes.tsv`) |
 | Worktree | sólo docs; sin cambios de código de producción |
 
 **Qué NO certifica este informe:** R5 (bloqueado); la paridad GUI de R3–R8 (sólo agente; H-02); el cambio
