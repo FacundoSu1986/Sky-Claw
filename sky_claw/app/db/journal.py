@@ -724,9 +724,15 @@ class JournalEntry:
 
 
 def _bajo(ruta: str, raiz: pathlib.Path) -> bool:
-    """¿``ruta`` está bajo ``raiz``? Por componentes y sin distinguir mayúsculas en Windows."""
+    """¿``ruta`` está bajo ``raiz``? Por componentes y sin distinguir mayúsculas en Windows.
+
+    Una ruta relativa no cuenta (fail-closed): resolverla contra el cwd actual
+    haría depender la respuesta de desde dónde se consulta.
+    """
     try:
-        candidata = pathlib.Path(os.path.normcase(os.path.abspath(ruta)))
+        if not os.path.isabs(ruta):
+            return False
+        candidata = pathlib.Path(os.path.normcase(os.path.normpath(ruta)))
         base = pathlib.Path(os.path.normcase(os.path.abspath(raiz)))
     except (OSError, ValueError):
         return False
@@ -3152,12 +3158,17 @@ class OperationJournal:
                 self._lifecycle.operation(self._db_path) as conn,
                 conn.execute(query, (agent_id, *status_values)) as cursor,
             ):
-                rows = list(await cursor.fetchall())
-        else:
-            async with self._lock, db.execute(query, (agent_id, *status_values)) as cursor:
-                rows = list(await cursor.fetchall())
+                return await self._primera_bajo(cursor, bajo_raiz)
+        async with self._lock, db.execute(query, (agent_id, *status_values)) as cursor:
+            return await self._primera_bajo(cursor, bajo_raiz)
 
-        for row in rows:
+    async def _primera_bajo(self, cursor: aiosqlite.Cursor, bajo_raiz: pathlib.Path | None) -> JournalEntry | None:
+        """Primera fila (más reciente) que cumple el acotamiento; corta sin leer el resto.
+
+        Sin tope fijo: un ``LIMIT N`` perdería en silencio la fila propia más
+        vieja que las N más recientes de otras instalaciones.
+        """
+        async for row in cursor:
             entry = self._row_to_entry(row)
             if bajo_raiz is None or _toco_algo_bajo(entry, bajo_raiz):
                 return entry

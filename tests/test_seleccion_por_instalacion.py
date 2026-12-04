@@ -138,3 +138,15 @@ def test_el_deshacer_por_agente_no_tiene_consumidor_productivo() -> None:
         "sky_claw/app/orchestrator/supervisor.py": 1
     }
     assert _llamadas("execute_rollback") == {}
+
+
+async def test_una_ruta_relativa_no_cuenta_aunque_el_cwd_caiga_bajo_la_raiz(
+    journal: OperationJournal, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail-closed: una ruta relativa no se resuelve contra el cwd de quien consulta."""
+    perfil = tmp_path / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    monkeypatch.chdir(perfil)
+    await _operacion(journal, pathlib.Path("loadorder.txt"))
+
+    assert await journal.get_last_operation(_AGENTE, [OperationStatus.COMPLETED], bajo_raiz=perfil) is None
