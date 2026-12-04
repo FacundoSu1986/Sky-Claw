@@ -28,6 +28,7 @@ from sky_claw.app.core.db_lifecycle import (
     DatabaseLifecycleShuttingDownError,
     convertir_a_wal,
 )
+from sky_claw.app.core.vida_de_proceso import identidad_del_proceso_actual, proceso_dueno_sigue_vivo
 from sky_claw.app.db.handoffs import (
     _INSERT_HANDOFF_SQL,
     _SELECT_HANDOFF_ACTIVO_SQL,
@@ -214,6 +215,38 @@ async def _filtrar_resolubles_historicas_en_conn(
 
 
 #: INSERT del receipt durable de stale sweep (F-001, patch 0006).
+#: R-A: INSERT único de ``transactions`` para los dos caminos de
+#: ``begin_transaction`` (lifecycle y standalone). Registra el proceso dueño
+#: (PID + ``create_time``) para que el barrido de PENDING viejas no
+#: terminalice la TX de un proceso que sigue vivo sobre el journal compartido.
+#: Ancla: ``tests/test_journal_sweep_dueno_vivo.py`` (censo de INSERT).
+_INSERT_TRANSACCION_SQL = (
+    "INSERT INTO transactions (mod_id, description, status, owner_pid, owner_create_time) VALUES (?, ?, ?, ?, ?)"
+)
+
+#: R-A: columnas del dueño, agregadas por migración a un journal previo.
+_COLUMNAS_DUENO_DE_TRANSACCION = (("owner_pid", "INTEGER"), ("owner_create_time", "REAL"))
+
+
+async def _migrar_dueno_de_transacciones_en_conn(conn: aiosqlite.Connection) -> None:
+    """Agrega ``owner_pid``/``owner_create_time`` a ``transactions`` si faltan (idempotente).
+
+    Corre dentro del boundary de migración de ``open()``. Las filas previas quedan
+    con dueño ``NULL`` y el barrido las trata como legadas (por antigüedad).
+    """
+    cursor = await conn.execute("SELECT name FROM pragma_table_info('transactions')")
+    existentes = {fila[0] async for fila in cursor}
+    for nombre, tipo in _COLUMNAS_DUENO_DE_TRANSACCION:
+        if nombre not in existentes:
+            await conn.execute(f"ALTER TABLE transactions ADD COLUMN {nombre} {tipo}")
+
+
+#: Antigüedad (horas) a partir de la cual una TX PENDING de dueño muerto, o
+#: legada sin dueño, se considera huérfana. Decisión del propietario
+#: (2026-12-04): ninguna operación real dura más de ~6 h (DynDOLOD con listas
+#: enormes: 3-4 h). La TX de dueño vivo nunca se barre, sea cual sea su edad.
+UMBRAL_PENDING_HUERFANA_HORAS: float = 6.0
+
 _INSERT_SWEEP_RECEIPT_SQL = "INSERT INTO stale_pending_sweep_receipts (transaction_id, state) VALUES (?, 'unresolved')"
 
 #: INSERT de absorción legacy (compatibilidad).
@@ -982,6 +1015,7 @@ class OperationJournal:
                 if self._lifecycle is not None:
                     async with self._lifecycle.transaction(self._db_path) as tx_conn:
                         await tx_conn.execute("BEGIN IMMEDIATE")
+                        await _migrar_dueno_de_transacciones_en_conn(tx_conn)
                         await _migrar_esquema_resoluciones_655_en_conn(tx_conn)
                         await _migrar_resoluciones_legacy_en_conn(tx_conn)
                 else:
@@ -989,6 +1023,7 @@ class OperationJournal:
                     commit_exitoso = False
                     try:
                         await conn.execute("BEGIN IMMEDIATE")
+                        await _migrar_dueno_de_transacciones_en_conn(conn)
                         await _migrar_esquema_resoluciones_655_en_conn(conn)
                         await _migrar_resoluciones_legacy_en_conn(conn)
                         await conn.commit()
@@ -1109,11 +1144,8 @@ class OperationJournal:
             try:
                 async with self._lifecycle.transaction(self._db_path) as conn:
                     cursor = await conn.execute(
-                        """
-                        INSERT INTO transactions (mod_id, description, status)
-                        VALUES (?, ?, ?)
-                        """,
-                        (mod_id, description, TransactionStatus.PENDING.value),
+                        _INSERT_TRANSACCION_SQL,
+                        (mod_id, description, TransactionStatus.PENDING.value, *identidad_del_proceso_actual()),
                     )
                     transaction_id = cursor.lastrowid
 
@@ -1140,11 +1172,8 @@ class OperationJournal:
         async with self._lock:
             try:
                 cursor = await db.execute(
-                    """
-                    INSERT INTO transactions (mod_id, description, status)
-                    VALUES (?, ?, ?)
-                    """,
-                    (mod_id, description, TransactionStatus.PENDING.value),
+                    _INSERT_TRANSACCION_SQL,
+                    (mod_id, description, TransactionStatus.PENDING.value, *identidad_del_proceso_actual()),
                 )
                 await db.commit()
                 transaction_id = cursor.lastrowid
@@ -1369,7 +1398,7 @@ class OperationJournal:
 
     async def sweep_stale_pending(
         self,
-        max_age_hours: float = 24.0,
+        max_age_hours: float | None = None,
         *,
         _conn: aiosqlite.Connection | None = None,
     ) -> int:
@@ -1388,29 +1417,58 @@ class OperationJournal:
         RAM; ya no es la fuente de seguridad.
 
         Args:
-            max_age_hours: Antigüedad mínima (horas) para considerar huérfana.
+            max_age_hours: Antigüedad mínima (horas) para considerar huérfana;
+                ``None`` usa :data:`UMBRAL_PENDING_HUERFANA_HORAS`.
             _conn: Conexión interna opcional (usada durante ``open()`` antes de publicar).
 
         Returns:
             Cantidad de transacciones barridas.
         """
+        if max_age_hours is None:
+            max_age_hours = UMBRAL_PENDING_HUERFANA_HORAS
         self._swept_pending_transaction_ids_this_open = set()
         db = _conn if _conn is not None else await self._ensure_connected()
 
         # Un solo literal SQL para las dos ramas (defecto #1 del repo: dos
         # hermanos del mismo UPDATE terminan desalineados). RETURNING devuelve
         # los IDs realmente actualizados, en el mismo boundary que la mutación.
+        #
+        # R-A: con D-01 el journal es compartido entre procesos. Una PENDING vieja
+        # sólo es huérfana si su proceso dueño ya no existe; se eligen candidatas
+        # por antigüedad y se descartan las de dueño vivo (o no verificable). La
+        # re-verificación de estado y antigüedad va en el mismo UPDATE.
+        sql_candidatas = """
+            SELECT transaction_id, owner_pid, owner_create_time FROM transactions
+            WHERE status = ? AND created_at < datetime('now', ?)
+        """
+        params_candidatas = (TransactionStatus.PENDING.value, f"-{max_age_hours} hours")
         sql = """
             UPDATE transactions
             SET status = ?, rolled_back_at = datetime('now')
-            WHERE status = ? AND created_at < datetime('now', ?)
+            WHERE transaction_id = ? AND status = ? AND created_at < datetime('now', ?)
             RETURNING transaction_id
         """
-        params = (
-            TransactionStatus.ROLLED_BACK.value,
-            TransactionStatus.PENDING.value,
-            f"-{max_age_hours} hours",
-        )
+
+        async def _barrer(conexion: aiosqlite.Connection) -> set[int]:
+            cursor = await conexion.execute(sql_candidatas, params_candidatas)
+            huerfanas = [
+                int(tx_id)
+                async for tx_id, owner_pid, owner_create_time in cursor
+                if owner_pid is None or not proceso_dueno_sigue_vivo(int(owner_pid), owner_create_time)
+            ]
+            barridas: set[int] = set()
+            for tx_id in huerfanas:
+                cursor = await conexion.execute(
+                    sql,
+                    (
+                        TransactionStatus.ROLLED_BACK.value,
+                        tx_id,
+                        TransactionStatus.PENDING.value,
+                        f"-{max_age_hours} hours",
+                    ),
+                )
+                barridas.update([int(fila[0]) async for fila in cursor])
+            return barridas
 
         ids_barridos: set[int] = set()
         if self._lifecycle is not None:
@@ -1418,9 +1476,7 @@ class OperationJournal:
             # self._lock (es el MISMO lock de path; asyncio.Lock no es reentrante).
             try:
                 async with self._lifecycle.transaction(self._db_path) as conn:
-                    cursor = await conn.execute(sql, params)
-                    filas = [fila async for fila in cursor]
-                    ids_barridos = {int(fila[0]) for fila in filas}
+                    ids_barridos = await _barrer(conn)
                     if ids_barridos:
                         await self._escribir_receipts_de_sweep(conn, ids_barridos)
             except sqlite3.Error as e:
@@ -1428,19 +1484,22 @@ class OperationJournal:
         else:
             async with self._lock:
                 try:
-                    cursor = await db.execute(sql, params)
-                    filas = [fila async for fila in cursor]
-                    ids_barridos = {int(fila[0]) for fila in filas}
+                    ids_barridos = await _barrer(db)
                     if ids_barridos:
                         await self._escribir_receipts_de_sweep(db, ids_barridos)
                     await db.commit()
-                except sqlite3.Error as e:
+                except BaseException as e:
                     # Principio 2: el UPDATE y el INSERT caen JUNTOS — un fallo
                     # del commit/receipt deshace también la conversión, y la
-                    # conexión no queda con una transacción a medias.
+                    # conexión no queda con una transacción a medias. Incluye
+                    # la cancelación (como la rama lifecycle): sin rollback, el
+                    # próximo commit de otro escritor confirmaría un
+                    # ROLLED_BACK sin su receipt.
                     with contextlib.suppress(sqlite3.Error):
                         await db.rollback()
-                    raise JournalTransactionError(f"Failed to sweep stale transactions: {e}") from e
+                    if isinstance(e, sqlite3.Error):
+                        raise JournalTransactionError(f"Failed to sweep stale transactions: {e}") from e
+                    raise
 
         self._swept_pending_transaction_ids_this_open.update(ids_barridos)
         count = len(ids_barridos)

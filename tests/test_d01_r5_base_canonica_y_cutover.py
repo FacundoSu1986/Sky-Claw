@@ -954,12 +954,10 @@ def test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente(tmp_path: pa
     ``open()`` de B sobre el journal compartido NO barre la TX PENDING reciente
     de A, que sigue viva.
 
-    El sweep es por antigüedad pura: una TX VIVA de más de 24 h SÍ sería
-    terminalizada por el arranque de cualquier otra instancia. Ese límite está
-    documentado (``docs/operations/d01_cutover_base_de_coordinacion.md`` §8) y
-    adjudicado como condición del gate NGIO; este test fija la mitad que sí se
-    garantiza, para que un cambio del umbral no pase en silencio. No prueba
-    nada sobre TX vivas de más de 24 h.
+    Este test fija la guarda de antigüedad (una TX reciente nunca se barre). La
+    otra mitad, una TX VIVA de más de 24 h, la cerró R-A: el sweep ya no la
+    terminaliza mientras su proceso dueño exista. Ancla en
+    ``tests/test_journal_sweep_dueno_vivo.py``.
     """
     guion = tmp_path / "sweep.py"
     guion.write_text(_GUION_SWEEP.format(raiz=_RAIZ_REPO), encoding="utf-8")
