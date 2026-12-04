@@ -1,0 +1,12 @@
+{
+  "variante": "service-noidentity",
+  "estado": "PRECONDITION_FAILED",
+  "success": false,
+  "message": "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó.",
+  "duracion_s": 0.0,
+  "payload": {
+    "success": false,
+    "message": "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó.",
+    "error": "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó."
+  }
+}

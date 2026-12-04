@@ -1,0 +1,28 @@
+﻿Analyze (actions)	pass	39s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423893857/job/145359269872	
+Analyze (csharp)	pass	1m30s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423893857/job/145359269876	
+Analyze (javascript-typescript)	pass	49s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423893857/job/145359269282	
+Analyze (python)	pass	3m57s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423893857/job/145359269855	
+CodeQL	pass	4s	https://github.com/FacundoSu1986/Sky-Claw/runs/145359560155	
+🏷️ Type Check (Mypy)	pass	2s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145361312650	
+🏷️ Type Check (Mypy) / py3.11	pass	1m35s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309537	
+🏷️ Type Check (Mypy) / py3.12	pass	2m5s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309487	
+📦 Build	pass	2m41s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145368880694	
+🔍 Lint (Ruff)	pass	2s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359963030	
+🔍 Lint (Ruff) / ubuntu	pass	37s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309317	
+🚦 Main en verde	pass	9s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423907706/job/145359307317	
+🛡️ Security Scan	pass	3m51s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359308778	
+🧪 POSIX Core / py3.11	pass	44s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309341	
+🧪 Shard 1/6 / py3.11	pass	13m30s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309397	
+🧪 Shard 2/6 / py3.11	pass	12m43s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309453	
+🧪 Shard 3/6 / py3.11	pass	11m12s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309318	
+🧪 Shard 4/6 / py3.11	pass	12m38s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309710	
+🧪 Shard 5/6 / py3.11	pass	12m51s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309254	
+🧪 Shard 6/6 / py3.11	pass	12m23s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145359309478	
+Auto-revisión en PR interno	skipping	0	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423907745/job/145359311298	
+Comando seguro en comentario	skipping	0	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423907745/job/145359378692	
+Regression & Test Oracle	skipping	0	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423907613/job/145359311064	
+🔁 Re-evaluar el gate de los PRs abiertos	skipping	0	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423907706/job/145359309780	
+🧪 Tests (Pytest)	pass	3s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145368827256	
+🧪 Tests / windows-latest / py3.11	pass	2m11s	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145367515862	
+🚨 Alerta: main roto	skipping	0	https://github.com/FacundoSu1986/Sky-Claw/actions/runs/47423908062/job/145370476804	
+

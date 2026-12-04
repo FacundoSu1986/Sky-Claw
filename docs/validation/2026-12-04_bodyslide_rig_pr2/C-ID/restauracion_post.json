@@ -1,0 +1,44 @@
+{
+  "etiqueta": "post",
+  "fecha": "2026-12-04T18:19:05",
+  "errores": [],
+  "capas": {
+    "mallas__mod__BodySlide_and_Outfit_Studio.sha256": {
+      "manifest": "mallas__mod__BodySlide_and_Outfit_Studio.sha256",
+      "lineas": 9,
+      "errores": [],
+      "ok": true
+    },
+    "mallas__mod__CBBE.sha256": {
+      "manifest": "mallas__mod__CBBE.sha256",
+      "lineas": 37,
+      "errores": [],
+      "ok": true
+    },
+    "mallas__mod__Sky-Claw_BodySlide_Output.sha256": {
+      "manifest": "mallas__mod__Sky-Claw_BodySlide_Output.sha256",
+      "lineas": 0,
+      "errores": [],
+      "ok": true
+    },
+    "mallas__mod__Sky-Claw_BodySlide_Scratch.sha256": {
+      "manifest": "mallas__mod__Sky-Claw_BodySlide_Scratch.sha256",
+      "lineas": 0,
+      "errores": [],
+      "ok": true
+    },
+    "mallas__overwrite.sha256": {
+      "manifest": "mallas__overwrite.sha256",
+      "lineas": 0,
+      "errores": [],
+      "ok": true
+    },
+    "mallas__skyrim_data.sha256": {
+      "manifest": "mallas__skyrim_data.sha256",
+      "lineas": 4825,
+      "errores": [],
+      "ok": true
+    }
+  },
+  "ok": true
+}

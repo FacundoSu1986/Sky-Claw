@@ -1,0 +1,1743 @@
+{
+  "modo": "journal",
+  "daemon_pid": 16992,
+  "detectado": true,
+  "eventos": [
+    {
+      "t": 0.171,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.187,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.203,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.218,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.234,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.25,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.265,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.265,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.281,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.296,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.312,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.328,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.343,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.359,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.375,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.39,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.406,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.421,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.437,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.453,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.468,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.484,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.5,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.515,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.531,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.546,
+      "estados": [],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.562,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "PREPARADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.578,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "PREPARADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.593,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "SEMBRADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.609,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.625,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.64,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.656,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.671,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.687,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.703,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.703,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.718,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.734,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.75,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.781,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.812,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.828,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.843,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.859,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.875,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.906,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.953,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.968,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.968,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 0.984,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.0,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.031,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.046,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.062,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.078,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.093,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.109,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.109,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.156,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.171,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.218,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.25,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.281,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.296,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.328,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.359,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.375,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.39,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.406,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.421,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.437,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.453,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.468,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.484,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.5,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.515,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.546,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.578,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.656,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.671,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.765,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.781,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.796,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.812,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.828,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.843,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.859,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.906,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.921,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.937,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.953,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 1.968,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.0,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.046,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.062,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.078,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.093,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.109,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.125,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.14,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.156,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.187,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.203,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.218,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.234,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.25,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.281,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.296,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.312,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.328,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.343,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.359,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.375,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.39,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.406,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.421,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.437,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.453,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.468,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.484,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.5,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.515,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.531,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.546,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.562,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.578,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.593,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.609,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.625,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.64,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.656,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.671,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.687,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.703,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.718,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.718,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.734,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.75,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.765,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.781,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.796,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.812,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.828,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.843,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.859,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.859,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.875,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.89,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.906,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.921,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.937,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.953,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.968,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 2.984,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.0,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.015,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.031,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.046,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.062,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.078,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.093,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.109,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.125,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.125,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.14,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.156,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.171,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.187,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.203,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.218,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.234,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.25,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.265,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.281,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.296,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.312,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.328,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.343,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.359,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.375,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.375,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.39,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.406,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.421,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": false
+    },
+    {
+      "t": 3.437,
+      "estados": [
+        [
+          "65f13840619e42111ac2cfa43694815a.json",
+          "LANZADO"
+        ]
+      ],
+      "standin_vivo": true
+    },
+    {
+      "t": 3.4530000000004293,
+      "evento": "daemon_terminado",
+      "motivo": "journal LANZADO + standin vivo",
+      "pid": 16992
+    }
+  ]
+}

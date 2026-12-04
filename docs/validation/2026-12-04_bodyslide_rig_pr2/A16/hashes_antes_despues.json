@@ -1,0 +1,94 @@
+{
+  "antes": {
+    "escenario_hash_arbol": "9f3124cb4ab113f6e45e7a4f5dca43d95713fa93816465336c2e04e58c189fdc",
+    "escenario_archivos": [
+      "BodySlide.exe",
+      "Config.xml",
+      "Log_BS.txt",
+      "standin.log"
+    ],
+    "capas": {
+      "mod_body_slide": {
+        "existe": true,
+        "archivos": 273,
+        "hash_arbol": "cd56fa962da7459034cdbc1faf5b69a9f25aa55d097770a6188fab6a1dd977c3"
+      },
+      "mod_cbbe": {
+        "existe": true,
+        "archivos": 83,
+        "hash_arbol": "20bceb07dc4d75faf41f1e84e9f22aa89bc40adafcff7de5abca68cd40171c88"
+      },
+      "mod_output": {
+        "existe": true,
+        "archivos": 41,
+        "hash_arbol": "9094d2bc2294534c6943f6e1187241f0203f6ff4223fc5d524dfb643f6b85421"
+      },
+      "scratch": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "overwrite": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staging_skyclaw": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scenario": {
+        "existe": true,
+        "archivos": 4,
+        "hash_arbol": "b8cef963e3b732574487bb9051208c53950881f7aee77bd89c06d34c10a6ddf1"
+      }
+    }
+  },
+  "despues": {
+    "escenario_hash_arbol": "f628ef2025653a46bbb0018962d369f6599fe1c535112dcf5b93bb7ddd95e695",
+    "escenario_archivos": [
+      "BodySlide.exe",
+      "Config.xml",
+      "Log_BS.txt",
+      "standin.log"
+    ],
+    "capas": {
+      "mod_body_slide": {
+        "existe": true,
+        "archivos": 273,
+        "hash_arbol": "cd56fa962da7459034cdbc1faf5b69a9f25aa55d097770a6188fab6a1dd977c3"
+      },
+      "mod_cbbe": {
+        "existe": true,
+        "archivos": 83,
+        "hash_arbol": "20bceb07dc4d75faf41f1e84e9f22aa89bc40adafcff7de5abca68cd40171c88"
+      },
+      "mod_output": {
+        "existe": true,
+        "archivos": 41,
+        "hash_arbol": "9094d2bc2294534c6943f6e1187241f0203f6ff4223fc5d524dfb643f6b85421"
+      },
+      "scratch": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "overwrite": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staging_skyclaw": {
+        "existe": true,
+        "archivos": 81,
+        "hash_arbol": "5ffd52532a9326b73fd8f62259b4406acf42193e4247c54e1a59d7613883890a"
+      },
+      "scenario": {
+        "existe": true,
+        "archivos": 4,
+        "hash_arbol": "3ecb0b1910a5711883e53153b60f176aa052f46b91018e113322c690ff3022f2"
+      }
+    }
+  }
+}
