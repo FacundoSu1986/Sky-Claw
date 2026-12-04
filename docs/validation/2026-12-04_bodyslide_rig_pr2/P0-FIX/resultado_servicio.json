@@ -1,0 +1,16 @@
+{
+  "variante": "service-pubfixture",
+  "estado": "PUBLISHED",
+  "success": true,
+  "message": "",
+  "duracion_s": 5.953,
+  "payload": {
+    "success": true,
+    "message": "",
+    "return_code": 0,
+    "stdout": "",
+    "stderr": "",
+    "duration_seconds": 4.936999999999898,
+    "published_shadowed": []
+  }
+}

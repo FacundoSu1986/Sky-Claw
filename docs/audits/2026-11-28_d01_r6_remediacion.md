@@ -576,11 +576,35 @@ usa el perfil `Default` aunque el activo sea otro. En ese entorno, el sort deja 
 distinto del que el guard de grass exige, y el guard bloquea (fail-closed; el escape es `force_stage_guard`).
 La corrección corresponde al resolver de LOOT, no a este cambio.
 
+### R7.5.12 Rig Windows R8 sobre `251f35f` — R-A, REV-03 y selección por instalación
+
+Rig en Windows real (`G:\SkyClaw_R0_Rig_G\d01_lab\r8`, NTFS, CPython 3.11.9, Windows 10 19045,
+sesión no elevada) sobre `251f35f` (#1073), que tiene como ancestros a #1069 (R-A) y #1072 (REV-03).
+Corrida del 2026-12-04. El informe y la evidencia quedan en la máquina del operador
+(`INFORME_D01_R8.md`). Los manifiestos de juego, MO2 y LOOT son idénticos antes y después, y
+coinciden con los de R7.5.8.
+
+- **P0 (suites):** 271 passed y 2 skipped, sin `xfail`. Los dos skips son del entorno: `chmod 000`
+  no niega lectura en Windows, y crear symlinks exige privilegio (WinError 1314).
+- **P1 (R-A, tres procesos del sistema operativo):** la TX de 7 h con dueño vivo no se barre
+  (0 receipts); muerto el dueño, pasa a `rolled_back` con su receipt. Como control, la TX de 1 h
+  con dueño muerto no se toca.
+- **P2 (REV-03):** los tres caminos que borran conservan la carpeta de hoy y borran la de hace
+  3 días. A las 22:25 UTC la de ayer se borra, como corresponde: la ventana arranca en la fecha de
+  (ahora − 6 h). El borde de las 05:00/07:00 UTC se verificó sobre `en_ventana_de_tx`.
+- **P3 (#1073):** cada instalación ve su propia operación y sin `bajo_raiz` aparece la más nueva.
+  `Default2` no cae bajo `Default`. Una ruta con mayúsculas distintas sí coincide por `normcase`:
+  es el caso que CI Linux no cubre.
+- **P4 (datos de H2, solo lectura):** `E:` y `G:` son NTFS con clúster de 4 KiB, así que el tipo
+  de sistema de archivos no explica H2. `fsutil` (volumeinfo, 8dot3name) necesita elevación:
+  `NO_VERIFICADO`.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
-  (R0, R2 y R3 sobre NTFS en `G:`). El arranque del worker congelado desde `E:` (H2) sigue
-  `NO_VERIFICADO`.
+  (R0, R2 y R3 sobre NTFS en `G:`) y el rig R8 de §R7.5.12 (R-A, REV-03 y selección por
+  instalación). El arranque del worker congelado desde `E:` (H2) sigue `NO_VERIFICADO`: los dos
+  volúmenes son NTFS con clúster de 4 KiB, y falta `fsutil` en una consola elevada.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
   explícita del cutover (protocolo §1.5).

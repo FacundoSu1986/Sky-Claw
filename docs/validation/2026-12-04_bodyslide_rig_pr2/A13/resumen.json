@@ -1,0 +1,69 @@
+{
+  "eventos": {
+    "daemon_rc": 15
+  },
+  "resultado": null,
+  "a13_hold": {
+    "accion": "config",
+    "omitido_por_lock": false,
+    "informes": [
+      {
+        "journal": "65f13840619e42111ac2cfa43694815a.json",
+        "veredicto": "HOLD_TERMINALITY_UNKNOWN",
+        "detalle": "la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)"
+      }
+    ]
+  },
+  "a14_confirm": {
+    "accion": "confirm-terminal",
+    "informe_operador": {
+      "accion": "confirm-terminal",
+      "cuarentena_activa": false,
+      "cambio": true,
+      "detalle": "Corrida 2566c639487c40efa0855581d2e1b46b: LANZADO → TERMINAL. La config se restaura en el próximo arranque de Sky-Claw, si los archivos siguen siendo los que dejó la corrida.",
+      "journals": [
+        {
+          "archivo": "65f13840619e42111ac2cfa43694815a.json",
+          "estado": "TERMINAL",
+          "run_id": "2566c639487c40efa0855581d2e1b46b",
+          "de_esta_instalacion": true
+        }
+      ]
+    }
+  },
+  "a14_restaurado": {
+    "accion": "config",
+    "omitido_por_lock": false,
+    "informes": [
+      {
+        "journal": "65f13840619e42111ac2cfa43694815a.json",
+        "veredicto": "RESTAURADO",
+        "detalle": ""
+      }
+    ]
+  },
+  "escenario_final": {
+    "archivos": [
+      [
+        "BodySlide.exe",
+        4608,
+        "69e14c8b5be07aa0fa066df0b55adf628f7c58d0e30dd3077b7f6d370c15218c"
+      ],
+      [
+        "Config.xml",
+        6029,
+        "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15"
+      ],
+      [
+        "standin.log",
+        177,
+        "b877902c715d6259abbe41cced31b2bae83489f8689043111d4c9394f525bfca"
+      ]
+    ],
+    "hash_arbol": "45b2223de1ef5bbe8274ff0f07bde87ba7617de1f12d430fc7bcb2a9ec00a064"
+  },
+  "journals_lanzado_estado": [
+    "LANZADO"
+  ],
+  "scenario_config_sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15"
+}
