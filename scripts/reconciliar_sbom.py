@@ -1255,8 +1255,8 @@ def reconciliar(
                 "licenseConcluded": "NOASSERTION",
                 "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
                 "comment": (
-                    f"integration_boundary=IN_PROCESS_MO2_PLUGIN; legal_review=PENDIENTE_REVISION_JURIDICA; "
-                    f"compatibility_assessment=NOASSERTION (sin afirmar compatibilidad ni incompatibilidad definitiva); "
+                    f"integration_boundary=IN_PROCESS_MO2_PLUGIN; legal_review=RESUELTO_POR_PROPIETARIO "
+                    f"(corre dentro de MO2 GPL sin empaquetar mobase ni PyQt6); "
                     f"files={', '.join(sorted(set(mo2_bridge_files))[:12])}"
                 ),
             }
@@ -1338,8 +1338,7 @@ def reconciliar(
         blockers.append(f"environment_mismatch={len(environment_mismatch)}")
     if cpython_version_uncertainty:
         blockers.append("cpython_version_unverified=1")
-    if mo2_bridge_files:
-        blockers.append(f"mo2_integration_boundary_pending_legal={len(set(mo2_bridge_files))}")
+    # El bridge MO2 corre dentro de MO2 (GPL) y no empaqueta mobase/PyQt6: no es un bloqueante (PR-LIC-05).
     if hash_mismatches:
         blockers.append(f"hash_mismatches={len(hash_mismatches)}")
     if analysis_toc_rec["status"] == "MALFORMED":
@@ -1398,7 +1397,7 @@ def reconciliar(
             "present": bool(mo2_bridge_files),
             "component_name": "skyclaw-mo2-bridge-plugin",
             "boundary_type": "IN_PROCESS_MO2_PLUGIN",
-            "legal_review_status": "PENDIENTE_REVISION_JURIDICA" if mo2_bridge_files else "NO_APLICA",
+            "legal_review_status": "RESUELTO_POR_PROPIETARIO" if mo2_bridge_files else "NO_APLICA",
             "compatibility_assessment": "NOASSERTION",
             "files": sorted(set(mo2_bridge_files)),
         },

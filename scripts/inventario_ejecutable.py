@@ -75,15 +75,14 @@ PREFIJOS_DATAS_ESPERADOS_SPEC: tuple[str, ...] = (
     "sky_claw/app/security/security_policy.yaml",
 )
 
-#: Activos que NO pueden presumirse propiedad exclusiva del titular sin revisión jurídica (SBOM-07).
-_ACTIVOS_IA_PENDIENTES = frozenset(
+#: Activos generados con IA declarados por el propietario (PR-LIC-05).
+_ACTIVOS_IA_DECLARADOS_PROPIETARIO = frozenset(
     {
-        "sky_claw/app/gui/assets/alduin_menace_bg.jpg",
-        "sky_claw/app/gui/assets/stone_bg.png",
-        "sky_claw/app/gui/assets/parchment.png",
+        "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
     }
 )
-_MODULOS_ADAPTACION_UPSTREAM_PENDIENTES = frozenset({"sky_claw.local.assets.auto_parallax_regla"})
+#: Módulos adaptados de upstream GPL-3.0-only con atribución explícita (PR-LIC-05).
+_MODULOS_ADAPTACION_UPSTREAM_ATRIBUIDOS = frozenset({"sky_claw.local.assets.auto_parallax_regla"})
 
 #: Allowlist estricta de módulos bootstrap propios de PyInstaller (F06: evita prefijos genéricos ``pyi*``).
 _MODULOS_BOOTLOADER_PYINSTALLER = frozenset(
@@ -180,6 +179,8 @@ class OrigenTecnico(StrEnum):
 
 class EstadoDerechosRedistribucion(StrEnum):
     PROPIO_MIT = "PROPIO_MIT"
+    OWNER_DECLARED_AI_ORIGIN = "OWNER_DECLARED_AI_ORIGIN"
+    GPL3_ONLY_ATTRIBUTED = "GPL3_ONLY_ATTRIBUTED"
     TERCERO_CON_LICENCIA_VERIFICADA = "TERCERO_CON_LICENCIA_VERIFICADA"
     PENDIENTE_REVISION_JURIDICA = "PENDIENTE_REVISION_JURIDICA"
     SYSTEM_LIBRARY_REVISAR = "SYSTEM_LIBRARY_REVISAR"
@@ -549,23 +550,23 @@ def _clasificar_entrada_base(nombre_norm: str, typecode: str, contenedor: str) -
     es_pyz = contenedor.startswith("PYZ:")
     es_zip_anidado = contenedor.startswith("ZIP:")
 
-    # SBOM-07: Casos con revisión jurídica pendiente (nunca presumir propiedad exclusiva)
-    if es_carchive and bajo in _ACTIVOS_IA_PENDIENTES:
+    # PR-LIC-05: activos IA declarados por el propietario y adaptación upstream GPL-3.0-only atribuida
+    if es_carchive and bajo in _ACTIVOS_IA_DECLARADOS_PROPIETARIO:
         return (
             CategoriaComponente.FIRST_PARTY_ASSET.value,
             OrigenTecnico.IA_DECLARADA_O_C2PA.value,
-            EstadoDerechosRedistribucion.PENDIENTE_REVISION_JURIDICA.value,
+            EstadoDerechosRedistribucion.OWNER_DECLARED_AI_ORIGIN.value,
         )
     if (es_carchive or es_pyz) and (
-        nombre_norm in _MODULOS_ADAPTACION_UPSTREAM_PENDIENTES or bajo.endswith("auto_parallax_regla.py")
+        nombre_norm in _MODULOS_ADAPTACION_UPSTREAM_ATRIBUIDOS or bajo.endswith("auto_parallax_regla.py")
     ):
         return (
             CategoriaComponente.FIRST_PARTY_CODE.value,
             OrigenTecnico.ADAPTACION_UPSTREAM_GPL.value,
-            EstadoDerechosRedistribucion.PENDIENTE_REVISION_JURIDICA.value,
+            EstadoDerechosRedistribucion.GPL3_ONLY_ATTRIBUTED.value,
         )
 
-    # F09: Plugin skyclaw_bridge (frontera in-process con Mod Organizer 2, revisión jurídica pendiente)
+    # F09 / PR-LIC-05: Plugin skyclaw_bridge corre dentro de MO2 (GPL) y no empaqueta mobase/PyQt6
     if (es_carchive or es_pyz) and (
         bajo.startswith("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/")
         or bajo == "sky_claw/local/mo2/plugin_bundle/skyclaw_bridge"
@@ -574,7 +575,7 @@ def _clasificar_entrada_base(nombre_norm: str, typecode: str, contenedor: str) -
         return (
             CategoriaComponente.FIRST_PARTY_CODE.value,
             OrigenTecnico.MO2_PLUGIN_IN_PROCESS.value,
-            EstadoDerechosRedistribucion.PENDIENTE_REVISION_JURIDICA.value,
+            EstadoDerechosRedistribucion.PROPIO_MIT.value,
         )
 
     # Fuentes tipográficas SIL OFL-1.1 propias de la GUI (solo en CArchive)

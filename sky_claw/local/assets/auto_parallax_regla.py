@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Atribución: transcripción de src/XSEPlugin.cpp de doodlum/skyrim-auto-parallax (https://github.com/doodlum/skyrim-auto-parallax).
 """La regla con la que el plugin de relieve automático (Auto Parallax) decide sobre cada forma de una malla (NP-A0j).
 
 Transcripción de ``src/XSEPlugin.cpp`` del plugin público ``doodlum/skyrim-auto-parallax`` (rama ``main`` descargada el 2026-10-27,
