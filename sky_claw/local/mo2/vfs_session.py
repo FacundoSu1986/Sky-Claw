@@ -67,6 +67,7 @@ class _EstadoDeSesion:
     """Estado mínimo del stream: PID inmutable y código de salida único."""
 
     pid: int | None = None
+    create_time: float | None = None
     exit_code: int | None = None
     protocol_error: VfsSessionProtocolError | None = None
     confirmed_terminal: bool = False
@@ -125,6 +126,10 @@ class VfsProcessSession:
         if self._estado.pid is None:
             raise VfsSessionProtocolError(f"la sesión {self._job_id} todavía no observó un tool_started")
         return self._estado.pid
+
+    @property
+    def create_time(self) -> float | None:
+        return self._estado.create_time
 
     @property
     def returncode(self) -> int | None:
@@ -315,6 +320,7 @@ class VfsProcessSession:
             if self._estado.pid is not None:
                 raise VfsSessionProtocolError(f"tool_started duplicado para el job {self._job_id}")
             self._estado.pid = evento.tool_pid
+            self._estado.create_time = evento.create_time
             self._tool_started.set()
             return
         if isinstance(evento, VfsToolExitEvent):

@@ -337,6 +337,7 @@ class TestGameControl:
         root = MagicMock()
         root.pid = 12345
         root.name = MagicMock(return_value="ModOrganizer.exe")
+        root.create_time.return_value = 111.0
         root.kill = MagicMock()
         root.children = MagicMock(return_value=[child])
 
@@ -347,7 +348,7 @@ class TestGameControl:
 
         monkeypatch.setattr("psutil.Process", _fake_process)
 
-        controller._launched_procs = {12345: None}  # simular un launch previo
+        controller._launched_procs = {12345: 111.0}  # simular un launch previo
         result = await controller.close_game()
 
         assert result["status"] == "closed"
@@ -370,13 +371,14 @@ class TestGameControl:
             p = MagicMock()
             p.pid = pid
             p.name = MagicMock(return_value="ModOrganizer.exe")
+            p.create_time.return_value = float(pid)
             p.kill = MagicMock()
             p.children = MagicMock(return_value=[])
             procesos[pid] = p
 
         monkeypatch.setattr("psutil.Process", lambda pid: procesos[pid])
 
-        controller._launched_procs = {100: None, 200: None}
+        controller._launched_procs = {100: 100.0, 200: 200.0}
         result = await controller.close_game()
 
         assert result["status"] == "closed"
@@ -409,6 +411,24 @@ class TestGameControl:
         ajeno.kill.assert_not_called()
         assert controller._launched_procs == {}
 
+    async def test_close_game_no_mata_si_nunca_pudo_leer_identidad(
+        self, controller: MO2Controller, monkeypatch
+    ) -> None:
+        """Un PID registrado sin create_time puede pertenecer ya a otro proceso."""
+        from unittest.mock import MagicMock
+
+        ajeno = MagicMock()
+        ajeno.pid = 42
+        ajeno.name.return_value = "ModOrganizer.exe"
+        ajeno.children.return_value = []
+        monkeypatch.setattr("psutil.Process", lambda pid: ajeno)
+        controller._launched_procs = {42: None}
+
+        resultado = await controller.close_game()
+
+        ajeno.kill.assert_not_called()
+        assert resultado["killed_processes"] == []
+
     @pytest.mark.asyncio
     async def test_close_game_conserva_pid_agregado_durante_el_cierre(
         self, controller: MO2Controller, monkeypatch
@@ -420,6 +440,7 @@ class TestGameControl:
         viejo = MagicMock()
         viejo.pid = 100
         viejo.name = MagicMock(return_value="ModOrganizer.exe")
+        viejo.create_time.return_value = 111.0
         viejo.kill = MagicMock()
         viejo.children = MagicMock(return_value=[])
 
@@ -431,7 +452,7 @@ class TestGameControl:
 
         monkeypatch.setattr("psutil.Process", _fake_process)
 
-        controller._launched_procs = {100: None}
+        controller._launched_procs = {100: 111.0}
         await controller.close_game()
 
         # El viejo se removió; el nuevo (agregado durante el cierre) sobrevive.
@@ -461,11 +482,12 @@ class TestGameControl:
         proc = MagicMock()
         proc.pid = 100
         proc.name = MagicMock(return_value="ModOrganizer.exe")
+        proc.create_time.return_value = 111.0
         proc.kill = MagicMock()
         proc.children = MagicMock(return_value=[])
         monkeypatch.setattr("psutil.Process", lambda pid: proc)
 
-        controller._launched_procs = {100: None}
+        controller._launched_procs = {100: 111.0}
         # to_thread cede el loop, así que el segundo close_game arranca mientras
         # el primero mata; sin el lock ambos tomarían snapshot {100}.
         r1, r2 = await asyncio.gather(controller.close_game(), controller.close_game())

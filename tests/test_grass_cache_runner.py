@@ -13,7 +13,8 @@ Arnés (patrones del repo):
 - Tiempos diminutos vía config (TODOS los intervalos son configurables: sin
   monkeypatch de constantes de módulo).
 - ``shutil.disk_usage`` mockeado con namedtuple (primer uso en el repo).
-- Toda corrida envuelta en ``asyncio.wait_for(..., 10)`` como red externa.
+- El watchdog general de pytest limita la duración de cada prueba. Los plazos que
+  forman parte del escenario se configuran y comprueban en el propio runner.
 """
 
 from __future__ import annotations
@@ -122,6 +123,8 @@ class _MundoProcesos:
         self.hijos: dict[int, list[_ProcFake]] = {}
         self.globales: list[_ProcFake] = []
         self.vidas: dict[int, int] = {}
+        #: PIDs del LANZADOR (MO2) dados de alta por `alta_juego`. M-8: `close_game()` los mata.
+        self.lanzadores: set[int] = set()
         self.al_chequear_pid: Any = None
         # Dir del juego para que alta_juego construya un exe verificable bajo él
         # (lo setea la fixture `mundo` desde `entorno`). El kill del runner ahora
@@ -179,6 +182,7 @@ class _MundoProcesos:
     ) -> _ProcFake:
         """Registra MO2 + su juego hijo, ambos vivos."""
         self.vivos |= {mo2_pid, game_pid}
+        self.lanzadores.add(mo2_pid)
         # exe bajo game_dir → el juego "legítimo" pasa el revalidado de identidad
         # del kill (§2.5). Si la fixture no seteó game_dir, exe queda None.
         exe = str(self.game_dir / nombre) if self.game_dir is not None else None
@@ -188,6 +192,17 @@ class _MundoProcesos:
         if vidas is not None:
             self.vidas[game_pid] = vidas
         return juego
+
+    def cerrar_lanzadores(self) -> None:
+        """Muerte EFECTIVA del lanzador al llamar a ``close_game()`` (M-8).
+
+        El pedido de kill NO es la muerte: el runner re-verifica la terminalidad DESPUÉS. Si el doble
+        deja a MO2 vivo para siempre, el re-escaneo integral ve un lanzador que en la realidad ya
+        salió y declara ``incompleto`` en TODOS los cierres, convirtiendo un cierre demostrado en
+        ``indeterminado``. Sólo se retira el lanzador: el juego reparentado lo mata el kill directo
+        (D7b), que es justamente el camino que los tests de identidad ejercen.
+        """
+        self.vivos.difference_update(self.lanzadores)
 
 
 # ---------------------------------------------------------------------------
@@ -221,10 +236,15 @@ def config(entorno: tuple[pathlib.Path, pathlib.Path]) -> GrassCacheConfig:
         poll_interval_s=0.01,
         spawn_poll_interval_s=0.01,
         heartbeat_interval_s=60.0,
+        # Presupuesto de terminalidad en escala de test: el default de producción (10 s) no cabe en
+        # tests con `max_runtime_s` de décimas. Los casos que necesitan esperar lo suben explícito.
+        terminality_wait_s=0.2,
         # La cobertura USVFS no está demostrada: hasta P2, TODO run que escriba
         # el flag vacío necesita el reconocimiento explícito. Los tests que
         # verifican el HOLD lo apagan a propósito.
         ack_usvfs_no_verificado=True,
+        # F1: el fence es obligatorio; toda config de test tiene raíz de estado.
+        backup_root=game.parent / "estado_fence",
     )
 
 
@@ -272,7 +292,14 @@ def mo2(mundo: _MundoProcesos) -> AsyncMock:
         return {"pid": mo2_pid, "status": "launched", "profile": profile}
 
     controller.launch_game.side_effect = _launch
-    controller.close_game.return_value = {"status": "closed", "killed_processes": []}
+
+    async def _close() -> dict[str, Any]:
+        # `close_game()` no es un pedido inocuo: mata el árbol de MO2. El doble tiene que reflejar
+        # esa muerte EFECTIVA o el re-escaneo de I3 nunca puede demostrar la ausencia integral.
+        mundo.cerrar_lanzadores()
+        return {"status": "closed", "killed_processes": []}
+
+    controller.close_game.side_effect = _close
     return controller
 
 
@@ -281,8 +308,7 @@ def _runner(config: GrassCacheConfig, mo2: AsyncMock, **kwargs: Any) -> GrassCac
 
 
 async def _correr(runner: GrassCacheRunner, cancel: asyncio.Event | None = None) -> GrassCacheRunResult:
-    """Red de seguridad externa: ningún test puede colgar más de 10s."""
-    return await asyncio.wait_for(runner.run(cancel), timeout=10)
+    return await runner.run(cancel)
 
 
 def _escribir_cgid(grass_dir: pathlib.Path, nombre: str, datos: bytes = b"cgid") -> None:
@@ -468,9 +494,8 @@ async def test_no_spawn_tras_ciclo_exitoso_cuenta_como_crash_y_reintenta(
 async def test_mo2_muerto_el_fallback_por_nombre_encuentra_al_juego(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
-    # MO2 lanza y sale de inmediato (config común): el juego reparentado se
-    # encuentra vía process_iter + filtro por create_time (D1-C). D7b: en la
-    # cancelación, el kill directo del game_pid mata al juego huérfano.
+    # El fallback encuentra un candidato aunque ya no exista MO2. La ruta y
+    # el tiempo permiten vigilarlo, pero no demuestran quién lo lanzó.
     async def _launch(profile: str) -> dict[str, Any]:
         juego = _ProcFake(mundo, 2000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
         mundo.vivos.add(2000)
@@ -496,7 +521,8 @@ async def test_mo2_muerto_el_fallback_por_nombre_encuentra_al_juego(
 
     assert resultado.outcome == "cancelled"
     assert resultado.crash_count == 0, "la muerte de MO2 no es un crash del juego"
-    assert 2000 not in mundo.vivos, "D7b: el juego huérfano debe morir aunque close_game no lo alcance"
+    assert 2000 in mundo.vivos, "el fallback no autoriza terminar el candidato"
+    assert resultado.evidencia["terminalidad_integral"] is False
 
 
 async def test_fallback_ignora_skyrim_de_otra_instalacion(
@@ -684,9 +710,171 @@ async def test_flag_borrado_justo_antes_del_crash_no_relanza(
     resultado = await _correr(_runner(config, mo2))
 
     assert resultado.outcome == "completed"
-    assert resultado.success is True
+    # P1 (D1 del propietario): el caché de partida ya estaba y la corrida no escribió NADA, así que
+    # el flag ausente no alcanza para declarar éxito. Antes este assert decía `success is True`: era
+    # el falso éxito de F-02 congelado en un test.
+    assert resultado.success is False
+    assert resultado.verdict == "completed_unverified"
+    assert "archivos_heredados_sin_procedencia" in resultado.verdict_razones
+    assert resultado.certificado is False
     assert resultado.crash_count == 1
     assert mo2.launch_game.await_count == 1, "el flag ausente post-crash no debe relanzar"
+
+
+@pytest.mark.parametrize("lanzador", ["vivo", "desconocido", "muerto"])
+async def test_p1_spawn_sin_skyrim_exige_cierre_del_lanzador(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, lanzador: str
+) -> None:
+    config = dataclasses.replace(config, spawn_window_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.vivos.add(100)
+        mundo.lanzadores.add(100)
+        if lanzador == "desconocido":
+            raise OSError("MO2 no informó PID")
+        return {"pid": 100, "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    if lanzador != "muerto":
+        mo2.close_game.side_effect = None  # el pedido de cierre no cambia el conjunto de vivos
+    runner = _runner(config, mo2)
+
+    resultado = await _correr(runner)
+
+    assert resultado.outcome == "spawn_failed"
+    assert runner.terminalidad == ("sin_proceso" if lanzador == "muerto" else "indeterminado")
+    assert runner.terminalidad_integral is (lanzador == "muerto")
+
+
+@pytest.mark.parametrize("segundo_candidato", [False, True])
+async def test_p1_atribucion_tardia_reescanea_tras_la_muerte(
+    config: GrassCacheConfig,
+    mo2: AsyncMock,
+    mundo: _MundoProcesos,
+    monkeypatch: pytest.MonkeyPatch,
+    segundo_candidato: bool,
+) -> None:
+    config = dataclasses.replace(config, spawn_window_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.vivos.add(100)
+        return {"pid": 100, "profile": profile}
+
+    async def _close() -> None:
+        mundo.alta_juego(100, 1100)
+        if segundo_candidato:
+            mundo.alta_juego(100, 1101)
+        mundo.cerrar_lanzadores()
+
+    obtener_proceso = mundo.Process
+
+    def _proceso(pid: int) -> _ProcFake:
+        if pid == 1100:
+            mundo.vivos.discard(pid)  # muere después de enumerarlo y antes de verificarlo
+        return obtener_proceso(pid)
+
+    mo2.launch_game.side_effect = _launch
+    mo2.close_game.side_effect = _close
+    monkeypatch.setattr(mundo, "Process", _proceso)
+    runner = _runner(config, mo2)
+
+    await _correr(runner)
+
+    assert runner.terminalidad == ("vivo" if segundo_candidato else "terminado")
+    assert runner.terminalidad_integral is (not segundo_candidato)
+    assert (1101 in mundo.vivos) is segundo_candidato
+
+
+async def test_p1_skse_vivo_impide_declarar_ausencia_de_skyrim(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    config = dataclasses.replace(config, spawn_window_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100, nombre="skse64_loader.exe")
+        return {"pid": 100, "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2)
+    await _correr(runner)
+
+    assert 100 not in mundo.vivos and 1100 in mundo.vivos
+    assert runner.terminalidad == "indeterminado"
+    assert runner.terminalidad_integral is False
+
+
+async def test_p1_cancelacion_dura_drena_spawn_y_pide_cierre_del_lanzador(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    import contextlib
+
+    entra = asyncio.Event()
+    salir = asyncio.Event()
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.vivos.add(100)
+        mundo.lanzadores.add(100)
+        entra.set()
+        await salir.wait()
+        return {"pid": 100, "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2)
+    tarea = asyncio.create_task(runner.run())
+    try:
+        # Esta espera sólo acota la preparación real (incluido fsync en NTFS).
+        # El momento de cancelar sigue fijado por la barrera del spawn.
+        await asyncio.wait_for(entra.wait(), timeout=20)
+        tarea.cancel()
+        await asyncio.sleep(0)
+        assert not tarea.done()
+    finally:
+        salir.set()
+        if not tarea.done() and not tarea.cancelling():
+            tarea.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(tarea, timeout=10)
+
+    assert tarea.cancelled()
+    mo2.close_game.assert_awaited_once()
+    assert 100 not in mundo.vivos
+    assert runner.terminalidad_integral is True
+
+
+@pytest.mark.parametrize("corte", ["timeout", "cancelled"])
+async def test_p1_corte_entre_intentos_conserva_spawn_sin_atribuir(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, corte: str
+) -> None:
+    cancel = asyncio.Event()
+    llamadas = itertools.count()
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        if next(llamadas) == 0:
+            _juego_escribe_cgid(config, "celda_0.cgid")
+            mundo.alta_juego(100, 1100, vidas=1)
+            return {"pid": 100, "profile": profile}
+        mundo.vivos.add(200)
+        raise OSError("segundo lanzador sin PID devuelto")
+
+    async def _progreso(info: GrassCacheProgress) -> None:
+        if info.phase == "relaunching" and info.crash_count == 2:
+            if corte == "timeout":
+                runner._start_mono = time.monotonic() - config.max_runtime_s - 1
+            else:
+                cancel.set()
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2, on_progress=_progreso)
+
+    resultado = await _correr(runner, cancel)
+
+    assert resultado.outcome == corte
+    assert mo2.launch_game.await_count == 2
+    assert 200 in mundo.vivos
+    assert runner._intento_actual == 1
+    assert runner.lanzamiento == "solicitado_sin_atribucion"
+    assert runner.terminalidad == "indeterminado"
+    assert runner.terminalidad_integral is False
 
 
 async def test_flag_borrado_en_el_ciclo_del_stall_gana_el_exito(
@@ -716,13 +904,11 @@ async def test_flag_borrado_en_el_ciclo_del_stall_gana_el_exito(
     assert resultado.stalled is False
 
 
-async def test_salida_exitosa_en_spawn_window_mata_al_juego_reparentado(
+async def test_salida_en_spawn_window_con_candidato_reparentado_preserva_el_proceso(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
-    # Auditoría adversarial #287 (D7b): si NGIO borra el flag durante la
-    # ventana de spawn ANTES de que el juego fuera atribuido, la salida de
-    # éxito hace una última búsqueda y mata al juego reparentado — sin ella
-    # quedaría un SkyrimSE huérfano corriendo en modo normal.
+    # La búsqueda posterior a un flag consumido puede descubrir un proceso
+    # ajeno de la misma instalación. El resultado conserva esa incertidumbre.
     async def _launch(profile: str) -> dict[str, Any]:
         juego = _ProcFake(mundo, 5000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
         mundo.vivos.add(5000)
@@ -736,8 +922,9 @@ async def test_salida_exitosa_en_spawn_window_mata_al_juego_reparentado(
     resultado = await _correr(_runner(config, mo2))
 
     assert resultado.outcome == "completed"
-    assert resultado.success is True
-    assert 5000 not in mundo.vivos, "la última atribución debe matar al juego reparentado"
+    assert resultado.success is False
+    assert resultado.evidencia["terminalidad_integral"] is False
+    assert 5000 in mundo.vivos
 
 
 async def test_pid_reusado_por_otro_proceso_no_se_mata(
@@ -749,13 +936,10 @@ async def test_pid_reusado_por_otro_proceso_no_se_mata(
     # NO se mata — cerrar un Steam/Discord/otro Skyrim ajeno sería el bug.
     otra_instalacion = tmp_path / "steam"
     otra_instalacion.mkdir()
-    # El pid 7000 se atribuye como el juego (exe bajo game_path)...
-    juego = _ProcFake(mundo, 7000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
-    mundo.vivos.add(7000)
-    mundo.globales.append(juego)
 
     async def _launch(profile: str) -> dict[str, Any]:
-        return {"pid": 999, "status": "launched", "profile": profile}  # MO2 ya muerto
+        mundo.alta_juego(999, 7000)
+        return {"pid": 999, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
 
@@ -788,12 +972,9 @@ async def test_pid_reusado_por_el_mismo_juego_relanzado_no_se_mata(
     # SkyrimSE.exe de la MISMA instalación (el usuario relanza el juego a mano
     # entre la atribución y el kill) pasaría ese chequeo igual. Debe comparar
     # también create_time contra el capturado al atribuir.
-    juego = _ProcFake(mundo, 8000, "SkyrimSE.exe", time.time(), exe=str(config.game_path / "SkyrimSE.exe"))
-    mundo.vivos.add(8000)
-    mundo.globales.append(juego)
-
     async def _launch(profile: str) -> dict[str, Any]:
-        return {"pid": 999, "status": "launched", "profile": profile}  # MO2 ya muerto
+        mundo.alta_juego(999, 8000)
+        return {"pid": 999, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
 
@@ -834,9 +1015,14 @@ async def test_permission_error_de_launch_es_spawn_failed_y_file_not_found_propa
     assert resultado.outcome == "spawn_failed"
     assert not (cfg.game_path / "PrecacheGrass.txt").exists()
 
+    # I5/I8: el runner NO libera el fence (la autoridad es del servicio). Un segundo runner
+    # independiente sobre el MISMO estado encontraría el marcador del primero y se bloquearía
+    # ANTES de llamar a launch_game. Se aísla la raíz de estado: lo que este caso verifica es la
+    # propagación de FileNotFoundError, no la exclusión entre dos rituales.
+    cfg_segundo = dataclasses.replace(cfg, backup_root=cfg.game_path.parent / "estado_segundo")
     mo2.launch_game.side_effect = FileNotFoundError("MO2 executable not found")
     with pytest.raises(FileNotFoundError):
-        await _correr(_runner(cfg, mo2))
+        await _correr(_runner(cfg_segundo, mo2))
 
 
 async def test_exe_ilegible_no_se_adopta_fail_closed(
@@ -1137,7 +1323,9 @@ async def test_rebuild_sin_raiz_de_respaldo_no_destruye(config: GrassCacheConfig
     # respaldo no se habilita una operación destructiva.
     _escribir_cgid(config.overwrite_grass_dir, "previo.cgid", datos=b"prec")
     # El ack de USVFS ya está dado: lo que falta es dónde dejar el respaldo.
-    cfg = dataclasses.replace(config, mode="rebuild", rebuild_approval="REBUILD", ack_usvfs_no_verificado=True)
+    cfg = dataclasses.replace(
+        config, mode="rebuild", rebuild_approval="REBUILD", ack_usvfs_no_verificado=True, backup_root=None
+    )
 
     with pytest.raises(GrassCacheSafetyError) as excinfo:
         await _correr(_runner(cfg, mo2))
@@ -1224,12 +1412,15 @@ async def test_resume_restaura_el_progreso_archivado(
     async def _launch(profile: str) -> dict[str, Any]:
         visto.append(flag.read_text(encoding="utf-8"))
         mundo.alta_juego(100, 1100)
+        # El deadline pertenece a la corrida, no al costo de persistir el fence en este host.
+        runner._start_mono = time.monotonic() - cfg.max_runtime_s - 1.0
         return {"pid": 100, "status": "launched", "profile": profile}
 
     mo2.launch_game.side_effect = _launch
-    cfg = dataclasses.replace(config, mode="resume", backup_root=estado, max_runtime_s=0.3)
+    cfg = dataclasses.replace(config, mode="resume", backup_root=estado)
+    runner = _runner(cfg, mo2)
 
-    resultado = await _correr(_runner(cfg, mo2))
+    resultado = await _correr(runner)
 
     assert resultado.outcome == "timeout"
     assert visto and visto[0] == progreso, "NGIO debe ver el progreso restaurado, no un flag vacío"
@@ -1479,9 +1670,8 @@ async def test_la_cancelacion_publica_la_limpieza_fallida(
     # medias. `_run_interno` propaga CancelledError, así que sin publicar ANTES de
     # propagar, el `unlink` fallido no llega a ningún lado: el flag queda en disco
     # y nadie lo dice.
-    import threading
-
-    en_escritura = threading.Event()
+    loop = asyncio.get_running_loop()
+    en_escritura = asyncio.Event()
     liberar = threading.Event()
 
     def _aplicar_lento(
@@ -1490,8 +1680,8 @@ async def test_la_cancelacion_publica_la_limpieza_fallida(
         estado = estado if estado is not None else EstadoAplicacion()
         flag_path.write_bytes(plan.contenido)
         estado.escrito = True
-        en_escritura.set()
-        liberar.wait(timeout=10)
+        loop.call_soon_threadsafe(en_escritura.set)
+        liberar.wait()
         estado.verificado = True
         return estado
 
@@ -1501,15 +1691,19 @@ async def test_la_cancelacion_publica_la_limpieza_fallida(
     monkeypatch.setattr(gcr_mod, "aplicar_plan", _aplicar_lento)
     monkeypatch.setattr(gcr_mod, "neutralizar_flag", _neutralizar_falla)
     caplog.set_level("WARNING", logger=gcr_mod.__name__)
-    tarea = asyncio.ensure_future(_correr(_runner(config, mo2)))
-
-    assert await asyncio.to_thread(en_escritura.wait, 5.0), "la escritura no llegó a empezar"
-    tarea.cancel()
-    await asyncio.sleep(0)
-    liberar.set()
+    tarea = asyncio.create_task(_correr(_runner(config, mo2)))
+    aviso = asyncio.create_task(en_escritura.wait())
+    try:
+        terminadas, _ = await asyncio.wait((aviso, tarea), return_when=asyncio.FIRST_COMPLETED)
+        assert aviso in terminadas, "el runner salió antes de empezar la escritura"
+        assert tarea.cancel(), "la cancelación debe llegar durante la escritura"
+    finally:
+        liberar.set()
+        aviso.cancel()
+        await asyncio.gather(aviso, return_exceptions=True)
 
     with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(tarea, timeout=10)
+        await tarea
 
     avisos = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     # El hecho tiene que quedar publicado ANTES de propagar; da igual cuál de los
@@ -2345,3 +2539,1023 @@ async def test_un_flag_alternativo_residual_invalida_la_limpieza_completa(
     assert "ALTERNATIVO" in resultado.message
     assert resultado.cgid_count == 1
     assert (config.game_path / "PrecacheGrass.txt.txt").exists()
+
+
+# ---------------------------------------------------------------------------
+# P1 · veredicto por evidencia (F-02/F-12) y watchdog de progreso (F-05)
+# ---------------------------------------------------------------------------
+
+
+async def test_p1_rebuild_sin_regeneracion_no_declara_exito(
+    config_rebuild: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """F-02: el caché ya estaba y la corrida no escribió nada; el flag ausente no certifica."""
+    config = config_rebuild
+    _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+
+    def _al_chequear(pid: int) -> None:
+        if pid not in mundo.vivos or mundo.vidas.get(pid) == 0:
+            (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    mundo.al_chequear_pid = _al_chequear
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "completed"
+    assert resultado.verdict == "completed_unverified"
+    assert resultado.certificado is False
+    assert resultado.success is False
+    assert resultado.alcance_certificado == "ninguno"
+    assert "archivos_heredados_sin_procedencia" in resultado.verdict_razones
+    assert resultado.evidencia["archivos_heredados"] == 1
+    assert resultado.evidencia["archivos_nuevos"] == 0
+    assert resultado.evidencia["completitud_de_celdas"] == "no_verificada"
+
+
+async def test_p1_fail_nuevo_de_la_corrida_impide_certificar(
+    config_rebuild: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """C4: un `.fail` que escribe ESTA corrida es una celda que no completó."""
+    config = config_rebuild
+
+    def _al_chequear(pid: int) -> None:
+        if pid not in mundo.vivos or mundo.vidas.get(pid) == 0:
+            (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0002y0000.cgid")
+        (config.overwrite_grass_dir / "Tamrielx0003y0000.fail").write_bytes(b"1\n")
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    mundo.al_chequear_pid = _al_chequear
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "completed_unverified"
+    assert resultado.certificado is False
+    # El trabajo ocurrió (la corrida escribió un .cgid): eso sostiene el éxito operacional...
+    assert resultado.success is True
+    # ...pero el fallo de celda impide certificar.
+    assert "fallos_de_celda_atribuibles" in resultado.verdict_razones
+    assert resultado.evidencia["fallos_de_celda_atribuibles"] == 1
+
+
+async def test_p1_fail_historico_no_se_atribuye_pero_tampoco_certifica(
+    config_rebuild: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """C4: un `.fail` con el MISMO contador no es de esta corrida, pero el caché tiene un hueco."""
+    config = config_rebuild
+    grass = config.overwrite_grass_dir
+    _escribir_cgid(grass, "Tamrielx0000y0000.cgid")
+    (grass / "Tamrielx0001y0000.fail").write_bytes(b"2\n")
+
+    def _al_chequear(pid: int) -> None:
+        if pid not in mundo.vivos or mundo.vidas.get(pid) == 0:
+            (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    mundo.al_chequear_pid = _al_chequear
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "completed_unverified"
+    assert resultado.evidencia["fallos_de_celda_historicos"] == 1
+    assert resultado.evidencia["fallos_de_celda_atribuibles"] == 0
+    assert (grass / "Tamrielx0001y0000.fail").read_bytes() == b"2\n"
+
+
+async def test_p1_new_certifica_con_evidencia_y_alcance_de_corrida_completa(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """Contraprueba: con evidencia completa el veredicto SÍ certifica (no es un «no» permanente)."""
+    config = dataclasses.replace(config, worldspaces=("Tamriel", "DLC2SolstheimWorld"))
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+        _escribir_cgid(config.overwrite_grass_dir, "DLC2SolstheimWorldx0000y0000.cgid")
+        (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "completed_verified"
+    assert resultado.certificado is True
+    assert resultado.success is True
+    assert resultado.alcance_certificado == "corrida_completa"
+    assert resultado.verdict_razones == ()
+    assert resultado.evidencia["worldspaces_solicitados"] == ["Tamriel", "DLC2SolstheimWorld"]
+    assert resultado.evidencia["worldspaces_con_artefactos"] == ["DLC2SolstheimWorld", "Tamriel"]
+    assert resultado.evidencia["cobertura_usvfs"] == "no_verificada"
+    assert resultado.evidencia["completitud_de_celdas"] == "no_verificada"
+
+
+async def test_p1_worldspace_pedido_sin_artefactos_no_certifica(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    config = dataclasses.replace(config, worldspaces=("Tamriel", "DLC2SolstheimWorld"))
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+        (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "completed_unverified"
+    assert "worldspaces_sin_artefactos" in resultado.verdict_razones
+
+
+async def test_p1_limpieza_incompleta_degrada_el_veredicto_en_run(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RD-11: el veredicto se cierra DESPUÉS de neutralizar; el provisional no se publica."""
+    config = dataclasses.replace(config, mode="new")
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+        (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+
+    def _neutralizar_falla(**_kwargs: Any) -> NeutralizacionFlag:
+        return NeutralizacionFlag(borrado=False, archivado=False, errores=("disco bloqueado",))
+
+    monkeypatch.setattr(gcr_mod, "neutralizar_flag", _neutralizar_falla)
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "completed_unverified"
+    assert resultado.certificado is False
+    assert resultado.success is False
+    assert "limpieza_incompleta" in resultado.verdict_razones
+    assert resultado.flag_residual is True
+
+
+async def test_p1_watchdog_corta_un_pid_vivo_sin_progreso_antes_del_deadline(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """F-05: el freeze con PID vivo se detecta por progreso, no por el deadline de 12 h."""
+    config = dataclasses.replace(
+        config,
+        max_runtime_s=5.0,
+        poll_interval_s=0.01,
+        progress_poll_interval_s=0.05,
+        stall_progress_s=0.2,
+        stall_grace_s=0.0,
+    )
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "stalled"
+    assert resultado.stalled is True
+    assert resultado.certificado is False
+    assert resultado.elapsed_s < config.max_runtime_s, "el watchdog tiene que cortar antes del deadline"
+    assert resultado.evidencia["progreso_detenido_s"] is not None
+    assert mo2.launch_game.await_count == 1, "un freeze no se relanza"
+
+
+async def test_p1_watchdog_no_corta_si_hay_progreso_legitimo(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    config = dataclasses.replace(
+        config,
+        max_runtime_s=0.6,
+        poll_interval_s=0.01,
+        progress_poll_interval_s=0.05,
+        stall_progress_s=0.2,
+        stall_grace_s=0.0,
+    )
+    llamada = itertools.count()
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    def _avanzar(pid: int) -> None:
+        if pid != 1100:
+            return
+        n = next(llamada)
+        if n < 8:
+            _escribir_cgid(config.overwrite_grass_dir, f"celda_{n}.cgid")
+
+    mo2.launch_game.side_effect = _launch
+    mundo.al_chequear_pid = _avanzar
+
+    resultado = await _correr(_runner(config, mo2))
+
+    # El progreso observado NO se reporta como stall: el run llega al deadline o termina.
+    assert resultado.outcome != "stalled" or resultado.evidencia["progreso_observado"] is True
+
+
+async def test_p1_gracia_de_arranque_lento_no_corta_antes_de_tiempo(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    config = dataclasses.replace(
+        config,
+        max_runtime_s=0.4,
+        poll_interval_s=0.01,
+        progress_poll_interval_s=0.05,
+        stall_progress_s=0.1,
+        stall_grace_s=60.0,  # nunca se sale de la gracia en este test
+    )
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "timeout"
+    assert resultado.stalled is False
+
+
+async def test_p1_terminalidad_no_verificable_declara_unknown(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R14: si no se puede demostrar que el proceso terminó, no se certifica nada."""
+    config = dataclasses.replace(config, terminality_wait_s=0.05)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+        (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+        mundo.alta_juego(100, 1100)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: "vivo")
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "unknown"
+    assert resultado.certificado is False
+    assert resultado.success is False
+    assert "terminalidad_no_verificada" in resultado.verdict_razones
+    assert resultado.evidencia["terminalidad"] == "vivo"
+
+
+async def test_p1_terminalidad_espera_y_no_degrada_un_run_bueno(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RD-10: la muerte real del proceso tarda; la espera acotada evita un `unknown` por latencia."""
+    config = dataclasses.replace(config, terminality_wait_s=1.0)
+    estados = iter(["vivo", "vivo", "terminado"])
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+        (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: next(estados))
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "completed_verified"
+    assert resultado.evidencia["terminalidad"] == "terminado"
+
+
+# ---------------------------------------------------------------------------
+# Revisión independiente (ronda consolidada): H1, H2/H5, H3, H4, H7
+# ---------------------------------------------------------------------------
+
+
+class _RelojFalso:
+    """Reloj controlado para el watchdog: `time.monotonic()` lo maneja el test."""
+
+    def __init__(self, ahora: float = 0.0) -> None:
+        self.ahora = ahora
+
+    def monotonic(self) -> float:
+        return self.ahora
+
+    def time(self) -> float:
+        return 1_700_000_000.0 + self.ahora
+
+
+def test_h1_inventario_cuenta_los_fail_no_evaluables(config: GrassCacheConfig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """H1 (unitario): el inventario de egreso NO convierte un `.fail` ilegible en «no hay fallos».
+
+    Sin esta aserción la defensa de conteo de la política enmascara la supresión en el runner: el
+    veredicto sale bien por el conteo, pero la evidencia miente sobre cuántos fallos se evaluaron.
+    """
+    grass = config.overwrite_grass_dir
+    _escribir_cgid(grass, "Tamrielx0000y0000.cgid")
+    (grass / "Tamrielx0001y0000.fail").write_bytes(b"1\n")
+    original = pathlib.Path.read_bytes
+
+    def _read_bytes_falla(self: pathlib.Path) -> bytes:
+        if self.suffix.lower() == ".fail":
+            raise PermissionError(13, "acceso denegado", str(self))
+        return original(self)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _read_bytes_falla)
+    runner = _runner(config, AsyncMock())
+
+    inventario, fallos, _ws, _heredados, _nuevos, no_evaluables = runner._inventario_de_egreso_sync()
+
+    assert inventario.fail_count == 1, "el `.fail` existe y se cuenta"
+    assert fallos == {}, "no se inventa contenido que no se pudo leer"
+    assert no_evaluables == 1, "el fallo de lectura se declara como NO EVALUABLE, no como ausencia"
+
+
+async def test_h1_fail_ilegible_no_certifica(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H1: un `.fail` que existe pero no se puede leer NO puede desaparecer del inventario."""
+    config = dataclasses.replace(config, mode="rebuild", rebuild_approval="REBUILD", ack_usvfs_no_verificado=True)
+    config = dataclasses.replace(config, backup_root=config.overwrite_grass_dir.parent / "estado")
+    grass = config.overwrite_grass_dir
+
+    def _al_chequear(pid: int) -> None:
+        if pid not in mundo.vivos or mundo.vidas.get(pid) == 0:
+            (config.game_path / "PrecacheGrass.txt").unlink(missing_ok=True)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(grass, "Tamrielx0000y0000.cgid")
+        (grass / "Tamrielx0001y0000.fail").write_bytes(b"2\n")
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    original = pathlib.Path.read_bytes
+
+    def _read_bytes_falla(self: pathlib.Path) -> bytes:
+        if self.suffix.lower() == ".fail":
+            raise PermissionError(13, "acceso denegado", str(self))
+        return original(self)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _read_bytes_falla)
+    mo2.launch_game.side_effect = _launch
+    mundo.al_chequear_pid = _al_chequear
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.certificado is False, "un .fail ilegible no puede certificar el caché"
+    assert resultado.verdict != "completed_verified"
+    assert "fallos_de_celda_no_evaluables" in resultado.verdict_razones
+    assert resultado.evidencia["fallos_de_celda_no_evaluables"] >= 1
+
+
+async def test_h3_progreso_durante_la_gracia_se_registra(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H3: la gracia suspende la DECISIÓN de stall, no el registro de progreso."""
+    from types import SimpleNamespace
+
+    config = dataclasses.replace(
+        config,
+        poll_interval_s=0.01,
+        progress_poll_interval_s=0.02,
+        stall_progress_s=0.4,
+        stall_grace_s=60.0,  # toda la corrida cae dentro de la gracia
+    )
+    llamada = itertools.count()
+    reloj = _RelojFalso()
+    monkeypatch.setattr(
+        gcr_mod, "time", SimpleNamespace(monotonic=reloj.monotonic, time=time.time, strftime=time.strftime)
+    )
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    def _avanzar(pid: int) -> None:
+        if pid != 1100:
+            return
+        n = next(llamada)
+        reloj.ahora += 0.1
+        if n == 12:
+            # El deadline lógico llega tras el muestreo, independientemente del costo de preparar el fence.
+            runner._start_mono = reloj.monotonic() - config.max_runtime_s - 1.0
+
+    mo2.launch_game.side_effect = _launch
+    mundo.al_chequear_pid = _avanzar
+    runner = _runner(config, mo2)
+    muestrear = runner._muestrear_progreso
+
+    async def _muestrear_con_avance(*, linea_base: bool) -> None:
+        if not linea_base:
+            # Simula la escritura de NGIO entre dos muestras reales del watchdog.
+            _escribir_cgid(config.overwrite_grass_dir, "celda_0.cgid")
+        await muestrear(linea_base=linea_base)
+
+    monkeypatch.setattr(runner, "_muestrear_progreso", _muestrear_con_avance)
+
+    resultado = await _correr(runner)
+
+    assert resultado.outcome == "timeout", "la gracia impide cortar por stall"
+    assert resultado.evidencia["progreso_observado"] is True
+
+
+async def test_h2_cancelacion_con_juego_no_verificable_es_unknown(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H2/H5: cancelar y pedir el kill no prueba que el proceso murió."""
+    config = dataclasses.replace(config, terminality_wait_s=0.05)
+    cancel = asyncio.Event()
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        mundo.alta_juego(100, 1100)
+        cancel.set()
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: "vivo")
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+
+    resultado = await _correr(_runner(config, mo2), cancel)
+
+    assert resultado.outcome == "cancelled"
+    assert resultado.verdict == "unknown"
+    assert resultado.certificado is False
+    assert "terminalidad_no_verificada" in resultado.verdict_razones
+
+
+async def test_h2_disco_lleno_con_juego_no_verificable_es_unknown(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H2/H5: el corte por disco tambien tiene que verificar terminalidad."""
+    config = dataclasses.replace(config, terminality_wait_s=0.05)
+    llamadas = itertools.count()
+
+    monkeypatch.setattr(
+        "sky_claw.local.tools.grass_cache_runner.shutil.disk_usage",
+        lambda _p: _USO_DISCO(total=100 * _GIB, used=100 * _GIB, free=(100 * _GIB if next(llamadas) == 0 else 0)),
+    )
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: "vivo")
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "disk_full"
+    assert resultado.verdict == "unknown"
+    assert "terminalidad_no_verificada" in resultado.verdict_razones
+
+
+async def test_h2_sin_intento_de_spawn_no_declara_terminado(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """H2/H5: «no lancé» no es «el proceso terminó»: son estados distintos y se distinguen."""
+    cancel = asyncio.Event()
+    cancel.set()
+
+    resultado = await _correr(_runner(config, mo2), cancel)
+
+    assert resultado.outcome == "cancelled"
+    assert resultado.evidencia["lanzamiento"] == "no_intentado"
+    assert resultado.evidencia["terminalidad"] == "sin_proceso"
+    assert resultado.evidencia["terminalidad_verificada"] is True
+    mo2.launch_game.assert_not_awaited()
+
+
+async def test_h2_spawn_fallido_no_es_unknown(config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos) -> None:
+    """H2/H5: si el lanzamiento no se efectivizó (nunca hubo proceso), es failed, no unknown."""
+    config = dataclasses.replace(config, spawn_window_s=0.05)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        # MO2 "lanza" pero el juego no aparece en la ventana de spawn.
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "spawn_failed"
+    assert resultado.verdict == "failed"
+    # H2/H5: la ausencia se DEMOSTRÓ (búsqueda exhaustiva sin proceso nacido en la ventana del
+    # intento), así que el estado es `sin_proceso`, no «terminado por no haberlo encontrado».
+    assert resultado.evidencia["terminalidad"] == "sin_proceso"
+    assert resultado.evidencia["lanzamiento"] == "rechazado"
+
+
+# ---------------------------------------------------------------------------
+# H7: watchdog determinista (reloj controlado)
+# ---------------------------------------------------------------------------
+
+
+async def test_h7_no_corta_antes_del_umbral_desde_el_ultimo_avance(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reloj = _RelojFalso()
+    config = dataclasses.replace(config, stall_progress_s=600.0, stall_grace_s=0.0, progress_poll_interval_s=1.0)
+    muestras = iter([(1, 0, 0, 10), (1, 0, 0, 10), (1, 0, 0, 10)])
+    monkeypatch.setattr(gcr_mod, "time", reloj)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_muestra_de_progreso_sync", lambda self: next(muestras))
+    runner = _runner(config, mo2)
+    pid = gcr_mod._GamePid(pid=1100, create_time=None)
+
+    # t=0 baseline; t=300 sin avance; t=599 sin avance → NO corta.
+    for ahora in (0.0, 300.0, 599.0):
+        reloj.ahora = ahora
+        assert await runner._vigilar_progreso(pid, asyncio.Event(), 0, t_spawn_mono=0.0) is None
+
+
+async def test_h7_avance_reinicia_el_presupuesto(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reloj = _RelojFalso()
+    config = dataclasses.replace(config, stall_progress_s=600.0, stall_grace_s=0.0, progress_poll_interval_s=1.0)
+    muestras = iter([(1, 0, 0, 10), (1, 0, 0, 10), (2, 0, 0, 20), (2, 0, 0, 20)])
+    monkeypatch.setattr(gcr_mod, "time", reloj)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_muestra_de_progreso_sync", lambda self: next(muestras))
+    runner = _runner(config, mo2)
+    pid = gcr_mod._GamePid(pid=1100, create_time=None)
+
+    cortes = []
+    for ahora in (0.0, 500.0, 700.0, 1200.0):
+        reloj.ahora = ahora
+        cortes.append(await runner._vigilar_progreso(pid, asyncio.Event(), 0, t_spawn_mono=0.0))
+
+    # t=500 sin avance; t=700 HAY avance → el presupuesto arranca de nuevo; t=1200 son 500 s → no corta.
+    assert all(corte is None for corte in cortes)
+
+
+async def test_h7_corta_despues_del_umbral_sin_avance(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reloj = _RelojFalso()
+    config = dataclasses.replace(config, stall_progress_s=600.0, stall_grace_s=0.0, progress_poll_interval_s=1.0)
+    muestras = iter([(1, 0, 0, 10)] * 3)
+    monkeypatch.setattr(gcr_mod, "time", reloj)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_muestra_de_progreso_sync", lambda self: next(muestras))
+    runner = _runner(config, mo2)
+    pid = gcr_mod._GamePid(pid=1100, create_time=None)
+
+    reloj.ahora = 0.0
+    assert await runner._vigilar_progreso(pid, asyncio.Event(), 0, t_spawn_mono=0.0) is None
+    reloj.ahora = 601.0
+    corte = await runner._vigilar_progreso(pid, asyncio.Event(), 0, t_spawn_mono=0.0)
+
+    assert corte is not None
+    assert corte.outcome == "stalled"
+    assert corte.evidencia["progreso_detenido_s"] >= 600.0
+
+
+async def test_h4_baseline_ilegible_aborta_antes_del_spawn(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H4: si no se puede inventariar el estado inicial, no se lanza y no se certifica.
+
+    P0 ya falla cerrado cuando `overwrite/Grass` es ilegible de entrada (`inventariar_cache` levanta
+    `cache_ilegible`). El hueco era la captura de baseline del runner, que absorbía el error y lo
+    convertía en «caché vacío»: todo lo heredado pasaba a contar como nuevo.
+    """
+
+    def _baseline_falla(self: Any) -> Any:
+        raise PermissionError(13, "acceso denegado", str(self._config.overwrite_grass_dir))
+
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_capturar_baseline_sync", _baseline_falla)
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert mo2.launch_game.await_count == 0, "sin baseline verificable no se lanza el juego"
+    assert resultado.certificado is False
+    assert resultado.success is False
+    assert resultado.verdict == "unknown"
+    assert "baseline_ilegible" in resultado.verdict_razones
+    # Se aborta antes del punto sin retorno: el flag no se escribió.
+    assert not (config.game_path / "PrecacheGrass.txt").exists()
+
+
+def test_h4_capturar_baseline_no_silencia_un_error_de_listado(
+    config: GrassCacheConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H4 (unitario): un error de listado NO puede degradar a baseline vacío."""
+
+    def _iterdir_falla(self: pathlib.Path) -> Any:
+        raise PermissionError(13, "acceso denegado", str(self))
+
+    monkeypatch.setattr(pathlib.Path, "iterdir", _iterdir_falla)
+    runner = _runner(config, AsyncMock())
+
+    with pytest.raises(PermissionError):
+        runner._capturar_baseline_sync()
+
+
+async def test_h2_corte_por_progreso_perdido_con_juego_no_verificable_es_unknown(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H2/H5: el corte de contrato también tiene que verificar terminalidad."""
+    config = dataclasses.replace(config, terminality_wait_s=0.05)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "celda_0.cgid")
+        (config.game_path / "PrecacheGrass.txt").write_bytes(b"")  # flag sin progreso
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: "vivo")
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+    mo2.launch_game.side_effect = _launch
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "flag_sin_progreso"
+    assert resultado.verdict == "unknown"
+    assert "terminalidad_no_verificada" in resultado.verdict_razones
+
+
+async def test_h2_no_relanza_si_el_intento_anterior_no_tiene_terminalidad(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H2/H5: con estado previo vivo o indeterminado NO se autoriza otro lanzamiento."""
+    config = dataclasses.replace(config, terminality_wait_s=0.05, max_restarts=2, relaunch_delay_s=0.01)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        # El juego nace, escribe su celda y muere: el ciclo pide un relanzamiento.
+        _juego_escribe_cgid(config, "celda_0.cgid")
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    # El proceso queda vivo tras el crash: el PRIMER cierre ya no puede demostrar muerte.
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: "vivo")
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome in {"terminalidad_indeterminada", "flag_sin_progreso"}
+    if resultado.outcome == "terminalidad_indeterminada":
+        assert mo2.launch_game.await_count == 1, "no puede haber un segundo lanzamiento"
+    assert resultado.verdict == "unknown"
+    assert resultado.certificado is False
+
+
+async def test_h2_terminalidad_no_verificada_no_archiva_el_progreso(
+    config: GrassCacheConfig,
+    mo2: AsyncMock,
+    mundo: _MundoProcesos,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    """H2/H5: un caché que puede seguir escribiéndose NO se archiva como evidencia estable."""
+    estado = tmp_path / "estado_h2"
+    config = dataclasses.replace(config, terminality_wait_s=0.05, backup_root=estado)
+    archivos: list[str] = []
+
+    def _archivar_registra(*args: Any, **kwargs: Any) -> None:
+        archivos.append("archivado")
+
+    import sky_claw.local.tools.grass_cache_safety as gcs_mod
+
+    monkeypatch.setattr(gcs_mod, "archivar_progreso", _archivar_registra)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_clasificar_terminalidad", lambda self, gp: "vivo")
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _escribir_cgid(config.overwrite_grass_dir, "Tamrielx0000y0000.cgid")
+        with (config.game_path / "PrecacheGrass.txt").open("ab") as fh:
+            fh.write(b"cell_Tamriel_0_0\n")
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.verdict == "unknown"
+    assert archivos == [], "no se archiva progreso de un caché que puede estar en curso"
+    assert resultado.evidencia.get("archivado_omitido") is True
+    # El flag SÍ se neutraliza: dejarlo mete al juego del usuario en modo precache.
+    assert not (config.game_path / "PrecacheGrass.txt").exists()
+
+
+async def test_hc_cache_parcial_de_dgid_y_fail_no_es_vacio(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """H-C: un caché parcial compuesto por `.dgid`/`.fail` no puede reportarse como vacío."""
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        (config.overwrite_grass_dir).mkdir(parents=True, exist_ok=True)
+        (config.overwrite_grass_dir / "Tamrielx0000y0000.dgid").write_bytes(b"dgid")
+        (config.overwrite_grass_dir / "Tamrielx0001y0000.fail").write_bytes(b"1\n")
+        mundo.alta_juego(100, 1100)
+        runner._start_mono = time.monotonic() - config.max_runtime_s - 1.0
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    runner = _runner(config, mo2)
+
+    resultado = await _correr(runner)
+
+    assert resultado.outcome == "timeout"
+    assert resultado.verdict == "partial", "hay artefactos conservados: no es un caché vacío"
+    assert resultado.evidencia["inventario_final"]["archivos"] == 2
+    assert resultado.evidencia["inventario_final"]["dgid_count"] == 1
+    assert resultado.evidencia["inventario_final"]["fail_count"] == 1
+
+
+async def test_b1_excepcion_usa_el_intento_actual_y_no_un_pid_anterior(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """B1: si el intento actual no atribuyó, un PID del intento anterior NO prueba su terminalidad."""
+    config = dataclasses.replace(config, max_restarts=2, relaunch_delay_s=0.01, terminality_wait_s=0.05)
+    llamadas = itertools.count()
+    runner = _runner(config, mo2)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        n = next(llamadas)
+        if n == 0:
+            _juego_escribe_cgid(config, "celda_0.cgid")
+            mundo.alta_juego(100, 1100, vidas=1)
+            return {"pid": 100, "status": "launched", "profile": profile}
+        raise RuntimeError("el lanzamiento explotó")
+
+    mo2.launch_game.side_effect = _launch
+
+    with pytest.raises(RuntimeError, match="explotó"):
+        await _correr(runner)
+
+    # El intento 1 pidió spawn y no atribuyó: el PID del intento 0 (muerto) no prueba nada.
+    assert runner.terminalidad == "indeterminado"
+    assert runner.lanzamiento == "solicitado_sin_atribucion"
+
+
+async def test_b2_candidato_ilegible_no_es_ausencia(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B2: AccessDenied sobre un candidato relevante deja la evidencia INCOMPLETA."""
+
+    class _ProcIlegible:
+        pid = 4242
+
+        def name(self) -> str:
+            raise psutil_real.AccessDenied(4242)
+
+        def create_time(self) -> float:
+            return time.time()
+
+        def exe(self) -> str | None:
+            return None
+
+    class _MundoIlegible(_MundoProcesos):
+        def process_iter(self, attrs: Any = None) -> Any:
+            return iter([_ProcIlegible()])
+
+    ilegible = _MundoIlegible()
+    monkeypatch.setattr(gcr_mod, "psutil", ilegible)
+    runner = _runner(config, mo2)
+    runner._spawn_solicitado[0] = True
+    runner._epoch_del_intento[0] = 0.0
+
+    estado, encontrado = runner._buscar_proceso_del_intento(0)
+
+    assert (estado, encontrado) == ("incompleto", None)
+
+
+async def test_b5_directorio_con_nombre_de_artefacto_no_es_cache(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """B5: un directorio con nombre `.cgid` no cuenta como artefacto."""
+    grass = config.overwrite_grass_dir
+    (grass / "Tamrielx0000y0000.cgid").mkdir(parents=True)
+    runner = _runner(config, mo2)
+
+    conteo = runner._conteo_rapido_sync()
+
+    assert conteo.cgid_count == 0
+    assert conteo.archivos == 0
+
+
+async def test_b3_archivar_false_declara_perdida_sin_copia_predecible(
+    config: GrassCacheConfig, tmp_path: pathlib.Path
+) -> None:
+    """B3+F4: sin archivado se declara la pérdida; no se escribe una copia de diagnóstico predecible."""
+    from sky_claw.local.tools.grass_cache_safety import neutralizar_flag
+
+    flag = config.game_path / "PrecacheGrass.txt"
+    flag.write_bytes(b"cell_Tamriel_0_0\n")
+    estado = tmp_path / "estado_b3"
+
+    resultado = neutralizar_flag(
+        flag_path=flag,
+        grass_dir=config.overwrite_grass_dir,
+        raiz_estado=estado,
+        perfil="Default",
+        archivar=False,
+    )
+
+    assert resultado.borrado is True
+    assert resultado.progreso_perdido is True, "omitir el archivado ES perder la reanudación"
+    assert not flag.exists()
+    assert not (estado / "diagnostico").exists(), "F4: no se escribe una copia en destino predecible"
+    assert any("NO se conserva como evidencia reanudable" in e for e in resultado.errores)
+
+
+def _fence_de(tmp_path: pathlib.Path, config: GrassCacheConfig) -> pathlib.Path:
+    from sky_claw.local.tools.grass_cache_fence import ruta_fence
+
+    return ruta_fence(
+        raiz_estado=tmp_path / "estado_fence",
+        game_path=config.game_path,
+        overwrite_grass_dir=config.overwrite_grass_dir,
+    )
+
+
+def test_p1_candidato_legible_y_otro_ilegible_es_incompleto(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 (anexo): encontrar UN candidato legible no demuestra nada si otro es ilegible."""
+    import sky_claw.local.tools.grass_cache_runner as gcr_mod
+
+    class _ProcLegible:
+        pid = 5001
+
+        def name(self) -> str:
+            return "SkyrimSE.exe"
+
+        def create_time(self) -> float:
+            return time.time()
+
+        def exe(self) -> str:
+            return str(config.game_path / "SkyrimSE.exe")
+
+    class _ProcIlegible:
+        pid = 5002
+
+        def name(self) -> str:
+            raise psutil_real.AccessDenied(5002)
+
+        def create_time(self) -> float:
+            return time.time()
+
+        def exe(self) -> str | None:
+            return None
+
+    class _MundoMixto(_MundoProcesos):
+        def process_iter(self, attrs: Any = None) -> Any:
+            return iter([_ProcLegible(), _ProcIlegible()])
+
+    monkeypatch.setattr(gcr_mod, "psutil", _MundoMixto())
+    runner = _runner(config, mo2)
+    runner._spawn_solicitado[0] = True
+    runner._epoch_del_intento[0] = 0.0
+
+    estado, encontrado = runner._buscar_proceso_del_intento(0)
+
+    assert (estado, encontrado) == ("incompleto", None), "la incertidumbre no se resuelve con el legible"
+
+
+def test_p1_multiples_legibles_es_encontrado(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1 (anexo): varios candidatos legibles ⇒ se adopta uno (sin incertidumbre)."""
+    import sky_claw.local.tools.grass_cache_runner as gcr_mod
+
+    class _Proc:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def name(self) -> str:
+            return "SkyrimSE.exe"
+
+        def create_time(self) -> float:
+            return time.time()
+
+        def exe(self) -> str:
+            return str(config.game_path / "SkyrimSE.exe")
+
+    class _MundoDos(_MundoProcesos):
+        def process_iter(self, attrs: Any = None) -> Any:
+            return iter([_Proc(6001), _Proc(6002)])
+
+    monkeypatch.setattr(gcr_mod, "psutil", _MundoDos())
+    runner = _runner(config, mo2)
+    runner._spawn_solicitado[0] = True
+    runner._epoch_del_intento[0] = 0.0
+
+    estado, encontrado = runner._buscar_proceso_del_intento(0)
+
+    assert estado == "encontrado"
+    assert encontrado is not None and encontrado.pid == 6001
+
+
+def test_b5_watchdog_ve_un_cache_parcial_solo_de_dgid_y_fail(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """B5 (anexo): el watchdog usa el cierre común: `.dgid`/`.fail` cuentan como artefactos."""
+    grass = config.overwrite_grass_dir
+    grass.mkdir(parents=True, exist_ok=True)
+    (grass / "Tamrielx0000y0000.dgid").write_bytes(b"d")
+    (grass / "Tamrielx0001y0000.fail").write_bytes(b"1\n")
+    runner = _runner(config, mo2)
+
+    cgid, dgid, fail, tamano = runner._muestra_de_progreso_sync()
+
+    assert (cgid, dgid, fail) == (0, 1, 1)
+    assert (dgid + fail) > 0, "un caché parcial de .dgid/.fail no puede parecer vacío al watchdog"
+    assert tamano >= 0
+
+
+async def test_f1_adquisicion_fallida_no_lanza_ni_toca_marcadores_ajenos(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I2: sin adquisición exclusiva NO se lanza y no se compensa ningún marcador ajeno."""
+    import sky_claw.local.tools.grass_cache_runner as gcr_mod
+    from sky_claw.local.tools.grass_cache_fence import Adquisicion
+
+    ajeno = config.backup_root
+    assert ajeno is not None
+    cache_dir = ajeno / "fence"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "fence_cache_ajena.json").write_bytes(b'{"run_id": "otra-corrida"}')
+
+    def _rechaza(*args: object, **kwargs: object) -> Adquisicion:
+        return Adquisicion(ok=False, bloqueo="marcador ajeno", rutas=(), recursos=())
+
+    monkeypatch.setattr(gcr_mod, "adquirir_fence", _rechaza)
+    mo2.launch_game.side_effect = AssertionError("se pidió el spawn sin reserva persistida")
+
+    resultado = await _correr(_runner(config, mo2))
+
+    assert resultado.outcome == "spawn_failed"
+    assert "exclusi" in resultado.message.lower() or "fence" in resultado.message.lower()
+    mo2.launch_game.assert_not_awaited()
+    assert (cache_dir / "fence_cache_ajena.json").exists(), "no se toca lo ajeno"
+
+
+# ---------------------------------------------------------------------------
+# Brechas de validación C3/C4 exigidas por el propietario de Fase F
+# ---------------------------------------------------------------------------
+
+
+async def test_dos_candidatos_uno_muere_y_otro_sigue_vivo_no_declara_terminado(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """C3/I3: dos candidatos del MISMO intento; la muerte del atribuido NO cierra el intento.
+
+    El re-escaneo integral debe ver al segundo proceso y dejar la terminalidad en ``vivo`` con
+    ``terminalidad_integral=False``: ni teardown destructivo, ni archivado estable, ni liberación
+    del fence. Excluir el PID muerto por su número produciría una ausencia falsa (PID reuse).
+    """
+    atribuido = mundo.alta_juego(100, 6001).create_time()
+    mundo.alta_juego(200, 6002)  # segundo juego relevante del mismo intento
+    runner = _runner(config, mo2)
+    runner._spawn_solicitado[0] = True
+    runner._epoch_del_intento[0] = 0.0
+    runner._mo2_pid_del_intento[0] = 100
+
+    mundo.vivos.discard(6001)  # el PID atribuido murió EFECTIVAMENTE
+
+    estado = await runner._verificar_terminalidad(gcr_mod._GamePid(pid=6001, create_time=atribuido), asyncio.Event())
+
+    assert estado == "vivo", "el otro proceso relevante sigue vivo: no hay ausencia integral"
+    assert runner.terminalidad_integral is False
+    assert 6002 in mundo.vivos
+
+
+async def test_deadline_entre_intentos_con_intento_anterior_indeterminado(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2/C3: el deadline global entre intentos corta ANTES de reautorizar un lanzamiento.
+
+    El intento anterior queda ``indeterminado``. Aunque el guard de terminalidad también lo
+    prohibiría, el deadline se evalúa PRIMERO: ``timeout``, sin un segundo ``launch_game`` y sin
+    certificación.
+    """
+    cfg = dataclasses.replace(
+        config, max_runtime_s=30.0, max_restarts=3, relaunch_delay_s=0.01, terminality_wait_s=0.02
+    )
+
+    async def _indeterminado(self: GrassCacheRunner, game_pid: Any, cancel: Any) -> str:
+        return "indeterminado"
+
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_verificar_terminalidad", _indeterminado)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_kill_game_tree_sync", lambda *a, **k: None)
+
+    async def _launch(profile: str) -> dict[str, Any]:
+        _juego_escribe_cgid(cfg, "celda_0.cgid")
+        mundo.alta_juego(100, 1100, vidas=1)
+        return {"pid": 100, "status": "launched", "profile": profile}
+
+    mo2.launch_game.side_effect = _launch
+    holder: dict[str, GrassCacheRunner] = {}
+
+    async def _progreso(info: GrassCacheProgress) -> None:
+        if info.phase == "crashed":
+            holder["runner"]._start_mono = time.monotonic() - cfg.max_runtime_s - 1.0
+
+    runner = _runner(cfg, mo2, on_progress=_progreso)
+    holder["runner"] = runner
+
+    resultado = await _correr(runner)
+
+    assert resultado.outcome == "timeout", "el deadline global manda entre intentos"
+    assert mo2.launch_game.await_count == 1, "no se autoriza un segundo lanzamiento"
+    assert resultado.certificado is False

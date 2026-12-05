@@ -534,7 +534,11 @@ def _typed_worker_failure(result: VfsJobResult, failure_kind: JsonValue, *, time
     """
     if not result.success:
         if failure_kind == LOOT_FAILURE_KIND_TIMEOUT:
-            raise LOOTTimeoutError(timeout)
+            fallo = LOOTTimeoutError(timeout)
+            # Sólo el worker atestigua el reap de LOOT. Un campo presente
+            # ilegible se considera indeterminado.
+            fallo.terminality_unknown = result.tool_result.get("terminality_unknown", False) is not False
+            raise fallo
         if failure_kind == LOOT_FAILURE_KIND_PRECONDITION:
             raise LOOTPreconditionError(result.message or "Precondición headless de LOOT fallida en el worker.")
     raise LOOTWorkerProtocolError(

@@ -1,0 +1,332 @@
+"""Contrato de admisión del arranque NGIO bajo el broker."""
+
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.mo2 import vfs_worker
+from sky_claw.local.mo2.vfs import MO2Controller
+from sky_claw.local.mo2.vfs_contracts import VfsJob, VfsProtocolError
+
+
+def _job(payload, mutation_targets=()):
+    return VfsJob.create(
+        instance_id="instancia",
+        profile="NGIO_Smoke",
+        tool_id="ngio",
+        payload=payload,
+        timeout_seconds=60,
+        expected_fingerprint="a" * 64,
+        mutation_targets=mutation_targets,
+    )
+
+
+def test_ngio_admite_arranque_sin_una_linea_de_comandos():
+    assert _job({}).tool_id == "ngio"
+
+
+async def test_modlist_brokered_quita_bom_sin_cambiar_prioridad_ni_estado(tmp_path):
+    listing = tmp_path / "profiles" / "Clon" / "modlist.txt"
+    listing.parent.mkdir(parents=True)
+    contenido = ("# Encabezado\n+Config NGIO\n-Mod B\n+Mod A\n").replace("\n", os.linesep).encode()
+    listing.write_bytes(bytes.fromhex("efbbbf") + contenido)
+    controller = MO2Controller(tmp_path, PathValidator([tmp_path]))
+    await controller.preparar_modlist_brokered("Clon")
+    assert listing.read_bytes() == contenido
+
+
+@pytest.mark.parametrize("mode", ["new", "resume", "rebuild"])
+def test_ngio_admite_solo_identidad_de_precache_y_huella_del_flag(mode):
+    assert _job({"run_id": "a" * 32, "mode": mode, "flag_sha256": "b" * 64}).payload["mode"] == mode
+
+
+@pytest.mark.parametrize("field", ["executable", "argv", "cwd"])
+def test_ngio_no_admite_elegir_comando_ni_directorio(field):
+    with pytest.raises(VfsProtocolError, match="payload de ngio"):
+        _job({field: "externo"})
+
+
+def test_ngio_de_arranque_no_admite_destinos_de_mutacion(tmp_path):
+    with pytest.raises(VfsProtocolError, match="no admite mutation_targets"):
+        _job({}, (tmp_path,))
+
+
+def test_ngio_no_atribuye_skyrim_ajeno(monkeypatch, tmp_path):
+    class SkyrimAjeno:
+        pid = 123
+        info = {"name": "SkyrimSE.exe"}
+
+        def create_time(self):
+            return 3.0
+
+    ajeno = SkyrimAjeno()
+    monkeypatch.setattr(vfs_worker.psutil, "process_iter", lambda _: [ajeno])
+    monkeypatch.setattr(vfs_worker.psutil, "Process", lambda _: ajeno)
+    monkeypatch.setattr(vfs_worker, "proceso_atribuido_al_job", lambda *_: False)
+
+    assert vfs_worker._buscar_skyrim_en_job(tmp_path / "SkyrimSE.exe", 2.0, object()) is None
+
+
+@pytest.mark.parametrize("flag", ["PrecacheGrass.txt", "PrecacheGrass.txt.txt"])
+async def test_ngio_smoke_rechaza_flags_antes_del_spawn(monkeypatch, tmp_path, flag):
+    monkeypatch.setattr(vfs_worker.sys, "platform", "win32")
+    (tmp_path / flag).touch()
+    manifest = SimpleNamespace(virtual_data_dir=tmp_path / "Data", job=SimpleNamespace(payload={}))
+
+    with pytest.raises(ValueError, match="ausencia de flags"):
+        vfs_worker._validar_flag_ngio(manifest)
+
+
+def test_precache_requiere_fence_propio_y_flag_intacto(monkeypatch, tmp_path):
+    import hashlib
+
+    from sky_claw.local.tools.grass_cache_fence import FenceScope, adquirir_fence
+
+    game = tmp_path / "game"
+    data_root = tmp_path / "mo2"
+    mods_dir = data_root / "mods"
+    (game / "Data").mkdir(parents=True)
+    flag = game / "PrecacheGrass.txt"
+    flag.write_bytes(b"progreso")
+    state = tmp_path / "state"
+    monkeypatch.setattr(vfs_worker.SystemPaths, "runtime_state_dir", lambda: state)
+    manifest = SimpleNamespace(
+        virtual_data_dir=game / "Data",
+        data_root=data_root,
+        install_root=data_root,
+        mods_dir=mods_dir,
+        job=_job({"run_id": "a" * 32, "mode": "resume", "flag_sha256": hashlib.sha256(b"progreso").hexdigest()}),
+    )
+    with pytest.raises(ValueError, match="fence solicitado"):
+        vfs_worker._validar_flag_ngio(manifest)
+    scope = FenceScope.desde_config(
+        game_path=game,
+        overwrite_grass_dir=data_root / "overwrite" / "Grass",
+        rutas_mo2=(data_root, data_root / "profiles", mods_dir),
+    )
+    assert adquirir_fence(
+        state / "grass_cache",
+        scope,
+        run_id="a" * 32,
+        intento=0,
+        lanzamiento="solicitado",
+        pid=None,
+        create_time=None,
+        modo="resume",
+        creado="2026-12-01T00:00:00-0300",
+    ).ok
+    vfs_worker._validar_flag_ngio(manifest)
+    flag.write_bytes(b"otro")
+    with pytest.raises(ValueError, match="contenido autorizado"):
+        vfs_worker._validar_flag_ngio(manifest)
+
+
+def test_broker_mensaje_de_launch_solo_incluye_refresh_profile_si_se_solicita(tmp_path):
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path)
+    job = _job({})
+    broker._job_objects[job.job_id] = "Local\\SkyClawVfs-" + "ab" * 16
+    manifest = tmp_path / "m.json"
+
+    sin_refresh = broker._mensaje_de_launch(job, manifest, None)
+    assert "refresh_profile" not in sin_refresh
+
+    con_refresh = broker._mensaje_de_launch(job, manifest, None, refresh_profile=True)
+    assert con_refresh["refresh_profile"] is True
+
+
+async def test_runner_brokered_distingue_rechazo_y_atribucion_en_terminalidad(tmp_path):
+    import asyncio
+
+    from sky_claw.local.tools.grass_cache_runner import GrassCacheConfig, GrassCacheRunner, _GamePid
+
+    game = tmp_path / "game"
+    cache = tmp_path / "overwrite" / "Grass"
+    game.mkdir(parents=True)
+    (game / "SkyrimSE.exe").write_bytes(b"exe")
+    cache.mkdir(parents=True)
+    cfg = GrassCacheConfig(game_path=game, overwrite_grass_dir=cache, profile="NGIO_Automatizado", mode="new")
+    runner = GrassCacheRunner(cfg, mo2=SimpleNamespace(), vfs_broker=SimpleNamespace())
+    runner._intento_actual = 0
+    runner._spawn_solicitado[0] = True
+    cancel = asyncio.Event()
+
+    # Caso 1: falló antes de open_session (p. ej. attestation rechazada) -> rechazado / sin_proceso
+    runner._apertura_ngio_cerrada = True
+    runner._sesion_ngio = None
+    assert await runner._verificar_terminalidad(None, cancel) == "sin_proceso"
+    assert runner.lanzamiento == "rechazado"
+    assert runner.terminalidad_integral is True
+
+    # Caso 2: Skyrim atribuido y sesión terminal (aun con exit_code=1 de TerminateJobObject) -> atribuido / terminado
+    runner._apertura_ngio_cerrada = False
+    runner._sesion_ngio = SimpleNamespace(confirmed_terminal=True)
+    pid = _GamePid(pid=21844, create_time=100.0)
+    assert await runner._verificar_terminalidad(pid, cancel) == "terminado"
+    assert runner.lanzamiento == "atribuido"
+    assert runner.terminalidad_integral is True
+
+    # Caso 3: Skyrim atribuido pero sesión sin cierre confirmado -> atribuido / indeterminado
+    runner._sesion_ngio = SimpleNamespace(confirmed_terminal=False)
+    assert await runner._verificar_terminalidad(pid, cancel) == "indeterminado"
+    assert runner.lanzamiento == "atribuido"
+    assert runner.terminalidad_integral is False
+
+
+async def test_runner_ngio_brokered_pide_refresh_solo_en_probe_health(tmp_path):
+    from sky_claw.local.tools.grass_cache_runner import GrassCacheConfig, GrassCacheRunner
+
+    mo2_root = tmp_path / "mo2"
+    game = tmp_path / "game"
+    (game / "Data").mkdir(parents=True)
+    (game / "SkyrimSE.exe").write_bytes(b"exe")
+    (mo2_root / "overwrite" / "Grass").mkdir(parents=True)
+    profile_dir = mo2_root / "profiles" / "NGIO_Automatizado"
+    profile_dir.mkdir(parents=True)
+    (profile_dir / "modlist.txt").write_text("# header\n+NGIO Automatizado Config\n", encoding="utf-8")
+    (profile_dir / "plugins.txt").write_text("*Skyrim.esm\n", encoding="utf-8")
+    mod_ini = mo2_root / "mods" / "NGIO Automatizado Config" / "SKSE" / "Plugins" / "GrassControl.ini"
+    mod_ini.parent.mkdir(parents=True)
+    mod_ini.write_text("[GrassConfig]\nUse-grass-cache = True\n", encoding="utf-8")
+
+    llamadas_submit: list[dict[str, object]] = []
+    llamadas_open: list[dict[str, object]] = []
+
+    class _BrokerFalso:
+        async def wait_until_ready(self, *, timeout: float) -> None:
+            return None
+
+        async def submit(self, job, **kwargs):
+            llamadas_submit.append({"tool_id": job.tool_id, "refresh_profile": kwargs.get("refresh_profile")})
+            return SimpleNamespace(success=True, message="")
+
+        async def open_session(self, job, **kwargs):
+            llamadas_open.append({"tool_id": job.tool_id, "refresh_profile": kwargs.get("refresh_profile")})
+            return SimpleNamespace(pid=4321, create_time=123.0, confirmed_terminal=False)
+
+    class _ReservaFalsa:
+        async def assert_owned(self, *, verify_db: bool = True) -> None:
+            return None
+
+    cfg = GrassCacheConfig(
+        game_path=game,
+        overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
+        profile="NGIO_Automatizado",
+        mode="new",
+        vfs_config_mod="NGIO Automatizado Config",
+        reserva_operacional=_ReservaFalsa(),
+    )
+    mo2 = SimpleNamespace(install_root=mo2_root, data_root=mo2_root, mods_dir=mo2_root / "mods")
+    runner = GrassCacheRunner(cfg, mo2=mo2, vfs_broker=_BrokerFalso())
+    runner._plan = SimpleNamespace(contenido=b"")
+
+    pid = await runner._lanzar_ngio_brokered()
+    assert pid == 4321
+    assert llamadas_submit == [{"tool_id": "health", "refresh_profile": True}]
+    assert llamadas_open == [{"tool_id": "ngio", "refresh_profile": None}]
+
+
+async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_envio(monkeypatch, tmp_path):
+    """Fallo previo al envío libera fence y B4; excepción incierta en open_session conserva ambos."""
+    import contextlib
+    import sqlite3
+
+    from sky_claw.app.db.load_order_coordination import _CORTE_HABILITADO, _RESERVAS_SQL
+    from sky_claw.app.db.locks import DistributedLockManager
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.mo2.grass_profile import GrassProfileManager
+    from sky_claw.local.mo2.vfs_broker import VfsBrokerError
+    from sky_claw.local.tools.grass_cache_service import GrassCacheService
+
+    async def _ejecutar(*, fallo_en: str):
+        base = tmp_path / fallo_en
+        mo2_root = base / "mo2"
+        game = base / "game"
+        state = base / "state"
+        (game / "Data").mkdir(parents=True)
+        (game / "SkyrimSE.exe").write_bytes(b"exe")
+        (mo2_root / "overwrite" / "Grass").mkdir(parents=True)
+        (mo2_root / "mods").mkdir(parents=True)
+        origen = mo2_root / "profiles" / "Origen"
+        origen.mkdir(parents=True)
+        (origen / "modlist.txt").write_text("# header\n", encoding="utf-8")
+        (origen / "plugins.txt").write_text("*Skyrim.esm\n", encoding="utf-8")
+        (origen / "loadorder.txt").write_text("Skyrim.esm\n", encoding="utf-8")
+        authority = state / "load_order"
+        authority.mkdir(parents=True)
+        with contextlib.closing(sqlite3.connect(authority / "locks.db")) as conn, conn:
+            conn.execute(_RESERVAS_SQL)
+        (authority / "cutover-v1").write_bytes(_CORTE_HABILITADO)
+        monkeypatch.setattr("sky_claw.local.tools.grass_cache_service.SystemPaths.runtime_state_dir", lambda: state)
+
+        class _BrokerFallo:
+            async def wait_until_ready(self, *, timeout: float) -> None:
+                if fallo_en == "previo_al_envio":
+                    raise VfsBrokerError("bridge no conectado antes de emitir job")
+
+            async def submit(self, job, **kwargs):
+                return SimpleNamespace(success=True, message="")
+
+            async def open_session(self, job, **kwargs):
+                # Excepción posterior al envío sin confirmación de terminalidad: cierre incierto.
+                raise VfsBrokerError("conexión caída tras lanzar open_session")
+
+        validator = PathValidator([base])
+        controller = MO2Controller(mo2_root, validator)
+        pm = GrassProfileManager(
+            mo2_root,
+            validator,
+            source_profile="Origen",
+            clone_profile="Clon",
+            config_mod_name="Config NGIO",
+            controller=controller,
+        )
+        locks = DistributedLockManager(db_path=state / "locks.db")
+        await locks.initialize()
+        try:
+            service = GrassCacheService(
+                lock_manager=locks,
+                snapshot_manager=FileSnapshotManager(state / "snapshots"),
+                journal=None,
+                profile_manager=pm,
+                mo2=controller,
+                game_path=game,
+                overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
+                vfs_broker=_BrokerFallo(),
+            )
+            res = await service.generate(
+                {
+                    "worldspaces": ["Sovngarde"],
+                    "mode": "new",
+                    "force_stage_guard": True,
+                    "max_runtime_s": 30,
+                    "max_restarts": 1,
+                    "ack_usvfs_no_verificado": True,
+                }
+            )
+            fences = list((state / "grass_cache" / "fence").glob("*"))
+            with contextlib.closing(sqlite3.connect(authority / "locks.db")) as conn:
+                reservas_b4 = conn.execute("SELECT COUNT(*) FROM load_order_reservation").fetchone()[0]
+            return res, fences, reservas_b4
+        finally:
+            await locks.close()
+
+    # Caso A: fallo previo al envío -> cierre confirmado (sin_proceso/rechazado), fence y B4 liberados.
+    res_previo, fences_previo, reservas_previo = await _ejecutar(fallo_en="previo_al_envio")
+    assert res_previo["success"] is False
+    assert res_previo["evidencia"]["lanzamiento"] == "rechazado"
+    assert res_previo["evidencia"]["terminalidad"] == "sin_proceso"
+    assert res_previo["evidencia"]["terminalidad_integral"] is True
+    assert fences_previo == []
+    assert reservas_previo == 0
+    assert res_previo["reserva_load_order_pendiente"] is False
+
+    # Caso B: excepción posterior al envío antes de recibir sesión (cierre incierto) -> conserva fence y reserva B4.
+    res_incierto, fences_incierto, reservas_incierto = await _ejecutar(fallo_en="post_envio_incierto")
+    assert res_incierto["success"] is False
+    assert len(fences_incierto) > 0
+    assert reservas_incierto == 1
+    assert res_incierto["reserva_load_order_pendiente"] is True

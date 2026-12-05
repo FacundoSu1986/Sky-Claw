@@ -17,6 +17,7 @@ import gc
 import os
 import pathlib
 import shutil
+import sqlite3
 import stat
 import sys
 import uuid
@@ -215,10 +216,20 @@ def _localappdata_aislado(
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path_factory.mktemp("localappdata_aislado")))
 
 
+@pytest.fixture(scope="session")
+def _esquema_load_order() -> bytes:
+    from sky_claw.app.db.load_order_coordination import _RESERVAS_SQL
+
+    with contextlib.closing(sqlite3.connect(":memory:")) as conexion:
+        conexion.execute(_RESERVAS_SQL)
+        return conexion.serialize()
+
+
 @pytest.fixture(autouse=True)
 def _aislar_estado_durable_de_runtime(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
+    _esquema_load_order: bytes,
 ) -> None:
     """Redirige el estado durable POR USUARIO a un directorio por test.
 
@@ -235,6 +246,10 @@ def _aislar_estado_durable_de_runtime(
     que nada falle.
     """
     raiz = tmp_path_factory.mktemp("estado_durable_aislado")
+    dominio = raiz / "load_order"
+    dominio.mkdir()
+    (dominio / "locks.db").write_bytes(_esquema_load_order)
+    (dominio / "cutover-v1").write_bytes(b"load-order-v1\n")
     monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: raiz))
 
 
