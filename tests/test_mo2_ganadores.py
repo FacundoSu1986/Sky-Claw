@@ -533,7 +533,9 @@ def test_se_listan_los_ganadores_debajo_de_una_carpeta_sin_distinguir_mayusculas
 
     debajo = perfil.indexar("Base", "Retextura").bajo("TEXTURES/a")
 
-    assert [(g.ruta_virtual, g.capa) for g in debajo] == [
+    # En NTFS ``textures/a/sub`` cae dentro de la carpeta ``A`` ya creada y conserva esa grafía
+    # (review CodeRabbit #1092): se compara sin mayúsculas; la búsqueda sigue siendo con ``TEXTURES``.
+    assert [(g.ruta_virtual.lower(), g.capa) for g in debajo] == [
         ("textures/a/sub/dos.dds", "Base"),
         ("textures/a/uno.dds", "Retextura"),
     ]
