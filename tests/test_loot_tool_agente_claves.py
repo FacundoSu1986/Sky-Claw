@@ -43,7 +43,7 @@ _CLAVES_EXCLUIDAS_DEL_AGENTE: frozenset[str] = frozenset(
 
 
 def _extraer_claves_de_dict_ast(nodo: ast.AST) -> set[str]:
-    """Extrae claves string literales de dicts y asignaciones ``response['k'] = ...``."""
+    """Extrae claves string literales de dicts, asignaciones y llamadas ``update``/``setdefault``."""
     claves: set[str] = set()
     for sub in ast.walk(nodo):
         if isinstance(sub, ast.Assign):
@@ -65,6 +65,23 @@ def _extraer_claves_de_dict_ast(nodo: ast.AST) -> set[str]:
             for k in sub.value.keys:
                 if isinstance(k, ast.Constant) and isinstance(k.value, str):
                     claves.add(k.value)
+        elif (
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Attribute)
+            and isinstance(sub.func.value, ast.Name)
+            and sub.func.value.id == "response"
+            and sub.args
+        ):
+            if sub.func.attr == "update" and isinstance(sub.args[0], ast.Dict):
+                for k in sub.args[0].keys:
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                        claves.add(k.value)
+            elif (
+                sub.func.attr == "setdefault"
+                and isinstance(sub.args[0], ast.Constant)
+                and isinstance(sub.args[0].value, str)
+            ):
+                claves.add(sub.args[0].value)
     return claves
 
 
