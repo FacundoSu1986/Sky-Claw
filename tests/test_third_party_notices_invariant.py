@@ -692,18 +692,27 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
     assert vendorizados["js:mermaid"]["source_obligation"] == "NO_IF_APACHE_2_0_ELECTED"
     assert len(vendorizados["js:mermaid"]["license_documents"]) >= 58
 
-    # Plotly.js 3.1.1 (PKG-02B): @plotly/mapbox-gl y maplibre-gl resueltos verbatim, pero 33 paquetes sin LICENSE
-    # en tarball (incl. @mapbox/jsonlint-lines-primitives y xtend con license=None) impiden declarar FULL_TEXT_VERIFIED
+    # Plotly.js 3.1.1 (PKG-02C): excluido de SkyClawApp.exe en ambos perfiles (base y native-parallax);
+    # no debe figurar en verified_not_redistributed_pypi (lista exclusiva de PyPI) y conserva textos históricos.
     plotly = vendorizados["js:plotly"]
+    assert "js:plotly" not in manifiesto["verified_not_redistributed_pypi"]
+    assert "plotly" not in manifiesto["verified_not_redistributed_pypi"]
     assert plotly["version"] == "3.1.1"
     assert plotly["license_concluded"] == "NOASSERTION"
     assert plotly["document_coverage"] == "PENDING_DOCUMENTARY_EVIDENCE"
-    assert plotly["compliance_status"] == "LEGAL_REVIEW_REQUIRED"
+    assert plotly["compliance_status"] == "NOT_REDISTRIBUTED_IN_EXECUTABLES"
+    assert plotly["redistributed_in_executables"] is False
+    assert plotly["excluded_from_executables"] == ["base", "native-parallax"]
     assert "jsonlint-lines-primitives" in plotly["unresolved_questions"]
     assert "xtend" in plotly["unresolved_questions"]
     docs_plotly = " ".join(plotly["license_documents"])
     for marca in ("plotly_js_3.1.1_LICENSE", "plotly_mapbox_gl_1.13.4_LICENSE", "maplibre_gl_4.7.1_LICENSE"):
         assert marca in docs_plotly, f"Falta documento verbatim resuelto de Plotly ({marca}) en {docs_plotly}"
+
+    # Conciliación de threads #4810620644 (CodeMirror 30 @codemirror/* -> suma 53) y #4810620649 (pad-left/repeat-string)
+    avisos = NOTICES_PATH.read_text(encoding="utf-8")
+    assert "30 `@codemirror/*`" in avisos
+    assert "pad-left" in avisos and "repeat-string" in avisos
 
 
 def test_validar_integridad_manifiesto_pkg02_acepta_manifiesto_sintetico_valido(tmp_path: Path) -> None:
@@ -971,3 +980,95 @@ def test_negativo_full_text_verified_rechaza_evidencia_parcial_doc_unico_y_id_du
     assert any("evidence_status='PARTIAL_PRIMARY_SOURCE'" in e for e in errores)
     assert any("requiere al menos 2 documentos" in e for e in errores)
     assert any("component_id duplicado en manifiesto: js:falso-completo" in e for e in errores)
+
+
+# ── 5. Regresiones PKG-02C: exclusión de Plotly en SkyClawApp.exe ────────────
+
+
+def validar_exclusion_plotly_en_inventario(inventario: dict[str, Any]) -> list[str]:
+    """Falla si reaparece el módulo Python o algún recurso bajo nicegui/elements/plotly/ en el inventario."""
+    errores: list[str] = []
+    for entry in inventario.get("entries", []):
+        ruta = str(entry.get("internal_path") or entry.get("name") or "").replace("\\", "/")
+        ruta_low = ruta.lower()
+        contenedor = str(entry.get("container", ""))
+        if ruta_low == "nicegui.elements.plotly" or ruta_low.startswith("nicegui.elements.plotly."):
+            errores.append(f"Módulo Python Plotly prohibido en inventario ({contenedor}): {ruta}")
+        elif ruta_low == "nicegui/elements/plotly" or ruta_low.startswith("nicegui/elements/plotly/"):
+            errores.append(f"Recurso Plotly prohibido en inventario ({contenedor}): {ruta}")
+    return errores
+
+
+def test_pkg02c_sky_claw_no_consume_plotly() -> None:
+    """Revalida que ningún archivo de producción en sky_claw/ importe o referencie Plotly."""
+    hallazgos: list[str] = []
+    for ruta in (REPO_ROOT / "sky_claw").rglob("*"):
+        if ruta.is_file() and ruta.suffix in (".py", ".js", ".css", ".html", ".yaml", ".yml", ".toml", ".json"):
+            texto = ruta.read_text(encoding="utf-8", errors="replace")
+            if "plotly" in texto.lower():
+                hallazgos.append(ruta.relative_to(REPO_ROOT).as_posix())
+    assert hallazgos == [], f"Consumidor o referencia a Plotly detectada en sky_claw/: {hallazgos}"
+
+
+def test_pkg02c_sky_claw_spec_excluye_plotly_antes_de_toc_y_preserva_recursos_nicegui() -> None:
+    """sky_claw.spec excluye nicegui.elements.plotly, filtra nicegui/elements/plotly/ antes del TOC y conserva el resto."""
+    spec = SPEC_PATH.read_text(encoding="utf-8")
+    assert '"nicegui.elements.plotly"' in spec
+    assert '"nicegui/elements/plotly/"' in spec
+
+    pos_filtro = spec.index("nicegui/elements/plotly/")
+    pos_toc = spec.index("SKYCLAW_EXPORT_ANALYSIS_TOC")
+    pos_exe = spec.index("exe = EXE(")
+    assert pos_filtro < pos_toc < pos_exe, (
+        "El filtro de Plotly debe ejecutarse antes de exportar el TOC y construir el EXE"
+    )
+
+    # Extraer y validar el predicado real de exclusión sobre rutas sintéticas (acotado al subárbol Plotly)
+    ns: dict[str, Any] = {}
+    bloque_predicado = re.search(r"def _es_recurso_plotly_excluido\(.*?\n(?=\S|\Z)", spec, re.S)
+    assert bloque_predicado is not None, "Falta helper _es_recurso_plotly_excluido en sky_claw.spec"
+    exec(bloque_predicado.group(0), ns)  # noqa: S102
+    pred = ns["_es_recurso_plotly_excluido"]
+
+    # Debe excluir recursos bajo nicegui/elements/plotly/ (con / o \)
+    assert pred("nicegui/elements/plotly/dist/index.js") is True
+    assert pred("nicegui\\elements\\plotly\\plotly.js") is True
+    assert pred("nicegui/elements/plotly/package-lock.json") is True
+
+    # Debe preservar recursos de NiceGUI que la GUI sí usa y textos legales históricos
+    for conservado in (
+        "nicegui/static/quasar.umd.prod.js",
+        "nicegui/static/vue.esm-browser.prod.js",
+        "nicegui/static/socket.io.min.js",
+        "nicegui/elements/echart/dist/index.js",
+        "nicegui/elements/codemirror/dist/index.js",
+        "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+    ):
+        assert pred(conservado) is False, f"El filtro de Plotly excluyó erróneamente un recurso válido: {conservado}"
+
+
+def test_pkg02c_negativo_reaparicion_de_modulo_o_recurso_plotly_en_inventario_falla() -> None:
+    """AAA negativo: si reaparece nicegui.elements.plotly o nicegui/elements/plotly/* en inventory.json, falla."""
+    # Arrange
+    inventario_contaminado = {
+        "entries": [
+            {"container": "CArchive", "internal_path": "nicegui/static/vue.esm-browser.prod.js"},
+            {
+                "container": "CArchive",
+                "internal_path": "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+            },
+            {"container": "CArchive", "internal_path": "nicegui/elements/plotly/dist/index.js"},
+            {"container": "PYZ:PYZ.pyz", "internal_path": "nicegui.elements.plotly"},
+            {"container": "PYZ:PYZ.pyz", "internal_path": "nicegui.elements.plotly.plotly"},
+        ]
+    }
+
+    # Act
+    errores = validar_exclusion_plotly_en_inventario(inventario_contaminado)
+
+    # Assert
+    assert len(errores) == 3
+    assert any("Recurso Plotly prohibido" in e and "nicegui/elements/plotly/dist/index.js" in e for e in errores)
+    assert any("Módulo Python Plotly prohibido" in e and "nicegui.elements.plotly" in e for e in errores)
+    assert not any("vendored_plotly_js_3.1.1_LICENSE" in e for e in errores)
+    assert not any("vue.esm-browser.prod.js" in e for e in errores)

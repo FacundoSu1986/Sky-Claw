@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "260cc7509f44216bc862203c3f8439c8f9ecf0d133d2030f6a2203de887b4d3a",
-      "bytes": 23985,
+      "sha256": "a8522d87acab0697854aff0b49f274b9047b94b60d8d025cccc7c7c947e658bc",
+      "bytes": 24122,
       "referenced_by": [
         "root_notice"
       ]
@@ -4245,9 +4245,9 @@
       "license_concluded": "NOASSERTION",
       "source_obligation": "NO",
       "evidence_status": "PARTIAL_PRIMARY_SOURCE",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04-PKG02B",
-      "unresolved_questions": "@plotly/mapbox-gl@1.13.4 and mapbox-gl@1.13.3 are resolved verbatim as BSD-3-Clause AND MIT (pre-v2, GPL-compatible) and maplibre-gl@4.7.1 as BSD-3-Clause (all bundled). However, 33 non-dev packages in plotly's lockfile omit verbatim LICENSE files in their npm tarballs — including @mapbox/jsonlint-lines-primitives@2.0.2 (license=None) and xtend@2.2.0 (license=None) with unaccredited rights, plus weak-map@1.0.8 (Apache-2.0 without tarball LICENSE) — and plotly.min.js lacks transitive source maps to exclude them; therefore js:plotly remains PENDING_DOCUMENTARY_EVIDENCE.",
+      "compliance_status": "NOT_REDISTRIBUTED_IN_EXECUTABLES",
+      "remediation_phase": "PR-LIC-04-PKG02C",
+      "unresolved_questions": "Excluded from SkyClawApp.exe in both base and native-parallax profiles via sky_claw.spec (nicegui.elements.plotly module and nicegui/elements/plotly/ resources removed; 0 consumers in sky_claw/). Historical texts preserved strictly for pre-PKG-02C artifacts, where @plotly/mapbox-gl@1.13.4/mapbox-gl@1.13.3 (BSD-3-Clause AND MIT), maplibre-gl@4.7.1 (BSD-3-Clause) and 5 banner packages (ieee754, safe-buffer, object-assign, polybooljs, @plotly/d3) are bundled verbatim while buffer/pad-left/repeat-string/native-promise-only and 33 non-dev lock packages (incl. @mapbox/jsonlint-lines-primitives@2.0.2 and xtend@2.2.0 with license=None) remain pending exclusively for historical artifacts.",
       "license_documents": [
         "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
         "licenses/third_party/texts/vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt",
@@ -4259,7 +4259,12 @@
         "licenses/third_party/texts/vendored_plotly_dep_plotly_d3_LICENSE_e4796bd1fdc0.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE",
+      "redistributed_in_executables": false,
+      "excluded_from_executables": [
+        "base",
+        "native-parallax"
+      ]
     },
     {
       "component_id": "js:ag-grid-community",
