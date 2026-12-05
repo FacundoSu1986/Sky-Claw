@@ -81,7 +81,7 @@ class LoadOrderCoordination:
             self._directorio / "cutover-v1",
         ):
             enlace, identidad = link_kind_and_identity_or_raise(ruta)
-            if enlace is not None or (identidad is not None and getattr(identidad, "st_reparse_tag", 0)):
+            if enlace is not None:
                 raise OSError(f"Ruta de coordinación de load-order enlazada: {ruta}")
             if identidad is not None:
                 if ruta == self._directorio:

@@ -98,6 +98,22 @@ def _mapping(value: object, *, field: str) -> dict[str, JsonValue]:
     return parsed
 
 
+def _validate_expected_plugins(expected_plugins: object) -> None:
+    if expected_plugins is None:
+        return
+    if not isinstance(expected_plugins, list):
+        raise VfsProtocolError("payload.expected_plugins debe ser una lista de nombres de plugin")
+    seen_plugins: set[str] = set()
+    for raw_plugin in expected_plugins:
+        plugin = _safe_component(raw_plugin, field="expected_plugins[]")
+        if not plugin.lower().endswith((".esp", ".esm", ".esl")):
+            raise VfsProtocolError(f"payload.expected_plugins contiene un nombre no-plugin: {plugin!r}")
+        key = plugin.lower()
+        if key in seen_plugins:
+            raise VfsProtocolError(f"payload.expected_plugins repite el plugin {plugin!r}")
+        seen_plugins.add(key)
+
+
 def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) -> None:
     """Valida la forma común, cerrada y sin shell de un tool GUI brokered.
 
@@ -109,9 +125,12 @@ def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) 
     if tool_id == "ngio":
         if not payload:
             return
+        required_ngio = {"run_id", "mode", "flag_sha256"}
+        allowed_ngio = required_ngio | {"expected_plugins"}
         run_id = payload.get("run_id")
         if (
-            set(payload) != {"run_id", "mode", "flag_sha256"}
+            not required_ngio.issubset(payload)
+            or set(payload) - allowed_ngio
             or not isinstance(run_id, str)
             or len(run_id) != 32
             or any(c not in "0123456789abcdef" for c in run_id)
@@ -119,6 +138,7 @@ def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) 
         ):
             raise VfsProtocolError("payload de ngio debe identificar un precache autorizado")
         _require_fingerprint(payload.get("flag_sha256"))
+        _validate_expected_plugins(payload.get("expected_plugins"))
         return
     if tool_id not in ALLOWED_VFS_SESSION_TOOL_IDS:
         return
@@ -145,19 +165,7 @@ def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) 
         raise VfsProtocolError("payload.cwd debe ser un string no vacío")
     if not pathlib.Path(cwd).is_absolute():
         raise VfsProtocolError("payload.cwd debe ser una ruta absoluta")
-    expected_plugins = payload.get("expected_plugins")
-    if expected_plugins is not None:
-        if not isinstance(expected_plugins, list):
-            raise VfsProtocolError("payload.expected_plugins debe ser una lista de nombres de plugin")
-        seen_plugins: set[str] = set()
-        for raw_plugin in expected_plugins:
-            plugin = _safe_component(raw_plugin, field="expected_plugins[]")
-            if not plugin.lower().endswith((".esp", ".esm", ".esl")):
-                raise VfsProtocolError(f"payload.expected_plugins contiene un nombre no-plugin: {plugin!r}")
-            key = plugin.lower()
-            if key in seen_plugins:
-                raise VfsProtocolError(f"payload.expected_plugins repite el plugin {plugin!r}")
-            seen_plugins.add(key)
+    _validate_expected_plugins(payload.get("expected_plugins"))
 
 
 def _absolute_paths(value: object, *, field: str) -> tuple[pathlib.Path, ...]:

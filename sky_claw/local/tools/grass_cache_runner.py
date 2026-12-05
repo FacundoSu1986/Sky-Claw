@@ -55,7 +55,7 @@ from sky_claw.app.db.locks import LockLeaseLostError
 from sky_claw.app.security.links import path_present
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.local.mo2.vfs import GameLaunchTimeoutError, MO2Controller
-from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge_for_source
+from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge_for_source, read_enabled_plugins
 from sky_claw.local.mo2.vfs_contracts import VfsJob
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
@@ -1228,6 +1228,11 @@ class GrassCacheRunner:
         restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
         if restante <= 0:
             raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
+        expected_plugins = await asyncio.to_thread(
+            read_enabled_plugins,
+            self._mo2.data_root / "profiles" / self._config.profile / "plugins.txt",
+            game_data_dir=virtual_data,
+        )
         job = VfsJob.create(
             instance_id=identidad,
             profile=self._config.profile,
@@ -1236,6 +1241,7 @@ class GrassCacheRunner:
                 "run_id": self._run_id,
                 "mode": self._config.mode,
                 "flag_sha256": hashlib.sha256(plan.contenido).hexdigest(),
+                "expected_plugins": list(expected_plugins),
             },
             timeout_seconds=min(restante, 86_400),
             expected_fingerprint=challenge.profile_fingerprint,

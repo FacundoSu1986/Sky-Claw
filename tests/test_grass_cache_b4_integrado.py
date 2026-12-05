@@ -163,7 +163,7 @@ async def grass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterato
         loot_op = await journal.begin_operation(
             agent_id=GrassCacheService.LOOT_AGENT_ID,
             operation_type=OperationType.FILE_MODIFY,
-            target_path="plugins.txt",
+            target_path=str(tmp_path / "mo2" / "profiles" / "Default" / "plugins.txt"),
             transaction_id=loot_tx,
             metadata={"kind": "flight_report", "transaction_status": "committed"},
         )

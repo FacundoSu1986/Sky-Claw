@@ -23,7 +23,6 @@ import psutil
 
 from sky_claw.app.security.links import link_kind
 from sky_claw.app.security.path_validator import PathValidator, PathViolationError, assert_safe_component
-from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import (
     DEFAULT_LOOT_INTERNAL_GAME_ID,
     LOOT_CLI_GAME_IDENTIFIERS,
@@ -60,8 +59,6 @@ from sky_claw.local.mo2.vfs_job_identity import (
 )
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, read_worker_manifest
 from sky_claw.local.tools._process import kill_and_reap
-from sky_claw.local.tools.grass_cache_fence import FenceScope, leer_fence, ruta_de_recurso
-from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG, PRECACHE_FLAG_ALTERNATIVO
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
@@ -1514,6 +1511,13 @@ def _buscar_skyrim_en_job(game: pathlib.Path, desde: float, prueba: PruebaDeJob)
 
 
 def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
+    # Imports perezosos: importar `sky_claw.config` en el arranque del worker
+    # carga `platform` y dispara `cmd.exe /c ver` antes del launch_ack (ancla
+    # `tests/test_vfs_fence_e2e_proceso_real.py`).
+    from sky_claw.config import SystemPaths
+    from sky_claw.local.tools.grass_cache_fence import FenceScope, leer_fence, ruta_de_recurso
+    from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG, PRECACHE_FLAG_ALTERNATIVO
+
     raiz = manifest.virtual_data_dir.parent
     payload = manifest.job.payload
     nombres_prohibidos = (PRECACHE_FLAG_ALTERNATIVO,) if payload else (PRECACHE_FLAG, PRECACHE_FLAG_ALTERNATIVO)
@@ -1570,6 +1574,7 @@ async def _ngio_session_handler(
     proceso_loader = await asyncio.create_subprocess_exec(
         str(loader),
         cwd=str(raiz),
+        creationflags=creationflags_sin_consola(),
     )
     try:
         while True:

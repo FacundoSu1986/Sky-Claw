@@ -23,7 +23,7 @@ async def test_el_guard_loot_grass_lee_la_ultima_operacion_aunque_comparta_segun
         else None
     )
     agente = GrassCacheService.LOOT_AGENT_ID
-    objetivo = str(tmp_path / "plugins.txt")
+    objetivo = str(tmp_path / "mo2" / "profiles" / "Default" / "plugins.txt")
     try:
         async with OperationJournal(tmp_path / "journal.db", lifecycle=lifecycle) as journal:
             anterior = await journal.begin_transaction("LOOT exitoso", agent_id=agente)

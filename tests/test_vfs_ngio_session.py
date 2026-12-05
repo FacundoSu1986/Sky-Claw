@@ -82,6 +82,7 @@ async def test_ngio_smoke_rechaza_flags_antes_del_spawn(monkeypatch, tmp_path, f
 def test_precache_requiere_fence_propio_y_flag_intacto(monkeypatch, tmp_path):
     import hashlib
 
+    from sky_claw.config import SystemPaths
     from sky_claw.local.tools.grass_cache_fence import FenceScope, adquirir_fence
 
     game = tmp_path / "game"
@@ -91,7 +92,7 @@ def test_precache_requiere_fence_propio_y_flag_intacto(monkeypatch, tmp_path):
     flag = game / "PrecacheGrass.txt"
     flag.write_bytes(b"progreso")
     state = tmp_path / "state"
-    monkeypatch.setattr(vfs_worker.SystemPaths, "runtime_state_dir", lambda: state)
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda _cls: state))
     manifest = SimpleNamespace(
         virtual_data_dir=game / "Data",
         data_root=data_root,
