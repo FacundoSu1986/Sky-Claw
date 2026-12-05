@@ -261,10 +261,23 @@ def directorio_de_perfil_de_la_cuenta() -> pathlib.PureWindowsPath | None:
     except (AttributeError, OSError) as exc:  # pragma: no cover - depende de la plataforma
         logger.debug("API de perfil no disponible: %s", exc)
         return None
+    # ``argtypes`` explícitos: sin ellos ctypes pasa el pseudo-handle de 64 bits como ``c_int`` y lanza
+    # ``ArgumentError`` (CI Windows #1090: el hijo aislado moría dentro de la guarda).
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    userenv.GetUserProfileDirectoryW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    userenv.GetUserProfileDirectoryW.restype = wintypes.BOOL
     token_query = 0x0008
     token = wintypes.HANDLE()
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), token_query, ctypes.byref(token)):
+    try:
+        abierto = advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), token_query, ctypes.byref(token))
+    except (OSError, ctypes.ArgumentError) as exc:  # pragma: no cover - depende de la plataforma
+        logger.debug("OpenProcessToken falló: %s", exc)
+        return None
+    if not abierto:
         return None
     try:
         tamano = wintypes.DWORD(0)
@@ -275,7 +288,7 @@ def directorio_de_perfil_de_la_cuenta() -> pathlib.PureWindowsPath | None:
         if not userenv.GetUserProfileDirectoryW(token, buffer, ctypes.byref(tamano)) or not buffer.value:
             return None
         return pathlib.PureWindowsPath(buffer.value)
-    except OSError as exc:  # pragma: no cover - depende de la plataforma
+    except (OSError, ctypes.ArgumentError) as exc:  # pragma: no cover - depende de la plataforma
         logger.debug("GetUserProfileDirectoryW falló: %s", exc)
         return None
     finally:
