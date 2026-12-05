@@ -1,0 +1,427 @@
+"""BodySlide PR 3a: el catálogo de outfits, grupos y presets, leído como lo ve MO2.
+
+El catálogo es la ÚNICA fuente que puede certificar un preset (``preset_verified``) y un
+manifiesto de artefactos (``ManifiestoArtefactos(verificado=True)``) en PR 3b. Acá se fija,
+con discos reales (``tmp_path``) y el índice real de ganadores (``indexar_ganadores``), qué
+afirma y cuándo se niega a afirmar.
+
+Hechos de upstream (ousnius/BodySlide-and-Outfit-Studio @ 99103c3b, v6.2.0) que cada test ancla:
+
+- ``LoadSliderSets`` (``BodySlideAppOutfits.cpp``) recorre ``SliderSets`` en profundidad buscando
+  ``*.osp`` y ``*.xml``; ante un nombre repetido gana el PRIMER archivo leído (orden del sistema de
+  archivos, no estable) y un archivo que no parsea se saltea en silencio. Acá las dos cosas fallan
+  cerrado: el catálogo no puede certificar lo que BodySlide resolvería por azar.
+- ``SliderSet::LoadSliderSet``: ``<OutputPath>`` y ``<OutputFile GenWeights PreventMorphFile>``;
+  ``GenWeights`` vale ``true`` si falta. Con pesos se escriben ``_0.nif`` y ``_1.nif``; sin pesos, ``.nif``.
+- ``SliderSetGroupCollection::LoadGroups``: los grupos se buscan en profundidad y un mismo grupo en
+  varios archivos SUMA sus miembros; el build por ``-g`` toma los outfits cargados que pertenecen al
+  grupo (un miembro que no existe como outfit no se construye).
+- ``PresetCollection::LoadPresetFile``: ``<Preset name set><Group name/>``; ante un nombre repetido
+  gana el primero leído. Upstream aplica el preset aunque no declare el grupo; PR 3 exige que lo
+  declare (D-C del brief), para no certificar un preset hecho para otro cuerpo.
+- ``.tri``: depende de ``-tri``, de ``PreventMorphFile`` y de que el set tenga morfos. 3a no lo predice.
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from sky_claw.local.mo2.ganadores import GanadoresDelPerfil, indexar_ganadores
+from sky_claw.local.tools.bodyslide_catalogo import (
+    CODIGOS_DE_CATALOGO,
+    PREFIJO_DE_PROCEDENCIA,
+    RAIZ_VIRTUAL_DE_BODYSLIDE,
+    CatalogoError,
+    ConflictoInterno,
+    construir_catalogo,
+)
+
+_SETS = f"{RAIZ_VIRTUAL_DE_BODYSLIDE}/SliderSets"
+_GRUPOS = f"{RAIZ_VIRTUAL_DE_BODYSLIDE}/SliderGroups"
+_PRESETS = f"{RAIZ_VIRTUAL_DE_BODYSLIDE}/SliderPresets"
+
+
+class Instancia:
+    """MO2 mínimo: ``<raiz>/mods/<mod>/...`` y ``<raiz>/overwrite``, indexado con el resolutor real."""
+
+    def __init__(self, raiz: pathlib.Path) -> None:
+        self.raiz = raiz
+        self.mods = raiz / "mods"
+        self.mods.mkdir()
+        self.habilitados: list[str] = []
+
+    def archivo(self, mod: str, ruta: str, contenido: str | bytes) -> pathlib.Path:
+        if mod not in self.habilitados:
+            self.habilitados.append(mod)
+        destino = self.mods / mod / pathlib.Path(*ruta.split("/"))
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.write_bytes(contenido.encode("utf-8") if isinstance(contenido, str) else contenido)
+        return destino
+
+    def indice(self) -> GanadoresDelPerfil:
+        return indexar_ganadores(
+            mods_dir=self.mods,
+            data_root=self.raiz,
+            enabled=tuple(self.habilitados),
+            prefijo=RAIZ_VIRTUAL_DE_BODYSLIDE,
+        )
+
+
+def _osp(*sets: str) -> str:
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<SliderSetInfo version="1">' + "".join(sets) + "</SliderSetInfo>"
+
+
+def _set(
+    nombre: str, path: str | None = "meshes\\armor\\x", archivo: str | None = "x", atributos: str = "", extra: str = ""
+) -> str:
+    partes = [f'<SliderSet name="{nombre}">']
+    if path is not None:
+        partes.append(f"<OutputPath>{path}</OutputPath>")
+    if archivo is not None:
+        partes.append(f"<OutputFile{atributos}>{archivo}</OutputFile>")
+    partes.append(extra)
+    partes.append("</SliderSet>")
+    return "".join(partes)
+
+
+def _grupos(*grupos: tuple[str, tuple[str, ...]]) -> str:
+    cuerpo = "".join(
+        f'<Group name="{nombre}">' + "".join(f'<Member name="{m}"/>' for m in miembros) + "</Group>"
+        for nombre, miembros in grupos
+    )
+    return f"<SliderGroups>{cuerpo}</SliderGroups>"
+
+
+def _presets(*presets: tuple[str, tuple[str, ...]]) -> str:
+    cuerpo = "".join(
+        f'<Preset name="{nombre}" set="CBBE Body">'
+        + "".join(f'<Group name="{g}"/>' for g in grupos)
+        + '<SetSlider name="Breasts" size="big" value="50"/></Preset>'
+        for nombre, grupos in presets
+    )
+    return f"<SliderPresets>{cuerpo}</SliderPresets>"
+
+
+@pytest.fixture
+def instancia(tmp_path: pathlib.Path) -> Instancia:
+    return Instancia(tmp_path)
+
+
+def _codigo(exc: pytest.ExceptionInfo[CatalogoError]) -> str:
+    return exc.value.codigo
+
+
+# ── vocabulario ────────────────────────────────────────────────────────────────
+
+
+def test_el_vocabulario_de_errores_esta_congelado() -> None:
+    # Igualdad literal: un código nuevo obliga a decidir cómo lo traduce el servicio de PR 3b.
+    assert (
+        frozenset(
+            {
+                "ARCHIVO_ILEGIBLE",
+                "ARCHIVO_DEMASIADO_GRANDE",
+                "XML_INVALIDO",
+                "ATRIBUTO_INVALIDO",
+                "NOMBRE_INVALIDO",
+                "SET_DUPLICADO",
+                "SALIDA_NO_DECLARADA",
+                "SALIDA_INVALIDA",
+                "ADDON_NO_SOPORTADO",
+                "GRUPO_INEXISTENTE",
+                "GRUPO_SIN_OUTFITS",
+            }
+        )
+        == CODIGOS_DE_CATALOGO
+    )
+
+
+def test_un_codigo_fuera_del_vocabulario_no_se_puede_construir() -> None:
+    with pytest.raises(ValueError):
+        CatalogoError("INVENTADO", "x")
+
+
+# ── salidas esperadas ────────────────────────────────────────────────────────────
+
+
+def test_con_pesos_por_defecto_se_esperan_las_dos_mallas(instancia: Instancia) -> None:
+    instancia.archivo(
+        "Cuerpo",
+        f"{_SETS}/cbbe.osp",
+        _osp(_set("CBBE Body", "meshes\\actors\\character\\character assets", "femalebody")),
+    )
+    instancia.archivo("Cuerpo", f"{_GRUPOS}/cbbe.xml", _grupos(("CBBE", ("CBBE Body",))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("CBBE")
+    assert salidas.outfits == ("CBBE Body",)
+    assert salidas.nif == (
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+    )
+    assert salidas.conflictos == ()
+
+
+@pytest.mark.parametrize("valor", ["false", "False", "0"])
+def test_sin_pesos_se_espera_una_sola_malla(instancia: Instancia, valor: str) -> None:
+    instancia.archivo(
+        "Ropa", f"{_SETS}/ropa.osp", _osp(_set("Botas", "meshes/armor/botas", "botas", f' GenWeights="{valor}"'))
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("CBBE", ("Botas",))))
+    assert construir_catalogo(instancia.indice()).salidas_de_grupo("CBBE").nif == ("meshes/armor/botas/botas.nif",)
+
+
+def test_un_booleano_que_no_es_booleano_falla_cerrado(instancia: Instancia) -> None:
+    # tinyxml2 caería al default en silencio; acá no se adivina qué quiso el autor del set.
+    instancia.archivo("Ropa", f"{_SETS}/ropa.osp", _osp(_set("Botas", atributos=' GenWeights="quizas"')))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "ATRIBUTO_INVALIDO"
+
+
+def test_los_sets_se_buscan_en_subcarpetas_y_tambien_en_xml(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/sub/dir/a.osp", _osp(_set("A", "meshes/a", "a")))
+    instancia.archivo("Ropa", f"{_SETS}/b.xml", _osp(_set("B", "meshes/b", "b")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/sub/g.xml", _grupos(("G", ("A", "B"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    # Orden estable por ruta virtual (``b.xml`` < ``sub/dir/a.osp``), no el del sistema de archivos.
+    assert salidas.outfits == ("B", "A")
+    assert len(salidas.nif) == 4
+
+
+def test_un_grupo_en_varios_archivos_suma_sus_miembros(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a"), _set("B", "meshes/b", "b")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/uno.xml", _grupos(("G", ("A",))))
+    instancia.archivo("Otro", f"{_GRUPOS}/dos.xml", _grupos(("G", ("B",))))
+    assert construir_catalogo(instancia.indice()).salidas_de_grupo("G").outfits == ("A", "B")
+
+
+def test_un_miembro_que_no_es_outfit_no_se_construye(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "Fantasma"))))
+    assert construir_catalogo(instancia.indice()).salidas_de_grupo("G").outfits == ("A",)
+
+
+def test_un_grupo_sin_outfits_cargados_no_certifica_nada(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("Fantasma",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert _codigo(exc) == "GRUPO_SIN_OUTFITS"
+
+
+def test_un_grupo_que_no_existe(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a")))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert _codigo(exc) == "GRUPO_INEXISTENTE"
+
+
+def test_el_nombre_del_grupo_distingue_mayusculas_como_upstream(instancia: Instancia) -> None:
+    # ``GetCmdLineBuildOutfits`` compara el grupo con ``std::find`` sobre strings: exacto.
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("CBBE", ("A",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).salidas_de_grupo("cbbe")
+    assert _codigo(exc) == "GRUPO_INEXISTENTE"
+
+
+@pytest.mark.parametrize(
+    ("path", "archivo"),
+    [(None, "x"), ("meshes/x", None), ("", "x"), ("meshes/x", "")],
+)
+def test_un_outfit_del_grupo_sin_salida_declarada_falla_cerrado(
+    instancia: Instancia, path: str | None, archivo: str | None
+) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", path, archivo)))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A",))))
+    catalogo = construir_catalogo(instancia.indice())
+    with pytest.raises(CatalogoError) as exc:
+        catalogo.salidas_de_grupo("G")
+    assert _codigo(exc) == "SALIDA_NO_DECLARADA"
+
+
+@pytest.mark.parametrize(
+    ("path", "archivo"),
+    [
+        ("meshes/../../x", "a"),
+        ("C:\\Skyrim\\meshes", "a"),
+        ("\\\\servidor\\share", "a"),
+        ("/meshes/a", "a"),
+        ("meshes/a", "..\\b"),
+        ("meshes/a", "sub/b"),
+    ],
+)
+def test_una_salida_que_escapa_del_destino_falla_cerrado(instancia: Instancia, path: str, archivo: str) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", path, archivo)))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "SALIDA_INVALIDA"
+
+
+def test_un_addon_apilado_no_se_soporta_todavia(instancia: Instancia) -> None:
+    # Upstream construye el add-on junto con su base: sus salidas no se derivan solo del set.
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("Addon", extra="<BaseProject>CBBE Body</BaseProject>")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("Addon",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert _codigo(exc) == "ADDON_NO_SOPORTADO"
+
+
+# ── conflictos internos ──────────────────────────────────────────────────────────
+
+
+def test_dos_outfits_del_grupo_que_escriben_la_misma_malla_se_reportan(instancia: Instancia) -> None:
+    instancia.archivo(
+        "Ropa",
+        f"{_SETS}/s.osp",
+        _osp(_set("A", "meshes\\armor\\x", "x"), _set("B", "Meshes/Armor/X", "X"), _set("C", "meshes/c", "c")),
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B", "C"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    # La malla se espera una sola vez; el conflicto se informa para que PR 3c exija ganador.
+    assert salidas.nif == ("meshes/armor/x/x_0.nif", "meshes/armor/x/x_1.nif", "meshes/c/c_0.nif", "meshes/c/c_1.nif")
+    assert salidas.conflictos == (ConflictoInterno(salida="meshes/armor/x/x", outfits=("A", "B")),)
+
+
+# ── prioridad de MO2 y ambigüedad ───────────────────────────────────────────────
+
+
+def test_gana_el_archivo_del_mod_de_mayor_prioridad(instancia: Instancia) -> None:
+    instancia.archivo("Base", f"{_SETS}/s.osp", _osp(_set("A", "meshes/viejo", "a")))
+    instancia.archivo("Parche", f"{_SETS}/s.osp", _osp(_set("A", "meshes/nuevo", "a")))
+    instancia.archivo("Base", f"{_GRUPOS}/g.xml", _grupos(("G", ("A",))))
+    assert construir_catalogo(instancia.indice()).salidas_de_grupo("G").nif[0] == "meshes/nuevo/a_0.nif"
+
+
+def test_un_outfit_definido_en_dos_archivos_falla_cerrado(instancia: Instancia) -> None:
+    # Upstream se queda con el primero que lee el sistema de archivos: no hay orden que certificar.
+    instancia.archivo("Ropa", f"{_SETS}/a.osp", _osp(_set("Botas", "meshes/a", "a")))
+    instancia.archivo("Otro", f"{_SETS}/b.osp", _osp(_set("botas", "meshes/b", "b")))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "SET_DUPLICADO"
+
+
+def test_un_outfit_repetido_en_el_mismo_archivo_falla_cerrado(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/a.osp", _osp(_set("A", "meshes/a", "a"), _set("A", "meshes/b", "b")))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "SET_DUPLICADO"
+
+
+def test_un_set_sin_nombre_falla_cerrado(instancia: Instancia) -> None:
+    instancia.archivo(
+        "Ropa", f"{_SETS}/a.osp", _osp("<SliderSet><OutputPath>m</OutputPath><OutputFile>a</OutputFile></SliderSet>")
+    )
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "NOMBRE_INVALIDO"
+
+
+# ── entrada hostil ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "contenido",
+    [
+        "<SliderSetInfo><SliderSet",  # truncado
+        '<!DOCTYPE x [<!ENTITY e "boom">]><SliderSetInfo>&e;</SliderSetInfo>',  # entidades
+        "<OtraRaiz/>",  # raíz equivocada
+    ],
+)
+def test_un_xml_invalido_o_hostil_falla_cerrado_en_vez_de_saltearse(instancia: Instancia, contenido: str) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/roto.osp", contenido)
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "XML_INVALIDO"
+
+
+def test_un_archivo_que_pasa_el_tope_de_bytes_falla_cerrado(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/grande.osp", _osp(_set("A", "meshes/a", "a")) + " " * 200)
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice(), tope_de_bytes=64)
+    assert _codigo(exc) == "ARCHIVO_DEMASIADO_GRANDE"
+
+
+@pytest.mark.parametrize("carpeta", [_GRUPOS, _PRESETS])
+def test_grupos_y_presets_invalidos_tambien_fallan_cerrado(instancia: Instancia, carpeta: str) -> None:
+    instancia.archivo("Ropa", f"{carpeta}/roto.xml", "<SliderGroups><Group")
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "XML_INVALIDO"
+
+
+def test_archivos_fuera_de_las_tres_carpetas_no_entran(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a")))
+    instancia.archivo("Ropa", f"{RAIZ_VIRTUAL_DE_BODYSLIDE}/Config.xml", "<Config/>")
+    instancia.archivo("Ropa", f"{RAIZ_VIRTUAL_DE_BODYSLIDE}/ShapeData/x/basura.xml", "no es xml")
+    instancia.archivo("Ropa", f"{_SETS}/notas.txt", "texto")
+    catalogo = construir_catalogo(instancia.indice())
+    assert [r for r, _c, _h in catalogo.fuentes] == [f"{_SETS}/s.osp"]
+
+
+# ── presets ───────────────────────────────────────────────────────────────────
+
+
+def test_un_preset_unico_que_declara_el_grupo_esta_verificado(instancia: Instancia) -> None:
+    instancia.archivo("Preset", f"{_PRESETS}/mio.xml", _presets(("Curvy", ("CBBE", "CBBE Bodies"))))
+    assert construir_catalogo(instancia.indice()).preset_verificado("Curvy", "CBBE") is True
+
+
+def test_un_preset_que_no_declara_el_grupo_no_esta_verificado(instancia: Instancia) -> None:
+    instancia.archivo("Preset", f"{_PRESETS}/mio.xml", _presets(("Curvy", ("UUNP",))))
+    assert construir_catalogo(instancia.indice()).preset_verificado("Curvy", "CBBE") is False
+
+
+def test_un_preset_inexistente_no_esta_verificado(instancia: Instancia) -> None:
+    instancia.archivo("Preset", f"{_PRESETS}/mio.xml", _presets(("Curvy", ("CBBE",))))
+    assert construir_catalogo(instancia.indice()).preset_verificado("Slim", "CBBE") is False
+
+
+def test_un_preset_repetido_en_dos_archivos_no_esta_verificado(instancia: Instancia) -> None:
+    # Upstream aplica el primero que lee el sistema de archivos: no se sabe cuál.
+    instancia.archivo("Preset", f"{_PRESETS}/a.xml", _presets(("Curvy", ("CBBE",))))
+    instancia.archivo("Otro", f"{_PRESETS}/b.xml", _presets(("Curvy", ("CBBE",))))
+    assert construir_catalogo(instancia.indice()).preset_verificado("Curvy", "CBBE") is False
+
+
+def test_el_nombre_del_preset_distingue_mayusculas_como_upstream(instancia: Instancia) -> None:
+    instancia.archivo("Preset", f"{_PRESETS}/a.xml", _presets(("Curvy", ("CBBE",))))
+    assert construir_catalogo(instancia.indice()).preset_verificado("curvy", "CBBE") is False
+
+
+# ── procedencia ───────────────────────────────────────────────────────────────
+
+
+def _catalogo_basico(instancia: Instancia, contenido: str = "meshes/a") -> str:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", contenido, "a")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A",))))
+    return construir_catalogo(instancia.indice()).procedencia
+
+
+def test_la_procedencia_es_estable_y_declara_su_version(instancia: Instancia) -> None:
+    primera = _catalogo_basico(instancia)
+    assert primera.startswith(PREFIJO_DE_PROCEDENCIA)
+    assert len(primera) == len(PREFIJO_DE_PROCEDENCIA) + 64
+    assert construir_catalogo(instancia.indice()).procedencia == primera
+
+
+def test_la_procedencia_cambia_si_cambia_un_byte(instancia: Instancia) -> None:
+    primera = _catalogo_basico(instancia)
+    assert _catalogo_basico(instancia, "meshes/b") != primera
+
+
+def test_la_procedencia_cambia_si_cambia_el_mod_que_gana(instancia: Instancia) -> None:
+    primera = _catalogo_basico(instancia)
+    # Mismos bytes, otra capa: el perfil cambió y la certificación anterior no vale.
+    (instancia.mods / "Parche" / pathlib.Path(*_SETS.split("/"))).mkdir(parents=True)
+    contenido = (instancia.mods / "Ropa" / pathlib.Path(*_SETS.split("/")) / "s.osp").read_bytes()
+    instancia.archivo("Parche", f"{_SETS}/s.osp", contenido)
+    assert construir_catalogo(instancia.indice()).procedencia != primera
+
+
+def test_la_procedencia_cubre_presets_y_grupos(instancia: Instancia) -> None:
+    primera = _catalogo_basico(instancia)
+    instancia.archivo("Preset", f"{_PRESETS}/p.xml", _presets(("Curvy", ("G",))))
+    assert construir_catalogo(instancia.indice()).procedencia != primera
