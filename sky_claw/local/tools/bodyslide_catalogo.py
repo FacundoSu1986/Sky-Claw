@@ -148,7 +148,7 @@ class PresetDeclarado:
 
 @dataclass(frozen=True, slots=True)
 class ConflictoInterno:
-    """Dos o más outfits del grupo escriben la misma salida (sin extensión ni sufijo de peso)."""
+    """Dos o más outfits del grupo escriben la misma malla (ruta ``.nif`` expandida, relativa a ``-t``)."""
 
     salida: str
     outfits: tuple[str, ...]
@@ -158,8 +158,9 @@ class ConflictoInterno:
 class SalidasDeGrupo:
     """Lo que un build por ``-g <grupo>`` tiene que escribir, relativo a ``-t``.
 
-    Con ``conflictos`` no vacío, ``nif`` lista cada salida una vez con los pesos del PRIMER outfit
-    que la declara: hasta que el operador elija ganador (PR 3c) no es certificable.
+    ``nif`` lista cada malla una vez (con la grafía del primer outfit que la declara), ya expandida
+    según los pesos de CADA outfit. Con ``conflictos`` no vacío no es certificable hasta que se elija
+    ganador (PR 3c).
     """
 
     grupo: str
@@ -213,7 +214,9 @@ class Catalogo:
             raise CatalogoError(
                 "GRUPO_SIN_OUTFITS", f"el grupo {grupo!r} no tiene ningún outfit cargado: el build no construiría nada"
             )
-        por_salida: dict[str, tuple[str, list[SliderSetDeclarado]]] = {}
+        # El choque se mide sobre la malla EXPANDIDA (con su sufijo de peso), no sobre la salida declarada:
+        # «body» con pesos y «body_0» sin pesos escriben el mismo body_0.nif.
+        por_malla: dict[str, tuple[str, list[str]]] = {}
         for outfit in outfits:
             if outfit.es_addon:
                 raise CatalogoError(
@@ -226,22 +229,20 @@ class Catalogo:
                     f"el outfit {outfit.nombre!r} ({outfit.ruta_virtual}) no declara OutputPath y OutputFile",
                 )
             salida = f"{outfit.output_path}/{outfit.output_file}"
-            por_salida.setdefault(salida.lower(), (salida, []))[1].append(outfit)
-        nif: list[str] = []
-        conflictos: list[ConflictoInterno] = []
-        for salida, declarantes in por_salida.values():
-            primero = declarantes[0]
-            if primero.gen_weights:
-                nif += [f"{salida}_0.nif", f"{salida}_1.nif"]
-            else:
-                nif.append(f"{salida}.nif")
-            if len(declarantes) > 1:
-                conflictos.append(ConflictoInterno(salida=salida, outfits=tuple(d.nombre for d in declarantes)))
+            mallas = [f"{salida}_0.nif", f"{salida}_1.nif"] if outfit.gen_weights else [f"{salida}.nif"]
+            for malla in mallas:
+                declarantes = por_malla.setdefault(malla.lower(), (malla, []))[1]
+                if outfit.nombre not in declarantes:
+                    declarantes.append(outfit.nombre)
         return SalidasDeGrupo(
             grupo=grupo,
             outfits=tuple(o.nombre for o in outfits),
-            nif=tuple(nif),
-            conflictos=tuple(conflictos),
+            nif=tuple(malla for malla, _ in por_malla.values()),
+            conflictos=tuple(
+                ConflictoInterno(salida=malla, outfits=tuple(declarantes))
+                for malla, declarantes in por_malla.values()
+                if len(declarantes) > 1
+            ),
         )
 
     def preset_verificado(self, nombre: str, grupo: str) -> bool:

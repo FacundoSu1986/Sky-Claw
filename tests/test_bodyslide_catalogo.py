@@ -279,9 +279,38 @@ def test_dos_outfits_del_grupo_que_escriben_la_misma_malla_se_reportan(instancia
     )
     instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B", "C"))))
     salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
-    # La malla se espera una sola vez; el conflicto se informa para que PR 3c exija ganador.
+    # La malla se espera una sola vez; el conflicto se informa por malla para que PR 3c exija ganador.
     assert salidas.nif == ("meshes/armor/x/x_0.nif", "meshes/armor/x/x_1.nif", "meshes/c/c_0.nif", "meshes/c/c_1.nif")
-    assert salidas.conflictos == (ConflictoInterno(salida="meshes/armor/x/x", outfits=("A", "B")),)
+    assert salidas.conflictos == (
+        ConflictoInterno(salida="meshes/armor/x/x_0.nif", outfits=("A", "B")),
+        ConflictoInterno(salida="meshes/armor/x/x_1.nif", outfits=("A", "B")),
+    )
+
+
+def test_el_choque_se_detecta_despues_de_expandir_el_sufijo_de_peso(instancia: Instancia) -> None:
+    # «body» con pesos escribe body_0.nif; «body_0» sin pesos escribe el mismo archivo.
+    instancia.archivo(
+        "Ropa",
+        f"{_SETS}/s.osp",
+        _osp(_set("A", "meshes/x", "body"), _set("B", "meshes/x", "Body_0", ' GenWeights="false"')),
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert salidas.nif == ("meshes/x/body_0.nif", "meshes/x/body_1.nif")
+    assert salidas.conflictos == (ConflictoInterno(salida="meshes/x/body_0.nif", outfits=("A", "B")),)
+
+
+def test_la_misma_salida_con_pesos_distintos_espera_las_mallas_de_ambos(instancia: Instancia) -> None:
+    # Con pesos se escriben _0/_1 y sin pesos el .nif liso: ninguna de las dos mallas puede faltar en lo esperado.
+    instancia.archivo(
+        "Ropa",
+        f"{_SETS}/s.osp",
+        _osp(_set("A", "meshes/x", "body"), _set("B", "meshes/x", "body", ' GenWeights="false"')),
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert salidas.nif == ("meshes/x/body_0.nif", "meshes/x/body_1.nif", "meshes/x/body.nif")
+    assert salidas.conflictos == ()
 
 
 # ── prioridad de MO2 y ambigüedad ───────────────────────────────────────────────
