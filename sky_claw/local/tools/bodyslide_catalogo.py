@@ -8,9 +8,13 @@ ninguna corrida llega a ``SUCCESS`` (brief ``docs/design/specs/2026-12-04-bodysl
   ``catalogo:v1:<sha256>`` que cubre cada archivo usado y el mod que lo provee (D-A, D-B).
 
 Este módulo no indexa el perfil, no lanza procesos y no escribe. Desde PR 3b-1 lo llama el
-servicio antes del spawn (``bodyslide_service._manifiesto_del_catalogo``): sus rutas son el
-manifiesto del runner y los obligatorios de la publicación, todavía sin certificar. Recibe el índice de ganadores que resuelve ``sky_claw.local.mo2.ganadores`` —la única
-respuesta del repo a «qué mod gana esta ruta»— y lee SOLO los archivos ganadores.
+servicio antes del spawn: sus rutas son el manifiesto del runner y los obligatorios de la
+publicación, todavía sin certificar. Desde PR 3b-2a lo hace sobre la copia fija que BodySlide lee
+(``bodyslide_copia.tomar_copia_fija``), y al final otra vez sobre la vista viva para detectar un
+catálogo cambiado durante el build. Recibe el índice de ganadores que resuelve
+``sky_claw.local.mo2.ganadores`` —la única respuesta del repo a «qué mod gana esta ruta»— y lee
+SOLO los archivos ganadores. También informa las carpetas de ``ShapeData`` que lee cada grupo
+(``Catalogo.carpetas_de_datos``), que la copia tiene que llevar.
 
 Fuentes verificadas (ousnius/BodySlide-and-Outfit-Studio, commit
 99103c3b52fff84beeb7a7bb2aab0bad2b5d4250, tag v6.2.0, el mismo que cita ``bodyslide_headless``):
@@ -42,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import pathlib
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -92,6 +97,8 @@ CODIGOS_DE_CATALOGO: Final[frozenset[str]] = frozenset(
         "ADDON_NO_SOPORTADO",
         "GRUPO_INEXISTENTE",
         "GRUPO_SIN_OUTFITS",
+        "DATAFOLDER_INVALIDO",
+        "DATAFOLDER_NO_DECLARADO",
     }
 )
 
@@ -116,6 +123,7 @@ _EXTENSIONES_POR_CARPETA: Final[Mapping[str, tuple[str, ...]]] = {
 #: el catálogo no reconociera desaparecería en silencio del grupo: el manifiesto quedaría incompleto.
 ELEMENTOS_DE_OUTFIT: Final = frozenset({"SliderSet", "SliderSetAddOn"})
 
+_ENTERO_INICIAL: Final = re.compile(r"\s*([+-]?\d+)")
 _VERDADEROS: Final = frozenset({"true", "1"})
 _FALSOS: Final = frozenset({"false", "0"})
 
@@ -142,6 +150,9 @@ class SliderSetDeclarado:
     gen_weights: bool
     prevent_morph_file: bool
     es_addon: bool
+    #: Carpetas de ``ShapeData`` que el set lee (la suya y las de sus formas), con ``/``. Un ``""`` es
+    #: una forma que usaría la carpeta del set cuando el set no declara ninguna (PR 3b-2a).
+    carpetas_de_datos: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +261,27 @@ class Catalogo:
                 if len(declarantes) > 1
             ),
         )
+
+    def carpetas_de_datos(self, grupo: str) -> tuple[str, ...]:
+        """Las carpetas de ``ShapeData`` que lee ``-g <grupo>``, sin repetir (clave ``lower()``) y ordenadas.
+
+        Es lo que la copia fija de PR 3b-2a tiene que llevar además del catálogo: BodySlide lee
+        ``<ProjectPath>/ShapeData/<carpeta>/...``. Falla cerrado si un outfit no declara carpeta.
+        """
+        salidas = self.salidas_de_grupo(grupo)  # mismas precondiciones: grupo, outfits y add-ons
+        pertenecen = frozenset(salidas.outfits)
+        carpetas: dict[str, str] = {}
+        for outfit in self._sets:
+            if outfit.nombre not in pertenecen:
+                continue
+            if not outfit.carpetas_de_datos or "" in outfit.carpetas_de_datos:
+                raise CatalogoError(
+                    "DATAFOLDER_NO_DECLARADO",
+                    f"el outfit {outfit.nombre!r} ({outfit.ruta_virtual}) no declara la carpeta de ShapeData que lee",
+                )
+            for carpeta in outfit.carpetas_de_datos:
+                carpetas.setdefault(carpeta.lower(), carpeta)
+        return tuple(carpetas[clave] for clave in sorted(carpetas))
 
     def preset_verificado(self, nombre: str, grupo: str) -> bool:
         """``True`` solo si el preset existe UNA vez en el perfil y declara *grupo* (D-C del brief)."""
@@ -386,10 +418,53 @@ def _exigir_nombre_de_archivo(archivo: str, ruta_virtual: str, nombre: str) -> s
     return archivo
 
 
+def _exigir_carpeta_de_datos(carpeta: str, ruta_virtual: str, nombre: str) -> str:
+    """Carpeta de ``ShapeData`` normalizada a ``/``; rechaza lo que saldría de ``ShapeData``."""
+    normalizada = carpeta.strip().replace("\\", "/").rstrip("/")
+    partes = normalizada.split("/")
+    if (
+        normalizada.startswith("/")
+        or ":" in normalizada
+        or "\x00" in normalizada
+        or any(p in ("", ".", "..") or p.endswith((".", " ")) for p in partes)
+    ):
+        raise CatalogoError(
+            "DATAFOLDER_INVALIDO",
+            f"{ruta_virtual}: el outfit {nombre!r} declara una carpeta de ShapeData inválida: {carpeta!r}",
+        )
+    return normalizada
+
+
+def _carpetas_de_datos(elemento: ET.Element, version: int, ruta_virtual: str, nombre: str) -> tuple[str, ...]:
+    """La carpeta del set y las de sus formas, como las resuelve ``SliderSet::LoadSliderSet``."""
+    del_set = _texto(elemento.find("DataFolder" if version >= 1 else "SetFolder"))
+    propia = _exigir_carpeta_de_datos(del_set, ruta_virtual, nombre) if del_set else ""
+    carpetas: list[str] = []
+    formas = elemento.findall("Shape" if version >= 1 else "BaseShapeName")
+    for forma in formas:
+        declaradas = forma.get("DataFolder")
+        if declaradas is None:
+            carpetas.append(propia)  # vacía si el set no declara: la decide ``carpetas_de_datos``
+            continue
+        carpetas.extend(_exigir_carpeta_de_datos(c, ruta_virtual, nombre) for c in declaradas.split(";"))
+    if propia:
+        # ``ResolveSliderDataFile`` resuelve los datos LOCALES de los sliders contra la carpeta del set,
+        # aunque cada forma declare la suya (review Codex #1092): la carpeta del set entra siempre.
+        carpetas.append(propia)
+    return tuple(dict.fromkeys(carpetas))
+
+
+def _version(raiz: ET.Element) -> int:
+    """``root->IntAttribute("version")`` de TinyXML-2: el entero inicial (``%d``), o 0 si no lo hay."""
+    coincidencia = _ENTERO_INICIAL.match(raiz.get("version") or "")
+    return int(coincidencia.group(1)) if coincidencia else 0
+
+
 def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSetDeclarado, ...]:
     sets: list[SliderSetDeclarado] = []
     vistos: dict[str, str] = {}
     for ganador, raiz in raices:
+        version = _version(raiz)
         for elemento in raiz:
             if elemento.tag not in ELEMENTOS_DE_OUTFIT:
                 continue
@@ -416,6 +491,7 @@ def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSet
                     # <SliderSetAddOn> es el add-on de upstream. Un <SliderSet> con <BaseProject> hereda de
                     # su base (también la salida), así que sus mallas tampoco se derivan solo del set.
                     es_addon=elemento.tag == "SliderSetAddOn" or elemento.find("BaseProject") is not None,
+                    carpetas_de_datos=_carpetas_de_datos(elemento, version, ganador.ruta_virtual, nombre),
                 )
             )
     return tuple(sets)

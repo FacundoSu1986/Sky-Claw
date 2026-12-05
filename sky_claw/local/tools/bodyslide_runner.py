@@ -517,6 +517,7 @@ class BodySlideRunner:
         build_morphs: bool = True,
         manifest: ManifiestoArtefactos | None = None,
         staging: StagingDeCorrida | None = None,
+        project_path: pathlib.Path | None = None,
     ) -> BodySlideResult:
         """Execute BodySlide in batch mode for a specific group.
 
@@ -527,6 +528,10 @@ class BodySlideRunner:
         del argv y el ``OutputDataPath`` sembrado son EXACTAMENTE ``staging.salida``, y el pedido
         lleva su ``run_id`` para que el worker VFS derive la misma ruta. Dormido: solo lo pide el
         servicio con la barrera alta.
+
+        ``project_path`` (PR 3b-2a): la copia fija del catálogo que armó el servicio. Se siembra como
+        ``ProjectPath`` en las DOS cuentas de la siembra (antes y después del snapshot del journal):
+        si una sola la llevara, la verificación 3c abortaría o, peor, se sembraría sin ella.
 
         Orden transaccional (P0-1):
         1. Gates de staging y capacidad — staging determinado, argv (confinamiento
@@ -666,6 +671,7 @@ class BodySlideRunner:
                 game_path=self.config.game_path,
                 output_root=raiz_de_salida,
                 expected_target_game=self.config.expected_target_game,
+                project_path=project_path,
             )
         except BodySlideConfigPreconditionError as exc:
             message = str(exc)
@@ -721,6 +727,7 @@ class BodySlideRunner:
                 game_path=self.config.game_path,
                 output_root=raiz_de_salida,
                 expected_target_game=self.config.expected_target_game,
+                project_path=project_path,
             )
         except BodySlideConfigPreconditionError:
             recalculada = None
