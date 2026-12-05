@@ -220,8 +220,7 @@ def _exe_completo_limpio(
     if incluir_mo2_bridge:
         entradas.append(("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/protocol.py", b"x=1", "x", True))
     if incluir_pendientes_sbom07:
-        entradas.append(("sky_claw/app/gui/assets/alduin_menace_bg.jpg", b"\xff\xd8\xff-dragon", "x", False))
-        entradas.append(("sky_claw/app/gui/assets/stone_bg.png", b"\xff\xd8\xff-stone", "x", False))
+        entradas.append(("sky_claw/app/gui/assets/dragon_hero_bg.jpg", b"\xff\xd8\xff-dragon", "x", False))
 
     return _construir_carchive_exe(tmp_path / "SkyClawApp.exe", entradas)
 
@@ -298,10 +297,127 @@ def test_reconciliacion_limpia_genera_spdx_23_valido_y_distingue_instalados_vs_r
     assert reporte["lock_drift"] == [{"package": "orjson", "installed": "3.11.9", "locked": "3.11.8"}]
 
 
-def test_sbom07_no_presume_propiedad_exclusiva_en_imagenes_ia_ni_auto_parallax_regla(tmp_path: Path) -> None:
+def test_lic05_inventario_con_dragon_hero_auto_parallax_y_mo2_bridge_pasa_gate_sbom(tmp_path: Path) -> None:
+    """PR-LIC-05 (TDD): inventario con dragon_hero_bg.jpg, auto_parallax_regla y skyclaw_bridge pasa el gate."""
+    # Arrange
+    pyz_bytes = _construir_pyz_bytes(
+        {
+            "sky_claw": (1, b"pyc-skyclaw"),
+            "pydantic": (1, b"pyc-pydantic"),
+            "pydantic.main": (0, b"pyc-pydantic-main"),
+            "orjson": (1, b"pyc-orjson"),
+            "sky_claw.local.assets.auto_parallax_regla": (0, b"pyc-ap"),
+        }
+    )
+    base_lib = _construir_zip_bytes(
+        [
+            ("encodings/__init__.pyc", b"stdlib-enc"),
+            ("json/__init__.pyc", b"stdlib-json"),
+        ]
+    )
+    exe_lic05 = _construir_carchive_exe(
+        tmp_path / "SkyClawApp_lic05.exe",
+        [
+            ("struct", b"boot-struct", "m", True),
+            ("pyimod01_archive", b"boot-archive", "m", True),
+            ("sky_claw/__main__", b"entry-script", "s", True),
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+            ("python311.dll", _construir_dll_python_con_pe_version(3, 11, 9), "b", True),
+            ("VCRUNTIME140.dll", b"ms-vcrt-bytes", "b", True),
+            ("orjson/orjson.cp311-win_amd64.pyd", b"orjson-pyd", "b", True),
+            ("sky_claw/app/gui/styles.css", b"body{}", "x", True),
+            ("sky_claw/app/gui/assets/dragon_hero_bg.jpg", b"\xff\xd8\xff-dragon", "x", False),
+            ("sky_claw/app/security/security_policy.yaml", b"domains: []", "x", True),
+            ("sky_claw/local/xedit/scripts/list_all_conflicts.pas", b"unit x;", "x", True),
+            ("sky_claw/local/tools/synthesis_shim_fuentes/Program.cs", b"class P{}", "x", True),
+            ("sky_claw/app/gui/assets/fonts/cinzel-test.woff2", b"wOF2-bytes", "x", True),
+            ("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/protocol.py", b"x=1", "x", True),
+        ],
+    )
+    inventario = inv.inventariar_ejecutable(exe_lic05)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
+
+    # Act
+    sbom, reporte, codigo = rec.reconciliar(
+        inventario,
+        _entorno_limpio(),
+        build_python_version="3.11.9",
+        creado_en="2026-12-05T18:00:00Z",
+    )
+
+    # Assert
+    assert codigo == 0, reporte
+    assert reporte["gate_passed"] is True
+    assert not any(b.startswith("pending_legal_review") for b in reporte["blockers"])
+    assert not any(b.startswith("mo2_integration_boundary") for b in reporte["blockers"])
+    assert rec.validar_spdx_23(sbom) == []
+
+    entradas_por_nombre = {e["name"]: e for e in inventario["entries"]}
+    assert entradas_por_nombre["sky_claw/app/gui/assets/dragon_hero_bg.jpg"]["redistribution_rights_status"] == (
+        "OWNER_DECLARED_AI_ORIGIN"
+    )
+    assert entradas_por_nombre["sky_claw.local.assets.auto_parallax_regla"]["redistribution_rights_status"] == (
+        "GPL3_ONLY_ATTRIBUTED"
+    )
+
+    assets_dir = Path(__file__).resolve().parent.parent / "sky_claw" / "app" / "gui" / "assets"
+    assert (assets_dir / "dragon_hero_bg.jpg").is_file()
+    assert not any("alduin" in p.name.lower() for p in assets_dir.iterdir())
+    assert not (assets_dir / "parchment.png").exists()
+    assert not (assets_dir / "stone_bg.png").exists()
+
+
+def test_lic05_sbom_preserva_paquetes_spdx_de_auto_parallax_y_dragon_hero(tmp_path: Path) -> None:
+    """PR-LIC-05 (TDD): GPL3_ONLY_ATTRIBUTED y OWNER_DECLARED_AI_ORIGIN deben emitirse en el SPDX."""
     # Arrange
     exe = _exe_completo_limpio(tmp_path, incluir_pendientes_sbom07=True, incluir_mo2_bridge=False)
     inventario = inv.inventariar_ejecutable(exe)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
+
+    # Act
+    sbom, reporte, codigo = rec.reconciliar(
+        inventario,
+        _entorno_limpio(),
+        build_python_version="3.11.9",
+        creado_en="2026-12-05T18:20:00Z",
+    )
+
+    # Assert
+    assert codigo == 0, reporte
+    assert reporte["gate_passed"] is True
+    assert rec.validar_spdx_23(sbom) == []
+
+    paquetes = sbom["packages"]
+    pkg_ap = next((p for p in paquetes if "auto_parallax_regla" in p["name"]), None)
+    assert pkg_ap is not None, "auto_parallax_regla no puede desaparecer del SPDX"
+    assert pkg_ap["licenseConcluded"] == "GPL-3.0-only"
+    assert "doodlum" in (pkg_ap.get("comment", "") + pkg_ap.get("copyrightText", "")).lower()
+
+    pkg_hero = next((p for p in paquetes if "dragon_hero_bg.jpg" in p["name"]), None)
+    assert pkg_hero is not None, "dragon_hero_bg.jpg no puede desaparecer del SPDX"
+    assert "owner-generated, Grok Imagine" in pkg_hero.get("comment", "")
+
+    # La ruta canónica en CArchive sí recibe GPL3_ONLY_ATTRIBUTED, pero un archivo homónimo de terceros no
+    cat_canon, orig_canon, der_canon = inv._clasificar_entrada_base(
+        "sky_claw/local/assets/auto_parallax_regla.py",
+        "x",
+        "CArchive",
+    )
+    assert (cat_canon, orig_canon, der_canon) == (
+        inv.CategoriaComponente.FIRST_PARTY_CODE.value,
+        inv.OrigenTecnico.ADAPTACION_UPSTREAM_GPL.value,
+        inv.EstadoDerechosRedistribucion.GPL3_ONLY_ATTRIBUTED.value,
+    )
+    _, _, der_ajeno = inv._clasificar_entrada_base("vendor/auto_parallax_regla.py", "x", "CArchive")
+    assert der_ajeno != inv.EstadoDerechosRedistribucion.GPL3_ONLY_ATTRIBUTED.value
+
+
+def test_sbom07_clasifica_dragon_hero_y_auto_parallax_con_estados_resueltos(tmp_path: Path) -> None:
+    # Arrange
+    exe = _exe_completo_limpio(tmp_path, incluir_pendientes_sbom07=True, incluir_mo2_bridge=False)
+    inventario = inv.inventariar_ejecutable(exe)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
 
     # Act
     sbom, reporte, codigo = rec.reconciliar(
@@ -311,20 +427,21 @@ def test_sbom07_no_presume_propiedad_exclusiva_en_imagenes_ia_ni_auto_parallax_r
         creado_en="2026-11-26T18:00:00Z",
     )
 
-    # Assert — El gate falla cerrado específicamente por pending_legal_review (SBOM-05 + SBOM-07)
-    assert codigo == 1
-    assert reporte["gate_passed"] is False
-    assert any(b.startswith("pending_legal_review=") for b in reporte["blockers"])
+    # Assert — PR-LIC-05: dragon_hero_bg.jpg y auto_parallax_regla resueltos por decisión del propietario
+    assert codigo == 0, reporte
+    assert reporte["gate_passed"] is True
+    assert reporte["pending_legal_review"] == []
     assert rec.validar_spdx_23(sbom) == []
 
-    pendientes = {p["name"]: p for p in reporte["pending_legal_review"]}
-    assert "sky_claw/app/gui/assets/alduin_menace_bg.jpg" in pendientes
-    assert "sky_claw.local.assets.auto_parallax_regla" in pendientes
-    assert pendientes["sky_claw/app/gui/assets/alduin_menace_bg.jpg"]["redistribution_rights_status"] == (
-        "PENDIENTE_REVISION_JURIDICA"
+    entradas = {e["name"]: e for e in inventario["entries"]}
+    assert entradas["sky_claw/app/gui/assets/dragon_hero_bg.jpg"]["redistribution_rights_status"] == (
+        "OWNER_DECLARED_AI_ORIGIN"
     )
-    assert pendientes["sky_claw/app/gui/assets/alduin_menace_bg.jpg"]["technical_origin"] == "IA_DECLARADA_O_C2PA"
-    assert pendientes["sky_claw.local.assets.auto_parallax_regla"]["technical_origin"] == "ADAPTACION_UPSTREAM_GPL"
+    assert entradas["sky_claw/app/gui/assets/dragon_hero_bg.jpg"]["technical_origin"] == "IA_DECLARADA_O_C2PA"
+    assert entradas["sky_claw.local.assets.auto_parallax_regla"]["redistribution_rights_status"] == (
+        "GPL3_ONLY_ATTRIBUTED"
+    )
+    assert entradas["sky_claw.local.assets.auto_parallax_regla"]["technical_origin"] == "ADAPTACION_UPSTREAM_GPL"
 
 
 # ---------------------------------------------------------------------------
@@ -818,7 +935,7 @@ def test_f03_separa_nativos_fuentes_por_familia_vendorizados_y_pendientes_en_spd
             ("sky_claw/app/gui/assets/fonts/cinzel-400.woff2", b"wOF2-c", "x", True),
             ("sky_claw/app/gui/assets/fonts/eb-garamond-400.woff2", b"wOF2-g", "x", True),
             ("nicegui/static/quasar.umd.prod.js", b"var q=1;", "x", True),
-            ("sky_claw/app/gui/assets/alduin_menace_bg.jpg", b"\xff\xd8\xff-dragon", "x", False),
+            ("sky_claw/app/gui/assets/dragon_hero_bg.jpg", b"\xff\xd8\xff-dragon", "x", False),
         ],
     )
     inventario = inv.inventariar_ejecutable(exe)
@@ -826,8 +943,8 @@ def test_f03_separa_nativos_fuentes_por_familia_vendorizados_y_pendientes_en_spd
     # Act
     sbom, reporte, codigo = rec.reconciliar(inventario, _entorno_limpio(), creado_en="2026-11-26T18:00:00Z")
 
-    # Assert — cada componente nativo, familia de fuente, vendorizado y recurso pendiente aparece separado en SPDX
-    assert codigo == 1  # hay recurso pendiente de revisión jurídica y vendorizado sin licencia verificada
+    # Assert — cada componente nativo, familia de fuente y vendorizado aparece separado en SPDX
+    assert codigo == 1  # hay vendorizado sin licencia verificada (y cpython sin PE version)
     nombres_spdx = {p["name"] for p in sbom["packages"]}
     assert "cpython-runtime" in nombres_spdx
     assert "openssl-embedded" in nombres_spdx
@@ -838,7 +955,7 @@ def test_f03_separa_nativos_fuentes_por_familia_vendorizados_y_pendientes_en_spd
     assert "sky-claw-font-cinzel" in nombres_spdx
     assert "sky-claw-font-eb-garamond" in nombres_spdx
     assert "nicegui-vendored-frontend-assets" in nombres_spdx
-    assert any("alduin_menace_bg.jpg" in p["name"] for p in sbom["packages"])
+    assert any("dragon_hero_bg.jpg" in p["name"] for p in sbom["packages"])
     assert rec.validar_spdx_23(sbom) == []
 
 
@@ -1040,6 +1157,7 @@ def test_f09_representa_skyclaw_bridge_y_frontera_mo2_in_process_en_inventario_y
     # Arrange
     exe = _exe_completo_limpio(tmp_path)
     inventario = inv.inventariar_ejecutable(exe)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
 
     # Act
     sbom, reporte, codigo = rec.reconciliar(
@@ -1049,13 +1167,10 @@ def test_f09_representa_skyclaw_bridge_y_frontera_mo2_in_process_en_inventario_y
         creado_en="2026-11-26T18:00:00Z",
     )
 
-    # Assert — skyclaw_bridge aparece como componente identificable con frontera MO2 y revisión jurídica pendiente
+    # Assert — skyclaw_bridge aparece como componente identificable con frontera MO2 resuelta (PR-LIC-05)
     entrada_bridge = next(e for e in inventario["entries"] if "skyclaw_bridge/protocol.py" in e["name"])
     assert entrada_bridge["technical_origin"] == inv.OrigenTecnico.MO2_PLUGIN_IN_PROCESS.value
-    assert (
-        entrada_bridge["redistribution_rights_status"]
-        == inv.EstadoDerechosRedistribucion.PENDIENTE_REVISION_JURIDICA.value
-    )
+    assert entrada_bridge["redistribution_rights_status"] == inv.EstadoDerechosRedistribucion.PROPIO_MIT.value
 
     pkg_mo2 = next((p for p in sbom["packages"] if p["name"] == "skyclaw-mo2-bridge-plugin"), None)
     assert pkg_mo2 is not None
@@ -1065,9 +1180,10 @@ def test_f09_representa_skyclaw_bridge_y_frontera_mo2_in_process_en_inventario_y
     frontera = reporte["mo2_integration_boundary"]
     assert frontera["present"] is True
     assert frontera["boundary_type"] == "IN_PROCESS_MO2_PLUGIN"
-    assert frontera["legal_review_status"] == "PENDIENTE_REVISION_JURIDICA"
+    assert frontera["legal_review_status"] == "RESUELTO_POR_PROPIETARIO"
     assert frontera["compatibility_assessment"] == "NOASSERTION"
-    assert codigo == 1
+    assert not any(b.startswith("mo2_integration_boundary") for b in reporte["blockers"])
+    assert codigo == 0
     assert rec.validar_spdx_23(sbom) == []
 
 
