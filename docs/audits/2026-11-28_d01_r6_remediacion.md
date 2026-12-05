@@ -653,7 +653,7 @@ R2–R4 cae bajo `E:\SkyClaw_R0_Rig`, el rig de laboratorio.
    carpeta entera, no una fecha. Las tres rutas del `FileSnapshotManager` borran por fecha, y hoy
    respetan la ventana de REV-03. El teardown del arnés de depuración es compatible.
 
-**🟡 Residual, diferido (no se corrige en este PR).** El camino no-brokered de LOOT
+**🟡 Residual (texto previo a la remediación; superado por §R7.5.14, que agrega la guarda en `FileSnapshotManager`).** El camino no-brokered de LOOT
 (`_ensure_load_order_resolver`) sigue incluyendo `%LOCALAPPDATA%` por diseño: con `--game-path`,
 LOOT escribe ahí. Bajo `SKYCLAW_ISOLATED=1` esa ruta **no** se redirige, así que un arnés aislado
 que no redirija `LOCALAPPDATA` snapshotea y restaura el perfil real. Hoy lo protege solo la
@@ -674,6 +674,45 @@ solo protege si TODOS los accesos participan*), es un acceso al host fuera del c
 
 Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HOLD_PENDING_D01`.
 
+### R7.5.14 F0 cerrado — F0b y decisión del propietario
+
+F0b quedó en `INFORME_D01_F0b.md`, con SHA-256 `24e87086…0af9`. Partió de copias forenses y no tocó R1–R4.
+
+- **Qué código corrió (VERIFICADO_POR_ARTEFACTO).** El código ejecutado fue el del worktree
+  `.worktrees\d01-f0-diagnosis` en `e388d328`. Lo prueban el reflog, 192 `.pyc` creados entre
+  11:41:32 y 11:50:44 UTC y que ningún otro checkout tenga bytecode nuevo en esa ventana. Las
+  barreras `entered_A`/`done_A` de `dbg_*` coinciden al milisegundo con las 3 TX.
+- **El gate de #1016 estaba (VERIFICADO_POR_EJECUCIÓN).** `git merge-base --is-ancestor 7320127
+  e388d328` da exit 0. Leído en `e388d328`: `rolled_back` solo con `recuperacion.probada`,
+  `rollback_completed` exige todos los snapshots sin fallas y el restore usa `verify_checksum=True`.
+- **Conclusión.** Con ese código, un restore incompleto deja la TX en `PENDIENTE`. Por eso, las 3 TX
+  en `rolled_back` prueban que el restore copió completo el snapshot previo sobre el
+  `plugins.txt`/`loadorder.txt` real: el impacto neto es nulo. Límite: `verify_checksum=True` solo
+  compara SHA-256 si existe el sidecar `.meta.json`. `create_snapshot` siempre lo escribe, pero
+  `snapshots\` se borró después y su presencia al restaurar queda **NO_VERIFICADO**.
+- **Lo que sigue sin atribuir.** Quién lanzó el arnés (NO_VERIFICADO). Quién borró `snapshots\`
+  (NO_VERIFICADO; el producto queda refutado porque solo borra carpetas de más de 30 días).
+- **Causa raíz.** El arnés corrió con `HOME` aislado, pero con el `cwd` en la raíz del repo y el
+  `LOCALAPPDATA` real. Se corrige en este mismo PR: ver abajo.
+
+**Decisión del propietario (2026-12-05).**
+
+- **R1:** DESCARTAR. Se cierra el incidente F0 y deja de aplicar el protocolo §1.5 para esta raíz.
+  El sello forense de G: se preserva y el original no se toca.
+- **R2, R3 y R4:** PRESERVAR (sello en G:) y excluir del cutover productivo.
+
+**Remediación de la causa.** Bajo `SKYCLAW_ISOLATED`, `FileSnapshotManager` rechaza snapshotear o
+restaurar dentro del `%LOCALAPPDATA%` **real** del operador. La ruta sale del perfil de la cuenta,
+leído del token (`GetUserProfileDirectoryW`), más la Known Folder si contesta. Nunca sale de las
+variables de entorno: CI Windows mostró que la Known Folder sola no contesta cuando el entorno
+redirige el perfil. Antes de contener se resuelven los enlaces. Se exceptúa su `Temp`. Si Windows no
+contesta, falla cerrado. Error: `LocalAppDataDelHostEnAislamientoError`, que es un
+`JournalSnapshotError`, así que falla antes de mutar. La guarda vive en el sumidero de toda copia,
+así que el lock, `RollbackManager` y `sync_engine` participan por construcción. Ancla:
+`tests/test_aislamiento_localappdata.py`, donde el AST congela los métodos que llaman a `copy2`
+(`create_snapshot`, `create_snapshot_sync`, `restore_snapshot`) y exige la guarda en cada uno. Con
+el mutante (guarda quitada de `restore_snapshot`) el ancla falla.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
@@ -681,9 +720,8 @@ Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HO
   instalación). El arranque del worker congelado desde `E:` (H2) sigue `NO_VERIFICADO`: los dos
   volúmenes son NTFS con clúster de 4 KiB, y falta `fsutil` en una consola elevada.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
-- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
-  explícita del cutover (protocolo §1.5). El forense F0 (§R7.5.13) la reduce a una sola pregunta:
-  qué SHA corrió las 3 TX `loot_sort` (F0b).
+- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: incidente F0 **cerrado** (§R7.5.14): impacto nulo
+  verificado y decisión DESCARTAR del propietario. El original no se toca.
 - El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) se cerró en
   §R7.5.11; REV-03 se cerró en §R7.5.10.
 
