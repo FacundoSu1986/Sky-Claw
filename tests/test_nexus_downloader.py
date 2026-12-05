@@ -1106,7 +1106,8 @@ class TestDownloadModSchema:
         # ADR 0018: auditar_plugin_nativo + admitir_plugin_nativo (xEdit Bridge): 24 -> 26.
         # PR 2c-2a: bodyslide_status (estado del trabajo de BodySlide en segundo plano): 26 -> 27.
         # PR-4b1 (ADR 0019 §2.6): run_synthesis + synthesis_status (Synthesis desde el agente): 27 -> 29.
-        assert len(tool_registry.tools) == 29
+        # PR-4b3 (ADR 0019 §2.6): fijar_preset_synthesis (SynthesisPreset del perfil activo): 29 -> 30.
+        assert len(tool_registry.tools) == 30
 
 
 # ---------------------------------------------------------------------------
