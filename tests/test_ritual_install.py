@@ -159,8 +159,8 @@ def test_skse_es_gui_only_y_no_lo_alcanza_el_agente_llm() -> None:
     olvido — el recorte de SKSE sigue siendo exclusivo de SKSE.
 
     ``synthesis`` (PR-4b2) también entra: compila el CLI dentro de ``install_dir`` (no
-    toca el directorio del juego) y cada egress de red pide su propia aprobación HITL
-    dentro de ``ensure_synthesis_cli``. Es agent-only: ver
+    toca el directorio del juego), como trabajo en segundo plano, y cada egress de red
+    pide su propia aprobación HITL dentro de ``ensure_synthesis_cli``. Es agent-only: ver
     ``tests/test_setup_tools_synthesis.py``.
     """
     fuente = inspect.getsource(external_tools.setup_tools)

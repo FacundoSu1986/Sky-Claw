@@ -250,7 +250,8 @@ class SetupToolsParams(pydantic.BaseModel):
             "satisfacer Sky-Claw solo — se despacha por nombre explícito. "
             "'synthesis' (Synthesis CLI compilado desde fuentes; requiere synthesis_dotnet_path "
             "x64 y synthesis_git_path en la config, y cada acceso de red pide aprobación) "
-            "tampoco está en el default: se pide por nombre explícito."
+            "tampoco está en el default: se pide por nombre explícito, corre como trabajo en "
+            "segundo plano y su resultado se consulta con synthesis_status."
         ),
     )
 

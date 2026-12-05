@@ -700,17 +700,32 @@ x64 instalado):
   - **Una sola regla de admisión de la toolchain:** `validar_rutas_de_synthesis` (en
     `synthesis_cableado.py`) la comparten el cableado del arranque y `setup_tools`: dotnet x64
     absoluto y git absoluto existente. Sin eso no se instala nada ni se abre red.
-  - **Resultado:** el CLI queda en `install_dir/SynthesisCLI` (raíz del sandbox). La rama guarda
-    `synthesis_exe` en la config, fija `SYNTHESIS_EXE` en la sesión viva y responde con el contrato
-    `success`/`message`. Participa del aviso de persistencia como sus hermanas.
+  - **Fuera del round del router** (triage de Codex en #1079): el router cancela cada tool a los
+    120 s y la primera instalación espera aprobaciones humanas, baja fuentes, restaura NuGet y
+    compila. La rama valida las rutas y lanza un trabajo de tipo `instalacion` en el MISMO
+    `GestorDeTrabajosDeSynthesis` de `run_synthesis` (`iniciar_instalacion`), y responde con
+    `trabajo_id`. Una sola ranura para los dos tipos: instalar el CLI y correr el pipeline nunca se
+    pisan. El cierre y el aviso por `notify_operator` ya estaban cableados en `AppContext`, que no se
+    toca; el estado se consulta con `synthesis_status`.
+  - **Resultado del trabajo:** el CLI queda en `install_dir/SynthesisCLI` (raíz del sandbox). El
+    trabajo guarda `synthesis_exe` en la config, fija `SYNTHESIS_EXE` en la sesión viva y persiste la
+    config él mismo, porque termina después del guardado de `setup_tools`. Con el contrato
+    `success`/`message` de sus hermanas, instalado pero sin guardar es `success: False` con el aviso
+    de persistencia.
   - **Anclas** (`tests/test_setup_tools_synthesis.py`):
     - censo AST: el único llamador de `ensure_synthesis_cli` en `sky_claw/` es `external_tools.py`;
     - ningún spec del registro tiene `installer_method == "ensure_synthesis_cli"`;
-    - rutas inválidas (siete casos) fallan cerradas sin instalar ni tocar la sesión;
-    - un `ToolInstallError` respeta el contrato y no fija la sesión.
+    - la respuesta llega con la instalación todavía viva, y la ranura es la de `run_synthesis` (en
+      los dos órdenes);
+    - rutas inválidas (siete casos) fallan cerradas sin ocupar la ranura ni tocar la sesión; sin
+      gestor, falla cerrada;
+    - un `ToolInstallError` deja el trabajo fallido y no fija la sesión; un guardado fallido o sin
+      ruta degrada con el aviso de persistencia; `cerrar()` cancela la instalación viva;
+    - el descriptor del registry le pasa `self._synthesis_jobs` a `setup_tools`.
 
-    Además, `RAMAS_DE_SETUP_TOOLS` (`test_setup_tools_persistencia.py`) y el set de ramas
-    despachadas (`test_ritual_install.py`) suman `synthesis`; `RITUAL_INSTALLER_MAP` sigue igual.
+    Además, `RAMAS_DE_SETUP_TOOLS` (`test_setup_tools_persistencia.py`) registra que la rama no
+    escribe config (lo hace el trabajo), el set de ramas despachadas (`test_ritual_install.py`) suma
+    `synthesis` y `RITUAL_INSTALLER_MAP` sigue igual.
   - **Limitación declarada (🟡, decisión del propietario):** el servicio resuelve el CLI solo desde
     `SYNTHESIS_EXE`. Sembrarlo al arranque desde `synthesis_exe` toca `app_context.py` (zona D-01) y
     queda para un PR coordinado. Hasta entonces, tras reiniciar, el operador vuelve a correr

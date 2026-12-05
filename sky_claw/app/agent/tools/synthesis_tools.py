@@ -13,6 +13,11 @@ su middleware, el sandbox con HITL post-run en standalone, la raíz administrada
 el journal, el FlightReport y el HOLD. El bootloader publica esa entrada en ``AppContext`` recién con
 el supervisor listo; sin ella (p. ej. ``--mode telegram``) la tool falla cerrada sin lanzar nada.
 
+**Instalación del CLI (PR-4b2).** ``setup_tools(tool="synthesis")`` lanza un trabajo de tipo
+``instalacion`` en este MISMO gestor (:meth:`GestorDeTrabajosDeSynthesis.iniciar_instalacion`): la
+primera instalación espera aprobaciones humanas y compila, más que el round del router (review Codex
+#1079). Una sola ranura para los dos tipos: instalar el CLI y correr el pipeline nunca se pisan.
+
 **Apagado.** ``AppContext`` registra :meth:`GestorDeTrabajosDeSynthesis.cerrar` en su cleanup: cancela
 la corrida viva (la strategy resuelve su TX diferida bajo shield) y no admite otra durante el cierre.
 """
@@ -33,6 +38,13 @@ from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 logger = logging.getLogger(__name__)
 
 EstadoDeTrabajo = Literal["en_curso", "exitoso", "fallido", "cancelado"]
+TipoDeTrabajo = Literal["corrida", "instalacion"]
+
+#: Cómo se nombra cada tipo de trabajo en los avisos al operador.
+_NOMBRE_DEL_TRABAJO: dict[TipoDeTrabajo, str] = {
+    "corrida": "Synthesis",
+    "instalacion": "La instalación del Synthesis CLI",
+}
 
 #: Entrada del dispatcher de la GUI en la que delega el trabajo (``ExecuteSynthesisPipelineStrategy.name``).
 TOOL_DEL_DISPATCHER = "execute_synthesis_pipeline"
@@ -72,6 +84,11 @@ _CLAVES_DEL_ESTADO = (
     "patchers_executed",
     "sandbox",
     "activacion",
+    # Instalación del CLI (PR-4b2): lo que ``setup_tools`` devolvía en línea.
+    "status",
+    "exe_path",
+    "version",
+    "aviso",
 )
 
 #: La entrada del dispatcher: ``payload → resultado``.
@@ -86,6 +103,7 @@ class TrabajoDeSynthesis:
     parametros: dict[str, Any]
     iniciado_en: float
     estado: EstadoDeTrabajo = "en_curso"
+    tipo: TipoDeTrabajo = "corrida"
     terminado_en: float | None = None
     resultado: dict[str, Any] | None = None
     tarea: asyncio.Task[None] | None = field(default=None, repr=False)
@@ -94,6 +112,7 @@ class TrabajoDeSynthesis:
         """Estado serializable para ``synthesis_status`` (sin la task), con textos y listas acotados."""
         datos: dict[str, Any] = {
             "trabajo_id": self.id,
+            "tipo": self.tipo,
             "estado": self.estado,
             "parametros": _parametros_acotados(self.parametros, detalle=detalle, items=items),
             "iniciado_en": self.iniciado_en,
@@ -169,7 +188,12 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
         if len(texto) <= limite:
             return texto
     crudo = trabajo.resultado or {}
-    minimo: dict[str, Any] = {"trabajo_id": trabajo.id, "estado": trabajo.estado, "detalle_omitido": True}
+    minimo: dict[str, Any] = {
+        "trabajo_id": trabajo.id,
+        "tipo": trabajo.tipo,
+        "estado": trabajo.estado,
+        "detalle_omitido": True,
+    }
     if trabajo.resultado is not None:
         minimo["resultado"] = {
             "success": crudo.get("success"),
@@ -181,12 +205,13 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
 
 def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
     duracion = round(((trabajo.terminado_en or time.time()) - trabajo.iniciado_en) / 60, 1)
+    nombre = _NOMBRE_DEL_TRABAJO[trabajo.tipo]
     if trabajo.estado == "exitoso":
-        return f"✅ Synthesis terminó en {duracion} min."
+        return f"✅ {nombre} terminó en {duracion} min."
     if trabajo.estado == "cancelado":
-        return f"⏹️ Synthesis se canceló tras {duracion} min (Sky-Claw se cerró)."
+        return f"⏹️ {nombre} se canceló tras {duracion} min (Sky-Claw se cerró)."
     detalle = str((trabajo.resultado or {}).get("message") or "error sin detalle")[:_MAXIMO_DETALLE]
-    return f"❌ Synthesis falló tras {duracion} min: {detalle}"
+    return f"❌ {nombre} falló tras {duracion} min: {detalle}"
 
 
 class GestorDeTrabajosDeSynthesis:
@@ -220,25 +245,34 @@ class GestorDeTrabajosDeSynthesis:
             return None
         return trabajo
 
-    def iniciar(self, *, parametros: dict[str, Any]) -> dict[str, Any]:
-        """Lanza la corrida y responde YA. Sin ``await`` entre el chequeo y la ocupación: no hay carrera."""
+    def _rechazo(self) -> dict[str, Any] | None:
+        """Motivo para no admitir un trabajo nuevo (cierre o ranura ocupada), o ``None``."""
         if self._cerrado:
             return {"success": False, "message": "Sky-Claw se está cerrando: no se lanzó Synthesis"}
         vivo = self.en_curso()
         if vivo is not None:
+            que = "una corrida" if vivo.tipo == "corrida" else "una instalación del CLI"
             return {
                 "success": False,
-                "message": f"ya hay una corrida de Synthesis en curso ({vivo.id}): esperá su aviso",
+                "message": f"ya hay {que} de Synthesis en curso ({vivo.id}): esperá su aviso",
                 "trabajo_id": vivo.id,
                 "estado": vivo.estado,
             }
-        entrada = self._proveedor_de_entrada()
-        if entrada is None:
-            return {"success": False, "message": MOTIVO_SIN_ENTRADA}
+        return None
+
+    def _ocupar(
+        self,
+        *,
+        tipo: TipoDeTrabajo,
+        parametros: dict[str, Any],
+        ejecutar: Callable[[], Awaitable[Any]],
+        instrucciones: str,
+    ) -> dict[str, Any]:
+        """Crea el trabajo y su task. Llamar SIN ``await`` desde el chequeo de :meth:`_rechazo`."""
         trabajo = TrabajoDeSynthesis(
-            id=nuevo_id_de_trabajo("synthesis"), parametros=dict(parametros), iniciado_en=time.time()
+            id=nuevo_id_de_trabajo("synthesis"), parametros=dict(parametros), iniciado_en=time.time(), tipo=tipo
         )
-        trabajo.tarea = asyncio.create_task(self._correr(trabajo, entrada), name=f"synthesis-{trabajo.id}")
+        trabajo.tarea = asyncio.create_task(self._correr(trabajo, ejecutar), name=f"synthesis-{trabajo.id}")
         self._tareas.add(trabajo.tarea)
         trabajo.tarea.add_done_callback(self._tareas.discard)
         self._actual = trabajo
@@ -247,23 +281,61 @@ class GestorDeTrabajosDeSynthesis:
             "message": "",
             "estado": trabajo.estado,
             "trabajo_id": trabajo.id,
-            "instrucciones": (
+            "instrucciones": instrucciones,
+        }
+
+    def iniciar(self, *, parametros: dict[str, Any]) -> dict[str, Any]:
+        """Lanza la corrida y responde YA. Sin ``await`` entre el chequeo y la ocupación: no hay carrera."""
+        rechazo = self._rechazo()
+        if rechazo is not None:
+            return rechazo
+        entrada = self._proveedor_de_entrada()
+        if entrada is None:
+            return {"success": False, "message": MOTIVO_SIN_ENTRADA}
+        payload = dict(parametros)
+        return self._ocupar(
+            tipo="corrida",
+            parametros=parametros,
+            ejecutar=lambda: entrada(dict(payload)),
+            instrucciones=(
                 "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y "
                 "synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién "
                 "cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se "
                 "descarta. No vuelvas a lanzarlo mientras tanto."
             ),
-        }
+        )
 
-    async def _correr(self, trabajo: TrabajoDeSynthesis, entrada: EntradaDeSynthesis) -> None:
+    def iniciar_instalacion(
+        self, *, parametros: dict[str, Any], instalar: Callable[[], Awaitable[Any]]
+    ) -> dict[str, Any]:
+        """Lanza la instalación del CLI (PR-4b2) en la MISMA ranura y responde YA.
+
+        No necesita la entrada del dispatcher: instalar no corre el pipeline. ``instalar`` devuelve el
+        resultado con el contrato ``success``/``message``.
+        """
+        rechazo = self._rechazo()
+        if rechazo is not None:
+            return rechazo
+        return self._ocupar(
+            tipo="instalacion",
+            parametros=parametros,
+            ejecutar=instalar,
+            instrucciones=(
+                "La instalación del Synthesis CLI corre en segundo plano: cada acceso de red (fuentes por git, "
+                "restore de NuGet) pide aprobación al operador, Sky-Claw le avisa por su canal cuando termina y "
+                "synthesis_status devuelve el estado y el resultado. No la vuelvas a lanzar mientras tanto."
+            ),
+        )
+
+    async def _correr(self, trabajo: TrabajoDeSynthesis, ejecutar: Callable[[], Awaitable[Any]]) -> None:
         try:
-            resultado = _resultado_normalizado(await entrada(dict(trabajo.parametros)))
+            resultado = _resultado_normalizado(await ejecutar())
         except asyncio.CancelledError:
             await self._registrar_cancelacion(trabajo)
             raise
         except Exception as exc:  # noqa: BLE001 -- frontera del trabajo: el dispatcher no debería lanzar
             logger.exception(
-                "la corrida de Synthesis (%s) lanzó en vez de devolver su resultado",
+                "el trabajo de Synthesis (%s) lanzó en vez de devolver su resultado",
                 trabajo.id,
                 extra={"pipeline_stage": 7, "tx_id": None},
             )
@@ -343,6 +415,7 @@ __all__ = [
     "TOOL_DEL_DISPATCHER",
     "EntradaDeSynthesis",
     "GestorDeTrabajosDeSynthesis",
+    "TipoDeTrabajo",
     "TrabajoDeSynthesis",
     "iniciar_run_synthesis",
     "synthesis_status",
