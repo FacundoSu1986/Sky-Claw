@@ -59,18 +59,23 @@ Desde PR-B, LOOT **no** descarga nada: `updateMasterlist = false` y el daemon pr
 - **R5:** exige una sesión de Windows **con permisos de administrador** y una regla de firewall
   saliente acotada a `SkyClawApp.exe` y `LOOT.exe`, creada y borrada por el operador (si la tool
   del agente corre desde un arnés Python, bloquear también el `python.exe` **base** del sistema,
-  ya que el `python.exe` del venv es un *trampoline* y no bloquea el tráfico). Antes de
+  ya que el `python.exe` del venv es un *trampoline* y no bloquea el tráfico; **advertir al
+  operador antes de crear la regla** que bloquear el `python.exe` del sistema corta el tráfico
+  saliente de cualquier otro proceso del host que use ese mismo intérprete mientras dure la prueba,
+  o usar un intérprete dedicado para el arnés). Antes de
   registrar R5 (a)/(b), ejecutar un **control negativo** rápido confirmando que el tráfico HTTPS
   saliente del binario acotado queda efectivamente bloqueado (evita falsos verdes si el perfil de
   red activo tiene el firewall deshabilitado o un antivirus de terceros lo reemplaza), y verificar
   la eliminación de la regla al cerrar.
 - **Aislamiento en Windows (H-12 / H-13, `r0_loot_2b`):** al redirigir `USERPROFILE` a un perfil
   aislado, crear el esqueleto mínimo (`AppData\Local\Temp`, `Roaming`, `LocalLow`, `Documents`,
-  `Desktop`, `Downloads`) para que LOOT 0.29.2 no aborte en `ucrtbase.dll` (`0xC0000409`), fijar
-  las variables de aislamiento antes de abrir MO2 por WMI, y persistir
-  `[DialogChoices] steamQuery\SkyClawApp.exe=65536` en `ModOrganizer.ini` si Steam no está
-  abierto. En perfiles recién copiados, abrir MO2 una vez como baseline para que normalice las
-  entradas iniciales de `modlist.txt`.
+  `Desktop`, `Downloads`) para que LOOT 0.29.2 no aborte en `ucrtbase.dll` (`0xC0000409`). Además,
+  como `Win32_Process.Create` (WMI) hereda el entorno del proveedor WMI del host y **no** el de la
+  shell llamante, lanzar MO2 a través de un wrapper `.cmd` del lab (como `launch_mo2_2b.cmd` en
+  `r0_loot_2b`) que fije `SKYCLAW_ISOLATED=1` y las rutas aisladas dentro del proceso antes de
+  invocar `ModOrganizer.exe`. Persistir `[DialogChoices] steamQuery\SkyClawApp.exe=65536` en
+  `ModOrganizer.ini` si Steam no está abierto y, en perfiles recién copiados, abrir MO2 una vez
+  como baseline para que normalice las entradas iniciales de `modlist.txt`.
 
 Criterios nuevos para toda corrida con **testigo fresco** (LOOT realmente arrancó; R3, con el mutex
 tomado, queda exenta y conserva su chequeo `sentinel_intact`): en `LOOTDebugLog.txt`, la línea
