@@ -453,6 +453,10 @@ RAMAS_DE_SETUP_TOOLS = {
     "bodyslide": (True, "bodyslide", "bodyslide", True),
     "ngio": (True, "ngio", "ngio", True),
     "community_shaders": (True, "community_shaders", "community_shaders", True),
+    # PR-4b2: la rama solo LANZA un trabajo (el router corta a los 120 s): no escribe config.
+    # `synthesis_exe` lo escribe y lo persiste el trabajo (`_instalar_synthesis`), con el mismo
+    # aviso de persistencia; lo anclan los tests de tests/test_setup_tools_synthesis.py.
+    "synthesis": (False, None, None, False),
 }
 
 

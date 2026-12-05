@@ -157,11 +157,16 @@ def test_skse_es_gui_only_y_no_lo_alcanza_el_agente_llm() -> None:
     ``community_shaders`` SÍ entra en el set a propósito: es la clase NGIO (mods de
     MO2 con gates de host), no la clase SKSE (ejecutables en el juego). No es un
     olvido — el recorte de SKSE sigue siendo exclusivo de SKSE.
+
+    ``synthesis`` (PR-4b2) también entra: compila el CLI dentro de ``install_dir`` (no
+    toca el directorio del juego), como trabajo en segundo plano, y cada egress de red
+    pide su propia aprobación HITL dentro de ``ensure_synthesis_cli``. Es agent-only: ver
+    ``tests/test_setup_tools_synthesis.py``.
     """
     fuente = inspect.getsource(external_tools.setup_tools)
     despachadas = set(re.findall(r'tool_name_lower == "(\w+)"', fuente))
 
-    assert despachadas == {"loot", "xedit", "pandora", "bodyslide", "ngio", "community_shaders"}
+    assert despachadas == {"loot", "xedit", "pandora", "bodyslide", "ngio", "community_shaders", "synthesis"}
     assert "skse" not in despachadas
     # …y sí está del lado de la GUI, para que el recorte sea una decisión visible y no
     # un olvido que deja la feature inalcanzable desde ambas superficies.
