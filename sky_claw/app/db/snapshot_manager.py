@@ -107,8 +107,10 @@ def toca_localappdata_del_host(ruta: pathlib.Path) -> bool:
         return False
     if not isinstance(host, pathlib.PurePath):
         return True
-    base = pathlib.Path(os.path.normcase(os.path.abspath(host)))
-    candidata = pathlib.Path(os.path.normcase(os.path.abspath(ruta)))
+    # ``realpath`` y no ``abspath``: un symlink o junction del rig que apunte al perfil real esquivaría la guarda
+    # (``copy2`` sigue el enlace). Se resuelven las DOS rutas antes de contener y antes de la excepción de Temp.
+    base = pathlib.Path(os.path.normcase(os.path.realpath(host)))
+    candidata = pathlib.Path(os.path.normcase(os.path.realpath(ruta)))
     if candidata != base and base not in candidata.parents:
         return False
     # ``<LocalAppData>\\Temp`` es el TEMP por defecto de Windows: ahí viven los laboratorios del rig y el

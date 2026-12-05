@@ -120,6 +120,28 @@ async def test_aislado_el_temp_del_host_no_es_perfil_del_operador(
     assert sm.toca_localappdata_del_host(host / "Tempo" / "x.txt") is True
 
 
+@pytest.mark.parametrize("bajo_temp", [False, True])
+async def test_aislado_un_enlace_al_perfil_real_no_esquiva_la_guarda(
+    tmp_path: pathlib.Path, host: pathlib.Path, monkeypatch: pytest.MonkeyPatch, bajo_temp: bool
+) -> None:
+    # Review Codex #1090 (P1): ``abspath`` no resuelve enlaces y ``copy2`` los sigue.
+    destino_real = host / "Skyrim Special Edition"
+    (destino_real / "plugins.txt").write_text("*Original.esm\n", encoding="utf-8")
+    padre = (host / "Temp") if bajo_temp else (tmp_path / "rig")
+    padre.mkdir(parents=True, exist_ok=True)
+    enlace = padre / "alias"
+    try:
+        enlace.symlink_to(destino_real, target_is_directory=True)
+    except OSError:
+        pytest.skip("crear symlinks exige privilegio en esta plataforma")
+    monkeypatch.setenv(aislamiento.ENV_PERFIL_AISLADO, "1")
+    manager = await _manager(tmp_path)
+
+    with pytest.raises(sm.LocalAppDataDelHostEnAislamientoError):
+        await manager.create_snapshot(enlace / "plugins.txt")
+    assert sm.toca_localappdata_del_host(enlace / "plugins.txt") is True
+
+
 def test_aislado_sin_poder_determinar_el_host_falla_cerrado(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
