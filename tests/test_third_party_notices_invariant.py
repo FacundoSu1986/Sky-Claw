@@ -1072,25 +1072,52 @@ def _ejecutar_spec_con_analysis_simulado(
     return fake_a.datas, fake_a.pure
 
 
-def test_pkg02c_sky_claw_no_consume_plotly() -> None:
-    """Revalida por AST que ningún módulo Python en sky_claw/ importe o use ui.plotly."""
+def _buscar_consumo_plotly_en_codigo(codigo: str, rel: str) -> list[str]:
+    """Detecta imports estáticos, accesos `.plotly` e imports/getattr dinámicos de Plotly por AST."""
     import ast
+
+    arbol = ast.parse(codigo, filename=rel)
+    hallazgos: list[str] = []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            for alias in nodo.names:
+                if "plotly" in alias.name.lower():
+                    hallazgos.append(f"{rel}: import {alias.name}")
+        elif isinstance(nodo, ast.ImportFrom):
+            mod = (nodo.module or "").lower()
+            if "plotly" in mod or any("plotly" in a.name.lower() for a in nodo.names):
+                hallazgos.append(f"{rel}: from {nodo.module} import ...")
+        elif isinstance(nodo, ast.Attribute) and nodo.attr.lower() == "plotly":
+            hallazgos.append(f"{rel}: .{nodo.attr}")
+        elif isinstance(nodo, ast.Call):
+            nombre_func = ""
+            if isinstance(nodo.func, ast.Name):
+                nombre_func = nodo.func.id
+            elif isinstance(nodo.func, ast.Attribute):
+                nombre_func = nodo.func.attr
+
+            if nombre_func in {"__import__", "import_module"} and nodo.args:
+                arg0 = nodo.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and "plotly" in arg0.value.lower():
+                    hallazgos.append(f"{rel}: {nombre_func}({arg0.value!r})")
+            elif nombre_func == "getattr" and len(nodo.args) >= 2:
+                arg1 = nodo.args[1]
+                if isinstance(arg1, ast.Constant) and isinstance(arg1.value, str) and "plotly" in arg1.value.lower():
+                    hallazgos.append(f"{rel}: getattr(..., {arg1.value!r})")
+    return hallazgos
+
+
+def test_pkg02c_sky_claw_no_consume_plotly() -> None:
+    """Revalida por AST que ningún módulo Python en sky_claw/ importe o use Plotly (estático o dinámico)."""
+    # Auto-verificación del detector sobre imports y accesos dinámicos
+    assert _buscar_consumo_plotly_en_codigo('__import__("nicegui.elements.plotly")', "<mem>")
+    assert _buscar_consumo_plotly_en_codigo('importlib.import_module("nicegui.elements.plotly")', "<mem>")
+    assert _buscar_consumo_plotly_en_codigo('getattr(ui, "plotly")', "<mem>")
 
     hallazgos: list[str] = []
     for ruta in (REPO_ROOT / "sky_claw").rglob("*.py"):
-        arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
         rel = ruta.relative_to(REPO_ROOT).as_posix()
-        for nodo in ast.walk(arbol):
-            if isinstance(nodo, ast.Import):
-                for alias in nodo.names:
-                    if "plotly" in alias.name.lower():
-                        hallazgos.append(f"{rel}: import {alias.name}")
-            elif isinstance(nodo, ast.ImportFrom):
-                mod = (nodo.module or "").lower()
-                if "plotly" in mod or any("plotly" in a.name.lower() for a in nodo.names):
-                    hallazgos.append(f"{rel}: from {nodo.module} import ...")
-            elif isinstance(nodo, ast.Attribute) and nodo.attr.lower() == "plotly":
-                hallazgos.append(f"{rel}: .{nodo.attr}")
+        hallazgos.extend(_buscar_consumo_plotly_en_codigo(ruta.read_text(encoding="utf-8"), rel))
     assert hallazgos == [], f"Consumidor o import de Plotly detectado en sky_claw/: {hallazgos}"
 
 
