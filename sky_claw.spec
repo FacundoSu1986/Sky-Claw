@@ -250,11 +250,31 @@ a = Analysis(
         "tomlkit",
         "vcs_versioning",
         "altgraph",
+        # PR-LIC-04 (PKG-02C): Sky-Claw no consume Plotly; excluir módulo y assets del ejecutable.
+        "nicegui.elements.plotly",
+        "nicegui.elements.plotly.plotly",
     ],
     noarchive=False,
     optimize=0,
     cipher=block_cipher,
 )
+
+
+def _es_recurso_plotly_excluido(ruta_destino: str) -> bool:
+    """Devuelve True únicamente para recursos bajo el subárbol nicegui/elements/plotly/."""
+    norm = str(ruta_destino).replace("\\", "/").lstrip("/").lower()
+    return norm == "nicegui/elements/plotly" or norm.startswith("nicegui/elements/plotly/")
+
+
+# PR-LIC-04 (PKG-02C): filtrar recursos y módulos de Plotly agregados por el hook de NiceGUI
+# antes de exportar el Analysis TOC y construir el ejecutable.
+a.datas = [entry for entry in a.datas if not _es_recurso_plotly_excluido(entry[0])]
+a.pure = [
+    entry
+    for entry in a.pure
+    if str(entry[0]).lower() != "nicegui.elements.plotly"
+    and not str(entry[0]).lower().startswith("nicegui.elements.plotly.")
+]
 
 # PR-LIC-03B (B04/B13): exportación opt-in del Analysis TOC real entregado a PYZ y EXE.
 _toc_export_path = os.environ.get("SKYCLAW_EXPORT_ANALYSIS_TOC", "").strip()
