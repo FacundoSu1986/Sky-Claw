@@ -44,6 +44,7 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_copia import CopiaFija
     from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
     from sky_claw.local.tools.bodyslide_salida import ManifiestoDePropiedad
@@ -199,6 +200,7 @@ class RunnerDeBodySlide(Protocol):
         build_morphs: bool = ...,
         staging: Any = ...,
         manifest: Any = ...,
+        project_path: pathlib.Path | None = ...,
     ) -> Any: ...
 
 
@@ -410,35 +412,53 @@ def _desenlace_de_sombra(
     )
 
 
-def _manifiesto_del_catalogo(destino: DestinoDePublicacion, grupo: str) -> ManifiestoArtefactos | ResultadoDelServicio:
-    """Lo que ``-g grupo`` tiene que escribir según el catálogo del perfil (PR 3b-1, sin certificar).
+#: Nombre de la copia fija dentro de la carpeta de la corrida (hermana de ``out``).
+_NOMBRE_DE_LA_COPIA = "proyecto"
 
-    Devuelve un :class:`ResultadoDelServicio` de fallo, sin lanzar nada, si el índice o el catálogo
-    fallan o si dos outfits del grupo escriben la misma malla (D-E); si no, el
-    ``ManifiestoArtefactos`` con las rutas ``.nif`` exactas y ``verificado=False``: lo certificado
-    es lo que BodySlide LEE, y eso lo fija la copia de PR 3b-2.
-    """
-    from sky_claw.local.mo2.ganadores import GanadoresError, indexar_ganadores
-    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
-    from sky_claw.local.tools.bodyslide_catalogo import (
-        RAIZ_VIRTUAL_DE_BODYSLIDE,
-        CatalogoError,
-        construir_catalogo,
+
+def _indexar_catalogo(destino: DestinoDePublicacion) -> Any:
+    """La vista de MO2 bajo ``CalienteTools/BodySlide`` (catálogo y ``ShapeData``)."""
+    from sky_claw.local.mo2.ganadores import indexar_ganadores
+    from sky_claw.local.mo2.vfs_attestation import read_enabled_mods
+    from sky_claw.local.tools.bodyslide_catalogo import RAIZ_VIRTUAL_DE_BODYSLIDE
+
+    return indexar_ganadores(
+        mods_dir=destino.mods_dir,
+        data_root=destino.data_root,
+        enabled=read_enabled_mods(destino.modlist),
+        prefijo=RAIZ_VIRTUAL_DE_BODYSLIDE,
     )
+
+
+def _preparar_catalogo(
+    destino: DestinoDePublicacion, grupo: str, corrida: pathlib.Path
+) -> tuple[ManifiestoArtefactos, CopiaFija] | ResultadoDelServicio:
+    """Copia fija del catálogo y lo que ``-g grupo`` tiene que escribir según ESA copia (PR 3b-2a).
+
+    BodySlide leerá la copia como ``ProjectPath`` (D-D): el catálogo, las rutas del manifiesto y la
+    procedencia salen de lo que se copió, no de la vista viva. Devuelve un
+    :class:`ResultadoDelServicio` de fallo, sin lanzar nada, si el índice, la copia o el catálogo
+    fallan o si dos outfits del grupo escriben la misma malla (D-E). El manifiesto sigue con
+    ``verificado=False`` hasta PR 3b-2b.
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
+    from sky_claw.local.tools.bodyslide_copia import CopiaError, tomar_copia_fija
     from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, ManifiestoArtefactos
 
     try:
-        ganadores = indexar_ganadores(
-            mods_dir=destino.mods_dir,
-            data_root=destino.data_root,
-            enabled=read_enabled_mods(destino.modlist),
-            prefijo=RAIZ_VIRTUAL_DE_BODYSLIDE,
-        )
-        salidas = construir_catalogo(ganadores).salidas_de_grupo(grupo)
+        copia = tomar_copia_fija(_indexar_catalogo(destino), corrida / _NOMBRE_DE_LA_COPIA, grupo)
+        salidas = copia.catalogo.salidas_de_grupo(grupo)
     except CatalogoError as exc:
         return _fallo(
             EstadoBodySlide.PRECONDITION_FAILED,
             sanitize_for_prompt(f"BodySlide no se lanzó: catálogo inválido ({exc.codigo}): {exc.mensaje}"),
+        )
+    except CopiaError as exc:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(f"BodySlide no se lanzó: no se pudo copiar el catálogo: {exc}"),
         )
     except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
         return _fallo(
@@ -452,12 +472,33 @@ def _manifiesto_del_catalogo(destino: DestinoDePublicacion, grupo: str) -> Manif
             sanitize_for_prompt(f"BodySlide no se lanzó: outfits del grupo '{grupo}' chocan: {detalle}"),
         )
     try:
-        return ManifiestoArtefactos(nif_requeridos=len(salidas.nif), nif_rutas=frozenset(salidas.nif))
+        esperado = ManifiestoArtefactos(nif_requeridos=len(salidas.nif), nif_rutas=frozenset(salidas.nif))
     except HeadlessContractError as exc:
         return _fallo(
             EstadoBodySlide.PRECONDITION_FAILED,
             sanitize_for_prompt(f"BodySlide no se lanzó: el catálogo declara una salida inválida: {exc}"),
         )
+    return esperado, copia
+
+
+def _catalogo_sin_cambios(destino: DestinoDePublicacion, procedencia: str) -> str | None:
+    """Re-indexado TOCTOU (D-D): ``None`` si la vista final coincide con la copia; si no, el motivo.
+
+    Un índice que no se puede armar tampoco aprueba: sin comparación no hay evidencia.
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError, construir_catalogo
+
+    try:
+        vigente = construir_catalogo(_indexar_catalogo(destino)).procedencia
+    except CatalogoError as exc:
+        return f"el catálogo cambió durante el build y ya no es válido ({exc.codigo}): {exc.mensaje}"
+    except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
+        return f"no se pudo volver a indexar el catálogo después del build: {exc}"
+    if vigente != procedencia:
+        return "el catálogo cambió durante el build: lo que BodySlide leyó ya no es lo que ve el perfil"
+    return None
 
 
 class BodySlidePipelineService:
@@ -702,11 +743,6 @@ class BodySlidePipelineService:
                 EstadoBodySlide.PRECONDITION_FAILED,
                 "Hay una publicación de BodySlide sin recuperar: la resuelve el arranque antes de otra corrida.",
             )
-        # Catálogo del perfil (PR 3b-1): las mallas exactas del grupo, antes de crear nada.
-        esperado = await asyncio.to_thread(_manifiesto_del_catalogo, destino, group)
-        if isinstance(esperado, ResultadoDelServicio):
-            return esperado
-
         # 2. Staging nuevo de la corrida (D2) y BodySlide sobre él, con los handles retenidos (D9).
         run_id = secrets.token_hex(16)
         try:
@@ -715,10 +751,17 @@ class BodySlidePipelineService:
             return _fallo(EstadoBodySlide.PRECONDITION_FAILED, sanitize_for_prompt(str(exc)))
         mod = destino.mods_dir / salida.NOMBRE_DEL_MOD_DE_SALIDA
         mod_nuevo = staging.corrida / "mod_nuevo"
-        # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
-        # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
-        conservar_staging = True
+        # Antes del spawn nada escribe en el staging: un fallo acá lo descarta.
+        conservar_staging = False
         try:
+            # Catálogo (PR 3b-1) sobre la copia fija que BodySlide leerá (PR 3b-2a, D-D).
+            preparado = await asyncio.to_thread(_preparar_catalogo, destino, group, staging.corrida)
+            if isinstance(preparado, ResultadoDelServicio):
+                return preparado
+            esperado, copia = preparado
+            # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
+            # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
+            conservar_staging = True
             try:
                 with retener_staging(staging):
                     result = await runner.run_batch(
@@ -728,6 +771,7 @@ class BodySlidePipelineService:
                         build_morphs=build_morphs,
                         staging=staging,
                         manifest=esperado,
+                        project_path=copia.raiz,
                     )
                     terminalidad_desconocida = (
                         getattr(result, "estado", None) == EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN
@@ -742,6 +786,10 @@ class BodySlidePipelineService:
                             EstadoBodySlide.HOLD_LEASE_LOST,
                             "Se perdió la lease de 'bodyslide-meshes' durante la corrida: no se publica.",
                         )
+                    # D-D: la vista final tiene que ser la copia que BodySlide leyó; si no, no se publica.
+                    cambio = await asyncio.to_thread(_catalogo_sin_cambios, destino, copia.catalogo.procedencia)
+                    if cambio is not None:
+                        return _fallo(EstadoBodySlide.EVIDENCE_INCOMPLETE, sanitize_for_prompt(cambio))
                     artefactos = await asyncio.to_thread(revalidar_staging, staging)
                     # Cada malla del catálogo, con la grafía de DISCO (clave lower()): son los
                     # obligatorios de la publicación. El servicio no se cree el éxito del runner.

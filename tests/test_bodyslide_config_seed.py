@@ -488,3 +488,75 @@ def test_siembra_acepta_target_game_que_coincide_con_el_esperado(tmp_path: pathl
         )
         is True
     )
+
+
+# ── ProjectPath hacia la copia fija (PR 3b-2a, D-D) ────────────────────────────
+# ``ProjectUtil::GetProjectPath`` (upstream v6.2.0) usa ``Config["ProjectPath"]`` solo si la carpeta
+# EXISTE; si no, cae en silencio a ``AppDir`` y BodySlide leería el catálogo vivo, no la copia.
+
+
+def _exe_con_config(tmp_path: pathlib.Path, contenido: str = _CONFIG_DEL_USUARIO) -> pathlib.Path:
+    exe_dir = tmp_path / "tools" / "BodySlide"
+    exe_dir.mkdir(parents=True)
+    (exe_dir / "Config.xml").write_text(contenido, encoding="utf-8")
+    return exe_dir
+
+
+def test_con_la_copia_el_project_path_apunta_a_ella(tmp_path: pathlib.Path) -> None:
+    exe_dir = _exe_con_config(tmp_path)
+    copia = tmp_path / "corrida" / "proyecto"
+    copia.mkdir(parents=True)
+
+    sembrar_config_de_bodyslide(
+        exe_dir=exe_dir, game_path=tmp_path / "game", output_root=tmp_path / "salida", project_path=copia
+    )
+
+    raiz = _leer(exe_dir / "Config.xml")
+    assert _texto(raiz, "ProjectPath") == str(copia.resolve())
+    assert raiz.findtext("Lights/Ambient") == "20"
+
+
+def test_una_copia_que_no_existe_aborta_antes_de_sembrar(tmp_path: pathlib.Path) -> None:
+    from sky_claw.local.tools.bodyslide_config import BodySlideConfigPreconditionError
+
+    exe_dir = _exe_con_config(tmp_path)
+    antes = (exe_dir / "Config.xml").read_bytes()
+    with pytest.raises(BodySlideConfigPreconditionError, match="ProjectPath"):
+        sembrar_config_de_bodyslide(
+            exe_dir=exe_dir,
+            game_path=tmp_path / "game",
+            output_root=tmp_path / "salida",
+            project_path=tmp_path / "no_existe",
+        )
+    assert (exe_dir / "Config.xml").read_bytes() == antes
+
+
+@symlink_guard
+def test_una_copia_enlazada_aborta_antes_de_sembrar(tmp_path: pathlib.Path) -> None:
+    from sky_claw.local.tools.bodyslide_config import BodySlideConfigPreconditionError
+
+    exe_dir = _exe_con_config(tmp_path)
+    real = tmp_path / "real"
+    real.mkdir()
+    enlace = tmp_path / "enlace"
+    enlace.symlink_to(real, target_is_directory=True)
+    with pytest.raises(BodySlideConfigPreconditionError, match="ProjectPath"):
+        sembrar_config_de_bodyslide(
+            exe_dir=exe_dir, game_path=tmp_path / "game", output_root=tmp_path / "salida", project_path=enlace
+        )
+
+
+def test_un_project_path_duplicado_aborta_con_la_copia(tmp_path: pathlib.Path) -> None:
+    """BodySlide lee el PRIMER nodo: con dos, la siembra no puede afirmar cuál ganaría."""
+    from sky_claw.local.tools.bodyslide_config import BodySlideConfigPreconditionError
+
+    duplicado = _CONFIG_DEL_USUARIO.replace(
+        "<LogLevel>3</LogLevel>", "<LogLevel>3</LogLevel>\n    <ProjectPath>E:/Otro</ProjectPath>"
+    )
+    exe_dir = _exe_con_config(tmp_path, duplicado)
+    copia = tmp_path / "proyecto"
+    copia.mkdir()
+    with pytest.raises(BodySlideConfigPreconditionError):
+        sembrar_config_de_bodyslide(
+            exe_dir=exe_dir, game_path=tmp_path / "game", output_root=tmp_path / "salida", project_path=copia
+        )

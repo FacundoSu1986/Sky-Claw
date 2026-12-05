@@ -114,7 +114,8 @@ class Instancia:
     def declarar_grupo(self, grupo: str, mallas: list[str]) -> None:
         """El catálogo declara que ``-g grupo`` escribe exactamente ``mallas`` (sin pesos)."""
         sets = "".join(
-            f'<SliderSet name="{grupo}-{i}"><OutputPath>{m.rsplit("/", 1)[0]}</OutputPath>'
+            f'<SliderSet name="{grupo}-{i}"><DataFolder>{grupo}</DataFolder><Shape>Body</Shape>'
+            f"<OutputPath>{m.rsplit('/', 1)[0]}</OutputPath>"
             f'<OutputFile GenWeights="false">{m.rsplit("/", 1)[1].removesuffix(".nif")}</OutputFile></SliderSet>'
             for i, m in enumerate(mallas)
         )
@@ -128,6 +129,12 @@ class Instancia:
         (raiz / "SliderGroups" / f"{grupo}.xml").write_text(
             f'<SliderGroups><Group name="{grupo}">{miembros}</Group></SliderGroups>', encoding="utf-8"
         )
+        # PR 3b-2a: la carpeta de ShapeData que el set declara viaja en la copia fija.
+        (raiz / "ShapeData" / grupo).mkdir(parents=True, exist_ok=True)
+        (raiz / "ShapeData" / grupo / "Body.nif").write_bytes(b"forma base")
+
+    def osp(self, grupo: str) -> pathlib.Path:
+        return self.mods / MOD_DEL_CATALOGO / _CATALOGO / "SliderSets" / f"{grupo}.osp"
 
     def destino(self) -> DestinoDePublicacion:
         return DestinoDePublicacion(
@@ -566,6 +573,142 @@ async def test_un_obligatorio_que_ningun_mod_habilitado_provee_no_es_exito(
     assert resultado.success is False
     assert MALLA in resultado.message
     assert resultado.payload["published_shadowed"] == [{"ruta": MALLA, "ganador": ""}]
+
+
+# ── copia fija del catálogo (PR 3b-2a, D-D) ────────────────────────────────────
+
+
+def _runner_que_observa(
+    tmp_path: pathlib.Path, observado: dict[str, Any], durante: Callable[[], None] | None = None
+) -> MagicMock:
+    """Doble que registra el ``project_path`` recibido y su contenido, y corre ``durante`` (el build)."""
+
+    async def _run_batch(group: str, output_path: str, **kwargs: Any) -> SimpleNamespace:
+        proyecto = kwargs.get("project_path")
+        observado["project_path"] = proyecto
+        if isinstance(proyecto, pathlib.Path):
+            observado["contenido"] = sorted(
+                p.relative_to(proyecto).as_posix() for p in proyecto.rglob("*") if p.is_file()
+            )
+        if durante is not None:
+            durante()
+        (pathlib.Path(output_path) / MALLA).parent.mkdir(parents=True, exist_ok=True)
+        (pathlib.Path(output_path) / MALLA).write_bytes(b"malla nueva")
+        return _resultado()
+
+    runner = MagicMock()
+    runner.config = SimpleNamespace(game_path=tmp_path / "game")
+    runner.run_batch = AsyncMock(side_effect=_run_batch)
+    return runner
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_bodyslide_recibe_la_copia_fija_como_project_path(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange
+    observado: dict[str, Any] = {}
+    # Act
+    resultado = await _ejecutar(
+        _runner_que_observa(tmp_path, observado), lock_manager, snapshot_manager, instancia.destino()
+    )
+    # Assert: la copia vive en el staging de la corrida y lleva catálogo y ShapeData del grupo.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    proyecto = observado["project_path"]
+    assert isinstance(proyecto, pathlib.Path)
+    assert proyecto.parent.parent == raiz_de_staging(instancia.mods)
+    assert observado["contenido"] == ["ShapeData/CBBE/Body.nif", "SliderGroups/CBBE.xml", "SliderSets/CBBE.osp"]
+    # La copia se descarta con el staging.
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_catalogo_cambiado_durante_el_build_no_publica(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: durante el build un mod reescribe el set (otro DataFolder).
+    antes = instancia.foto_del_mod()
+    osp = instancia.osp("CBBE")
+
+    def _cambiar() -> None:
+        osp.write_text(osp.read_text(encoding="utf-8").replace("<Shape>", "<Shape >"), encoding="utf-8")
+
+    # Act
+    resultado = await _ejecutar(
+        _runner_que_observa(tmp_path, {}, _cambiar), lock_manager, snapshot_manager, instancia.destino()
+    )
+    # Assert
+    assert resultado.estado is EstadoBodySlide.EVIDENCE_INCOMPLETE
+    assert resultado.success is False
+    assert "catálogo cambió durante el build" in resultado.message
+    assert instancia.foto_del_mod() == antes
+    assert listar_publicaciones(instancia.almacen) == []
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_cambio_que_se_revierte_durante_el_build_no_altera_lo_leido(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """A→B→A con ``rename``: BodySlide leyó la copia (A) y la vista final vuelve a ser A."""
+    osp = instancia.osp("CBBE")
+    original = osp.read_bytes()
+
+    def _ida_y_vuelta() -> None:
+        tmp = osp.with_name("tmp.osp.part")
+        tmp.write_bytes(original.replace(b"<Shape>", b"<Shape >"))
+        tmp.replace(osp)
+        tmp.write_bytes(original)
+        tmp.replace(osp)
+
+    resultado = await _ejecutar(
+        _runner_que_observa(tmp_path, {}, _ida_y_vuelta), lock_manager, snapshot_manager, instancia.destino()
+    )
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_shapedata_que_nadie_provee_no_lanza_bodyslide(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    import shutil
+
+    shutil.rmtree(instancia.mods / MOD_DEL_CATALOGO / _CATALOGO / "ShapeData")
+    runner = _runner(tmp_path)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "ShapeData/CBBE" in resultado.message
+    runner.run_batch.assert_not_awaited()
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_re_indexado_que_falla_despues_del_build_no_publica(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sin poder comparar la vista final con la copia no hay evidencia: nunca un estado de éxito."""
+    from sky_claw.local.mo2 import ganadores
+
+    original = ganadores.indexar_ganadores
+    llamadas = {"catalogo": 0}
+
+    def _falla_la_segunda(**kwargs: Any) -> Any:
+        if kwargs.get("prefijo") == _CATALOGO:
+            llamadas["catalogo"] += 1
+            if llamadas["catalogo"] == 2:
+                raise ganadores.GanadoresError("índice roto")
+        return original(**kwargs)
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _falla_la_segunda)
+    antes = instancia.foto_del_mod()
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.EVIDENCE_INCOMPLETE
+    assert "índice roto" in resultado.message
+    assert instancia.foto_del_mod() == antes
 
 
 def test_el_mod_del_catalogo_es_el_de_menor_prioridad_del_escenario(instancia: Instancia) -> None:
