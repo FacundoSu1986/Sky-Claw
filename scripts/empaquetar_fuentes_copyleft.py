@@ -241,16 +241,21 @@ def censar_componentes_copyleft(
         nombre = normalizar_pep503(str(comp.get("name", "")))
         tipo = str(comp.get("type", ""))
         version = str(comp.get("version", ""))
-        expr = str(comp.get("license_concluded") or comp.get("license_declared") or "")
+        expr_concluded = str(comp.get("license_concluded") or "").strip()
+        expr_declared = str(comp.get("license_declared") or "").strip()
+        expr = expr_concluded or expr_declared
         if comp.get("status") == "excluded_not_redistributed":
             continue
 
         clase = _clasificar_expresion_spdx(expr)
-        clase_decl = _clasificar_expresion_spdx(str(comp.get("license_declared") or ""))
+        clase_decl = _clasificar_expresion_spdx(expr_declared)
+        eleccion_permisiva_explicita = bool(expr_concluded) and expr_concluded.upper() != "NOASSERTION"
         if clase == "bootloader_build":
             excepciones_build.append(cid)
             continue
-        if clase == "dual_or_permisivo" or (clase == "permisivo" and clase_decl == "dual_or_permisivo"):
+        if clase == "dual_or_permisivo" or (
+            eleccion_permisiva_explicita and clase == "permisivo" and clase_decl == "dual_or_permisivo"
+        ):
             duales_or.append(cid)
             continue
         if clase != "copyleft":

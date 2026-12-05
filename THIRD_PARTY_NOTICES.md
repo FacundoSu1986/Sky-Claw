@@ -199,7 +199,7 @@ is **not** treated as complete transitive bundle coverage).
 | vue | `3.5.22` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | socket.io-client | `4.8.1` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | immutable | `5.1.5` | `MIT` | `VERIFIED_EXACT_ARTIFACT` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
-| DOMPurify (`dompurify`) | `3.4.0` | `Apache-2.0 OR MPL-2.0` | `SUPPORTED_BY_METADATA` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
+| DOMPurify (`dompurify`) | `3.4.0` | `Apache-2.0` (elected from `Apache-2.0 OR MPL-2.0`) | `SUPPORTED_BY_METADATA` | `FULL_TEXT_VERIFIED` | `PR-LIC-05` |
 | leaflet + leaflet.draw | `1.9.4 / 1.0.4` | `BSD-2-Clause AND MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | three.js | `r180` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | sortablejs | `1.15.7` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
@@ -207,7 +207,7 @@ is **not** treated as complete transitive bundle coverage).
 | tailwindcss (`@tailwindcss/browser`) | `4.1.13` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | sass (dart-sass) | `1.94.0` | `MIT AND BSD-3-Clause AND Apache-2.0` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | unocss (`core`, `runtime`, `preset-mini`, `preset-wind3`, `preset-wind4`, `extractor-arbitrary-variants`) | `66.6.0` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
-| mermaid | `11.15.0` | `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02B` |
+| mermaid | `11.15.0` | `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-05` |
 | codemirror | `6.0.2` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02B` |
 | apache-echarts + echarts-gl (+ `zrender`, `claygl`, `tslib`) | `echarts 6.0.0 / echarts-gl 2.0.9` | `Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | plotly.js | `3.1.1` | `NOASSERTION` | `NOT_REDISTRIBUTED_IN_EXECUTABLES` | `PENDING_DOCUMENTARY_EVIDENCE` (histórico; excluido en `base` y `native-parallax`) | `PR-LIC-04-PKG02C` |
@@ -256,18 +256,18 @@ is **not** treated as complete transitive bundle coverage).
     upstream monorepo `https://github.com/uiwjs/react-codemirror` at exact tag **`v4.25.2`** declares `"workspaces": ["themes/**", ...]`
     and `"license": "MIT"` in `themes/*/package.json`, governed by the root verbatim `LICENSE`
     (`licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt`, `MIT License — Copyright (c) 2021 uiw`).
-- **`mermaid` (`11.15.0`, `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)` — `FULL_TEXT_VERIFIED`, `PR-LIC-04 / PKG-02B`):**
+- **`mermaid` (`11.15.0`, `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense` — `FULL_TEXT_VERIFIED`, `PR-LIC-04 / PKG-02B` + `PR-LIC-05`):**
   Direct bundle inspection of `nicegui/elements/mermaid/dist/*.js` (47 chunks, imported from `mermaid/dist/mermaid.esm.min.mjs`)
   differentiates:
   - **Confirmed embedded in bundle:** `mermaid@11.15.0` (Copyright (c) 2014 - 2022 Knut Sveidqvist, `MIT`), `cytoscape@3.33.1`,
-    `lodash-es`, `js-yaml@4.1.1`, `dompurify@3.4.0` (`Apache-2.0 OR MPL-2.0`, `B-LIC02-03`), `d3` / `d3-*` (`ISC` / `BSD-3-Clause`),
+    `lodash-es`, `js-yaml@4.1.1`, `dompurify@3.4.0` (`Apache-2.0` elected from `Apache-2.0 OR MPL-2.0`, `PR-LIC-05`), `d3` / `d3-*` (`ISC` / `BSD-3-Clause`),
     `dagre-d3-es@7.0.14`, `katex@0.16.25`, `chevrotain`, `dayjs@1.11.19`, `marked@16.3.0`, `khroma@2.1.0` (`MIT`, verified verbatim
     from npm tarball `license` file despite omitted `package.json` metadata).
   - **Conservative verified runtime superset (inferred — no transitive `node_modules` source maps in upstream `mermaid.esm.min.mjs`):**
     all **83/83** runtime packages in `nicegui/elements/mermaid/package-lock.json` (excluding compile-time `@types/*`) have
     verbatim `LICENSE` files in their npm tarballs (**0 missing**, **0 `NOTICE` files**, **0 GPL/LGPL/proprietary**), deduplicated
-    by exact LF SHA-256 into **58 verbatim `LICENSE` files** preserved in `licenses/third_party/texts/`. `dompurify@3.4.0` retains
-    `source_obligation: NO_IF_APACHE_2_0_ELECTED` aligned with `B-LIC02-03` pending `PR-LIC-04` legal confirmation.
+    by exact LF SHA-256 into **58 verbatim `LICENSE` files** preserved in `licenses/third_party/texts/`. For bundled `dompurify@3.4.0`,
+    the owner elected `Apache-2.0` in `PR-LIC-05` (`source_obligation: NONE`, `B-LIC02-03` dual-license election resolved).
 - **`plotly.js` (`3.1.1`, `NOASSERTION` — `NOT_REDISTRIBUTED_IN_EXECUTABLES` / `PENDING_DOCUMENTARY_EVIDENCE` histórico, `PR-LIC-04 / PKG-02C`):**
   **Excluido de `SkyClawApp.exe` en ambos perfiles (`base` y `native-parallax`)** mediante `sky_claw.spec` (`excludes` para
   `nicegui.elements.plotly` y filtro acotado a `nicegui/elements/plotly/` antes de exportar el Analysis TOC y construir el

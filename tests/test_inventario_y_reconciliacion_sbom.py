@@ -398,6 +398,20 @@ def test_lic05_sbom_preserva_paquetes_spdx_de_auto_parallax_y_dragon_hero(tmp_pa
     assert pkg_hero is not None, "dragon_hero_bg.jpg no puede desaparecer del SPDX"
     assert "owner-generated, Grok Imagine" in pkg_hero.get("comment", "")
 
+    # La ruta canónica en CArchive sí recibe GPL3_ONLY_ATTRIBUTED, pero un archivo homónimo de terceros no
+    cat_canon, orig_canon, der_canon = inv._clasificar_entrada_base(
+        "sky_claw/local/assets/auto_parallax_regla.py",
+        "x",
+        "CArchive",
+    )
+    assert (cat_canon, orig_canon, der_canon) == (
+        inv.CategoriaComponente.FIRST_PARTY_CODE.value,
+        inv.OrigenTecnico.ADAPTACION_UPSTREAM_GPL.value,
+        inv.EstadoDerechosRedistribucion.GPL3_ONLY_ATTRIBUTED.value,
+    )
+    _, _, der_ajeno = inv._clasificar_entrada_base("vendor/auto_parallax_regla.py", "x", "CArchive")
+    assert der_ajeno != inv.EstadoDerechosRedistribucion.GPL3_ONLY_ATTRIBUTED.value
+
 
 def test_sbom07_clasifica_dragon_hero_y_auto_parallax_con_estados_resueltos(tmp_path: Path) -> None:
     # Arrange

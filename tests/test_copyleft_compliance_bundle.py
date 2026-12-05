@@ -213,9 +213,25 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
 
 def test_lic05_retained_legal_blockers_igualdad_literal() -> None:
     """PR-LIC-05: congela por igualdad literal que los bloqueantes resueltos ya no se emiten en el manifiesto."""
-    from scripts.empaquetar_fuentes_copyleft import RETAINED_LEGAL_BLOCKERS
+    from scripts.empaquetar_fuentes_copyleft import RETAINED_LEGAL_BLOCKERS, censar_componentes_copyleft
 
     assert RETAINED_LEGAL_BLOCKERS == ()
+
+    # NOASSERTION en license_concluded NO debe registrarse como elección permisiva sobre una licencia dual
+    manifiesto_noassertion = {
+        "components": [
+            {
+                "component_id": "js:dual-sin-eleccion",
+                "name": "dual-sin-eleccion",
+                "type": "vendored_frontend_asset",
+                "version": "1.0.0",
+                "license_declared": "Apache-2.0 OR MPL-2.0",
+                "license_concluded": "NOASSERTION",
+            }
+        ]
+    }
+    censo = censar_componentes_copyleft(manifiesto_noassertion, "", "", locks_como_texto=True)
+    assert "js:dual-sin-eleccion" not in censo["duales_or_con_eleccion_permisiva"]
 
 
 def test_at07_ancla_enumeracion_copyleft_contra_manifiesto_y_ambos_locks() -> None:

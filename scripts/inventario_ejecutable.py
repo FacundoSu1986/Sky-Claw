@@ -558,7 +558,7 @@ def _clasificar_entrada_base(nombre_norm: str, typecode: str, contenedor: str) -
             EstadoDerechosRedistribucion.OWNER_DECLARED_AI_ORIGIN.value,
         )
     if (es_carchive or es_pyz) and (
-        nombre_norm in _MODULOS_ADAPTACION_UPSTREAM_ATRIBUIDOS or bajo.endswith("auto_parallax_regla.py")
+        nombre_norm in _MODULOS_ADAPTACION_UPSTREAM_ATRIBUIDOS or bajo == "sky_claw/local/assets/auto_parallax_regla.py"
     ):
         return (
             CategoriaComponente.FIRST_PARTY_CODE.value,
