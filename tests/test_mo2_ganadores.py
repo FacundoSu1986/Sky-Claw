@@ -526,6 +526,28 @@ def test_una_ruta_virtual_con_dos_puntos_en_cualquier_componente_se_rechaza(perf
         perfil.indexar().ganador(ruta)
 
 
+def test_se_listan_los_ganadores_debajo_de_una_carpeta_sin_distinguir_mayusculas(perfil: Perfil) -> None:
+    """``bajo`` (PR 3b-2a): todo lo que cuelga de la carpeta, ya resuelto, y nada de una vecina."""
+    perfil.mod("Base", "textures/A/uno.dds", "textures/a/sub/dos.dds", "textures/ab/vecina.dds")
+    perfil.mod("Retextura", "textures/a/uno.dds")
+
+    debajo = perfil.indexar("Base", "Retextura").bajo("TEXTURES/a")
+
+    # En NTFS ``textures/a/sub`` cae dentro de la carpeta ``A`` ya creada y conserva esa grafía
+    # (review CodeRabbit #1092): se compara sin mayúsculas; la búsqueda sigue siendo con ``TEXTURES``.
+    assert [(g.ruta_virtual.lower(), g.capa) for g in debajo] == [
+        ("textures/a/sub/dos.dds", "Base"),
+        ("textures/a/uno.dds", "Retextura"),
+    ]
+
+
+@pytest.mark.parametrize("carpeta", ["", "/textures", "textures/../x", "C:/textures"])
+def test_una_carpeta_invalida_para_bajo_se_rechaza(perfil: Perfil, carpeta: str) -> None:
+    perfil.mod("Base", _RUTA)
+    with pytest.raises(GanadoresError, match="ruta virtual"):
+        perfil.indexar("Base").bajo(carpeta)
+
+
 def test_un_sufijo_vacio_se_rechaza_en_vez_de_devolver_todo_el_indice(perfil: Perfil) -> None:
     perfil.mod("Base", _RUTA)
 

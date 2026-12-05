@@ -93,6 +93,15 @@ class GanadoresDelPerfil:
         clave, _ = _clave(ruta_virtual)
         return self._ganadores.get(clave)
 
+    def bajo(self, carpeta: str) -> tuple[GanadorDeRuta, ...]:
+        """Los ganadores que cuelgan de *carpeta* (sin distinguir mayúsculas), ordenados por ruta.
+
+        La copia fija de BodySlide (PR 3b-2a) copia carpetas enteras de la vista resuelta.
+        """
+        clave, _ = _clave(carpeta.rstrip("/"))
+        prefijo = clave + "/"
+        return tuple(self._ganadores[c] for c in sorted(self._ganadores) if c.startswith(prefijo))
+
     def con_sufijo(self, sufijo: str) -> tuple[GanadorDeRuta, ...]:
         """Los ganadores cuya ruta termina en *sufijo* (sin distinguir mayúsculas), ordenados por ruta."""
         if not sufijo:

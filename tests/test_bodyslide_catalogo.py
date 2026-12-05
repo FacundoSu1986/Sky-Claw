@@ -133,6 +133,8 @@ def test_el_vocabulario_de_errores_esta_congelado() -> None:
                 "ADDON_NO_SOPORTADO",
                 "GRUPO_INEXISTENTE",
                 "GRUPO_SIN_OUTFITS",
+                "DATAFOLDER_INVALIDO",
+                "DATAFOLDER_NO_DECLARADO",
             }
         )
         == CODIGOS_DE_CATALOGO
@@ -492,3 +494,110 @@ def test_la_procedencia_cubre_presets_y_grupos(instancia: Instancia) -> None:
     primera = _catalogo_basico(instancia)
     instancia.archivo("Preset", f"{_PRESETS}/p.xml", _presets(("Curvy", ("G",))))
     assert construir_catalogo(instancia.indice()).procedencia != primera
+
+
+# ── carpetas de ShapeData (PR 3b-2a) ───────────────────────────────────────────
+# ``SliderSet::LoadSliderSet``: con ``version >= 1`` la carpeta es ``<DataFolder>`` (si no,
+# ``<SetFolder>``) y cada ``<Shape>`` (``<BaseShapeName>``) puede declarar ``DataFolder="a;b"``; sin
+# el atributo usa la del set. BodySlide lee ``<ProjectPath>/ShapeData/<carpeta>/...``: la copia fija
+# tiene que llevar exactamente esas carpetas.
+
+
+def _con_datos(nombre: str, extra: str) -> str:
+    return _set(nombre, archivo="cuerpo", extra=extra)
+
+
+def test_las_carpetas_del_grupo_son_la_del_set_y_las_de_sus_formas(instancia: Instancia) -> None:
+    extra = (
+        "<DataFolder>CBBE</DataFolder>"
+        '<Shape target="Body">Body</Shape>'
+        '<Shape target="Hands" DataFolder="CBBE Manos;Comun\\Extra">Hands</Shape>'
+    )
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_con_datos("Cuerpo", extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("CBBE", ("Cuerpo",))))
+    carpetas = construir_catalogo(instancia.indice()).carpetas_de_datos("CBBE")
+    assert carpetas == ("CBBE", "CBBE Manos", "Comun/Extra")
+
+
+def test_el_formato_viejo_usa_set_folder(instancia: Instancia) -> None:
+    osp = (
+        '<SliderSetInfo version="0"><SliderSet name="Viejo"><SetFolder>Antiguo</SetFolder>'
+        "<OutputPath>meshes\\v</OutputPath><OutputFile>v</OutputFile>"
+        "<BaseShapeName>Body</BaseShapeName></SliderSet></SliderSetInfo>"
+    )
+    instancia.archivo("A", f"{_SETS}/v.osp", osp)
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("Viejo",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("Antiguo",)
+
+
+def test_las_carpetas_se_deduplican_sin_distinguir_mayusculas(instancia: Instancia) -> None:
+    instancia.archivo(
+        "A",
+        f"{_SETS}/a.osp",
+        _osp(
+            _set("Uno", archivo="uno", extra="<DataFolder>CBBE</DataFolder><Shape>Body</Shape>"),
+            _set("Dos", archivo="dos", extra="<DataFolder>cbbe</DataFolder><Shape>Body</Shape>"),
+        ),
+    )
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("Uno", "Dos"))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)
+
+
+def test_un_outfit_sin_carpeta_de_datos_falla_cerrado(instancia: Instancia) -> None:
+    """Sin ``DataFolder`` BodySlide leería la raíz de ``ShapeData``: no hay carpeta que copiar."""
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("Sin", extra="<Shape>Body</Shape>")))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("Sin",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).carpetas_de_datos("G")
+    assert _codigo(exc) == "DATAFOLDER_NO_DECLARADO"
+
+
+def test_formas_que_declaran_su_carpeta_no_necesitan_la_del_set(instancia: Instancia) -> None:
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra='<Shape DataFolder="Propia">Body</Shape>')))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("Propia",)
+
+
+@pytest.mark.parametrize("carpeta", ["..\\fuera", "C:\\abs", "\\abs", "a\\.\\b", "dato."])
+def test_una_carpeta_de_datos_que_sale_de_shapedata_falla_cerrado(instancia: Instancia, carpeta: str) -> None:
+    instancia.archivo(
+        "A", f"{_SETS}/a.osp", _osp(_set("S", extra=f"<DataFolder>{carpeta}</DataFolder><Shape>Body</Shape>"))
+    )
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "DATAFOLDER_INVALIDO"
+
+
+def test_las_carpetas_de_un_outfit_ajeno_al_grupo_no_entran(instancia: Instancia) -> None:
+    instancia.archivo(
+        "A",
+        f"{_SETS}/a.osp",
+        _osp(
+            _set("Mio", archivo="mio", extra="<DataFolder>Mia</DataFolder><Shape>Body</Shape>"),
+            _set("Otro", archivo="otro", extra="<DataFolder>Ajena</DataFolder><Shape>Body</Shape>"),
+        ),
+    )
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("Mio",)), ("H", ("Otro",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("Mia",)
+
+
+@pytest.mark.parametrize(("version", "esperada"), [('version="1.0"', "Nueva"), ("", "Vieja"), ('version="x"', "Vieja")])
+def test_la_version_se_lee_como_tinyxml(instancia: Instancia, version: str, esperada: str) -> None:
+    """``IntAttribute`` toma el entero inicial y vale 0 si no lo hay: 0 elige ``<SetFolder>``."""
+    osp = (
+        f'<SliderSetInfo {version}><SliderSet name="S"><DataFolder>Nueva</DataFolder><SetFolder>Vieja</SetFolder>'
+        "<OutputPath>meshes\\s</OutputPath><OutputFile>s</OutputFile></SliderSet></SliderSetInfo>"
+    )
+    instancia.archivo("A", f"{_SETS}/s.osp", osp)
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == (esperada,)
+
+
+def test_la_carpeta_del_set_entra_aunque_todas_las_formas_declaren_la_suya(instancia: Instancia) -> None:
+    """Review Codex (#1092, P1): ``ResolveSliderDataFile`` resuelve los datos LOCALES de los sliders
+    contra la carpeta del set, aunque las formas declaren otras."""
+    extra = '<DataFolder>Local</DataFolder><Shape DataFolder="Compartida">Body</Shape>'
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("Compartida", "Local")
