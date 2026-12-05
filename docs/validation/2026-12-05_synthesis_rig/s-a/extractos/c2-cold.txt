@@ -1,0 +1,5 @@
+2026-12-05 18:40:45,934 DEBUG   asyncio: Using proactor: IocpProactor
+2026-12-05 18:40:45,975 INFO    sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-05 18:40:46,540 INFO    sky_claw: AppContext: raíz de instancia MO2 (origen=portable) registrada en el sandbox: <RIG>\mo2
+2026-12-05 18:40:47,276 INFO    sky_claw.app.security.hitl: HITL: awaiting operator decision for synthesis-restore-4b2769f8f62f
+2026-12-05 18:40:57,976 INFO    sky_claw.local.tools.synthesis_compilacion: Patcher TofuPatcher/TofuPatcher.csproj compilado en la caché <RIG>\home\.sky_claw\state\synthesis_cache\builds\2a664d48e5060fe5aef65c712e357ba2
