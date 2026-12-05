@@ -408,7 +408,9 @@ async def test_los_obligatorios_publicados_son_las_mallas_del_catalogo(
 async def test_un_obligatorio_con_otra_capitalizacion_en_disco_registra_la_grafia_de_disco(
     tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
-    en_disco = "Meshes/Actors/Character/Body.nif"
+    # Solo varía debajo de ``meshes/``: en POSIX ``ganadores`` resuelve la carpeta del prefijo
+    # sensible a mayúsculas (en NTFS no), y el chequeo de visibilidad ahora lo ve.
+    en_disco = "meshes/Actors/Character/Body.nif"
     resultado = await _ejecutar(
         _runner(tmp_path, {en_disco: b"malla"}), lock_manager, snapshot_manager, instancia.destino()
     )
@@ -530,6 +532,40 @@ async def test_una_excepcion_no_declarada_del_chequeo_de_sombra_tampoco_es_exito
     resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     assert resultado.estado is EstadoBodySlide.HOLD_SHADOW_UNVERIFIED
     assert resultado.success is False
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_obligatorio_que_ningun_mod_habilitado_provee_no_es_exito(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review CodeRabbit (#1091): sin ganador no hay sombra, pero la malla tampoco se ve.
+
+    El mod de salida se deshabilita entre la admisión y el chequeo: ``ganador(ruta)`` es
+    ``None`` y antes se salteaba ⇒ ``PUBLISHED`` (falso verde).
+    """
+    # Arrange
+    from sky_claw.local.mo2 import ganadores
+    from sky_claw.local.tools.bodyslide_salida import NOMBRE_DEL_MOD_DE_SALIDA
+
+    original = ganadores.indexar_ganadores
+
+    def _sin_el_mod_de_salida(**kwargs: Any) -> Any:
+        if kwargs.get("prefijo") == "meshes":
+            kwargs["enabled"] = [m for m in kwargs["enabled"] if m != NOMBRE_DEL_MOD_DE_SALIDA]
+        return original(**kwargs)
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _sin_el_mod_de_salida)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED_SHADOWED
+    assert resultado.success is False
+    assert MALLA in resultado.message
+    assert resultado.payload["published_shadowed"] == [{"ruta": MALLA, "ganador": ""}]
 
 
 def test_el_mod_del_catalogo_es_el_de_menor_prioridad_del_escenario(instancia: Instancia) -> None:

@@ -371,7 +371,11 @@ def test_marcadores_distinguen_conflicto_sin_ganador_y_verificable() -> None:
 def test_veredicto_conflicto_sin_ganador_es_failure() -> None:
     """Conflicto sin ganador explícito ⇒ FAILURE (fail-closed)."""
     evidencia = EvidenciaDeBuild(
-        return_code=0, log_atribuible=True, log_contiene_conflicto_sin_ganador=True, artefactos_nif=1
+        return_code=0,
+        log_atribuible=True,
+        log_contiene_conflicto_sin_ganador=True,
+        artefactos_nif=1,
+        rutas_nif=frozenset({"a.nif"}),
     )
     veredicto = evaluar_veredicto(
         evidencia,

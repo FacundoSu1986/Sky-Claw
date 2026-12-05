@@ -44,6 +44,7 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
     from sky_claw.local.tools.bodyslide_salida import ManifiestoDePropiedad
 
@@ -359,7 +360,11 @@ def _informe_de_sombra(
         sombras: list[dict[str, str]] = []
         for ruta in sorted(manifiesto.grupos[grupo].archivos):
             ganador = ganadores.ganador(ruta)
-            if ganador is not None and ganador.capa != NOMBRE_DEL_MOD_DE_SALIDA:
+            if ganador is None:
+                # Ningún mod habilitado la provee (p. ej. la salida se deshabilitó después de la
+                # admisión): no es una sombra, pero tampoco se ve. ``ganador`` vacío lo marca.
+                sombras.append({"ruta": ruta, "ganador": ""})
+            elif ganador.capa != NOMBRE_DEL_MOD_DE_SALIDA:
                 sombras.append({"ruta": ruta, "ganador": ganador.capa})
     except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
         return None, sanitize_for_prompt(str(exc))
@@ -377,6 +382,7 @@ def _desenlace_de_sombra(
 ) -> tuple[EstadoBodySlide, str]:
     """Veto de sombra (PR 3b-1, D-B): ``PUBLISHED`` solo si ninguna ruta obligatoria quedó tapada.
 
+    Una ruta sin ganador (``ganador == ""``) cuenta igual que una tapada: no se ve.
     Con obligatorios y un chequeo que no pudo correr ⇒ ``HOLD_SHADOW_UNVERIFIED``: la falta de
     evidencia no aprueba. Decisión del propietario: el mod queda publicado y el mensaje lo dice.
     Las rutas se comparan por la clave ``lower()`` de ``ganadores``.
@@ -392,14 +398,19 @@ def _desenlace_de_sombra(
     tapadas = [s for s in sombras if s["ruta"].lower() in claves]
     if not tapadas:
         return EstadoBodySlide.PUBLISHED, ""
-    detalle = "; ".join(f"'{s['ruta']}' la tapa '{s['ganador']}'" for s in tapadas[:10])
+    detalle = "; ".join(
+        f"'{s['ruta']}' la tapa '{s['ganador']}'"
+        if s["ganador"]
+        else f"'{s['ruta']}' no la provee ningún mod habilitado"
+        for s in tapadas[:10]
+    )
     return (
         EstadoBodySlide.PUBLISHED_SHADOWED,
-        f"El mod quedó publicado, pero un mod de mayor prioridad tapa mallas obligatorias: {detalle}",
+        f"El mod quedó publicado, pero hay mallas obligatorias que no se ven: {detalle}",
     )
 
 
-def _manifiesto_del_catalogo(destino: DestinoDePublicacion, grupo: str) -> Any:
+def _manifiesto_del_catalogo(destino: DestinoDePublicacion, grupo: str) -> ManifiestoArtefactos | ResultadoDelServicio:
     """Lo que ``-g grupo`` tiene que escribir según el catálogo del perfil (PR 3b-1, sin certificar).
 
     Devuelve un :class:`ResultadoDelServicio` de fallo, sin lanzar nada, si el índice o el catálogo
