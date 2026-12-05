@@ -154,7 +154,11 @@ async def test_titularidad_colgada_no_cuelga_el_rollback(
                         if tx.rollback_attempted:
                             llamadas_del_rollback.append(1)
                             if len(llamadas_del_rollback) == llamada_colgada:
+                                # La comprobación retenida termina BIEN al liberarse
+                                # (el lock de la DB cedió antes de soltar la lease):
+                                # es la carrera en la que podía restaurar tarde.
                                 await liberar.wait()
+                                return
                         await titularidad_real(*args, **kwargs)
 
                     monkeypatch.setattr(tx, "assert_owned", _colgada)
@@ -166,3 +170,12 @@ async def test_titularidad_colgada_no_cuelga_el_rollback(
             assert restaurados == []
     finally:
         liberar.set()
+    # Al liberarse la comprobación retenida, la tarea protegida que quedó viva
+    # tampoco puede restaurar tarde.
+    for _ in range(50):
+        if not modulo._EN_VUELO:
+            break
+        await asyncio.sleep(0.05)
+    assert not modulo._EN_VUELO
+    assert restaurados == []
+    assert plugins.read_bytes() == b"mutado"

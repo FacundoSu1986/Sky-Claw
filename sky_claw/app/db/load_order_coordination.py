@@ -373,6 +373,12 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             # sin plazo propio: corre DENTRO del mismo presupuesto de drenaje que
             # la restauración, así un lock retenido no cuelga el rollback.
             await self.assert_owned()
+            # Si el drenaje venció mientras se comprobaba la titularidad, esta
+            # tarea sigue viva protegida: no puede empezar a restaurar tarde.
+            if self.io_indeterminada:
+                raise DrenajeLoadOrderIndeterminadoError(
+                    "El drenaje venció durante la comprobación de titularidad; no se restaura"
+                )
             await restaurar(snap)
 
         await self.drenar_mutacion(_autorizada())
