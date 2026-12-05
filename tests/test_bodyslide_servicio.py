@@ -80,6 +80,10 @@ ESTADOS_ESPERADOS: frozenset[str] = frozenset(
         "PUBLISH_ROLLED_BACK",
         "PUBLISH_ROLLBACK_PENDING",
         "PUBLISHED",
+        # PR 3b-1: catálogo antes del spawn y veto de sombra.
+        "CONFLICT_IN_GROUP",
+        "PUBLISHED_SHADOWED",
+        "HOLD_SHADOW_UNVERIFIED",
     }
 )
 
@@ -97,6 +101,10 @@ DE_LA_PUBLICACION_ESPERADOS: frozenset[str] = frozenset(
         "PUBLISH_ROLLED_BACK",
         "PUBLISH_ROLLBACK_PENDING",
         "PUBLISHED",
+        # PR 3b-1: catálogo antes del spawn y veto de sombra.
+        "CONFLICT_IN_GROUP",
+        "PUBLISHED_SHADOWED",
+        "HOLD_SHADOW_UNVERIFIED",
     }
 )
 

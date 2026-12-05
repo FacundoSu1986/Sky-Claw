@@ -52,7 +52,9 @@ from sky_claw.local.tools.bodyslide_runner import (
 )
 
 _CONFIG_VÁLIDA = "<Config>\n  <TargetGame>4</TargetGame>\n</Config>\n"
-_MANIFIESTO = ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture:cierre")
+_MANIFIESTO = ManifiestoArtefactos(
+    nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture:cierre"
+)
 _LOG_DE_EXITO = "[#Log 2026-11-23]\nAll command-line build sets processed successfully!\n"
 
 
@@ -95,7 +97,12 @@ async def _correr(runner: BodySlideRunner, grupo: str, destino: pathlib.Path, pr
 
 
 def _evidencia_completa(**cambios: object) -> EvidenciaDeBuild:
-    base: dict[str, object] = {"return_code": 0, "log_atribuible": True, "artefactos_nif": 1}
+    base: dict[str, object] = {
+        "return_code": 0,
+        "log_atribuible": True,
+        "artefactos_nif": 1,
+        "rutas_nif": frozenset({"cuerpo.nif"}),
+    }
     base.update(cambios)
     return EvidenciaDeBuild(**base)  # type: ignore[arg-type]
 

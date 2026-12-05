@@ -212,7 +212,9 @@ async def test_p1b_snapshot_ilegible_y_log_viejo_legible_despues_jamas_success(t
         return real_read_bytes(self)
 
     proceso = _proceso_que_construye(destino)  # artefacto NUEVO, el log NO se toca
-    manifiesto = ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="catalogo-test")
+    manifiesto = ManifiestoArtefactos(
+        nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="catalogo-test"
+    )
     with patch.object(pathlib.Path, "read_bytes", _read_bytes), patch.object(mod, "run_capture", proceso):
         result = await runner.run_batch("CBBE", str(destino), manifest=manifiesto)
 

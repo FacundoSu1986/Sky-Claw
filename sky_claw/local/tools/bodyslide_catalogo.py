@@ -7,8 +7,9 @@ ninguna corrida llega a ``SUCCESS`` (brief ``docs/design/specs/2026-12-04-bodysl
 - el manifiesto certificado: las mallas exactas que el grupo tiene que escribir y una procedencia
   ``catalogo:v1:<sha256>`` que cubre cada archivo usado y el mod que lo provee (D-A, D-B).
 
-Este módulo NO se cablea todavía (eso es PR 3b): no indexa el perfil, no lanza procesos, no
-escribe. Recibe el índice de ganadores que resuelve ``sky_claw.local.mo2.ganadores`` —la única
+Este módulo no indexa el perfil, no lanza procesos y no escribe. Desde PR 3b-1 lo llama el
+servicio antes del spawn (``bodyslide_service._manifiesto_del_catalogo``): sus rutas son el
+manifiesto del runner y los obligatorios de la publicación, todavía sin certificar. Recibe el índice de ganadores que resuelve ``sky_claw.local.mo2.ganadores`` —la única
 respuesta del repo a «qué mod gana esta ruta»— y lee SOLO los archivos ganadores.
 
 Fuentes verificadas (ousnius/BodySlide-and-Outfit-Studio, commit
