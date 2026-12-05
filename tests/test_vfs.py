@@ -272,6 +272,27 @@ class TestGameControl:
         assert 12345 in controller._launched_procs
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("origen", ["exe_inexistente", "create_subprocess_sin_exe"])
+    async def test_launch_game_rechazo_previo_al_spawn_lleva_la_prueba_de_no_proceso(
+        self, controller: MO2Controller, mo2_root: pathlib.Path, monkeypatch, origen: str
+    ) -> None:
+        """Los dos rechazos por ejecutable ausente ocurren sin proceso: lo prueban en la excepción.
+
+        El runner de grass usa esa prueba para no retener perfil, fence y reserva B4.
+        """
+        from unittest.mock import AsyncMock
+
+        from sky_claw.local.mo2.vfs import spawn_no_creado
+
+        if origen == "create_subprocess_sin_exe":
+            (mo2_root / "ModOrganizer.exe").write_text("dummy")
+            monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError("sin exe")))
+        with pytest.raises(FileNotFoundError, match="MO2 executable not found") as fallo:
+            await controller.launch_game("Default")
+        assert spawn_no_creado(fallo.value)
+        assert controller._launched_procs == {}
+
+    @pytest.mark.asyncio
     async def test_launch_game_trackea_pid_antes_de_verificar(
         self, controller: MO2Controller, mo2_root: pathlib.Path, monkeypatch
     ) -> None:

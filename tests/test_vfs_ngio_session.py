@@ -304,6 +304,43 @@ async def test_cancelacion_durante_el_probe_no_abre_la_sesion_ngio(tmp_path):
     assert runner._apertura_ngio_cerrada is True
 
 
+@pytest.mark.parametrize("desenlace", ["confirmado", "no_remitido", "incierto", "vetado"])
+async def test_probe_fallido_con_cierre_demostrado_cierra_la_apertura(tmp_path, desenlace):
+    """Un health probe que falla con cierre demostrado no deja la apertura NGIO como incierta.
+
+    Sin la traducción, el ``VfsWorkerDisconnectedError`` confirmado del probe salía tal cual y el
+    servicio retenía perfil, fence y reserva B4 aunque no se hubiera abierto ninguna sesión NGIO.
+    Un fallo sin cierre demostrado (o vetado) conserva la reserva.
+    """
+    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality, mark_unknown_terminality
+    from sky_claw.local.mo2.vfs_broker import VfsWorkerDisconnectedError, marcar_job_no_remitido
+
+    broker = _BrokerNgioFalso()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker)
+    error = VfsWorkerDisconnectedError("el worker del probe salió sin resultado")
+    if desenlace == "confirmado":
+        mark_confirmed_terminality(error)
+    elif desenlace == "no_remitido":
+        marcar_job_no_remitido(error)
+    elif desenlace == "vetado":
+        mark_confirmed_terminality(error)
+        mark_unknown_terminality(error, teardown_error=RuntimeError("teardown"))
+
+    def _falla() -> None:
+        raise error
+
+    broker.al_submit = _falla
+    if desenlace in ("confirmado", "no_remitido"):
+        with pytest.raises(OSError, match="salió sin resultado"):
+            await runner._lanzar_ngio_brokered()
+        assert runner._apertura_ngio_cerrada is True
+    else:
+        with pytest.raises(VfsWorkerDisconnectedError):
+            await runner._lanzar_ngio_brokered()
+        assert runner._apertura_ngio_cerrada is False
+    assert broker.aperturas == []
+
+
 async def test_rebuild_brokered_reverifica_el_respaldo_antes_de_abrir_la_sesion(tmp_path, monkeypatch):
     from sky_claw.local.tools import grass_cache_runner
     from sky_claw.local.tools.grass_cache_safety import GrassCacheSafetyError
@@ -594,3 +631,44 @@ async def test_vencimiento_esperando_el_lock_de_instancia_cierra_la_apertura_sin
         await runner._lanzar_ngio_brokered()
     assert runner._apertura_ngio_cerrada is True
     assert not exception_forbids_rollback(excinfo.value)
+
+
+@pytest.mark.parametrize("cierre", ["confirmado", "incierto"])
+async def test_cancelacion_con_la_apertura_en_cola_drena_la_apertura(tmp_path, cierre):
+    """Cancelar mientras ``open_session`` espera el lock de instancia no deja que el launch salga después.
+
+    Antes el runner sólo miraba el evento al recibir la sesión: si la instancia se liberaba antes de
+    vencer ``plazo_arranque``, el broker remitía un job ya cancelado y arrancaba Skyrim.
+    """
+    import asyncio
+
+    from sky_claw.app.db.rollback_veto import exception_forbids_rollback
+    from sky_claw.local.mo2.vfs_broker import marcar_job_no_remitido
+
+    class _BrokerConInstanciaOcupada(_BrokerNgioFalso):
+        async def open_session(self, job, **kwargs):
+            self.aperturas.append(job)
+            try:
+                await asyncio.Event().wait()  # esperando el lock de instancia
+            except asyncio.CancelledError as exc:
+                if cierre == "confirmado":
+                    marcar_job_no_remitido(exc)
+                raise
+            raise AssertionError("inalcanzable")
+
+    broker = _BrokerConInstanciaOcupada()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker, spawn_window_s=60.0)
+    cancel = asyncio.Event()
+    runner._cancel_evento = cancel
+    asyncio.get_running_loop().call_later(0.05, cancel.set)
+
+    with pytest.raises(OSError) as excinfo:
+        await asyncio.wait_for(runner._lanzar_ngio_brokered(), timeout=5)
+    assert len(broker.aperturas) == 1
+    if cierre == "confirmado":
+        assert "cancelado" in str(excinfo.value)
+        assert runner._apertura_ngio_cerrada is True
+        assert not exception_forbids_rollback(excinfo.value)
+    else:
+        assert runner._apertura_ngio_cerrada is False
+        assert exception_forbids_rollback(excinfo.value)

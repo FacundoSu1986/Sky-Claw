@@ -1025,6 +1025,38 @@ async def test_permission_error_de_launch_es_spawn_failed_y_file_not_found_propa
         await _correr(_runner(cfg_segundo, mo2))
 
 
+async def test_mo2_ausente_propaga_con_ausencia_demostrada(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """``ModOrganizer.exe`` ausente: ``launch_game`` falla ANTES de crear proceso alguno.
+
+    El error sigue propagando (contrato de ``run()``), pero el intento pasa por el cierre común:
+    sin proceso del intento, la ausencia queda demostrada y el servicio puede liberar perfil, fence
+    y reserva B4. Antes salía con terminalidad indeterminada y bloqueaba la corrida siguiente aunque
+    se corrigiera la ruta del ejecutable.
+    """
+    from sky_claw.local.mo2.vfs import marcar_spawn_no_creado
+
+    ausente = FileNotFoundError("MO2 executable not found")
+    marcar_spawn_no_creado(ausente)
+    mo2.launch_game.side_effect = ausente
+    runner = _runner(config, mo2)
+    with pytest.raises(FileNotFoundError):
+        await _correr(runner)
+    assert runner.terminalidad_integral is True
+
+
+async def test_file_not_found_sin_prueba_del_controlador_no_demuestra_ausencia(
+    config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
+) -> None:
+    """Un ``FileNotFoundError`` sin la prueba de «no se creó proceso» queda indeterminado."""
+    mo2.launch_game.side_effect = FileNotFoundError("otro origen")
+    runner = _runner(config, mo2)
+    with pytest.raises(FileNotFoundError):
+        await _correr(runner)
+    assert runner.terminalidad_integral is False
+
+
 async def test_exe_ilegible_no_se_adopta_fail_closed(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
@@ -3107,6 +3139,39 @@ async def test_h7_corta_despues_del_umbral_sin_avance(
     assert corte.evidencia["progreso_detenido_s"] >= 600.0
 
 
+@pytest.mark.parametrize("cierre_integral", [True, False])
+async def test_mensaje_de_stall_no_afirma_un_cierre_no_demostrado(
+    config: GrassCacheConfig, mo2: AsyncMock, monkeypatch: pytest.MonkeyPatch, cierre_integral: bool
+) -> None:
+    """Si el teardown no demostró el cierre, el mensaje no dice «se mató el proceso».
+
+    El operador tiene que saber que debe revisar el proceso antes de recuperar.
+    """
+    reloj = _RelojFalso()
+    config = dataclasses.replace(config, stall_progress_s=600.0, stall_grace_s=0.0, progress_poll_interval_s=1.0)
+    muestras = iter([(1, 0, 0, 10)] * 3)
+    monkeypatch.setattr(gcr_mod, "time", reloj)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_muestra_de_progreso_sync", lambda self: next(muestras))
+
+    async def _cierre(self: Any, *_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "_cerrar_y_verificar", _cierre)
+    monkeypatch.setattr(gcr_mod.GrassCacheRunner, "terminalidad_integral", property(lambda self: cierre_integral))
+    runner = _runner(config, mo2)
+    pid = gcr_mod._GamePid(pid=1100, create_time=None)
+
+    reloj.ahora = 0.0
+    assert await runner._vigilar_progreso(pid, asyncio.Event(), 0, t_spawn_mono=0.0) is None
+    reloj.ahora = 601.0
+    corte = await runner._vigilar_progreso(pid, asyncio.Event(), 0, t_spawn_mono=0.0)
+
+    assert corte is not None and corte.outcome == "stalled"
+    assert ("Se mató el proceso" in corte.message) is cierre_integral
+    if not cierre_integral:
+        assert "no se pudo confirmar" in corte.message
+
+
 async def test_h4_baseline_ilegible_aborta_antes_del_spawn(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3144,6 +3209,38 @@ def test_h4_capturar_baseline_no_silencia_un_error_de_listado(
     monkeypatch.setattr(pathlib.Path, "iterdir", _iterdir_falla)
     runner = _runner(config, AsyncMock())
 
+    with pytest.raises(PermissionError):
+        runner._capturar_baseline_sync()
+
+
+def test_baseline_ignora_entradas_no_regulares_y_sigue_rechazando_contadores_ilegibles(
+    config: GrassCacheConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un directorio con nombre de artefacto no es caché (igual que en el inventario de egreso).
+
+    Antes el baseline hacía ``read_bytes()`` sobre un directorio ``old.fail`` y abortaba la corrida
+    como ``baseline_ilegible``. Un ``.fail`` regular ilegible sigue propagando (H4).
+    """
+    grass = config.overwrite_grass_dir
+    grass.mkdir(parents=True, exist_ok=True)
+    (grass / "old.fail").mkdir()
+    (grass / "carpeta.cgid").mkdir()
+    (grass / "celda.cgid").write_bytes(b"x" * 7)
+    (grass / "real.fail").write_bytes(b"3")
+    runner = _runner(config, AsyncMock())
+
+    entradas, fallos = runner._capturar_baseline_sync()
+    assert entradas == frozenset({("celda.cgid", 7), ("real.fail", 1)})
+    assert fallos == {"real.fail": b"3"}
+
+    original = pathlib.Path.read_bytes
+
+    def _lectura_falla(self: pathlib.Path) -> bytes:
+        if self.name == "real.fail":
+            raise PermissionError(13, "acceso denegado", str(self))
+        return original(self)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _lectura_falla)
     with pytest.raises(PermissionError):
         runner._capturar_baseline_sync()
 

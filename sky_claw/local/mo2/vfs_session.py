@@ -225,6 +225,17 @@ class VfsProcessSession:
             if self._resultado_futuro.done():
                 if self._estado.teardown_error is not None:
                     raise self._estado.teardown_error
+                if not driver.cancelled() and driver_exc is None:
+                    # El driver sólo retorna con éxito tras el resultado válido Y el
+                    # ``worker_exit``: esa es la prueba de cierre. Se acredita con la
+                    # misma coherencia que ``result()``; una incoherencia queda sin
+                    # acreditar (fail-closed) y su causa se lee por ``result()``.
+                    self._drenar_eventos_pendientes()
+                    try:
+                        self._exigir_coherencia(driver.result())
+                    except VfsSessionProtocolError:
+                        return
+                    self._estado.confirmed_terminal = True
                 return
         await self._fence_de_teardown()
 

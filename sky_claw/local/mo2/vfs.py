@@ -112,6 +112,19 @@ class ModlistParseError(Exception):
     """Raised when a modlist.txt line cannot be parsed."""
 
 
+SPAWN_NO_CREADO_ATTR = "mo2_spawn_no_creado"
+
+
+def marcar_spawn_no_creado(exc: BaseException) -> None:
+    """Prueba explícita de que ``launch_game`` rechazó ANTES de crear proceso alguno."""
+    setattr(exc, SPAWN_NO_CREADO_ATTR, True)
+
+
+def spawn_no_creado(exc: BaseException | None) -> bool:
+    """``True`` sólo si la excepción lleva la prueba de que no se creó proceso."""
+    return exc is not None and getattr(exc, SPAWN_NO_CREADO_ATTR, False) is True
+
+
 class GameLaunchTimeoutError(RuntimeError):
     """Raised when the game launch subprocess fails to appear in the process table."""
 
@@ -588,7 +601,9 @@ class MO2Controller:
         validated_exe = self._validator.validate(mo2_exe)
 
         if not validated_exe.exists():
-            raise FileNotFoundError(f"MO2 executable not found: {validated_exe}")
+            ausente = FileNotFoundError(f"MO2 executable not found: {validated_exe}")
+            marcar_spawn_no_creado(ausente)  # todavía no se creó ningún proceso
+            raise ausente
 
         # TASK-011: cwd must be the native filesystem path.
         # Under WSL2 this is the Linux path (/mnt/c/...); on native Windows
@@ -608,7 +623,9 @@ class MO2Controller:
                 creationflags=creationflags_sin_consola(),
             )
         except FileNotFoundError:
-            raise FileNotFoundError(f"MO2 executable not found: {validated_exe}") from None
+            ausente = FileNotFoundError(f"MO2 executable not found: {validated_exe}")
+            marcar_spawn_no_creado(ausente)  # create_subprocess_exec no creó el proceso
+            raise ausente from None
 
         # §1.1: registrar el PID ANTES de verificar el spawn. Si MO2 muere (o la
         # operación se cancela) entre la verificación y el registro, un PID sin

@@ -909,13 +909,18 @@ class VfsExecutionBroker:
         """Serializa, lanza y espera un único job para esta instancia."""
         if job.tool_id == "ngio":
             raise VfsBrokerError("NGIO requiere open_session para supervisar Skyrim")
-        self._precondiciones(job, challenge)
-        raices = self._raices_efectivas(
-            mo2_root=mo2_root,
-            data_root=data_root,
-            mods_dir=mods_dir,
-            install_root=install_root,
-        )
+        try:
+            self._precondiciones(job, challenge)
+            raices = self._raices_efectivas(
+                mo2_root=mo2_root,
+                data_root=data_root,
+                mods_dir=mods_dir,
+                install_root=install_root,
+            )
+        except BaseException as exc:
+            # Hermano de `open_session`: rechazo previo, ni manifiesto ni launch.
+            marcar_job_no_remitido(exc)
+            raise
 
         async with self._instance_lock:
             if self._quarantine_reason is not None:
@@ -1093,10 +1098,26 @@ class VfsExecutionBroker:
             # registrar y recién ahí se libera. Con driver, su finally es el
             # único responsable.
             if not driver_creado:
-                await self._descartar_apertura_sin_driver(job.job_id)
-                self._instance_lock.release()
                 # El launch sólo lo envía el driver: sin driver no hubo worker.
                 marcar_job_no_remitido(exc_apertura)
+                try:
+                    await self._descartar_apertura_sin_driver(job.job_id)
+                except Exception as exc_limpieza:  # noqa: BLE001 - la causa original manda
+                    # La limpieza fallida no tapa la causa ni retiene la instancia:
+                    # queda visible en el log y como nota de la excepción original.
+                    logger.error(
+                        "no se pudo descartar la apertura sin driver del job %s: %s",
+                        job.job_id,
+                        exc_limpieza,
+                        exc_info=True,
+                    )
+                    exc_apertura.add_note(f"limpieza de la apertura fallida: {exc_limpieza!r}")
+                except BaseException as exc_limpieza:
+                    # Cancelada durante la limpieza: sigue sin haber launch.
+                    marcar_job_no_remitido(exc_limpieza)
+                    raise
+                finally:
+                    self._instance_lock.release()
             raise
 
     async def _conducir_sesion(

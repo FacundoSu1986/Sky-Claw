@@ -54,7 +54,7 @@ import psutil  # import de módulo completo: los tests reemplazan el objeto ente
 from sky_claw.app.db.locks import LockLeaseLostError
 from sky_claw.app.security.links import path_present
 from sky_claw.app.security.path_validator import assert_safe_component
-from sky_claw.local.mo2.vfs import GameLaunchTimeoutError, MO2Controller
+from sky_claw.local.mo2.vfs import GameLaunchTimeoutError, MO2Controller, spawn_no_creado
 from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge_for_source, read_enabled_plugins
 from sky_claw.local.mo2.vfs_contracts import VfsJob
 from sky_claw.local.tools.grass_cache_fence import (
@@ -956,8 +956,15 @@ class GrassCacheRunner:
                     mo2_pid: int | None = await self._drenar_mutacion(
                         self._lanzar(intento), descripcion="lanzar_mo2_grass"
                     )
-                except FileNotFoundError:
-                    raise  # ModOrganizer.exe ausente: misconfiguración (contrato de run())
+                except FileNotFoundError as exc:
+                    # ModOrganizer.exe ausente: misconfiguración (contrato de run()). Si el
+                    # controlador PRUEBA que rechazó antes de crear proceso alguno, el intento no
+                    # tuvo spawn: el handler de `_run_interno` lo clasifica `sin_proceso` y el
+                    # servicio puede liberar perfil, fence y reserva B4. Sin esa prueba (otro
+                    # origen del error) queda indeterminado (fail-closed).
+                    if self._vfs_broker is None and spawn_no_creado(exc):
+                        self._spawn_solicitado[intento] = False
+                    raise
                 except (GameLaunchTimeoutError, OSError):
                     # PermissionError/OSError del spawn = mismo trato que un
                     # no-spawn: outcome estructurado, no excepción cruda
@@ -1255,15 +1262,29 @@ class GrassCacheRunner:
             expected_fingerprint=challenge.profile_fingerprint,
             mutation_targets=(),
         )
-        estado = await broker.submit(
-            probe,
-            challenge=challenge,
-            install_root=self._mo2.install_root,
-            data_root=self._mo2.data_root,
-            mods_dir=self._mo2.mods_dir,
-            virtual_data_dir=virtual_data,
-            refresh_profile=True,
-        )
+        try:
+            estado = await broker.submit(
+                probe,
+                challenge=challenge,
+                install_root=self._mo2.install_root,
+                data_root=self._mo2.data_root,
+                mods_dir=self._mo2.mods_dir,
+                virtual_data_dir=virtual_data,
+                refresh_profile=True,
+            )
+        except Exception as exc:  # noqa: BLE001 — sólo el broker certifica el cierre
+            # Mismo criterio que `_abrir_sesion_ngio`: el probe no abre sesión NGIO, así
+            # que un fallo con el worker del probe demostradamente cerrado (o nunca
+            # remitido) es una apertura cerrada. Sin esa prueba, o con veto, se propaga.
+            from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+            from sky_claw.local.mo2.vfs_broker import job_no_remitido
+
+            if not job_no_remitido(exc) and (
+                not exception_confirms_terminality(exc) or exception_forbids_rollback(exc)
+            ):
+                raise
+            self._apertura_ngio_cerrada = True
+            raise OSError(str(exc)) from exc
         if not estado.success or await asyncio.to_thread(challenge_config) != challenge:
             self._apertura_ngio_cerrada = True
             raise OSError(estado.message or "MO2 modificó el perfil NGIO durante el probe de sincronización")
@@ -1334,24 +1355,43 @@ class GrassCacheRunner:
                 virtual_data=virtual_data,
             )
         )
-        hechas, _ = await asyncio.wait({apertura}, timeout=plazo_arranque)
-        if not hechas:
+        # La cancelación del operador también corre contra la apertura: con el lock
+        # de instancia ocupado, `open_session` puede esperar después del último
+        # chequeo y remitir el job al liberarse. Se observa el evento mientras tanto.
+        cancel_ev = self._cancel_evento
+        espera_cancel = asyncio.ensure_future(cancel_ev.wait()) if cancel_ev is not None else None
+        try:
+            await asyncio.wait(
+                {apertura} | ({espera_cancel} if espera_cancel is not None else set()),
+                timeout=plazo_arranque,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            if espera_cancel is not None and not espera_cancel.done():
+                espera_cancel.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await espera_cancel
+        if not apertura.done():
             # Plazo de ARRANQUE separado de la vida de la generación: el job lleva
             # el presupuesto restante del ritual, pero SKSE tiene `spawn_window_s`
-            # para producir Skyrim. Al vencer se cancela la apertura y se espera el
-            # teardown del broker; sólo un cierre confirmado vuelve al camino
-            # acotado de no-spawn.
+            # para producir Skyrim. Al vencer (o al cancelar el operador) se cancela
+            # la apertura y se espera el teardown del broker; sólo un cierre
+            # confirmado vuelve al camino acotado de no-spawn.
+            cancelado = cancel_ev is not None and cancel_ev.is_set()
+            motivo = "cancelado por el operador" if cancelado else f"NGIO no arrancó en {plazo_arranque:.0f}s"
             apertura.cancel()
             try:
                 await apertura
             except _AperturaNgioVencidaError as vencida:
                 if not vencida.confirmada:
-                    error = OSError(
-                        f"NGIO no arrancó en {plazo_arranque:.0f}s y el broker no confirmó el cierre del job"
-                    )
+                    error = OSError(f"{motivo} y el broker no confirmó el cierre del job")
                     mark_unknown_terminality(error)
                     raise error from vencida
                 self._apertura_ngio_cerrada = True
+                if cancelado:
+                    raise OSError(
+                        "cancelado mientras se abría la sesión NGIO; el broker confirmó el cierre"
+                    ) from vencida
                 raise OSError(
                     f"NGIO no produjo Skyrim en {plazo_arranque:.0f}s; el broker confirmó el cierre"
                 ) from vencida
@@ -1550,10 +1590,15 @@ class GrassCacheRunner:
         )
         await self._cerrar_y_verificar(game_pid, cancel)
         await self._emit_progress("finished", crash_count)
+        cierre = (
+            "Se mató el proceso"
+            if self.terminalidad_integral
+            else "Se pidió el cierre pero no se pudo confirmar que el proceso terminó: revisalo antes de recuperar"
+        )
         return self._resultado(
             "stalled",
             f"Sin progreso observable durante {detenido:.0f}s con el proceso vivo: el juego se "
-            "congeló (freeze o diálogo modal de NGIO). Se mató el proceso; el caché parcial se "
+            f"congeló (freeze o diálogo modal de NGIO). {cierre}; el caché parcial se "
             "conserva y NO se relanza.",
             crash_count,
             await self._snapshot_cache(),
@@ -2407,6 +2452,8 @@ class GrassCacheRunner:
             if sufijo not in EXTENSIONES_CACHE:
                 continue
             info = archivo.stat()
+            if not stat.S_ISREG(info.st_mode):
+                continue  # B5: mismo criterio que el inventario de egreso; no es caché
             entradas.add((archivo.name, int(info.st_size)))
             if sufijo == ".fail":
                 fallos[archivo.name] = archivo.read_bytes()[:_TOPE_FALLO_BYTES]
