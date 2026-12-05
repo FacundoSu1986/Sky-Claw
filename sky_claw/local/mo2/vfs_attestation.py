@@ -19,6 +19,7 @@ from sky_claw.local.mo2.ganadores import (
 )
 from sky_claw.local.mo2.mod_effectivity import _ocupante_de_la_capa
 from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
+from sky_claw.local.mo2.vfs_contracts import JsonValue
 
 #: Dominio del digest del estado del perfil.
 #:
@@ -40,6 +41,9 @@ _RAW_PROFILE_STATE_FILES = ("modlist.txt", "loadorder.txt", "settings.ini", "set
 #: existen sin cambiar qué plugins carga el motor. Contrato en
 #: :func:`_canonical_plugins_state`.
 _PLUGINS_STATE_FILE = "plugins.txt"
+
+#: Orden canónico de secciones del fingerprint del perfil para diagnóstico determinista.
+_PROFILE_SECTION_ORDER: tuple[str, ...] = ("profile", _PLUGINS_STATE_FILE, *_RAW_PROFILE_STATE_FILES, "canary")
 
 #: Extensiones que el motor acepta como plugin (SSE/AE: `CreationGamePlugins`).
 _PLUGIN_EXTENSIONS = (b".esp", b".esm", b".esl")
@@ -91,6 +95,50 @@ def _validated_sha256(value: object, *, field: str) -> str:
     return value.lower()
 
 
+def _ordenar_secciones(secciones: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    """Ordena pares ``(sección, sha256)`` en el orden canónico del fingerprint."""
+    ordenadas: list[tuple[str, str]] = []
+    vistas: set[str] = set()
+    for nombre in _PROFILE_SECTION_ORDER:
+        if nombre in secciones:
+            ordenadas.append((nombre, secciones[nombre]))
+            vistas.add(nombre)
+    for nombre in sorted(secciones):
+        if nombre not in vistas:
+            ordenadas.append((nombre, secciones[nombre]))
+    return tuple(ordenadas)
+
+
+def _validated_section_digests(raw: object) -> tuple[tuple[str, str], ...]:
+    """Valida ``section_digests`` al deserializar un challenge (opcional para legados)."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, Mapping):
+        raise VfsAttestationError("section_digests debe ser un mapping")
+    validado: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in key):
+            raise VfsAttestationError("las claves de section_digests deben ser strings no vacíos")
+        validado[key] = _validated_sha256(value, field=f"section_digests[{key!r}]")
+    return _ordenar_secciones(validado)
+
+
+def describe_fingerprint_drift(
+    expected: Sequence[tuple[str, str]],
+    current: Sequence[tuple[str, str]],
+) -> tuple[str, ...]:
+    """Devuelve los nombres de las secciones cuyo digest cambió, en orden determinista.
+
+    Nunca incluye contenido de archivos: sólo nombres de sección.
+    """
+    exp_map = dict(expected)
+    cur_map = dict(current)
+    diferentes = {nombre for nombre in (set(exp_map) | set(cur_map)) if exp_map.get(nombre) != cur_map.get(nombre)}
+    ordenadas = [nombre for nombre in _PROFILE_SECTION_ORDER if nombre in diferentes]
+    extras = sorted(diferentes.difference(ordenadas))
+    return tuple(ordenadas + extras)
+
+
 @dataclass(frozen=True, slots=True)
 class VfsAttestationChallenge:
     """Canary físico esperado dentro de la vista virtual del worker."""
@@ -100,6 +148,7 @@ class VfsAttestationChallenge:
     relative_path: pathlib.PurePosixPath
     sha256: str
     profile_fingerprint: str
+    section_digests: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> VfsAttestationChallenge:
@@ -121,16 +170,21 @@ class VfsAttestationChallenge:
             relative_path=relative,
             sha256=_validated_sha256(sha256, field="sha256"),
             profile_fingerprint=_validated_sha256(fingerprint, field="profile_fingerprint"),
+            section_digests=_validated_section_digests(raw.get("section_digests")),
         )
 
-    def to_dict(self) -> dict[str, str]:
-        return {
+    def to_dict(self) -> dict[str, JsonValue]:
+        data: dict[str, JsonValue] = {
             "profile": self.profile,
             "source_mod": self.source_mod,
             "relative_path": self.relative_path.as_posix(),
             "sha256": self.sha256,
             "profile_fingerprint": self.profile_fingerprint,
         }
+        if self.section_digests:
+            secciones: dict[str, JsonValue] = {nombre: sha for nombre, sha in self.section_digests}
+            data["section_digests"] = secciones
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,6 +687,53 @@ def _raw_file_payload(path: pathlib.Path) -> bytes:
     return b"\x00" if data is None else b"\x01" + data
 
 
+def _compute_profile_fingerprint(
+    *,
+    profile_dir: pathlib.Path,
+    profile: str,
+    source_mod: str,
+    relative_path: pathlib.PurePosixPath,
+    canary_sha256: str,
+    always_active: frozenset[str],
+) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Calcula en una sola pasada el digest global ``v2`` y un SHA-256 por sección.
+
+    Cada archivo del perfil se lee una única vez: los mismos bytes exactos que
+    alimentan el digest global ``v2`` producen el digest diagnóstico de su
+    sección, eliminando carreras TOCTOU entre ambos cálculos.
+    """
+    digest = hashlib.sha256()
+    digest.update(_PROFILE_FINGERPRINT_DOMAIN)
+    sections: list[tuple[str, str]] = []
+
+    def _agregar_seccion(nombre_diagnostico: str, etiqueta_wire: str, payload: bytes) -> None:
+        bloque = _state_section(etiqueta_wire, payload)
+        digest.update(bloque)
+        sections.append((nombre_diagnostico, hashlib.sha256(bloque).hexdigest()))
+
+    _agregar_seccion("profile", "profile", profile.encode("utf-8"))
+    _agregar_seccion(
+        _PLUGINS_STATE_FILE,
+        f"file:{_PLUGINS_STATE_FILE}",
+        _canonical_plugins_state(
+            _read_profile_file(profile_dir / _PLUGINS_STATE_FILE),
+            always_active=always_active,
+        ),
+    )
+    for filename in _RAW_PROFILE_STATE_FILES:
+        _agregar_seccion(filename, f"file:{filename}", _raw_file_payload(profile_dir / filename))
+    _agregar_seccion(
+        "canary",
+        "canary",
+        source_mod.encode("utf-8")
+        + b"\x00"
+        + relative_path.as_posix().encode("utf-8")
+        + b"\x00"
+        + canary_sha256.encode("ascii"),
+    )
+    return digest.hexdigest(), tuple(sections)
+
+
 def _profile_fingerprint(
     *,
     profile_dir: pathlib.Path,
@@ -642,31 +743,15 @@ def _profile_fingerprint(
     canary_sha256: str,
     always_active: frozenset[str],
 ) -> str:
-    digest = hashlib.sha256()
-    digest.update(_PROFILE_FINGERPRINT_DOMAIN)
-    digest.update(_state_section("profile", profile.encode("utf-8")))
-    digest.update(
-        _state_section(
-            f"file:{_PLUGINS_STATE_FILE}",
-            _canonical_plugins_state(
-                _read_profile_file(profile_dir / _PLUGINS_STATE_FILE),
-                always_active=always_active,
-            ),
-        )
+    global_digest, _ = _compute_profile_fingerprint(
+        profile_dir=profile_dir,
+        profile=profile,
+        source_mod=source_mod,
+        relative_path=relative_path,
+        canary_sha256=canary_sha256,
+        always_active=always_active,
     )
-    for filename in _RAW_PROFILE_STATE_FILES:
-        digest.update(_state_section(f"file:{filename}", _raw_file_payload(profile_dir / filename)))
-    digest.update(
-        _state_section(
-            "canary",
-            source_mod.encode("utf-8")
-            + b"\x00"
-            + relative_path.as_posix().encode("utf-8")
-            + b"\x00"
-            + canary_sha256.encode("ascii"),
-        )
-    )
-    return digest.hexdigest()
+    return global_digest
 
 
 def _construir_challenge(
@@ -766,19 +851,21 @@ def _construir_challenge(
     higher_roots: list[pathlib.Path] = list(roots_eclipsantes)
 
     def _challenge(mod_name: str, relative: pathlib.PurePosixPath, sha256: str) -> VfsAttestationChallenge:
+        fingerprint, section_digests = _compute_profile_fingerprint(
+            profile_dir=profile_dir,
+            profile=profile_name,
+            source_mod=mod_name,
+            relative_path=relative,
+            canary_sha256=sha256,
+            always_active=always_active,
+        )
         return VfsAttestationChallenge(
             profile=profile_name,
             source_mod=mod_name,
             relative_path=relative,
             sha256=sha256,
-            profile_fingerprint=_profile_fingerprint(
-                profile_dir=profile_dir,
-                profile=profile_name,
-                source_mod=mod_name,
-                relative_path=relative,
-                canary_sha256=sha256,
-                always_active=always_active,
-            ),
+            profile_fingerprint=fingerprint,
+            section_digests=section_digests,
         )
 
     # Primera pasada: canary AUSENTE del Data físico (comportamiento histórico, más
@@ -1000,7 +1087,7 @@ def verify_vfs_attestation(
     current_source_sha = _sha256_file(source)
     if current_source_sha != challenge.sha256:
         raise VfsAttestationError("el canary cambió después del preview")
-    current_fingerprint = _profile_fingerprint(
+    current_fingerprint, current_sections = _compute_profile_fingerprint(
         profile_dir=data_resolved / "profiles" / profile_name,
         profile=profile_name,
         source_mod=challenge.source_mod,
@@ -1009,6 +1096,10 @@ def verify_vfs_attestation(
         always_active=_always_active_plugins(virtual_data_dir.resolve()),
     )
     if current_fingerprint != challenge.profile_fingerprint:
+        if challenge.section_digests:
+            secciones = describe_fingerprint_drift(challenge.section_digests, current_sections)
+            if secciones:
+                raise VfsAttestationError(f"fingerprint del perfil cambió después del preview: {', '.join(secciones)}")
         raise VfsAttestationError("fingerprint del perfil cambió después del preview")
 
     visible = virtual_data_dir.resolve() / relative

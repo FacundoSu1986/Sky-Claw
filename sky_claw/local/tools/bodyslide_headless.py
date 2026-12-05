@@ -662,6 +662,63 @@ class EvidenciaDeBuild:
     #: el preset real es desconocido ⇒ nunca SUCCESS. ``True`` sólo cuando se
     #: emitió ``-p`` con un preset que el plan certificó (``preset_verified``).
     preset_efectivo_verificado: bool = False
+    #: Rutas ``.nif`` NUEVAS del destino, relativas a ``-t`` y con ``/`` (PR 3b-1, D-B). Se
+    #: contrastan con ``ManifiestoArtefactos.nif_rutas`` por la clave ``lower()``.
+    rutas_nif: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class EmparejamientoDeRutas:
+    """Rutas esperadas contra rutas en disco, por la clave ``lower()`` (D-B del brief de PR 3).
+
+    ``en_disco``: la grafía de DISCO de cada esperada que se encontró una sola vez.
+    ``faltantes``: esperadas sin archivo. ``ambiguas``: esperadas con dos o más archivos que solo
+    difieren en mayúsculas (posible fuera de NTFS): no hay grafía que certificar.
+    """
+
+    en_disco: frozenset[str]
+    faltantes: tuple[str, ...]
+    ambiguas: tuple[str, ...]
+
+
+def emparejar_rutas(esperadas: Iterable[str], en_disco: Iterable[str]) -> EmparejamientoDeRutas:
+    """Empareja cada ruta esperada con su archivo enumerado en disco por la clave ``lower()``.
+
+    ``lower()`` y nunca ``casefold()``: es la clave de ``sky_claw.local.mo2.ganadores``
+    (#838/#852); ``casefold()`` juntaría ``ß`` con ``ss``, que NTFS distingue.
+    """
+    por_clave: dict[str, list[str]] = {}
+    for ruta in en_disco:
+        por_clave.setdefault(ruta.lower(), []).append(ruta)
+    encontradas: set[str] = set()
+    faltantes: list[str] = []
+    ambiguas: list[str] = []
+    for esperada in sorted(esperadas, key=str.lower):
+        candidatas = por_clave.get(esperada.lower(), [])
+        if not candidatas:
+            faltantes.append(esperada)
+        elif len(candidatas) > 1:
+            ambiguas.append(esperada)
+        else:
+            encontradas.add(candidatas[0])
+    return EmparejamientoDeRutas(frozenset(encontradas), tuple(faltantes), tuple(ambiguas))
+
+
+def _validar_rutas_nif(rutas: object) -> None:
+    """Rutas ``.nif`` relativas a ``-t``: con ``/``, sin raíz, sin unidad y sin ``.``/``..``."""
+    if not isinstance(rutas, frozenset) or not all(isinstance(r, str) for r in rutas):
+        raise HeadlessContractError("nif_rutas debe ser un frozenset de str")
+    claves: set[str] = set()
+    for ruta in rutas:
+        if not ruta or "\x00" in ruta or "\\" in ruta or ":" in ruta or ruta.startswith("/"):
+            raise HeadlessContractError(f"ruta del manifiesto inválida: {ruta!r}")
+        if any(parte in ("", ".", "..") for parte in ruta.split("/")):
+            raise HeadlessContractError(f"ruta del manifiesto no normalizada: {ruta!r}")
+        if not ruta.lower().endswith(".nif"):
+            raise HeadlessContractError(f"ruta del manifiesto que no es una malla .nif: {ruta!r}")
+        if ruta.lower() in claves:
+            raise HeadlessContractError(f"dos rutas del manifiesto solo difieren en mayúsculas: {ruta!r}")
+        claves.add(ruta.lower())
 
 
 @dataclass(frozen=True, slots=True)
@@ -700,6 +757,9 @@ class ManifiestoArtefactos:
     #: cuando ``verificado=True``; ``None``/vacío ⇒ el manifiesto no autoriza
     #: SUCCESS aunque se satisfagan los conteos (P0-C).
     procedencia: str | None = None
+    #: Rutas ``.nif`` EXACTAS que el build tiene que escribir, relativas a ``-t`` (PR 3b-1, D-B).
+    #: Con rutas, ``nif_requeridos`` es su cantidad; un manifiesto verificado las exige.
+    nif_rutas: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         for campo, valor in (
@@ -710,6 +770,11 @@ class ManifiestoArtefactos:
                 raise HeadlessContractError(f"{campo} debe ser un entero, no {type(valor).__name__}")
             if valor < 0:
                 raise HeadlessContractError(f"{campo} no puede ser negativo ({valor})")
+        _validar_rutas_nif(self.nif_rutas)
+        if self.nif_rutas and self.nif_requeridos != len(self.nif_rutas):
+            raise HeadlessContractError(
+                f"nif_requeridos ({self.nif_requeridos}) no coincide con las {len(self.nif_rutas)} rutas declaradas"
+            )
         if self.verificado:
             if self.nif_requeridos + self.tri_requeridos == 0:
                 raise HeadlessContractError(
@@ -725,6 +790,10 @@ class ManifiestoArtefactos:
                 )
             if "\x00" in procedencia:
                 raise HeadlessContractError("procedencia contiene NUL byte")
+            if not self.nif_rutas:
+                raise HeadlessContractError(
+                    "un manifiesto verificado declara las rutas .nif exactas — un conteo no certifica mallas (D-B)"
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -758,6 +827,8 @@ def evaluar_veredicto(
     9. Cero artefactos nuevos ⇒ FAILURE.
     10. Sin manifiesto de artefactos ⇒ EVIDENCE_INCOMPLETE.
     11. Manifiesto no satisfecho (nif/tri insuficientes) ⇒ FAILURE.
+    11b. Una ruta ``.nif`` del manifiesto ausente del destino, o ambigua (dos archivos que solo
+         difieren en mayúsculas) ⇒ FAILURE, verificado o no (D-B: rutas exactas, clave ``lower()``).
     12. Manifiesto SATISFECHO pero NO verificado (solo conteo) ⇒ EVIDENCE_INCOMPLETE
         — un count no certifica completitud de mallas (distinción explícita de P1-6).
     13. Preset efectivo desconocido (sin ``-p`` verificado) ⇒ EVIDENCE_INCOMPLETE —
@@ -811,6 +882,18 @@ def evaluar_veredicto(
         return VeredictoContrato(
             "FAILURE",
             f"morfos insuficientes: {evidencia.artefactos_tri}/{manifiesto.tri_requeridos} .tri requeridos",
+        )
+    emparejadas = emparejar_rutas(manifiesto.nif_rutas, evidencia.rutas_nif)
+    if emparejadas.faltantes:
+        return VeredictoContrato(
+            "FAILURE",
+            f"faltan {len(emparejadas.faltantes)} malla(s) del manifiesto: {', '.join(emparejadas.faltantes[:10])}",
+        )
+    if emparejadas.ambiguas:
+        return VeredictoContrato(
+            "FAILURE",
+            "malla(s) ambiguas en el destino (dos archivos que solo difieren en mayúsculas): "
+            + ", ".join(emparejadas.ambiguas[:10]),
         )
     if not manifiesto.verificado:
         return VeredictoContrato(

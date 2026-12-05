@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 #: Subcarpeta de la caché de la Fase 1 bajo el estado durable por usuario (ORC-005).
 _SUBCARPETA_DE_CACHE = "synthesis_cache"
+#: Subcarpeta de los ``SynthesisPreset`` por ``(settings, perfil)`` (PR-4b3).
+_SUBCARPETA_DE_PRESETS = "synthesis_presets"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +63,11 @@ class CableadoDeSynthesis:
 def raiz_de_cache_de_synthesis() -> pathlib.Path:
     """Caché persistente de la Fase 1, independiente del ``cwd`` (no ``.skyclaw_backups/``)."""
     return SystemPaths.runtime_state_dir() / _SUBCARPETA_DE_CACHE
+
+
+def raiz_de_presets_de_synthesis() -> pathlib.Path:
+    """Presets por ``(settings, perfil)``: la Fase 1 los lee y ``fijar_preset_synthesis`` los escribe."""
+    return SystemPaths.runtime_state_dir() / _SUBCARPETA_DE_PRESETS
 
 
 def _ruta_absoluta(valor: object) -> pathlib.Path | None:
@@ -116,7 +123,14 @@ def _preparador(
     if rutas is None:
         return None, motivo
     ruta_dotnet, ruta_git = rutas
-    return PreparadorFase1(dotnet=ruta_dotnet, git=ruta_git, cache_raiz=cache_raiz, hitl=hitl), None
+    preparador = PreparadorFase1(
+        dotnet=ruta_dotnet,
+        git=ruta_git,
+        cache_raiz=cache_raiz,
+        hitl=hitl,
+        directorio_de_presets=raiz_de_presets_de_synthesis(),
+    )
+    return preparador, None
 
 
 def resolver_cableado_de_synthesis(
@@ -155,6 +169,7 @@ def resolver_cableado_de_synthesis(
 __all__ = [
     "CableadoDeSynthesis",
     "raiz_de_cache_de_synthesis",
+    "raiz_de_presets_de_synthesis",
     "resolver_cableado_de_synthesis",
     "validar_rutas_de_synthesis",
 ]
