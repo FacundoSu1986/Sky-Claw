@@ -1280,20 +1280,6 @@ class GrassCacheRunner:
             self._mo2.data_root / "profiles" / self._config.profile / "plugins.txt",
             game_data_dir=virtual_data,
         )
-        job = VfsJob.create(
-            instance_id=identidad,
-            profile=self._config.profile,
-            tool_id="ngio",
-            payload={
-                "run_id": self._run_id,
-                "mode": self._config.mode,
-                "flag_sha256": hashlib.sha256(flag_autorizado).hexdigest(),
-                "expected_plugins": list(expected_plugins),
-            },
-            timeout_seconds=min(restante, 86_400),
-            expected_fingerprint=challenge.profile_fingerprint,
-            mutation_targets=(),
-        )
         # El health probe y la espera del bridge pueden tardar: antes de abrir la
         # sesión se vuelven a mirar el estado que el plan autorizó, la
         # cancelación y el deadline. Hasta acá no se remitió ningún job NGIO, así
@@ -1318,9 +1304,28 @@ class GrassCacheRunner:
         if self._cancel_evento is not None and self._cancel_evento.is_set():
             self._apertura_ngio_cerrada = True
             raise OSError("cancelado antes de abrir la sesión NGIO")
-        if self._config.max_runtime_s - (time.monotonic() - self._start_mono) <= 0:
+        restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
+        if restante <= 0:
             self._apertura_ngio_cerrada = True
             raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
+        # El job y la espera del arranque usan el presupuesto VIGENTE al admitir,
+        # no el calculado antes de la preparación: la apertura nunca excede el
+        # deadline global (el teardown confirmado se espera igual).
+        plazo_arranque = min(self._config.spawn_window_s, restante)
+        job = VfsJob.create(
+            instance_id=identidad,
+            profile=self._config.profile,
+            tool_id="ngio",
+            payload={
+                "run_id": self._run_id,
+                "mode": self._config.mode,
+                "flag_sha256": hashlib.sha256(flag_autorizado).hexdigest(),
+                "expected_plugins": list(expected_plugins),
+            },
+            timeout_seconds=min(restante, 86_400),
+            expected_fingerprint=challenge.profile_fingerprint,
+            mutation_targets=(),
+        )
         apertura = asyncio.ensure_future(
             self._abrir_sesion_ngio(
                 broker,
@@ -1329,7 +1334,7 @@ class GrassCacheRunner:
                 virtual_data=virtual_data,
             )
         )
-        hechas, _ = await asyncio.wait({apertura}, timeout=self._config.spawn_window_s)
+        hechas, _ = await asyncio.wait({apertura}, timeout=plazo_arranque)
         if not hechas:
             # Plazo de ARRANQUE separado de la vida de la generación: el job lleva
             # el presupuesto restante del ritual, pero SKSE tiene `spawn_window_s`
@@ -1342,14 +1347,13 @@ class GrassCacheRunner:
             except _AperturaNgioVencidaError as vencida:
                 if not vencida.confirmada:
                     error = OSError(
-                        f"NGIO no arrancó en {self._config.spawn_window_s:.0f}s y el broker no confirmó "
-                        "el cierre del job"
+                        f"NGIO no arrancó en {plazo_arranque:.0f}s y el broker no confirmó el cierre del job"
                     )
                     mark_unknown_terminality(error)
                     raise error from vencida
                 self._apertura_ngio_cerrada = True
                 raise OSError(
-                    f"NGIO no produjo Skyrim en {self._config.spawn_window_s:.0f}s; el broker confirmó el cierre"
+                    f"NGIO no produjo Skyrim en {plazo_arranque:.0f}s; el broker confirmó el cierre"
                 ) from vencida
         self._sesion_ngio = apertura.result()
         return self._sesion_ngio.pid

@@ -533,3 +533,33 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
     assert len(fences_incierto) > 0
     assert reservas_incierto == 1
     assert res_incierto["reserva_load_order_pendiente"] is True
+
+
+async def test_apertura_ngio_respeta_el_presupuesto_global_vigente_al_admitir(tmp_path):
+    """Con menos presupuesto global que `spawn_window_s`, el job y la espera usan el presupuesto vigente."""
+    import asyncio
+    import time
+
+    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+    class _BrokerSinArranque(_BrokerNgioFalso):
+        async def open_session(self, job, **kwargs):
+            self.aperturas.append(job)
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError as exc:
+                mark_confirmed_terminality(exc)
+                raise
+            raise AssertionError("inalcanzable")
+
+    broker = _BrokerSinArranque()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker, spawn_window_s=120.0)
+    presupuesto = 0.5
+    runner._start_mono = time.monotonic() - (runner._config.max_runtime_s - presupuesto)
+
+    inicio = time.monotonic()
+    with pytest.raises(OSError, match="NGIO no produjo Skyrim"):
+        await runner._lanzar_ngio_brokered()
+    assert time.monotonic() - inicio < 10
+    assert broker.aperturas[0].timeout_seconds <= presupuesto
+    assert runner._apertura_ngio_cerrada is True
