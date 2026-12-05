@@ -765,7 +765,13 @@ def test_pkg02b_correspondencia_contra_paquete_nicegui_instalado() -> None:
     lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
     ver_instalada = importlib.metadata.version("nicegui")
     if ver_instalada != lock_base["nicegui"]:
-        pytest.skip(f"nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})")
+        if os.environ.get("SKYCLAW_CERTIFY_NICEGUI_MATCH") == "1":
+            pytest.fail(
+                f"Modo certificante activo: nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})"
+            )
+        pytest.skip(
+            f"Entorno local no certificante: nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})"
+        )
 
     raiz_ng = Path(nicegui.__file__).resolve().parent
     manifiesto = _cargar_manifiesto()
