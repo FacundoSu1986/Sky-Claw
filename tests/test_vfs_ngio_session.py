@@ -321,6 +321,25 @@ async def test_rebuild_brokered_reverifica_el_respaldo_antes_de_abrir_la_sesion(
     assert runner._apertura_ngio_cerrada is True
 
 
+async def test_deadline_agotado_por_el_probe_cierra_la_apertura_sin_remitir_ngio(tmp_path):
+    """Si el probe consume el presupuesto, no hubo job NGIO: la apertura queda cerrada."""
+    broker = _BrokerNgioFalso()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker)
+
+    def _agotar_presupuesto() -> None:
+        runner._start_mono -= runner._config.max_runtime_s + 1
+
+    broker.al_submit = _agotar_presupuesto
+    import time
+
+    runner._start_mono = time.monotonic()
+
+    with pytest.raises(TimeoutError, match="deadline del ritual"):
+        await runner._lanzar_ngio_brokered()
+    assert broker.aperturas == []
+    assert runner._apertura_ngio_cerrada is True
+
+
 @pytest.mark.parametrize("confirmada", [True, False], ids=["cierre_confirmado", "cierre_incierto"])
 async def test_apertura_sin_tool_started_vence_en_la_ventana_de_arranque(tmp_path, confirmada):
     """Codex P1 (#1087): el arranque tiene su propio plazo, separado de la vida del job.

@@ -1271,6 +1271,9 @@ class GrassCacheRunner:
         await self._config.reserva_operacional.assert_owned(verify_db=True)
         restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
         if restante <= 0:
+            # Todavía no se remitió el job NGIO: la apertura está cerrada y la
+            # salida va por el no-spawn acotado, no por terminalidad incierta.
+            self._apertura_ngio_cerrada = True
             raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
         expected_plugins = await asyncio.to_thread(
             read_enabled_plugins,
