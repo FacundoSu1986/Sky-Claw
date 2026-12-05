@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     pass
 
 TERMINALITY_UNKNOWN_ATTR = "terminality_unknown"
+TERMINALITY_CONFIRMED_ATTR = "terminality_confirmed"
 TEARDOWN_ERROR_ATTR = "teardown_error"
 
 
@@ -25,6 +26,15 @@ def mark_unknown_terminality(exc: BaseException, *, teardown_error: BaseExceptio
     setattr(exc, TERMINALITY_UNKNOWN_ATTR, True)
     if teardown_error is not None:
         setattr(exc, TEARDOWN_ERROR_ATTR, teardown_error)
+
+
+def mark_confirmed_terminality(exc: BaseException) -> None:
+    """Registra terminalidad sólo tras observar la salida del proceso o worker."""
+    setattr(exc, TERMINALITY_CONFIRMED_ATTR, True)
+
+
+def exception_confirms_terminality(exc: BaseException) -> bool:
+    return getattr(exc, TERMINALITY_CONFIRMED_ATTR, False) is True
 
 
 def exception_forbids_rollback(exc: BaseException | None) -> bool:

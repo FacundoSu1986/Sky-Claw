@@ -492,6 +492,41 @@ async def test_cancelacion_envia_cancel_al_bridge(tmp_path: pathlib.Path) -> Non
         await broker.close()
 
 
+async def test_health_fallido_no_entrega_resultado_mientras_falta_el_cierre(tmp_path: pathlib.Path) -> None:
+    mo2, data, challenge, _job = _entorno(tmp_path)
+    job = VfsJob.create(
+        instance_id="portable-main",
+        profile="Default",
+        tool_id="health",
+        payload={},
+        timeout_seconds=20,
+        expected_fingerprint=challenge.profile_fingerprint,
+        mutation_targets=(),
+    )
+    broker = VfsExecutionBroker(
+        instance_id="portable-main",
+        state_dir=tmp_path / "state",
+        secret=b"x" * 32,
+        descriptor_hardener=lambda _path: None,
+    )
+    await broker.start()
+    reader, writer, secret = await _conectar_bridge(broker)
+    try:
+        pending = asyncio.create_task(broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+        await read_authenticated_message(reader, secret)
+        result = _resultado(job.job_id, challenge)
+        result.update(success=False, message="falló el health", exit_code=1)
+        await _reportar_como_worker(broker, job_id=job.job_id, result=result)
+        assert not pending.done()
+        assert broker._instance_lock.locked()
+        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, exit_code=1)
+        assert not (await asyncio.wait_for(pending, timeout=5)).success
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
 async def test_timeout_espera_worker_exit_antes_de_propagarse(tmp_path: pathlib.Path) -> None:
     mo2, data, challenge, _job = _entorno(tmp_path)
     job = VfsJob.create(

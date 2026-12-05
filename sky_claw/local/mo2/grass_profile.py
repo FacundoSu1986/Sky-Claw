@@ -372,6 +372,11 @@ class GrassProfileManager:
         """Nombre del perfil dedicado (para lanzar el juego en Fase C)."""
         return self._clone_profile
 
+    @property
+    def config_mod_path(self) -> pathlib.Path:
+        """Destino del mod temporal que el ritual debe reservar antes de crear."""
+        return self._mods_dir / self._config_mod_name
+
     # ------------------------------------------------------------------
     # create_clone_profile
     # ------------------------------------------------------------------
@@ -462,7 +467,7 @@ class GrassProfileManager:
         # (``os.path.islink()`` da False para un ``IO_REPARSE_TAG_MOUNT_POINT``),
         # el mismo agujero que ``profile_sandbox`` y ``_dir_rollback`` tenían
         # antes de consolidar en ``links.py`` — quedaba sin el fix acá.
-        raw_mod_dir = self._mods_dir / self._config_mod_name
+        raw_mod_dir = self.config_mod_path
         try:
             tipo_de_enlace = await asyncio.to_thread(link_kind_or_raise_with_retry, raw_mod_dir)
         except OSError as exc:
@@ -611,7 +616,7 @@ class GrassProfileManager:
         """
         objetivos = [
             self._data_root / "profiles" / self._clone_profile,
-            self._mods_dir / self._config_mod_name,
+            self.config_mod_path,
         ]
         fallidos: list[pathlib.Path] = []
         for objetivo in objetivos:

@@ -76,7 +76,7 @@ def _manifiesto(tmp_path: pathlib.Path, *, tool_id: str = "health", timeout_seco
     (data_virtual / "canary.txt").write_bytes(b"canary")
     desafio = build_attestation_challenge(mo2_root=mo2, profile="Default", physical_data_dir=data_fisico)
     payload: dict[str, object] = {}
-    if tool_id in ALLOWED_VFS_SESSION_TOOL_IDS:
+    if tool_id in {"texgen", "dyndolod"}:
         nombre = {"texgen": "TexGenx64.exe", "dyndolod": "DynDOLODx64.exe"}[tool_id]
         payload = {"executable": str(tmp_path / nombre), "argv": ["-sse"], "cwd": str(tmp_path)}
     job = VfsJob.create(
@@ -716,7 +716,10 @@ async def test_toda_herramienta_del_broker_espera_la_misma_confirmacion(tmp_path
 
 def test_la_familia_de_herramientas_no_cambio_sin_revisar_el_fence() -> None:
     # Arrange / Act / Assert: igualdad literal (enumerar, no muestrear).
-    assert frozenset({"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide"}) == ALLOWED_VFS_TOOL_IDS
+    assert (
+        frozenset({"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio"})
+        == ALLOWED_VFS_TOOL_IDS
+    )
 
 
 # ---------------------------------------------------------------------------
