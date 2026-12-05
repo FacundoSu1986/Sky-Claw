@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import gc
 import json
 import pathlib
@@ -1143,4 +1144,39 @@ async def test_apertura_cancelada_esperando_el_lock_de_instancia_prueba_que_no_s
         assert not broker._instance_lock.locked()
     finally:
         await bridge.cerrar()
+        await broker.close()
+
+
+@pytest.mark.parametrize(
+    "caso",
+    ["instancia_ajena", "perfil_distinto", "sin_raices", "en_cuarentena"],
+)
+async def test_validacion_previa_fallida_de_open_session_prueba_que_no_se_remitio(
+    tmp_path: pathlib.Path, caso: str
+) -> None:
+    """Toda validación previa al manifiesto lleva la prueba de «job no remitido».
+
+    Sin la marca, el runner NGIO no podía distinguir un rechazo de precondición
+    (nada lanzado) de un fallo con worker en vuelo y retenía fence, perfil y
+    reserva B4 como si la terminalidad fuera desconocida.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    try:
+        raices: dict[str, pathlib.Path | None] = {"mo2_root": mo2}
+        if caso == "instancia_ajena":
+            job = dataclasses.replace(job, instance_id="otra-instancia")
+        elif caso == "perfil_distinto":
+            job = dataclasses.replace(job, profile="OtroPerfil")
+        elif caso == "sin_raices":
+            raices = {"mo2_root": None}
+        else:
+            broker._quarantine_reason = "prueba"
+        with pytest.raises(Exception) as fallo:
+            await broker.open_session(job, challenge=challenge, virtual_data_dir=data, **raices)
+        assert job_no_remitido(fallo.value)
+        assert not broker._instance_lock.locked()
+        assert not (broker._jobs_dir / f"{job.job_id}.json").exists()
+    finally:
+        broker._quarantine_reason = None
         await broker.close()

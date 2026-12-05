@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -211,6 +212,10 @@ def _runner_ngio_brokered(tmp_path, broker, *, spawn_window_s=120.0, mode="new")
     runner = GrassCacheRunner(cfg, mo2=mo2, vfs_broker=broker)
     runner._plan = SimpleNamespace(contenido=b"", respaldo=None)
     runner._flag_autorizado = b""
+    # El presupuesto global se mide desde el arranque real de la corrida: con el
+    # 0.0 del constructor, un host con más de max_runtime_s de uptime vería el
+    # deadline ya vencido.
+    runner._start_mono = time.monotonic()
     return runner, game
 
 

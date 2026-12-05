@@ -1014,13 +1014,18 @@ class VfsExecutionBroker:
         misma instancia espera al terminal (no se libera mientras el tool vive).
         Lo libera el ``finally`` del driver, que también limpia el tracking.
         """
-        self._precondiciones(job, challenge)
-        raices = self._raices_efectivas(
-            mo2_root=mo2_root,
-            data_root=data_root,
-            mods_dir=mods_dir,
-            install_root=install_root,
-        )
+        try:
+            self._precondiciones(job, challenge)
+            raices = self._raices_efectivas(
+                mo2_root=mo2_root,
+                data_root=data_root,
+                mods_dir=mods_dir,
+                install_root=install_root,
+            )
+        except BaseException as exc:
+            # Rechazo de validación previa: ni manifiesto ni launch.
+            marcar_job_no_remitido(exc)
+            raise
         # El lock se adquiere ACÁ y lo libera el finally del driver (o el except
         # de abajo si ni siquiera llegó a existir): una sesión viva serializa la
         # instancia tanto como un submit en vuelo.
