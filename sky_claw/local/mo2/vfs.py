@@ -64,7 +64,7 @@ def _rmtree_force(path: pathlib.Path) -> None:
 DEFAULT_SPAWN_TIMEOUT = 5
 
 
-async def _write_modlist_atomic(path: pathlib.Path, lines: list[str]) -> None:
+async def _write_modlist_atomic(path: pathlib.Path, lines: list[str], *, bom: bool = True) -> None:
     """Write *lines* to *path* with UTF-8 BOM, using an atomic tmp->rename swap.
 
     Each line is normalised to end with ``\\n`` so MO2 is happy on all
@@ -75,7 +75,7 @@ async def _write_modlist_atomic(path: pathlib.Path, lines: list[str]) -> None:
     tmp: pathlib.Path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
     normalised = [(line if line.endswith("\n") else line.rstrip("\r\n") + "\n") for line in lines]
     try:
-        async with aiofiles.open(tmp, mode="w", encoding="utf-8-sig") as fh:
+        async with aiofiles.open(tmp, mode="w", encoding="utf-8-sig" if bom else "utf-8") as fh:
             await fh.writelines(normalised)
         await asyncio.to_thread(os.replace, tmp, path)
     except Exception:
@@ -413,6 +413,15 @@ class MO2Controller:
     ) -> None:
         """Add *mod_name* as enabled (``+``) with highest priority in the profile modlist."""
         await self.add_mod_to_modlist(mod_name, profile=profile, highest_priority=True)
+
+    async def preparar_modlist_brokered(self, profile: str) -> None:
+        """Escribe el formato nativo de MO2 antes de firmar el perfil clonado."""
+        assert_safe_component(profile, field="profile")
+        path = self._validator.validate(self._data_root / "profiles" / profile / "modlist.txt")
+        async with self._modlist_lock:
+            async with aiofiles.open(path, encoding="utf-8-sig") as fh:
+                lines = await fh.readlines()
+            await _write_modlist_atomic(path, lines, bom=False)
 
     async def remove_mod_from_modlist(
         self,

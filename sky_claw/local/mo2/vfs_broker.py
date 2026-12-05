@@ -880,9 +880,14 @@ class VfsExecutionBroker:
         await asyncio.to_thread(manifest_path.unlink, missing_ok=True)
 
     def _mensaje_de_launch(
-        self, job: VfsJob, manifest_path: pathlib.Path, overwrite_mod: str | None
+        self,
+        job: VfsJob,
+        manifest_path: pathlib.Path,
+        overwrite_mod: str | None,
+        *,
+        refresh_profile: bool = False,
     ) -> dict[str, object]:
-        return {
+        mensaje: dict[str, object] = {
             "protocol_version": VFS_PROTOCOL_VERSION,
             "type": "launch_worker",
             "job_id": job.job_id,
@@ -891,6 +896,9 @@ class VfsExecutionBroker:
             "overwrite_mod": overwrite_mod,
             "job_object": self._job_objects[job.job_id],
         }
+        if refresh_profile:
+            mensaje["refresh_profile"] = True
+        return mensaje
 
     async def submit(
         self,
@@ -903,8 +911,11 @@ class VfsExecutionBroker:
         install_root: pathlib.Path | None = None,
         virtual_data_dir: pathlib.Path,
         overwrite_mod: str | None = None,
+        refresh_profile: bool = False,
     ) -> VfsJobResult:
         """Serializa, lanza y espera un único job para esta instancia."""
+        if job.tool_id == "ngio":
+            raise VfsBrokerError("NGIO requiere open_session para supervisar Skyrim")
         self._precondiciones(job, challenge)
         raices = self._raices_efectivas(
             mo2_root=mo2_root,
@@ -923,7 +934,9 @@ class VfsExecutionBroker:
             await self._esperar_sin_renovacion_del_descriptor(manifest_path)
             result_future, exit_future = self._registrar_job(job, challenge)
             try:
-                await self._send_bridge(self._mensaje_de_launch(job, manifest_path, overwrite_mod))
+                await self._send_bridge(
+                    self._mensaje_de_launch(job, manifest_path, overwrite_mod, refresh_profile=refresh_profile)
+                )
                 try:
                     return await self._await_job_completion(
                         result_future,
@@ -1061,9 +1074,13 @@ class VfsExecutionBroker:
             driver_creado = True
             try:
                 await sesion._esperar_tool_started()
-            except BaseException:
+            except BaseException as exc:
                 with contextlib.suppress(asyncio.CancelledError):
                     await sesion._fence_de_teardown()
+                if sesion.confirmed_terminal and not sesion.terminality_unknown:
+                    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+                    mark_confirmed_terminality(exc)
                 raise
             return sesion
         except BaseException:
@@ -1588,7 +1605,10 @@ class VfsExecutionBroker:
                         break
         except (TimeoutError, VfsFrameError, VfsBrokerError, ConnectionError, OSError) as exc:
             if not self._closing:
-                logger.warning("Conexión del MO2 bridge terminada: %s", exc)
+                if worker_job_id is not None:
+                    logger.info("Conexión del VFS worker %s cerrada: %s", worker_job_id, exc)
+                else:
+                    logger.warning("Conexión del MO2 bridge terminada: %s", exc)
         finally:
             if self._bridge_writer is writer:
                 self._bridge_writer = None

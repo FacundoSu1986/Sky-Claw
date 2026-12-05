@@ -101,6 +101,7 @@ if TYPE_CHECKING:
     from sky_claw.app.db.locks import DistributedLockManager
     from sky_claw.local.mo2.grass_profile import GrassProfileManager
     from sky_claw.local.mo2.vfs import MO2Controller
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
     from sky_claw.local.xedit.runner import XEditRunner
 
 logger = logging.getLogger(__name__)
@@ -368,11 +369,13 @@ class GrassCacheService:
         runtime_deps_provider: Callable[[], GrassRuntimeDeps | None] | None = None,
         runner_factory: Callable[..., GrassCacheRunner] | None = None,
         lock_factory: Callable[..., SnapshotTransactionLock] | None = None,
+        vfs_broker: VfsExecutionBroker | None = None,
     ) -> None:
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._journal = journal
         self._event_bus = event_bus
+        self._vfs_broker = vfs_broker
         self._profile_manager = profile_manager
         self._analyzer = analyzer if analyzer is not None else GrassAnalyzer()
         self._xedit_runner_provider = xedit_runner_provider
@@ -613,9 +616,24 @@ class GrassCacheService:
                     if params.conflicting_mods:
                         await _exigir_reserva()
                         await lo_tx.drenar_mutacion(pm.disable_conflicting_mods(params.conflicting_mods))
-                    runner = self._runner_factory(
-                        config, mo2, on_progress=self._make_progress_publisher(), exigir_reserva=_exigir_reserva
-                    )
+                    if self._vfs_broker is not None:
+                        await _exigir_reserva()
+                        await lo_tx.drenar_mutacion(mo2.preparar_modlist_brokered(config.profile))
+                    if self._vfs_broker is not None:
+                        runner = self._runner_factory(
+                            config,
+                            mo2,
+                            on_progress=self._make_progress_publisher(),
+                            exigir_reserva=_exigir_reserva,
+                            vfs_broker=self._vfs_broker,
+                        )
+                    else:
+                        runner = self._runner_factory(
+                            config,
+                            mo2,
+                            on_progress=self._make_progress_publisher(),
+                            exigir_reserva=_exigir_reserva,
+                        )
                     run_result = await runner.run()
                 finally:
                     if reserva is not None and reserva.ok:
@@ -833,6 +851,7 @@ class GrassCacheService:
                 # progreso se ata al perfil de ORIGEN para que dos perfiles de la
                 # misma instalación no se presten progreso.
                 progress_profile=pm.source_profile,
+                vfs_config_mod=pm.config_mod_path.name if self._vfs_broker is not None else None,
                 # P1 (F-12/C1): los worldspaces pedidos son parte de la identidad de la corrida y
                 # requisito de certificación (un worldspace pedido sin artefactos no certifica).
                 worldspaces=tuple(params.worldspaces),

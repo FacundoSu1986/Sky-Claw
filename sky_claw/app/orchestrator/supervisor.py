@@ -146,6 +146,7 @@ class SupervisorAgent:
         # kwargs del composition root: no lo construye ni lo reinterpreta. Sin anotar por la
         # misma frontera de dominio que `stage9_coordination`.
         synthesis_cableado=None,  # CableadoDeSynthesis | None
+        grass_vfs_broker=None,
     ):
         self.db = DatabaseAgent()
         # C2: reutilizar el NetworkGateway del AppContext cuando se inyecta, para
@@ -276,6 +277,7 @@ class SupervisorAgent:
             dyndolod_spawn_strategy=dyndolod_spawn_strategy,
             synthesis_backend=synthesis_cableado.backend if synthesis_cableado is not None else "standalone",
             synthesis_vfs_broker=synthesis_cableado.vfs_broker if synthesis_cableado is not None else None,
+            grass_vfs_broker=grass_vfs_broker,
             synthesis_instance_id=synthesis_cableado.instance_id if synthesis_cableado is not None else None,
             synthesis_preparador_fase1=(
                 synthesis_cableado.preparador_fase1 if synthesis_cableado is not None else None

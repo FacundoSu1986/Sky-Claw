@@ -28,6 +28,7 @@ from .runtime import (
     BridgeCommandInbox,
     BridgeEventOutbox,
     BridgeLaunchController,
+    BridgeStartupGate,
     ascii_safe_message,
     bridge_error_event_for_command,
     bridge_hello,
@@ -43,6 +44,10 @@ _BUNDLE_DIGEST = bundle_digest(pathlib.Path(__file__).resolve().parent)
 
 def _qt_warning(message: object) -> None:
     qWarning(ascii_safe_message(message))
+
+
+def _qt_info(message: object) -> None:
+    qInfo(ascii_safe_message(message))
 
 
 class _QtCommandDispatcher(QObject):
@@ -97,7 +102,8 @@ class _BridgeClient:
                 connection.shutdown(socket.SHUT_RDWR)
             with contextlib.suppress(OSError):
                 connection.close()
-        self._thread.join(timeout=2)
+        if self._thread.is_alive():
+            self._thread.join(timeout=2)
 
     @contextlib.contextmanager
     def _track_connection(self, connection: socket.socket) -> Iterator[None]:
@@ -197,6 +203,7 @@ class SkyClawBridgePlugin(mobase.IPlugin):
         self._organizer = None
         self._dispatcher: _QtCommandDispatcher | None = None
         self._client: _BridgeClient | None = None
+        self._startup_gate: BridgeStartupGate | None = None
         self._controller: BridgeLaunchController | None = None
         self._commands: queue.Queue[dict[str, object]] = queue.Queue()
         self._outgoing = BridgeEventOutbox()
@@ -250,10 +257,24 @@ class SkyClawBridgePlugin(mobase.IPlugin):
             inbox=inbox,
             outgoing=self._outgoing,
         )
+        self._startup_gate = BridgeStartupGate(self._start_client)
         app.aboutToQuit.connect(self._shutdown)
-        self._client.start()
-        qInfo("Sky-Claw VFS Bridge iniciado")
+        try:
+            organizer.onUserInterfaceInitialized(self._on_ui_ready)
+        except Exception as exc:
+            _qt_warning(f"Sky-Claw VFS Bridge no pudo registrar onUserInterfaceInitialized: {exc}")
+            return False
+        _qt_info("Sky-Claw VFS Bridge cargado; esperando inicializacion de la UI de MO2")
         return True
+
+    def _on_ui_ready(self, main_window: object = None) -> None:
+        if self._startup_gate is not None:
+            self._startup_gate.mark_ui_ready(main_window)
+
+    def _start_client(self) -> None:
+        if self._client is not None:
+            self._client.start()
+            _qt_info("Sky-Claw VFS Bridge iniciado tras inicializacion de la UI de MO2")
 
     def _drain_commands(self) -> None:
         for _ in range(16):
@@ -273,6 +294,7 @@ class SkyClawBridgePlugin(mobase.IPlugin):
                         jobs_root=jobs_root,
                         send_event=self._outgoing.put,
                         breakaway_checker=verify_mo2_breakaway_allowed,
+                        ready_checker=self._startup_gate.require_ready if self._startup_gate is not None else None,
                         log_info=lambda msg: qInfo(ascii_safe_message(msg)),
                     )
                 message_type = message.get("type")

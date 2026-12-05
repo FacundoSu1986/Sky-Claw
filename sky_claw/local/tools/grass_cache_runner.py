@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import logging
 import pathlib
 import re
@@ -54,6 +55,8 @@ from sky_claw.app.db.locks import LockLeaseLostError
 from sky_claw.app.security.links import path_present
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.local.mo2.vfs import GameLaunchTimeoutError, MO2Controller
+from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge_for_source
+from sky_claw.local.mo2.vfs_contracts import VfsJob
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
     FenceAdquisicionError,
@@ -99,6 +102,9 @@ if TYPE_CHECKING:
 
     from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
     from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationChallenge
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+    from sky_claw.local.mo2.vfs_session import VfsProcessSession
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +252,7 @@ class GrassCacheConfig:
     terminality_wait_s: float = 10.0
     fence_scope: FenceScope | None = None
     fence_run_id: str | None = None
+    vfs_config_mod: str | None = None
     reserva_operacional: LoadOrderTransaction | None = dataclasses.field(default=None, compare=False, repr=False)
 
     @property
@@ -445,11 +452,15 @@ class GrassCacheRunner:
         path_validator: PathValidator | None = None,
         on_progress: Callable[[GrassCacheProgress], Awaitable[None]] | None = None,
         exigir_reserva: Callable[[], Awaitable[None]] | None = None,
+        vfs_broker: VfsExecutionBroker | None = None,
     ) -> None:
         self._config = config
         self._mo2 = mo2
         self._on_progress = on_progress
         self._exigir_reserva = exigir_reserva
+        self._vfs_broker = vfs_broker
+        self._sesion_ngio: VfsProcessSession | None = None
+        self._apertura_ngio_cerrada = False
         flag = config.game_path / _PRECACHE_FLAG
         self._flag_path = path_validator.validate(flag, strict_symlink=False) if path_validator else flag
         self._start_mono = 0.0
@@ -1141,10 +1152,110 @@ class GrassCacheRunner:
             await asyncio.to_thread(exigir_fence_propio, self._config.backup_root, self._scope, self._run_id)
 
     async def _lanzar(self, intento: int) -> int:
+        if self._vfs_broker is not None:
+            return await self._lanzar_ngio_brokered()
         info = await self._mo2.launch_game(self._config.profile)
         pid = int(info["pid"])
         self._mo2_pid_del_intento[intento] = pid
         return pid
+
+    async def _lanzar_ngio_brokered(self) -> int:
+        from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+        from sky_claw.local.mo2.vfs_broker import VfsBrokerError, vfs_instance_id
+
+        self._sesion_ngio = None
+        self._apertura_ngio_cerrada = False
+        broker = self._vfs_broker
+        plan = self._plan
+        config_mod = self._config.vfs_config_mod
+        if broker is None or plan is None or self._config.reserva_operacional is None or config_mod is None:
+            raise RuntimeError("falta el plan P0, el mod de configuración o la reserva B4 del precache brokered")
+        virtual_data = self._config.game_path / "Data"
+
+        def challenge_config() -> VfsAttestationChallenge:
+            resultado = build_attestation_challenge_for_source(
+                source_mod=config_mod,
+                data_root=self._mo2.data_root,
+                mods_dir=self._mo2.mods_dir,
+                profile=self._config.profile,
+                physical_data_dir=virtual_data,
+                subarbol_autorizado="SKSE/Plugins",
+            )
+            if resultado.relative_path != pathlib.PurePosixPath("SKSE/Plugins/GrassControl.ini"):
+                raise RuntimeError("el canary NGIO debe atestar el GrassControl.ini efectivo")
+            return resultado
+
+        autorizado = await asyncio.to_thread(challenge_config)
+        restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
+        if restante <= 0:
+            self._apertura_ngio_cerrada = True
+            raise OSError("deadline del ritual antes de conectar con MO2")
+        try:
+            await broker.wait_until_ready(timeout=min(restante, self._config.spawn_window_s))
+        except VfsBrokerError as exc:
+            # Sólo se esperó el bridge. Aún no se remitió ningún job.
+            self._apertura_ngio_cerrada = True
+            raise OSError(str(exc)) from exc
+        challenge = await asyncio.to_thread(challenge_config)
+        if challenge != autorizado:
+            self._apertura_ngio_cerrada = True
+            raise OSError("MO2 modificó el perfil autorizado de NGIO durante el arranque del bridge")
+        await self._comprobar_reserva()
+        identidad = vfs_instance_id(self._mo2.install_root)
+        probe = VfsJob.create(
+            instance_id=identidad,
+            profile=self._config.profile,
+            tool_id="health",
+            payload={},
+            timeout_seconds=min(self._config.spawn_window_s, 86_400),
+            expected_fingerprint=challenge.profile_fingerprint,
+            mutation_targets=(),
+        )
+        estado = await broker.submit(
+            probe,
+            challenge=challenge,
+            install_root=self._mo2.install_root,
+            data_root=self._mo2.data_root,
+            mods_dir=self._mo2.mods_dir,
+            virtual_data_dir=virtual_data,
+            refresh_profile=True,
+        )
+        if not estado.success or await asyncio.to_thread(challenge_config) != challenge:
+            self._apertura_ngio_cerrada = True
+            raise OSError(estado.message or "MO2 modificó el perfil NGIO durante el probe de sincronización")
+        await self._comprobar_reserva()
+        await self._config.reserva_operacional.assert_owned(verify_db=True)
+        restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
+        if restante <= 0:
+            raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
+        job = VfsJob.create(
+            instance_id=identidad,
+            profile=self._config.profile,
+            tool_id="ngio",
+            payload={
+                "run_id": self._run_id,
+                "mode": self._config.mode,
+                "flag_sha256": hashlib.sha256(plan.contenido).hexdigest(),
+            },
+            timeout_seconds=min(restante, 86_400),
+            expected_fingerprint=challenge.profile_fingerprint,
+            mutation_targets=(),
+        )
+        try:
+            self._sesion_ngio = await broker.open_session(
+                job,
+                challenge=challenge,
+                install_root=self._mo2.install_root,
+                data_root=self._mo2.data_root,
+                mods_dir=self._mo2.mods_dir,
+                virtual_data_dir=virtual_data,
+            )
+        except Exception as exc:  # noqa: BLE001 — sólo el broker certifica el cierre
+            if not exception_confirms_terminality(exc) or exception_forbids_rollback(exc):
+                raise
+            self._apertura_ngio_cerrada = True
+            raise OSError(str(exc)) from exc
+        return self._sesion_ngio.pid
 
     async def _persistir_fence(self, intento: int, *, lanzamiento: str) -> Adquisicion:
         raiz = self._config.backup_root
@@ -1238,7 +1349,11 @@ class GrassCacheRunner:
                     crash_count,
                     await self._snapshot_cache(),
                 )
-            if not await self._pid_alive(game_pid.pid):
+            if self._vfs_broker is not None:
+                cerrado = await asyncio.to_thread(self._clasificar_terminalidad, game_pid) == "terminado"
+            else:
+                cerrado = not await self._pid_alive(game_pid.pid)
+            if cerrado:
                 return None  # crash: murió con el flag presente
             if self._exigir_reserva is not None:
                 await self._exigir_reserva()
@@ -1426,6 +1541,10 @@ class GrassCacheRunner:
         capturada permite cerrarlo. La coincidencia global de ruta y tiempo
         permite observar un candidato sin atribuirle propiedad al ritual.
         """
+        if self._vfs_broker is not None:
+            if self._sesion_ngio is not None and not self._sesion_ngio.confirmed_terminal:
+                await self._sesion_ngio.cancel()
+            return
         await self._mo2.close_game()
         if game_pid is not None and game_pid.en_arbol_del_lanzador and await self._pid_alive(game_pid.pid):
             await asyncio.to_thread(self._kill_game_tree_sync, game_pid.pid, game_pid.create_time)
@@ -1603,7 +1722,15 @@ class GrassCacheRunner:
         return int(uso.free)
 
     async def _find_game_pid(self, mo2_pid: int, min_create_epoch: float) -> _GamePid | None:
-        pid = await asyncio.to_thread(self._scan_for_game_sync, mo2_pid, min_create_epoch)
+        if self._vfs_broker is not None:
+            sesion = self._sesion_ngio
+            pid = (
+                _GamePid(sesion.pid, sesion.create_time)
+                if sesion is not None and sesion.create_time is not None
+                else None
+            )
+        else:
+            pid = await asyncio.to_thread(self._scan_for_game_sync, mo2_pid, min_create_epoch)
         if pid is not None:
             self._atribuciones[self._intento_actual] = pid
             await self._comprobar_reserva()
@@ -1890,6 +2017,19 @@ class GrassCacheRunner:
         intento = self._intento_actual
         objetivo = game_pid if game_pid is not None else self._atribuciones.get(intento)
         self._ausencia_integral = False
+        if self._vfs_broker is not None and self._spawn_solicitado.get(intento, False):
+            sesion = self._sesion_ngio
+            if self._apertura_ngio_cerrada and sesion is None:
+                self._lanzamiento = "rechazado"
+                self._ausencia_integral = True
+                return "sin_proceso"
+            if objetivo is not None:
+                self._atribuciones[intento] = objetivo
+                self._lanzamiento = "atribuido"
+            if not self._apertura_ngio_cerrada and (sesion is None or not sesion.confirmed_terminal):
+                return "indeterminado"
+            self._ausencia_integral = True
+            return "terminado"
         if objetivo is None:
             if not self._spawn_solicitado.get(intento, False):
                 self._lanzamiento = "no_intentado"

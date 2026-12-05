@@ -478,6 +478,8 @@ async def test_worker_no_puede_inyectar_eventos_atribuidos_a_otro_job(tmp_path: 
 async def test_open_session_falla_con_la_causa_si_el_worker_muere_antes_de_tool_started(
     tmp_path: pathlib.Path,
 ) -> None:
+    from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+
     mo2, data, challenge, job = _entorno(tmp_path)
     broker = await _broker(tmp_path)
     bridge = await _BridgeFalso.conectar(broker)
@@ -496,8 +498,10 @@ async def test_open_session_falla_con_la_causa_si_el_worker_muere_antes_de_tool_
         )
         await bridge.worker_exit(job.job_id)
 
-        with pytest.raises(VfsSessionProtocolError, match="attestation VFS falló"):
+        with pytest.raises(VfsSessionProtocolError, match="attestation VFS falló") as fallo:
             await asyncio.wait_for(apertura, timeout=3)
+        assert exception_confirms_terminality(fallo.value)
+        assert not exception_forbids_rollback(fallo.value)
         assert not broker._instance_lock.locked()
     finally:
         if worker is not None:
