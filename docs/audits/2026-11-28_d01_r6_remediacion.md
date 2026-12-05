@@ -700,8 +700,10 @@ F0b quedó en `INFORME_D01_F0b.md`, con SHA-256 `24e87086…0af9`. Partió de co
 - **R2, R3 y R4:** PRESERVAR (sello en G:) y excluir del cutover productivo.
 
 **Remediación de la causa.** Bajo `SKYCLAW_ISOLATED`, `FileSnapshotManager` rechaza snapshotear o
-restaurar dentro del `%LOCALAPPDATA%` **real** del operador. La ruta se lee por Known Folder
-(`SHGetKnownFolderPath`) y no por la variable de entorno. Se exceptúa su `Temp`. Si Windows no
+restaurar dentro del `%LOCALAPPDATA%` **real** del operador. La ruta sale del perfil de la cuenta,
+leído del token (`GetUserProfileDirectoryW`), más la Known Folder si contesta. Nunca sale de las
+variables de entorno: CI Windows mostró que la Known Folder sola no contesta cuando el entorno
+redirige el perfil. Antes de contener se resuelven los enlaces. Se exceptúa su `Temp`. Si Windows no
 contesta, falla cerrado. Error: `LocalAppDataDelHostEnAislamientoError`, que es un
 `JournalSnapshotError`, así que falla antes de mutar. La guarda vive en el sumidero de toda copia,
 así que el lock, `RollbackManager` y `sync_engine` participan por construcción. Ancla:

@@ -176,3 +176,39 @@ def test_todo_metodo_que_copia_un_target_pasa_por_la_guarda() -> None:
                 for n in ast.walk(fn)
             )
     assert copiadores == {"create_snapshot": True, "create_snapshot_sync": True, "restore_snapshot": True}
+
+
+@pytest.mark.parametrize(
+    ("perfil", "efectiva", "esperado"),
+    [
+        # Caso del rig D-01 en CI Windows: el entorno redirigido deja sin respuesta a la Known Folder, pero el
+        # perfil de la CUENTA (token) sigue contestando: la guarda protege, no cae en indeterminado.
+        ("C:/Users/op", None, ("C:/Users/op/AppData/Local",)),
+        ("C:/Users/op", "D:/Redirigida", ("C:/Users/op/AppData/Local", "D:/Redirigida")),
+        (None, "D:/Redirigida", ("D:/Redirigida",)),
+        (None, None, "indeterminado"),
+    ],
+)
+def test_las_bases_del_host_combinan_cuenta_y_known_folder(
+    monkeypatch: pytest.MonkeyPatch, perfil: str | None, efectiva: str | None, esperado: object
+) -> None:
+    from sky_claw.app.security import known_folders
+
+    monkeypatch.setattr(known_folders, "plataforma_resuelve_known_folders", lambda: True)
+    monkeypatch.setattr(
+        known_folders,
+        "directorio_de_perfil_de_la_cuenta",
+        lambda: pathlib.PureWindowsPath(perfil) if perfil else None,
+    )
+    monkeypatch.setattr(
+        known_folders,
+        "resolver_localappdata_efectiva",
+        lambda: pathlib.PureWindowsPath(efectiva) if efectiva else None,
+    )
+
+    bases = sm._localappdata_del_host()
+
+    if esperado == "indeterminado":
+        assert bases is sm.HOST_INDETERMINADO
+    else:
+        assert bases == tuple(pathlib.PureWindowsPath(b) for b in esperado)  # type: ignore[union-attr]

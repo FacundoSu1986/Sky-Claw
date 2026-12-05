@@ -357,8 +357,8 @@ abierta. **El hook del paquete no importa `keyring`**: solo fija
 `cmd.exe /c ver`) y el worker VFS importa el paquete antes de probar su Job (H-02); lo ancla
 `test_importar_sky_claw_no_importa_keyring_ni_llama_a_platform_system`. Los descubridores de
 herramientas se enumeran por el registro (`iter_external_tool_specs`), no por caso. Bajo aislamiento,
-`FileSnapshotManager` tampoco snapshotea ni restaura dentro del `%LOCALAPPDATA%` REAL. Lo lee por
-Known Folder, no por la variable que el arnés redirige, y exceptúa su `Temp`. Ancla:
+`FileSnapshotManager` tampoco snapshotea ni restaura dentro del `%LOCALAPPDATA%` REAL. Lo lee del perfil
+de la cuenta (token) y de la Known Folder, nunca de variables que el arnés redirige, y exceptúa su `Temp`. Ancla:
 `tests/test_aislamiento_localappdata.py` (incidente F0, auditoría D-01 §R7.5.14). *Historia: en R0 un `AppContext` con `HOME` aislado leyó
 el token de Telegram del operador y ejecutó long-polling (más de 700 llamadas, todas 401).*
 

@@ -241,3 +241,42 @@ def resolver_localappdata_efectiva() -> pathlib.PureWindowsPath | None:
     if not crudo:
         return None
     return pathlib.PureWindowsPath(crudo)
+
+
+def directorio_de_perfil_de_la_cuenta() -> pathlib.PureWindowsPath | None:
+    """Perfil de la CUENTA del proceso por su token (``GetUserProfileDirectoryW``), o ``None``.
+
+    A diferencia de ``SHGetKnownFolderPath``, no depende de las variables de entorno del perfil: en CI Windows
+    un hijo con el perfil redirigido por entorno no obtuvo ``LocalAppData``. Un arnés puede redirigir el
+    entorno, no el perfil de la cuenta. ``None`` fuera de Windows o si la API falla.
+    """
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+
+    try:
+        advapi32 = ctypes.windll.advapi32
+        kernel32 = ctypes.windll.kernel32
+        userenv = ctypes.windll.userenv
+    except (AttributeError, OSError) as exc:  # pragma: no cover - depende de la plataforma
+        logger.debug("API de perfil no disponible: %s", exc)
+        return None
+    token_query = 0x0008
+    token = wintypes.HANDLE()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), token_query, ctypes.byref(token)):
+        return None
+    try:
+        tamano = wintypes.DWORD(0)
+        userenv.GetUserProfileDirectoryW(token, None, ctypes.byref(tamano))
+        if tamano.value == 0:
+            return None
+        buffer = ctypes.create_unicode_buffer(tamano.value)
+        if not userenv.GetUserProfileDirectoryW(token, buffer, ctypes.byref(tamano)) or not buffer.value:
+            return None
+        return pathlib.PureWindowsPath(buffer.value)
+    except OSError as exc:  # pragma: no cover - depende de la plataforma
+        logger.debug("GetUserProfileDirectoryW falló: %s", exc)
+        return None
+    finally:
+        kernel32.CloseHandle(token)

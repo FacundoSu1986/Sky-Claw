@@ -81,17 +81,24 @@ class CleanupResult:
 HOST_INDETERMINADO = object()
 
 
-def _localappdata_del_host() -> pathlib.PureWindowsPath | object | None:
-    """``%LOCALAPPDATA%`` REAL del operador, por Known Folder y NO por la variable de entorno.
+def _localappdata_del_host() -> tuple[pathlib.PurePath, ...] | object | None:
+    """Bases del ``%LOCALAPPDATA%`` REAL del operador, independientes de la variable de entorno.
 
-    Un arnés aislado redirige ``LOCALAPPDATA`` en el entorno; ``SHGetKnownFolderPath`` sigue apuntando al perfil
-    real. ``None`` fuera de Windows (no hay perfil de Windows que proteger); :data:`HOST_INDETERMINADO` si la API
-    no contestó.
+    Fuente primaria: el perfil de la CUENTA por token (``GetUserProfileDirectoryW``) + ``AppData\\Local``.
+    No depende de ``USERPROFILE``/``LOCALAPPDATA``, que un arnés redirige. Se suma la Known Folder si contesta
+    (cubre una redirección de carpetas por política). ``None`` fuera de Windows; :data:`HOST_INDETERMINADO`
+    si en Windows no contestó ninguna de las dos.
     """
     if not known_folders.plataforma_resuelve_known_folders():
         return None
-    ruta = known_folders.resolver_localappdata_efectiva()
-    return HOST_INDETERMINADO if ruta is None else ruta
+    bases: list[pathlib.PurePath] = []
+    perfil = known_folders.directorio_de_perfil_de_la_cuenta()
+    if perfil is not None:
+        bases.append(perfil / "AppData" / "Local")
+    efectiva = known_folders.resolver_localappdata_efectiva()
+    if efectiva is not None:
+        bases.append(efectiva)
+    return tuple(bases) if bases else HOST_INDETERMINADO
 
 
 def toca_localappdata_del_host(ruta: pathlib.Path) -> bool:
@@ -105,12 +112,17 @@ def toca_localappdata_del_host(ruta: pathlib.Path) -> bool:
     host = _localappdata_del_host()
     if host is None:
         return False
-    if not isinstance(host, pathlib.PurePath):
+    if isinstance(host, pathlib.PurePath):
+        host = (host,)
+    if not isinstance(host, tuple):
         return True
     # ``realpath`` y no ``abspath``: un symlink o junction del rig que apunte al perfil real esquivaría la guarda
     # (``copy2`` sigue el enlace). Se resuelven las DOS rutas antes de contener y antes de la excepción de Temp.
-    base = pathlib.Path(os.path.normcase(os.path.realpath(host)))
     candidata = pathlib.Path(os.path.normcase(os.path.realpath(ruta)))
+    return any(_dentro_salvo_temp(candidata, pathlib.Path(os.path.normcase(os.path.realpath(b)))) for b in host)
+
+
+def _dentro_salvo_temp(candidata: pathlib.Path, base: pathlib.Path) -> bool:
     if candidata != base and base not in candidata.parents:
         return False
     # ``<LocalAppData>\\Temp`` es el TEMP por defecto de Windows: ahí viven los laboratorios del rig y el
