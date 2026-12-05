@@ -1,5 +1,6 @@
 """Contrato de admisión del arranque NGIO bajo el broker."""
 
+import dataclasses
 import os
 from types import SimpleNamespace
 
@@ -177,7 +178,7 @@ async def test_runner_brokered_distingue_rechazo_y_atribucion_en_terminalidad(tm
     assert runner.terminalidad_integral is False
 
 
-async def test_runner_ngio_brokered_pide_refresh_solo_en_probe_health(tmp_path):
+def _runner_ngio_brokered(tmp_path, broker, *, spawn_window_s=120.0, mode="new"):
     from sky_claw.local.tools.grass_cache_runner import GrassCacheConfig, GrassCacheRunner
 
     mo2_root = tmp_path / "mo2"
@@ -193,21 +194,6 @@ async def test_runner_ngio_brokered_pide_refresh_solo_en_probe_health(tmp_path):
     mod_ini.parent.mkdir(parents=True)
     mod_ini.write_text("[GrassConfig]\nUse-grass-cache = True\n", encoding="utf-8")
 
-    llamadas_submit: list[dict[str, object]] = []
-    llamadas_open: list[dict[str, object]] = []
-
-    class _BrokerFalso:
-        async def wait_until_ready(self, *, timeout: float) -> None:
-            return None
-
-        async def submit(self, job, **kwargs):
-            llamadas_submit.append({"tool_id": job.tool_id, "refresh_profile": kwargs.get("refresh_profile")})
-            return SimpleNamespace(success=True, message="")
-
-        async def open_session(self, job, **kwargs):
-            llamadas_open.append({"tool_id": job.tool_id, "refresh_profile": kwargs.get("refresh_profile")})
-            return SimpleNamespace(pid=4321, create_time=123.0, confirmed_terminal=False)
-
     class _ReservaFalsa:
         async def assert_owned(self, *, verify_db: bool = True) -> None:
             return None
@@ -216,18 +202,186 @@ async def test_runner_ngio_brokered_pide_refresh_solo_en_probe_health(tmp_path):
         game_path=game,
         overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
         profile="NGIO_Automatizado",
-        mode="new",
+        mode=mode,
         vfs_config_mod="NGIO Automatizado Config",
         reserva_operacional=_ReservaFalsa(),
+        spawn_window_s=spawn_window_s,
     )
     mo2 = SimpleNamespace(install_root=mo2_root, data_root=mo2_root, mods_dir=mo2_root / "mods")
-    runner = GrassCacheRunner(cfg, mo2=mo2, vfs_broker=_BrokerFalso())
-    runner._plan = SimpleNamespace(contenido=b"")
+    runner = GrassCacheRunner(cfg, mo2=mo2, vfs_broker=broker)
+    runner._plan = SimpleNamespace(contenido=b"", respaldo=None)
+    runner._flag_autorizado = b""
+    return runner, game
+
+
+class _BrokerNgioFalso:
+    def __init__(self) -> None:
+        self.submits: list[dict[str, object]] = []
+        self.aperturas: list[VfsJob] = []
+        self.al_submit = None
+
+    async def wait_until_ready(self, *, timeout: float) -> None:
+        return None
+
+    async def submit(self, job, **kwargs):
+        self.submits.append({"tool_id": job.tool_id, "refresh_profile": kwargs.get("refresh_profile")})
+        if self.al_submit is not None:
+            self.al_submit()
+        return SimpleNamespace(success=True, message="")
+
+    async def open_session(self, job, **kwargs):
+        self.aperturas.append(job)
+        assert "refresh_profile" not in kwargs
+        return SimpleNamespace(pid=4321, create_time=123.0, confirmed_terminal=False)
+
+
+async def test_runner_ngio_brokered_pide_refresh_solo_en_probe_health(tmp_path):
+    broker = _BrokerNgioFalso()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker)
 
     pid = await runner._lanzar_ngio_brokered()
     assert pid == 4321
-    assert llamadas_submit == [{"tool_id": "health", "refresh_profile": True}]
-    assert llamadas_open == [{"tool_id": "ngio", "refresh_profile": None}]
+    assert broker.submits == [{"tool_id": "health", "refresh_profile": True}]
+    assert [job.tool_id for job in broker.aperturas] == ["ngio"]
+
+
+async def test_relanzamiento_brokered_firma_el_progreso_que_autorizo_el_intento(tmp_path):
+    """Codex P1 (#1087): tras un crash productivo el job firma el flag VIVO autorizado, no el del plan.
+
+    El worker (`_validar_flag_ngio`) hashea el `PrecacheGrass.txt` actual; firmar los
+    bytes del plan (vacío en NEW) hacía que rechazara todo relanzamiento automático.
+    """
+    import hashlib
+
+    broker = _BrokerNgioFalso()
+    runner, game = _runner_ngio_brokered(tmp_path, broker, mode="new")
+    progreso = b"Tamriel\nSovngarde\n"
+    (game / "PrecacheGrass.txt").write_bytes(progreso)
+    runner._intento_actual = 1
+
+    assert runner._inspeccionar_antes_de_lanzar(intento=1, plan=runner._plan) is None
+    await runner._lanzar_ngio_brokered()
+
+    firmado = broker.aperturas[0].payload["flag_sha256"]
+    with (game / "PrecacheGrass.txt").open("rb") as stream:
+        assert firmado == hashlib.file_digest(stream, "sha256").hexdigest()
+    assert firmado != hashlib.sha256(b"").hexdigest()
+
+
+async def test_primer_lanzamiento_brokered_firma_los_bytes_del_plan(tmp_path):
+    import hashlib
+
+    broker = _BrokerNgioFalso()
+    runner, game = _runner_ngio_brokered(tmp_path, broker, mode="new")
+    runner._flag_autorizado = None
+    runner._plan = SimpleNamespace(contenido=b"", respaldo=None, modo="new")
+    (game / "PrecacheGrass.txt").write_bytes(b"")
+    runner._config = dataclasses.replace(runner._config, ack_usvfs_no_verificado=True)
+
+    assert runner._inspeccionar_antes_de_lanzar(intento=0, plan=runner._plan) is None
+    await runner._lanzar_ngio_brokered()
+
+    assert broker.aperturas[0].payload["flag_sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+async def test_cancelacion_durante_el_probe_no_abre_la_sesion_ngio(tmp_path):
+    import asyncio
+
+    broker = _BrokerNgioFalso()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker)
+    cancel = asyncio.Event()
+    runner._cancel_evento = cancel
+    broker.al_submit = cancel.set
+
+    with pytest.raises(OSError, match="cancelado"):
+        await runner._lanzar_ngio_brokered()
+    assert broker.aperturas == []
+    assert runner._apertura_ngio_cerrada is True
+
+
+async def test_rebuild_brokered_reverifica_el_respaldo_antes_de_abrir_la_sesion(tmp_path, monkeypatch):
+    from sky_claw.local.tools import grass_cache_runner
+    from sky_claw.local.tools.grass_cache_safety import GrassCacheSafetyError
+
+    broker = _BrokerNgioFalso()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker, mode="rebuild")
+    runner._plan = SimpleNamespace(contenido=b"", respaldo=object())
+    verificaciones: list[object] = []
+
+    def _cache_cambiado(*, grass_dir, respaldo):
+        verificaciones.append(respaldo)
+        raise GrassCacheSafetyError("respaldo_desactualizado", "el caché cambió después del respaldo")
+
+    monkeypatch.setattr(grass_cache_runner, "verificar_respaldo_para_borrado", _cache_cambiado)
+
+    with pytest.raises(OSError, match="cambió después del respaldo"):
+        await runner._lanzar_ngio_brokered()
+    assert verificaciones == [runner._plan.respaldo]
+    assert broker.aperturas == []
+    assert runner._apertura_ngio_cerrada is True
+
+
+@pytest.mark.parametrize("confirmada", [True, False], ids=["cierre_confirmado", "cierre_incierto"])
+async def test_apertura_sin_tool_started_vence_en_la_ventana_de_arranque(tmp_path, confirmada):
+    """Codex P1 (#1087): el arranque tiene su propio plazo, separado de la vida del job.
+
+    Sin él, `open_session` esperaba `tool_started` con el presupuesto restante del
+    ritual y el drenaje B4 vencía primero, dejando la apertura huérfana con la
+    reserva y los fences retenidos.
+    """
+    import asyncio
+    import time
+
+    from sky_claw.app.db.rollback_veto import exception_forbids_rollback, mark_confirmed_terminality
+
+    class _BrokerSinArranque(_BrokerNgioFalso):
+        async def open_session(self, job, **kwargs):
+            self.aperturas.append(job)
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError as exc:
+                # Como el broker real: teardown observado ⇒ terminalidad confirmada.
+                if confirmada:
+                    mark_confirmed_terminality(exc)
+                raise
+            raise AssertionError("inalcanzable")
+
+    broker = _BrokerSinArranque()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker, spawn_window_s=0.2)
+    # El job conserva el presupuesto del ritual: el plazo de arranque es otro.
+    assert runner._config.max_runtime_s > 1
+
+    inicio = time.monotonic()
+    with pytest.raises(OSError, match="NGIO no") as excinfo:
+        await runner._lanzar_ngio_brokered()
+    assert time.monotonic() - inicio < 10
+    assert broker.aperturas[0].timeout_seconds > runner._config.spawn_window_s
+    assert runner._apertura_ngio_cerrada is confirmada
+    assert exception_forbids_rollback(excinfo.value) is (not confirmada)
+
+
+async def test_drenaje_del_lanzamiento_brokered_cubre_bridge_probe_y_arranque(tmp_path):
+    from sky_claw.local.mo2 import vfs_broker
+    from sky_claw.local.tools import grass_cache_runner
+
+    assert grass_cache_runner._PLAZO_TEARDOWN_BROKER_S == vfs_broker._CONNECTED_WORKER_EXIT_DEADLINE_SECONDS
+    plazos: list[float | None] = []
+
+    class _ReservaQueMidePlazos:
+        async def drenar_mutacion(self, trabajo, *, plazo=None):
+            plazos.append(plazo)
+            return await trabajo
+
+    runner, _ = _runner_ngio_brokered(tmp_path, _BrokerNgioFalso(), spawn_window_s=120.0)
+    runner._config = dataclasses.replace(runner._config, reserva_operacional=_ReservaQueMidePlazos())
+
+    async def _nada() -> None:
+        return None
+
+    await runner._drenar_mutacion(_nada(), descripcion="lanzar_mo2_grass")
+    await runner._drenar_mutacion(_nada(), descripcion="persistir_fence_grass")
+    assert plazos[0] is not None and plazos[0] >= 3 * 120.0 + 2 * vfs_broker._CONNECTED_WORKER_EXIT_DEADLINE_SECONDS
+    assert plazos[1] is None
 
 
 async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_envio(monkeypatch, tmp_path):

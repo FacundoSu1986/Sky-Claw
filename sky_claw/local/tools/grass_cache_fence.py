@@ -37,7 +37,7 @@ from typing import Any, Literal
 
 import psutil
 
-from sky_claw.local.tools.grass_cache_safety import _escribir_json_atomico, _validar_raiz_fisica
+from sky_claw.local.tools.grass_cache_safety import GrassCacheSafetyError, _escribir_json_atomico, _validar_raiz_fisica
 
 logger = logging.getLogger(__name__)
 
@@ -343,7 +343,10 @@ def adquirir_fence(
             )
         try:
             actualizada = _actualizar_propio(ruta, fence)
-        except OSError as exc:
+        except (OSError, GrassCacheSafetyError) as exc:
+            # `_escribir_json_atomico` envuelve el fallo de `os.replace` en
+            # GrassCacheSafetyError: sin atraparlo acá abortaba el run en vez de
+            # devolver la adquisición fallida que el runner sabe manejar.
             # C1: el marcador conservador anterior se conserva; no se compensa lo ajeno.
             _compensar(creados, run_id)
             return Adquisicion(
@@ -471,11 +474,16 @@ def liberar_fence_scope(
         except OSError as exc:
             fallos.append(f"{resource_id}: {exc}")
             continue
-        with contextlib.suppress(OSError):
-            if ruta.exists():
-                fallos.append(f"{resource_id}: sigue existiendo tras el borrado")
-            else:
-                liberados.append(resource_id)
+        try:
+            sigue = ruta.exists()
+        except OSError as exc:
+            # Sin verificación de ausencia no hay liberación acreditada.
+            fallos.append(f"{resource_id}: no se pudo verificar el borrado: {exc}")
+            continue
+        if sigue:
+            fallos.append(f"{resource_id}: sigue existiendo tras el borrado")
+        else:
+            liberados.append(resource_id)
     if fallos or conservados:
         logger.warning(
             "Fence conservado parcialmente (liberados=%s, conservados=%s, fallos=%s)",

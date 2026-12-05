@@ -21,6 +21,7 @@ from sky_claw.local.tools.grass_cache_fence import (
     liberar_fence_scope,
     ruta_de_recurso,
 )
+from sky_claw.local.tools.grass_cache_safety import GrassCacheSafetyError
 
 
 def _scope(tmp_path: pathlib.Path, *, juego: str = "game", cache: str = "overwrite/Grass") -> FenceScope:
@@ -255,6 +256,25 @@ def test_liberacion_propia_verifica_el_borrado(tmp_path: pathlib.Path, monkeypat
     assert liberacion.fallos
 
 
+def test_liberacion_propia_sin_verificacion_de_ausencia_no_se_acredita(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I6: si la relectura posterior al unlink falla, el recurso no cuenta como liberado."""
+    scope = _scope(tmp_path)
+    assert _adquirir(tmp_path, scope, run_id="run-1").ok
+
+    def _falla(self: pathlib.Path, *args: object, **kwargs: object) -> bool:
+        raise OSError(5, "error de E/S")
+
+    monkeypatch.setattr(pathlib.Path, "exists", _falla)
+
+    liberacion = liberar_fence_scope(tmp_path / "estado", scope, run_id="run-1", autorizado=True)
+
+    assert liberacion.ok is False
+    assert liberacion.liberados == ()
+    assert len(liberacion.fallos) == len(scope.recursos())
+
+
 def test_liberacion_propia_libera_todos_los_recursos(tmp_path: pathlib.Path) -> None:
     """Cierre demostrado: se liberan los tres marcadores propios y la consulta deja de bloquear."""
     scope = _scope(tmp_path)
@@ -267,15 +287,24 @@ def test_liberacion_propia_libera_todos_los_recursos(tmp_path: pathlib.Path) -> 
     assert bloqueo_por_fence_scope(tmp_path / "estado", scope) is None
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(28, "sin espacio"),
+        # Lo que levanta de verdad `_escribir_json_atomico` cuando falla `os.replace`.
+        GrassCacheSafetyError("persistencia_fallida", "no se pudo reemplazar el marcador"),
+    ],
+    ids=["oserror", "error_tipado_del_helper"],
+)
 def test_actualizacion_conserva_marcador_anterior_si_falla(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    """C1: un fallo de actualización conserva el marcador conservador anterior."""
+    """C1: un fallo de actualización conserva el marcador conservador anterior y no aborta el run."""
     scope = _scope(tmp_path)
     assert _adquirir(tmp_path, scope, run_id="run-1").ok
 
     def _falla(*args: object, **kwargs: object) -> None:
-        raise OSError(28, "sin espacio")
+        raise error
 
     monkeypatch.setattr("sky_claw.local.tools.grass_cache_fence._escribir_json_atomico", _falla)
 

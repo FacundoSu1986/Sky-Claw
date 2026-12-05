@@ -108,6 +108,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Espejo de ``vfs_broker._CONNECTED_WORKER_EXIT_DEADLINE_SECONDS``: cuánto puede
+#: tardar el broker en confirmar la salida del worker tras cancelar un job.
+_PLAZO_TEARDOWN_BROKER_S: Final = 90.0
+#: Holgura del drenaje del lanzamiento brokered sobre la suma de sus esperas.
+_MARGEN_DRENAJE_LANZAMIENTO_S: Final = 60.0
+
 T = TypeVar("T")
 
 _GIB = 1024**3
@@ -366,6 +372,18 @@ class GrassCacheRunResult:
     evidencia: dict[str, Any] = field(default_factory=dict)
 
 
+class _AperturaNgioVencidaError(Exception):
+    """La apertura NGIO superó su plazo de arranque y se canceló.
+
+    ``confirmada`` dice si el broker observó el cierre del job antes de
+    propagar la cancelación (sólo así la salida puede ir por no-spawn).
+    """
+
+    def __init__(self, *, confirmada: bool) -> None:
+        super().__init__("plazo de arranque de la sesión NGIO vencido")
+        self.confirmada = confirmada
+
+
 @dataclass(frozen=True, slots=True)
 class _CorteDeLanzamiento:
     """Veredicto que BLOQUEA un lanzamiento, con su código del contrato.
@@ -466,6 +484,14 @@ class GrassCacheRunner:
         self._start_mono = 0.0
         #: Plan de arranque aplicado (None si el run no llegó al preflight).
         self._plan: PlanArranque | None = None
+        #: Bytes exactos del flag que la autorización del intento EN CURSO aceptó.
+        #: En el primer lanzamiento son los del plan; en un relanzamiento, el
+        #: progreso que NGIO escribió y que `_corte_del_relanzamiento` validó. El
+        #: job brokered firma ESTOS bytes: firmar los del plan haría que el worker
+        #: rechace todo relanzamiento tras un crash productivo.
+        self._flag_autorizado: bytes | None = None
+        #: Evento de cancelación del run en curso (lo consulta la apertura brokered).
+        self._cancel_evento: asyncio.Event | None = None
         #: Respaldo verificado de este run ("" si no hubo rebuild con caché).
         self._backup_dir = ""
         #: Resultado de archivar+borrar el flag (None si el run no adoptó el flag).
@@ -695,6 +721,7 @@ class GrassCacheRunner:
     async def _run_interno(self, cancel_event: asyncio.Event | None = None) -> GrassCacheRunResult:
         """Crash-loop supervisado (ver :meth:`run`)."""
         cancel = cancel_event if cancel_event is not None else asyncio.Event()
+        self._cancel_evento = cancel
         self._start_mono = time.monotonic()
         crash_count = 0
         stall_streak = 0
@@ -1143,6 +1170,14 @@ class GrassCacheRunner:
         if reserva is None:
             return await esperar_terminar(trabajo, descripcion=descripcion)
         plazo = 900.0 if descripcion == "preparar_arranque" else None
+        if descripcion == "lanzar_mo2_grass" and self._vfs_broker is not None:
+            # La apertura brokered encadena tres esperas acotadas: el bridge, el
+            # health probe y el arranque de la sesión (cada una ≤ spawn_window_s,
+            # las dos últimas más el teardown confirmado del worker). El plazo
+            # del drenaje las cubre a todas: con el genérico de 120 s el drenaje
+            # vencía antes que el arranque y dejaba la apertura huérfana con la
+            # reserva B4 y los fences retenidos.
+            plazo = 3 * self._config.spawn_window_s + 2 * _PLAZO_TEARDOWN_BROKER_S + _MARGEN_DRENAJE_LANZAMIENTO_S
         return await reserva.drenar_mutacion(trabajo, plazo=plazo)
 
     async def _comprobar_reserva(self) -> None:
@@ -1160,7 +1195,7 @@ class GrassCacheRunner:
         return pid
 
     async def _lanzar_ngio_brokered(self) -> int:
-        from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+        from sky_claw.app.db.rollback_veto import mark_unknown_terminality
         from sky_claw.local.mo2.vfs_broker import VfsBrokerError, vfs_instance_id
 
         self._sesion_ngio = None
@@ -1168,8 +1203,17 @@ class GrassCacheRunner:
         broker = self._vfs_broker
         plan = self._plan
         config_mod = self._config.vfs_config_mod
-        if broker is None or plan is None or self._config.reserva_operacional is None or config_mod is None:
-            raise RuntimeError("falta el plan P0, el mod de configuración o la reserva B4 del precache brokered")
+        flag_autorizado = self._flag_autorizado
+        if (
+            broker is None
+            or plan is None
+            or flag_autorizado is None
+            or self._config.reserva_operacional is None
+            or config_mod is None
+        ):
+            raise RuntimeError(
+                "falta el plan P0, el flag autorizado, el mod de configuración o la reserva B4 del precache brokered"
+            )
         virtual_data = self._config.game_path / "Data"
 
         def challenge_config() -> VfsAttestationChallenge:
@@ -1240,15 +1284,90 @@ class GrassCacheRunner:
             payload={
                 "run_id": self._run_id,
                 "mode": self._config.mode,
-                "flag_sha256": hashlib.sha256(plan.contenido).hexdigest(),
+                "flag_sha256": hashlib.sha256(flag_autorizado).hexdigest(),
                 "expected_plugins": list(expected_plugins),
             },
             timeout_seconds=min(restante, 86_400),
             expected_fingerprint=challenge.profile_fingerprint,
             mutation_targets=(),
         )
+        # El health probe y la espera del bridge pueden tardar: antes de abrir la
+        # sesión se vuelven a mirar la cancelación y el estado que el plan
+        # autorizó. Hasta acá no se remitió ningún job NGIO, así que cerrar la
+        # apertura es seguro.
+        if self._cancel_evento is not None and self._cancel_evento.is_set():
+            self._apertura_ngio_cerrada = True
+            raise OSError("cancelado antes de abrir la sesión NGIO")
+        if plan.respaldo is not None and not self._sesion_previa_lanzada():
+            # Hermano del camino directo: `_corte_del_primer_lanzamiento` verifica
+            # el respaldo inmediatamente antes del spawn. Acá entre esa
+            # verificación y el job median la espera del bridge y el health probe;
+            # si el caché cambió, el `remove()` de NGIO borraría bytes sin copia.
+            try:
+                await asyncio.to_thread(
+                    verificar_respaldo_para_borrado,
+                    grass_dir=self._config.overwrite_grass_dir,
+                    respaldo=plan.respaldo,
+                )
+            except GrassCacheSafetyError as exc:
+                self._apertura_ngio_cerrada = True
+                raise OSError(str(exc)) from exc
+        apertura = asyncio.ensure_future(
+            self._abrir_sesion_ngio(
+                broker,
+                job,
+                challenge=challenge,
+                virtual_data=virtual_data,
+            )
+        )
+        hechas, _ = await asyncio.wait({apertura}, timeout=self._config.spawn_window_s)
+        if not hechas:
+            # Plazo de ARRANQUE separado de la vida de la generación: el job lleva
+            # el presupuesto restante del ritual, pero SKSE tiene `spawn_window_s`
+            # para producir Skyrim. Al vencer se cancela la apertura y se espera el
+            # teardown del broker; sólo un cierre confirmado vuelve al camino
+            # acotado de no-spawn.
+            apertura.cancel()
+            try:
+                await apertura
+            except _AperturaNgioVencidaError as vencida:
+                if not vencida.confirmada:
+                    error = OSError(
+                        f"NGIO no arrancó en {self._config.spawn_window_s:.0f}s y el broker no confirmó "
+                        "el cierre del job"
+                    )
+                    mark_unknown_terminality(error)
+                    raise error from vencida
+                self._apertura_ngio_cerrada = True
+                raise OSError(
+                    f"NGIO no produjo Skyrim en {self._config.spawn_window_s:.0f}s; el broker confirmó el cierre"
+                ) from vencida
+        self._sesion_ngio = apertura.result()
+        return self._sesion_ngio.pid
+
+    def _sesion_previa_lanzada(self) -> bool:
+        """True si un intento anterior ya entregó el caché a NGIO (relanzamiento)."""
+        return self._intento_actual > 0
+
+    async def _abrir_sesion_ngio(
+        self,
+        broker: VfsExecutionBroker,
+        job: VfsJob,
+        *,
+        challenge: VfsAttestationChallenge,
+        virtual_data: pathlib.Path,
+    ) -> VfsProcessSession:
+        """Abre la sesión NGIO; traduce la cancelación del plazo de arranque.
+
+        ``open_session`` espera el teardown completo del broker antes de propagar
+        la cancelación y la marca como confirmada sólo si observó la salida del
+        worker. Esa marca se lee acá, sobre la MISMA excepción, porque el
+        ``CancelledError`` que re-levanta una task cancelada es otro objeto.
+        """
+        from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+
         try:
-            self._sesion_ngio = await broker.open_session(
+            return await broker.open_session(
                 job,
                 challenge=challenge,
                 install_root=self._mo2.install_root,
@@ -1256,12 +1375,15 @@ class GrassCacheRunner:
                 mods_dir=self._mo2.mods_dir,
                 virtual_data_dir=virtual_data,
             )
+        except asyncio.CancelledError as exc:
+            raise _AperturaNgioVencidaError(
+                confirmada=exception_confirms_terminality(exc) and not exception_forbids_rollback(exc)
+            ) from exc
         except Exception as exc:  # noqa: BLE001 — sólo el broker certifica el cierre
             if not exception_confirms_terminality(exc) or exception_forbids_rollback(exc):
                 raise
             self._apertura_ngio_cerrada = True
             raise OSError(str(exc)) from exc
-        return self._sesion_ngio.pid
 
     async def _persistir_fence(self, intento: int, *, lanzamiento: str) -> Adquisicion:
         raiz = self._config.backup_root
@@ -1618,8 +1740,14 @@ class GrassCacheRunner:
             flag_path=self._flag_path,
         )
         if intento:
-            return self._corte_del_relanzamiento(inventario)
-        return self._corte_del_primer_lanzamiento(plan, inventario)
+            corte = self._corte_del_relanzamiento(inventario)
+            if corte is None:
+                self._flag_autorizado = inventario.flag_progreso
+            return corte
+        corte = self._corte_del_primer_lanzamiento(plan, inventario)
+        if corte is None:
+            self._flag_autorizado = plan.contenido
+        return corte
 
     def _corte_del_primer_lanzamiento(
         self, plan: PlanArranque, inventario: InventarioCache

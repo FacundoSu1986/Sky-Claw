@@ -348,7 +348,23 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             self.rollback_failures = [str(exc)]
             self._fallo_de_cierre = LockReleaseError(f"Rollback de load-order bloqueado: {exc}")
             return
-        await self.drenar_mutacion(super()._rollback_snapshots(exc_val=exc_val))
+        # Cada restauración se drena POR SEPARADO (ver `_restaurar_snapshot`).
+        # Drenar el bucle entero dejaba, al vencer el plazo, el bucle base
+        # corriendo en segundo plano: restauraba el siguiente archivo sin lease
+        # viva y `rollback_completed` daba True con la restauración en vuelo.
+        await super()._rollback_snapshots(exc_val=exc_val)
+
+    async def _restaurar_snapshot(self, snap: Any) -> None:
+        """Autoriza y drena UNA restauración; ninguna nueva sin lease ni tras E/S indeterminada.
+
+        Un fallo acá (lease perdida, drenaje vencido o una restauración previa
+        indeterminada) lo registra el bucle base en ``rollback_failures``, así
+        que ``rollback_completed`` sólo es True si TODAS se observaron completas.
+        """
+        if self.io_indeterminada:
+            raise DrenajeLoadOrderIndeterminadoError("Una restauración previa quedó indeterminada; no se autoriza otra")
+        await self.assert_owned()
+        await self.drenar_mutacion(super()._restaurar_snapshot(snap))
 
     async def _safe_release(self, *, acquired_at: float | None = None) -> bool:
         if (
