@@ -97,7 +97,9 @@ async def test_successful_run_restores_original_config_byte_for_byte(tmp_path: p
         result = await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -125,7 +127,9 @@ async def test_spawn_failure_still_restores_original_config(tmp_path: pathlib.Pa
         await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -203,7 +207,9 @@ async def test_successful_run_restores_bodyslide_and_buildselection(tmp_path: pa
         result = await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -234,7 +240,9 @@ async def test_process_creates_new_config_and_runner_deletes_it(tmp_path: pathli
         await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -272,7 +280,9 @@ async def test_buildselection_enlazado_se_rechaza_antes_de_mutar(tmp_path: pathl
         result = await runner.run_batch(
             "CBBE",
             str(_destino(tmp_path)),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -336,7 +346,9 @@ async def test_previa_de_escaneo_os_error_restaura_original(tmp_path: pathlib.Pa
         await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -365,7 +377,9 @@ async def test_previa_de_escaneo_cancelacion_restaura_original(tmp_path: pathlib
         await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -394,7 +408,9 @@ async def test_pre_spawn_unexpected_exception_restores_and_propagates(tmp_path: 
         await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -480,7 +496,9 @@ async def test_buildselection_retargeteado_no_se_escribe_a_traves_del_enlace(tmp
         result = await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )

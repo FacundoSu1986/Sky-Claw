@@ -334,11 +334,22 @@ def test_veredicto_manifiesto_de_solo_conteo_es_evidence_incomplete() -> None:
 def test_veredicto_manifiesto_verificado_completo_es_success() -> None:
     """Con manifiesto completo Y verificado por fuente, SUCCESS es legítimo."""
     evidencia = EvidenciaDeBuild(
-        return_code=0, log_atribuible=True, artefactos_nif=2, artefactos_tri=1, preset_efectivo_verificado=True
+        return_code=0,
+        log_atribuible=True,
+        artefactos_nif=2,
+        artefactos_tri=1,
+        rutas_nif=frozenset({"a.nif", "b.nif"}),
+        preset_efectivo_verificado=True,
     )
     veredicto = evaluar_veredicto(
         evidencia,
-        ManifiestoArtefactos(nif_requeridos=2, tri_requeridos=1, verificado=True, procedencia="fixture:test"),
+        ManifiestoArtefactos(
+            nif_requeridos=2,
+            tri_requeridos=1,
+            nif_rutas=frozenset({"a.nif", "b.nif"}),
+            verificado=True,
+            procedencia="fixture:test",
+        ),
     )
     assert veredicto.estado == "SUCCESS"
 
@@ -363,7 +374,10 @@ def test_veredicto_conflicto_sin_ganador_es_failure() -> None:
         return_code=0, log_atribuible=True, log_contiene_conflicto_sin_ganador=True, artefactos_nif=1
     )
     veredicto = evaluar_veredicto(
-        evidencia, ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture:test")
+        evidencia,
+        ManifiestoArtefactos(
+            nif_requeridos=1, nif_rutas=frozenset({"a.nif"}), verificado=True, procedencia="fixture:test"
+        ),
     )
     assert veredicto.estado == "FAILURE"
 
@@ -379,7 +393,10 @@ def test_veredicto_conflicto_verificable_es_evidence_incomplete() -> None:
         return_code=0, log_atribuible=True, log_contiene_conflicto_verificable=True, artefactos_nif=1
     )
     veredicto = evaluar_veredicto(
-        evidencia, ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture:test")
+        evidencia,
+        ManifiestoArtefactos(
+            nif_requeridos=1, nif_rutas=frozenset({"a.nif"}), verificado=True, procedencia="fixture:test"
+        ),
     )
     assert veredicto.estado == "EVIDENCE_INCOMPLETE"
     assert "verific" in veredicto.razon.lower() or "selección" in veredicto.razon.lower()
@@ -409,15 +426,14 @@ def test_manifiesto_verificado_con_requisitos_negativos_se_rechaza() -> None:
         ManifiestoArtefactos(nif_requeridos=-1, procedencia="catálogo:v3")
 
 
-def test_manifiesto_verificado_con_un_tri_y_procedencia_certificado() -> None:
-    """Caso feliz coherente: 1 .tri requerido + verificado + procedencia."""
-    evidencia = EvidenciaDeBuild(
-        return_code=0, log_atribuible=True, artefactos_nif=0, artefactos_tri=1, preset_efectivo_verificado=True
-    )
-    veredicto = evaluar_veredicto(
-        evidencia, ManifiestoArtefactos(tri_requeridos=1, verificado=True, procedencia="catálogo:v3")
-    )
-    assert veredicto.estado == "SUCCESS"
+def test_manifiesto_verificado_de_solo_tri_ya_no_certifica() -> None:
+    """PR 3b-1 (D-B): un manifiesto verificado declara las rutas ``.nif`` exactas.
+
+    Antes un ``.tri`` requerido + procedencia certificaba; ningún ``.tri`` es requisito mientras
+    ninguna pieza prediga morfos, así que un manifiesto de solo ``.tri`` no certifica nada.
+    """
+    with pytest.raises(HeadlessContractError, match="rutas"):
+        ManifiestoArtefactos(tri_requeridos=1, verificado=True, procedencia="catálogo:v3")
 
 
 def test_manifiesto_verificado_no_oculta_insuficiencia_de_cobertura() -> None:
@@ -425,7 +441,13 @@ def test_manifiesto_verificado_no_oculta_insuficiencia_de_cobertura() -> None:
     evidencia = EvidenciaDeBuild(return_code=0, log_atribuible=True, artefactos_nif=1, artefactos_tri=0)
     veredicto = evaluar_veredicto(
         evidencia,
-        ManifiestoArtefactos(nif_requeridos=2, tri_requeridos=0, verificado=True, procedencia="catálogo:v3"),
+        ManifiestoArtefactos(
+            nif_requeridos=2,
+            tri_requeridos=0,
+            nif_rutas=frozenset({"a.nif", "b.nif"}),
+            verificado=True,
+            procedencia="catálogo:v3",
+        ),
     )
     assert veredicto.estado == "FAILURE"
 
