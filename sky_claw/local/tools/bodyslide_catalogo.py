@@ -368,7 +368,9 @@ def _exigir_ruta_relativa(path: str, ruta_virtual: str, nombre: str) -> str:
             "SALIDA_INVALIDA", f"{ruta_virtual}: el outfit {nombre!r} declara una salida absoluta: {path!r}"
         )
     partes = normalizada.rstrip("/").split("/")
-    if any(p in ("", ".", "..") for p in partes):
+    # Windows descarta el punto o el espacio final de una carpeta («armor.» es «armor»): dos
+    # grafías del mismo destino escaparían a la detección de choques, así que se rechazan.
+    if any(p in ("", ".", "..") or p.endswith((".", " ")) for p in partes):
         raise CatalogoError(
             "SALIDA_INVALIDA", f"{ruta_virtual}: el outfit {nombre!r} declara una salida inválida: {path!r}"
         )

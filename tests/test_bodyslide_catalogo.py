@@ -251,6 +251,12 @@ def test_un_outfit_del_grupo_sin_salida_declarada_falla_cerrado(
         ("/meshes/a", "a"),
         ("meshes/a", "..\\b"),
         ("meshes/a", "sub/b"),
+        # Windows descarta el punto o el espacio final de cada carpeta: «armor.» y «armor » son
+        # «armor», y el choque con otro outfit quedaría invisible para el catálogo.
+        ("meshes/armor.", "a"),
+        ("meshes/armor./x", "a"),
+        ("meshes/armor /x", "a"),
+        ("meshes\\armor.\\x", "a"),
     ],
 )
 def test_una_salida_que_escapa_del_destino_falla_cerrado(instancia: Instancia, path: str, archivo: str) -> None:
