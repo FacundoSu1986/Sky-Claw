@@ -26,7 +26,6 @@ conservador y borra lo propio.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import json
 import logging
@@ -390,9 +389,23 @@ def _compensar(creados: list[tuple[pathlib.Path, str]], run_id: str) -> None:
         if actual.run_id != run_id:
             logger.warning("Compensación: %s es de otra corrida, no se toca.", ruta)
             continue
-        with contextlib.suppress(OSError):
+        try:
             ruta.unlink()
-            logger.info("Compensación: se retiró el marcador propio de %s.", resource_id)
+        except OSError as exc:
+            # Se conserva (conservador), pero queda identificado: sin este aviso el
+            # operador no distingue el marcador de una adquisición FALLIDA del de
+            # un ritual real que no cerró.
+            logger.warning(
+                "Compensación: no se pudo retirar el marcador propio de %s (%s): %s. Pertenece a la "
+                "adquisición fallida run_id=%s (sin spawn); retirarlo a mano tras verificar que no "
+                "haya ritual en curso.",
+                resource_id,
+                ruta,
+                exc,
+                run_id,
+            )
+            continue
+        logger.info("Compensación: se retiró el marcador propio de %s.", resource_id)
 
 
 def bloqueo_por_fence_scope(raiz_estado: pathlib.Path, scope: FenceScope) -> str | None:

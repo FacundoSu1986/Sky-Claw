@@ -484,3 +484,30 @@ def test_primitiva_enlace_colgante_es_bloqueo_sin_crear_symlink(
     with pytest.raises(FenceCorruptoError, match="es un enlace"):
         leer_fence(ruta)
     assert bloqueo_por_fence_scope(tmp_path / "estado", scope) is not None
+
+
+def test_compensacion_fallida_conserva_el_marcador_y_lo_identifica(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Si el unlink de la compensación falla, el marcador se conserva y el log nombra la adquisición fallida."""
+    import logging
+
+    from sky_claw.local.tools import grass_cache_fence
+
+    scope = _scope(tmp_path)
+    creados: list[tuple[pathlib.Path, str]] = []
+    assert _adquirir(tmp_path, scope, run_id="run-fallida").ok
+    for recurso, _ in scope.recursos():
+        creados.append((ruta_de_recurso(tmp_path / "estado", recurso), recurso))
+
+    def _falla(self: pathlib.Path, missing_ok: bool = False) -> None:
+        raise OSError(32, "en uso por otro proceso")
+
+    monkeypatch.setattr(pathlib.Path, "unlink", _falla)
+    with caplog.at_level(logging.WARNING, logger=grass_cache_fence.__name__):
+        grass_cache_fence._compensar(creados, "run-fallida")
+
+    assert all(ruta.exists() for ruta, _ in creados)
+    avisos = [r.getMessage() for r in caplog.records if "Compensación: no se pudo retirar" in r.getMessage()]
+    assert len(avisos) == len(creados)
+    assert all("run_id=run-fallida" in aviso for aviso in avisos)
