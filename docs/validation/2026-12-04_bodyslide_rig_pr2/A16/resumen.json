@@ -1,0 +1,274 @@
+{
+  "a16_daemon_rc": 15,
+  "a16_resultado": null,
+  "recovery": {
+    "accion": "publicacion",
+    "omitido_por_lock": false,
+    "informes": [
+      {
+        "journal": "publicacion-ba2aa455d5d82fb27dfc6eeacd1f11e2.json",
+        "veredicto": "RESTAURADO",
+        "detalle": "backup restaurado"
+      }
+    ]
+  },
+  "mod_output_igual_previo": true,
+  "mod_output_archivos_previos": 41,
+  "scenario_config_sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+  "p0fix": {
+    "daemon_rc": 0,
+    "resultado": {
+      "variante": "service-pubfixture",
+      "estado": "PUBLISHED",
+      "success": true,
+      "message": "",
+      "duracion_s": 5.953,
+      "payload": {
+        "success": true,
+        "message": "",
+        "return_code": 0,
+        "stdout": "",
+        "stderr": "",
+        "duration_seconds": 4.936999999999898,
+        "published_shadowed": []
+      }
+    },
+    "snapshot_escenario": {
+      "archivos": [
+        [
+          "BodySlide.exe",
+          6144,
+          "8a50dc1da5835d1a1b447b4b49522cb05283f7b2e48f67cef728ad86471fa712"
+        ],
+        [
+          "Config.xml",
+          6029,
+          "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15"
+        ],
+        [
+          "Log_BS.txt",
+          164,
+          "5f16cf18164b13e6ec7958df1f1584872ff909a6a1626bd445948524a17f6ca8"
+        ],
+        [
+          "standin.log",
+          267,
+          "2639188669da64247eea365ff3b0b4680c16b34ff73e4fc374e35ff74ec50e21"
+        ]
+      ],
+      "hash_arbol": "9f3124cb4ab113f6e45e7a4f5dca43d95713fa93816465336c2e04e58c189fdc"
+    },
+    "mod_output": {
+      "existe": true,
+      "archivos": 41,
+      "hash_arbol": "9094d2bc2294534c6943f6e1187241f0203f6ff4223fc5d524dfb643f6b85421",
+      "lista": [
+        [
+          ".skyclaw/bodyslide_ownership.json",
+          4638,
+          "657e92f7bb69824ae716d5ad91676139dc7bff79663daf7fb17c70e5c66a2600"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_00.nif",
+          1048584,
+          "f73bfb44c461fc11b64226f80695d977e770eaac14d9010e0c779962a8b7b819"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_01.nif",
+          1048584,
+          "89e46465e063f3b4052267c95ed915b0e1454d3c9e33951d80309559daec12d0"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_02.nif",
+          1048584,
+          "0cfcff9cb5c5b53dd5d392a30f771b5c09048d0228540aaea665dddb4413bdae"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_03.nif",
+          1048584,
+          "a1077fc5d2a84952a00db288f53aaba6412bb9e421a296a41f5ef4746c8f666a"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_04.nif",
+          1048584,
+          "92b3e373eb5bf1484f93813c6914d84ba89e0d243d23cb20bd668a1ad22ce454"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_05.nif",
+          1048584,
+          "1e81e620d3fb450caad04cf6d066bc78a392172985f2d1537138266d76bbc638"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_06.nif",
+          1048584,
+          "88b7ff177af638c6cf1042f9692eef6b89263c556f1b161a4750b6098345b350"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_07.nif",
+          1048584,
+          "7956e5786666ca2260d872737b946c25ce7d47c7b7d1d25fed6d8af06e17b030"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_08.nif",
+          1048584,
+          "4207dffc1127abe2df716a1298a1b1694c1ffd99a25c4b6c0fcc63ed80d39c25"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_09.nif",
+          1048584,
+          "087e206a4d2e046aa1fb19a4b676f69c22f66d6bf8bd48750324567701305c0f"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_10.nif",
+          1048584,
+          "dafd1f176be10c11b003a87ca4a6fc054c2b271870fbb63cce2b034e8c324740"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_11.nif",
+          1048584,
+          "4f7ad2e16cd9b154b19d2e17c1f0c106afea432b0db8bcab33ad5a1ab8e0af95"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_12.nif",
+          1048584,
+          "fbfc11deceb35b96dfdadb747fc109e7f6e151c345e1283bcb4fdcbb9c5e5dcc"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_13.nif",
+          1048584,
+          "7fea65c46c0967279c9f4c254de01c4aa595ea9f7aee4368c18d7d220a411aac"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_14.nif",
+          1048584,
+          "071a4252c2ebb1b1a7092c01994164b80487b85cbf2ab52ff967fed0065a29e3"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_15.nif",
+          1048584,
+          "e9444d56c084c97f72d748551640ae9a48cdd1140e2b388c21e40bc147aa43e1"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_16.nif",
+          1048584,
+          "3db9e3749c7042ef5caecb57feb39b51ade910c1fe1e11194fdf9eaf3356403e"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_17.nif",
+          1048584,
+          "1fe5491c3b6689b0788e996ef036cb1c24306e3d1b554dbcc40a6af634dd86a4"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_18.nif",
+          1048584,
+          "e264090f4771936c0cb5c96eae4417bb9fdc1bc73033d995d8d2f769ba7d9fca"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_19.nif",
+          1048584,
+          "8fd9253310d7915559bcf868da401186e22b6e5b4f98ae0c910382f7999f1964"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_20.nif",
+          1048584,
+          "def116ef15302acd4c82590965fee5d0741a4a6f43840b9a26c129c08c99d066"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_21.nif",
+          1048584,
+          "75a98eb32401da7c20ce7eaba58b75b2401a0641540e75ada983860c72d4eca0"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_22.nif",
+          1048584,
+          "76ba15d04031352a35bfe918afaa94138fd64cd4c70a55b9e4903ee9fa5d8504"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_23.nif",
+          1048584,
+          "c75a6fa587edafb7fecf7569988cfd6f01c0672b2ebdd96dad9c111832d7fb63"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_24.nif",
+          1048584,
+          "65906756465fcdeb8e7a0a6bc4037996d8616670f1f0c406ad58039314606128"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_25.nif",
+          1048584,
+          "9a5a31c8a249151b797c9dc113717bf45187ecbf52d49e99264e1c041a9d6a11"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_26.nif",
+          1048584,
+          "3b54717512df9746dceab45b7b498b03605787811a4541e518abcd41f72e7b56"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_27.nif",
+          1048584,
+          "38b148b863453dddbf82eb0c0cd50bb2b46efa11f6f5e7136e3c3ce8665fea79"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_28.nif",
+          1048584,
+          "16a0070ecf1362a0e1db5b400ed0ce55fcd06cce59b07a5064c55a765cf0d374"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_29.nif",
+          1048584,
+          "07d2dec2debd72d59d64a9d288e0d32f9e7f5acbc3279a50de1bbb11d8d99645"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_30.nif",
+          1048584,
+          "ce804de7b864027c97aac8c511e2bf3fb1647319154a7cb21b123dcc88433551"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_31.nif",
+          1048584,
+          "1e2bbcbcdbb2ed542adb97d6f379d78262ed6d47c3a3bba2f1dfa5b979bcaf16"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_32.nif",
+          1048584,
+          "c826b358b1d90f9c04cdd7c1ac64b09576668d9644b8cd167e166faf001b8ec4"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_33.nif",
+          1048584,
+          "b2fc50f5e2b2f0301435e4d9a47e77fe7f4e10077c5c1b3de02240a58bf1b3ea"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_34.nif",
+          1048584,
+          "1457ed04e50856e96494da7a805877f6e9eca5d58ca05dcc948f2695ad9fbd55"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_35.nif",
+          1048584,
+          "671ef20e54cfd2c2f3a5b2934787b1909745ccd7c9df0a7901cab6bb6b082410"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_36.nif",
+          1048584,
+          "3050d83b68c56085d04b449d6e135b0dd7a89f2d78ef215ddfccc6581879e5b9"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_37.nif",
+          1048584,
+          "61052ce582da2c5e0012b87cdcacf597f1bbc138d9bfe9f8dd41f238a6b2d3a5"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_38.nif",
+          1048584,
+          "3ddb300f6db891f7daf352b512586633518543a17ddf8fb95b077f7af68de193"
+        ],
+        [
+          "meshes/pr2_fixture/fixture_39.nif",
+          1048584,
+          "0bc7a80de104c2c816050d755916fefe668d2f147ef5ef3a69008697c0d9d01f"
+        ]
+      ]
+    }
+  }
+}

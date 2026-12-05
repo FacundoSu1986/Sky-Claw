@@ -1,0 +1,25 @@
+{
+  "modo": "backup",
+  "daemon_pid": 22540,
+  "detectado": true,
+  "eventos": [
+    {
+      "t": 5.343,
+      "evento": "move_aside_detectado",
+      "run": "3100b5e06a24015ae5a75d8c9c42821f",
+      "backup_hijo": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\backups\\3100b5e06a24015ae5a75d8c9c42821f\\Sky-Claw BodySlide Output",
+      "mod_movido": true
+    },
+    {
+      "t": 5.342999999999847,
+      "evento": "daemon_terminado",
+      "motivo": "backup del mod apartado (antes del rename)",
+      "pid": 22540
+    },
+    {
+      "t": 5.343,
+      "evento": "fin_watcher",
+      "detectado": true
+    }
+  ]
+}
