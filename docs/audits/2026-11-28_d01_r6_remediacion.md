@@ -599,6 +599,81 @@ coinciden con los de R7.5.8.
   de sistema de archivos no explica H2. `fsutil` (volumeinfo, 8dot3name) necesita elevación:
   `NO_VERIFICADO`.
 
+### R7.5.13 Forense F0 de las raíces legadas (R1–R4) — conciliado contra el código
+
+Con autorización expresa del propietario (2026-12-05), el agente de la PC copió en solo lectura las
+cuatro raíces vedadas a `G:\SkyClaw_R0_Rig_G\d01_lab\forense\` y analizó solo la copia. Partió de
+`c7bb4fde` (#1085). El informe queda en la máquina del operador (`INFORME_D01_F0.md`, SHA-256
+`e8413d73…0546` en `manifiestos\_hashes_manifiestos.txt`).
+
+**Integridad (VERIFICADO_POR_EJECUCIÓN).** Los manifiestos SHA-256 PRE, POST, de la copia sellada
+y de un re-hash de cierre tomado después de todo el análisis son idénticos en las cuatro raíces:
+contenido, tamaño y mtime, también de los directorios. Sobre los originales no se abrió SQLite,
+`DisableLastAccess` está activo, hay 0 reparse points y no había procesos ni handles abiertos.
+
+**Inventario (VERIFICADO_POR_EJECUCIÓN, sobre la copia de trabajo):**
+
+| Raíz | Estado | Contenido |
+|---|---|---|
+| R1 `E:\Skyclaw_Main_Sync\.skyclaw_backups` | `OK`/`OK` | 3 TX `loot_sort`, todas `rolled_back`; 12 snapshots del `rollback_plan` ausentes (no existe `snapshots\`) |
+| R2 `E:\.skyclaw_backups` | `PENDIENTE` (1) | TX DynDOLOD del 2026-11-20 |
+| R3 `E:\SkyClaw_R0_Rig\work` | `PENDIENTE` en 2 raíces anidadas (4 y 6) | TX DynDOLOD, handoff `awaiting_deployment`, receipt `unresolved` |
+| R4 `E:\SkyClaw_R0_Rig\work_noascii` | `PENDIENTE` (2) | TX DynDOLOD de la serie no-ASCII |
+
+`integrity_check` da `ok` en las 10 bases. Hay 0 leases. Todo `target_path` y `files_touched` de
+R2–R4 cae bajo `E:\SkyClaw_R0_Rig`, el rig de laboratorio.
+
+**Conciliación con el código (CLAIM → EXTRACT → DOUBT → RECONCILE):**
+
+1. *«Entries con `rolled_back=0` y TX `rolled_back` es una anomalía»* → **descartado**
+   (VERIFICADO_LEYENDO_CÓDIGO). LOOT restaura con `SnapshotTransactionLock` y cierra con
+   `mark_transaction_rolled_back` (`journal.py`), que solo actualiza `transactions`. El
+   `rolled_back=1` por entry es del camino `undo`/`execute_rollback`, que LOOT no usa. Es el
+   estado normal.
+2. *«Una TX `loot_sort` en `rolled_back` no prueba nada sobre el perfil real»* → **depende del
+   código que corrió**. Desde `7320127` (#1016, 2026-11-24), `_cerrar_journal_tras_fallo` marca
+   `rolled_back` solo si `tx.rollback_completed`, es decir, si se restauraron **todos** los
+   snapshots. Cada restore usa `verify_checksum=True` contra el sidecar `.meta.json` y, si falla,
+   vuelve al backup. Hay una sola excepción, la falla al persistir el manifiesto, y es anterior a
+   que LOOT corra. Antes de `7320127` la marca era incondicional. Entonces, si el código del
+   29-nov contiene `7320127`, el contenido de `plugins.txt`/`loadorder.txt` del host volvió
+   byte a byte al estado previo. Además, `copy2` preserva el mtime: cuadra con las fechas de
+   octubre y noviembre del perfil real. **Qué SHA corrió es NO_VERIFICADO.**
+3. *Por qué aparece el perfil real del host en `files_touched`* → es la clase F-04
+   (`docs/operations/loot_smoke_rig.md`: «LOOT ordenaba el Skyrim del host»). #1054 la cerró el
+   2026-11-30 en el camino brokered con `solo_perfil=True`. Las 3 TX del 29-nov, con fixtures
+   `dbg_*` creados 1–2 s antes de cada una, son corridas de depuración anteriores a ese fix
+   (REPORTADO_SIN_VERIFICAR hasta F0b).
+4. *«`locks.db` escrita por SQLite 3.50.4 prueba una escritura ajena y una recuperación WAL»* →
+   **rebajado**. La cabecera (offset 96) se midió (VERIFICADO), pero solo registra la biblioteca
+   que escribió la página 1 por última vez. La base es de junio (contador 2, 3 páginas) y otro
+   intérprete del operador alcanza para explicarlo. Sin frames de WAL ni log, la «recuperación WAL
+   ajena» queda **NO_VERIFICADO** y no tiene fuente: el paquete F0 no la menciona.
+5. *Quién borró `snapshots\` a las 11:50:43* → **NO_VERIFICADO**. Tiene que ser algo que borre la
+   carpeta entera, no una fecha. Las tres rutas del `FileSnapshotManager` borran por fecha, y hoy
+   respetan la ventana de REV-03. El teardown del arnés de depuración es compatible.
+
+**🟡 Residual, diferido (no se corrige en este PR).** El camino no-brokered de LOOT
+(`_ensure_load_order_resolver`) sigue incluyendo `%LOCALAPPDATA%` por diseño: con `--game-path`,
+LOOT escribe ahí. Bajo `SKYCLAW_ISOLATED=1` esa ruta **no** se redirige, así que un arnés aislado
+que no redirija `LOCALAPPDATA` snapshotea y restaura el perfil real. Hoy lo protege solo la
+disciplina del rig (F0 sí la redirigió). Según la propiedad de §Perfil aislado (*el aislamiento
+solo protege si TODOS los accesos participan*), es un acceso al host fuera del censo de
+`tests/test_aislamiento_perfil.py`. Queda para decisión del propietario.
+
+**Adjudicación propuesta (no aplicada; decide el propietario):**
+
+- **R1 → INDETERMINADO, cerrable con F0b.** Pasa a DESCARTAR, con el sello de G: como
+  preservación, si se demuestran dos cosas: (a) que el SHA que corrió las TX 1–3 tiene a
+  `7320127` como ancestro; (b) que no hay `ROLLBACK FAILED` ni «queda PENDIENTE» para esas TX en la
+  evidencia de la corrida. Si (a) falla, el impacto sobre el perfil real sigue desconocido y hace
+  falta un respaldo previo del propietario.
+- **R2, R3 y R4 → PRESERVAR** (sello en G:) y **excluir del cutover productivo**: sus `PENDIENTE`
+  solo nombran artefactos del rig de laboratorio. El protocolo §2 prohíbe convertirlos a
+  `rolled_back` por antigüedad, y no se tocan.
+
+Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HOLD_PENDING_D01`.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
@@ -607,7 +682,8 @@ coinciden con los de R7.5.8.
   volúmenes son NTFS con clúster de 4 KiB, y falta `fsutil` en una consola elevada.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
 - **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
-  explícita del cutover (protocolo §1.5).
+  explícita del cutover (protocolo §1.5). El forense F0 (§R7.5.13) la reduce a una sola pregunta:
+  qué SHA corrió las 3 TX `loot_sort` (F0b).
 - El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) se cerró en
   §R7.5.11; REV-03 se cerró en §R7.5.10.
 
