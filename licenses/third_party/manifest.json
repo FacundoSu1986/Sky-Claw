@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "47db9932a2963a9800aa257b83ea77b6a23aebba0ea375ba51535c1bc60c0620",
-      "bytes": 12951,
+      "sha256": "260cc7509f44216bc862203c3f8439c8f9ecf0d133d2030f6a2203de887b4d3a",
+      "bytes": 23985,
       "referenced_by": [
         "root_notice"
       ]
@@ -312,7 +312,8 @@
         "googleapis-common-protos==1.75.0",
         "propcache==0.4.1",
         "python-multipart==0.0.32",
-        "yarl==1.25.1"
+        "yarl==1.25.1",
+        "js:mermaid"
       ]
     },
     {
@@ -891,6 +892,150 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_ag_grid_community_34.2.0_LICENSE_1cb5ddc0b89c.txt",
+      "sha256": "1cb5ddc0b89c5bf0c5ccdf3a387edc4a1408c922968d633c719265c8ccdd354b",
+      "bytes": 1077,
+      "referenced_by": [
+        "js:ag-grid-community"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_babel_runtime_7.28.4_LICENSE_117da2af0d4c.txt",
+      "sha256": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76",
+      "bytes": 1106,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_claygl_1.3.0_LICENSE_c8fa058cba98.txt",
+      "sha256": "c8fa058cba98f7f288b5d8fa4116f441d6dacb25b96da859e518c973fff41d0c",
+      "bytes": 1289,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_6.0.2_LICENSE_05c6130cda97.txt",
+      "sha256": "05c6130cda97e7600ca91427a41e8a065efcf82365fc0293e7de80faec494c07",
+      "bytes": 1118,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-go_LICENSE_8ac9cfc9c82c.txt",
+      "sha256": "8ac9cfc9c82c397298c2139028d2474d8e0470f2092a97edddccf353bc5d4d36",
+      "bytes": 1113,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-liquid_LICENSE_eef03b313cff.txt",
+      "sha256": "eef03b313cffb45dc43cc7f0c99dcb3b3f48dc39b4ea659c4a13fdcefbab7213",
+      "bytes": 1118,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_crelt_LICENSE_23852ebf6aef.txt",
+      "sha256": "23852ebf6aef7fadffc92514b3c5df163a8651f2c3ed0dbb494cb49d93bd5de5",
+      "bytes": 1089,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_lezer_common_LICENSE_568902fb66ea.txt",
+      "sha256": "568902fb66eaf1f11750e966b33fd7b5d7c618e65af09f35ef843635bcf5f1ba",
+      "bytes": 1113,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_lezer_cpp_LICENSE_54bd812a6d33.txt",
+      "sha256": "54bd812a6d334e0c438b78a43cea74b67e882739fd3450115ddc7c52be5706c1",
+      "bytes": 1113,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_lezer_json_LICENSE_7e744ae18ef8.txt",
+      "sha256": "7e744ae18ef84389d576469a5781172b0d50b7981111109f6da7cbc6b4188288",
+      "bytes": 1150,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_lezer_yaml_LICENSE_8cb910abd2a5.txt",
+      "sha256": "8cb910abd2a5463466b7c31958b39d6787ebf9e9f299598266b814bc90dd076b",
+      "bytes": 1106,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_marijn_find-cluster-break_LICENSE_9360b00fdd09.txt",
+      "sha256": "9360b00fdd091f05c783b568bdd46c679c41b72415599252de98949462ea1acb",
+      "bytes": 1102,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_style-mod_LICENSE_cb4474e26547.txt",
+      "sha256": "cb4474e26547397169061d3586c00022cda5330a1b64fa13e872319f3b63aff1",
+      "bytes": 1100,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_w3c-keyname_LICENSE_869c30f368eb.txt",
+      "sha256": "869c30f368eb08735e779027b9f4bc9fea2f39624351856aebe42741f0bc0884",
+      "bytes": 1100,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_634293835b43.txt",
+      "sha256": "634293835b43a6dd2094fa39182a3d9a6b9ca43b7fdb9ac354e8037af2a3093a",
+      "bytes": 11990,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt",
+      "sha256": "e1211892da0b0e0585b7aebe8f98c1274fba15bafe47fa1f4ee8a7a502c06304",
+      "bytes": 1475,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_dc0d9176413c.txt",
+      "sha256": "dc0d9176413c3d96d0ac40b39b1dbb11e3043b7b010be560f5dfe66bd3774ae1",
+      "bytes": 168,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
+      "sha256": "55ea01207028f76d844678511f29fc800f8a1e67a8a0fe80470128677847ad32",
+      "bytes": 1510,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_immutable_LICENSE_7909331e4685.txt",
       "sha256": "7909331e4685b02bf402cf0526e0f3cb381075b7daa7c76b2c3173024615540c",
       "bytes": 1177,
@@ -915,11 +1060,539 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_maplibre_gl_4.7.1_LICENSE_ee5fc05a0677.txt",
+      "sha256": "ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2",
+      "bytes": 5984,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
+      "sha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
+      "bytes": 1089,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_acorn_LICENSE_76a876cf886f.txt",
+      "sha256": "76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7",
+      "bytes": 1099,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_antfu_install-pkg_LICENSE_67cd5e903c1f.txt",
+      "sha256": "67cd5e903c1f908edfa27c25606fa806ce629d9a8ddb7d83019d9fd1f83f7fde",
+      "bytes": 1094,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_braintree_sanitize-url_LICENSE_0984740e0c3d.txt",
+      "sha256": "0984740e0c3d725c8044dec7edcefe1dbce180ef5a7bc710c251e19607000158",
+      "bytes": 1066,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_commander_LICENSE_04512a63dce4.txt",
+      "sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b",
+      "bytes": 1098,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_confbox_LICENSE_2b2bbe424458.txt",
+      "sha256": "2b2bbe4244586c068b33c4aba13f06cda14d66b076e474141d92c4a4f5910992",
+      "bytes": 7374,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_cose-base_LICENSE_5fb3cf4a14c3.txt",
+      "sha256": "5fb3cf4a14c3c5af6e473a192df8bca10c77754e3a0c6492c79fb92a76a5478a",
+      "bytes": 1081,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_cytoscape-cose-bilkent_LICENSE_440fc58a56a1.txt",
+      "sha256": "440fc58a56a12814e417d2b341da89b050da052dc75bdb235607d37ec5fe74ef",
+      "bytes": 1084,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_cytoscape-fcose_LICENSE_2837634f4039.txt",
+      "sha256": "2837634f403949215760fcdd2fa1ed0c64875d02099ecc8318c704b852f1421d",
+      "bytes": 1079,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_cytoscape_LICENSE_e4b62495baca.txt",
+      "sha256": "e4b62495bacaefaf330f38f226e20d1d60d658d444998ba7406a191f96a2e701",
+      "bytes": 1082,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-array_LICENSE_0747bebeb06b.txt",
+      "sha256": "0747bebeb06b10954913149be9b9a8bdf6fad3e6fdcbd9f9524e7a94c13d2cea",
+      "bytes": 1475,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-axis_LICENSE_e008c5e25a6b.txt",
+      "sha256": "e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-color_LICENSE_faa682e3e430.txt",
+      "sha256": "faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-contour_LICENSE_e51cba0e4fa1.txt",
+      "sha256": "e51cba0e4fa1d8c078e15319868f2b90188f413f9ce9dac1043b62db32901e93",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-delaunay_LICENSE_582c3022bd01.txt",
+      "sha256": "582c3022bd01942336095f92b58a90b1be624dc547d987555c6c956512dd24c1",
+      "bytes": 757,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-dsv_LICENSE_7842a8201262.txt",
+      "sha256": "7842a82012622e5a37bfe4f6c1b67cd3bae6350716b5bf87f36cea0bdc1319dc",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-ease_LICENSE_b989d9085148.txt",
+      "sha256": "b989d9085148d21ff64a75e14462aefa06b2589a55553b07b1460c70081c7d08",
+      "bytes": 1504,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-fetch_LICENSE_ffdc17dc9040.txt",
+      "sha256": "ffdc17dc9040006bddeb891c95bfbb492e86d6bc64a4a4233666febab1be35e0",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-format_LICENSE_2a6d2d5f32ba.txt",
+      "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-geo_LICENSE_3e3edc1224ee.txt",
+      "sha256": "3e3edc1224eec9c39cd26491a21304a62883c1e5b6a65c5283ccc7a6cc94baee",
+      "bytes": 1857,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_a09b0d6d76e7.txt",
+      "sha256": "a09b0d6d76e768fca2085fad05743ee81ddd11946bcda160a3cf5e1081a479aa",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_b8265327ab67.txt",
+      "sha256": "b8265327ab678f554800e71188b1cc6b1ff57522e292d2b1c0be66f27cf328b6",
+      "bytes": 1475,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-sankey_LICENSE_2bf785e778d6.txt",
+      "sha256": "2bf785e778d67a4f5266cffcd4f2cc5bb98cde73791666e7efeb8002ba32dfa5",
+      "bytes": 1471,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-scale-chromatic_LICENSE_0986d9394490.txt",
+      "sha256": "0986d93944902cca9af86824b6a641b4b7c2d10602fc510c433a8bcd443919fe",
+      "bytes": 1423,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-shape_LICENSE_7eea8533ea92.txt",
+      "sha256": "7eea8533ea92bd8c32a901e89ecb0305890905bb12711449565ddff96891146d",
+      "bytes": 1475,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3_LICENSE_3e6849627f74.txt",
+      "sha256": "3e6849627f74ff73c257a3ae1efb574015d94fc1035c05ec3c15805165efcbc4",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_dagre-d3-es_LICENSE_d01eb84ccce4.txt",
+      "sha256": "d01eb84ccce437dbf5fd40853bceea0f287930920acea066597a4a25ead63858",
+      "bytes": 1328,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_dayjs_LICENSE_5faab7526d05.txt",
+      "sha256": "5faab7526d055651be3aab769d58897be6bd91f3d39d137f25f12dba1b31d5dc",
+      "bytes": 1072,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_delaunator_LICENSE_0b348fff5638.txt",
+      "sha256": "0b348fff56384b43dbb37593906904e56d0f9deb51eae590d4dc6d427fbf1808",
+      "bytes": 738,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_dompurify_LICENSE_1b02e03c3fb4.txt",
+      "sha256": "1b02e03c3fb4f87d476c128f0eb9def1f5a1709d28b180465228bd41574623b7",
+      "bytes": 27729,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_LICENSE_ed68888a2a28.txt",
+      "sha256": "ed68888a2a28f32a05e88f24d4d4ee75075a1bda2b6372a1f2e00fa0576a5524",
+      "bytes": 1424,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_hachure-fill_LICENSE_5e807b516a9b.txt",
+      "sha256": "5e807b516a9be9229ed459880bf353a336e2d947867247290680d437017be391",
+      "bytes": 1068,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_iconify_types_LICENSE_045ce74712fc.txt",
+      "sha256": "045ce74712fc613fdd74d1c55f5140a08d623836ff2aca44132b38d68fbc67ad",
+      "bytes": 1096,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_iconify_utils_LICENSE_a86793ac0231.txt",
+      "sha256": "a86793ac023162ce98b91899601c15f6712f44943163c4f92a0a4bf89152b3bf",
+      "bytes": 1083,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_iconv-lite_LICENSE_ac779f7314c7.txt",
+      "sha256": "ac779f7314c74f232ef847ea86e714abe25cf6eeb5cc97b69451b74e2af6492d",
+      "bytes": 1064,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_internmap_LICENSE_9ea8903938da.txt",
+      "sha256": "9ea8903938dab5f12c4572d60725069bec2d1b0dc3bcc210b09bae946a5ebb1f",
+      "bytes": 726,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_katex_LICENSE_766ccc1f306c.txt",
+      "sha256": "766ccc1f306c885aa45542a9846bbd0a505b27a0374f146778171c2254ce18e3",
+      "bytes": 1107,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_khroma_LICENSE_66b333b0f667.txt",
+      "sha256": "66b333b0f66759a0b710459e03f7029abe17f4358114a128d2c972e642961b49",
+      "bytes": 1105,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_layout-base_LICENSE_eabb762d8a95.txt",
+      "sha256": "eabb762d8a95109a39c9be3247325529a5239a7aca327d909c3ccdc41f3a06bf",
+      "bytes": 1069,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_lodash-es_LICENSE_f71e8ed126b4.txt",
+      "sha256": "f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc",
+      "bytes": 1952,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_marked_LICENSE_8e3a3f82f59a.txt",
+      "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c",
+      "bytes": 2942,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_mermaid-js_parser_LICENSE_d374061c40bf.txt",
+      "sha256": "d374061c40bfb6f99c5033290caefda97a9b3e7e477e5ee02f487143ef2177e8",
+      "bytes": 1077,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_mlly_LICENSE_46231df5a773.txt",
+      "sha256": "46231df5a7733c3f52f11b71f3df61813007745b62b09031acfb45fb42d75082",
+      "bytes": 1078,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_package-manager-detector_LICENSE_05c365176db3.txt",
+      "sha256": "05c365176db3cc00e951c44b921c809c75b8e99d2d724f7daf00381e26fb0850",
+      "bytes": 1102,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_path-data-parser_LICENSE_e9754a00aebd.txt",
+      "sha256": "e9754a00aebde654e80f40bcf41dab667d6a41dfbbd2912bcf14fb07d468bf71",
+      "bytes": 1068,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_pathe_LICENSE_52e925768511.txt",
+      "sha256": "52e92576851154bad7737e90cc72818936f43665cb0e3f7428ed8edc8cc5709b",
+      "bytes": 3355,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_pkg-types_LICENSE_cb00dc7c3580.txt",
+      "sha256": "cb00dc7c358014d300dba2462e57d3f477299c169c7ab14d8fe5e347eca44f48",
+      "bytes": 2267,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_points-on-path_LICENSE_b6fc1f7f1d96.txt",
+      "sha256": "b6fc1f7f1d96a48bc97176f3dcef959e364c5c17ba44167511de421500a86c6c",
+      "bytes": 1062,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_robust-predicates_LICENSE_88d9b4eb6057.txt",
+      "sha256": "88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd",
+      "bytes": 1210,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_roughjs_LICENSE_dca9a3922726.txt",
+      "sha256": "dca9a392272606ac748ac0976a2a1133f14eef841c27beaa51a844d53c56a09d",
+      "bytes": 1068,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_rw_LICENSE_e273680c43c2.txt",
+      "sha256": "e273680c43c2ab5bb3b50af28de6a08000b333396834db7bf6129cd6f130c9cd",
+      "bytes": 1429,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_safer-buffer_LICENSE_4bc935e71be1.txt",
+      "sha256": "4bc935e71be198c67ddf3c2b5fddb195f6edc182bfc155a96a6db61b44b494b9",
+      "bytes": 1094,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_stylis_LICENSE_88c579c6ee44.txt",
+      "sha256": "88c579c6ee44b41137a21321190d177982e5b17d4fa1b83a4a2e3ea325a8fc9a",
+      "bytes": 1078,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_tinyexec_LICENSE_f95f668fe640.txt",
+      "sha256": "f95f668fe64081ddb4153b322e34fdd719b991285ed08177d5ad7133b7988d92",
+      "bytes": 1065,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_ts-dedent_LICENSE_eff13095d9d7.txt",
+      "sha256": "eff13095d9d762c3bd9dda74370c81e2130c28f2691bc455603abf973bac25b9",
+      "bytes": 1073,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_upsetjs_venn.js_LICENSE_6a3508febf2c.txt",
+      "sha256": "6a3508febf2cfccfee96597394543a6154a4bb0b1f91f28404be42c09e9fcb54",
+      "bytes": 1106,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_uuid_LICENSE_beaa6b04fb82.txt",
+      "sha256": "beaa6b04fb82e41dd2ad679e19e27953afb5999b1abbb455b6564e78ebfeb332",
+      "bytes": 1109,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_dep_ieee754_LICENSE_18d45466ba32.txt",
+      "sha256": "18d45466ba3253deae04667e267a91ea8de8548f18c1125264d1c9db28194cc1",
+      "bytes": 1465,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_dep_object-assign_LICENSE_6fb9754611c2.txt",
+      "sha256": "6fb9754611c20f6649f68805e8c990e83261f29316e29de9e6cedae607b8634c",
+      "bytes": 1119,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_dep_plotly_d3_LICENSE_e4796bd1fdc0.txt",
+      "sha256": "e4796bd1fdc09e06a3683957a177d59b38aec4143df81b2d25472438f5763482",
+      "bytes": 1429,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_dep_polybooljs_LICENSE_6a3969e97bc3.txt",
+      "sha256": "6a3969e97bc3b992c17bfdcd6fcabd9b5688650cc0078235d512c014e86b716e",
+      "bytes": 1108,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_dep_safe-buffer_LICENSE_c7cc929b5708.txt",
+      "sha256": "c7cc929b57080f4b9d0c6cf57669f0463fc5b39906344dfc8d3bc43426b30eac",
+      "bytes": 1081,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+      "sha256": "8c45d9eaf50c2f72dd9c7ab9ef440788ba58a3538484b5c51c1f17d5128752e7",
+      "bytes": 1086,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt",
+      "sha256": "dcd8c5e27012f2c0754081a51b5e742ca71f4928d557bd204ab14447b9b76f44",
+      "bytes": 4297,
+      "referenced_by": [
+        "js:plotly"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_quasar_2.18.5_LICENSE_830424149e83.txt",
       "sha256": "830424149e83c3b9caa4243c36e73ac1b024b501fea99f8a22138b86eedc8d47",
       "bytes": 1091,
       "referenced_by": [
         "js:quasar@2.18.5"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_sass_1.94.0_LICENSE_a6f293f5cb73.txt",
+      "sha256": "a6f293f5cb7317d2988aeec93b235f131ab5c0296b344e3e62c380b19afe8f8b",
+      "bytes": 86087,
+      "referenced_by": [
+        "js:sass"
       ]
     },
     {
@@ -939,6 +1612,14 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_tailwindcss_browser_4.1.13_LICENSE_60e0b68c0f35.txt",
+      "sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985",
+      "bytes": 1071,
+      "referenced_by": [
+        "js:tailwindcss"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_threejs_r180_LICENSE_bfe119ea4fd4.txt",
       "sha256": "bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601",
       "bytes": 1081,
@@ -947,11 +1628,67 @@
       ]
     },
     {
+      "path": "licenses/third_party/texts/vendored_tslib_2.3.0_LICENSE_0e8d2550baea.txt",
+      "sha256": "0e8d2550baea17eb3072c4f919b36fbf9852bb49dba948549872e713863c0834",
+      "bytes": 644,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt",
+      "sha256": "fd1f049b3bb5cbaf5143516b72dbc6805cd30cca0cda94edb37160e37662fd17",
+      "bytes": 1060,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_unocss_66.6.0_LICENSE_b702fad0bff2.txt",
+      "sha256": "b702fad0bff2bd12186b3ce2568284a27c617b0cd16264089b730e98ebd8afa0",
+      "bytes": 1102,
+      "referenced_by": [
+        "js:unocss"
+      ]
+    },
+    {
       "path": "licenses/third_party/texts/vendored_vue_3.5.22_LICENSE_49190d1f742d.txt",
       "sha256": "49190d1f742dd61e47fe816df4963e5186a2a62100d9122f9883a60ea32973ac",
       "bytes": 1112,
       "referenced_by": [
         "js:vue@3.5.22"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_xterm_5.5.0_LICENSE_b569f629d00f.txt",
+      "sha256": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd",
+      "bytes": 1261,
+      "referenced_by": [
+        "js:xterm"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_xterm_addon_fit_0.10.0_LICENSE_e256f01188af.txt",
+      "sha256": "e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f",
+      "bytes": 1103,
+      "referenced_by": [
+        "js:xterm"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_xterm_addon_web_links_0.11.0_LICENSE_689ceb10716b.txt",
+      "sha256": "689ceb10716bd7a87a804c14951d7c2b818cbd60aab83d540902470ce3b13444",
+      "bytes": 1103,
+      "referenced_by": [
+        "js:xterm"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_zrender_6.0.0_LICENSE_a681e9d183c7.txt",
+      "sha256": "a681e9d183c72b4af4856935893805eb48c08f0f5a3f260203db7444c20fb98a",
+      "bytes": 1509,
+      "referenced_by": [
+        "js:echarts"
       ]
     },
     {
@@ -3156,7 +3893,7 @@
     {
       "component_id": "js:immutable",
       "name": "immutable",
-      "version": "bundled",
+      "version": "5.1.5",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3167,7 +3904,7 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "PR-LIC-04-PKG02",
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
@@ -3266,8 +4003,8 @@
     },
     {
       "component_id": "js:xterm",
-      "name": "xterm.js",
-      "version": "bundled",
+      "name": "xterm.js + addons",
+      "version": "5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3276,14 +4013,17 @@
       "license_declared": "MIT",
       "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "SUPPORTED_BY_METADATA",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "Banner in xterm.css declares MIT but exact xterm.js version is unverified; full upstream LICENSE pending PR-LIC-04",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_xterm_5.5.0_LICENSE_b569f629d00f.txt",
+        "licenses/third_party/texts/vendored_xterm_addon_fit_0.10.0_LICENSE_e256f01188af.txt",
+        "licenses/third_party/texts/vendored_xterm_addon_web_links_0.11.0_LICENSE_689ceb10716b.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:tailwindcss",
@@ -3295,127 +4035,207 @@
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/static/tailwindcss.min.js; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_tailwindcss_browser_4.1.13_LICENSE_60e0b68c0f35.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:sass",
       "name": "sass (dart-sass)",
-      "version": "unverified",
+      "version": "1.94.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
-      "license_declared": "NOASSERTION",
-      "license_concluded": "NOASSERTION",
+      "license_declared": "MIT",
+      "license_concluded": "MIT AND BSD-3-Clause AND Apache-2.0",
       "source_obligation": "NO",
-      "evidence_status": "EVIDENCE_MISSING",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner or version in nicegui/static/sass.dart.js (3.1 MB)",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_sass_1.94.0_LICENSE_a6f293f5cb73.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:unocss",
       "name": "unocss",
-      "version": "unverified",
+      "version": "66.6.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/static/unocss/*.js; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_unocss_66.6.0_LICENSE_b702fad0bff2.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:mermaid",
       "name": "mermaid",
-      "version": "unverified",
+      "version": "11.15.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
-      "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/mermaid/dist/*; MIT inferred from upstream",
+      "license_concluded": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)",
+      "source_obligation": "NO_IF_APACHE_2_0_ELECTED",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02B",
+      "unresolved_questions": "All 83 runtime dependencies of mermaid@11.15.0 (excl. @types/*) have verbatim LICENSE texts bundled (58 deduplicated files; 0 NOTICE files; confirmed embedded + conservative runtime superset). Includes dompurify@3.4.0 (Apache-2.0 OR MPL-2.0); Apache-2.0 election aligned with B-LIC02-03 pending PR-LIC-04 legal confirmation.",
       "license_documents": [
+        "licenses/third_party/texts/vendored_mermaid_dep_antfu_install-pkg_LICENSE_67cd5e903c1f.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_braintree_sanitize-url_LICENSE_0984740e0c3d.txt",
+        "licenses/third_party/texts/googleapis-common-protos_licenses__LICENSE_cfc7749b96f6.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_iconify_types_LICENSE_045ce74712fc.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_iconify_utils_LICENSE_a86793ac0231.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_mermaid-js_parser_LICENSE_d374061c40bf.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_upsetjs_venn.js_LICENSE_6a3508febf2c.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_acorn_LICENSE_76a876cf886f.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_commander_LICENSE_04512a63dce4.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_confbox_LICENSE_2b2bbe424458.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_cose-base_LICENSE_5fb3cf4a14c3.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_cytoscape_LICENSE_e4b62495baca.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_cytoscape-cose-bilkent_LICENSE_440fc58a56a1.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_cytoscape-fcose_LICENSE_2837634f4039.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3_LICENSE_3e6849627f74.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-array_LICENSE_0747bebeb06b.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-axis_LICENSE_e008c5e25a6b.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-color_LICENSE_faa682e3e430.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-contour_LICENSE_e51cba0e4fa1.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-delaunay_LICENSE_582c3022bd01.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-dsv_LICENSE_7842a8201262.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-ease_LICENSE_b989d9085148.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-fetch_LICENSE_ffdc17dc9040.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-format_LICENSE_2a6d2d5f32ba.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-geo_LICENSE_3e3edc1224ee.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_b8265327ab67.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_a09b0d6d76e7.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-sankey_LICENSE_2bf785e778d6.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-scale-chromatic_LICENSE_0986d9394490.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-shape_LICENSE_7eea8533ea92.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_dagre-d3-es_LICENSE_d01eb84ccce4.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_dayjs_LICENSE_5faab7526d05.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_delaunator_LICENSE_0b348fff5638.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_dompurify_LICENSE_1b02e03c3fb4.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_LICENSE_ed68888a2a28.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_hachure-fill_LICENSE_5e807b516a9b.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_iconv-lite_LICENSE_ac779f7314c7.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_internmap_LICENSE_9ea8903938da.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_katex_LICENSE_766ccc1f306c.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_khroma_LICENSE_66b333b0f667.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_layout-base_LICENSE_eabb762d8a95.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_lodash-es_LICENSE_f71e8ed126b4.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_marked_LICENSE_8e3a3f82f59a.txt",
+        "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_mlly_LICENSE_46231df5a773.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_package-manager-detector_LICENSE_05c365176db3.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_path-data-parser_LICENSE_e9754a00aebd.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_pathe_LICENSE_52e925768511.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_pkg-types_LICENSE_cb00dc7c3580.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_points-on-path_LICENSE_b6fc1f7f1d96.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_robust-predicates_LICENSE_88d9b4eb6057.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_roughjs_LICENSE_dca9a3922726.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_rw_LICENSE_e273680c43c2.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_safer-buffer_LICENSE_4bc935e71be1.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_stylis_LICENSE_88c579c6ee44.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_tinyexec_LICENSE_f95f668fe640.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_ts-dedent_LICENSE_eff13095d9d7.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_uuid_LICENSE_beaa6b04fb82.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:codemirror",
       "name": "codemirror",
-      "version": "unverified",
+      "version": "6.0.2",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/codemirror/dist/*; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02B",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt",
+        "licenses/third_party/texts/vendored_codemirror_6.0.2_LICENSE_05c6130cda97.txt",
+        "licenses/third_party/texts/vendored_babel_runtime_7.28.4_LICENSE_117da2af0d4c.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_crelt_LICENSE_23852ebf6aef.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_cpp_LICENSE_54bd812a6d33.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_common_LICENSE_568902fb66ea.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_json_LICENSE_7e744ae18ef8.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_w3c-keyname_LICENSE_869c30f368eb.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-go_LICENSE_8ac9cfc9c82c.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_yaml_LICENSE_8cb910abd2a5.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_marijn_find-cluster-break_LICENSE_9360b00fdd09.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_style-mod_LICENSE_cb4474e26547.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-liquid_LICENSE_eef03b313cff.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:echarts",
-      "name": "apache-echarts",
-      "version": "unverified",
+      "name": "apache-echarts + echarts-gl",
+      "version": "echarts 6.0.0 / echarts-gl 2.0.9",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
-      "license_declared": "Apache-2.0",
-      "license_concluded": "NOASSERTION",
+      "license_declared": "Apache-2.0 AND BSD-3-Clause",
+      "license_concluded": "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/echart/dist/*; Apache-2.0 inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
-        "licenses/third_party/texts/Apache-2.0_cb5e8e7e5f4a.txt"
+        "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_634293835b43.txt",
+        "licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_dc0d9176413c.txt",
+        "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt",
+        "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
+        "licenses/third_party/texts/vendored_zrender_6.0.0_LICENSE_a681e9d183c7.txt",
+        "licenses/third_party/texts/vendored_claygl_1.3.0_LICENSE_c8fa058cba98.txt",
+        "licenses/third_party/texts/vendored_tslib_2.3.0_LICENSE_0e8d2550baea.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:plotly",
       "name": "plotly.js",
-      "version": "unverified",
+      "version": "3.1.1",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3424,11 +4244,19 @@
       "license_declared": "MIT",
       "license_concluded": "NOASSERTION",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
+      "evidence_status": "PARTIAL_PRIMARY_SOURCE",
       "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/plotly/dist/*; MIT inferred from upstream",
+      "remediation_phase": "PR-LIC-04-PKG02B",
+      "unresolved_questions": "@plotly/mapbox-gl@1.13.4 and mapbox-gl@1.13.3 are resolved verbatim as BSD-3-Clause AND MIT (pre-v2, GPL-compatible) and maplibre-gl@4.7.1 as BSD-3-Clause (all bundled). However, 33 non-dev packages in plotly's lockfile omit verbatim LICENSE files in their npm tarballs — including @mapbox/jsonlint-lines-primitives@2.0.2 (license=None) and xtend@2.2.0 (license=None) with unaccredited rights, plus weak-map@1.0.8 (Apache-2.0 without tarball LICENSE) — and plotly.min.js lacks transitive source maps to exclude them; therefore js:plotly remains PENDING_DOCUMENTARY_EVIDENCE.",
       "license_documents": [
+        "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+        "licenses/third_party/texts/vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt",
+        "licenses/third_party/texts/vendored_maplibre_gl_4.7.1_LICENSE_ee5fc05a0677.txt",
+        "licenses/third_party/texts/vendored_plotly_dep_ieee754_LICENSE_18d45466ba32.txt",
+        "licenses/third_party/texts/vendored_plotly_dep_safe-buffer_LICENSE_c7cc929b5708.txt",
+        "licenses/third_party/texts/vendored_plotly_dep_object-assign_LICENSE_6fb9754611c2.txt",
+        "licenses/third_party/texts/vendored_plotly_dep_polybooljs_LICENSE_6a3969e97bc3.txt",
+        "licenses/third_party/texts/vendored_plotly_dep_plotly_d3_LICENSE_e4796bd1fdc0.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
       "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
@@ -3436,23 +4264,24 @@
     {
       "component_id": "js:ag-grid-community",
       "name": "ag-grid-community",
-      "version": "unverified",
+      "version": "34.2.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "NOASSERTION",
+      "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "INFERRED",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04",
-      "unresolved_questions": "No embedded license banner in nicegui/elements/aggrid/dist/*; MIT inferred from upstream",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "PR-LIC-04-PKG02",
+      "unresolved_questions": "",
       "license_documents": [
+        "licenses/third_party/texts/vendored_ag_grid_community_34.2.0_LICENSE_1cb5ddc0b89c.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "font:nicegui-roboto-material",

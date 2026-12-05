@@ -739,6 +739,20 @@ async def run_pandora(
     return json.dumps(out)
 
 
+def destino_de_bodyslide(mo2: Any, perfil: str) -> Any:
+    """``DestinoDePublicacion`` de la instancia MO2 del registry (BodySlide 2d-2c-2c). Bloqueante.
+
+    Vive acá, el único módulo de la capa del agente que importa el servicio (censo
+    ``MODULOS_QUE_IMPORTAN_EL_SERVICIO``). Sin instancia no hay destino: con la barrera alta el
+    servicio falla cerrado (``PROTECTION_MISSING``); con la baja corre el camino legacy.
+    """
+    if mo2 is None:
+        return None
+    from sky_claw.local.tools.bodyslide_service import destino_de_instancia
+
+    return destino_de_instancia(mods_dir=mo2.mods_dir, data_root=mo2.data_root, perfil=perfil)
+
+
 async def run_bodyslide_batch(
     bodyslide_runner: Any,
     group: str = "CBBE",
@@ -748,6 +762,7 @@ async def run_bodyslide_batch(
     *,
     lock_manager: Any | None = None,
     snapshot_manager: Any | None = None,
+    publicacion: Any | None = None,
 ) -> str:
     """Execute BodySlide in batch mode via the shared ``BodySlidePipelineService``.
 
@@ -763,6 +778,9 @@ async def run_bodyslide_batch(
 
     ``output_path`` se conserva en la firma por compatibilidad de contrato pero no
     determina dónde escribe BodySlide (U-04: destino administrado por grupo).
+
+    ``publicacion`` (2d-2c-2c) es el ``DestinoDePublicacion`` de la instancia MO2: lo arma el
+    registry, nunca el LLM. Con la barrera baja el servicio lo ignora.
     """
     from sky_claw.local.tools.bodyslide_service import BodySlidePipelineService
 
@@ -770,6 +788,8 @@ async def run_bodyslide_batch(
         runner=bodyslide_runner,
         lock_manager=lock_manager,
         snapshot_manager=snapshot_manager,
+        # 2d-2c-2c: el destino viene de la instancia MO2 del registry; solo se usa con la barrera alta.
+        publicacion=publicacion,
     )
     resultado = await servicio.ejecutar(group=group, preset=preset, build_morphs=build_morphs)
     return json.dumps(resultado.payload)

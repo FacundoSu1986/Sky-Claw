@@ -1,0 +1,17 @@
+{
+  "accion": "confirm-terminal",
+  "informe_operador": {
+    "accion": "confirm-terminal",
+    "cuarentena_activa": false,
+    "cambio": true,
+    "detalle": "Corrida 2566c639487c40efa0855581d2e1b46b: LANZADO → TERMINAL. La config se restaura en el próximo arranque de Sky-Claw, si los archivos siguen siendo los que dejó la corrida.",
+    "journals": [
+      {
+        "archivo": "65f13840619e42111ac2cfa43694815a.json",
+        "estado": "TERMINAL",
+        "run_id": "2566c639487c40efa0855581d2e1b46b",
+        "de_esta_instalacion": true
+      }
+    ]
+  }
+}

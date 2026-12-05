@@ -3,7 +3,8 @@
 Contrato aprobado (brief §13.6):
 
 - ``tool_id="bodyslide"`` con payload CERRADO; el worker reconstruye el argv con
-  ``construir_argv`` (un argv armado nunca cruza el IPC) y exige el destino canónico;
+  ``construir_argv`` (un argv armado nunca cruza el IPC) y exige el destino (desde 2d-2c-2a, el staging
+  de la corrida que el propio worker deriva con su ``mods_dir`` y el ``run_id`` del payload);
 - el worker re-hashea el exe por un handle retenido mientras corre (D7, mitad del worker);
 - *solo el fence del broker convierte ``LANZADO`` en ``TERMINAL``*: una excepción que veta el
   rollback es :class:`TerminalidadDesconocidaError` y el runner no restaura;
@@ -50,10 +51,12 @@ from sky_claw.local.tools.bodyslide_lanzador import (
     SalidaDelLanzamiento,
     TerminalidadDesconocidaError,
 )
-from sky_claw.local.tools.output_targets import bodyslide_output_root, bodyslide_output_target
+from sky_claw.local.tools.bodyslide_staging import salida_de_corrida
+from sky_claw.local.tools.output_targets import bodyslide_output_target
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 EXE_BYTES = b"MZ BodySlide de prueba"
+RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
 def _sha(blob: bytes) -> str:
@@ -83,13 +86,14 @@ def _escenario(tmp_path: pathlib.Path) -> dict[str, pathlib.Path]:
 
 
 def _payload(rutas: dict[str, pathlib.Path], **overrides: Any) -> dict[str, Any]:
-    target = bodyslide_output_target(game=rutas["juego"], group="CBBE")
-    assert target is not None
+    # 2d-2c-2a: el destino brokered es el staging de la corrida, derivado del mods_dir del manifiesto.
+    target = salida_de_corrida(rutas["mo2"] / "mods", RUN_ID)
     payload: dict[str, Any] = {
         "bodyslide_exe": str(rutas["exe"]),
         "exe_sha256": _sha(EXE_BYTES),
         "group": "CBBE",
         "target": str(target),
+        "run_id": RUN_ID,
         "preset": "Zeroed Sliders",
         "preset_verified": True,
         "build_morphs": True,
@@ -161,6 +165,7 @@ def test_el_payload_cerrado_esta_congelado() -> None:
                 "exe_sha256",
                 "group",
                 "target",
+                "run_id",
                 "preset",
                 "preset_verified",
                 "build_morphs",
@@ -194,7 +199,7 @@ async def test_el_worker_reconstruye_el_argv_del_contrato_y_lanza(tmp_path: path
     assert ejecucion.stdout == "stdout"
     assert ejecucion.tool_result["exe_sha256"] == _sha(EXE_BYTES)
     ((argv, kwargs),) = falso.llamadas
-    raiz = bodyslide_output_root(game=rutas["juego"].resolve())
+    raiz = salida_de_corrida(rutas["mo2"] / "mods", RUN_ID)
     assert argv == construir_argv(
         str(rutas["exe"]),
         "CBBE",
@@ -280,7 +285,7 @@ async def test_otro_ejecutable_se_rechaza(tmp_path: pathlib.Path) -> None:
 async def test_un_target_distinto_del_mutation_target_se_rechaza(tmp_path: pathlib.Path) -> None:
     rutas = _escenario(tmp_path)
     payload = _payload(rutas)
-    otro = rutas["juego"] / "BodySlide_Output" / "3BA"
+    otro = salida_de_corrida(rutas["mo2"] / "mods", "f" * 32)
     falso = _RunCaptureFalso()
 
     with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError, match="mutation"):
@@ -289,10 +294,10 @@ async def test_un_target_distinto_del_mutation_target_se_rechaza(tmp_path: pathl
     assert falso.llamadas == []
 
 
-async def test_un_target_que_no_es_el_canonico_del_grupo_no_lanza(tmp_path: pathlib.Path) -> None:
-    """El target declarado coincide con mutation_targets, pero es la carpeta de OTRO grupo."""
+async def test_un_target_que_no_es_el_staging_de_la_corrida_no_lanza(tmp_path: pathlib.Path) -> None:
+    """El target declarado coincide con mutation_targets, pero es la carpeta legacy del grupo (2d-2c-2a)."""
     rutas = _escenario(tmp_path)
-    otro = bodyslide_output_target(game=rutas["juego"], group="3BA")
+    otro = bodyslide_output_target(game=rutas["juego"], group="CBBE")
     assert otro is not None
     payload = _payload(rutas, target=str(otro))
     falso = _RunCaptureFalso()
@@ -424,8 +429,7 @@ def _resultado(**overrides: Any) -> VfsJobResult:
 
 
 def _pedido(rutas: dict[str, pathlib.Path]) -> PedidoDeLanzamiento:
-    target = bodyslide_output_target(game=rutas["juego"], group="CBBE")
-    assert target is not None
+    target = salida_de_corrida(rutas["mo2"] / "mods", RUN_ID)
     return PedidoDeLanzamiento(
         argv=("x",),
         exe=rutas["exe"],
@@ -437,6 +441,7 @@ def _pedido(rutas: dict[str, pathlib.Path]) -> PedidoDeLanzamiento:
         preset_verified=False,
         build_morphs=True,
         quiet_verified=True,
+        run_id=RUN_ID,
     )
 
 

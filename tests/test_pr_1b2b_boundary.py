@@ -598,7 +598,7 @@ async def test_journal_sweep_uses_single_boundary(tmp_path: Path, lifecycle: Dat
 
     tx_id = await journal.begin_transaction("huerfana")
     await db.execute(
-        "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+        "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
         (tx_id,),
     )
     await db.commit()
@@ -1512,6 +1512,10 @@ _HELPERS_DE_MODULO_QUE_EMITEN_SQL = frozenset(
         # ``open()`` (exención explícita del ancla de callers: corre dentro
         # del boundary de migración con ``BEGIN IMMEDIATE`` en ambas ramas).
         "_migrar_esquema_resoluciones_655_en_conn",
+        # R-A: agrega owner_pid/owner_create_time a ``transactions``. Mismo
+        # contrato que el de arriba: único caller ``open()``, dentro del
+        # boundary de migración con ``BEGIN IMMEDIATE`` en ambas ramas.
+        "_migrar_dueno_de_transacciones_en_conn",
     }
 )
 _BOUNDARIES_DEL_LIFECYCLE = frozenset({"transaction", "operation"})

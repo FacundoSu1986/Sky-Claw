@@ -38,6 +38,10 @@ class PedidoDeLanzamiento:
     ``argv`` es el que el runner construyó con ``construir_argv``. Los campos sueltos son
     los del contrato headless: el backend brokered NO manda el argv al worker; el worker lo
     reconstruye con esos campos y la misma función, así un argv armado nunca cruza el IPC.
+
+    ``run_id`` es el de la corrida cuando el destino es el staging de 2d-1 (``None`` con el
+    destino legacy). El worker VFS deriva con él la salida del staging en vez de aceptar
+    ``target`` (2d-2c-2a).
     """
 
     argv: tuple[str, ...]
@@ -50,6 +54,7 @@ class PedidoDeLanzamiento:
     preset_verified: bool
     build_morphs: bool
     quiet_verified: bool
+    run_id: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

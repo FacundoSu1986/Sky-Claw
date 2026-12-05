@@ -35,6 +35,7 @@ import os
 import pathlib
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 from sky_claw.app.security.links import exigir_contencion_fisica, iter_archivos_propios
@@ -77,6 +78,9 @@ from sky_claw.local.tools.bodyslide_lanzador import (
     TerminalidadDesconocidaError,
 )
 from sky_claw.local.tools.output_targets import bodyslide_output_root, bodyslide_output_target
+
+if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_staging import StagingDeCorrida
 
 logger = logging.getLogger(__name__)
 
@@ -507,10 +511,17 @@ class BodySlideRunner:
         preset_verified: bool = False,
         build_morphs: bool = True,
         manifest: ManifiestoArtefactos | None = None,
+        staging: StagingDeCorrida | None = None,
     ) -> BodySlideResult:
         """Execute BodySlide in batch mode for a specific group.
 
         Format (CLI): ``BodySlide.exe -gbuild <Group> -t <Output> [-p <Preset>] [-tri] [-q]``.
+
+        Destino (2d-2c-2a): sin ``staging`` es el legacy ``<game>/BodySlide_Output/<grupo>``. Con
+        ``staging`` (2d-1, lo crea y lo retiene el servicio) el destino, la raíz del confinamiento
+        del argv y el ``OutputDataPath`` sembrado son EXACTAMENTE ``staging.salida``, y el pedido
+        lleva su ``run_id`` para que el worker VFS derive la misma ruta. Dormido: solo lo pide el
+        servicio con la barrera alta.
 
         Orden transaccional (P0-1):
         1. Gates de staging y capacidad — staging determinado, argv (confinamiento
@@ -549,14 +560,16 @@ class BodySlideRunner:
         # 1b) El staging DEBE estar determinado — la raíz administrada que
         #     bodyslide_output_root deriva del juego. Sin juego no hay raíz:
         #     rechazar antes de cualquier mutación (fail-closed).
-        raiz_de_salida = bodyslide_output_root(game=self.config.game_path)
-        if raiz_de_salida is None:
+        raiz_legacy = bodyslide_output_root(game=self.config.game_path)
+        if raiz_legacy is None:
             message = (
                 "El staging no está determinado — game_path no configurado "
                 "(bodyslide_output_root devolvió None). No se lanza el build."
             )
             logger.error("BodySlide aborted: %s", message)
             return resultado_de_fallo("STAGING_UNDETERMINED", message)
+        # Con el staging de la corrida, todo lo que confina el destino mira la misma carpeta.
+        raiz_de_salida = staging.salida if staging is not None else raiz_legacy
 
         # 1c) argv construido por el contrato — confinamiento léxico, sin flags
         #     no autorizados. El staging administra el destino: el target debe
@@ -580,8 +593,11 @@ class BodySlideRunner:
         # 1c') P1-A (revisión #1003): el destino debe ser EXACTAMENTE el target
         #      canónico del grupo. El confinamiento de 1c es de prefijo: aceptaba
         #      la raíz compartida, la carpeta de OTRO grupo o un subdirectorio,
-        #      y el move-aside por grupo sólo protege el target canónico.
-        canonico = bodyslide_output_target(game=self.config.game_path, group=group)
+        #      y el move-aside por grupo sólo protege el target canónico. Con el
+        #      staging de la corrida (2d-2c-2a) el canónico es su salida.
+        canonico = (
+            staging.salida if staging is not None else bodyslide_output_target(game=self.config.game_path, group=group)
+        )
         try:
             if canonico is None:
                 raise HeadlessContractError(f"el grupo '{group}' no tiene destino canónico administrado")
@@ -609,7 +625,10 @@ class BodySlideRunner:
         #     Un destino a través de enlaces desvía la mutación fuera del
         #     staging aunque el argv haya pasado el gate léxico: rechaza el build.
         try:
-            await asyncio.to_thread(_verificar_identidad_del_staging, raiz_de_salida, pathlib.Path(output_path))
+            # Con el staging de la corrida el destino ES su salida: la cadena física se prueba desde la
+            # carpeta de la corrida, de la que la salida es descendiente real.
+            raiz_fisica = staging.corrida if staging is not None else raiz_de_salida
+            await asyncio.to_thread(_verificar_identidad_del_staging, raiz_fisica, pathlib.Path(output_path))
         except OSError as exc:
             message = f"Staging con identidad no verificable: {exc}"
             logger.error("BodySlide aborted: %s", message)
@@ -772,6 +791,7 @@ class BodySlideRunner:
                 preset_verified=preset_verified,
                 build_morphs=build_morphs,
                 quiet_verified=self.config.quiet_verified,
+                run_id=staging.corrida.name if staging is not None else None,
             )
             try:
                 salida = await lanzador.lanzar(pedido)

@@ -23,6 +23,7 @@ from typing import Any
 
 import psutil
 
+from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.app.security.file_permissions import restrict_to_owner
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
@@ -96,33 +97,6 @@ def vfs_instance_id(mo2_root: pathlib.Path) -> str:
     normalized = os.path.normcase(str(mo2_root.resolve())).casefold()
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
     return f"mo2-{digest}"
-
-
-def proceso_dueno_sigue_vivo(pid: int, create_time_esperado: object) -> bool:
-    """¿El proceso ``pid`` sigue siendo el dueño original (mismo PID Y misma identidad)?
-
-    Conservadora: ante la duda, el dueño está vivo. ``create_time_esperado`` es el ``create_time`` que el dueño
-    registró en el lock; sin él (lock antiguo) no se puede probar que el PID cambió de dueño y se asume vivo.
-    """
-    # Sin atajo para el PID propio: el SO puede haberle dado a ESTE proceso el PID de un dueño que ya murió (reciclado), y
-    # entonces el ``create_time`` registrado no coincide con el propio y el dueño original no está vivo. Con identidad
-    # igual (o sin ella, en un lock antiguo) sigue siendo «vivo», como antes.
-    # Liveness vía psutil + create_time, NO os.kill(pid, 0): en Windows os.kill
-    # sobre un PID reciclado por un proceso protegido del SO lanza un SystemError
-    # irrecuperable (OSError con excepción C sin traducir), y un PID simplemente
-    # reusado se leería como "vivo" y el lock jamás se reclamaría (deadlock de
-    # arranque tras un crash del broker). create_time da la identidad estable del
-    # proceso, mismo patrón que vfs.MO2Controller._kill_process_tree (review #302).
-    try:
-        create_time = psutil.Process(pid).create_time()
-    except psutil.NoSuchProcess:
-        return False  # el dueño murió: PID libre → lock reclamable
-    except psutil.Error:
-        return True  # no verificable (AccessDenied/…): conservador, no robar el lock
-    # Vivo salvo que el create_time registrado no coincida (PID reusado por otro
-    # proceso ⇒ el dueño original ya murió). Un lock antiguo sin create_time
-    # (None) no dispara la reclamación: se trata como vivo (conservador).
-    return not (isinstance(create_time_esperado, (int, float)) and create_time != create_time_esperado)
 
 
 def lock_de_instancia_tiene_dueno_vivo(lock_path: pathlib.Path) -> bool:

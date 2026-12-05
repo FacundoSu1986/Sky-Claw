@@ -216,7 +216,7 @@ async def _envejecer_tx(db_path: pathlib.Path, tx_id: int, horas: int = 48) -> N
     """Envejece la fecha de creación de una transacción para simular stale pending."""
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute(
-            "UPDATE transactions SET created_at = datetime('now', ?) WHERE transaction_id = ?",
+            "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', ?) WHERE transaction_id = ?",
             (f"-{horas} hours", tx_id),
         )
         await conn.commit()

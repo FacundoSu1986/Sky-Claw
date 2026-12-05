@@ -35,6 +35,7 @@ from sky_claw.app.security.network_gateway import NetworkGateway
 from sky_claw.config import SystemPaths
 from sky_claw.logging_config import correlation_id_var
 from tests._lifecycle_guard import close_registry_then_lifecycle, find_leaked_threads
+from tests._raiz_ntfs import crear_directorio_de_test, crear_raiz_ntfs_propia, limpiar_raiz_propia
 
 #: Flag que enciende el GC determinista por test. Ver ``_gc_al_cerrar_cada_test``.
 GC_POR_TEST = "--gc-por-test"
@@ -271,6 +272,38 @@ def estado_durable_real(
     de cómo pytest resuelve autouse.
     """
     monkeypatch.setattr(SystemPaths, "runtime_state_dir", _RUNTIME_STATE_DIR_REAL)
+
+
+@pytest.fixture(scope="session")
+def _raiz_ntfs_de_sesion() -> Iterator[pathlib.Path]:
+    """Raíz NTFS propia de la sesión (bajo ``tempfile.gettempdir()``), verificada; se borra al cerrar la sesión.
+
+    La limpieza vive acá y no en ``tmp_path_ntfs`` por la misma razón que pytest no borra ``tmp_path`` por test: un
+    test puede parchear los mutadores de ``os``/``pathlib`` (``test_gp_t20_monkeypatch_python_mutators``) y el
+    ``monkeypatch`` compartido se deshace DESPUÉS de los fixtures pedidos por el test. Un finalizador de sesión corre
+    cuando ya no queda ningún parche vivo. Sólo se instancia en Windows (lo pide ``tmp_path_ntfs`` tras su guarda).
+    """
+    raiz = crear_raiz_ntfs_propia()
+    try:
+        yield raiz
+    finally:
+        limpiar_raiz_propia(raiz, base=raiz.parent)
+
+
+@pytest.fixture()
+def tmp_path_ntfs(request: pytest.FixtureRequest) -> pathlib.Path:
+    """Directorio propio del test en un volumen NTFS VERIFICADO con la admisión de Runtime Vault (``tests/_raiz_ntfs.py``).
+
+    Para los tests que llegan a una sonda nativa (``inspect_golden_protection``, ``probe_node_evidence``) sobre el
+    filesystem real. ``tmp_path`` vive bajo ``--basetemp`` (el workspace), que en los runners Windows puede ser ReFS
+    desde 2026-11-30; este directorio nace bajo la raíz NTFS de la sesión y se mide al crearlo. Si no hay NTFS
+    admitido, el test FALLA con el diagnóstico: nunca se omite por filesystem. Fuera de Windows replica la omisión por
+    plataforma que esos tests ya tenían (la medición nativa no existe ahí). La limpieza es la de la raíz de sesión.
+    """
+    if sys.platform != "win32":
+        pytest.skip("tmp_path_ntfs: la sonda nativa de Runtime Vault sólo existe en Windows")
+    raiz_de_sesion: pathlib.Path = request.getfixturevalue("_raiz_ntfs_de_sesion")
+    return crear_directorio_de_test(raiz_de_sesion)
 
 
 @pytest.fixture()

@@ -1,0 +1,11 @@
+{
+  "accion": "publicacion",
+  "omitido_por_lock": false,
+  "informes": [
+    {
+      "journal": "publicacion-ba2aa455d5d82fb27dfc6eeacd1f11e2.json",
+      "veredicto": "RESTAURADO",
+      "detalle": "backup restaurado"
+    }
+  ]
+}

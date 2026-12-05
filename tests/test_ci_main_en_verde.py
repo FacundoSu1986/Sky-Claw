@@ -628,3 +628,340 @@ def test_el_gate_no_interpola_expresiones_en_run_y_le_pasa_lo_que_el_script_lee(
         "PR": "${{ github.event.pull_request.number }}",
     }
     assert paso_reevaluar["env"] == {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}"}
+
+
+# --- Fallas de ``gh`` (episodio del 2026-12-04: ``gh run view --json jobs`` salió con 1 durante ~1 h y el log solo
+# mostró un traceback, sin el mensaje de GitHub). La propiedad: *una falla de gh se reintenta y, si persiste, el gate
+# falla cerrado DICIENDO qué contestó GitHub* — nunca traceback mudo, nunca «verde» por no saber.
+
+
+class _ProcesoFalso:
+    """Reemplazo de ``subprocess.run`` que falla las primeras ``fallas`` veces con un stderr de GitHub."""
+
+    def __init__(self, fallas: int, stderr: str = "HTTP 502: Bad Gateway") -> None:
+        self.fallas = fallas
+        self.stderr = stderr
+        self.llamadas = 0
+
+    def __call__(self, argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        self.llamadas += 1
+        if self.llamadas <= self.fallas:
+            raise subprocess.CalledProcessError(1, list(argv), output="", stderr=self.stderr)
+        return subprocess.CompletedProcess(list(argv), 0, stdout='{"ok": true}', stderr="")
+
+
+def test_una_falla_transitoria_de_gh_se_reintenta(monkeypatch: pytest.MonkeyPatch) -> None:
+    proceso = _ProcesoFalso(fallas=gate.INTENTOS_DE_GH - 1)
+    pausas: list[float] = []
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "sleep", pausas.append)
+
+    assert gate._gh(["run", "view", "1", "--json", "jobs"]) == '{"ok": true}'
+    assert proceso.llamadas == gate.INTENTOS_DE_GH
+    assert len(pausas) == gate.INTENTOS_DE_GH - 1
+
+
+def test_una_falla_persistente_de_gh_lleva_el_mensaje_de_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    proceso = _ProcesoFalso(fallas=99, stderr="HTTP 502: Bad Gateway")
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        gate._gh(["run", "view", "1", "--json", "jobs"])
+
+    assert proceso.llamadas == gate.INTENTOS_DE_GH
+    assert "HTTP 502: Bad Gateway" in str(exc.value)
+
+
+def test_evaluar_con_gh_caido_falla_cerrado_y_nombra_el_error_sin_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def gh(argumentos: Sequence[str]) -> str:
+        raise subprocess.CalledProcessError(1, ["gh", *argumentos], stderr="HTTP 502: Bad Gateway")
+
+    assert gate.main(["evaluar"], {"PR": "7"}, gh) == 1
+    err = capsys.readouterr().err
+    assert "HTTP 502: Bad Gateway" in err
+    assert "Traceback" not in err
+
+
+def test_un_timeout_transitorio_de_gh_tambien_se_reintenta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR-Agent #1078: un ``TimeoutExpired`` es tan transitorio como un 5xx y debe entrar a la misma política."""
+    llamadas = 0
+
+    def run(argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal llamadas
+        llamadas += 1
+        if llamadas < gate.INTENTOS_DE_GH:
+            raise subprocess.TimeoutExpired(list(argv), 60)
+        return subprocess.CompletedProcess(list(argv), 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    assert gate._gh(["run", "view", "1"]) == "ok"
+    assert llamadas == gate.INTENTOS_DE_GH
+
+
+def test_un_timeout_persistente_de_gh_se_propaga(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(list(argv), 60)
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate._gh(["run", "view", "1"])
+
+
+@pytest.mark.parametrize("subcomando,entorno", [("evaluar", {"PR": "7"}), ("reevaluar", {})])
+def test_los_dos_subcomandos_con_gh_caido_fallan_cerrado_nombrando_el_error(
+    subcomando: str, entorno: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``_gh`` es un recurso de dos superficies: ninguna puede caer con traceback mudo (PR-Agent #1078)."""
+
+    def gh(argumentos: Sequence[str]) -> str:
+        raise gate.ErrorDeGh(1, ["gh", *argumentos], "", "HTTP 502: Bad Gateway")
+
+    assert gate.main([subcomando], entorno, gh) == 1
+    err = capsys.readouterr().err
+    assert "HTTP 502: Bad Gateway" in err
+    assert "Traceback" not in err
+
+
+@pytest.fixture(autouse=True)
+def _presupuesto_de_reintentos_limpio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El tope de reintentos es estado del proceso: cada test arranca con el presupuesto entero."""
+    monkeypatch.setattr(gate, "_limite_de_reintentos", None)
+
+
+@pytest.mark.parametrize("mutacion", sorted(gate.MUTACIONES_DE_GH))
+def test_una_mutacion_de_gh_no_se_reintenta(mutacion: tuple[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit #1078: un timeout no dice si GitHub aplicó el cambio; repetir ``pr comment`` duplica el aviso."""
+    proceso = _ProcesoFalso(fallas=1)
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "sleep", lambda _s: None)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh([*mutacion, "7"])
+
+    assert proceso.llamadas == 1
+
+
+def test_las_mutaciones_congeladas_son_todas_las_que_el_script_ejecuta() -> None:
+    """Censo por AST: todo ``ejecutar([...])`` con verbo que no sea de lectura está en ``MUTACIONES_DE_GH``."""
+    import ast
+
+    arbol = ast.parse(Path(gate.__file__).read_text(encoding="utf-8"))
+    pares: set[tuple[str, str]] = set()
+    for nodo in ast.walk(arbol):
+        if (
+            isinstance(nodo, ast.Call)
+            and isinstance(nodo.func, ast.Name)
+            and nodo.func.id == "ejecutar"
+            and nodo.args
+            and isinstance(nodo.args[0], ast.List)
+        ):
+            verbo, accion = (cast(ast.Constant, e).value for e in nodo.args[0].elts[:2])
+            pares.add((str(verbo), str(accion)))
+    lecturas = {par for par in pares if par[1] in {"view", "list"}}
+    assert pares - lecturas == gate.MUTACIONES_DE_GH
+
+
+def test_los_reintentos_se_cortan_al_agotar_el_presupuesto_del_proceso(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit #1078: los reintentos no salen del ``Presupuesto`` de esperas; sin tope, un GitHub caído consume el
+    timeout del job antes de llegar al resto de los PRs."""
+    reloj = [0.0]
+    proceso = _ProcesoFalso(fallas=99)
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    monkeypatch.setattr(gate.time, "sleep", lambda s: reloj.__setitem__(0, reloj[0] + s))
+
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh(["run", "view", "1"])
+    assert proceso.llamadas == gate.INTENTOS_DE_GH
+
+    reloj[0] = gate.PRESUPUESTO_DE_REINTENTOS_DE_GH  # el proceso ya gastó su presupuesto
+    proceso.llamadas = 0
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh(["run", "view", "2"])
+    assert proceso.llamadas == 1
+
+
+def test_un_reintento_no_dura_mas_que_lo_que_queda_del_presupuesto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CodeRabbit #1078: el tope acota el tiempo total de los reintentos, no sólo cuándo arrancan."""
+    reloj = [0.0]
+    timeouts: list[float] = []
+
+    def run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        timeouts.append(kwargs["timeout"])
+        reloj[0] += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(list(argv), kwargs["timeout"])
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    monkeypatch.setattr(gate.time, "sleep", lambda s: reloj.__setitem__(0, reloj[0] + s))
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        gate._gh(["run", "view", "1"])
+
+    assert timeouts[0] == 60.0
+    assert reloj[0] - timeouts[0] <= gate.PRESUPUESTO_DE_REINTENTOS_DE_GH
+
+
+# ── Plazo total de la reevaluación ─────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _sin_plazo_vigente(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El plazo de la reevaluación es estado del proceso: ningún test hereda el de otro."""
+    monkeypatch.setattr(gate, "_fin_del_plazo", None)
+
+
+class GhLento(GhFalso):
+    """``GhFalso`` donde cada llamada consume ``demora`` segundos de un reloj falso (GitHub lento)."""
+
+    def __init__(self, reloj: list[float], demora: float, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.reloj = reloj
+        self.demora = demora
+
+    def __call__(self, argumentos: Sequence[str]) -> str:
+        self.reloj[0] += self.demora
+        return super().__call__(argumentos)
+
+
+def _prs(cantidad: int) -> dict[str, Any]:
+    commits = [f"{i:040d}" for i in range(1, cantidad + 1)]
+    return {
+        "prs_abiertos": [
+            {"number": i, "headRefOid": c, "headRefName": f"rama-{i}", "isDraft": False}
+            for i, c in enumerate(commits, start=1)
+        ],
+        "corridas_del_gate": {c: [_corrida_del_gate(50 + i)] for i, c in enumerate(commits, start=1)},
+        "jobs_por_corrida": {50 + i: _job_del_gate(500 + i) for i in range(1, cantidad + 1)},
+    }
+
+
+def test_con_github_lento_los_prs_que_no_entran_en_el_plazo_dejan_el_job_en_rojo_nombrados(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CodeRabbit #1078: sin plazo total la corrida pasa el timeout del job y los PRs restantes conservan su veredicto
+    viejo sin que nadie los retome. Con plazo, los que no entran se nombran y el job sale en rojo (falla cerrado)."""
+    reloj = [1000.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    espera = EsperaFalsa()
+    # Cada PR hace 3 llamadas (run list, run view, run rerun): 3 × 50 s = 150 s por PR.
+    gh = GhLento(reloj, demora=50.0, **_prs(6))
+
+    assert gate.reevaluar(gh, espera) == 1
+
+    re_evaluados = [int(r[2]) - 50 for r in gh.reruns()]
+    pendientes = [n for n in range(1, 7) if n not in re_evaluados]
+    assert re_evaluados and pendientes  # el plazo cortó a mitad de la lista
+    assert re_evaluados == list(range(1, len(re_evaluados) + 1))
+    err = capsys.readouterr().err
+    for numero in pendientes:
+        assert f"#{numero}" in err
+    # Los pendientes no se tocan (ni rerun ni borrador): seguir hablando con un GitHub lento es lo que agotó el plazo.
+    assert gh.borradores() == []
+    # La corrida termina dentro del plazo más, a lo sumo, una llamada en vuelo.
+    assert reloj[0] - 1000.0 <= gate.PLAZO_DE_REEVALUACION + gh.demora
+
+
+def test_sin_demoras_el_plazo_no_cambia_el_resultado(monkeypatch: pytest.MonkeyPatch) -> None:
+    reloj = [0.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    gh = GhLento(reloj, demora=0.0, **_prs(6))
+
+    assert gate.reevaluar(gh, EsperaFalsa()) == 0
+    assert len(gh.reruns()) == 6
+
+
+def test_una_espera_por_un_gate_en_curso_no_pasa_el_plazo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El ``Presupuesto`` de pausas no sabe cuánto tardó ``gh``: la pausa también respeta el plazo total."""
+    reloj = [0.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+
+    def espera(segundos: float) -> None:
+        reloj[0] += segundos
+
+    datos = _prs(1)
+    datos["corridas_del_gate"] = {k: [_corrida_del_gate(51, estado="in_progress")] for k in datos["corridas_del_gate"]}
+    gh = GhLento(reloj, demora=gate.PLAZO_DE_REEVALUACION - 25, estados_sucesivos={51: ["in_progress"]}, **datos)
+
+    gate.reevaluar(gh, espera)
+
+    assert gh.reruns() == []
+    assert reloj[0] <= gate.PLAZO_DE_REEVALUACION + gh.demora
+
+
+def test_el_primer_intento_de_gh_no_dura_mas_que_lo_que_queda_del_plazo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El primer intento tenía ``timeout=60`` fijo: con el plazo vigente, se acota a lo que queda (mínimo 1 s)."""
+    reloj = [100.0]
+    timeouts: list[float] = []
+
+    def run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        timeouts.append(kwargs["timeout"])
+        return subprocess.CompletedProcess(list(argv), 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", run)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    monkeypatch.setattr(gate, "_fin_del_plazo", 112.0)
+
+    gate._gh(["run", "view", "1"])
+    reloj[0] = 200.0
+    gate._gh(["run", "view", "2"])
+
+    assert timeouts == [12.0, 1.0]
+
+
+def test_un_reintento_de_gh_no_arranca_si_su_pausa_pasa_el_plazo(monkeypatch: pytest.MonkeyPatch) -> None:
+    reloj = [0.0]
+    proceso = _ProcesoFalso(fallas=99)
+    monkeypatch.setattr(gate.subprocess, "run", proceso)
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    monkeypatch.setattr(gate.time, "sleep", lambda s: reloj.__setitem__(0, reloj[0] + s))
+    monkeypatch.setattr(gate, "_fin_del_plazo", 2.0)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        gate._gh(["run", "view", "1"])
+    assert proceso.llamadas == 1
+
+
+def test_el_plazo_de_reevaluar_deja_margen_dentro_del_timeout_del_job() -> None:
+    """Plazo + una llamada en vuelo (60 s) + pasar a borrador (2 × 60 s) + checkout (~60 s) < timeout del job."""
+    minutos = _cargar(WORKFLOW_GATE)["jobs"]["reevaluar"]["timeout-minutes"]
+    assert minutos * 60 >= gate.PLAZO_DE_REEVALUACION + 60 + 2 * 60 + 60
+
+
+class GhQueVenceElPlazoAlPasarABorrador(GhFalso):
+    """``GhFalso`` donde ``gh pr ready --undo`` termina justo cuando vence el plazo (GitHub lento en el respaldo)."""
+
+    def __init__(self, reloj: list[float], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.reloj = reloj
+
+    def __call__(self, argumentos: Sequence[str]) -> str:
+        salida = super().__call__(argumentos)
+        if list(argumentos[:2]) == ["pr", "ready"]:
+            self.reloj[0] = gate.PLAZO_DE_REEVALUACION
+        return salida
+
+
+def test_si_el_plazo_vence_durante_el_respaldo_a_borrador_igual_se_nombran_los_prs_restantes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Codex #1083: el plazo vence mientras ``pr ready --undo`` está en vuelo. El ``pr comment`` siguiente ya no arranca
+    (``PlazoVencidoError``), pero eso no puede escapar del bucle: el PR queda en borrador (protegido) y los restantes se
+    nombran como sin evaluar, en vez de reportar que falló el listado de PRs."""
+    reloj = [0.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    gh = GhQueVenceElPlazoAlPasarABorrador(reloj, rerun_falla={51}, **_prs(3))
+
+    assert gate.main(["reevaluar"], {}, gh) == 1
+
+    err = capsys.readouterr().err
+    assert gh.borradores() == [1]
+    assert "no se pudo listar" not in err
+    assert "#2" in err and "#3" in err

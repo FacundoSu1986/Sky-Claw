@@ -308,23 +308,9 @@ class _SnapshotDeLaTxBorradoError(AssertionError):
     """La retención borró el snapshot de la TX viva: el ÚNICO fallo que el XFAIL documenta."""
 
 
-@pytest.mark.xfail(
-    strict=True,
-    # R7: acotado a la causa conocida. Un hijo que no importa, un timeout o un
-    # retorno distinto de 0 ya NO se leen como «el defecto documentado».
-    raises=_SnapshotDeLaTxBorradoError,
-    reason=(
-        "D-01 R6 / REV-03 (hallazgo NUEVO): la garantía que este test afirma NO "
-        "está implementada. `cleanup_old_snapshots` borra por antigüedad pura y "
-        "no consulta ninguna TX abierta, así que con days_old=0 elimina el "
-        "snapshot del que depende el rollback de A (deleted_count=2, medido). "
-        "En R5 esto pasaba por una aserción tautológica que no podía fallar. "
-        "Corregir la retención exige que el gestor de snapshots conozca las TX "
-        "abiertas: es un cambio de diseño fuera del alcance de D-01. strict=True "
-        "para que nadie lo lea como 'cubierto': si algún día se implementa, este "
-        "test pasa a XPASS y obliga a promoverlo."
-    ),
-)
+# REV-03 (cerrado): antes era ``xfail(strict=True)`` porque la retención borraba
+# por antigüedad pura. Ahora ningún camino de retención borra una carpeta dentro
+# de la ventana de TX viva (``snapshot_manager.en_ventana_de_tx``).
 @pytest.mark.parametrize("cwd_compartido", [True, False], ids=["mismo_cwd", "cwd_distinto"])
 def test_el_snapshot_requerido_por_una_tx_sobrevive_a_la_retencion_de_otro_proceso(
     tmp_path: pathlib.Path, cwd_compartido: bool
@@ -954,12 +940,10 @@ def test_r7_el_sweep_de_otro_proceso_no_terminaliza_una_tx_reciente(tmp_path: pa
     ``open()`` de B sobre el journal compartido NO barre la TX PENDING reciente
     de A, que sigue viva.
 
-    El sweep es por antigüedad pura: una TX VIVA de más de 24 h SÍ sería
-    terminalizada por el arranque de cualquier otra instancia. Ese límite está
-    documentado (``docs/operations/d01_cutover_base_de_coordinacion.md`` §8) y
-    adjudicado como condición del gate NGIO; este test fija la mitad que sí se
-    garantiza, para que un cambio del umbral no pase en silencio. No prueba
-    nada sobre TX vivas de más de 24 h.
+    Este test fija la guarda de antigüedad (una TX reciente nunca se barre). La
+    otra mitad, una TX VIVA de más de 24 h, la cerró R-A: el sweep ya no la
+    terminaliza mientras su proceso dueño exista. Ancla en
+    ``tests/test_journal_sweep_dueno_vivo.py``.
     """
     guion = tmp_path / "sweep.py"
     guion.write_text(_GUION_SWEEP.format(raiz=_RAIZ_REPO), encoding="utf-8")

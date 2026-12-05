@@ -377,7 +377,17 @@ def _entero(valor: Any) -> bool:
 
 
 def _real_finito(valor: Any) -> bool:
-    return (isinstance(valor, float) or _entero(valor)) and math.isfinite(valor)
+    """Real JSON finito y representable como float (``True``/``False`` no cuentan).
+
+    ``10**400`` es JSON válido de pocos bytes, pero ``math.isfinite`` lanza ``OverflowError`` al
+    convertirlo (review CodeRabbit #1060): ese error escapaba de la recuperación en vez de ser HOLD.
+    """
+    if not (isinstance(valor, float) or _entero(valor)):
+        return False
+    try:
+        return math.isfinite(valor)
+    except OverflowError:
+        return False
 
 
 def _texto_hex(valor: Any, patron: re.Pattern[str]) -> bool:
@@ -679,33 +689,45 @@ class AlmacenDeJournal:
         """Lee y valida un journal. ``FileNotFoundError`` si no existe; ``JournalCorruptoError`` si no es válido."""
         if ruta.parent != self.directorio or _NOMBRE_DE_JOURNAL.fullmatch(ruta.name) is None:
             raise _corrupto(ruta, "ruta fuera del directorio de journals")
-        try:
-            tipo = _tipo_de_enlace(ruta)
-        except OSError as exc:
-            raise _corrupto(ruta, f"no se pudo inspeccionar ({exc})") from exc
-        if tipo == AUSENTE:
-            raise FileNotFoundError(ruta)
-        if tipo is not None:
-            raise _corrupto(ruta, "es un enlace")
-        try:
-            fd = os.open(ruta, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW)
-        except FileNotFoundError:
-            raise
-        except OSError as exc:
-            raise _corrupto(ruta, f"no se pudo abrir ({exc})") from exc
-        try:
-            estado = os.fstat(fd)
-            if not stat.S_ISREG(estado.st_mode):
-                raise _corrupto(ruta, "no es un archivo regular")
-            if estado.st_nlink != 1:
-                raise _corrupto(ruta, f"tiene {estado.st_nlink} enlaces duros")
-            if estado.st_size > _MAX_BYTES_DEL_JOURNAL:
-                raise _corrupto(ruta, "excede el tamaño máximo")
-            with os.fdopen(fd, "rb", closefd=False) as archivo:
-                crudo = archivo.read(_MAX_BYTES_DEL_JOURNAL + 1)
-        finally:
-            os.close(fd)
-        return _parsear(ruta, crudo)
+        return _parsear(ruta, _leer_bytes_propios(ruta))
+
+
+def _leer_bytes_propios(ruta: pathlib.Path) -> bytes:
+    """Bytes de un journal que es un archivo regular propio: sin enlaces, un solo enlace duro y acotado.
+
+    La comparte el journal de publicación (``bodyslide_publicacion``): misma frontera, un solo lugar.
+
+    Raises:
+        FileNotFoundError: no existe.
+        JournalCorruptoError: es un enlace, no es regular, tiene otro enlace duro o excede el tamaño.
+    """
+    try:
+        tipo = _tipo_de_enlace(ruta)
+    except OSError as exc:
+        raise _corrupto(ruta, f"no se pudo inspeccionar ({exc})") from exc
+    if tipo == AUSENTE:
+        raise FileNotFoundError(ruta)
+    if tipo is not None:
+        raise _corrupto(ruta, "es un enlace")
+    try:
+        fd = os.open(ruta, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise _corrupto(ruta, f"no se pudo abrir ({exc})") from exc
+    try:
+        estado = os.fstat(fd)
+        if not stat.S_ISREG(estado.st_mode):
+            raise _corrupto(ruta, "no es un archivo regular")
+        if estado.st_nlink != 1:
+            raise _corrupto(ruta, f"tiene {estado.st_nlink} enlaces duros")
+        if estado.st_size > _MAX_BYTES_DEL_JOURNAL:
+            raise _corrupto(ruta, "excede el tamaño máximo")
+        with os.fdopen(fd, "rb", closefd=False) as archivo:
+            crudo = archivo.read(_MAX_BYTES_DEL_JOURNAL + 1)
+    finally:
+        os.close(fd)
+    return crudo
 
 
 def _escribir_documento(ruta: pathlib.Path, documento: DocumentoDeJournal, *, exclusivo: bool) -> None:

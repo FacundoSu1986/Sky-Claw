@@ -84,6 +84,30 @@ def raiz_de_staging(mods_dir: pathlib.Path) -> pathlib.Path:
     return mods_dir.parent / NOMBRE_DE_LA_RAIZ / NOMBRE_DE_BODYSLIDE
 
 
+def _exigir_run_id(run_id: object) -> str:
+    if not isinstance(run_id, str) or _RUN_ID.fullmatch(run_id) is None:
+        raise StagingNoAdmitidoError("el run_id del staging tiene que ser hexadecimal de 32 caracteres")
+    return run_id
+
+
+def salida_de_corrida(mods_dir: pathlib.Path, run_id: object) -> pathlib.Path:
+    """Ruta de la salida del staging de ``run_id``. Pura: no toca el disco.
+
+    Es la ÚNICA derivación de esa ruta (2d-2c-2a): la usan :func:`crear_staging` y el worker VFS,
+    que la recalcula con el ``mods_dir`` de su manifiesto en vez de aceptar la que recibe por IPC.
+    Ancla: ``tests/test_bodyslide_destino_staging.py``.
+
+    Raises:
+        StagingNoAdmitidoError: ``run_id`` mal formado o ``mods_dir`` con ``..``.
+    """
+    valido = _exigir_run_id(run_id)  # ``object``: el worker lo recibe sin tipar por IPC
+    if ".." in pathlib.PurePath(mods_dir).parts:
+        # Review CodeRabbit #1042: ``abspath`` colapsaría ``alias/..`` antes de revisar los
+        # ancestros y ocultaría el enlace. ``mods_dir`` sale de la config: no necesita ``..``.
+        raise StagingNoAdmitidoError(f"mods_dir no puede contener '..': '{mods_dir}'")
+    return raiz_de_staging(pathlib.Path(os.path.abspath(mods_dir))) / valido / NOMBRE_DE_LA_SALIDA
+
+
 def _dispositivo(ruta: pathlib.Path) -> int:
     return os.lstat(ruta).st_dev
 
@@ -146,12 +170,8 @@ def crear_staging(
             ancestro enlace, otro volumen o un staging previo de la misma corrida. Ante otro
             volumen o un ``run_id`` inválido no se crea la carpeta de la corrida.
     """
-    if not isinstance(run_id, str) or _RUN_ID.fullmatch(run_id) is None:
-        raise StagingNoAdmitidoError("el run_id del staging tiene que ser hexadecimal de 32 caracteres")
-    if ".." in pathlib.PurePath(mods_dir).parts:
-        # Review CodeRabbit #1042: ``abspath`` colapsaría ``alias/..`` antes de revisar los
-        # ancestros y ocultaría el enlace. ``mods_dir`` sale de la config: no necesita ``..``.
-        raise StagingNoAdmitidoError(f"mods_dir no puede contener '..': '{mods_dir}'")
+    salida = salida_de_corrida(mods_dir, run_id)
+    corrida = salida.parent
     mods_dir = pathlib.Path(os.path.abspath(mods_dir))
     _exigir_ancestros_reales(mods_dir)
     estado_mods = _exigir_carpeta_real(mods_dir, "mods_dir")
@@ -165,8 +185,6 @@ def crear_staging(
         raise StagingNoAdmitidoError(
             f"el staging '{raiz}' quedaría en otro volumen que mods_dir: la publicación no sería un rename atómico"
         )
-    corrida = raiz / run_id
-    salida = corrida / NOMBRE_DE_LA_SALIDA
     try:
         corrida.mkdir()
     except FileExistsError as exc:
@@ -366,4 +384,5 @@ __all__ = [
     "raiz_de_staging",
     "retener_staging",
     "revalidar_staging",
+    "salida_de_corrida",
 ]

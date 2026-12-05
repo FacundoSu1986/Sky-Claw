@@ -1,0 +1,7 @@
+{
+  "variante": "runner-noidentity",
+  "estado": "CONFIG_PRECONDITION_FAILED",
+  "success": false,
+  "message": "No se pudo establecer la identidad de la máquina o de la instalación de BodySlide: sin ella el journal no sería recuperable, así que no se muta la config.",
+  "duracion_s": 0.0
+}

@@ -1,0 +1,40 @@
+{
+  "archivos": {
+    "overwrite": {
+      "Log_BS.txt": "creado"
+    }
+  },
+  "inventario": {
+    "overwrite": {
+      "CalienteTools/BodySlide/Log_BS.txt": "creado"
+    }
+  },
+  "mallas_nuevas": {
+    "overwrite": [],
+    "scratch": [],
+    "staging": [
+      "meshes/actors/character/character assets/1stpersonfemalebody.tri",
+      "meshes/actors/character/character assets/1stpersonfemalebody_0.nif",
+      "meshes/actors/character/character assets/1stpersonfemalebody_1.nif",
+      "meshes/actors/character/character assets/1stpersonfemalehands.tri",
+      "meshes/actors/character/character assets/1stpersonfemalehands_0.nif",
+      "meshes/actors/character/character assets/1stpersonfemalehands_1.nif",
+      "meshes/actors/character/character assets/1stpersonfemalehandsargonian.tri",
+      "meshes/actors/character/character assets/1stpersonfemalehandsargonian_0.nif",
+      "meshes/actors/character/character assets/1stpersonfemalehandsargonian_1.nif",
+      "meshes/actors/character/character assets/femalebody.tri",
+      "meshes/actors/character/character assets/femalebody_0.nif",
+      "meshes/actors/character/character assets/femalebody_1.nif",
+      "meshes/actors/character/character assets/femalefeet.tri",
+      "meshes/actors/character/character assets/femalefeet_0.nif",
+      "meshes/actors/character/character assets/femalefeet_1.nif",
+      "meshes/actors/character/character assets/femalehands.tri",
+      "meshes/actors/character/character assets/femalehands_0.nif",
+      "meshes/actors/character/character assets/femalehands_1.nif",
+      "meshes/actors/character/character assets/femalehandsargonian.tri",
+      "meshes/actors/character/character assets/femalehandsargonian_0.nif",
+      "meshes/actors/character/character assets/femalehandsargonian_1.nif"
+    ]
+  },
+  "otros_mods": {}
+}

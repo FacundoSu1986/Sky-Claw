@@ -872,6 +872,9 @@ BODYSLIDE_PAYLOAD_KEYS: frozenset[str] = frozenset(
         "exe_sha256",
         "group",
         "target",
+        # 2d-2c-2a: el worker deriva la salida del staging con su ``mods_dir`` y este ``run_id``;
+        # ``target`` solo se acepta si coincide (decisión del propietario, 2026-12-03).
+        "run_id",
         "preset",
         "preset_verified",
         "build_morphs",
@@ -914,8 +917,11 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     Propiedades:
 
     - *el argv no cruza el IPC*: se reconstruye con ``construir_argv`` y los campos del payload;
-    - *el destino es el canónico del grupo*: ``target`` es el único ``mutation_targets`` y es
-      exactamente ``bodyslide_output_target(game, group)`` del juego que ve el worker;
+    - *el destino es el staging de la corrida* (2d-2c-2a): ``target`` es el único
+      ``mutation_targets`` y es exactamente ``salida_de_corrida(mods_dir, run_id)``, que el worker
+      deriva con el ``mods_dir`` de SU manifiesto. Una ruta recibida nunca se acepta por sí sola, y
+      la carpeta legacy del grupo ya no es un destino brokered (brokered solo existe con la barrera
+      alta, y con la barrera alta se publica desde el staging);
     - *lo que se ejecuta es lo que se hasheó*: el exe se re-hashea por un handle que se retiene
       mientras corre (``retener_exe_verificado``, D7 mitad del worker);
     - *el spawn es el del runner*: ``LanzadorStandalone`` (``run_capture`` con Job anidado), la
@@ -928,8 +934,8 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     )
     from sky_claw.local.tools.bodyslide_lanzador import PedidoDeLanzamiento
     from sky_claw.local.tools.bodyslide_runner import LanzadorStandalone
+    from sky_claw.local.tools.bodyslide_staging import StagingNoAdmitidoError, salida_de_corrida
     from sky_claw.local.tools.exe_retenido import ExeNoCoincideError, retener_exe_verificado
-    from sky_claw.local.tools.output_targets import bodyslide_output_root, bodyslide_output_target
 
     if manifest.job.tool_id != "bodyslide":
         raise ValueError("handler BodySlide recibió otro tool_id")
@@ -954,6 +960,14 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     exe_sha256 = _payload_string(payload, "exe_sha256")
     group = _payload_string(payload, "group")
     target_crudo = pathlib.Path(_payload_string(payload, "target"))
+    # Hermano del exe (review PR-Agent #1065): la comparación con la ruta derivada es léxica; un enlace
+    # en la cadena (p. ej. ``.skyclaw``) desviaría la salida aunque las rutas coincidan.
+    _validar_ruta_worker_sin_enlaces(target_crudo, field="payload.target")
+    run_id = payload["run_id"]
+    try:
+        esperado = salida_de_corrida(manifest.mods_dir, run_id)
+    except StagingNoAdmitidoError as exc:
+        raise ValueError(f"payload.run_id o mods_dir fuera de contrato: {exc}") from exc
     raw_preset = payload.get("preset")
     if raw_preset is not None and (not isinstance(raw_preset, str) or not raw_preset):
         raise ValueError("payload.preset debe ser null o un string no vacío")
@@ -965,17 +979,13 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     if not target_crudo.is_absolute() or len(declarados) != 1 or target_crudo.resolve() != declarados[0]:
         raise ValueError("payload.target debe coincidir con un único mutation_targets declarado")
     game_path = manifest.virtual_data_dir.parent.resolve()
-    raiz = bodyslide_output_root(game=game_path)
-    canonico = bodyslide_output_target(game=game_path, group=group)
     try:
         # ``construir_argv`` no rechaza una capacidad sin verificar: omite ``-q`` y deja el rechazo al
         # caller. El runner lo rechaza (CAPABILITY_UNKNOWN); el worker es el otro caller y también.
         # Sin ``-q`` BodySlide abre diálogos bajo USVFS, sin nadie que los cierre.
         if not quiet_verified:
             raise HeadlessContractError("la capacidad -q no está verificada: no se lanza el build autónomo")
-        if raiz is None or canonico is None:
-            raise HeadlessContractError("el juego del worker no tiene raíz de salida de BodySlide")
-        exigir_destino_canonico(str(target_crudo), str(canonico))
+        exigir_destino_canonico(str(target_crudo), str(esperado))
         argv = construir_argv(
             str(exe),
             group,
@@ -984,7 +994,7 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             preset_verified=preset_verified,
             build_morphs=build_morphs,
             quiet_verified=quiet_verified,
-            stage_root=str(raiz),
+            stage_root=str(esperado),
         )
     except HeadlessContractError as exc:
         return _bodyslide_failure_execution(kind="args_invalid", message=str(exc), outputs=())
@@ -1000,6 +1010,7 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
         preset_verified=preset_verified,
         build_morphs=build_morphs,
         quiet_verified=quiet_verified,
+        run_id=esperado.parent.name,
     )
     try:
         with retener_exe_verificado(exe, exe_sha256) as sha_observado:

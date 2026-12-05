@@ -60,6 +60,7 @@ from .system_tools import (
     analyze_esp_conflicts,
     check_load_order,
     close_game,
+    destino_de_bodyslide,
     detect_conflicts,
     generate_bashed_patch,
     install_mod_from_archive,
@@ -394,6 +395,14 @@ class AsyncToolRegistry:
             return None
         return BodySlideRunner(BodySlideConfig(bodyslide_exe=exe, game_path=self._runner_game_path()))
 
+    def _resolve_bodyslide_destino(self) -> Any:
+        """``DestinoDePublicacion`` de la instancia MO2 de este registry (BodySlide 2d-2c-2c).
+
+        Bloqueante (lee la identidad de la máquina): la tool lo llama en un hilo. Sale del ``mo2`` y
+        del perfil que el registry ya validó, nunca de argumentos del LLM.
+        """
+        return destino_de_bodyslide(self._mo2, self._mo2_profile)
+
     def _resolve_loot_exe(self) -> pathlib.Path | None:
         """Call-time LOOT exe: prefer ``local_cfg.loot_exe``, else the constructor path.
 
@@ -671,6 +680,7 @@ class AsyncToolRegistry:
                 build_morphs=build_morphs,
                 lock_manager=self._lock_manager,
                 snapshot_manager=self._snapshot_manager,
+                destino=self._resolve_bodyslide_destino,
             ),
         )
         # Review Codex #1024: el aviso de fin viaja por notify_operator, que sin Telegram no entrega

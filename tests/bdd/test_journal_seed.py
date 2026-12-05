@@ -28,7 +28,7 @@ async def test_sembrar_loot_deja_flight_report_commiteado_legible(tmp_path: path
     journal = OperationJournal(tmp_path / "seed.db")
     await journal.open()
     try:
-        await sembrar_loot_completado(journal)
+        await sembrar_loot_completado(journal, tmp_path / "mo2" / "profiles" / "Default")
 
         entrada = await journal.get_last_operation(
             GrassCacheService.LOOT_AGENT_ID, statuses=[OperationStatus.COMPLETED]

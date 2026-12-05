@@ -60,6 +60,7 @@ from sky_claw.app.db.locks import (
     SnapshotTransactionLock,
     adquirir_lease_definitiva,
     liberar_lease_definitiva,
+    sostener_lease,
 )
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.security.links import path_present
@@ -113,7 +114,8 @@ GRASS_CACHE_RESOURCE_ID = "grass-cache"
 #: lock que toma para barrer el flag no se confunde con el del ritual en sí.
 _RECONCILE_AGENT_ID = "precache-flag-reconciler"
 #: TTL corto: el lock solo cubre un exists()+unlink(). Si el proceso muere con él
-#: tomado, expira solo (el TTL se auto-recupera; no wedgea el próximo ritual).
+#: tomado, expira solo (no wedgea el próximo ritual); mientras vive, ``sostener_lease``
+#: lo renueva hasta que el borrado termina.
 _RECONCILE_TTL_SECONDS = 30.0
 
 
@@ -199,50 +201,67 @@ async def reconcile_orphan_precache_flag(
             return False
 
     try:
-        async with (
-            LoadOrderCoordination() as autoridad,
-            autoridad.transaccion(
-                agent_id=_RECONCILE_AGENT_ID,
-                snapshot_manager=FileSnapshotManager(autoridad.db_path.parent),
-            ) as lo_tx,
+        # La lease vive hasta que el borrado llega a terminal: un unlink bloqueado (antivirus, disco
+        # lento) puede pasar el TTL (tests/test_lease_renovacion_invariant.py).
+        # `sostener_lease` queda POR FUERA del except interno para que `LockLeaseLostError`
+        # jamás se trague como `False` si la lease se perdió con la mutación en vuelo.
+        async with sostener_lease(
+            lock_manager,
+            GRASS_CACHE_RESOURCE_ID,
+            _RECONCILE_AGENT_ID,
+            ttl=_RECONCILE_TTL_SECONDS,
+            acquired_at=lease.acquired_at,
         ):
-            lo_tx.acreditar_cierre()
-            if not await _lease_vigente():
+            # Re-chequeo bajo el lock: entre el primer exists() y la adquisición el
+            # estado pudo cambiar; solo borramos un flag que sigue presente.
+            if not await asyncio.to_thread(flag.exists):
                 return False
-            await lo_tx.assert_owned()
-            lo_tx.iniciar_mutacion()
-            reserva = await lo_tx.drenar_mutacion(
-                asyncio.to_thread(
-                    adquirir_fence,
-                    estado,
-                    scope,
-                    run_id=run_id,
-                    intento=0,
-                    lanzamiento="no_intentado",
-                    pid=None,
-                    create_time=None,
-                    modo="reconciliar_flag",
-                    creado=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                )
-            )
-            if not reserva.ok:
-                raise FenceAdquisicionError(reserva.bloqueo or "No se pudo reservar el fence del reconciliador")
-            if not await _lease_vigente():
+
+            try:
+                async with (
+                    LoadOrderCoordination() as autoridad,
+                    autoridad.transaccion(
+                        agent_id=_RECONCILE_AGENT_ID,
+                        snapshot_manager=FileSnapshotManager(autoridad.db_path.parent),
+                    ) as lo_tx,
+                ):
+                    lo_tx.acreditar_cierre()
+                    if not await _lease_vigente():
+                        return False
+                    await lo_tx.assert_owned()
+                    lo_tx.iniciar_mutacion()
+                    reserva = await lo_tx.drenar_mutacion(
+                        asyncio.to_thread(
+                            adquirir_fence,
+                            estado,
+                            scope,
+                            run_id=run_id,
+                            intento=0,
+                            lanzamiento="no_intentado",
+                            pid=None,
+                            create_time=None,
+                            modo="reconciliar_flag",
+                            creado=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                        )
+                    )
+                    if not reserva.ok:
+                        raise FenceAdquisicionError(reserva.bloqueo or "No se pudo reservar el fence del reconciliador")
+                    if not await _lease_vigente():
+                        return False
+                    await lo_tx.assert_owned()
+                    removed = await lo_tx.drenar_mutacion(asyncio.to_thread(_barrer))
+                    if not await _lease_vigente():
+                        return False
+                    await lo_tx.retirar_fence(lambda: _retirar_fence_propio(estado, scope, run_id))
+                    if not await _lease_vigente():
+                        return False
+                    lo_tx.acreditar_cierre()
+            except (LockError, FenceAdquisicionError, OSError):
+                logger.warning("Se conserva el estado del reconciliador sin cierre acreditado", exc_info=True)
                 return False
-            await lo_tx.assert_owned()
-            removed = await lo_tx.drenar_mutacion(asyncio.to_thread(_barrer))
-            if not await _lease_vigente():
-                return False
-            await lo_tx.retirar_fence(lambda: _retirar_fence_propio(estado, scope, run_id))
-            if not await _lease_vigente():
-                return False
-            lo_tx.acreditar_cierre()
-        if removed:
-            logger.info("PrecacheGrass.txt huérfano barrido de %s bajo admisión durable", game_path)
-        return removed
-    except (LockError, FenceAdquisicionError, OSError):
-        logger.warning("Se conserva el estado del reconciliador sin cierre acreditado", exc_info=True)
-        return False
+            if removed:
+                logger.info("PrecacheGrass.txt huérfano barrido de %s bajo admisión durable", game_path)
+            return removed
     finally:
         try:
             await liberar_lease_definitiva(
@@ -465,10 +484,6 @@ class GrassCacheService:
         except Exception as exc:  # noqa: BLE001 — ValidationError y afines → contrato
             return self._error(f"Payload inválido para generate_grass_cache: {exc}", inicio)
 
-        guard = await self._stage_guard(force=params.force_stage_guard)
-        if guard is not None:
-            return self._error(guard, inicio)
-
         try:
             self._ensure_runtime_deps()  # resuelve MO2/paths lazy (post-hidratación)
             pm = self._require(self._profile_manager, "profile_manager (GrassProfileManager)")
@@ -476,6 +491,15 @@ class GrassCacheService:
             config = self._build_runner_config(params, pm)
         except (GrassCacheServiceError, RuntimeError) as exc:
             return self._error(str(exc), inicio)
+
+        # D-01: el journal es compartido entre instalaciones; el guard sólo
+        # cuenta el sort de LOOT que tocó el perfil de ESTA instalación.
+        guard = await self._stage_guard(
+            force=params.force_stage_guard,
+            perfil=pm.data_root / "profiles" / pm.source_profile,
+        )
+        if guard is not None:
+            return self._error(guard, inicio)
 
         estado = self._raiz_de_estado()
         try:
@@ -797,7 +821,7 @@ class GrassCacheService:
     # Internos
     # ------------------------------------------------------------------
 
-    async def _stage_guard(self, *, force: bool) -> str | None:
+    async def _stage_guard(self, *, force: bool, perfil: pathlib.Path) -> str | None:
         """Guard Stage 5→8: LOOT completado según el journal, o mensaje de error."""
         if force:
             logger.warning("Guard Stage 5→8 SALTEADO por force_stage_guard=True (visible en HITL).")
@@ -807,7 +831,9 @@ class GrassCacheService:
                 "Guard Stage 5→8: sin journal no puede verificarse que LOOT (Stage 5) haya "
                 "completado. Configurá el journal o pasá force_stage_guard=True (visible en HITL)."
             )
-        entry = await self._journal.get_last_operation(self.LOOT_AGENT_ID, statuses=[OperationStatus.COMPLETED])
+        entry = await self._journal.get_last_operation(
+            self.LOOT_AGENT_ID, statuses=[OperationStatus.COMPLETED], bajo_raiz=perfil
+        )
         if entry is None:
             return (
                 "Stage 5 (LOOT) no consta como completado en el journal: corré "

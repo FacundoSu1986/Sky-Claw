@@ -449,7 +449,7 @@ async def test_el_sweep_no_altera_handoff_ni_tx_committeada(journal_tmp) -> None
     )
     await _insert_raw(
         db_path,
-        "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+        "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
         (tx,),
     )
     await _insert_raw(
@@ -995,7 +995,7 @@ def test_digest_arbol_sin_archivos_propios_falla_cerrado(tmp_path: pathlib.Path)
 async def _envejecer_tx(journal: OperationJournal, tx_id: int, horas: int = 2160) -> None:
     """Corre ``created_at`` de una TX al pasado (2160h = 90 días por defecto)."""
     await journal._db.execute(  # noqa: SLF001
-        "UPDATE transactions SET created_at = datetime('now', ?) WHERE transaction_id = ?",
+        "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', ?) WHERE transaction_id = ?",
         (f"-{horas} hours", tx_id),
     )
     await journal._db.commit()

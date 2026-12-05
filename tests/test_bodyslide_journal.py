@@ -394,11 +394,15 @@ def _adulterar(caso: str, documento: dict[str, Any]) -> bytes:
     elif caso == "pid_cero":
         # pid <= 0 se lee como "dueño muerto": aceptarlo autorizaría una restauración.
         documento["duenio_pid"] = 0
+    elif caso == "duenio_creado_enorme":
+        # Review CodeRabbit #1060: ``10**400`` cabe en pocos bytes pero ``math.isfinite`` lanza ``OverflowError``.
+        documento["duenio_creado"] = 10**400
     return bj._serializar(bj._con_integridad(documento))
 
 
 CASOS_DE_CORRUPCION = [
     "pid_cero",
+    "duenio_creado_enorme",
     "truncado",
     "vacio",
     "integridad",
@@ -1247,6 +1251,10 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         # PR 2c-2b: la superficie del operador (``--mode bodyslide-recovery``).
         "sky_claw/local/tools/bodyslide_operador.py",
         "sky_claw/__main__.py",
+        # PR 2d-2b1: el journal de publicación comparte almacén, identidad y lectura endurecida.
+        "sky_claw/local/tools/bodyslide_publicacion.py",
+        # PR 2d-2c-2b: el servicio toma ``JournalError`` para clasificar el journal de publicación.
+        "sky_claw/local/tools/bodyslide_service.py",
     }
 
 
