@@ -50,16 +50,66 @@ Ejecutor = Callable[[Sequence[str]], str]
 Espera = Callable[[float], None]
 
 
+#: Intentos por llamada a ``gh``: un 5xx o un corte de GitHub no puede tumbar el gate (episodio 2026-12-04).
+INTENTOS_DE_GH = 3
+PAUSA_ENTRE_INTENTOS_DE_GH = 5.0
+#: Segundos que TODOS los reintentos del proceso pueden sumar, contados desde la primera falla: los reintentos no salen
+#: del ``Presupuesto`` de esperas, y sin tope un GitHub caído consumiría el timeout del job antes de llegar al resto de
+#: los PRs (que quedarían con su veredicto viejo, sin nadie que los retome).
+PRESUPUESTO_DE_REINTENTOS_DE_GH = 90.0
+#: Subcomandos de ``gh`` que MUTAN: se intentan una sola vez. Un timeout no dice si GitHub aplicó el cambio, y repetir
+#: ``pr comment`` publica el mismo aviso dos o tres veces. Ancla: el censo por AST de ``tests/test_ci_main_en_verde.py``.
+MUTACIONES_DE_GH = frozenset({("pr", "ready"), ("pr", "comment"), ("run", "rerun")})
+_limite_de_reintentos: float | None = None
+
+
+class ErrorDeGh(subprocess.CalledProcessError):
+    """``CalledProcessError`` cuyo texto incluye lo que contestó GitHub (el stderr de ``gh``)."""
+
+    def __str__(self) -> str:
+        detalle = (self.stderr or "").strip()
+        return f"{super().__str__()} — gh dijo: {detalle}" if detalle else super().__str__()
+
+
 def _gh(argumentos: Sequence[str]) -> str:
-    """Corre ``gh`` sin shell y devuelve su salida; un código distinto de 0 lanza ``CalledProcessError``."""
-    resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
-        ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
-    return resultado.stdout
+    """Corre ``gh`` sin shell y devuelve su salida, reintentando fallas; si persisten lanza ``ErrorDeGh``.
+
+    Sólo reintenta lecturas, y sólo mientras quede ``PRESUPUESTO_DE_REINTENTOS_DE_GH`` en el proceso.
+    """
+    global _limite_de_reintentos
+    intentos = 1 if tuple(argumentos[:2]) in MUTACIONES_DE_GH else INTENTOS_DE_GH
+    for intento in range(1, intentos + 1):
+        # Un reintento no puede durar más que lo que queda del presupuesto: el tope acota el tiempo, no sólo el arranque.
+        plazo = (
+            60.0
+            if _limite_de_reintentos is None or intento == 1
+            else max(1.0, _limite_de_reintentos - time.monotonic())
+        )
+        try:
+            resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
+                ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=min(60.0, plazo),
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            pausa = PAUSA_ENTRE_INTENTOS_DE_GH * intento
+            if _limite_de_reintentos is None:
+                _limite_de_reintentos = time.monotonic() + PRESUPUESTO_DE_REINTENTOS_DE_GH
+            if intento == intentos or time.monotonic() + pausa > _limite_de_reintentos:
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    raise
+                raise ErrorDeGh(exc.returncode, exc.cmd, exc.output, exc.stderr) from exc
+            detalle = (exc.stderr or "").strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+            print(
+                f"AVISO: gh {' '.join(argumentos[:2])} falló (intento {intento}): {detalle}",
+                file=sys.stderr,
+            )
+            time.sleep(pausa)
+            continue
+        return resultado.stdout
+    raise AssertionError("inalcanzable")
 
 
 def _json(ejecutar: Ejecutor, argumentos: Sequence[str]) -> Any:
@@ -294,17 +344,35 @@ def _aviso_de_borrador(motivo: str) -> str:
     )
 
 
+#: Lo que puede salir de hablar con GitHub. Las DOS superficies (``evaluar`` y ``reevaluar``) lo atrapan igual.
+_FALLAS_DE_GH = (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError)
+
+
+def _motivo(exc: BaseException) -> str:
+    return (getattr(exc, "stderr", None) or str(exc)).strip()
+
+
 def main(argumentos: Sequence[str], entorno: Mapping[str, str] | None = None, ejecutar: Ejecutor = _gh) -> int:
     entorno = os.environ if entorno is None else entorno
     subcomando = argumentos[0] if argumentos else ""
     if subcomando == "reevaluar":
-        return reevaluar(ejecutar)
+        try:
+            return reevaluar(ejecutar)
+        except _FALLAS_DE_GH as exc:
+            # Sin la lista de PRs no se re-evalúa ninguno: falla cerrado, nombrando lo que contestó GitHub.
+            print(f"ERROR: no se pudo listar los PRs a re-evaluar: {_motivo(exc)}", file=sys.stderr)
+            return 1
     if subcomando == "evaluar":
         pr = entorno.get("PR", "")
         if not pr.isdigit():
             print(f"ERROR: falta el número de PR en la variable PR (valor: {pr!r})", file=sys.stderr)
             return 2
-        veredicto = evaluar(int(pr), ejecutar)
+        try:
+            veredicto = evaluar(int(pr), ejecutar)
+        except _FALLAS_DE_GH as exc:
+            # Falla cerrado (no saber no es «está en verde»), pero diciendo qué contestó GitHub y sin traceback.
+            print(f"ERROR: no se pudo consultar el estado de main: {_motivo(exc)}", file=sys.stderr)
+            return 1
         print(veredicto.mensaje, file=sys.stdout if veredicto.verde else sys.stderr)
         return 0 if veredicto.verde else 1
     print("uso: ci_main_en_verde.py {evaluar|reevaluar}", file=sys.stderr)
