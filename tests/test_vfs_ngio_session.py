@@ -340,6 +340,35 @@ async def test_deadline_agotado_por_el_probe_cierra_la_apertura_sin_remitir_ngio
     assert runner._apertura_ngio_cerrada is True
 
 
+@pytest.mark.parametrize("evento", ["cancelacion", "deadline"])
+async def test_espera_de_la_verificacion_del_respaldo_no_abre_la_sesion_tarde(tmp_path, monkeypatch, evento):
+    """La cancelación o el deadline que llegan DURANTE la preparación final también cierran la apertura."""
+    import asyncio
+    import time
+
+    from sky_claw.local.tools import grass_cache_runner
+
+    broker = _BrokerNgioFalso()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker, mode="rebuild")
+    runner._plan = SimpleNamespace(contenido=b"", respaldo=object())
+    runner._start_mono = time.monotonic()
+    cancel = asyncio.Event()
+    runner._cancel_evento = cancel
+
+    def _verificacion_lenta(*, grass_dir, respaldo):
+        if evento == "cancelacion":
+            cancel.set()
+        else:
+            runner._start_mono -= runner._config.max_runtime_s + 1
+
+    monkeypatch.setattr(grass_cache_runner, "verificar_respaldo_para_borrado", _verificacion_lenta)
+
+    with pytest.raises(OSError, match="cancelado" if evento == "cancelacion" else "deadline del ritual"):
+        await runner._lanzar_ngio_brokered()
+    assert broker.aperturas == []
+    assert runner._apertura_ngio_cerrada is True
+
+
 @pytest.mark.parametrize("confirmada", [True, False], ids=["cierre_confirmado", "cierre_incierto"])
 async def test_apertura_sin_tool_started_vence_en_la_ventana_de_arranque(tmp_path, confirmada):
     """Codex P1 (#1087): el arranque tiene su propio plazo, separado de la vida del job.

@@ -1295,12 +1295,9 @@ class GrassCacheRunner:
             mutation_targets=(),
         )
         # El health probe y la espera del bridge pueden tardar: antes de abrir la
-        # sesión se vuelven a mirar la cancelación y el estado que el plan
-        # autorizó. Hasta acá no se remitió ningún job NGIO, así que cerrar la
-        # apertura es seguro.
-        if self._cancel_evento is not None and self._cancel_evento.is_set():
-            self._apertura_ngio_cerrada = True
-            raise OSError("cancelado antes de abrir la sesión NGIO")
+        # sesión se vuelven a mirar el estado que el plan autorizó, la
+        # cancelación y el deadline. Hasta acá no se remitió ningún job NGIO, así
+        # que cerrar la apertura es seguro.
         if plan.respaldo is not None and not self._sesion_previa_lanzada():
             # Hermano del camino directo: `_corte_del_primer_lanzamiento` verifica
             # el respaldo inmediatamente antes del spawn. Acá entre esa
@@ -1315,6 +1312,15 @@ class GrassCacheRunner:
             except GrassCacheSafetyError as exc:
                 self._apertura_ngio_cerrada = True
                 raise OSError(str(exc)) from exc
+        # Último chequeo, DESPUÉS de toda la preparación (lectura de plugins.txt
+        # y verificación del respaldo): cualquiera de esas esperas puede
+        # coincidir con una cancelación o consumir el presupuesto restante.
+        if self._cancel_evento is not None and self._cancel_evento.is_set():
+            self._apertura_ngio_cerrada = True
+            raise OSError("cancelado antes de abrir la sesión NGIO")
+        if self._config.max_runtime_s - (time.monotonic() - self._start_mono) <= 0:
+            self._apertura_ngio_cerrada = True
+            raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
         apertura = asyncio.ensure_future(
             self._abrir_sesion_ngio(
                 broker,
