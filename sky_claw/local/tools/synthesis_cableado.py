@@ -70,19 +70,17 @@ def _ruta_absoluta(valor: object) -> pathlib.Path | None:
     return ruta if ruta.is_absolute() else None
 
 
-def _preparador(
-    *,
-    dotnet: object,
-    git: object,
-    cache_raiz: pathlib.Path,
-    hitl: HITLGuard | None,
-) -> tuple[PreparadorFase1Protocol | None, str | None]:
-    """El ``PreparadorFase1`` real, o ``None`` con el motivo. Nunca lanza."""
-    from sky_claw.local.tools.synthesis_fase1 import PreparadorFase1
+def validar_rutas_de_synthesis(
+    *, dotnet: object, git: object
+) -> tuple[tuple[pathlib.Path, pathlib.Path] | None, str | None]:
+    """``(dotnet, git)`` validados, o ``None`` con el motivo. Nunca lanza.
+
+    Es la ÚNICA regla de admisión de las rutas de la toolchain de Synthesis: la comparten el
+    cableado del arranque (Fase 1) y ``setup_tools(tool="synthesis")`` del agente. Dos reglas
+    distintas dejarían instalar con una toolchain que el arranque después rechaza (o al revés).
+    """
     from sky_claw.local.tools.synthesis_shim import ShimConfigError, validar_dotnet_x64
 
-    if hitl is None:
-        return None, "sin HITLGuard: la Fase 1 exige aprobar el egress de red"
     ruta_dotnet = _ruta_absoluta(dotnet)
     if ruta_dotnet is None:
         return None, "synthesis_dotnet_path vacío o no absoluto"
@@ -99,6 +97,25 @@ def _preparador(
         return None, f"synthesis_git_path ilegible: {exc}"
     if not git_existe:
         return None, f"synthesis_git_path no existe: {ruta_git}"
+    return (ruta_dotnet, ruta_git), None
+
+
+def _preparador(
+    *,
+    dotnet: object,
+    git: object,
+    cache_raiz: pathlib.Path,
+    hitl: HITLGuard | None,
+) -> tuple[PreparadorFase1Protocol | None, str | None]:
+    """El ``PreparadorFase1`` real, o ``None`` con el motivo. Nunca lanza."""
+    from sky_claw.local.tools.synthesis_fase1 import PreparadorFase1
+
+    if hitl is None:
+        return None, "sin HITLGuard: la Fase 1 exige aprobar el egress de red"
+    rutas, motivo = validar_rutas_de_synthesis(dotnet=dotnet, git=git)
+    if rutas is None:
+        return None, motivo
+    ruta_dotnet, ruta_git = rutas
     return PreparadorFase1(dotnet=ruta_dotnet, git=ruta_git, cache_raiz=cache_raiz, hitl=hitl), None
 
 
@@ -135,4 +152,9 @@ def resolver_cableado_de_synthesis(
     )
 
 
-__all__ = ["CableadoDeSynthesis", "raiz_de_cache_de_synthesis", "resolver_cableado_de_synthesis"]
+__all__ = [
+    "CableadoDeSynthesis",
+    "raiz_de_cache_de_synthesis",
+    "resolver_cableado_de_synthesis",
+    "validar_rutas_de_synthesis",
+]

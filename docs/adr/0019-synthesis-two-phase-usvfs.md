@@ -688,9 +688,51 @@ x64 instalado):
     corrida lanzada desde Telegram no recibe el pedido por ese canal: sin aprobación en la GUI, vence
     y se descarta. Falla cerrada; las `instrucciones` de `run_synthesis` lo dicen. El ruteo de esa
     HITL por origen queda para un PR propio, revisado aparte porque toca P1-7 y ADR 0005.
-  - **Pendiente (PR-4b2):** `setup_tools(tool="synthesis")` con HITL de egress (sobre
-    `ToolsInstaller.ensure_synthesis_cli`) y la carga de los pins de `SynthesisPreset` en el
-    preparador.
+  - **Pendiente (PR-4b2, ver abajo):** `setup_tools(tool="synthesis")`. La carga de los pins de
+    `SynthesisPreset` pasa a PR-4b3.
+- **PR-4b2 (instalar el Synthesis CLI desde el agente LLM):** `setup_tools(tool="synthesis")`.
+  - **Propiedad:** toda superficie que instale Synthesis pasa por la misma aprobación y el mismo lock.
+    Los dos viven dentro de `ToolsInstaller.ensure_synthesis_cli`: la HITL de cada egress (fuentes
+    por git y restore de NuGet) y el lock cross-process de la carpeta de instalación.
+  - **Decisión (b), agent-only:** el registro no le da `installer_method` a Synthesis, así que
+    `RITUAL_INSTALLER_MAP` no lo incluye y la GUI no tiene «Instalar». Opt-in: no está en la lista
+    default de `setup_tools`; se pide por nombre.
+  - **Una sola regla de admisión de la toolchain:** `validar_rutas_de_synthesis` (en
+    `synthesis_cableado.py`) la comparten el cableado del arranque y `setup_tools`: dotnet x64
+    absoluto y git absoluto existente. Sin eso no se instala nada ni se abre red.
+  - **Fuera del round del router** (triage de Codex en #1079): el router cancela cada tool a los
+    120 s y la primera instalación espera aprobaciones humanas, baja fuentes, restaura NuGet y
+    compila. La rama valida las rutas y lanza un trabajo de tipo `instalacion` en el MISMO
+    `GestorDeTrabajosDeSynthesis` de `run_synthesis` (`iniciar_instalacion`), y responde con
+    `trabajo_id`. Una sola ranura para los dos tipos: instalar el CLI y correr el pipeline nunca se
+    pisan. El cierre y el aviso por `notify_operator` ya estaban cableados en `AppContext`, que no se
+    toca; el estado se consulta con `synthesis_status`.
+  - **Resultado del trabajo:** el CLI queda en `install_dir/SynthesisCLI` (raíz del sandbox). El
+    trabajo guarda `synthesis_exe` en la config, fija `SYNTHESIS_EXE` en la sesión viva y persiste la
+    config él mismo, porque termina después del guardado de `setup_tools`. Con el contrato
+    `success`/`message` de sus hermanas, instalado pero sin guardar es `success: False` con el aviso
+    de persistencia.
+  - **Anclas** (`tests/test_setup_tools_synthesis.py`):
+    - censo AST: el único llamador de `ensure_synthesis_cli` en `sky_claw/` es `external_tools.py`;
+    - ningún spec del registro tiene `installer_method == "ensure_synthesis_cli"`;
+    - la respuesta llega con la instalación todavía viva, y la ranura es la de `run_synthesis` (en
+      los dos órdenes);
+    - rutas inválidas (siete casos) fallan cerradas sin ocupar la ranura ni tocar la sesión; sin
+      gestor, falla cerrada;
+    - un `ToolInstallError` deja el trabajo fallido y no fija la sesión; un guardado fallido o sin
+      ruta degrada con el aviso de persistencia; `cerrar()` cancela la instalación viva;
+    - el descriptor del registry le pasa `self._synthesis_jobs` a `setup_tools`.
+
+    Además, `RAMAS_DE_SETUP_TOOLS` (`test_setup_tools_persistencia.py`) registra que la rama no
+    escribe config (lo hace el trabajo), el set de ramas despachadas (`test_ritual_install.py`) suma
+    `synthesis` y `RITUAL_INSTALLER_MAP` sigue igual.
+  - **Limitación declarada (🟡, decisión del propietario):** el servicio resuelve el CLI solo desde
+    `SYNTHESIS_EXE`. Sembrarlo al arranque desde `synthesis_exe` toca `app_context.py` (zona D-01) y
+    queda para un PR coordinado. Hasta entonces, tras reiniciar, el operador vuelve a correr
+    `setup_tools` con `synthesis` (idempotente: `already_installed`, sin red) o declara
+    `SYNTHESIS_EXE`. La respuesta de la tool lo dice en `aviso`.
+  - **Pendiente (PR-4b3):** ubicación del preset por perfil, la tool del agente que lo corrige y la
+    carga de los pins de `SynthesisPreset` en el preparador.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable
