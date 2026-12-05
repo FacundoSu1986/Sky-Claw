@@ -66,8 +66,8 @@ falsa sensación de seguridad.
    `E:\Skyclaw_Main_Sync\.skyclaw_backups` está cerrado (auditoría D-01 §R7.5.14): el propietario
    decidió DESCARTAR esa raíz. Se preserva el sello forense y el original no se toca. Las raíces de
    laboratorio `E:\.skyclaw_backups`, `E:\SkyClaw_R0_Rig\work` y `E:\SkyClaw_R0_Rig\work_noascii`
-   quedan **fuera** del cutover productivo, con decisión PRESERVAR. Un incidente nuevo vuelve a
-   bloquear.
+   quedan **fuera** del cutover productivo, con decisión PRESERVAR: no se declaran como raíces
+   legadas en el inventario. Un incidente nuevo vuelve a bloquear.
 4. Espacio libre para el backup (≈ tamaño del estado legado).
 
 **Si cualquiera no se puede verificar ⇒ HOLD.** No se muta nada.

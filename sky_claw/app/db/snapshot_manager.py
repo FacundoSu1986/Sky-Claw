@@ -118,8 +118,21 @@ def toca_localappdata_del_host(ruta: pathlib.Path) -> bool:
         return True
     # ``realpath`` y no ``abspath``: un symlink o junction del rig que apunte al perfil real esquivaría la guarda
     # (``copy2`` sigue el enlace). Se resuelven las DOS rutas antes de contener y antes de la excepción de Temp.
-    candidata = pathlib.Path(os.path.normcase(os.path.realpath(ruta)))
-    return any(_dentro_salvo_temp(candidata, pathlib.Path(os.path.normcase(os.path.realpath(b)))) for b in host)
+    candidata = _canonica(ruta)
+    return any(_dentro_salvo_temp(candidata, _canonica(b)) for b in host)
+
+
+def _sin_prefijo_verbatim(ruta: str) -> str:
+    """Quita ``\\\\?\\`` / ``\\\\?\\UNC\\``: ``ntpath.realpath`` los conserva si la entrada los trae, y una ruta
+    verbatim al perfil real no tendría a la base (sin prefijo) entre sus ``parents`` (review CodeRabbit #1090)."""
+    for prefijo, reemplazo in (("\\\\?\\UNC\\", "\\\\"), ("\\\\?\\", ""), ("//?/UNC/", "//"), ("//?/", "")):
+        if ruta[: len(prefijo)].upper() == prefijo.upper():
+            return reemplazo + ruta[len(prefijo) :]
+    return ruta
+
+
+def _canonica(ruta: pathlib.PurePath | str) -> pathlib.Path:
+    return pathlib.Path(os.path.normcase(_sin_prefijo_verbatim(os.path.realpath(ruta))))
 
 
 def _dentro_salvo_temp(candidata: pathlib.Path, base: pathlib.Path) -> bool:

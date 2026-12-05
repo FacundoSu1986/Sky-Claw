@@ -212,3 +212,22 @@ def test_las_bases_del_host_combinan_cuenta_y_known_folder(
         assert bases is sm.HOST_INDETERMINADO
     else:
         assert bases == tuple(pathlib.PureWindowsPath(b) for b in esperado)  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("entrada", "esperado"),
+    [
+        ("\\\\?\\C:\\Users\\op\\AppData\\Local\\x.txt", "C:\\Users\\op\\AppData\\Local\\x.txt"),
+        ("\\\\?\\unc\\srv\\share\\x.txt", "\\\\srv\\share\\x.txt"),
+        ("//?/C:/Users/op/AppData/Local/x.txt", "C:/Users/op/AppData/Local/x.txt"),
+        ("C:\\Users\\op\\x.txt", "C:\\Users\\op\\x.txt"),
+    ],
+)
+def test_una_ruta_verbatim_no_esquiva_la_guarda(entrada: str, esperado: str) -> None:
+    # Review CodeRabbit #1090: ``ntpath.realpath`` conserva ``\\?\`` si la entrada lo trae; sin quitarlo, la base
+    # del host (sin prefijo) no figura entre los ``parents`` de la candidata y la guarda no contiene.
+    assert sm._sin_prefijo_verbatim(entrada) == esperado
+    assert (
+        pathlib.PureWindowsPath("C:/Users/op/AppData/Local")
+        in pathlib.PureWindowsPath(sm._sin_prefijo_verbatim("\\\\?\\C:\\Users\\op\\AppData\\Local\\x.txt")).parents
+    )

@@ -653,7 +653,7 @@ R2–R4 cae bajo `E:\SkyClaw_R0_Rig`, el rig de laboratorio.
    carpeta entera, no una fecha. Las tres rutas del `FileSnapshotManager` borran por fecha, y hoy
    respetan la ventana de REV-03. El teardown del arnés de depuración es compatible.
 
-**🟡 Residual, diferido (no se corrige en este PR).** El camino no-brokered de LOOT
+**🟡 Residual (texto previo a la remediación; superado por §R7.5.14, que agrega la guarda en `FileSnapshotManager`).** El camino no-brokered de LOOT
 (`_ensure_load_order_resolver`) sigue incluyendo `%LOCALAPPDATA%` por diseño: con `--game-path`,
 LOOT escribe ahí. Bajo `SKYCLAW_ISOLATED=1` esa ruta **no** se redirige, así que un arnés aislado
 que no redirija `LOCALAPPDATA` snapshotea y restaura el perfil real. Hoy lo protege solo la
@@ -686,8 +686,10 @@ F0b quedó en `INFORME_D01_F0b.md`, con SHA-256 `24e87086…0af9`. Partió de co
   e388d328` da exit 0. Leído en `e388d328`: `rolled_back` solo con `recuperacion.probada`,
   `rollback_completed` exige todos los snapshots sin fallas y el restore usa `verify_checksum=True`.
 - **Conclusión.** Con ese código, un restore incompleto deja la TX en `PENDIENTE`. Por eso, las 3 TX
-  en `rolled_back` prueban que el `plugins.txt`/`loadorder.txt` real del host se reescribió con su
-  propio contenido previo, verificado por SHA-256: el impacto neto es nulo. No hace falta ningún log.
+  en `rolled_back` prueban que el restore copió completo el snapshot previo sobre el
+  `plugins.txt`/`loadorder.txt` real: el impacto neto es nulo. Límite: `verify_checksum=True` solo
+  compara SHA-256 si existe el sidecar `.meta.json`. `create_snapshot` siempre lo escribe, pero
+  `snapshots\` se borró después y su presencia al restaurar queda **NO_VERIFICADO**.
 - **Lo que sigue sin atribuir.** Quién lanzó el arnés (NO_VERIFICADO). Quién borró `snapshots\`
   (NO_VERIFICADO; el producto queda refutado porque solo borra carpetas de más de 30 días).
 - **Causa raíz.** El arnés corrió con `HOME` aislado, pero con el `cwd` en la raíz del repo y el
