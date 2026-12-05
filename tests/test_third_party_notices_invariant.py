@@ -553,8 +553,11 @@ def validar_integridad_manifiesto_pkg02(
     raiz_repo: Path,
     paquetes_lock: dict[str, str] | None = None,
 ) -> list[str]:
-    """Valida ausencia de documentos, hashes, versiones compatibles y referencias completas."""
+    """Valida esquema, duplicados, ausencia de documentos, hashes, versiones y cobertura honesta."""
     errores: list[str] = []
+    if manifiesto.get("schema_version") != 1:
+        errores.append(f"schema_version inválido: {manifiesto.get('schema_version')!r}")
+
     docs_por_ruta: dict[str, dict[str, Any]] = {}
     for doc in manifiesto.get("documents", []):
         rel = doc.get("path", "")
@@ -572,8 +575,12 @@ def validar_integridad_manifiesto_pkg02(
         if not doc.get("referenced_by"):
             errores.append(f"Referencia incompleta (referenced_by vacío) en documento: {rel}")
 
+    ids_vistos: set[str] = set()
     for comp in manifiesto.get("components", []):
         cid = comp.get("component_id", "<sin-id>")
+        if cid in ids_vistos:
+            errores.append(f"component_id duplicado en manifiesto: {cid}")
+        ids_vistos.add(cid)
         tipo = comp.get("type")
         version = str(comp.get("version", "")).strip()
         cobertura = comp.get("document_coverage")
@@ -597,12 +604,20 @@ def validar_integridad_manifiesto_pkg02(
                 errores.append(f"FULL_TEXT_VERIFIED incompatible con NOASSERTION en {cid}")
             if comp.get("compliance_status") == "LEGAL_REVIEW_REQUIRED":
                 errores.append(f"FULL_TEXT_VERIFIED incompatible con LEGAL_REVIEW_REQUIRED en {cid}")
+            ev = str(comp.get("evidence_status", ""))
+            if ev not in ("VERIFIED_PRIMARY_SOURCE", "VERIFIED_EXACT_ARTIFACT", "SUPPORTED_BY_METADATA"):
+                errores.append(f"FULL_TEXT_VERIFIED incompatible con evidence_status={ev!r} en {cid}")
+            if len(docs_ref) < 2:
+                errores.append(f"FULL_TEXT_VERIFIED {cid} requiere al menos 2 documentos (texto íntegro + índice)")
+            for campo_req in ("license_declared", "evidence_status", "remediation_phase", "source_obligation"):
+                if not comp.get(campo_req):
+                    errores.append(f"Campo obligatorio {campo_req} ausente en componente FULL_TEXT_VERIFIED {cid}")
 
     return errores
 
 
 def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta() -> None:
-    """PKG-02: versiones exactas en nicegui==3.12.0, ECharts/ECharts GL separados, NOTICE y cobertura honesta."""
+    """PKG-02/02B: versiones exactas en nicegui==3.12.0, CodeMirror/Mermaid resueltos y Plotly honesto."""
     manifiesto = _cargar_manifiesto()
     lock_np = _parsear_paquetes_lock(REPO_ROOT / "requirements-native-parallax.lock")
     lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
@@ -628,7 +643,7 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
             f"{vid} conserva versión sin verificar: {vcomp['version']!r}"
         )
 
-    # 6 de los 9 componentes resueltos con cobertura documental completa (incluyendo transitivos y NOTICE)
+    # 8 de los 9 componentes resueltos con cobertura documental completa (incluyendo CodeMirror y Mermaid en PKG-02B)
     esperados_verificados: dict[str, tuple[str, str]] = {
         "js:tailwindcss": ("4.1.13", "MIT"),
         "js:sass": ("1.94.0", "MIT AND BSD-3-Clause AND Apache-2.0"),
@@ -636,6 +651,11 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
         "js:xterm": ("5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0", "MIT"),
         "js:echarts": ("echarts 6.0.0 / echarts-gl 2.0.9", "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD"),
         "js:ag-grid-community": ("34.2.0", "MIT"),
+        "js:codemirror": ("6.0.2", "MIT"),
+        "js:mermaid": (
+            "11.15.0",
+            "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)",
+        ),
     }
     for vid, (ver_esperada, lic_esperada) in esperados_verificados.items():
         comp = vendorizados[vid]
@@ -649,6 +669,7 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
     for marca in (
         "echarts_6.0.0_LICENSE",
         "echarts_6.0.0_NOTICE",
+        "echarts_6.0.0_LICENSE_d3",
         "echarts_gl_2.0.9_LICENSE",
         "zrender",
         "claygl",
@@ -661,21 +682,133 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
     for marca in ("xterm_5.5.0_LICENSE", "addon_fit_0.10.0_LICENSE", "addon_web_links_0.11.0_LICENSE"):
         assert marca in docs_xterm, f"Falta documento verbatim de Xterm ({marca}) en {docs_xterm}"
 
-    # 3 componentes con transitivos sin cobertura verbatim completa NO deben declararse FULL_TEXT_VERIFIED
-    pendientes_honestos: dict[str, tuple[str, str]] = {
-        "js:codemirror": ("6.0.2", "MIT"),
-        "js:mermaid": ("11.15.0", "NOASSERTION"),
-        "js:plotly": ("3.1.1", "NOASSERTION"),
-    }
-    for vid, (ver_esperada, lic_esperada) in pendientes_honestos.items():
-        comp = vendorizados[vid]
-        assert comp["version"] == ver_esperada, f"Versión inesperada en {vid}: {comp['version']!r}"
-        assert comp["license_concluded"] == lic_esperada, f"SPDX inesperado en {vid}: {comp['license_concluded']!r}"
-        assert comp["document_coverage"] == "PENDING_DOCUMENTARY_EVIDENCE", (
-            f"{vid} tiene obligaciones transitivas sin resolver y no puede declararse FULL_TEXT_VERIFIED"
+    # CodeMirror 6.0.2 (PKG-02B) preserva los 12 textos non-@uiw deduplicados + LICENSE raíz @uiw v4.25.2
+    docs_cm = " ".join(vendorizados["js:codemirror"]["license_documents"])
+    for marca in ("codemirror_6.0.2_LICENSE", "uiw_react_codemirror_4.25.2_LICENSE", "babel_runtime_7.28.4_LICENSE"):
+        assert marca in docs_cm, f"Falta documento verbatim de CodeMirror ({marca}) en {docs_cm}"
+    assert len(vendorizados["js:codemirror"]["license_documents"]) >= 14
+
+    # Mermaid 11.15.0 (PKG-02B) cubre el 100% de sus 83 paquetes runtime (58 textos deduplicados) + B-LIC02-03
+    assert vendorizados["js:mermaid"]["source_obligation"] == "NO_IF_APACHE_2_0_ELECTED"
+    assert len(vendorizados["js:mermaid"]["license_documents"]) >= 58
+
+    # Plotly.js 3.1.1 (PKG-02B): @plotly/mapbox-gl y maplibre-gl resueltos verbatim, pero 33 paquetes sin LICENSE
+    # en tarball (incl. @mapbox/jsonlint-lines-primitives y xtend con license=None) impiden declarar FULL_TEXT_VERIFIED
+    plotly = vendorizados["js:plotly"]
+    assert plotly["version"] == "3.1.1"
+    assert plotly["license_concluded"] == "NOASSERTION"
+    assert plotly["document_coverage"] == "PENDING_DOCUMENTARY_EVIDENCE"
+    assert plotly["compliance_status"] == "LEGAL_REVIEW_REQUIRED"
+    assert "jsonlint-lines-primitives" in plotly["unresolved_questions"]
+    assert "xtend" in plotly["unresolved_questions"]
+    docs_plotly = " ".join(plotly["license_documents"])
+    for marca in ("plotly_js_3.1.1_LICENSE", "plotly_mapbox_gl_1.13.4_LICENSE", "maplibre_gl_4.7.1_LICENSE"):
+        assert marca in docs_plotly, f"Falta documento verbatim resuelto de Plotly ({marca}) en {docs_plotly}"
+
+
+def test_validar_integridad_manifiesto_pkg02_acepta_manifiesto_sintetico_valido(tmp_path: Path) -> None:
+    """Thread #4806394292 / #4806405545: test unitario positivo aislado sobre manifiesto sintético válido."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_valido")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].extend(
+        [
+            {
+                "component_id": "js:demo-verificado",
+                "name": "demo-verificado",
+                "version": "1.2.3",
+                "type": "vendored_frontend_asset",
+                "license_declared": "MIT",
+                "license_concluded": "MIT",
+                "source_obligation": "NO",
+                "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+                "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+                "remediation_phase": "PR-LIC-04-PKG02B",
+                "document_coverage": "FULL_TEXT_VERIFIED",
+                "license_documents": [
+                    "licenses/third_party/texts/demo.txt",
+                    "THIRD_PARTY_NOTICES.md",
+                ],
+            },
+            {
+                "component_id": "js:demo-pendiente",
+                "name": "demo-pendiente",
+                "version": "2.0.0",
+                "type": "vendored_frontend_asset",
+                "license_declared": "MIT",
+                "license_concluded": "NOASSERTION",
+                "source_obligation": "NO",
+                "evidence_status": "PARTIAL_PRIMARY_SOURCE",
+                "compliance_status": "LEGAL_REVIEW_REQUIRED",
+                "remediation_phase": "PR-LIC-04-PKG02B",
+                "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE",
+                "license_documents": ["licenses/third_party/texts/demo.txt"],
+            },
+        ]
+    )
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen, paquetes_lock={"demo": "1.0.0"})
+
+    # Assert
+    assert errores == []
+
+
+def test_pkg02b_correspondencia_contra_paquete_nicegui_instalado() -> None:
+    """Thread #4806405568 / #4806405545: oráculo independiente contra el paquete nicegui instalado real."""
+    import importlib.metadata
+
+    import nicegui
+
+    lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
+    ver_instalada = importlib.metadata.version("nicegui")
+    if ver_instalada != lock_base["nicegui"]:
+        if os.environ.get("SKYCLAW_CERTIFY_NICEGUI_MATCH") == "1":
+            pytest.fail(
+                f"Modo certificante activo: nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})"
+            )
+        pytest.skip(
+            f"Entorno local no certificante: nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})"
         )
-        assert comp["unresolved_questions"], f"{vid} debe documentar sus obligaciones transitivas pendientes"
-        assert len(comp["license_documents"]) >= 2, f"{vid} debe incluir su LICENSE principal además del índice"
+
+    raiz_ng = Path(nicegui.__file__).resolve().parent
+    manifiesto = _cargar_manifiesto()
+    vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
+
+    # 1. immutable.es.js real coincide con js:immutable
+    imm_txt = (raiz_ng / "static" / "immutable.es.js").read_text(encoding="utf-8")
+    m_imm = re.search(r'version\s*=\s*["\']([^"\']+)["\']', imm_txt)
+    assert m_imm is not None
+    assert vendorizados["js:immutable"]["version"] == m_imm.group(1)
+
+    # 2. tailwindcss.min.js real contiene la versión exacta declarada
+    tw_txt = (raiz_ng / "static" / "tailwindcss.min.js").read_text(encoding="utf-8", errors="replace")
+    assert f'"{vendorizados["js:tailwindcss"]["version"]}"' in tw_txt
+
+    # 3. package-lock.json embebidos en nicegui/elements/* coinciden con las versiones del manifiesto
+    comprobaciones = [
+        ("codemirror", "codemirror", "js:codemirror"),
+        ("mermaid", "mermaid", "js:mermaid"),
+        ("plotly", "plotly.js", "js:plotly"),
+        ("aggrid", "ag-grid-community", "js:ag-grid-community"),
+    ]
+    for subdir, npm_pkg, cid in comprobaciones:
+        lock_json = json.loads((raiz_ng / "elements" / subdir / "package-lock.json").read_text(encoding="utf-8"))
+        ver_npm = lock_json["packages"][f"node_modules/{npm_pkg}"]["version"]
+        assert vendorizados[cid]["version"] == ver_npm, (
+            f"Desajuste entre nicegui instalado ({npm_pkg}@{ver_npm}) y manifest.json ({cid}={vendorizados[cid]['version']})"
+        )
+
+    # 4. ECharts + ECharts GL y Xterm + addons coinciden con los lockfiles reales de nicegui
+    ech_lock = json.loads((raiz_ng / "elements" / "echart" / "package-lock.json").read_text(encoding="utf-8"))
+    assert ech_lock["packages"]["node_modules/echarts"]["version"] in vendorizados["js:echarts"]["version"]
+    assert ech_lock["packages"]["node_modules/echarts-gl"]["version"] in vendorizados["js:echarts"]["version"]
+
+    xt_lock = json.loads((raiz_ng / "elements" / "xterm" / "package-lock.json").read_text(encoding="utf-8"))
+    for pkg_xt in ("@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-web-links"):
+        assert xt_lock["packages"][f"node_modules/{pkg_xt}"]["version"] in vendorizados["js:xterm"]["version"]
 
 
 def test_negativo_ausencia_de_documento_frontend_falla(tmp_path: Path) -> None:
@@ -806,3 +939,35 @@ def test_negativo_full_text_verified_con_obligacion_sin_resolver_falla(tmp_path:
     # Assert
     assert any("FULL_TEXT_VERIFIED incompatible con NOASSERTION en js:mermaid" in e for e in errores)
     assert any("FULL_TEXT_VERIFIED incompatible con LEGAL_REVIEW_REQUIRED en js:mermaid" in e for e in errores)
+
+
+def test_negativo_full_text_verified_rechaza_evidencia_parcial_doc_unico_y_id_duplicado(tmp_path: Path) -> None:
+    """Thread #4806405554 / #4806394263: AAA negativo contra falso FULL_TEXT_VERIFIED, doc único e ID duplicado."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_pkg02b_neg")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    comp_parcial = {
+        "component_id": "js:falso-completo",
+        "name": "falso-completo",
+        "version": "1.0.0",
+        "type": "vendored_frontend_asset",
+        "license_declared": "MIT",
+        "license_concluded": "MIT",
+        "source_obligation": "NO",
+        "evidence_status": "PARTIAL_PRIMARY_SOURCE",
+        "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+        "remediation_phase": "PR-LIC-04-PKG02B",
+        "document_coverage": "FULL_TEXT_VERIFIED",
+        "license_documents": ["licenses/third_party/texts/demo.txt"],
+    }
+    manifiesto["components"].extend([comp_parcial, dict(comp_parcial)])
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+
+    # Assert
+    assert any("evidence_status='PARTIAL_PRIMARY_SOURCE'" in e for e in errores)
+    assert any("requiere al menos 2 documentos" in e for e in errores)
+    assert any("component_id duplicado en manifiesto: js:falso-completo" in e for e in errores)
