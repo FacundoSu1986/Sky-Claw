@@ -1564,3 +1564,52 @@ async def test_un_preset_certificado_con_espacios_no_lanza_otro_preset(
     assert resultado.estado is not EstadoBodySlide.PUBLISHED
     observado["proceso"].assert_not_awaited()
     assert instancia.foto_del_mod() == antes
+
+
+# ── D-B: el informe declara «.tri no verificado» (review CodeRabbit #1097) ──────
+
+
+async def _ejecutar_con_morfos(
+    runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, build_morphs: bool
+) -> ResultadoDelServicio:
+    servicio = BodySlidePipelineService(
+        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=instancia.destino()
+    )
+    return await servicio.ejecutar(group="CBBE", preset=None, build_morphs=build_morphs)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_con_morfos_pedidos_y_tri_no_exigido_el_informe_lo_declara_no_verificado(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Act: se emite -tri, pero el catálogo no predice morfos (D-B): ningún .tri es requisito.
+    resultado = await _ejecutar_con_morfos(_runner(tmp_path), lock_manager, snapshot_manager, instancia, True)
+    # Assert: el veredicto lo deciden las mallas y el informe avisa que el .tri no se verificó.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert resultado.payload["success"] is True
+    assert resultado.payload["message"] == ""
+    assert ".tri no verificado" in resultado.payload["aviso_tri"]
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_sin_morfos_pedidos_no_hay_aviso_de_tri(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Act: sin -tri no hay .tri que verificar.
+    resultado = await _ejecutar_con_morfos(_runner(tmp_path), lock_manager, snapshot_manager, instancia, False)
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert "aviso_tri" not in resultado.payload
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_el_aviso_de_tri_sobrevive_a_un_desenlace_sin_exito_por_sombra(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: un mod de mayor prioridad tapa la malla obligatoria (veto de sombra).
+    _tapar(instancia, MALLA)
+    # Act
+    resultado = await _ejecutar_con_morfos(_runner(tmp_path), lock_manager, snapshot_manager, instancia, True)
+    # Assert: el informe del mod publicado sigue declarando el .tri no verificado.
+    assert resultado.estado is not EstadoBodySlide.PUBLISHED
+    assert ".tri no verificado" in resultado.payload["aviso_tri"]

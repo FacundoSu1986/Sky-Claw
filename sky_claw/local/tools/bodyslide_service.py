@@ -503,6 +503,17 @@ def _preparar_catalogo(
     return esperado, copia, preset_verified
 
 
+def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
+    """D-B: con ``-tri`` emitido y ningún ``.tri`` exigido, el informe lo declara no verificado.
+
+    El veredicto lo deciden las mallas; el ``.tri`` solo entra como requisito cuando se puede afirmar
+    que el set declara morfos, y el catálogo todavía no lo predice. Sin ``-tri`` no hay nada que avisar.
+    """
+    if not build_morphs or esperado.tri_requeridos > 0:
+        return None
+    return ".tri no verificado: se pidieron morfos (-tri), pero el catálogo no predice cuáles; el veredicto lo deciden las mallas."
+
+
 def _catalogo_sin_cambios(destino: DestinoDePublicacion, procedencia: str) -> str | None:
     """Re-indexado TOCTOU (D-D): ``None`` si la vista final coincide con la copia; si no, el motivo.
 
@@ -860,6 +871,7 @@ class BodySlidePipelineService:
                 manifiesto=nuevo,
                 group=group,
                 result=result,
+                aviso_tri=_aviso_de_tri(esperado, build_morphs=build_morphs),
             )
         finally:
             if not conservar_staging:
@@ -877,6 +889,7 @@ class BodySlidePipelineService:
         manifiesto: ManifiestoDePropiedad,
         group: str,
         result: Any,
+        aviso_tri: str | None = None,
     ) -> ResultadoDelServicio:
         from sky_claw.local.tools import bodyslide_salida as salida
         from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
@@ -995,6 +1008,8 @@ class BodySlidePipelineService:
         payload = {**_dict_de_resultado(result), "published_shadowed": sombras}
         if error_de_sombra is not None:
             payload["published_shadowed_error"] = error_de_sombra
+        if aviso_tri is not None:
+            payload["aviso_tri"] = aviso_tri
         if estado is not EstadoBodySlide.PUBLISHED:
             payload.update({"success": False, "message": aviso, "error": aviso})
         return ResultadoDelServicio(estado=estado, payload=payload)
