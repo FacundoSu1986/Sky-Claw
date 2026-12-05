@@ -62,10 +62,12 @@ falsa sensación de seguridad.
    depende dónde quedó `.skyclaw_backups/`. **Que el inventario no encuentre estado
    en las raíces conocidas NO prueba que la instalación sea nueva**: sólo que esas
    raíces están vacías. Esta precondición la verifica el operador, no el programa.
-5. **Ninguna raíz legada está bajo un incidente abierto.** En particular,
-   `E:\Skyclaw_Main_Sync\.skyclaw_backups` está en `IMPACT_UNKNOWN` (incidente F0):
-   no se inventaría, respalda ni corta sobre ella hasta que el propietario cierre ese
-   incidente con su propia autorización.
+5. **Ninguna raíz legada está bajo un incidente abierto.** El incidente F0 sobre
+   `E:\Skyclaw_Main_Sync\.skyclaw_backups` está cerrado (auditoría D-01 §R7.5.14): el propietario
+   decidió DESCARTAR esa raíz. Se preserva el sello forense y el original no se toca. Las raíces de
+   laboratorio `E:\.skyclaw_backups`, `E:\SkyClaw_R0_Rig\work` y `E:\SkyClaw_R0_Rig\work_noascii`
+   quedan **fuera** del cutover productivo, con decisión PRESERVAR: no se declaran como raíces
+   legadas en el inventario. Un incidente nuevo vuelve a bloquear.
 4. Espacio libre para el backup (≈ tamaño del estado legado).
 
 **Si cualquiera no se puede verificar ⇒ HOLD.** No se muta nada.

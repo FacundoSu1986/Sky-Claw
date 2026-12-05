@@ -224,3 +224,72 @@ def known_folders_prohibidos() -> tuple[tuple[str, pathlib.PureWindowsPath], ...
     construcción, no puede distinguir "no hay carpetas" de "no contestaron".
     """
     return inspeccionar_known_folders_prohibidas().rutas
+
+
+#: ``FOLDERID_LocalAppData``. NO pertenece al conjunto cerrado de carpetas prohibidas (ADR 0011 §2.7): lo usa la
+#: guarda del perfil aislado de ``FileSnapshotManager`` para saber dónde está el ``%LOCALAPPDATA%`` REAL del
+#: operador, que la variable de entorno no dice cuando un arnés la redirigió (incidente F0, auditoría D-01 §R7.5.13).
+GUID_LOCAL_APP_DATA: Final[str] = "{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}"
+
+
+def resolver_localappdata_efectiva() -> pathlib.PureWindowsPath | None:
+    """Ruta efectiva de ``LocalAppData`` por su GUID, o ``None`` (sin Windows, o la API no contestó).
+
+    El caller separa los dos ``None`` con :func:`plataforma_resuelve_known_folders`, igual que la admisión.
+    """
+    crudo = _resolver_por_api(GUID_LOCAL_APP_DATA)
+    if not crudo:
+        return None
+    return pathlib.PureWindowsPath(crudo)
+
+
+def directorio_de_perfil_de_la_cuenta() -> pathlib.PureWindowsPath | None:
+    """Perfil de la CUENTA del proceso por su token (``GetUserProfileDirectoryW``), o ``None``.
+
+    A diferencia de ``SHGetKnownFolderPath``, no depende de las variables de entorno del perfil: en CI Windows
+    un hijo con el perfil redirigido por entorno no obtuvo ``LocalAppData``. Un arnés puede redirigir el
+    entorno, no el perfil de la cuenta. ``None`` fuera de Windows o si la API falla.
+    """
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+
+    try:
+        advapi32 = ctypes.windll.advapi32
+        kernel32 = ctypes.windll.kernel32
+        userenv = ctypes.windll.userenv
+    except (AttributeError, OSError) as exc:  # pragma: no cover - depende de la plataforma
+        logger.debug("API de perfil no disponible: %s", exc)
+        return None
+    # ``argtypes`` explícitos: sin ellos ctypes pasa el pseudo-handle de 64 bits como ``c_int`` y lanza
+    # ``ArgumentError`` (CI Windows #1090: el hijo aislado moría dentro de la guarda).
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    userenv.GetUserProfileDirectoryW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    userenv.GetUserProfileDirectoryW.restype = wintypes.BOOL
+    token_query = 0x0008
+    token = wintypes.HANDLE()
+    try:
+        abierto = advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), token_query, ctypes.byref(token))
+    except (OSError, ctypes.ArgumentError) as exc:  # pragma: no cover - depende de la plataforma
+        logger.debug("OpenProcessToken falló: %s", exc)
+        return None
+    if not abierto:
+        return None
+    try:
+        tamano = wintypes.DWORD(0)
+        userenv.GetUserProfileDirectoryW(token, None, ctypes.byref(tamano))
+        if tamano.value == 0:
+            return None
+        buffer = ctypes.create_unicode_buffer(tamano.value)
+        if not userenv.GetUserProfileDirectoryW(token, buffer, ctypes.byref(tamano)) or not buffer.value:
+            return None
+        return pathlib.PureWindowsPath(buffer.value)
+    except (OSError, ctypes.ArgumentError) as exc:  # pragma: no cover - depende de la plataforma
+        logger.debug("GetUserProfileDirectoryW falló: %s", exc)
+        return None
+    finally:
+        kernel32.CloseHandle(token)
