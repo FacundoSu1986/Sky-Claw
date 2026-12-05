@@ -19,6 +19,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypeAlias
 
+import psutil
+
 from sky_claw.app.security.links import link_kind
 from sky_claw.app.security.path_validator import PathValidator, PathViolationError, assert_safe_component
 from sky_claw.local.loot.cli import (
@@ -52,6 +54,7 @@ from sky_claw.local.mo2.vfs_ipc import VfsFrameError, read_authenticated_message
 from sky_claw.local.mo2.vfs_job_identity import (
     JobIdentityError,
     PruebaDeJob,
+    proceso_atribuido_al_job,
     verificar_identidad_del_job,
 )
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, read_worker_manifest
@@ -455,10 +458,14 @@ def _loot_failure_execution(
     kind: str,
     message: str,
     outputs: tuple[pathlib.Path, ...],
+    terminality_unknown: bool = False,
 ) -> VfsToolExecution:
     """PR-2: fallo tipado de LOOT sin ``LOOTResult`` (ver ``LOOT_FAILURE_KINDS``)."""
     if kind not in LOOT_FAILURE_KINDS:
         raise ValueError(f"loot_failure_kind no permitido: {kind!r}")
+    tool_result: dict[str, JsonValue] = {"loot_failure_kind": kind}
+    if terminality_unknown:
+        tool_result["terminality_unknown"] = True
     return VfsToolExecution(
         success=False,
         message=message,
@@ -466,7 +473,7 @@ def _loot_failure_execution(
         stdout="",
         stderr=message,
         outputs=outputs,
-        tool_result={"loot_failure_kind": kind},
+        tool_result=tool_result,
     )
 
 
@@ -1111,10 +1118,12 @@ async def _loot_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     except LOOTTimeoutError as exc:
         # PR-2: tipado explícito en vez de caer al `_failure` genérico: el daemon
         # re-lanza LOOTTimeoutError y el servicio reporta TIMEOUT igual que en
-        # el camino directo. LOOT ya fue matado y reapeado por el runner, pero
-        # pudo haber mutado antes de colgarse → los targets siguen declarados.
+        # el camino directo. El runner informa si observó la salida.
         return _loot_failure_execution(
-            kind=LOOT_FAILURE_KIND_TIMEOUT, message=str(exc), outputs=manifest.job.mutation_targets
+            kind=LOOT_FAILURE_KIND_TIMEOUT,
+            message=str(exc),
+            outputs=manifest.job.mutation_targets,
+            terminality_unknown=exc.terminality_unknown,
         )
     except LOOTPreconditionError as exc:
         # PR-2: versión no atestiguable, settings o testigo no preparables → LOOT NO se lanzó.
@@ -1479,12 +1488,138 @@ def _default_handlers() -> dict[str, VfsToolHandler]:
     }
 
 
-def _default_session_handlers() -> dict[str, VfsSessionToolHandler]:
-    """Handlers cerrados de las dos herramientas GUI migradas en PR-586B."""
-    return {
+def _buscar_skyrim_en_job(game: pathlib.Path, desde: float, prueba: PruebaDeJob) -> psutil.Process | None:
+    candidatos = []
+    for proceso in psutil.process_iter(["name"]):
+        if (proceso.info["name"] or "").casefold() != "skyrimse.exe":
+            continue
+        try:
+            actual = psutil.Process(proceso.pid)
+            creado = actual.create_time()
+            if creado < desde or not proceso_atribuido_al_job(actual.pid, prueba):
+                continue
+            if pathlib.Path(actual.exe()).resolve(strict=True) != game:
+                raise ValueError("Skyrim en el Job no coincide con el ejecutable del manifiesto")
+            if not actual.is_running():
+                continue
+            candidatos.append(actual)
+        except psutil.NoSuchProcess:
+            continue
+    if len(candidatos) > 1:
+        raise ValueError("varios procesos Skyrim atribuibles al mismo Job")
+    return candidatos[0] if candidatos else None
+
+
+def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
+    # Imports perezosos: importar `sky_claw.config` en el arranque del worker
+    # carga `platform` y dispara `cmd.exe /c ver` antes del launch_ack (ancla
+    # `tests/test_vfs_fence_e2e_proceso_real.py`).
+    from sky_claw.config import SystemPaths
+    from sky_claw.local.tools.grass_cache_fence import FenceScope, leer_fence, ruta_de_recurso
+    from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG, PRECACHE_FLAG_ALTERNATIVO
+
+    raiz = manifest.virtual_data_dir.parent
+    payload = manifest.job.payload
+    nombres_prohibidos = (PRECACHE_FLAG_ALTERNATIVO,) if payload else (PRECACHE_FLAG, PRECACHE_FLAG_ALTERNATIVO)
+    for nombre in nombres_prohibidos:
+        try:
+            (raiz / nombre).lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError("la sesión de arranque NGIO requiere ausencia de flags de precache")
+    if not payload:
+        return
+    scope = FenceScope.desde_config(
+        game_path=raiz,
+        overwrite_grass_dir=manifest.data_root / "overwrite" / "Grass",
+        rutas_mo2=(manifest.install_root, manifest.data_root, manifest.data_root / "profiles", manifest.mods_dir),
+    )
+    estado = SystemPaths.runtime_state_dir() / "grass_cache"
+    for recurso, _ in scope.recursos():
+        marca = leer_fence(ruta_de_recurso(estado, recurso))
+        if (
+            marca is None
+            or marca.recurso != recurso
+            or marca.run_id != payload["run_id"]
+            or marca.modo != payload["mode"]
+            or marca.lanzamiento != "solicitado"
+        ):
+            raise ValueError("el precache NGIO no acredita el fence solicitado")
+    flag = raiz / PRECACHE_FLAG
+    if not flag.is_file() or link_kind(flag) is not None:
+        raise ValueError("el flag NGIO autorizado debe ser un archivo físico")
+    with flag.open("rb") as stream:
+        esperado = hashlib.file_digest(stream, "sha256").hexdigest()
+    if esperado != payload["flag_sha256"]:
+        raise ValueError("el flag NGIO no conserva el contenido autorizado por el runner")
+
+
+async def _ngio_session_handler(
+    manifest: VfsWorkerManifest, event_sink: VfsWorkerEventSink, *, prueba: PruebaDeJob
+) -> VfsToolExecution:
+    if sys.platform != "win32":
+        raise ValueError("NGIO brokered requiere Windows")
+    raiz = manifest.virtual_data_dir.parent
+    loader = raiz / "skse64_loader.exe"
+    game = raiz / "SkyrimSE.exe"
+    if manifest.virtual_data_dir.name.casefold() != "data" or any(
+        not archivo.is_file() or link_kind(archivo) is not None or archivo.resolve() != archivo
+        for archivo in (loader, game)
+    ):
+        raise ValueError("el loader y Skyrim deben ser archivos físicos junto al Data atestado")
+    await asyncio.to_thread(_validar_flag_ngio, manifest)
+    desde = time.time()
+    # En el rig, redirigir los handles estándar provocó 0xc0000005 en SKSE
+    # antes de Skyrim. El Job conserva la supervisión sin esa redirección.
+    proceso_loader = await asyncio.create_subprocess_exec(
+        str(loader),
+        cwd=str(raiz),
+        creationflags=creationflags_sin_consola(),
+    )
+    try:
+        while True:
+            if proceso_loader.returncode not in (None, 0):
+                raise ValueError(f"SKSE loader terminó con código {proceso_loader.returncode}")
+            skyrim = await asyncio.to_thread(_buscar_skyrim_en_job, game, desde, prueba)
+            if skyrim is not None:
+                break
+            await asyncio.sleep(0.2)
+        await event_sink.emit(
+            VfsToolStartedEvent(job_id=event_sink.job_id, tool_pid=skyrim.pid, create_time=skyrim.create_time())
+        )
+        while True:
+            try:
+                codigo = await asyncio.to_thread(skyrim.wait, 0.2)
+                break
+            except psutil.TimeoutExpired:
+                continue
+        exit_code = -1 if codigo is None else codigo
+        await event_sink.emit(VfsToolExitEvent(job_id=event_sink.job_id, exit_code=exit_code))
+        return VfsToolExecution(
+            success=exit_code == 0,
+            message="" if exit_code == 0 else f"Skyrim terminó con código {exit_code}",
+            exit_code=exit_code,
+            stdout="",
+            stderr="",
+            outputs=(),
+            tool_result={"skyrim_pid": skyrim.pid, "skyrim_create_time": skyrim.create_time()},
+        )
+    finally:
+        if proceso_loader.returncode is None:
+            await _reap_sin_cancelables(proceso_loader)
+        # El broker conserva el cierre integral por worker_exit aun si el
+        # loader salió primero o se canceló la observación del juego.
+
+
+def _default_session_handlers(prueba: PruebaDeJob | None = None) -> dict[str, VfsSessionToolHandler]:
+    """Handlers cerrados, con el launch NGIO ligado al Job autenticado."""
+    handlers: dict[str, VfsSessionToolHandler] = {
         "texgen": _texgen_session_handler,
         "dyndolod": _dyndolod_session_handler,
     }
+    if prueba is not None:
+        handlers["ngio"] = functools.partial(_ngio_session_handler, prueba=prueba)
+    return handlers
 
 
 def _grandchild_command(path: pathlib.Path, expected_sha256: str) -> list[str]:
@@ -1672,7 +1807,11 @@ async def run_worker_session(
             execute_worker_manifest(
                 manifest,
                 handlers=handlers,
-                session_handlers=session_handlers,
+                session_handlers=(
+                    _default_session_handlers(job_identity)
+                    if session_handlers is None and manifest.job.tool_id == "ngio"
+                    else session_handlers
+                ),
                 grandchild_probe=grandchild_probe,
                 event_sink=sink,
             )

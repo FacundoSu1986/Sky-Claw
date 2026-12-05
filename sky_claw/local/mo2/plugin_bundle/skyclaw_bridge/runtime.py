@@ -22,7 +22,16 @@ PROTOCOL_VERSION = 1
 _JOB_EMPTY_TIMEOUT_S = 10.0
 _JOB_EMPTY_POLL_S = 0.02
 _LAUNCH_FIELDS = frozenset(
-    {"protocol_version", "type", "job_id", "profile", "manifest_path", "overwrite_mod", "job_object"}
+    {
+        "protocol_version",
+        "type",
+        "job_id",
+        "profile",
+        "manifest_path",
+        "overwrite_mod",
+        "job_object",
+        "refresh_profile",
+    }
 )
 #: Formato CERRADO del nombre del Job que el broker pide por launch. El plugin no puede importar ``sky_claw``, así que
 #: lleva su copia; un test ancla que sea IGUAL a ``vfs_job_identity.PATRON_DEL_NOMBRE_DE_JOB``. ``fullmatch`` (no ``$``).
@@ -414,6 +423,7 @@ class LaunchRequest:
     manifest_path: pathlib.Path
     overwrite_mod: str | None
     job_object: str
+    refresh_profile: bool = False
 
 
 def validate_launch_request(
@@ -452,12 +462,16 @@ def validate_launch_request(
     if not isinstance(job_object, str) or _JOB_OBJECT_NAME.fullmatch(job_object) is None:
         # Sin un nombre de Job válido no hay identidad que verificar: no se lanza nada (y al SO no llega un string libre).
         raise BridgeCommandError("job_object ausente o con un formato no permitido")
+    raw_refresh = message.get("refresh_profile", False)
+    if type(raw_refresh) is not bool:
+        raise BridgeCommandError("refresh_profile debe ser booleano")
     return LaunchRequest(
         job_id=job_id,
         profile=profile,
         manifest_path=resolved_manifest,
         overwrite_mod=overwrite,
         job_object=job_object,
+        refresh_profile=raw_refresh,
     )
 
 
@@ -550,6 +564,34 @@ class _RunningJob:
     monitor: threading.Thread | None = None
 
 
+class BridgeStartupGate:
+    """Retrasa el arranque del cliente y rechaza lanzamientos hasta que la UI de MO2 esté lista."""
+
+    def __init__(self, start_client: Callable[[], None]) -> None:
+        self._start_client = start_client
+        self._lock = threading.Lock()
+        self._ui_ready = False
+        self._started = False
+
+    @property
+    def is_ready(self) -> bool:
+        with self._lock:
+            return self._ui_ready
+
+    def mark_ui_ready(self, _main_window: object = None) -> bool:
+        with self._lock:
+            self._ui_ready = True
+            if self._started:
+                return False
+            self._started = True
+        self._start_client()
+        return True
+
+    def require_ready(self) -> None:
+        if not self.is_ready:
+            raise BridgeCommandError("MO2 todavía está inicializando la UI y el perfil")
+
+
 class BridgeLaunchController:
     """Lanza en el hilo Qt y espera el HANDLE fuera del hilo de UI."""
 
@@ -565,6 +607,7 @@ class BridgeLaunchController:
         job_factory: Callable[[str], JobObject] | None = None,
         process_waiter: Callable[[int], tuple[bool, int]] | None = None,
         breakaway_checker: Callable[[], None] | None = None,
+        ready_checker: Callable[[], None] | None = None,
         log_info: Callable[[str], None] | None = None,
         job_empty_timeout_s: float = _JOB_EMPTY_TIMEOUT_S,
         job_empty_poll_s: float = _JOB_EMPTY_POLL_S,
@@ -586,6 +629,7 @@ class BridgeLaunchController:
             self._breakaway_checker = verify_mo2_breakaway_allowed
         else:
             self._breakaway_checker = lambda: None
+        self._ready_checker = ready_checker or (lambda: None)
         self._log_info = log_info
         self._job_empty_timeout_s = job_empty_timeout_s
         self._job_empty_poll_s = job_empty_poll_s
@@ -598,7 +642,15 @@ class BridgeLaunchController:
         with self._lock:
             if self._jobs:
                 raise BridgeCommandError("la instancia MO2 ya tiene un worker activo")
+        self._ready_checker()
         self._breakaway_checker()
+        if request.refresh_profile:
+            # Solo cuando el llamador preparó un perfil/mod nuevo en disco mientras MO2
+            # ya estaba abierto: recarga desde disco sin sobrescribir listas en memoria.
+            refresh = getattr(self._organizer, "refresh", None)
+            if not callable(refresh):
+                raise BridgeCommandError("MO2 organizer no soporta refresh(False)")
+            refresh(False)
         arguments = build_worker_arguments(
             fixed_prefix=self._prefix,
             request=request,

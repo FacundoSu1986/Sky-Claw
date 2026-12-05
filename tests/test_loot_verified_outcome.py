@@ -1372,8 +1372,6 @@ async def test_timeout_diagnostica_causas_sin_afirmar_una(lock_manager, snapshot
 
 
 async def test_preflight_rojo_y_lock_ocupado_llevan_outcome(lock_manager, snapshot_manager, tmp_path) -> None:  # noqa: ANN001
-    from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
-
     resolver, _, _ = _load_order(tmp_path)
     reporte = MagicMock()
     reporte.blocks_mutations = True
@@ -1393,8 +1391,14 @@ async def test_preflight_rojo_y_lock_ocupado_llevan_outcome(lock_manager, snapsh
     rojo = await svc.sort_load_order()
     assert (rojo["outcome"], rojo["failure_reason"]) == ("fail", "precondition_failed")
 
-    await lock_manager.acquire_lock(LOAD_ORDER_RESOURCE_ID, "otro", ttl=30.0)
-    ocupado = await _servicio(lock_manager, snapshot_manager, _runner(resultado=_ok()), resolver).sort_load_order()
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
+    async with (
+        LoadOrderCoordination() as autoridad,
+        autoridad.transaccion(snapshot_manager=snapshot_manager, agent_id="otro") as lo_tx,
+    ):
+        lo_tx.acreditar_cierre()
+        ocupado = await _servicio(lock_manager, snapshot_manager, _runner(resultado=_ok()), resolver).sort_load_order()
     assert (ocupado["outcome"], ocupado["failure_reason"]) == ("fail", "precondition_failed")
 
 

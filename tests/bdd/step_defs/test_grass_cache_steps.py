@@ -161,8 +161,7 @@ def contrato_reporta_recuento(ctx: dict[str, Any], outcome: str) -> None:
 def locks_solicitados_en_orden(ctx: dict[str, Any], primero: str, segundo: str) -> None:
     colaboradores = ctx["colaboradores"]
     assert colaboradores["entradas_lock"] == [primero, segundo]
-    for resource_id in (primero, segundo):
-        colaboradores["locks_creados"][resource_id].__aenter__.assert_awaited_once_with()
+    colaboradores["locks_creados"][primero].__aenter__.assert_awaited_once_with()
 
 
 @then(parsers.parse('el journal registra "{descripcion}" como commiteado'))

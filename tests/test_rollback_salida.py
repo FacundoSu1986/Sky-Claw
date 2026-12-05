@@ -36,6 +36,20 @@ _NO_SON_MUTADORES: dict[str, str] = {
         "es el dry-run: usa force_rollback=True, que YA revierte siempre — el "
         "caso que este archivo cubre es el contrario (salida limpia sin revertir)."
     ),
+    "sky_claw/app/db/load_order_coordination.py": (
+        "provee la autoridad durable de load-order (B4): compone el lock para "
+        "que los mutadores reales —loot_service, que sí figura abajo como "
+        "'snapshot'— lo sostengan. No produce salida propia que revertir."
+    ),
+    "sky_claw/app/db/rollback_manager.py": (
+        "es el ejecutor de rollback (toma LoadOrderCoordination para restaurar "
+        "archivos del orden de carga); no es un ritual productor de salida."
+    ),
+    "sky_claw/local/tools/grass_cache_service.py": (
+        "el caché de grass en overwrite/Grass se conserva ante cancelación o "
+        "fallo para permitir RESUME (decisión explícita de diseño); el clon "
+        "temporal se limpia por teardown bajo fence/B4."
+    ),
     "sky_claw/local/tools/dyndolod_workspace.py": (
         "provee la COORDINACIÓN de etapa 9 (P0 de ADR 0011): compone el lock "
         "con target_files=[] para que el mutador real —dyndolod_service, que "
@@ -114,16 +128,17 @@ MOTIVO: dict[str, str] = {
 def _modulos_que_toman_el_lock() -> set[str]:
     """Familia a clasificar: TODO módulo que construya el lock transaccional.
 
-    Se detecta por el uso de ``SnapshotTransactionLock(``: tomar el lock es,
-    literalmente, declarar "esta operación muta estado compartido". Se barre el
-    paquete entero a propósito — acotarlo a ``local/tools`` fue lo que dejó a
-    BodySlide fuera de la primera versión de este ancla.
+    Se detecta por el uso de ``SnapshotTransactionLock(`` o ``LoadOrderCoordination(``:
+    tomar el lock es, literalmente, declarar "esta operación muta estado compartido".
+    Se barre el paquete entero a propósito — acotarlo a ``local/tools`` fue lo que
+    dejó a BodySlide fuera de la primera versión de este ancla.
     """
-    return {
-        ruta.relative_to(_PAQUETE.parent).as_posix()
-        for ruta in _PAQUETE.rglob("*.py")
-        if "SnapshotTransactionLock(" in ruta.read_text(encoding="utf-8")
-    } - set(_NO_SON_MUTADORES)
+    resultado: set[str] = set()
+    for ruta in _PAQUETE.rglob("*.py"):
+        texto = ruta.read_text(encoding="utf-8")
+        if "SnapshotTransactionLock(" in texto or "LoadOrderCoordination(" in texto:
+            resultado.add(ruta.relative_to(_PAQUETE.parent).as_posix())
+    return resultado - set(_NO_SON_MUTADORES)
 
 
 def test_la_enumeracion_cubre_todos_los_mutadores() -> None:

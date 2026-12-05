@@ -551,6 +551,7 @@ class DatabaseLifecycleConfig(BaseModel):
     enable_signal_handlers: bool = True
     busy_timeout_ms: int = Field(default=BUSY_TIMEOUT_POR_DEFECTO_MS, ge=0, le=BUSY_TIMEOUT_MAX_MS)
     synchronous_mode: str = "NORMAL"
+    recover_orphaned_wal: bool = True
 
 
 class WALHealth(BaseModel):
@@ -857,7 +858,7 @@ class DatabaseLifecycleManager:
         wal_path = Path(path_str + "-wal")
         shm_path = Path(path_str + "-shm")
 
-        if wal_path.exists() or shm_path.exists():
+        if self._config.recover_orphaned_wal and (wal_path.exists() or shm_path.exists()):
             logger.warning(
                 "Recovering from orphaned WAL file at %s (wal=%s, shm=%s)",
                 path_str,
