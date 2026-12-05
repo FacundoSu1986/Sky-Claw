@@ -1012,10 +1012,36 @@ def validar_exclusion_plotly_en_inventario(inventario: Any) -> list[str]:
     return errores
 
 
+def _extraer_tramo_filtrado_plotly(codigo_spec: str) -> str:
+    """Extrae el tramo real de sky_claw.spec que filtra a.datas y a.pure antes de PYZ y EXE."""
+    marcador_analysis = "a = Analysis("
+    marcador_inicio = "def _es_recurso_plotly_excluido("
+    marcador_fin = "# PR-LIC-03B (B04/B13):"
+    marcador_pyz = "pyz = PYZ("
+    marcador_exe = "exe = EXE("
+
+    pos_analysis = codigo_spec.find(marcador_analysis)
+    pos_inicio = codigo_spec.find(marcador_inicio)
+    pos_fin = codigo_spec.find(marcador_fin)
+    pos_pyz = codigo_spec.find(marcador_pyz)
+    pos_exe = codigo_spec.find(marcador_exe)
+
+    assert pos_analysis != -1, f"No se encontró el límite '{marcador_analysis}' en sky_claw.spec"
+    assert pos_inicio != -1, f"No se encontró el límite '{marcador_inicio}' en sky_claw.spec"
+    assert pos_fin != -1, f"No se encontró el límite '{marcador_fin}' en sky_claw.spec"
+    assert pos_pyz != -1, f"No se encontró el límite '{marcador_pyz}' en sky_claw.spec"
+    assert pos_exe != -1, f"No se encontró el límite '{marcador_exe}' en sky_claw.spec"
+    assert pos_analysis < pos_inicio < pos_fin < pos_pyz < pos_exe, (
+        "Orden inesperado en sky_claw.spec: el tramo de filtrado Plotly debe ubicarse entre Analysis y PYZ/EXE"
+    )
+    return codigo_spec[pos_inicio:pos_fin]
+
+
 def _ejecutar_spec_con_analysis_simulado(
     codigo_spec: str,
 ) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
-    """Ejecuta el código real de sky_claw.spec con stubs de PyInstaller y entradas representativas."""
+    """Ejecuta el tramo real de filtrado de sky_claw.spec sin requerir PyInstaller."""
+    tramo_filtrado = _extraer_tramo_filtrado_plotly(codigo_spec)
     datas_iniciales: list[tuple[str, str, str]] = [
         ("nicegui/static/quasar.umd.prod.js", "quasar.umd.prod.js", "DATA"),
         ("nicegui/static/vue.esm-browser.prod.js", "vue.esm-browser.prod.js", "DATA"),
@@ -1036,20 +1062,14 @@ def _ejecutar_spec_con_analysis_simulado(
     ]
 
     class _FakeAnalysis:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        def __init__(self) -> None:
             self.datas = list(datas_iniciales)
             self.pure = list(pure_iniciales)
-            self.binaries: list[tuple[str, str, str]] = []
-            self.scripts: list[tuple[str, str, str]] = []
 
-    ns: dict[str, Any] = {
-        "__file__": str(SPEC_PATH),
-        "Analysis": _FakeAnalysis,
-        "PYZ": lambda *a, **kw: object(),
-        "EXE": lambda *a, **kw: object(),
-    }
-    exec(compile(codigo_spec, str(SPEC_PATH), "exec"), ns)  # noqa: S102
-    return ns["a"].datas, ns["a"].pure
+    fake_a = _FakeAnalysis()
+    ns: dict[str, Any] = {"a": fake_a}
+    exec(compile(tramo_filtrado, str(SPEC_PATH), "exec"), ns)  # noqa: S102
+    return fake_a.datas, fake_a.pure
 
 
 def test_pkg02c_sky_claw_no_consume_plotly() -> None:
@@ -1124,6 +1144,10 @@ def test_pkg02c_sky_claw_spec_excluye_plotly_antes_de_toc_y_preserva_recursos_ni
     datas_mut2, pure_mut2 = _ejecutar_spec_con_analysis_simulado(spec_sin_filtro_pure)
     assert not any("nicegui/elements/plotly" in d[0].replace("\\", "/").lower() for d in datas_mut2)
     assert any(p[0].lower().startswith("nicegui.elements.plotly") for p in pure_mut2)
+
+    # 4. Fail-closed: si falta el límite del tramo de filtrado en el spec, debe fallar con mensaje claro
+    with pytest.raises(AssertionError, match="No se encontró el límite"):
+        _extraer_tramo_filtrado_plotly(spec.replace("# PR-LIC-03B (B04/B13):", "# limite_removido"))
 
 
 def test_pkg02c_negativo_reaparicion_de_modulo_o_recurso_plotly_en_inventario_falla() -> None:
