@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "a8522d87acab0697854aff0b49f274b9047b94b60d8d025cccc7c7c947e658bc",
-      "bytes": 24122,
+      "sha256": "5ad7120caa003a8decfa78df221f7ebd5d389c8fb529b55924b49d2ad1913820",
+      "bytes": 24744,
       "referenced_by": [
         "root_notice"
       ]
@@ -3922,12 +3922,12 @@
         "native-parallax"
       ],
       "license_declared": "Apache-2.0 OR MPL-2.0",
-      "license_concluded": "Apache-2.0 OR MPL-2.0",
-      "source_obligation": "NO_IF_APACHE_2_0_ELECTED",
+      "license_concluded": "Apache-2.0",
+      "source_obligation": "NONE",
       "evidence_status": "SUPPORTED_BY_METADATA",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
       "remediation_phase": "PR-LIC-01-IMPL",
-      "unresolved_questions": "Sky-Claw elects Apache-2.0; full Apache-2.0 text bundled",
+      "unresolved_questions": "Owner elected Apache-2.0 from dual license (Apache-2.0 OR MPL-2.0) in PR-LIC-05; full Apache-2.0 text bundled.",
       "license_documents": [
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
         "licenses/third_party/texts/Apache-2.0_cb5e8e7e5f4a.txt"
@@ -4101,12 +4101,12 @@
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)",
-      "source_obligation": "NO_IF_APACHE_2_0_ELECTED",
+      "license_concluded": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense",
+      "source_obligation": "NONE",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
       "remediation_phase": "PR-LIC-04-PKG02B",
-      "unresolved_questions": "All 83 runtime dependencies of mermaid@11.15.0 (excl. @types/*) have verbatim LICENSE texts bundled (58 deduplicated files; 0 NOTICE files; confirmed embedded + conservative runtime superset). Includes dompurify@3.4.0 (Apache-2.0 OR MPL-2.0); Apache-2.0 election aligned with B-LIC02-03 pending PR-LIC-04 legal confirmation.",
+      "unresolved_questions": "All 83 runtime dependencies of mermaid@11.15.0 (excl. @types/*) have verbatim LICENSE texts bundled (58 deduplicated files; 0 NOTICE files). Owner elected Apache-2.0 for bundled dompurify@3.4.0 (B-LIC02-03 resolved in PR-LIC-05).",
       "license_documents": [
         "licenses/third_party/texts/vendored_mermaid_dep_antfu_install-pkg_LICENSE_67cd5e903c1f.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_braintree_sanitize-url_LICENSE_0984740e0c3d.txt",
