@@ -61,6 +61,16 @@ PRESUPUESTO_DE_REINTENTOS_DE_GH = 90.0
 #: ``pr comment`` publica el mismo aviso dos o tres veces. Ancla: el censo por AST de ``tests/test_ci_main_en_verde.py``.
 MUTACIONES_DE_GH = frozenset({("pr", "ready"), ("pr", "comment"), ("run", "rerun")})
 _limite_de_reintentos: float | None = None
+#: Segundos que puede durar TODA la reevaluación, llamadas a ``gh`` incluidas (primer intento, reintentos y esperas):
+#: el job ``reevaluar`` tiene ``timeout-minutes: 10`` y, si GitHub lo mata, los PRs que faltan conservan su veredicto
+#: viejo sin que nadie los retome. Margen: una llamada en vuelo, pasar un PR a borrador y el checkout (ancla en tests).
+PLAZO_DE_REEVALUACION = 360.0
+#: Instante (``time.monotonic``) en que vence el plazo de la reevaluación en curso; ``None`` fuera de ella.
+_fin_del_plazo: float | None = None
+
+
+def _plazo_vencido() -> bool:
+    return _fin_del_plazo is not None and time.monotonic() >= _fin_del_plazo
 
 
 class ErrorDeGh(subprocess.CalledProcessError):
@@ -85,6 +95,9 @@ def _gh(argumentos: Sequence[str]) -> str:
             if _limite_de_reintentos is None or intento == 1
             else max(1.0, _limite_de_reintentos - time.monotonic())
         )
+        if _fin_del_plazo is not None:
+            # También el PRIMER intento: con GitHub colgado, 60 s por llamada sumarían más que el timeout del job.
+            plazo = min(plazo, max(1.0, _fin_del_plazo - time.monotonic()))
         try:
             resultado = subprocess.run(  # noqa: S603 -- argumentos fijos del propio script, sin shell
                 ["gh", *argumentos],  # noqa: S607 -- el gh del runner de GitHub
@@ -97,7 +110,8 @@ def _gh(argumentos: Sequence[str]) -> str:
             pausa = PAUSA_ENTRE_INTENTOS_DE_GH * intento
             if _limite_de_reintentos is None:
                 _limite_de_reintentos = time.monotonic() + PRESUPUESTO_DE_REINTENTOS_DE_GH
-            if intento == intentos or time.monotonic() + pausa > _limite_de_reintentos:
+            fin = _limite_de_reintentos if _fin_del_plazo is None else min(_limite_de_reintentos, _fin_del_plazo)
+            if intento == intentos or time.monotonic() + pausa > fin:
                 if isinstance(exc, subprocess.TimeoutExpired):
                     raise
                 raise ErrorDeGh(exc.returncode, exc.cmd, exc.output, exc.stderr) from exc
@@ -216,6 +230,8 @@ class Presupuesto:
 def _esperar_a_que_termine(corrida: int, ejecutar: Ejecutor, esperar: Espera, presupuesto: Presupuesto) -> None:
     """Espera a que la corrida termine; si se agota el presupuesto es un error (no se puede saltear: ver ``_reevaluar_pr``)."""
     while presupuesto.pausas > 0:
+        if _fin_del_plazo is not None and time.monotonic() + PAUSA_DE_ESPERA > _fin_del_plazo:
+            raise ValueError(f"la corrida {corrida} del gate no terminó antes del plazo de la reevaluación")
         presupuesto.pausas -= 1
         esperar(PAUSA_DE_ESPERA)
         datos = _json(ejecutar, ["run", "view", str(corrida), "--json", "status"])
@@ -274,7 +290,35 @@ def _reevaluar_pr(
 
 
 def reevaluar(ejecutar: Ejecutor = _gh, esperar: Espera = time.sleep) -> int:
-    """Re-corre el gate de cada PR abierto contra ``main``. Devuelve 1 si alguno no se pudo re-evaluar."""
+    """Re-corre el gate de cada PR abierto contra ``main``, dentro de ``PLAZO_DE_REEVALUACION``.
+
+    Devuelve 1 si alguno quedó sin protección o sin evaluar por vencer el plazo (falla cerrado, nombrándolos).
+    """
+    global _fin_del_plazo
+    _fin_del_plazo = time.monotonic() + PLAZO_DE_REEVALUACION
+    try:
+        return _reevaluar_todos(ejecutar, esperar)
+    finally:
+        _fin_del_plazo = None
+
+
+class PlazoVencidoError(ValueError):
+    """Se intentó hablar con GitHub con el plazo de la reevaluación vencido."""
+
+
+def _con_plazo(ejecutar: Ejecutor) -> Ejecutor:
+    """Toda llamada de la reevaluación pasa por acá: con el plazo vencido no arranca ninguna (ni lectura ni mutación)."""
+
+    def ejecutar_con_plazo(argumentos: Sequence[str]) -> str:
+        if _plazo_vencido():
+            raise PlazoVencidoError(f"venció el plazo de la reevaluación antes de gh {' '.join(argumentos[:2])}")
+        return ejecutar(argumentos)
+
+    return ejecutar_con_plazo
+
+
+def _reevaluar_todos(ejecutar: Ejecutor, esperar: Espera) -> int:
+    ejecutar = _con_plazo(ejecutar)
     prs = _lista_de_dicts(
         _json(
             ejecutar,
@@ -296,7 +340,11 @@ def reevaluar(ejecutar: Ejecutor = _gh, esperar: Espera = time.sleep) -> int:
     )
     sin_proteccion = 0
     presupuesto = Presupuesto()
+    sin_evaluar: list[int] = []
     for pr in prs:
+        if _plazo_vencido() and not pr["isDraft"]:
+            sin_evaluar.append(pr["number"])
+            continue
         if pr["isDraft"]:
             # Un borrador no se puede mergear; al marcarlo listo (`ready_for_review`) el gate corre de cero. Saltearlo
             # además no gasta reruns de su corrida.
@@ -310,24 +358,38 @@ def reevaluar(ejecutar: Ejecutor = _gh, esperar: Espera = time.sleep) -> int:
             # El mensaje de GitHub (p. ej. el del límite de reruns) viene en el stderr de gh, no en el texto de la excepción.
             motivo = (getattr(exc, "stderr", None) or str(exc)).strip()
             print(f"PR #{pr['number']}: no se pudo re-evaluar: {motivo}", file=sys.stderr)
+            if _plazo_vencido():
+                # Sin tiempo para pasarlo a borrador: otra llamada a un GitHub lento llevaría el job al timeout.
+                sin_evaluar.append(pr["number"])
+                continue
             if not _pasar_a_borrador(pr["number"], motivo, ejecutar):
                 sin_proteccion += 1
             continue
         print(f"PR #{pr['number']}: {resultado}")
-    # Rojo solo si algún PR quedó SIN protección (ni re-evaluado ni en borrador): ése es el que se puede mergear mal.
-    return 1 if sin_proteccion else 0
+    if sin_evaluar:
+        # Su check conserva el veredicto viejo y ningún evento los retoma: el job queda en rojo para que se vea, y
+        # re-correrlo (o la próxima corrida de CI sobre main) los re-evalúa.
+        print(
+            "ERROR: venció el plazo de la reevaluación "
+            f"({PLAZO_DE_REEVALUACION:.0f} s); quedaron SIN re-evaluar: " + ", ".join(f"#{n}" for n in sin_evaluar),
+            file=sys.stderr,
+        )
+    # Rojo si algún PR quedó SIN protección (ni re-evaluado ni en borrador): ése es el que se puede mergear mal.
+    return 1 if sin_proteccion or sin_evaluar else 0
 
 
 def _pasar_a_borrador(numero: int, motivo: str, ejecutar: Ejecutor) -> bool:
     """Pasa el PR a borrador (no se puede mergear) y le explica por qué. Devuelve si quedó protegido."""
+    # ``PlazoVencidoError`` entra igual que una falla de gh: el plazo puede vencer con una de estas llamadas en vuelo, y
+    # escapar del bucle dejaría a los PRs restantes sin nombrar (Codex #1083).
     try:
         ejecutar(["pr", "ready", str(numero), "--undo"])
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, PlazoVencidoError) as exc:
         print(f"ERROR: PR #{numero}: tampoco se pudo pasar a borrador; queda SIN protección: {exc}", file=sys.stderr)
         return False
     try:
         ejecutar(["pr", "comment", str(numero), "--body", _aviso_de_borrador(motivo)])
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, PlazoVencidoError) as exc:
         # El borrador ya lo protege; el comentario solo explica.
         print(f"AVISO: PR #{numero}: quedó en borrador pero no se pudo comentar: {exc}", file=sys.stderr)
     print(f"PR #{numero}: pasado a borrador")
