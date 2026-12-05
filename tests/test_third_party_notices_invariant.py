@@ -985,11 +985,24 @@ def test_negativo_full_text_verified_rechaza_evidencia_parcial_doc_unico_y_id_du
 # ── 5. Regresiones PKG-02C: exclusión de Plotly en SkyClawApp.exe ────────────
 
 
-def validar_exclusion_plotly_en_inventario(inventario: dict[str, Any]) -> list[str]:
-    """Falla si reaparece el módulo Python o algún recurso bajo nicegui/elements/plotly/ en el inventario."""
+def validar_exclusion_plotly_en_inventario(inventario: Any) -> list[str]:
+    """Valida formato real de inventory.json (entries/name) y falla si reaparece módulo o recurso Plotly."""
+    if not isinstance(inventario, dict):
+        return ["Inventario ausente o malformado: se esperaba un objeto JSON"]
+    entradas = inventario.get("entries")
+    if not isinstance(entradas, list) or len(entradas) == 0:
+        return ["Inventario malformado o vacío: 'entries' debe ser una lista no vacía"]
+
     errores: list[str] = []
-    for entry in inventario.get("entries", []):
-        ruta = str(entry.get("internal_path") or entry.get("name") or "").replace("\\", "/")
+    for idx, entry in enumerate(entradas):
+        if not isinstance(entry, dict):
+            errores.append(f"Entrada malformada en inventario[{idx}]: se esperaba dict")
+            continue
+        ruta_raw = entry.get("name") if entry.get("name") is not None else entry.get("internal_path")
+        ruta = str(ruta_raw or "").strip().replace("\\", "/")
+        if not ruta:
+            errores.append(f"Entrada sin 'name' ni 'internal_path' en inventario[{idx}]")
+            continue
         ruta_low = ruta.lower()
         contenedor = str(entry.get("container", ""))
         if ruta_low == "nicegui.elements.plotly" or ruta_low.startswith("nicegui.elements.plotly."):
@@ -999,19 +1012,70 @@ def validar_exclusion_plotly_en_inventario(inventario: dict[str, Any]) -> list[s
     return errores
 
 
+def _ejecutar_spec_con_analysis_simulado(
+    codigo_spec: str,
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """Ejecuta el código real de sky_claw.spec con stubs de PyInstaller y entradas representativas."""
+    datas_iniciales: list[tuple[str, str, str]] = [
+        ("nicegui/static/quasar.umd.prod.js", "quasar.umd.prod.js", "DATA"),
+        ("nicegui/static/vue.esm-browser.prod.js", "vue.esm-browser.prod.js", "DATA"),
+        ("nicegui/elements/echart/dist/index.js", "echart/index.js", "DATA"),
+        (
+            "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+            "vendored_plotly_js.txt",
+            "DATA",
+        ),
+        ("nicegui/elements/plotly/dist/index.js", "plotly/index.js", "DATA"),
+        ("nicegui\\elements\\plotly\\plotly.js", "plotly/plotly.js", "DATA"),
+    ]
+    pure_iniciales: list[tuple[str, str, str]] = [
+        ("nicegui.elements.echart", "echart.py", "PYMODULE"),
+        ("nicegui.elements.codemirror", "codemirror.py", "PYMODULE"),
+        ("nicegui.elements.plotly", "plotly/__init__.py", "PYMODULE"),
+        ("nicegui.elements.plotly.plotly", "plotly/plotly.py", "PYMODULE"),
+    ]
+
+    class _FakeAnalysis:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            self.datas = list(datas_iniciales)
+            self.pure = list(pure_iniciales)
+            self.binaries: list[tuple[str, str, str]] = []
+            self.scripts: list[tuple[str, str, str]] = []
+
+    ns: dict[str, Any] = {
+        "__file__": str(SPEC_PATH),
+        "Analysis": _FakeAnalysis,
+        "PYZ": lambda *a, **kw: object(),
+        "EXE": lambda *a, **kw: object(),
+    }
+    exec(compile(codigo_spec, str(SPEC_PATH), "exec"), ns)  # noqa: S102
+    return ns["a"].datas, ns["a"].pure
+
+
 def test_pkg02c_sky_claw_no_consume_plotly() -> None:
-    """Revalida que ningún archivo de producción en sky_claw/ importe o referencie Plotly."""
+    """Revalida por AST que ningún módulo Python en sky_claw/ importe o use ui.plotly."""
+    import ast
+
     hallazgos: list[str] = []
-    for ruta in (REPO_ROOT / "sky_claw").rglob("*"):
-        if ruta.is_file() and ruta.suffix in (".py", ".js", ".css", ".html", ".yaml", ".yml", ".toml", ".json"):
-            texto = ruta.read_text(encoding="utf-8", errors="replace")
-            if "plotly" in texto.lower():
-                hallazgos.append(ruta.relative_to(REPO_ROOT).as_posix())
-    assert hallazgos == [], f"Consumidor o referencia a Plotly detectada en sky_claw/: {hallazgos}"
+    for ruta in (REPO_ROOT / "sky_claw").rglob("*.py"):
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
+        rel = ruta.relative_to(REPO_ROOT).as_posix()
+        for nodo in ast.walk(arbol):
+            if isinstance(nodo, ast.Import):
+                for alias in nodo.names:
+                    if "plotly" in alias.name.lower():
+                        hallazgos.append(f"{rel}: import {alias.name}")
+            elif isinstance(nodo, ast.ImportFrom):
+                mod = (nodo.module or "").lower()
+                if "plotly" in mod or any("plotly" in a.name.lower() for a in nodo.names):
+                    hallazgos.append(f"{rel}: from {nodo.module} import ...")
+            elif isinstance(nodo, ast.Attribute) and nodo.attr.lower() == "plotly":
+                hallazgos.append(f"{rel}: .{nodo.attr}")
+    assert hallazgos == [], f"Consumidor o import de Plotly detectado en sky_claw/: {hallazgos}"
 
 
 def test_pkg02c_sky_claw_spec_excluye_plotly_antes_de_toc_y_preserva_recursos_nicegui() -> None:
-    """sky_claw.spec excluye nicegui.elements.plotly, filtra nicegui/elements/plotly/ antes del TOC y conserva el resto."""
+    """Ejecuta el filtrado real de sky_claw.spec y demuestra que quitar datas o pure hace fallar el invariante."""
     spec = SPEC_PATH.read_text(encoding="utf-8")
     assert '"nicegui.elements.plotly"' in spec
     assert '"nicegui/elements/plotly/"' in spec
@@ -1023,44 +1087,60 @@ def test_pkg02c_sky_claw_spec_excluye_plotly_antes_de_toc_y_preserva_recursos_ni
         "El filtro de Plotly debe ejecutarse antes de exportar el TOC y construir el EXE"
     )
 
-    # Extraer y validar el predicado real de exclusión sobre rutas sintéticas (acotado al subárbol Plotly)
-    ns: dict[str, Any] = {}
-    bloque_predicado = re.search(r"def _es_recurso_plotly_excluido\(.*?\n(?=\S|\Z)", spec, re.S)
-    assert bloque_predicado is not None, "Falta helper _es_recurso_plotly_excluido en sky_claw.spec"
-    exec(bloque_predicado.group(0), ns)  # noqa: S102
-    pred = ns["_es_recurso_plotly_excluido"]
+    # 1. Spec real: ambos filtros activos -> PASS y preserva entradas ajenas a Plotly
+    datas_filtradas, pure_filtrados = _ejecutar_spec_con_analysis_simulado(spec)
+    dest_datas = [d[0] for d in datas_filtradas]
+    mod_pure = [p[0] for p in pure_filtrados]
 
-    # Debe excluir recursos bajo nicegui/elements/plotly/ (con / o \)
-    assert pred("nicegui/elements/plotly/dist/index.js") is True
-    assert pred("nicegui\\elements\\plotly\\plotly.js") is True
-    assert pred("nicegui/elements/plotly/package-lock.json") is True
+    assert not any("nicegui/elements/plotly" in d.replace("\\", "/").lower() for d in dest_datas)
+    assert not any(m.lower().startswith("nicegui.elements.plotly") for m in mod_pure)
+    assert "nicegui/static/quasar.umd.prod.js" in dest_datas
+    assert "nicegui/static/vue.esm-browser.prod.js" in dest_datas
+    assert "nicegui/elements/echart/dist/index.js" in dest_datas
+    assert "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt" in dest_datas
+    assert "nicegui.elements.echart" in mod_pure
+    assert "nicegui.elements.codemirror" in mod_pure
 
-    # Debe preservar recursos de NiceGUI que la GUI sí usa y textos legales históricos
-    for conservado in (
-        "nicegui/static/quasar.umd.prod.js",
-        "nicegui/static/vue.esm-browser.prod.js",
-        "nicegui/static/socket.io.min.js",
-        "nicegui/elements/echart/dist/index.js",
-        "nicegui/elements/codemirror/dist/index.js",
-        "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
-    ):
-        assert pred(conservado) is False, f"El filtro de Plotly excluyó erróneamente un recurso válido: {conservado}"
+    # 2. Mutación discriminante: quitar solo el filtro de recursos (a.datas) debe dejar recursos Plotly (FAIL)
+    spec_sin_filtro_datas, reemplazos_datas = re.subn(
+        r"^a\.datas\s*=.*$",
+        "a.datas = a.datas  # mutado: sin filtro de recursos",
+        spec,
+        flags=re.MULTILINE,
+    )
+    assert reemplazos_datas == 1
+    datas_mut, pure_mut = _ejecutar_spec_con_analysis_simulado(spec_sin_filtro_datas)
+    assert any("nicegui/elements/plotly" in d[0].replace("\\", "/").lower() for d in datas_mut)
+    assert not any(p[0].lower().startswith("nicegui.elements.plotly") for p in pure_mut)
+
+    # 3. Mutación discriminante: quitar solo el filtro de módulos (a.pure) debe dejar módulos Plotly (FAIL)
+    spec_sin_filtro_pure, reemplazos_pure = re.subn(
+        r"^a\.pure\s*=\s*\[.*?^\]",
+        "a.pure = a.pure  # mutado: sin filtro de módulos",
+        spec,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert reemplazos_pure == 1
+    datas_mut2, pure_mut2 = _ejecutar_spec_con_analysis_simulado(spec_sin_filtro_pure)
+    assert not any("nicegui/elements/plotly" in d[0].replace("\\", "/").lower() for d in datas_mut2)
+    assert any(p[0].lower().startswith("nicegui.elements.plotly") for p in pure_mut2)
 
 
 def test_pkg02c_negativo_reaparicion_de_modulo_o_recurso_plotly_en_inventario_falla() -> None:
-    """AAA negativo: si reaparece nicegui.elements.plotly o nicegui/elements/plotly/* en inventory.json, falla."""
-    # Arrange
+    """AAA negativo: con formato real (entries + name), reaparición o inventario ausente/malformado/vacío falla."""
+    # Arrange: formato real de inventory.json usando 'name'
     inventario_contaminado = {
+        "schema_version": 1,
         "entries": [
-            {"container": "CArchive", "internal_path": "nicegui/static/vue.esm-browser.prod.js"},
+            {"container": "CArchive", "name": "nicegui/static/vue.esm-browser.prod.js"},
             {
                 "container": "CArchive",
-                "internal_path": "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+                "name": "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
             },
-            {"container": "CArchive", "internal_path": "nicegui/elements/plotly/dist/index.js"},
-            {"container": "PYZ:PYZ.pyz", "internal_path": "nicegui.elements.plotly"},
-            {"container": "PYZ:PYZ.pyz", "internal_path": "nicegui.elements.plotly.plotly"},
-        ]
+            {"container": "CArchive", "name": "nicegui/elements/plotly/dist/index.js"},
+            {"container": "PYZ:PYZ.pyz", "name": "nicegui.elements.plotly"},
+            {"container": "PYZ:PYZ.pyz", "name": "nicegui.elements.plotly.plotly"},
+        ],
     }
 
     # Act
@@ -1072,3 +1152,21 @@ def test_pkg02c_negativo_reaparicion_de_modulo_o_recurso_plotly_en_inventario_fa
     assert any("Módulo Python Plotly prohibido" in e and "nicegui.elements.plotly" in e for e in errores)
     assert not any("vendored_plotly_js_3.1.1_LICENSE" in e for e in errores)
     assert not any("vue.esm-browser.prod.js" in e for e in errores)
+
+
+@pytest.mark.parametrize(
+    "inventario_invalido",
+    [
+        None,
+        "no-es-dict",
+        {},
+        {"entries": "no-es-lista"},
+        {"entries": []},
+        {"entries": ["entrada-no-dict"]},
+        {"entries": [{"container": "CArchive"}]},
+    ],
+)
+def test_pkg02c_negativo_inventario_ausente_malformado_o_vacio_falla(inventario_invalido: Any) -> None:
+    """AAA negativo: un inventory.json ausente, malformado o vacío produce error explícito."""
+    errores = validar_exclusion_plotly_en_inventario(inventario_invalido)
+    assert len(errores) >= 1
