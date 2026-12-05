@@ -674,6 +674,41 @@ solo protege si TODOS los accesos participan*), es un acceso al host fuera del c
 
 Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HOLD_PENDING_D01`.
 
+### R7.5.14 F0 cerrado — F0b y decisión del propietario
+
+F0b quedó en `INFORME_D01_F0b.md`, con SHA-256 `24e87086…0af9`. Partió de copias forenses y no tocó R1–R4.
+
+- **Qué código corrió (VERIFICADO_POR_ARTEFACTO).** El código ejecutado fue el del worktree
+  `.worktrees\d01-f0-diagnosis` en `e388d328`. Lo prueban el reflog, 192 `.pyc` creados entre
+  11:41:32 y 11:50:44 UTC y que ningún otro checkout tenga bytecode nuevo en esa ventana. Las
+  barreras `entered_A`/`done_A` de `dbg_*` coinciden al milisegundo con las 3 TX.
+- **El gate de #1016 estaba (VERIFICADO_POR_EJECUCIÓN).** `git merge-base --is-ancestor 7320127
+  e388d328` da exit 0. Leído en `e388d328`: `rolled_back` solo con `recuperacion.probada`,
+  `rollback_completed` exige todos los snapshots sin fallas y el restore usa `verify_checksum=True`.
+- **Conclusión.** Con ese código, un restore incompleto deja la TX en `PENDIENTE`. Por eso, las 3 TX
+  en `rolled_back` prueban que el `plugins.txt`/`loadorder.txt` real del host se reescribió con su
+  propio contenido previo, verificado por SHA-256: el impacto neto es nulo. No hace falta ningún log.
+- **Lo que sigue sin atribuir.** Quién lanzó el arnés (NO_VERIFICADO). Quién borró `snapshots\`
+  (NO_VERIFICADO; el producto queda refutado porque solo borra carpetas de más de 30 días).
+- **Causa raíz.** El arnés corrió con `HOME` aislado, pero con el `cwd` en la raíz del repo y el
+  `LOCALAPPDATA` real. Se corrige en este mismo PR: ver abajo.
+
+**Decisión del propietario (2026-12-05).**
+
+- **R1:** DESCARTAR. Se cierra el incidente F0 y deja de aplicar el protocolo §1.5 para esta raíz.
+  El sello forense de G: se preserva y el original no se toca.
+- **R2, R3 y R4:** PRESERVAR (sello en G:) y excluir del cutover productivo.
+
+**Remediación de la causa.** Bajo `SKYCLAW_ISOLATED`, `FileSnapshotManager` rechaza snapshotear o
+restaurar dentro del `%LOCALAPPDATA%` **real** del operador. La ruta se lee por Known Folder
+(`SHGetKnownFolderPath`) y no por la variable de entorno. Se exceptúa su `Temp`. Si Windows no
+contesta, falla cerrado. Error: `LocalAppDataDelHostEnAislamientoError`, que es un
+`JournalSnapshotError`, así que falla antes de mutar. La guarda vive en el sumidero de toda copia,
+así que el lock, `RollbackManager` y `sync_engine` participan por construcción. Ancla:
+`tests/test_aislamiento_localappdata.py`, donde el AST congela los métodos que llaman a `copy2`
+(`create_snapshot`, `create_snapshot_sync`, `restore_snapshot`) y exige la guarda en cada uno. Con
+el mutante (guarda quitada de `restore_snapshot`) el ancla falla.
+
 ## R7.6 Lo que sigue sin estar certificado
 
 - **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
@@ -681,9 +716,8 @@ Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HO
   instalación). El arranque del worker congelado desde `E:` (H2) sigue `NO_VERIFICADO`: los dos
   volúmenes son NTFS con clúster de 4 KiB, y falta `fsutil` en una consola elevada.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
-- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
-  explícita del cutover (protocolo §1.5). El forense F0 (§R7.5.13) la reduce a una sola pregunta:
-  qué SHA corrió las 3 TX `loot_sort` (F0b).
+- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: incidente F0 **cerrado** (§R7.5.14): impacto nulo
+  verificado y decisión DESCARTAR del propietario. El original no se toca.
 - El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) se cerró en
   §R7.5.11; REV-03 se cerró en §R7.5.10.
 

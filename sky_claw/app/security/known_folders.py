@@ -224,3 +224,20 @@ def known_folders_prohibidos() -> tuple[tuple[str, pathlib.PureWindowsPath], ...
     construcción, no puede distinguir "no hay carpetas" de "no contestaron".
     """
     return inspeccionar_known_folders_prohibidas().rutas
+
+
+#: ``FOLDERID_LocalAppData``. NO pertenece al conjunto cerrado de carpetas prohibidas (ADR 0011 §2.7): lo usa la
+#: guarda del perfil aislado de ``FileSnapshotManager`` para saber dónde está el ``%LOCALAPPDATA%`` REAL del
+#: operador, que la variable de entorno no dice cuando un arnés la redirigió (incidente F0, auditoría D-01 §R7.5.13).
+GUID_LOCAL_APP_DATA: Final[str] = "{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}"
+
+
+def resolver_localappdata_efectiva() -> pathlib.PureWindowsPath | None:
+    """Ruta efectiva de ``LocalAppData`` por su GUID, o ``None`` (sin Windows, o la API no contestó).
+
+    El caller separa los dos ``None`` con :func:`plataforma_resuelve_known_folders`, igual que la admisión.
+    """
+    crudo = _resolver_por_api(GUID_LOCAL_APP_DATA)
+    if not crudo:
+        return None
+    return pathlib.PureWindowsPath(crudo)
