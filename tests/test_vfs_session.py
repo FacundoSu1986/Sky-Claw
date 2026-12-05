@@ -28,6 +28,7 @@ from sky_claw.local.mo2.vfs_broker import (
     VfsExecutionBroker,
     VfsJobTimeoutError,
     VfsWorkerDisconnectedError,
+    job_no_remitido,
 )
 from sky_claw.local.mo2.vfs_contracts import (
     VFS_PROTOCOL_VERSION,
@@ -529,9 +530,11 @@ async def test_apertura_fallida_tras_el_manifiesto_no_deja_artefactos(
             raise VfsBrokerError("fallo simulado post-manifiesto")
 
         monkeypatch.setattr(broker, "_escribir_manifiesto", fallar_despues_de_escribir)
-        with pytest.raises(VfsBrokerError, match="post-manifiesto"):
+        with pytest.raises(VfsBrokerError, match="post-manifiesto") as fallo:
             await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
 
+        # Sin driver no salió ningún launch: el broker lo deja probado en la excepción.
+        assert job_no_remitido(fallo.value)
         assert not broker._instance_lock.locked()
         assert job.job_id not in broker._pending
         assert job.job_id not in broker._worker_exit
@@ -1099,5 +1102,45 @@ async def test_sesion_end_to_end_cancel_mata_el_proceso_real(tmp_path: pathlib.P
             worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await worker_task
+        await bridge.cerrar()
+        await broker.close()
+
+
+async def test_apertura_cancelada_esperando_el_lock_de_instancia_prueba_que_no_se_remitio(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Cancelar mientras otra sesión retiene la instancia deja la prueba de «job no remitido».
+
+    Sin esa marca, el runner NGIO trataba el vencimiento de su plazo de arranque
+    como terminalidad desconocida y retenía fence, perfil y reserva B4 aunque no
+    hubiera worker alguno.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    try:
+        await broker._instance_lock.acquire()  # otra sesión de la instancia en vuelo
+        marcas: list[bool] = []
+
+        async def _abrir() -> None:
+            # Se lee la marca sobre el MISMO CancelledError que levanta open_session.
+            try:
+                await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+            except asyncio.CancelledError as exc:
+                marcas.append(job_no_remitido(exc))
+                raise
+
+        tarea = asyncio.ensure_future(_abrir())
+        await asyncio.sleep(0.05)
+        assert not tarea.done()
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+        assert marcas == [True]
+        assert not (broker._jobs_dir / f"{job.job_id}.json").exists()
+        assert job.job_id not in broker._pending
+        broker._instance_lock.release()
+        assert not broker._instance_lock.locked()
+    finally:
         await bridge.cerrar()
         await broker.close()

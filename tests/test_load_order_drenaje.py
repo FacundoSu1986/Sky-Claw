@@ -117,3 +117,52 @@ async def test_rollback_vencido_no_autoriza_la_siguiente_restauracion_ni_se_decl
             break
         await asyncio.sleep(0.05)
     assert len(intentados) == 1
+
+
+@pytest.mark.parametrize("llamada_colgada", [1, 2], ids=["comprobacion_previa", "por_restauracion"])
+async def test_titularidad_colgada_no_cuelga_el_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, llamada_colgada: int
+) -> None:
+    """Toda comprobación de titularidad del rollback está acotada: la previa y la de cada restauración."""
+    import sky_claw.app.db.load_order_coordination as modulo
+
+    plugins = tmp_path / "plugins.txt"
+    plugins.write_bytes(b"original")
+    snapshots = FileSnapshotManager(tmp_path / "snaps")
+    liberar = asyncio.Event()
+    restaurados: list[str] = []
+    restore_real = snapshots.restore_snapshot
+
+    async def _restore(snapshot_path, destino, **kwargs):
+        restaurados.append(destino.name)
+        return await restore_real(snapshot_path, destino, **kwargs)
+
+    monkeypatch.setattr(snapshots, "restore_snapshot", _restore)
+    monkeypatch.setattr(modulo, "_PLAZO_MUTACION_S", 0.25)
+    try:
+        async with LoadOrderCoordination() as coord:
+            with pytest.raises(RuntimeError, match="fallo del sort"):
+                async with coord.transaccion(agent_id="loot", snapshot_manager=snapshots, target_files=[plugins]) as tx:
+                    plugins.write_bytes(b"mutado")
+                    tx.acreditar_cierre()
+                    titularidad_real = tx.assert_owned
+
+                    llamadas_del_rollback: list[int] = []
+
+                    async def _colgada(*args: object, **kwargs: object) -> None:
+                        # Sólo una comprobación del rollback queda retenida (lock de la DB ocupado).
+                        if tx.rollback_attempted:
+                            llamadas_del_rollback.append(1)
+                            if len(llamadas_del_rollback) == llamada_colgada:
+                                await liberar.wait()
+                        await titularidad_real(*args, **kwargs)
+
+                    monkeypatch.setattr(tx, "assert_owned", _colgada)
+                    raise RuntimeError("fallo del sort")
+            assert not tx.rollback_completed
+            assert len(tx.rollback_failures) == 1
+            if llamada_colgada == 2:
+                assert tx.rollback_failures == [str(plugins)]
+            assert restaurados == []
+    finally:
+        liberar.set()

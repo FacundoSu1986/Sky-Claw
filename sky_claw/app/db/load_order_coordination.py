@@ -343,9 +343,12 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             self.rollback_vetoed_unknown_terminality = True
             return
         try:
-            await self.assert_owned()
+            # Acotada: la comprobación espera el lock de escritura de la DB sin
+            # plazo propio. Un vencimiento (TimeoutError ⊂ OSError) bloquea el
+            # rollback igual que una lease perdida, sin restaurar nada.
+            await asyncio.wait_for(self.assert_owned(), timeout=_PLAZO_MUTACION_S)
         except (LockLeaseLostError, LockReleaseError, SQLiteError, RuntimeError, OSError) as exc:
-            self.rollback_failures = [str(exc)]
+            self.rollback_failures = [str(exc) or "comprobación de titularidad vencida"]
             self._fallo_de_cierre = LockReleaseError(f"Rollback de load-order bloqueado: {exc}")
             return
         # Cada restauración se drena POR SEPARADO (ver `_restaurar_snapshot`).
@@ -363,8 +366,16 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         """
         if self.io_indeterminada:
             raise DrenajeLoadOrderIndeterminadoError("Una restauración previa quedó indeterminada; no se autoriza otra")
-        await self.assert_owned()
-        await self.drenar_mutacion(super()._restaurar_snapshot(snap))
+        restaurar = super()._restaurar_snapshot
+
+        async def _autorizada() -> None:
+            # La comprobación de titularidad espera el lock de escritura de la DB
+            # sin plazo propio: corre DENTRO del mismo presupuesto de drenaje que
+            # la restauración, así un lock retenido no cuelga el rollback.
+            await self.assert_owned()
+            await restaurar(snap)
+
+        await self.drenar_mutacion(_autorizada())
 
     async def _safe_release(self, *, acquired_at: float | None = None) -> bool:
         if (

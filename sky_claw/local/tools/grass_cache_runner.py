@@ -1378,6 +1378,7 @@ class GrassCacheRunner:
         ``CancelledError`` que re-levanta una task cancelada es otro objeto.
         """
         from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+        from sky_claw.local.mo2.vfs_broker import job_no_remitido
 
         try:
             return await broker.open_session(
@@ -1389,11 +1390,16 @@ class GrassCacheRunner:
                 virtual_data_dir=virtual_data,
             )
         except asyncio.CancelledError as exc:
+            # Cancelado esperando el lock de instancia o antes del driver: el job
+            # nunca se remitió, así que no hay worker que confirmar.
             raise _AperturaNgioVencidaError(
-                confirmada=exception_confirms_terminality(exc) and not exception_forbids_rollback(exc)
+                confirmada=job_no_remitido(exc)
+                or (exception_confirms_terminality(exc) and not exception_forbids_rollback(exc))
             ) from exc
         except Exception as exc:  # noqa: BLE001 — sólo el broker certifica el cierre
-            if not exception_confirms_terminality(exc) or exception_forbids_rollback(exc):
+            if not job_no_remitido(exc) and (
+                not exception_confirms_terminality(exc) or exception_forbids_rollback(exc)
+            ):
                 raise
             self._apertura_ngio_cerrada = True
             raise OSError(str(exc)) from exc

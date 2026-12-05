@@ -92,6 +92,25 @@ async def _cancel_and_join(task: asyncio.Future[Any]) -> None:
         await task
 
 
+#: Atributo que marca una excepción de ``open_session`` levantada ANTES de crear
+#: el driver: ningún mensaje ``launch`` salió hacia el bridge, así que no existe
+#: worker cuya terminalidad haya que demostrar. Es deliberadamente distinto de la
+#: marca de terminalidad confirmada de ``rollback_veto``: dice «no se remitió»,
+#: no «se observó la salida», y sólo lo lee quien sabe distinguirlo.
+JOB_NO_REMITIDO_ATTR = "vfs_job_no_remitido"
+
+
+def marcar_job_no_remitido(exc: BaseException | None) -> None:
+    """Marca una excepción de apertura levantada antes de remitir el job."""
+    if exc is not None:
+        setattr(exc, JOB_NO_REMITIDO_ATTR, True)
+
+
+def job_no_remitido(exc: BaseException) -> bool:
+    """True si la excepción prueba que el job nunca se remitió al bridge."""
+    return getattr(exc, JOB_NO_REMITIDO_ATTR, False) is True
+
+
 def vfs_instance_id(mo2_root: pathlib.Path) -> str:
     """Deriva un identificador estable sin filtrar la ruta local por IPC/logs."""
     normalized = os.path.normcase(str(mo2_root.resolve())).casefold()
@@ -1005,7 +1024,13 @@ class VfsExecutionBroker:
         # El lock se adquiere ACÁ y lo libera el finally del driver (o el except
         # de abajo si ni siquiera llegó a existir): una sesión viva serializa la
         # instancia tanto como un submit en vuelo.
-        await self._instance_lock.acquire()
+        try:
+            await self._instance_lock.acquire()
+        except BaseException as exc:
+            # Cancelado esperando el lock (otra sesión de la instancia en vuelo):
+            # no se escribió manifiesto ni se envió launch.
+            marcar_job_no_remitido(exc)
+            raise
         driver_creado = False
         try:
             if self._quarantine_reason is not None:
@@ -1057,7 +1082,7 @@ class VfsExecutionBroker:
                     mark_confirmed_terminality(exc)
                 raise
             return sesion
-        except BaseException:
+        except BaseException as exc_apertura:
             # Sin driver (fallo antes de crearlo) no hay finally que limpie ni
             # libere el lock: se descarta lo que se haya alcanzado a escribir o
             # registrar y recién ahí se libera. Con driver, su finally es el
@@ -1065,6 +1090,8 @@ class VfsExecutionBroker:
             if not driver_creado:
                 await self._descartar_apertura_sin_driver(job.job_id)
                 self._instance_lock.release()
+                # El launch sólo lo envía el driver: sin driver no hubo worker.
+                marcar_job_no_remitido(exc_apertura)
             raise
 
     async def _conducir_sesion(

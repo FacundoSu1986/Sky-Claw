@@ -563,3 +563,29 @@ async def test_apertura_ngio_respeta_el_presupuesto_global_vigente_al_admitir(tm
     assert time.monotonic() - inicio < 10
     assert broker.aperturas[0].timeout_seconds <= presupuesto
     assert runner._apertura_ngio_cerrada is True
+
+
+async def test_vencimiento_esperando_el_lock_de_instancia_cierra_la_apertura_sin_veto(tmp_path):
+    """Si el plazo vence antes de remitir el job (lock de instancia ocupado), no hay terminalidad que dudar."""
+    import asyncio
+
+    from sky_claw.app.db.rollback_veto import exception_forbids_rollback
+    from sky_claw.local.mo2.vfs_broker import marcar_job_no_remitido
+
+    class _BrokerConInstanciaOcupada(_BrokerNgioFalso):
+        async def open_session(self, job, **kwargs):
+            self.aperturas.append(job)
+            try:
+                await asyncio.Event().wait()  # esperando el lock de instancia
+            except asyncio.CancelledError as exc:
+                marcar_job_no_remitido(exc)  # como el broker real: nada se remitió
+                raise
+            raise AssertionError("inalcanzable")
+
+    broker = _BrokerConInstanciaOcupada()
+    runner, _ = _runner_ngio_brokered(tmp_path, broker, spawn_window_s=0.2)
+
+    with pytest.raises(OSError, match="NGIO no produjo Skyrim") as excinfo:
+        await runner._lanzar_ngio_brokered()
+    assert runner._apertura_ngio_cerrada is True
+    assert not exception_forbids_rollback(excinfo.value)
