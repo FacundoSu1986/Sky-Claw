@@ -140,3 +140,13 @@ def test_un_catalogo_invalido_se_propaga_sin_copiar_shapedata(instancia: Instanc
         tomar_copia_fija(_indice(instancia), tmp_path / "proyecto", "Inexistente")
     assert exc.value.codigo == "GRUPO_INEXISTENTE"
     assert not (tmp_path / "proyecto" / "ShapeData").exists()
+
+
+def test_carpetas_que_se_solapan_se_copian_una_sola_vez(instancia: Instancia, tmp_path: pathlib.Path) -> None:
+    """Review Codex (#1092, P2): ``A`` ya incluye ``A/B``; la segunda pasada no puede chocar."""
+    osp = _osp("CBBE", "CBBE").replace("<Shape>Body</Shape>", '<Shape DataFolder="CBBE;CBBE/Sub">Body</Shape>')
+    instancia.archivo("Cuerpo", f"{_BS}/SliderSets/cbbe.osp", osp)
+    instancia.archivo("Cuerpo", f"{_BS}/ShapeData/CBBE/Sub/extra.osd", b"extra")
+    copia = tomar_copia_fija(_indice(instancia), tmp_path / "proyecto", "G")
+    assert copia.carpetas_de_datos == ("CBBE", "CBBE/Sub")
+    assert (copia.raiz / "ShapeData" / "CBBE" / "Sub" / "extra.osd").read_bytes() == b"extra"

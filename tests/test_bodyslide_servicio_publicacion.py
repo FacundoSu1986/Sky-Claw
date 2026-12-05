@@ -711,6 +711,45 @@ async def test_un_re_indexado_que_falla_despues_del_build_no_publica(
     assert instancia.foto_del_mod() == antes
 
 
+@pytest.mark.usefixtures("barrera_alta")
+async def test_cancelar_durante_la_copia_espera_al_hilo_antes_de_descartar_el_staging(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review Codex (#1092, P2): cancelar un ``to_thread`` no detiene el hilo. Si el staging se
+    descartara mientras la copia sigue escribiendo, la copia lo recrearía después de la limpieza."""
+    import threading
+    import time
+
+    empezo = threading.Event()
+
+    def _copia_lenta(destino: Any, grupo: str, corrida: pathlib.Path) -> Any:
+        empezo.set()
+        time.sleep(0.3)
+        (corrida / "proyecto").mkdir(parents=True, exist_ok=True)
+        (corrida / "proyecto" / "tarde.osp").write_bytes(b"x")
+        return _fallo_de_prueba()
+
+    def _fallo_de_prueba() -> ResultadoDelServicio:
+        return ResultadoDelServicio(
+            estado=EstadoBodySlide.PRECONDITION_FAILED, payload={"success": False, "message": "x", "error": "x"}
+        )
+
+    monkeypatch.setattr(bodyslide_service, "_preparar_catalogo", _copia_lenta)
+    tarea = asyncio.ensure_future(_ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino()))
+    while not empezo.is_set():
+        await asyncio.sleep(0.01)
+    tarea.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    # El hilo ya terminó cuando la cancelación se propaga: esperar más no puede recrear nada.
+    await asyncio.sleep(0.5)
+    assert instancia.corridas_en_staging() == []
+
+
 def test_el_mod_del_catalogo_es_el_de_menor_prioridad_del_escenario(instancia: Instancia) -> None:
     """Guarda del escenario: el catálogo nunca tapa la salida en estos tests."""
     assert instancia.modlist.read_text(encoding="utf-8").splitlines()[-1] == f"+{MOD_DEL_CATALOGO}"

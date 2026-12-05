@@ -755,7 +755,12 @@ class BodySlidePipelineService:
         conservar_staging = False
         try:
             # Catálogo (PR 3b-1) sobre la copia fija que BodySlide leerá (PR 3b-2a, D-D).
-            preparado = await asyncio.to_thread(_preparar_catalogo, destino, group, staging.corrida)
+            # ``mutar_hasta_terminal`` y no ``to_thread``: la copia escribe en la carpeta de la corrida, y
+            # cancelar un ``to_thread`` no detiene el hilo. El ``finally`` descarta el staging recién
+            # cuando la copia terminó; si no, la recrearía después (review Codex #1092).
+            from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
+
+            preparado = await mutar_hasta_terminal(_preparar_catalogo, destino, group, staging.corrida)
             if isinstance(preparado, ResultadoDelServicio):
                 return preparado
             esperado, copia = preparado

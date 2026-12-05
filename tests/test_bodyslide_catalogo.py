@@ -592,3 +592,12 @@ def test_la_version_se_lee_como_tinyxml(instancia: Instancia, version: str, espe
     instancia.archivo("A", f"{_SETS}/s.osp", osp)
     instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
     assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == (esperada,)
+
+
+def test_la_carpeta_del_set_entra_aunque_todas_las_formas_declaren_la_suya(instancia: Instancia) -> None:
+    """Review Codex (#1092, P1): ``ResolveSliderDataFile`` resuelve los datos LOCALES de los sliders
+    contra la carpeta del set, aunque las formas declaren otras."""
+    extra = '<DataFolder>Local</DataFolder><Shape DataFolder="Compartida">Body</Shape>'
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("Compartida", "Local")

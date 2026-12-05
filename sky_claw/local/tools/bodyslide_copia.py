@@ -95,12 +95,18 @@ def tomar_copia_fija(
     # Lo que se certifica se lee de la copia: el mismo índice, con cada archivo apuntando a su copia.
     catalogo = construir_catalogo(GanadoresDelPerfil(copiados), raiz_virtual=raiz, tope_de_bytes=tope_de_bytes)
     carpetas = catalogo.carpetas_de_datos(grupo)
+    # Una carpeta puede contener a otra (``A`` y ``A/B``, review Codex #1092): cada archivo se copia una
+    # vez, y ``_copiar`` sigue fallando ante un destino que aparezca sin que esta función lo haya escrito.
+    copiados_de_datos: set[str] = set()
     for carpeta in carpetas:
         archivos = ganadores.bajo(f"{raiz}/{_CARPETA_DE_DATOS}/{carpeta}")
         if not archivos:
             raise CopiaError(f"el grupo '{grupo}' lee {_CARPETA_DE_DATOS}/{carpeta}, que ningún mod habilitado provee")
         for ganador in archivos:
-            _copiar(ganador, raiz, destino)
+            clave = ganador.ruta_virtual.lower()
+            if clave not in copiados_de_datos:
+                copiados_de_datos.add(clave)
+                _copiar(ganador, raiz, destino)
     return CopiaFija(raiz=destino, catalogo=catalogo, carpetas_de_datos=carpetas)
 
 

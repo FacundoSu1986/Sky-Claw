@@ -447,7 +447,9 @@ def _carpetas_de_datos(elemento: ET.Element, version: int, ruta_virtual: str, no
             carpetas.append(propia)  # vacía si el set no declara: la decide ``carpetas_de_datos``
             continue
         carpetas.extend(_exigir_carpeta_de_datos(c, ruta_virtual, nombre) for c in declaradas.split(";"))
-    if not formas and propia:
+    if propia:
+        # ``ResolveSliderDataFile`` resuelve los datos LOCALES de los sliders contra la carpeta del set,
+        # aunque cada forma declare la suya (review Codex #1092): la carpeta del set entra siempre.
         carpetas.append(propia)
     return tuple(dict.fromkeys(carpetas))
 
