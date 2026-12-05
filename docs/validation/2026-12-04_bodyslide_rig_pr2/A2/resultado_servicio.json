@@ -1,0 +1,15 @@
+{
+  "variante": "brokered",
+  "estado": "HOLD_TERMINALITY_UNKNOWN",
+  "success": false,
+  "message": "BodySlide se lanzó y no hay prueba de que haya terminado (job 0c77e5f4-5d5e-4a0a-a5e3-7549456195f2 excedió 45s en la fase de ejecucion (hitos: launch_ack +0.235s, worker_hello +3.235s)). La config NO se restaura: el journal queda en LANZADO hasta que el operador confirme la terminalidad (--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal).",
+  "duracion_s": 50.5,
+  "payload": {
+    "success": false,
+    "message": "BodySlide se lanzó y no hay prueba de que haya terminado (job 0c77e5f4-5d5e-4a0a-a5e3-7549456195f2 excedió 45s en la fase de ejecucion (hitos: launch_ack +0.235s, worker_hello +3.235s)). La config NO se restaura: el journal queda en LANZADO hasta que el operador confirme la terminalidad (--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal).",
+    "return_code": -1,
+    "stdout": "",
+    "stderr": "",
+    "duration_seconds": 50.32800000000043
+  }
+}
