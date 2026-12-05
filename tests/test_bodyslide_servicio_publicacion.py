@@ -21,17 +21,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import pathlib
+import re
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools import _dir_rollback, bodyslide_service
-from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
 from sky_claw.local.tools.bodyslide_publicacion import abrir_publicacion, listar_publicaciones
 from sky_claw.local.tools.bodyslide_salida import (
@@ -326,9 +326,9 @@ async def test_los_otros_grupos_se_conservan_y_el_propio_se_reemplaza(
 # Reemplaza a los tres casos de 2d-2c-2b que trataban la sombra como solo informativa (sombra
 # informada, índice que falla después de publicar, excepción no declarada del informe).
 #
-# Esta pieza NO certifica (``verificado=False``): la copia fija que BodySlide lee es PR 3b-2. Con un
-# runner real, un manifiesto sin certificar nunca da ``SUCCESS``, así que la publicación sigue
-# inalcanzable en producción; acá el runner es un doble que declara éxito.
+# Desde PR 3b-2b el manifiesto llega certificado sobre la copia fija (ver el punta a punta con el
+# runner real al final). La publicación sigue inalcanzable en producción por la barrera; en estos
+# casos el runner es un doble que declara éxito.
 
 
 def _tapar(instancia: Instancia, ruta: str) -> None:
@@ -343,14 +343,85 @@ def _tapar(instancia: Instancia, ruta: str) -> None:
 
 
 @pytest.mark.usefixtures("barrera_alta")
-async def test_el_runner_recibe_las_rutas_del_catalogo_sin_certificar(
+async def test_el_runner_recibe_el_manifiesto_certificado_por_la_copia(
     tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
+    # Act
     runner = _runner(tmp_path)
     await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
-    manifiesto = runner.run_batch.await_args.kwargs["manifest"]
-    assert manifiesto == ManifiestoArtefactos(nif_requeridos=1, nif_rutas=frozenset({MALLA}))
-    assert manifiesto.verificado is False
+    # Assert: certificado (PR 3b-2b) con la procedencia de la copia que BodySlide lee.
+    kwargs = runner.run_batch.await_args.kwargs
+    manifiesto = kwargs["manifest"]
+    assert manifiesto.verificado is True
+    assert manifiesto.nif_requeridos == 1
+    assert manifiesto.nif_rutas == frozenset({MALLA})
+    assert manifiesto.procedencia
+    # Sin preset no hay nada que verificar: el runner no recibe la certificación.
+    assert kwargs["preset_verified"] is False
+
+
+def _declarar_presets(instancia: Instancia, xml: str, archivo: str = "Presets.xml") -> None:
+    carpeta = instancia.mods / MOD_DEL_CATALOGO / _CATALOGO / "SliderPresets"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / archivo).write_text(f"<SliderPresets>{xml}</SliderPresets>", encoding="utf-8")
+
+
+async def _ejecutar_con_preset(
+    runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, preset: str
+) -> ResultadoDelServicio:
+    servicio = BodySlidePipelineService(
+        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=instancia.destino()
+    )
+    return await servicio.ejecutar(group="CBBE", preset=preset, build_morphs=True)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_preset_unico_que_declara_el_grupo_llega_verificado_al_runner(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange
+    _declarar_presets(instancia, '<Preset name="Curvas" set="CBBE-0"><Group name="CBBE"/></Preset>')
+    runner = _runner(tmp_path)
+    # Act
+    resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, "Curvas")
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    kwargs = runner.run_batch.await_args.kwargs
+    assert kwargs["preset"] == "Curvas"
+    assert kwargs["preset_verified"] is True
+
+
+@pytest.mark.parametrize(
+    ("xml", "motivo"),
+    [
+        ("", "no existe"),
+        ('<Preset name="Curvas" set="CBBE-0"><Group name="UNP"/></Preset>', "no declara el grupo"),
+        ('<Preset name="Curvas" set="CBBE-0"><Group name="CBBE"/></Preset>' * 2, "repetido"),
+        ('<Preset name="curvas" set="CBBE-0"><Group name="CBBE"/></Preset>', "otra capitalizacion"),
+    ],
+)
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_preset_no_verificado_en_la_copia_falla_cerrado_sin_lanzar(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    xml: str,
+    motivo: str,
+) -> None:
+    # Arrange
+    if xml:
+        _declarar_presets(instancia, xml)
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path)
+    # Act
+    resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, "Curvas")
+    # Assert: no hay spawn, el mod queda igual y el staging se descarta.
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED, motivo
+    assert "Curvas" in resultado.payload["message"]
+    runner.run_batch.assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
+    assert instancia.corridas_en_staging() == []
 
 
 @pytest.mark.usefixtures("barrera_alta")
@@ -726,7 +797,7 @@ async def test_cancelar_durante_la_copia_espera_al_hilo_antes_de_descartar_el_st
 
     empezo = threading.Event()
 
-    def _copia_lenta(destino: Any, grupo: str, corrida: pathlib.Path) -> Any:
+    def _copia_lenta(destino: Any, grupo: str, corrida: pathlib.Path, preset: str | None) -> Any:
         empezo.set()
         time.sleep(0.3)
         (corrida / "proyecto").mkdir(parents=True, exist_ok=True)
@@ -1415,3 +1486,62 @@ def test_published_es_exito_y_success_del_runner_solo_vale_en_legacy() -> None:
         ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": False, "message": "x"})
     with pytest.raises(ValueError):
         ResultadoDelServicio(estado=EstadoBodySlide.PUBLISH_ROLLED_BACK, payload={"success": True, "message": ""})
+
+
+# ── punta a punta con el runner real (PR 3b-2b) ────────────────────────────────
+
+
+def _runner_real(tmp_path: pathlib.Path, instancia: Instancia, observado: dict[str, Any]) -> Any:
+    """``BodySlideRunner`` de producción; solo ``run_capture`` (el proceso) es un doble."""
+    from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
+
+    exe = tmp_path / "BodySlide" / "BodySlide.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    (exe.parent / "Config.xml").write_text("<Config>\n  <TargetGame>4</TargetGame>\n</Config>\n", encoding="utf-8")
+    runner = BodySlideRunner(
+        BodySlideConfig(
+            bodyslide_exe=exe,
+            game_path=tmp_path / "game",
+            quiet_verified=True,
+            expected_target_game=4,
+            almacen_de_journal=AlmacenDeJournal(tmp_path / "estado_runner", endurecer=_sin_endurecer),
+        )
+    )
+
+    def _proceso(argv: list[str], *_a: Any, **_k: Any) -> tuple[bytes, bytes, int]:
+        observado["argv"] = list(argv)
+        observado["config"] = (exe.parent / "Config.xml").read_text(encoding="utf-8")
+        salida = pathlib.Path(argv[argv.index("-t") + 1])
+        (salida / MALLA).parent.mkdir(parents=True, exist_ok=True)
+        (salida / MALLA).write_bytes(b"malla construida")
+        with (exe.parent / "Log_BS.txt").open("ab") as log:
+            log.write(b"[#Log 2026-12-05]\nAll command-line build sets processed successfully!\n")
+        return (b"", b"", 0)
+
+    observado["proceso"] = AsyncMock(side_effect=_proceso)
+    return runner
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_punta_a_punta_el_manifiesto_certificado_publica_con_success_del_runner(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: el catálogo declara el grupo y un preset único que lo nombra.
+    _declarar_presets(instancia, '<Preset name="Curvas" set="CBBE-0"><Group name="CBBE"/></Preset>')
+    observado: dict[str, Any] = {}
+    runner = _runner_real(tmp_path, instancia, observado)
+    # Act
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", observado["proceso"]):
+        resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, "Curvas")
+    # Assert: el runner real dio SUCCESS (manifiesto certificado + preset verificado) y se publicó.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED, resultado.payload
+    argv = observado["argv"]
+    assert argv[argv.index("-p") + 1] == "Curvas"
+    # BodySlide leyó la copia fija de la corrida como ProjectPath (D-D), no el catálogo vivo.
+    proyecto = re.search(r"<ProjectPath>(.*)</ProjectPath>", observado["config"])
+    assert proyecto is not None
+    assert pathlib.Path(proyecto.group(1)).name == "proyecto"
+    assert pathlib.Path(proyecto.group(1)).parent.parent == raiz_de_staging(instancia.mods)
+    assert instancia.foto_del_mod()[MALLA] == b"malla construida"
+    assert MALLA in instancia.manifiesto().grupos["CBBE"].obligatorios
+    assert instancia.corridas_en_staging() == []

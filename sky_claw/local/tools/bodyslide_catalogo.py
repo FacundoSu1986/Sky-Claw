@@ -9,9 +9,10 @@ ninguna corrida llega a ``SUCCESS`` (brief ``docs/design/specs/2026-12-04-bodysl
 
 Este módulo no indexa el perfil, no lanza procesos y no escribe. Desde PR 3b-1 lo llama el
 servicio antes del spawn: sus rutas son el manifiesto del runner y los obligatorios de la
-publicación, todavía sin certificar. Desde PR 3b-2a lo hace sobre la copia fija que BodySlide lee
+publicación. Desde PR 3b-2a lo hace sobre la copia fija que BodySlide lee
 (``bodyslide_copia.tomar_copia_fija``), y al final otra vez sobre la vista viva para detectar un
-catálogo cambiado durante el build. Recibe el índice de ganadores que resuelve
+catálogo cambiado durante el build. Desde PR 3b-2b el servicio certifica sobre ESA copia: el
+manifiesto con su procedencia y ``preset_verified`` (único productor, censo D-G). Recibe el índice de ganadores que resuelve
 ``sky_claw.local.mo2.ganadores`` —la única respuesta del repo a «qué mod gana esta ruta»— y lee
 SOLO los archivos ganadores. También informa las carpetas de ``ShapeData`` que lee cada grupo
 (``Catalogo.carpetas_de_datos``), que la copia tiene que llevar.
@@ -99,6 +100,7 @@ CODIGOS_DE_CATALOGO: Final[frozenset[str]] = frozenset(
         "GRUPO_SIN_OUTFITS",
         "DATAFOLDER_INVALIDO",
         "DATAFOLDER_NO_DECLARADO",
+        "SOURCEFILE_INVALIDO",
     }
 )
 
@@ -153,6 +155,9 @@ class SliderSetDeclarado:
     #: Carpetas de ``ShapeData`` que el set lee (la suya y las de sus formas), con ``/``. Un ``""`` es
     #: una forma que usaría la carpeta del set cuando el set no declara ninguna (PR 3b-2a).
     carpetas_de_datos: tuple[str, ...] = ()
+    #: ``<SourceFile>`` tal como lo declara el set (``None`` si no lo declara). Se valida al pedir las
+    #: carpetas de un grupo que lo usa, no al cargar: upstream solo lee la entrada del set que construye.
+    source_file: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +284,8 @@ class Catalogo:
                     "DATAFOLDER_NO_DECLARADO",
                     f"el outfit {outfit.nombre!r} ({outfit.ruta_virtual}) no declara la carpeta de ShapeData que lee",
                 )
+            if outfit.source_file is not None:
+                _exigir_fuente_dentro_de_la_carpeta(outfit.source_file, outfit.ruta_virtual, outfit.nombre)
             for carpeta in outfit.carpetas_de_datos:
                 carpetas.setdefault(carpeta.lower(), carpeta)
         return tuple(carpetas[clave] for clave in sorted(carpetas))
@@ -435,6 +442,28 @@ def _exigir_carpeta_de_datos(carpeta: str, ruta_virtual: str, nombre: str) -> st
     return normalizada
 
 
+def _exigir_fuente_dentro_de_la_carpeta(fuente: str, ruta_virtual: str, nombre: str) -> None:
+    """``GetInputFileName`` = ``ShapeData/<carpeta del set>/<SourceFile>`` sin validar (PR 3b-2b).
+
+    Un ``SourceFile`` absoluto, con ``:`` o con ``..`` haría que BodySlide leyera la malla de entrada
+    fuera de la carpeta copiada: lo certificado ya no sería lo que BodySlide leyó (review CodeRabbit #1092).
+    """
+    if not fuente:
+        return  # vacío equivale a no declararlo, como en upstream
+    normalizada = fuente.replace("\\", "/")
+    partes = normalizada.split("/")
+    if (
+        normalizada.startswith("/")
+        or ":" in normalizada
+        or "\x00" in normalizada
+        or any(p in ("", ".", "..") or p.endswith((".", " ")) for p in partes)
+    ):
+        raise CatalogoError(
+            "SOURCEFILE_INVALIDO",
+            f"{ruta_virtual}: el outfit {nombre!r} declara un SourceFile que sale de su carpeta: {fuente!r}",
+        )
+
+
 def _carpetas_de_datos(elemento: ET.Element, version: int, ruta_virtual: str, nombre: str) -> tuple[str, ...]:
     """La carpeta del set y las de sus formas, como las resuelve ``SliderSet::LoadSliderSet``."""
     del_set = _texto(elemento.find("DataFolder" if version >= 1 else "SetFolder"))
@@ -492,6 +521,7 @@ def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSet
                     # su base (también la salida), así que sus mallas tampoco se derivan solo del set.
                     es_addon=elemento.tag == "SliderSetAddOn" or elemento.find("BaseProject") is not None,
                     carpetas_de_datos=_carpetas_de_datos(elemento, version, ganador.ruta_virtual, nombre),
+                    source_file=None if (fuente := elemento.find("SourceFile")) is None else _texto(fuente),
                 )
             )
     return tuple(sets)
