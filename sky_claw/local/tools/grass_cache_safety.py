@@ -1229,8 +1229,10 @@ def neutralizar_flag(
     ``archivar=False`` (P1, H2/H5): NO se archiva el progreso porque la terminalidad del juego no
     está demostrada y el caché puede seguir escribiéndose; archivar esa foto como evidencia de
     reanudación afirmaría una estabilidad que no existe. El **borrado sí ocurre**: dejar el flag
-    mete al juego del usuario en modo precache. No se declara ``progreso_perdido`` —no se perdió
-    nada: se decidió no archivar— y queda una nota en ``errores``.
+    mete al juego del usuario en modo precache. Si el flag tenía progreso y el borrado se
+    confirma, se declara ``progreso_perdido=True`` (B3): omitir el archivado a propósito sigue
+    siendo una pérdida de la evidencia de reanudación, aunque el caché se conserve. Si el borrado
+    falla, el flag queda en disco con su progreso y ``progreso_perdido`` es ``False``.
 
     El borrado es obligatorio: un flag residual haría que el juego del usuario
     arranque en modo precache. Por eso el resultado es explícito —un
