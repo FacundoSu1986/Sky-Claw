@@ -185,12 +185,7 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
         "app_source_archive": f"app_source/sky_claw_{commit[:12]}.zip",
         "app_source_sha256": app_sha,
         "components": componentes_manifest,
-        "retained_legal_blockers": [
-            "B-LIC02-03:pending_legal_review",
-            "PR-LIC-04:9_frontend_pending_documentary_evidence",
-            "PR-LIC-04:mo2_pyqt6_boundary",
-            "SEPARATE:auto_parallax_regla",
-        ],
+        "retained_legal_blockers": [],
     }
     (staging / "compliance_manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -214,6 +209,13 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
 
 
 # ── AT-07: Ancla de enumeración copyleft (regla del hermano) ─────────────────
+
+
+def test_lic05_retained_legal_blockers_igualdad_literal() -> None:
+    """PR-LIC-05: congela por igualdad literal que los bloqueantes resueltos ya no se emiten en el manifiesto."""
+    from scripts.empaquetar_fuentes_copyleft import RETAINED_LEGAL_BLOCKERS
+
+    assert RETAINED_LEGAL_BLOCKERS == ()
 
 
 def test_at07_ancla_enumeracion_copyleft_contra_manifiesto_y_ambos_locks() -> None:

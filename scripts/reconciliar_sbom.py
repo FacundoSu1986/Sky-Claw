@@ -828,6 +828,8 @@ def reconciliar(
     fuentes_ofl_por_familia: dict[str, list[str]] = {}
     vendored_frontend: list[dict[str, Any]] = []
     mo2_bridge_files: list[str] = []
+    gpl3_attributed_entries: list[dict[str, Any]] = []
+    owner_declared_ai_entries: list[dict[str, Any]] = []
     windows_dlls: list[str] = []
 
     raw_entries = inventario.get("entries", [])
@@ -845,6 +847,30 @@ def reconciliar(
         # F09: registrar frontera in-process con MO2 sin ocultar el estado jurídico pendiente
         if orig == OrigenTecnico.MO2_PLUGIN_IN_PROCESS.value:
             mo2_bridge_files.append(nombre)
+            continue
+
+        if der == EstadoDerechosRedistribucion.GPL3_ONLY_ATTRIBUTED.value:
+            gpl3_attributed_entries.append(
+                {
+                    "name": nombre,
+                    "container": cont,
+                    "technical_origin": orig,
+                    "redistribution_rights_status": der,
+                    "extracted_sha256": e.get("extracted_sha256"),
+                }
+            )
+            continue
+
+        if der == EstadoDerechosRedistribucion.OWNER_DECLARED_AI_ORIGIN.value:
+            owner_declared_ai_entries.append(
+                {
+                    "name": nombre,
+                    "container": cont,
+                    "technical_origin": orig,
+                    "redistribution_rights_status": der,
+                    "extracted_sha256": e.get("extracted_sha256"),
+                }
+            )
             continue
 
         if der == EstadoDerechosRedistribucion.PENDIENTE_REVISION_JURIDICA.value:
@@ -1261,6 +1287,53 @@ def reconciliar(
                 ),
             }
         )
+
+    # PR-LIC-05: Módulos adaptados de upstream GPL-3.0-only y assets IA declarados por el propietario
+    # permanecen explícitos en el SBOM SPDX aunque no bloqueen el gate.
+    for idx_gpl, item_gpl in enumerate(sorted(gpl3_attributed_entries, key=lambda x: str(x["name"]))):
+        gpl_name = str(item_gpl["name"])
+        gpl_sha = str(item_gpl.get("extracted_sha256") or "")
+        pkg_gpl: dict[str, Any] = {
+            "SPDXID": _sanear_spdx_id(f"Package-GPL3Attributed-{idx_gpl}-{Path(gpl_name).name}"),
+            "name": gpl_name,
+            "versionInfo": "NOASSERTION",
+            "downloadLocation": "https://github.com/doodlum/skyrim-auto-parallax",
+            "filesAnalyzed": False,
+            "licenseDeclared": "GPL-3.0-only",
+            "licenseConcluded": "GPL-3.0-only",
+            "copyrightText": "Copyright (c) doodlum / hakasapl (doodlum/skyrim-auto-parallax)",
+            "comment": (
+                "Transcripción atribuida de src/XSEPlugin.cpp de doodlum/skyrim-auto-parallax "
+                "(https://github.com/doodlum/skyrim-auto-parallax); "
+                f"technical_origin={item_gpl['technical_origin']}; "
+                f"redistribution_rights_status={item_gpl['redistribution_rights_status']}"
+            ),
+        }
+        if gpl_sha and _SHA256_RE.fullmatch(gpl_sha):
+            pkg_gpl["checksums"] = [{"algorithm": "SHA256", "checksumValue": gpl_sha}]
+        _agregar_paquete_spdx(pkg_gpl)
+
+    for idx_ai, item_ai in enumerate(sorted(owner_declared_ai_entries, key=lambda x: str(x["name"]))):
+        ai_name = str(item_ai["name"])
+        ai_sha = str(item_ai.get("extracted_sha256") or "")
+        pkg_ai: dict[str, Any] = {
+            "SPDXID": _sanear_spdx_id(f"Package-OwnerAI-{idx_ai}-{Path(ai_name).name}"),
+            "name": ai_name,
+            "versionInfo": "NOASSERTION",
+            "downloadLocation": "NOASSERTION",
+            "filesAnalyzed": False,
+            "licenseDeclared": "NOASSERTION",
+            "licenseConcluded": "NOASSERTION",
+            "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
+            "comment": (
+                "owner-generated, Grok Imagine; "
+                f"technical_origin={item_ai['technical_origin']}; "
+                f"redistribution_rights_status={item_ai['redistribution_rights_status']}"
+            ),
+        }
+        if ai_sha and _SHA256_RE.fullmatch(ai_sha):
+            pkg_ai["checksums"] = [{"algorithm": "SHA256", "checksumValue": ai_sha}]
+        _agregar_paquete_spdx(pkg_ai)
 
     # F03 + F04: Recursos pendientes de revisión jurídica explícitos en el SBOM (nunca desaparecen)
     for idx_pl, item_pl in enumerate(sorted(pending_legal, key=lambda x: str(x["name"]))):

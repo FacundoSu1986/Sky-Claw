@@ -368,6 +368,37 @@ def test_lic05_inventario_con_dragon_hero_auto_parallax_y_mo2_bridge_pasa_gate_s
     assert not (assets_dir / "stone_bg.png").exists()
 
 
+def test_lic05_sbom_preserva_paquetes_spdx_de_auto_parallax_y_dragon_hero(tmp_path: Path) -> None:
+    """PR-LIC-05 (TDD): GPL3_ONLY_ATTRIBUTED y OWNER_DECLARED_AI_ORIGIN deben emitirse en el SPDX."""
+    # Arrange
+    exe = _exe_completo_limpio(tmp_path, incluir_pendientes_sbom07=True, incluir_mo2_bridge=False)
+    inventario = inv.inventariar_ejecutable(exe)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
+
+    # Act
+    sbom, reporte, codigo = rec.reconciliar(
+        inventario,
+        _entorno_limpio(),
+        build_python_version="3.11.9",
+        creado_en="2026-12-05T18:20:00Z",
+    )
+
+    # Assert
+    assert codigo == 0, reporte
+    assert reporte["gate_passed"] is True
+    assert rec.validar_spdx_23(sbom) == []
+
+    paquetes = sbom["packages"]
+    pkg_ap = next((p for p in paquetes if "auto_parallax_regla" in p["name"]), None)
+    assert pkg_ap is not None, "auto_parallax_regla no puede desaparecer del SPDX"
+    assert pkg_ap["licenseConcluded"] == "GPL-3.0-only"
+    assert "doodlum" in (pkg_ap.get("comment", "") + pkg_ap.get("copyrightText", "")).lower()
+
+    pkg_hero = next((p for p in paquetes if "dragon_hero_bg.jpg" in p["name"]), None)
+    assert pkg_hero is not None, "dragon_hero_bg.jpg no puede desaparecer del SPDX"
+    assert "owner-generated, Grok Imagine" in pkg_hero.get("comment", "")
+
+
 def test_sbom07_clasifica_dragon_hero_y_auto_parallax_con_estados_resueltos(tmp_path: Path) -> None:
     # Arrange
     exe = _exe_completo_limpio(tmp_path, incluir_pendientes_sbom07=True, incluir_mo2_bridge=False)
@@ -910,7 +941,7 @@ def test_f03_separa_nativos_fuentes_por_familia_vendorizados_y_pendientes_en_spd
     assert "sky-claw-font-cinzel" in nombres_spdx
     assert "sky-claw-font-eb-garamond" in nombres_spdx
     assert "nicegui-vendored-frontend-assets" in nombres_spdx
-    assert not any("dragon_hero_bg.jpg" in p["name"] for p in sbom["packages"])
+    assert any("dragon_hero_bg.jpg" in p["name"] for p in sbom["packages"])
     assert rec.validar_spdx_23(sbom) == []
 
 

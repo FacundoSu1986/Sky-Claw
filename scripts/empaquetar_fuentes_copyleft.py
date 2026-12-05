@@ -53,6 +53,11 @@ from scripts.recombinar_lgpl import (
     verificar_sin_reparse_en_cadena,
 )
 
+#: Bloqueantes legales retenidos en compliance_manifest.json.
+#: B-LIC02-03, PR-LIC-04:mo2_pyqt6_boundary y SEPARATE:auto_parallax_regla resueltos en PR-LIC-05;
+#: PR-LIC-04:9_frontend_pending_documentary_evidence cerrado tras PKG-02C (17/17 FULL_TEXT_VERIFIED).
+RETAINED_LEGAL_BLOCKERS: tuple[str, ...] = ()
+
 # Catálogo enriquecido con metadatos de trazabilidad documental (coincide 1:1 con COMPONENTES_COPYLEFT_BASE)
 COMPONENTES_COPYLEFT_REQUERIDOS: dict[str, dict[str, Any]] = {
     "py7zr": {
@@ -241,10 +246,11 @@ def censar_componentes_copyleft(
             continue
 
         clase = _clasificar_expresion_spdx(expr)
+        clase_decl = _clasificar_expresion_spdx(str(comp.get("license_declared") or ""))
         if clase == "bootloader_build":
             excepciones_build.append(cid)
             continue
-        if clase == "dual_or_permisivo":
+        if clase == "dual_or_permisivo" or (clase == "permisivo" and clase_decl == "dual_or_permisivo"):
             duales_or.append(cid)
             continue
         if clase != "copyleft":
@@ -867,12 +873,7 @@ def empaquetar_paquete_cumplimiento(
             "app_source_archive": app_rel,
             "app_source_sha256": app_sha,
             "components": comp_entries,
-            "retained_legal_blockers": [
-                "B-LIC02-03:pending_legal_review",
-                "PR-LIC-04:9_frontend_pending_documentary_evidence",
-                "PR-LIC-04:mo2_pyqt6_boundary",
-                "SEPARATE:auto_parallax_regla",
-            ],
+            "retained_legal_blockers": list(RETAINED_LEGAL_BLOCKERS),
         }
         (staging / "compliance_manifest.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
