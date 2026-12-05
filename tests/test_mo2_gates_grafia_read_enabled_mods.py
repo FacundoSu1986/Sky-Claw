@@ -576,8 +576,8 @@ CENSO_DE_LECTORES = {
     # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis, solo lectura.
     "sky_claw/local/tools/synthesis_activacion.py": 1,
     # BodySlide 2d-2c-2b: ``published_shadowed`` (después de publicar; desde 3b-1, veto de sombra).
-    # BodySlide 3b-1: el catálogo del perfil antes del spawn (``_manifiesto_del_catalogo``).
-    # Las dos alimentan a ``indexar_ganadores``.
+    # BodySlide 3b-1/3b-2a: el catálogo del perfil (``_indexar_catalogo``: la copia fija antes del
+    # spawn y el re-indexado TOCTOU después). Las dos alimentan a ``indexar_ganadores``.
     "sky_claw/local/tools/bodyslide_service.py": 2,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
     "sky_claw/local/validators/etapas_previas_lods.py": 1,
