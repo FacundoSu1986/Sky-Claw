@@ -31,6 +31,7 @@ import pytest
 from sky_claw.local.mo2.ganadores import GanadoresDelPerfil, indexar_ganadores
 from sky_claw.local.tools.bodyslide_catalogo import (
     CODIGOS_DE_CATALOGO,
+    ELEMENTOS_DE_OUTFIT,
     PREFIJO_DE_PROCEDENCIA,
     RAIZ_VIRTUAL_DE_BODYSLIDE,
     CatalogoError,
@@ -268,6 +269,36 @@ def test_un_addon_apilado_no_se_soporta_todavia(instancia: Instancia) -> None:
     assert _codigo(exc) == "ADDON_NO_SOPORTADO"
 
 
+def test_los_elementos_que_declaran_outfits_son_los_de_upstream() -> None:
+    # Upstream (``SliderSet.cpp``, ``IsSliderSetElement``) carga como outfit tanto <SliderSet> como
+    # <SliderSetAddOn>. Un elemento que el catálogo no reconozca desaparece en silencio del grupo.
+    assert frozenset({"SliderSet", "SliderSetAddOn"}) == ELEMENTOS_DE_OUTFIT
+
+
+def _addon(nombre: str) -> str:
+    return (
+        f'<SliderSetAddOn name="{nombre}"><OutputPath>meshes\\addon</OutputPath>'
+        "<OutputFile>addon</OutputFile></SliderSetAddOn>"
+    )
+
+
+def test_un_slidersetaddon_en_el_grupo_no_se_omite_en_silencio(instancia: Instancia) -> None:
+    # Si se omitiera, el grupo devolvería solo las mallas de A y el manifiesto quedaría incompleto.
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a"), _addon("D")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "D"))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert _codigo(exc) == "ADDON_NO_SOPORTADO"
+
+
+def test_un_slidersetaddon_cuenta_para_los_nombres_duplicados(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/a.osp", _osp(_set("A", "meshes/a", "a")))
+    instancia.archivo("Otro", f"{_SETS}/b.osp", _osp(_addon("a")))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice())
+    assert _codigo(exc) == "SET_DUPLICADO"
+
+
 # ── conflictos internos ──────────────────────────────────────────────────────────
 
 
@@ -357,6 +388,7 @@ def test_un_set_sin_nombre_falla_cerrado(instancia: Instancia) -> None:
         "<SliderSetInfo><SliderSet",  # truncado
         '<!DOCTYPE x [<!ENTITY e "boom">]><SliderSetInfo>&e;</SliderSetInfo>',  # entidades
         "<OtraRaiz/>",  # raíz equivocada
+        '<?xml version="1.0" encoding="no-existe"?><SliderSetInfo/>',  # codificación desconocida
     ],
 )
 def test_un_xml_invalido_o_hostil_falla_cerrado_en_vez_de_saltearse(instancia: Instancia, contenido: str) -> None:

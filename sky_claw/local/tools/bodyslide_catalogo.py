@@ -21,7 +21,8 @@ Fuentes verificadas (ousnius/BodySlide-and-Outfit-Studio, commit
   porque no hay orden que certificar.
 * ``SliderSet::LoadSliderSet`` (``src/components/SliderSet.cpp``): raíz ``<SliderSetInfo>``;
   ``<OutputPath>``, ``<OutputFile GenWeights PreventMorphFile>``, ``GenWeights`` vale ``true`` si
-  falta; ``<BaseProject>`` marca un add-on apilado. ``GetOutputFilePath`` = ``OutputPath + sep +
+  falta. Los outfits se declaran con ``<SliderSet>`` o ``<SliderSetAddOn>`` (``IsSliderSetElement``);
+  el add-on y el set con ``<BaseProject>`` dependen de su base. ``GetOutputFilePath`` = ``OutputPath + sep +
   OutputFile``; con pesos se escriben ``_0.nif`` y ``_1.nif`` y sin pesos ``.nif``
   (``src/bodyslide/BodySlideAppBuild.cpp``).
 * ``SliderSetGroupCollection::LoadGroups`` (``src/components/SliderGroup.cpp``): ``<SliderGroups>``
@@ -32,7 +33,7 @@ Fuentes verificadas (ousnius/BodySlide-and-Outfit-Studio, commit
 
 **Lo que NO hace:** no predice ``.tri`` (depende de ``-tri``, de ``PreventMorphFile`` y de que el
 set tenga morfos: 3a no lo afirma), no resuelve conflictos (los informa: elegir ganador es PR 3c)
-y no soporta add-ons apilados (upstream los construye junto con su base). La vista es la
+y no soporta add-ons ni sets con base (sus mallas dependen de la base: fallan cerrado). La vista es la
 ESTRUCTURAL de ``ganadores``; que USVFS la mapee igual lo prueba el canary del broker.
 """
 
@@ -109,6 +110,10 @@ _EXTENSIONES_POR_CARPETA: Final[Mapping[str, tuple[str, ...]]] = {
     _CARPETA_DE_GRUPOS: (".xml",),
     _CARPETA_DE_PRESETS: (".xml",),
 }
+
+#: Elementos que upstream carga como outfit (``SliderSet.cpp``, ``IsSliderSetElement``). Un elemento que
+#: el catálogo no reconociera desaparecería en silencio del grupo: el manifiesto quedaría incompleto.
+ELEMENTOS_DE_OUTFIT: Final = frozenset({"SliderSet", "SliderSetAddOn"})
 
 _VERDADEROS: Final = frozenset({"true", "1"})
 _FALSOS: Final = frozenset({"false", "0"})
@@ -221,7 +226,7 @@ class Catalogo:
             if outfit.es_addon:
                 raise CatalogoError(
                     "ADDON_NO_SOPORTADO",
-                    f"el outfit {outfit.nombre!r} es un add-on apilado: upstream lo construye con su base",
+                    f"el outfit {outfit.nombre!r} es un add-on o hereda de una base: sus mallas no se derivan solo del set",
                 )
             if not outfit.output_path or not outfit.output_file:
                 raise CatalogoError(
@@ -322,7 +327,8 @@ def _parsear(contenido: bytes, ruta_virtual: str, raiz_esperada: str) -> ET.Elem
         raiz: ET.Element = DefusedElementTree.fromstring(
             contenido, forbid_dtd=True, forbid_entities=True, forbid_external=True
         )
-    except (ET.ParseError, DefusedXmlException, ValueError) as exc:
+    # ``LookupError``: la declaración XML nombra una codificación que Python no conoce.
+    except (ET.ParseError, DefusedXmlException, LookupError, ValueError) as exc:
         raise CatalogoError("XML_INVALIDO", f"{ruta_virtual} no es XML válido: {exc}") from exc
     if raiz.tag != raiz_esperada:
         raise CatalogoError("XML_INVALIDO", f"{ruta_virtual}: la raíz es <{raiz.tag}>, se esperaba <{raiz_esperada}>")
@@ -381,8 +387,10 @@ def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSet
     sets: list[SliderSetDeclarado] = []
     vistos: dict[str, str] = {}
     for ganador, raiz in raices:
-        for elemento in raiz.findall("SliderSet"):
-            nombre = _nombre(elemento, ganador.ruta_virtual, "SliderSet")
+        for elemento in raiz:
+            if elemento.tag not in ELEMENTOS_DE_OUTFIT:
+                continue
+            nombre = _nombre(elemento, ganador.ruta_virtual, elemento.tag)
             clave = nombre.lower()  # upstream selecciona outfits sin distinguir mayúsculas
             if clave in vistos:
                 raise CatalogoError(
@@ -402,7 +410,9 @@ def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSet
                     output_file=_exigir_nombre_de_archivo(archivo, ganador.ruta_virtual, nombre) if archivo else "",
                     gen_weights=_booleano(salida, "GenWeights", True, ganador.ruta_virtual),
                     prevent_morph_file=_booleano(salida, "PreventMorphFile", False, ganador.ruta_virtual),
-                    es_addon=elemento.find("BaseProject") is not None,
+                    # <SliderSetAddOn> es el add-on de upstream. Un <SliderSet> con <BaseProject> hereda de
+                    # su base (también la salida), así que sus mallas tampoco se derivan solo del set.
+                    es_addon=elemento.tag == "SliderSetAddOn" or elemento.find("BaseProject") is not None,
                 )
             )
     return tuple(sets)
