@@ -731,8 +731,59 @@ x64 instalado):
     queda para un PR coordinado. Hasta entonces, tras reiniciar, el operador vuelve a correr
     `setup_tools` con `synthesis` (idempotente: `already_installed`, sin red) o declara
     `SYNTHESIS_EXE`. La respuesta de la tool lo dice en `aviso`.
-  - **Pendiente (PR-4b3):** ubicación del preset por perfil, la tool del agente que lo corrige y la
-    carga de los pins de `SynthesisPreset` en el preparador.
+  - **Pendiente (PR-4b3, ver abajo):** ubicación del preset por perfil, la tool del agente que lo
+    corrige y la carga de los pins de `SynthesisPreset` en el preparador.
+- **PR-4b3 (el `SynthesisPreset` por perfil, de punta a punta):**
+  - **Ubicación:** `runtime_state_dir()/synthesis_presets/<sha256(settings, perfil)>.json`
+    (`ruta_del_preset`). El settings se resuelve a absoluto y se normaliza (`normcase`), así que la
+    clave no depende del `cwd` ni de cómo se escribió la ruta. El nombre es un hash: ningún perfil
+    escapa del directorio. El esquema del preset no cambia (`perfil` ya viajaba adentro) y
+    `cargar_preset_del_perfil` lo verifica: un preset de otro perfil, ilegible o corrupto es
+    `PresetError`; uno ausente es `None`.
+  - **Carga en la corrida, no en el arranque:** el perfil recién se conoce al correr, así que
+    `PreparadorFase1` recibe `directorio_de_presets` (lo fija el cableado; `app_context.py` no se
+    toca) y `preparar()` carga el preset del `settings_path` y del perfil EXACTOS de esa corrida,
+    antes de crear la carpeta de shims. Sin preset, los pins quedan vacíos y un tag o rama dinámico
+    falla con el error de siempre («fijá el SynthesisPreset del perfil»), sin red; un perfil sin
+    patchers dinámicos corre igual. Un preset ajeno o corrupto es `Fase1Error` y no deja nada atrás.
+    `pins` fijos y `directorio_de_presets` son excluyentes.
+  - **Propiedad: fijar y correr resuelven el mismo `(settings, perfil)`.** La regla que el servicio
+    tenía en línea se extrajo a `resolver_perfil_de_synthesis` (`synthesis_service.py`): override,
+    si no `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS`, si no el perfil activo de MO2
+    (componente seguro) y `<cwd>/PipelineSettings.json`. La usan la corrida y la tool del agente.
+  - **Tool `fijar_preset_synthesis` (agent-only, sin parámetros):** tercer tipo de trabajo
+    (`preset`) del MISMO `GestorDeTrabajosDeSynthesis`, porque `git ls-remote` más la HITL superan
+    el round de 120 s. Valida la toolchain con `validar_rutas_de_synthesis` (el `git` que consulta es
+    el que después baja las fuentes) y falla cerrada sin lanzar si falta el gestor, el resolutor de
+    rutas o el `HITLGuard`. El trabajo fija todos los patchers habilitados del perfil (cubre
+    cualquier selección de la corrida) con una sola aprobación, y guarda el preset de forma atómica.
+    La GUI no fija presets: corre con lo que haya.
+  - **Anclas** (`tests/test_synthesis_preset_por_perfil.py`):
+    - censo AST: el único llamador de `fijar_preset` y de `guardar_preset` en `sky_claw/` es
+      `synthesis_tools.py`;
+    - censo AST: los únicos llamadores de `resolver_perfil_de_synthesis` son el servicio y
+      `synthesis_tools.py`, y en `synthesis_service.py` las variables de entorno de settings y perfil
+      solo se leen dentro del resolvedor;
+    - de punta a punta: el preset que guarda el trabajo es el que lee `preparar()` con el
+      `(settings, perfil)` que resuelve el servicio;
+    - la ranura se comparte en los dos órdenes con `run_synthesis`; HITL denegada deja el trabajo
+      fallido sin escribir el preset; el cableado del arranque le da a la Fase 1 el directorio de
+      presets; el descriptor del registry pasa `self._synthesis_jobs`, `self._path_resolver`,
+      `self._hitl` y `self._local_cfg`.
+
+    Además, `TOOLS_CON_LAMBDA_EN_EL_REGISTRY` suma `fijar_preset_synthesis` y el conteo del registry
+    pasa de 29 a 30.
+  - **Solo brokered aplica el preset** (review de Codex en #1086): la Fase 1 corre únicamente en
+    el dominio `virtual_usvfs`. En standalone el CLI de upstream resuelve tags y ramas por su
+    cuenta, así que la tool lo dice en su descripción y, si el backend configurado es standalone
+    (misma `dominio_de_visibilidad_del_backend` que el servicio), el resultado lleva
+    `aviso = AVISO_PRESET_SIN_EFECTO_EN_STANDALONE`. Aplicar los pins en standalone queda fuera de
+    alcance. Mientras siga el HOLD de brokered, el preset se guarda pero ninguna corrida lo consume
+    todavía.
+  - **Limitación declarada (🟡):** `etapas_previas_lods.py` y `dyndolod_service.py` leen
+    `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS` con su propia regla (`or` en vez de
+    la precedencia del servicio). Son lectores de la etapa 9, no fijan ni corren Synthesis; unificarlos
+    queda fuera de este PR.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable

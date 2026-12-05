@@ -168,6 +168,8 @@ TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     "download_mod",
     # NP-A0k: elegibilidad del generador nativo de parallax (hermano del dispatcher de la GUI).
     "evaluar_parallax_elegibilidad",
+    # PR-4b3 (ADR 0019 §2.6): fijar el SynthesisPreset del perfil activo (trabajo del gestor de Synthesis).
+    "fijar_preset_synthesis",
     "generate_bashed_patch",
     # #661: etapa 9 desde la superficie remota (trabajo en segundo plano).
     "generate_lods",
