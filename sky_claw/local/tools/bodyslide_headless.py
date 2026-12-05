@@ -470,8 +470,14 @@ def _validar_preset(preset: str) -> str:
     acepta sólo el nombre (el LLM no lo elige a ciegas; el plan de PR 3 debe
     certificarlo). Regla dura: ningún separador de path, ningún ``?``, ningún
     ``.xml``: un preset enviado como ruta es oculto de la sandbox.
+
+    Espacios alrededor: se RECHAZAN, no se recortan (review Codex #1097, como el grupo en P1-D).
+    ``preset_verified`` certifica el nombre exacto que declara la copia del catálogo; si acá se
+    recortara, ``-p`` nombraría otro preset —o ninguno— con la certificación del primero.
     """
-    v = preset.strip()
+    if preset != preset.strip():
+        raise HeadlessContractError(f"preset no puede tener espacios al inicio ni al final: '{preset}'")
+    v = preset
     if "\x00" in v:
         raise HeadlessContractError("preset contiene NUL byte")
     if not (1 <= len(v) <= 128):

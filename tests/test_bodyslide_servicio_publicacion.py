@@ -1545,3 +1545,22 @@ async def test_punta_a_punta_el_manifiesto_certificado_publica_con_success_del_r
     assert instancia.foto_del_mod()[MALLA] == b"malla construida"
     assert MALLA in instancia.manifiesto().grupos["CBBE"].obligatorios
     assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_preset_certificado_con_espacios_no_lanza_otro_preset(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: la copia declara " Curvas " (con espacios) y se pide ese nombre exacto. Review Codex
+    # #1097: certificarlo y emitir ``-p Curvas`` construiría con otro preset dando SUCCESS.
+    _declarar_presets(instancia, '<Preset name=" Curvas " set="CBBE-0"><Group name="CBBE"/></Preset>')
+    antes = instancia.foto_del_mod()
+    observado: dict[str, Any] = {}
+    runner = _runner_real(tmp_path, instancia, observado)
+    # Act
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", observado["proceso"]):
+        resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, " Curvas ")
+    # Assert: no hay spawn ni publicación.
+    assert resultado.estado is not EstadoBodySlide.PUBLISHED
+    observado["proceso"].assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
