@@ -10,6 +10,9 @@ HITL, y desde ahí cada corrida es reproducible y sin red (las fuentes y el buil
   (:func:`synthesis_fuentes_git.resolver_refs_remotos`).
 - :func:`guardar_preset` / :func:`cargar_preset`: JSON de esquema cerrado, escritura atómica.
 - :attr:`SynthesisPreset.pins` es lo que recibe :class:`synthesis_fase1.PreparadorFase1`.
+- :func:`ruta_del_preset` / :func:`cargar_preset_del_perfil` (PR-4b3): un preset por
+  ``(settings_path, perfil)``, en ``<directorio>/<sha256>.json``. El nombre es un hash —ningún perfil
+  escapa del directorio— y el perfil viaja dentro del preset: uno ajeno falla cerrado al cargarlo.
 
 Volver a fijar el preset es la forma explícita de "actualizar" un patcher dinámico; nada lo hace solo.
 """
@@ -17,6 +20,7 @@ Volver a fijar el preset es la forma explícita de "actualizar" un patcher diná
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import pathlib
@@ -43,9 +47,11 @@ __all__ = [
     "PresetError",
     "SynthesisPreset",
     "cargar_preset",
+    "cargar_preset_del_perfil",
     "fijar_preset",
     "guardar_preset",
     "refs_dinamicos",
+    "ruta_del_preset",
 ]
 
 ESQUEMA_PRESET = 1
@@ -162,3 +168,36 @@ def cargar_preset(origen: pathlib.Path) -> SynthesisPreset:
             raise PresetError(f"Pin duplicado en {origen}: {ref}")
         pins[ref] = crudo["commit"]
     return SynthesisPreset(perfil=perfil, pins=pins)
+
+
+def ruta_del_preset(directorio: pathlib.Path, settings_path: pathlib.Path, perfil: str) -> pathlib.Path:
+    """``<directorio>/<sha256(settings normalizado, perfil)>.json`` (PR-4b3).
+
+    El settings se resuelve a absoluto y se normaliza (``normcase``): la misma ruta escrita de dos
+    formas, o desde otro ``cwd``, da la misma clave. El perfil entra tal cual (sin recortar): es el
+    identificador exacto que recibe la corrida.
+    """
+    if not isinstance(perfil, str) or not perfil.strip():
+        raise PresetError("Un preset necesita un perfil de Synthesis no vacío")
+    try:
+        normalizado = os.path.normcase(str(settings_path.resolve()))
+    except (OSError, RuntimeError) as exc:
+        raise PresetError(f"No se pudo resolver el settings de Synthesis {settings_path}: {exc}") from exc
+    clave = hashlib.sha256(f"{normalizado}\0{perfil}".encode()).hexdigest()
+    return directorio / f"{clave}.json"
+
+
+def cargar_preset_del_perfil(
+    directorio: pathlib.Path, settings_path: pathlib.Path, perfil: str
+) -> SynthesisPreset | None:
+    """El preset de ``(settings_path, perfil)``, o ``None`` si nunca se fijó.
+
+    Corrupto, ilegible o de OTRO perfil es :class:`PresetError`: nunca se corre con pins ajenos.
+    """
+    origen = ruta_del_preset(directorio, settings_path, perfil)
+    if not os.path.lexists(origen):
+        return None
+    preset = cargar_preset(origen)
+    if preset.perfil != perfil:
+        raise PresetError(f"El preset {origen} es del perfil {preset.perfil!r}, no de {perfil!r}")
+    return preset
