@@ -55,7 +55,7 @@ from .schemas import (
     UninstallModParams,
     XEditAnalysisParams,
 )
-from .synthesis_tools import iniciar_run_synthesis, synthesis_status
+from .synthesis_tools import iniciar_fijar_preset_synthesis, iniciar_run_synthesis, synthesis_status
 from .system_tools import (
     analyze_esp_conflicts,
     check_load_order,
@@ -717,6 +717,25 @@ class AsyncToolRegistry:
             ),
             params_model=None,
             fn=lambda: synthesis_status(self._synthesis_jobs),
+        )
+        # PR-4b3 (ADR 0019 §2.6): fijar el SynthesisPreset del perfil activo. Tercer tipo de trabajo del
+        # MISMO gestor (git ls-remote + HITL superan el round de 120 s). Solo el agente fija presets.
+        self._tools["fijar_preset_synthesis"] = ToolDescriptor(
+            name="fijar_preset_synthesis",
+            description=(
+                "Pin the Synthesis patchers that follow a latest tag or a branch tip to their current commits "
+                "(the SynthesisPreset of the active profile). Only the brokered Synthesis backend applies the "
+                "preset; in standalone mode Synthesis resolves tags and branches itself and the result carries a "
+                "warning. Runs as a background job (the GitHub lookup asks the operator for approval) and returns "
+                "a job id: check it with synthesis_status. Re-run it to update the pinned commits."
+            ),
+            params_model=None,
+            fn=lambda: iniciar_fijar_preset_synthesis(
+                self._synthesis_jobs,
+                path_resolver=self._path_resolver,
+                hitl=self._hitl,
+                local_cfg=self._local_cfg,
+            ),
         )
         # FASE 6: Direct runner tools
         self._tools["generate_bashed_patch"] = ToolDescriptor(

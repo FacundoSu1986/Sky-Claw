@@ -47,6 +47,7 @@ from sky_claw.local.mo2.vfs_attestation import (
     assert_canary_fisicamente_distinguible,
     build_attestation_challenge,
     build_attestation_challenge_for_source,
+    describe_fingerprint_drift,
     read_enabled_mods,
     read_enabled_plugins,
 )
@@ -491,12 +492,17 @@ class BrokeredDynDOLODSpawnStrategy:
             or fresh.sha256 != handoff.canary_sha256
             or fresh.profile_fingerprint != handoff.profile_fingerprint
         ):
+            detalle_secciones = ""
+            if fresh.profile_fingerprint != handoff.profile_fingerprint and handoff.profile_section_digests:
+                secciones = describe_fingerprint_drift(handoff.profile_section_digests, fresh.section_digests)
+                if secciones:
+                    detalle_secciones = f" [secciones: {', '.join(secciones)}]"
             raise HandoffDriftError(
                 "el estado del perfil o el canary aprobado cambió entre el gate y el spawn "
                 f"(canary aprobado {handoff.canary_relative_path.as_posix()}/{handoff.canary_sha256[:12]} "
                 f"fingerprint {handoff.profile_fingerprint[:12]}; actual "
                 f"{fresh.relative_path.as_posix()}/{fresh.sha256[:12]} fingerprint "
-                f"{fresh.profile_fingerprint[:12]}): la evidencia ya no corresponde al estado bajo "
+                f"{fresh.profile_fingerprint[:12]}{detalle_secciones}): la evidencia ya no corresponde al estado bajo "
                 "el que se lanzaría DynDOLOD"
             )
         # Invariante físico del canary en el boundary del spawn: si el Data
@@ -812,6 +818,7 @@ class BrokeredDynDOLODSpawnStrategy:
             data_dir=self._virtual_data_dir,
             profile=self._profile,
             profile_fingerprint=challenge.profile_fingerprint,
+            profile_section_digests=challenge.section_digests,
             canary_relative_path=challenge.relative_path,
             canary_sha256=challenge.sha256,
         )
