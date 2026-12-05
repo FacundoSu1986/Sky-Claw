@@ -718,7 +718,21 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   `EXECUTION_ERROR` tras una publicación verificada. Anclas:
   `test_todo_constructor_productivo_del_servicio_recibe_el_destino` (censo AST por igualdad: la GUI de
   PR 4 lo rompe hasta decidir su destino) y `test_el_registry_construye_el_destino_desde_la_instancia_mo2`.
-  Siguen pendientes: el rig real (preregistro) y la activación (PR 3 + firma del propietario).
+  **Rig real (2026-12-04): ejecutado — `DONE_WITH_LIMITATIONS`.** Serie sellada en el rig
+  `G:\SkyClaw_Rigs\BodySlide_Rig` con el preregistro sellado y la evidencia en
+  [RESULTADOS.md](validation/2026-12-04_bodyslide_rig_pr2/RESULTADOS.md). PASS: C-ID (fail-closed
+  sin identidad), A2 (con limitación evidenciaria: falta la copia cruda del journal en `LANZADO`),
+  A13 y A14 (HOLD → `confirm-terminal` → `RESTAURADO`) y A16 (move-aside + reconciliación del mod de
+  salida). Observación R-Q: BodySlide real con `-q` terminó `rc=0` en ~22 s sin cuelgue y veredicto
+  `EVIDENCE_INCOMPLETE` esperado sin manifiesto. **Siguen abiertos:** N1 (bloqueado por PR 3: no hay
+  productor legítimo de `preset_verified`/manifiesto verificado), A7 (falta el emisor de
+  `WRITE_OUTSIDE_STAGING`; D3 quedó fuera de PR 2), A1 (la rama defensiva
+  `_terminate_and_confirm_empty` del bridge no es alcanzable en rig sin modificar bridge/worker),
+  A14 automática (no implementada: la opción (a) del brief usa `confirm-terminal`) y la activación
+  (PR 3 + firma del propietario). **PRE-ACTIVACIÓN (decisión del propietario: corregir o aceptar):**
+  con el bridge perdido el HOLD espera el plazo del job (hasta 600 s en producción) en vez de fallar
+  rápido por el fence del bridge. **Guía del operador (PR 4):** el bridge no carga si `plugin_python`
+  figura en `[pluginBlacklist]` del `ModOrganizer.ini` (el rig lo traía y hubo que retirarlo).
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`

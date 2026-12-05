@@ -1,0 +1,68 @@
+{
+  "eventos": {
+    "standin": {
+      "name": "BodySlide.exe",
+      "cmdline": [
+        "G:\\SkyClaw_Rigs\\BodySlide_Rig\\scenario\\A2\\BodySlide.exe",
+        "-gbuild",
+        "CBBE",
+        "-t",
+        "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\b4e878c02dbaf13fbc10645355b05bad\\out",
+        "-tri",
+        "-q"
+      ],
+      "create_time": 1796419160.4316387,
+      "exe": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\scenario\\A2\\BodySlide.exe",
+      "pid": 6548
+    },
+    "mo2_asesinado": true,
+    "daemon_rc": 0
+  },
+  "resultado": {
+    "variante": "brokered",
+    "estado": "HOLD_TERMINALITY_UNKNOWN",
+    "success": false,
+    "message": "BodySlide se lanzó y no hay prueba de que haya terminado (job 0c77e5f4-5d5e-4a0a-a5e3-7549456195f2 excedió 45s en la fase de ejecucion (hitos: launch_ack +0.235s, worker_hello +3.235s)). La config NO se restaura: el journal queda en LANZADO hasta que el operador confirme la terminalidad (--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal).",
+    "duracion_s": 50.5,
+    "payload": {
+      "success": false,
+      "message": "BodySlide se lanzó y no hay prueba de que haya terminado (job 0c77e5f4-5d5e-4a0a-a5e3-7549456195f2 excedió 45s en la fase de ejecucion (hitos: launch_ack +0.235s, worker_hello +3.235s)). La config NO se restaura: el journal queda en LANZADO hasta que el operador confirme la terminalidad (--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal).",
+      "return_code": -1,
+      "stdout": "",
+      "stderr": "",
+      "duration_seconds": 50.32800000000043
+    }
+  },
+  "cleanup": {
+    "habia_journal": true,
+    "confirm": {
+      "accion": "confirm-terminal",
+      "informe_operador": {
+        "accion": "confirm-terminal",
+        "cuarentena_activa": false,
+        "cambio": true,
+        "detalle": "Corrida a4d9df9591684dedb4ec17756e0616c6: LANZADO → TERMINAL. La config se restaura en el próximo arranque de Sky-Claw, si los archivos siguen siendo los que dejó la corrida.",
+        "journals": [
+          {
+            "archivo": "f4cca5f82acb90ee063fa0704892ae50.json",
+            "estado": "TERMINAL",
+            "run_id": "a4d9df9591684dedb4ec17756e0616c6",
+            "de_esta_instalacion": true
+          }
+        ]
+      }
+    },
+    "config": {
+      "accion": "config",
+      "omitido_por_lock": false,
+      "informes": [
+        {
+          "journal": "f4cca5f82acb90ee063fa0704892ae50.json",
+          "veredicto": "RESTAURADO",
+          "detalle": ""
+        }
+      ]
+    }
+  },
+  "journals_del_kill_estado": []
+}

@@ -1,0 +1,15 @@
+{
+  "variante": "brokered",
+  "estado": "EVIDENCE_INCOMPLETE",
+  "success": false,
+  "message": "Evidencia insuficiente (log ausente, vacío o no atribuible a esta corrida) en 'G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\3eaec2012351704b195f326e8108113a\\out'.",
+  "duracion_s": 22.359,
+  "payload": {
+    "success": false,
+    "message": "Evidencia insuficiente (log ausente, vacío o no atribuible a esta corrida) en 'G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\3eaec2012351704b195f326e8108113a\\out'.",
+    "return_code": 0,
+    "stdout": "",
+    "stderr": "",
+    "duration_seconds": 22.188000000000102
+  }
+}
