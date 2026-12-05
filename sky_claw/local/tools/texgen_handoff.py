@@ -101,6 +101,7 @@ class TexGenHandoffApproval:
     data_dir: pathlib.Path
     profile: str | None = None
     profile_fingerprint: str | None = None
+    profile_section_digests: tuple[tuple[str, str], ...] = ()
     canary_relative_path: pathlib.PurePosixPath | None = None
     canary_sha256: str | None = None
 

@@ -56,8 +56,12 @@ Desde PR-B, LOOT **no** descarga nada: `updateMasterlist = false` y el daemon pr
   «desordenado» **desde la UI de MO2** (o abrir MO2 una vez y tomar esa salida como baseline).
 - **R6 (F-05):** mover el `.esp` con **MO2 cerrado**; con MO2 abierto el mapping USVFS lo sigue
   sirviendo y el escenario no se reproduce.
-- **R5:** requiere una regla de firewall acotada a `SkyClawApp.exe`/`LOOT.exe`, autorizada por el
-  operador antes de la sesión.
+- **R5:** exige una sesión de Windows **con permisos de administrador** y una regla de firewall
+  saliente acotada a `SkyClawApp.exe` y `LOOT.exe`, creada y borrada por el operador. Antes de
+  registrar R5 (a)/(b), ejecutar un **control negativo** rápido confirmando que el tráfico HTTPS
+  saliente del binario acotado queda efectivamente bloqueado (evita falsos verdes si el perfil de
+  red activo tiene el firewall deshabilitado o un antivirus de terceros lo reemplaza), y verificar
+  la eliminación de la regla al cerrar.
 
 Criterios nuevos para toda corrida con **testigo fresco** (LOOT realmente arrancó; R3, con el mutex
 tomado, queda exenta y conserva su chequeo `sentinel_intact`): en `LOOTDebugLog.txt`, la línea
@@ -73,7 +77,7 @@ que se valida es la paridad:
 
 Por cada corrida, registrar:
 - la respuesta completa (`success`, `message`, `outcome`, `failure_reason`, `rolled_back`,
-  `rollback_vetoed`, `snapshots`, `verification`, `loot_log`);
+  `rollback_vetoed`, `snapshots`, `verification`, `loot_log`, `masterlist`);
 - los SHA-256 posteriores de los dos archivos;
 - el estado de la última transacción del journal.
 
@@ -86,10 +90,11 @@ Por cada corrida, registrar:
 | R2 | Repetir R1 de inmediato | `outcome = no_change`, `success = true`, `message = ""` | SHA-256 idénticos al final de R1; journal `COMMITTED` |
 | R3 | GUI de LOOT abierta (mutex `LOOT.Shell.Instance`) | `failure_reason = execution_not_attributable`, testigo `sentinel_intact` | SHA-256 idénticos a la preparación |
 | R4 | Fallo deliberado de sort (regla cíclica en el userlist del data root) | `fail`: `process_error` con `loot_log.fatales` citando `Failed to sort plugins`, o `timeout` con esa línea en `outcome_detail` | Archivos restaurados byte a byte; journal `ROLLED_BACK`. Anotar cuál de las dos salidas ocurrió |
-| R5 | Sin red (adaptador deshabilitado). (a) tras R0; (b) con el data root borrado | (a) éxito con `masterlist.acciones` = `vigente` o `copia_anterior` (+ aviso), sin modal ni timeout. (b) `failure_reason = precondition_failed` («Masterlist de LOOT no disponible»), LOOT no se lanzó | (a) journal `COMMITTED`. (b) SHA-256 idénticos a la preparación; no hay `LOOTDebugLog.txt` nuevo |
+| R5 | Sin red: sesión elevada con regla de firewall acotada a `SkyClawApp.exe`/`LOOT.exe` (creada y verificada con control negativo por el operador; borrada al cerrar). (a) tras R0 (con caché); (b) con el data root borrado (sin caché) | (a) éxito con `masterlist.acciones` = `vigente` o `copia_anterior` (+ aviso), sin modal ni timeout. (b) `failure_reason = precondition_failed` («Masterlist de LOOT no disponible»), LOOT no se lanzó | (a) journal `COMMITTED`. (b) SHA-256 idénticos a la preparación; no hay `LOOTDebugLog.txt` nuevo; regla de firewall eliminada al cierre |
 | R6 | Un mod habilitado cuyo plugin **no** se proyecta en el Data virtual (por ejemplo, el `.esp` movido fuera de la carpeta del mod) | `failure_reason = precondition_failed`, con el nombre del plugin en `message`; **LOOT no se lanzó** (no hay `LOOTDebugLog.txt` nuevo) | SHA-256 idénticos a la preparación. Si se llegara a lanzar: `active_plugins_changed` y archivos restaurados |
 | R7 | Cambiar el perfil activo de MO2 entre la aprobación y el sort | Rechazo de la atestación VFS (perfil distinto), sin lanzar LOOT | SHA-256 idénticos |
 | R8 | Cerrar MO2 a mitad de un sort largo | `failure_reason = timeout` o de protocolo, `rollback_vetoed = true`, `snapshots` no vacío | Archivos **sin** restaurar (el veto es intencional), journal `PENDING`, instancia en cuarentena. Recuperación con [`recovery.md`](recovery.md) y restauración manual desde los `snapshots` informados |
+| H-05 (×3) | Diagnóstico de drift post-arranque: anotar SHA-256 de `modlist.txt`, `loadorder.txt`, `settings.ini` y `settings.txt` → cerrar MO2 → reabrir MO2 → correr probe `health` de solo lectura (sin lock de rollback) y `run_loot_sort` inmediato por la tool del agente (verifica también H-03 `masterlist`), repetir 3 veces | Si falla la atestación VFS, el error nombra la sección exacta (`fingerprint del perfil cambió después del preview: <sección>`) sin contenido de archivos; si pasa, registrar `masterlist` en el JSON del agente | Comparar SHA-256 pre/post del probe `health` (sin rollback) y del sort para los 4 archivos raw; conservar copia de la sección nombrada si difiere (formato vs. contenido real) para decidir PR-2 |
 
 ## Cierre
 
