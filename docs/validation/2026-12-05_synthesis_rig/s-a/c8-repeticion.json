@@ -1,0 +1,84 @@
+{
+  "caso": "C8",
+  "veredicto": "PASS",
+  "runs": [
+    {
+      "resultado": {
+        "success": true,
+        "message": "",
+        "output_esp": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+        "output_esps": [
+          "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp"
+        ],
+        "return_code": 0,
+        "patchers_executed": [
+          "TofuPatcher",
+          "WaterDoesDamage",
+          "MinimalPatcher",
+          "patch."
+        ],
+        "errors": []
+      },
+      "duracion_s": 12.9,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "overwrite_arbol": {},
+      "shims_despues": [],
+      "tx": [
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:35:05",
+          "rolled_back_at": null
+        }
+      ],
+      "huerfanos": [],
+      "conexiones_externas": []
+    },
+    {
+      "resultado": {
+        "success": true,
+        "message": "",
+        "output_esp": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+        "output_esps": [
+          "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp"
+        ],
+        "return_code": 0,
+        "patchers_executed": [
+          "TofuPatcher",
+          "WaterDoesDamage",
+          "MinimalPatcher",
+          "patch."
+        ],
+        "errors": []
+      },
+      "duracion_s": 11.4,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "overwrite_arbol": {},
+      "shims_despues": [],
+      "tx": [
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:35:19",
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:35:05",
+          "rolled_back_at": null
+        }
+      ],
+      "huerfanos": [],
+      "conexiones_externas": []
+    }
+  ],
+  "byte_identico": true
+}

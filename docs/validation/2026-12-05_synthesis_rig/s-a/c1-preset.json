@@ -1,0 +1,280 @@
+{
+  "caso": "C1'",
+  "veredicto": "PASS",
+  "respuesta_tool": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261205-212751-8bb19b",
+    "instrucciones": "La fijación del SynthesisPreset corre en segundo plano: la consulta a GitHub (git ls-remote) pide aprobación al operador, Sky-Claw le avisa por su canal cuando termina y synthesis_status devuelve el estado y el resultado. No la vuelvas a lanzar mientras tanto."
+  },
+  "trabajo": {
+    "id": "synthesis-20261205-212751-8bb19b",
+    "tipo": "preset",
+    "estado": "en_curso"
+  },
+  "trabajo_despues": {
+    "id": "synthesis-20261205-212751-8bb19b",
+    "tipo": "preset",
+    "estado": "exitoso",
+    "resultado": {
+      "success": true,
+      "message": "",
+      "perfil": "SynthesisRig",
+      "pins": 1,
+      "preset_path": "<RIG>\\home\\.sky_claw\\state\\synthesis_presets\\9786fb59d10283122475e939124a8c2060b7cc60c51da68b0b4de7089a26e35a.json"
+    }
+  },
+  "status_final": {
+    "success": true,
+    "message": "",
+    "trabajo": {
+      "trabajo_id": "synthesis-20261205-212751-8bb19b",
+      "tipo": "preset",
+      "estado": "exitoso",
+      "parametros": {},
+      "iniciado_en": 1796506071.5332668,
+      "duracion_segundos": 0.7,
+      "resultado": {
+        "success": true,
+        "message": "",
+        "perfil": "SynthesisRig",
+        "pins": 1,
+        "preset_path": "<RIG>\\home\\.sky_claw\\state\\synthesis_presets\\9786fb59d10283122475e939124a8c2060b7cc60c51da68b0b4de7089a26e35a.json"
+      }
+    }
+  },
+  "preset_path": "<RIG>\\home\\.sky_claw\\state\\synthesis_presets\\9786fb59d10283122475e939124a8c2060b7cc60c51da68b0b4de7089a26e35a.json",
+  "preset_sha256": "58a9b203d81067a039d310a0edce0082b382922d14c084faea0b8cf90a01c269",
+  "preset_json": {
+    "esquema": 1,
+    "perfil": "SynthesisRig",
+    "pins": [
+      {
+        "repositorio": "tr4wzified/waterdoesdamagepatcher",
+        "tipo": "tag",
+        "nombre": "1.2",
+        "commit": "b96b69faf8959ca5bdb24b23e63b89d7530f6221"
+      }
+    ]
+  },
+  "preset_cargado": {
+    "perfil": "SynthesisRig",
+    "pins": [
+      {
+        "repositorio": "tr4wzified/waterdoesdamagepatcher",
+        "tipo": "tag",
+        "nombre": "1.2",
+        "commit": "b96b69faf8959ca5bdb24b23e63b89d7530f6221"
+      }
+    ]
+  },
+  "hitl_count": 1,
+  "hitl": [
+    {
+      "ts": 1796506071.5412834,
+      "request_id": "synthesis-git-ls-remote-70b55107b1b8",
+      "category": "download",
+      "reason": "Consultar en GitHub el commit de 1 tag(s)/rama(s) de patchers?",
+      "detail": "tr4wzified/waterdoesdamagepatcher: tag 1.2\nHosts: github.com\nComando: git ls-remote (solo lectura)",
+      "url": null
+    }
+  ],
+  "restos_trabajo_ls_remote": [],
+  "monitor": {
+    "conexiones_unicas": [
+      "4.228.31.150:443"
+    ],
+    "procesos": [
+      {
+        "t": 1796506071.506,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          },
+          {
+            "pid": 22632,
+            "ppid": 11304,
+            "nombre": "git.exe",
+            "exe": "G:\\IA\\WorkBuddyAI\\versions\\5.12.3\\resources\\vendor\\PortableGit\\mingw64\\bin\\git.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506071.591,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          },
+          {
+            "pid": 21960,
+            "ppid": 22484,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\bin\\git.exe"
+          },
+          {
+            "pid": 22484,
+            "ppid": 20552,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\cmd\\git.exe"
+          },
+          {
+            "pid": 22632,
+            "ppid": 11304,
+            "nombre": "git.exe",
+            "exe": "G:\\IA\\WorkBuddyAI\\versions\\5.12.3\\resources\\vendor\\PortableGit\\mingw64\\bin\\git.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506071.669,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 11688,
+            "ppid": 21960,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          },
+          {
+            "pid": 21960,
+            "ppid": 22484,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\bin\\git.exe"
+          },
+          {
+            "pid": 22484,
+            "ppid": 20552,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\cmd\\git.exe"
+          },
+          {
+            "pid": 22632,
+            "ppid": 11304,
+            "nombre": "git.exe",
+            "exe": "G:\\IA\\WorkBuddyAI\\versions\\5.12.3\\resources\\vendor\\PortableGit\\mingw64\\bin\\git.exe"
+          }
+        ]
+      }
+    ]
+  }
+}

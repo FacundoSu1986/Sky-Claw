@@ -1,0 +1,71 @@
+{
+  "caso": "C6a",
+  "fuente": "s4-20261205-184022 run 6 (cancelación durante el build frío de Fase 1)",
+  "cancelado": true,
+  "motivo_cancel": "task.cancel() al ver dotnet.exe (pids [22732])",
+  "cache_builds_borrada": true,
+  "huerfanos_nuevos": [],
+  "conexiones_externas": [],
+  "limpieza_shims": {
+    "dirs": [
+      "skyclaw-synthesis-shims-806c9dov"
+    ],
+    "borrados": [
+      {
+        "dir": "skyclaw-synthesis-shims-806c9dov",
+        "bytes": 0,
+        "quedo": false
+      }
+    ],
+    "errores": [],
+    "winerror32": []
+  },
+  "shims_despues": [
+    "skyclaw-synthesis-shims-806c9dov"
+  ],
+  "transacciones": [
+    {
+      "id": 5,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:40:15",
+      "rolled_back_at": null
+    },
+    {
+      "id": 4,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:39:59",
+      "rolled_back_at": null
+    },
+    {
+      "id": 3,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:39:44",
+      "rolled_back_at": null
+    },
+    {
+      "id": 2,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:39:28",
+      "rolled_back_at": null
+    },
+    {
+      "id": 1,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:39:14",
+      "rolled_back_at": null
+    }
+  ],
+  "raiz_administrada": {
+    "ruta": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output",
+    "existe": true,
+    "archivos": [
+      "Synthesis.esp"
+    ],
+    "en_overwrite": []
+  }
+}
