@@ -304,6 +304,17 @@ class SynthesisPipelineService:
         """
         return self._data_visibility_domain == "virtual_usvfs"
 
+    def _dotnet_root_de_la_fase1(self) -> pathlib.Path | None:
+        """Runtime .NET de la Fase 2 brokered: el MISMO ``dotnet`` x64 que compiló los shims (F2).
+
+        El cableado ya lo validó (``validar_rutas_de_synthesis``) al armar el preparador; leerlo de ahí
+        evita una segunda regla de admisión. Sin preparador no se inventa ruta: el servicio falla
+        cerrado antes de despachar. El worker igual confina ``dotnet_root`` a sus raíces autorizadas.
+        """
+        if self._preparador_fase1 is None:
+            return None
+        return self._preparador_fase1.dotnet.parent
+
     def _ensure_synthesis_runner(self) -> Any:
         """Inicializa lazily el SynthesisRunner validando paths del entorno.
 
@@ -413,6 +424,7 @@ class SynthesisPipelineService:
                 block_building_within_mo2=True,
                 shortcircuit=True,
                 require_patcher_receipts=True,
+                dotnet_root=self._dotnet_root_de_la_fase1(),
             )
             resolved_runner = _brokered_synthesis.resolve_synthesis_backend_runner(
                 backend=self._synthesis_backend,
