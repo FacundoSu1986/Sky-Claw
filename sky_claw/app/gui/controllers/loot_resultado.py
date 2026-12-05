@@ -1,0 +1,212 @@
+"""Seam puro para presentar el resultado estructurado de LOOT en la GUI (H-02).
+
+Mantiene paridad con las claves estructuradas que la tool del agente LLM reenvía
+desde ``LootSortingService`` (``system_tools._CLAVES_DEL_SERVICIO``), anclada en
+``tests/test_gui_loot_resultado.py``. No importa NiceGUI para permanecer 100%
+testeable en unidad.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+from sky_claw.app.gui.controllers.ritual_runner import (
+    RITUAL_RESULT_PAYLOAD_KEY,
+    RITUAL_RESULT_TOOL_KEY,
+    _resultados_por_owner,
+    _seleccionar_resultado_owned,
+)
+
+if TYPE_CHECKING:
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+
+#: Conjunto congelado de claves estructuradas de ``LootSortingService`` que esta
+#: vista consume. Debe coincidir con ``system_tools._CLAVES_DEL_SERVICIO``
+#: (ancla en ``tests/test_gui_loot_resultado.py``).
+CLAVES_ESTRUCTURADAS_LOOT: frozenset[str] = frozenset(
+    {
+        "outcome",
+        "outcome_detail",
+        "failure_reason",
+        "rolled_back",
+        "rollback_vetoed",
+        "snapshots",
+        "loot_log",
+        "verification",
+        "masterlist",
+    }
+)
+
+_TITULOS_POR_OUTCOME: dict[str, str] = {
+    "changed": "LOOT: orden de carga actualizado",
+    "no_change": "LOOT: sin cambios necesarios",
+    "fail": "LOOT: no se pudo completar el ordenamiento",
+}
+
+_ETIQUETAS_MOTIVO_FALLO: dict[str, str] = {
+    "precondition_failed": "Precondición no cumplida",
+    "execution_not_attributable": "Ejecución no atribuible (LOOT ya abierto o mutex ocupado)",
+    "process_error": "Error al ejecutar LOOT",
+    "timeout": "Tiempo de espera agotado",
+    "active_plugins_changed": "Cambió la lista de plugins activos",
+    "wrong_game": "LOOT apuntó a otra instalación del juego",
+    "protocol_error": "Error de comunicación con el worker USVFS",
+}
+
+TonoResumenLoot = Literal["positive", "warning", "negative", "critical"]
+
+
+@dataclass(frozen=True, slots=True)
+class ResumenResultadoLoot:
+    """Hechos estructurados del último sort de LOOT listos para renderizar en GUI."""
+
+    tono: TonoResumenLoot
+    titulo: str
+    outcome: str
+    detalle: str
+    motivo_fallo: str | None
+    restaurado: bool
+    rollback_vetado: bool
+    snapshots: tuple[tuple[str, str], ...]
+    masterlist_acciones: tuple[tuple[str, str], ...]
+    masterlist_avisos: tuple[str, ...]
+    log_fatales: tuple[str, ...]
+    log_errores: tuple[str, ...]
+    verificacion_testigo: str | None
+    load_order_reescrito: bool | None
+    plugins_activos_preservados: bool | None
+
+
+def _extraer_snapshots(raw: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, list):
+        return ()
+    pares: list[tuple[str, str]] = []
+    for item in raw:
+        if isinstance(item, Mapping):
+            orig = item.get("original_path")
+            snap = item.get("snapshot_path")
+            if isinstance(orig, str) and isinstance(snap, str) and orig and snap:
+                pares.append((orig, snap))
+    return tuple(pares)
+
+
+def _extraer_masterlist(raw: object) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    if not isinstance(raw, Mapping):
+        return (), ()
+    acciones_raw = raw.get("acciones")
+    acciones: list[tuple[str, str]] = []
+    if isinstance(acciones_raw, Mapping):
+        for clave, valor in acciones_raw.items():
+            if isinstance(clave, str) and isinstance(valor, str):
+                acciones.append((clave, valor))
+    avisos_raw = raw.get("avisos")
+    avisos: list[str] = []
+    if isinstance(avisos_raw, list):
+        for aviso in avisos_raw:
+            if isinstance(aviso, str) and aviso.strip():
+                avisos.append(aviso.strip())
+    return tuple(acciones), tuple(avisos)
+
+
+def _extraer_loot_log(raw: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    if not isinstance(raw, Mapping):
+        return (), ()
+    fatales_raw = raw.get("fatales")
+    errores_raw = raw.get("errores")
+    fatales = (
+        tuple(x.strip() for x in fatales_raw if isinstance(x, str) and x.strip())
+        if isinstance(fatales_raw, list)
+        else ()
+    )
+    errores = (
+        tuple(x.strip() for x in errores_raw if isinstance(x, str) and x.strip())
+        if isinstance(errores_raw, list)
+        else ()
+    )
+    return fatales, errores
+
+
+def _extraer_verificacion(raw: object) -> tuple[str | None, bool | None, bool | None]:
+    if not isinstance(raw, Mapping):
+        return None, None, None
+    testigo_raw = raw.get("execution_witness")
+    testigo = testigo_raw if isinstance(testigo_raw, str) and testigo_raw else None
+    reescrito_raw = raw.get("load_order_rewritten")
+    reescrito = reescrito_raw if isinstance(reescrito_raw, bool) else None
+    preservados_raw = raw.get("active_plugins_preserved")
+    preservados = preservados_raw if isinstance(preservados_raw, bool) else None
+    return testigo, reescrito, preservados
+
+
+def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
+    """Convierte el dict devuelto por ``LootSortingService`` en :class:`ResumenResultadoLoot`.
+
+    Devuelve ``None`` si ``resultado`` no es un dict o no contiene ninguna de
+    las claves estructuradas de LOOT (evita renderizar paneles vacíos ante
+    respuestas de otros rituales o dicts genéricos de error).
+    """
+    if not isinstance(resultado, Mapping):
+        return None
+    if not any(clave in resultado for clave in CLAVES_ESTRUCTURADAS_LOOT):
+        return None
+
+    outcome_raw = resultado.get("outcome")
+    outcome = outcome_raw if isinstance(outcome_raw, str) and outcome_raw else ""
+    detalle_raw = resultado.get("outcome_detail")
+    detalle = detalle_raw.strip() if isinstance(detalle_raw, str) else ""
+
+    reason_raw = resultado.get("failure_reason")
+    motivo_fallo: str | None = None
+    if isinstance(reason_raw, str) and reason_raw:
+        etiqueta = _ETIQUETAS_MOTIVO_FALLO.get(reason_raw)
+        motivo_fallo = f"{etiqueta} ({reason_raw})" if etiqueta else reason_raw
+
+    rollback_vetado = bool(resultado.get("rollback_vetoed", False))
+    restaurado = bool(resultado.get("rolled_back", False)) and not rollback_vetado
+    snapshots = _extraer_snapshots(resultado.get("snapshots"))
+    acciones_ml, avisos_ml = _extraer_masterlist(resultado.get("masterlist"))
+    fatales, errores = _extraer_loot_log(resultado.get("loot_log"))
+    testigo, reescrito, preservados = _extraer_verificacion(resultado.get("verification"))
+
+    if rollback_vetado:
+        tono: TonoResumenLoot = "critical"
+    elif outcome in ("changed", "no_change") and resultado.get("success", True):
+        tono = "warning" if avisos_ml else "positive"
+    else:
+        tono = "negative"
+
+    titulo = _TITULOS_POR_OUTCOME.get(outcome, "LOOT: resultado del ordenamiento")
+    return ResumenResultadoLoot(
+        tono=tono,
+        titulo=titulo,
+        outcome=outcome,
+        detalle=detalle,
+        motivo_fallo=motivo_fallo,
+        restaurado=restaurado,
+        rollback_vetado=rollback_vetado,
+        snapshots=snapshots,
+        masterlist_acciones=acciones_ml,
+        masterlist_avisos=avisos_ml,
+        log_fatales=fatales,
+        log_errores=errores,
+        verificacion_testigo=testigo,
+        load_order_reescrito=reescrito,
+        plugins_activos_preservados=preservados,
+    )
+
+
+def resolve_loot_resultado(store: ReactiveStore, tab_id: str | None) -> ResumenResultadoLoot | None:
+    """Devuelve el resumen estructurado de LOOT visible para ``tab_id``, o ``None``.
+
+    Reutiliza la misma selección multi-owner de ``ritual_runner`` para que una
+    pestaña nunca vea el resultado estructurado de otra.
+    """
+    seleccion = _seleccionar_resultado_owned(_resultados_por_owner(store), tab_id)
+    if seleccion is None:
+        return None
+    _owner, envelope = seleccion
+    if envelope.get(RITUAL_RESULT_TOOL_KEY) != "loot":
+        return None
+    return extraer_resumen_loot(envelope.get(RITUAL_RESULT_PAYLOAD_KEY))
