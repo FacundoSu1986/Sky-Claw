@@ -6,21 +6,21 @@ machine-verifiable SHA-256 hashes are stored in `licenses/third_party/` and
 bundled inside `SkyClawApp.exe` (exportable via `SkyClawApp.exe --export-licenses <DIR>`).
 
 > **Alcance legal y técnico de este documento:** Este archivo y `licenses/third_party/`
-> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-04 / PKG-02`
+> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-04 / PKG-02B`
 > (`nicegui==3.12.0`).
 > **No constituye cumplimiento documental ni jurídico integral** (`legal_certification=False`,
-> `public_distribution_satisfied=False`): aunque `PKG-02` incorporó versiones exactas y textos
-> íntegros para los 9 activos frontend previamente pendientes (llevando 6 de ellos más
-> `js:immutable@5.1.5` a `FULL_TEXT_VERIFIED`, incluidas licencias individuales de `echarts`,
-> `echarts-gl`, `NOTICE` de Apache y transitivos reales), **3 bundles frontend compuestos**
-> (`js:codemirror`, `js:mermaid`, `js:plotly`) permanecen explícitamente en
-> `PENDING_DOCUMENTARY_EVIDENCE` mientras existan dependencias transitivas incorporadas en sus
-> bundles distribuidos sin cobertura verbatim completa. Asimismo, este archivo **no sustituye**
-> las obligaciones de disponibilidad de código fuente o reemplazo/relinking de
-> bibliotecas `LGPL-2.1-or-later` (`py7zr`, `inflate64`, `multivolumefile`, `pybcj`, `pyppmd`)
-> ni de `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`, `orjson`), tratadas en **PR-LIC-02**,
-> ni resuelve las revisiones jurídicas pendientes de `PR-LIC-04` (frontera MO2/PyQt6,
-> `auto_parallax_regla.py`, recursos gráficos IA y Microsoft Windows Runtime).
+> `public_distribution_satisfied=False`): tras `PKG-02` y `PKG-02B`, **17 de las 18 entradas
+> frontend vendorizadas de NiceGUI** alcanzan `FULL_TEXT_VERIFIED` (incluidos `js:codemirror@6.0.2`
+> [89/89 paquetes] y `js:mermaid@11.15.0` [83/83 paquetes runtime]), mientras que **1 bundle
+> frontend compuesto** (`js:plotly@3.1.1`) permanece explícitamente en
+> `PENDING_DOCUMENTARY_EVIDENCE` (con `@plotly/mapbox-gl@1.13.4` / `mapbox-gl@1.13.3` ya resueltos
+> como `BSD-3-Clause AND MIT`, pero 33 paquetes del árbol npm sin archivo `LICENSE` en tarball,
+> incluidos `@mapbox/jsonlint-lines-primitives@2.0.2` y `xtend@2.2.0` con `license=None`).
+> Asimismo, este archivo **no sustituye** las obligaciones de disponibilidad de código fuente o
+> reemplazo/relinking de bibliotecas `LGPL-2.1-or-later` (`py7zr`, `inflate64`, `multivolumefile`,
+> `pybcj`, `pyppmd`) ni de `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`, `orjson`), tratadas en
+> **PR-LIC-02**, ni resuelve las revisiones jurídicas pendientes de `PR-LIC-04` (frontera
+> MO2/PyQt6, `auto_parallax_regla.py`, recursos gráficos IA y Microsoft Windows Runtime).
 
 > **Normalización de hashes en `manifest.json`:** Los hashes SHA-256 de `licenses/third_party/manifest.json`
 > corresponden a **texto canónico normalizado a LF (`\n`)** para garantizar paridad entre checkouts Git
@@ -207,10 +207,10 @@ is **not** treated as complete transitive bundle coverage).
 | tailwindcss (`@tailwindcss/browser`) | `4.1.13` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | sass (dart-sass) | `1.94.0` | `MIT AND BSD-3-Clause AND Apache-2.0` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | unocss (`core`, `runtime`, `preset-mini`, `preset-wind3`, `preset-wind4`, `extractor-arbitrary-variants`) | `66.6.0` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
-| mermaid | `11.15.0` | `NOASSERTION` | `PARTIAL_PRIMARY_SOURCE` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04-PKG02` |
-| codemirror | `6.0.2` | `MIT` | `PARTIAL_PRIMARY_SOURCE` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04-PKG02` |
+| mermaid | `11.15.0` | `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02B` |
+| codemirror | `6.0.2` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02B` |
 | apache-echarts + echarts-gl (+ `zrender`, `claygl`, `tslib`) | `echarts 6.0.0 / echarts-gl 2.0.9` | `Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
-| plotly.js | `3.1.1` | `NOASSERTION` | `PARTIAL_PRIMARY_SOURCE` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04-PKG02` |
+| plotly.js | `3.1.1` | `NOASSERTION` | `PARTIAL_PRIMARY_SOURCE` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04-PKG02B` |
 | ag-grid-community | `34.2.0` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | Roboto & Material Icons/Symbols (via NiceGUI) | `Material Icons 1.017 / Symbols 2.911 / Roboto 3.009` | `Apache-2.0` | `SUPPORTED_BY_METADATA` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 
@@ -243,21 +243,46 @@ is **not** treated as complete transitive bundle coverage).
   - **`tslib@2.3.0` (`0BSD`):** Copyright (c) Microsoft Corporation.
 - **`ag-grid-community` (`34.2.0`, `MIT`):** Source map confirms single bundled package `ag-grid-community@34.2.0`.
   Copyright (c) 2015-2025 AG GRID LTD. Full verbatim `LICENSE.txt` preserved.
-- **`codemirror` (`6.0.2`, `MIT` — `PENDING_DOCUMENTARY_EVIDENCE`):** Top-level `codemirror@6.0.2` (Copyright (C) 2018-2021
-  Marijn Haverbeke and others) and `@babel/runtime@7.28.4` (Copyright (c) 2014-present Sebastian McKenzie and other
-  contributors) verbatim `LICENSE` files are preserved. Source maps (`nicegui/elements/codemirror/dist/*.js.map`) show
-  89 bundled MIT npm packages, including `@uiw/codemirror-themes@4.25.2` and 36 `@uiw/codemirror-theme-*` packages whose
-  npm tarballs omit verbatim `LICENSE` files; therefore `document_coverage` remains `PENDING_DOCUMENTARY_EVIDENCE`.
-- **`mermaid` (`11.15.0`, `NOASSERTION` — `PENDING_DOCUMENTARY_EVIDENCE`):** Top-level `mermaid@11.15.0` `LICENSE`
-  (Copyright (c) 2014 - 2022 Knut Sveidqvist, `MIT`) is preserved. However, the pre-bundled `nicegui/elements/mermaid/dist/`
-  chunks derive from 109 non-dev npm packages (including `d3-*` `ISC`/`BSD-3-Clause`, `dompurify` `MPL-2.0 OR Apache-2.0`,
-  `@chevrotain/types` `Apache-2.0`, `khroma`, `robust-predicates` `Unlicense`) whose verbatim third-party texts are not
-  embedded in `mermaid`'s top-level `LICENSE`; therefore `document_coverage` remains `PENDING_DOCUMENTARY_EVIDENCE`.
-- **`plotly.js` (`3.1.1`, `NOASSERTION` — `PENDING_DOCUMENTARY_EVIDENCE`):** Top-level `plotly.js@3.1.1` `LICENSE`
-  (Copyright (c) 2016-2024 Plotly Technologies Inc., `MIT`) is preserved. However, the pre-bundled `nicegui/elements/plotly/dist/index.js`
-  derives from 241 non-dev npm packages (including `BSD-3-Clause` `d3-*`/`@plotly/d3`/`ieee754`, `BSD-2-Clause`, `ISC`,
-  `Apache-2.0`, `Zlib`, and `@plotly/mapbox-gl`/`mapbox-gl` `SEE LICENSE IN LICENSE.txt`) whose verbatim third-party texts
-  are not embedded in `plotly.js`'s top-level `LICENSE`; therefore `document_coverage` remains `PENDING_DOCUMENTARY_EVIDENCE`.
+- **`codemirror` (`6.0.2`, `MIT` — `FULL_TEXT_VERIFIED`, `PR-LIC-04 / PKG-02B`):**
+  Source maps (`nicegui/elements/codemirror/dist/*.js.map`) confirm exactly **89** bundled npm packages (100% `MIT`,
+  0 missing licenses):
+  - **53 non-`@uiw` packages (confirmed in source maps):** `codemirror@6.0.2`, 22 `@codemirror/*`, 17 `@lezer/*`,
+    `@babel/runtime@7.28.4`, `@marijn/find-cluster-break@1.0.2`, `crelt@1.0.6`, `style-mod@4.1.2`, `w3c-keyname@2.2.8`
+    — all 53 npm tarballs audited, yielding **12 deduplicated verbatim MIT `LICENSE` files** preserved in
+    `licenses/third_party/texts/` (preserving individual copyright holders: Marijn Haverbeke and others, Arun Srinivasan,
+    Sebastian McKenzie and other contributors).
+  - **36 `@uiw/*` packages (`@uiw/codemirror-themes@4.25.2` + 35 `@uiw/codemirror-theme-*@4.25.2`, confirmed in source maps):**
+    upstream monorepo `https://github.com/uiwjs/react-codemirror` at exact tag **`v4.25.2`** declares `"workspaces": ["themes/**", ...]`
+    and `"license": "MIT"` in `themes/*/package.json`, governed by the root verbatim `LICENSE`
+    (`licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt`, `MIT License — Copyright (c) 2021 uiw`).
+- **`mermaid` (`11.15.0`, `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)` — `FULL_TEXT_VERIFIED`, `PR-LIC-04 / PKG-02B`):**
+  Direct bundle inspection of `nicegui/elements/mermaid/dist/*.js` (47 chunks, imported from `mermaid/dist/mermaid.esm.min.mjs`)
+  differentiates:
+  - **Confirmed embedded in bundle:** `mermaid@11.15.0` (Copyright (c) 2014 - 2022 Knut Sveidqvist, `MIT`), `cytoscape@3.33.1`,
+    `lodash-es`, `js-yaml@4.1.1`, `dompurify@3.4.0` (`Apache-2.0 OR MPL-2.0`, `B-LIC02-03`), `d3` / `d3-*` (`ISC` / `BSD-3-Clause`),
+    `dagre-d3-es@7.0.14`, `katex@0.16.25`, `chevrotain`, `dayjs@1.11.19`, `marked@16.3.0`, `khroma@2.1.0` (`MIT`, verified verbatim
+    from npm tarball `license` file despite omitted `package.json` metadata).
+  - **Conservative verified runtime superset (inferred — no transitive `node_modules` source maps in upstream `mermaid.esm.min.mjs`):**
+    all **83/83** runtime packages in `nicegui/elements/mermaid/package-lock.json` (excluding compile-time `@types/*`) have
+    verbatim `LICENSE` files in their npm tarballs (**0 missing**, **0 `NOTICE` files**, **0 GPL/LGPL/proprietary**), deduplicated
+    by exact LF SHA-256 into **58 verbatim `LICENSE` files** preserved in `licenses/third_party/texts/`. `dompurify@3.4.0` retains
+    `source_obligation: NO_IF_APACHE_2_0_ELECTED` aligned with `B-LIC02-03` pending `PR-LIC-04` legal confirmation.
+- **`plotly.js` (`3.1.1`, `NOASSERTION` — `PENDING_DOCUMENTARY_EVIDENCE`, `PR-LIC-04 / PKG-02B`):**
+  Direct bundle inspection of `nicegui/elements/plotly/dist/index.js` (`4.58 MB`, imported from `plotly.js/dist/plotly.min.js`)
+  and tarball audit of all 264 non-dev packages yields:
+  - **Resolved & confirmed embedded:** `plotly.js@3.1.1` (`MIT`, Copyright (c) 2016-2024 Plotly Technologies Inc.),
+    **`@plotly/mapbox-gl@1.13.4` and `mapbox-gl@1.13.3`** (verbatim 4,297-byte `LICENSE.txt` preserved at
+    `licenses/third_party/texts/vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt`: **Mapbox GL JS v1.13.x**,
+    `BSD-3-Clause` Copyright (c) 2020 Mapbox + `glfx.js` `MIT` + `d3-color` `BSD-3-Clause` — pre-v2, GPL-compatible, no
+    proprietary clause), **`maplibre-gl@4.7.1`** (`BSD-3-Clause`, `vendored_maplibre_gl_4.7.1_LICENSE_ee5fc05a0677.txt`), and
+    confirmed embedded banner libraries (`ieee754`, `buffer`, `safe-buffer`, `object-assign`, `pad-left`, `repeat-string`, `polybooljs`,
+    `@plotly/d3`) — all verbatim texts preserved in `licenses/third_party/texts/`.
+  - **Unresolved documentary blocker (prevents `FULL_TEXT_VERIFIED`):** `33` non-dev packages in `nicegui/elements/plotly/package-lock.json`
+    omit verbatim `LICENSE` files in their npm tarballs — including **`@mapbox/jsonlint-lines-primitives@2.0.2`** (`license=None`,
+    unaccredited rights) and **`xtend@2.2.0`** (`license=None`, unaccredited rights), plus **`weak-map@1.0.8`** (`Apache-2.0`
+    without tarball `LICENSE`) — and `plotly.min.js` lacks transitive `node_modules` source maps to prove whether those 33
+    packages were tree-shaken out or compiled into the distributed bundle. Therefore `js:plotly` remains explicitly
+    `PENDING_DOCUMENTARY_EVIDENCE` (`license_concluded: NOASSERTION`, `compliance_status: LEGAL_REVIEW_REQUIRED`).
 
 ### 6.2. Non-Redistributed PyPI Reconciliation (`lxml-html-clean==0.4.7`)
 
@@ -287,4 +312,4 @@ is **not** treated as complete transitive bundle coverage).
     point (LGPL-2.1 §6(d) and MPL-2.0 §3.2(a)). Technical bundle readiness (`technical_bundle_valid`) does
     **not** grant legal certification (`B-LIC02-03` pending).
 - **Separate Clean-Room Mission:** `sky_claw/local/assets/auto_parallax_regla.py` (`LEGAL_REVIEW_REQUIRED`, upstream `doodlum/skyrim-auto-parallax` `GPL-3.0-only`).
-- **PR-LIC-04 (Legal Gate & Boundaries):** `skyclaw-mo2-bridge-plugin` (in-process MO2/`mobase`/`PyQt6` boundary), 3 NiceGUI composite frontend bundles remaining in `PENDING_DOCUMENTARY_EVIDENCE` (`js:codemirror`, `js:mermaid`, `js:plotly`), GUI AI-generated images (`alduin_menace_bg.jpg`, `stone_bg.png`, `parchment.png`), and Microsoft Windows Runtime DLLs.
+- **PR-LIC-04 (Legal Gate & Boundaries):** `skyclaw-mo2-bridge-plugin` (in-process MO2/`mobase`/`PyQt6` boundary), 1 NiceGUI composite frontend bundle remaining in `PENDING_DOCUMENTARY_EVIDENCE` (`js:plotly` — 33 npm packages without tarball `LICENSE`, incl. `@mapbox/jsonlint-lines-primitives@2.0.2` and `xtend@2.2.0`), GUI AI-generated images (`alduin_menace_bg.jpg`, `stone_bg.png`, `parchment.png`), and Microsoft Windows Runtime DLLs.
