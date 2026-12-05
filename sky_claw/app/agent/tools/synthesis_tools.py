@@ -80,6 +80,13 @@ MOTIVO_SIN_HITL = (
     "No se puede fijar el SynthesisPreset: consultar GitHub exige la aprobación del operador y esta sesión "
     "no tiene HITLGuard. No se lanzó nada."
 )
+#: Review Codex #1086: solo la Fase 1 del backend brokered consume el preset. En standalone el CLI de
+#: upstream resuelve tags y ramas por su cuenta, así que el resultado no puede prometer reproducibilidad.
+AVISO_PRESET_SIN_EFECTO_EN_STANDALONE = (
+    "El preset quedó guardado, pero el backend configurado es standalone: ahí Synthesis resuelve los "
+    "tags y ramas dinámicos por su cuenta y NO usa estos commits. Solo las corridas brokered (Fase 1) "
+    "aplican el preset."
+)
 MOTIVO_SIN_ENTRADA = (
     "Synthesis no está disponible todavía: el supervisor de la GUI no publicó su dispatcher (no arrancó, "
     "o esta sesión no lo levanta). No se lanzó nada."
@@ -454,7 +461,13 @@ async def iniciar_run_synthesis(
 
 
 async def _fijar_preset_del_perfil(
-    *, path_resolver: Any, git: pathlib.Path, hitl: Any, directorio: pathlib.Path, trabajo_raiz: pathlib.Path
+    *,
+    path_resolver: Any,
+    git: pathlib.Path,
+    hitl: Any,
+    directorio: pathlib.Path,
+    trabajo_raiz: pathlib.Path,
+    aviso: str | None = None,
 ) -> dict[str, Any]:
     """Cuerpo del trabajo ``preset``: resuelve el perfil, fija los pins y los guarda (contrato ``success``)."""
     from sky_claw.local.tools.synthesis_fase1 import MAX_SALIDA_FASE1_BYTES, TIMEOUT_FASE1_S
@@ -479,13 +492,16 @@ async def _fijar_preset_del_perfil(
         await asyncio.to_thread(guardar_preset, destino, preset)
     except (SynthesisExecutionError, PresetError, OSError) as exc:
         return {"success": False, "message": f"No se pudo fijar el SynthesisPreset: {exc}"}
-    return {
+    resultado: dict[str, Any] = {
         "success": True,
         "message": "",
         "perfil": preset.perfil,
         "pins": len(preset.pins),
         "preset_path": str(destino),
     }
+    if aviso is not None:
+        resultado["aviso"] = aviso
+    return resultado
 
 
 async def iniciar_fijar_preset_synthesis(
@@ -501,6 +517,7 @@ async def iniciar_fijar_preset_synthesis(
     válida (la MISMA regla de admisión que la Fase 1 del arranque: el ``git`` que consulta es el que
     después baja las fuentes).
     """
+    from sky_claw.local.mo2.brokered_synthesis import dominio_de_visibilidad_del_backend
     from sky_claw.local.tools.synthesis_cableado import (
         raiz_de_cache_de_synthesis,
         raiz_de_presets_de_synthesis,
@@ -522,6 +539,9 @@ async def iniciar_fijar_preset_synthesis(
         mensaje = f"No se puede fijar el SynthesisPreset: {motivo} (configurá la toolchain de Synthesis)"
         return json.dumps({"success": False, "message": mensaje}, ensure_ascii=False)
     _, git = rutas
+    # La MISMA decisión que el servicio (fuente única): solo el dominio virtual corre la Fase 1.
+    backend = getattr(local_cfg, "synthesis_backend", "standalone")
+    sin_efecto = dominio_de_visibilidad_del_backend(backend) == "physical"
     fijar = functools.partial(
         _fijar_preset_del_perfil,
         path_resolver=path_resolver,
@@ -530,11 +550,13 @@ async def iniciar_fijar_preset_synthesis(
         directorio=raiz_de_presets_de_synthesis(),
         # La misma raíz de trabajo git que usa la Fase 1 (``<caché>/git``).
         trabajo_raiz=raiz_de_cache_de_synthesis() / "git",
+        aviso=AVISO_PRESET_SIN_EFECTO_EN_STANDALONE if sin_efecto else None,
     )
     return json.dumps(gestor.iniciar_preset(parametros={}, fijar=fijar), ensure_ascii=False)
 
 
 __all__ = [
+    "AVISO_PRESET_SIN_EFECTO_EN_STANDALONE",
     "MOTIVO_SIN_ENTRADA",
     "MOTIVO_SIN_GESTOR",
     "MOTIVO_SIN_HITL",

@@ -724,9 +724,10 @@ class AsyncToolRegistry:
             name="fijar_preset_synthesis",
             description=(
                 "Pin the Synthesis patchers that follow a latest tag or a branch tip to their current commits "
-                "(the SynthesisPreset of the active profile), so later Synthesis runs use those commits. Runs as "
-                "a background job (the GitHub lookup asks the operator for approval) and returns a job id: check "
-                "it with synthesis_status. Re-run it to update the pinned commits."
+                "(the SynthesisPreset of the active profile). Only the brokered Synthesis backend applies the "
+                "preset; in standalone mode Synthesis resolves tags and branches itself and the result carries a "
+                "warning. Runs as a background job (the GitHub lookup asks the operator for approval) and returns "
+                "a job id: check it with synthesis_status. Re-run it to update the pinned commits."
             ),
             params_model=None,
             fn=lambda: iniciar_fijar_preset_synthesis(

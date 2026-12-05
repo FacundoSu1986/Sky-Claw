@@ -773,6 +773,13 @@ x64 instalado):
 
     Además, `TOOLS_CON_LAMBDA_EN_EL_REGISTRY` suma `fijar_preset_synthesis` y el conteo del registry
     pasa de 29 a 30.
+  - **Solo brokered aplica el preset** (review de Codex en #1086): la Fase 1 corre únicamente en
+    el dominio `virtual_usvfs`. En standalone el CLI de upstream resuelve tags y ramas por su
+    cuenta, así que la tool lo dice en su descripción y, si el backend configurado es standalone
+    (misma `dominio_de_visibilidad_del_backend` que el servicio), el resultado lleva
+    `aviso = AVISO_PRESET_SIN_EFECTO_EN_STANDALONE`. Aplicar los pins en standalone queda fuera de
+    alcance. Mientras siga el HOLD de brokered, el preset se guarda pero ninguna corrida lo consume
+    todavía.
   - **Limitación declarada (🟡):** `etapas_previas_lods.py` y `dyndolod_service.py` leen
     `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS` con su propia regla (`or` en vez de
     la precedencia del servicio). Son lectores de la etapa 9, no fijan ni corren Synthesis; unificarlos

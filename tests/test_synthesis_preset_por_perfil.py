@@ -30,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from sky_claw.app.agent.tools.synthesis_tools import (
+    AVISO_PRESET_SIN_EFECTO_EN_STANDALONE,
     MOTIVO_SIN_GESTOR,
     GestorDeTrabajosDeSynthesis,
     iniciar_fijar_preset_synthesis,
@@ -458,6 +459,28 @@ async def test_el_estado_reporta_el_preset_fijado(tmp_path: pathlib.Path, estado
     assert trabajo["resultado"]["pins"] == 1
 
 
+@pytest.mark.parametrize(
+    ("backend", "con_aviso"),
+    [(None, True), ("standalone", True), (" Standalone ", True), ("brokered", False)],
+    ids=["default", "standalone", "standalone_normalizado", "brokered"],
+)
+async def test_en_standalone_el_resultado_avisa_que_el_preset_no_se_aplica(
+    tmp_path: pathlib.Path, estado: pathlib.Path, gestor: Any, backend: str | None, con_aviso: bool
+) -> None:
+    """Review Codex #1086: solo la Fase 1 (brokered) consume el preset; prometerlo en standalone es falso."""
+    cfg = _cfg(tmp_path) if backend is None else _cfg(tmp_path, synthesis_backend=backend)
+    await _fijar(gestor, tmp_path, local_cfg=cfg)
+    trabajo = await _terminar(gestor)
+
+    assert trabajo.estado == "exitoso"
+    if con_aviso:
+        assert trabajo.resultado["aviso"] == AVISO_PRESET_SIN_EFECTO_EN_STANDALONE
+        estado_llm = json.loads(await synthesis_status(gestor))["trabajo"]["resultado"]
+        assert estado_llm["aviso"] == AVISO_PRESET_SIN_EFECTO_EN_STANDALONE
+    else:
+        assert "aviso" not in trabajo.resultado
+
+
 async def test_sin_aprobacion_el_trabajo_falla_y_no_escribe_preset(
     tmp_path: pathlib.Path, estado: pathlib.Path, gestor: Any
 ) -> None:
@@ -541,6 +564,8 @@ def test_el_registry_expone_fijar_preset_synthesis_sin_parametros() -> None:
     descriptor = registry.tools["fijar_preset_synthesis"]
     assert descriptor.params_model is None
     assert "synthesis_status" in descriptor.description
+    # Review Codex #1086: la descripción no promete que toda corrida use el preset.
+    assert "brokered" in descriptor.description and "standalone" in descriptor.description
 
 
 def test_el_registry_le_pasa_al_preset_el_mismo_gestor_resolutor_hitl_y_config() -> None:
