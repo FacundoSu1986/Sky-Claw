@@ -389,6 +389,7 @@ module = [
     "sky_claw.local.tools.bodyslide_staging",  # BodySlide PR 2d-1: staging nuevo y revalidado (D2/D9), nace estricto
     "sky_claw.local.tools.bodyslide_publicacion",  # BodySlide PR 2d-2b1: journal de publicación (C2), nace estricto
     "sky_claw.local.tools.bodyslide_salida",  # BodySlide PR 2d-2b2: propiedad y armado del mod de salida (D10), nace estricto
+    "sky_claw.local.tools.bodyslide_catalogo",  # BodySlide PR 3a: catálogo de outfits, grupos y presets, nace estricto
     "sky_claw.local.tools.dyndolod_uia_preflight",  # T5A: preflight UIA read-only, nace estricto
     "sky_claw.local.tools.dyndolod_uia_windows",  # T5-v2: backend COM real, nace estricto
     "sky_claw.local.tools.dyndolod_uia_gate",  # T5-v2: gate del preflight, nace estricto
