@@ -24,6 +24,21 @@ from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
 logger = logging.getLogger(__name__)
 
+#: Claves estructuradas que ``run_loot_sort`` copia desde ``LootSortingService``
+#: hacia el JSON del agente LLM. Anclada por partición completa contra
+#: ``loot_service.py`` en ``tests/test_loot_tool_agente_claves.py`` (H-03).
+_CLAVES_DEL_SERVICIO: tuple[str, ...] = (
+    "outcome",
+    "outcome_detail",
+    "failure_reason",
+    "rolled_back",
+    "rollback_vetoed",
+    "snapshots",
+    "loot_log",
+    "verification",
+    "masterlist",
+)
+
 
 async def check_load_order(mo2: Any, *, profile: str) -> str:
     """Read the MO2 modlist for the session profile.
@@ -144,19 +159,12 @@ async def run_loot_sort(
         # la GUI, que reenvía el dict del servicio tal cual). Sin esto el agente
         # LLM no distinguiría CHANGED de NO_CHANGE ni vería la razón tipada de un
         # FAIL. Ancla: tests/test_loot_verified_outcome.py.
-        # M2/A1/A4/C1: también la evidencia de recuperación (rolled_back,
-        # rollback_vetoed, snapshots), el log de LOOT y la verificación física.
-        # Ancla: tests/test_loot_integridad_de_activos.py.
-        for clave in (
-            "outcome",
-            "outcome_detail",
-            "failure_reason",
-            "rolled_back",
-            "rollback_vetoed",
-            "snapshots",
-            "loot_log",
-            "verification",
-        ):
+        # M2/A1/A4/C1/H-03: también la evidencia de recuperación (rolled_back,
+        # rollback_vetoed, snapshots), el log de LOOT, la verificación física y
+        # el informe de masterlist.
+        # Anclas: tests/test_loot_integridad_de_activos.py y
+        # tests/test_loot_tool_agente_claves.py.
+        for clave in _CLAVES_DEL_SERVICIO:
             if clave in res:
                 out[clave] = res[clave]
         if not out["success"] and res.get("logs"):
