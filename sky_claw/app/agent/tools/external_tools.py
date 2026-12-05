@@ -10,8 +10,10 @@ Validation is now centralized in AsyncToolRegistry.execute().
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
+import os
 import pathlib
 from typing import Any
 
@@ -65,6 +67,16 @@ _AVISO_PERSISTENCIA = (
 # todo `sky_claw/app/**` (review #455).
 _FALLOS_DE_PERSISTENCIA = (OSError, ValueError, TypeError)
 
+# Subcarpeta de `install_dir` donde vive el Synthesis CLI compilado (PR-4b2).
+SUBCARPETA_DEL_CLI_DE_SYNTHESIS = "SynthesisCLI"
+
+# Limitación declarada de PR-4b2: SYNTHESIS_EXE se fija sólo en la sesión viva. La siembra
+# al arranque vive en app_context.py (zona D-01) y queda para un PR coordinado.
+_AVISO_SYNTHESIS_EXE = (
+    "SYNTHESIS_EXE quedó fijado sólo en esta sesión: tras reiniciar, volvé a correr "
+    "setup_tools con synthesis (idempotente, sin red) o declará SYNTHESIS_EXE."
+)
+
 
 async def _activar_en_modlist(
     mods: list[Any], mo2: Any | None, profile: str | None, herramienta: str
@@ -108,6 +120,68 @@ async def _activar_en_modlist(
     }
 
 
+async def _instalar_synthesis(
+    tools_installer: Any,
+    install_dir: pathlib.Path,
+    local_cfg: Any | None,
+    config_path: pathlib.Path | None,
+    *,
+    dotnet: pathlib.Path,
+    git: pathlib.Path,
+) -> dict[str, Any]:
+    """El trabajo de instalación del Synthesis CLI (PR-4b2), fuera del round del router.
+
+    Instala por ``ensure_synthesis_cli`` (HITL de egress + lock de la carpeta), escribe
+    ``synthesis_exe``, fija ``SYNTHESIS_EXE`` en la sesión viva y persiste la config. Mismo
+    contrato que las ramas hermanas de ``setup_tools``: instalado en disco pero sin guardar es
+    ``success: False`` con :data:`_AVISO_PERSISTENCIA`. Un ``ToolInstallError`` vuelve como
+    resultado; cualquier otra excepción la convierte en fallo la frontera del gestor.
+    """
+    from sky_claw.local.local_config import escribir_campo, guardar_config_bloqueante
+    from sky_claw.local.tools.synthesis_cableado import raiz_de_cache_de_synthesis
+    from sky_claw.local.tools_installer import ToolInstallError
+
+    try:
+        resultado = await tools_installer.ensure_synthesis_cli(
+            install_dir / SUBCARPETA_DEL_CLI_DE_SYNTHESIS,
+            dotnet=dotnet,
+            git=git,
+            cache_raiz=raiz_de_cache_de_synthesis(),
+        )
+    except ToolInstallError as exc:
+        return _error_result(str(exc))
+    exe = str(resultado.exe_path)
+    if local_cfg:
+        escribir_campo(local_cfg, "synthesis_exe", exe)
+    # `SynthesisPipelineService` resuelve el CLI SOLO desde SYNTHESIS_EXE. Se pisa (como
+    # `run_ritual_install` de la GUI): la instalación recién verificada manda sobre un valor
+    # previo. `install_dir` ya es raíz del sandbox, así que el exe es alcanzable en esta sesión.
+    os.environ["SYNTHESIS_EXE"] = exe
+    entrada: dict[str, Any] = {
+        "status": "already_installed" if resultado.already_existed else "installed",
+        "exe_path": exe,
+        "version": resultado.version,
+        "aviso": _AVISO_SYNTHESIS_EXE,
+        "success": True,
+        "message": "",
+    }
+    # El trabajo termina DESPUÉS del guardado de `setup_tools`: persiste él mismo. Sin config o
+    # sin ruta no hay dónde guardar, el mismo desenlace parcial que fallar al guardar.
+    if not (local_cfg and config_path):
+        persistencia_ok = False
+    else:
+        try:
+            await guardar_config_bloqueante(local_cfg, config_path)
+            persistencia_ok = True
+        except _FALLOS_DE_PERSISTENCIA:
+            logger.exception("No se pudo persistir synthesis_exe en %s", config_path)
+            persistencia_ok = False
+    if not persistencia_ok:
+        entrada["success"] = False
+        entrada["message"] = _AVISO_PERSISTENCIA
+    return entrada
+
+
 async def setup_tools(
     tools_installer: Any,
     install_dir: pathlib.Path,
@@ -121,8 +195,9 @@ async def setup_tools(
     mods_dir: pathlib.Path | None = None,
     mo2: Any | None = None,
     profile: str | None = None,
+    synthesis_jobs: Any | None = None,
 ) -> str:
-    """Download and install tools (loot, xedit, pandora, bodyslide, ngio, community_shaders).
+    """Download and install tools (loot, xedit, pandora, bodyslide, ngio, community_shaders, synthesis).
 
     Args are pre-validated by AsyncToolRegistry.execute() via SetupToolsParams.
 
@@ -145,6 +220,8 @@ async def setup_tools(
         config_path: Path to local config file.
         downloader: NexusDownloader instance (may be None).
         tools: List of tools to install. Defaults to all.
+        synthesis_jobs: ``GestorDeTrabajosDeSynthesis`` de ``run_synthesis``. ``synthesis`` se
+            instala como trabajo en segundo plano ahí; sin gestor esa rama falla cerrada.
 
     Returns:
         JSON string con una entrada por tool. Una tool que quedó instalada en
@@ -359,10 +436,50 @@ async def setup_tools(
                     # test_setup_tools_persistencia): el campo se guarda siempre;
                     # el éxito visual lo decide `activacion` (vía `activacion_campos`).
                     requieren_persistencia.append("community_shaders")
+                elif tool_name_lower == "synthesis":
+                    # PR-4b2 (ADR 0019 §4). Opt-in deliberado, como Community Shaders: compila
+                    # el CLI con red (git + NuGet) y cada egress pide aprobación HITL. La
+                    # aprobación y el lock de la carpeta viven DENTRO de `ensure_synthesis_cli`:
+                    # toda superficie que instale Synthesis pasa por ahí (censo AST en
+                    # tests/test_setup_tools_synthesis.py). La GUI no instala Synthesis.
+                    #
+                    # Corre como TRABAJO en el gestor de `run_synthesis`: la primera instalación
+                    # espera aprobaciones humanas y compila, y el router cancela cada tool a los
+                    # 120 s (review Codex #1079). El trabajo escribe y persiste `synthesis_exe`
+                    # él mismo (`_instalar_synthesis`): esta rama no escribe config.
+                    from sky_claw.app.agent.tools.synthesis_tools import MOTIVO_SIN_GESTOR
+                    from sky_claw.local.tools.synthesis_cableado import validar_rutas_de_synthesis
+
+                    if synthesis_jobs is None:
+                        results["synthesis"] = _error_result(MOTIVO_SIN_GESTOR)
+                        continue
+                    # Misma regla de admisión que la Fase 1 del arranque, ANTES de ocupar la
+                    # ranura: una toolchain inválida no lanza nada. pefile hace I/O síncrono.
+                    rutas, motivo = await asyncio.to_thread(
+                        validar_rutas_de_synthesis,
+                        dotnet=getattr(local_cfg, "synthesis_dotnet_path", None) if local_cfg else None,
+                        git=getattr(local_cfg, "synthesis_git_path", None) if local_cfg else None,
+                    )
+                    if rutas is None:
+                        results["synthesis"] = _error_result(f"{motivo} (configurá la toolchain de Synthesis)")
+                        continue
+                    dotnet, git = rutas
+                    results["synthesis"] = synthesis_jobs.iniciar_instalacion(
+                        parametros={"dotnet": str(dotnet), "git": str(git)},
+                        instalar=functools.partial(
+                            _instalar_synthesis,
+                            tools_installer,
+                            install_dir,
+                            local_cfg,
+                            config_path,
+                            dotnet=dotnet,
+                            git=git,
+                        ),
+                    )
                 else:
                     detail = (
                         f"Unknown tool: {tool_name!r}. Supported: loot, xedit, pandora, "
-                        "bodyslide, ngio, community_shaders"
+                        "bodyslide, ngio, community_shaders, synthesis"
                     )
                     results[tool_name] = _error_result(detail)
             except ToolInstallError as exc:

@@ -829,7 +829,10 @@ class AsyncToolRegistry:
         # External Tools
         self._tools["setup_tools"] = ToolDescriptor(
             name="setup_tools",
-            description="Download and install external modding tools.",
+            description=(
+                "Download and install external modding tools. 'synthesis' (opt-in) installs as a background "
+                "job and returns a job id: check it with synthesis_status."
+            ),
             params_model=SetupToolsParams,
             fn=lambda tools=None: setup_tools(
                 self._tools_installer,
@@ -842,6 +845,8 @@ class AsyncToolRegistry:
                 mods_dir=getattr(self._mo2, "mods_dir", None),
                 mo2=self._mo2,
                 profile=self._mo2_profile,
+                # PR-4b2: `synthesis` se instala como trabajo en el MISMO gestor de run_synthesis.
+                synthesis_jobs=self._synthesis_jobs,
             ),
         )
 
