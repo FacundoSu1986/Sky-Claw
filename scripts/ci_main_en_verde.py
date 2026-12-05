@@ -380,14 +380,16 @@ def _reevaluar_todos(ejecutar: Ejecutor, esperar: Espera) -> int:
 
 def _pasar_a_borrador(numero: int, motivo: str, ejecutar: Ejecutor) -> bool:
     """Pasa el PR a borrador (no se puede mergear) y le explica por qué. Devuelve si quedó protegido."""
+    # ``PlazoVencidoError`` entra igual que una falla de gh: el plazo puede vencer con una de estas llamadas en vuelo, y
+    # escapar del bucle dejaría a los PRs restantes sin nombrar (Codex #1083).
     try:
         ejecutar(["pr", "ready", str(numero), "--undo"])
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, PlazoVencidoError) as exc:
         print(f"ERROR: PR #{numero}: tampoco se pudo pasar a borrador; queda SIN protección: {exc}", file=sys.stderr)
         return False
     try:
         ejecutar(["pr", "comment", str(numero), "--body", _aviso_de_borrador(motivo)])
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, PlazoVencidoError) as exc:
         # El borrador ya lo protege; el comentario solo explica.
         print(f"AVISO: PR #{numero}: quedó en borrador pero no se pudo comentar: {exc}", file=sys.stderr)
     print(f"PR #{numero}: pasado a borrador")

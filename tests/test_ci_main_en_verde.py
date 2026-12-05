@@ -933,3 +933,35 @@ def test_el_plazo_de_reevaluar_deja_margen_dentro_del_timeout_del_job() -> None:
     """Plazo + una llamada en vuelo (60 s) + pasar a borrador (2 × 60 s) + checkout (~60 s) < timeout del job."""
     minutos = _cargar(WORKFLOW_GATE)["jobs"]["reevaluar"]["timeout-minutes"]
     assert minutos * 60 >= gate.PLAZO_DE_REEVALUACION + 60 + 2 * 60 + 60
+
+
+class GhQueVenceElPlazoAlPasarABorrador(GhFalso):
+    """``GhFalso`` donde ``gh pr ready --undo`` termina justo cuando vence el plazo (GitHub lento en el respaldo)."""
+
+    def __init__(self, reloj: list[float], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.reloj = reloj
+
+    def __call__(self, argumentos: Sequence[str]) -> str:
+        salida = super().__call__(argumentos)
+        if list(argumentos[:2]) == ["pr", "ready"]:
+            self.reloj[0] = gate.PLAZO_DE_REEVALUACION
+        return salida
+
+
+def test_si_el_plazo_vence_durante_el_respaldo_a_borrador_igual_se_nombran_los_prs_restantes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Codex #1083: el plazo vence mientras ``pr ready --undo`` está en vuelo. El ``pr comment`` siguiente ya no arranca
+    (``PlazoVencidoError``), pero eso no puede escapar del bucle: el PR queda en borrador (protegido) y los restantes se
+    nombran como sin evaluar, en vez de reportar que falló el listado de PRs."""
+    reloj = [0.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: reloj[0])
+    gh = GhQueVenceElPlazoAlPasarABorrador(reloj, rerun_falla={51}, **_prs(3))
+
+    assert gate.main(["reevaluar"], {}, gh) == 1
+
+    err = capsys.readouterr().err
+    assert gh.borradores() == [1]
+    assert "no se pudo listar" not in err
+    assert "#2" in err and "#3" in err
