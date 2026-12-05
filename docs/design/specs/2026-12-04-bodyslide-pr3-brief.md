@@ -46,6 +46,18 @@ cerrado, `overwrite` gana). Nada se adivina por carpeta física. La procedencia 
 archivo)` de **todos** los archivos de las tres carpetas, no solo de los que la decisión usó: así un
 archivo agregado o quitado en cualquier lugar del catálogo cambia el hash.
 
+*Fuera de la vista indexada:* `indexar_ganadores` recorre los mods habilitados y `overwrite`, no el
+Data físico del juego, que USVFS sí expone debajo de todo. Si el Data físico tiene **algún** archivo
+bajo esas tres carpetas, no se certifica: HOLD antes del spawn (decisión del propietario: frenar, no
+incorporar la capa). Lo mismo con `ProjectPath`: `bodyslide_config.py` no lo siembra y upstream lo usa
+primero si existe, así que con un `ProjectPath` presente y distinto de la carpeta virtual de BodySlide
+el catálogo que se certifica no es el que BodySlide lee ⇒ HOLD antes del spawn.
+
+*Nombres de outfit repetidos:* upstream se queda con el primero que carga, y ese orden depende del
+recorrido de carpetas, no de la prioridad de MO2. Dos declaraciones con el mismo nombre (sin
+distinguir mayúsculas) en archivos distintos ⇒ el catálogo falla cerrado (`SET_DUPLICADO`), igual que
+D-C con los presets.
+
 **D-B — Qué certifica el manifiesto.** Rutas **exactas**, no solo conteo: `ManifiestoArtefactos`
 gana un campo opcional con las rutas `.nif` esperadas (relativas a `-t`), y `evaluar_veredicto`
 exige que estén todas en el staging. Los conteos actuales siguen como piso. El `.tri` entra como
@@ -54,6 +66,12 @@ declara morfos. Si no se puede afirmar, el `.tri` no se exige: el veredicto lo d
 informe declara «`.tri` no verificado». 3a no predice morfos, así que hasta que una pieza lo haga
 ningún `.tri` es requisito.
 
+*Identidad de rutas:* las rutas del manifiesto se comparan con lo que hay en disco por la clave
+`lower()` de D-A (la de `ganadores.py`), no por igualdad exacta: en Windows dos outfits que escriben en
+la misma carpeta con distinta capitalización dejan la grafía del primero. Cada obligatorio se empareja
+con su ruta enumerada en disco por esa clave, y el manifiesto de publicación registra la grafía de
+disco. La validación del manifiesto persistido usa la misma comparación.
+
 *Frescura:* el staging nace vacío en cada corrida (PR 2d-1, `bodyslide_staging.py`: `mkdir` sin
 `exist_ok`), así que una malla presente en el staging la escribió esta corrida. Si ese invariante
 cambia, D-B deja de valer.
@@ -61,21 +79,25 @@ cambia, D-B deja de valer.
 *Rutas obligatorias y veto de sombra:* las rutas `.nif` del manifiesto certificado son también los
 `obligatorios` de la publicación. Hoy `armar_mod_nuevo` acepta `obligatorios` pero el servicio no se
 los pasa (`bodyslide_salida.py`, `bodyslide_service.py`) y el informe de sombra es solo informativo.
-3b los propaga y una ruta obligatoria tapada por un mod de mayor prioridad impide `SUCCESS`. **Decisión
-del propietario pendiente:** qué pasa con el mod ya publicado cuando el veto salta (dejarlo publicado
-con estado distinto de `SUCCESS`, o revertir la publicación).
+3b los propaga y una ruta obligatoria tapada por un mod de mayor prioridad impide `SUCCESS`. Si hay
+obligatorios y el chequeo de sombra **no puede correr** (el índice falla), el resultado es HOLD o
+FAILURE, nunca un estado de éxito: la falta de evidencia no aprueba (brief de PR 2, §evidencias).
+**Decisión del propietario:** cuando el veto salta con el mod ya publicado, el mod **queda publicado**,
+el estado no es `SUCCESS` y el resultado lo advierte; no se revierte.
 
 **D-C — `preset_verified`.** Verdadero solo si el nombre existe **una sola vez** en la vista fusionada
 de `SliderPresets` **y** declara pertenencia (`<Group name>`) al grupo que se construye. Un nombre
 duplicado entre archivos o un preset sin el grupo ⇒ `preset_verified=False` ⇒ se rechaza `-p` (fail
 closed, igual que hoy).
 
-**D-D — TOCTOU del catálogo.** Al terminar la corrida se vuelve a indexar la vista completa de las
-tres carpetas y se recalcula la procedencia. Además de los bytes, la huella de cada archivo incluye
-tamaño y `mtime_ns`: un cambio que se revierte durante la corrida (A→B→A) deja otro `mtime`. Si algo
-difiere ⇒ `EVIDENCE_INCOMPLETE` («catálogo cambiado durante el build»), nunca `SUCCESS`. **Límite:**
-quien restaure también el `mtime` a mano no se detecta; el catálogo no se defiende de un actor que
-falsifica marcas de tiempo (fuera del modelo de amenaza, igual que el resto del pipeline).
+**D-D — TOCTOU del catálogo.** Comparar huellas al principio y al final no alcanza: un cambio que se
+revierte durante la corrida (A→B→A) puede conservar bytes, tamaño y `mtime` si el original vuelve con
+un `rename`, sin que nadie lo haga a propósito. **Decisión del propietario:** BodySlide lee una
+**copia fija** de las tres carpetas, tomada por el servicio antes del spawn; el catálogo y la
+procedencia se calculan sobre esa copia, así que lo certificado es exactamente lo que BodySlide leyó.
+Al terminar se vuelve a indexar la vista de MO2 y, si difiere de la copia ⇒ `EVIDENCE_INCOMPLETE`
+(«catálogo cambiado durante el build»), nunca `SUCCESS`. Cómo se le presenta la copia a BodySlide bajo
+USVFS se define en 3b; si no hay forma de que la lea, 3b no certifica.
 
 **D-E — Conflictos de salida.** Dentro del grupo (dos outfits escriben la misma ruta) el catálogo los
 detecta **antes del spawn** y la corrida **no se lanza** (HOLD), porque `-q` elegiría solo. PR 3 no
@@ -102,9 +124,9 @@ servicio.
 
 | PR | Contenido | Ancla |
 |---|---|---|
-| **3a** | `bodyslide_catalogo.py`, puro y sin wiring: parser de `.osp`/grupos/presets con límites de tamaño y XML seguro, resolución por `indexar_ganadores`, salidas esperadas por grupo, conflictos internos y hash de procedencia | tests con fixtures sintéticas por cada hecho de §2; igualdad literal del vocabulario de errores |
-| **3b** | `ManifiestoArtefactos` con rutas exactas, `evaluar_veredicto` actualizado, `preset_verified` y manifiesto certificado producidos por el servicio, re-indexado TOCTOU, `obligatorios` propagados a la publicación y veto de sombra | censo AST de productores de `verificado=True`/`preset_verified=True` (solo el servicio); tests de A→B→A, archivo agregado durante la corrida, sombra sobre una ruta obligatoria y `.tri` no verificado que no cambia el veredicto |
-| **3c** | HOLD antes del spawn ante conflictos internos del catálogo; detalle de outfits en `CONFLICT_BETWEEN_GROUPS`; `estado_contrato` en la tool del agente | paridad de esquema de la tool y tests de comportamiento |
+| **3a** | `bodyslide_catalogo.py`, puro y sin wiring: parser de `.osp`/grupos/presets con límites de tamaño y XML seguro, resolución por `indexar_ganadores`, salidas esperadas por grupo, conflictos internos y hash de procedencia | tests con fixtures sintéticas por cada hecho de §2, incluido el outfit repetido entre archivos con salidas distintas; igualdad literal del vocabulario de errores |
+| **3b** | `ManifiestoArtefactos` con rutas exactas, `evaluar_veredicto` actualizado, `preset_verified` y manifiesto certificado producidos por el servicio, copia fija del catálogo y re-indexado TOCTOU, `obligatorios` propagados a la publicación y veto de sombra | censo AST de productores de `verificado=True`/`preset_verified=True` (solo el servicio); tests de copia fija (A→B→A con `rename` no cambia lo certificado), archivo agregado durante la corrida, sombra sobre una ruta obligatoria, chequeo de sombra que no puede correr ⇒ HOLD/FAILURE, obligatorio con otra capitalización en disco, mod publicado que queda con estado distinto de `SUCCESS` y `.tri` no verificado que no cambia el veredicto |
+| **3c** | HOLD antes del spawn ante conflictos internos del catálogo, Data físico con archivos en las tres carpetas y `ProjectPath` ajeno; detalle de outfits en `CONFLICT_BETWEEN_GROUPS`; `estado_contrato` en la tool del agente | paridad de esquema de la tool y tests de comportamiento |
 
 Después: rig N1 chico (preregistro corto) y el PR de Activación, que siguen fuera de PR 3.
 
@@ -120,4 +142,4 @@ GUI y resolución de conflictos con `BuildSelection.xml` (PR 4), levantar la bar
 | XML hostil o enorme en mods de terceros | parser con tope de bytes y sin entidades externas; archivo ilegible ⇒ el catálogo falla cerrado, no se omite |
 | `.tri` mal predicho ⇒ falso FAILURE o falso verde | D-B: el `.tri` solo se exige cuando se puede afirmar; si no, no entra al veredicto y el informe lo declara no verificado |
 | La vista estructural de MO2 no es lo que USVFS mapea | ya cubierto por el canary del broker (PR 2c); el catálogo declara que es estructural |
-| Nombres con mayúsculas distintas (Windows) | rutas comparadas con `lower()`, nunca `casefold()`, igual que `ganadores.py` (#838/#852) |
+| Nombres con mayúsculas distintas (Windows) | rutas comparadas con `lower()`, nunca `casefold()`, igual que `ganadores.py` (#838/#852); también los obligatorios contra el disco (D-B) |
