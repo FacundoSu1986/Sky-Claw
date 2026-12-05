@@ -325,8 +325,8 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 }
 
 /* ── Botón de cierre (×) de los avisos — receta única .sc-dismiss (#996) ──
-   La usan las tres × de los avisos: resultado del ritual, semáforo de preflight e
-   informe de parallax. El censo está congelado en tests/test_gui_cierre_de_avisos.py.
+   La usan las cuatro × de los avisos: resultado del ritual, resumen de LOOT, semáforo
+   de preflight e informe de parallax. El censo está congelado en tests/test_gui_cierre_de_avisos.py.
    La × es el último ítem de una fila flex: no se encoge, y la fila parte las palabras
    largas de sus hermanos. Antes, una ruta sin espacios la empujaba fuera del recuadro.
    La caja de 28×28 supera el objetivo mínimo de WCAG 2.5.8 (24×24). En reposo, el

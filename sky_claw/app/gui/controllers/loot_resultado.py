@@ -17,6 +17,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     RITUAL_RESULT_TOOL_KEY,
     _resultados_por_owner,
     _seleccionar_resultado_owned,
+    clear_ritual_result_owned,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +51,7 @@ _ETIQUETAS_MOTIVO_FALLO: dict[str, str] = {
     "execution_not_attributable": "Ejecución no atribuible (LOOT ya abierto o mutex ocupado)",
     "process_error": "Error al ejecutar LOOT",
     "timeout": "Tiempo de espera agotado",
+    "state_unobservable": "No se pudo observar el estado del orden de carga",
     "active_plugins_changed": "Cambió la lista de plugins activos",
     "wrong_game": "LOOT apuntó a otra instalación del juego",
     "protocol_error": "Error de comunicación con el worker USVFS",
@@ -172,8 +174,10 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
 
     if rollback_vetado:
         tono: TonoResumenLoot = "critical"
-    elif outcome in ("changed", "no_change") and resultado.get("success", True):
-        tono = "warning" if avisos_ml else "positive"
+    elif outcome in ("changed", "no_change") and resultado.get("success", False) is True:
+        # Fail-closed (P2-1): sin ``success=True`` explícito nunca es verde; con avisos o errores
+        # en el log de LOOT se degrada a ``warning`` para no pintar una salida parcial como éxito limpio.
+        tono = "warning" if (avisos_ml or fatales or errores) else "positive"
     else:
         tono = "negative"
 
@@ -210,3 +214,20 @@ def resolve_loot_resultado(store: ReactiveStore, tab_id: str | None) -> ResumenR
     if envelope.get(RITUAL_RESULT_TOOL_KEY) != "loot":
         return None
     return extraer_resumen_loot(envelope.get(RITUAL_RESULT_PAYLOAD_KEY))
+
+
+def clear_loot_result_owned(store: ReactiveStore, tab_id: str | None) -> bool:
+    """Limpia el resultado visible de ``tab_id`` sólo si corresponde a LOOT (fail-closed).
+
+    Evita que la ``×`` del panel de LOOT borre accidentalmente un resultado
+    accionable de otro ritual (p. ej. «Continuar DynDOLOD» o Wrye Bash) si el
+    slot de la pestaña cambió entre el render y el clic.
+    """
+    seleccion = _seleccionar_resultado_owned(_resultados_por_owner(store), tab_id)
+    if seleccion is None:
+        return False
+    owner_seleccionado, envelope = seleccion
+    if envelope.get(RITUAL_RESULT_TOOL_KEY) != "loot":
+        return False
+    clear_ritual_result_owned(store, owner_seleccionado)
+    return True

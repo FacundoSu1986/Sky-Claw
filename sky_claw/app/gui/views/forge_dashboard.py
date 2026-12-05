@@ -26,7 +26,7 @@ from sky_claw.app.gui.controllers.etapa9_estado import (
     lineas_de_progreso,
     texto_de_cuarentena,
 )
-from sky_claw.app.gui.controllers.loot_resultado import resolve_loot_resultado
+from sky_claw.app.gui.controllers.loot_resultado import clear_loot_result_owned, resolve_loot_resultado
 from sky_claw.app.gui.controllers.ritual_runner import (
     CLIENT_KEY_AUTO_APPROVE,
     CLIENT_KEY_MODO_DE_INTERACCION,
@@ -36,7 +36,6 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     RITUALES_CON_MODO_DE_INTERACCION,
     STORE_KEY_RITUAL_FEEDBACK,
     STORE_KEY_RITUAL_PREFLIGHT,
-    clear_ritual_result_owned,
     diagnostico_parallax_de,
     limpiar_diagnostico_parallax,
     lineas_del_diagnostico_parallax,
@@ -949,12 +948,14 @@ def _refrescar_al_conectar() -> None:
     """Handler del handshake: re-renderiza TODO lo que el shell resuelve por dueño de pestaña.
 
     Antes del handshake ``current_tab_id()`` es ``None``, así que el primer render
-    tras un F5 no ve ni la aprobación HITL ni la acción de resume que le pertenecen
-    a esta pestaña. El modal y la grilla de rituales son los dos refreshables que
-    leen ese estado (ancla que los enumera en test_ritual_en_curso.py).
+    tras un F5 no ve ni la aprobación HITL, ni la acción de resume ni el resumen
+    estructurado de LOOT que le pertenecen a esta pestaña. El modal, la grilla de
+    rituales y el panel de LOOT son los refreshables que leen ese estado (ancla
+    que los enumera en test_ritual_en_curso.py).
     """
     _hitl_modal_panel.refresh()
     _rituales.refresh()
+    _ritual_loot_result_panel.refresh()
 
 
 def _refrescar_hitl_al_conectar() -> None:
@@ -1270,7 +1271,7 @@ def _ritual_loot_result_panel() -> None:
         x.on(
             "click",
             lambda _=None: (
-                clear_ritual_result_owned(get_store(), current_tab_id()),
+                clear_loot_result_owned(get_store(), current_tab_id()),
                 _ritual_loot_result_panel.refresh(),
             ),
         )

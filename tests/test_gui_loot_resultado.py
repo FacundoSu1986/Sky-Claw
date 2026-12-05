@@ -2,25 +2,36 @@
 
 from __future__ import annotations
 
+import ast
 import pathlib
 from typing import Any
 
 from sky_claw.app.agent.tools.system_tools import _CLAVES_DEL_SERVICIO
 from sky_claw.app.gui.controllers.loot_resultado import (
+    _ETIQUETAS_MOTIVO_FALLO,
     CLAVES_ESTRUCTURADAS_LOOT,
+    clear_loot_result_owned,
     extraer_resumen_loot,
     resolve_loot_resultado,
 )
 from sky_claw.app.gui.controllers.ritual_runner import (
     clear_ritual_result_owned,
     publicar_resultado_de_ritual,
+    resolve_ritual_resume_action,
 )
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
+from sky_claw.local.loot.outcome import LootSortFailureReason
 
 
 def test_ancla_paridad_claves_gui_vs_agente_loot() -> None:
     """Enumera: la GUI debe cubrir exactamente las mismas claves estructuradas que la tool del agente."""
     assert frozenset(_CLAVES_DEL_SERVICIO) == CLAVES_ESTRUCTURADAS_LOOT
+
+
+def test_ancla_etiquetas_cubren_todas_las_razones_de_fallo_de_loot() -> None:
+    """Enumera: toda LootSortFailureReason del contrato tiene etiqueta legible en la GUI."""
+    esperadas = {razon.value for razon in LootSortFailureReason}
+    assert set(_ETIQUETAS_MOTIVO_FALLO) == esperadas
 
 
 def test_resumen_loot_r0_r1_changed_con_masterlist_y_verificacion() -> None:
@@ -192,11 +203,75 @@ def test_resolve_loot_resultado_respeta_ownership_por_pestana_y_tool_key() -> No
     assert resolve_loot_resultado(store, "tab-A") is not None
 
 
+def test_resumen_loot_sin_clave_success_no_es_verde() -> None:
+    """Fail-closed (P2-1): un dict sin ``success=True`` explícito nunca se muestra verde."""
+    resumen = extraer_resumen_loot({"outcome": "changed", "outcome_detail": "Sin clave success"})
+    assert resumen is not None
+    assert resumen.tono == "negative"
+
+
+def test_resumen_loot_exito_con_errores_en_log_es_warning() -> None:
+    """P2-2: un sort exitoso con errores en loot_log se muestra en amarillo (warning)."""
+    resumen = extraer_resumen_loot(
+        {
+            "success": True,
+            "outcome": "changed",
+            "outcome_detail": "Orden actualizado.",
+            "loot_log": {"fatales": [], "errores": ["[error]: plugin warning"]},
+        }
+    )
+    assert resumen is not None
+    assert resumen.tono == "warning"
+
+
+def test_la_x_del_panel_de_loot_no_borra_el_resultado_de_otro_ritual() -> None:
+    """P1-A: ``clear_loot_result_owned`` es fail-closed y jamás borra una acción de otro ritual."""
+    store = ReactiveStore()
+    publicar_resultado_de_ritual(
+        store,
+        tool_key="loot",
+        resultado={"success": True, "outcome": "no_change", "outcome_detail": "Sin cambios."},
+        tab_id=None,
+    )
+    publicar_resultado_de_ritual(
+        store,
+        tool_key="dyndolod",
+        resultado={"success": True, "needs_deployment": True, "texgen_mod_path": r"G:\mods\TexGen Output"},
+        tab_id="tab-A",
+    )
+
+    assert resolve_ritual_resume_action(store, "tab-A") is not None
+    # Llamar al cierre de LOOT con tab-A (cuyo slot es dyndolod) NO debe borrar dyndolod
+    assert clear_loot_result_owned(store, "tab-A") is False
+    assert resolve_ritual_resume_action(store, "tab-A") is not None
+    # En cambio, con tab-B (que cae al slot ownerless de LOOT) sí limpia el LOOT ownerless
+    assert clear_loot_result_owned(store, "tab-B") is True
+    assert resolve_loot_resultado(store, "tab-B") is None
+    assert resolve_ritual_resume_action(store, "tab-A") is not None
+
+
 def test_gui_cablea_panel_de_resultado_loot_en_store_y_dashboard() -> None:
+    """Verifica por AST el montaje del panel y su suscripción a STORE_KEY_RITUAL_LAST_RESULT."""
     raiz = pathlib.Path(__file__).resolve().parents[1] / "sky_claw" / "app" / "gui"
     dashboard = (raiz / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
-    gui_main = (raiz / "sky_claw_gui.py").read_text(encoding="utf-8")
+    gui_tree = ast.parse((raiz / "sky_claw_gui.py").read_text(encoding="utf-8"))
 
     assert "def _ritual_loot_result_panel" in dashboard
     assert "_ritual_loot_result_panel()" in dashboard
-    assert "_ritual_loot_result_panel.refresh" in gui_main
+
+    suscripto_a_last_result = any(
+        isinstance(nodo, ast.Call)
+        and isinstance(nodo.func, ast.Attribute)
+        and nodo.func.attr == "subscribe"
+        and len(nodo.args) == 2
+        and isinstance(nodo.args[0], ast.Name)
+        and nodo.args[0].id == "STORE_KEY_RITUAL_LAST_RESULT"
+        and isinstance(nodo.args[1], ast.Attribute)
+        and nodo.args[1].attr == "refresh"
+        and isinstance(nodo.args[1].value, ast.Name)
+        and nodo.args[1].value.id == "_ritual_loot_result_panel"
+        for nodo in ast.walk(gui_tree)
+    )
+    assert suscripto_a_last_result, (
+        "falta store.subscribe(STORE_KEY_RITUAL_LAST_RESULT, _ritual_loot_result_panel.refresh)"
+    )
