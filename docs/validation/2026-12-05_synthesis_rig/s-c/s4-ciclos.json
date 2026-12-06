@@ -1,0 +1,289 @@
+{
+  "caso": "S4",
+  "veredicto": "PASS",
+  "runs": [
+    {
+      "success": true,
+      "cancelado": false,
+      "motivo_cancel": null,
+      "cache_builds_borrada": true,
+      "duracion_s": 48.3,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "shims_despues": [],
+      "limpieza_shims": {
+        "dirs": [],
+        "borrados": [],
+        "errores": [],
+        "winerror32": []
+      },
+      "huerfanos": [],
+      "tx": [
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:14",
+          "rolled_back_at": null
+        }
+      ]
+    },
+    {
+      "success": true,
+      "cancelado": false,
+      "motivo_cancel": null,
+      "cache_builds_borrada": null,
+      "duracion_s": 12.6,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "shims_despues": [],
+      "limpieza_shims": {
+        "dirs": [],
+        "borrados": [],
+        "errores": [],
+        "winerror32": []
+      },
+      "huerfanos": [],
+      "tx": [
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:28",
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:14",
+          "rolled_back_at": null
+        }
+      ]
+    },
+    {
+      "success": true,
+      "cancelado": false,
+      "motivo_cancel": null,
+      "cache_builds_borrada": null,
+      "duracion_s": 13.4,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "shims_despues": [],
+      "limpieza_shims": {
+        "dirs": [],
+        "borrados": [],
+        "errores": [],
+        "winerror32": []
+      },
+      "huerfanos": [],
+      "tx": [
+        {
+          "id": 3,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:44",
+          "rolled_back_at": null
+        },
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:28",
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:14",
+          "rolled_back_at": null
+        }
+      ]
+    },
+    {
+      "success": true,
+      "cancelado": false,
+      "motivo_cancel": null,
+      "cache_builds_borrada": null,
+      "duracion_s": 13.1,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "shims_despues": [],
+      "limpieza_shims": {
+        "dirs": [],
+        "borrados": [],
+        "errores": [],
+        "winerror32": []
+      },
+      "huerfanos": [],
+      "tx": [
+        {
+          "id": 4,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:59",
+          "rolled_back_at": null
+        },
+        {
+          "id": 3,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:44",
+          "rolled_back_at": null
+        },
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:28",
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:14",
+          "rolled_back_at": null
+        }
+      ]
+    },
+    {
+      "success": true,
+      "cancelado": false,
+      "motivo_cancel": null,
+      "cache_builds_borrada": null,
+      "duracion_s": 13.5,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "shims_despues": [],
+      "limpieza_shims": {
+        "dirs": [],
+        "borrados": [],
+        "errores": [],
+        "winerror32": []
+      },
+      "huerfanos": [],
+      "tx": [
+        {
+          "id": 5,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:40:15",
+          "rolled_back_at": null
+        },
+        {
+          "id": 4,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:59",
+          "rolled_back_at": null
+        },
+        {
+          "id": 3,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:44",
+          "rolled_back_at": null
+        },
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:28",
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:14",
+          "rolled_back_at": null
+        }
+      ]
+    },
+    {
+      "success": null,
+      "cancelado": true,
+      "motivo_cancel": "task.cancel() al ver dotnet.exe (pids [22732])",
+      "cache_builds_borrada": true,
+      "duracion_s": 0.8,
+      "output_arbol": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "shims_despues": [
+        "skyclaw-synthesis-shims-806c9dov"
+      ],
+      "limpieza_shims": {
+        "dirs": [
+          "skyclaw-synthesis-shims-806c9dov"
+        ],
+        "borrados": [
+          {
+            "dir": "skyclaw-synthesis-shims-806c9dov",
+            "bytes": 0,
+            "quedo": false
+          }
+        ],
+        "errores": [],
+        "winerror32": []
+      },
+      "huerfanos": [],
+      "tx": [
+        {
+          "id": 5,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:40:15",
+          "rolled_back_at": null
+        },
+        {
+          "id": 4,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:59",
+          "rolled_back_at": null
+        },
+        {
+          "id": 3,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:44",
+          "rolled_back_at": null
+        },
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:28",
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "committed",
+          "committed_at": "2026-12-05 21:39:14",
+          "rolled_back_at": null
+        }
+      ]
+    }
+  ],
+  "post_cierre": {
+    "descriptor_existe": false,
+    "procesos": {
+      "21200": {
+        "pid": 21200,
+        "ppid": 5060,
+        "nombre": "ModOrganizer.exe",
+        "exe": "<RIG>\\mo2\\ModOrganizer.exe",
+        "create_time": 1796505981.2593236
+      }
+    },
+    "huerfanos": []
+  }
+}

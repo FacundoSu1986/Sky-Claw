@@ -1,0 +1,47 @@
+{
+  "caso": "C3",
+  "run": "fase2-20261205-184208",
+  "resultado": {
+    "success": true,
+    "message": "",
+    "output_esp": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+    "output_esps": [
+      "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp"
+    ],
+    "return_code": 0,
+    "patchers_executed": [
+      "TofuPatcher",
+      "WaterDoesDamage",
+      "MinimalPatcher",
+      "patch."
+    ],
+    "errors": []
+  },
+  "duracion_s": 25.7,
+  "fase1": {
+    "shims_creados": 3,
+    "shims_dir_observado": true,
+    "hitl": [
+      {
+        "ts": 1796506900.8985488,
+        "request_id": "synthesis-restore-c6c6ab7cb123",
+        "category": "download",
+        "reason": "Descargar los paquetes NuGet del patcher WaterDoesDamage?",
+        "detail": "Solución: <RIG>\\home\\.sky_claw\\state\\synthesis_cache\\git\\9f2111b2e54de079d42ca4218a252358\\arbol\nProyecto: WaterDoesDamage/WaterDoesDamage.csproj\nHosts: api.nuget.org\nComando: dotnet restore (paquetes NuGet del patcher)"
+      },
+      {
+        "ts": 1796506911.6997035,
+        "request_id": "synthesis-restore-0839746b2547",
+        "category": "download",
+        "reason": "Descargar los paquetes NuGet del patcher SkyClawSynthesisShim?",
+        "detail": "Solución: <WORKTREE>\\sky_claw\\local\\tools\\synthesis_shim_fuentes\nProyecto: SkyClawSynthesisShim.csproj\nHosts: api.nuget.org\nComando: dotnet restore (paquetes NuGet del patcher)"
+      }
+    ],
+    "nota": "La corrida 184208 reconstruyó WDD y el shim (2 HITL restore); la corrida tibia 184255 no pidió red."
+  },
+  "pins": {
+    "tofu": "13d254ab64c47685650e1e86efba7c85fd781844",
+    "wdd": "b96b69faf8959ca5bdb24b23e63b89d7530f6221"
+  },
+  "cet_perfil_privado": "ver c3-fase1.log; el arnés no repite el censo de CET del rig 2026-11-24"
+}

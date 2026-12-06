@@ -1,0 +1,16 @@
+Árbol de procesos observado en C4 (run tibio 184255):
+
+pid=21200: ModOrganizer.exe <- explorer.exe
+pid=12944: SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=14472: SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=18552: SkyClawApp.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=22532: Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=20320: dotnet.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=23364: SkyClawSynthesisShim.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=21108: TofuPatcher.exe <- SkyClawSynthesisShim.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=18172: SkyClawSynthesisShim.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=8328: WaterDoesDamagePatcher.exe <- SkyClawSynthesisShim.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=15208: SkyClawSynthesisShim.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+pid=20652: dotnet.exe <- SkyClawSynthesisShim.exe <- Synthesis.Bethesda.CLI.exe <- SkyClawApp.exe <- SkyClawApp.exe <- ModOrganizer.exe <- explorer.exe
+
+Procesos vistos: ModOrganizer.exe, SkyClawApp.exe, SkyClawSynthesisShim.exe, Synthesis.Bethesda.CLI.exe, TofuPatcher.exe, WaterDoesDamagePatcher.exe, dotnet.exe
