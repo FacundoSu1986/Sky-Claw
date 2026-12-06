@@ -1,0 +1,42 @@
+{
+  "fecha": "2026-12-06",
+  "regla_principal": "Todas las corridas usaron el HOME aislado del rig y SKYCLAW_ISOLATED=1 en cada proceso Sky-Claw.",
+  "variables": {
+    "SKYCLAW_ISOLATED": "1",
+    "HOME": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+    "USERPROFILE": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+    "LOCALAPPDATA": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\AppData\\Local",
+    "APPDATA": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\AppData\\Roaming",
+    "TEMP": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp",
+    "TMP": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp"
+  },
+  "prohibiciones_respetadas": {
+    "sin_mo2_global": true,
+    "sin_localappdata_modorganizer_global": true,
+    "sin_tokens_del_operador": true,
+    "sin_commits_ni_push_del_cambio_de_hold": true,
+    "sin_edicion_manual_del_journal": true,
+    "sin_task_cancel": true,
+    "mo2_abierto_y_cerrado_solo_por_el_operador": true
+  },
+  "mo2": {
+    "instancia": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2",
+    "perfil": "SynthesisRig",
+    "lanzador": "Abrir_MO2_Rig.bat",
+    "motivo_del_lanzador": "El worker corre a integridad Low y no puede escribir en C:\\Users\\<usuario>\\AppData\\Local\\Temp; el lanzador fija TEMP/TMP a mo2\\tmp, dentro de las raíces autorizadas del sandbox.",
+    "operador": "Abrió y cerró MO2 desde el Explorador; el agente no lanzó ni mató MO2."
+  },
+  "red": {
+    "gateway": "sin conexiones externas observadas en E1/E2/E3/E4/E4b",
+    "mock_ollama": "se intentó un Ollama local para disparar la GUI; el NetworkGateway bloquea localhost/127.0.0.1, así que el camino GUI/LLM quedó BLOQUEADO y no se usó como evidencia",
+    "nota": "No se usaron credenciales ni API keys del operador."
+  },
+  "redaccion": {
+    "regla": "C:\\Users\\<usuario>\\ se reemplaza por C:\\Users\\<usuario>\\ en los documentos del paquete; los JSON crudos conservan rutas del perfil del operador sólo cuando son necesarias para reproducir y se marcan como crudas."
+  },
+  "artefactos_temporales": {
+    "candidato_worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",
+    "candidato_exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_candidato_4fc5c67b.exe",
+    "borrado_al_cierre": true
+  }
+}

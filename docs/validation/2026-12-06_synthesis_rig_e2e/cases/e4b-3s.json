@@ -1,0 +1,112 @@
+{
+  "caso": "e4b",
+  "inicio": "2026-12-06T17:00:20-0300",
+  "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",
+  "wiring": {
+    "backend": "brokered",
+    "instance_id": "mo2-71c5f0019c6bfccb",
+    "preparador": "PreparadorFase1",
+    "hold_modulo": true,
+    "mo2_profile": "SynthesisRig",
+    "synthesis_jobs": "GestorDeTrabajosDeSynthesis"
+  },
+  "pre": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "shims": []
+  },
+  "runs": [
+    {
+      "indice": 1,
+      "inicio_job": {
+        "success": true,
+        "message": "",
+        "estado": "en_curso",
+        "trabajo_id": "synthesis-20261206-200025-2223f3",
+        "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+      },
+      "cancelacion": {
+        "via": "GestorDeTrabajosDeSynthesis.cerrar()",
+        "delay_s": 3.0,
+        "duracion_cierre_s": 0.03
+      },
+      "estado_job": {
+        "id": "synthesis-20261206-200025-2223f3",
+        "tipo": "corrida",
+        "estado": "cancelado",
+        "resultado": null,
+        "status": {
+          "success": true,
+          "message": "",
+          "trabajo": {
+            "trabajo_id": "synthesis-20261206-200025-2223f3",
+            "tipo": "corrida",
+            "estado": "cancelado",
+            "parametros": {
+              "create_snapshot": true
+            },
+            "iniciado_en": 1796587225.3966205,
+            "duracion_segundos": 3.0
+          }
+        }
+      },
+      "monitor_parcial": {
+        "procesos": [
+          {
+            "pid": 19256,
+            "ppid": 10308,
+            "nombre": "ModOrganizer.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe"
+            ]
+          }
+        ],
+        "conexiones_externas": [],
+        "error": null
+      },
+      "post": {
+        "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+        "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+        "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+        "output": {
+          "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+        },
+        "overwrite": {},
+        "shims": []
+      }
+    }
+  ],
+  "monitor": {
+    "procesos": [
+      {
+        "pid": 19256,
+        "ppid": 10308,
+        "nombre": "ModOrganizer.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe"
+        ]
+      }
+    ],
+    "conexiones_externas": [],
+    "error": null
+  },
+  "post": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "overwrite": {},
+    "shims": []
+  },
+  "aprobaciones": [],
+  "ctx_stop": "ok",
+  "fin": "2026-12-06T17:00:30-0300"
+}

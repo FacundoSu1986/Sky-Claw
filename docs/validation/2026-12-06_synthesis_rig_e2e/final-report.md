@@ -1,0 +1,108 @@
+﻿# Informe final — Rig Synthesis E2E 2026-12-06
+
+Base: `4fc5c67b2e2dabdc2c46aa5786c328b1b9a07ca9` (`origin/main`; incluye F1 #1099 y F2 #1096).
+Rig: `G:\SkyClaw_R0_Rig_G\synthesis_20261205` (HOME aislado; MO2 portable 2.5.2; USVFS 0.5.6.1; Skyrim 1.6.1170.0).
+
+## Resultado por caso
+
+| Caso | Estado | Evidencia principal |
+|---|---|---|
+| E0 | **PASS** | `cases/e0.json`: `success=false`; mensaje F8 de hold; `patchers_executed=[]`; 0 procesos .NET; 0 HITL; 0 conexiones |
+| E1 | **PASS 3/3 (caché caliente)** | `cases/e1-run1..3.json`: `success: true`, estado `exitoso`, 3 patchers, `Synthesis.esp` con hash estable; Job con 7 pids; TX 6–8 `committed` |
+| E2 | **FAIL de verificación** | `cases/e2.json`: corrida `success: true`, pero `manifest.dotnet_root: tools\dotnet10` y el config/preparador apuntan a `tools\Synthesis\dotnet10`; `DOTNET_ROOT` nulo; `where dotnet` global; el global no tiene 3.1 |
+| E3 | **PASS** | `cases/e3.json`: `Fase1Error` «fijá el SynthesisPreset» antes de patchers; 0 HITL/red/dotnet/git/shims; preset restaurado con SHA idéntico |
+| E4 | **PASS en `restore`, con limitación** | `cases/e4-restore.json`: trigger `restore` a 3,3 s; `cerrar()` en 0,07 s; estado `cancelado`; sin `committed` falso; el output previo quedó vacío (TX 10 `pending`) |
+| E4b | **FAIL** | `cases/e4b-3s.json`: `cerrar()` a 3 s, `fase2_detectada` ausente; output previo preservado y `overwrite` vacío; 5 s/8 s no ejercitados |
+| E5 | **PASS** | `extracts/e5-query.txt`: TX 1–3 `pending`, entradas `completed`, `rolled_back=0`, sin sweep |
+
+**Estado final: `DONE_WITH_LIMITATIONS`.**
+
+## E0 — HOLD productivo
+
+- Binario productivo: `SkyClawApp_productivo_4fc5c67b.exe`, SHA-256 `ae8b04d6…`, 56.264.686 bytes, smoke PASS.
+- Disparo: `AppContext` real + `SupervisorAgent` + `iniciar_run_synthesis` (tool del agente) con `GestorDeTrabajosDeSynthesis`.
+- Resultado: `success=false`, `estado=fallido`, `return_code=-1`.
+- Mensaje: «F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD… No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta…».
+- `patchers_executed=[]`; monitor sin `dotnet`, `MSBuild`, `SkyClawApp` ni shims; `aprobaciones=[]`; `conexiones_externas=[]`.
+- **Límite:** no se disparó desde la GUI del `.exe`; se usó la composición productiva (mismo `AppContext`/`SupervisorAgent`/tool). El `.exe` sólo se usó para build/smoke.
+
+## E1 — 3 corridas con candidato
+
+Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 56.264.245 bytes; única diferencia: línea 48 de `brokered_synthesis.py` (HOLD invertido), sin commit ni push.
+
+| Run | Evidencia | Resultado | Patchers | Salida |
+|---|---|---|---|---|
+| 1 | `e1-run1.json` (16:50:37) | `success: true`, `exitoso` | TofuPatcher, WaterDoesDamage, MinimalPatcher | `Synthesis.esp` `fe9b7b8a…` |
+| 2 | `e1-run2.json` (16:51:49) | `success: true`, `exitoso` | idem | idem |
+| 3 | `e1-run3.json` (16:53:09) | `success: true`, `exitoso` | idem | idem |
+
+- Fase 1: 3 patchers con shim; Fase 2: CLI `Synthesis.Bethesda.CLI.exe run-pipeline` con `--BlockBuildingWithinMo2 --Shortcircuit`.
+- Job Object: `Local\SkyClawVfs-6a877133b74b44ddeffa39039b0bb50e`; 7 pids en el Job: 4852, 4448 (worker onefile bootloader/hijo), 14396/20792/13708/15004 (shims/patchers) y 18176 (CLI). Extracto en `extracts/e1-job-membership.jsonl` y `extracts/e1-processes.json`.
+- 0 conexiones externas observadas; `plugins.txt`, `modlist.txt` y `PipelineSettings.json` con SHA idénticos antes/después; `overwrite` vacío.
+- Journal: TX 6, 7 y 8 `committed` (ver `extracts/journal-tx.txt`).
+- **Límite:** las 3 corridas verdes usaron caché de builds caliente y procesos separados. La corrida fría previa falló por setup (CWD sin `PipelineSettings.json`, luego shims fuera de raíces, luego `dotnet_root` fuera de raíces); no se cuenta como E1 verde. El circuit breaker impidió 3 corridas en un mismo `AppContext`.
+
+## E2 — verificación de `dotnet_root` (FAIL)
+
+- `config.toml`: `synthesis_dotnet_path = G:\...\tools\Synthesis\dotnet10\dotnet.exe`.
+- `PreparadorFase1.dotnet`: la misma ruta.
+- `DOTNET_ROOT` / `DOTNET_ROOT_X64`: `None`.
+- `where dotnet`: `C:\Program Files\dotnet\dotnet.EXE`.
+- `dotnet --list-runtimes` global: 5.0/6.0/8.0/9.0; **sin 3.1**.
+- Rig `tools\Synthesis\dotnet10`: **3.1.32**, 8.0.34, 9.0.23, 10.0.15.
+- **Manifiesto firmado del worker:** `G:\...\tools\dotnet10` (ruta vieja), no la de `config.toml`.
+- La corrida termina `success: true` y el patcher 3.1 corre, pero la verificación F2 que la PR quiere acreditar **no se cumple**: algo sigue inyectando el `dotnet_root` viejo en el payload del worker.
+
+## E3 — preset ausente
+
+- Preset apartado a `G:\Tests_Agentes\lead\synthesis_e3_preset_backup`; el directorio de presets quedó vacío.
+- Resultado: `success=false`; mensaje exacto: «Fase 1 de Synthesis falló: Patcher 'wdd-tag' (git): sigue el tag '1.2' de tr4wzified/waterdoesdamagepatcher y no hay un commit fijado: fijá el SynthesisPreset del perfil (la Fase 1 no consulta la red por su cuenta)».
+- `patchers_executed=[]`; `aprobaciones=[]`; `conexiones_externas=[]`; sin `dotnet`, `git`, `MSBuild`, `VBCSCompiler` ni shims; output previo intacto (`fe9b7b8a…`).
+- Preset restaurado: 2 archivos, SHA-256 `58a9b203…` idéntico al backup.
+
+## E4 — cancelación con evidencia real de `restore`
+
+- Trigger: `dotnet.exe restore ... TofuPatcher.csproj` visto a **3,3 s** (no apariencia de `dotnet.exe` genérico).
+- Cancelación: `GestorDeTrabajosDeSynthesis.cerrar()`; cierre en **0,07 s**; estado `cancelado`; `resultado=None`.
+- Sin `task.cancel()`; sin `committed` falso.
+- 0 procesos huérfanos observados; 0 conexiones externas.
+- **Hallazgo:** `post.output={}` y TX 10 `pending`; el `Synthesis.esp` anterior quedó en un directorio `.rollback-*`, no en la raíz administrada. La cancelación en `restore` no preserva el output previo.
+- Aprobación HITL: el driver sustituyó el guard por una aprobación explícita (`HITL_AUTO_APPROVED category=download ...`), declarada; no se usó la GUI.
+
+## E4b — cancelación en Fase 2 (FAIL)
+
+- Run a 3 s: `cerrar()` en 0,03 s, estado `cancelado`; `fase2_detectada` **ausente**; monitor sólo con `ModOrganizer.exe`.
+- `post.output` conserva `Synthesis.esp` `fe9b7b8a…`; `overwrite` vacío.
+- 5 s y 8 s no se ejercitaron: el intento quedó bloqueado por la transacción/lock pendiente de E4 (TX 10) y se cerró como intento fallido.
+- Por tanto **no hay evidencia de cancelación en Fase 2**; no se puede acreditar el requisito E4b.
+
+## E5 — journal 2026-12-05 (read-only)
+
+- Origen: `backups\state_c6b_20261205\journal.db`, SHA-256 `9f2cae35…`, 94.208 bytes; copia idéntica en `extracts/e5-journal-copia.db`.
+- TX 1, 2 y 3: `pending`; `created_at` 2026-12-05 21:36:32/37/45; `owner_pid=14480`.
+- `journal_entries` ids 1–3: `completed`; `rolled_back=0`.
+- `stale_pending_sweep_receipts` existe con **0 filas**; no se abrió con la clase `Journal` ni se hizo sweep.
+
+## Hallazgos y severidad
+
+| # | Severidad | Hallazgo | Evidencia |
+|---|---|---|---|
+| 1 | **P1** | `dotnet_root` del worker no sale de `config.toml`; el manifiesto lleva `tools\dotnet10` | `cases/e2.json` |
+| 2 | **P1** | Cancelar en `restore` deja TX `pending` y pierde el output previo de la raíz administrada | `cases/e4-restore.json`, `extracts/journal-tx.txt` |
+| 3 | **P1** | E4b no llega a Fase 2 a 3 s; 5/8 s bloqueados por lock/transacción | `cases/e4b-3s.json` |
+| 4 | **P2** | Lock `Synthesis.esp` rancio tras aborto; el TTL bloquea corridas y el circuit breaker corta la 3.ª en el mismo `AppContext` | journal, logs E1 |
+| 5 | **P2** | Instalador del bridge falla por la etiqueta Low del árbol; bundle copiado a mano; worker Low necesita `TEMP` dentro de `mo2\tmp` | `environment.json`, logs |
+
+## Reproducción (resumen)
+
+1. Copiar el bundle del bridge a `mo2\plugins\skyclaw_bridge`, fijar `worker_executable` al candidato y `TEMP/TMP` a `mo2\tmp` (usar `Abrir_MO2_Rig.bat`).
+2. Arrancar el driver de composición con el worktree productivo/candidato; esperar `ABRIR_MO2_AHORA` y abrir MO2 desde el Explorador.
+3. Para E1/E2, correr un job por proceso (el circuit breaker corta repeticiones en el mismo contexto).
+4. Para E3, apartar el preset fuera del árbol y restaurarlo al final.
+5. Para E4/E4b, cancelar sólo con `GestorDeTrabajosDeSynthesis.cerrar()`.
+
+## Cierre
+
+- El binario candidato y su worktree se eliminan al cerrar; el cambio de HOLD no se commitea ni se pushea.
+- Este paquete es **sólo evidencia**; no levanta el HOLD ni modifica `brokered_synthesis.py`.
+
