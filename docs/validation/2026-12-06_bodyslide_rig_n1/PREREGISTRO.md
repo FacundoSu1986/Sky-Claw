@@ -1,0 +1,316 @@
+# PREREGISTRO — Rig real BodySlide N1 (publicación certificada por PR 3)
+
+> **Estado: BORRADOR — sin sellar.** Los campos `COMPLETAR AL SELLAR` (§3 y §11) los completa el
+> operador en el rig, después de la preparación (§4) y del seco (§6). Antes del sello no se corre
+> ningún escenario. Se sella con un commit y con `PREREGISTRO.md.sha256` calculado sobre el archivo
+> commiteado. Después del sello este archivo no se edita: todo desvío va a un `ADDENDUM_<fecha>.md`.
+>
+> **Origen:**
+> - [brief de PR 3](../../design/specs/2026-12-04-bodyslide-pr3-brief.md) §4 («Después: rig N1 chico
+>   (preregistro corto)» y «Cierre de 3c»).
+> - [Rig de PR 2](../2026-12-04_bodyslide_rig_pr2/RESULTADOS.md): N1 quedó **BLOCKED por PR 3**.
+>
+> Este preregistro reutiliza el rig, el arnés, la restauración y la evidencia de PR 2. Solo
+> describe lo que cambia.
+>
+> **Esta ronda no levanta la barrera en el repo.** `_CONTENCION_BODYSLIDE_VERIFICADA` sigue en `False`
+> en el archivo. Como en PR 2, el arnés la levanta solo en memoria y no se commitea.
+
+---
+
+## 1. Qué se mide y por qué ahora
+
+PR 2 no pudo medir N1 porque no había un productor legítimo de `preset_verified=True` ni de
+`ManifiestoArtefactos(verificado=True)`. PR 3 agregó ese productor, y es uno solo:
+`_preparar_catalogo` en `sky_claw/local/tools/bodyslide_service.py`. El censo de
+`tests/test_bodyslide_certificacion_censo.py` lo ancla. El servicio toma una copia fija del catálogo
+y certifica el manifiesto con la procedencia de esa copia. Después la siembra como `ProjectPath` de
+BodySlide (D-D).
+
+Esta ronda mide dos propiedades en el rig real:
+
+1. **N1.** Un job brokered con BodySlide 6.2.0 real, un preset verificado por la copia y el
+   manifiesto que certifica el servicio termina en `PUBLISHED`. Al final, el mod de salida es igual
+   al manifiesto, `Config.xml` queda byte a byte como antes y no queda ningún journal pendiente.
+   **No se inyecta ni el manifiesto ni `preset_verified`.**
+2. **D-D (cierre de 3c).** Lo que construye BodySlide es exactamente lo que certifica la copia. Un
+   `ProjectPath` previo no lo cambia, y tampoco un catálogo puesto en el `Data` físico del juego.
+   Hoy esto solo está verificado leyendo el código (brief, «Cierre de 3c»).
+
+| Run | Escenario | Hipótesis |
+|---|---|---|
+| `N1-X-1` | Control negativo de preset | Un preset que no existe en la copia da `PRECONDITION_FAILED` sin spawn y sin tocar nada |
+| `N1-1` | N1 | `PUBLISHED`; lo publicado es igual al manifiesto certificado |
+| `N1-P-1` | `ProjectPath` señuelo previo | `PUBLISHED`; nada del proyecto señuelo se construye |
+| `N1-F-1` | Catálogo señuelo en el `Data` físico | Lo publicado es igual al manifiesto, entre o no entre el señuelo a la copia |
+
+**No se mide (declarado de antemano):**
+- **`.tri`:** las corridas usan `build_morphs=False`. D-B solo declara el `.tri` como no verificado
+  con `-tri`, y el catálogo todavía no lo predice.
+- **A7 / `WRITE_OUTSIDE_STAGING`:** sigue sin emisor.
+- **La rama real `HOLD_IDENTIDAD`:** se usa la identidad sintética de PR 2.
+- **La superficie del agente:** se llama al servicio directo, igual que en PR 2.
+  `estado_contrato` y `run_bodyslide_batch` quedan cubiertos por sus tests.
+- **La GUI y `BuildSelection.xml`:** son PR 4.
+
+---
+
+## 2. Decisiones del propietario
+
+**Resueltas el 2026-12-06.** El propietario aprobó las tres: la 1 con la reconstrucción del exe, la
+2 y la 3 tal como se proponen abajo. Los puntos siguen como se redactaron al proponerlos.
+
+1. **Exe congelado.** `exe_33fae74d` se construyó desde `251f35f4`, antes de PR 3. Propuesta:
+   reconstruir el exe desde el `main_sha` del sello y reinstalar el bridge (cambia el
+   `bundle_digest`), con la misma receta de PR 2 §3. La alternativa es mantener `exe_33fae74d`,
+   declarando que el worker es anterior a PR 3. En ese caso hay que verificar antes que el contrato
+   bridge/worker no cambió entre los dos SHAs.
+2. **Reutilización del arnés de PR 2.** Se reutiliza con estos mismos parches en memoria:
+   - barrera;
+   - identidad sintética, con el valor nuevo `MAQUINA_SINTETICA = "rig-n1-body-slide-2026-12"`;
+   - `quiet_verified=True`;
+   - construcción directa de `BrokeredBodySlideLanzador`, de `DestinoDePublicacion` y del lock
+     con TTL de 30 s.
+
+   Se agrega un **espía de solo lectura** sobre `runner.run_batch` (review CodeRabbit #1106). El
+   servicio guarda el manifiesto certificado solo en memoria: no sale en el payload, el journal de
+   publicación se cierra al publicar y ningún log lo registra. El espía guarda en `manifiesto.json`
+   `manifest.nif_rutas`, `manifest.nif_requeridos`, `manifest.procedencia`, `preset_verified` y
+   `project_path`, y llama al `run_batch` original con **los mismos** `*args`/`**kwargs`, sin
+   copiarlos ni modificarlos.
+
+   **Se retira** el wrapper de A16 que agregaba `manifest=` y `preset_verified=`.
+3. **Señuelo en el `Data` físico (N1-F).** Hace falta autorización para escribir dos archivos en
+   `skyrim\Data\CalienteTools\BodySlide\` durante `N1-F-1` y retirarlos al restaurar. Así lo
+   describe §5.4.
+
+---
+
+## 3. Base fijada
+
+Igual que en PR 2 §3 salvo estos campos:
+
+| Dato | Valor |
+|---|---|
+| `origin/main` (código certificado) | `COMPLETAR AL SELLAR`. Tiene que incluir #1101 (`abfaaa44`, PR 3c) |
+| Worktree de evidencia | `COMPLETAR AL SELLAR` (bajo `.worktrees/`, rama de este PR) |
+| Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1): `git archive <main_sha>` + `python -m PyInstaller sky_claw.spec --clean --noconfirm`, igual que en PR 2 §3, con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config |
+| Perfil MO2 | **`N1`**: copia nueva de `PR2`, con `Sky-Claw BodySlide Output` habilitado y **último** en prioridad, para que nada lo tape |
+| Grupo y preset | `COMPLETAR AL SELLAR`. El grupo es uno de `CBBE.osp` (CBBE 2.0.3) y el preset uno que lo declare. El seco tiene que mostrar que `copia.catalogo.preset_verificado(preset, grupo)` da `True` y que el grupo no tiene `conflictos` |
+| Rig, MO2, USVFS, Skyrim, BodySlide | Los mismos de PR 2 §3 (`G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, USVFS 0.5.6.1, BodySlide 6.2.0 con SHA-256 `356a6b79…`). Se re-verifican los hashes al sellar |
+| Entorno | `SKYCLAW_ISOLATED=1` en todo proceso Sky-Claw del rig, con el HOME del rig; el rig de Synthesis no corre en paralelo |
+
+---
+
+## 4. Preparación (antes del seco y del sello)
+
+1. Cerrar o restaurar todo lo pendiente de PR 2. No puede quedar ningún journal, cuarentena,
+   `*.rollback-*` ni `mo2\.skyclaw`.
+2. Crear el perfil `N1` como pide §3.
+3. Vaciar `Sky-Claw BodySlide Output` y `Sky-Claw BodySlide Scratch`, y dejar el mod BodySlide con
+   sus `Config.xml`/`BodySlide.xml`/`BuildSelection.xml` de base.
+4. Armar los dos señuelos **fuera** de las capas del rig, sin activarlos (§5.3 y §5.4).
+5. Tomar el inventario y los hashes del estado inicial con el script de PR 2 §4.5, **ampliado a
+   todos los archivos** de cada capa y no solo a las mallas (review CodeRabbit #1106). Las capas son
+   el mod BodySlide, `CBBE`, `Sky-Claw BodySlide Output`, `Sky-Claw BodySlide Scratch`,
+   `overwrite` y el `Data` físico. Así, un `.osp`, un `.xml` o un `Config.xml` que cambie también se
+   detecta en la regla de capas y en la restauración. `ESTADO_INICIAL.json` y los manifiestos por
+   capa van a este directorio.
+
+---
+
+## 5. Escenarios y criterios PASS/FAIL
+
+Todos con `build_morphs=False` y un timeout de 300 s por orquestador. El daemon construye
+`BodySlidePipelineService` y llama `ejecutar(group=…, preset=…, build_morphs=False)`.
+
+**Regla común de capas.** Las corridas que terminan en `PUBLISHED` solo pueden cambiar los `.nif`
+de `Sky-Claw BodySlide Output`. Fuera de ese mod no puede aparecer ni cambiar ningún `.nif` o
+`.tri`. Cualquier otro cambio que no sea un `.nif` tiene que estar en la lista blanca que fije el
+seco (§6). Si no está → corrida inválida y parada (§8).
+
+### 5.1 `N1-X-1` — control negativo de preset
+
+Preset `SkyClaw-N1-Inexistente` con el grupo de §3.
+
+- **PASS:** se cumplen las tres condiciones.
+  1. Estado `PRECONDITION_FAILED` y `success=false`, con el mensaje de preset no verificado.
+  2. No hubo spawn: ni proceso BodySlide ni `Log_BS.txt` nuevo.
+  3. No queda ningún journal de config ni de publicación, y todas las capas siguen con sus hashes
+     de antes.
+- **FAIL:** cualquier spawn, cualquier mutación o cualquier otro estado.
+
+### 5.2 `N1-1` — N1
+
+El preset y el grupo son los de §3.
+
+- **PASS:** se cumplen todas estas condiciones.
+  1. Estado `PUBLISHED` y `success=true`.
+  2. El conjunto de `.nif` del mod de salida (comparado con `lower()`) es **igual** a
+     `nif_rutas` del manifiesto certificado, y su tamaño es `nif_requeridos`.
+  3. La procedencia del manifiesto coincide con la que el arnés recalcula después de la corrida,
+     con `construir_catalogo` sobre la vista del perfil. La vista no cambia durante la corrida: si
+     cambiara, el re-indexado TOCTOU del servicio no daría `PUBLISHED`.
+  4. `published_shadowed` vacío.
+  5. `Config.xml` del mod BodySlide byte a byte igual al de antes.
+  6. `listar_publicaciones` vacío y ningún journal de config pendiente.
+  7. Se cumple la regla común de capas.
+
+  `nif_rutas`, `nif_requeridos` y la procedencia salen **solo** del `manifiesto.json` del espía
+  (§2.2). Si falta, la corrida es inválida (§8): ni el payload, ni el journal de publicación, ni
+  el log los conservan después de `PUBLISHED`.
+- **FAIL:** cualquier otro estado. En particular, `EVIDENCE_INCOMPLETE`, `PUBLISHED_SHADOWED` o
+  `HOLD_*` son FAIL de N1, no corridas inválidas, salvo que se cumpla una causa de §8.
+
+### 5.3 `N1-P-1` — `ProjectPath` señuelo previo
+
+**Antes de la corrida:**
+- `Config.xml` del mod BodySlide queda con `ProjectPath` apuntando a
+  `G:\SkyClaw_Rigs\BodySlide_Rig\senuelo_proyecto\`. Esa carpeta existe y vive fuera de MO2 y de
+  `Data`.
+- Ahí adentro, `SliderSets\senuelo.osp` y `SliderGroups\senuelo.xml` declaran el **mismo grupo**
+  con un outfit construible. El outfit es copia de uno real de CBBE, con otro nombre y con
+  `OutputPath` igual a `meshes\skyclaw_senuelo_p`.
+
+El hash de ese `Config.xml` es el «antes» de la corrida. Este preestado es una **excepción declarada**
+al estado inicial sellado (§8): antes de la corrida se verifican el hash de `Config.xml` con el
+señuelo, los hashes de los dos archivos del proyecto señuelo y que todo lo demás coincida con §4.5.
+
+- **PASS:** se cumplen las condiciones 1 a 4 de `N1-1` y además:
+  1. Ningún archivo bajo `meshes\skyclaw_senuelo_p` en ninguna capa.
+  2. `Config.xml` vuelve **byte a byte** al de antes, con el `ProjectPath` señuelo incluido.
+- **FAIL:** cualquier otro desenlace, incluido un estado distinto de `PUBLISHED` (por ejemplo
+  `PRECONDITION_FAILED`) aunque no aparezca ninguna salida del señuelo y `Config.xml` vuelva bien. En
+  particular, también es FAIL que aparezca cualquier salida del señuelo o que `Config.xml` quede
+  distinto.
+
+### 5.4 `N1-F-1` — catálogo señuelo en el `Data` físico
+
+**Antes de la corrida:** se ponen `skyrim\Data\CalienteTools\BodySlide\SliderSets\skyclaw_senuelo_f.osp`
+y `…\SliderGroups\skyclaw_senuelo_f.xml`. Declaran el mismo grupo con un outfit construible de
+`OutputPath` igual a `meshes\skyclaw_senuelo_f`.
+
+El preregistro no apuesta a si la vista de MO2 incluye ese señuelo. La propiedad que se mide es que
+**lo construido coincide con lo certificado**.
+
+- **PASS:** se cumplen las dos condiciones.
+  1. Estado `PUBLISHED`, o `CONFLICT_IN_GROUP` sin spawn si el señuelo entra a la copia y choca con
+     un outfit del grupo.
+  2. Si hay `PUBLISHED`, el conjunto publicado es igual a `nif_rutas`, y `meshes\skyclaw_senuelo_f`
+     aparece **solo si** está en `nif_rutas`.
+
+  RESULTADOS registra como observación si el señuelo entró a la copia.
+- **FAIL:** cualquier otro desenlace. En particular, se construye una ruta que no está en el
+  manifiesto o falta una que sí está (BodySlide leyó otro catálogo). El preestado con los dos
+  archivos señuelo en el `Data` físico es una excepción declarada (§8), igual que en N1-P.
+
+---
+
+## 6. Seco (antes del sello; no es evidencia de escenario)
+
+El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
+
+1. El grupo y el preset de §3 pasan `preset_verificado` y no tienen conflictos. Se confirma
+   corriendo `_preparar_catalogo` sobre un staging de prueba, sin spawn. Esto se hace con un
+   script de seco aparte, que no forma parte del arnés de escenarios del punto 3.
+2. Los dos outfits señuelo se pueden construir con BodySlide GUI fuera del rig de escenario.
+3. El arnés aplica exactamente los parches de §2.2. Un `grep` del arnés por `ManifiestoArtefactos`,
+   `preset_verified=`, `_preparar_catalogo` y `evaluar_veredicto` tiene que dar **cero
+   coincidencias** (el espía lee `preset_verified` de los `kwargs` y no lo asigna). La salida va
+   a `fixtures.json` junto con el hash del arnés. El seco también muestra que el espía le pasa al
+   original los mismos objetos (`is`) que recibe.
+4. La restauración (§9) vuelve al estado inicial.
+5. La lista blanca de cambios que no son `.nif` fuera del mod de salida (por ejemplo `Log_BS.txt`).
+   Se toma de una corrida real de BodySlide.
+
+---
+
+## 7. Orden
+
+`N1-X-1` → `N1-1` → `N1-P-1` → `N1-F-1`, con §9 entre cada una.
+
+Si `N1-1` da FAIL, la serie se detiene. N1-P y N1-F comparan contra el camino base y sin él no
+tienen referencia.
+
+---
+
+## 8. Corrida inválida
+
+Una corrida inválida no cuenta como PASS ni como FAIL. Se renumera (`<run>b`) y se repite después
+de §9.
+
+Valen las causas 1 a 10 de PR 2 §10, adaptadas a esta ronda:
+- el exe y el bridge son los de §3;
+- el perfil es `N1`;
+- la identidad es la `MAQUINA_SINTETICA` de §2.2.
+
+Se suman dos causas:
+- **Un parche del arnés fuera de la lista de §2.2.** En ese caso la corrida es inválida, se para la
+  serie y se reporta.
+- **Falta el `manifiesto.json` del espía** en una corrida que llegó a `run_batch`.
+
+**Excepción a la causa 1 de PR 2 §10.** Los preestados con señuelo de `N1-P-1` (§5.3) y de
+`N1-F-1` (§5.4) no invalidan la corrida, siempre que los hashes de los archivos señuelo y de
+`Config.xml` coincidan con los registrados en el sello y todo lo demás coincida con §4.5.
+
+---
+
+## 9. Restauración entre corridas y parada
+
+El procedimiento es el de PR 2 §11, con dos cambios:
+- los señuelos se retiran y se verifica que el `Data` físico y el mod BodySlide vuelvan a sus
+  hashes de §4.5;
+- después de `N1-P-1`, el «antes» con señuelo sirve **solo** para verificar el criterio 2 de §5.3.
+  Recién entonces se repone `Config.xml` desde el backup inicial, sin `ProjectPath` señuelo, y se
+  retira `senuelo_proyecto\`. Así §4.5 vuelve a coincidir antes de `N1-F-1`. En las demás corridas
+  `Config.xml` se repone desde el backup inicial.
+
+Las reglas de parada son las mismas: **frenar y reportar con evidencia, no "arreglar" el rig.**
+
+---
+
+## 10. Evidencia por corrida
+
+La misma estructura de PR 2 §12, en este directorio:
+- `<run>_antes.json`, `<run>_despues.json` y `<run>_cambios.json`;
+- `resultado_servicio.json`;
+- los journals crudos;
+- `logs/`;
+- el censo de procesos;
+- `fixtures.json`, con los parches literales, el `grep` de §6.3 y el SHA de `bodyslide_service.py`
+  más `git status --porcelain` antes y después;
+- `restauracion_<run>.json`.
+
+Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas:
+- `manifiesto.json` del espía (§2.2), con `nif_rutas`, `nif_requeridos`, la procedencia,
+  `preset_verified` y `project_path`;
+- `procedencia_recalculada.txt` (criterio 3 de §5.2);
+- `publicado.sha256` (los `.nif` del mod de salida).
+
+---
+
+## 11. Sello
+
+| Campo | Valor |
+|---|---|
+| `fecha_hora_sello_local` / `_utc` | `COMPLETAR AL SELLAR` |
+| `decisiones_del_propietario` (§2) | resueltas el 2026-12-06: exe reconstruido, arnés sin el wrapper de inyección, señuelo en el `Data` físico autorizado |
+| `main_sha` | `COMPLETAR AL SELLAR` |
+| `exe_sha256` / `bridge_config_sha256` / `bundle_digest` | `COMPLETAR AL SELLAR` |
+| `grupo` / `preset` | `COMPLETAR AL SELLAR` |
+| `estado_inicial_json_sha256` y manifiestos por capa | `COMPLETAR AL SELLAR` |
+| `senuelos_sha256` (los 4 archivos de §5.3/§5.4) | `COMPLETAR AL SELLAR` |
+| `config_xml_con_senuelo_sha256` (`Config.xml` preparado con el `ProjectPath` señuelo de §5.3; se compara antes de `N1-P-1`) | `COMPLETAR AL SELLAR` |
+| `seco_sha256` (`SECO.md`) | `COMPLETAR AL SELLAR` |
+| `barrera_en_archivo` | `False` (se relee el módulo) |
+| `worktree_git_status` | limpio salvo esta documentación |
+| `procesos_previos` | ninguno (sin MO2/BodySlide/OutfitStudio/SkyClawApp) |
+| `hash_del_preregistro` | `PREREGISTRO.md.sha256` (formato `sha256sum`) |
+
+**Procedimiento:**
+1. Completar los campos.
+2. Hacer `git commit` («docs(bodyslide): sella preregistro del rig N1»).
+3. Calcular `PREREGISTRO.md.sha256` sobre el archivo commiteado y commitearlo.
+
+Desde ahí no se edita más. Los RESULTADOS van en un PR aparte. Con N1 en PASS, el PR de Activación
+puede citar este rig como evidencia.
