@@ -42,6 +42,7 @@ _GLIFOS_DE_CIERRE = frozenset({"&times;", "×", "&#215;", "&#xd7;", "&#xD7;"})
 #: Igualdad exacta: sumar una × en cualquier módulo de la GUI rompe el ancla hasta que se decida acá.
 _FAMILIA_DE_CIERRE: dict[tuple[str, str], str] = {
     ("views/forge_dashboard.py", "_ritual_feedback_panel:x"): "Cerrar aviso del ritual",
+    ("views/forge_dashboard.py", "_ritual_loot_result_panel:x"): "Cerrar resumen de LOOT",
     ("views/forge_dashboard.py", "_ritual_preflight_panel:x"): "Cerrar semáforo de preflight",
     ("views/forge_dashboard.py", "_parallax_diagnostico_panel:x"): "Cerrar informe de parallax",
 }
@@ -383,6 +384,15 @@ _SLOTS: dict[str, tuple[Any, Any]] = {
     "_ritual_preflight_panel": (
         lambda s: s.set(rr.STORE_KEY_RITUAL_PREFLIGHT, {"status": "red", "checks": []}),
         lambda s: s.get(rr.STORE_KEY_RITUAL_PREFLIGHT),
+    ),
+    "_ritual_loot_result_panel": (
+        lambda s: rr.publicar_resultado_de_ritual(
+            s,
+            tool_key="loot",
+            resultado={"success": True, "outcome": "no_change", "outcome_detail": "Sin cambios."},
+            tab_id="t",
+        ),
+        lambda s: fd.resolve_loot_resultado(s, "t"),
     ),
     "_parallax_diagnostico_panel": (
         lambda s: s.set(
