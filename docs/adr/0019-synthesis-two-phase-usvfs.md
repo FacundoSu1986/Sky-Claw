@@ -784,8 +784,9 @@ x64 instalado):
     `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS` con su propia regla (`or` en vez de
     la precedencia del servicio). Son lectores de la etapa 9, no fijan ni corren Synthesis; unificarlos
     queda fuera de este PR.
-- **Medido en rig (2026-12-05, `5b9a106`, exe `0b729785…`):** S3a y S3b (>254 masters) PASS, S4
-  (5/5 ciclos + cancelación mid-build) PASS y C6b (cancelación en Fase 2 ×3) PASS; paquete
+- **Medido en rig (2026-12-05, `5b9a106`, exe `0b729785…`):** S3a y S3b (>254 masters) PASS por CLI
+  directo, sin el `.exe` congelado ni USVFS; S4 (5/5 ciclos) PASS, con su cancelación ocurrida durante
+  la espera del HITL `synthesis-restore`, no con el build en curso (esa cancelación sigue sin medir); C6b (cancelación en Fase 2 ×3) PASS; paquete
   [`docs/validation/2026-12-05_synthesis_rig/final-report.md`](../validation/2026-12-05_synthesis_rig/final-report.md).
   C2' falló en caché fría (egress HITL antes de fallar cerrado) y pasó en tibia; C4 se midió con
   inyección declarada de `dotnet_root` (el servicio no propagaba `synthesis_dotnet_path` al runner;

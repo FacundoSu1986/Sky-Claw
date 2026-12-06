@@ -6,7 +6,6 @@
     <CETCompat>false</CETCompat>
     <AssemblyName>RigPatcher</AssemblyName>
     <RootNamespace>RigPatcher</RootNamespace>
-    <RestorePackagesPath><NUGET_CACHE></RestorePackagesPath>
     <NuGetAudit>false</NuGetAudit>
     <UseSharedCompilation>false</UseSharedCompilation>
   </PropertyGroup>

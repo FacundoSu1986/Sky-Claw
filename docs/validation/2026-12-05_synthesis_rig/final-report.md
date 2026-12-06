@@ -41,11 +41,11 @@
 | **S-A / C3** | Fase 1 real con el preset de C1' | compila los patchers del perfil con los commits fijados | 3 shims (`tofu-commit`, `wdd-tag`, `minimal-cli`); Tofu `13d254ab…` (commit del settings) y WDD `b96b69fa…` (pin del preset); la corrida fría pidió 2 HITL `synthesis-restore`; la tibia 0 | **PASS** | [c3-fase1.json](s-a/c3-fase1.json) · [log](s-a/extractos/c3-fase1.txt) |
 | **S-A / C4** | Fase 2 brokered bajo MO2/USVFS real | `success=True`, salida en `<mods>/Sky-Claw Synthesis Output`, árbol contenido, 0 red y 0 `git`/`MSBuild`/`VBCSCompiler`, plugins/modlist/settings intactos | `success=True`, `return_code=0`, 4 patchers, `Synthesis.esp` de 528.120 B en la raíz administrada (**no** en `overwrite`), 0 conexiones externas, 0 huérfanos, sin `git`/`MSBuild`/`VBCSCompiler`; árbol real (ver abajo); `plugins.txt`, `modlist.txt` y `PipelineSettings.json` con el mismo SHA-256 antes y después; TX `committed` | **PASS** (con inyección declarada de `dotnet_root`) | [c4-fase2.json](s-a/c4-fase2.json) · [árbol](s-a/process-tree.txt) · [log](s-a/extractos/c4-fase2.txt) |
 | **S-A / C5** | liberación de shims | no queda la carpeta de la corrida | `shims_antes=[]`, `shims_despues=[]`; TX `committed` | **PASS** | [c5-shims.json](s-a/c5-shims.json) |
-| **S-A / C6a** | cancelación en Fase 1 | 0 huérfanos, sin `WinError 32` | cancelación al ver `dotnet.exe` durante el build frío (pid 22732); 0 huérfanos, `CancelledError`, la carpeta de shims quedó (comportamiento de PR-3j) y la limpieza link-aware del arnés la borró sin `WinError 32` | **PASS** | [c6a-cancelacion-fase1.json](s-a/c6a-cancelacion-fase1.json) · [log](s-a/extractos/c6a.txt) |
+| **S-A / C6a** | cancelación en Fase 1 | 0 huérfanos, sin `WinError 32` | `task.cancel()` al ver `dotnet.exe` (pid 22732) con la caché de builds borrada, a los 0,8 s; el log de la corrida muestra la Fase 1 **esperando el HITL `synthesis-restore`** y no registra inicio de restore/build ni el linaje de ese pid; 0 huérfanos, `CancelledError`, la carpeta de shims (0 bytes) quedó (comportamiento de PR-3j) y la limpieza link-aware del arnés la borró sin `WinError 32`. **Corrección (revisión del PR):** es una cancelación en Fase 1 *antes* de aceptar el build, no durante el build; la cancelación con restore/build en curso **no quedó medida** | **PASS** (alcance reducido) | [c6a-cancelacion-fase1.json](s-a/c6a-cancelacion-fase1.json) · [log](s-a/extractos/c6a.txt) |
 | **S-A / C7** | ADR 0017 con MO2 GUI abierto | exclusión establecida, segundo proceso rechazado, INI intacto | `EXCLUSION_ESTABLISHED` sobre `ModOrganizer.ini`; segundo proceso real `EXCLUSION_NOT_ESTABLISHED` (`WinError 32`); tras cerrar, `ESTABLISHED`; SHA-256 del INI igual antes/después; MO2 abierto (pid 21200) | **PASS** | [c7-adr0017.json](s-a/c7-adr0017.json) |
 | **S-A / C8** | dos corridas consecutivas | salida byte-idéntica y transacciones `committed` | SHA-256 de `Synthesis.esp` idéntico en las dos corridas: `fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275` (528.120 B); TX 1 y 2 `committed`; 0 huérfanos | **PASS** | [c8-repeticion.json](s-a/c8-repeticion.json) · [log](s-a/extractos/c8.txt) |
-| **S-B / C6b** | cancelar durante la Fase 2 (×3) | 0 procesos huérfanos, journal coherente, sin `WinError 32`, estado de la raíz registrado | 3/3 canceladas a 3 s, 5 s y 8 s; en la 2.ª el árbol ya tenía CLI y `dotnet`, y en la 3.ª shim y `TofuPatcher.exe`; 0 huérfanos; 0 conexiones externas; limpieza del arnés con `rmtree_link_aware` sin `WinError 32`; TX **PENDING** (sin `committed` falso); la raíz administrada conservó el `Synthesis.esp` previo (rollback del move-aside); `overwrite` vacío | **PASS** | [c6b-cancelacion-fase2.json](s-b/c6b-cancelacion-fase2.json) · [listados](s-b/process-lists.txt) · [log](s-b/log.txt) |
-| **S-C / S4** | 5 ciclos Fase 1 + Fase 2 (1 frío) + cancelación mid-build | 5/5 verdes, 0 huérfanos, 0 `WinError 32` | 5/5 `success=True`; el primero con `builds` borrado (48,3 s) y los otros 12,6–13,5 s; las 5 salidas con el mismo SHA-256 `fe9b7b8a…`; TX 1–5 `committed`; 6.ª corrida cancelada al ver `dotnet.exe` (0,8 s), 0 huérfanos, limpieza sin `WinError 32`, TX no iniciada | **PASS** | [s4-ciclos.json](s-c/s4-ciclos.json) · [resumen](s-c/summary.txt) · [log](s-c/log.txt) |
+| **S-B / C6b** | cancelar durante la Fase 2 (×3) | 0 procesos huérfanos, journal coherente, sin `WinError 32`, estado de la raíz registrado | 3/3 canceladas a 3 s, 5 s y 8 s; en la 2.ª el árbol ya tenía CLI y `dotnet`, y en la 3.ª shim y `TofuPatcher.exe`; 0 huérfanos; 0 conexiones externas; limpieza del arnés con `rmtree_link_aware` sin `WinError 32`; TX 1–3 **PENDING** al cierre de la medición (sin `committed` falso; su reconciliación posterior —`sweep_stale_pending` del journal en un arranque— **no se observó** en este paquete); la raíz administrada conservó el `Synthesis.esp` previo (rollback del move-aside); `overwrite` vacío | **PASS** | [c6b-cancelacion-fase2.json](s-b/c6b-cancelacion-fase2.json) · [listados](s-b/process-lists.txt) · [log](s-b/log.txt) |
+| **S-C / S4** | 5 ciclos Fase 1 + Fase 2 (1 frío) + cancelación (rotulada «mid-build» por el arnés) | 5/5 verdes, 0 huérfanos, 0 `WinError 32` | 5/5 `success=True`; el primero con `builds` borrado (48,3 s) y los otros 12,6–13,5 s; las 5 salidas con el mismo SHA-256 `fe9b7b8a…`; TX 1–5 `committed`; 6.ª corrida cancelada al ver `dotnet.exe` (0,8 s), 0 huérfanos, limpieza sin `WinError 32`, TX no iniciada; es la misma corrida que C6a: cancelación durante la espera del HITL `synthesis-restore`, **no** con el build en curso | **PASS** (cancelación fuera del build) | [s4-ciclos.json](s-c/s4-ciclos.json) · [resumen](s-c/summary.txt) · [log](s-c/log.txt) |
 | **S-D / S3a** | `--PersistenceMode Text` sin split, 20 plugins | dos corridas con FormIDs estables y verde de `etapas_previas_lods.py` | `Rig.esp` con 15 masters y 15 registros; identidades `(ModKey, FormID local)` estables entre las dos corridas; persistencia de 15 pares; guard **verde**; el split no se ejerce (declarado) | **PASS** | [s3a-formids.json](s-d/s3a-formids.json) · [log](s-d/extractos/s3a.txt) |
 | **S-D / S3b** | split real >254 masters con ~260 plugins sintéticos | salida partida, cada plugin ≤254 masters, FormIDs estables, guard verde | 260 plugins sintéticos; `Rig.esp` 254 masters / 254 registros + `Rig_2.esp` 6 masters / 6 registros (unión 260); byte-idénticos entre dos corridas; persistencia de 260 pares; guard **verde** | **PASS** | [s3b-split.json](s-d/s3b-split.json) · [patcher local](s-d/patcher/) · [log](s-d/extractos/s3b.txt) |
 
@@ -84,7 +84,9 @@ esperado. Los `dotnet.exe` observados son el `--info` del CLI y el shim; **no** 
   `dotnet_root=<RIG>/tools/Synthesis/dotnet10` (que incluye 3.1.32) y lo declara. **PR correctivo
   propuesto (aparte):** propagar `dotnet_root` desde `synthesis_dotnet_path` al `SynthesisConfig` del
   servicio, con test. La medición C4 es válida con esa inyección; no certifica el camino productivo sin
-  ella.
+  ella. **Corregido después en #1096** (el runner brokered recibe el `dotnet_root` del `PreparadorFase1`
+  ya validado; standalone sigue con el `dotnet` del sistema, ver ADR 0019 F2). La limitación de C4 se
+  mantiene: la medición usó la inyección del arnés y no ejercitó el camino corregido.
 - **F3 — el instalador del bridge rechaza volúmenes con etiqueta de integridad heredada (🟡, entorno).**
   El primer `--mode install-vfs-bridge` falló porque `bridge_config.json` heredaba
   `Mandatory Label\Low/Medium` y el hardening owner-only de `restrict_to_owner` la considera un ACE ajeno.
@@ -117,6 +119,10 @@ esperado. Los `dotnet.exe` observados son el `--info` del CLI y el shim; **no** 
 - **No certifica** la activación/contigüidad de los splits en `modlist.txt`/`plugins.txt` (PR-5) ni la
   promoción de la persistencia de FormIDs (`--PersistencePath`): el split de S3 se midió por CLI directo y
   el guard de etapas previas se alimentó con un perfil de andamiaje (Bashed Patch y `.cgid` sintéticos).
+- **No certifica** la cancelación con restore/build en curso en la Fase 1: la cancelación de C6a/S4 ocurrió
+  durante la espera del HITL `synthesis-restore` (ver la corrección en la fila C6a).
+- **No certifica** el estado final de las TX 1–3 de C6b: quedaron `PENDING` al cierre; no se observó el
+  barrido de `sweep_stale_pending` ni otra reconciliación.
 - **No certifica** una limpieza de shims por parte del servicio en cancelación: PR-3j la omite a propósito;
   la limpieza de C6a/C6b la hizo el arnés con `rmtree_link_aware` y se reporta como sonda, no como
   comportamiento del producto.
@@ -138,9 +144,9 @@ propia; este paquete no lo sustituye).
 > ### Semáforo de cierre: 🟡 AMARILLO — MEDIA (Decidir)
 > - **Estado:** `DONE_WITH_LIMITATIONS`
 > - **Recomendación:** la operación de dos fases quedó verificada de punta a punta bajo MO2/USVFS real en
->   este rig (C1', C2'' , C3–C5, C6a, C7, C8), con C6b y S4 medidos y S3a/S3b verdes. **No hay P0/P1 de
+>   este rig (C1', C2'' , C3–C5, C6a —cancelación antes del build—, C7, C8), con C6b y S4 medidos y S3a/S3b verdes. **No hay P0/P1 de
 >   código.** Quedan: C2' frío como **FAIL** de fail-fast/egress (PR correctivo aparte), la propagación de
->   `dotnet_root` al runner (F2), la limpieza de shims en cancelación (decisión de producto) y la
+>   `dotnet_root` al runner (F2, corregido después en #1096), la cancelación con build en curso (no medida), la limpieza de shims en cancelación (decisión de producto) y la
 >   verificación E2E de contención del árbol .NET sobre el binario final, que es requisito del PR que
 >   levante el HOLD.
 > - **SHA / versión verificada:** `5b9a10667ad33f6def5d375a61a988c00e0da177`; exe
