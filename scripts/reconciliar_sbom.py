@@ -28,7 +28,7 @@ import re
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +47,49 @@ from scripts.inventario_ejecutable import (  # noqa: E402
 EXIT_OK = 0
 EXIT_FAIL_CLOSED = 1
 EXIT_ERROR = 2
+
+_MANIFEST_LICENCIAS_POR_DEFECTO = _RAIZ_REPO / "licenses" / "third_party" / "manifest.json"
+
+#: Mapa explícito de ``component_id`` (``vendored_frontend_asset``) a prefijos de ruta dentro del EXE.
+#: Sirve tanto para verificar exclusiones (fail-closed si un componente excluido no tiene mapa)
+#: como para exigir que cada activo frontend del EXE corresponda a un componente activo verificado.
+_MAPA_RUTAS_FRONTEND_VENDORIZADO: dict[str, tuple[str, ...]] = {
+    "js:quasar": ("nicegui/static/quasar.", "nicegui/static/lang/"),
+    "js:vue": ("nicegui/static/vue.",),
+    "js:socket.io-client": ("nicegui/static/socket.io.",),
+    "js:immutable": ("nicegui/static/immutable.",),
+    "js:dompurify": ("nicegui/static/dompurify.",),
+    "js:tailwindcss": ("nicegui/static/tailwindcss.", "nicegui/static/headwind.css"),
+    "js:sass": ("nicegui/static/sass.",),
+    "js:unocss": ("nicegui/static/unocss/",),
+    "font:nicegui-roboto-material": ("nicegui/static/fonts/", "nicegui/static/fonts.css"),
+    "js:ag-grid-community": ("nicegui/elements/aggrid/",),
+    "js:codemirror": ("nicegui/elements/codemirror/",),
+    "js:echarts": ("nicegui/elements/echart/",),
+    "js:leaflet": ("nicegui/elements/leaflet/",),
+    "js:mermaid": ("nicegui/elements/mermaid/",),
+    "js:threejs": ("nicegui/elements/scene/",),
+    "js:sortablejs": ("nicegui/elements/sortable/",),
+    "js:xterm": ("nicegui/elements/xterm/",),
+    "js:plotly": ("nicegui/elements/plotly/",),
+}
+
+#: Rutas propias del paquete ``nicegui`` (cubiertas por ``pypi:nicegui``, no librerías JS externas).
+_RUTAS_PROPIAS_NICEGUI_EXACTAS: frozenset[str] = frozenset(
+    {
+        "nicegui/static/nicegui.css",
+        "nicegui/static/nicegui.js",
+        "nicegui/static/sad_face.svg",
+        "nicegui/templates/index.html",
+        "nicegui/functions/refreshable.js",
+    }
+)
+_PREFIJOS_PROPIOS_NICEGUI: tuple[str, ...] = (
+    "nicegui/static/utils/",
+    "nicegui/elements/anywidget/",
+    "nicegui/elements/joystick/",
+    "nicegui/elements/json_editor/",
+)
 
 _SPDXID_RE = re.compile(r"^SPDXRef-[A-Za-z0-9.-]+$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -785,6 +828,192 @@ def _version_entorno_python(
     return versiones[0] if len(versiones) == 1 else ""
 
 
+def _indexar_manifest_licencias(
+    license_manifest: Mapping[str, Any] | None,
+) -> tuple[dict[str, Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """Indexa componentes ``pypi_package`` por ``component_id`` y recopila ``vendored_frontend_asset``."""
+    if not isinstance(license_manifest, Mapping):
+        return {}, []
+    componentes = license_manifest.get("components")
+    if not isinstance(componentes, list):
+        return {}, []
+    pypi_por_id: dict[str, Mapping[str, Any]] = {}
+    vendored: list[Mapping[str, Any]] = []
+    for comp in componentes:
+        if not isinstance(comp, Mapping):
+            continue
+        tipo = str(comp.get("type", ""))
+        if tipo == "pypi_package":
+            cid = str(comp.get("component_id", "")).strip()
+            if cid:
+                pypi_por_id[cid] = comp
+        elif tipo == "vendored_frontend_asset":
+            vendored.append(comp)
+    return pypi_por_id, vendored
+
+
+def _resolver_paquete_desde_manifest(
+    pkg: PaqueteEntorno,
+    pypi_por_id: Mapping[str, Mapping[str, Any]],
+) -> tuple[PaqueteEntorno, bool, dict[str, Any] | None]:
+    """Concluye la licencia de un paquete PyPI desde el manifest solo si cumple verificación documental estricta."""
+    comp_id = f"pypi:{_normalizar_pep503(pkg.nombre)}@{pkg.version}"
+    entrada = pypi_por_id.get(comp_id)
+    if entrada is None:
+        return pkg, False, None
+
+    cobertura_raw = entrada.get("document_coverage")
+    evidencia_raw = entrada.get("evidence_status")
+    lic_concl_raw = entrada.get("license_concluded")
+    if not isinstance(cobertura_raw, str) or not isinstance(evidencia_raw, str) or not isinstance(lic_concl_raw, str):
+        return pkg, False, None
+
+    cobertura = cobertura_raw.strip()
+    evidencia_estado = evidencia_raw.strip()
+    lic_concl = lic_concl_raw.strip()
+    tokens_lic = re.findall(r"\(|\)|[^\s()]+", lic_concl)
+    contiene_sentinel = any(tok.upper() in {"NOASSERTION", "NONE", "UNKNOWN"} for tok in tokens_lic)
+    if (
+        cobertura != "FULL_TEXT_VERIFIED"
+        or not evidencia_estado.startswith("VERIFIED_")
+        or not _es_expresion_spdx_valida(lic_concl)
+        or contiene_sentinel
+    ):
+        return pkg, False, None
+
+    pkg_resuelto = replace(
+        pkg,
+        licencia_concluida=lic_concl,
+        estado_revision_juridica="VERIFICADO_DOCUMENTAL",
+        evidencia_documental=cobertura,
+    )
+    obligacion_fuente: dict[str, Any] | None = None
+    if str(entrada.get("compliance_status", "")).strip() == "REMEDIATION_REQUIRED":
+        obligacion_fuente = {
+            "package": pkg.nombre,
+            "version": pkg.version,
+            "component_id": comp_id,
+            "license_concluded": lic_concl,
+            "compliance_status": "REMEDIATION_REQUIRED",
+            "source_obligation": str(entrada.get("source_obligation", "")),
+            "remediation_phase": str(entrada.get("remediation_phase", "")),
+        }
+    return pkg_resuelto, True, obligacion_fuente
+
+
+def _coincide_prefijo_frontend(ruta_low: str, prefijo: str) -> bool:
+    pref_low = prefijo.casefold()
+    if pref_low.endswith("/"):
+        return ruta_low == pref_low.rstrip("/") or ruta_low.startswith(pref_low)
+    return ruta_low == pref_low or ruta_low.startswith(pref_low)
+
+
+def _es_activo_propio_nicegui(ruta_low: str) -> bool:
+    if ruta_low in _RUTAS_PROPIAS_NICEGUI_EXACTAS:
+        return True
+    if any(ruta_low.startswith(pref) for pref in _PREFIJOS_PROPIOS_NICEGUI):
+        return True
+    # Wrappers Vue propios de NiceGUI directamente bajo nicegui/elements/<nombre>.js (sin subdirectorio)
+    if ruta_low.startswith("nicegui/elements/") and ruta_low.endswith(".js"):
+        resto = ruta_low[len("nicegui/elements/") :]
+        return "/" not in resto
+    return False
+
+
+def _evaluar_frontend_vendorizado(
+    vendored_frontend: Sequence[Mapping[str, Any]],
+    vendored_comps: Sequence[Mapping[str, Any]],
+    *,
+    perfil_build: str,
+    tiene_manifest: bool,
+    nicegui_verificado: bool = False,
+) -> str | None:
+    """Devuelve ``None`` si los activos frontend vendorizados están cubiertos por el manifest, o el motivo de fallo."""
+    if not tiene_manifest:
+        return "activos frontend vendorizados requieren inventario explícito de licencias upstream"
+
+    activos_perfil: list[Mapping[str, Any]] = []
+    excluidos: list[Mapping[str, Any]] = []
+    for comp in vendored_comps:
+        estado = str(comp.get("compliance_status", "")).strip()
+        perfiles = comp.get("profiles")
+        excluidos_perfiles = comp.get("excluded_from_executables")
+        es_excluido = estado == "NOT_REDISTRIBUTED_IN_EXECUTABLES" or (
+            isinstance(excluidos_perfiles, Sequence)
+            and not isinstance(excluidos_perfiles, (str, bytes))
+            and perfil_build in excluidos_perfiles
+        )
+        if es_excluido:
+            excluidos.append(comp)
+            continue
+        if isinstance(perfiles, Sequence) and not isinstance(perfiles, (str, bytes)) and perfil_build in perfiles:
+            activos_perfil.append(comp)
+
+    motivos: list[str] = []
+    if not activos_perfil:
+        motivos.append(
+            f"sin componentes vendored_frontend_asset declarados en manifest para el perfil '{perfil_build}'"
+        )
+    else:
+        sin_cobertura = sorted(
+            f"{comp.get('component_id', '?')} ({comp.get('document_coverage', 'SIN_DATO')})"
+            for comp in activos_perfil
+            if str(comp.get("document_coverage", "")).strip() != "FULL_TEXT_VERIFIED"
+        )
+        if sin_cobertura:
+            motivos.append("componentes frontend sin cobertura FULL_TEXT_VERIFIED: " + ", ".join(sin_cobertura))
+
+    prefijos_excluidos: list[str] = []
+    excluidos_sin_mapa: list[str] = []
+    for comp in excluidos:
+        cid = str(comp.get("component_id", "")).strip()
+        prefijos = _MAPA_RUTAS_FRONTEND_VENDORIZADO.get(cid)
+        if not prefijos:
+            excluidos_sin_mapa.append(cid or "?")
+        else:
+            prefijos_excluidos.extend(prefijos)
+    if excluidos_sin_mapa:
+        motivos.append(
+            "componentes frontend excluidos sin mapeo de rutas explícito: " + ", ".join(sorted(set(excluidos_sin_mapa)))
+        )
+
+    prefijos_activos: list[str] = []
+    for comp in activos_perfil:
+        if str(comp.get("document_coverage", "")).strip() != "FULL_TEXT_VERIFIED":
+            continue
+        cid = str(comp.get("component_id", "")).strip()
+        prefijos = _MAPA_RUTAS_FRONTEND_VENDORIZADO.get(cid)
+        if prefijos:
+            prefijos_activos.extend(prefijos)
+
+    archivos_excluidos: list[str] = []
+    archivos_sin_componente: list[str] = []
+    for item in vendored_frontend:
+        ruta = str(item.get("name", "")).replace("\\", "/")
+        ruta_low = ruta.casefold()
+        if any(_coincide_prefijo_frontend(ruta_low, pref) for pref in prefijos_excluidos):
+            archivos_excluidos.append(ruta)
+            continue
+        if any(_coincide_prefijo_frontend(ruta_low, pref) for pref in prefijos_activos):
+            continue
+        if nicegui_verificado and _es_activo_propio_nicegui(ruta_low):
+            continue
+        archivos_sin_componente.append(ruta)
+
+    if archivos_excluidos:
+        motivos.append(
+            "archivos vendorizados bajo componente excluido presentes en el EXE: "
+            + ", ".join(sorted(set(archivos_excluidos))[:10])
+        )
+    if archivos_sin_componente:
+        motivos.append(
+            "archivos frontend vendorizados sin componente verificado en manifest: "
+            + ", ".join(sorted(set(archivos_sin_componente))[:10])
+        )
+
+    return "; ".join(motivos) if motivos else None
+
+
 def reconciliar(
     inventario: Mapping[str, Any],
     paquetes_entorno: Sequence[PaqueteEntorno],
@@ -794,6 +1023,8 @@ def reconciliar(
     spec_datas_esperados: Sequence[str] | None = None,
     build_python_version: str | None = None,
     creado_en: str | None = None,
+    license_manifest: Mapping[str, Any] | None = None,
+    perfil_build: str = "base",
 ) -> tuple[dict[str, Any], dict[str, Any], int]:
     """Reconcilia el inventario del EXE contra el entorno de build y emite SPDX 2.3 + reporte."""
     inventory_schema_errors = _validar_esquema_inventario(inventario)
@@ -1020,10 +1251,22 @@ def reconciliar(
         pref for pref in esperados if not any(r == pref or r.startswith(pref + "/") for r in rutas_carchive)
     ]
 
-    # F04: Evaluar incertidumbre de licencias y revisión humana pendiente en paquetes redistribuidos
+    # F04 + PR-LIC-05b: Evaluar incertidumbre de licencias y conclusión documental desde manifest
+    pypi_manifest_por_id, vendored_manifest_comps = _indexar_manifest_licencias(license_manifest)
     license_uncertainties: list[dict[str, Any]] = []
     pending_human_legal_review: list[dict[str, Any]] = []
-    for pkg in sorted(redistribuidos.values(), key=lambda p: p.nombre):
+    source_obligations_pending: list[dict[str, Any]] = []
+    paquetes_verificados_manifest: set[str] = set()
+    for nombre_pkg in sorted(redistribuidos):
+        pkg_orig = redistribuidos[nombre_pkg]
+        pkg, verificado_manifest, obligacion_fuente = _resolver_paquete_desde_manifest(pkg_orig, pypi_manifest_por_id)
+        redistribuidos[nombre_pkg] = pkg
+        if obligacion_fuente is not None:
+            source_obligations_pending.append(obligacion_fuente)
+        if verificado_manifest:
+            paquetes_verificados_manifest.add(_normalizar_pep503(pkg.nombre))
+            continue
+
         decl = pkg.licencia_declarada.strip() or "NOASSERTION"
         concl = pkg.licencia_concluida.strip() or "NOASSERTION"
         decl_valida = _es_expresion_spdx_valida(decl) and decl not in {"NOASSERTION", "NONE", "UNKNOWN"}
@@ -1056,19 +1299,28 @@ def reconciliar(
                 }
             )
 
+    motivo_frontend_incierto: str | None = None
     if vendored_frontend:
-        license_uncertainties.append(
-            {
-                "package": "nicegui-vendored-frontend-assets",
-                "version": "NOASSERTION",
-                "licenseDeclared": "NOASSERTION",
-                "licenseConcluded": "NOASSERTION",
-                "evidence": f"{len(vendored_frontend)} activos JS/CSS/fuentes embebidos en nicegui",
-                "documentary_evidence": "PENDIENTE_INVENTARIO_LICENCIAS_FRONTEND",
-                "legal_review_status": "PENDIENTE_REVISION_JURIDICA",
-                "reason": "activos frontend vendorizados requieren inventario explícito de licencias upstream",
-            }
+        motivo_frontend_incierto = _evaluar_frontend_vendorizado(
+            vendored_frontend,
+            vendored_manifest_comps,
+            perfil_build=perfil_build,
+            tiene_manifest=isinstance(license_manifest, Mapping),
+            nicegui_verificado="nicegui" in paquetes_verificados_manifest,
         )
+        if motivo_frontend_incierto is not None:
+            license_uncertainties.append(
+                {
+                    "package": "nicegui-vendored-frontend-assets",
+                    "version": "NOASSERTION",
+                    "licenseDeclared": "NOASSERTION",
+                    "licenseConcluded": "NOASSERTION",
+                    "evidence": f"{len(vendored_frontend)} activos JS/CSS/fuentes embebidos en nicegui",
+                    "documentary_evidence": "PENDIENTE_INVENTARIO_LICENCIAS_FRONTEND",
+                    "legal_review_status": "PENDIENTE_REVISION_JURIDICA",
+                    "reason": motivo_frontend_incierto,
+                }
+            )
 
     # Clasificación de entorno (SBOM-03) y drift diagnóstico respecto a requirements.lock (SBOM-08)
     redist_names = sorted(redistribuidos)
@@ -1263,7 +1515,11 @@ def reconciliar(
                 "copyrightText": "NOASSERTION",
                 "comment": (
                     f"vendored_asset_count={len(vendored_frontend)}; "
-                    "incluye JS/CSS/fuentes de terceros (Quasar/Vue/Tailwind/Material/etc.) pendientes de inventario detallado"
+                    + (
+                        "activos JS/CSS/fuentes verificados documentalmente según el manifest de licencias"
+                        if motivo_frontend_incierto is None
+                        else "incluye JS/CSS/fuentes de terceros (Quasar/Vue/Tailwind/Material/etc.) pendientes de inventario detallado"
+                    )
                 ),
             }
         )
@@ -1511,6 +1767,7 @@ def reconciliar(
         "pep420_namespace_parents": pep420_namespaces,
         "missing_spec_datas": missing_spec_datas,
         "license_uncertainties": license_uncertainties,
+        "source_obligations_pending": source_obligations_pending,
         "pending_human_legal_review": pending_human_legal_review,
         "pending_legal_review": pending_legal,
         "lock_drift": lock_drift,
@@ -1562,6 +1819,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--lockfile", type=Path, default=None, help="requirements.lock para diagnóstico de drift (SBOM-08)."
     )
     parser.add_argument(
+        "--license-manifest",
+        type=Path,
+        default=_MANIFEST_LICENCIAS_POR_DEFECTO,
+        help="Manifiesto de licencias verificadas (default: licenses/third_party/manifest.json).",
+    )
+    parser.add_argument(
+        "--profile",
+        type=str,
+        default="base",
+        help="Perfil de build para validar activos frontend vendorizados (default: base).",
+    )
+    parser.add_argument(
         "--check-spec-datas", action="store_true", help="Exige presencia de todos los datas de sky_claw.spec."
     )
     args = parser.parse_args(argv)
@@ -1583,6 +1852,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             else None
         )
         lock_ver = leer_lockfile_versiones(args.lockfile) if args.lockfile is not None else None
+        manifest_licencias = json.loads(args.license_manifest.read_text(encoding="utf-8"))
+        if not isinstance(manifest_licencias, Mapping):
+            raise ValueError("license-manifest debe contener un objeto JSON en la raíz")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         _limpiar_salidas_obsoletas(args.sbom_out, args.report_out)
         print(f"reconciliar_sbom: error de entrada: {exc}", file=sys.stderr)
@@ -1596,6 +1868,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         analysis_toc=toc_data,
         spec_datas_esperados=spec_datas,
         build_python_version=args.build_python_version,
+        license_manifest=manifest_licencias,
+        perfil_build=args.profile,
     )
 
     # SBOM-05: Conservar siempre el SBOM y el reporte diagnóstico aunque la reconciliación falle

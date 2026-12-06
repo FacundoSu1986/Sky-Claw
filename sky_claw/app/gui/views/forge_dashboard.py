@@ -26,6 +26,7 @@ from sky_claw.app.gui.controllers.etapa9_estado import (
     lineas_de_progreso,
     texto_de_cuarentena,
 )
+from sky_claw.app.gui.controllers.loot_resultado import clear_loot_result_owned, resolve_loot_resultado
 from sky_claw.app.gui.controllers.ritual_runner import (
     CLIENT_KEY_AUTO_APPROVE,
     CLIENT_KEY_MODO_DE_INTERACCION,
@@ -452,6 +453,7 @@ def render_forge_dashboard(
             )
         ):
             _ritual_preflight_panel()
+            _ritual_loot_result_panel()
             _ritual_feedback_panel()
         _parallax_diagnostico_panel()
         _sidebar(active, conflicts, pending, active_section, callbacks, connected, perfil_mo2)
@@ -949,12 +951,14 @@ def _refrescar_al_conectar() -> None:
     """Handler del handshake: re-renderiza TODO lo que el shell resuelve por dueño de pestaña.
 
     Antes del handshake ``current_tab_id()`` es ``None``, así que el primer render
-    tras un F5 no ve ni la aprobación HITL ni la acción de resume que le pertenecen
-    a esta pestaña. El modal y la grilla de rituales son los dos refreshables que
-    leen ese estado (ancla que los enumera en test_ritual_en_curso.py).
+    tras un F5 no ve ni la aprobación HITL, ni la acción de resume ni el resumen
+    estructurado de LOOT que le pertenecen a esta pestaña. El modal, la grilla de
+    rituales y el panel de LOOT son los refreshables que leen ese estado (ancla
+    que los enumera en test_ritual_en_curso.py).
     """
     _hitl_modal_panel.refresh()
     _rituales.refresh()
+    _ritual_loot_result_panel.refresh()
 
 
 def _refrescar_hitl_al_conectar() -> None:
@@ -1182,6 +1186,96 @@ def _ritual_feedback_panel() -> None:
             lambda _=None: (
                 get_store().set(STORE_KEY_RITUAL_FEEDBACK, None),
                 _ritual_feedback_panel.refresh(),
+            ),
+        )
+        with x:
+            ui.html("&times;")
+
+
+@ui.refreshable
+def _ritual_loot_result_panel() -> None:
+    """Resumen estructurado del último sort de LOOT para esta pestaña (H-02).
+
+    Expone en lenguaje claro las mismas claves que el agente LLM recibe de
+    ``LootSortingService`` (``outcome``, ``failure_reason``, ``masterlist``,
+    ``rolled_back``/``rollback_vetoed`` + ``snapshots``, ``loot_log`` y
+    ``verification``), respetando el aislamiento multi-owner por pestaña.
+    """
+    resumen = resolve_loot_resultado(get_store(), current_tab_id())
+    if resumen is None:
+        return
+    accent = {
+        "positive": GREEN,
+        "warning": "#e0b341",
+        "negative": RED,
+        "critical": "#ff4d4d",
+    }.get(resumen.tono, ACCENT)
+    wrap = (
+        "margin-top:10px; pointer-events:auto; display:flex; align-items:flex-start; gap:10px;"
+        "padding:13px 15px; border-radius:5px; color:#e8e2d4; overflow-wrap:anywhere;"
+        f"background:linear-gradient(168deg, rgba(24,18,12,.97), rgba(12,9,6,.98)); border:1px solid {accent};"
+        "box-shadow:0 18px 40px -18px rgba(0,0,0,.85);"
+    )
+    bloques: list[str] = [
+        f"<div style=\"font-family:'Cinzel',serif; font-weight:600; font-size:12.5px; letter-spacing:.06em; color:{accent};\">{_e(resumen.titulo)}</div>"
+    ]
+    if resumen.motivo_fallo:
+        bloques.append(
+            f"<div style=\"margin-top:4px; font-family:'Spline Sans Mono',monospace; font-size:11px; color:#f0b6a8;\">Motivo: {_e(resumen.motivo_fallo)}</div>"
+        )
+    if resumen.detalle:
+        bloques.append(
+            f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:13.5px; color:#dcd4c2; line-height:1.4;\">{_e(resumen.detalle)}</div>"
+        )
+    if resumen.rollback_vetado:
+        bloques.append(
+            "<div style=\"margin-top:6px; padding:6px 8px; border-radius:4px; background:rgba(180,35,35,.22); border:1px solid #ff4d4d66; font-family:'EB Garamond',serif; font-size:12.5px; color:#ffd1c7;\">"
+            "<strong>Rollback automático vetado:</strong> Sky-Claw no tocó tus archivos para evitar pisar una escritura en curso. Restaurá manualmente desde los backups indicados abajo.</div>"
+        )
+    elif resumen.restaurado:
+        bloques.append(
+            "<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:11px; color:#9bbf8e;\">Archivos del perfil restaurados automáticamente al estado previo.</div>"
+        )
+    if resumen.snapshots:
+        items_snap = "".join(f"<li>{_e(orig)} &larr; <code>{_e(snap)}</code></li>" for orig, snap in resumen.snapshots)
+        bloques.append(
+            "<div style=\"margin-top:6px; font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#d8c69a;\">"
+            f'<div>Backups disponibles:</div><ul style="margin:3px 0 0 16px; padding:0;">{items_snap}</ul></div>'
+        )
+    if resumen.masterlist_acciones:
+        resumen_ml = ", ".join(f"{_e(k)}: {_e(v)}" for k, v in resumen.masterlist_acciones)
+        bloques.append(
+            f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#a89c80;\">Masterlist: {resumen_ml}</div>"
+        )
+    for aviso in resumen.masterlist_avisos:
+        bloques.append(
+            f"<div style=\"margin-top:3px; font-family:'EB Garamond',serif; font-size:12px; color:#e0b341;\">Aviso masterlist: {_e(aviso)}</div>"
+        )
+    lineas_log = resumen.log_fatales or resumen.log_errores
+    if lineas_log:
+        items_log = "".join(f"<li>{_e(linea)}</li>" for linea in lineas_log[:3])
+        bloques.append(
+            "<div style=\"margin-top:6px; font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#f0b6a8;\">"
+            f'<div>Log de LOOT:</div><ul style="margin:3px 0 0 16px; padding:0;">{items_log}</ul></div>'
+        )
+    partes_verif: list[str] = []
+    if resumen.verificacion_testigo:
+        partes_verif.append(f"testigo={_e(resumen.verificacion_testigo)}")
+    if resumen.plugins_activos_preservados is not None:
+        estado_act = "sí" if resumen.plugins_activos_preservados else "no"
+        partes_verif.append(f"plugins activos preservados={estado_act}")
+    if partes_verif:
+        bloques.append(
+            f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Verificación: {' · '.join(partes_verif)}</div>"
+        )
+    with ui.element("div").style(wrap):
+        ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>').style("flex:1; min-width:0;")
+        x = ui.element("button").props('aria-label="Cerrar resumen de LOOT"').classes("sc-dismiss")
+        x.on(
+            "click",
+            lambda _=None: (
+                clear_loot_result_owned(get_store(), current_tab_id()),
+                _ritual_loot_result_panel.refresh(),
             ),
         )
         with x:

@@ -169,6 +169,26 @@ class VfsBridgeLaunchError(VfsBrokerError):
     """MO2 rechazó el launch antes de iniciar un worker utilizable."""
 
 
+_MARCA_RECHAZO_BREAKAWAY = "sin permiso de breakaway"
+_PISTA_BREAKAWAY = (
+    " — Remediación: el proceso que lanza MO2 hereda un Job Object que no permite breakaway (pasa al "
+    "correrlo desde el shell de un IDE o de un agente). Cerrá el ModOrganizer.exe que quedó abierto dentro "
+    "de ese Job y volvé a lanzar MO2 (o el arnés que lo lanza) fuera de él, por ejemplo con Start-Process "
+    "desde una consola PowerShell propia o con Win32_Process.Create; ver "
+    "docs/operations/loot_smoke_rig.md (F-02)."
+)
+
+
+def pista_de_lanzamiento(detalle: str) -> str:
+    """Agrega la remediación al rechazo de breakaway del bridge; cualquier otro detalle pasa intacto.
+
+    La pista vive en el host y no en el bundle del bridge, porque la identidad del bundle está anclada.
+    """
+    if _MARCA_RECHAZO_BREAKAWAY in detalle:
+        return detalle + _PISTA_BREAKAWAY
+    return detalle
+
+
 class VfsJobTimeoutError(VfsBrokerError):
     """El worker no reportó resultado antes del timeout del job.
 
@@ -1870,7 +1890,7 @@ class VfsExecutionBroker:
                         or not detail
                     ):
                         raise VfsBrokerError("bridge_error de launch no corresponde a un job pendiente")
-                    future.set_exception(VfsBridgeLaunchError(detail))
+                    future.set_exception(VfsBridgeLaunchError(pista_de_lanzamiento(detail)))
                     if not exit_future.done():
                         exit_future.set_result(None)
                     self._denegar_supervision(job_id)
