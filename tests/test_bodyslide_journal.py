@@ -860,9 +860,24 @@ os._exit(0)
 """
 
 
-def _entorno_hijo() -> dict[str, str]:
+def _entorno_hijo(perfil: pathlib.Path) -> dict[str, str]:
+    """Entorno de un subproceso con su PROPIO perfil de estado durable.
+
+    C-R1-05 — por qué hace falta
+    ----------------------------
+    ``DistributedLockManager.initialize()`` toma ``async_bootstrap_lock``, cuyo
+    directorio sale de ``SystemPaths.runtime_state_dir()`` — derivado de
+    ``Path.home()``, **no** del path de la base. Pasar la ``db`` a ``tmp_path``
+    no redirige el lockfile, y un subproceso no hereda parches en proceso: los
+    hijos de este módulo escribían en el perfil REAL (medido: +1 lockfile por
+    corrida). Se les entrega un ``HOME``/``USERPROFILE`` propio desde el
+    arranque.
+    """
+    perfil.mkdir(parents=True, exist_ok=True)
     entorno = dict(os.environ)
     entorno["PYTHONPATH"] = str(RAIZ)
+    entorno["HOME"] = str(perfil)
+    entorno["USERPROFILE"] = str(perfil)
     return entorno
 
 
@@ -876,7 +891,7 @@ def _crash(tmp_path: pathlib.Path, exe_dir: pathlib.Path, almacen: AlmacenDeJour
         [sys.executable, str(guion), str(exe_dir), str(almacen.directorio), punto, SEMBRADO.hex()],
         capture_output=True,
         timeout=120,
-        env=_entorno_hijo(),
+        env=_entorno_hijo(tmp_path / "perfil_hijo"),
         check=False,
     )
     assert completado.returncode == 77, completado.stderr.decode(errors="replace")
@@ -973,7 +988,7 @@ def test_dos_procesos_compiten_por_iniciar_y_gana_uno(
     procesos = [
         subprocess.Popen(  # noqa: S603 - argv fijo, sin shell
             [sys.executable, str(guion), str(exe_dir), str(almacen.directorio), str(salida), str(arranque)],
-            env=_entorno_hijo(),
+            env=_entorno_hijo(tmp_path / "perfil_hijo"),
         )
         for salida in salidas
     ]
@@ -1092,7 +1107,7 @@ def test_dos_procesos_recuperan_a_la_vez_sin_doble_escritura(
                 str(go),
                 str(db),
             ],
-            env=_entorno_hijo(),
+            env=_entorno_hijo(tmp_path / "perfil_hijo"),
             stderr=subprocess.PIPE,
         )
         for salida, listo in zip(salidas, listos, strict=True)
