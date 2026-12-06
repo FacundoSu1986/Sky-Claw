@@ -69,7 +69,12 @@ from sky_claw.local.loot.masterlist_provision import (
     LootMasterlistError,
     MasterlistFetcher,
     MasterlistProvisionReport,
+    masterlist_path,
     provision_masterlist,
+)
+from sky_claw.local.loot.masterlist_telemetry import (
+    TelemetriaMasterlist,
+    analizar_telemetria_masterlist,
 )
 from sky_claw.local.loot.outcome import (
     ActivePluginsState,
@@ -1021,6 +1026,7 @@ class LootSortingService:
         inicio_corrida: float | None = None
         hallazgos_log: LootLogFindings | None = None
         informe_masterlist: MasterlistProvisionReport | None = None
+        activos_despues: ActivePluginsState | None = None
 
         # Referencia al lock fuera del with: rolled_back se deriva del resultado
         # REAL del rollback (tx.rollback_completed) — un restore fallido en la
@@ -1369,6 +1375,22 @@ class LootSortingService:
                 "acciones": dict(informe_masterlist.acciones),
                 "avisos": list(informe_masterlist.avisos),
             }
+        if success and loot_data_path is not None and activos_despues:
+            try:
+                game_folder = to_loot_cli_game_id(_juego_del_runner(runner))
+            except LOOTGameIdError:
+                game_folder = "Skyrim Special Edition"
+            ml_yaml = masterlist_path(loot_data_path, game_folder=game_folder)
+            if informe_masterlist is not None or ml_yaml.is_file():
+                plugins_activos = sorted({p for _ruta, activos in activos_despues for p in activos})
+                telemetria = await self._analizar_telemetria_masterlist(
+                    masterlist_yaml=ml_yaml,
+                    plugins_activos=plugins_activos,
+                    game_data_dir=game_data_dir,
+                    params=params,
+                )
+                if telemetria is not None:
+                    response["masterlist_telemetria"] = telemetria.to_dict()
         _aplicar_recuperacion(response, recuperacion)
         # Superficie de los warnings del preflight (T-30·3): un preflight no-verde
         # que NO bloquea (amarillo, p.ej. overwrite sucio) igual debe llegar al
@@ -1555,6 +1577,49 @@ class LootSortingService:
                     f"Masterlist de LOOT no disponible: {exc}. LOOT no se ejecutó.",
                 ),
             ) from exc
+
+    async def _analizar_telemetria_masterlist(
+        self,
+        *,
+        masterlist_yaml: pathlib.Path,
+        plugins_activos: list[str],
+        game_data_dir: pathlib.Path | None,
+        params: LootExecutionParams | None,
+    ) -> TelemetriaMasterlist | None:
+        """Extrae telemetría dirty/ITM/UDR y Bash Tags fuera del lock (fail-open)."""
+        mo2_data_root: pathlib.Path | None = None
+        mods_dir: pathlib.Path | None = None
+        profile: str | None = None
+        if params is not None and isinstance(getattr(params, "profile_name", None), str):
+            profile = params.profile_name
+        if self._path_resolver is not None:
+            raw_data = self._path_resolver.get_mo2_instance_data_root()
+            if isinstance(raw_data, pathlib.Path):
+                mo2_data_root = raw_data
+            get_mods = getattr(self._path_resolver, "get_mo2_mods_dir", None)
+            if callable(get_mods):
+                raw_mods = get_mods()
+                if isinstance(raw_mods, pathlib.Path):
+                    mods_dir = raw_mods
+            if not profile:
+                raw_prof = self._path_resolver.get_active_profile()
+                if isinstance(raw_prof, str) and raw_prof:
+                    profile = raw_prof
+        if mo2_data_root is None and isinstance(self._mo2_root, pathlib.Path):
+            mo2_data_root = self._mo2_root
+        try:
+            return await asyncio.to_thread(
+                analizar_telemetria_masterlist,
+                masterlist_yaml=masterlist_yaml,
+                plugins_activos=plugins_activos,
+                game_data_dir=game_data_dir,
+                mo2_data_root=mo2_data_root,
+                mods_dir=mods_dir,
+                profile=profile,
+            )
+        except Exception as exc:  # noqa: BLE001 — telemetría informativa: nunca debe romper un sort exitoso
+            logger.warning("Fallo inesperado al calcular telemetría del masterlist: %s", exc)
+            return None
 
     async def _cerrar_journal_tras_fallo(
         self,

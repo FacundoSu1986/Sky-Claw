@@ -1251,6 +1251,33 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:3px; font-family:'EB Garamond',serif; font-size:12px; color:#e0b341;\">Aviso masterlist: {_e(aviso)}</div>"
         )
+    if resumen.plugins_sucios:
+        items_sucios = "".join(
+            f"<li>{_e(plug)} (ITM {itm}, UDR {udr}, NAV {nav})</li>"
+            for plug, itm, udr, nav, _util in resumen.plugins_sucios[:5]
+        )
+        extra_sucios = f"<li>… y {len(resumen.plugins_sucios) - 5} más</li>" if len(resumen.plugins_sucios) > 5 else ""
+        bloques.append(
+            "<div style=\"margin-top:6px; font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#e0b341;\">"
+            f"<div>Plugins sucios confirmados ({len(resumen.plugins_sucios)}, limpiar con SSEEdit):</div>"
+            f'<ul style="margin:3px 0 0 16px; padding:0;">{items_sucios}{extra_sucios}</ul></div>'
+        )
+    if resumen.bash_tags_plugins:
+        items_tags = "".join(
+            f"<li>{_e(plug)}: {_e(', '.join(tags))}</li>" for plug, tags in resumen.bash_tags_plugins[:5]
+        )
+        extra_tags = (
+            f"<li>… y {len(resumen.bash_tags_plugins) - 5} más</li>" if len(resumen.bash_tags_plugins) > 5 else ""
+        )
+        bloques.append(
+            "<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#b8ad94;\">"
+            f"<div>Bash Tags recomendados ({len(resumen.bash_tags_plugins)}):</div>"
+            f'<ul style="margin:3px 0 0 16px; padding:0;">{items_tags}{extra_tags}</ul></div>'
+        )
+    for aviso_tel in resumen.telemetria_avisos:
+        bloques.append(
+            f"<div style=\"margin-top:3px; font-family:'EB Garamond',serif; font-size:12px; color:#e0b341;\">Aviso telemetría: {_e(aviso_tel)}</div>"
+        )
     lineas_log = resumen.log_fatales or resumen.log_errores
     if lineas_log:
         items_log = "".join(f"<li>{_e(linea)}</li>" for linea in lineas_log[:3])

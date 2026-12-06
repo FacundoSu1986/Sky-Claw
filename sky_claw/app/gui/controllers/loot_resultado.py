@@ -37,6 +37,7 @@ CLAVES_ESTRUCTURADAS_LOOT: frozenset[str] = frozenset(
         "loot_log",
         "verification",
         "masterlist",
+        "masterlist_telemetria",
     }
 )
 
@@ -79,6 +80,9 @@ class ResumenResultadoLoot:
     verificacion_testigo: str | None
     load_order_reescrito: bool | None
     plugins_activos_preservados: bool | None
+    plugins_sucios: tuple[tuple[str, int, int, int, str], ...] = ()
+    bash_tags_plugins: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    telemetria_avisos: tuple[str, ...] = ()
 
 
 def _extraer_snapshots(raw: object) -> tuple[tuple[str, str], ...]:
@@ -142,6 +146,61 @@ def _extraer_verificacion(raw: object) -> tuple[str | None, bool | None, bool | 
     return testigo, reescrito, preservados
 
 
+def _entero_seguro(valor: object) -> int:
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        return 0
+    return valor
+
+
+def _extraer_masterlist_telemetria(
+    raw: object,
+) -> tuple[
+    tuple[tuple[str, int, int, int, str], ...],
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[str, ...],
+]:
+    if not isinstance(raw, Mapping):
+        return (), (), ()
+    sucios: list[tuple[str, int, int, int, str]] = []
+    sucios_raw = raw.get("sucios")
+    if isinstance(sucios_raw, list):
+        for item in sucios_raw:
+            if not isinstance(item, Mapping):
+                continue
+            plugin = item.get("plugin")
+            if not isinstance(plugin, str) or not plugin.strip():
+                continue
+            util_raw = item.get("util")
+            util = util_raw.strip() if isinstance(util_raw, str) else ""
+            sucios.append(
+                (
+                    plugin.strip(),
+                    _entero_seguro(item.get("itm")),
+                    _entero_seguro(item.get("udr")),
+                    _entero_seguro(item.get("nav")),
+                    util,
+                )
+            )
+    tags_plugins: list[tuple[str, tuple[str, ...]]] = []
+    tags_raw = raw.get("bash_tags")
+    if isinstance(tags_raw, list):
+        for item in tags_raw:
+            if not isinstance(item, Mapping):
+                continue
+            plugin = item.get("plugin")
+            etiquetas = item.get("tags")
+            if not isinstance(plugin, str) or not plugin.strip() or not isinstance(etiquetas, list):
+                continue
+            limpias = tuple(t.strip() for t in etiquetas if isinstance(t, str) and t.strip())
+            if limpias:
+                tags_plugins.append((plugin.strip(), limpias))
+    avisos_raw = raw.get("avisos")
+    avisos = (
+        tuple(a.strip() for a in avisos_raw if isinstance(a, str) and a.strip()) if isinstance(avisos_raw, list) else ()
+    )
+    return tuple(sucios), tuple(tags_plugins), avisos
+
+
 def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
     """Convierte el dict devuelto por ``LootSortingService`` en :class:`ResumenResultadoLoot`.
 
@@ -169,15 +228,18 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
     restaurado = bool(resultado.get("rolled_back", False)) and not rollback_vetado
     snapshots = _extraer_snapshots(resultado.get("snapshots"))
     acciones_ml, avisos_ml = _extraer_masterlist(resultado.get("masterlist"))
+    plugins_sucios, bash_tags_plugins, avisos_telemetria = _extraer_masterlist_telemetria(
+        resultado.get("masterlist_telemetria")
+    )
     fatales, errores = _extraer_loot_log(resultado.get("loot_log"))
     testigo, reescrito, preservados = _extraer_verificacion(resultado.get("verification"))
 
     if rollback_vetado:
         tono: TonoResumenLoot = "critical"
     elif outcome in ("changed", "no_change") and resultado.get("success", False) is True:
-        # Fail-closed (P2-1): sin ``success=True`` explícito nunca es verde; con avisos o errores
-        # en el log de LOOT se degrada a ``warning`` para no pintar una salida parcial como éxito limpio.
-        tono = "warning" if (avisos_ml or fatales or errores) else "positive"
+        # Fail-closed (P2-1): sin ``success=True`` explícito nunca es verde; con avisos,
+        # errores en el log de LOOT o plugins sucios confirmados se degrada a ``warning``.
+        tono = "warning" if (avisos_ml or avisos_telemetria or plugins_sucios or fatales or errores) else "positive"
     else:
         tono = "negative"
 
@@ -198,6 +260,9 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
         verificacion_testigo=testigo,
         load_order_reescrito=reescrito,
         plugins_activos_preservados=preservados,
+        plugins_sucios=plugins_sucios,
+        bash_tags_plugins=bash_tags_plugins,
+        telemetria_avisos=avisos_telemetria,
     )
 
 
