@@ -346,7 +346,7 @@ def test_conflicto_entre_grupos_antes_de_copiar(rig: _Rig, grafia: str) -> None:
     manifiesto = rig.poblar({"Armadura": {ARMADURA: b"cuirass"}})
     _escribir(rig.staging / grafia, b"choque")
 
-    with pytest.raises(ConflictoEntreGruposError, match="Armadura"):
+    with pytest.raises(ConflictoEntreGruposError, match="Armadura") as exc:
         armar_mod_nuevo(
             mod_vigente=rig.mod,
             manifiesto=manifiesto,
@@ -357,6 +357,10 @@ def test_conflicto_entre_grupos_antes_de_copiar(rig: _Rig, grafia: str) -> None:
         )
 
     assert not rig.destino.exists()
+    # PR 3c: los choques viajan estructurados (ruta producida, grupo dueño) para que el servicio
+    # agregue qué outfits chocan; el texto ya no promete resolverlo en PR 3.
+    assert exc.value.choques == ((grafia, "Armadura"),)
+    assert "PR 3" not in str(exc.value)
 
 
 def test_obligatorio_que_no_se_produjo_falla(rig: _Rig) -> None:

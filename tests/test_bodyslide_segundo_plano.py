@@ -622,3 +622,106 @@ def test_todo_constructor_productivo_del_servicio_recibe_el_destino() -> None:
             clave = archivo.relative_to(raiz).as_posix()
             sitios[clave] = any(k.arg == "publicacion" for k in llamada.keywords)
     assert sitios == {"sky_claw/app/agent/tools/system_tools.py": True}
+
+
+# ---------------------------------------------------------------------------
+# PR 3c (D-F): el veredicto del contrato viaja en ``estado_contrato``, separado del ciclo de vida
+# ---------------------------------------------------------------------------
+#
+# Propiedad: *todo resultado terminado lleva ``estado_contrato``*, también los que el gestor arma
+# por su cuenta (respuesta ilegible, respuesta que no es un objeto, excepción). ``estado`` sigue
+# siendo el ciclo de vida del trabajo y no cambia.
+
+
+@pytest.mark.parametrize(
+    ("respuesta", "esperado"),
+    [
+        (json.dumps({"success": True, "message": "", "estado_contrato": "PUBLISHED"}), "PUBLISHED"),
+        ("no es json", "RESULT_WITHOUT_STATE"),
+        (json.dumps(["no", "es", "un", "objeto"]), "RESULT_WITHOUT_STATE"),
+        (RuntimeError("boom"), "EXECUTION_ERROR"),
+    ],
+    ids=["del-servicio", "ilegible", "no-objeto", "excepcion"],
+)
+async def test_todo_resultado_terminado_lleva_estado_contrato(respuesta: object, esperado: str) -> None:
+    from sky_claw.local.tools.bodyslide_service import EstadoBodySlide
+
+    # Arrange
+    async def _ejecutar() -> str:
+        if isinstance(respuesta, Exception):
+            raise respuesta
+        assert isinstance(respuesta, str)
+        return respuesta
+
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    # Act
+    gestor.iniciar(_ejecutar, parametros={"group": "CBBE"})
+    await _terminar(gestor)
+    resumen = json.loads(await bodyslide_status(gestor))["trabajo"]
+    # Assert: el veredicto es del vocabulario del servicio y no reemplaza al ciclo de vida.
+    assert resumen["resultado"]["estado_contrato"] == esperado
+    assert esperado in {e.value for e in EstadoBodySlide}
+    assert resumen["estado"] in {"exitoso", "fallido"}
+
+
+@pytest.mark.parametrize(
+    "relleno",
+    ['"', "\\", "\x01", "ñ", "😀", "\ufdfa", "\u01d5<|\u031b"],
+    ids=["comilla", "barra", "control", "no-ascii", "astral", "nfkc-expande", "no-idempotente"],
+)
+async def test_bodyslide_status_con_conflicto_cabe_en_el_router_con_estado_contrato(relleno: str) -> None:
+    """Review CodeRabbit #1101: el presupuesto se mide sobre el JSON FINAL, con escapes y las dos copias.
+
+    Propiedad: *un ``CONFLICT_BETWEEN_GROUPS`` con outfits de nombre hostil llega entero al agente*: el
+    ``bodyslide_status`` completo cabe en ``MAX_TOOL_RESULT_CHARS``, es JSON válido y trae el veredicto.
+    """
+    from types import SimpleNamespace
+
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+    from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
+    from sky_claw.local.tools import bodyslide_service
+    from sky_claw.local.tools.bodyslide_service import EstadoBodySlide
+
+    # Arrange: diez choques, cada outfit con un nombre de 1400 caracteres que el JSON tiene que escapar.
+    rutas = [f"meshes/a{i}.nif" for i in range(10)]
+    autores = {r.lower(): (relleno * 1400,) for r in rutas}
+    catalogo = SimpleNamespace(salidas_de_grupo=lambda _g: SimpleNamespace(autores=autores))
+    base = "el grupo 'CBBE' produce archivos de otro grupo: " + "; ".join(f"'{r}' ya es del grupo 'UNP'" for r in rutas)
+    # El texto que el servicio entrega a _fallo tal cual: ya saneado y acotado (ver el test de integración).
+    detalle = bodyslide_service._detalle_del_conflicto(base, tuple((r, "UNP") for r in rutas), catalogo, "CBBE")
+    resultado = bodyslide_service._fallo(EstadoBodySlide.CONFLICT_BETWEEN_GROUPS, detalle)
+
+    async def _ejecutar() -> str:
+        with patch.object(bodyslide_service.BodySlidePipelineService, "ejecutar", AsyncMock(return_value=resultado)):
+            return await run_bodyslide_batch(MagicMock())
+
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    parametros = {"group": "CBBE", "output_path": "C:/Juegos/Skyrim/Data", "preset": "p" * 128}
+    # Act
+    gestor.iniciar(_ejecutar, parametros=parametros)
+    await _terminar(gestor)
+    respuesta = await bodyslide_status(gestor)
+    # Assert
+    assert len(respuesta) <= MAX_TOOL_RESULT_CHARS
+    trabajo = json.loads(respuesta)["trabajo"]
+    assert trabajo["resultado"]["estado_contrato"] == "CONFLICT_BETWEEN_GROUPS"
+    assert trabajo["resultado"]["success"] is False
+
+
+@pytest.mark.parametrize("crudo", [None, "no es json", json.dumps([1])], ids=["excepcion", "ilegible", "no-objeto"])
+async def test_el_veredicto_va_primero_en_todo_resultado_que_arma_el_gestor(crudo: str | None) -> None:
+    """Un corte del router por el final nunca se lleva ``estado_contrato``: es la primera clave."""
+
+    # Arrange
+    async def _ejecutar() -> str:
+        if crudo is None:
+            raise RuntimeError("x" * 10_000)
+        return crudo
+
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    # Act
+    gestor.iniciar(_ejecutar, parametros={"group": "CBBE"})
+    await _terminar(gestor)
+    resultado = json.loads(await bodyslide_status(gestor))["trabajo"]["resultado"]
+    # Assert
+    assert next(iter(resultado)) == "estado_contrato"
