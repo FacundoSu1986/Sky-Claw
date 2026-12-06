@@ -80,6 +80,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     _hitl_modal_panel,
     _parallax_diagnostico_panel,
     _ritual_feedback_panel,
+    _ritual_loot_result_panel,
     _ritual_preflight_panel,
     _rituales,
     current_tab_id,
@@ -1253,6 +1254,8 @@ def setup_app() -> None:
     # T-16b: el semáforo de preflight que el dispatch adjunta se surface en su
     # propio @ui.refreshable, sin resetear el chat (mismo patrón que el toast).
     store.subscribe(STORE_KEY_RITUAL_PREFLIGHT, _ritual_preflight_panel.refresh)
+    # H-02: resumen estructurado del último sort de LOOT para esta pestaña.
+    store.subscribe(STORE_KEY_RITUAL_LAST_RESULT, _ritual_loot_result_panel.refresh)
     # NP-A0i: el diagnóstico de parallax también va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_DIAGNOSTICO_PARALLAX, _parallax_diagnostico_panel.refresh)
 

@@ -1,0 +1,120 @@
+[17:46:04 INF] [T9]  OS Platform: Windows
+[17:46:04 INF] [T10]  RID:         win-x64
+[17:46:04 INF] [T10]  Base Path:   <RIG>\tools\dotnet10\sdk\10.0.404\
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] Cargas de trabajo de .NET instaladas:
+[17:46:04 INF] [T10] No hay cargas de trabajo instaladas para mostrar.
+[17:46:04 INF] [T10] Configurado para usar workload sets al instalar nuevos manifiestos.
+[17:46:04 INF] [T10] No hay conjuntos de cargas de trabajo instalados. Ejecute "dotnet workload restore" para instalar un conjunto de carga de trabajo.
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] Host:
+[17:46:04 INF] [T10]   Version:      10.0.15
+[17:46:04 INF] [T10]   Architecture: x64
+[17:46:04 INF] [T10]   Commit:       8e0f8ed231
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] .NET SDKs installed:
+[17:46:04 INF] [T10]   10.0.404 [<RIG>\tools\dotnet10\sdk]
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] .NET runtimes installed:
+[17:46:04 INF] [T10]   Microsoft.AspNetCore.App 10.0.15 [<RIG>\tools\dotnet10\shared\Microsoft.AspNetCore.App]
+[17:46:04 INF] [T10]   Microsoft.NETCore.App 8.0.34 [<RIG>\tools\dotnet10\shared\Microsoft.NETCore.App]
+[17:46:04 INF] [T10]   Microsoft.NETCore.App 9.0.23 [<RIG>\tools\dotnet10\shared\Microsoft.NETCore.App]
+[17:46:04 INF] [T10]   Microsoft.NETCore.App 10.0.15 [<RIG>\tools\dotnet10\shared\Microsoft.NETCore.App]
+[17:46:04 INF] [T10]   Microsoft.WindowsDesktop.App 10.0.15 [<RIG>\tools\dotnet10\shared\Microsoft.WindowsDesktop.App]
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] Other architectures found:
+[17:46:04 INF] [T10]   None
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] Environment variables:
+[17:46:04 INF] [T10]   DOTNET_CLI_TELEMETRY_OPTOUT              [1]
+[17:46:04 INF] [T10]   DOTNET_NOLOGO                            [1]
+[17:46:04 INF] [T10]   DOTNET_ROOT                              [<RIG>\tools\dotnet10]
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] global.json file:
+[17:46:04 INF] [T10]   Not found
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] Learn more:
+[17:46:04 INF] [T10]   https://aka.ms/dotnet/info
+[17:46:04 INF] [T10] 
+[17:46:04 INF] [T10] Download .NET:
+[17:46:04 INF] [T10]   https://aka.ms/dotnet/download
+[17:46:04 INF] [T7] Groups to run:
+[17:46:04 INF] [T7] [CLI] RigPatcher => <RIG>\work\s3patcher\bin\Release\net9.0\RigPatcher.exe
+[17:46:04 INF] [T7] ================= Starting Pipeline Run =================
+[17:46:04 INF] [T7]   Rig
+[17:46:04 INF] [T7]     RigPatcher
+[17:46:04 INF] [T7] Raw Load Order from <RIG>\mo2\profiles\SynthesisS3A\plugins.txt:
+[17:46:04 INF] [T7] Load Order:
+[17:46:04 INF] [T7]  [  0] [X] Skyrim.esm
+[17:46:04 INF] [T7]  [  1] [X] Update.esm
+[17:46:04 INF] [T7]  [  2] [X] Dawnguard.esm
+[17:46:04 INF] [T7]  [  3] [X] HearthFires.esm
+[17:46:04 INF] [T7]  [  4] [X] Dragonborn.esm
+[17:46:04 INF] [T7]  [  5] [X] Synthetic001.esm
+[17:46:04 INF] [T7]  [  6] [X] Synthetic002.esm
+[17:46:04 INF] [T7]  [  7] [X] Synthetic003.esm
+[17:46:04 INF] [T7]  [  8] [X] Synthetic004.esm
+[17:46:04 INF] [T7]  [  9] [X] Synthetic005.esm
+[17:46:04 INF] [T7]  [ 10] [X] Synthetic006.esm
+[17:46:04 INF] [T7]  [ 11] [X] Synthetic007.esm
+[17:46:04 INF] [T7]  [ 12] [X] Synthetic008.esm
+[17:46:04 INF] [T7]  [ 13] [X] Synthetic009.esm
+[17:46:04 INF] [T7]  [ 14] [X] Synthetic010.esm
+[17:46:04 INF] [T7]  [ 15] [X] Synthetic011.esm
+[17:46:04 INF] [T7]  [ 16] [X] Synthetic012.esm
+[17:46:04 INF] [T7]  [ 17] [X] Synthetic013.esm
+[17:46:04 INF] [T7]  [ 18] [X] Synthetic014.esm
+[17:46:04 INF] [T7]  [ 19] [X] Synthetic015.esm
+[17:46:04 INF] [T7] Remaining load order after the patch was trimmed
+[17:46:04 INF] [T7] ================= Starting Group Run: Rig =================
+[17:46:04 INF] [T8] Creating seed mod at <RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Seed Mod\Rig.esp
+[17:46:04 INF] [T11] Load Order:
+[17:46:04 INF] [T11]  [  0] [X] Skyrim.esm
+[17:46:04 INF] [T11]  [  1] [X] Update.esm
+[17:46:04 INF] [T11]  [  2] [X] Dawnguard.esm
+[17:46:04 INF] [T11]  [  3] [X] HearthFires.esm
+[17:46:04 INF] [T11]  [  4] [X] Dragonborn.esm
+[17:46:04 INF] [T11]  [  5] [X] Synthetic001.esm
+[17:46:04 INF] [T11]  [  6] [X] Synthetic002.esm
+[17:46:04 INF] [T11]  [  7] [X] Synthetic003.esm
+[17:46:04 INF] [T11]  [  8] [X] Synthetic004.esm
+[17:46:04 INF] [T11]  [  9] [X] Synthetic005.esm
+[17:46:04 INF] [T11]  [ 10] [X] Synthetic006.esm
+[17:46:04 INF] [T11]  [ 11] [X] Synthetic007.esm
+[17:46:04 INF] [T11]  [ 12] [X] Synthetic008.esm
+[17:46:04 INF] [T11]  [ 13] [X] Synthetic009.esm
+[17:46:04 INF] [T11]  [ 14] [X] Synthetic010.esm
+[17:46:04 INF] [T11]  [ 15] [X] Synthetic011.esm
+[17:46:04 INF] [T11]  [ 16] [X] Synthetic012.esm
+[17:46:04 INF] [T11]  [ 17] [X] Synthetic013.esm
+[17:46:04 INF] [T11]  [ 18] [X] Synthetic014.esm
+[17:46:04 INF] [T11]  [ 19] [X] Synthetic015.esm
+[17:46:04 INF] [T11] Remaining load order after the patch was trimmed
+[17:46:06 INF] [T8] ================= Starting Patcher RigPatcher Run =================
+[17:46:06 INF] [T8] run-patcher --DataFolderPath <RIG>\work\s3a\data --FormIDRangeMode Auto --GameRelease SkyrimSE --ModKey Rig.esp --LoadOrderFilePath <RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\Plugins.txt --LoadOrderIncludesCreationClub --OutputPath "<RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\1 - RigPatcher\Rig.esp" --PatcherName RigPatcher --PersistencePath <RIG>\work\s3a\persistencia --SourcePath "<RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Seed Mod\Rig.esp" --SplitIfMaxMastersExceeded --TargetLanguage English
+[RigPatcher] Starting run.
+[17:46:06 INF] [T8] MO2 not detected: No USVFS DLLs found
+[17:46:06 INF] [T8] (<RIG>\work\s3patcher\bin\Release\net9.0): <RIG>\work\s3patcher\bin\Release\net9.0\RigPatcher.exe run-patcher --DataFolderPath <RIG>\work\s3a\data --ExtraDataFolder <RIG_ROOT>\Data\Rig\RigPatcher --FormIDRangeMode Auto --GameRelease SkyrimSE --ModKey Rig.esp --LoadOrderFilePath <RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\Plugins.txt --LoadOrderIncludesCreationClub --OutputPath "<RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\1 - RigPatcher\Rig.esp" --PatcherName RigPatcher --PersistencePath <RIG>\work\s3a\persistencia --SourcePath "<RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Seed Mod\Rig.esp" --SplitIfMaxMastersExceeded
+[17:46:06 INF] [T16] Mutagen version: 0.54.4
+[17:46:06 INF] [T16] Mutagen sha: 
+[17:46:06 INF] [T16] Synthesis version: 0.36.6
+[17:46:06 INF] [T16] Synthesis sha: 
+[17:46:06 INF] [T16] Newtonsoft version: 13.0.4
+[17:46:06 INF] [T16] run-patcher --DataFolderPath <RIG>\work\s3a\data --ExtraDataFolder <RIG_ROOT>\Data\Rig\RigPatcher --FormIDRangeMode Auto --GameRelease SkyrimSE --ModKey Rig.esp --LoadOrderFilePath <RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\Plugins.txt --LoadOrderIncludesCreationClub --OutputPath "<RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\1 - RigPatcher\Rig.esp" --PatcherName RigPatcher --PersistencePath <RIG>\work\s3a\persistencia --SourcePath "<RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Seed Mod\Rig.esp" --SplitIfMaxMastersExceeded
+[17:46:06 INF] [T16] Prepping state.
+[17:46:06 INF] [T16] Language: English
+[17:46:07 INF] [T8] Using TextFileSharedFormKeyAllocator allocator
+[17:46:07 INF] [T8] Can use localization: True
+[17:46:07 INF] [T8] Localized: False
+[17:46:07 INF] [T8] Running patch.
+[17:46:07 INF] [T8] RIGPATCHER_MASTERS=15
+[17:46:07 INF] [T8] Finished patch.
+[17:46:07 INF] [T8] Writing to output: <RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Rig\1 - RigPatcher\Rig.esp
+[RigPatcher] Run successful.
+Files to export:
+   Rig.esp
+Exported patch to workspace: <RIG>\work\tmp\Synthesis\rig-s3a\Workspace\Output
+Exported patch to final destination: <RIG>\mo2\mods\Sky-Claw Synthesis Output
+
+STDERR
+

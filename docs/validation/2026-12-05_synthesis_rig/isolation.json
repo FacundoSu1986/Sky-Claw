@@ -1,0 +1,77 @@
+{
+  "fecha": "2026-12-05",
+  "regla_7_skyclaw_isolated": {
+    "variable": "SKYCLAW_ISOLATED=1",
+    "alcance": "todo proceso de Sky-Claw del rig: arnés Python, SkyClawApp.exe congelado y workers",
+    "verificado_en": ["arnés (import de sky_claw desde el worktree)", "SkyClawApp.exe --help (smoke)", "worker lanzado por MO2 (payload con --vfs-worker)"]
+  },
+  "perfil_aislado": {
+    "home": "<RIG>/home",
+    "userprofile": "<RIG>/home",
+    "localappdata": "<RIG>/home/AppData/Local",
+    "appdata": "<RIG>/home/AppData/Roaming",
+    "temp": "<RIG>/work/tmp",
+    "config": "<RIG>/home/.sky_claw/config.toml",
+    "config_claves": {
+      "mo2_root": "<RIG>/mo2",
+      "skyrim_path": "<RIG>/game",
+      "synthesis_backend": "brokered",
+      "synthesis_dotnet_path": "<RIG>/tools/dotnet10/dotnet.exe",
+      "synthesis_git_path": "C:/Program Files/Git/cmd/git.exe",
+      "synthesis_exe": "<RIG>/tools/Synthesis/Synthesis.Bethesda.CLI.exe",
+      "first_run": false
+    }
+  },
+  "keyring_y_tokens": {
+    "keyring_del_operador": "no usado; bajo SKYCLAW_ISOLATED el backend de keyring falla cerrado",
+    "tokens": "ninguno; no se configuró Telegram ni Nexus",
+    "email_privado": "no incluido"
+  },
+  "mo2": {
+    "instancia_global_del_operador": "no usada; se trabajó sobre una copia portable (<RIG>/mo2) con portable.txt",
+    "perfil": "SynthesisRig (descartable)",
+    "operador_abrio_mo2": true,
+    "mo2_cerrado_por_operador_al_final": true,
+    "plugin_ajeno_mo2aibridge": "eliminado de la copia portable del rig (interceptaba el lanzamiento del worker); nunca se tocó la instancia global"
+  },
+  "bridge": {
+    "instalado_con": "<RIG>/exe/SkyClawApp.exe --mode install-vfs-bridge --mo2-root <RIG>/mo2",
+    "bundle_digest": "24a1869e4e6213d799e940934dab0900fac2fc0de30babdceb28517749d256b0",
+    "worker_executable": "<RIG>/exe/SkyClawApp.exe",
+    "worker_prefix": ["--vfs-worker"],
+    "descriptor_path": "<HOME>/.sky_claw/vfs_bridge/mo2-71c5f0019c6bfccb/mo2-71c5f0019c6bfccb.json",
+    "nota": "El instalador falló primero por las etiquetas de integridad heredadas del volumen G: (su hardening owner-only las rechaza). Se quitaron las etiquetas del árbol del rig (no es código) y el instalador terminó rc=0; el bundle es el del producto y el digest coincide."
+  },
+  "procesos_del_rig": {
+    "arbol": "ModOrganizer.exe (abierto por el operador desde el Explorador) → SkyClawApp.exe (bootloader onefile) → SkyClawApp.exe (hijo onefile) → SkyClawApp.exe (worker --vfs-worker) → Synthesis.Bethesda.CLI.exe → SkyClawSynthesisShim.exe → patchers",
+    "dotnet_root_del_worker": "<RIG>/tools/Synthesis/dotnet10",
+    "shims": "<RIG>/mo2/shims-c4 (bajo raíz autorizada del worker)"
+  },
+  "arnes_local": {
+    "commiteado": false,
+    "ubicacion": "<RIG>/harness",
+    "archivos_sha256": {
+      "fase2.py": "156505c1c0116b314e6415e865e2a8d8b010d2feae475c37393e54a7de71627a",
+      "rig.py": "c0a19091cfab166e62ac54cf9f3acf0118f99620acbec7f9ac3221fb05b1296d",
+      "s3_runner.py": "ebcee967021a50237958f95a9779a92824305d222d0066138ca075bc76f8c3e2",
+      "s3_utils.py": "ce83ca753bac43d614a2882c93ac6e6af117a2873a6f06ad356b246b17228e15",
+      "install_cli.py": "316f7d36075296e31d13cd139dc1dcb859535c355020330fe8cc6af9deb84f42",
+      "c7.py": "96d65a7f4837aeafcfbf59aa8e8cfac13e3a1023a7a3c14ac5b16b237c6dc38a",
+      "build_evidence.py": "620c9cd6bbc3ef64eb2f4d2f96c0a5b66fd122d038d918b64b152426549a27c9"
+    },
+    "punto_de_inyeccion_del_hold": "sky_claw/local/mo2/brokered_synthesis.py:48 — se asigna True SÓLO en memoria del proceso del arnés (fase2.py, levantar_hold()) y se restaura a False en finally; el archivo del worktree queda en False y git status limpio",
+    "desvios_declarados": [
+      "SynthesisConfig del runner brokered se inyecta desde el arnés con dotnet_root=<RIG>/tools/Synthesis/dotnet10, temp_dir=<RIG>/mo2/synthesis-tmp, working_dir=<RIG>/mo2/synthesis-work y extra_data_folder=<RIG>/mo2/synthesis-work/Data. El servicio productivo no propaga synthesis_dotnet_path al runner (hallazgo F2).",
+      "PreparadorFase1 se construye con raiz_shims=<RIG>/mo2/shims-c4; el cableado productivo usa el temporal del sistema, que también está en las raíces del worker, pero este rig evita C:.",
+      "Para el split de S3 se usó un patcher local no commiteado (RigPatcher) con Mutagen.Bethesda 0.54.4 y Mutagen.Bethesda.Synthesis 0.36.6; su código está en s-d/patcher/.",
+      "Se instaló .NET Core 3.1.32 en <RIG>/tools/dotnet10 y <RIG>/tools/Synthesis/dotnet10 porque el patcher WDD tag 1.2 apunta a netcoreapp3.1; no estaba en la máquina.",
+      "Se quitaron etiquetas de integridad (Low/Medium) del árbol del rig para que el instalador del bridge y los hijos USVFS de baja integridad pudieran escribir en el temporal; es una propiedad del volumen G: copiado, no del producto.",
+      "MO2 nunca se lanzó desde el arnés: lo abrió y cerró el operador desde el Explorador, como exige la regla 2."
+    ]
+  },
+  "redaccion": {
+    "usuario_windows": "C:\\Users\\<usuario>\\",
+    "host": "<host>",
+    "secretos": "no hay tokens; el descriptor del bridge no se copia al paquete"
+  }
+}

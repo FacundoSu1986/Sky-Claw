@@ -1,0 +1,23 @@
+{
+  "caso": "C5",
+  "veredicto": "PASS",
+  "shims_antes": [],
+  "shims_despues": [],
+  "tx": [
+    {
+      "id": 2,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:42:53",
+      "rolled_back_at": null
+    },
+    {
+      "id": 1,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:42:06",
+      "rolled_back_at": null
+    }
+  ],
+  "nota": "El servicio liberó la carpeta de shims en el camino feliz; no quedó ninguna."
+}

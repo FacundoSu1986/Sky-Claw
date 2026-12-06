@@ -1,0 +1,76 @@
+{
+  "fecha": "2026-12-05",
+  "zona": "America/Montevideo",
+  "windows": {
+    "caption": "Microsoft Windows 10 Pro",
+    "version": "10.0.19045",
+    "build": "19045",
+    "arquitectura": "64 bits",
+    "cpu_logicos": 12,
+    "ram_gb": 31.1
+  },
+  "repo": {
+    "origin_main_al_iniciar": "692b257e486f1648af05e4b46a18b843f9f9ed63",
+    "sha_usado": "5b9a10667ad33f6def5d375a61a988c00e0da177",
+    "sha_usado_es_ancestro_de_origin_main": true,
+    "diferencia_synthesis_vs_origin_main": "vacía en sky_claw/app/agent/tools/synthesis_tools.py, sky_claw/local/tools/synthesis_*, sky_claw/local/mo2/brokered_synthesis.py, docs/adr/0019-synthesis-two-phase-usvfs.md y docs/pending_ooda_status.md",
+    "commits_extra_origin_main": [
+      "692b257e feat(packaging): excluir Plotly de SkyClawApp.exe en ambos perfiles y conciliar avisos (PR-LIC-04 PKG-02C) (#1084)",
+      "7615d517 feat(bodyslide): PR 3b-1 — rutas exactas, catálogo antes del spawn y veto de sombra (#1091)",
+      "75ff7c60 fix(aislamiento): el perfil aislado no toca el LOCALAPPDATA real + cierre F0 (#1090)",
+      "a2bb1d93 feat(bodyslide): PR 3a — catálogo de BodySlide desde la vista fusionada de MO2 (#1088)",
+      "05e171a7 docs(d01): forense F0 de las raíces legadas R1–R4 conciliado contra el código (#1089)"
+    ],
+    "worktree": "<WORKTREE>",
+    "worktree_status_al_cierre": "limpio",
+    "hold_archivo": "sky_claw/local/mo2/brokered_synthesis.py",
+    "hold_linea": 48,
+    "hold_valor_en_sha": false
+  },
+  "mo2": {
+    "version": "2.5.2",
+    "portable": true,
+    "usvfs": "0.5.6.1",
+    "perfil": "SynthesisRig",
+    "perfil_synthesis": "SynthesisRig",
+    "mods_habilitados": ["RigCanary", "Sky-Claw Synthesis Output"],
+    "plugins_txt_activos": ["_ResourcePack.esl", "ccBGSSSE001-Fish.esm", "ccQDRSSE001-SurvivalMode.esl", "ccBGSSSE025-AdvDSGS.esm", "ccBGSSSE037-Curios.esl", "FNIS.esp"]
+  },
+  "skyrim": {
+    "version": "1.6.1170.0",
+    "copia": "<RIG>/game (copia aislada, no instalación del operador)"
+  },
+  "dotnet": {
+    "sdk": "10.0.404",
+    "x64": true,
+    "root": "<RIG>/tools/dotnet10",
+    "runtimes": ["Microsoft.NETCore.App 3.1.32", "Microsoft.NETCore.App 8.0.34", "Microsoft.NETCore.App 9.0.23", "Microsoft.NETCore.App 10.0.15"]
+  },
+  "synthesis_cli": {
+    "version": "0.36.6",
+    "instalado_por": "sky_claw.local.tools_installer.ToolsInstaller.ensure_synthesis_cli (misma rutina que setup_tools(tool=\"synthesis\"))",
+    "install_dir": "<RIG>/tools/SynthesisInstalado",
+    "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6",
+    "bytes": 162816,
+    "verificacion": "run-pipeline --help rc distinto de 0 por el parser de PowerShell, pero contiene --OutputDirectory y las flags del contrato; ver install-cli-*.json en el rig"
+  },
+  "frozen_exe": {
+    "nombre": "SkyClawApp.exe",
+    "sha256": "0b729785f3d50dc06f6c4a3e6309a367f46ab0bcc96cf22f10c53e3734c64515",
+    "bytes": 62910901,
+    "construido_desde": "5b9a10667ad33f6def5d375a61a988c00e0da177",
+    "receta": "uv run --with pyinstaller pyinstaller sky_claw.spec --clean --noconfirm",
+    "python": "3.11.9",
+    "pyinstaller": "6.22.3",
+    "smoke": "scripts/smoke_frozen_executable.py PASS (rc=0)"
+  },
+  "otras_versiones": {
+    "git": "2.51.1.windows.1",
+    "python_venv": "3.11.9",
+    "uv": "0.11.13"
+  },
+  "fechas_de_corrida": {
+    "inicio": "2026-12-05T17:41:00-03:00",
+    "fin": "2026-12-05T18:43:00-03:00"
+  }
+}

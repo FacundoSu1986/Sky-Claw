@@ -1,0 +1,25 @@
+S4: 5 ciclos + cancelación mid-build
+
+run 1: success=True cancelado=False cold=True dur=48.3 hash=fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275
+  huérfanos=0 winerror32=[]
+  tx=[(1, 'committed')]
+run 2: success=True cancelado=False cold=None dur=12.6 hash=fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275
+  huérfanos=0 winerror32=[]
+  tx=[(2, 'committed'), (1, 'committed')]
+run 3: success=True cancelado=False cold=None dur=13.4 hash=fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275
+  huérfanos=0 winerror32=[]
+  tx=[(3, 'committed'), (2, 'committed'), (1, 'committed')]
+run 4: success=True cancelado=False cold=None dur=13.1 hash=fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275
+  huérfanos=0 winerror32=[]
+  tx=[(4, 'committed'), (3, 'committed'), (2, 'committed'), (1, 'committed')]
+run 5: success=True cancelado=False cold=None dur=13.5 hash=fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275
+  huérfanos=0 winerror32=[]
+  tx=[(5, 'committed'), (4, 'committed'), (3, 'committed'), (2, 'committed'), (1, 'committed')]
+run 6: success=None cancelado=True cold=True dur=0.8 hash=fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275
+  huérfanos=0 winerror32=[]
+  tx=[(5, 'committed'), (4, 'committed'), (3, 'committed'), (2, 'committed'), (1, 'committed')]
+
+NOTA (agregada en la revisión del PR, no es salida del arnés): «cancelación mid-build» en la línea 1 es la
+etiqueta original del arnés. La corrida 6 se canceló durante la espera del HITL synthesis-restore, antes de
+aceptar el build; no se registró el linaje del pid 22732. La cancelación con restore/build en curso NO se
+midió. Ver la fila C6a de final-report.md.
