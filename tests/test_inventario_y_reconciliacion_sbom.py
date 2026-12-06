@@ -2060,4 +2060,31 @@ def test_lic06_sbom_emite_gpl3_or_later_y_gpl3_only_en_binario_combinado(tmp_pat
     pkg_exe_comb = next(p for p in sbom_comb["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClawApp-Exe")
     assert pkg_exe_comb["licenseDeclared"] == "GPL-3.0-or-later"
     assert pkg_exe_comb["licenseConcluded"] == "GPL-3.0-only"
-    assert "auto_parallax_regla" in pkg_exe_comb.get("comment", "")
+    assert "sky_claw.local.assets.auto_parallax_regla" in pkg_exe_comb.get("comment", "")
+
+    # Caso 3: con atribución ambigua => licenseConcluded del EXE debe ser NOASSERTION
+    entorno_ambiguo = [
+        *_entorno_limpio(),
+        rec.PaqueteEntorno(
+            nombre="pydantic-duplicado",
+            version="1.0.0",
+            licencia_declarada="MIT",
+            licencia_concluida="MIT",
+            evidencia="METADATA",
+            confianza="ALTA",
+            procedencia="PyPI",
+            estado_revision_juridica="VERIFICADO_DOCUMENTAL",
+            archivos_record=("pydantic/__init__.py",),
+            modulos_top_level=("pydantic",),
+        ),
+    ]
+    sbom_amb, rep_amb, cod_amb = rec.reconciliar(
+        inv_puro,
+        entorno_ambiguo,
+        license_manifest=manifest,
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert cod_amb == 1
+    assert rep_amb["ambiguous_attributions"]
+    pkg_exe_amb = next(p for p in sbom_amb["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClawApp-Exe")
+    assert pkg_exe_amb["licenseConcluded"] == "NOASSERTION"

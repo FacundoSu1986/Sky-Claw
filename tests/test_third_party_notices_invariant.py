@@ -1236,8 +1236,10 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = pyproject["project"]
-    assert project.get("license") == "GPL-3.0-or-later"
+    assert project.get("license") == "GPL-3.0-or-later AND GPL-3.0-only"
     assert "LICENSE" in project.get("license-files", [])
+    build_reqs = pyproject["build-system"]["requires"]
+    assert any(r.startswith("hatchling>=1.27") for r in build_reqs)
 
     readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "GPL-3.0-or-later" in readme_txt

@@ -1349,7 +1349,14 @@ def reconciliar(
     exe_pkg_id = "SPDXRef-Package-SkyClawApp-Exe"
     exe_file_id = "SPDXRef-File-SkyClawApp-Exe"
 
-    tiene_bloqueo_licencia_exe = bool(pending_legal or license_uncertainties or unidentified or inventory_schema_errors)
+    tiene_bloqueo_licencia_exe = bool(
+        pending_legal
+        or license_uncertainties
+        or unidentified
+        or ambiguous
+        or opaque_containers
+        or inventory_schema_errors
+    )
     exe_licencia_concluida = (
         "NOASSERTION"
         if tiene_bloqueo_licencia_exe
@@ -1368,9 +1375,10 @@ def reconciliar(
         "primaryPackagePurpose": "APPLICATION",
     }
     if gpl3_attributed_entries:
+        nombres_gpl3 = ", ".join(sorted(str(x["name"]) for x in gpl3_attributed_entries))
         exe_pkg_dict["comment"] = (
             "Código propio bajo GPL-3.0-or-later; el binario combinado se distribuye bajo GPL-3.0-only "
-            "por incluir transcripción atribuida GPL-3.0-only (auto_parallax_regla.py)."
+            f"por incluir transcripción atribuida GPL-3.0-only ({nombres_gpl3})."
         )
     spdx_packages: list[dict[str, Any]] = [exe_pkg_dict]
     spdx_relationships: list[dict[str, str]] = [
