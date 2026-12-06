@@ -11,6 +11,17 @@
 > `origin/main` `53083c0`; los cambios posteriores de esta rama no se afirman
 > integrados en `origin/main`.
 >
+> **Re-baseline parcial 2026-12-06 (`PR-LIC-06` sobre `main` `fca6d9ae`):** cubre exclusivamente
+> la migración de licencia del proyecto de `MIT` a `GPL-3.0-or-later` (`LICENSE`, `pyproject.toml`,
+> `README.md`, `scripts/inventario_ejecutable.py`, `scripts/reconciliar_sbom.py`), aclarando que el
+> ejecutable combinado `SkyClawApp.exe` concluye `GPL-3.0-only` por incluir `auto_parallax_regla.py`
+> (`NOASSERTION` si hay revisiones jurídicas pendientes, incertidumbres de licencia, entradas no
+> identificadas, atribuciones ambiguas, contenedores opacos o errores de esquema del inventario),
+> cerrando `GPL_MIGRATION_HOLD` y documentando la *System Library Exception* de GPLv3 §1 para las
+> DLLs de Windows Runtime (`THIRD_PARTY_NOTICES.md` + hash actualizado en `manifest.json`). Mantiene
+> activo `RELEASE_PUBLICATION_HOLD` y no toca `.github/workflows/release.yml` ni `.github/workflows/ci.yml`
+> (eso es `PR-LIC-07`). **No** es una reverificación integral del resto de la tabla.
+>
 > **Re-baseline parcial 2026-12-06 (`PR-LIC-05b` sobre `main` `d780eee8`):** cubre exclusivamente
 > la conexión del gate SBOM (`scripts/reconciliar_sbom.py`, `scripts/build_controlado.py` y
 > `.github/workflows/ci.yml`) con `licenses/third_party/manifest.json` (`--license-manifest`,
