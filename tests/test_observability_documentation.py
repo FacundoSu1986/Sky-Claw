@@ -83,3 +83,26 @@ def test_release_delimita_evidencia_de_release() -> None:
 
 def test_diseno_delimita_evidencia_de_release() -> None:
     _assert_contrato_release(_leer_documento("docs/design/specs/2026-07-26-crash-logging-review-hardening-design.md"))
+
+
+def test_docs_de_release_coherentes_con_reactivacion_pr_lic_07() -> None:
+    """Tras PR-LIC-07 los docs canónicos no deben anunciar la publicación como pausada ni prohibir tags."""
+    deployment = _leer_documento("DEPLOYMENT.md")
+    security = _leer_documento("SECURITY.md")
+    release_doc = _leer_documento("docs/operations/release.md")
+    changelog = _leer_documento("CHANGELOG.md")
+
+    for doc_name, texto in (
+        ("DEPLOYMENT.md", deployment),
+        ("SECURITY.md", security),
+        ("docs/operations/release.md", release_doc),
+    ):
+        assert "pausada temporalmente" not in texto, doc_name
+        assert "pausado intencionalmente" not in texto, doc_name
+        assert "aunque el job siga pausado" not in texto, doc_name
+        assert "mientras la publicación esté pausada" not in texto, doc_name
+
+    assert "compliance-sources.zip" in release_doc
+    assert "build_controlado.py" in release_doc
+    assert "PR-LIC-06" in changelog
+    assert "PR-LIC-07" in changelog

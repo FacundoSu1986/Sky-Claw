@@ -356,17 +356,18 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
 
 Workflow estándar para publicar una nueva versión de Sky-Claw. El empaquetado se realiza con PyInstaller usando el spec `sky_claw.spec` (que autoderiva el `VERSIONINFO` de la versión del paquete en `pyproject.toml`).
 
-> **Estado actual:** GitHub contiene releases hasta `v0.2.4`. La publicación de
-> nuevos releases está **pausada temporalmente** mientras continúan los refactors
-> estructurales. `.github/workflows/release.yml` conserva la receta de build,
-> SBOM, firma y publicación, pero no se dispara por tags y el job `release` está
-> bloqueado intencionalmente. Los cambios del árbol actual siguen en
-> `[Unreleased]`.
-
-> **Reactivación:** restaurar en `.github/workflows/release.yml` el trigger
-> `push.tags` para `v*` y eliminar el guard `if: ${{ false }}` del job `release`.
-> Solo después de mergear esa reactivación debe crearse y pushearse un nuevo tag
-> de versión.
+> **Estado actual:** GitHub contiene releases publicadas hasta `v0.2.4`; los
+> cambios del árbol actual siguen en `[Unreleased]`. El pipeline de publicación
+> en `.github/workflows/release.yml` fue reactivado en `PR-LIC-07` (cerrando
+> `RELEASE_PUBLICATION_HOLD`): ejecuta `scripts/build_controlado.py` para los
+> perfiles `base` y `native-parallax`, exige el gate técnico y legal
+> (`technical_build_valid=True`, `legal_gate_passed=True`, `legal_blockers=[]`),
+> genera y verifica el zip acompañante de fuentes copyleft
+> (`SkyClawApp-<ver>-<profile>-compliance-sources.zip`), firma con Cosign
+> keyless (OIDC) tanto los ejecutables como los zips de fuentes, y publica en
+> GitHub Releases únicamente ante `push` de tags `v*`. `workflow_dispatch`
+> corre el pipeline completo como dry-run sin publicar release público.
+> `.github/workflows/ci.yml` mantiene suspendida la subida pública del `.exe`.
 
 > **Límites de la evidencia histórica:** lo que se sabe de `v0.2.4` sigue
 > acotado a lo que publicó el workflow. Esta documentación
@@ -403,8 +404,9 @@ El binario resultante se deposita en `dist/SkyClawApp/` (o equivalente según el
 python scripts/smoke_frozen_executable.py dist/SkyClawApp.exe
 ```
 
-CI lo corre antes de subir el artifact; la receta de release también lo conserva
-antes de SBOM, firma y publicación, aunque el job siga pausado. El `.spec` maneja:
+CI lo corre antes de dar por válido el build; la receta de release lo ejecuta
+vía `scripts/build_controlado.py` antes del gate legal, el empaquetado de
+fuentes copyleft, la firma Cosign y la publicación. El `.spec` maneja:
 - Inclusión de assets (plantillas, recursos estáticos de NiceGUI).
 - Autoderivación del `VERSIONINFO` de Windows desde `pyproject.toml`.
 - Hidden imports de dependencias dinámicas (ej. plugins de Pydantic).
@@ -416,14 +418,16 @@ Tras generar el `.exe`:
 1.  **Arranque en modo GUI:** Ejecutar `SkyClawApp.exe` en una máquina limpia (sin Python instalado). Debe arrancar en modo GUI por defecto (`sys.frozen`).
 2.  **Arranque en modo CLI:** Probar `SkyClawApp.exe --mode cli -v` para verificar logs y que el handler de excepciones del loop funciona.
 3.  **Validación de Bridge:** Correr `SkyClawApp.exe --mode install-vfs-bridge --mo2-root "D:\MO2Portable"` y validar el smoke de §2.
-4.  **Artifact Tagging:** mientras la publicación esté pausada, **no crear ni
-    pushear tags de release**. Tras reactivar el workflow según el bloque
-    anterior, sustituir `<version>` por la versión SemVer declarada, crear el tag
+4.  **Artifact Tagging:** antes de cortar un tag, se recomienda ejecutar un
+    dry-run mediante `workflow_dispatch` en `.github/workflows/release.yml`
+    (verifica ambos perfiles sin publicar release). Luego, sustituir `<version>`
+    por la versión SemVer declarada, crear el tag
     (`git tag -a "v<version>" -m "Release v<version>"`) y pushearlo
-    (`git push origin "v<version>"`). En ese estado reactivado, el push dispara
-    `.github/workflows/release.yml`, que publica el ejecutable, el bundle Cosign
-    y el SBOM en GitHub Releases. Los comandos con `<version>` son plantillas,
-    no deben ejecutarse literalmente.
+    (`git push origin "v<version>"`). El push del tag dispara
+    `.github/workflows/release.yml`, que publica los ejecutables (`base` y
+    `native-parallax`), sus SBOMs SPDX, los zips de fuentes copyleft
+    (`-compliance-sources.zip`) y los bundles Cosign en GitHub Releases. Los
+    comandos con `<version>` son plantillas, no deben ejecutarse literalmente.
 
 > **Firmas distintas:** Cosign no equivale a Authenticode. El workflow firma el
 > blob y publica el material en `SkyClawApp.exe.bundle.json`, pero no incluye un

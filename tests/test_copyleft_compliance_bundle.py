@@ -126,8 +126,8 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
                 "upstream_source_ref": f"https://files.pythonhosted.org/packages/immutable/{sdist_name}",
                 "relink_required": meta["relink_requerido"],
                 "local_modifications": False,
-                "legal_review_status": "PENDING_LEGAL_REVIEW",
-                "publication_blocker": "YES_UNTIL_PR_LIC_04_LEGAL_SIGN_OFF",
+                "legal_review_status": "RESOLVED_BY_OWNER",
+                "publication_blocker": "NONE",
             }
         )
 
@@ -212,10 +212,45 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
 
 
 def test_lic05_retained_legal_blockers_igualdad_literal() -> None:
-    """PR-LIC-05: congela por igualdad literal que los bloqueantes resueltos ya no se emiten en el manifiesto."""
-    from scripts.empaquetar_fuentes_copyleft import RETAINED_LEGAL_BLOCKERS, censar_componentes_copyleft
+    """PR-LIC-05/07: bloqueantes resueltos vacíos y derivación fail-closed del estado por componente desde manifest.json."""
+    from scripts.empaquetar_fuentes_copyleft import (
+        COMPONENTES_COPYLEFT_REQUERIDOS,
+        RETAINED_LEGAL_BLOCKERS,
+        _derivar_estado_revision_componente,
+        censar_componentes_copyleft,
+    )
 
     assert RETAINED_LEGAL_BLOCKERS == ()
+    codigo_script = (REPO_ROOT / "scripts" / "empaquetar_fuentes_copyleft.py").read_text(encoding="utf-8")
+    assert "YES_UNTIL_PR_LIC_04_LEGAL_SIGN_OFF" not in codigo_script
+
+    # Los 9 componentes copyleft del manifest.json real deben derivar RESOLVED_BY_OWNER / NONE sin contradicción
+    manifiesto_real = json.loads(WORK_MANIFEST.read_text(encoding="utf-8"))
+    por_nombre = {
+        str(c.get("name", "")).lower(): c for c in manifiesto_real["components"] if c.get("type") == "pypi_package"
+    }
+    for nombre in sorted(COMPONENTES_COPYLEFT_REQUERIDOS):
+        entrada = por_nombre[nombre]
+        assert entrada.get("unresolved_questions") == "", nombre
+        assert _derivar_estado_revision_componente(entrada) == ("RESOLVED_BY_OWNER", "NONE"), nombre
+
+    # Fail-closed: pregunta abierta, sin owner_resolution o entrada ausente emite PENDING_LEGAL_REVIEW
+    assert _derivar_estado_revision_componente(None) == ("PENDING_LEGAL_REVIEW", "OPEN_UNRESOLVED_QUESTION")
+    assert _derivar_estado_revision_componente(
+        {
+            "evidence_status": "VERIFIED_EXACT_ARTIFACT",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "unresolved_questions": "open relinking question",
+            "owner_resolution": "resolved",
+        }
+    ) == ("PENDING_LEGAL_REVIEW", "OPEN_UNRESOLVED_QUESTION")
+    assert _derivar_estado_revision_componente(
+        {
+            "evidence_status": "VERIFIED_EXACT_ARTIFACT",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "unresolved_questions": "",
+        }
+    ) == ("PENDING_LEGAL_REVIEW", "OPEN_UNRESOLVED_QUESTION")
 
     # NOASSERTION en license_concluded NO debe registrarse como elección permisiva sobre una licencia dual
     manifiesto_noassertion = {
