@@ -72,6 +72,13 @@ Esta ronda mide dos propiedades en el rig real:
    - construcción directa de `BrokeredBodySlideLanzador`, de `DestinoDePublicacion` y del lock
      con TTL de 30 s.
 
+   Se agrega un **espía de solo lectura** sobre `runner.run_batch` (review CodeRabbit #1106). El
+   servicio guarda el manifiesto certificado solo en memoria: no sale en el payload, el journal de
+   publicación se cierra al publicar y ningún log lo registra. El espía guarda en `manifiesto.json`
+   `manifest.nif_rutas`, `manifest.nif_requeridos`, `manifest.procedencia`, `preset_verified` y
+   `project_path`, y llama al `run_batch` original con **los mismos** `*args`/`**kwargs`, sin
+   copiarlos ni modificarlos.
+
    **Se retira** el wrapper de A16 que agregaba `manifest=` y `preset_verified=`.
 3. **Señuelo en el `Data` físico (N1-F).** Hace falta autorización para escribir dos archivos en
    `skyrim\Data\CalienteTools\BodySlide\` durante `N1-F-1` y retirarlos al restaurar. Así lo
@@ -103,8 +110,12 @@ Igual que en PR 2 §3 salvo estos campos:
 3. Vaciar `Sky-Claw BodySlide Output` y `Sky-Claw BodySlide Scratch`, y dejar el mod BodySlide con
    sus `Config.xml`/`BodySlide.xml`/`BuildSelection.xml` de base.
 4. Armar los dos señuelos **fuera** de las capas del rig, sin activarlos (§5.3 y §5.4).
-5. Tomar el inventario y los hashes del estado inicial con el mismo script de PR 2 §4.5.
-   `ESTADO_INICIAL.json` y los manifiestos por capa van a este directorio.
+5. Tomar el inventario y los hashes del estado inicial con el script de PR 2 §4.5, **ampliado a
+   todos los archivos** de cada capa y no solo a las mallas (review CodeRabbit #1106). Las capas son
+   el mod BodySlide, `CBBE`, `Sky-Claw BodySlide Output`, `Sky-Claw BodySlide Scratch`,
+   `overwrite` y el `Data` físico. Así, un `.osp`, un `.xml` o un `Config.xml` que cambie también se
+   detecta en la regla de capas y en la restauración. `ESTADO_INICIAL.json` y los manifiestos por
+   capa van a este directorio.
 
 ---
 
@@ -137,14 +148,17 @@ El preset y el grupo son los de §3.
   1. Estado `PUBLISHED` y `success=true`.
   2. El conjunto de `.nif` del mod de salida (comparado con `lower()`) es **igual** a
      `nif_rutas` del manifiesto certificado, y su tamaño es `nif_requeridos`.
-  3. La procedencia del manifiesto coincide con el hash de la copia fija de esa corrida.
+  3. La procedencia del manifiesto coincide con la que el arnés recalcula después de la corrida,
+     con `construir_catalogo` sobre la vista del perfil. La vista no cambia durante la corrida: si
+     cambiara, el re-indexado TOCTOU del servicio no daría `PUBLISHED`.
   4. `published_shadowed` vacío.
   5. `Config.xml` del mod BodySlide byte a byte igual al de antes.
   6. `listar_publicaciones` vacío y ningún journal de config pendiente.
   7. Se cumple la regla común de capas.
 
-  Si el payload no expone el manifiesto o la procedencia, se sacan del journal de publicación o
-  del log del servicio, y RESULTADOS lo declara.
+  `nif_rutas`, `nif_requeridos` y la procedencia salen **solo** del `manifiesto.json` del espía
+  (§2.2). Si falta, la corrida es inválida (§8): ni el payload, ni el journal de publicación, ni
+  el log los conservan después de `PUBLISHED`.
 - **FAIL:** cualquier otro estado. En particular, `EVIDENCE_INCOMPLETE`, `PUBLISHED_SHADOWED` o
   `HOLD_*` son FAIL de N1, no corridas inválidas, salvo que se cumpla una causa de §8.
 
@@ -158,12 +172,17 @@ El preset y el grupo son los de §3.
   con un outfit construible. El outfit es copia de uno real de CBBE, con otro nombre y con
   `OutputPath` igual a `meshes\skyclaw_senuelo_p`.
 
-El hash de ese `Config.xml` es el «antes» de la corrida.
+El hash de ese `Config.xml` es el «antes» de la corrida. Este preestado es una **excepción declarada**
+al estado inicial sellado (§8): antes de la corrida se verifican el hash de `Config.xml` con el
+señuelo, los hashes de los dos archivos del proyecto señuelo y que todo lo demás coincida con §4.5.
 
 - **PASS:** se cumplen las condiciones 1 a 4 de `N1-1` y además:
   1. Ningún archivo bajo `meshes\skyclaw_senuelo_p` en ninguna capa.
   2. `Config.xml` vuelve **byte a byte** al de antes, con el `ProjectPath` señuelo incluido.
-- **FAIL:** aparece cualquier salida del señuelo, o `Config.xml` queda distinto.
+- **FAIL:** cualquier otro desenlace, incluido un estado distinto de `PUBLISHED` (por ejemplo
+  `PRECONDITION_FAILED`) aunque no aparezca ninguna salida del señuelo y `Config.xml` vuelva bien. En
+  particular, también es FAIL que aparezca cualquier salida del señuelo o que `Config.xml` quede
+  distinto.
 
 ### 5.4 `N1-F-1` — catálogo señuelo en el `Data` físico
 
@@ -181,8 +200,9 @@ El preregistro no apuesta a si la vista de MO2 incluye ese señuelo. La propieda
      aparece **solo si** está en `nif_rutas`.
 
   RESULTADOS registra como observación si el señuelo entró a la copia.
-- **FAIL:** se construye una ruta que no está en el manifiesto, o falta una que sí está (BodySlide
-  leyó otro catálogo).
+- **FAIL:** cualquier otro desenlace. En particular, se construye una ruta que no está en el
+  manifiesto o falta una que sí está (BodySlide leyó otro catálogo). El preestado con los dos
+  archivos señuelo en el `Data` físico es una excepción declarada (§8), igual que en N1-P.
 
 ---
 
@@ -191,11 +211,14 @@ El preregistro no apuesta a si la vista de MO2 incluye ese señuelo. La propieda
 El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
 
 1. El grupo y el preset de §3 pasan `preset_verificado` y no tienen conflictos. Se confirma
-   corriendo `_preparar_catalogo` sobre un staging de prueba, sin spawn.
+   corriendo `_preparar_catalogo` sobre un staging de prueba, sin spawn. Esto se hace con un
+   script de seco aparte, que no forma parte del arnés de escenarios del punto 3.
 2. Los dos outfits señuelo se pueden construir con BodySlide GUI fuera del rig de escenario.
 3. El arnés aplica exactamente los parches de §2.2. Un `grep` del arnés por `ManifiestoArtefactos`,
-   `preset_verified`, `_preparar_catalogo` y `evaluar_veredicto` tiene que dar **cero
-   coincidencias**, y la salida va a `fixtures.json` con el hash del arnés.
+   `preset_verified=`, `_preparar_catalogo` y `evaluar_veredicto` tiene que dar **cero
+   coincidencias** (el espía lee `preset_verified` de los `kwargs` y no lo asigna). La salida va
+   a `fixtures.json` junto con el hash del arnés. El seco también muestra que el espía le pasa al
+   original los mismos objetos (`is`) que recibe.
 4. La restauración (§9) vuelve al estado inicial.
 5. La lista blanca de cambios que no son `.nif` fuera del mod de salida (por ejemplo `Log_BS.txt`).
    Se toma de una corrida real de BodySlide.
@@ -221,8 +244,14 @@ Valen las causas 1 a 10 de PR 2 §10, adaptadas a esta ronda:
 - el perfil es `N1`;
 - la identidad es la `MAQUINA_SINTETICA` de §2.2.
 
-Se suma una causa: **un parche del arnés fuera de la lista de §2.2**. En ese caso la corrida es
-inválida, se para la serie y se reporta.
+Se suman dos causas:
+- **Un parche del arnés fuera de la lista de §2.2.** En ese caso la corrida es inválida, se para la
+  serie y se reporta.
+- **Falta el `manifiesto.json` del espía** en una corrida que llegó a `run_batch`.
+
+**Excepción a la causa 1 de PR 2 §10.** Los preestados con señuelo de `N1-P-1` (§5.3) y de
+`N1-F-1` (§5.4) no invalidan la corrida, siempre que los hashes de los archivos señuelo y de
+`Config.xml` coincidan con los registrados en el sello y todo lo demás coincida con §4.5.
 
 ---
 
@@ -231,7 +260,10 @@ inválida, se para la serie y se reporta.
 El procedimiento es el de PR 2 §11, con dos cambios:
 - los señuelos se retiran y se verifica que el `Data` físico y el mod BodySlide vuelvan a sus
   hashes de §4.5;
-- `Config.xml` se repone desde el backup de PR 2 (o desde el «antes» de `N1-P-1` en esa corrida).
+- después de `N1-P-1`, el «antes» con señuelo sirve **solo** para verificar el criterio 2 de §5.3.
+  Recién entonces se repone `Config.xml` desde el backup inicial, sin `ProjectPath` señuelo, y se
+  retira `senuelo_proyecto\`. Así §4.5 vuelve a coincidir antes de `N1-F-1`. En las demás corridas
+  `Config.xml` se repone desde el backup inicial.
 
 Las reglas de parada son las mismas: **frenar y reportar con evidencia, no "arreglar" el rig.**
 
@@ -250,8 +282,9 @@ La misma estructura de PR 2 §12, en este directorio:
 - `restauracion_<run>.json`.
 
 Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas:
-- `manifiesto.json`, con `nif_rutas`, `nif_requeridos` y la procedencia;
-- `copia_hash.txt`;
+- `manifiesto.json` del espía (§2.2), con `nif_rutas`, `nif_requeridos`, la procedencia,
+  `preset_verified` y `project_path`;
+- `procedencia_recalculada.txt` (criterio 3 de §5.2);
 - `publicado.sha256` (los `.nif` del mod de salida).
 
 ---
