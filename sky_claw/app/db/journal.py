@@ -15,7 +15,7 @@ import logging
 import os
 import pathlib
 import sqlite3
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -23,6 +23,7 @@ from typing import Any
 
 import aiosqlite
 
+from sky_claw.app.core.bootstrap_lock import BootstrapLockError, async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
     DatabaseConnectionQuarantinedError,
@@ -50,6 +51,13 @@ from sky_claw.app.db.handoffs import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: REV-02/C3: presupuesto del bootstrap exclusivo de la base. Cubre SÓLO la
+#: ventana connect + WAL + PRAGMAs + DDL + migración, no la vida de la conexión.
+#: Es deliberadamente distinto del TTL de negocio del ``DistributedLockManager``:
+#: agotarlo significa que otro proceso lleva demasiado tiempo abriendo la base,
+#: no contención normal de operaciones.
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 
 # =============================================================================
@@ -587,6 +595,235 @@ async def _migrar_esquema_resoluciones_655_en_conn(conn: aiosqlite.Connection) -
     await conn.execute(f"DROP TABLE {_MIG655_TABLA_LEGACY}")
 
 
+async def _ejecutar_migraciones_en_transaccion_propia(
+    conn: aiosqlite.Connection,
+    *,
+    completar: Callable[[Awaitable[None]], Awaitable[None]],
+    cancelacion: asyncio.CancelledError | None,
+    migraciones_extra: Sequence[Callable[[aiosqlite.Connection], Awaitable[None]]] = (),
+) -> BaseException | None:
+    """Corre la migración COMPLETA y su finalización; devuelve el error real.
+
+    F02 (D R2). Es la rama sin lifecycle de ``OperationJournal.open()``: la
+    conexión es propia y también es ``self._db``, así que una transacción que
+    quede a medio finalizar no se descarta al cerrar — se hereda.
+
+    El defecto que esto reemplaza: ``BEGIN IMMEDIATE`` + migración + ``commit``
+    dentro de un ``try`` cuyo ``finally`` revertía sólo "si no se commiteó", con
+    el rollback bajo ``contextlib.suppress(sqlite3.Error)``. Un rollback fallido
+    desaparecía sin dejar rastro y un commit abandonado por cancelación dejaba
+    la transacción abierta; en los dos casos el llamador creía haber terminado.
+
+    Reglas, en orden:
+
+    1. ``BEGIN IMMEDIATE`` FUERA del bloque de reversión: si falla, no hay
+       transacción que revertir y el error se devuelve tal cual.
+    2. Si el cuerpo falla, el rollback se EJECUTA hasta el final pese a la
+       cancelación (``completar`` lo blinda) y su error se ENCADENA al del
+       cuerpo, nunca se descarta.
+    3. Si el commit falla, se revierte; si también falla el rollback, el error
+       del rollback viaja encadenado y la conexión se descarta.
+    4. Un commit CANCELADO por el llamador NO es un commit fallido: la
+       transacción se completa y después se restaura la cancelación con su
+       identidad. Revertir ahí sería destruir trabajo que ya se había escrito.
+
+    Por qué ``completar`` no alcanza con ``asyncio.shield``: shield protege a la
+    tarea interna del primer ``cancel()``, pero levanta ``CancelledError`` en el
+    llamador y, si éste vuelve a ser cancelado, vuelve a levantarla. Tratar esa
+    excepción como fallo de la operación hacía que se llamara ``rollback()``
+    sobre una conexión cuyo ``commit`` SEGUÍA en vuelo — el intercalado exacto
+    que este módulo existe para impedir. Por eso el completado se repite hasta
+    que la tarea interna termina, que es lo que ``completar`` encapsula: el
+    llamador decide cuántas veces insistir, y en producción ``_completar_blindado``
+    lo hace con ``asyncio.shield`` en bucle.
+
+    ``migraciones_extra`` (E R1, integración): migraciones que ``origin/main``
+    corre en su propio ``BEGIN IMMEDIATE`` manual y que acá deben entrar en el
+    de este helper. Abrir un segundo ``BEGIN`` sobre la misma conexión aborta;
+    correrlas después del ``commit`` dejaría publicada una tabla sin la columna
+    que el lector ya espera. Se ejecutan ANTES de las de #655, igual que en main.
+    """
+    try:
+        await completar(conn.execute("BEGIN IMMEDIATE"))
+    except asyncio.CancelledError as error:
+        return error
+    except BaseException as error:
+        return error
+
+    error_primario: BaseException | None = None
+    try:
+        # E R1 (integración): ``migraciones_extra`` corre DENTRO de este mismo
+        # ``BEGIN IMMEDIATE`` y ANTES de las de #655, que es el orden de
+        # ``origin/main``. Un segundo BEGIN sobre la misma conexión no es una
+        # alternativa: aborta (``cannot start a transaction within a
+        # transaction``) y, si se hiciera después del commit, dejaría una
+        # ventana en la que el bootstrap ya publicó esquema sin dueño.
+        for migracion_extra in migraciones_extra:
+            await migracion_extra(conn)
+        await _migrar_esquema_resoluciones_655_en_conn(conn)
+        await _migrar_resoluciones_legacy_en_conn(conn)
+    except BaseException as error:  # noqa: BLE001 - se re-propaga o se devuelve tipada
+        error_primario = error
+        if isinstance(error, asyncio.CancelledError) and cancelacion is None:
+            cancelacion = error
+
+    error_rollback: BaseException | None = None
+
+    # F02 (D R2), hueco medido: si la CANCELACIÓN llega mientras ``commit()``
+    # está en vuelo, ``completar`` la absorbe y el commit TERMINA —persiste la
+    # migración— pero devuelve la cancelación del llamador. Tratarla como
+    # "no se completó" disparaba un ``rollback()`` sobre una transacción ya
+    # cerrada: un no-op silencioso que además dejaba al llamador creyendo que
+    # nada se había aplicado. El estado real del handle es lo que decide:
+    # ``in_transaction`` False ⇒ la transacción se cerró y no hay nada que
+    # revertir. Mismo criterio que ``_finalizar_sin_confundir_cancelacion``,
+    # aplicado también a la rama en la que la cancelación se originó en el
+    # cuerpo y ganó el ``commit``.
+    if error_primario is not None and not bool(conn.in_transaction):
+        # Rollback ya no aplicable. ``error_primario`` puede ser la
+        # cancelación misma: se conserva para el llamador tal cual.
+        pass
+    elif error_primario is not None:
+        try:
+            await completar(conn.rollback())
+        except BaseException as error:  # noqa: BLE001 - diagnóstico, no silencio
+            error_rollback = error
+    else:
+        # F02 (D R2), DEFECTO REAL medido con la sonda: este ``else`` sólo
+        # contemplaba el camino "el commit se completó y la cancelación se
+        # restaura". ``_finalizar_sin_confundir_cancelacion`` RELANZA cuando el
+        # commit falló de verdad (``in_transaction`` sigue en True), y esa
+        # excepción salía del driver SIN que nadie revirtiera: ``error_primario``
+        # seguía en None, ``error_rollback`` también, y el ``return`` final
+        # devolvía ``None``... o, peor, el relayo bruto escapaba y la transacción
+        # quedaba abierta sobre la conexión que el journal publica como
+        # ``self._db``. Era exactamente el defecto original, escondido en una
+        # rama que ningún test alcanzaba.
+        #
+        # Ahora el fallo real del commit entra al MISMO camino de reversión que
+        # el fallo del cuerpo: se revierte, y si el rollback falla se encadena.
+        try:
+            cancelacion_commit = await _finalizar_sin_confundir_cancelacion(
+                conn,
+                completar=completar,
+            )
+        except BaseException as error:  # noqa: BLE001 - se revierte y se propaga tipado
+            error_primario = error
+            try:
+                await completar(conn.rollback())
+            except BaseException as error_rb:  # noqa: BLE001 - diagnóstico, no silencio
+                error_rollback = error_rb
+        else:
+            if cancelacion_commit is not None:
+                # Regla 4: el commit se completó; sólo resta restaurar la
+                # cancelación. Ojo: ``completar`` en producción ya la devuelve
+                # como ``CancelledError`` normal, y acá se la trata como
+                # RESTAURACIÓN, no como fallo.
+                if cancelacion is None:
+                    cancelacion = cancelacion_commit
+            else:
+                error_primario = None
+
+    if error_rollback is not None:
+        # El rollback NO se confirmó: la transacción puede seguir abierta sobre
+        # la conexión que el journal va a seguir usando. Se propaga encadenado
+        # —"rollback intentado" no es "rollback ocurrido"— para que la apertura
+        # lo trate como fallo y descarte la conexión.
+        await _descartar_tras_rollback_no_confirmado(conn)
+        if cancelacion is not None:
+            causa = _encadenar_excepciones(error_primario or error_rollback, error_rollback)
+            raise cancelacion from causa
+        raise _encadenar_excepciones(error_primario or error_rollback, error_rollback)
+
+    if error_primario is not None:
+        if cancelacion is not None and cancelacion is error_primario:
+            return cancelacion
+        return error_primario
+
+    return cancelacion
+
+
+async def _completar_blindado(awaitable: Awaitable[None]) -> None:
+    """Completa ``awaitable`` aunque el llamador reciba cancelaciones repetidas.
+
+    ``asyncio.shield`` sólo absorbe la PRIMERA: al segundo ``cancel()`` vuelve a
+    levantar ``CancelledError``. Envuelto en un bucle, la operación interna
+    termina siempre y la cancelación se restaura al final con su identidad — que
+    es lo que hace ``_await_db_operation`` en el lifecycle, aplicado acá al
+    camino standalone.
+
+    Sin esto, un ``cancel()`` durante el ``commit`` de la migración abortaba el
+    ``await`` y el ``finally`` revertía mientras el commit seguía en vuelo sobre
+    la MISMA conexión: intercalado de una transacción con su propio cierre.
+    """
+    tarea = asyncio.ensure_future(awaitable)
+    cancelacion: asyncio.CancelledError | None = None
+    actual = asyncio.current_task()
+
+    while not tarea.done():
+        try:
+            await asyncio.shield(tarea)
+        except asyncio.CancelledError as error:
+            # Sólo se conserva la cancelación EXTERNA (pedida sobre esta tarea).
+            if cancelacion is None and actual is not None and actual.cancelling() > 0:
+                cancelacion = error
+        except BaseException:
+            if tarea.done():
+                break
+            raise
+
+    tarea.result()
+    if cancelacion is not None:
+        raise cancelacion
+
+
+async def _finalizar_sin_confundir_cancelacion(
+    conn: aiosqlite.Connection,
+    *,
+    completar: Callable[[Awaitable[None]], Awaitable[None]],
+) -> asyncio.CancelledError | None:
+    """Commitea; devuelve la cancelación del llamador, o ``None``.
+
+    Devuelve ``None`` cuando el commit se completó limpio. Si el commit falló de
+    verdad, lo RELANZA: el llamador decide qué revertir. La distinción entre
+    "commit falló" y "me cancelaron mientras commiteaba" se hace por el estado
+    real de la conexión (``in_transaction``), no por el tipo de la excepción:
+    tras un commit exitoso la transacción está cerrada, tras un fallo sigue
+    abierta. Es la única observación que no se puede falsear.
+    """
+    try:
+        await completar(conn.commit())
+    except asyncio.CancelledError as error:
+        if bool(conn.in_transaction):
+            # El commit NO se completó: es un fallo real y hay que revertir.
+            raise
+        return error
+    return None
+
+
+def _encadenar_excepciones(primario: BaseException, causa: BaseException) -> BaseException:
+    """Devuelve ``primario`` con ``causa`` encadenada, sin perder el tipo."""
+    if primario is causa:
+        return primario
+    try:
+        raise primario from causa
+    except BaseException as encadenado:
+        return encadenado
+
+
+async def _descartar_tras_rollback_no_confirmado(conn: aiosqlite.Connection) -> None:
+    """Cierra la conexión propia cuyo rollback no se pudo confirmar.
+
+    Sin lifecycle no hay pool que reclame el handle, así que el cierre es lo
+    único que evita dejar el fd (y la transacción) vivo. El error del cierre se
+    registra: el diagnóstico que gobierna es el del rollback.
+    """
+    try:
+        await conn.close()
+    except BaseException as error:  # noqa: BLE001 - diagnóstico
+        logger.error("Journal: el cierre tras un rollback no confirmado falló: %s", error)
+
+
 # =============================================================================
 # EXCEPCIONES JERÁRQUICAS
 # =============================================================================
@@ -604,6 +841,27 @@ class JournalConnectionError(JournalError):
     """Error de conexión a la base de datos del journal."""
 
     pass
+
+
+class JournalBootstrapError(JournalConnectionError):
+    """No se pudo adquirir la exclusión de bootstrap de la base del journal.
+
+    REV-02/C3. ``open()`` toma ``async_bootstrap_lock`` antes de ``connect`` en
+    el camino standalone: si el presupuesto se agota porque otro proceso lleva
+    demasiado tiempo inicializando la misma base —o si el recurso no se puede
+    canonizar— no se abre conexión alguna y se falla acá.
+
+    Hereda de :class:`JournalConnectionError` porque el efecto para el llamador
+    es el mismo (no hay base abierta), pero se distingue del fallo SQLite para
+    no confundir "otra instancia está inicializando" con corrupción, y para que
+    un ``SQLITE_READONLY`` legítimo siga siendo terminal en vez de reintentarse.
+    ``self._db`` queda en ``None``: el reintento rehace el bootstrap completo.
+    """
+
+    def __init__(self, db_path: pathlib.Path, causa: BootstrapLockError) -> None:
+        super().__init__(f"no se pudo adquirir la exclusión de bootstrap de '{db_path}': {causa}")
+        self.db_path = db_path
+        self.causa = causa
 
 
 class JournalTransactionError(JournalError):
@@ -943,12 +1201,41 @@ class OperationJournal:
         teniéndolo asignado: ``executescript`` commitea implícitamente lo que
         haya pendiente en la conexión compartida. El lock se suelta antes del
         sweep de arranque, que lo toma por su cuenta.
+
+        **REV-02/C3 — exclusión de bootstrap cross-process (sólo standalone).**
+        ``self._conn_lock`` y ``self._lock`` son ``asyncio.Lock`` POR PROCESO: no
+        excluyen a un segundo proceso que abra la misma base al mismo tiempo.
+        ``convertir_a_wal`` cambia el modo de journal del ARCHIVO —no de la
+        conexión— y el DDL del schema compite con el de ese otro proceso; el
+        perdedor puede quedar con ``SQLITE_READONLY`` permanente o un schema a
+        medias. Por eso la rama standalone toma ``async_bootstrap_lock`` ANTES de
+        ``connect`` y lo sostiene durante connect + WAL + PRAGMAs + DDL + la
+        migración con su ``BEGIN IMMEDIATE``/commit.
+
+        La exclusión se suelta **antes** del sweep de arranque y **antes** de
+        publicar ``self._db``: el sweep abre su PROPIO boundary
+        (``lifecycle.transaction()`` o ``self._lock``) y no es reentrante —
+        sostenerla durante el sweep sería un deadlock garantizado. Publicar se
+        hace DESPUÉS de las dos cosas: si el sweep falla de forma controlada, el
+        sweep es best-effort y la conexión se publica igual, como siempre.
+
+        La rama con lifecycle NO se envuelve. El manager común ya serializa por
+        path dentro del proceso y su conexión es singleton; falta el hermano
+        cross-process de ESA rama, que requiere tocar el manager común y queda
+        **pendiente para el Paquete D** (ver ``REMAINING_SIBLINGS.md``).
         """
         async with self._conn_lock:
             if self._db is not None:
                 return
 
             conn: aiosqlite.Connection | None = None
+            # F02 (D R2): estado de la transacción de la migración leído con el
+            # handle AÚN VIVO. Lo escribe el ``finally`` del bloque de migración
+            # standalone y lo lee el ``except BaseException`` de abajo, porque el
+            # handler cierra la conexión y el cierre oculta el estado. Se liga
+            # acá arriba para que el handler pueda leerlo sin ``UnboundLocalError``
+            # cuando el fallo ocurre antes de llegar a la migración.
+            marca_transaccion_viva: dict[str, bool] = {"viva": False}
             try:
                 if self._lifecycle is not None:
                     # ----------------------------------------------------------
@@ -976,7 +1263,23 @@ class OperationJournal:
                     # Que el lock esté ASIGNADO no alcanza: el schema de abajo
                     # además corre bajo el boundary del path.
                     self._lock = self._lifecycle.get_write_lock(self._db_path)
-                    schema_boundary: Any = self._lifecycle.operation(self._db_path)
+                    # D2: UNA sola ventana que compone path → bootstrap.
+                    # Antes eran ``operation()`` (sólo el lock del path, que es un
+                    # ``asyncio.Lock``: intraproceso) más un ``nullcontext()`` que
+                    # dejaba el hermano cross-process SIN conectar. El
+                    # ``executescript`` del schema corre en autocommit —cada
+                    # sentencia suelta, sin atomicidad entre ellas—, así que dos
+                    # procesos dejaban el schema a medias o al perdedor en
+                    # SQLITE_READONLY.
+                    #
+                    # La MIGRACIÓN de abajo sigue fuera de esta ventana a
+                    # propósito: abre ``BEGIN IMMEDIATE``, que toma el lock
+                    # RESERVED del archivo y por tanto YA serializa cross-process y
+                    # es atómica; envolverla además en el bootstrap exigiría anidar
+                    # el lock del path (``transaction()`` lo vuelve a tomar) y el
+                    # ``asyncio.Lock`` no es reentrante.
+                    schema_boundary: Any = self._lifecycle.bootstrap_operation(self._db_path)
+                    bootstrap_boundary: Any = contextlib.nullcontext()
                 else:
                     # ----------------------------------------------------------
                     # Backwards-compat path — direct aiosqlite.connect (pre-M-01)
@@ -985,12 +1288,30 @@ class OperationJournal:
                     # Lifecycle managers spawn non-daemon aiosqlite worker threads;
                     # on CPython 3.11 those threads block process exit when callers
                     # omit close(), causing observed CI 20-minute timeouts.
+                    #
+                    # REV-02/C3: ``async_bootstrap_lock`` se toma ANTES de
+                    # ``connect`` — es la exclusión cross-process del bootstrap
+                    # (``self._conn_lock`` sólo serializa dentro de este
+                    # proceso). El ``async with`` de abajo lo SOSTIENE durante
+                    # connect + WAL + PRAGMAs y lo suelta al terminar el DDL y
+                    # la migración, antes del sweep y antes de publicar.
+                    #
+                    # La conexión se abre DENTRO del ``async with`` de abajo, no
+                    # acá: "adquirir antes de connect" es literal. ``_owns_conn``
+                    # es estado local sin acceso a la base, así que puede quedar
+                    # fuera sin romper la exclusión.
+                    #
+                    # ``schema_boundary`` NO se construye acá. Antes se hacía
+                    # ``contextlib.nullcontext(conn)`` en este punto, cuando
+                    # ``conn`` todavía es ``None``: ``nullcontext`` CONGELA el
+                    # valor recibido, así que el ``async with`` entregaba ``None``
+                    # y el ``executescript`` del schema moría con ``AttributeError``
+                    # en TODA apertura standalone. Se construye abajo, sobre la
+                    # conexión ya abierta — un ``nullcontext`` que envuelve el
+                    # valor correcto sigue siendo la forma de no duplicar el
+                    # ``executescript`` en las dos ramas.
+                    bootstrap_boundary = async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S)
                     self._owns_conn = True
-                    conn = await aiosqlite.connect(self._db_path)
-                    await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await conn.execute("PRAGMA foreign_keys=ON")
-                    await conn.execute("PRAGMA synchronous=NORMAL")
-                    schema_boundary = contextlib.nullcontext(conn)
 
                 # Schema is the same regardless of path — pero el boundary no.
                 #
@@ -1013,54 +1334,169 @@ class OperationJournal:
                 # boundary. Se usa `nullcontext` en vez de duplicar el
                 # `executescript` en las dos ramas — dos call sites del mismo SQL son
                 # exactamente el hermano desalineado que este repo colecciona.
-                async with schema_boundary as db:
-                    if self._lifecycle is not None:
-                        conn = db
-                    await db.executescript(self._SCHEMA_SQL)
-
-                # Phase 2 (F-02): Migration/backfill boundary con commit durable propio.
-                # No depende del commit del sweep posterior: la migración validada queda
-                # persistida y confirmada antes de iniciar el mantenimiento best-effort.
                 #
-                # #655: la migración de ESQUEMA (3→4 kinds de
-                # artifact_evidence_resolutions) corre PRIMERO dentro del MISMO
-                # boundary: si el backfill legacy falla, el rollback revierte también
-                # la reconstrucción de esquema — la DB queda en su estado pre-open
-                # (upgrade fallido = sin upgrade, nunca a medias). Con el esquema
-                # vigente el backfill se valida contra la tabla final.
-                #
-                # ``BEGIN IMMEDIATE`` EXPLÍCITO en los dos paths: el modo legacy de
-                # Python sqlite3 auto-BEGINA solo ante DML, y el DDL de la
-                # migración (ALTER/CREATE/DROP) correría en autocommit — cada
-                # statement commitado a mitad de camino, con la DB "a medias" si la
-                # copia o la validación fallan. Con el BEGIN explícito TODO el
-                # boundary (DDL + backfill) es una transacción atómica real;
-                # IMMEDIATE además fija el punto de serialización de la escritura
-                # (un segundo open concurrente espera el commit del primero y luego
-                # detecta el esquema vigente → no-op). El boundary lo abre cuando
-                # no hay transacción pendiente (post-executescript, que commitea),
-                # así que el BEGIN no puede colisionar.
-                if self._lifecycle is not None:
-                    async with self._lifecycle.transaction(self._db_path) as tx_conn:
-                        await tx_conn.execute("BEGIN IMMEDIATE")
-                        await _migrar_dueno_de_transacciones_en_conn(tx_conn)
-                        await _migrar_esquema_resoluciones_655_en_conn(tx_conn)
-                        await _migrar_resoluciones_legacy_en_conn(tx_conn)
-                else:
-                    assert conn is not None
-                    commit_exitoso = False
+                # REV-02/C3: este bloque va DENTRO de ``bootstrap_boundary``. El
+                # schema y la migración son la ventana que un segundo proceso
+                # puede corromper (DDL concurrente sobre la misma base ⇒
+                # ``SQLITE_READONLY`` o schema a medias), así que quedan los dos
+                # bajo la exclusión. D2: en la rama lifecycle la exclusión
+                # cross-process la aporta ``schema_boundary``
+                # (``bootstrap_operation`` compone path → bootstrap) y este
+                # ``bootstrap_boundary`` queda como no-op para no anidar el mismo
+                # lock de path; en la rama standalone la aporta este último.
+                async with bootstrap_boundary:
                     try:
-                        await conn.execute("BEGIN IMMEDIATE")
-                        await _migrar_dueno_de_transacciones_en_conn(conn)
-                        await _migrar_esquema_resoluciones_655_en_conn(conn)
-                        await _migrar_resoluciones_legacy_en_conn(conn)
-                        await conn.commit()
-                        commit_exitoso = True
-                    finally:
-                        if not commit_exitoso:
-                            with contextlib.suppress(sqlite3.Error):
-                                await conn.rollback()
+                        # REV-02/C3: connect + WAL + PRAGMAs corren DENTRO de la
+                        # exclusión. ``convertir_a_wal`` cambia el modo de journal del
+                        # ARCHIVO, no de la conexión: si dos procesos lo hacen a la
+                        # vez sobre una base inexistente, el perdedor puede quedar con
+                        # ``SQLITE_READONLY`` permanente. ``busy_timeout`` se fija
+                        # antes de cualquier DDL para que la contención se resuelva
+                        # esperando, no fallando.
+                        #
+                        # El ``schema_boundary`` standalone se construye ACÁ, sobre la
+                        # conexión ya abierta: ``nullcontext`` congela el valor que
+                        # recibe, así que crearlo antes del ``connect`` entregaba
+                        # ``None`` al ``async with`` de abajo.
+                        if self._lifecycle is None:
+                            conn = await aiosqlite.connect(self._db_path)
+                            await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                            await conn.execute("PRAGMA foreign_keys=ON")
+                            await conn.execute("PRAGMA synchronous=NORMAL")
+                            schema_boundary = contextlib.nullcontext(conn)
 
+                        async with schema_boundary as db:
+                            if self._lifecycle is not None:
+                                conn = db
+                            await db.executescript(self._SCHEMA_SQL)
+
+                        # Phase 2 (F-02): Migration/backfill boundary con commit durable propio.
+                        # No depende del commit del sweep posterior: la migración validada queda
+                        # persistida y confirmada antes de iniciar el mantenimiento best-effort.
+                        #
+                        # #655: la migración de ESQUEMA (3→4 kinds de
+                        # artifact_evidence_resolutions) corre PRIMERO dentro del MISMO
+                        # boundary: si el backfill legacy falla, el rollback revierte también
+                        # la reconstrucción de esquema — la DB queda en su estado pre-open
+                        # (upgrade fallido = sin upgrade, nunca a medias). Con el esquema
+                        # vigente el backfill se valida contra la tabla final.
+                        #
+                        # ``BEGIN IMMEDIATE`` EXPLÍCITO en los dos paths: el modo legacy de
+                        # Python sqlite3 auto-BEGINA solo ante DML, y el DDL de la
+                        # migración (ALTER/CREATE/DROP) correría en autocommit — cada
+                        # statement commitado a mitad de camino, con la DB "a medias" si la
+                        # copia o la validación fallan. Con el BEGIN explícito TODO el
+                        # boundary (DDL + backfill) es una transacción atómica real;
+                        # IMMEDIATE además fija el punto de serialización de la escritura
+                        # (un segundo open concurrente espera el commit del primero y luego
+                        # detecta el esquema vigente → no-op). El boundary lo abre cuando
+                        # no hay transacción pendiente (post-executescript, que commitea),
+                        # así que el BEGIN no puede colisionar.
+                        # F02 (D R2): la rama con lifecycle ya delegaba la
+                        # finalización en ``transaction()`` (sin commit suelto),
+                        # pero la rama standalone la escribía A MANO con el
+                        # mismo patrón que el auditor condenó en
+                        # ``dlq_manager._ensure_schema``: commit dentro de un
+                        # ``try`` cuyo ``finally`` sólo revertía "si no se
+                        # commiteó", y el rollback envuelto en
+                        # ``contextlib.suppress(sqlite3.Error)``. Un rollback
+                        # fallido desaparecía sin dejar rastro: la transacción
+                        # quedaba abierta y el llamador creía haber revertido.
+                        #
+                        # La rama standalone comparte la conexión con
+                        # ``sweep_stale_pending`` y con cada operación del
+                        # journal (``self._db``), así que una transacción
+                        # abierta a medio hacer no se descarta al cerrar: se
+                        # hereda. Por eso acá la finalización también es
+                        # explícita y observable —``_ejecutar_migraciones_en_transaccion_propia``
+                        # devuelve el error REAL del commit/rollback y descarta la
+                        # conexión cuando el rollback no se confirma—, en vez del
+                        # ``suppress`` que la escondía.
+                        #
+                        # E R1 (integración): ``origin/main`` agregó la migración de
+                        # PROPIEDAD (``owner_pid`` / ``owner_create_time``) como un
+                        # paso propio del bootstrap y la corre dentro de SU
+                        # ``BEGIN IMMEDIATE`` manual, en los dos paths. Acá los dos
+                        # paths siguen siendo los del candidato —``transactional_bootstrap``
+                        # (que abre el BEGIN en ``_begin_immediate``) y
+                        # ``_ejecutar_migraciones_en_transaccion_propia`` (que abre el
+                        # suyo)— y la migración de propiedad entra DENTRO de esas
+                        # mismas transacciones, ANTES de las de #655: es el orden de
+                        # main y la única forma de no abrir un segundo BEGIN sobre la
+                        # misma conexión (``cannot start a transaction within a
+                        # transaction``) ni dejar una ventana entre las dos.
+                        if self._lifecycle is not None:
+                            async with self._lifecycle.transactional_bootstrap(self._db_path) as tx_conn:
+                                await _migrar_dueno_de_transacciones_en_conn(tx_conn)
+                                await _migrar_esquema_resoluciones_655_en_conn(tx_conn)
+                                await _migrar_resoluciones_legacy_en_conn(tx_conn)
+                        else:
+                            assert conn is not None
+                            # ``shield``: un commit/rollback abandonado a mitad deja
+                            # la transacción viva sobre ESTA conexión, que es la que
+                            # publica ``open()``. La cancelación externa no se pierde
+                            # —el helper la devuelve y se re-lanza con el error real
+                            # encadenado—.
+                            error_migracion: BaseException | None = None
+                            try:
+                                error_migracion = await _ejecutar_migraciones_en_transaccion_propia(
+                                    conn,
+                                    completar=_completar_blindado,
+                                    cancelacion=None,
+                                    migraciones_extra=(_migrar_dueno_de_transacciones_en_conn,),
+                                )
+                            finally:
+                                # F02 (D R2), hueco MEDIDO con una sonda real: el
+                                # handler de abajo (``except BaseException``) llama a
+                                # ``_descartar_apertura_fallida``, que CIERRA la
+                                # conexión. Cerrar un ``aiosqlite.Connection`` con una
+                                # transacción abierta ejecuta un rollback implícito
+                                # —pero es el cierre, no la finalización: nadie promete
+                                # que el rollback ocurrió ni queda rastro del estado.
+                                # El driver sólo corre si la conexión sigue abierta y
+                                # en transacción; si se cerró antes, no mide nada.
+                                #
+                                # Por eso ``tiene_transaccion_viva`` se evalúa acá, ANTES
+                                # de cualquier cierre, y el handler lo respeta: es la
+                                # única lectura que no se puede falsear después.
+                                tiene_transaccion_viva = bool(conn.in_transaction)
+                            if error_migracion is not None:
+                                marca_transaccion_viva["viva"] = tiene_transaccion_viva
+                                raise error_migracion
+
+                    except BaseException:
+                        # C-R1-02: el bootstrap falló con la exclusión TOMADA. La
+                        # conexión propia se descarta ACÁ, antes de liberar: si se
+                        # saliera del contexto primero, otro proceso podría observar
+                        # el archivo en un estado a medio construir mientras esta
+                        # instancia todavía lo tiene abierto. ``_descartar_apertura_fallida``
+                        # preserva la excepción primaria (su cierre va bajo
+                        # ``suppress``) y deja el sentinel en None; ``conn = None``
+                        # evita un segundo cierre desde los manejadores de afuera.
+                        #
+                        # F02 (D R2): si la migración salió con la transacción
+                        # TODAVÍA ABIERTA sobre la conexión propia, el cierre no es
+                        # una finalización: es una salida de emergencia cuyo rollback
+                        # implícito nadie confirma. Se dice en el diagnóstico en vez
+                        # de dejar que el ``close()`` simule una reversión.
+                        if marca_transaccion_viva["viva"]:
+                            logger.error(
+                                "Journal: apertura fallida con transacción de migración sin "
+                                "finalizar; el cierre de la conexión es una salida de emergencia, "
+                                "no una reversión confirmada"
+                            )
+                        await self._descartar_apertura_fallida(conn)
+                        conn = None
+                        raise
+                # REV-02/C3: acá la exclusión de bootstrap YA está suelta —el
+                # ``async with`` cerró— y sólo ahora se sigue con el sweep, que
+                # toma su PROPIO boundary. Sostenerla hasta el sweep sería un
+                # deadlock en el arranque (``asyncio.Lock`` no es reentrante y el
+                # sweep toma ``self._lock``/``lifecycle.transaction()``). Publicar
+                # también ocurre después: un tercero que entre ahora encuentra el
+                # schema y la migración ya commiteados, así que el bootstrap está
+                # completo aunque ``self._db`` todavía no esté asignado en ESTA
+                # instancia.
                 logger.info("Journal database opened", extra={"db_path": str(self._db_path)})
 
                 # Mantenimiento best-effort: transacciones PENDING huérfanas de sesiones
@@ -1086,9 +1522,35 @@ class OperationJournal:
                 # con éxito (o el sweep best-effort falló de forma controlada).
                 self._db = conn
 
+            except BootstrapLockError as e:
+                # REV-02/C3: la exclusión de bootstrap no se obtuvo (otro proceso
+                # lleva demasiado tiempo inicializando la misma base, o el
+                # recurso no se pudo canonizar). ``conn`` puede estar en ``None``
+                # —la excepción sale ANTES de ``connect``—, así que
+                # ``_descartar_apertura_fallida`` sólo limpia el sentinel.
+                # Se traduce a un error propio para no etiquetarlo como fallo
+                # SQLite: un ``SQLITE_READONLY`` legítimo sigue siendo terminal y
+                # no se confunde con esto.
+                await self._descartar_apertura_fallida(conn)
+                raise JournalBootstrapError(self._db_path, e) from e
             except (sqlite3.Error, JournalError) as e:
                 await self._descartar_apertura_fallida(conn)
-                raise JournalConnectionError(f"Failed to open journal database: {e}") from e
+                # F02 (D R2): el ``from e`` conserva SÓLO ``e`` como causa. Si el
+                # fallo viene de la migración y su rollback también falló, el
+                # error del rollback cuelga de ``e.__context__`` — y reemplazar
+                # la causa por ``e`` lo borraba del diagnóstico. Un rollback que
+                # no se confirmó deja la transacción sucia: que su fallo
+                # desaparezca de la excepción es exactamente "declarar que un
+                # rollback ocurrió sólo porque se intentó".
+                error_apertura = JournalConnectionError(f"Failed to open journal database: {e}")
+                # ``e`` puede traer un ``__context__`` con el fallo del rollback
+                # (cuando el error del rollback se encadenó al del DDL). Se
+                # reconstruye la cadena COMPLETA como causa de ``error_apertura``
+                # en vez de dejar ``e`` colgando de ``__context__``: así el
+                # diagnóstico sobrevive a un ``raise ... from`` posterior.
+                if e.__context__ is not None and e.__context__ is not e:
+                    raise error_apertura from _encadenar_excepciones(e, e.__context__)
+                raise error_apertura from e
             except BaseException:
                 # #474: cualquier otro fallo (OSError, cancelación…) también despeja
                 # el sentinel ``self._db`` y cierra la conexión propia; si no, el

@@ -156,8 +156,29 @@ class DatabaseAgent:
             conn = await lifecycle.get_connection(self.db_path)
             conn.row_factory = aiosqlite.Row
 
-            async with lifecycle.transaction(self.db_path) as conn:
-                await conn.execute("BEGIN IMMEDIATE")
+            # F02 (D R2) — la finalización transaccional es del BOUNDARY.
+            # ---------------------------------------------------------
+            # Este bloque tenía la MISMA finalización mal escrita que
+            # ``dlq_manager._ensure_schema``: ``commit()`` FUERA del ``try`` que
+            # protegía el rollback (un fallo de commit no revertía nada y dejaba
+            # la transacción abierta sobre la conexión compartida) y el rollback
+            # envuelto en ``contextlib.suppress(Exception)`` (un rollback fallido
+            # desaparecía en silencio). Es el defecto de "arreglar un hermano y no
+            # al otro": los dos sitios tenían la misma copia mala.
+            #
+            # Ahora ambos componen ``lifecycle.transactional_bootstrap()``, que
+            # aporta BEGIN/commit/rollback con la finalización que YA usaba
+            # ``transaction()`` (``_rollback_after_failure``: matriz de
+            # cancelación + cuarentena si el rollback no se confirma). No se
+            # duplica esa lógica y no se re-adquiere el path ni el bootstrap.
+            #
+            # El orden de adquisición no cambia: ``path (write lock) → conexión
+            # → bootstrap``. En la primera apertura ``_resolve_connection`` entra
+            # a ``_init_single``, que toma y SUELTA su propia exclusión; recién
+            # después se toma la de este boundary. Dos adquisiciones
+            # SECUENCIALES, no anidadas: ``profundidad_maxima_de_exclusion()``
+            # sigue en 1.
+            async with lifecycle.transactional_bootstrap(self.db_path) as conn:
                 # ── Core tables (Scraper / Agent Memory) ──
                 await conn.execute("""
                     CREATE TABLE IF NOT EXISTS scraper_state (
