@@ -369,12 +369,18 @@ def test_b15_ci_usa_locks_con_hashes_sin_ampliar_upload_artifact_y_release_perma
     assert "SKYCLAW_EXPORT_ANALYSIS_TOC" in str(build_steps)
     assert "requirements-build.lock" in texto_sec
 
-    # Assert — B15: publicación del EXE suspendida en todos los eventos hasta PR-LIC-04 y release.yml pausado
+    # Assert — B15 / PR-LIC-07: ci.yml mantiene suspendido el upload del EXE; release.yml usa build_controlado + copyleft
     uploads = [s for s in build_steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
     assert len(uploads) == 1
     assert uploads[0]["with"]["path"].strip() == "dist/SkyClawApp.exe"
     assert uploads[0].get("if") == "${{ false }}"
-    assert release["jobs"]["release"]["if"] == "${{ false }}"
+    rel_build_steps = release["jobs"]["build-profile"]["steps"]
+    rel_texto = "\n".join(str(s.get("run", "")) for s in rel_build_steps)
+    assert "scripts/build_controlado.py" in rel_texto
+    assert "scripts/empaquetar_fuentes_copyleft.py fetch-sources" in rel_texto
+    assert "scripts/empaquetar_fuentes_copyleft.py pack" in rel_texto
+    assert release["jobs"]["build-profile"]["strategy"]["matrix"]["profile"] == ["base", "native-parallax"]
+    assert "refs/tags/v" in str(release["jobs"]["publish"]["if"])
 
 
 # ---------------------------------------------------------------------------

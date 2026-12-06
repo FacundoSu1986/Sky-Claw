@@ -1,8 +1,13 @@
 name: Release
 
-# Pausado temporalmente mientras el proyecto atraviesa refactors mayores.
-# Restaurar el trigger por tags y quitar el guard del job cuando se reanuden los releases.
+# Pipeline de publicación controlada reactivado en PR-LIC-07 (cierra RELEASE_PUBLICATION_HOLD).
+# Compila, smokea, reconcilia SBOM desde manifest.json, empaqueta el zip acompañante de fuentes
+# copyleft (LGPL/MPL) y firma con Cosign keyless (OIDC) ambos perfiles (base y native-parallax).
+# En `workflow_dispatch` ejecuta el flujo completo de verificación sin crear GitHub Release público.
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 concurrency:
@@ -10,15 +15,22 @@ concurrency:
   cancel-in-progress: false  # never cancel an in-flight release
 
 permissions:
-  contents: write   # create GitHub Release + upload assets
-  id-token: write   # required by cosign OIDC signing
+  contents: read
 
 jobs:
-  release:
-    if: ${{ false }}  # pausado intencionalmente; conservar intacta la receta de release
-    name: "📦 Release ${{ github.ref_name }}"
+  build-profile:
+    name: "📦 Build & Verify (${{ matrix.profile }})"
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write  # required by cosign OIDC signing
+    strategy:
+      fail-fast: true
+      matrix:
+        profile:
+          - base
+          - native-parallax
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,59 +40,156 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-          cache: pip
 
-      - name: Install build dependencies
-        run: |
-          pip install hatch-vcs hatchling pyinstaller
-          pip install -e .
-
-      - name: Verify version matches tag
+      - name: Resolve release version
+        id: version
         shell: pwsh
         run: |
-          $ver = python -c "import importlib.metadata; print(importlib.metadata.version('sky-claw'))"
-          $tag = "${{ github.ref_name }}" -replace '^v', ''
-          if ($ver -ne $tag) {
-            Write-Error "Version mismatch: package=$ver tag=$tag"
-            exit 1
+          $ErrorActionPreference = 'Stop'
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $ver = "${{ github.ref_name }}" -replace '^v', ''
+          } else {
+            $shortSha = (git rev-parse --short HEAD).Trim()
+            $ver = "0.0.0+dryrun.$shortSha"
           }
-          Write-Host "Version verified: $ver"
+          "app_version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release version resolved: $ver (profile=${{ matrix.profile }})"
 
-      - name: Build executable
-        run: pyinstaller sky_claw.spec --clean
-      - name: Record SHA-256 of frozen executable
-        run: python scripts/registrar_sha256_ejecutable.py registrar dist/SkyClawApp.exe
+      - name: Controlled build, smoke, inventory and SBOM gate
+        id: controlled_build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP "release-${{ matrix.profile }}"
+          $distDir = Join-Path $root "dist"
+          $evDir = Join-Path $root "evidence"
+          $buildDir = Join-Path $root "build"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          python scripts/build_controlado.py `
+            --profile "${{ matrix.profile }}" `
+            --dist-dir $distDir `
+            --out-dir $evDir `
+            --build-dir $buildDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Smoke-test frozen executable
-        id: smoke_frozen_executable
-        run: python scripts/smoke_frozen_executable.py dist/SkyClawApp.exe
+      - name: Enforce technical and legal release gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifestPath = Join-Path $env:RUNNER_TEMP "release-${{ matrix.profile }}\evidence\build_manifest.json"
+          python -c "import json, pathlib, sys
+          m = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
+          v = m['verdict']
+          ok = (
+              v.get('technical_build_valid') is True
+              and v.get('certifiable_controlled_build') is True
+              and v.get('legal_gate_passed') is True
+              and v.get('legal_blockers') == []
+              and v.get('technical_blockers') == []
+          )
+          print('RELEASE_GATE:', json.dumps({'profile': m['profile'], 'technical_build_valid': v.get('technical_build_valid'), 'certifiable': v.get('certifiable_controlled_build'), 'legal_gate_passed': v.get('legal_gate_passed'), 'legal_blockers': v.get('legal_blockers'), 'technical_blockers': v.get('technical_blockers')}))
+          sys.exit(0 if ok else 1)" $manifestPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ── SBOM (Software Bill of Materials) ────────────────
-      - name: Generate SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          artifact-name: sky-claw-${{ github.ref_name }}-sbom.spdx.json
-          output-file: sky-claw-${{ github.ref_name }}-sbom.spdx.json
-          path: dist/
-          upload-release-assets: false  # action-gh-release handles the upload below
+      - name: Fetch hash-verified copyleft source tarballs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdistDir = Join-Path $env:RUNNER_TEMP "release-${{ matrix.profile }}\sdists"
+          python scripts/empaquetar_fuentes_copyleft.py fetch-sources `
+            --profile "${{ matrix.profile }}" `
+            --out-dir $sdistDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Pack and verify companion copyleft source bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP "release-${{ matrix.profile }}"
+          $ver = "${{ steps.version.outputs.app_version }}"
+          python scripts/empaquetar_fuentes_copyleft.py pack `
+            --profile "${{ matrix.profile }}" `
+            --build-dir (Join-Path $root "evidence") `
+            --exe (Join-Path $root "dist\SkyClawApp.exe") `
+            --sources-dir (Join-Path $root "sdists") `
+            --out-dir (Join-Path $root "copyleft-out") `
+            --app-version $ver
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage release assets
+        id: stage
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "release-${{ matrix.profile }}"
+          $stageDir = Join-Path $env:RUNNER_TEMP "release-stage-${{ matrix.profile }}"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          $ver = "${{ steps.version.outputs.app_version }}"
+          $exeName = if ("${{ matrix.profile }}" -eq "base") { "SkyClawApp.exe" } else { "SkyClawApp-${{ matrix.profile }}.exe" }
+          $sbomName = "sky-claw-$ver-${{ matrix.profile }}-sbom.spdx.json"
+          $zipName = "SkyClawApp-$ver-${{ matrix.profile }}-compliance-sources.zip"
+          Copy-Item (Join-Path $root "dist\SkyClawApp.exe") (Join-Path $stageDir $exeName)
+          Copy-Item (Join-Path $root "evidence\sbom.spdx.json") (Join-Path $stageDir $sbomName)
+          Copy-Item (Join-Path $root "copyleft-out\$zipName") (Join-Path $stageDir $zipName)
+          "stage_dir=$stageDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "exe_name=$exeName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       # ── Signing (cosign keyless via OIDC) ─────────────────
       - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
-      - name: Sign executable
+      - name: Sign release artifacts
         shell: pwsh
         run: |
-          cosign sign-blob dist/SkyClawApp.exe `
+          $ErrorActionPreference = 'Stop'
+          $stageDir = "${{ steps.stage.outputs.stage_dir }}"
+          $exePath = Join-Path $stageDir "${{ steps.stage.outputs.exe_name }}"
+          $zipPath = Join-Path $stageDir "${{ steps.stage.outputs.zip_name }}"
+          cosign sign-blob $exePath `
             --yes `
-            --bundle dist/SkyClawApp.exe.bundle.json
+            --bundle "$exePath.bundle.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cosign sign-blob $zipPath `
+            --yes `
+            --bundle "$zipPath.bundle.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ── GitHub Release ────────────────────────────────────
+      - name: Upload staged release bundle for publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ matrix.profile }}
+          path: ${{ steps.stage.outputs.stage_dir }}
+          retention-days: 1
+
+  publish:
+    name: "🚀 Publish GitHub Release ${{ github.ref_name }}"
+    needs: build-profile
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # create GitHub Release + upload assets
+
+    steps:
+      - name: Download verified base release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-base
+          path: release-files
+
+      - name: Download verified native-parallax release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-native-parallax
+          path: release-files
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           generate_release_notes: true
           files: |
-            dist/SkyClawApp.exe
-            dist/SkyClawApp.exe.bundle.json
-            sky-claw-${{ github.ref_name }}-sbom.spdx.json
+            release-files/*

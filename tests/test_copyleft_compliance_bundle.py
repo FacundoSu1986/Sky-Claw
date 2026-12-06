@@ -1498,3 +1498,105 @@ def test_pkg01_exige_lockfiles_sha256_y_sdist_bytes_obligatorios_fail_closed(
                     allow_unmodified_rebuild=True,
                 )
             assert not (w_dir / "recombination_report.json").exists()
+
+
+# ── PR-LIC-07: fetch-sources verificado por hash y versión dinámica hatch-vcs ──
+
+
+def test_lic07_fetch_sources_verifica_hashes_y_rechaza_url_no_https_o_hash_distinto(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-LIC-07: descargar_sdists_verificados exige HTTPS, hash exacto del lockfile y PKG-INFO válido."""
+    import io
+    import tarfile
+
+    from scripts import empaquetar_fuentes_copyleft as emp
+
+    tarballs: dict[str, bytes] = {}
+    hashes_lock: dict[str, str] = {}
+    lock_lines: list[str] = []
+    for nombre, meta in sorted(emp.COMPONENTES_COPYLEFT_REQUERIDOS.items()):
+        ver = meta["version"]
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            pkg_info = f"Metadata-Version: 2.1\nName: {nombre}\nVersion: {ver}\n".encode()
+            ti = tarfile.TarInfo(name=f"{nombre}-{ver}/PKG-INFO")
+            ti.size = len(pkg_info)
+            tf.addfile(ti, io.BytesIO(pkg_info))
+        raw = buf.getvalue()
+        sha = _sha256_bytes(raw)
+        tarballs[f"{nombre}-{ver}.tar.gz"] = raw
+        hashes_lock[nombre] = sha
+        lock_lines.append(f"{nombre}=={ver} \\\n    --hash=sha256:{sha}\n")
+
+    lock_path = tmp_path / "test.lock"
+    lock_path.write_text("\n".join(lock_lines), encoding="utf-8")
+
+    class _FakeResp:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+
+        def read(self) -> bytes:
+            return self._payload
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    modo = {"corromper": False, "http_inseguro": False}
+
+    def _fake_urlopen(url: str, timeout: int = 30) -> _FakeResp:
+        if url.endswith("/json"):
+            partes = url.rstrip("/").split("/")
+            nom, ver = partes[-3], partes[-2]
+            fn = f"{nom}-{ver}.tar.gz"
+            esquema = "http" if modo["http_inseguro"] else "https"
+            payload = {
+                "urls": [
+                    {
+                        "packagetype": "sdist",
+                        "filename": fn,
+                        "url": f"{esquema}://files.pythonhosted.org/packages/{fn}",
+                        "digests": {"sha256": hashes_lock[nom]},
+                    }
+                ]
+            }
+            return _FakeResp(json.dumps(payload).encode("utf-8"))
+        fn = url.rsplit("/", 1)[-1]
+        raw = tarballs[fn]
+        if modo["corromper"] and fn.startswith("py7zr-"):
+            raw = raw + b"CORRUPTED"
+        return _FakeResp(raw)
+
+    monkeypatch.setattr(emp.urllib.request, "urlopen", _fake_urlopen)
+
+    out_ok = tmp_path / "sdists_ok"
+    res = emp.descargar_sdists_verificados(lockfile_path=lock_path, out_dir=out_ok)
+    assert len(res) == len(emp.COMPONENTES_COPYLEFT_REQUERIDOS)
+    for nombre, meta in emp.COMPONENTES_COPYLEFT_REQUERIDOS.items():
+        assert (out_ok / f"{nombre}-{meta['version']}.tar.gz").is_file()
+
+    modo["corromper"] = True
+    with pytest.raises(emp.EmpaquetadoCopyleftError, match="SHA-256|hash"):
+        emp.descargar_sdists_verificados(lockfile_path=lock_path, out_dir=tmp_path / "sdists_bad_sha")
+    modo["corromper"] = False
+
+    modo["http_inseguro"] = True
+    with pytest.raises(emp.EmpaquetadoCopyleftError, match="HTTPS"):
+        emp.descargar_sdists_verificados(lockfile_path=lock_path, out_dir=tmp_path / "sdists_http")
+
+
+def test_lic07_resolver_version_dinamica_acepta_app_version_y_bloquea_discrepancia_estatica() -> None:
+    """PR-LIC-07: con dynamic=['version'] acepta --app-version de release; con versión estática rechaza discrepancias."""
+    from scripts import empaquetar_fuentes_copyleft as emp
+
+    pyproj_dinamico = b'[project]\nname = "sky-claw"\ndynamic = ["version"]\n'
+    pyproj_estatico = b'[project]\nname = "sky-claw"\nversion = "0.2.4"\n'
+
+    assert emp._resolver_version_app_desde_pyproject(pyproj_dinamico, app_version="0.3.0") == "0.3.0"
+    assert emp._resolver_version_app_desde_pyproject(pyproj_dinamico, app_version=None) == "0.2.4"
+    assert emp._resolver_version_app_desde_pyproject(pyproj_estatico, app_version="0.2.4") == "0.2.4"
+    with pytest.raises(emp.EmpaquetadoCopyleftError, match="discrepa"):
+        emp._resolver_version_app_desde_pyproject(pyproj_estatico, app_version="0.3.0")

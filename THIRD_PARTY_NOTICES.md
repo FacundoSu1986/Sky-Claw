@@ -6,23 +6,23 @@ machine-verifiable SHA-256 hashes are stored in `licenses/third_party/` and
 bundled inside `SkyClawApp.exe` (exportable via `SkyClawApp.exe --export-licenses <DIR>`).
 
 > **Alcance legal y técnico de este documento:** Este archivo y `licenses/third_party/`
-> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-06`
+> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-07`
 > (`nicegui==3.12.0`). El código propio de Sky-Claw se distribuye bajo **`GPL-3.0-or-later`**
 > (ver `LICENSE`), y el ejecutable combinado `SkyClawApp.exe` bajo **`GPL-3.0-only`** por
 > incluir `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`).
-> **No constituye certificación jurídica integral** (`legal_certification=False`,
-> `public_distribution_satisfied=False`; `RELEASE_PUBLICATION_HOLD` permanece **ACTIVO** hasta
-> `PR-LIC-07`): tras `PKG-02`, `PKG-02B` y `PKG-02C`, **las 17 entradas frontend de NiceGUI
-> efectivamente redistribuidas en `SkyClawApp.exe`** alcanzan `FULL_TEXT_VERIFIED` (incluidos
-> `js:codemirror@6.0.2` [89/89 paquetes] y `js:mermaid@11.15.0` [83/83 paquetes runtime]),
-> mientras que **`js:plotly@3.1.1` queda excluido de `SkyClawApp.exe`** en ambos perfiles
-> (`base` y `native-parallax`) vía `sky_claw.spec` (módulo `nicegui.elements.plotly` y
-> subárbol `nicegui/elements/plotly/` ausentes de los inventarios 03B), conservando sus textos
+> **No constituye certificación jurídica externa** (`legal_certification=False`): tras
+> `PKG-02`, `PKG-02B`, `PKG-02C`, `PR-LIC-05`, `PR-LIC-05b`, `PR-LIC-06` y `PR-LIC-07`, **las
+> 17 entradas frontend de NiceGUI efectivamente redistribuidas en `SkyClawApp.exe`** alcanzan
+> `FULL_TEXT_VERIFIED` (incluidos `js:codemirror@6.0.2` [89/89 paquetes] y `js:mermaid@11.15.0`
+> [83/83 paquetes runtime]), mientras que **`js:plotly@3.1.1` queda excluido de `SkyClawApp.exe`**
+> en ambos perfiles (`base` y `native-parallax`) vía `sky_claw.spec` (módulo `nicegui.elements.plotly`
+> y subárbol `nicegui/elements/plotly/` ausentes de los inventarios 03B), conservando sus textos
 > históricos y estado `PENDING_DOCUMENTARY_EVIDENCE` únicamente para artefactos históricos
-> previos. Asimismo, este archivo **no sustituye** las obligaciones de disponibilidad de código
-> fuente o reemplazo/relinking de bibliotecas `LGPL-2.1-or-later` (`py7zr`, `inflate64`,
-> `multivolumefile`, `pybcj`, `pyppmd`) ni de `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`,
-> `orjson`), cubiertas técnicamente en **PR-LIC-02** y exigidas al publicar en **PR-LIC-07**.
+> previos. Las obligaciones de disponibilidad de código fuente y reemplazo/relinking de
+> bibliotecas `LGPL-2.1-or-later` (`py7zr`, `inflate64`, `multivolumefile`, `pybcj`, `pyppmd`)
+> y `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`, `orjson`) se satisfacen en cada release
+> publicando junto al ejecutable el paquete acompañante `SkyClawApp-<version>-<profile>-compliance-sources.zip`
+> (`.github/workflows/release.yml`, **PR-LIC-07**).
 
 > **Normalización de hashes en `manifest.json`:** Los hashes SHA-256 de `licenses/third_party/manifest.json`
 > corresponden a **texto canónico normalizado a LF (`\n`)** para garantizar paridad entre checkouts Git
@@ -307,15 +307,17 @@ is **not** treated as complete transitive bundle coverage).
     (`bidict==0.23.1`, `certifi==2026.10.19`, `grpcio==1.80.0` [full sdist preserving consolidated `LICENSE`
     and `etc/roots.pem`], `orjson==3.11.9` [73/88 `src/*.rs` MPL-2.0 + 34 permissive vendored crates]).
   - `js:dompurify@3.4.0` and `js:mermaid@11.15.0` (bundled `dompurify@3.4.0`): owner elected `Apache-2.0` from their dual license (`Apache-2.0 OR MPL-2.0`) in `PR-LIC-05` (`B-LIC02-03` dual-license election resolved).
-  - **Public distribution status:** `GPL_MIGRATION_HOLD` is **CLOSED** (`PR-LIC-06`); `RELEASE_PUBLICATION_HOLD` remains **ACTIVE** until `PR-LIC-07`.
-    No public release or download link is active yet; upon future authorized public distribution (`PR-LIC-07`),
-    the companion `compliance-sources.zip` will be offered with equivalent access from the same distribution
-    point (LGPL-2.1 §6(d) and MPL-2.0 §3.2(a)). Technical bundle readiness (`technical_bundle_valid`) does
-    **not** grant legal certification.
+  - **Public distribution status:** `GPL_MIGRATION_HOLD` is **CLOSED** (`PR-LIC-06`) and `RELEASE_PUBLICATION_HOLD` is **CLOSED** (`PR-LIC-07`).
+    Tagged GitHub Releases (`.github/workflows/release.yml`) publish verified `SkyClawApp.exe`,
+    `sbom.spdx.json`, Cosign keyless signature bundles and the companion `SkyClawApp-<version>-<profile>-compliance-sources.zip`
+    with equivalent access from the same distribution point (LGPL-2.1 §6(d) and MPL-2.0 §3.2(a)) for both
+    `base` and `native-parallax` profiles. `.github/workflows/ci.yml` remains restricted to build/verification
+    without public executable uploads. Technical bundle readiness (`technical_bundle_valid`) does **not** grant
+    external legal certification (`legal_certification=False`).
 - **Owner Decisions Recorded in PR-LIC-05 & PR-LIC-06:**
   - `sky_claw/app/gui/assets/dragon_hero_bg.jpg`: generated by the owner with Grok Imagine; does not depict the Skyrim character (`OWNER_DECLARED_AI_ORIGIN`).
   - `parchment.png` (unused) and `stone_bg.png` (unknown origin): removed from the repository; stone backdrop replaced by pure CSS gradients.
   - `sky_claw/local/assets/auto_parallax_regla.py`: declared transcription of `src/XSEPlugin.cpp` from `doodlum/skyrim-auto-parallax` (`https://github.com/doodlum/skyrim-auto-parallax`, `GPL-3.0-only`), retained with SPDX header and attribution (`GPL3_ONLY_ATTRIBUTED`). First-party repository code is licensed under `GPL-3.0-or-later` (`LICENSE`, `pyproject.toml`, `PR-LIC-06`), and the combined frozen binary `SkyClawApp.exe` is distributed as a whole under **`GPL-3.0-only`**.
   - `skyclaw-mo2-bridge-plugin` (`sky_claw/local/mo2/plugin_bundle/skyclaw_bridge`): runs in-process inside Mod Organizer 2 (GPL) without bundling `mobase` or `PyQt6`; not a redistribution blocker.
   - Microsoft Windows Runtime DLLs (`ucrtbase.dll`, `api-ms-win-*.dll`, `ext-ms-win-*.dll`, `VCRUNTIME140*.dll`, `MSVCP140*.dll`, `CONCRT140.dll`, `VCOMP140.dll`): standard Windows OS UCRT and MSVC compiler runtime libraries covered strictly by the **GPLv3 §1 System Library Exception** (`PR-LIC-06`), excluded from Corresponding Source; does not exempt any third-party library outside the OS/compiler toolchain.
-- **Remaining Pending Scope:** Release workflow reactivation and companion copyleft source zip publication (`PR-LIC-07`, lifting `RELEASE_PUBLICATION_HOLD`); `js:plotly` excluded from `SkyClawApp.exe` in `base` and `native-parallax` via `PKG-02C`.
+- **Remaining Pending Scope:** None in the `PR-LIC-01..07` compliance migration pipeline (`js:plotly` excluded from `SkyClawApp.exe` in `base` and `native-parallax` via `PKG-02C`; `GPL_MIGRATION_HOLD` closed in `PR-LIC-06`; `RELEASE_PUBLICATION_HOLD` closed in `PR-LIC-07`).
