@@ -55,9 +55,10 @@ Esta ronda mide dos propiedades en el rig real:
 
 ---
 
-## 2. Decisiones del propietario que hacen falta antes de sellar
+## 2. Decisiones del propietario
 
-Sin estas tres respuestas el preregistro no se sella. Se transcriben acá al sellar.
+**Resueltas el 2026-12-06.** El propietario aprobó las tres: la 1 con la reconstrucción del exe, la
+2 y la 3 tal como se proponen abajo. Los puntos siguen como se redactaron al proponerlos.
 
 1. **Exe congelado.** `exe_33fae74d` se construyó desde `251f35f4`, antes de PR 3. Propuesta:
    reconstruir el exe desde el `main_sha` del sello y reinstalar el bridge (cambia el
@@ -86,7 +87,7 @@ Igual que en PR 2 §3 salvo estos campos:
 |---|---|
 | `origin/main` (código certificado) | `COMPLETAR AL SELLAR`. Tiene que incluir #1101 (`abfaaa44`, PR 3c) |
 | Worktree de evidencia | `COMPLETAR AL SELLAR` (bajo `.worktrees/`, rama de este PR) |
-| Exe congelado y `bridge_config.json` | `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config, según la decisión §2.1 |
+| Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1): `git archive <main_sha>` + `python -m PyInstaller sky_claw.spec --clean --noconfirm`, igual que en PR 2 §3, con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config |
 | Perfil MO2 | **`N1`**: copia nueva de `PR2`, con `Sky-Claw BodySlide Output` habilitado y **último** en prioridad, para que nada lo tape |
 | Grupo y preset | `COMPLETAR AL SELLAR`. El grupo es uno de `CBBE.osp` (CBBE 2.0.3) y el preset uno que lo declare. El seco tiene que mostrar que `copia.catalogo.preset_verificado(preset, grupo)` da `True` y que el grupo no tiene `conflictos` |
 | Rig, MO2, USVFS, Skyrim, BodySlide | Los mismos de PR 2 §3 (`G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, USVFS 0.5.6.1, BodySlide 6.2.0 con SHA-256 `356a6b79…`). Se re-verifican los hashes al sellar |
@@ -260,7 +261,7 @@ Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas:
 | Campo | Valor |
 |---|---|
 | `fecha_hora_sello_local` / `_utc` | `COMPLETAR AL SELLAR` |
-| `decisiones_del_propietario` (§2) | `COMPLETAR AL SELLAR` (transcriptas) |
+| `decisiones_del_propietario` (§2) | resueltas el 2026-12-06: exe reconstruido, arnés sin el wrapper de inyección, señuelo en el `Data` físico autorizado |
 | `main_sha` | `COMPLETAR AL SELLAR` |
 | `exe_sha256` / `bridge_config_sha256` / `bundle_digest` | `COMPLETAR AL SELLAR` |
 | `grupo` / `preset` | `COMPLETAR AL SELLAR` |
