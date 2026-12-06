@@ -76,7 +76,9 @@ esperado. Los `dotnet.exe` observados son el `--info` del CLI y el shim; **no** 
   produce HITL de `synthesis-git-fetch`/`synthesis-restore` y conexiones externas antes del error. Es
   fail-closed, no fail-fast. **PR correctivo propuesto (aparte):** validar todos los refs dinámicos contra
   el preset **antes** de cualquier fetch/build; test en rojo
-  `test_sin_preset_falla_antes_de_la_red` (hoy fallaría con los 2 HITL). No se corrige en este PR.
+  `test_sin_preset_falla_antes_de_la_red` (hoy fallaría con los 2 HITL). No se corrige en este PR. **Corregido
+  después en #1099** (F1 del ADR 0019: la Fase 1 resuelve todo commit Git contra el preset antes de
+  preparar el primer patcher); no se re-midió en rig.
 - **F2 — `synthesis_dotnet_path` no llega al runner brokered (🟡, P2).**
   `SynthesisPipelineService._ensure_synthesis_runner` construye `SynthesisConfig` sin `dotnet_root`; la
   clave de config sólo alimenta la Fase 1 y `setup_tools`. Con el `.exe` congelado y sin el runtime 3.1
@@ -153,7 +155,7 @@ propia; este paquete no lo sustituye).
 > - **Estado:** `DONE_WITH_LIMITATIONS`
 > - **Recomendación:** la operación de dos fases quedó verificada de punta a punta bajo MO2/USVFS real en
 >   este rig (C1', C2'' , C3–C5, C6a —cancelación antes del build—, C7, C8), con C6b y S4 medidos y S3a/S3b verdes. **No hay P0/P1 de
->   código.** Quedan: C2' frío como **FAIL** de fail-fast/egress (PR correctivo aparte), la cancelación con build en curso (no medida), la limpieza de shims en cancelación (decisión de producto) y la
+>   código.** Quedan: C2' frío como **FAIL** de fail-fast/egress (corregido después en #1099, sin re-medir en rig), la cancelación con build en curso (no medida), la limpieza de shims en cancelación (decisión de producto) y la
 >   verificación E2E de contención del árbol .NET sobre el binario final, que es requisito del PR que
 >   levante el HOLD. F2 (`dotnet_root` del runner brokered) ya no queda pendiente: se corrigió
 >   después en #1096.
