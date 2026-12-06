@@ -14,6 +14,7 @@ Cubre:
 
 from __future__ import annotations
 
+import ast
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -1173,3 +1174,39 @@ def test_r3_coderabbit_hashes_compartidos_y_token_sha256_completo(tmp_path: Path
     f_sufijo.write_text(f"pydantic==2.12.5 \\\n    --hash=sha256:{'a' * 64}XYZ\n", encoding="utf-8")
     with pytest.raises(bc.BuildControladoError, match="Hash SHA-256 inválido"):
         bc.parsear_lockfile_con_hashes(f_sufijo)
+
+
+def test_lic05b_hermanos_pasan_license_manifest_y_profile_a_reconciliar_sbom() -> None:
+    """Ancla AST de hermanos (PR-LIC-05b): build_controlado.py y ci.yml invocan reconciliar_sbom.py con --license-manifest y --profile."""
+    repo_root = Path(__file__).resolve().parents[1]
+
+    # 1. AST en scripts/build_controlado.py: localizar el subprocess exacto que invoca scripts/reconciliar_sbom.py
+    bc_tree = ast.parse((repo_root / "scripts" / "build_controlado.py").read_text(encoding="utf-8"))
+    listas_reconciliar: list[ast.List] = []
+    for nodo in ast.walk(bc_tree):
+        if isinstance(nodo, ast.Call) and nodo.args and isinstance(nodo.args[0], ast.List):
+            constantes = [
+                elt.value for elt in nodo.args[0].elts if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            ]
+            if "scripts/reconciliar_sbom.py" in constantes:
+                listas_reconciliar.append(nodo.args[0])
+    assert len(listas_reconciliar) == 1, "Debe existir exactamente una invocación a scripts/reconciliar_sbom.py"
+    elts = listas_reconciliar[0].elts
+    indices_manifest = [
+        i for i, e in enumerate(elts) if isinstance(e, ast.Constant) and e.value == "--license-manifest"
+    ]
+    assert len(indices_manifest) == 1, "Falta --license-manifest en la invocación de reconciliar_sbom.py"
+    indices_profile = [i for i, e in enumerate(elts) if isinstance(e, ast.Constant) and e.value == "--profile"]
+    assert len(indices_profile) == 1, "Falta --profile en la invocación de reconciliar_sbom.py"
+    idx_prof = indices_profile[0]
+    assert idx_prof + 1 < len(elts) and isinstance(elts[idx_prof + 1], ast.Name) and elts[idx_prof + 1].id == "perfil"
+
+    # 2. Línea exacta en .github/workflows/ci.yml que invoca scripts/reconciliar_sbom.py
+    ci_lineas = [
+        linea.strip()
+        for linea in (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").splitlines()
+        if "scripts/reconciliar_sbom.py" in linea and not linea.lstrip().startswith("#")
+    ]
+    assert len(ci_lineas) == 1, "Debe existir exactamente una invocación a scripts/reconciliar_sbom.py en ci.yml"
+    assert "--license-manifest licenses/third_party/manifest.json" in ci_lineas[0]
+    assert "--profile base" in ci_lineas[0]

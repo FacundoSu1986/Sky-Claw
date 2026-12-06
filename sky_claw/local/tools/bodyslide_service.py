@@ -11,7 +11,7 @@ del repo es arreglar un hermano y dejar al otro (AGENTS.md). Ancla:
 PR 2a mueve el código que vivía inline en ``run_bodyslide_batch`` SIN cambiar el
 comportamiento: mismo orden, mismos mensajes, mismo dict de salida. Lo nuevo es
 el estado tipado (:class:`EstadoBodySlide`) en :class:`ResultadoDelServicio`;
-el dict que ve el agente no lo lleva (estados tipados al agente = PR 3).
+desde PR 3c la tool del agente lo agrega como ``estado_contrato`` (D-F), aparte de ``success``/``message``.
 
 **Publicación (2d-2c-2b, detrás de la barrera).** Con ``_CONTENCION_BODYSLIDE_VERIFICADA``
 alta, la corrida publica al mod de salida (brief D10): precondición del mod → staging nuevo
@@ -31,6 +31,7 @@ import asyncio
 import contextlib
 import enum
 import functools
+import json
 import logging
 import os
 import pathlib
@@ -44,6 +45,9 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from sky_claw.local.tools.bodyslide_catalogo import Catalogo
     from sky_claw.local.tools.bodyslide_copia import CopiaFija
     from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
@@ -503,6 +507,81 @@ def _preparar_catalogo(
     return esperado, copia, preset_verified
 
 
+# El mensaje viaja dos veces (``message`` y ``error``) y el router corta todo tool result en 4000
+# caracteres: sin este tope, un conflicto con rutas largas perdía ``estado_contrato`` y el JSON entero.
+# Se mide ya serializado (review CodeRabbit #1101): una comilla o un carácter de control ocupan 2 o 6.
+_MAXIMO_DETALLE_DE_CONFLICTO = 1400
+# ASCII a propósito: el NFKC de ``sanitize_for_prompt`` convierte «…» en «...» y crecería tras el tope.
+_ELIPSIS = "..."
+
+
+def _acotar_serializado(texto: str, maximo: int) -> str:
+    """El prefijo más largo de ``texto`` cuyo JSON (peor caso, ``ensure_ascii``) ocupa ``<= maximo``."""
+    if len(json.dumps(texto)) - 2 <= maximo:
+        return texto
+    disponible = maximo - len(_ELIPSIS)
+    corte = 0
+    for caracter in texto:
+        costo = len(json.dumps(caracter)) - 2
+        if costo > disponible:
+            break
+        disponible -= costo
+        corte += 1
+    return texto[:corte] + _ELIPSIS
+
+
+def _outfits_de_la_ruta(autores: Mapping[str, tuple[str, ...]], ruta: str) -> tuple[str, ...]:
+    """Los outfits que escriben ``ruta``. Un ``.tri`` se atribuye por sus mallas hermanas.
+
+    El catálogo no predice ``.tri``, pero BodySlide lo escribe junto a ``<salida>.nif`` (sin pesos) o a
+    ``<salida>_0/_1.nif`` (con pesos): dos outfits pueden chocar solo en el ``.tri`` con mallas distintas.
+    """
+    clave = ruta.lower()
+    if clave in autores:
+        return autores[clave]
+    if not clave.endswith(".tri"):
+        return ()
+    base = clave[: -len(".tri")]
+    vistos: dict[str, None] = {}
+    for malla in (f"{base}.nif", f"{base}_0.nif", f"{base}_1.nif"):
+        vistos.update(dict.fromkeys(autores.get(malla, ())))
+    return tuple(vistos)
+
+
+def _detalle_del_conflicto(mensaje: str, choques: tuple[tuple[str, str], ...], catalogo: Catalogo, grupo: str) -> str:
+    """Agrega al ``CONFLICT_BETWEEN_GROUPS`` qué outfits chocan (PR 3c, D-E), desde la copia certificada.
+
+    El lado del otro grupo solo se nombra si la copia lo puede afirmar: un grupo que ya no está en el
+    catálogo (o que no se puede resolver) queda «fuera del catálogo»; uno presente cuya ruta no se puede
+    atribuir queda «sin atribución». Nunca con outfits inventados. El total se acota al presupuesto.
+    """
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
+
+    def _autores(de_grupo: str) -> Mapping[str, tuple[str, ...]] | None:
+        try:
+            return catalogo.salidas_de_grupo(de_grupo).autores
+        except CatalogoError:
+            return None
+
+    propios = _autores(grupo) or {}
+    ajenos: dict[str, Mapping[str, tuple[str, ...]] | None] = {}
+    partes = []
+    for ruta, otro in choques[:10]:
+        if otro not in ajenos:
+            ajenos[otro] = _autores(otro)
+        de_aca = ", ".join(_outfits_de_la_ruta(propios, ruta)) or "?"
+        del_otro = ajenos[otro]
+        if del_otro is None:
+            de_alla = "fuera del catálogo"
+        else:
+            de_alla = ", ".join(_outfits_de_la_ruta(del_otro, ruta)) or "sin atribución"
+        partes.append(f"'{ruta}': {grupo} [{de_aca}] contra {otro} [{de_alla}]")
+    completo = f"{mensaje}. Outfits que chocan: " + "; ".join(partes) if partes else mensaje
+    # Sanear ANTES de acotar y una sola vez (review #1101): el NFKC de sanitize_for_prompt expande (U+FDFA
+    # son 18 caracteres) y el saneado no es idempotente, así que el llamador entrega este texto tal cual.
+    return _acotar_serializado(sanitize_for_prompt(completo), _MAXIMO_DETALLE_DE_CONFLICTO)
+
+
 def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
     """D-B: con ``-tri`` emitido y ningún ``.tri`` exigido, el informe lo declara no verificado.
 
@@ -856,7 +935,11 @@ class BodySlidePipelineService:
             except StagingAlteradoError as exc:
                 return _fallo(EstadoBodySlide.STAGING_TAMPERED, sanitize_for_prompt(str(exc)))
             except salida.ConflictoEntreGruposError as exc:
-                return _fallo(EstadoBodySlide.CONFLICT_BETWEEN_GROUPS, sanitize_for_prompt(str(exc)))
+                return _fallo(
+                    EstadoBodySlide.CONFLICT_BETWEEN_GROUPS,
+                    # Ya saneado y acotado: otra pasada lo agrandaría (el saneado no es idempotente).
+                    _detalle_del_conflicto(str(exc), exc.choques, copia.catalogo, group),
+                )
             except salida.ModDeSalidaAjenoError as exc:
                 return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_OWNED, sanitize_for_prompt(str(exc)))
 

@@ -1,0 +1,63 @@
+{
+  "caso": "C2'",
+  "veredicto": "PASS",
+  "error_tipo": "Fase1Error",
+  "error_texto": "Patcher 'wdd-tag' (git): sigue el tag '1.2' de tr4wzified/waterdoesdamagepatcher y no hay un commit fijado: fijá el SynthesisPreset del perfil (la Fase 1 no consulta la red por su cuenta)",
+  "hitl_count": 0,
+  "hitl": [],
+  "shims_corridas": [],
+  "monitor": {
+    "conexiones_unicas": [],
+    "procesos": [
+      {
+        "t": 1796506863.562,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      }
+    ]
+  },
+  "preset_existe_antes": false,
+  "preset_existe_despues": false
+}

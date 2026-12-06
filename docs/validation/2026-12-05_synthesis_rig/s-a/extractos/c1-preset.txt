@@ -1,0 +1,6 @@
+2026-12-05 18:27:50,002 DEBUG   asyncio: Using proactor: IocpProactor
+2026-12-05 18:27:50,186 INFO    sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-05 18:27:50,651 INFO    sky_claw: AppContext: raíz de instancia MO2 (origen=portable) registrada en el sandbox: <RIG>\mo2
+2026-12-05 18:27:51,541 INFO    sky_claw.app.security.hitl: HITL: awaiting operator decision for synthesis-git-ls-remote-70b55107b1b8
+2026-12-05 18:27:52,191 INFO    sky_claw.app.agent.tools.synthesis_tools: Synthesis remoto: ✅ La fijación del SynthesisPreset terminó en 0.0 min.
+2026-12-05 18:27:52,191 INFO    sky_claw: AppContext: raíz de instancia MO2 (origen=portable) registrada en el sandbox: <RIG>\mo2

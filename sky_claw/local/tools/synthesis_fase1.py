@@ -208,22 +208,31 @@ async def _preparar_solution(datos: dict[str, Any], ctx: _Contexto) -> _PatcherL
     return await _compilar(solucion.parent, _texto(datos, "ProjectSubpath"), ctx)
 
 
-async def _preparar_git(datos: dict[str, Any], ctx: _Contexto) -> _PatcherListo:
+def _commit_del_patcher_git(datos: dict[str, Any], pins: Mapping[RefRemoto, str]) -> str:
+    """El commit que corre un patcher Git: su ``TargetCommit`` o el pin del preset. Sin red ni disco.
+
+    Es la ÚNICA regla de "qué commit corre": la usan la validación previa de ``preparar_fase1`` (F1) y
+    ``_preparar_git``, así que las dos no pueden discrepar sobre qué patcher está listo.
+    """
     ref = ref_dinamico(datos)
     if ref is None:
         commit = versionado_efectivo(datos)[1]
         if not _SHA_COMPLETO.fullmatch(commit):
             raise Fase1Error(f"el patcher corre su TargetCommit y no es un commit completo de 40 hex: {commit!r}")
-    else:
-        fijado = ctx.pins.get(ref)
-        if fijado is None:
-            raise Fase1Error(
-                f"sigue el {ref.tipo} {ref.nombre!r} de {ref.repositorio} y no hay un commit fijado: "
-                "fijá el SynthesisPreset del perfil (la Fase 1 no consulta la red por su cuenta)"
-            )
-        if not _SHA_COMPLETO.fullmatch(fijado):
-            raise Fase1Error(f"el pin de {ref.tipo} {ref.nombre!r} no es un commit completo: {fijado!r}")
-        commit = fijado
+        return commit
+    fijado = pins.get(ref)
+    if fijado is None:
+        raise Fase1Error(
+            f"sigue el {ref.tipo} {ref.nombre!r} de {ref.repositorio} y no hay un commit fijado: "
+            "fijá el SynthesisPreset del perfil (la Fase 1 no consulta la red por su cuenta)"
+        )
+    if not _SHA_COMPLETO.fullmatch(fijado):
+        raise Fase1Error(f"el pin de {ref.tipo} {ref.nombre!r} no es un commit completo: {fijado!r}")
+    return fijado
+
+
+async def _preparar_git(datos: dict[str, Any], ctx: _Contexto) -> _PatcherListo:
+    commit = _commit_del_patcher_git(datos, ctx.pins)
     fuentes = await obtener_fuentes_git(
         _texto(datos, "RemoteRepoPath"),
         commit,
@@ -285,7 +294,18 @@ async def preparar_fase1(
         pins=dict(pins or {}),
     )
 
-    # Primero los patchers: un rechazo corta antes de compilar el shim o materializar nada.
+    # F1 (rig 2026-12-05): todo commit Git se resuelve ANTES de preparar el primer patcher. Sin esto,
+    # un preset ausente fallaba cerrado recién al llegar al patcher dinámico, después de compilar y
+    # bajar (con su HITL y su egress) a los que estaban antes: fail-closed pero no fail-fast.
+    for patcher in seleccion:
+        if patcher.tipo != "git":
+            continue
+        try:
+            _commit_del_patcher_git(patcher.datos, ctx.pins)
+        except Fase1Error as exc:
+            raise Fase1Error(f"Patcher {patcher.canonical_id!r} ({patcher.tipo}): {exc}") from exc
+
+    # Después los patchers: un rechazo corta antes de compilar el shim o materializar nada.
     listos: list[tuple[PatcherV2Seleccionado, _PatcherListo]] = []
     for patcher in seleccion:
         try:

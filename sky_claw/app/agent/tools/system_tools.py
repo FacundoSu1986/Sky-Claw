@@ -800,4 +800,7 @@ async def run_bodyslide_batch(
         publicacion=publicacion,
     )
     resultado = await servicio.ejecutar(group=group, preset=preset, build_morphs=build_morphs)
-    return json.dumps(resultado.payload)
+    # PR 3c (D-F): el veredicto del contrato viaja en su propio campo, separado de ``success``/``message``
+    # y del ciclo de vida del trabajo (``estado`` de la tool en segundo plano).
+    # El veredicto va primero: un corte del router por el final nunca se lo lleva (review #1101).
+    return json.dumps({"estado_contrato": resultado.estado.value, **resultado.payload})

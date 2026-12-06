@@ -1,0 +1,91 @@
+{
+  "fecha": "2026-12-05",
+  "ejecutable_congelado": {
+    "archivo": "SkyClawApp.exe",
+    "ruta": "<RIG>/exe/SkyClawApp.exe",
+    "sha256": "0b729785f3d50dc06f6c4a3e6309a367f46ab0bcc96cf22f10c53e3734c64515",
+    "bytes": 62910901,
+    "sha256_registrado_antes_de_usar": true,
+    "registro": "<RIG>/evidence/json/frozen-sha256.json",
+    "verificacion_posterior": "scripts/registrar_sha256_ejecutable.py verificar (rc=0)"
+  },
+  "synthesis_cli": [
+    {
+      "archivo": "Synthesis.Bethesda.CLI.exe",
+      "ruta": "<RIG>/tools/Synthesis/Synthesis.Bethesda.CLI.exe",
+      "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6",
+      "bytes": 162816,
+      "version": "0.36.6",
+      "rol": "usado por el arnés y por el worker (payload.synthesis_exe)"
+    },
+    {
+      "archivo": "Synthesis.Bethesda.CLI.exe",
+      "ruta": "<RIG>/tools/SynthesisInstalado/Synthesis.Bethesda.CLI.exe",
+      "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6",
+      "bytes": 162816,
+      "version": "0.36.6",
+      "rol": "instalado con ToolsInstaller.ensure_synthesis_cli; bytes idénticos al anterior"
+    }
+  ],
+  "mo2": {
+    "ModOrganizer.exe": {
+      "ruta": "<RIG>/mo2/ModOrganizer.exe",
+      "sha256": "442b354a8f34754da0048654c44d27f51628feba54ce46c3187cf58d6c43e622",
+      "bytes": 5028352,
+      "version": "2.5.2"
+    },
+    "usvfs_x64.dll": {
+      "ruta": "<RIG>/mo2/usvfs_x64.dll",
+      "sha256": "e2b766f418575021b9d350f384195ce6f23173169b37222cdef3d7fe5495f8b5",
+      "bytes": 1854976,
+      "version": "0.5.6.1"
+    }
+  },
+  "skyrim": {
+    "SkyrimSE.exe": {
+      "ruta": "<RIG>/game/SkyrimSE.exe",
+      "sha256": "c434208894f07f604b852f29b8edc3a58c4de63de783373733e72b2b73f33be9",
+      "bytes": 37157144,
+      "version": "1.6.1170.0"
+    }
+  },
+  "dotnet": {
+    "dotnet.exe": {
+      "ruta": "<RIG>/tools/dotnet10/dotnet.exe",
+      "sha256": "b8c216a13e4270aa9047aeabe13adfdb3f32c3fd79129949131da5a99562fe01",
+      "bytes": 135080,
+      "sdk": "10.0.404",
+      "runtimes": ["3.1.32", "8.0.34", "9.0.23", "10.0.15"]
+    }
+  },
+  "bridge": {
+    "bundle_digest": "24a1869e4e6213d799e940934dab0900fac2fc0de30babdceb28517749d256b0",
+    "bridge_config_json": {
+      "ruta": "<RIG>/mo2/plugins/skyclaw_bridge/bridge_config.json",
+      "sha256": "3aca921bfd0baa5d5c71cea3a9f784391abccfe6d890ded6c7cf262f1d5775ac",
+      "bytes": 440
+    },
+    "worker_executable_sha256": "0b729785f3d50dc06f6c4a3e6309a367f46ab0bcc96cf22f10c53e3734c64515"
+  },
+  "patcher_local_s3": {
+    "archivo": "RigPatcher.exe",
+    "ruta": "<RIG>/work/s3patcher/bin/Release/net9.0/RigPatcher.exe",
+    "sha256": "9734861e61a0cfc32d7dc45eeb83f09e44fdf941ccdb629776776cc96fe3dc38",
+    "dependencias": "Mutagen.Bethesda 0.54.4; Mutagen.Bethesda.Synthesis 0.36.6; net9.0",
+    "codigo_en_el_paquete": "s-d/patcher/"
+  },
+  "baseline_de_perfil": {
+    "plugins.txt": {
+      "sha256": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+      "bytes": 189
+    },
+    "modlist.txt": {
+      "sha256": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+      "bytes": 303
+    },
+    "PipelineSettings.json": {
+      "sha256": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+      "bytes": 1801
+    }
+  }
+}

@@ -53,6 +53,9 @@ incorporar la capa). Lo mismo con `ProjectPath`: `bodyslide_config.py` no lo sie
 primero si existe, así que con un `ProjectPath` presente y distinto de la carpeta virtual de BodySlide
 el catálogo que se certifica no es el que BodySlide lee ⇒ HOLD antes del spawn.
 
+*Reemplazado en 3c:* estos dos HOLD ya no se implementan. D-D los vuelve innecesarios: BodySlide
+lee la copia fija, fuera de `Data` y de `mods/`, como `ProjectPath`. Ver «Cierre de 3c» en §4.
+
 *Nombres de outfit repetidos:* upstream se queda con el primero que carga, y ese orden depende del
 recorrido de carpetas, no de la prioridad de MO2. Dos declaraciones con el mismo nombre (sin
 distinguir mayúsculas) en archivos distintos ⇒ el catálogo falla cerrado (`SET_DUPLICADO`), igual que
@@ -126,7 +129,19 @@ servicio.
 |---|---|---|
 | **3a** | `bodyslide_catalogo.py`, puro y sin wiring: parser de `.osp`/grupos/presets con límites de tamaño y XML seguro, resolución por `indexar_ganadores`, salidas esperadas por grupo, conflictos internos y hash de procedencia | tests con fixtures sintéticas por cada hecho de §2, incluido el outfit repetido entre archivos con salidas distintas; igualdad literal del vocabulario de errores |
 | **3b** | `ManifiestoArtefactos` con rutas exactas, `evaluar_veredicto` actualizado, `preset_verified` y manifiesto certificado producidos por el servicio, copia fija del catálogo y re-indexado TOCTOU, `obligatorios` propagados a la publicación y veto de sombra | censo AST de productores de `verificado=True`/`preset_verified=True` (solo el servicio); tests de copia fija (A→B→A con `rename` no cambia lo certificado), archivo agregado durante la corrida, sombra sobre una ruta obligatoria, chequeo de sombra que no puede correr ⇒ HOLD/FAILURE, obligatorio con otra capitalización en disco, mod publicado que queda con estado distinto de `SUCCESS` y `.tri` no verificado que no cambia el veredicto |
-| **3c** | HOLD antes del spawn ante conflictos internos del catálogo, Data físico con archivos en las tres carpetas y `ProjectPath` ajeno; detalle de outfits en `CONFLICT_BETWEEN_GROUPS`; `estado_contrato` en la tool del agente | paridad de esquema de la tool y tests de comportamiento |
+| **3c** | ~~HOLD antes del spawn ante conflictos internos del catálogo, Data físico con archivos en las tres carpetas y `ProjectPath` ajeno~~ (cubiertos por 3b-1 y D-D; ver cierre debajo); detalle de outfits en `CONFLICT_BETWEEN_GROUPS`; `estado_contrato` en la tool del agente | paridad de esquema de la tool y tests de comportamiento |
+
+**Cierre de 3c (decisión del propietario, 2026-12-06).** Tres de los cinco puntos de 3c ya no
+necesitan código propio:
+
+- *HOLD por conflictos internos*: entró en 3b-1 (`CONFLICT_IN_GROUP`).
+- *HOLD por Data físico* y *HOLD por `ProjectPath` ajeno*: quedaron cubiertos por D-D (3b-2a).
+  BodySlide lee la copia fija como `ProjectPath`. Esa copia vive en `<padre de mods>/.skyclaw`,
+  fuera de `Data` y de `mods/`, y el runner siempre fija `ProjectPath` a la copia.
+  Ni el Data físico ni un `ProjectPath` previo pueden cambiar lo que BodySlide lee. Esto está
+  verificado por lectura de código; falta medirlo en el rig N1.
+
+3c entrega `estado_contrato` (D-F) y el detalle de outfits en `CONFLICT_BETWEEN_GROUPS`.
 
 Después: rig N1 chico (preregistro corto) y el PR de Activación, que siguen fuera de PR 3.
 
