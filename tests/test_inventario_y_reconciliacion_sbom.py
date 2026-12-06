@@ -1905,7 +1905,7 @@ def test_lic05b_p1_activo_frontend_no_inventariado_y_exclusion_en_static_fallan_
 
 @pytest.mark.parametrize(
     "valor_invalido",
-    [None, "", "None", "NONE", "NOASSERTION", "BSD License", "MIT AND", 123],
+    [None, "", "None", "NONE", "NOASSERTION", "MIT AND NOASSERTION", "MIT OR NONE", "BSD License", "MIT AND", 123],
 )
 def test_lic05b_p1_license_concluded_null_o_invalido_en_manifest_falla_cerrado(
     tmp_path: Path,
@@ -1951,3 +1951,61 @@ def test_lic05b_p1_license_concluded_null_o_invalido_en_manifest_falla_cerrado(
     assert any(u["package"] == "pydantic" for u in reporte["license_uncertainties"])
     pkg_pyd = next(p for p in sbom["packages"] if p["name"] == "pydantic")
     assert pkg_pyd["licenseConcluded"] == "NOASSERTION"
+
+
+def test_lic05b_activos_propios_nicegui_requieren_paquete_nicegui_verificado(tmp_path: Path) -> None:
+    """Los activos propios de nicegui (nicegui.js) solo se eximen si el paquete nicegui está verificado en el manifest."""
+    manifest = _cargar_manifest_real()
+    ver_nicegui = next(
+        str(c["version"])
+        for c in manifest["components"]
+        if c.get("type") == "pypi_package" and c.get("name") == "nicegui"
+    )
+    pyz_bytes = _construir_pyz_bytes({"sky_claw": (1, b"s"), "nicegui": (1, b"n")})
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+    exe = _construir_carchive_exe(
+        tmp_path / "nicegui_propio.exe",
+        [
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+            ("nicegui/static/nicegui.js", b"console.log('ng');", "x", True),
+        ],
+    )
+    inventario = inv.inventariar_ejecutable(exe)
+
+    # Sin paquete nicegui verificado => falla cerrado
+    _, rep_sin, cod_sin = rec.reconciliar(
+        inventario,
+        [],
+        license_manifest=manifest,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert cod_sin == 1
+    inc_sin = [u for u in rep_sin["license_uncertainties"] if u["package"] == "nicegui-vendored-frontend-assets"]
+    assert len(inc_sin) == 1
+    assert "nicegui/static/nicegui.js" in inc_sin[0]["reason"]
+
+    # Con paquete nicegui verificado en el manifest => pasa sin incertidumbre frontend
+    entorno_ng = [
+        rec.PaqueteEntorno(
+            nombre="nicegui",
+            version=ver_nicegui,
+            licencia_declarada="MIT",
+            licencia_concluida="NOASSERTION",
+            evidencia="METADATA:License",
+            confianza="MEDIA",
+            procedencia="entorno-build-python",
+            estado_revision_juridica="PENDIENTE_REVISION_HUMANA",
+            archivos_record=("nicegui/__init__.py", "nicegui/static/nicegui.js"),
+            modulos_top_level=("nicegui",),
+        )
+    ]
+    _, rep_con, _ = rec.reconciliar(
+        inventario,
+        entorno_ng,
+        license_manifest=manifest,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert rep_con["license_uncertainties"] == []

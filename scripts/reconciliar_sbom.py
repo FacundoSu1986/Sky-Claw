@@ -871,11 +871,13 @@ def _resolver_paquete_desde_manifest(
     cobertura = cobertura_raw.strip()
     evidencia_estado = evidencia_raw.strip()
     lic_concl = lic_concl_raw.strip()
+    tokens_lic = re.findall(r"\(|\)|[^\s()]+", lic_concl)
+    contiene_sentinel = any(tok.upper() in {"NOASSERTION", "NONE", "UNKNOWN"} for tok in tokens_lic)
     if (
         cobertura != "FULL_TEXT_VERIFIED"
         or not evidencia_estado.startswith("VERIFIED_")
         or not _es_expresion_spdx_valida(lic_concl)
-        or lic_concl.upper() in {"NOASSERTION", "NONE", "UNKNOWN"}
+        or contiene_sentinel
     ):
         return pkg, False, None
 
@@ -924,6 +926,7 @@ def _evaluar_frontend_vendorizado(
     *,
     perfil_build: str,
     tiene_manifest: bool,
+    nicegui_verificado: bool = False,
 ) -> str | None:
     """Devuelve ``None`` si los activos frontend vendorizados están cubiertos por el manifest, o el motivo de fallo."""
     if not tiene_manifest:
@@ -993,7 +996,7 @@ def _evaluar_frontend_vendorizado(
             continue
         if any(_coincide_prefijo_frontend(ruta_low, pref) for pref in prefijos_activos):
             continue
-        if _es_activo_propio_nicegui(ruta_low):
+        if nicegui_verificado and _es_activo_propio_nicegui(ruta_low):
             continue
         archivos_sin_componente.append(ruta)
 
@@ -1253,6 +1256,7 @@ def reconciliar(
     license_uncertainties: list[dict[str, Any]] = []
     pending_human_legal_review: list[dict[str, Any]] = []
     source_obligations_pending: list[dict[str, Any]] = []
+    paquetes_verificados_manifest: set[str] = set()
     for nombre_pkg in sorted(redistribuidos):
         pkg_orig = redistribuidos[nombre_pkg]
         pkg, verificado_manifest, obligacion_fuente = _resolver_paquete_desde_manifest(pkg_orig, pypi_manifest_por_id)
@@ -1260,6 +1264,7 @@ def reconciliar(
         if obligacion_fuente is not None:
             source_obligations_pending.append(obligacion_fuente)
         if verificado_manifest:
+            paquetes_verificados_manifest.add(_normalizar_pep503(pkg.nombre))
             continue
 
         decl = pkg.licencia_declarada.strip() or "NOASSERTION"
@@ -1301,6 +1306,7 @@ def reconciliar(
             vendored_manifest_comps,
             perfil_build=perfil_build,
             tiene_manifest=isinstance(license_manifest, Mapping),
+            nicegui_verificado="nicegui" in paquetes_verificados_manifest,
         )
         if motivo_frontend_incierto is not None:
             license_uncertainties.append(
@@ -1510,7 +1516,7 @@ def reconciliar(
                 "comment": (
                     f"vendored_asset_count={len(vendored_frontend)}; "
                     + (
-                        "activos JS/CSS/fuentes verificados documentalmente en licenses/third_party/manifest.json"
+                        "activos JS/CSS/fuentes verificados documentalmente según el manifest de licencias"
                         if motivo_frontend_incierto is None
                         else "incluye JS/CSS/fuentes de terceros (Quasar/Vue/Tailwind/Material/etc.) pendientes de inventario detallado"
                     )
