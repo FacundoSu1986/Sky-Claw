@@ -124,10 +124,13 @@ Igual que en PR 2 §3 salvo estos campos:
 Todos con `build_morphs=False` y un timeout de 300 s por orquestador. El daemon construye
 `BodySlidePipelineService` y llama `ejecutar(group=…, preset=…, build_morphs=False)`.
 
-**Regla común de capas.** Las corridas que terminan en `PUBLISHED` solo pueden cambiar los `.nif`
-de `Sky-Claw BodySlide Output`. Fuera de ese mod no puede aparecer ni cambiar ningún `.nif` o
-`.tri`. Cualquier otro cambio que no sea un `.nif` tiene que estar en la lista blanca que fije el
-seco (§6). Si no está → corrida inválida y parada (§8).
+**Regla común de capas.** Las corridas que terminan en `PUBLISHED` solo pueden cambiar, dentro de
+`Sky-Claw BodySlide Output`, sus `.nif` y el manifiesto de propiedad
+`.skyclaw/bodyslide_ownership.json`, que la publicación crea o reescribe
+(`bodyslide_salida.py`, `MANIFIESTO_EN_EL_MOD`). Ningún otro archivo de ese mod puede aparecer ni
+cambiar. Fuera de ese mod no puede aparecer ni cambiar ningún `.nif` o `.tri`, y cualquier otro
+cambio tiene que estar en la lista blanca que fije el seco (§6). Si no está → corrida inválida y
+parada (§8).
 
 ### 5.1 `N1-X-1` — control negativo de preset
 
@@ -149,8 +152,11 @@ El preset y el grupo son los de §3.
   2. El conjunto de `.nif` del mod de salida (comparado con `lower()`) es **igual** a
      `nif_rutas` del manifiesto certificado, y su tamaño es `nif_requeridos`.
   3. La procedencia del manifiesto coincide con la que el arnés recalcula después de la corrida,
-     con `construir_catalogo` sobre la vista del perfil. La vista no cambia durante la corrida: si
-     cambiara, el re-indexado TOCTOU del servicio no daría `PUBLISHED`.
+     con `construir_catalogo` sobre la vista del perfil. Esto prueba **solo** que el catálogo
+     ganador (sets, grupos y presets que cubre la procedencia) es el mismo al certificar y al
+     final. No prueba que la vista no haya cambiado en el medio: el re-indexado TOCTOU del servicio
+     corre una sola vez después del build, un cambio revertido antes de ese control no se ve, y
+     `ShapeData` no entra en la procedencia. RESULTADOS no puede afirmar más que eso.
   4. `published_shadowed` vacío.
   5. `Config.xml` del mod BodySlide byte a byte igual al de antes.
   6. `listar_publicaciones` vacío y ningún journal de config pendiente.
@@ -159,8 +165,11 @@ El preset y el grupo son los de §3.
   `nif_rutas`, `nif_requeridos` y la procedencia salen **solo** del `manifiesto.json` del espía
   (§2.2). Si falta, la corrida es inválida (§8): ni el payload, ni el journal de publicación, ni
   el log los conservan después de `PUBLISHED`.
-- **FAIL:** cualquier otro estado. En particular, `EVIDENCE_INCOMPLETE`, `PUBLISHED_SHADOWED` o
-  `HOLD_*` son FAIL de N1, no corridas inválidas, salvo que se cumpla una causa de §8.
+- **FAIL:** toda corrida que incumpla **cualquiera** de las condiciones PASS, salvo que se cumpla
+  una causa de invalidez de §8. Incluye un `PUBLISHED` que incumple otra condición (por ejemplo,
+  un `.nif` de más publicado desde el staging rompe la condición 2) y cualquier otro estado. En
+  particular, `EVIDENCE_INCOMPLETE`, `PUBLISHED_SHADOWED` o `HOLD_*` son FAIL de N1, no corridas
+  inválidas. Todo FAIL de `N1-1` activa la parada de §7.
 
 ### 5.3 `N1-P-1` — `ProjectPath` señuelo previo
 
@@ -200,6 +209,11 @@ El preregistro no apuesta a si la vista de MO2 incluye ese señuelo. La propieda
      aparece **solo si** está en `nif_rutas`.
 
   RESULTADOS registra como observación si el señuelo entró a la copia.
+
+  `CONFLICT_IN_GROUP` sale antes de `runner.run_batch` (`bodyslide_service.py`, `_preparar_catalogo`),
+  así que en ese desenlace el espía no escribe `manifiesto.json`. Su evidencia es
+  `resultado_servicio.json` (estado y mensaje con los outfits que chocan), el censo de procesos y
+  la ausencia de `Log_BS.txt` nuevo (sin spawn), y las capas con sus hashes de antes.
 - **FAIL:** cualquier otro desenlace. En particular, se construye una ruta que no está en el
   manifiesto o falta una que sí está (BodySlide leyó otro catálogo). El preestado con los dos
   archivos señuelo en el `Data` físico es una excepción declarada (§8), igual que en N1-P.
@@ -220,8 +234,9 @@ El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
    a `fixtures.json` junto con el hash del arnés. El seco también muestra que el espía le pasa al
    original los mismos objetos (`is`) que recibe.
 4. La restauración (§9) vuelve al estado inicial.
-5. La lista blanca de cambios que no son `.nif` fuera del mod de salida (por ejemplo `Log_BS.txt`).
-   Se toma de una corrida real de BodySlide.
+5. La lista blanca de cambios fuera del mod de salida (por ejemplo `Log_BS.txt`). Se toma de una
+   corrida real de BodySlide. Dentro del mod de salida no hay lista blanca: la regla común de §5
+   ya fija qué puede cambiar ahí (los `.nif` y `.skyclaw/bodyslide_ownership.json`).
 
 ---
 
@@ -247,7 +262,9 @@ Valen las causas 1 a 10 de PR 2 §10, adaptadas a esta ronda:
 Se suman dos causas:
 - **Un parche del arnés fuera de la lista de §2.2.** En ese caso la corrida es inválida, se para la
   serie y se reporta.
-- **Falta el `manifiesto.json` del espía** en una corrida que llegó a `run_batch`.
+- **Falta el `manifiesto.json` del espía** en una corrida que llegó a `run_batch`. Un desenlace
+  que sale antes de `run_batch` (como `CONFLICT_IN_GROUP` en `N1-F-1`) no tiene manifiesto, y su
+  falta no lo invalida: se evalúa con la evidencia de §5.4.
 
 **Excepción a la causa 1 de PR 2 §10.** Los preestados con señuelo de `N1-P-1` (§5.3) y de
 `N1-F-1` (§5.4) no invalidan la corrida, siempre que los hashes de los archivos señuelo y de
@@ -281,7 +298,8 @@ La misma estructura de PR 2 §12, en este directorio:
   más `git status --porcelain` antes y después;
 - `restauracion_<run>.json`.
 
-Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas:
+Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas cuando la corrida llegó a `run_batch` (si
+`N1-F-1` termina en `CONFLICT_IN_GROUP`, no hay ninguna de las tres y vale la evidencia de §5.4):
 - `manifiesto.json` del espía (§2.2), con `nif_rutas`, `nif_requeridos`, la procedencia,
   `preset_verified` y `project_path`;
 - `procedencia_recalculada.txt` (criterio 3 de §5.2);
