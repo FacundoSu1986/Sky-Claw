@@ -11,7 +11,7 @@ Rig: `G:\SkyClaw_R0_Rig_G\synthesis_20261205` (HOME aislado; MO2 portable 2.5.2;
 | E1 | **PASS 3/3 (caché caliente)** | `cases/e1-run1..3.json`: `success: true`, estado `exitoso`, 3 patchers, `Synthesis.esp` con hash estable; Job con 7 pids; TX 6–8 `committed` |
 | E2 | **PASS de verificación** | `cases/e2.json`: corrida `success: true`; `manifest.dotnet_root: tools\Synthesis\dotnet10` = `config.toml`; `DOTNET_ROOT` nulo; `where dotnet` global; el global no tiene 3.1 y el rig sí |
 | E3 | **PASS** | `cases/e3.json`: `Fase1Error` «fijá el SynthesisPreset» antes de patchers; 0 HITL/red/dotnet/git/shims; preset restaurado con SHA idéntico |
-| E4 | **PASS en `restore`, con limitación** | `cases/e4-restore.json`: trigger `restore` a 3,3 s; `cerrar()` en 0,07 s; estado `cancelado`; sin `committed` falso; el output previo quedó vacío (TX 10 `pending`) |
+| E4 | **PASS** | `cases/e4-restore.json`: trigger `restore` a 3,3 s; `cerrar()` en 0,07 s; estado `cancelado`; sin `committed` falso. El output ya faltaba antes de E4; la TX 10 es anterior y se investiga aparte |
 | E4b | **PASS 3/3** | `cases/e4b-3s.json`, `e4b-5s.json`, `e4b-8s.json`: `cerrar()` en Fase 2, `fase2_detectada: true`, estado `cancelado`, output previo preservado y `overwrite` vacío |
 | E5 | **PASS** | `extracts/e5-query.txt`: TX 1–3 `pending`, entradas `completed`, `rolled_back=0`, sin sweep |
 
@@ -40,7 +40,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - Job Object: `Local\SkyClawVfs-6a877133b74b44ddeffa39039b0bb50e`; 7 pids en el Job: 4852, 4448 (worker onefile bootloader/hijo), 14396/20792/13708/15004 (shims/patchers) y 18176 (CLI). Extracto en `extracts/e1-job-membership.jsonl` y `extracts/e1-processes.json`.
 - 0 conexiones externas observadas; `plugins.txt`, `modlist.txt` y `PipelineSettings.json` con SHA idénticos antes/después; `overwrite` vacío.
 - Journal: TX 6, 7 y 8 `committed` (ver `extracts/journal-tx.txt`).
-- **Límite:** las 3 corridas verdes usaron caché de builds caliente y procesos separados. La corrida fría previa falló por setup (CWD sin `PipelineSettings.json`, luego shims fuera de raíces, luego `dotnet_root` fuera de raíces); no se cuenta como E1 verde. El circuit breaker impidió 3 corridas en un mismo `AppContext`.
+- **Límite / requisito no cumplido:** **E1 no tiene una corrida fría verde.** Las corridas frías fallaron por setup (CWD sin `PipelineSettings.json`, luego shims fuera de raíces, luego `dotnet_root` fuera de raíces); las 3 verdes usaron caché de builds caliente y procesos separados. El circuit breaker impidió 3 corridas en un mismo `AppContext`.
 
 ## E2 — verificación de `dotnet_root` (PASS)
 
@@ -62,14 +62,15 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - `patchers_executed=[]`; `aprobaciones=[]`; `conexiones_externas=[]`; sin `dotnet`, `git`, `MSBuild`, `VBCSCompiler` ni shims; output previo intacto (`fe9b7b8a…`).
 - Preset restaurado: 2 archivos, SHA-256 `58a9b203…` idéntico al backup.
 
-## E4 — cancelación con evidencia real de `restore`
+## E4 — cancelación con evidencia real de `restore` (PASS)
 
 - Trigger: `dotnet.exe restore ... TofuPatcher.csproj` visto a **3,3 s** (no apariencia de `dotnet.exe` genérico).
 - Cancelación: `GestorDeTrabajosDeSynthesis.cerrar()`; cierre en **0,07 s**; estado `cancelado`; `resultado=None`.
 - Sin `task.cancel()`; sin `committed` falso.
 - 0 procesos huérfanos observados; 0 conexiones externas.
-- **Hallazgo:** `post.output={}` y TX 10 `pending`; el `Synthesis.esp` anterior quedó en un directorio `.rollback-*`, no en la raíz administrada. La cancelación en `restore` no preserva el output previo.
+- **Corrección de atribución:** el JSON ya trae `pre.output={}` y `post.output={}`; el output faltaba antes de E4. La TX 10 se creó a las 19:57:03Z, 45 s antes del inicio de E4 (19:57:48Z); no la causa E4. Por código, la Fase 1 termina antes de `begin_transaction` y del `move-aside`.
 - Aprobación HITL: el driver sustituyó el guard por una aprobación explícita (`HITL_AUTO_APPROVED category=download ...`), declarada; no se usó la GUI.
+- **Pendiente aparte:** la corrida no registrada que dejó la TX 10 se documenta en `notes/tx10-tx11.md`; es P1 candidato, no un fallo de E4.
 
 ## E4b — cancelación en Fase 2 (PASS 3/3)
 
@@ -78,6 +79,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - 8 s: `fase2_detectada: true`; `cerrar()` en 0,74 s; estado `cancelado`; output previo preservado; `overwrite` vacío. Monitor con CLI, Shim, TofuPatcher y WaterDoesDamagePatcher.
 - 0 huérfanos observados tras el cierre; sin `WinError 32`; sin `committed` falso.
 - **Límite:** la fuente es candidata (HOLD invertido) y el worker es el productivo, porque el `.exe` candidato se había borrado. La contención del worker ya se acreditó en E1 con el `.exe` candidato.
+- **TX 13–15:** son las tres cancelaciones de E4b y quedan `pending` hasta el `sweep_stale_pending`, igual que C6b. La raíz conservó `Synthesis.esp` (`fe9b7b8a…`) y `overwrite` quedó vacío en las tres; no son pérdidas de la raíz.
 
 ## E5 — journal 2026-12-05 (read-only)
 
@@ -91,7 +93,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 | # | Severidad | Hallazgo | Evidencia |
 |---|---|---|---|
 | 1 | **P2** | El primer intento de E2 leyó un manifiesto de un job viejo; la captura se corrigió filtrando por job | `cases/e2.json` |
-| 2 | **P1** | Cancelar en `restore` deja TX `pending` y pierde el output previo de la raíz administrada | `cases/e4-restore.json`, `extracts/journal-tx.txt` |
+| 2 | **P1 candidato** | **TX 10 — corrida no registrada:** `e4-restore1` cortado abruptamente en Fase 2 tras el `move-aside` (19:57:03Z); TX queda `pending`; sin `lease_lost`, veto de terminalidad ni error de move-aside en logs. Reconstrucción y rollback en `notes/tx10-tx11.md` | `notes/tx10-tx11.md`, logs E4, journal |
 | 3 | **P2** | Lock `Synthesis.esp` rancio tras aborto; el TTL bloquea corridas y el circuit breaker corta la 3.ª en el mismo `AppContext` | journal, logs E1 |
 | 4 | **P2** | Instalador del bridge falla por la etiqueta Low del árbol; bundle copiado a mano; worker Low necesita `TEMP` dentro de `mo2\tmp` | `environment.json`, logs |
 
