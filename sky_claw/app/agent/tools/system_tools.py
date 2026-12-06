@@ -13,13 +13,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import pathlib
 from typing import Any
 
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
-from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError
+from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
@@ -226,6 +227,19 @@ async def preview_mod_installer(fomod_installer: Any, archive_path: str) -> str:
     )
 
 
+def _carpetas_con_gch(mods_dir: pathlib.Path) -> frozenset[str] | None:
+    """Nombres (en minúscula) de las carpetas de ``mods/`` que traen GCH, o ``None`` si no se pudo mirar."""
+    try:
+        with os.scandir(mods_dir) as entradas:
+            return frozenset(
+                e.name.lower() for e in entradas if e.is_dir() and contiene_grass_cache_helper(pathlib.Path(e.path))
+            )
+    except FileNotFoundError:
+        return frozenset()
+    except OSError:
+        return None
+
+
 def _copio_la_dll_de_gch(files_copied: Any) -> bool:
     """``True`` si la instalación copió ``SKSE/Plugins/GrassCacheHelperNG.dll`` (sin distinguir mayúsculas)."""
     buscado = "/".join(GCH_DLL_REL).lower()
@@ -339,6 +353,10 @@ async def _instalar_con_contrato(
     archivo o un mensaje de excepción del sistema puede contener texto no
     confiable).
     """
+    # Foto ANTES de instalar de qué carpetas ya traían GCH: la instalación solo puede deshacer lo
+    # que ella causó. Un GCH que ya estaba se conserva y se avisa (decisión del propietario,
+    # 06/12, review #1109). ``None`` = no se pudo mirar: entonces no se apaga nada.
+    gch_previos = await asyncio.to_thread(_carpetas_con_gch, mo2_mods_dir)
     try:
         result = await fomod_installer.install(
             archive_path=pathlib.Path(archive_path),
@@ -361,9 +379,14 @@ async def _instalar_con_contrato(
         except GrassCacheHelperSinCacheError as exc:
             # Solo se actúa si se CONFIRMÓ que la carpeta trae GCH: una carpeta que no se pudo
             # inspeccionar no se deshabilita a ciegas (se reporta el rechazo tal cual).
-            # Y solo si fue ESTA instalación la que copió la DLL: un GCH que ya estaba activo
-            # antes no se apaga (el guard no desactiva nada por su cuenta).
-            if not (exc.ya_habilitado and exc.es_gch and _copio_la_dll_de_gch(result.files_copied)):
+            # Y solo si fue ESTA instalación la que puso GCH: copió la DLL y la carpeta no lo traía
+            # antes. Un GCH que ya estaba activo se conserva aunque se haya sobrescrito su DLL.
+            causado_por_esta_instalacion = (
+                gch_previos is not None
+                and result.mod_name.lower() not in gch_previos
+                and _copio_la_dll_de_gch(result.files_copied)
+            )
+            if not (exc.ya_habilitado and exc.es_gch and causado_por_esta_instalacion):
                 return _respuesta_registro_fallido(result, exc)
             # La entrada ya estaba habilitada: ESTA instalación fue la que puso GCH en una
             # carpeta que MO2 monta, así que el rechazo solo no alcanza (GCH quedaría activo sin

@@ -393,6 +393,38 @@ async def test_install_que_no_copio_la_dll_no_apaga_un_gch_que_ya_estaba_activo(
     assert modlist.read_bytes() == antes
 
 
+class _FomodQueSobrescribeLaDll:
+    """Reinstala/actualiza GCH sobre una carpeta que YA lo traía: sobrescribe la DLL y la lista copiada."""
+
+    async def install(self, *, archive_path: Any, mo2_mods_dir: pathlib.Path, selections: Any) -> InstallResult:
+        dll = mo2_mods_dir / NOMBRE_GCH / "SKSE" / "Plugins" / "GrassCacheHelperNG.dll"
+        dll.write_bytes(b"MZ-nueva-version")
+        return InstallResult(mod_name=NOMBRE_GCH, files_copied=["SKSE/Plugins/GrassCacheHelperNG.dll"], installed=True)
+
+
+async def test_actualizar_un_gch_que_ya_estaba_activo_no_lo_apaga_solo_avisa(tmp_path: pathlib.Path) -> None:
+    """Decisión del propietario (06/12): un GCH habilitado ANTES de instalar se conserva y se avisa.
+
+    Solo se deshace lo que esta instalación causó: si la carpeta ya traía GCH antes, la
+    instalación no lo activó, aunque haya sobrescrito la DLL.
+    """
+    mo2, modlist = _mo2(tmp_path, _modlist_inicial("habilitado"))
+    _mod_con_gch(mo2)
+    antes = modlist.read_bytes()
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
+
+    crudo = await system_tools.install_mod_from_archive(
+        mo2, _FomodQueSobrescribeLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+    )
+
+    salida = json.loads(crudo)
+    assert salida["success"] is False
+    assert "sigue habilitado" in salida["message"]
+    assert "deshabilité" not in salida["message"]
+    assert modlist.read_bytes() == antes
+
+
 class _FomodQueInstalaIlegible:
     def __init__(self, mo2: MO2Controller) -> None:
         self._mo2 = mo2
