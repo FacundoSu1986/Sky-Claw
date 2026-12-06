@@ -25,6 +25,7 @@ from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
 from sky_claw.app.agent.xml_tool_call_parser import extract_tool_calls, has_tool_calls
+from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, convertir_a_wal
 from sky_claw.app.core.errors import (
     AgentOrchestrationError,
@@ -52,6 +53,10 @@ if TYPE_CHECKING:
     from sky_claw.app.security.credential_vault import CredentialVault
 
 logger = logging.getLogger(__name__)
+
+#: Presupuesto de adquisición de la exclusión de bootstrap en el camino
+#: standalone (mismo valor que los demás consumidores sin lifecycle).
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 _BLOCKED_TOOL_RESULT = json.dumps(
     {
@@ -359,23 +364,49 @@ class LLMRouter:
             if self._conn is not None:
                 return
             if self._lifecycle is not None:
-                self._owns_conn = False
-                async with self._lifecycle.operation(self._db_path) as conn:
+                # D2: el ``executescript`` del schema es DDL y compite
+                # CROSS-PROCESS. ``operation()`` sólo serializa dentro de este
+                # intérprete (``asyncio.Lock`` por path), así que dos procesos
+                # podían ejecutar el DDL a la vez y dejar el schema a medias.
+                # ``bootstrap_operation`` añade la exclusión de bootstrap por
+                # recurso, con el MISMO orden ya declarado:
+                #   _conn_lock → path (write lock) → bootstrap
+                # No se envuelve en un ``async_bootstrap_lock`` propio: sería una
+                # adquisición anidada sobre el mismo recurso (deadlock, no espera).
+                #
+                # D-R1-01: la publicación va FUERA del cuerpo y las dos
+                # asignaciones juntas. Publicar como última línea del cuerpo —con
+                # ``_owns_conn`` escrito ANTES del bloque— dejaba, ante una
+                # liberación fallida, ``_conn`` publicado y ``_owns_conn``
+                # decidido en otro instante del ciclo: ``close()`` tenía que
+                # inferir si debía cerrar una conexión del lifecycle. Juntas y
+                # después del cuerpo: publicado ⇒ ``_owns_conn is False`` en el
+                # mismo acto, y un cuerpo fallido no publica nada.
+                async with self._lifecycle.bootstrap_operation(self._db_path) as conn:
                     await conn.executescript(_HISTORY_SCHEMA)
-                    self._conn = conn
+                self._conn = conn
+                self._owns_conn = False
             else:
                 # #474: hermano standalone del fix #473 (mismo patrón que
                 # ``DistributedLockManager.initialize``). La conexión vive en una
                 # local hasta que PRAGMA + DDL terminan; ante cualquier fallo
                 # (incluida la cancelación) se cierra y NO se publica.
-                conn = await aiosqlite.connect(self._db_path)
-                try:
-                    await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await conn.executescript(_HISTORY_SCHEMA)
-                except BaseException:
-                    with contextlib.suppress(Exception):
-                        await conn.close()
-                    raise
+                #
+                # D-R1-03: sin lifecycle no hay ``bootstrap_operation``, así que
+                # la exclusión se toma DIRECTA con ``async_bootstrap_lock`` y
+                # cubre las TRES cosas que crean estado: el ``connect``, la
+                # conversión a WAL (el perdedor de dos conversiones queda en
+                # SQLITE_READONLY) y el ``executescript`` del schema. Antes
+                # ninguna de las tres estaba coordinada entre procesos.
+                async with async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S):
+                    conn = await aiosqlite.connect(self._db_path)
+                    try:
+                        await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                        await conn.executescript(_HISTORY_SCHEMA)
+                    except BaseException:
+                        with contextlib.suppress(Exception):
+                            await conn.close()
+                        raise
                 self._owns_conn = True
                 self._conn = conn
 

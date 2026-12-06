@@ -22,7 +22,23 @@ from sky_claw.app.core.event_bus import Event
 
 
 class LifecycleEspia(DatabaseLifecycleManager):
-    """Cuenta los limites transaccionales y su concurrencia real."""
+    """Cuenta los límites transaccionales del lifecycle y su concurrencia real.
+
+    Cuenta AMBOS caminos de escritura del lifecycle, no sólo
+    ``transaction()``:
+
+    - ``transaction()`` — una unidad con ``BEGIN IMMEDIATE``/commit/rollback.
+    - ``bootstrap_operation()`` — el boundary que añade la exclusión
+      cross-process. También toma la admisión y ``L_path``; lo único que no
+      hace es abrir la transacción, porque el DDL del schema va en autocommit
+      (``CREATE TABLE IF NOT EXISTS`` es idempotente).
+
+    Contar sólo ``transaction()`` haría que el espía midiera la IMPLEMENTACIÓN
+    de cada consumidor (qué método eligió) en vez del contrato ("toda escritura
+    pasa por el lifecycle"). ``DatabaseAgent`` movió su DDL a
+    ``bootstrap_operation`` en D-R1-02 justamente porque ``transaction()`` no
+    cruza procesos, y la escritura sigue siendo del lifecycle.
+    """
 
     def __init__(self, db_path: Path) -> None:
         super().__init__(
@@ -33,19 +49,37 @@ class LifecycleEspia(DatabaseLifecycleManager):
         self.activas = 0
         self.maximo_activas = 0
 
+    def _entrar(self) -> None:
+        self.entradas += 1
+        self.activas += 1
+        self.maximo_activas = max(self.maximo_activas, self.activas)
+
+    def _salir(self) -> None:
+        self.activas -= 1
+
     @asynccontextmanager
     async def transaction(
         self,
         db_path: Path | str,
     ) -> AsyncGenerator[aiosqlite.Connection, None]:
         async with super().transaction(db_path) as conn:
-            self.entradas += 1
-            self.activas += 1
-            self.maximo_activas = max(self.maximo_activas, self.activas)
+            self._entrar()
             try:
                 yield conn
             finally:
-                self.activas -= 1
+                self._salir()
+
+    @asynccontextmanager
+    async def bootstrap_operation(
+        self,
+        db_path: Path | str,
+    ) -> AsyncGenerator[aiosqlite.Connection, None]:
+        async with super().bootstrap_operation(db_path) as conn:
+            self._entrar()
+            try:
+                yield conn
+            finally:
+                self._salir()
 
 
 async def test_database_y_dlq_comparten_dueno_transaccional(
@@ -228,27 +262,57 @@ async def test_init_database_revierte_las_cinco_tablas_si_falla_schema(
     db_path = tmp_path / "database-schema-rollback.db"
 
     class LifecycleConFalloDDL(DatabaseLifecycleManager):
+        """Induce el fallo de DDL desde AMBOS límites del lifecycle.
+
+        D-R1-02 movió el schema de ``DatabaseAgent`` a
+        ``bootstrap_operation()``: ``transaction()`` sólo toma la admisión y
+        ``L_path`` (intraproceso), mientras que la exclusión cross-process la
+        aporta ``bootstrap_operation()``. Un arnés que sólo envuelva
+        ``transaction()`` deja de inyectar el fallo y el test pasa a verde sin
+        ejercitar el camino de error del producto. Por eso la inyección se
+        aplica en los dos límites: el contrato es "toda escritura pasa por el
+        lifecycle", no "el consumidor eligió ``transaction()``".
+        """
+
+        @asynccontextmanager
+        async def _execute_con_fallo(
+            self,
+            conn: aiosqlite.Connection,
+        ) -> AsyncGenerator[aiosqlite.Connection, None]:
+            execute_original = conn.execute
+
+            async def execute_con_fallo(
+                sql: str,
+                *args: object,
+            ) -> aiosqlite.Cursor:
+                if "CREATE TABLE IF NOT EXISTS conflicts" in sql:
+                    raise sqlite3.OperationalError("fallo DDL inducido")
+                return await execute_original(sql, *args)
+
+            monkeypatch.setattr(conn, "execute", execute_con_fallo)
+            try:
+                yield conn
+            finally:
+                monkeypatch.setattr(conn, "execute", execute_original)
+
         @asynccontextmanager
         async def transaction(
             self,
             transaction_path: Path | str,
         ) -> AsyncGenerator[aiosqlite.Connection, None]:
-            async with super().transaction(transaction_path) as conn:
-                execute_original = conn.execute
+            async with super().transaction(transaction_path) as conn, self._execute_con_fallo(conn) as envuelto:
+                yield envuelto
 
-                async def execute_con_fallo(
-                    sql: str,
-                    *args: object,
-                ) -> aiosqlite.Cursor:
-                    if "CREATE TABLE IF NOT EXISTS conflicts" in sql:
-                        raise sqlite3.OperationalError("fallo DDL inducido")
-                    return await execute_original(sql, *args)
-
-                monkeypatch.setattr(conn, "execute", execute_con_fallo)
-                try:
-                    yield conn
-                finally:
-                    monkeypatch.setattr(conn, "execute", execute_original)
+        @asynccontextmanager
+        async def bootstrap_operation(
+            self,
+            operation_path: Path | str,
+        ) -> AsyncGenerator[aiosqlite.Connection, None]:
+            async with (
+                super().bootstrap_operation(operation_path) as conn,
+                self._execute_con_fallo(conn) as envuelto,
+            ):
+                yield envuelto
 
     lifecycle = LifecycleConFalloDDL(db_paths=[db_path])
     monkeypatch.setattr(

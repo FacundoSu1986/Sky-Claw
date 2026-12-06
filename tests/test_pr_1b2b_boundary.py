@@ -41,6 +41,7 @@ from sky_claw.app.core.db_lifecycle import (
     DatabaseLifecycleManager,
     DatabaseLifecycleShuttingDownError,
     DatabaseShutdownIncompleteError,
+    DatabaseTransactionAlreadyOpenError,
 )
 from sky_claw.app.db import journal as journal_mod
 from sky_claw.app.db.async_registry import AsyncModRegistry, DatabaseError
@@ -1021,6 +1022,34 @@ _RECHAZOS_DE_ADMISION: dict[type[BaseException], Callable[[DatabaseLifecycleMana
 _FUERA_DEL_CAMINO_DE_ADMISION: dict[type[BaseException], str] = {
     DatabaseShutdownIncompleteError: "sólo la levanta shutdown_all() al no poder cerrar todo",
     DatabaseConnectionReplacedError: "sólo la levanta recover_connection() por el guard de identidad",
+    # E R1 (H-2) — medido, no razonado. El raise vive ÚNICAMENTE en
+    # ``_begin_immediate`` (introspección: 1 sitio en todo el paquete), y a ese
+    # helper lo llama únicamente ``transactional_bootstrap``. ``transaction()``
+    # NO lo llama: su camino es
+    #     transaction → operation → _admit / get_write_lock / _resolve_connection
+    #                 → _init_single
+    # (``_CAMINO_DE_ADMISION`` de más abajo), verificado por AST sobre el grafo
+    # real de llamadas, no sobre los nombres.
+    #
+    # Prueba conductual, no sólo sintáctica: con una transacción YA ABIERTA sobre
+    # la conexión compartida, ``transaction().__aenter__`` NO levanta nada — y
+    # ``transactional_bootstrap`` sí levanta esta excepción con el mismo estado.
+    # La prueba de la receta candidata confirma el punto desde el otro lado:
+    # dejar la conexión con ``BEGIN IMMEDIATE`` y entrar a ``transaction()`` no
+    # produce rechazo alguno, así que no existe una receta que cierre el
+    # contrato de ``_RECHAZOS_DE_ADMISION`` para esta clase.
+    #
+    # Consecuencia deliberada: NO se agrega a ``_FALLOS_DE_CLEANUP_ABSORBIBLES``.
+    # Absorberla en el cleanup del journal silenciaría un rechazo que ese cleanup
+    # no puede recibir, y el contrato quedaría escrito sobre un camino que no
+    # existe. Lo que el ancla protege es el hecho estructural (el camino de
+    # admisión no levanta esta clase); si mañana ``transaction()`` empieza a
+    # delegar en ``_begin_immediate``, ``test_ancla_el_camino_de_admision_solo_
+    # levanta_rechazos_clasificados`` rompe y obliga a re-clasificar.
+    DatabaseTransactionAlreadyOpenError: (
+        "sólo la levanta _begin_immediate vía transactional_bootstrap; "
+        "transaction() no llama a ese helper (medido por AST y conductualmente)"
+    ),
 }
 
 
@@ -1135,8 +1164,14 @@ _CAMINO_DE_ADMISION = frozenset(
 # Todo `raise <ClaseDeExcepción>` de db_lifecycle, por (función, excepción).
 _SITIOS_DE_RAISE_ESPERADOS = {
     ("_admit", "DatabaseLifecycleShuttingDownError"),
-    ("_await_db_operation", "_DatabaseOperationCancelled"),
-    ("_await_db_operation", "_DatabaseOperationFailedAfterCancellation"),
+    # E R1 (H-3): el raise migró de ``_await_db_operation`` a
+    # ``completar_operacion_db``. El movimiento es UNO solo y arrastra las dos
+    # clases que ese helper emite: ``_await_db_operation`` sigue siendo el
+    # ESPERADOR del ``await``, pero quien decide el desenlace y levanta es
+    # ``completar_operacion_db``. Se actualiza el par, no se duplica: la
+    # multiplicidad la gobierna ``_sitios_de_raise_del_lifecycle`` como conjunto.
+    ("completar_operacion_db", "_DatabaseOperationCancelled"),
+    ("completar_operacion_db", "_DatabaseOperationFailedAfterCancellation"),
     # P1 ownership/quarantine: si el recovery retuvo ownership porque el
     # cierre de la conexión temporal no se confirmó, ``_init_single`` falla
     # cerrado con ``DatabaseConnectionQuarantinedError`` en vez de abrir
@@ -1149,6 +1184,12 @@ _SITIOS_DE_RAISE_ESPERADOS = {
     # ``test_init_no_publica_reemplazo_tras_close_no_confirmado_en_recovery``.
     ("_init_single", "DatabaseConnectionQuarantinedError"),
     ("_resolve_connection", "DatabaseConnectionQuarantinedError"),
+    # E R1 (H-2): sitio NUEVO de una clase que ya existía. ``db_lifecycle.py``
+    # pasó de 9 a 10 sitios de raise (medido, no supuesto). Este es el único
+    # emisor de DatabaseTransactionAlreadyOpenError y vive en el helper del
+    # bootstrap, fuera del camino de admisión — de ahí su clasificación como
+    # exención; ver ``test_ancla_transaction_no_delega_en_el_emisor_del_begin``.
+    ("_begin_immediate", "DatabaseTransactionAlreadyOpenError"),
     ("_shutdown_all_under_transition", "DatabaseShutdownIncompleteError"),
     ("init_all", "DatabaseLifecycleShuttingDownError"),
     ("recover_connection", "DatabaseConnectionQuarantinedError"),
@@ -1223,6 +1264,102 @@ def test_ancla_el_camino_de_admision_solo_levanta_rechazos_clasificados() -> Non
         "el camino de admisión del lifecycle levanta rechazos que el journal no "
         f"clasifica (o al revés): camino={sorted(levantados)} vs. clasificados={sorted(clasificados)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# E R1 (H-2) — La clasificación de DatabaseTransactionAlreadyOpenError no es
+# una decisión de criterio: es un HECHO medible.
+#
+# Se la declaró exención ("sólo la levanta _begin_immediate vía
+# transactional_bootstrap"). Afirmar eso en un comentario no lo verifica, así
+# que hay dos anclas: una sintáctica (el raise no está en un eslabón del camino
+# de admisión, ni el camino llama al helper) y una conductual (con una
+# transacción realmente abierta, `transaction()` no rechaza y
+# `transactional_bootstrap()` sí). Si alguien cablea `transaction()` al helper,
+# cualquiera de las dos rompe y la clasificación tiene que re-hacerse — ahora
+# sí con receta y con contrato de cleanup.
+# ---------------------------------------------------------------------------
+
+
+def test_ancla_transaction_no_delega_en_el_emisor_del_begin() -> None:
+    """`transaction()` no alcanza el raise de AlreadyOpen ni por sí ni por sus eslabones.
+
+    Cierra el caso que ``_sitios_de_raise_del_lifecycle`` no ve: que el raise
+    migre a un helper y que el camino de admisión empiece a llamarlo. Ahí el par
+    (función, excepción) del sitio NO cambia y el conjunto de clases tampoco,
+    pero la excepción pasa a alcanzar ``transaction().__aenter__``.
+    """
+    arbol = ast.parse(_ARCHIVO_DB_LIFECYCLE.read_text(encoding="utf-8"))
+    cuerpo_por_funcion: dict[str, ast.AST] = {}
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            cuerpo_por_funcion[nodo.name] = nodo
+
+    def llamadas(nombre: str) -> set[str]:
+        nodo = cuerpo_por_funcion.get(nombre)
+        if nodo is None:
+            return set()
+        salida: set[str] = set()
+        for x in ast.walk(nodo):
+            if isinstance(x, ast.Call):
+                f = x.func
+                if isinstance(f, ast.Attribute):
+                    salida.add(f.attr)
+                elif isinstance(f, ast.Name):
+                    salida.add(f.id)
+        return salida
+
+    # Cierre transitivo del camino de admisión: lo que `transaction()` puede
+    # alcanzar siguiendo llamadas a funciones DEFINIDAS en este módulo.
+    alcanzables: set[str] = set()
+    pendientes = [eslabon for eslabon in _CAMINO_DE_ADMISION if eslabon in cuerpo_por_funcion]
+    while pendientes:
+        actual = pendientes.pop()
+        if actual in alcanzables:
+            continue
+        alcanzables.add(actual)
+        for llamada in llamadas(actual):
+            if llamada in cuerpo_por_funcion and llamada not in alcanzables:
+                pendientes.append(llamada)
+
+    assert "_begin_immediate" not in alcanzables, (
+        "transaction() (o un eslabón suyo) ahora alcanza _begin_immediate, que es el "
+        "único emisor de DatabaseTransactionAlreadyOpenError. La clasificación como "
+        "exención en _FUERA_DEL_CAMINO_DE_ADMISION quedó FALSA: hay que moverla a "
+        "_RECHAZOS_DE_ADMISION con su receta conductual y evaluar el contrato de cleanup."
+    )
+
+
+async def test_ancla_transaction_no_rechaza_una_transaccion_ya_abierta(
+    tmp_path: Path,
+    lifecycle: DatabaseLifecycleManager,
+) -> None:
+    """Conductual: el boundary que NO la levanta, no la levanta DE VERDAD.
+
+    Complemento imprescindible del ancla sintáctica: ésta es la medición que
+    sostiene la clasificación. ``transactional_bootstrap`` sí la levanta con el
+    mismo estado — el control positivo de que la sonda provoca lo que dice
+    provocar.
+    """
+    db = tmp_path / "h2_ya_abierta.db"
+    await lifecycle.init_all()
+    conn = await lifecycle.get_connection(db)
+
+    # Control positivo PRIMERO: el estado que se va a probar es realmente
+    # "transacción abierta" para el boundary que sí la detecta.
+    await conn.execute("BEGIN IMMEDIATE")
+    assert conn.in_transaction is True
+    with pytest.raises(DatabaseTransactionAlreadyOpenError):
+        async with lifecycle.transactional_bootstrap(db):
+            pass  # pragma: no cover — el __aenter__ ya rechaza
+    # El rechazo no revierte ni adopta: el estado queda como estaba.
+    assert conn.in_transaction is True, "el rechazo de bootstrap tocó una transacción ajena"
+
+    # Y ahora el hecho clasificado: `transaction()` no la rechaza.
+    async with lifecycle.transaction(db) as c:
+        assert c is conn
+
+    await lifecycle.shutdown_all()
 
 
 # ===========================================================================
@@ -1512,9 +1649,24 @@ _HELPERS_DE_MODULO_QUE_EMITEN_SQL = frozenset(
         # ``open()`` (exención explícita del ancla de callers: corre dentro
         # del boundary de migración con ``BEGIN IMMEDIATE`` en ambas ramas).
         "_migrar_esquema_resoluciones_655_en_conn",
+        # F02 (D R2): driver de la migración en la rama STANDALONE de
+        # ``open()``. Emite ``BEGIN IMMEDIATE``/``commit``/``rollback`` sobre la
+        # conexión propia, y los tres se ejecutan con ``completar`` (``shield``
+        # en producción). Su único caller es ``open()``, que lo invoca DENTRO de
+        # ``async_bootstrap_lock`` — la exclusión cross-process del bootstrap
+        # standalone—, así que la serialización la sostiene ese ``async with``
+        # del llamador, no este helper.
+        "_ejecutar_migraciones_en_transaccion_propia",
     }
 )
-_BOUNDARIES_DEL_LIFECYCLE = frozenset({"transaction", "operation"})
+# F02 (D R2): ``transactional_bootstrap`` entra al conjunto. Es el boundary que
+# ``open()`` usa para la migración en la rama lifecycle: aporta la MISMA
+# serialización (``bootstrap_operation`` = path → conexión → bootstrap) que
+# ``transaction()``, pero además abre y finaliza la transacción DENTRO del
+# alcance protegido. Sin esta entrada, ``open`` pasaba de True a False y el
+# ancla lo reportaba como "SQL sin boundary" cuando en realidad seguía
+# protegido — por un boundary con otro nombre.
+_BOUNDARIES_DEL_LIFECYCLE = frozenset({"transaction", "operation", "transactional_bootstrap"})
 
 
 def _cuerpo_de_operation_journal() -> list[ast.FunctionDef | ast.AsyncFunctionDef]:

@@ -64,6 +64,10 @@ from typing import Any, cast
 
 import aiosqlite
 
+from sky_claw.app.core.bootstrap_lock import (
+    BootstrapLockError,
+    async_bootstrap_lock,
+)
 from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
     DatabaseLifecycleShuttingDownError,
@@ -73,6 +77,13 @@ from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager, SnapshotInfo
 
 logger = logging.getLogger(__name__)
+
+#: REV-02/C3: presupuesto del bootstrap exclusivo de la base. No es un timeout de
+#: adquisición de lock de negocio (eso es ``default_ttl``/``max_retries``): cubre
+#: SÓLO la ventana connect + WAL + PRAGMAs + DDL, que es corta y síncrona frente a
+#: otra instancia que esté haciendo lo mismo. Generoso a propósito: agotarlo indica
+#: que otro proceso lleva demasiado tiempo inicializando, no contención normal.
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 
 # =============================================================================
@@ -100,6 +111,30 @@ class LockAcquisitionError(LockError):
 
 class LockReleaseError(LockError):
     """Raised when a lock release fails (non-fatal, logged as warning)."""
+
+
+class LockBootstrapError(LockError):
+    """Raised when the exclusive bootstrap of the lock database cannot start.
+
+    REV-02/C3. ``initialize()`` toma ``async_bootstrap_lock`` antes de
+    ``connect``: si el presupuesto se agota porque OTRO proceso lleva demasiado
+    tiempo inicializando la misma base, o si el recurso no se puede canonizar,
+    no se abre conexión alguna y se falla acá.
+
+    Es un error DISTINTO de :class:`LockAcquisitionError` a propósito: ese
+    describe no haber podido tomar una lease de negocio sobre una base ya
+    operativa; éste describe que la base todavía no se pudo bootstrapear. Quien
+    reintente no debe confundir "otra instancia está inicializando" con
+    "contención normal de locks", ni tratarlo como ``SQLITE_READONLY`` (que es
+    terminal). La conexión NO queda publicada: ``self._conn`` sigue en
+    ``None``, así que un reintento vuelve a intentar el bootstrap completo en
+    vez de ser un no-op sobre una conexión sin schema.
+    """
+
+    def __init__(self, db_path: pathlib.Path, causa: BootstrapLockError) -> None:
+        self.db_path = db_path
+        self.causa = causa
+        super().__init__(f"no se pudo adquirir la exclusión de bootstrap de '{db_path}': {causa}")
 
 
 class SnapshotRollbackError(LockError):
@@ -350,29 +385,139 @@ class DistributedLockManager:
 
             if self._lifecycle is not None:
                 self._owns_conn = False
-                async with self._lifecycle.operation(self._db_path) as conn:
+                # D2: el ``executescript`` del schema es DDL en autocommit y el
+                # bootstrap de un path es una carrera CROSS-PROCESS. ``operation()``
+                # sólo aporta el lock del path (``asyncio.Lock``: intraproceso), así
+                # que dos procesos podían emitir el DDL a la vez y dejar el schema a
+                # medias o al perdedor en SQLITE_READONLY. ``bootstrap_operation``
+                # compone path → bootstrap con el orden ya declarado, sin anidar.
+                # D-R1-01 — publicar FUERA del cuerpo, y la publicación es una sola
+                # -----------------------------------------------------------------
+                # Publicar como última línea del cuerpo ataba la publicación al
+                # éxito del CUERPO pero dejaba el ``initialize()`` dependiendo
+                # además de la SALIDA: si la liberación de la exclusión falla
+                # (``async_bootstrap_lock`` lanza desde su ``finally`` cuando no
+                # hay primaria), la conexión ya estaba publicada y el llamador
+                # veía una excepción. El estado y la excepción se contradecían:
+                # el reintento entraba por el early-return y ``close()`` actuaba
+                # sobre una apertura que el llamador creía inexistente.
+                #
+                # Fuera del cuerpo, el punto de publicación es el cierre limpio
+                # del cuerpo: el DDL está confirmado y la conexión es utilizable.
+                # ``_owns_conn`` se fija en el MISMO bloque — no antes ni
+                # después — para que ``close()`` no tenga que inferir nada.
+                async with self._lifecycle.bootstrap_operation(self._db_path) as conn:
                     await conn.executescript(_LOCKS_SCHEMA_SQL)
-                    self._conn = conn
+                self._conn = conn
             else:
                 # #474: hermano standalone del fix #473. La conexión vive en una
                 # local hasta que PRAGMAs + DDL terminan; ante cualquier fallo
                 # (incluida la cancelación) se cierra y NO se publica en
                 # ``self._conn`` — si no, el reintento sería un no-op sobre una
                 # conexión sin schema y sin dueño.
-                conn = await aiosqlite.connect(self._db_path)
+                #
+                # REV-02/C3: el bootstrap de una base COMPARTIDA es una carrera
+                # cross-process. `convertir_a_wal` cambia el modo de journal del
+                # ARCHIVO —no de la conexión— y el DDL del schema compite con el
+                # de otro proceso que arranca a la vez; el perdedor puede quedar
+                # con SQLITE_READONLY o un schema a medias. La exclusión se toma
+                # ANTES de ``connect`` y se suelta ANTES de publicar (C-R1-01):
+                # una vez publicado, la conexión queda abierta y el resto del
+                # ciclo de vida NO corre bajo el lock de bootstrap (el arbitraje
+                # entre procesos lo hace el TTL lease de este mismo manager).
+                conn: aiosqlite.Connection | None = None
                 try:
-                    await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await conn.executescript(_LOCKS_SCHEMA_SQL)
-                except BaseException:
-                    with contextlib.suppress(Exception):
-                        await conn.close()
+                    bootstrap = async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S)
+                    async with bootstrap:
+                        conn = await aiosqlite.connect(self._db_path)
+                        try:
+                            await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                            await conn.executescript(_LOCKS_SCHEMA_SQL)
+                        except BaseException as interno:
+                            # D0.1: el bootstrap falló con la exclusión TOMADA. El
+                            # cierre va ACÁ, antes de salir del contexto: si se
+                            # saliera primero, otro proceso podría adquirir la
+                            # exclusión y bootstrapear el mismo archivo mientras
+                            # esta instancia todavía lo tiene abierto — la carrera
+                            # que la exclusión existe para impedir. Es el mismo
+                            # defecto que C-R1-02 cerró en ``journal.py``.
+                            #
+                            # ``conn = None`` va ANTES del cierre: si el cierre se
+                            # cancela, la excepción sale por el ``except`` de
+                            # afuera, y sin esta nulificación ese manejador
+                            # volvería a cerrar la MISMA conexión (doble cierre
+                            # sobre un descriptor ya liberado).
+                            conexion_fallida, conn = conn, None
+                            await self._cerrar_conexion_propia(conexion_fallida, interno)
+                            raise
+                except BaseException as exc:
+                    # Fallo de ADQUISICIÓN o de SALIDA del contexto: para cuando
+                    # este ``except`` corre, el ``async with`` ya salió y la
+                    # exclusión ya se soltó (o nunca se tomó). No hay nada que
+                    # proteger, así que el cierre va acá. La conexión NO se
+                    # publica en ninguno de los dos caminos.
+                    if conn is not None:
+                        await self._cerrar_conexion_propia(conn, exc)
+                        conn = None
+                    if isinstance(exc, BootstrapLockError):
+                        # La exclusión no se obtuvo: no hay conexión, así que no
+                        # hay nada que cerrar y ``self._conn`` sigue en ``None``
+                        # (el reintento re-intenta el bootstrap completo). Se
+                        # traduce a un error PROPIO para que el llamador
+                        # distinga "otra instancia está inicializando" de un
+                        # fallo de SQLite.
+                        raise LockBootstrapError(self._db_path, exc) from exc
                     raise
+                # C-R1-01: PUBLICACIÓN ATÓMICA. Sólo se publica después de que el
+                # contexto de exclusión salió SATISFACTORIAMENTE. Si la salida
+                # falla, ``self._conn`` queda en None y el reintento ejecuta un
+                # bootstrap REAL en vez de devolver éxito sobre un sentinel
+                # publicado por un intento que nunca terminó.
+                assert conn is not None  # noqa: S101 — invariante del camino sin excepción
                 self._owns_conn = True
                 self._conn = conn
             logger.info(
                 "DistributedLockManager initialized",
                 extra={"db_path": self._db_path, "default_ttl": self._default_ttl},
             )
+
+    async def _cerrar_conexion_propia(self, conn: aiosqlite.Connection | None, primaria: BaseException) -> None:
+        """Cierra la conexión propia sin reemplazar la excepción primaria.
+
+        D0.1 — dos reglas que no son obvias:
+
+        1. **La cancelación del llamador no puede abortar el cierre.** Un cierre
+           interrumpido deja el descriptor abierto y es indistinguible de no
+           haber cerrado: la ventana que la exclusión protege seguiría abierta.
+           Por eso el cierre corre en una tarea propia bajo ``shield`` y, si
+           llega una cancelación, se espera a que ESA tarea termine antes de
+           propagarla.
+        2. **Un fallo del cierre NO se declara éxito.** Se registra en el log y
+           se adjunta como nota a la excepción primaria —que sigue gobernando—
+           en vez de tragárselo con un ``suppress`` mudo. Un ``suppress`` a
+           secas reporta "limpieza hecha" sin haber cerrado nada.
+        """
+        if conn is None:
+            return
+        tarea = asyncio.ensure_future(conn.close())
+        try:
+            await asyncio.shield(tarea)
+        except asyncio.CancelledError:
+            # La cancelación se propaga DESPUÉS de que el cierre termine. El
+            # segundo ``shield`` evita que esta espera vuelva a cancelar la tarea.
+            with contextlib.suppress(BaseException):
+                await asyncio.shield(tarea)
+            raise
+        except BaseException as limpieza:
+            self._anotar_fallo_de_limpieza(primaria, limpieza)
+
+    @staticmethod
+    def _anotar_fallo_de_limpieza(primaria: BaseException, limpieza: BaseException) -> None:
+        """Deja rastro del fallo de limpieza sin desplazar a la excepción primaria."""
+        nota = f"limpieza incompleta: el cierre de la conexión propia falló con {type(limpieza).__name__}: {limpieza}"
+        logger.error("DistributedLockManager: %s", nota, exc_info=limpieza)
+        with contextlib.suppress(BaseException):
+            primaria.add_note(nota)
 
     async def close(self) -> None:
         """Close the DB connection (lifecycle-owned connections stay open).
