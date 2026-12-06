@@ -111,15 +111,15 @@ def _resultado_desde_json(crudo: str) -> dict[str, Any]:
         datos = json.loads(crudo)
     except (TypeError, ValueError):
         return {
+            "estado_contrato": _SIN_ESTADO,
             "success": False,
             "message": "la corrida devolvió una respuesta ilegible",
-            "estado_contrato": _SIN_ESTADO,
         }
     if not isinstance(datos, dict):
         return {
+            "estado_contrato": _SIN_ESTADO,
             "success": False,
             "message": "la corrida devolvió una respuesta que no es un objeto",
-            "estado_contrato": _SIN_ESTADO,
         }
     return datos
 
@@ -198,9 +198,9 @@ class GestorDeTrabajosDeBodySlide:
         except Exception as exc:  # noqa: BLE001 -- frontera del trabajo: la tool no debería lanzar
             logger.exception("la corrida de BodySlide (%s) lanzó en vez de devolver su resultado", trabajo.id)
             resultado = {
+                "estado_contrato": _ERROR_DE_EJECUCION,
                 "success": False,
                 "message": f"error inesperado de BodySlide: {exc}",
-                "estado_contrato": _ERROR_DE_EJECUCION,
             }
         await self._terminar(trabajo, resultado)
 

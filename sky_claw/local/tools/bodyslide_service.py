@@ -31,6 +31,7 @@ import asyncio
 import contextlib
 import enum
 import functools
+import json
 import logging
 import os
 import pathlib
@@ -508,7 +509,23 @@ def _preparar_catalogo(
 
 # El mensaje viaja dos veces (``message`` y ``error``) y el router corta todo tool result en 4000
 # caracteres: sin este tope, un conflicto con rutas largas perdía ``estado_contrato`` y el JSON entero.
+# Se mide ya serializado (review CodeRabbit #1101): una comilla o un carácter de control ocupan 2 o 6.
 _MAXIMO_DETALLE_DE_CONFLICTO = 1400
+
+
+def _acotar_serializado(texto: str, maximo: int) -> str:
+    """El prefijo más largo de ``texto`` cuyo JSON (peor caso, ``ensure_ascii``) ocupa ``<= maximo``."""
+    if len(json.dumps(texto)) - 2 <= maximo:
+        return texto
+    disponible = maximo - (len(json.dumps("…")) - 2)  # la elipsis también se serializa
+    corte = 0
+    for caracter in texto:
+        costo = len(json.dumps(caracter)) - 2
+        if costo > disponible:
+            break
+        disponible -= costo
+        corte += 1
+    return texto[:corte] + "…"
 
 
 def _outfits_de_la_ruta(autores: Mapping[str, tuple[str, ...]], ruta: str) -> tuple[str, ...]:
@@ -558,9 +575,7 @@ def _detalle_del_conflicto(mensaje: str, choques: tuple[tuple[str, str], ...], c
             de_alla = ", ".join(_outfits_de_la_ruta(del_otro, ruta)) or "sin atribución"
         partes.append(f"'{ruta}': {grupo} [{de_aca}] contra {otro} [{de_alla}]")
     completo = f"{mensaje}. Outfits que chocan: " + "; ".join(partes) if partes else mensaje
-    if len(completo) <= _MAXIMO_DETALLE_DE_CONFLICTO:
-        return completo
-    return completo[: _MAXIMO_DETALLE_DE_CONFLICTO - 1] + "…"
+    return _acotar_serializado(completo, _MAXIMO_DETALLE_DE_CONFLICTO)
 
 
 def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
