@@ -1,0 +1,160 @@
+[17:46:17 INF] [T10]  [135] [X] Synthetic131.esm
+[17:46:17 INF] [T10]  [136] [X] Synthetic132.esm
+[17:46:17 INF] [T10]  [137] [X] Synthetic133.esm
+[17:46:17 INF] [T10]  [138] [X] Synthetic134.esm
+[17:46:17 INF] [T10]  [139] [X] Synthetic135.esm
+[17:46:17 INF] [T10]  [140] [X] Synthetic136.esm
+[17:46:17 INF] [T10]  [141] [X] Synthetic137.esm
+[17:46:17 INF] [T10]  [142] [X] Synthetic138.esm
+[17:46:17 INF] [T10]  [143] [X] Synthetic139.esm
+[17:46:17 INF] [T10]  [144] [X] Synthetic140.esm
+[17:46:17 INF] [T10]  [145] [X] Synthetic141.esm
+[17:46:17 INF] [T10]  [146] [X] Synthetic142.esm
+[17:46:17 INF] [T10]  [147] [X] Synthetic143.esm
+[17:46:17 INF] [T10]  [148] [X] Synthetic144.esm
+[17:46:17 INF] [T10]  [149] [X] Synthetic145.esm
+[17:46:17 INF] [T10]  [150] [X] Synthetic146.esm
+[17:46:17 INF] [T10]  [151] [X] Synthetic147.esm
+[17:46:17 INF] [T10]  [152] [X] Synthetic148.esm
+[17:46:17 INF] [T10]  [153] [X] Synthetic149.esm
+[17:46:17 INF] [T10]  [154] [X] Synthetic150.esm
+[17:46:17 INF] [T10]  [155] [X] Synthetic151.esm
+[17:46:17 INF] [T10]  [156] [X] Synthetic152.esm
+[17:46:17 INF] [T10]  [157] [X] Synthetic153.esm
+[17:46:17 INF] [T10]  [158] [X] Synthetic154.esm
+[17:46:17 INF] [T10]  [159] [X] Synthetic155.esm
+[17:46:17 INF] [T10]  [160] [X] Synthetic156.esm
+[17:46:17 INF] [T10]  [161] [X] Synthetic157.esm
+[17:46:17 INF] [T10]  [162] [X] Synthetic158.esm
+[17:46:17 INF] [T10]  [163] [X] Synthetic159.esm
+[17:46:17 INF] [T10]  [164] [X] Synthetic160.esm
+[17:46:17 INF] [T10]  [165] [X] Synthetic161.esm
+[17:46:17 INF] [T10]  [166] [X] Synthetic162.esm
+[17:46:17 INF] [T10]  [167] [X] Synthetic163.esm
+[17:46:17 INF] [T10]  [168] [X] Synthetic164.esm
+[17:46:17 INF] [T10]  [169] [X] Synthetic165.esm
+[17:46:17 INF] [T10]  [170] [X] Synthetic166.esm
+[17:46:17 INF] [T10]  [171] [X] Synthetic167.esm
+[17:46:17 INF] [T10]  [172] [X] Synthetic168.esm
+[17:46:17 INF] [T10]  [173] [X] Synthetic169.esm
+[17:46:17 INF] [T10]  [174] [X] Synthetic170.esm
+[17:46:17 INF] [T10]  [175] [X] Synthetic171.esm
+[17:46:17 INF] [T10]  [176] [X] Synthetic172.esm
+[17:46:17 INF] [T10]  [177] [X] Synthetic173.esm
+[17:46:17 INF] [T10]  [178] [X] Synthetic174.esm
+[17:46:17 INF] [T10]  [179] [X] Synthetic175.esm
+[17:46:17 INF] [T10]  [180] [X] Synthetic176.esm
+[17:46:17 INF] [T10]  [181] [X] Synthetic177.esm
+[17:46:17 INF] [T10]  [182] [X] Synthetic178.esm
+[17:46:17 INF] [T10]  [183] [X] Synthetic179.esm
+[17:46:17 INF] [T10]  [184] [X] Synthetic180.esm
+[17:46:17 INF] [T10]  [185] [X] Synthetic181.esm
+[17:46:17 INF] [T10]  [186] [X] Synthetic182.esm
+[17:46:17 INF] [T10]  [187] [X] Synthetic183.esm
+[17:46:17 INF] [T10]  [188] [X] Synthetic184.esm
+[17:46:17 INF] [T10]  [189] [X] Synthetic185.esm
+[17:46:17 INF] [T10]  [190] [X] Synthetic186.esm
+[17:46:17 INF] [T10]  [191] [X] Synthetic187.esm
+[17:46:17 INF] [T10]  [192] [X] Synthetic188.esm
+[17:46:17 INF] [T10]  [193] [X] Synthetic189.esm
+[17:46:17 INF] [T10]  [194] [X] Synthetic190.esm
+[17:46:17 INF] [T10]  [195] [X] Synthetic191.esm
+[17:46:17 INF] [T10]  [196] [X] Synthetic192.esm
+[17:46:17 INF] [T10]  [197] [X] Synthetic193.esm
+[17:46:17 INF] [T10]  [198] [X] Synthetic194.esm
+[17:46:17 INF] [T10]  [199] [X] Synthetic195.esm
+[17:46:17 INF] [T10]  [200] [X] Synthetic196.esm
+[17:46:17 INF] [T10]  [201] [X] Synthetic197.esm
+[17:46:17 INF] [T10]  [202] [X] Synthetic198.esm
+[17:46:17 INF] [T10]  [203] [X] Synthetic199.esm
+[17:46:17 INF] [T10]  [204] [X] Synthetic200.esm
+[17:46:17 INF] [T10]  [205] [X] Synthetic201.esm
+[17:46:17 INF] [T10]  [206] [X] Synthetic202.esm
+[17:46:17 INF] [T10]  [207] [X] Synthetic203.esm
+[17:46:17 INF] [T10]  [208] [X] Synthetic204.esm
+[17:46:17 INF] [T10]  [209] [X] Synthetic205.esm
+[17:46:17 INF] [T10]  [210] [X] Synthetic206.esm
+[17:46:17 INF] [T10]  [211] [X] Synthetic207.esm
+[17:46:17 INF] [T10]  [212] [X] Synthetic208.esm
+[17:46:17 INF] [T10]  [213] [X] Synthetic209.esm
+[17:46:17 INF] [T10]  [214] [X] Synthetic210.esm
+[17:46:17 INF] [T10]  [215] [X] Synthetic211.esm
+[17:46:17 INF] [T10]  [216] [X] Synthetic212.esm
+[17:46:17 INF] [T10]  [217] [X] Synthetic213.esm
+[17:46:17 INF] [T10]  [218] [X] Synthetic214.esm
+[17:46:17 INF] [T10]  [219] [X] Synthetic215.esm
+[17:46:17 INF] [T10]  [220] [X] Synthetic216.esm
+[17:46:17 INF] [T10]  [221] [X] Synthetic217.esm
+[17:46:17 INF] [T10]  [222] [X] Synthetic218.esm
+[17:46:17 INF] [T10]  [223] [X] Synthetic219.esm
+[17:46:17 INF] [T10]  [224] [X] Synthetic220.esm
+[17:46:17 INF] [T10]  [225] [X] Synthetic221.esm
+[17:46:17 INF] [T10]  [226] [X] Synthetic222.esm
+[17:46:17 INF] [T10]  [227] [X] Synthetic223.esm
+[17:46:17 INF] [T10]  [228] [X] Synthetic224.esm
+[17:46:17 INF] [T10]  [229] [X] Synthetic225.esm
+[17:46:17 INF] [T10]  [230] [X] Synthetic226.esm
+[17:46:17 INF] [T10]  [231] [X] Synthetic227.esm
+[17:46:17 INF] [T10]  [232] [X] Synthetic228.esm
+[17:46:17 INF] [T10]  [233] [X] Synthetic229.esm
+[17:46:17 INF] [T10]  [234] [X] Synthetic230.esm
+[17:46:17 INF] [T10]  [235] [X] Synthetic231.esm
+[17:46:17 INF] [T10]  [236] [X] Synthetic232.esm
+[17:46:17 INF] [T10]  [237] [X] Synthetic233.esm
+[17:46:17 INF] [T10]  [238] [X] Synthetic234.esm
+[17:46:17 INF] [T10]  [239] [X] Synthetic235.esm
+[17:46:17 INF] [T10]  [240] [X] Synthetic236.esm
+[17:46:17 INF] [T10]  [241] [X] Synthetic237.esm
+[17:46:17 INF] [T10]  [242] [X] Synthetic238.esm
+[17:46:17 INF] [T10]  [243] [X] Synthetic239.esm
+[17:46:17 INF] [T10]  [244] [X] Synthetic240.esm
+[17:46:17 INF] [T10]  [245] [X] Synthetic241.esm
+[17:46:17 INF] [T10]  [246] [X] Synthetic242.esm
+[17:46:17 INF] [T10]  [247] [X] Synthetic243.esm
+[17:46:17 INF] [T10]  [248] [X] Synthetic244.esm
+[17:46:17 INF] [T10]  [249] [X] Synthetic245.esm
+[17:46:17 INF] [T10]  [250] [X] Synthetic246.esm
+[17:46:17 INF] [T10]  [251] [X] Synthetic247.esm
+[17:46:17 INF] [T10]  [252] [X] Synthetic248.esm
+[17:46:17 INF] [T10]  [253] [X] Synthetic249.esm
+[17:46:17 INF] [T10]  [254] [X] Synthetic250.esm
+[17:46:17 INF] [T10]  [255] [X] Synthetic251.esm
+[17:46:17 INF] [T10]  [256] [X] Synthetic252.esm
+[17:46:17 INF] [T10]  [257] [X] Synthetic253.esm
+[17:46:17 INF] [T10]  [258] [X] Synthetic254.esm
+[17:46:17 INF] [T10]  [259] [X] Synthetic255.esm
+[17:46:17 INF] [T10]  [260] [X] Synthetic256.esm
+[17:46:17 INF] [T10]  [261] [X] Synthetic257.esm
+[17:46:17 INF] [T10]  [262] [X] Synthetic258.esm
+[17:46:17 INF] [T10]  [263] [X] Synthetic259.esm
+[17:46:17 INF] [T10]  [264] [X] Synthetic260.esm
+[17:46:17 INF] [T10] Remaining load order after the patch was trimmed
+[17:46:19 INF] [T5] ================= Starting Patcher RigPatcher Run =================
+[17:46:19 INF] [T5] run-patcher --DataFolderPath <RIG>\work\s3b\data --FormIDRangeMode Auto --GameRelease SkyrimSE --ModKey Rig.esp --LoadOrderFilePath <RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\Plugins.txt --LoadOrderIncludesCreationClub --OutputPath "<RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\1 - RigPatcher\Rig.esp" --PatcherName RigPatcher --PersistencePath <RIG>\work\s3b\persistencia --SourcePath "<RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Seed Mod\Rig.esp" --SplitIfMaxMastersExceeded --TargetLanguage English
+[RigPatcher] Starting run.
+[17:46:19 INF] [T5] MO2 not detected: No USVFS DLLs found
+[17:46:19 INF] [T5] (<RIG>\work\s3patcher\bin\Release\net9.0): <RIG>\work\s3patcher\bin\Release\net9.0\RigPatcher.exe run-patcher --DataFolderPath <RIG>\work\s3b\data --ExtraDataFolder <RIG_ROOT>\Data\Rig\RigPatcher --FormIDRangeMode Auto --GameRelease SkyrimSE --ModKey Rig.esp --LoadOrderFilePath <RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\Plugins.txt --LoadOrderIncludesCreationClub --OutputPath "<RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\1 - RigPatcher\Rig.esp" --PatcherName RigPatcher --PersistencePath <RIG>\work\s3b\persistencia --SourcePath "<RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Seed Mod\Rig.esp" --SplitIfMaxMastersExceeded
+[17:46:19 INF] [T18] Mutagen version: 0.54.4
+[17:46:19 INF] [T18] Mutagen sha: 
+[17:46:19 INF] [T18] Synthesis version: 0.36.6
+[17:46:19 INF] [T18] Synthesis sha: 
+[17:46:19 INF] [T18] Newtonsoft version: 13.0.4
+[17:46:19 INF] [T18] run-patcher --DataFolderPath <RIG>\work\s3b\data --ExtraDataFolder <RIG_ROOT>\Data\Rig\RigPatcher --FormIDRangeMode Auto --GameRelease SkyrimSE --ModKey Rig.esp --LoadOrderFilePath <RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\Plugins.txt --LoadOrderIncludesCreationClub --OutputPath "<RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\1 - RigPatcher\Rig.esp" --PatcherName RigPatcher --PersistencePath <RIG>\work\s3b\persistencia --SourcePath "<RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Seed Mod\Rig.esp" --SplitIfMaxMastersExceeded
+[17:46:19 INF] [T18] Prepping state.
+[17:46:19 INF] [T18] Language: English
+[17:46:20 INF] [T5] Using TextFileSharedFormKeyAllocator allocator
+[17:46:20 INF] [T5] Can use localization: True
+[17:46:20 INF] [T5] Localized: False
+[17:46:20 INF] [T5] Running patch.
+[17:46:20 INF] [T5] RIGPATCHER_MASTERS=260
+[17:46:20 INF] [T5] Finished patch.
+[17:46:20 INF] [T5] Writing to output: <RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Rig\1 - RigPatcher\Rig.esp
+[RigPatcher] Run successful.
+Files to export:
+   Rig.esp
+   Rig_2.esp
+Exported patch to workspace: <RIG>\work\tmp\Synthesis\rig-s3b\Workspace\Output
+Exported patch to final destination: <RIG>\mo2\mods\Sky-Claw Synthesis Output
+
+STDERR
+

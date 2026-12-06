@@ -784,6 +784,13 @@ x64 instalado):
     `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS` con su propia regla (`or` en vez de
     la precedencia del servicio). Son lectores de la etapa 9, no fijan ni corren Synthesis; unificarlos
     queda fuera de este PR.
+- **Medido en rig (2026-12-05, `5b9a106`, exe `0b729785…`):** S3a y S3b (>254 masters) PASS por CLI
+  directo, sin el `.exe` congelado ni USVFS; S4 (5/5 ciclos) PASS, con su cancelación ocurrida durante
+  la espera del HITL `synthesis-restore`, no con el build en curso (esa cancelación sigue sin medir); C6b (cancelación en Fase 2 ×3) PASS; paquete
+  [`docs/validation/2026-12-05_synthesis_rig/final-report.md`](../validation/2026-12-05_synthesis_rig/final-report.md).
+  C2' falló en caché fría (egress HITL antes de fallar cerrado) y pasó en tibia; C4 se midió con
+  inyección declarada de `dotnet_root` (el servicio no propagaba `synthesis_dotnet_path` al runner;
+  corregido en #1096, ver F2 abajo).
 - **F2 — el runtime .NET de la Fase 2 brokered (hallazgo del rig del 5 de diciembre de 2026):**
   `SynthesisPipelineService` armaba el `SynthesisConfig` brokered sin `dotnet_root`, así que la
   Fase 2 corría con el `dotnet` del `PATH` aunque `synthesis_dotnet_path` estuviera configurado. Con el
@@ -803,8 +810,5 @@ x64 instalado):
     la clave, y cablearla exige atravesar `supervisor.py` (zona D-01). Queda fijado por
     `test_el_runner_standalone_sigue_con_el_dotnet_del_sistema` y como pendiente aparte.
 - **No verificado aún:**
-  - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
-    cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable
-    aislado.
   - **Pendiente para levantar `_CONTENCION_SYNTHESIS_VERIFICADA`:** la verificación E2E de contención
-    del árbol `.NET` sobre el binario final, en su PR dedicado.
+    del árbol `.NET` sobre el binario final, en su PR dedicado, más el PR correctivo de C2'.

@@ -1,0 +1,14 @@
+Cancelaciones C6b (3):
+
+run 1: cancelado=True motivo=task.cancel() a los 3.0s
+  procesos: ModOrganizer.exe, SkyClawApp.exe
+  huérfanos=0 winerror32=[]
+  tx=[(1, 'pending')]
+run 2: cancelado=True motivo=task.cancel() a los 5.0s
+  procesos: ModOrganizer.exe, SkyClawApp.exe, Synthesis.Bethesda.CLI.exe, dotnet.exe
+  huérfanos=0 winerror32=[]
+  tx=[(2, 'pending'), (1, 'pending')]
+run 3: cancelado=True motivo=task.cancel() a los 8.0s
+  procesos: ModOrganizer.exe, SkyClawApp.exe, SkyClawSynthesisShim.exe, Synthesis.Bethesda.CLI.exe, TofuPatcher.exe, dotnet.exe
+  huérfanos=0 winerror32=[]
+  tx=[(3, 'pending'), (2, 'pending'), (1, 'pending')]

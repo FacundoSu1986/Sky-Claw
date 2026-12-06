@@ -18,3 +18,4 @@ runner.
 - [Protocolo reproducible del RIG de certificación Golden Master](golden_master_certification_rig.md) — preflight, escenarios S1–S9, fronteras IP0–IP6, C3/C4/C6/C7, ETW acreditado y criterios PASS/FAIL
 - [R0 ronda 6 — R0-2, identidad del bundle del bridge en MO2 real — 2026-11-21 (pasos 1, 3 y 4 PASS; paso 2 FAIL contra el preregistro: rechazo verificado, sin `rc≠0`; exe `ef7777c1…9e55`)](2026-11-21_r0_recertificacion/final-report.md) · [addendum](2026-11-21_r0_recertificacion/addendum-reclasificacion-paso2.md)
 - [BodySlide C4 — ubicaciones físicas bajo USVFS — preregistro en BORRADOR, no ejecutado](2026-11-29_bodyslide_c4/PREREGISTRO.md) · [guía del operador](2026-11-29_bodyslide_c4/GUIA_DEL_OPERADOR.md)
+- [Synthesis en rig real Windows + MO2/USVFS — 2026-12-05](2026-12-05_synthesis_rig/final-report.md) — S-A C1'–C8, S-B C6b, S-C S4 y S-D S3a/S3b; C2' frío FAIL, C4 con inyección declarada; estado `DONE_WITH_LIMITATIONS` 🟡

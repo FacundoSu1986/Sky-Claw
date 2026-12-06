@@ -1,0 +1,201 @@
+{
+  "caso": "C4",
+  "run": "fase2-20261205-184255",
+  "veredicto_global": "PASS",
+  "resultado": {
+    "success": true,
+    "message": "",
+    "output_esp": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+    "output_esps": [
+      "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp"
+    ],
+    "return_code": 0,
+    "patchers_executed": [
+      "TofuPatcher",
+      "WaterDoesDamage",
+      "MinimalPatcher",
+      "patch."
+    ],
+    "errors": []
+  },
+  "duracion_s": 11.4,
+  "preflight": null,
+  "raiz_administrada": {
+    "ruta": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output",
+    "existe": true,
+    "archivos": [
+      "Synthesis.esp"
+    ],
+    "en_overwrite": []
+  },
+  "output_arbol": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "overwrite_arbol": {},
+  "plugins_txt_antes": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+  "plugins_txt_despues": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+  "modlist_txt_antes": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+  "modlist_txt_despues": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+  "settings_antes": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+  "settings_despues": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+  "shims_antes": [],
+  "shims_despues": [],
+  "huerfanos_nuevos": [],
+  "conexiones_externas": [],
+  "procesos_vistos": [
+    "ModOrganizer.exe",
+    "SkyClawApp.exe",
+    "SkyClawSynthesisShim.exe",
+    "Synthesis.Bethesda.CLI.exe",
+    "TofuPatcher.exe",
+    "WaterDoesDamagePatcher.exe",
+    "dotnet.exe"
+  ],
+  "arbol": [
+    {
+      "pid": 21200,
+      "cadena": [
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 12944,
+      "cadena": [
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 14472,
+      "cadena": [
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 18552,
+      "cadena": [
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 22532,
+      "cadena": [
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 20320,
+      "cadena": [
+        "dotnet.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 23364,
+      "cadena": [
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 21108,
+      "cadena": [
+        "TofuPatcher.exe",
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 18172,
+      "cadena": [
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 8328,
+      "cadena": [
+        "WaterDoesDamagePatcher.exe",
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 15208,
+      "cadena": [
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    },
+    {
+      "pid": 20652,
+      "cadena": [
+        "dotnet.exe",
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "SkyClawApp.exe",
+        "SkyClawApp.exe",
+        "ModOrganizer.exe",
+        "explorer.exe"
+      ]
+    }
+  ],
+  "transacciones": [
+    {
+      "id": 2,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:42:53",
+      "rolled_back_at": null
+    },
+    {
+      "id": 1,
+      "description": "synthesis_pipeline",
+      "status": "committed",
+      "committed_at": "2026-12-05 21:42:06",
+      "rolled_back_at": null
+    }
+  ],
+  "hitl_count": 0,
+  "post_cierre": {
+    "descriptor_existe": false,
+    "huerfanos": []
+  }
+}
