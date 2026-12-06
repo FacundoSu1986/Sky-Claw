@@ -300,6 +300,7 @@ Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas:
 | `grupo` / `preset` | `COMPLETAR AL SELLAR` |
 | `estado_inicial_json_sha256` y manifiestos por capa | `COMPLETAR AL SELLAR` |
 | `senuelos_sha256` (los 4 archivos de §5.3/§5.4) | `COMPLETAR AL SELLAR` |
+| `config_xml_con_senuelo_sha256` (`Config.xml` preparado con el `ProjectPath` señuelo de §5.3; se compara antes de `N1-P-1`) | `COMPLETAR AL SELLAR` |
 | `seco_sha256` (`SECO.md`) | `COMPLETAR AL SELLAR` |
 | `barrera_en_archivo` | `False` (se relee el módulo) |
 | `worktree_git_status` | limpio salvo esta documentación |
