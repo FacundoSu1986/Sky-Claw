@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -160,6 +163,60 @@ def test_release_conserva_receta_controlada_y_firma_cosign_pr_lic_07() -> None:
         lambda step: step.get("name") == "Create GitHub Release",
         "de publicación de release",
     )
+
+
+def test_release_gate_ejecuta_y_exige_veredicto_tecnico_y_legal_en_verde(tmp_path: Path) -> None:
+    """Ancla el contenido y la ejecución real del paso `Enforce technical and legal release gate`."""
+    release = _cargar_workflows()["release.yml"]
+    steps = release["jobs"]["build-profile"]["steps"]
+    gate_idx = _indice_unico(
+        steps,
+        lambda step: step.get("name") == "Enforce technical and legal release gate",
+        "de gate técnico y legal de release",
+    )
+    gate_run = str(steps[gate_idx]["run"])
+    m = re.search(r'python -c "(?P<code>.*?)"\s+\$manifestPath', gate_run, re.DOTALL)
+    assert m is not None, 'El gate de release.yml debe invocar `python -c "..." $manifestPath`'
+    codigo_python = m.group("code")
+
+    for clave in (
+        "technical_build_valid",
+        "certifiable_controlled_build",
+        "legal_gate_passed",
+        "legal_blockers",
+        "technical_blockers",
+    ):
+        assert clave in codigo_python, f"El gate de release.yml debe verificar {clave}"
+
+    manifiesto_ok = {
+        "profile": "base",
+        "verdict": {
+            "technical_build_valid": True,
+            "certifiable_controlled_build": True,
+            "legal_gate_passed": True,
+            "legal_blockers": [],
+            "technical_blockers": [],
+        },
+    }
+    ruta_ok = tmp_path / "ok_manifest.json"
+    ruta_ok.write_text(json.dumps(manifiesto_ok), encoding="utf-8")
+    proc_ok = subprocess.run([sys.executable, "-c", codigo_python, str(ruta_ok)], capture_output=True, text=True)
+    assert proc_ok.returncode == 0, proc_ok.stderr
+
+    for caso, mutacion in (
+        ("legal_gate_false", {"legal_gate_passed": False}),
+        ("legal_blockers_no_vacio", {"legal_blockers": ["license_uncertainty"]}),
+        ("technical_blockers_no_vacio", {"technical_blockers": ["smoke_failed"]}),
+        ("certifiable_false", {"certifiable_controlled_build": False}),
+    ):
+        manifiesto_bad = {
+            "profile": "base",
+            "verdict": {**manifiesto_ok["verdict"], **mutacion},
+        }
+        ruta_bad = tmp_path / f"{caso}.json"
+        ruta_bad.write_text(json.dumps(manifiesto_bad), encoding="utf-8")
+        proc_bad = subprocess.run([sys.executable, "-c", codigo_python, str(ruta_bad)], capture_output=True, text=True)
+        assert proc_bad.returncode != 0, f"El gate aceptó indebidamente el caso {caso}"
 
 
 def test_ci_build_suspende_publicacion_de_ejecutable_en_todos_los_eventos_b15() -> None:

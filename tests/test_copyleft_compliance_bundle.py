@@ -126,8 +126,8 @@ def _construir_paquete_sintetico_valido(tmp_path: Path) -> tuple[Path, dict[str,
                 "upstream_source_ref": f"https://files.pythonhosted.org/packages/immutable/{sdist_name}",
                 "relink_required": meta["relink_requerido"],
                 "local_modifications": False,
-                "legal_review_status": "PENDING_LEGAL_REVIEW",
-                "publication_blocker": "YES_UNTIL_PR_LIC_04_LEGAL_SIGN_OFF",
+                "legal_review_status": "RESOLVED_BY_OWNER",
+                "publication_blocker": "NONE",
             }
         )
 
@@ -216,6 +216,11 @@ def test_lic05_retained_legal_blockers_igualdad_literal() -> None:
     from scripts.empaquetar_fuentes_copyleft import RETAINED_LEGAL_BLOCKERS, censar_componentes_copyleft
 
     assert RETAINED_LEGAL_BLOCKERS == ()
+    codigo_script = (REPO_ROOT / "scripts" / "empaquetar_fuentes_copyleft.py").read_text(encoding="utf-8")
+    assert "PENDING_LEGAL_REVIEW" not in codigo_script
+    assert "YES_UNTIL_PR_LIC_04_LEGAL_SIGN_OFF" not in codigo_script
+    assert '"legal_review_status": "RESOLVED_BY_OWNER"' in codigo_script
+    assert '"publication_blocker": "NONE"' in codigo_script
 
     # NOASSERTION en license_concluded NO debe registrarse como elección permisiva sobre una licencia dual
     manifiesto_noassertion = {

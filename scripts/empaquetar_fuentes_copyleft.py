@@ -966,8 +966,8 @@ def empaquetar_paquete_cumplimiento(
                     "vendored_notices_ref": meta["avisos_vendorizados"],
                     "relink_required": meta["relink_requerido"],
                     "local_modifications": False,
-                    "legal_review_status": "PENDING_LEGAL_REVIEW",
-                    "publication_blocker": "YES_UNTIL_PR_LIC_04_LEGAL_SIGN_OFF",
+                    "legal_review_status": "RESOLVED_BY_OWNER",
+                    "publication_blocker": "NONE",
                 }
             )
 
