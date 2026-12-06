@@ -13,9 +13,11 @@ del archivo— y no en cada superficie (``setup_tools``, ``toggle_mod``,
 enumeran la única salida a disco y los métodos que escriben; quién llama a los mutadores y quién
 nombra el archivo lo congela ``KNOWN_MODLIST_CENSUS`` (``tests/test_mo2_modlist_priority.py``).
 
-Deshabilitar, quitar, reordenar o reescribir un perfil que YA tenía GCH habilitado siempre se
-permite: el guard no apaga nada por su cuenta (eso es decisión del operador; ``setup_tools``
-solo advierte).
+Deshabilitar, quitar o reescribir un perfil que YA tenía GCH habilitado siempre se permite: el
+guard no apaga nada por su cuenta (eso es decisión del operador; ``setup_tools`` solo advierte).
+Registrar un mod (``add``/``toggle`` con ``enable=True``) se inspecciona aunque su entrada ya
+estuviera habilitada (review #1109): por eso un ``add`` con ``highest_priority`` sobre un GCH
+ya habilitado se rechaza sin tocar el archivo.
 """
 
 from __future__ import annotations
@@ -88,26 +90,30 @@ def _sin_temporales(modlist: pathlib.Path) -> bool:
 
 _Habilitar = Callable[[MO2Controller, str], Awaitable[None]]
 
-# Cada forma de pasar un mod a habilitado por la API de MO2Controller. ``inicial`` es el estado
-# del mod en el perfil antes de la llamada: ausente o deshabilitado (``toggle`` sobre un mod
-# ausente es un no-op que no escribe, así que no es un caso de habilitación).
+# Cada forma de REGISTRAR un mod como habilitado por la API de MO2Controller. ``inicial`` es el
+# estado de la ENTRADA del mod en el perfil antes de la llamada: ausente, deshabilitada o ya
+# habilitada. Que la entrada ya estuviera habilitada no prueba nada sobre su contenido: el nombre
+# pudo habilitarse cuando no tenía carpeta (o tenía otro contenido) y un instalador lo llenó con
+# GCH después (review #1109). Por eso registrar se inspecciona siempre, no solo la transición
+# (``toggle`` sobre un mod ausente es un no-op sin entrada que registrar).
 HABILITACIONES: dict[str, tuple[_Habilitar, tuple[str, ...]]] = {
-    "add": (lambda m, n: m.add_mod_to_modlist(n, profile=PERFIL), ("ausente", "deshabilitado")),
+    "add": (lambda m, n: m.add_mod_to_modlist(n, profile=PERFIL), ("ausente", "deshabilitado", "habilitado")),
     "add_maxima_prioridad": (
         lambda m, n: m.add_mod_to_modlist(n, profile=PERFIL, highest_priority=True),
-        ("ausente", "deshabilitado"),
+        ("ausente", "deshabilitado", "habilitado"),
     ),
     "add_alias_maxima_prioridad": (
         lambda m, n: m.add_mod_to_modlist_highest_priority(n, profile=PERFIL),
-        ("ausente", "deshabilitado"),
+        ("ausente", "deshabilitado", "habilitado"),
     ),
-    "toggle": (lambda m, n: m.toggle_mod_in_modlist(n, PERFIL, True), ("deshabilitado",)),
+    "toggle": (lambda m, n: m.toggle_mod_in_modlist(n, PERFIL, True), ("deshabilitado", "habilitado")),
 }
 CASOS_HABILITACION = [(via, inicial) for via, (_, iniciales) in HABILITACIONES.items() for inicial in iniciales]
 
 
 def _modlist_inicial(inicial: str, nombre: str = NOMBRE_GCH) -> str:
-    return "# Managed by Mod Organizer\n+Otro Mod\n" + (f"-{nombre}\n" if inicial == "deshabilitado" else "")
+    entrada = {"ausente": "", "deshabilitado": f"-{nombre}\n", "habilitado": f"+{nombre}\n"}[inicial]
+    return "# Managed by Mod Organizer\n+Otro Mod\n" + entrada
 
 
 # ── El embudo rechaza toda habilitación de GCH ───────────────────────────────────
@@ -227,13 +233,24 @@ async def test_quitar_gch_del_perfil_se_permite(tmp_path: pathlib.Path) -> None:
     assert _lineas(modlist) == ["+Otro Mod"]
 
 
-async def test_reordenar_gch_ya_habilitado_no_es_habilitacion(tmp_path: pathlib.Path) -> None:
-    mo2, modlist = _mo2(tmp_path, f"+Otro Mod\n+{NOMBRE_GCH}\n")
-    _mod_con_gch(mo2)
+async def test_un_nombre_habilitado_sin_carpeta_que_despues_recibe_gch_no_queda_registrado(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Review #1109: habilitar un nombre sin carpeta se permite, pero no deja una puerta abierta.
 
-    await mo2.add_mod_to_modlist(NOMBRE_GCH, profile=PERFIL, highest_priority=True)
+    Si después un instalador llena esa carpeta con GCH y vuelve a registrarla, el registro se
+    inspecciona aunque la entrada ya estuviera habilitada, y se rechaza.
+    """
+    mo2, modlist = _mo2(tmp_path, _modlist_inicial("ausente"))
+    await mo2.add_mod_to_modlist("Mod Reciclado", profile=PERFIL)
+    assert "+Mod Reciclado" in _lineas(modlist)
+    _mod_con_gch(mo2, "Mod Reciclado")
+    antes = modlist.read_bytes()
 
-    assert _lineas(modlist) == [f"+{NOMBRE_GCH}", "+Otro Mod"]
+    with pytest.raises(GrassCacheHelperSinCacheError):
+        await mo2.add_mod_to_modlist("Mod Reciclado", profile=PERFIL)
+
+    assert modlist.read_bytes() == antes
 
 
 async def test_habilitar_otro_mod_con_gch_ya_habilitado_se_permite(tmp_path: pathlib.Path) -> None:
@@ -302,6 +319,23 @@ async def test_install_mod_from_archive_de_gch_queda_instalado_e_inactivo(tmp_pa
     assert modlist.read_bytes() == antes
     # Los archivos quedan en mods/: instalado e inactivo, que es exactamente lo pedido.
     assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
+
+
+async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp_path: pathlib.Path) -> None:
+    """Review #1109: la entrada ``+GCH desde archivo`` ya estaba (habilitada sin carpeta)."""
+    mo2, modlist = _mo2(tmp_path, "# Managed by Mod Organizer\n+GCH desde archivo\n")
+    antes = modlist.read_bytes()
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
+
+    crudo = await system_tools.install_mod_from_archive(
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+    )
+
+    salida = json.loads(crudo)
+    assert salida["success"] is False
+    assert "pasto" in salida["message"]
+    assert modlist.read_bytes() == antes
 
 
 async def _setup_tools_ngio(
@@ -518,6 +552,43 @@ def test_el_embudo_evalua_la_politica_antes_de_escribir() -> None:
     assert lineas_politica, "el embudo no consulta la política de consumo de grass"
     assert len(lineas_escritura) == 1
     assert max(lineas_politica) < lineas_escritura[0]
+
+
+_REGISTRO = "exigir_registro_permitido"
+
+
+def test_los_metodos_que_registran_un_mod_inspeccionan_el_registro_antes_de_decidir() -> None:
+    """Igualdad literal de quién registra un mod como habilitado (review #1109).
+
+    El embudo solo ve TRANSICIONES de la entrada; registrar un nombre ya habilitado no es
+    transición (y ``add``/``toggle`` ni siquiera escriben en ese caso). Los registradores
+    consultan ``exigir_registro_permitido`` antes de cualquier ``return`` o escritura: un
+    registrador nuevo que no lo haga rompe este ancla.
+    """
+    metodos = _metodos_de_mo2controller()
+    # Se busca la REFERENCIA (``asyncio.to_thread(exigir_registro_permitido, ...)`` la pasa como
+    # argumento, no la llama directamente).
+    registran = {
+        nombre
+        for nombre, f in metodos.items()
+        if any(isinstance(n, ast.Name | ast.Attribute) and _ident(n) == _REGISTRO for n in ast.walk(f))
+    }
+    assert registran == {"add_mod_to_modlist", "toggle_mod_in_modlist"}
+    for nombre in registran:
+        funcion = metodos[nombre]
+        linea_registro = min(
+            n.lineno for n in ast.walk(funcion) if isinstance(n, ast.Name | ast.Attribute) and _ident(n) == _REGISTRO
+        )
+        posteriores = [
+            n.lineno
+            for n in ast.walk(funcion)
+            if isinstance(n, ast.Return) or (isinstance(n, ast.Call) and _nombre_llamado(n) == _EMBUDO)
+        ]
+        assert posteriores and linea_registro < min(posteriores), nombre
+
+
+def _ident(nodo: ast.Name | ast.Attribute) -> str:
+    return nodo.id if isinstance(nodo, ast.Name) else nodo.attr
 
 
 # Quién llama a los mutadores y quién nombra ``modlist.txt`` ya lo congela, por familias, el ancla

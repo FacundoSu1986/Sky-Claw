@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 from sky_claw.app.security.links import link_kind_or_raise_with_retry, rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
-from sky_claw.local.mo2.grass_consumo import exigir_transicion_permitida
+from sky_claw.local.mo2.grass_consumo import exigir_registro_permitido, exigir_transicion_permitida
 
 logger = logging.getLogger(__name__)
 
@@ -346,6 +346,10 @@ class MO2Controller:
         clave_del_mod = _clave_de_nombre_de_mod(mod_name)
 
         async with self._modlist_lock:
+            # Registrar es habilitar aunque la entrada ya estuviera en ``+``: el nombre pudo
+            # habilitarse sin carpeta y recibir GCH después (review #1109). Se inspecciona antes
+            # de cualquier ``return`` o escritura; el embudo cubre solo las transiciones.
+            await asyncio.to_thread(exigir_registro_permitido, nombre=mod_name, mods_dir=self._mods_dir, perfil=profile)
             # Read the existing entries (and their order) so the atomic rewrite
             # keeps them. The rewrite normalizes line endings and always writes a
             # UTF-8 BOM (not a byte-for-byte copy of the original).
@@ -549,6 +553,12 @@ class MO2Controller:
         clave_del_mod = _clave_de_nombre_de_mod(mod_name)
 
         async with self._modlist_lock:
+            if enable:
+                # Habilitar una entrada que ya está en ``+`` no escribe, pero sigue siendo un
+                # registro: se inspecciona igual (review #1109). Deshabilitar siempre se permite.
+                await asyncio.to_thread(
+                    exigir_registro_permitido, nombre=mod_name, mods_dir=self._mods_dir, perfil=profile
+                )
             lines: list[str] = []
             changed = False
             target_prefix = "+" if enable else "-"
