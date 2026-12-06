@@ -322,9 +322,13 @@ async def test_install_mod_from_archive_de_gch_queda_instalado_e_inactivo(tmp_pa
 
 
 async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp_path: pathlib.Path) -> None:
-    """Review #1109: la entrada ``+GCH desde archivo`` ya estaba (habilitada sin carpeta)."""
+    """Review #1109: la entrada ``+GCH desde archivo`` ya estaba (habilitada sin carpeta).
+
+    Esta instalación es la que puso GCH en una carpeta que MO2 monta: el rechazo del registro
+    no alcanza, porque GCH quedaría activo sin caché. La entrada se deshabilita (deshabilitar
+    siempre se permite), los archivos quedan en ``mods/`` y el reporte lo dice tal cual.
+    """
     mo2, modlist = _mo2(tmp_path, "# Managed by Mod Organizer\n+GCH desde archivo\n")
-    antes = modlist.read_bytes()
     hitl = MagicMock()
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
@@ -335,6 +339,24 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     salida = json.loads(crudo)
     assert salida["success"] is False
     assert "pasto" in salida["message"]
+    assert "deshabilité" in salida["message"]
+    assert "-GCH desde archivo" in _lineas(modlist)
+    assert "+GCH desde archivo" not in _lineas(modlist)
+    assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
+
+
+async def test_registrar_gch_ya_habilitado_no_dice_que_queda_inactivo(tmp_path: pathlib.Path) -> None:
+    """Review #1109: el rechazo no cambia el perfil; si GCH ya estaba en ``+``, sigue activo y se dice."""
+    mo2, modlist = _mo2(tmp_path, _modlist_inicial("habilitado"))
+    _mod_con_gch(mo2)
+    antes = modlist.read_bytes()
+
+    with pytest.raises(GrassCacheHelperSinCacheError) as exc:
+        await mo2.toggle_mod_in_modlist(NOMBRE_GCH, PERFIL, True)
+
+    assert exc.value.ya_habilitado is True
+    assert "sigue habilitado" in str(exc.value)
+    assert "inactivo" not in str(exc.value)
     assert modlist.read_bytes() == antes
 
 

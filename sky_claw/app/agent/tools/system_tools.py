@@ -19,6 +19,7 @@ from typing import Any
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
@@ -225,6 +226,28 @@ async def preview_mod_installer(fomod_installer: Any, archive_path: str) -> str:
     )
 
 
+def _respuesta_registro_fallido(result: Any, exc: BaseException, *, detalle: str = "") -> str:
+    """Fallo parcial: los archivos quedaron en mods/ pero el registro en modlist falló.
+
+    Se reporta como fallo conservando los campos estructurados para diagnóstico. ``detalle``
+    dice qué pasó con la entrada del perfil cuando no es «no se activó» (review #1109).
+    """
+    error_modlist = sanitize_for_prompt(f"modlist: {exc}", max_length=256)
+    return json.dumps(
+        {
+            "success": False,
+            "message": sanitize_for_prompt(
+                f"El mod se instaló pero no se registró en modlist.txt: {exc}{detalle}",
+                max_length=512,
+            ),
+            "mod_name": result.mod_name,
+            "files_copied": result.files_copied,
+            "pending_decisions": result.pending_decisions,
+            "errors": [error_modlist],
+        }
+    )
+
+
 async def install_mod_from_archive(
     mo2: Any,
     fomod_installer: Any,
@@ -328,25 +351,38 @@ async def _instalar_con_contrato(
             await mo2.add_mod_to_modlist(result.mod_name, profile=profile)
         except asyncio.CancelledError:
             raise
+        except GrassCacheHelperSinCacheError as exc:
+            if not exc.ya_habilitado:
+                return _respuesta_registro_fallido(result, exc)
+            # La entrada ya estaba habilitada: ESTA instalación fue la que puso GCH en una
+            # carpeta que MO2 monta, así que el rechazo solo no alcanza (GCH quedaría activo sin
+            # caché). Se deshace el efecto de la instalación deshabilitando la entrada
+            # (deshabilitar siempre se permite) y se reporta tal cual (review #1109).
+            try:
+                await mo2.toggle_mod_in_modlist(result.mod_name, profile, False)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc_toggle:
+                logger.exception("No se pudo deshabilitar %s tras instalar GCH", result.mod_name)
+                return _respuesta_registro_fallido(
+                    result,
+                    exc,
+                    detalle=(
+                        f" ATENCIÓN: no pude deshabilitarlo ({exc_toggle}); GCH sigue ACTIVO sin caché: "
+                        "deshabilitalo en MO2."
+                    ),
+                )
+            return _respuesta_registro_fallido(
+                result,
+                exc,
+                detalle=(
+                    " La entrada ya estaba habilitada y esta instalación le puso GCH: la deshabilité "
+                    "para que Skyrim no quede sin pasto. Los archivos quedan en mods/."
+                ),
+            )
         except Exception as exc:
             logger.exception("Registro en modlist falló para %s", result.mod_name)
-            # Fallo parcial: los archivos quedaron en mods/ pero el mod no se
-            # activa en MO2 — se reporta como fallo conservando los campos
-            # estructurados para diagnóstico.
-            error_modlist = sanitize_for_prompt(f"modlist: {exc}", max_length=256)
-            return json.dumps(
-                {
-                    "success": False,
-                    "message": sanitize_for_prompt(
-                        f"El mod se instaló pero no se registró en modlist.txt: {exc}",
-                        max_length=256,
-                    ),
-                    "mod_name": result.mod_name,
-                    "files_copied": result.files_copied,
-                    "pending_decisions": result.pending_decisions,
-                    "errors": [error_modlist],
-                }
-            )
+            return _respuesta_registro_fallido(result, exc)
 
     return json.dumps(
         {

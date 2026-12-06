@@ -52,7 +52,17 @@ GCH_DLL_REL: tuple[str, ...] = ("SKSE", "Plugins", "GrassCacheHelperNG.dll")
 
 
 class GrassCacheHelperSinCacheError(RuntimeError):
-    """Una escritura del ``modlist.txt`` habilitaría Grass Cache Helper NG sin caché de pasto."""
+    """Una escritura del ``modlist.txt`` habilitaría Grass Cache Helper NG sin caché de pasto.
+
+    ``ya_habilitado`` es ``True`` cuando la entrada del mod YA estaba habilitada en el perfil
+    (el rechazo no cambió nada, pero GCH sigue activo): quien instaló archivos en esa carpeta
+    tiene que reaccionar, porque su instalación fue lo que activó GCH (review #1109).
+    """
+
+    def __init__(self, mensaje: str, *, nombre: str = "", ya_habilitado: bool = False) -> None:
+        super().__init__(mensaje)
+        self.nombre = nombre
+        self.ya_habilitado = ya_habilitado
 
 
 def mods_habilitados(lineas: Iterable[str]) -> dict[str, str]:
@@ -155,7 +165,13 @@ def exigir_transicion_permitida(
         exigir_registro_permitido(nombre=nombre, mods_dir=mods_dir, perfil=perfil)
 
 
-def exigir_registro_permitido(*, nombre: str, mods_dir: pathlib.Path, perfil: str) -> None:
+def exigir_registro_permitido(
+    *,
+    nombre: str,
+    mods_dir: pathlib.Path,
+    perfil: str,
+    lineas_actuales: Iterable[str] = (),
+) -> None:
     """Rechaza REGISTRAR ``nombre`` como habilitado si su carpeta trae GCH (o no se puede mirar).
 
     Complementa a :func:`exigir_transicion_permitida`: que la entrada del perfil ya estuviera
@@ -165,9 +181,14 @@ def exigir_registro_permitido(*, nombre: str, mods_dir: pathlib.Path, perfil: st
     (``add_mod_to_modlist`` y ``toggle_mod_in_modlist`` con ``enable=True``) antes de decidir si
     escriben; deshabilitar, quitar y la reescritura brokered no registran nada.
 
+    ``lineas_actuales`` (el ``modlist.txt`` leído bajo el lock) solo cambia el MENSAJE: si la
+    entrada ya estaba habilitada, el rechazo no cambia el perfil y GCH sigue activo, y eso se
+    dice en vez de «queda inactivo» (el guard nunca desactiva nada por su cuenta).
+
     Raises:
         GrassCacheHelperSinCacheError: con el nombre del mod y el motivo en español.
     """
+    ya_habilitado = nombre.lower() in mods_habilitados(lineas_actuales)
     try:
         carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
         es_gch = carpeta is not None and contiene_grass_cache_helper(carpeta)
@@ -175,11 +196,23 @@ def exigir_registro_permitido(*, nombre: str, mods_dir: pathlib.Path, perfil: st
         raise GrassCacheHelperSinCacheError(
             f"No habilité '{nombre}' en el perfil '{perfil}': no pude inspeccionar su carpeta "
             f"({exc}) para descartar que sea Grass Cache Helper NG, que sin caché de pasto deja "
-            "Skyrim sin pasto."
+            "Skyrim sin pasto.",
+            nombre=nombre,
+            ya_habilitado=ya_habilitado,
         ) from exc
-    if es_gch:
+    if not es_gch:
+        return
+    if ya_habilitado:
         raise GrassCacheHelperSinCacheError(
-            f"No habilité '{nombre}' en el perfil '{perfil}': es Grass Cache Helper NG y todavía no "
-            "hay una caché de pasto certificada. Sin caché (.cgid) Skyrim queda sin pasto y sin "
-            "ningún error. Queda instalado e inactivo hasta que exista esa caché."
+            f"No cambié el perfil '{perfil}': '{nombre}' es Grass Cache Helper NG y YA estaba "
+            "habilitado, así que sigue habilitado. Sin una caché de pasto (.cgid) Skyrim queda sin "
+            "pasto y sin ningún error: deshabilitalo en MO2 hasta que exista esa caché.",
+            nombre=nombre,
+            ya_habilitado=True,
         )
+    raise GrassCacheHelperSinCacheError(
+        f"No habilité '{nombre}' en el perfil '{perfil}': es Grass Cache Helper NG y todavía no "
+        "hay una caché de pasto certificada. Sin caché (.cgid) Skyrim queda sin pasto y sin "
+        "ningún error. Queda instalado e inactivo hasta que exista esa caché.",
+        nombre=nombre,
+    )

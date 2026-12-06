@@ -349,7 +349,14 @@ class MO2Controller:
             # Registrar es habilitar aunque la entrada ya estuviera en ``+``: el nombre pudo
             # habilitarse sin carpeta y recibir GCH después (review #1109). Se inspecciona antes
             # de cualquier ``return`` o escritura; el embudo cubre solo las transiciones.
-            await asyncio.to_thread(exigir_registro_permitido, nombre=mod_name, mods_dir=self._mods_dir, perfil=profile)
+            actuales = await asyncio.to_thread(_leer_lineas_del_modlist, validated)
+            await asyncio.to_thread(
+                exigir_registro_permitido,
+                nombre=mod_name,
+                mods_dir=self._mods_dir,
+                perfil=profile,
+                lineas_actuales=actuales,
+            )
             # Read the existing entries (and their order) so the atomic rewrite
             # keeps them. The rewrite normalizes line endings and always writes a
             # UTF-8 BOM (not a byte-for-byte copy of the original).
@@ -556,8 +563,13 @@ class MO2Controller:
             if enable:
                 # Habilitar una entrada que ya está en ``+`` no escribe, pero sigue siendo un
                 # registro: se inspecciona igual (review #1109). Deshabilitar siempre se permite.
+                actuales = await asyncio.to_thread(_leer_lineas_del_modlist, validated)
                 await asyncio.to_thread(
-                    exigir_registro_permitido, nombre=mod_name, mods_dir=self._mods_dir, perfil=profile
+                    exigir_registro_permitido,
+                    nombre=mod_name,
+                    mods_dir=self._mods_dir,
+                    perfil=profile,
+                    lineas_actuales=actuales,
                 )
             lines: list[str] = []
             changed = False
