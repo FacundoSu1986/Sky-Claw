@@ -80,6 +80,7 @@ class ModRegistry:
     def __init__(self, db_path: pathlib.Path | str | None = None) -> None:
         self._db_path = str(db_path or DB_PATH)
         self._conn: aiosqlite.Connection | None = None
+        self._conexion_en_custodia: aiosqlite.Connection | None = None
         self._conn_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
@@ -99,40 +100,98 @@ class ModRegistry:
         protege la APERTURA, no la vida de la conexión.
         """
         async with self._conn_lock:
+            if self._conexion_en_custodia is not None:
+                raise RuntimeError(
+                    f"ModRegistry({self._db_path}) conserva una conexión propia sin cierre "
+                    "confirmado bajo custodia; ejecutar close() antes de reabrir"
+                )
             if self._conn is not None:
                 return
-            # D-R1-01: ``conn`` vive en una local hasta que el bloque de la
-            # exclusión cierra LIMPIO. Publicar dentro del ``async with`` (como
-            # última línea) dejaba la conexión en ``self._conn`` cuando la
-            # liberación del bootstrap lanzaba desde su ``finally``: ``open()``
-            # fallaba y la base quedaba abierta, con schema, sin que nadie
-            # fuera a cerrarla — ``close()`` no se llama si ``open()`` lanzó.
+            # D-R1-01 / F01: ``conn`` vive en una local hasta que el bloque de
+            # exclusión cierra LIMPIO. Si falla dentro del cuerpo, se cierra
+            # antes de liberar la exclusión; si falla al salir (``__aexit__``),
+            # el manejador exterior cierra la conexión propia. Si el cierre no
+            # se confirma, se conserva custodia recuperable y se falla cerrado.
             conn: aiosqlite.Connection | None = None
-            async with async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S):
-                conn = await aiosqlite.connect(self._db_path)
-                conn.row_factory = aiosqlite.Row
-                try:
-                    await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await conn.execute("PRAGMA foreign_keys=ON")
-                    async with conn.execute("PRAGMA quick_check") as cur:
-                        row = await cur.fetchone()
-                        if row is None or str(row[0]).lower() != "ok":
-                            raise RuntimeError(f"SQLite integrity check failed for {self._db_path}")
-                    await conn.executescript(_SCHEMA_SQL)
-                except BaseException:
-                    # #474: ``BaseException`` (no ``Exception``): una cancelación a mitad
-                    # de la apertura también tiene que cerrar y no publicar el sentinel.
-                    with contextlib.suppress(Exception):
-                        await conn.close()
-                    raise
+            cierre_interno_intentado = False
+            try:
+                async with async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S):
+                    conn = await aiosqlite.connect(self._db_path)
+                    conn.row_factory = aiosqlite.Row
+                    try:
+                        await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                        await conn.execute("PRAGMA foreign_keys=ON")
+                        async with conn.execute("PRAGMA quick_check") as cur:
+                            row = await cur.fetchone()
+                            if row is None or str(row[0]).lower() != "ok":
+                                raise RuntimeError(f"SQLite integrity check failed for {self._db_path}")
+                        await conn.executescript(_SCHEMA_SQL)
+                    except BaseException as interno:
+                        # #474 / F01: ``BaseException`` (no ``Exception``): una
+                        # cancelación o fallo interno cierra ANTES de soltar la
+                        # exclusión y marca ``cierre_interno_intentado`` para
+                        # evitar doble cierre en el manejador exterior.
+                        cierre_interno_intentado = True
+                        conexion_fallida, conn = conn, None
+                        await self._descartar_conexion_propia(conexion_fallida, interno)
+                        raise
+            except BaseException as exc:
+                if conn is not None and not cierre_interno_intentado:
+                    conexion_fallida, conn = conn, None
+                    await self._descartar_conexion_propia(conexion_fallida, exc)
+                raise
             assert conn is not None
             self._conn = conn
+
+    async def _descartar_conexion_propia(
+        self,
+        conn: aiosqlite.Connection,
+        primaria: BaseException,
+    ) -> None:
+        """Cierra la conexión propia bajo blindaje y retiene custodia si el cierre falla."""
+        tarea = asyncio.ensure_future(conn.close())
+        cancelacion_externa: asyncio.CancelledError | None = None
+        actual = asyncio.current_task()
+
+        while not tarea.done():
+            try:
+                await asyncio.shield(tarea)
+            except asyncio.CancelledError as err:
+                if cancelacion_externa is None and actual is not None and actual.cancelling() > 0:
+                    cancelacion_externa = err
+            except BaseException:
+                if tarea.done():
+                    break
+                raise
+
+        error_cierre = tarea.exception() if not tarea.cancelled() else asyncio.CancelledError()
+        if error_cierre is not None:
+            self._conexion_en_custodia = conn
+            nota = (
+                "limpieza incompleta: el cierre de la conexión propia falló con "
+                f"{type(error_cierre).__name__}: {error_cierre}"
+            )
+            logger.error("ModRegistry: %s", nota, exc_info=error_cierre)
+            with contextlib.suppress(BaseException):
+                primaria.add_note(nota)
+
+        if cancelacion_externa is not None and not isinstance(primaria, asyncio.CancelledError):
+            raise cancelacion_externa from primaria
 
     async def close(self) -> None:
         async with self._conn_lock:
             if self._conn is not None:
-                await self._conn.close()
+                conn = self._conn
                 self._conn = None
+                try:
+                    await conn.close()
+                except BaseException:
+                    self._conexion_en_custodia = conn
+                    raise
+            if self._conexion_en_custodia is not None:
+                pendiente = self._conexion_en_custodia
+                await pendiente.close()
+                self._conexion_en_custodia = None
 
     @asynccontextmanager
     async def transaction(self) -> AsyncGenerator[aiosqlite.Cursor, None]:

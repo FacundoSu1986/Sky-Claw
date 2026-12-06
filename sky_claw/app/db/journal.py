@@ -679,9 +679,9 @@ async def _ejecutar_migraciones_en_transaccion_propia(
     # revertir. Mismo criterio que ``_finalizar_sin_confundir_cancelacion``,
     # aplicado también a la rama en la que la cancelación se originó en el
     # cuerpo y ganó el ``commit``.
-    if error_primario is not None and not bool(conn.in_transaction):
-        # Rollback ya no aplicable. ``error_primario`` puede ser la
-        # cancelación misma: se conserva para el llamador tal cual.
+    if error_primario is not None and _observar_transaccion_activa(conn) is not True:
+        # Rollback ya no aplicable (transacción cerrada o conexión cerrada por el driver).
+        # ``error_primario`` puede ser la cancelación misma: se conserva tal cual.
         pass
     elif error_primario is not None:
         try:
@@ -726,10 +726,10 @@ async def _ejecutar_migraciones_en_transaccion_propia(
 
     if error_rollback is not None:
         # El rollback NO se confirmó: la transacción puede seguir abierta sobre
-        # la conexión que el journal va a seguir usando. Se propaga encadenado
-        # —"rollback intentado" no es "rollback ocurrido"— para que la apertura
-        # lo trate como fallo y descarte la conexión.
-        await _descartar_tras_rollback_no_confirmado(conn)
+        # la conexión propia. El descarte de la conexión es responsabilidad
+        # exclusiva de ``OperationJournal._descartar_apertura_fallida`` para
+        # preservar el único dueño, evitar doble cierre y permitir que ``open()``
+        # observe ``in_transaction`` sin recibir ``ValueError``.
         if cancelacion is not None:
             causa = _encadenar_excepciones(error_primario or error_rollback, error_rollback)
             raise cancelacion from causa
@@ -794,11 +794,19 @@ async def _finalizar_sin_confundir_cancelacion(
     try:
         await completar(conn.commit())
     except asyncio.CancelledError as error:
-        if bool(conn.in_transaction):
+        if _observar_transaccion_activa(conn) is True:
             # El commit NO se completó: es un fallo real y hay que revertir.
             raise
         return error
     return None
+
+
+def _observar_transaccion_activa(conn: aiosqlite.Connection) -> bool | None:
+    """Observa ``conn.in_transaction`` sin reemplazar la excepción primaria si la conexión cerró."""
+    try:
+        return bool(conn.in_transaction)
+    except (ValueError, sqlite3.ProgrammingError):
+        return None
 
 
 def _encadenar_excepciones(primario: BaseException, causa: BaseException) -> BaseException:
@@ -809,19 +817,6 @@ def _encadenar_excepciones(primario: BaseException, causa: BaseException) -> Bas
         raise primario from causa
     except BaseException as encadenado:
         return encadenado
-
-
-async def _descartar_tras_rollback_no_confirmado(conn: aiosqlite.Connection) -> None:
-    """Cierra la conexión propia cuyo rollback no se pudo confirmar.
-
-    Sin lifecycle no hay pool que reclame el handle, así que el cierre es lo
-    único que evita dejar el fd (y la transacción) vivo. El error del cierre se
-    registra: el diagnóstico que gobierna es el del rollback.
-    """
-    try:
-        await conn.close()
-    except BaseException as error:  # noqa: BLE001 - diagnóstico
-        logger.error("Journal: el cierre tras un rollback no confirmado falló: %s", error)
 
 
 # =============================================================================
@@ -1158,6 +1153,7 @@ class OperationJournal:
         self._owns_conn: bool = False  # True when we opened the connection directly (no lifecycle)
         self._db: aiosqlite.Connection | None = None
         self._conn_lock = asyncio.Lock()
+        self._conexion_en_custodia: aiosqlite.Connection | None = None
         # Lock local, provisional: si hay lifecycle, ``open()`` lo reemplaza por
         # el lock compartido por path de ese manager. En el camino standalone
         # (``lifecycle=None``, conexión propia) este es el definitivo, y debe
@@ -1225,6 +1221,11 @@ class OperationJournal:
         **pendiente para el Paquete D** (ver ``REMAINING_SIBLINGS.md``).
         """
         async with self._conn_lock:
+            if self._conexion_en_custodia is not None:
+                raise JournalConnectionError(
+                    f"OperationJournal({self._db_path}) conserva una conexión propia sin cierre "
+                    "confirmado bajo custodia; ejecutar close() antes de reabrir"
+                )
             if self._db is not None:
                 return
 
@@ -1446,47 +1447,30 @@ class OperationJournal:
                                     migraciones_extra=(_migrar_dueno_de_transacciones_en_conn,),
                                 )
                             finally:
-                                # F02 (D R2), hueco MEDIDO con una sonda real: el
-                                # handler de abajo (``except BaseException``) llama a
-                                # ``_descartar_apertura_fallida``, que CIERRA la
-                                # conexión. Cerrar un ``aiosqlite.Connection`` con una
-                                # transacción abierta ejecuta un rollback implícito
-                                # —pero es el cierre, no la finalización: nadie promete
-                                # que el rollback ocurrió ni queda rastro del estado.
-                                # El driver sólo corre si la conexión sigue abierta y
-                                # en transacción; si se cerró antes, no mide nada.
-                                #
-                                # Por eso ``tiene_transaccion_viva`` se evalúa acá, ANTES
-                                # de cualquier cierre, y el handler lo respeta: es la
-                                # única lectura que no se puede falsear después.
-                                tiene_transaccion_viva = bool(conn.in_transaction)
+                                # F02: observación diagnóstica segura ANTES del
+                                # único descarte en ``_descartar_apertura_fallida``.
+                                # Si el driver cerró la conexión antes, devuelve
+                                # ``None`` sin lanzar ``ValueError`` ni reemplazar
+                                # la excepción primaria. Se escribe en
+                                # ``marca_transaccion_viva`` aquí mismo para cubrir
+                                # tanto retorno de error como propagación directa.
+                                marca_transaccion_viva["viva"] = _observar_transaccion_activa(conn) is True
                             if error_migracion is not None:
-                                marca_transaccion_viva["viva"] = tiene_transaccion_viva
                                 raise error_migracion
 
-                    except BaseException:
-                        # C-R1-02: el bootstrap falló con la exclusión TOMADA. La
-                        # conexión propia se descarta ACÁ, antes de liberar: si se
-                        # saliera del contexto primero, otro proceso podría observar
-                        # el archivo en un estado a medio construir mientras esta
-                        # instancia todavía lo tiene abierto. ``_descartar_apertura_fallida``
-                        # preserva la excepción primaria (su cierre va bajo
-                        # ``suppress``) y deja el sentinel en None; ``conn = None``
-                        # evita un segundo cierre desde los manejadores de afuera.
-                        #
-                        # F02 (D R2): si la migración salió con la transacción
-                        # TODAVÍA ABIERTA sobre la conexión propia, el cierre no es
-                        # una finalización: es una salida de emergencia cuyo rollback
-                        # implícito nadie confirma. Se dice en el diagnóstico en vez
-                        # de dejar que el ``close()`` simule una reversión.
+                    except BaseException as exc_interno:
+                        # C-R1-02 / F02: el bootstrap falló con la exclusión TOMADA.
+                        # ``_descartar_apertura_fallida`` es el ÚNICO responsable del
+                        # descarte de la conexión propia. ``conn = None`` evita un
+                        # segundo intento en los manejadores exteriores.
                         if marca_transaccion_viva["viva"]:
                             logger.error(
                                 "Journal: apertura fallida con transacción de migración sin "
                                 "finalizar; el cierre de la conexión es una salida de emergencia, "
                                 "no una reversión confirmada"
                             )
-                        await self._descartar_apertura_fallida(conn)
-                        conn = None
+                        conexion_fallida, conn = conn, None
+                        await self._descartar_apertura_fallida(conexion_fallida, primaria=exc_interno)
                         raise
                 # REV-02/C3: acá la exclusión de bootstrap YA está suelta —el
                 # ``async with`` cerró— y sólo ahora se sigue con el sweep, que
@@ -1531,44 +1515,61 @@ class OperationJournal:
                 # Se traduce a un error propio para no etiquetarlo como fallo
                 # SQLite: un ``SQLITE_READONLY`` legítimo sigue siendo terminal y
                 # no se confunde con esto.
-                await self._descartar_apertura_fallida(conn)
+                await self._descartar_apertura_fallida(conn, primaria=e)
                 raise JournalBootstrapError(self._db_path, e) from e
             except (sqlite3.Error, JournalError) as e:
-                await self._descartar_apertura_fallida(conn)
-                # F02 (D R2): el ``from e`` conserva SÓLO ``e`` como causa. Si el
-                # fallo viene de la migración y su rollback también falló, el
-                # error del rollback cuelga de ``e.__context__`` — y reemplazar
-                # la causa por ``e`` lo borraba del diagnóstico. Un rollback que
-                # no se confirmó deja la transacción sucia: que su fallo
-                # desaparezca de la excepción es exactamente "declarar que un
-                # rollback ocurrió sólo porque se intentó".
+                await self._descartar_apertura_fallida(conn, primaria=e)
                 error_apertura = JournalConnectionError(f"Failed to open journal database: {e}")
-                # ``e`` puede traer un ``__context__`` con el fallo del rollback
-                # (cuando el error del rollback se encadenó al del DDL). Se
-                # reconstruye la cadena COMPLETA como causa de ``error_apertura``
-                # en vez de dejar ``e`` colgando de ``__context__``: así el
-                # diagnóstico sobrevive a un ``raise ... from`` posterior.
-                if e.__context__ is not None and e.__context__ is not e:
+                if e.__cause__ is None and e.__context__ is not None and e.__context__ is not e:
                     raise error_apertura from _encadenar_excepciones(e, e.__context__)
                 raise error_apertura from e
-            except BaseException:
+            except BaseException as exc_externo:
                 # #474: cualquier otro fallo (OSError, cancelación…) también despeja
                 # el sentinel ``self._db`` y cierra la conexión propia; si no, el
                 # reintento sería un no-op. Se relanza sin envolver: el contrato
                 # ``JournalConnectionError`` sigue siendo exclusivo de errores SQLite.
-                await self._descartar_apertura_fallida(conn)
+                await self._descartar_apertura_fallida(conn, primaria=exc_externo)
                 raise
 
-    async def _descartar_apertura_fallida(self, conn: aiosqlite.Connection | None = None) -> None:
-        """Deshace una apertura a medias: cierra la conexión propia y despeja el sentinel.
+    async def _descartar_apertura_fallida(
+        self,
+        conn: aiosqlite.Connection | None = None,
+        *,
+        primaria: BaseException | None = None,
+    ) -> None:
+        """Deshace una apertura a medias: único responsable de cerrar la conexión propia.
 
-        Con lifecycle externo, el manager conserva ownership y reintentará el
-        cierre durante ``shutdown_all()``: acá sólo se suelta la referencia.
+        Confirma el cierre bajo blindaje contra cancelación; si el cierre falla,
+        conserva custodia recuperable en ``self._conexion_en_custodia`` sin
+        desplazar la excepción primaria. Con lifecycle externo, el manager
+        conserva ownership y aquí sólo se suelta la referencia.
         """
         target = conn if conn is not None else self._db
+        cancelacion_externa: asyncio.CancelledError | None = None
         if target is not None and self._owns_conn:
-            with contextlib.suppress(Exception):
-                await target.close()
+            tarea = asyncio.ensure_future(target.close())
+            actual = asyncio.current_task()
+            while not tarea.done():
+                try:
+                    await asyncio.shield(tarea)
+                except asyncio.CancelledError as err:
+                    if cancelacion_externa is None and actual is not None and actual.cancelling() > 0:
+                        cancelacion_externa = err
+                except BaseException:
+                    if tarea.done():
+                        break
+                    raise
+            error_cierre = tarea.exception() if not tarea.cancelled() else asyncio.CancelledError()
+            if error_cierre is not None:
+                self._conexion_en_custodia = target
+                nota = (
+                    "limpieza incompleta: el cierre de la conexión propia falló con "
+                    f"{type(error_cierre).__name__}: {error_cierre}"
+                )
+                logger.error("OperationJournal: %s", nota, exc_info=error_cierre)
+                if primaria is not None:
+                    with contextlib.suppress(BaseException):
+                        primaria.add_note(nota)
         self._db = None
         self._owns_conn = False
         if self._lifecycle is None:
@@ -1576,21 +1577,36 @@ class OperationJournal:
         else:
             self._lock = self._lifecycle.get_write_lock(self._db_path)
         self._swept_pending_transaction_ids_this_open = set()
+        if cancelacion_externa is not None and not isinstance(primaria, asyncio.CancelledError):
+            if primaria is not None:
+                raise cancelacion_externa from primaria
+            raise cancelacion_externa
 
     async def close(self) -> None:
         """Cierra la conexión a la base de datos."""
         async with self._conn_lock:
-            if self._db:
+            if self._db is not None:
                 if self._owns_conn:
                     # Backwards-compat: we opened the connection directly, we close it.
-                    with contextlib.suppress(Exception):
-                        await self._db.close()
+                    conn = self._db
+                    self._db = None
                     self._owns_conn = False
-                # Si lifecycle es externo, no cerramos la conexión aquí;
-                # el propietario (LifecycleContext) la cierra en shutdown_all().
-                self._db = None
-                self._current_transaction = None
+                    self._current_transaction = None
+                    try:
+                        await conn.close()
+                    except BaseException:
+                        self._conexion_en_custodia = conn
+                        raise
+                else:
+                    # Si lifecycle es externo, no cerramos la conexión aquí;
+                    # el propietario (LifecycleContext) la cierra en shutdown_all().
+                    self._db = None
+                    self._current_transaction = None
                 logger.info("Journal database closed")
+            if self._conexion_en_custodia is not None:
+                pendiente = self._conexion_en_custodia
+                await pendiente.close()
+                self._conexion_en_custodia = None
 
     async def _ensure_connected(self) -> aiosqlite.Connection:
         """Asegura que la conexión está abierta."""

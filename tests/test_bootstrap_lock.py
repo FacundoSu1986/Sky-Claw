@@ -2998,11 +2998,20 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
     En R1 esto fallaba: el parche sobrevivía a la sesión.
     """
     raiz = pathlib.Path(__file__).resolve().parents[1]
-    # F01: el veredicto NO puede vivir bajo ``.pytest-tmp``: ``tests/conftest.py``
-    # borra ese árbol en ``pytest_sessionfinish`` (limpieza de ACLs de Windows),
-    # antes de que este plugin escriba. Tampoco en el ``tmp_path`` del padre.
+    # F04: cada sesión hija corre con cwd propio y aislado (nunca ``cwd=raiz``),
+    # configuración explícita (``-c``) y basetemp independiente, para que
+    # ``tests/conftest.py::pytest_sessionfinish`` del hijo no elimine el
+    # ``.pytest-tmp`` de la sesión padre.
+    cwd_hijo = tmp_path / "cwd_hijo_f04"
+    cwd_hijo.mkdir()
     basetemp = tmp_path / "bt"
-    destino = raiz / f".veredicto_cierre_{tmp_path.name}.txt"
+    home_hijo = tmp_path / "home_hijo_f04"
+    home_hijo.mkdir()
+    centinela_padre = tmp_path / "centinela_padre.txt"
+    centinela_padre.write_text("intacto", encoding="utf-8")
+    pytest_tmp_padre = raiz / ".pytest-tmp"
+    pytest_tmp_existia = pytest_tmp_padre.exists()
+    destino = tmp_path / "veredicto_cierre_f04.txt"
     plugin = tmp_path / "plugin_cierre_f04.py"
     plugin.write_text(
         "import pathlib\n"
@@ -3015,19 +3024,23 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
         encoding="utf-8",
     )
     entorno = dict(os.environ)
+    entorno["SKYCLAW_ISOLATED"] = "1"
+    entorno["HOME"] = str(home_hijo)
+    entorno["USERPROFILE"] = str(home_hijo)
+    entorno["XDG_CONFIG_HOME"] = str(tmp_path / "xdg_cfg_f04")
+    entorno["XDG_DATA_HOME"] = str(tmp_path / "xdg_data_f04")
+    entorno["XDG_CACHE_HOME"] = str(tmp_path / "xdg_cache_f04")
     entorno["PYTHONPATH"] = str(raiz) + os.pathsep + str(tmp_path)
     salida = subprocess.run(  # noqa: S603
         [
             sys.executable,
             "-m",
             "pytest",
-            "tests/test_bootstrap_lock.py",
+            "-c",
+            str(raiz / "pyproject.toml"),
+            str(raiz / "tests" / "test_bootstrap_lock.py"),
             "-k",
             "b1_rutas_equivalentes",
-            # F01: ``addopts`` fija ``--basetemp=.pytest-tmp``. Si la sesión
-            # hija lo hereda, ``rm_rf`` borra el basetemp de la sesión PADRE
-            # (incluido el plugin y el destino). Se neutraliza ``addopts`` y
-            # se pasa un basetemp absoluto propio, sin tocar pyproject.toml.
             "-o",
             "addopts=",
             f"--basetemp={basetemp}",
@@ -3037,7 +3050,7 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
             "plugin_cierre_f04",
             "-q",
         ],
-        cwd=str(raiz),
+        cwd=str(cwd_hijo),
         capture_output=True,
         text=True,
         # La sesión hija imprime rutas de Windows que pueden no ser UTF-8 válido
@@ -3048,13 +3061,15 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
         timeout=300,
         check=False,
     )
-    try:
-        assert salida.returncode == 0, f"la sesión hija falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
-        assert destino.exists(), f"el plugin no escribió el estado: {salida.stdout[-1000:]}"
-        veredicto = destino.read_text(encoding="utf-8").strip()
-        assert veredicto == "OK", f"F04: {veredicto}"
-    finally:
-        destino.unlink(missing_ok=True)
+    assert salida.returncode == 0, f"la sesión hija falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
+    assert centinela_padre.exists() and centinela_padre.read_text(encoding="utf-8") == "intacto", (
+        "F04: la sesión hija destruyó el directorio temporal de la sesión padre"
+    )
+    if pytest_tmp_existia:
+        assert pytest_tmp_padre.exists(), "F04: la sesión hija borró el .pytest-tmp de la sesión padre"
+    assert destino.exists(), f"el plugin no escribió el estado: {salida.stdout[-1000:]}"
+    veredicto = destino.read_text(encoding="utf-8").strip()
+    assert veredicto == "OK", f"F04: {veredicto}"
 
 
 def test_r2_f04_el_parche_de_sesion_esta_activo_durante_los_tests() -> None:
@@ -3286,10 +3301,18 @@ def test_f01_proceso_hijo_con_basetemp_relativo_queda_aislado(tmp_path: pathlib.
     `addopts` debe aterrizar en el basetemp administrado y NO en el perfil real.
     """
     raiz = pathlib.Path(__file__).resolve().parents[1]
+    # F04: cada sesión hija usa su propio cwd aislado, configuración explícita
+    # y basetemp independiente para no borrar ``.pytest-tmp`` de la sesión padre.
+    cwd_hijo = tmp_path / "cwd_hijo_f01"
+    cwd_hijo.mkdir()
     bt_hijo = tmp_path / "bt_hijo_f01"
-    # ``tests/conftest.py`` limpia ``.pytest-tmp`` al cerrar la sesión: el
-    # veredicto se escribe junto a la raíz del repo y se retira al leerlo.
-    destino = raiz / f".veredicto_f01_{tmp_path.name}.txt"
+    home_hijo = tmp_path / "home_hijo"
+    home_hijo.mkdir()
+    centinela_padre = tmp_path / "centinela_padre_f01.txt"
+    centinela_padre.write_text("intacto", encoding="utf-8")
+    pytest_tmp_padre = raiz / ".pytest-tmp"
+    pytest_tmp_existia = pytest_tmp_padre.exists()
+    destino = tmp_path / "veredicto_f01.txt"
     plugin = tmp_path / "plugin_f01.py"
     # ``pytest_runtest_call`` corre DENTRO del test, con el fixture de módulo
     # ya aplicado. ``sessionfinish`` sería tardío: el fixture restaura antes.
@@ -3307,8 +3330,12 @@ def test_f01_proceso_hijo_con_basetemp_relativo_queda_aislado(tmp_path: pathlib.
         encoding="utf-8",
     )
     entorno = dict(os.environ)
-    entorno["HOME"] = str(tmp_path / "home_hijo")
-    entorno["USERPROFILE"] = str(tmp_path / "home_hijo")
+    entorno["SKYCLAW_ISOLATED"] = "1"
+    entorno["HOME"] = str(home_hijo)
+    entorno["USERPROFILE"] = str(home_hijo)
+    entorno["XDG_CONFIG_HOME"] = str(tmp_path / "xdg_cfg_f01")
+    entorno["XDG_DATA_HOME"] = str(tmp_path / "xdg_data_f01")
+    entorno["XDG_CACHE_HOME"] = str(tmp_path / "xdg_cache_f01")
     entorno["PYTHONPATH"] = str(raiz) + os.pathsep + str(tmp_path)
 
     salida = subprocess.run(  # noqa: S603
@@ -3316,13 +3343,11 @@ def test_f01_proceso_hijo_con_basetemp_relativo_queda_aislado(tmp_path: pathlib.
             sys.executable,
             "-m",
             "pytest",
-            "tests/test_bootstrap_lock.py",
+            "-c",
+            str(raiz / "pyproject.toml"),
+            str(raiz / "tests" / "test_bootstrap_lock.py"),
             "-k",
             "b1_rutas_equivalentes",
-            # F01: sin esto la sesión hija hereda ``--basetemp=.pytest-tmp`` de
-            # ``addopts`` y borra el basetemp de la sesión padre. Se usa un destino
-            # absoluto propio; la opción oficial se ejerce en el hijo de todas
-            # formas, porque ``_basetemp_autorizado`` la recibe por CLI.
             "-o",
             "addopts=",
             f"--basetemp={bt_hijo}",
@@ -3332,7 +3357,7 @@ def test_f01_proceso_hijo_con_basetemp_relativo_queda_aislado(tmp_path: pathlib.
             "plugin_f01",
             "-q",
         ],
-        cwd=str(raiz),
+        cwd=str(cwd_hijo),
         capture_output=True,
         text=True,
         errors="replace",
@@ -3340,12 +3365,14 @@ def test_f01_proceso_hijo_con_basetemp_relativo_queda_aislado(tmp_path: pathlib.
         timeout=300,
         check=False,
     )
-    try:
-        assert salida.returncode == 0, f"sesión hija F01 falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
-        assert destino.exists(), f"el plugin hijo no escribió: {salida.stdout[-1000:]}"
-        assert destino.read_text(encoding="utf-8").strip() == "OK", "F01: el hijo no quedó aislado"
-    finally:
-        destino.unlink(missing_ok=True)
+    assert salida.returncode == 0, f"sesión hija F01 falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
+    assert centinela_padre.exists() and centinela_padre.read_text(encoding="utf-8") == "intacto", (
+        "F04: la sesión hija destruyó el directorio temporal de la sesión padre"
+    )
+    if pytest_tmp_existia:
+        assert pytest_tmp_padre.exists(), "F04: la sesión hija borró el .pytest-tmp de la sesión padre"
+    assert destino.exists(), f"el plugin hijo no escribió: {salida.stdout[-1000:]}"
+    assert destino.read_text(encoding="utf-8").strip() == "OK", "F01: el hijo no quedó aislado"
 
 
 def test_cr1_05_la_norma_provee_basetemp_obligatorio() -> None:

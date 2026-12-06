@@ -60,6 +60,15 @@ def _transaccion_abierta(conn: aiosqlite.Connection) -> bool:
     return bool(conn.in_transaction)
 
 
+def _handle_o_worker_activo(conn: aiosqlite.Connection, *, esperar_s: float = 0.2) -> bool:
+    """True si el handle SQLite sigue abierto o su worker ``aiosqlite`` sigue vivo."""
+    hilo = getattr(conn, "_thread", None)
+    if hilo is not None and not getattr(conn, "_running", False) and esperar_s > 0:
+        hilo.join(timeout=esperar_s)
+    worker_vivo = bool(hilo is not None and hilo.is_alive())
+    return bool(getattr(conn, "_running", False)) or getattr(conn, "_connection", None) is not None or worker_vivo
+
+
 def _journal(db: pathlib.Path) -> OperationJournal:
     """Journal en la rama STANDALONE (``lifecycle=None``): conexión propia."""
     return OperationJournal(db, lifecycle=None)
@@ -71,49 +80,72 @@ def _journal(db: pathlib.Path) -> OperationJournal:
 
 
 async def test_f02j_1_rollback_fallido_no_se_traga_en_la_migracion_standalone(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """DDL falla Y el rollback falla ⇒ el fallo del rollback es observable.
+    """DDL falla Y el rollback falla ⇒ contrato público ``JournalConnectionError``, cadena completa y único cierre.
 
-    Con el ``contextlib.suppress(sqlite3.Error)`` original, el rollback fallido
-    desaparecía: el llamador sólo veía el error del DDL y creía que la DB había
-    quedado intacta, mientras la transacción seguía abierta sobre la conexión
-    que el journal iba a publicar.
+    Exige el tipo público correcto (no ``BaseException`` ni ``ValueError``
+    secundario por consultar ``in_transaction`` sobre una conexión ya cerrada),
+    identidad exacta de la excepción primaria y del rollback fallido, cierre
+    efectivo una sola vez (único responsable) y worker terminado.
     """
     db = tmp_path / "f02j_rollback.db"
     original_execute = aiosqlite.Connection._execute
     original_rollback = aiosqlite.Connection.rollback
+    original_close = aiosqlite.Connection.close
+    error_ddl = sqlite3.OperationalError("fallo inyectado en el DDL de la migración")
+    error_rb = sqlite3.OperationalError("fallo inyectado: el rollback no se pudo completar")
+    conexiones: list[aiosqlite.Connection] = []
+    cierres_confirmados: list[aiosqlite.Connection] = []
 
     async def execute_que_falla_en_migracion(conn_self: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if conn_self not in conexiones:
+            conexiones.append(conn_self)
         sql = args[0] if args and isinstance(args[0], str) else ""
         if "ALTER TABLE artifact_evidence_resolutions" in sql:
-            raise sqlite3.OperationalError("fallo inyectado en el DDL de la migración")
+            raise error_ddl
         return await original_execute(conn_self, fn, *args, **kwargs)
 
     async def rollback_que_falla(conn_self: Any) -> Any:
-        raise sqlite3.OperationalError("fallo inyectado: el rollback no se pudo completar")
+        raise error_rb
 
-    monkeypatch.setattr(aiosqlite.Connection, "_execute", execute_que_falla_en_migracion)
-    # SIN este setattr el test no mide nada: el rollback saldría bien y el
-    # finalizador no tendría ningún fallo que tragarse. Era el defecto del
-    # propio test —la rama "rollback fallido" nunca se ejercitaba— y lo detectó
-    # la aserción, que exigía ver el mensaje del rollback en la cadena.
-    monkeypatch.setattr(aiosqlite.Connection, "rollback", rollback_que_falla)
+    async def close_observado(conn_self: Any) -> Any:
+        resultado = await original_close(conn_self)
+        cierres_confirmados.append(conn_self)
+        return resultado
+
     # La migración #655 sólo corre si la tabla existe con la forma histórica.
     await _sembrar_tabla_historica(db)
 
+    monkeypatch.setattr(aiosqlite.Connection, "_execute", execute_que_falla_en_migracion)
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", rollback_que_falla)
+    monkeypatch.setattr(aiosqlite.Connection, "close", close_observado)
+
     journal = _journal(db)
     try:
-        with pytest.raises(BaseException) as info:
+        with pytest.raises(journal_mod.JournalConnectionError) as info:
             await journal.open()
     finally:
         monkeypatch.setattr(aiosqlite.Connection, "_execute", original_execute)
         monkeypatch.setattr(aiosqlite.Connection, "rollback", original_rollback)
+        monkeypatch.setattr(aiosqlite.Connection, "close", original_close)
 
-    huella = _huella(info.value)
-    assert "inyectado: el rollback" in huella or "rollback" in huella.lower(), (
-        "el rollback falló y su fallo no aparece en la excepción propagada: el "
-        f"llamador cree que la DB quedó intacta. Cadena: {huella}"
+    assert not isinstance(info.value, ValueError), f"se escapó ValueError secundario: {info.value!r}"
+    assert info.value.__cause__ is error_ddl, (
+        f"se perdió la identidad de la excepción primaria de migración: {info.value.__cause__!r}"
+    )
+    assert error_ddl.__cause__ is error_rb, (
+        f"se perdió la cadena del rollback fallido bajo la primaria: {error_ddl.__cause__!r}"
+    )
+    assert journal._db is None, "la apertura fallida dejó publicada una conexión inválida"
+    assert getattr(journal, "_conexion_en_custodia", None) is None, "un cierre confirmado no debe retener custodia"
+    assert len(conexiones) == 1, f"se esperaba 1 conexión real de apertura, vistas: {len(conexiones)}"
+    assert cierres_confirmados == conexiones, (
+        f"el descarte debe ejecutar exactamente 1 cierre efectivo (único responsable): vistos={len(cierres_confirmados)}"
+    )
+    assert not _handle_o_worker_activo(conexiones[0]), "el hilo worker de aiosqlite permaneció vivo tras el descarte"
+    assert "salida de emergencia, no una reversión confirmada" in caplog.text, (
+        f"el cierre tras rollback fallido no declaró salida de emergencia: {caplog.text!r}"
     )
 
 
@@ -585,3 +617,144 @@ async def test_f02j_8_cancelacion_durante_begin_standalone_no_publica_conexion(
         monkeypatch.setattr(aiosqlite.Connection, "_execute", original_execute)
         with contextlib.suppress(BaseException):
             await journal.close()
+
+
+# ---------------------------------------------------------------------------
+# F02J-9 — driver cierra la conexión antes de observar ``in_transaction``
+# ---------------------------------------------------------------------------
+
+
+async def test_f02j_9_conexion_cerrada_antes_de_in_transaction_preserva_primaria(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fallo de migración + rollback + conexión ya cerrada ⇒ NO escapa ``ValueError``.
+
+    Reproduce con SQLite real el escenario en que el driver cierra la conexión
+    durante el fallo de rollback antes de que ``open()`` consulte
+    ``conn.in_transaction`` (que en ``aiosqlite`` cerrado lanza ``ValueError``).
+    La observación diagnóstica nunca puede reemplazar la excepción primaria.
+    """
+    db = tmp_path / "f02j_9_closed_tx.db"
+    await _sembrar_tabla_historica(db)
+
+    original_execute = aiosqlite.Connection._execute
+    original_rollback = aiosqlite.Connection.rollback
+    original_close = aiosqlite.Connection.close
+    error_ddl = sqlite3.OperationalError("fallo inyectado en DDL de migración #655")
+    error_rb = sqlite3.OperationalError("fallo inyectado en rollback tras cierre del driver")
+    conexiones: list[aiosqlite.Connection] = []
+
+    async def execute_que_falla(conn_self: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if conn_self not in conexiones:
+            conexiones.append(conn_self)
+        sql = args[0] if args and isinstance(args[0], str) else ""
+        if "ALTER TABLE artifact_evidence_resolutions" in sql:
+            raise error_ddl
+        return await original_execute(conn_self, fn, *args, **kwargs)
+
+    async def rollback_que_cierra_y_falla(conn_self: Any) -> Any:
+        # Simula al driver cerrando la conexión real antes de propagar el error:
+        # consultar ``conn_self.in_transaction`` tras esto lanza ``ValueError``.
+        await original_close(conn_self)
+        raise error_rb
+
+    monkeypatch.setattr(aiosqlite.Connection, "_execute", execute_que_falla)
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", rollback_que_cierra_y_falla)
+
+    journal = _journal(db)
+    try:
+        with pytest.raises(journal_mod.JournalConnectionError) as info:
+            await journal.open()
+    finally:
+        monkeypatch.setattr(aiosqlite.Connection, "_execute", original_execute)
+        monkeypatch.setattr(aiosqlite.Connection, "rollback", original_rollback)
+
+    assert info.value.__cause__ is error_ddl, (
+        f"la observación de in_transaction desplazó la excepción primaria: {info.value.__cause__!r}"
+    )
+    assert error_ddl.__cause__ is error_rb, (
+        f"se perdió el error de rollback en la cadena secundaria: {error_ddl.__cause__!r}"
+    )
+    assert journal._db is None, "se publicó una conexión inválida"
+    assert conexiones and not _handle_o_worker_activo(conexiones[0]), "el worker quedó vivo"
+
+
+# ---------------------------------------------------------------------------
+# F02J-10 — fallo de cierre en descarte de Journal: custodia y fail-closed
+# ---------------------------------------------------------------------------
+
+
+async def test_f02j_10_fallo_de_cierre_en_descarte_retiene_custodia_y_permite_recuperacion(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si ``_descartar_apertura_fallida`` no logra cerrar, retiene custodia y falla cerrado."""
+    db = tmp_path / "f02j_10_custodia.db"
+    await _sembrar_tabla_historica(db)
+
+    original_execute = aiosqlite.Connection._execute
+    original_rollback = aiosqlite.Connection.rollback
+    original_close = aiosqlite.Connection.close
+    error_ddl = sqlite3.OperationalError("fallo inyectado en DDL para custodia")
+    error_rb = sqlite3.OperationalError("fallo inyectado en rollback para custodia")
+    conexiones: list[aiosqlite.Connection] = []
+
+    async def execute_que_falla(conn_self: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if conn_self not in conexiones:
+            conexiones.append(conn_self)
+        sql = args[0] if args and isinstance(args[0], str) else ""
+        if "ALTER TABLE artifact_evidence_resolutions" in sql:
+            raise error_ddl
+        return await original_execute(conn_self, fn, *args, **kwargs)
+
+    async def rollback_que_falla(conn_self: Any) -> Any:
+        raise error_rb
+
+    async def close_que_falla(conn_self: Any) -> Any:
+        raise OSError("fallo inyectado al cerrar conexión de journal")
+
+    monkeypatch.setattr(aiosqlite.Connection, "_execute", execute_que_falla)
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", rollback_que_falla)
+    monkeypatch.setattr(aiosqlite.Connection, "close", close_que_falla)
+
+    journal = _journal(db)
+    try:
+        with pytest.raises(journal_mod.JournalConnectionError) as info:
+            await journal.open()
+
+        assert info.value.__cause__ is error_ddl, "se perdió la excepción primaria"
+        assert error_ddl.__cause__ is error_rb, "se perdió la cadena del rollback"
+        assert journal._db is None, "se publicó una conexión cuyo cierre falló"
+        assert len(conexiones) == 1
+        conn_viva = conexiones[0]
+        assert _handle_o_worker_activo(conn_viva, esperar_s=0.0), "la conexión debía seguir viva cuando close() falla"
+        assert getattr(journal, "_conexion_en_custodia", None) is conn_viva, (
+            "se abandonó la conexión del journal sin custodia recuperable"
+        )
+
+        # Restaurar DDL/rollback pero sin cerrar la custodia: reabrir falla cerrado.
+        monkeypatch.setattr(aiosqlite.Connection, "_execute", original_execute)
+        monkeypatch.setattr(aiosqlite.Connection, "rollback", original_rollback)
+        with pytest.raises(journal_mod.JournalConnectionError, match="custodia"):
+            await journal.open()
+        assert journal._db is None, "open() entregó conexión pese a custodia pendiente"
+        assert len(conexiones) == 1, "open() abrió una segunda conexión sin cerrar la custodiada"
+
+        # Recuperación explícita vía close() cuando el cierre vuelve a funcionar.
+        monkeypatch.setattr(aiosqlite.Connection, "close", original_close)
+        await journal.close()
+        assert getattr(journal, "_conexion_en_custodia", None) is None, "la custodia no se liberó"
+        assert not _handle_o_worker_activo(conn_viva), "close() no cerró realmente el handle custodiado"
+
+        # Ahora sí es seguro reabrir.
+        await journal.open()
+        assert journal._db is not None, "no se pudo reabrir tras recuperar la custodia"
+    finally:
+        monkeypatch.setattr(aiosqlite.Connection, "_execute", original_execute)
+        monkeypatch.setattr(aiosqlite.Connection, "rollback", original_rollback)
+        monkeypatch.setattr(aiosqlite.Connection, "close", original_close)
+        with contextlib.suppress(BaseException):
+            await journal.close()
+        for c in conexiones:
+            if _handle_o_worker_activo(c, esperar_s=0.0):
+                with contextlib.suppress(BaseException):
+                    await original_close(c)

@@ -1117,13 +1117,23 @@ async def test_d_r1_01_mod_registry_salida_fallida_no_publica(
 
         assert reg._conn is None, f"open() lanzó y aun así publicó la conexión — {traza.nombres()}"
         assert "mods" in _tablas(db), "el DDL no llegó a persistir"
+        # F01: la limpieza de emergencia del arnés NO puede tapar una fuga.
+        # Antes de reintentar o limpiar, la conexión propia ya debe haberse
+        # cerrado efectivamente y su hilo worker de aiosqlite debe estar muerto.
+        assert traza.contar("close_fin") == 1, (
+            f"F01: ModRegistry.open() fugó la conexión tras fallo de liberación: {traza.nombres()}"
+        )
+        assert traza.conexiones, "la traza no registró la conexión real de aiosqlite"
+        assert not _handle_o_worker_activo(traza.conexiones[0]), (
+            "F01: el handle o su hilo worker de aiosqlite permaneció vivo tras el fallo de liberación"
+        )
 
         monkeypatch.setattr(registry_mod, "async_bootstrap_lock", real)
         await reg.open()
         assert reg._conn is not None, "el reintento no publicó la conexión"
     finally:
-        await _cerrar_arnes(traza)
         await reg.close()
+        await _cerrar_arnes(traza)
 
 
 # ---------------------------------------------------------------------------
@@ -1948,3 +1958,271 @@ async def test_d_r1_04_recovery_deja_el_path_utilizable(tmp_path: pathlib.Path, 
         assert filas, "el schema creado durante la recovery no sobrevivió"
     finally:
         await mgr.shutdown_all()
+
+
+# ===========================================================================
+# REV-02 / F01 — ModRegistry y LLMRouter (standalone): cierre, custodia y
+# preservación de excepción/cancelación ante fallo de cuerpo, salida o cierre
+# ===========================================================================
+
+
+def _handle_o_worker_activo(conn: Any, *, esperar_s: float = 0.2) -> bool:
+    """True si el handle SQLite sigue abierto o su worker ``aiosqlite`` sigue vivo."""
+    hilo = getattr(conn, "_thread", None)
+    if hilo is not None and not getattr(conn, "_running", False) and esperar_s > 0:
+        hilo.join(timeout=esperar_s)
+    worker_vivo = bool(hilo is not None and hilo.is_alive())
+    return bool(getattr(conn, "_running", False)) or getattr(conn, "_connection", None) is not None or worker_vivo
+
+
+def _crear_router_standalone(db: pathlib.Path) -> Any:
+    """Construye ``LLMRouter`` en modo standalone (``lifecycle=None``)."""
+    from sky_claw.app.agent.router import LLMRouter
+
+    router = LLMRouter.__new__(LLMRouter)
+    router._db_path = db
+    router._conn = None
+    router._owns_conn = False
+    router._conn_lock = asyncio.Lock()
+    router._lifecycle = None
+    router._conexion_en_custodia = None
+    return router
+
+
+@pytest.mark.parametrize("objetivo", ["registry", "router"])
+async def test_f01_standalone_fallo_de_liberacion_cierra_handle_y_worker(
+    tmp_path: pathlib.Path, traza: Traza, monkeypatch: pytest.MonkeyPatch, objetivo: str
+) -> None:
+    """Fallo en ``__aexit__`` tras WAL+schema cierra handle real y termina worker.
+
+    No permite que la limpieza de emergencia del arnés convierta un RED en GREEN:
+    se comprueba el estado real del handle y del worker ANTES de ``finally``.
+    """
+    import sky_claw.app.agent.router as router_mod
+    import sky_claw.app.db.registry as registry_mod
+    from sky_claw.app.db.registry import ModRegistry
+
+    db = tmp_path / f"f01_salida_{objetivo}.db"
+    error_liberacion = _fallo_de_liberacion()
+    modulo = registry_mod if objetivo == "registry" else router_mod
+    real = modulo.async_bootstrap_lock
+
+    def envuelto(destino: Any, **kwargs: Any) -> Any:
+        return _SalidaQueFallaGestor(real(destino, **kwargs), error_liberacion)
+
+    monkeypatch.setattr(modulo, "async_bootstrap_lock", envuelto)
+    consumidor: Any = ModRegistry(db) if objetivo == "registry" else _crear_router_standalone(db)
+
+    try:
+        with pytest.raises(OSError) as info:
+            await consumidor.open()
+
+        assert info.value is error_liberacion, f"se perdió identidad de la excepción primaria: {info.value!r}"
+        assert consumidor._conn is None, f"se publicó una conexión inválida tras fallo de salida: {traza.nombres()}"
+        assert getattr(consumidor, "_conexion_en_custodia", None) is None, (
+            "un cierre confirmado no debe retener custodia"
+        )
+        tabla_esperada = "mods" if objetivo == "registry" else "chat_history"
+        assert tabla_esperada in _tablas(db), "el fallo no ocurrió después de completar WAL y esquema"
+        assert traza.contar("close_fin") == 1, f"no se confirmó el cierre efectivo del handle: {traza.nombres()}"
+        assert len(traza.conexiones) == 1
+        assert not _handle_o_worker_activo(traza.conexiones[0]), (
+            "el worker de aiosqlite permaneció vivo tras fallo de liberación"
+        )
+
+        # Evitar doble cierre confirmado al llamar close() después del fallo.
+        await consumidor.close()
+        assert traza.contar("close") == 1, f"se ejecutó un doble cierre tras cierre confirmado: {traza.nombres()}"
+
+        # Reapertura segura tras restaurar la exclusión.
+        monkeypatch.setattr(modulo, "async_bootstrap_lock", real)
+        await consumidor.open()
+        assert consumidor._conn is not None, "la reapertura segura falló tras cierre confirmado"
+        assert _handle_o_worker_activo(consumidor._conn, esperar_s=0.0), "la nueva conexión publicada no está viva"
+    finally:
+        with contextlib.suppress(BaseException):
+            await consumidor.close()
+        await _cerrar_arnes(traza)
+
+
+@pytest.mark.parametrize("objetivo", ["registry", "router"])
+@pytest.mark.parametrize("punto", ["wal", "ddl"])
+async def test_f01_standalone_fallo_en_cuerpo_cierra_antes_de_liberar(
+    tmp_path: pathlib.Path, traza: Traza, monkeypatch: pytest.MonkeyPatch, objetivo: str, punto: str
+) -> None:
+    """Fallo dentro del cuerpo (WAL o DDL) cierra antes de liberar la exclusión."""
+    import sky_claw.app.agent.router as router_mod
+    import sky_claw.app.db.registry as registry_mod
+    from sky_claw.app.db.registry import ModRegistry
+
+    db = tmp_path / f"f01_cuerpo_{objetivo}_{punto}.db"
+    modulo = registry_mod if objetivo == "registry" else router_mod
+    error_inyectado = sqlite3.OperationalError(f"fallo inyectado en {punto}")
+
+    if punto == "wal":
+
+        async def falla_wal(*_a: Any, **_k: Any) -> None:
+            raise error_inyectado
+
+        monkeypatch.setattr(modulo, "convertir_a_wal", falla_wal)
+    else:
+
+        async def falla_ddl(_self: Any, _sql: Any, *_a: Any, **_k: Any) -> Any:
+            raise error_inyectado
+
+        monkeypatch.setattr(aiosqlite.Connection, "executescript", falla_ddl)
+
+    consumidor: Any = ModRegistry(db) if objetivo == "registry" else _crear_router_standalone(db)
+    try:
+        with pytest.raises(sqlite3.OperationalError) as info:
+            await consumidor.open()
+
+        assert info.value is error_inyectado, "no se preservó la excepción primaria del cuerpo"
+        assert consumidor._conn is None, "se publicó una conexión fallida"
+        assert traza.contar("close_fin") == 1, f"no se cerró la conexión propia: {traza.nombres()}"
+        cierre = traza.primero("close_fin")
+        liberado = traza.primero("lock:liberado")
+        assert cierre is not None and liberado is not None and cierre < liberado, (
+            f"el cierre no se completó antes de liberar la exclusión: {traza.nombres()}"
+        )
+        assert not _handle_o_worker_activo(traza.conexiones[0]), "el worker quedó vivo tras fallo interno"
+    finally:
+        with contextlib.suppress(BaseException):
+            await consumidor.close()
+        await _cerrar_arnes(traza)
+
+
+@pytest.mark.parametrize("objetivo", ["registry", "router"])
+@pytest.mark.parametrize("fase", ["cuerpo", "salida"])
+async def test_f01_standalone_fallo_de_cierre_retiene_custodia_y_permite_recuperacion(
+    tmp_path: pathlib.Path, traza: Traza, monkeypatch: pytest.MonkeyPatch, objetivo: str, fase: str
+) -> None:
+    """Si ``close()`` falla, conserva custodia recuperable, falla cerrado y preserva primaria."""
+    import sky_claw.app.agent.router as router_mod
+    import sky_claw.app.db.registry as registry_mod
+    from sky_claw.app.db.registry import ModRegistry
+
+    db = tmp_path / f"f01_close_fail_{objetivo}_{fase}.db"
+    modulo = registry_mod if objetivo == "registry" else router_mod
+    real_lock = modulo.async_bootstrap_lock
+    close_instrumentado = aiosqlite.Connection.close
+
+    if fase == "salida":
+        error_primario: Exception = _fallo_de_liberacion()
+
+        def envuelto(destino: Any, **kwargs: Any) -> Any:
+            return _SalidaQueFallaGestor(real_lock(destino, **kwargs), error_primario)
+
+        monkeypatch.setattr(modulo, "async_bootstrap_lock", envuelto)
+    else:
+        error_primario = sqlite3.OperationalError("fallo inyectado en DDL")
+
+        async def falla_ddl(_self: Any, _sql: Any, *_a: Any, **_k: Any) -> Any:
+            raise error_primario
+
+        monkeypatch.setattr(aiosqlite.Connection, "executescript", falla_ddl)
+
+    async def close_que_falla(self_conn: Any) -> Any:
+        traza.registrar("close_error_inyectado", conn=traza.rotulo(self_conn))
+        raise OSError("fallo inyectado al cerrar handle")
+
+    monkeypatch.setattr(aiosqlite.Connection, "close", close_que_falla)
+
+    consumidor: Any = ModRegistry(db) if objetivo == "registry" else _crear_router_standalone(db)
+    try:
+        with pytest.raises(type(error_primario)) as info:
+            await consumidor.open()
+
+        assert info.value is error_primario, f"el fallo de cierre desplazó la primaria: {info.value!r}"
+        notas = " ".join(getattr(info.value, "__notes__", ()))
+        assert "fallo inyectado al cerrar handle" in notas, f"faltó nota diagnóstica de cierre: {notas!r}"
+        assert consumidor._conn is None, "se publicó una conexión cuyo cierre no se confirmó"
+        assert len(traza.conexiones) == 1
+        conn_viva = traza.conexiones[0]
+        assert _handle_o_worker_activo(conn_viva, esperar_s=0.0), (
+            "la prueba exige que el handle siga vivo cuando close() falla"
+        )
+        assert getattr(consumidor, "_conexion_en_custodia", None) is conn_viva, (
+            "se abandonó la conexión viva sin custodia recuperable"
+        )
+
+        # Restaurar lock/DDL pero NO cerrar aún: reabrir DEBE fallar cerrado.
+        monkeypatch.setattr(modulo, "async_bootstrap_lock", real_lock)
+        with pytest.raises(RuntimeError, match="custodia"):
+            await consumidor.open()
+        assert consumidor._conn is None, "open() entregó conexión pese a custodia pendiente"
+        assert len(traza.conexiones) == 1, "open() abrió una segunda conexión sin cerrar la custodiada"
+
+        # Recuperación explícita vía close() cuando el cierre vuelve a funcionar.
+        monkeypatch.setattr(aiosqlite.Connection, "close", close_instrumentado)
+        await consumidor.close()
+        assert getattr(consumidor, "_conexion_en_custodia", None) is None, "la custodia no se liberó tras cierre real"
+        assert not _handle_o_worker_activo(conn_viva), "close() no cerró realmente el handle bajo custodia"
+
+        # Ahora sí es seguro reabrir.
+        monkeypatch.undo()
+        await consumidor.open()
+        assert consumidor._conn is not None, "no se pudo reabrir tras recuperar la custodia"
+    finally:
+        monkeypatch.setattr(aiosqlite.Connection, "close", close_instrumentado)
+        with contextlib.suppress(BaseException):
+            await consumidor.close()
+        await _cerrar_arnes(traza)
+
+
+@pytest.mark.parametrize("objetivo", ["registry", "router"])
+async def test_f01_standalone_cancelacion_en_cuerpo_y_durante_cierre_completa_limpieza(
+    tmp_path: pathlib.Path, traza: Traza, monkeypatch: pytest.MonkeyPatch, objetivo: str
+) -> None:
+    """Cancelación durante el cuerpo y repetida durante el cierre completa el cierre."""
+    import sky_claw.app.agent.router as router_mod
+    import sky_claw.app.db.registry as registry_mod
+    from sky_claw.app.db.registry import ModRegistry
+
+    db = tmp_path / f"f01_cancel_{objetivo}.db"
+    modulo = registry_mod if objetivo == "registry" else router_mod
+    en_wal = asyncio.Event()
+    en_close = asyncio.Event()
+    liberar_close = asyncio.Event()
+    close_instrumentado = aiosqlite.Connection.close
+
+    async def wal_bloqueado(*_a: Any, **_k: Any) -> None:
+        en_wal.set()
+        await asyncio.sleep(60)
+
+    async def close_lento(self_conn: Any) -> Any:
+        en_close.set()
+        await liberar_close.wait()
+        return await close_instrumentado(self_conn)
+
+    monkeypatch.setattr(modulo, "convertir_a_wal", wal_bloqueado)
+    monkeypatch.setattr(aiosqlite.Connection, "close", close_lento)
+
+    consumidor: Any = ModRegistry(db) if objetivo == "registry" else _crear_router_standalone(db)
+    tarea = asyncio.create_task(consumidor.open())
+    try:
+        await asyncio.wait_for(en_wal.wait(), timeout=10.0)
+        tarea.cancel()
+        await asyncio.wait_for(en_close.wait(), timeout=10.0)
+        # Segunda cancelación mientras close() está en vuelo: no debe abortarlo.
+        tarea.cancel()
+        await asyncio.sleep(0.01)
+        liberar_close.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(tarea, timeout=10.0)
+
+        assert consumidor._conn is None, "se publicó conexión tras cancelación"
+        assert getattr(consumidor, "_conexion_en_custodia", None) is None
+        assert traza.contar("close_fin") == 1, f"la cancelación abortó el cierre: {traza.nombres()}"
+        cierre = traza.primero("close_fin")
+        liberado = traza.primero("lock:liberado")
+        assert cierre is not None and liberado is not None and cierre < liberado, (
+            f"el cierre tras cancelación no terminó antes de liberar: {traza.nombres()}"
+        )
+        assert not _handle_o_worker_activo(traza.conexiones[0]), "el worker quedó vivo tras cancelación"
+    finally:
+        liberar_close.set()
+        monkeypatch.setattr(aiosqlite.Connection, "close", close_instrumentado)
+        with contextlib.suppress(BaseException):
+            await consumidor.close()
+        await _cerrar_arnes(traza)
