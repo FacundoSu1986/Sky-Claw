@@ -128,6 +128,18 @@ servicio.
 | **3b** | `ManifiestoArtefactos` con rutas exactas, `evaluar_veredicto` actualizado, `preset_verified` y manifiesto certificado producidos por el servicio, copia fija del catálogo y re-indexado TOCTOU, `obligatorios` propagados a la publicación y veto de sombra | censo AST de productores de `verificado=True`/`preset_verified=True` (solo el servicio); tests de copia fija (A→B→A con `rename` no cambia lo certificado), archivo agregado durante la corrida, sombra sobre una ruta obligatoria, chequeo de sombra que no puede correr ⇒ HOLD/FAILURE, obligatorio con otra capitalización en disco, mod publicado que queda con estado distinto de `SUCCESS` y `.tri` no verificado que no cambia el veredicto |
 | **3c** | HOLD antes del spawn ante conflictos internos del catálogo, Data físico con archivos en las tres carpetas y `ProjectPath` ajeno; detalle de outfits en `CONFLICT_BETWEEN_GROUPS`; `estado_contrato` en la tool del agente | paridad de esquema de la tool y tests de comportamiento |
 
+**Cierre de 3c (decisión del propietario, 2026-12-06).** Tres de los cinco puntos de 3c ya no
+necesitan código propio:
+
+- *HOLD por conflictos internos*: entró en 3b-1 (`CONFLICT_IN_GROUP`).
+- *HOLD por Data físico* y *HOLD por `ProjectPath` ajeno*: quedaron cubiertos por D-D (3b-2a).
+  BodySlide lee la copia fija como `ProjectPath`. Esa copia vive en `<padre de mods>/.skyclaw`,
+  fuera de `Data` y de `mods/`, y el runner siempre fija `ProjectPath` a la copia.
+  Ni el Data físico ni un `ProjectPath` previo pueden cambiar lo que BodySlide lee. Esto está
+  verificado por lectura de código; falta medirlo en el rig N1.
+
+3c entrega `estado_contrato` (D-F) y el detalle de outfits en `CONFLICT_BETWEEN_GROUPS`.
+
 Después: rig N1 chico (preregistro corto) y el PR de Activación, que siguen fuera de PR 3.
 
 ## 5. Fuera de alcance

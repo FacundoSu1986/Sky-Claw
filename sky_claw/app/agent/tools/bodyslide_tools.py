@@ -98,14 +98,29 @@ def _aviso_de_fin(trabajo: TrabajoDeBodySlide) -> str:
     return f"❌ BodySlide ({grupo}) falló tras {duracion} min: {_detalle_de_fallo(trabajo.resultado or {})}"
 
 
+#: ``estado_contrato`` (D-F de PR 3c) de los resultados que arma el gestor sin respuesta del servicio. Son
+#: valores de ``EstadoBodySlide``; este módulo no importa el servicio (censo de importadores), así que el
+#: test los verifica contra el vocabulario.
+_SIN_ESTADO = "RESULT_WITHOUT_STATE"
+_ERROR_DE_EJECUCION = "EXECUTION_ERROR"
+
+
 def _resultado_desde_json(crudo: str) -> dict[str, Any]:
     """El dict de ``run_bodyslide_batch``. Algo que no sea un objeto JSON es un fallo, nunca un éxito."""
     try:
         datos = json.loads(crudo)
     except (TypeError, ValueError):
-        return {"success": False, "message": "la corrida devolvió una respuesta ilegible"}
+        return {
+            "success": False,
+            "message": "la corrida devolvió una respuesta ilegible",
+            "estado_contrato": _SIN_ESTADO,
+        }
     if not isinstance(datos, dict):
-        return {"success": False, "message": "la corrida devolvió una respuesta que no es un objeto"}
+        return {
+            "success": False,
+            "message": "la corrida devolvió una respuesta que no es un objeto",
+            "estado_contrato": _SIN_ESTADO,
+        }
     return datos
 
 
@@ -182,7 +197,11 @@ class GestorDeTrabajosDeBodySlide:
             raise
         except Exception as exc:  # noqa: BLE001 -- frontera del trabajo: la tool no debería lanzar
             logger.exception("la corrida de BodySlide (%s) lanzó en vez de devolver su resultado", trabajo.id)
-            resultado = {"success": False, "message": f"error inesperado de BodySlide: {exc}"}
+            resultado = {
+                "success": False,
+                "message": f"error inesperado de BodySlide: {exc}",
+                "estado_contrato": _ERROR_DE_EJECUCION,
+            }
         await self._terminar(trabajo, resultado)
 
     async def _terminar(self, trabajo: TrabajoDeBodySlide, resultado: dict[str, Any]) -> None:

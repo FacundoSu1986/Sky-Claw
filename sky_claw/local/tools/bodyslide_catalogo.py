@@ -50,7 +50,7 @@ import pathlib
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final
 
 import defusedxml.ElementTree as DefusedElementTree
@@ -185,13 +185,16 @@ class SalidasDeGrupo:
 
     ``nif`` lista cada malla una vez (con la grafía del primer outfit que la declara), ya expandida
     según los pesos de CADA outfit. Con ``conflictos`` no vacío no es certificable hasta que se elija
-    ganador (PR 3c).
+    ganador (PR 4).
     """
 
     grupo: str
     outfits: tuple[str, ...]
     nif: tuple[str, ...]
     conflictos: tuple[ConflictoInterno, ...]
+    #: Malla (clave ``lower()``) → outfits del grupo que la escriben. Para nombrarlos en un
+    #: ``CONFLICT_BETWEEN_GROUPS`` (PR 3c, D-E).
+    autores: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 class Catalogo:
@@ -268,6 +271,7 @@ class Catalogo:
                 for malla, declarantes in por_malla.values()
                 if len(declarantes) > 1
             ),
+            autores={clave: tuple(declarantes) for clave, (_, declarantes) in por_malla.items()},
         )
 
     def carpetas_de_datos(self, grupo: str) -> tuple[str, ...]:

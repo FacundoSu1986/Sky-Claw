@@ -622,3 +622,43 @@ def test_todo_constructor_productivo_del_servicio_recibe_el_destino() -> None:
             clave = archivo.relative_to(raiz).as_posix()
             sitios[clave] = any(k.arg == "publicacion" for k in llamada.keywords)
     assert sitios == {"sky_claw/app/agent/tools/system_tools.py": True}
+
+
+# ---------------------------------------------------------------------------
+# PR 3c (D-F): el veredicto del contrato viaja en ``estado_contrato``, separado del ciclo de vida
+# ---------------------------------------------------------------------------
+#
+# Propiedad: *todo resultado terminado lleva ``estado_contrato``*, también los que el gestor arma
+# por su cuenta (respuesta ilegible, respuesta que no es un objeto, excepción). ``estado`` sigue
+# siendo el ciclo de vida del trabajo y no cambia.
+
+
+@pytest.mark.parametrize(
+    ("respuesta", "esperado"),
+    [
+        (json.dumps({"success": True, "message": "", "estado_contrato": "PUBLISHED"}), "PUBLISHED"),
+        ("no es json", "RESULT_WITHOUT_STATE"),
+        (json.dumps(["no", "es", "un", "objeto"]), "RESULT_WITHOUT_STATE"),
+        (RuntimeError("boom"), "EXECUTION_ERROR"),
+    ],
+    ids=["del-servicio", "ilegible", "no-objeto", "excepcion"],
+)
+async def test_todo_resultado_terminado_lleva_estado_contrato(respuesta: object, esperado: str) -> None:
+    from sky_claw.local.tools.bodyslide_service import EstadoBodySlide
+
+    # Arrange
+    async def _ejecutar() -> str:
+        if isinstance(respuesta, Exception):
+            raise respuesta
+        assert isinstance(respuesta, str)
+        return respuesta
+
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    # Act
+    gestor.iniciar(_ejecutar, parametros={"group": "CBBE"})
+    await _terminar(gestor)
+    resumen = json.loads(await bodyslide_status(gestor))["trabajo"]
+    # Assert: el veredicto es del vocabulario del servicio y no reemplaza al ciclo de vida.
+    assert resumen["resultado"]["estado_contrato"] == esperado
+    assert esperado in {e.value for e in EstadoBodySlide}
+    assert resumen["estado"] in {"exitoso", "fallido"}

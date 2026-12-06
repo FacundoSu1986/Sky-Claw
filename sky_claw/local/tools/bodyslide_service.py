@@ -11,7 +11,7 @@ del repo es arreglar un hermano y dejar al otro (AGENTS.md). Ancla:
 PR 2a mueve el código que vivía inline en ``run_bodyslide_batch`` SIN cambiar el
 comportamiento: mismo orden, mismos mensajes, mismo dict de salida. Lo nuevo es
 el estado tipado (:class:`EstadoBodySlide`) en :class:`ResultadoDelServicio`;
-el dict que ve el agente no lo lleva (estados tipados al agente = PR 3).
+desde PR 3c la tool del agente lo agrega como ``estado_contrato`` (D-F), aparte de ``success``/``message``.
 
 **Publicación (2d-2c-2b, detrás de la barrera).** Con ``_CONTENCION_BODYSLIDE_VERIFICADA``
 alta, la corrida publica al mod de salida (brief D10): precondición del mod → staging nuevo
@@ -44,6 +44,9 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from sky_claw.local.tools.bodyslide_catalogo import Catalogo
     from sky_claw.local.tools.bodyslide_copia import CopiaFija
     from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
@@ -503,6 +506,32 @@ def _preparar_catalogo(
     return esperado, copia, preset_verified
 
 
+def _detalle_del_conflicto(mensaje: str, choques: tuple[tuple[str, str], ...], catalogo: Catalogo, grupo: str) -> str:
+    """Agrega al ``CONFLICT_BETWEEN_GROUPS`` qué outfits chocan (PR 3c, D-E), desde la copia certificada.
+
+    El lado del otro grupo solo se nombra si la copia lo puede afirmar: un grupo que ya no está en el
+    catálogo (o que no se puede resolver) queda sin outfits, nunca con unos inventados.
+    """
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
+
+    def _autores(de_grupo: str) -> Mapping[str, tuple[str, ...]]:
+        try:
+            return catalogo.salidas_de_grupo(de_grupo).autores
+        except CatalogoError:
+            return {}
+
+    propios = _autores(grupo)
+    ajenos: dict[str, Mapping[str, tuple[str, ...]]] = {}
+    partes = []
+    for ruta, otro in choques[:10]:
+        if otro not in ajenos:
+            ajenos[otro] = _autores(otro)
+        de_aca = ", ".join(propios.get(ruta.lower(), ())) or "?"
+        de_alla = ", ".join(ajenos[otro].get(ruta.lower(), ())) or "fuera del catálogo"
+        partes.append(f"'{ruta}': {grupo} [{de_aca}] contra {otro} [{de_alla}]")
+    return f"{mensaje}. Outfits que chocan: " + "; ".join(partes) if partes else mensaje
+
+
 def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
     """D-B: con ``-tri`` emitido y ningún ``.tri`` exigido, el informe lo declara no verificado.
 
@@ -856,7 +885,10 @@ class BodySlidePipelineService:
             except StagingAlteradoError as exc:
                 return _fallo(EstadoBodySlide.STAGING_TAMPERED, sanitize_for_prompt(str(exc)))
             except salida.ConflictoEntreGruposError as exc:
-                return _fallo(EstadoBodySlide.CONFLICT_BETWEEN_GROUPS, sanitize_for_prompt(str(exc)))
+                return _fallo(
+                    EstadoBodySlide.CONFLICT_BETWEEN_GROUPS,
+                    sanitize_for_prompt(_detalle_del_conflicto(str(exc), exc.choques, copia.catalogo, group)),
+                )
             except salida.ModDeSalidaAjenoError as exc:
                 return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_OWNED, sanitize_for_prompt(str(exc)))
 

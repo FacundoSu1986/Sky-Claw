@@ -1613,3 +1613,39 @@ async def test_el_aviso_de_tri_sobrevive_a_un_desenlace_sin_exito_por_sombra(
     # Assert: el informe del mod publicado sigue declarando el .tri no verificado.
     assert resultado.estado is not EstadoBodySlide.PUBLISHED
     assert ".tri no verificado" in resultado.payload["aviso_tri"]
+
+
+# ── PR 3c: CONFLICT_BETWEEN_GROUPS dice qué outfits chocan ─────────────────────
+# El manifiesto del mod sabe de quién es cada archivo; el catálogo de la copia, qué outfit lo
+# produce. El mensaje junta las dos cosas: sin eso el operador ve una ruta y no sabe qué tocar.
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_el_conflicto_entre_grupos_nombra_los_outfits_de_los_dos_grupos(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: UNP ya publicó la malla de CBBE y el catálogo declara a UNP con el outfit que la produce.
+    _conflicto(instancia, tmp_path)
+    instancia.declarar_grupo("UNP", [MALLA])
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.CONFLICT_BETWEEN_GROUPS
+    mensaje = resultado.payload["message"]
+    assert "CBBE-0" in mensaje and "UNP-0" in mensaje
+    assert "PR 3)" not in mensaje
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_el_conflicto_con_un_grupo_fuera_del_catalogo_nombra_solo_los_outfits_propios(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: el grupo dueño ya no está en el catálogo; su lado no se puede afirmar y no se inventa.
+    _conflicto(instancia, tmp_path)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.CONFLICT_BETWEEN_GROUPS
+    mensaje = resultado.payload["message"]
+    assert "CBBE-0" in mensaje
+    assert "UNP" in mensaje

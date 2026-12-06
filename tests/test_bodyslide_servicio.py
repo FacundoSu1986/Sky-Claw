@@ -21,7 +21,7 @@ import json
 import pathlib
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -521,8 +521,26 @@ async def test_la_tool_devuelve_el_payload_del_servicio(
         await run_bodyslide_batch(runner_a, lock_manager=lock_manager, snapshot_manager=snapshot_manager)
     )
     del_servicio = await _ejecutar(runner_b, lock_manager, snapshot_manager)
-    # Assert
-    assert de_la_tool == json.loads(json.dumps(del_servicio.payload))
+    # Assert: el payload intacto, más el veredicto del contrato en su campo propio (PR 3c, D-F).
+    assert de_la_tool == {**json.loads(json.dumps(del_servicio.payload)), "estado_contrato": del_servicio.estado.value}
+
+
+@pytest.mark.parametrize(
+    "estado", sorted(e for e in bodyslide_service.EstadoBodySlide if e not in bodyslide_service.ESTADOS_RESERVADOS)
+)
+async def test_la_tool_informa_estado_contrato_para_todo_estado_del_servicio(
+    estado: bodyslide_service.EstadoBodySlide,
+) -> None:
+    """Enumera el vocabulario: un estado nuevo del servicio llega al agente sin tocar la tool."""
+    # Arrange
+    exito = estado in bodyslide_service.ESTADOS_DE_EXITO
+    payload = {"success": exito, "message": "" if exito else "motivo"}
+    resultado = bodyslide_service.ResultadoDelServicio(estado=estado, payload=payload)
+    with patch.object(bodyslide_service.BodySlidePipelineService, "ejecutar", AsyncMock(return_value=resultado)):
+        # Act
+        de_la_tool = json.loads(await run_bodyslide_batch(MagicMock()))
+    # Assert: el veredicto viaja aparte; ``success``/``message`` no cambian.
+    assert de_la_tool == {**payload, "estado_contrato": estado.value}
 
 
 # ---------------------------------------------------------------------------
