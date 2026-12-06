@@ -6,12 +6,12 @@ Paquete de evidencia de la medición en el rig Windows + MO2/USVFS para la PR qu
 
 | Caso | Resultado | Qué se midió |
 |---|---|---|
-| E0 | **PASS** | `.exe` productivo (misma composición, HOLD presente) rechaza fail-closed, sin Fase 2 ni procesos .NET |
-| E1 | **PASS (3/3, caché caliente)** | 3 corridas con candidato, Fase 1 + Fase 2, worker en Job, salida y perfil estables |
+| E0 | **PASS** | Composición productiva disparada por el driver (la misma que arma el `.exe` productivo, HOLD presente): rechaza fail-closed, sin Fase 2 ni procesos .NET |
+| E1 | **PASS (3/3, caché caliente)** | 3 corridas con candidato, Fase 1 + Fase 2, salida y perfil estables; la pertenencia al Job se midió solo en la corrida 2 |
 | E2 | **PASS de verificación** | El manifiesto del worker lleva `dotnet_root` = `tools\Synthesis\dotnet10`, la misma ruta de `config.toml`; `DOTNET_ROOT` nulo; el global no tiene 3.1 y el rig sí |
 | E3 | **PASS** | Sin preset, `Fase1Error` «fijá el SynthesisPreset» antes de preparar patchers; 0 HITL/red/dotnet/git/shims; preset restaurado byte a byte |
-| E4 | **PASS** | Cancelación en `restore` vía `GestorDeTrabajosDeSynthesis.cerrar()`; estado `cancelado`, sin `committed` falso; el output ya faltaba antes de E4 (no lo pierde E4) |
-| E4b | **PASS 3/3** | Cancelación en Fase 2 a 3, 5 y 8 s; `fase2_detectada: true`, estado `cancelado`, output previo preservado y `overwrite` vacío |
+| E4 | **PASS** | Cancelación en `restore` vía `GestorDeTrabajosDeSynthesis.cerrar()`; estado `cancelado`, sin `committed` falso; el output ya faltaba antes de E4 (no lo pierde E4). Sin muestra de procesos posterior al cierre |
+| E4b | **PASS 3/3** | Cancelación en Fase 2 a 3, 5 y 8 s; `fase2_detectada: true`, estado `cancelado`, output previo preservado y `overwrite` vacío. Sin muestra de procesos posterior al cierre |
 | E5 | **PASS** | Consulta read-only del journal 2026-12-05: TX 1–3 `pending`, entradas `completed`, sin sweep |
 
 **Estado final del paquete: `DONE_WITH_LIMITATIONS`.**
@@ -33,7 +33,7 @@ No construye `SynthesisPipelineService` ni `BrokeredSynthesisRunner`: los arma e
 ## Hallazgos
 
 1. **E2 — medición corregida.** La primera captura leyó un manifiesto de un job viejo; al filtrar por el job actual, el manifiesto lleva `tools\Synthesis\dotnet10`, igual que `config.toml`. La corrida termina y el patcher 3.1 arranca. Queda como limitación que esta corrida usó fuente candidata + worker productivo, porque el `.exe` candidato ya se había borrado.
-2. **TX 10 — corrida no registrada (explicada, sin defecto).** La cancelación de E4 no causó la pérdida del output: el JSON ya trae `pre.output={}` y `post.output={}`; faltaba antes de E4. La TX 10 se creó a las 19:57:03Z, 45 s antes de E4 (19:57:48Z). La TX 10 pertenece al primer intento de `restore` (`e4-restore1`), que fue cortado de forma abrupta después del `move-aside`; quedó `pending`. Explicada: muerte dura del driver; la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) se observó sobre el backup huérfano de la TX 11 al arrancar E2; la de la TX 10 no se observó porque la reemplazó una restauración manual del operador (~16:58). Detalle y reconstrucción en `notes/tx10-tx11.md`.
+2. **TX 10 — corrida no registrada (explicación consistente con el código; causa no verificable desde el paquete).** La cancelación de E4 no causó la pérdida del output: el JSON ya trae `pre.output={}` y `post.output={}`; faltaba antes de E4. La TX 10 se creó a las 19:57:03Z, 45 s antes de E4 (19:57:48Z). La TX 10 pertenece al primer intento de `restore` (`e4-restore1`), que fue cortado de forma abrupta después del `move-aside`; quedó `pending`. Según la reconstrucción del operador, fue una muerte dura del driver, y al arrancar E2 la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) restauró el backup huérfano de la TX 11; la recuperación de la TX 10 no se observó porque antes hubo una restauración manual del operador (~16:58). **El log de ese intento y el registro del reconciliador no están en el paquete**: el mecanismo se verificó en el código, la causa y la restauración no. Detalle en `notes/tx10-tx11.md`.
 3. **E4b — PASS 3/3.** Las cancelaciones a 3, 5 y 8 s ocurren con worker/CLI vivos (`fase2_detectada: true`); el output previo se preserva y `overwrite` queda vacío. La fuente es candidata y el worker productivo (el `.exe` candidato ya estaba borrado).
 4. **E1 — lock rancio y circuit breaker.** Tras una cancelación/aborto, el lock `Synthesis.esp` siguió vivo hasta su TTL y bloqueó corridas; el tercer job en el **mismo** `AppContext` disparó el circuit breaker por repetición. Las 3 corridas verdes se hicieron en procesos separados.
 5. **Rig — bridge/TEMP.** El bundle del bridge tuvo que copiarse a mano (digest `40023718…`) porque el instalador falla por la etiqueta Low del árbol; el worker Low necesita `TEMP` dentro de `mo2\tmp`, de ahí `Abrir_MO2_Rig.bat`.
@@ -58,3 +58,6 @@ No construye `SynthesisPipelineService` ni `BrokeredSynthesisRunner`: los arma e
 - E4 PASS: no se le atribuye la pérdida del output; ésta ya existía y es materia de la TX 10.
 - **E1 no tiene una corrida fría verde.** Las corridas frías fallaron por setup (CWD, shims fuera de raíz, `dotnet_root` fuera de raíz); las 3 verdes usaron caché caliente. El requisito de “primera corrida fría” queda **no cumplido**.
 - No reemplaza una corrida con el `.exe` productivo disparado desde su GUI.
+- **No prueba la ausencia de procesos huérfanos tras `cerrar()` en E4 ni en E4b:** los JSON guardan solo los monitores tomados durante la corrida (con worker, CLI y patchers vivos); no hay una muestra posterior al cierre.
+- La pertenencia al Job de E1 se midió solo en la corrida 2 (`Local\SkyClawVfs-6a877133…`): la corrida 1 registró `pids: null` y la 3 no tiene registro. De los 7 miembros, 5 tienen imagen identificada; los pid 20792 y 15004 tienen la pertenencia confirmada pero su imagen no se capturó.
+- No es reproducible solo con el paquete: el driver de composición es local del rig, no está commiteado ni incluido, y el `.exe` candidato y su worktree se borraron al cerrar.

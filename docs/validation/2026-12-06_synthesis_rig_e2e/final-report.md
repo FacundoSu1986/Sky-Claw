@@ -8,11 +8,11 @@ Rig: `G:\SkyClaw_R0_Rig_G\synthesis_20261205` (HOME aislado; MO2 portable 2.5.2;
 | Caso | Estado | Evidencia principal |
 |---|---|---|
 | E0 | **PASS** | `cases/e0.json`: `success=false`; mensaje F8 de hold; `patchers_executed=[]`; 0 procesos .NET; 0 HITL; 0 conexiones |
-| E1 | **PASS 3/3 (caché caliente)** | `cases/e1-run1..3.json`: `success: true`, estado `exitoso`, 3 patchers, `Synthesis.esp` con hash estable; Job con 7 pids; TX 6–8 `committed` |
+| E1 | **PASS 3/3 (caché caliente)** | `cases/e1-run1..3.json`: `success: true`, estado `exitoso`, 3 patchers, `Synthesis.esp` con hash estable; Job con 7 pids medido en la corrida 2; TX 6–8 `committed` |
 | E2 | **PASS de verificación** | `cases/e2.json`: corrida `success: true`; `manifest.dotnet_root: tools\Synthesis\dotnet10` = `config.toml`; `DOTNET_ROOT` nulo; `where dotnet` global; el global no tiene 3.1 y el rig sí |
 | E3 | **PASS** | `cases/e3.json`: `Fase1Error` «fijá el SynthesisPreset» antes de patchers; 0 HITL/red/dotnet/git/shims; preset restaurado con SHA idéntico |
-| E4 | **PASS** | `cases/e4-restore.json`: trigger `restore` a 3,3 s; `cerrar()` en 0,07 s; estado `cancelado`; sin `committed` falso. El output ya faltaba antes de E4; la TX 10 es anterior y se investiga aparte |
-| E4b | **PASS 3/3** | `cases/e4b-3s.json`, `e4b-5s.json`, `e4b-8s.json`: `cerrar()` en Fase 2, `fase2_detectada: true`, estado `cancelado`, output previo preservado y `overwrite` vacío |
+| E4 | **PASS** | `cases/e4-restore.json`: trigger `restore` a 3,3 s; `cerrar()` en 0,07 s; estado `cancelado`; sin `committed` falso; sin muestra de procesos posterior al cierre. El output ya faltaba antes de E4; la TX 10 es anterior y se investiga aparte |
+| E4b | **PASS 3/3** | `cases/e4b-3s.json`, `e4b-5s.json`, `e4b-8s.json`: `cerrar()` en Fase 2, `fase2_detectada: true`, estado `cancelado`, output previo preservado y `overwrite` vacío; sin muestra de procesos posterior al cierre |
 | E5 | **PASS** | `extracts/e5-query.txt`: TX 1–3 `pending`, entradas `completed`, `rolled_back=0`, sin sweep |
 
 **Estado final: `DONE_WITH_LIMITATIONS`.**
@@ -37,7 +37,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 | 3 | `e1-run3.json` (16:53:09) | `success: true`, `exitoso` | idem | idem |
 
 - Fase 1: 3 patchers con shim; Fase 2: CLI `Synthesis.Bethesda.CLI.exe run-pipeline` con `--BlockBuildingWithinMo2 --Shortcircuit`.
-- Job Object: `Local\SkyClawVfs-6a877133b74b44ddeffa39039b0bb50e`; 7 pids en el Job: 4852, 4448 (worker onefile bootloader/hijo), 14396/20792/13708/15004 (shims/patchers) y 18176 (CLI). Extracto en `extracts/e1-job-membership.jsonl` y `extracts/e1-processes.json`.
+- Job Object (**solo corrida 2**): `Local\SkyClawVfs-6a877133b74b44ddeffa39039b0bb50e`; 7 pids en el Job: 4852 y 4448 (worker onefile, bootloader e hijo), 14396 (`Synthesis.Bethesda.CLI.exe`), 13708 (`SkyClawSynthesisShim.exe`), 18176 (`TofuPatcher.exe`), y 20792 y 15004, con pertenencia confirmada pero sin imagen capturada. La corrida 1 registró `pids: null` y la 3 no tiene registro de pertenencia. Extracto en `extracts/e1-job-membership.jsonl` y `extracts/e1-processes.json` (mapeo parcial: 5 de 7).
 - 0 conexiones externas observadas; `plugins.txt`, `modlist.txt` y `PipelineSettings.json` con SHA idénticos antes/después; `overwrite` vacío.
 - Journal: TX 6, 7 y 8 `committed` (ver `extracts/journal-tx.txt`).
 - **Límite / requisito no cumplido:** **E1 no tiene una corrida fría verde.** Las corridas frías fallaron por setup (CWD sin `PipelineSettings.json`, luego shims fuera de raíces, luego `dotnet_root` fuera de raíces); las 3 verdes usaron caché de builds caliente y procesos separados. El circuit breaker impidió 3 corridas en un mismo `AppContext`.
@@ -66,8 +66,8 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 
 - Trigger: `dotnet.exe restore ... TofuPatcher.csproj` visto a **3,3 s** (no apariencia de `dotnet.exe` genérico).
 - Cancelación: `GestorDeTrabajosDeSynthesis.cerrar()`; cierre en **0,07 s**; estado `cancelado`; `resultado=None`.
-- Sin `task.cancel()`; sin `committed` falso.
-- 0 procesos huérfanos observados; 0 conexiones externas.
+- El driver no llamó `task.cancel()` por su cuenta; `cerrar()` cancela internamente las tareas sin terminar (`GestorDeTrabajosDeSynthesis.cerrar`). Sin `committed` falso.
+- 0 conexiones externas. **Huérfanos no medidos:** el monitor del caso es de durante la corrida (con el `dotnet restore` vivo) y no hay una muestra posterior a `cerrar()`.
 - **Corrección de atribución:** el JSON ya trae `pre.output={}` y `post.output={}`; el output faltaba antes de E4. La TX 10 se creó a las 19:57:03Z, 45 s antes del inicio de E4 (19:57:48Z); no la causa E4. Por código, la Fase 1 termina antes de `begin_transaction` y del `move-aside`.
 - Aprobación HITL: el driver sustituyó el guard por una aprobación explícita (`HITL_AUTO_APPROVED category=download ...`), declarada; no se usó la GUI.
 - **Pendiente aparte:** la corrida no registrada que dejó la TX 10 se documenta en `notes/tx10-tx11.md`; no es un fallo de E4. Explicada: muerte dura del driver; la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) se observó sobre el backup huérfano de la TX 11 al arrancar E2; la de la TX 10 no se observó porque la reemplazó una restauración manual del operador (~16:58).
@@ -77,8 +77,8 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - 3 s: `fase2_detectada: true`; `cerrar()` en 0,30 s; estado `cancelado`; output previo `fe9b7b8a…`; `overwrite` vacío.
 - 5 s: `fase2_detectada: true`; `cerrar()` en 0,60 s; estado `cancelado`; output previo preservado; `overwrite` vacío. Monitor con worker, CLI, Shim y TofuPatcher.
 - 8 s: `fase2_detectada: true`; `cerrar()` en 0,74 s; estado `cancelado`; output previo preservado; `overwrite` vacío. Monitor con CLI, Shim, TofuPatcher y WaterDoesDamagePatcher.
-- 0 huérfanos observados tras el cierre; sin `WinError 32`; sin `committed` falso.
-- **Límite:** la fuente es candidata (HOLD invertido) y el worker es el productivo, porque el `.exe` candidato se había borrado. La contención del worker ya se acreditó en E1 con el `.exe` candidato.
+- Sin `WinError 32`; sin `committed` falso. **Huérfanos no medidos:** los monitores de los tres JSON se tomaron durante la corrida (con worker, CLI y patchers vivos); no hay una muestra posterior a `cerrar()`, así que la ausencia de huérfanos tras el cierre no está probada.
+- **Límite:** la fuente es candidata (HOLD invertido) y el worker es el productivo, porque el `.exe` candidato se había borrado. La pertenencia al Job se midió en la corrida 2 de E1, con el `.exe` candidato.
 - **TX 13–15:** son las tres cancelaciones de E4b y quedan `pending` hasta el `sweep_stale_pending`, igual que C6b. La raíz conservó `Synthesis.esp` (`fe9b7b8a…`) y `overwrite` quedó vacío en las tres; no son pérdidas de la raíz.
 
 ## E5 — journal 2026-12-05 (read-only)
@@ -93,14 +93,14 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 | # | Severidad | Hallazgo | Evidencia |
 |---|---|---|---|
 | 1 | **P2** | El primer intento de E2 leyó un manifiesto de un job viejo; la captura se corrigió filtrando por job | `cases/e2.json` |
-| 2 | **Explicado (sin defecto)** | **TX 10 — corrida no registrada:** `e4-restore1` cortado abruptamente en Fase 2 tras el `move-aside` (19:57:03Z); TX queda `pending`; sin `lease_lost`, veto de terminalidad ni error de move-aside en logs. Reconstrucción y rollback en `notes/tx10-tx11.md`. Explicada: muerte dura del driver; la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) se observó sobre el backup huérfano de la TX 11 al arrancar E2; la de la TX 10 no se observó porque la reemplazó una restauración manual del operador (~16:58) | `notes/tx10-tx11.md`, logs E4, journal |
+| 2 | **Consistente con el código; causa no verificable desde el paquete** | **TX 10 — corrida no registrada:** `e4-restore1` cortado abruptamente en Fase 2 tras el `move-aside` (19:57:03Z); TX queda `pending`; sin `lease_lost`, veto de terminalidad ni error de move-aside en logs. Reconstrucción y rollback en `notes/tx10-tx11.md`. Explicada: muerte dura del driver; la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) se observó sobre el backup huérfano de la TX 11 al arrancar E2; la de la TX 10 no se observó porque la reemplazó una restauración manual del operador (~16:58). El log de `e4-restore1` y el registro del reconciliador no están en el paquete: es la reconstrucción del operador | `notes/tx10-tx11.md`, journal (los logs citados no están incluidos) |
 | 3 | **P2** | Lock `Synthesis.esp` rancio tras aborto; el TTL bloquea corridas y el circuit breaker corta la 3.ª en el mismo `AppContext` | journal, logs E1 |
 | 4 | **P2** | Instalador del bridge falla por la etiqueta Low del árbol; bundle copiado a mano; worker Low necesita `TEMP` dentro de `mo2\tmp` | `environment.json`, logs |
 
 ## Reproducción (resumen)
 
-1. Copiar el bundle del bridge a `mo2\plugins\skyclaw_bridge`, fijar `worker_executable` al candidato y `TEMP/TMP` a `mo2\tmp` (usar `Abrir_MO2_Rig.bat`).
-2. Arrancar el driver de composición con el worktree productivo/candidato; esperar `ABRIR_MO2_AHORA` y abrir MO2 desde el Explorador.
+1. Copiar el bundle del bridge a `mo2\plugins\skyclaw_bridge` y fijar `TEMP/TMP` a `mo2\tmp` (usar `Abrir_MO2_Rig.bat`). Fijar `worker_executable` según el caso: el `.exe` candidato para E1 y el productivo para E0, E2 y E4b (E2 y E4b usaron fuente candidata con el worker productivo).
+2. Arrancar el driver de composición con el worktree que corresponda al caso (productivo o candidato); esperar `ABRIR_MO2_AHORA` y abrir MO2 desde el Explorador. **El driver no está en el paquete ni en el repo:** es local del rig y no se commiteó, y el candidato se reconstruye invirtiendo la línea 48 de `sky_claw/local/mo2/brokered_synthesis.py` sobre la base `4fc5c67b`, sin commitear. Sin ese driver, el paquete documenta la medición pero no la reproduce por sí solo.
 3. Para E1/E2, correr un job por proceso (el circuit breaker corta repeticiones en el mismo contexto).
 4. Para E3, apartar el preset fuera del árbol y restaurarlo al final.
 5. Para E4/E4b, cancelar sólo con `GestorDeTrabajosDeSynthesis.cerrar()`.
