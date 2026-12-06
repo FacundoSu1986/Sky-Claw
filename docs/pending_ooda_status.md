@@ -11,6 +11,18 @@
 > `origin/main` `53083c0`; los cambios posteriores de esta rama no se afirman
 > integrados en `origin/main`.
 >
+> **Re-baseline parcial 2026-12-06 (`PR-LIC-05b` sobre `main` `d780eee8`):** cubre exclusivamente
+> la conexión del gate SBOM (`scripts/reconciliar_sbom.py`, `scripts/build_controlado.py` y
+> `.github/workflows/ci.yml`) con `licenses/third_party/manifest.json` (`--license-manifest`,
+> `--profile`): concluye licencias verificadas (`FULL_TEXT_VERIFIED` + `VERIFIED_*` + SPDX válido)
+> preservando `licenseDeclared` y manteniendo fail-closed ante ausencias/versiones distintas/cobertura
+> pendiente, levanta la incertidumbre fija de `nicegui-vendored-frontend-assets` solo si todos los
+> componentes vendorizados activos del perfil tienen `FULL_TEXT_VERIFIED` y no hay archivos bajo
+> `nicegui/elements/plotly/`, y registra paquetes `REMEDIATION_REQUIRED` (LGPL/MPL) en
+> `source_obligations_pending` sin bloqueante nuevo (el zip de fuentes queda en `PR-LIC-07`). No toca
+> `LICENSE`, `pyproject.toml`, `.github/workflows/release.yml` ni los textos de licencia; mantiene
+> `legal_certification=False`. **No** es una reverificación integral del resto de la tabla.
+>
 > **Re-baseline parcial 2026-12-05 (`PR-LIC-05` sobre `main` `692b257e`):** cubre exclusivamente
 > la limpieza de assets GUI y el registro de decisiones del propietario para desbloquear el gate
 > SBOM — imagen hero renombrada a `dragon_hero_bg.jpg` (`OWNER_DECLARED_AI_ORIGIN`),

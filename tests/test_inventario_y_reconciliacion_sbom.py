@@ -630,7 +630,7 @@ def test_licencia_desconocida_o_contradictoria_impide_pass_y_preserva_reporte(tm
     entorno = _entorno_limpio()
     entorno[0] = rec.PaqueteEntorno(
         nombre="pydantic",
-        version="2.12.5",
+        version="2.12.5-sin-verificar",
         licencia_declarada="NOASSERTION",
         licencia_concluida="NOASSERTION",
         evidencia="METADATA vacía",
@@ -1535,3 +1535,311 @@ def test_f18_declara_modelo_de_confianza_explicito_para_marshal_y_copia_aislada(
     assert tm["analysis_mode"] == "isolated_snapshot_copy"
     assert "not_safe_for_untrusted" in tm["pyz_toc_deserializer"]
     assert reporte["trust_model"] == tm
+
+
+# ---------------------------------------------------------------------------
+# PR-LIC-05b: Conclusión de licencias desde licenses/third_party/manifest.json
+# ---------------------------------------------------------------------------
+
+_MANIFEST_REAL_PATH = Path(__file__).resolve().parents[1] / "licenses" / "third_party" / "manifest.json"
+
+
+def _cargar_manifest_real() -> dict[str, Any]:
+    return json.loads(_MANIFEST_REAL_PATH.read_text(encoding="utf-8"))
+
+
+def test_lic05b_ancla_enumera_todos_los_componentes_pypi_del_manifest_real(tmp_path: Path) -> None:
+    """Ancla que enumera el manifest real: todo pypi REQUIRES_NOTICE_PACKAGING o REMEDIATION_REQUIRED concluye sin incertidumbre."""
+    manifest = _cargar_manifest_real()
+    componentes_pypi = [
+        c
+        for c in manifest["components"]
+        if c.get("type") == "pypi_package"
+        and c.get("compliance_status") in {"REQUIRES_NOTICE_PACKAGING", "REMEDIATION_REQUIRED"}
+    ]
+    assert len(componentes_pypi) > 0
+
+    modulos_pyz: dict[str, tuple[int, bytes]] = {"sky_claw": (1, b"sky-code")}
+    paquetes_sinteticos: list[rec.PaqueteEntorno] = []
+    esperados_remediacion: set[str] = set()
+
+    for idx, comp in enumerate(componentes_pypi):
+        nombre = rec._normalizar_pep503(str(comp["name"]))
+        version = str(comp["version"])
+        mod_alias = f"mod_manifest_{idx}"
+        modulos_pyz[mod_alias] = (0, f"pkg-{nombre}".encode())
+        paquetes_sinteticos.append(
+            rec.PaqueteEntorno(
+                nombre=nombre,
+                version=version,
+                licencia_declarada="NOASSERTION",
+                licencia_concluida="NOASSERTION",
+                evidencia="METADATA sin declaración de licencia",
+                confianza="BAJA",
+                procedencia="entorno-build-python",
+                estado_revision_juridica="PENDIENTE_REVISION_HUMANA",
+                archivos_record=(f"{mod_alias}.py",),
+                modulos_top_level=(mod_alias,),
+                solo_build=False,
+                python_version="3.11.9",
+            )
+        )
+        if comp.get("compliance_status") == "REMEDIATION_REQUIRED":
+            esperados_remediacion.add(nombre)
+
+    pyz_bytes = _construir_pyz_bytes(modulos_pyz)
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+    exe = _construir_carchive_exe(
+        tmp_path / "ancla_manifest_real.exe",
+        [
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+        ],
+    )
+    inventario = inv.inventariar_ejecutable(exe)
+
+    # Act
+    sbom, reporte, _ = rec.reconciliar(
+        inventario,
+        paquetes_sinteticos,
+        license_manifest=manifest,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+
+    # Assert — cero incertidumbres, licencia declarada conservada y concluida tomada del manifest
+    assert reporte["license_uncertainties"] == []
+    assert reporte["pending_human_legal_review"] == []
+    assert rec.validar_spdx_23(sbom) == []
+
+    spdx_por_nombre = {p["name"]: p for p in sbom["packages"]}
+    for comp in componentes_pypi:
+        nombre = rec._normalizar_pep503(str(comp["name"]))
+        pkg_spdx = spdx_por_nombre[nombre]
+        assert pkg_spdx["licenseDeclared"] == "NOASSERTION"
+        assert pkg_spdx["licenseConcluded"] == comp["license_concluded"]
+        assert "legal_review=VERIFICADO_DOCUMENTAL" in pkg_spdx["comment"]
+
+    # REMEDIATION_REQUIRED debe quedar registrado en source_obligations_pending sin agregar blocker nuevo
+    pendientes_fuente = {item["package"] for item in reporte["source_obligations_pending"]}
+    assert pendientes_fuente == esperados_remediacion
+    assert not any("source_obligations" in b for b in reporte["blockers"])
+
+
+def test_lic05b_paquete_nuevo_sin_entrada_en_manifest_rompe_fail_closed(tmp_path: Path) -> None:
+    """Fail-closed: un paquete redistribuido ausente del manifest genera incertidumbre aunque el resto pase."""
+    manifest = _cargar_manifest_real()
+    pyz_bytes = _construir_pyz_bytes({"sky_claw": (1, b"s"), "paquete_huerfano": (0, b"x")})
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+    exe = _construir_carchive_exe(
+        tmp_path / "paquete_ausente.exe",
+        [("PYZ-00.pyz", pyz_bytes, "z", False), ("base_library.zip", base_lib, "x", False)],
+    )
+    entorno = [
+        rec.PaqueteEntorno(
+            nombre="paquete-no-en-manifest",
+            version="1.0.0",
+            licencia_declarada="NOASSERTION",
+            licencia_concluida="NOASSERTION",
+            evidencia="METADATA vacía",
+            confianza="BAJA",
+            procedencia="entorno-build-python",
+            estado_revision_juridica="PENDIENTE_REVISION_HUMANA",
+            archivos_record=("paquete_huerfano.py",),
+            modulos_top_level=("paquete_huerfano",),
+        )
+    ]
+
+    _, reporte, codigo = rec.reconciliar(
+        inv.inventariar_ejecutable(exe),
+        entorno,
+        license_manifest=manifest,
+        creado_en="2026-12-06T00:00:00Z",
+    )
+
+    assert codigo == 1
+    assert any(u["package"] == "paquete-no-en-manifest" for u in reporte["license_uncertainties"])
+
+
+def test_lic05b_fail_closed_version_distinta_y_cobertura_pendiente(tmp_path: Path) -> None:
+    """Fail-closed: versión distinta o document_coverage != FULL_TEXT_VERIFIED siguen generando incertidumbre."""
+    manifest = json.loads(_MANIFEST_REAL_PATH.read_text(encoding="utf-8"))
+    # Mutar un componente real en copia en memoria a PENDING_DOCUMENTARY_EVIDENCE
+    for comp in manifest["components"]:
+        if comp.get("component_id") == "pypi:pydantic@2.12.5":
+            comp["document_coverage"] = "PENDING_DOCUMENTARY_EVIDENCE"
+            break
+
+    pyz_bytes = _construir_pyz_bytes(
+        {
+            "sky_claw": (1, b"s"),
+            "pydantic": (1, b"p"),
+            "aiofiles": (1, b"a"),
+        }
+    )
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+    exe = _construir_carchive_exe(
+        tmp_path / "fail_closed_version_cobertura.exe",
+        [("PYZ-00.pyz", pyz_bytes, "z", False), ("base_library.zip", base_lib, "x", False)],
+    )
+    entorno = [
+        # pydantic@2.12.5 con document_coverage mutado a PENDING_DOCUMENTARY_EVIDENCE
+        rec.PaqueteEntorno(
+            nombre="pydantic",
+            version="2.12.5",
+            licencia_declarada="MIT",
+            licencia_concluida="NOASSERTION",
+            evidencia="METADATA:License",
+            confianza="MEDIA",
+            procedencia="entorno-build-python",
+            estado_revision_juridica="PENDIENTE_REVISION_HUMANA",
+            archivos_record=("pydantic/__init__.py",),
+            modulos_top_level=("pydantic",),
+        ),
+        # aiofiles con versión distinta a la del manifest (24.1.0 -> 99.0.0)
+        rec.PaqueteEntorno(
+            nombre="aiofiles",
+            version="99.0.0",
+            licencia_declarada="Apache-2.0",
+            licencia_concluida="NOASSERTION",
+            evidencia="METADATA:License",
+            confianza="MEDIA",
+            procedencia="entorno-build-python",
+            estado_revision_juridica="PENDIENTE_REVISION_HUMANA",
+            archivos_record=("aiofiles/__init__.py",),
+            modulos_top_level=("aiofiles",),
+        ),
+    ]
+
+    _, reporte, codigo = rec.reconciliar(
+        inv.inventariar_ejecutable(exe),
+        entorno,
+        license_manifest=manifest,
+        creado_en="2026-12-06T00:00:00Z",
+    )
+
+    assert codigo == 1
+    inciertos = {u["package"] for u in reporte["license_uncertainties"]}
+    assert "pydantic" in inciertos
+    assert "aiofiles" in inciertos
+
+
+def test_lic05b_frontend_vendorizado_pasa_con_manifest_y_falla_con_plotly_o_cobertura_incompleta(
+    tmp_path: Path,
+) -> None:
+    """Frontend vendorizado quita la incertidumbre solo si cobertura=FULL_TEXT_VERIFIED y sin archivos excluidos."""
+    manifest = _cargar_manifest_real()
+    pyz_bytes = _construir_pyz_bytes({"sky_claw": (1, b"s")})
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+
+    # Caso 1: activo permitido (quasar) + manifest completo => sin incertidumbre frontend
+    exe_ok = _construir_carchive_exe(
+        tmp_path / "frontend_ok.exe",
+        [
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+            ("nicegui/static/quasar.umd.prod.js", b"var q=1;", "x", True),
+        ],
+    )
+    _, rep_ok, _ = rec.reconciliar(
+        inv.inventariar_ejecutable(exe_ok),
+        [],
+        license_manifest=manifest,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert not any(u["package"] == "nicegui-vendored-frontend-assets" for u in rep_ok["license_uncertainties"])
+
+    # Caso 2: archivo bajo nicegui/elements/plotly/ => mantiene incertidumbre mencionando el archivo
+    exe_plotly = _construir_carchive_exe(
+        tmp_path / "frontend_plotly.exe",
+        [
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+            ("nicegui/static/quasar.umd.prod.js", b"var q=1;", "x", True),
+            ("nicegui/elements/plotly/dist/plotly.min.js", b"var p=1;", "x", True),
+        ],
+    )
+    _, rep_plotly, cod_plotly = rec.reconciliar(
+        inv.inventariar_ejecutable(exe_plotly),
+        [],
+        license_manifest=manifest,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert cod_plotly == 1
+    inc_plotly = [u for u in rep_plotly["license_uncertainties"] if u["package"] == "nicegui-vendored-frontend-assets"]
+    assert len(inc_plotly) == 1
+    assert "nicegui/elements/plotly/dist/plotly.min.js" in inc_plotly[0]["reason"]
+
+    # Caso 3: componente vendored no excluido con cobertura pendiente => mantiene incertidumbre mencionando componente
+    manifest_incompleto = json.loads(_MANIFEST_REAL_PATH.read_text(encoding="utf-8"))
+    for comp in manifest_incompleto["components"]:
+        if comp.get("component_id") == "js:quasar":
+            comp["document_coverage"] = "PENDING_DOCUMENTARY_EVIDENCE"
+            break
+    _, rep_cov, cod_cov = rec.reconciliar(
+        inv.inventariar_ejecutable(exe_ok),
+        [],
+        license_manifest=manifest_incompleto,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert cod_cov == 1
+    inc_cov = [u for u in rep_cov["license_uncertainties"] if u["package"] == "nicegui-vendored-frontend-assets"]
+    assert len(inc_cov) == 1
+    assert "js:quasar" in inc_cov[0]["reason"]
+
+
+def test_lic05b_cli_acepta_license_manifest_y_falla_cerrado_si_no_existe(tmp_path: Path) -> None:
+    """CLI --license-manifest carga el manifest por defecto o explícito y limpia salidas si falta el archivo."""
+    exe = _exe_completo_limpio(tmp_path, incluir_mo2_bridge=False)
+    inv_path = tmp_path / "inventory.json"
+    env_path = tmp_path / "env.json"
+    sbom_path = tmp_path / "sbom.spdx.json"
+    rep_path = tmp_path / "reconciliation_report.json"
+
+    inventario = inv.inventariar_ejecutable(exe)
+    inv.escribir_inventario(inventario, inv_path)
+    entorno = _entorno_limpio()
+    env_path.write_text(json.dumps([p.como_dict() for p in entorno]), encoding="utf-8")
+
+    # Con manifest real explícito: pydantic@2.12.5 y httpx@0.28.1 se concluyen sin incertidumbre
+    codigo_ok = rec.main(
+        [
+            "--inventory",
+            str(inv_path),
+            "--env-json",
+            str(env_path),
+            "--license-manifest",
+            str(_MANIFEST_REAL_PATH),
+            "--profile",
+            "base",
+            "--sbom-out",
+            str(sbom_path),
+            "--report-out",
+            str(rep_path),
+        ]
+    )
+    assert codigo_ok in (0, 1)
+    reporte = json.loads(rep_path.read_text(encoding="utf-8"))
+    assert reporte["license_uncertainties"] == []
+
+    # Con manifest inexistente: EXIT_ERROR (2) y limpieza de salidas obsoletas (F06)
+    codigo_err = rec.main(
+        [
+            "--inventory",
+            str(inv_path),
+            "--env-json",
+            str(env_path),
+            "--license-manifest",
+            str(tmp_path / "inexistente.json"),
+            "--sbom-out",
+            str(sbom_path),
+            "--report-out",
+            str(rep_path),
+        ]
+    )
+    assert codigo_err == rec.EXIT_ERROR
+    assert not sbom_path.exists()
+    assert not rep_path.exists()

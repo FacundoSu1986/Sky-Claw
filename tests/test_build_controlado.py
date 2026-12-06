@@ -1173,3 +1173,15 @@ def test_r3_coderabbit_hashes_compartidos_y_token_sha256_completo(tmp_path: Path
     f_sufijo.write_text(f"pydantic==2.12.5 \\\n    --hash=sha256:{'a' * 64}XYZ\n", encoding="utf-8")
     with pytest.raises(bc.BuildControladoError, match="Hash SHA-256 inválido"):
         bc.parsear_lockfile_con_hashes(f_sufijo)
+
+
+def test_lic05b_hermanos_pasan_license_manifest_y_profile_a_reconciliar_sbom() -> None:
+    """Ancla de hermanos (PR-LIC-05b): build_controlado.py y ci.yml invocan reconciliar_sbom.py con --license-manifest y --profile."""
+    repo_root = Path(__file__).resolve().parents[1]
+    bc_src = (repo_root / "scripts" / "build_controlado.py").read_text(encoding="utf-8")
+    ci_src = (repo_root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert '"--license-manifest"' in bc_src
+    assert '"--profile"' in bc_src
+    assert "--license-manifest licenses/third_party/manifest.json" in ci_src
+    assert "--profile base" in ci_src
