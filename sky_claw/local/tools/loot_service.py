@@ -1387,7 +1387,8 @@ class LootSortingService:
                     masterlist_yaml=ml_yaml,
                     plugins_activos=plugins_activos,
                     game_data_dir=game_data_dir,
-                    params=params,
+                    runner=runner,
+                    profile=profile,
                 )
                 if telemetria is not None:
                     response["masterlist_telemetria"] = telemetria.to_dict()
@@ -1584,30 +1585,33 @@ class LootSortingService:
         masterlist_yaml: pathlib.Path,
         plugins_activos: list[str],
         game_data_dir: pathlib.Path | None,
-        params: LootExecutionParams | None,
+        runner: object,
+        profile: str,
     ) -> TelemetriaMasterlist | None:
-        """Extrae telemetría dirty/ITM/UDR y Bash Tags fuera del lock (fail-open)."""
-        try:
-            mo2_data_root: pathlib.Path | None = None
-            mods_dir: pathlib.Path | None = None
-            profile: str | None = None
-            if params is not None and isinstance(getattr(params, "profile_name", None), str):
-                profile = params.profile_name
+        """Extrae telemetría dirty/ITM/UDR y Bash Tags fuera del lock (fail-open).
+
+        Prioriza ``runner.data_root`` y ``runner.mods_dir`` (propiedades públicas
+        de ``BrokeredLootRunner``) para mantener paridad exacta entre GUI y el
+        agente LLM (donde ``path_resolver`` es ``None``) y nunca confundir
+        ``install_root`` con ``data_root``. Todo acceso a disco corre dentro de
+        ``asyncio.to_thread`` para no bloquear el event loop.
+        """
+
+        def _ejecutar() -> TelemetriaMasterlist:
+            raw_runner_data = getattr(runner, "data_root", None)
+            mo2_data_root: pathlib.Path | None = raw_runner_data if isinstance(raw_runner_data, pathlib.Path) else None
+            raw_runner_mods = getattr(runner, "mods_dir", None)
+            mods_dir: pathlib.Path | None = raw_runner_mods if isinstance(raw_runner_mods, pathlib.Path) else None
             if self._path_resolver is not None:
-                raw_data = self._path_resolver.get_mo2_instance_data_root()
-                if isinstance(raw_data, pathlib.Path):
-                    mo2_data_root = raw_data
-                raw_mods = self._path_resolver.get_mo2_mods_path_best_effort()
-                if isinstance(raw_mods, pathlib.Path):
-                    mods_dir = raw_mods
-                if not profile:
-                    raw_prof = self._path_resolver.get_active_profile()
-                    if isinstance(raw_prof, str) and raw_prof:
-                        profile = raw_prof
-            if mo2_data_root is None and isinstance(self._mo2_root, pathlib.Path):
-                mo2_data_root = self._mo2_root
-            return await asyncio.to_thread(
-                analizar_telemetria_masterlist,
+                if mo2_data_root is None:
+                    raw_data = self._path_resolver.get_mo2_instance_data_root()
+                    if isinstance(raw_data, pathlib.Path):
+                        mo2_data_root = raw_data
+                if mods_dir is None:
+                    raw_mods = self._path_resolver.get_mo2_mods_path_best_effort()
+                    if isinstance(raw_mods, pathlib.Path):
+                        mods_dir = raw_mods
+            return analizar_telemetria_masterlist(
                 masterlist_yaml=masterlist_yaml,
                 plugins_activos=plugins_activos,
                 game_data_dir=game_data_dir,
@@ -1615,6 +1619,9 @@ class LootSortingService:
                 mods_dir=mods_dir,
                 profile=profile,
             )
+
+        try:
+            return await asyncio.to_thread(_ejecutar)
         except Exception as exc:  # noqa: BLE001 — telemetría informativa: nunca debe romper un sort exitoso
             logger.warning("Fallo inesperado al calcular telemetría del masterlist: %s", exc)
             return None

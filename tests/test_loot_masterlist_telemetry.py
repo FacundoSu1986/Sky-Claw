@@ -459,5 +459,29 @@ async def test_servicio_adjunta_masterlist_telemetria_en_sort_exitoso(tmp_path: 
         res_resolver_error = await svc.sort_load_order()
         assert res_resolver_error["success"] is True
         assert "masterlist_telemetria" not in res_resolver_error
+
+        # Paridad agente (sin path_resolver): usa runner.data_root y runner.mods_dir
+        mo2_data = tmp_path / "mo2_agent_data"
+        custom_mods = tmp_path / "mo2_agent_custom_mods"
+        (mo2_data / "profiles" / "Default").mkdir(parents=True)
+        (custom_mods / "ModLimpio").mkdir(parents=True)
+        (mo2_data / "profiles" / "Default" / "modlist.txt").write_text("+ModLimpio\n", encoding="utf-8")
+        # ModLimpio pisa el Update.esm sucio de Data con una copia limpia
+        (custom_mods / "ModLimpio" / "Update.esm").write_bytes(b"TES4-update-limpio-por-mod")
+        runner.data_root = mo2_data
+        runner.mods_dir = custom_mods
+        svc_agente = LootSortingService(
+            lock_manager=lock_mgr,
+            snapshot_manager=snap_mgr,
+            path_resolver=None,
+            loot_runner=runner,
+            load_order_resolver=LoadOrderFileResolver(explicit_dir=lo_dir),
+            preflight=MagicMock(run=AsyncMock(return_value=MagicMock(blocks_mutations=False)), loot_version=None),
+            masterlist_fetcher=_fetch,
+        )
+        res_agente = await svc_agente.sort_load_order()
+        assert res_agente["success"] is True
+        assert res_agente["masterlist_telemetria"]["sucios"] == []
+        assert res_agente["masterlist_telemetria"]["sin_verificar_crc"] == 0
     finally:
         await lock_mgr.close()
