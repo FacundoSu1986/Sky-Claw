@@ -1,6 +1,6 @@
 # BodySlide PR 4 — elección del preset por el operador, GUI y conflictos con `BuildSelection.xml` (brief)
 
-Fecha: 2026-12-06. Estado: **PROPUESTA — requiere aprobación del propietario antes de código.**
+Fecha: 2026-12-06. Estado: **APROBADO por el propietario el 2026-12-06** (decisiones en §7).
 Antecedentes: [brief de PR 3](2026-12-04-bodyslide-pr3-brief.md) §3 (D-C, D-E, D-G) y §5;
 [preregistro del rig N1](../../validation/2026-12-06_bodyslide_rig_n1/PREREGISTRO.md) (sin sellar).
 
@@ -39,7 +39,8 @@ no un dato técnico que Sky-Claw pueda deducir. Hoy:
 **D-H — El preset lo elige el operador, y una sola vez por grupo.** La elección se guarda en la
 config como un mapa `bodyslide_presets: {grupo: preset}`, escrito con `escribir_campo` (reasignando
 el mapa entero, nunca mutándolo en el lugar) y persistido con `persistir_campo_bloqueante` /
-`guardar_config_bloqueante`. Sky-Claw nunca elige un preset por su cuenta.
+`guardar_config_bloqueante`. Sky-Claw nunca elige un preset por su cuenta. Las corridas siguientes del mismo grupo usan el preset
+guardado sin volver a preguntar: el operador elige **una sola vez** por grupo.
 
 **D-I — Sin preset no se construye.** Se elimina el significado «`None` = el último que usó
 BodySlide». Si la llamada no trae preset, el servicio lo toma de `bodyslide_presets[grupo]`. Si
@@ -54,6 +55,14 @@ en el mismo lugar».
 La GUI solo ofrece esos nombres. La verificación de la corrida (D-C sobre la copia fija) **no
 cambia**: un preset que dejó de ser válido entre la elección y la corrida sigue dando
 `PRECONDITION_FAILED`.
+
+**D-J2 — La primera elección arranca con el último preset de BodySlide.** Cuando un grupo todavía no
+tiene preset guardado, la GUI lee el último preset que usó BodySlide (`SelectedPreset`) y, si
+`presets_verificados(grupo)` lo incluye, lo muestra ya marcado: el operador solo confirma. Si no es
+válido o no se puede leer, la GUI muestra la lista sin marcar. Ese valor es **solo una sugerencia**:
+nunca llega a `-p` sin pasar por la confirmación y por D-H. *NO_VERIFICADO:* en qué archivo y bajo
+qué clave guarda BodySlide ese valor; Sky-Claw hoy no lo lee en ningún lado (`grep SelectedPreset`
+solo da comentarios). Se verifica contra upstream en 4b, antes de escribir el lector.
 
 **D-K — Sugerencia para OBody NG / AutoBody, nunca decisión.** Si el perfil tiene uno de esos mods,
 la GUI sugiere `Zeroed Sliders` y el operador confirma. *NO_VERIFICADO:* cómo se detecta cada mod
@@ -75,11 +84,11 @@ Un ganador declarado así puede llegar a `PUBLISHED`; una selección que el plan
 | PR | Contenido | Ancla |
 |---|---|---|
 | **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el servicio (D-H, D-I); la tool del agente deja de aceptar «último usado» y su descripción dice que pregunte | test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio): sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; ancla AST de que la resolución vive solo en el servicio |
-| **4b** | `presets_verificados(grupo)`; operación en el despachador de la GUI y su vista de elección; sugerencia D-K | censo de constructores y llamadores de `ejecutar` (igualdad literal); test de la vista con catálogo sintético; paridad GUI ↔ agente sobre el mismo campo de config |
+| **4b** | `presets_verificados(grupo)`; operación en el despachador de la GUI y su vista de elección; preselección D-J2 y sugerencia D-K | censo de constructores y llamadores de `ejecutar` (igualdad literal); test de la vista con catálogo sintético; paridad GUI ↔ agente sobre el mismo campo de config |
 | **4c** | Elección de ganadores ante `CONFLICT_IN_GROUP` y su escritura en la copia (D-M); `evaluar_veredicto` distingue selección declarada de no declarada | tests de veredicto por cada combinación (declarada / no declarada / ganador ausente en disco); censo de llamadores de `serializar_build_selection` |
 
-El orden 4a → 4b → 4c deja cada PR útil por sí mismo: 4a ya hace que el agente no construya con un
-preset desconocido.
+4a y 4b entran en este ciclo; **4c queda para después del PR de Activación** (decisión del
+propietario). 4a ya hace que el agente no construya con un preset desconocido.
 
 ## 5. Fuera de alcance
 
@@ -96,8 +105,13 @@ cambiar el preregistro N1 (ahí el preset se fija a mano en §3).
 | El preset elegido deja de existir (mod desinstalado) | la verificación de la corrida no cambia: `PRECONDITION_FAILED` sin spawn y el operador vuelve a elegir |
 | Romper llamadas existentes que pasan `preset=None` | con la barrera baja no hay corridas productivas; el cambio de contrato se documenta en la descripción de la tool |
 
-## 7. Preguntas para el propietario
+## 7. Decisiones del propietario (2026-12-06)
 
-1. ¿Aprobás D-I (eliminar «`None` = último usado»)? Es un cambio de contrato de la tool del agente.
-2. ¿Un preset por grupo (`{grupo: preset}`) o uno global?
-3. ¿4c entra en este ciclo o se difiere hasta después de la Activación?
+1. **Sin preset no se construye (D-I): aprobado.** Primero se pidió conservar «`None` = último que
+   usó BodySlide» para no tener que elegir cada vez. Se descartó porque sin `-p` verificado el
+   veredicto es `EVIDENCE_INCOMPLETE` (`bodyslide_headless.py`, `evaluar_veredicto`) y la corrida
+   nunca se publica; además, un cambio manual en la GUI de BodySlide cambiaría las mallas sin que
+   Sky-Claw lo sepa. La comodidad se cubre con D-H (se elige una vez por grupo) y D-J2 (la primera
+   vez se sugiere el último preset de BodySlide, verificado).
+2. **Un preset por grupo (`{grupo: preset}`): aprobado.**
+3. **4c: después del PR de Activación.**
