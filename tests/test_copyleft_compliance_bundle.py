@@ -1533,11 +1533,15 @@ def test_lic07_fetch_sources_verifica_hashes_y_rechaza_url_no_https_o_hash_disti
     lock_path.write_text("\n".join(lock_lines), encoding="utf-8")
 
     class _FakeResp:
-        def __init__(self, payload: bytes) -> None:
+        def __init__(self, payload: bytes, final_url: str = "https://files.pythonhosted.org/ok.tar.gz") -> None:
             self._payload = payload
+            self._final_url = final_url
 
         def read(self) -> bytes:
             return self._payload
+
+        def geturl(self) -> str:
+            return self._final_url
 
         def __enter__(self) -> _FakeResp:
             return self
@@ -1545,32 +1549,34 @@ def test_lic07_fetch_sources_verifica_hashes_y_rechaza_url_no_https_o_hash_disti
         def __exit__(self, *_a: object) -> None:
             return None
 
-    modo = {"corromper": False, "http_inseguro": False}
+    modo = {"corromper": False, "http_inseguro": False, "redir_http": False}
 
-    def _fake_urlopen(url: str, timeout: int = 30) -> _FakeResp:
-        if url.endswith("/json"):
-            partes = url.rstrip("/").split("/")
-            nom, ver = partes[-3], partes[-2]
-            fn = f"{nom}-{ver}.tar.gz"
-            esquema = "http" if modo["http_inseguro"] else "https"
-            payload = {
-                "urls": [
-                    {
-                        "packagetype": "sdist",
-                        "filename": fn,
-                        "url": f"{esquema}://files.pythonhosted.org/packages/{fn}",
-                        "digests": {"sha256": hashes_lock[nom]},
-                    }
-                ]
-            }
-            return _FakeResp(json.dumps(payload).encode("utf-8"))
-        fn = url.rsplit("/", 1)[-1]
-        raw = tarballs[fn]
-        if modo["corromper"] and fn.startswith("py7zr-"):
-            raw = raw + b"CORRUPTED"
-        return _FakeResp(raw)
+    class _FakeOpener:
+        def open(self, url: str, timeout: int = 30) -> _FakeResp:
+            if url.endswith("/json"):
+                partes = url.rstrip("/").split("/")
+                nom, ver = partes[-3], partes[-2]
+                fn = f"{nom}-{ver}.tar.gz"
+                esquema = "http" if modo["http_inseguro"] else "https"
+                payload = {
+                    "urls": [
+                        {
+                            "packagetype": "sdist",
+                            "filename": fn,
+                            "url": f"{esquema}://files.pythonhosted.org/packages/{fn}",
+                            "digests": {"sha256": hashes_lock[nom]},
+                        }
+                    ]
+                }
+                return _FakeResp(json.dumps(payload).encode("utf-8"), final_url=url)
+            fn = url.rsplit("/", 1)[-1]
+            raw = tarballs[fn]
+            if modo["corromper"] and fn.startswith("py7zr-"):
+                raw = raw + b"CORRUPTED"
+            final = f"http://insecure.invalid/{fn}" if modo["redir_http"] else url
+            return _FakeResp(raw, final_url=final)
 
-    monkeypatch.setattr(emp.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(emp.urllib.request, "build_opener", lambda *_a, **_k: _FakeOpener())
 
     out_ok = tmp_path / "sdists_ok"
     res = emp.descargar_sdists_verificados(lockfile_path=lock_path, out_dir=out_ok)
@@ -1586,6 +1592,20 @@ def test_lic07_fetch_sources_verifica_hashes_y_rechaza_url_no_https_o_hash_disti
     modo["http_inseguro"] = True
     with pytest.raises(emp.EmpaquetadoCopyleftError, match="HTTPS"):
         emp.descargar_sdists_verificados(lockfile_path=lock_path, out_dir=tmp_path / "sdists_http")
+    modo["http_inseguro"] = False
+
+    # Redirección HTTPS -> HTTP también debe rechazarse (fail-closed)
+    modo["redir_http"] = True
+    with pytest.raises(emp.EmpaquetadoCopyleftError, match="HTTPS"):
+        emp.descargar_sdists_verificados(lockfile_path=lock_path, out_dir=tmp_path / "sdists_redir")
+    modo["redir_http"] = False
+
+    # _HttpsOnlyRedirectHandler rechaza directamente cualquier newurl no-HTTPS
+    handler = emp._HttpsOnlyRedirectHandler()
+    with pytest.raises(emp.EmpaquetadoCopyleftError, match="HTTPS"):
+        handler.redirect_request(
+            emp.urllib.request.Request("https://pypi.org/x"), None, 302, "Found", {}, "http://evil.invalid/x"
+        )
 
 
 def test_lic07_resolver_version_dinamica_acepta_app_version_y_bloquea_discrepancia_estatica() -> None:

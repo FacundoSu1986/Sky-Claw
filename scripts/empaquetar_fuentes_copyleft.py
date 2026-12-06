@@ -673,6 +673,35 @@ def _resolver_version_app_desde_pyproject(
     return "0.2.4"
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Rechaza cualquier redirección HTTP que salga del esquema HTTPS."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if not newurl.lower().startswith("https://"):
+            raise EmpaquetadoCopyleftError(f"Redirección rechazada por no ser HTTPS: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _leer_url_https(url: str, *, timeout: int) -> bytes:
+    """Descarga bytes estrictamente vía HTTPS, bloqueando esquemas no-HTTPS y redirecciones a HTTP."""
+    if not url.lower().startswith("https://"):
+        raise EmpaquetadoCopyleftError(f"URL rechazada por no ser HTTPS: {url}")
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+    with opener.open(url, timeout=timeout) as resp:
+        final_url = str(resp.geturl() or url)
+        if not final_url.lower().startswith("https://"):
+            raise EmpaquetadoCopyleftError(f"Redirección final rechazada por no ser HTTPS: {final_url}")
+        return bytes(resp.read())
+
+
 def descargar_sdists_verificados(
     *,
     lockfile_path: Path,
@@ -692,8 +721,9 @@ def descargar_sdists_verificados(
         allowed_hashes = lock[nombre]["hashes"]
         meta_url = f"https://pypi.org/pypi/{nombre}/{ver}/json"
         try:
-            with urllib.request.urlopen(meta_url, timeout=30) as resp:  # noqa: S310
-                payload = json.loads(resp.read().decode("utf-8"))
+            payload = json.loads(_leer_url_https(meta_url, timeout=30).decode("utf-8"))
+        except EmpaquetadoCopyleftError:
+            raise
         except Exception as exc:
             raise EmpaquetadoCopyleftError(f"No se pudo consultar metadata PyPI de {nombre}=={ver}: {exc}") from exc
 
@@ -718,12 +748,13 @@ def descargar_sdists_verificados(
                 f"Ningún sdist .tar.gz en PyPI coincide con los hashes autorizados de {nombre}=={ver}"
             )
         dl_url = str(candidato.get("url", "")).strip()
-        if not dl_url.startswith("https://"):
+        if not dl_url.lower().startswith("https://"):
             raise EmpaquetadoCopyleftError(f"URL de descarga rechazada por no ser HTTPS para {nombre}=={ver}: {dl_url}")
 
         try:
-            with urllib.request.urlopen(dl_url, timeout=60) as resp:  # noqa: S310
-                raw = resp.read()
+            raw = _leer_url_https(dl_url, timeout=60)
+        except EmpaquetadoCopyleftError:
+            raise
         except Exception as exc:
             raise EmpaquetadoCopyleftError(f"Fallo descargando sdist {nombre}=={ver}: {exc}") from exc
 

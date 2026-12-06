@@ -134,6 +134,17 @@ def test_release_conserva_receta_controlada_y_firma_cosign_pr_lic_07() -> None:
     assert build_job.get("if") != "${{ false }}"
     assert build_job["strategy"]["matrix"]["profile"] == ["base", "native-parallax"]
     steps = build_job["steps"]
+    autocrlf_idx = _indice_unico(
+        steps,
+        lambda step: "core.autocrlf false" in step.get("run", ""),
+        "de preservación LF antes de checkout en Windows",
+    )
+    checkout_idx = _indice_unico(
+        steps,
+        lambda step: step.get("uses", "").startswith("actions/checkout@"),
+        "de checkout en release.yml",
+    )
+    assert autocrlf_idx < checkout_idx
     signing_step = _indice_unico(steps, lambda step: step.get("name") == "Sign release artifacts", "de firma")
     sign_run = steps[signing_step]["run"]
     assert "cosign sign-blob $exePath" in sign_run
@@ -141,7 +152,9 @@ def test_release_conserva_receta_controlada_y_firma_cosign_pr_lic_07() -> None:
 
     publish_job = release["jobs"]["publish"]
     assert publish_job["needs"] == "build-profile"
-    assert "refs/tags/v" in str(publish_job["if"])
+    publish_if = str(publish_job["if"])
+    assert "github.event_name == 'push'" in publish_if
+    assert "refs/tags/v" in publish_if
     _indice_unico(
         publish_job["steps"],
         lambda step: step.get("name") == "Create GitHub Release",

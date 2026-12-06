@@ -380,6 +380,7 @@ def test_b15_ci_usa_locks_con_hashes_sin_ampliar_upload_artifact_y_release_perma
     assert "scripts/empaquetar_fuentes_copyleft.py fetch-sources" in rel_texto
     assert "scripts/empaquetar_fuentes_copyleft.py pack" in rel_texto
     assert release["jobs"]["build-profile"]["strategy"]["matrix"]["profile"] == ["base", "native-parallax"]
+    assert "github.event_name == 'push'" in str(release["jobs"]["publish"]["if"])
     assert "refs/tags/v" in str(release["jobs"]["publish"]["if"])
 
 
