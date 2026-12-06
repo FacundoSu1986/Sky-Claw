@@ -54,10 +54,17 @@ salida va a archivos —no a pipes heredables— y sólo se leen colas acotadas 
 stdout, stderr y `crash.log`, evitando que un descendiente deje colgado el
 vaciado de handles. Si el proceso falla, esa evidencia se adjunta al error.
 
-El workflow `release.yml` también contiene el mismo smoke inmediatamente después
-del build y antes de SBOM, firma Cosign y publicación. Su job conserva
-`if: ${{ false }}`: esto protege la futura receta sin reanudar releases ni
-cambiar el proceso de firma.
+El workflow `release.yml` (reactivado en `PR-LIC-07`, cerrando
+`RELEASE_PUBLICATION_HOLD`) ejecuta `scripts/build_controlado.py` para los
+perfiles `base` y `native-parallax` (entorno aislado con `--require-hashes`,
+PyInstaller `sky_claw.spec`, registro SHA-256, smoke test, inventario efectivo
+y reconciliación SBOM contra `licenses/third_party/manifest.json`), exige
+`technical_build_valid=True` y `legal_gate_passed=True`, empaqueta y verifica
+el zip acompañante de fuentes copyleft (`scripts/empaquetar_fuentes_copyleft.py`
+`fetch-sources` + `pack`), firma con `Cosign sign-blob` (keyless OIDC) tanto el
+ejecutable como el zip de fuentes, y publica el GitHub Release únicamente en
+tags `v*` (en `workflow_dispatch` corre como dry-run sin publicar release).
+`.github/workflows/ci.yml` mantiene suspendida la subida de `SkyClawApp.exe`.
 
 El alcance es deliberadamente acotado: no arranca la GUI, no verifica el cold
 boot en una máquina Windows limpia y no prueba MO2/USVFS, herramientas externas,
