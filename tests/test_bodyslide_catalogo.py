@@ -641,3 +641,22 @@ def test_un_sourcefile_invalido_de_un_outfit_ajeno_no_bloquea_al_grupo(instancia
     )
     instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("Mio",)), ("H", ("Otro",))))
     assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)
+
+
+def test_un_sourcefile_sin_carpeta_propia_del_set_falla_cerrado(instancia: Instancia) -> None:
+    """Sin ``<DataFolder>`` del set, ``GetInputFileName`` lee ``ShapeData/<SourceFile>`` (la raíz), que la
+    copia fija no lleva: las carpetas de las formas no la cubren (review CodeRabbit #1097)."""
+    extra = '<SourceFile>Body.nif</SourceFile><Shape DataFolder="CBBE">Body</Shape>'
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).carpetas_de_datos("G")
+    assert _codigo(exc) == "SOURCEFILE_INVALIDO"
+
+
+def test_un_sourcefile_vacio_sin_carpeta_propia_se_acepta(instancia: Instancia) -> None:
+    # Vacío equivale a no declararlo: no hay malla de entrada que leer de la raíz.
+    extra = '<SourceFile></SourceFile><Shape DataFolder="CBBE">Body</Shape>'
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)

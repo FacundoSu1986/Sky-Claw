@@ -158,6 +158,9 @@ class SliderSetDeclarado:
     #: ``<SourceFile>`` tal como lo declara el set (``None`` si no lo declara). Se valida al pedir las
     #: carpetas de un grupo que lo usa, no al cargar: upstream solo lee la entrada del set que construye.
     source_file: str | None = None
+    #: ``<DataFolder>`` del set (``<SetFolder>`` en v0), con ``/``; vacío si el set no declara la suya. Sin
+    #: ella ``GetInputFileName`` lee ``<SourceFile>`` de la raíz de ``ShapeData`` (review CodeRabbit #1097).
+    carpeta_propia: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,8 +287,15 @@ class Catalogo:
                     "DATAFOLDER_NO_DECLARADO",
                     f"el outfit {outfit.nombre!r} ({outfit.ruta_virtual}) no declara la carpeta de ShapeData que lee",
                 )
-            if outfit.source_file is not None:
+            if outfit.source_file:
                 _exigir_fuente_dentro_de_la_carpeta(outfit.source_file, outfit.ruta_virtual, outfit.nombre)
+                if not outfit.carpeta_propia:
+                    # Las carpetas de las formas no cubren la raíz de ShapeData, que la copia no lleva.
+                    raise CatalogoError(
+                        "SOURCEFILE_INVALIDO",
+                        f"{outfit.ruta_virtual}: el outfit {outfit.nombre!r} declara SourceFile sin DataFolder "
+                        "propia: BodySlide leería la malla de la raíz de ShapeData, fuera de la copia",
+                    )
             for carpeta in outfit.carpetas_de_datos:
                 carpetas.setdefault(carpeta.lower(), carpeta)
         return tuple(carpetas[clave] for clave in sorted(carpetas))
@@ -464,10 +474,15 @@ def _exigir_fuente_dentro_de_la_carpeta(fuente: str, ruta_virtual: str, nombre: 
         )
 
 
+def _carpeta_del_set(elemento: ET.Element, version: int, ruta_virtual: str, nombre: str) -> str:
+    """La carpeta propia del set (``<DataFolder>``, ``<SetFolder>`` en v0), validada; vacía si no la declara."""
+    del_set = _texto(elemento.find("DataFolder" if version >= 1 else "SetFolder"))
+    return _exigir_carpeta_de_datos(del_set, ruta_virtual, nombre) if del_set else ""
+
+
 def _carpetas_de_datos(elemento: ET.Element, version: int, ruta_virtual: str, nombre: str) -> tuple[str, ...]:
     """La carpeta del set y las de sus formas, como las resuelve ``SliderSet::LoadSliderSet``."""
-    del_set = _texto(elemento.find("DataFolder" if version >= 1 else "SetFolder"))
-    propia = _exigir_carpeta_de_datos(del_set, ruta_virtual, nombre) if del_set else ""
+    propia = _carpeta_del_set(elemento, version, ruta_virtual, nombre)
     carpetas: list[str] = []
     formas = elemento.findall("Shape" if version >= 1 else "BaseShapeName")
     for forma in formas:
@@ -521,6 +536,7 @@ def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSet
                     # su base (también la salida), así que sus mallas tampoco se derivan solo del set.
                     es_addon=elemento.tag == "SliderSetAddOn" or elemento.find("BaseProject") is not None,
                     carpetas_de_datos=_carpetas_de_datos(elemento, version, ganador.ruta_virtual, nombre),
+                    carpeta_propia=_carpeta_del_set(elemento, version, ganador.ruta_virtual, nombre),
                     source_file=None if (fuente := elemento.find("SourceFile")) is None else _texto(fuente),
                 )
             )
