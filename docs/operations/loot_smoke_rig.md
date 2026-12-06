@@ -34,8 +34,8 @@ Desde PR-B, LOOT **no** descarga nada: `updateMasterlist = false` y el daemon pr
 2. LOOT **standalone oficial** 0.29.x instalado fuera de MO2. El LOOT interno de MO2 se rechaza (guard F8).
 3. Bridge de Sky-Claw instalado (`--mode install-vfs-bridge`) y MO2 abierto.
 4. Respaldos, antes de cada escenario:
-   - copiar `profiles/<perfil>/plugins.txt` y `loadorder.txt`;
-   - anotar el SHA-256 de ambos;
+   - copiar `profiles/<perfil>/plugins.txt`, `loadorder.txt` y `modlist.txt`;
+   - anotar el SHA-256 de los archivos respaldados;
    - anotar el estado de `.skyclaw_backups/journal.db`.
 5. Data root de LOOT de Sky-Claw: `%USERPROFILE%\.sky_claw\state\loot\<instancia>\<perfil>`.
    Anotar si existe antes de R0.
@@ -56,6 +56,14 @@ Desde PR-B, LOOT **no** descarga nada: `updateMasterlist = false` y el daemon pr
   «desordenado» **desde la UI de MO2** (o abrir MO2 una vez y tomar esa salida como baseline).
 - **R6 (F-05):** mover el `.esp` con **MO2 cerrado**; con MO2 abierto el mapping USVFS lo sigue
   sirviendo y el escenario no se reproduce.
+- **R7 (H-06, `r0_loot_2`):** la atestación VFS (`vfs_attestation.py` + `brokered_loot.py`)
+  protege el **perfil de la sesión** entre `prepare_vfs_attestation` y `sort_load_order`: hashea
+  `profile`, `plugins.txt` semántico, `modlist.txt`/`loadorder.txt`/`settings.ini`/`settings.txt`
+  en crudo y el archivo canario visible en el Data virtual USVFS. El bridge de MO2
+  (`skyclaw_bridge/runtime.py`) **no** consulta `organizer.profileName()` en la UI de MO2
+  (cambiar el selector visual de perfil en MO2 solo dispara el rechazo si ese otro perfil cambia
+  o no proyecta el canario en USVFS). Extender `plugin_bundle/` queda fuera de alcance para no
+  invalidar `bundle_digest` ni forzar reinstalación del bridge.
 - **R5:** exige una sesión de Windows **con permisos de administrador** y una regla de firewall
   saliente acotada a `SkyClawApp.exe` y `LOOT.exe`, creada y borrada por el operador (si la tool
   del agente corre desde un arnés Python, bloquear también el `python.exe` **base** del sistema,
@@ -106,7 +114,7 @@ Por cada corrida, registrar:
 | R4 | Fallo deliberado de sort (regla cíclica en el userlist del data root) | `fail`: `process_error` con `loot_log.fatales` citando `Failed to sort plugins`, o `timeout` con esa línea en `outcome_detail` | Archivos restaurados byte a byte; journal `ROLLED_BACK`. Anotar cuál de las dos salidas ocurrió |
 | R5 | Sin red: sesión elevada con regla de firewall acotada a `SkyClawApp.exe`/`LOOT.exe` (creada y verificada con control negativo por el operador; borrada al cerrar). (a) tras R0 (con caché); (b) con el data root borrado (sin caché) | (a) éxito con `masterlist.acciones` = `vigente` o `copia_anterior` (+ aviso), sin modal ni timeout. (b) `failure_reason = precondition_failed` («Masterlist de LOOT no disponible»), LOOT no se lanzó | (a) journal `COMMITTED`. (b) SHA-256 idénticos a la preparación; no hay `LOOTDebugLog.txt` nuevo; regla de firewall eliminada al cierre |
 | R6 | Un mod habilitado cuyo plugin **no** se proyecta en el Data virtual (por ejemplo, el `.esp` movido fuera de la carpeta del mod) | `failure_reason = precondition_failed`, con el nombre del plugin en `message`; **LOOT no se lanzó** (no hay `LOOTDebugLog.txt` nuevo) | SHA-256 idénticos a la preparación. Si se llegara a lanzar: `active_plugins_changed` y archivos restaurados |
-| R7 | Cambiar el perfil activo de MO2 entre la aprobación y el sort | Rechazo de la atestación VFS (perfil distinto), sin lanzar LOOT | SHA-256 idénticos |
+| R7 | Mutar el perfil **de la sesión** entre la aprobación (`prepare_vfs_attestation`) y el sort (p. ej. editar `loadorder.txt` o `modlist.txt`, o cambiar el estado semántico de `plugins.txt` activando/desactivando un plugin no-primario con `*` — comentarios, líneas en blanco, BOM y fin de línea en `plugins.txt` no alteran su hash semántico) y anotar el SHA-256 **post-mutación** antes de invocar el sort | Rechazo de la atestación VFS con diagnóstico por sección (`fingerprint del perfil cambió después del preview: <sección>`), sin lanzar LOOT (`LOOTDebugLog.txt` sin cambios) | SHA-256 idénticos a la línea base **post-mutación** (el rollback restaura el snapshot tomado al iniciar `sort_load_order`); journal `ROLLED_BACK`; restaurar los archivos originales de la preparación desde los respaldos del paso 4 como limpieza del operador. Límite declarado (H-06): el guard cubre el perfil de la sesión y el canario USVFS, no el selector visual de perfil activo en la UI de MO2 |
 | R8 | Cerrar MO2 a mitad de un sort largo | `failure_reason = timeout` o de protocolo, `rollback_vetoed = true`, `snapshots` no vacío | Archivos **sin** restaurar (el veto es intencional), journal `PENDING`, instancia en cuarentena. Recuperación con [`recovery.md`](recovery.md) y restauración manual desde los `snapshots` informados |
 | H-05 (×3) | Diagnóstico de drift post-arranque: anotar SHA-256 de `modlist.txt`, `loadorder.txt`, `settings.ini` y `settings.txt` → cerrar MO2 → reabrir MO2 → correr probe `health` de solo lectura (sin lock de rollback) y `run_loot_sort` inmediato por la tool del agente (verifica también H-03 `masterlist`), repetir 3 veces | Si falla la atestación VFS, el error nombra la sección exacta (`fingerprint del perfil cambió después del preview: <sección>`) sin contenido de archivos; si pasa, registrar `masterlist` en el JSON del agente | Comparar SHA-256 pre/post del probe `health` (sin rollback) y del sort para los 4 archivos raw; conservar copia de la sección nombrada si difiere (formato vs. contenido real) para decidir PR-2 |
 
