@@ -1,0 +1,184 @@
+{
+  "caso": "C6b",
+  "veredicto": "PASS",
+  "runs": [
+    {
+      "cancelado": true,
+      "motivo": "task.cancel() a los 3.0s",
+      "duracion_s": 3.1,
+      "procesos_vistos": [
+        "ModOrganizer.exe",
+        "SkyClawApp.exe"
+      ],
+      "huerfanos_nuevos": [],
+      "conexiones_externas": [],
+      "limpieza_shims": {
+        "dirs": [
+          "skyclaw-synthesis-shims-ajc9pxjb"
+        ],
+        "borrados": [
+          {
+            "dir": "skyclaw-synthesis-shims-ajc9pxjb",
+            "bytes": 582829,
+            "quedo": false
+          }
+        ],
+        "errores": [],
+        "winerror32": []
+      },
+      "shims_despues": [
+        "skyclaw-synthesis-shims-ajc9pxjb"
+      ],
+      "tx": [
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "pending",
+          "committed_at": null,
+          "rolled_back_at": null
+        }
+      ],
+      "raiz_administrada": {
+        "ruta": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output",
+        "existe": true,
+        "archivos": [
+          "Synthesis.esp"
+        ],
+        "en_overwrite": []
+      },
+      "overwrite_arbol": {}
+    },
+    {
+      "cancelado": true,
+      "motivo": "task.cancel() a los 5.0s",
+      "duracion_s": 5.2,
+      "procesos_vistos": [
+        "ModOrganizer.exe",
+        "SkyClawApp.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "dotnet.exe"
+      ],
+      "huerfanos_nuevos": [],
+      "conexiones_externas": [],
+      "limpieza_shims": {
+        "dirs": [
+          "skyclaw-synthesis-shims-tohth_mh"
+        ],
+        "borrados": [
+          {
+            "dir": "skyclaw-synthesis-shims-tohth_mh",
+            "bytes": 582829,
+            "quedo": false
+          }
+        ],
+        "errores": [],
+        "winerror32": []
+      },
+      "shims_despues": [
+        "skyclaw-synthesis-shims-tohth_mh"
+      ],
+      "tx": [
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "pending",
+          "committed_at": null,
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "pending",
+          "committed_at": null,
+          "rolled_back_at": null
+        }
+      ],
+      "raiz_administrada": {
+        "ruta": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output",
+        "existe": true,
+        "archivos": [
+          "Synthesis.esp"
+        ],
+        "en_overwrite": []
+      },
+      "overwrite_arbol": {}
+    },
+    {
+      "cancelado": true,
+      "motivo": "task.cancel() a los 8.0s",
+      "duracion_s": 8.2,
+      "procesos_vistos": [
+        "ModOrganizer.exe",
+        "SkyClawApp.exe",
+        "SkyClawSynthesisShim.exe",
+        "Synthesis.Bethesda.CLI.exe",
+        "TofuPatcher.exe",
+        "dotnet.exe"
+      ],
+      "huerfanos_nuevos": [],
+      "conexiones_externas": [],
+      "limpieza_shims": {
+        "dirs": [
+          "skyclaw-synthesis-shims-2_de3kt_"
+        ],
+        "borrados": [
+          {
+            "dir": "skyclaw-synthesis-shims-2_de3kt_",
+            "bytes": 582829,
+            "quedo": false
+          }
+        ],
+        "errores": [],
+        "winerror32": []
+      },
+      "shims_despues": [
+        "skyclaw-synthesis-shims-2_de3kt_"
+      ],
+      "tx": [
+        {
+          "id": 3,
+          "description": "synthesis_pipeline",
+          "status": "pending",
+          "committed_at": null,
+          "rolled_back_at": null
+        },
+        {
+          "id": 2,
+          "description": "synthesis_pipeline",
+          "status": "pending",
+          "committed_at": null,
+          "rolled_back_at": null
+        },
+        {
+          "id": 1,
+          "description": "synthesis_pipeline",
+          "status": "pending",
+          "committed_at": null,
+          "rolled_back_at": null
+        }
+      ],
+      "raiz_administrada": {
+        "ruta": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output",
+        "existe": true,
+        "archivos": [
+          "Synthesis.esp"
+        ],
+        "en_overwrite": []
+      },
+      "overwrite_arbol": {}
+    }
+  ],
+  "post_cierre": {
+    "descriptor_existe": false,
+    "procesos": {
+      "21200": {
+        "pid": 21200,
+        "ppid": 5060,
+        "nombre": "ModOrganizer.exe",
+        "exe": "<RIG>\\mo2\\ModOrganizer.exe",
+        "create_time": 1796505981.2593236
+      }
+    },
+    "huerfanos": []
+  }
+}
