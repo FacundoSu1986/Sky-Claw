@@ -161,10 +161,12 @@ def exigir_transicion_permitida(
     Raises:
         GrassCacheHelperSinCacheError: con el nombre del mod y el motivo en español.
     """
+    antes = list(antes)  # se recorre dos veces (estado anterior y mensaje de cada rechazo)
     habilitados_antes = mods_habilitados(antes)
     nuevos = [nombre for clave, nombre in mods_habilitados(despues).items() if clave not in habilitados_antes]
     for nombre in nuevos:
-        exigir_registro_permitido(nombre=nombre, mods_dir=mods_dir, perfil=perfil)
+        # `nuevos` no estaban habilitados en `antes`: el mensaje dirá «queda inactivo».
+        exigir_registro_permitido(nombre=nombre, mods_dir=mods_dir, perfil=perfil, lineas_actuales=antes)
 
 
 def exigir_registro_permitido(
@@ -172,7 +174,7 @@ def exigir_registro_permitido(
     nombre: str,
     mods_dir: pathlib.Path,
     perfil: str,
-    lineas_actuales: Iterable[str] = (),
+    lineas_actuales: Iterable[str],
 ) -> None:
     """Rechaza REGISTRAR ``nombre`` como habilitado si su carpeta trae GCH (o no se puede mirar).
 

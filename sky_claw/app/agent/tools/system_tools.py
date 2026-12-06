@@ -379,9 +379,11 @@ async def _instalar_con_contrato(
                     result,
                     exc,
                     motivo=(
-                        f"'{result.mod_name}' ya estaba habilitado y esta instalación le puso Grass Cache "
-                        f"Helper NG. ATENCIÓN: no pude deshabilitarlo ({exc_toggle}); GCH sigue ACTIVO sin "
-                        "caché y Skyrim queda sin pasto: deshabilitalo en MO2."
+                        # La advertencia va ANTES de los datos variables: el límite de largo
+                        # puede cortar el final, nunca el aviso (review #1109).
+                        "ATENCIÓN: Grass Cache Helper NG sigue ACTIVO sin caché y Skyrim queda sin "
+                        f"pasto: deshabilitá '{result.mod_name}' en MO2. Esta instalación le puso GCH a "
+                        f"una entrada ya habilitada y no pude deshabilitarla ({exc_toggle})."
                     ),
                 )
             return _respuesta_registro_fallido(

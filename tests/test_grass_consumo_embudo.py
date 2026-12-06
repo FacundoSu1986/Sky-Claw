@@ -348,6 +348,25 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
 
 
+async def test_si_no_puede_deshabilitar_el_aviso_de_gch_activo_sobrevive_a_un_error_largo(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1109: el aviso va antes del texto variable; un error enorme no lo corta."""
+    mo2, modlist = _mo2(tmp_path, "# Managed by Mod Organizer\n+GCH desde archivo\n")
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
+    monkeypatch.setattr(mo2, "toggle_mod_in_modlist", AsyncMock(side_effect=OSError("x" * 2000)))
+
+    crudo = await system_tools.install_mod_from_archive(
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+    )
+
+    salida = json.loads(crudo)
+    assert salida["success"] is False
+    assert "sigue ACTIVO" in salida["message"]
+    assert all("sigue ACTIVO" in e for e in salida["errors"])
+
+
 class _FomodQueNoTocaLaDll:
     """Instala un archivo cualquiera en una carpeta que YA traía GCH (no copia la DLL)."""
 
