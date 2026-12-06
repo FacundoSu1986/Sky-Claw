@@ -340,11 +340,38 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     assert salida["success"] is False
     assert "pasto" in salida["message"]
     assert "deshabilité" in salida["message"]
-    # El mensaje describe el estado FINAL: no puede decir a la vez «sigue habilitado».
+    # El mensaje y ``errors`` describen el estado FINAL: no pueden decir «sigue habilitado».
     assert "sigue habilitado" not in salida["message"]
+    assert not any("sigue habilitado" in e for e in salida["errors"])
     assert "-GCH desde archivo" in _lineas(modlist)
     assert "+GCH desde archivo" not in _lineas(modlist)
     assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
+
+
+class _FomodQueNoTocaLaDll:
+    """Instala un archivo cualquiera en una carpeta que YA traía GCH (no copia la DLL)."""
+
+    async def install(self, *, archive_path: Any, mo2_mods_dir: pathlib.Path, selections: Any) -> InstallResult:
+        (mo2_mods_dir / NOMBRE_GCH / "leeme.txt").write_text("x", encoding="utf-8")
+        return InstallResult(mod_name=NOMBRE_GCH, files_copied=["leeme.txt"], installed=True)
+
+
+async def test_install_que_no_copio_la_dll_no_apaga_un_gch_que_ya_estaba_activo(tmp_path: pathlib.Path) -> None:
+    """Review #1109: GCH ya estaba habilitado ANTES; esta instalación no lo activó, así que no lo apaga."""
+    mo2, modlist = _mo2(tmp_path, _modlist_inicial("habilitado"))
+    _mod_con_gch(mo2)
+    antes = modlist.read_bytes()
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
+
+    crudo = await system_tools.install_mod_from_archive(
+        mo2, _FomodQueNoTocaLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+    )
+
+    salida = json.loads(crudo)
+    assert salida["success"] is False
+    assert "sigue habilitado" in salida["message"]
+    assert modlist.read_bytes() == antes
 
 
 class _FomodQueInstalaIlegible:

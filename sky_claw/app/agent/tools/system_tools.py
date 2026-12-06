@@ -19,7 +19,7 @@ from typing import Any
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
-from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError
+from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
@@ -226,6 +226,12 @@ async def preview_mod_installer(fomod_installer: Any, archive_path: str) -> str:
     )
 
 
+def _copio_la_dll_de_gch(files_copied: Any) -> bool:
+    """``True`` si la instalación copió ``SKSE/Plugins/GrassCacheHelperNG.dll`` (sin distinguir mayúsculas)."""
+    buscado = "/".join(GCH_DLL_REL).lower()
+    return any(str(f).replace("\\", "/").lower().lstrip("/") == buscado for f in files_copied or ())
+
+
 def _respuesta_registro_fallido(result: Any, exc: BaseException, *, motivo: str = "") -> str:
     """Fallo parcial: los archivos quedaron en mods/ pero el registro en modlist falló.
 
@@ -233,7 +239,7 @@ def _respuesta_registro_fallido(result: Any, exc: BaseException, *, motivo: str 
     reemplaza el texto de la excepción cuando el handler actuó sobre la entrada del perfil, así
     el mensaje describe el estado FINAL y no el del rechazo (review #1109).
     """
-    error_modlist = sanitize_for_prompt(f"modlist: {exc}", max_length=256)
+    error_modlist = sanitize_for_prompt(f"modlist: {motivo or exc}", max_length=512)
     return json.dumps(
         {
             "success": False,
@@ -355,7 +361,9 @@ async def _instalar_con_contrato(
         except GrassCacheHelperSinCacheError as exc:
             # Solo se actúa si se CONFIRMÓ que la carpeta trae GCH: una carpeta que no se pudo
             # inspeccionar no se deshabilita a ciegas (se reporta el rechazo tal cual).
-            if not (exc.ya_habilitado and exc.es_gch):
+            # Y solo si fue ESTA instalación la que copió la DLL: un GCH que ya estaba activo
+            # antes no se apaga (el guard no desactiva nada por su cuenta).
+            if not (exc.ya_habilitado and exc.es_gch and _copio_la_dll_de_gch(result.files_copied)):
                 return _respuesta_registro_fallido(result, exc)
             # La entrada ya estaba habilitada: ESTA instalación fue la que puso GCH en una
             # carpeta que MO2 monta, así que el rechazo solo no alcanza (GCH quedaría activo sin
