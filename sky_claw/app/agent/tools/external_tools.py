@@ -141,10 +141,11 @@ def _marcar_grass_cache_helper(mods: list[Any]) -> list[bool]:
     return marcas
 
 
-def _advertencias_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> list[str]:
-    """Avisa si Grass Cache Helper NG YA está habilitado en el perfil sin caché de pasto visible.
+def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[frozenset[str] | None, list[str]]:
+    """Mods con Grass Cache Helper NG habilitados en el perfil (claves ``lower()``) y advertencias.
 
-    Solo lectura: no lo deshabilita (decidirlo es del operador). Cubre los perfiles que
+    ``None`` si el perfil no se pudo leer. Avisa si GCH YA está habilitado sin caché de pasto
+    visible. Solo lectura: no lo deshabilita (decidirlo es del operador). Cubre los perfiles que
     quedaron así antes del guard del embudo, cuando ``setup_tools`` activaba GCH en AE.
     """
     from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
@@ -153,23 +154,33 @@ def _advertencias_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> l
     data_root = getattr(mo2, "data_root", None)
     mods_dir = getattr(mo2, "mods_dir", None)
     if not profile or not isinstance(data_root, pathlib.Path) or not isinstance(mods_dir, pathlib.Path):
-        return []
+        return None, []
     modlist = data_root / "profiles" / profile / "modlist.txt"
     try:
         con_gch = mods_habilitados_con_gch(modlist.read_text(encoding="utf-8-sig").splitlines(), mods_dir)
     except FileNotFoundError:
-        return []
+        return frozenset(), []
     except (OSError, UnicodeError) as exc:
-        return [f"No pude verificar si Grass Cache Helper NG está habilitado sin caché en '{profile}': {exc}"]
+        return None, [f"No pude verificar si Grass Cache Helper NG está habilitado sin caché en '{profile}': {exc}"]
+    habilitados = frozenset(nombre.lower() for nombre in con_gch)
     if not con_gch or hay_cache_de_pasto_visible(
         modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
     ):
-        return []
-    return [
+        return habilitados, []
+    return habilitados, [
         f"Grass Cache Helper NG está habilitado en el perfil '{profile}' ({', '.join(con_gch)}) y no hay "
         "caché de pasto (*.cgid) visible: Skyrim va a quedar sin pasto. Deshabilitalo en MO2 hasta "
         "generar la caché."
     ]
+
+
+def _estado_de_gch_instalado(gch_instalados: list[str], habilitados: frozenset[str] | None) -> str:
+    """Estado REAL de los GCH que instaló esta corrida: nunca «inactivo» si el perfil ya lo tenía."""
+    if habilitados is None:
+        return "no_verificado"
+    if any(nombre.lower() in habilitados for nombre in gch_instalados):
+        return "habilitado_previamente"
+    return "instalado_inactivo"
 
 
 async def _instalar_synthesis(
@@ -426,14 +437,18 @@ async def setup_tools(
                     gch_inactivos = [m.mod_name for m, es in zip(mods, marcas_gch, strict=True) if es]
                     activables = [m for m, es in zip(mods, marcas_gch, strict=True) if not es]
                     activacion_campos = await _activar_en_modlist(activables, mo2, profile, "NGIO")
-                    advertencias = await asyncio.to_thread(_advertencias_de_consumo_de_pasto, mo2, profile)
+                    gch_habilitados, advertencias = await asyncio.to_thread(_estado_de_consumo_de_pasto, mo2, profile)
                     results["ngio"] = {
                         "status": ("already_installed" if all(m.already_existed for m in mods) else "installed"),
                         "edition": edition.value,
                         "mods": [m.mod_name for m in mods],
                         "mod_dirs": [str(m.mod_dir) for m in mods],
                         "versions": {m.mod_name: m.version for m in mods},
-                        **({"gch": "instalado_inactivo", "gch_mods": gch_inactivos} if gch_inactivos else {}),
+                        **(
+                            {"gch": _estado_de_gch_instalado(gch_inactivos, gch_habilitados), "gch_mods": gch_inactivos}
+                            if gch_inactivos
+                            else {}
+                        ),
                         **({"advertencias": advertencias} if advertencias else {}),
                         **activacion_campos,
                     }

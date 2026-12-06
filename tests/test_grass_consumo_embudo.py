@@ -417,12 +417,17 @@ async def test_setup_tools_advierte_gch_activo_sin_cache_visible(
     assert NOMBRE_GCH in advertencias[0]
     assert "pasto" in advertencias[0]
     assert f"+{NOMBRE_GCH}" in _lineas(modlist)
+    # El estado informado es el REAL del perfil: ya estaba habilitado, no «inactivo».
+    assert entrada["gch"] == "habilitado_previamente"
 
 
 async def test_setup_tools_no_advierte_si_hay_cache_visible(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    mo2, _ = _mo2(tmp_path, f"+{NOMBRE_GCH}\n")
+    """Con caché visible no hay advertencia, y el resultado igual dice que GCH sigue habilitado
+    (sin advertencia, un «instalado_inactivo» acá sería una contradicción invisible)."""
+    # Otra grafía en el modlist: MO2 monta la misma carpeta (identidad sin mayúsculas).
+    mo2, _ = _mo2(tmp_path, f"+{NOMBRE_GCH.lower()}\n")
     cache = mo2.data_root / "overwrite" / "Grass"
     cache.mkdir(parents=True)
     (cache / "Tamriel.cgid").write_bytes(b"cache")
@@ -430,6 +435,7 @@ async def test_setup_tools_no_advierte_si_hay_cache_visible(
     entrada = await _setup_tools_ngio(mo2, tmp_path, monkeypatch, _resultados_ae(mo2))
 
     assert entrada.get("advertencias", []) == []
+    assert entrada["gch"] == "habilitado_previamente"
 
 
 # ── Anclas por enumeración ───────────────────────────────────────────────────────

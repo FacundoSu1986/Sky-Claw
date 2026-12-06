@@ -156,7 +156,7 @@ _ITEMS = frozenset(
         "Guía al operador del modo asistido de la etapa 9 (#997)",
         # PR-A del plan de Grass Cache: el embudo del modlist rechaza habilitar Grass Cache Helper NG sin
         # caché (deja Skyrim sin pasto y sin error). El resto del plan (PR B–N) queda declarado en la fila.
-        "Grass Cache Helper NG activado sin caché (PR-A grass cache)",
+        "Grass Cache Helper NG: nuevas activaciones sin caché bloqueadas (PR-A grass cache)",
     }
 )
 
