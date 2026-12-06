@@ -72,7 +72,15 @@ class ModDeSalidaAjenoError(ModDeSalidaError):
 
 
 class ConflictoEntreGruposError(ModDeSalidaError):
-    """``CONFLICT_BETWEEN_GROUPS``: el grupo produce un archivo que pertenece a otro grupo."""
+    """``CONFLICT_BETWEEN_GROUPS``: el grupo produce un archivo que pertenece a otro grupo.
+
+    ``choques`` lleva cada ``(ruta producida, grupo dueño)`` para que quien tiene el catálogo
+    nombre los outfits que chocan (PR 3c): este módulo no conoce outfits.
+    """
+
+    def __init__(self, mensaje: str, choques: tuple[tuple[str, str], ...] = ()) -> None:
+        super().__init__(mensaje)
+        self.choques = choques
 
 
 class PublicacionNoVerificadaError(ModDeSalidaError):
@@ -411,10 +419,11 @@ def _exigir_sin_conflictos(manifiesto: ManifiestoDePropiedad, grupo: str, rutas:
     ajenas = {
         ruta.casefold(): (otro, ruta) for otro, g in manifiesto.grupos.items() if otro != grupo for ruta in g.archivos
     }
-    choques = [f"'{r}' ya es del grupo '{ajenas[r.casefold()][0]}'" for r in rutas if r.casefold() in ajenas]
+    choques = tuple((r, ajenas[r.casefold()][0]) for r in rutas if r.casefold() in ajenas)
     if choques:
+        detalle = "; ".join(f"'{ruta}' ya es del grupo '{otro}'" for ruta, otro in choques[:10])
         raise ConflictoEntreGruposError(
-            f"el grupo '{grupo}' produce archivos de otro grupo (se resuelve en PR 3): " + "; ".join(choques[:10])
+            f"el grupo '{grupo}' produce archivos de otro grupo (elegir ganador llega en PR 4): {detalle}", choques
         )
 
 
