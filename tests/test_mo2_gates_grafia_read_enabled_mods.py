@@ -568,6 +568,8 @@ def test_validador_de_etapas_previas_degrada_a_no_enumerable_ante_ambiguedad(ins
 #: como objeto a ``asyncio.to_thread`` (dos sitios) en vez de invocarla.
 CENSO_DE_LECTORES = {
     "sky_claw/local/assets/asset_scanner.py": 1,
+    # PR-C telemetría masterlist: enumera capas MO2 (overwrite > mods > Data) para verificar CRC32 de plugins sucios.
+    "sky_claw/local/loot/masterlist_telemetry.py": 1,
     "sky_claw/local/mo2/brokered_dyndolod.py": 2,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
@@ -587,6 +589,8 @@ CENSO_DE_LECTORES = {
 #: (reciben la tupla sin llamar al lector). Un consumidor nuevo rompe el ancla.
 CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/assets/asset_scanner.py": "enumera_capas",
+    # PR-C telemetría masterlist: enumera capas (overwrite, mods habilitados, Data) para ubicar el .esp/.esm ganador.
+    "sky_claw/local/loot/masterlist_telemetry.py": "enumera_capas",
     "sky_claw/local/mo2/brokered_dyndolod.py": "resuelve_indice",
     "sky_claw/local/mo2/ganadores.py": "exige_unico",
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",

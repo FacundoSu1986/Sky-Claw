@@ -28,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+import urllib.request
 import zipfile
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -645,12 +646,139 @@ def _verificar_sdist_pkg_info(sdist_path: Path, *, expected_name: str, expected_
         raise EmpaquetadoCopyleftError(f"sdist {sdist_path.name} carece de PKG-INFO de nivel superior")
 
 
-def _resolver_version_app_desde_pyproject(pyproject_bytes: bytes) -> str:
+def _resolver_version_app_desde_pyproject(
+    pyproject_bytes: bytes,
+    *,
+    app_version: str | None = None,
+) -> str:
     data = tomllib.loads(pyproject_bytes.decode("utf-8"))
     proj = data.get("project", {})
-    if isinstance(proj, Mapping) and isinstance(proj.get("version"), str) and proj["version"].strip():
-        return str(proj["version"]).strip()
+    version_estatica = (
+        str(proj["version"]).strip()
+        if isinstance(proj, Mapping) and isinstance(proj.get("version"), str) and proj["version"].strip()
+        else None
+    )
+    if version_estatica is not None:
+        if app_version is not None and app_version.strip() != version_estatica:
+            raise EmpaquetadoCopyleftError(
+                f"app_version override ({app_version!r}) discrepa de la versión real del commit ({version_estatica!r})"
+            )
+        return version_estatica
+
+    if app_version is not None:
+        limpia = app_version.strip()
+        if not limpia or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", limpia) or ".." in limpia:
+            raise EmpaquetadoCopyleftError(f"app_version inválido: {app_version!r}")
+        return limpia
     return "0.2.4"
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Rechaza cualquier redirección HTTP que salga del esquema HTTPS."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if not newurl.lower().startswith("https://"):
+            raise EmpaquetadoCopyleftError(f"Redirección rechazada por no ser HTTPS: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _leer_url_https(url: str, *, timeout: int) -> bytes:
+    """Descarga bytes estrictamente vía HTTPS, bloqueando esquemas no-HTTPS y redirecciones a HTTP."""
+    if not url.lower().startswith("https://"):
+        raise EmpaquetadoCopyleftError(f"URL rechazada por no ser HTTPS: {url}")
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+    with opener.open(url, timeout=timeout) as resp:
+        final_url = str(resp.geturl() or url)
+        if not final_url.lower().startswith("https://"):
+            raise EmpaquetadoCopyleftError(f"Redirección final rechazada por no ser HTTPS: {final_url}")
+        return bytes(resp.read())
+
+
+def descargar_sdists_verificados(
+    *,
+    lockfile_path: Path,
+    out_dir: Path,
+) -> dict[str, Path]:
+    """Descarga los 9 sdists ``.tar.gz`` copyleft desde PyPI verificando HTTPS, SHA-256 del lockfile y ``PKG-INFO``."""
+    if not lockfile_path.is_file():
+        raise EmpaquetadoCopyleftError(f"Lockfile inexistente: {lockfile_path}")
+    lock = parsear_lockfile_texto(lockfile_path.read_text(encoding="utf-8"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    descargados: dict[str, Path] = {}
+
+    for nombre, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items()):
+        ver = meta["version"]
+        if nombre not in lock:
+            raise EmpaquetadoCopyleftError(f"Componente copyleft '{nombre}' ausente en {lockfile_path.name}")
+        allowed_hashes = lock[nombre]["hashes"]
+        meta_url = f"https://pypi.org/pypi/{nombre}/{ver}/json"
+        try:
+            payload = json.loads(_leer_url_https(meta_url, timeout=30).decode("utf-8"))
+        except EmpaquetadoCopyleftError:
+            raise
+        except Exception as exc:
+            raise EmpaquetadoCopyleftError(f"No se pudo consultar metadata PyPI de {nombre}=={ver}: {exc}") from exc
+
+        urls = payload.get("urls") if isinstance(payload, Mapping) else None
+        if not isinstance(urls, list):
+            raise EmpaquetadoCopyleftError(f"Metadata PyPI inválida para {nombre}=={ver}")
+
+        candidato = next(
+            (
+                u
+                for u in urls
+                if isinstance(u, Mapping)
+                and u.get("packagetype") == "sdist"
+                and str(u.get("filename", "")).endswith(".tar.gz")
+                and isinstance(u.get("digests"), Mapping)
+                and str(u["digests"].get("sha256", "")).lower() in allowed_hashes
+            ),
+            None,
+        )
+        if candidato is None:
+            raise EmpaquetadoCopyleftError(
+                f"Ningún sdist .tar.gz en PyPI coincide con los hashes autorizados de {nombre}=={ver}"
+            )
+        dl_url = str(candidato.get("url", "")).strip()
+        if not dl_url.lower().startswith("https://"):
+            raise EmpaquetadoCopyleftError(f"URL de descarga rechazada por no ser HTTPS para {nombre}=={ver}: {dl_url}")
+
+        try:
+            raw = _leer_url_https(dl_url, timeout=60)
+        except EmpaquetadoCopyleftError:
+            raise
+        except Exception as exc:
+            raise EmpaquetadoCopyleftError(f"Fallo descargando sdist {nombre}=={ver}: {exc}") from exc
+
+        sha_real = hashlib.sha256(raw).hexdigest()
+        if sha_real not in allowed_hashes:
+            raise EmpaquetadoCopyleftError(
+                f"Hash SHA-256 descargado de {nombre}=={ver} ({sha_real[:12]}) no coincide con {lockfile_path.name}"
+            )
+
+        dest = out_dir / f"{nombre}-{ver}.tar.gz"
+        tmp_dest = out_dir / f".tmp-{nombre}-{ver}.tar.gz"
+        try:
+            tmp_dest.write_bytes(raw)
+            err_tar = validar_archivo_comprimido_seguro(tmp_dest)
+            if err_tar:
+                raise EmpaquetadoCopyleftError(f"sdist descargado inseguro ({dest.name}): {err_tar}")
+            _verificar_sdist_pkg_info(tmp_dest, expected_name=nombre, expected_version=ver)
+            tmp_dest.replace(dest)
+        except Exception:
+            tmp_dest.unlink(missing_ok=True)
+            raise
+        descargados[nombre] = dest
+
+    return descargados
 
 
 def _verificar_git_commit_y_tree(repo_root: Path, *, commit_sha: str, tree_sha: str) -> None:
@@ -772,12 +900,7 @@ def empaquetar_paquete_cumplimiento(
                 raise EmpaquetadoCopyleftError("Censo copyleft falló: " + "; ".join(censo["errores"]))
 
             lock_rt = parsear_lockfile_texto(lock_rt_bytes.decode("utf-8"))
-            version_real = _resolver_version_app_desde_pyproject(azf.read("pyproject.toml"))
-            if app_version is not None and app_version.strip() != version_real:
-                raise EmpaquetadoCopyleftError(
-                    f"app_version override ({app_version!r}) discrepa de la versión real del commit ({version_real!r})"
-                )
-            version_app = version_real
+            version_app = _resolver_version_app_desde_pyproject(azf.read("pyproject.toml"), app_version=app_version)
 
             # Copiar guía, script standalone y textos legales PR-LIC-01 desde el mismo snapshot inmutable
             (staging / "REBUILD_WITH_MODIFIED_LGPL.md").write_bytes(
@@ -965,6 +1088,16 @@ def _construir_parser() -> argparse.ArgumentParser:
     p_pack.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     p_pack.add_argument("--app-version", type=str, default=None)
 
+    p_fetch = sub.add_parser(
+        "fetch-sources",
+        help="Descarga los 9 sdists .tar.gz copyleft desde PyPI verificando HTTPS, SHA-256 del lockfile y PKG-INFO.",
+    )
+    p_fetch.add_argument("--profile", choices=tuple(_PERFIL_A_LOCK), default="base")
+    p_fetch.add_argument(
+        "--out-dir", type=Path, required=True, help="Directorio destino para los 9 sdists verificados."
+    )
+    p_fetch.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
+
     p_ver = sub.add_parser("verify", help="Verifica un paquete acompañante existente.")
     p_ver.add_argument("bundle_zip", type=Path)
     p_ver.add_argument("--expected-bundle-sha256", type=str, default=None)
@@ -989,6 +1122,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 app_version=args.app_version,
             )
             print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+
+        if args.cmd == "fetch-sources":
+            lock_path = args.repo_root / _PERFIL_A_LOCK[args.profile]
+            desc = descargar_sdists_verificados(lockfile_path=lock_path, out_dir=args.out_dir)
+            print(
+                json.dumps(
+                    {"profile": args.profile, "count": len(desc), "files": sorted(p.name for p in desc.values())},
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
             return 0
 
         res = verificar_paquete_cumplimiento(
