@@ -254,7 +254,9 @@ The brokered job carries `expected_plugins`: the worker refuses to launch LOOT i
 
 **Purpose:** Generates spatial metrics and integrates them into a cache file to prevent grass geometry from clipping through asphalt, roads, and ruins.
 
-**Inputs:** Native mod No Grass in Objects NG, Address Library for SKSE, and (mandatory on Anniversary Edition) Grass Cache Helper NG.
+**Inputs:** Native mod No Grass in Objects NG and Address Library for SKSE. Grass Cache Helper NG (GCH) is the *consumer* of the cache, not an input of the generation: it is installed **disabled** and may only be enabled once a certified grass cache exists. With GCH enabled and no `.cgid` cache, Skyrim shows no grass and reports no error (`SetGrassLoadCreate=1`, verified in the GCH 1.0.3 source).
+
+**Invariant (PR-A grass cache):** every `modlist.txt` write goes through `MO2Controller._escribir_modlist`, which rejects any transition that enables a mod containing `SKSE/Plugins/GrassCacheHelperNG.dll` (detected by content, case-insensitive). Disabling, removing or reordering an already-enabled GCH is always allowed. Anchor: `tests/test_grass_consumo_embudo.py`.
 
 **Procedure (MO2 / VFS automated):**
 1. Install the **Grass Generation MO2 Plugin v1.5** and point it at the valid SKSE binary.

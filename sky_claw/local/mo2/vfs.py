@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 from sky_claw.app.security.links import link_kind_or_raise_with_retry, rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
+from sky_claw.local.mo2.grass_consumo import exigir_transicion_permitida
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,14 @@ async def _write_modlist_atomic(path: pathlib.Path, lines: list[str], *, bom: bo
         with contextlib.suppress(OSError):
             await asyncio.to_thread(tmp.unlink, missing_ok=True)
         raise
+
+
+def _leer_lineas_del_modlist(path: pathlib.Path) -> list[str]:
+    """Líneas actuales del ``modlist.txt`` (``[]`` si todavía no existe) para el embudo de escritura."""
+    try:
+        return path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+    except FileNotFoundError:
+        return []
 
 
 def _clave_de_nombre_de_mod(nombre: str) -> str:
@@ -255,6 +264,35 @@ class MO2Controller:
 
                 yield mod_name, (prefix == "+")
 
+    async def _escribir_modlist(
+        self,
+        path: pathlib.Path,
+        lines: list[str],
+        *,
+        perfil: str,
+        bom: bool = True,
+    ) -> None:
+        """ÚNICA salida a disco del ``modlist.txt``: aplica la política de consumo y escribe.
+
+        Toda escritura del modlist cruza este método (lo ancla por AST
+        ``tests/test_grass_consumo_embudo.py``): la política solo protege si TODOS los
+        mutadores participan. Se evalúa la transición estado anterior → ``lines`` con
+        :func:`~sky_claw.local.mo2.grass_consumo.exigir_transicion_permitida`, que rechaza
+        habilitar Grass Cache Helper NG sin caché de pasto (deja Skyrim sin pasto y sin
+        error). El estado anterior se relee del disco bajo ``_modlist_lock`` (que el caller
+        ya tiene tomado), así la política no depende de lo que cada mutador creyó leer.
+        Si la política rechaza, el archivo queda byte-idéntico.
+        """
+        antes = await asyncio.to_thread(_leer_lineas_del_modlist, path)
+        await asyncio.to_thread(
+            exigir_transicion_permitida,
+            antes=antes,
+            despues=lines,
+            mods_dir=self._mods_dir,
+            perfil=perfil,
+        )
+        await _write_modlist_atomic(path, lines, bom=bom)
+
     async def add_mod_to_modlist(
         self,
         mod_name: str,
@@ -410,7 +448,7 @@ class MO2Controller:
             # Atomic tmp->rename rewrite (with BOM), consistent with
             # remove/toggle — a non-atomic append could expose a partial line to
             # an external reader (watcher / MO2.exe) and omit the BOM (obs #192).
-            await _write_modlist_atomic(validated, lines)
+            await self._escribir_modlist(validated, lines, perfil=profile)
 
             logger.info(
                 "Added +%s to modlist for profile %r (highest_priority=%s)",
@@ -434,7 +472,7 @@ class MO2Controller:
         async with self._modlist_lock:
             async with aiofiles.open(path, encoding="utf-8-sig") as fh:
                 lines = await fh.readlines()
-            await _write_modlist_atomic(path, lines, bom=False)
+            await self._escribir_modlist(path, lines, perfil=profile, bom=False)
 
     async def remove_mod_from_modlist(
         self,
@@ -481,7 +519,7 @@ class MO2Controller:
             if not found:
                 return
 
-            await _write_modlist_atomic(validated, lines)
+            await self._escribir_modlist(validated, lines, perfil=profile)
             logger.info("Removed %s from modlist for profile %r", mod_name, profile)
 
     async def toggle_mod_in_modlist(
@@ -536,7 +574,7 @@ class MO2Controller:
                 return
 
             if changed:
-                await _write_modlist_atomic(validated, lines)
+                await self._escribir_modlist(validated, lines, perfil=profile)
                 state = "Enabled" if enable else "Disabled"
                 logger.info("%s %s in modlist for profile %r", state, mod_name, profile)
 

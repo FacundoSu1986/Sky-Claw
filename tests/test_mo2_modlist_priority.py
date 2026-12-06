@@ -396,6 +396,10 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # BodySlide 2d-2b2 (brief D10): `exigir_mod_de_salida` lee `modlist.txt` sólo para exigir que
         # `+Sky-Claw BodySlide Output` figure UNA vez y habilitado; no interpreta la prioridad. Solo lectura.
         "sky_claw/local/tools/bodyslide_salida.py",
+        # PR-A grass cache: `grass_consumo` es la política del embudo de escritura (`MO2Controller._escribir_modlist`).
+        # Recibe las líneas del modlist y las mira como CONJUNTO de habilitados para rechazar habilitar Grass Cache
+        # Helper NG; no lee el archivo por su cuenta ni interpreta la prioridad.
+        "sky_claw/local/mo2/grass_consumo.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
