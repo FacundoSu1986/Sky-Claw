@@ -120,6 +120,58 @@ async def _activar_en_modlist(
     }
 
 
+def _marcar_grass_cache_helper(mods: list[Any]) -> list[bool]:
+    """Por cada componente instalado: ¿es Grass Cache Helper NG CONFIRMADO? (por contenido).
+
+    GCH habilitado sin caché de pasto deja Skyrim sin pasto y sin error, así que la rama
+    ``ngio`` lo instala pero NO lo activa. Una carpeta que no se pudo inspeccionar NO se marca:
+    sigue a la activación, donde el embudo de ``MO2Controller`` la rechaza (fail-closed) y el
+    resultado sale ``parcial``/``fallo``. Marcarla acá la sacaría de la cuenta y dejaría un
+    ``success: true`` con un componente sin activar (falso verde).
+    """
+    from sky_claw.local.mo2.grass_consumo import contiene_grass_cache_helper
+
+    marcas: list[bool] = []
+    for m in mods:
+        try:
+            marcas.append(contiene_grass_cache_helper(pathlib.Path(m.mod_dir)))
+        except OSError:
+            logger.warning("No pude inspeccionar %s: decide el embudo del modlist", m.mod_dir)
+            marcas.append(False)
+    return marcas
+
+
+def _advertencias_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> list[str]:
+    """Avisa si Grass Cache Helper NG YA está habilitado en el perfil sin caché de pasto visible.
+
+    Solo lectura: no lo deshabilita (decidirlo es del operador). Cubre los perfiles que
+    quedaron así antes del guard del embudo, cuando ``setup_tools`` activaba GCH en AE.
+    """
+    from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
+    from sky_claw.local.validators.etapas_previas_lods import hay_cache_de_pasto_visible
+
+    data_root = getattr(mo2, "data_root", None)
+    mods_dir = getattr(mo2, "mods_dir", None)
+    if not profile or not isinstance(data_root, pathlib.Path) or not isinstance(mods_dir, pathlib.Path):
+        return []
+    modlist = data_root / "profiles" / profile / "modlist.txt"
+    try:
+        con_gch = mods_habilitados_con_gch(modlist.read_text(encoding="utf-8-sig").splitlines(), mods_dir)
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeError) as exc:
+        return [f"No pude verificar si Grass Cache Helper NG está habilitado sin caché en '{profile}': {exc}"]
+    if not con_gch or hay_cache_de_pasto_visible(
+        modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
+    ):
+        return []
+    return [
+        f"Grass Cache Helper NG está habilitado en el perfil '{profile}' ({', '.join(con_gch)}) y no hay "
+        "caché de pasto (*.cgid) visible: Skyrim va a quedar sin pasto. Deshabilitalo en MO2 hasta "
+        "generar la caché."
+    ]
+
+
 async def _instalar_synthesis(
     tools_installer: Any,
     install_dir: pathlib.Path,
@@ -368,13 +420,21 @@ async def setup_tools(
                     )
                     if local_cfg:
                         escribir_campo(local_cfg, "ngio_mods", [m.mod_name for m in mods])
-                    activacion_campos = await _activar_en_modlist(mods, mo2, profile, "NGIO")
+                    # Grass Cache Helper NG se instala pero NO se activa: sin caché de pasto
+                    # deja Skyrim sin pasto y sin error. Se filtra por contenido (su DLL).
+                    marcas_gch = await asyncio.to_thread(_marcar_grass_cache_helper, mods)
+                    gch_inactivos = [m.mod_name for m, es in zip(mods, marcas_gch, strict=True) if es]
+                    activables = [m for m, es in zip(mods, marcas_gch, strict=True) if not es]
+                    activacion_campos = await _activar_en_modlist(activables, mo2, profile, "NGIO")
+                    advertencias = await asyncio.to_thread(_advertencias_de_consumo_de_pasto, mo2, profile)
                     results["ngio"] = {
                         "status": ("already_installed" if all(m.already_existed for m in mods) else "installed"),
                         "edition": edition.value,
                         "mods": [m.mod_name for m in mods],
                         "mod_dirs": [str(m.mod_dir) for m in mods],
                         "versions": {m.mod_name: m.version for m in mods},
+                        **({"gch": "instalado_inactivo", "gch_mods": gch_inactivos} if gch_inactivos else {}),
+                        **({"advertencias": advertencias} if advertencias else {}),
                         **activacion_campos,
                     }
                     requieren_persistencia.append("ngio")

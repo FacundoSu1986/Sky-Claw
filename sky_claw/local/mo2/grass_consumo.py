@@ -1,0 +1,164 @@
+"""Política de consumo de la caché de pasto: Grass Cache Helper NG no se habilita sin caché.
+
+**Por qué existe.** Grass Cache Helper NG (Nexus 101095) con ``SetGrassLoadCreate=1`` —el
+valor de su INI de fábrica— fuerza ``bAllowCreateGrass=false`` y redirige la carga del pasto
+a archivos ``.cgid``. Sin una caché generada para ese load order, Skyrim queda **sin pasto y
+sin ningún error** (verificado en el C++ de GCH 1.0.3). Instalarlo es inocuo; *habilitarlo*
+antes de tener caché rompe el juego en silencio.
+
+**La propiedad.** Ninguna escritura de ``modlist.txt`` hecha por Sky-Claw puede pasar un mod
+que contiene ``SKSE/Plugins/GrassCacheHelperNG.dll`` de «no habilitado» a «habilitado». La
+política mira la TRANSICIÓN (estado anterior → estado resultante), no el estado: deshabilitar,
+quitar, reordenar o reescribir un perfil que ya tenía GCH habilitado siempre se permite, así
+el operador nunca queda trabado y el guard no apaga nada por su cuenta.
+
+**Dónde se aplica.** En el embudo ``MO2Controller._escribir_modlist`` (``vfs.py``), la única
+salida a disco del archivo: así cubre a todas las superficies (agente LLM, GUI, clon de
+grass) sin que cada una tenga que acordarse. Lo anclan los censos por AST de
+``tests/test_grass_consumo_embudo.py``.
+
+**Identidad por contenido.** GCH se reconoce por su DLL, sin distinguir mayúsculas (MO2 monta
+``mods/<Nombre>`` sobre NTFS), y no por el nombre de la carpeta: un GCH instalado a mano con
+otro nombre es el mismo riesgo. «No lo pude inspeccionar» se trata como GCH (fail-closed).
+
+Cuando exista una caché certificada (PR-L), esta regla fija se reemplaza por una política por
+estado (``GCH habilitado ⇒ caché certificada, fresca y ganadora``). Este módulo no importa
+``vfs`` para que el embudo pueda importarlo sin ciclos.
+"""
+
+from __future__ import annotations
+
+import os
+import pathlib
+from collections.abc import Iterable
+
+__all__ = [
+    "GCH_DLL_REL",
+    "GrassCacheHelperSinCacheError",
+    "contiene_grass_cache_helper",
+    "exigir_transicion_permitida",
+    "mods_habilitados",
+    "mods_habilitados_con_gch",
+    "resolver_carpeta_de_mod",
+]
+
+#: Ruta relativa de la DLL de Grass Cache Helper NG dentro de la carpeta de un mod de MO2.
+GCH_DLL_REL: tuple[str, ...] = ("SKSE", "Plugins", "GrassCacheHelperNG.dll")
+
+
+class GrassCacheHelperSinCacheError(RuntimeError):
+    """Una escritura del ``modlist.txt`` habilitaría Grass Cache Helper NG sin caché de pasto."""
+
+
+def mods_habilitados(lineas: Iterable[str]) -> dict[str, str]:
+    """Mods habilitados (``+Nombre``) de las líneas de un ``modlist.txt``: clave → grafía escrita.
+
+    La clave es ``nombre.lower()``, la misma identidad de ``vfs._clave_de_nombre_de_mod``
+    (MO2 resuelve ``mods/<Nombre>`` sobre un sistema de archivos que no distingue
+    mayúsculas). Comentarios, líneas en blanco, ``-Nombre`` y ``*DLC`` no cuentan.
+    """
+    habilitados: dict[str, str] = {}
+    for cruda in lineas:
+        linea = cruda.strip()
+        if not linea.startswith("+"):
+            continue
+        nombre = linea[1:].strip()
+        if nombre:
+            habilitados.setdefault(nombre.lower(), nombre)
+    return habilitados
+
+
+def _hijo_sin_mayusculas(carpeta: pathlib.Path, nombre: str, *, directorio: bool) -> pathlib.Path | None:
+    """La entrada ``nombre`` de ``carpeta`` sin distinguir mayúsculas, o ``None`` si no está.
+
+    Una carpeta que no existe (o que no es carpeta) no tiene hijos: ``None``. Cualquier otro
+    ``OSError`` (permisos, I/O) se propaga: el caller lo trata como «no inspeccionable».
+    """
+    buscado = nombre.lower()
+    try:
+        with os.scandir(carpeta) as entradas:
+            for entrada in entradas:
+                if entrada.name.lower() != buscado:
+                    continue
+                if entrada.is_dir() if directorio else entrada.is_file():
+                    return pathlib.Path(entrada.path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return None
+
+
+def contiene_grass_cache_helper(carpeta: pathlib.Path) -> bool:
+    """``True`` si ``carpeta`` (un mod de MO2) trae ``SKSE/Plugins/GrassCacheHelperNG.dll``.
+
+    Compara cada tramo sin distinguir mayúsculas. Si la carpeta no existe devuelve ``False``
+    (no hay nada que USVFS monte); un error de lectura se propaga como ``OSError``.
+    """
+    actual: pathlib.Path | None = carpeta
+    for tramo in GCH_DLL_REL[:-1]:
+        actual = _hijo_sin_mayusculas(actual, tramo, directorio=True) if actual is not None else None
+    if actual is None:
+        return False
+    return _hijo_sin_mayusculas(actual, GCH_DLL_REL[-1], directorio=False) is not None
+
+
+def resolver_carpeta_de_mod(mods_dir: pathlib.Path, nombre: str) -> pathlib.Path | None:
+    """La carpeta ``mods/<nombre>`` que MO2 montaría, sin distinguir mayúsculas.
+
+    Un nombre que no es un único componente de ruta no resuelve a ninguna carpeta de
+    ``mods/`` (MO2 no lo montaría): ``None``. Un ``OSError`` distinto de «no existe» se
+    propaga.
+    """
+    if nombre in {"", ".", ".."} or pathlib.PurePath(nombre).name != nombre or "/" in nombre or "\\" in nombre:
+        return None
+    exacta = mods_dir / nombre
+    if exacta.is_dir():
+        return exacta
+    return _hijo_sin_mayusculas(mods_dir, nombre, directorio=True)
+
+
+def mods_habilitados_con_gch(lineas: Iterable[str], mods_dir: pathlib.Path) -> tuple[str, ...]:
+    """Los mods habilitados en ``lineas`` cuya carpeta trae Grass Cache Helper NG.
+
+    Solo lectura. Un ``OSError`` al inspeccionar se propaga: quien lo llama decide si eso
+    bloquea (el embudo) o se informa (la advertencia de ``setup_tools``).
+    """
+    con_gch: list[str] = []
+    for nombre in mods_habilitados(lineas).values():
+        carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
+        if carpeta is not None and contiene_grass_cache_helper(carpeta):
+            con_gch.append(nombre)
+    return tuple(con_gch)
+
+
+def exigir_transicion_permitida(
+    *,
+    antes: Iterable[str],
+    despues: Iterable[str],
+    mods_dir: pathlib.Path,
+    perfil: str,
+) -> None:
+    """Rechaza la escritura si habilita un mod con Grass Cache Helper NG (o uno no inspeccionable).
+
+    Solo se evalúan los mods que pasan de no habilitados (ausentes o ``-``) a habilitados.
+
+    Raises:
+        GrassCacheHelperSinCacheError: con el nombre del mod y el motivo en español.
+    """
+    habilitados_antes = mods_habilitados(antes)
+    nuevos = [nombre for clave, nombre in mods_habilitados(despues).items() if clave not in habilitados_antes]
+    for nombre in nuevos:
+        try:
+            carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
+            es_gch = carpeta is not None and contiene_grass_cache_helper(carpeta)
+        except OSError as exc:
+            raise GrassCacheHelperSinCacheError(
+                f"No habilité '{nombre}' en el perfil '{perfil}': no pude inspeccionar su carpeta "
+                f"({exc}) para descartar que sea Grass Cache Helper NG, que sin caché de pasto deja "
+                "Skyrim sin pasto."
+            ) from exc
+        if es_gch:
+            raise GrassCacheHelperSinCacheError(
+                f"No habilité '{nombre}' en el perfil '{perfil}': es Grass Cache Helper NG y todavía no "
+                "hay una caché de pasto certificada. Sin caché (.cgid) Skyrim queda sin pasto y sin "
+                "ningún error. Queda instalado e inactivo hasta que exista esa caché."
+            )
