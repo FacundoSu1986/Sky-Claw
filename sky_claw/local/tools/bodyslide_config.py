@@ -36,10 +36,12 @@ motivo legible ANTES del spawn. Cuando el caller declara el juego objetivo
 (``expected_target_game``), ``TargetGame`` debe coincidir con él EXACTAMENTE —
 um enum válido del juego equivocado NO es precondición válida (P1-5).
 
-``ProjectPath`` queda deliberadamente FUERA del conjunto sembrado: es la
-respuesta a "dónde están los ``SliderSets``", que bajo MO2 sólo la puede dar la
-USVFS. Decidirla acá sería fijar en config una respuesta que corresponde a la
-capa de VFS.
+``ProjectPath`` solo se siembra cuando el caller pasa ``project_path`` (PR 3b-2a,
+D-D del brief de PR 3): la copia fija del catálogo que armó el servicio. Sin él
+queda intacto (camino legacy). ``ProjectUtil::GetProjectPath`` usa la clave solo si
+la carpeta EXISTE y si no cae en silencio a ``AppDir``, así que la siembra exige
+una carpeta real (no enlace) antes de escribirla: si no, BodySlide leería el
+catálogo vivo en vez de la copia certificada.
 """
 
 from __future__ import annotations
@@ -93,6 +95,7 @@ def sembrar_config_de_bodyslide(
     game_path: pathlib.Path,
     output_root: pathlib.Path,
     expected_target_game: int | None = None,
+    project_path: pathlib.Path | None = None,
 ) -> bool:
     """Aplica las claves que hacen posible un build headless. Devuelve True.
 
@@ -109,6 +112,7 @@ def sembrar_config_de_bodyslide(
         game_path=game_path,
         output_root=output_root,
         expected_target_game=expected_target_game,
+        project_path=project_path,
     )
     config = exe_dir / NOMBRE_DEL_CONFIG
     # Escritura ATÓMICA: tmp en el MISMO directorio (misma unidad → rename real)
@@ -140,6 +144,7 @@ def calcular_config_sembrada(
     game_path: pathlib.Path,
     output_root: pathlib.Path,
     expected_target_game: int | None = None,
+    project_path: pathlib.Path | None = None,
 ) -> bytes:
     """Bytes del ``Config.xml`` sembrado, SIN escribir nada. Determinista sobre el original.
 
@@ -182,6 +187,10 @@ def calcular_config_sembrada(
         # "Failed to build …" / "applied saved BuildSelection …" queden en el log.
         "LogLevel": _LOG_LEVEL_DEL_SEMBRADOR,
     }
+    if project_path is not None:
+        # PR 3b-2a: BodySlide lee la copia fija. Sin separador final: upstream concatena
+        # ``"/SliderSets"`` y ``PathSepStr + "ShapeData"``.
+        valores["ProjectPath"] = _carpeta_de_proyecto(project_path)
 
     try:
         raiz = _cargar_o_crear(config)
@@ -213,6 +222,19 @@ def calcular_config_sembrada(
     salida = io.BytesIO()
     ET.ElementTree(raiz).write(salida, encoding="utf-8", xml_declaration=False)
     return salida.getvalue()
+
+
+def _carpeta_de_proyecto(ruta: pathlib.Path) -> str:
+    """La copia fija como ``ProjectPath``: tiene que ser una carpeta real que ya existe.
+
+    ``GetProjectPath`` la ignora si no existe (``wxDir::Exists``) y vuelve a ``AppDir`` sin avisar;
+    un enlace podría cambiar de destino durante la corrida.
+    """
+    if ruta.is_symlink() or not ruta.is_dir():
+        raise BodySlideConfigPreconditionError(
+            f"ProjectPath: la copia del catálogo '{ruta}' no es una carpeta real; BodySlide leería otro catálogo"
+        )
+    return str(ruta.resolve())
 
 
 def _ruta_de_directorio(ruta: pathlib.Path) -> str:

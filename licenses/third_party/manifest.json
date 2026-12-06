@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "260cc7509f44216bc862203c3f8439c8f9ecf0d133d2030f6a2203de887b4d3a",
-      "bytes": 23985,
+      "sha256": "5ad7120caa003a8decfa78df221f7ebd5d389c8fb529b55924b49d2ad1913820",
+      "bytes": 24744,
       "referenced_by": [
         "root_notice"
       ]
@@ -3922,12 +3922,12 @@
         "native-parallax"
       ],
       "license_declared": "Apache-2.0 OR MPL-2.0",
-      "license_concluded": "Apache-2.0 OR MPL-2.0",
-      "source_obligation": "NO_IF_APACHE_2_0_ELECTED",
+      "license_concluded": "Apache-2.0",
+      "source_obligation": "NONE",
       "evidence_status": "SUPPORTED_BY_METADATA",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
       "remediation_phase": "PR-LIC-01-IMPL",
-      "unresolved_questions": "Sky-Claw elects Apache-2.0; full Apache-2.0 text bundled",
+      "unresolved_questions": "Owner elected Apache-2.0 from dual license (Apache-2.0 OR MPL-2.0) in PR-LIC-05; full Apache-2.0 text bundled.",
       "license_documents": [
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
         "licenses/third_party/texts/Apache-2.0_cb5e8e7e5f4a.txt"
@@ -4101,12 +4101,12 @@
         "native-parallax"
       ],
       "license_declared": "MIT",
-      "license_concluded": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)",
-      "source_obligation": "NO_IF_APACHE_2_0_ELECTED",
+      "license_concluded": "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense",
+      "source_obligation": "NONE",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
       "remediation_phase": "PR-LIC-04-PKG02B",
-      "unresolved_questions": "All 83 runtime dependencies of mermaid@11.15.0 (excl. @types/*) have verbatim LICENSE texts bundled (58 deduplicated files; 0 NOTICE files; confirmed embedded + conservative runtime superset). Includes dompurify@3.4.0 (Apache-2.0 OR MPL-2.0); Apache-2.0 election aligned with B-LIC02-03 pending PR-LIC-04 legal confirmation.",
+      "unresolved_questions": "All 83 runtime dependencies of mermaid@11.15.0 (excl. @types/*) have verbatim LICENSE texts bundled (58 deduplicated files; 0 NOTICE files). Owner elected Apache-2.0 for bundled dompurify@3.4.0 (B-LIC02-03 resolved in PR-LIC-05).",
       "license_documents": [
         "licenses/third_party/texts/vendored_mermaid_dep_antfu_install-pkg_LICENSE_67cd5e903c1f.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_braintree_sanitize-url_LICENSE_0984740e0c3d.txt",
@@ -4245,9 +4245,9 @@
       "license_concluded": "NOASSERTION",
       "source_obligation": "NO",
       "evidence_status": "PARTIAL_PRIMARY_SOURCE",
-      "compliance_status": "LEGAL_REVIEW_REQUIRED",
-      "remediation_phase": "PR-LIC-04-PKG02B",
-      "unresolved_questions": "@plotly/mapbox-gl@1.13.4 and mapbox-gl@1.13.3 are resolved verbatim as BSD-3-Clause AND MIT (pre-v2, GPL-compatible) and maplibre-gl@4.7.1 as BSD-3-Clause (all bundled). However, 33 non-dev packages in plotly's lockfile omit verbatim LICENSE files in their npm tarballs — including @mapbox/jsonlint-lines-primitives@2.0.2 (license=None) and xtend@2.2.0 (license=None) with unaccredited rights, plus weak-map@1.0.8 (Apache-2.0 without tarball LICENSE) — and plotly.min.js lacks transitive source maps to exclude them; therefore js:plotly remains PENDING_DOCUMENTARY_EVIDENCE.",
+      "compliance_status": "NOT_REDISTRIBUTED_IN_EXECUTABLES",
+      "remediation_phase": "PR-LIC-04-PKG02C",
+      "unresolved_questions": "Excluded from SkyClawApp.exe in both base and native-parallax profiles via sky_claw.spec (nicegui.elements.plotly module and nicegui/elements/plotly/ resources removed; 0 consumers in sky_claw/). Historical texts preserved strictly for pre-PKG-02C artifacts, where @plotly/mapbox-gl@1.13.4/mapbox-gl@1.13.3 (BSD-3-Clause AND MIT), maplibre-gl@4.7.1 (BSD-3-Clause) and 5 banner packages (ieee754, safe-buffer, object-assign, polybooljs, @plotly/d3) are bundled verbatim while buffer/pad-left/repeat-string/native-promise-only and 33 non-dev lock packages (incl. @mapbox/jsonlint-lines-primitives@2.0.2 and xtend@2.2.0 with license=None) remain pending exclusively for historical artifacts.",
       "license_documents": [
         "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
         "licenses/third_party/texts/vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt",
@@ -4259,7 +4259,12 @@
         "licenses/third_party/texts/vendored_plotly_dep_plotly_d3_LICENSE_e4796bd1fdc0.txt",
         "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
       ],
-      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE"
+      "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE",
+      "redistributed_in_executables": false,
+      "excluded_from_executables": [
+        "base",
+        "native-parallax"
+      ]
     },
     {
       "component_id": "js:ag-grid-community",

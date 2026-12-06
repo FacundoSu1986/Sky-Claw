@@ -71,6 +71,10 @@ ABRIDORES_ESPERADOS: Counter[tuple[str, str, str]] = Counter(
         # este ancla vigila: sólo fija UNA instantánea para todas las tablas del
         # inventario (sin él, con WAL, cada SELECT podría ver un commit distinto).
         ("sky_claw/app/core/legacy_state.py", "inspeccionar_base", "BEGIN"): 1,
+        # B4: cierre atómico de la reserva durable de load-order (verifica identidad
+        # conjunta de token y lease vigente antes de borrar slot=1 en una única
+        # transacción de escritura inmediata).
+        ("sky_claw/app/db/load_order_coordination.py", "_cerrar_reserva", "BEGIN IMMEDIATE"): 1,
     }
 )
 

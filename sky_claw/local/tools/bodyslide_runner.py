@@ -208,8 +208,11 @@ class BodySlideResult:
     estado: str = "SUCCESS"
 
 
-def _contar_archivos_nuevos(destino: pathlib.Path, previos: set[str]) -> tuple[int, int]:
+def _contar_archivos_nuevos(destino: pathlib.Path, previos: set[str]) -> tuple[int, int, frozenset[str]]:
     """Cuenta NUEVOS ``.nif``/``.tri`` bajo *destino*, recursivamente y sin enlaces.
+
+    Devuelve también las rutas ``.nif`` nuevas, relativas a *destino* y con ``/``: el veredicto
+    las contrasta con las rutas exactas del manifiesto (PR 3b-1, D-B).
 
     Filtrar por el conjunto previo (paths relativos) es lo que impide que un
     artefacto PREEXISTENTE cuente como salida nueva. ``iter_archivos_propios``
@@ -220,6 +223,7 @@ def _contar_archivos_nuevos(destino: pathlib.Path, previos: set[str]) -> tuple[i
     """
     nuevos_nif = 0
     nuevos_tri = 0
+    rutas_nif: set[str] = set()
     for ruta, _identidad in iter_archivos_propios(destino):
         try:
             relativo = ruta.relative_to(destino)
@@ -230,9 +234,10 @@ def _contar_archivos_nuevos(destino: pathlib.Path, previos: set[str]) -> tuple[i
         sufijo = ruta.suffix.lower()
         if sufijo == ".nif":
             nuevos_nif += 1
+            rutas_nif.add(relativo.as_posix())
         elif sufijo == ".tri":
             nuevos_tri += 1
-    return nuevos_nif, nuevos_tri
+    return nuevos_nif, nuevos_tri, frozenset(rutas_nif)
 
 
 def _conjunto_de_archivos_previos(destino: pathlib.Path) -> set[str]:
@@ -512,6 +517,7 @@ class BodySlideRunner:
         build_morphs: bool = True,
         manifest: ManifiestoArtefactos | None = None,
         staging: StagingDeCorrida | None = None,
+        project_path: pathlib.Path | None = None,
     ) -> BodySlideResult:
         """Execute BodySlide in batch mode for a specific group.
 
@@ -522,6 +528,10 @@ class BodySlideRunner:
         del argv y el ``OutputDataPath`` sembrado son EXACTAMENTE ``staging.salida``, y el pedido
         lleva su ``run_id`` para que el worker VFS derive la misma ruta. Dormido: solo lo pide el
         servicio con la barrera alta.
+
+        ``project_path`` (PR 3b-2a): la copia fija del catálogo que armó el servicio. Se siembra como
+        ``ProjectPath`` en las DOS cuentas de la siembra (antes y después del snapshot del journal):
+        si una sola la llevara, la verificación 3c abortaría o, peor, se sembraría sin ella.
 
         Orden transaccional (P0-1):
         1. Gates de staging y capacidad — staging determinado, argv (confinamiento
@@ -661,6 +671,7 @@ class BodySlideRunner:
                 game_path=self.config.game_path,
                 output_root=raiz_de_salida,
                 expected_target_game=self.config.expected_target_game,
+                project_path=project_path,
             )
         except BodySlideConfigPreconditionError as exc:
             message = str(exc)
@@ -716,6 +727,7 @@ class BodySlideRunner:
                 game_path=self.config.game_path,
                 output_root=raiz_de_salida,
                 expected_target_game=self.config.expected_target_game,
+                project_path=project_path,
             )
         except BodySlideConfigPreconditionError:
             recalculada = None
@@ -822,7 +834,7 @@ class BodySlideRunner:
             terminal = True
             stdout, stderr, return_code = salida.stdout, salida.stderr, salida.return_code
 
-            nuevos_nif, nuevos_tri = await asyncio.to_thread(_contar_archivos_nuevos, destino, previos)
+            nuevos_nif, nuevos_tri, rutas_nif = await asyncio.to_thread(_contar_archivos_nuevos, destino, previos)
             log = await asyncio.to_thread(_atribuir_log_a_corrida, self.config.bodyslide_exe, pre_snapshot_log)
 
             evidencia = EvidenciaDeBuild(
@@ -835,6 +847,7 @@ class BodySlideRunner:
                 destino_propio=destino_propio,
                 artefactos_nif=nuevos_nif,
                 artefactos_tri=nuevos_tri,
+                rutas_nif=rutas_nif,
                 preexistentes=preexistentes,
                 # ``-p`` sólo sale con un preset verificado (construir_argv rechaza
                 # el resto): sin preset, BodySlide usa el SelectedPreset guardado.

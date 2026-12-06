@@ -161,6 +161,18 @@ def verificar_identidad_del_job(nombre: object, *, api: ApiDeJobs | None = None)
         cerrar(motor, handle)
 
 
+def proceso_atribuido_al_job(pid: int, prueba: PruebaDeJob) -> bool:
+    """Consulta el Job exacto del worker, sin retener un handle entre observaciones."""
+    motor = _abrir_motor(None)
+    handle = motor.abrir_job(validar_nombre_de_job(prueba.nombre))
+    try:
+        if not motor.proceso_actual_en_job(handle):
+            raise JobIdentityError("el worker perdió la atribución a su Job")
+        return motor.proceso_en_job(pid, handle) is True
+    finally:
+        _cerrar(motor, handle)
+
+
 def _comprobar(motor: ApiDeJobs, handle: int, nombre: str) -> PruebaDeJob:
     if not motor.proceso_actual_en_job(handle):
         raise JobIdentityError("el proceso del worker no pertenece al Job creado para este launch")

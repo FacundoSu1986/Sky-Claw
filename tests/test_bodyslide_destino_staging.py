@@ -48,7 +48,9 @@ OTRO_RUN_ID = "fedcba9876543210fedcba9876543210"
 EXE_BYTES = b"MZ BodySlide de prueba"
 _CONFIG = "<Config>\n  <TargetGame>4</TargetGame>\n  <ProjectPath>/mis/proyectos</ProjectPath>\n</Config>\n"
 _APP = "<BodySlideConfig><SelectedPreset>Viejo</SelectedPreset></BodySlideConfig>\n"
-_MANIFIESTO = ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture")
+_MANIFIESTO = ManifiestoArtefactos(
+    nif_requeridos=1, nif_rutas=frozenset({"meshes/cuerpo.nif"}), verificado=True, procedencia="fixture"
+)
 
 
 def _sha(blob: bytes) -> str:

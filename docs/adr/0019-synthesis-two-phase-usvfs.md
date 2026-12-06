@@ -788,7 +788,26 @@ x64 instalado):
   (5/5 ciclos + cancelación mid-build) PASS y C6b (cancelación en Fase 2 ×3) PASS; paquete
   [`docs/validation/2026-12-05_synthesis_rig/final-report.md`](../validation/2026-12-05_synthesis_rig/final-report.md).
   C2' falló en caché fría (egress HITL antes de fallar cerrado) y pasó en tibia; C4 se midió con
-  inyección declarada de `dotnet_root` (el servicio no propaga `synthesis_dotnet_path` al runner).
+  inyección declarada de `dotnet_root` (el servicio no propagaba `synthesis_dotnet_path` al runner;
+  corregido en #1096, ver F2 abajo).
+- **F2 — el runtime .NET de la Fase 2 brokered (hallazgo del rig del 5 de diciembre de 2026):**
+  `SynthesisPipelineService` armaba el `SynthesisConfig` brokered sin `dotnet_root`, así que la
+  Fase 2 corría con el `dotnet` del `PATH` aunque `synthesis_dotnet_path` estuviera configurado. Con el
+  `.exe` congelado y sin el runtime 3.1 global, un patcher `netcoreapp3.1` no arrancaba (el rig lo
+  midió con una inyección declarada del arnés).
+  - **Arreglo:** el runner brokered recibe `dotnet_root` del `PreparadorFase1`, el mismo `dotnet` x64
+    que compila los shims y que el cableado ya validó con `validar_rutas_de_synthesis`. No hay una
+    segunda regla de admisión, y `PreparadorFase1Protocol` expone `dotnet` como propiedad. Sin
+    preparador no se inventa ruta: el servicio falla cerrado antes de despachar, como antes.
+  - **Ancla:** `test_censo_de_configs_del_runner_en_el_servicio` enumera por AST cada
+    `SynthesisConfig(...)` del servicio con su fuente de `dotnet_root`, por igualdad literal. Un tercer
+    sitio rompe el censo hasta que se decida si recibe el runtime.
+  - **Efecto declarado:** el worker confina `dotnet_root` a sus raíces autorizadas (las del sandbox y
+    `Program Files\dotnet`). Un `synthesis_dotnet_path` fuera de esas raíces ahora falla cerrado en la
+    Fase 2 brokered en vez de correr con otro runtime.
+  - **Limitación declarada (🟡):** standalone sigue con el `dotnet` del sistema. No recibe Fase 1 ni
+    la clave, y cablearla exige atravesar `supervisor.py` (zona D-01). Queda fijado por
+    `test_el_runner_standalone_sigue_con_el_dotnet_del_sistema` y como pendiente aparte.
 - **No verificado aún:**
   - **Pendiente para levantar `_CONTENCION_SYNTHESIS_VERIFICADA`:** la verificación E2E de contención
     del árbol `.NET` sobre el binario final, en su PR dedicado, más el PR correctivo de C2'.

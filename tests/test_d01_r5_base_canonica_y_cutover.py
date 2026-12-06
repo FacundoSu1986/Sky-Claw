@@ -998,6 +998,7 @@ _CONSTRUCTORES_DE_COORDINACION: dict[str, tuple[int, str]] = {
     # ToolsInstaller, LOOT del agente y journal del agente: `_LOCK_STAGING_DIR`.
     "sky_claw/app_context.py": (3, "lock_state_dir"),
     # Dominios propios, ya durables por usuario y separados a propósito.
+    "sky_claw/app/db/load_order_coordination.py": (1, "runtime_state_dir/load_order"),
     "sky_claw/local/native_parallax/output_writer.py": (1, "runtime_state_dir/salida"),
     "sky_claw/local/tools/dyndolod_workspace.py": (1, "runtime_state_dir/etapa9"),
 }
@@ -1292,6 +1293,7 @@ def test_r7_cada_constructor_de_coordinacion_usa_la_base_durable() -> None:
         "sky_claw/app_context.py": ("_LOCK_STAGING_DIR", None),
         "sky_claw/app/orchestrator/supervisor.py": ("_base_de_coordinacion", None),
         "sky_claw/app/orchestrator/rollback_factory.py": ("backup_path", "pathlib.Path(backup_dir)"),
+        "sky_claw/app/db/load_order_coordination.py": ("self.db_path", None),
         "sky_claw/local/native_parallax/output_writer.py": ("directorio", "ruta_de_estado_de_salida(base)"),
         "sky_claw/local/tools/dyndolod_workspace.py": ("directorio", "ruta_de_estado_de_etapa9(base)"),
     }

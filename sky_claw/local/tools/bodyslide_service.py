@@ -44,6 +44,8 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_copia import CopiaFija
+    from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
     from sky_claw.local.tools.bodyslide_salida import ManifiestoDePropiedad
 
@@ -98,6 +100,13 @@ class EstadoBodySlide(enum.StrEnum):
     PUBLISH_ROLLED_BACK = "PUBLISH_ROLLED_BACK"
     PUBLISH_ROLLBACK_PENDING = "PUBLISH_ROLLBACK_PENDING"
     PUBLISHED = "PUBLISHED"
+    # PR 3b-1: catálogo antes del spawn (D-E) y veto de sombra sobre los obligatorios (D-B).
+    #: Dos outfits del grupo escriben la misma malla: la corrida no se lanza (HOLD).
+    CONFLICT_IN_GROUP = "CONFLICT_IN_GROUP"
+    #: Publicado, pero un mod de mayor prioridad tapa una ruta obligatoria. No es éxito; no se revierte.
+    PUBLISHED_SHADOWED = "PUBLISHED_SHADOWED"
+    #: Publicado, pero el chequeo de sombra no pudo correr: la falta de evidencia no aprueba (HOLD).
+    HOLD_SHADOW_UNVERIFIED = "HOLD_SHADOW_UNVERIFIED"
 
 
 #: Estados de 2c-2/2d: existen en el vocabulario para que el contrato no cambie de
@@ -129,6 +138,9 @@ ESTADOS_DE_LA_PUBLICACION: frozenset[EstadoBodySlide] = frozenset(
         EstadoBodySlide.PUBLISH_ROLLED_BACK,
         EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,
         EstadoBodySlide.PUBLISHED,
+        EstadoBodySlide.CONFLICT_IN_GROUP,
+        EstadoBodySlide.PUBLISHED_SHADOWED,
+        EstadoBodySlide.HOLD_SHADOW_UNVERIFIED,
     }
 )
 
@@ -185,8 +197,11 @@ class RunnerDeBodySlide(Protocol):
         output_path: str,
         *,
         preset: str | None = ...,
+        preset_verified: bool = ...,
         build_morphs: bool = ...,
         staging: Any = ...,
+        manifest: Any = ...,
+        project_path: pathlib.Path | None = ...,
     ) -> Any: ...
 
 
@@ -331,8 +346,8 @@ def _informe_de_sombra(
 ) -> tuple[list[dict[str, str]] | None, str | None]:
     """Archivos publicados del grupo que otro mod de mayor prioridad tapa (solo lectura, D10).
 
-    Informativo: sin obligatorios declarados (PR 3) no bloquea ``PUBLISHED``. Un fallo del índice
-    no deshace una publicación ya verificada: se informa como ``published_shadowed_error``.
+    Nunca deshace una publicación ya verificada: devuelve ``(sombras, None)`` o ``(None, error)``.
+    Quién decide si eso es éxito es :func:`_desenlace_de_sombra` (veto sobre los obligatorios).
     """
     from sky_claw.local.mo2.ganadores import GanadoresError, indexar_ganadores
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
@@ -348,16 +363,175 @@ def _informe_de_sombra(
         sombras: list[dict[str, str]] = []
         for ruta in sorted(manifiesto.grupos[grupo].archivos):
             ganador = ganadores.ganador(ruta)
-            if ganador is not None and ganador.capa != NOMBRE_DEL_MOD_DE_SALIDA:
+            if ganador is None:
+                # Ningún mod habilitado la provee (p. ej. la salida se deshabilitó después de la
+                # admisión): no es una sombra, pero tampoco se ve. ``ganador`` vacío lo marca.
+                sombras.append({"ruta": ruta, "ganador": ""})
+            elif ganador.capa != NOMBRE_DEL_MOD_DE_SALIDA:
                 sombras.append({"ruta": ruta, "ganador": ganador.capa})
     except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
         return None, sanitize_for_prompt(str(exc))
-    except Exception as exc:  # noqa: BLE001 — paso informativo tras una publicación verificada y cerrada
-        # Un error no declarado del índice (un bug, no E/S) no puede convertir el éxito en
-        # EXECUTION_ERROR: el mod ya está publicado y el journal cerrado (review PR-Agent #1066).
+    except Exception as exc:  # noqa: BLE001 — paso posterior a una publicación verificada y cerrada
+        # Un error no declarado del índice (un bug, no E/S) no puede convertirse en EXECUTION_ERROR:
+        # el mod ya está publicado y el journal cerrado (review PR-Agent #1066). Con obligatorios es
+        # HOLD_SHADOW_UNVERIFIED, igual que un fallo de E/S.
         logger.warning("BodySlide: el informe published_shadowed falló de forma inesperada", exc_info=True)
         return None, sanitize_for_prompt(str(exc))
     return sombras, None
+
+
+def _desenlace_de_sombra(
+    obligatorios: frozenset[str], sombras: list[dict[str, str]] | None, error: str | None
+) -> tuple[EstadoBodySlide, str]:
+    """Veto de sombra (PR 3b-1, D-B): ``PUBLISHED`` solo si ninguna ruta obligatoria quedó tapada.
+
+    Una ruta sin ganador (``ganador == ""``) cuenta igual que una tapada: no se ve.
+    Con obligatorios y un chequeo que no pudo correr ⇒ ``HOLD_SHADOW_UNVERIFIED``: la falta de
+    evidencia no aprueba. Decisión del propietario: el mod queda publicado y el mensaje lo dice.
+    Las rutas se comparan por la clave ``lower()`` de ``ganadores``.
+    """
+    if not obligatorios:
+        return EstadoBodySlide.PUBLISHED, ""
+    if sombras is None:
+        return (
+            EstadoBodySlide.HOLD_SHADOW_UNVERIFIED,
+            f"El mod quedó publicado, pero no se pudo verificar que sus mallas obligatorias se vean: {error}",
+        )
+    claves = {ruta.lower() for ruta in obligatorios}
+    tapadas = [s for s in sombras if s["ruta"].lower() in claves]
+    if not tapadas:
+        return EstadoBodySlide.PUBLISHED, ""
+    detalle = "; ".join(
+        f"'{s['ruta']}' la tapa '{s['ganador']}'"
+        if s["ganador"]
+        else f"'{s['ruta']}' no la provee ningún mod habilitado"
+        for s in tapadas[:10]
+    )
+    return (
+        EstadoBodySlide.PUBLISHED_SHADOWED,
+        f"El mod quedó publicado, pero hay mallas obligatorias que no se ven: {detalle}",
+    )
+
+
+#: Nombre de la copia fija dentro de la carpeta de la corrida (hermana de ``out``).
+_NOMBRE_DE_LA_COPIA = "proyecto"
+
+
+def _indexar_catalogo(destino: DestinoDePublicacion) -> Any:
+    """La vista de MO2 bajo ``CalienteTools/BodySlide`` (catálogo y ``ShapeData``)."""
+    from sky_claw.local.mo2.ganadores import indexar_ganadores
+    from sky_claw.local.mo2.vfs_attestation import read_enabled_mods
+    from sky_claw.local.tools.bodyslide_catalogo import RAIZ_VIRTUAL_DE_BODYSLIDE
+
+    return indexar_ganadores(
+        mods_dir=destino.mods_dir,
+        data_root=destino.data_root,
+        enabled=read_enabled_mods(destino.modlist),
+        prefijo=RAIZ_VIRTUAL_DE_BODYSLIDE,
+    )
+
+
+def _preparar_catalogo(
+    destino: DestinoDePublicacion, grupo: str, corrida: pathlib.Path, preset: str | None
+) -> tuple[ManifiestoArtefactos, CopiaFija, bool] | ResultadoDelServicio:
+    """Copia fija del catálogo y lo que ``-g grupo`` tiene que escribir según ESA copia (PR 3b-2a).
+
+    BodySlide leerá la copia como ``ProjectPath`` (D-D): el catálogo, las rutas del manifiesto y la
+    procedencia salen de lo que se copió, no de la vista viva. Devuelve un
+    :class:`ResultadoDelServicio` de fallo, sin lanzar nada, si el índice, la copia o el catálogo
+    fallan, si dos outfits del grupo escriben la misma malla (D-E) o si el preset pedido no está
+    verificado en la copia (D-C).
+
+    PR 3b-2b: este es el ÚNICO productor de ``ManifiestoArtefactos(verificado=True)`` y de
+    ``preset_verified=True`` (D-G, censo en ``tests/test_bodyslide_certificacion_censo.py``). El
+    manifiesto queda certificado con la procedencia de la copia, y el tercer elemento dice si hay
+    un preset verificado para pasar con ``-p``.
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
+    from sky_claw.local.tools.bodyslide_copia import CopiaError, tomar_copia_fija
+    from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, ManifiestoArtefactos
+
+    try:
+        copia = tomar_copia_fija(_indexar_catalogo(destino), corrida / _NOMBRE_DE_LA_COPIA, grupo)
+        salidas = copia.catalogo.salidas_de_grupo(grupo)
+    except CatalogoError as exc:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(f"BodySlide no se lanzó: catálogo inválido ({exc.codigo}): {exc.mensaje}"),
+        )
+    except CopiaError as exc:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(f"BodySlide no se lanzó: no se pudo copiar el catálogo: {exc}"),
+        )
+    except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(f"BodySlide no se lanzó: no se pudo indexar el catálogo del perfil: {exc}"),
+        )
+    # D-C sobre la copia: un preset que BodySlide no encontraría, repetido o de otro grupo cambiaría
+    # en silencio las mallas construidas. No se degrada a "sin preset": se falla antes del spawn.
+    preset_verified = preset is not None and copia.catalogo.preset_verificado(preset, grupo)
+    if preset is not None and not preset_verified:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(
+                f"BodySlide no se lanzó: el preset {preset!r} no está verificado para el grupo '{grupo}' "
+                "(tiene que existir una sola vez en SliderPresets y declarar el grupo)."
+            ),
+        )
+    if salidas.conflictos:
+        detalle = "; ".join(f"'{c.salida}' la escriben {', '.join(c.outfits)}" for c in salidas.conflictos[:10])
+        return _fallo(
+            EstadoBodySlide.CONFLICT_IN_GROUP,
+            sanitize_for_prompt(f"BodySlide no se lanzó: outfits del grupo '{grupo}' chocan: {detalle}"),
+        )
+    try:
+        esperado = ManifiestoArtefactos(
+            nif_requeridos=len(salidas.nif),
+            nif_rutas=frozenset(salidas.nif),
+            verificado=True,
+            procedencia=copia.catalogo.procedencia,
+        )
+    except HeadlessContractError as exc:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(f"BodySlide no se lanzó: el catálogo declara una salida inválida: {exc}"),
+        )
+    return esperado, copia, preset_verified
+
+
+def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
+    """D-B: con ``-tri`` emitido y ningún ``.tri`` exigido, el informe lo declara no verificado.
+
+    El veredicto lo deciden las mallas; el ``.tri`` solo entra como requisito cuando se puede afirmar
+    que el set declara morfos, y el catálogo todavía no lo predice. Sin ``-tri`` no hay nada que avisar.
+    """
+    if not build_morphs or esperado.tri_requeridos > 0:
+        return None
+    return ".tri no verificado: se pidieron morfos (-tri), pero el catálogo no predice cuáles; el veredicto lo deciden las mallas."
+
+
+def _catalogo_sin_cambios(destino: DestinoDePublicacion, procedencia: str) -> str | None:
+    """Re-indexado TOCTOU (D-D): ``None`` si la vista final coincide con la copia; si no, el motivo.
+
+    Un índice que no se puede armar tampoco aprueba: sin comparación no hay evidencia.
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError, construir_catalogo
+
+    try:
+        vigente = construir_catalogo(_indexar_catalogo(destino)).procedencia
+    except CatalogoError as exc:
+        return f"el catálogo cambió durante el build y ya no es válido ({exc.codigo}): {exc.mensaje}"
+    except (GanadoresError, VfsAttestationError, OSError, ValueError) as exc:
+        return f"no se pudo volver a indexar el catálogo después del build: {exc}"
+    if vigente != procedencia:
+        return "el catálogo cambió durante el build: lo que BodySlide leyó ya no es lo que ve el perfil"
+    return None
 
 
 class BodySlidePipelineService:
@@ -573,6 +747,7 @@ class BodySlidePipelineService:
         from sky_claw.local.tools import bodyslide_salida as salida
         from sky_claw.local.tools.bodyslide_headless import (
             HeadlessContractError,
+            emparejar_rutas,
             exigir_identidad_de_grupo_unica,
             validar_nombre_de_grupo,
         )
@@ -601,7 +776,6 @@ class BodySlidePipelineService:
                 EstadoBodySlide.PRECONDITION_FAILED,
                 "Hay una publicación de BodySlide sin recuperar: la resuelve el arranque antes de otra corrida.",
             )
-
         # 2. Staging nuevo de la corrida (D2) y BodySlide sobre él, con los handles retenidos (D9).
         run_id = secrets.token_hex(16)
         try:
@@ -610,14 +784,33 @@ class BodySlidePipelineService:
             return _fallo(EstadoBodySlide.PRECONDITION_FAILED, sanitize_for_prompt(str(exc)))
         mod = destino.mods_dir / salida.NOMBRE_DEL_MOD_DE_SALIDA
         mod_nuevo = staging.corrida / "mod_nuevo"
-        # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
-        # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
-        conservar_staging = True
+        # Antes del spawn nada escribe en el staging: un fallo acá lo descarta.
+        conservar_staging = False
         try:
+            # Catálogo (PR 3b-1) sobre la copia fija que BodySlide leerá (PR 3b-2a, D-D).
+            # ``mutar_hasta_terminal`` y no ``to_thread``: la copia escribe en la carpeta de la corrida, y
+            # cancelar un ``to_thread`` no detiene el hilo. El ``finally`` descarta el staging recién
+            # cuando la copia terminó; si no, la recrearía después (review Codex #1092).
+            from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
+
+            preparado = await mutar_hasta_terminal(_preparar_catalogo, destino, group, staging.corrida, preset)
+            if isinstance(preparado, ResultadoDelServicio):
+                return preparado
+            esperado, copia, preset_verified = preparado
+            # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
+            # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
+            conservar_staging = True
             try:
                 with retener_staging(staging):
                     result = await runner.run_batch(
-                        group, str(staging.salida), preset=preset, build_morphs=build_morphs, staging=staging
+                        group,
+                        str(staging.salida),
+                        preset=preset,
+                        preset_verified=preset_verified,
+                        build_morphs=build_morphs,
+                        staging=staging,
+                        manifest=esperado,
+                        project_path=copia.raiz,
                     )
                     terminalidad_desconocida = (
                         getattr(result, "estado", None) == EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN
@@ -632,7 +825,22 @@ class BodySlidePipelineService:
                             EstadoBodySlide.HOLD_LEASE_LOST,
                             "Se perdió la lease de 'bodyslide-meshes' durante la corrida: no se publica.",
                         )
+                    # D-D: la vista final tiene que ser la copia que BodySlide leyó; si no, no se publica.
+                    cambio = await asyncio.to_thread(_catalogo_sin_cambios, destino, copia.catalogo.procedencia)
+                    if cambio is not None:
+                        return _fallo(EstadoBodySlide.EVIDENCE_INCOMPLETE, sanitize_for_prompt(cambio))
                     artefactos = await asyncio.to_thread(revalidar_staging, staging)
+                    # Cada malla del catálogo, con la grafía de DISCO (clave lower()): son los
+                    # obligatorios de la publicación. El servicio no se cree el éxito del runner.
+                    emparejadas = emparejar_rutas(esperado.nif_rutas, {str(a) for a in artefactos})
+                    if emparejadas.faltantes or emparejadas.ambiguas:
+                        return _fallo(
+                            EstadoBodySlide.FAILURE,
+                            sanitize_for_prompt(
+                                "El staging no tiene exactamente las mallas del catálogo: faltan "
+                                f"{list(emparejadas.faltantes[:10])}, ambiguas {list(emparejadas.ambiguas[:10])}"
+                            ),
+                        )
                     nuevo = await asyncio.to_thread(
                         functools.partial(
                             salida.armar_mod_nuevo,
@@ -642,6 +850,7 @@ class BodySlidePipelineService:
                             staging_salida=staging.salida,
                             artefactos=artefactos,
                             destino=mod_nuevo,
+                            obligatorios=emparejadas.en_disco,
                         )
                     )
             except StagingAlteradoError as exc:
@@ -662,6 +871,7 @@ class BodySlidePipelineService:
                 manifiesto=nuevo,
                 group=group,
                 result=result,
+                aviso_tri=_aviso_de_tri(esperado, build_morphs=build_morphs),
             )
         finally:
             if not conservar_staging:
@@ -679,6 +889,7 @@ class BodySlidePipelineService:
         manifiesto: ManifiestoDePropiedad,
         group: str,
         result: Any,
+        aviso_tri: str | None = None,
     ) -> ResultadoDelServicio:
         from sky_claw.local.tools import bodyslide_salida as salida
         from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
@@ -793,7 +1004,12 @@ class BodySlidePipelineService:
             # El journal sigue en PUBLISHED: el arranque descarta el backup redundante.
             logger.warning("BodySlide: el backup de '%s' no se descartó; lo descarta el arranque", mod)
         sombras, error_de_sombra = await asyncio.to_thread(_informe_de_sombra, destino, manifiesto, group)
+        estado, aviso = _desenlace_de_sombra(manifiesto.grupos[group].obligatorios, sombras, error_de_sombra)
         payload = {**_dict_de_resultado(result), "published_shadowed": sombras}
         if error_de_sombra is not None:
             payload["published_shadowed_error"] = error_de_sombra
-        return ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload=payload)
+        if aviso_tri is not None:
+            payload["aviso_tri"] = aviso_tri
+        if estado is not EstadoBodySlide.PUBLISHED:
+            payload.update({"success": False, "message": aviso, "error": aviso})
+        return ResultadoDelServicio(estado=estado, payload=payload)

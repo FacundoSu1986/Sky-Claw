@@ -164,11 +164,14 @@ async def test_mensaje_nombra_la_causa_en_vez_de_quedar_vacio(tmp_path: pathlib.
     assert str(destino) in result.message
 
 
-@pytest.mark.parametrize("artefacto", ["cuerpo.nif", "morfos.tri"])
+@pytest.mark.parametrize("artefacto", ["cuerpo.nif"])
 async def test_con_artefacto_es_exito_y_mensaje_vacio(tmp_path: pathlib.Path, artefacto: str) -> None:
-    """Con mallas o morfos en el target, el run es exitoso y ``message`` va vacío.
+    """Con las mallas del manifiesto en el target, el run es exitoso y ``message`` va vacío.
 
-    ``message`` vacío en éxito es el contrato canónico del repo (AGENTS.md).
+    ``message`` vacío en éxito es el contrato canónico del repo (AGENTS.md). PR 3b-1 (D-B): un
+    manifiesto verificado declara rutas ``.nif``; uno de solo ``.tri`` ya no se puede construir
+    (``test_manifiesto_verificado_de_solo_tri_ya_no_certifica``), así que el caso «solo morfos»
+    dejó de existir.
     """
     runner = _runner(tmp_path)
     destino = tmp_path / "game" / "BodySlide_Output" / "CBBE"
@@ -178,10 +181,8 @@ async def test_con_artefacto_es_exito_y_mensaje_vacio(tmp_path: pathlib.Path, ar
     # está vacío, que es el contrato que PR 1 exige ("staging inicialmente vacío").
     # Manifesto verificado — este test verifica el veredicto de artefactos, no
     # el manifesto verificado (P1-6: conteo solo ⇒ EVIDENCE_INCOMPLETE).
-    manifest = (
-        ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture")
-        if artefacto.endswith(".nif")
-        else ManifiestoArtefactos(tri_requeridos=1, verificado=True, procedencia="fixture")
+    manifest = ManifiestoArtefactos(
+        nif_requeridos=1, nif_rutas=frozenset({artefacto}), verificado=True, procedencia="fixture"
     )
     with patch(
         "sky_claw.local.tools.bodyslide_runner.run_capture",
@@ -218,7 +219,14 @@ async def test_cuenta_artefactos_en_subdirectorios(tmp_path: pathlib.Path) -> No
         result = await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=2, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=2,
+                nif_rutas=frozenset(
+                    {"meshes/actors/character/femalebody_0.nif", "meshes/actors/character/femalebody_1.nif"}
+                ),
+                verificado=True,
+                procedencia="fixture",
+            ),
             preset="Zeroed",
             preset_verified=True,
         )
@@ -308,7 +316,9 @@ async def test_fallo_de_una_corrida_anterior_no_contamina_la_actual(tmp_path: pa
         result = await runner.run_batch(
             "CBBE",
             str(destino),
-            manifest=ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture"),
+            manifest=ManifiestoArtefactos(
+                nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+            ),
             preset="Zeroed",
             preset_verified=True,
         )

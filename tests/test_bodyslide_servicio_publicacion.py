@@ -21,10 +21,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import pathlib
+import re
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -50,6 +51,9 @@ from sky_claw.local.tools.output_targets import bodyslide_output_target
 
 MALLA = "meshes/actors/character/body.nif"
 MAQUINA = "maquina-de-prueba"
+#: Mod que provee el catálogo de BodySlide (PR 3b-1): siempre habilitado, con la menor prioridad.
+MOD_DEL_CATALOGO = "BodySlide"
+_CATALOGO = "CalienteTools/BodySlide"
 
 
 def _sha(datos: bytes) -> str:
@@ -100,10 +104,37 @@ class Instancia:
         (self.mod / "meta.ini").write_bytes(b"[General]\n")
         self.modlist.parent.mkdir(parents=True)
         self.escribir_modlist([f"+{NOMBRE_DEL_MOD_DE_SALIDA}"])
+        self.declarar_grupo("CBBE", [MALLA])
 
     def escribir_modlist(self, lineas: list[str]) -> None:
-        # MO2 escribe de mayor a menor prioridad: la primera línea gana.
-        self.modlist.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+        # MO2 escribe de mayor a menor prioridad: la primera línea gana. El mod del catálogo
+        # queda último: su ausencia no es lo que estos tests prueban.
+        self.modlist.write_text("\n".join([*lineas, f"+{MOD_DEL_CATALOGO}"]) + "\n", encoding="utf-8")
+
+    def declarar_grupo(self, grupo: str, mallas: list[str]) -> None:
+        """El catálogo declara que ``-g grupo`` escribe exactamente ``mallas`` (sin pesos)."""
+        sets = "".join(
+            f'<SliderSet name="{grupo}-{i}"><DataFolder>{grupo}</DataFolder><Shape>Body</Shape>'
+            f"<OutputPath>{m.rsplit('/', 1)[0]}</OutputPath>"
+            f'<OutputFile GenWeights="false">{m.rsplit("/", 1)[1].removesuffix(".nif")}</OutputFile></SliderSet>'
+            for i, m in enumerate(mallas)
+        )
+        miembros = "".join(f'<Member name="{grupo}-{i}"/>' for i in range(len(mallas)))
+        raiz = self.mods / MOD_DEL_CATALOGO / _CATALOGO
+        (raiz / "SliderSets").mkdir(parents=True, exist_ok=True)
+        (raiz / "SliderGroups").mkdir(parents=True, exist_ok=True)
+        (raiz / "SliderSets" / f"{grupo}.osp").write_text(
+            f'<SliderSetInfo version="1">{sets}</SliderSetInfo>', encoding="utf-8"
+        )
+        (raiz / "SliderGroups" / f"{grupo}.xml").write_text(
+            f'<SliderGroups><Group name="{grupo}">{miembros}</Group></SliderGroups>', encoding="utf-8"
+        )
+        # PR 3b-2a: la carpeta de ShapeData que el set declara viaja en la copia fija.
+        (raiz / "ShapeData" / grupo).mkdir(parents=True, exist_ok=True)
+        (raiz / "ShapeData" / grupo / "Body.nif").write_bytes(b"forma base")
+
+    def osp(self, grupo: str) -> pathlib.Path:
+        return self.mods / MOD_DEL_CATALOGO / _CATALOGO / "SliderSets" / f"{grupo}.osp"
 
     def destino(self) -> DestinoDePublicacion:
         return DestinoDePublicacion(
@@ -266,6 +297,7 @@ async def test_los_otros_grupos_se_conservan_y_el_propio_se_reemplaza(
     # Arrange: una publicación previa de CBBE y otra de UNP.
     instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
     instancia.sembrar_grupo("UNP", {"meshes/unp/otro.nif": b"de otro grupo"})
+    instancia.declarar_grupo("CBBE", ["meshes/cbbe/nuevo.nif"])
     runner = _runner(tmp_path, {"meshes/cbbe/nuevo.nif": b"nuevo"})
     # Act
     resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
@@ -278,25 +310,153 @@ async def test_los_otros_grupos_se_conservan_y_el_propio_se_reemplaza(
     assert set(instancia.manifiesto().grupos) == {"CBBE", "UNP"}
 
 
+# ---------------------------------------------------------------------------
+# PR 3b-1: catálogo antes del spawn, obligatorios y veto de sombra
+# ---------------------------------------------------------------------------
+#
+# Brief ``docs/design/specs/2026-12-04-bodyslide-pr3-brief.md`` §4:
+#
+# - D-E: un conflicto DENTRO del grupo se detecta antes del spawn y la corrida no se lanza (HOLD).
+# - D-B: las rutas ``.nif`` del catálogo son el manifiesto del runner y los ``obligatorios`` de la
+#   publicación, emparejados con la grafía de DISCO por la clave ``lower()``.
+# - Veto de sombra: una ruta obligatoria tapada por un mod de mayor prioridad impide el éxito; si el
+#   chequeo no puede correr, el resultado es HOLD. Decisión del propietario: el mod queda
+#   publicado, el estado no es de éxito y el resultado lo advierte; no se revierte.
+#
+# Reemplaza a los tres casos de 2d-2c-2b que trataban la sombra como solo informativa (sombra
+# informada, índice que falla después de publicar, excepción no declarada del informe).
+#
+# Desde PR 3b-2b el manifiesto llega certificado sobre la copia fija (ver el punta a punta con el
+# runner real al final). La publicación sigue inalcanzable en producción por la barrera; en estos
+# casos el runner es un doble que declara éxito.
+
+
+def _tapar(instancia: Instancia, ruta: str) -> None:
+    """Un mod de mayor prioridad que el de salida provee ``ruta``."""
+    tapador = instancia.mods / "Tapador"
+    (tapador / ruta).parent.mkdir(parents=True, exist_ok=True)
+    (tapador / ruta).write_bytes(b"del otro mod")
+    instancia.escribir_modlist(["+Tapador", f"+{NOMBRE_DEL_MOD_DE_SALIDA}"])
+
+
+# ── antes del spawn ────────────────────────────────────────────────────────────
+
+
 @pytest.mark.usefixtures("barrera_alta")
-async def test_published_shadowed_informa_lo_que_tapa_un_mod_de_mayor_prioridad(
+async def test_el_runner_recibe_el_manifiesto_certificado_por_la_copia(
     tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
-    # Arrange: "Tapador" gana sobre el mod de salida y provee la misma malla.
-    tapador = instancia.mods / "Tapador"
-    (tapador / MALLA).parent.mkdir(parents=True)
-    (tapador / MALLA).write_bytes(b"del otro mod")
-    instancia.escribir_modlist(["+Tapador", f"+{NOMBRE_DEL_MOD_DE_SALIDA}"])
+    # Act
+    runner = _runner(tmp_path)
+    await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    # Assert: certificado (PR 3b-2b) con la procedencia de la copia que BodySlide lee.
+    kwargs = runner.run_batch.await_args.kwargs
+    manifiesto = kwargs["manifest"]
+    assert manifiesto.verificado is True
+    assert manifiesto.nif_requeridos == 1
+    assert manifiesto.nif_rutas == frozenset({MALLA})
+    assert manifiesto.procedencia
+    # Sin preset no hay nada que verificar: el runner no recibe la certificación.
+    assert kwargs["preset_verified"] is False
+
+
+def _declarar_presets(instancia: Instancia, xml: str, archivo: str = "Presets.xml") -> None:
+    carpeta = instancia.mods / MOD_DEL_CATALOGO / _CATALOGO / "SliderPresets"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / archivo).write_text(f"<SliderPresets>{xml}</SliderPresets>", encoding="utf-8")
+
+
+async def _ejecutar_con_preset(
+    runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, preset: str
+) -> ResultadoDelServicio:
+    servicio = BodySlidePipelineService(
+        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=instancia.destino()
+    )
+    return await servicio.ejecutar(group="CBBE", preset=preset, build_morphs=True)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_preset_unico_que_declara_el_grupo_llega_verificado_al_runner(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange
+    _declarar_presets(instancia, '<Preset name="Curvas" set="CBBE-0"><Group name="CBBE"/></Preset>')
+    runner = _runner(tmp_path)
+    # Act
+    resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, "Curvas")
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    kwargs = runner.run_batch.await_args.kwargs
+    assert kwargs["preset"] == "Curvas"
+    assert kwargs["preset_verified"] is True
+
+
+@pytest.mark.parametrize(
+    ("xml", "motivo"),
+    [
+        ("", "no existe"),
+        ('<Preset name="Curvas" set="CBBE-0"><Group name="UNP"/></Preset>', "no declara el grupo"),
+        ('<Preset name="Curvas" set="CBBE-0"><Group name="CBBE"/></Preset>' * 2, "repetido"),
+        ('<Preset name="curvas" set="CBBE-0"><Group name="CBBE"/></Preset>', "otra capitalizacion"),
+    ],
+)
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_preset_no_verificado_en_la_copia_falla_cerrado_sin_lanzar(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    xml: str,
+    motivo: str,
+) -> None:
+    # Arrange
+    if xml:
+        _declarar_presets(instancia, xml)
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path)
+    # Act
+    resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, "Curvas")
+    # Assert: no hay spawn, el mod queda igual y el staging se descarta.
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED, motivo
+    assert "Curvas" in resultado.payload["message"]
+    runner.run_batch.assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_conflicto_dentro_del_grupo_no_lanza_la_corrida(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: dos outfits del grupo escriben la misma malla.
+    instancia.declarar_grupo("CBBE", [MALLA, MALLA])
+    antes = instancia.foto_del_mod()
     runner = _runner(tmp_path)
     # Act
     resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
-    # Assert: es informativo; sin obligatorios (PR 3) no bloquea la publicación.
-    assert resultado.estado is EstadoBodySlide.PUBLISHED
-    assert resultado.payload["published_shadowed"] == [{"ruta": MALLA, "ganador": "Tapador"}]
+    # Assert
+    assert resultado.estado is EstadoBodySlide.CONFLICT_IN_GROUP
+    assert resultado.success is False
+    assert "CBBE-0" in resultado.message and "CBBE-1" in resultado.message
+    runner.run_batch.assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
+    assert instancia.corridas_en_staging() == []
 
 
 @pytest.mark.usefixtures("barrera_alta")
-async def test_un_informe_de_ganadores_que_falla_no_deshace_la_publicacion(
+async def test_un_catalogo_que_no_declara_el_grupo_falla_cerrado_sin_lanzar(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    runner = _runner(tmp_path)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino(), group="UNP")
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "GRUPO_INEXISTENTE" in resultado.message
+    runner.run_batch.assert_not_awaited()
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_indice_del_perfil_que_falla_antes_del_spawn_no_lanza(
     tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
     # Arrange: un mod habilitado sin carpeta hace fallar el índice de ganadores.
@@ -305,35 +465,365 @@ async def test_un_informe_de_ganadores_que_falla_no_deshace_la_publicacion(
     # Act
     resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
     # Assert
-    assert resultado.estado is EstadoBodySlide.PUBLISHED
-    assert resultado.payload["published_shadowed"] is None
-    assert "Fantasma" in resultado.payload["published_shadowed_error"]
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "Fantasma" in resultado.message
+    runner.run_batch.assert_not_awaited()
+
+
+# ── después del spawn, antes de publicar ───────────────────────────────────────
 
 
 @pytest.mark.usefixtures("barrera_alta")
-async def test_una_excepcion_no_declarada_del_informe_no_convierte_el_exito_en_error(
+async def test_los_obligatorios_publicados_son_las_mallas_del_catalogo(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert instancia.manifiesto().grupos["CBBE"].obligatorios == frozenset({MALLA})
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_obligatorio_con_otra_capitalizacion_en_disco_registra_la_grafia_de_disco(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Solo varía debajo de ``meshes/``: en POSIX ``ganadores`` resuelve la carpeta del prefijo
+    # sensible a mayúsculas (en NTFS no), y el chequeo de visibilidad ahora lo ve.
+    en_disco = "meshes/Actors/Character/Body.nif"
+    resultado = await _ejecutar(
+        _runner(tmp_path, {en_disco: b"malla"}), lock_manager, snapshot_manager, instancia.destino()
+    )
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert instancia.manifiesto().grupos["CBBE"].obligatorios == frozenset({en_disco})
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_una_malla_del_catalogo_ausente_del_staging_no_publica(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """El doble declara éxito sin escribir la malla del catálogo: el servicio no se lo cree."""
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path, {"meshes/otra/cosa.nif": b"x"})
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.FAILURE
+    assert MALLA in resultado.message
+    assert instancia.foto_del_mod() == antes
+    assert listar_publicaciones(instancia.almacen) == []
+    assert instancia.corridas_en_staging() == []
+
+
+# ── veto de sombra ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_la_sombra_sobre_un_obligatorio_deja_el_mod_publicado_sin_exito(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange
+    _tapar(instancia, MALLA)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert: no es éxito, el mod queda publicado (sin rollback) y el resultado lo advierte.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED_SHADOWED
+    assert resultado.success is False
+    assert resultado.payload["success"] is False
+    assert "publicado" in resultado.message and MALLA in resultado.message
+    assert resultado.payload["published_shadowed"] == [{"ruta": MALLA, "ganador": "Tapador"}]
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
+    assert listar_publicaciones(instancia.almacen) == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_la_sombra_compara_los_obligatorios_sin_distinguir_mayusculas(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # La carpeta del prefijo queda en minúsculas: en POSIX ``ganadores`` la resuelve sensible a
+    # mayúsculas (en NTFS no); lo que se prueba es la comparación de los obligatorios.
+    _tapar(instancia, "meshes/ACTORS/CHARACTER/BODY.nif")
+    en_disco = "meshes/Actors/Character/Body.nif"
+    resultado = await _ejecutar(
+        _runner(tmp_path, {en_disco: b"malla"}), lock_manager, snapshot_manager, instancia.destino()
+    )
+    assert resultado.estado is EstadoBodySlide.PUBLISHED_SHADOWED
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_la_sombra_sobre_un_archivo_no_obligatorio_solo_se_informa(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    morfo = "meshes/actors/character/body.tri"
+    _tapar(instancia, morfo)
+    runner = _runner(tmp_path, {MALLA: b"malla", morfo: b"morfo"})
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert resultado.payload["published_shadowed"] == [{"ruta": morfo, "ganador": "Tapador"}]
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_chequeo_de_sombra_que_no_puede_correr_es_hold_con_el_mod_publicado(
     tmp_path: pathlib.Path,
     instancia: Instancia,
     lock_manager: Any,
     snapshot_manager: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review PR-Agent #1066: el informe es posterior a una publicación verificada y con el journal
-    cerrado. Un error que no es de E/S (un bug del índice) no puede salir como EXECUTION_ERROR."""
-    # Arrange
+    # Arrange: el índice funciona para el catálogo (antes del spawn) y falla después de publicar.
     from sky_claw.local.mo2 import ganadores
 
-    def _rompe(**_kwargs: Any) -> Any:
-        raise RuntimeError("índice inconsistente")
+    original = ganadores.indexar_ganadores
 
-    monkeypatch.setattr(ganadores, "indexar_ganadores", _rompe)
+    def _falla_el_de_meshes(**kwargs: Any) -> Any:
+        if kwargs.get("prefijo") == "meshes":
+            raise ganadores.GanadoresError("índice inconsistente")
+        return original(**kwargs)
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _falla_el_de_meshes)
     # Act
     resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     # Assert
-    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert resultado.estado is EstadoBodySlide.HOLD_SHADOW_UNVERIFIED
+    assert resultado.success is False
+    assert "publicado" in resultado.message
     assert resultado.payload["published_shadowed"] is None
     assert "índice inconsistente" in resultado.payload["published_shadowed_error"]
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert listar_publicaciones(instancia.almacen) == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_una_excepcion_no_declarada_del_chequeo_de_sombra_tampoco_es_exito(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sky_claw.local.mo2 import ganadores
+
+    original = ganadores.indexar_ganadores
+
+    def _rompe_el_de_meshes(**kwargs: Any) -> Any:
+        if kwargs.get("prefijo") == "meshes":
+            raise RuntimeError("bug del índice")
+        return original(**kwargs)
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _rompe_el_de_meshes)
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.HOLD_SHADOW_UNVERIFIED
+    assert resultado.success is False
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_obligatorio_que_ningun_mod_habilitado_provee_no_es_exito(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review CodeRabbit (#1091): sin ganador no hay sombra, pero la malla tampoco se ve.
+
+    El mod de salida se deshabilita entre la admisión y el chequeo: ``ganador(ruta)`` es
+    ``None`` y antes se salteaba ⇒ ``PUBLISHED`` (falso verde).
+    """
+    # Arrange
+    from sky_claw.local.mo2 import ganadores
+    from sky_claw.local.tools.bodyslide_salida import NOMBRE_DEL_MOD_DE_SALIDA
+
+    original = ganadores.indexar_ganadores
+
+    def _sin_el_mod_de_salida(**kwargs: Any) -> Any:
+        if kwargs.get("prefijo") == "meshes":
+            kwargs["enabled"] = [m for m in kwargs["enabled"] if m != NOMBRE_DEL_MOD_DE_SALIDA]
+        return original(**kwargs)
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _sin_el_mod_de_salida)
+    # Act
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED_SHADOWED
+    assert resultado.success is False
+    assert MALLA in resultado.message
+    assert resultado.payload["published_shadowed"] == [{"ruta": MALLA, "ganador": ""}]
+
+
+# ── copia fija del catálogo (PR 3b-2a, D-D) ────────────────────────────────────
+
+
+def _runner_que_observa(
+    tmp_path: pathlib.Path, observado: dict[str, Any], durante: Callable[[], None] | None = None
+) -> MagicMock:
+    """Doble que registra el ``project_path`` recibido y su contenido, y corre ``durante`` (el build)."""
+
+    async def _run_batch(group: str, output_path: str, **kwargs: Any) -> SimpleNamespace:
+        proyecto = kwargs.get("project_path")
+        observado["project_path"] = proyecto
+        if isinstance(proyecto, pathlib.Path):
+            observado["contenido"] = sorted(
+                p.relative_to(proyecto).as_posix() for p in proyecto.rglob("*") if p.is_file()
+            )
+        if durante is not None:
+            durante()
+        (pathlib.Path(output_path) / MALLA).parent.mkdir(parents=True, exist_ok=True)
+        (pathlib.Path(output_path) / MALLA).write_bytes(b"malla nueva")
+        return _resultado()
+
+    runner = MagicMock()
+    runner.config = SimpleNamespace(game_path=tmp_path / "game")
+    runner.run_batch = AsyncMock(side_effect=_run_batch)
+    return runner
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_bodyslide_recibe_la_copia_fija_como_project_path(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange
+    observado: dict[str, Any] = {}
+    # Act
+    resultado = await _ejecutar(
+        _runner_que_observa(tmp_path, observado), lock_manager, snapshot_manager, instancia.destino()
+    )
+    # Assert: la copia vive en el staging de la corrida y lleva catálogo y ShapeData del grupo.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    proyecto = observado["project_path"]
+    assert isinstance(proyecto, pathlib.Path)
+    assert proyecto.parent.parent == raiz_de_staging(instancia.mods)
+    assert observado["contenido"] == ["ShapeData/CBBE/Body.nif", "SliderGroups/CBBE.xml", "SliderSets/CBBE.osp"]
+    # La copia se descarta con el staging.
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_catalogo_cambiado_durante_el_build_no_publica(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: durante el build un mod reescribe el set (otro DataFolder).
+    antes = instancia.foto_del_mod()
+    osp = instancia.osp("CBBE")
+
+    def _cambiar() -> None:
+        osp.write_text(osp.read_text(encoding="utf-8").replace("<Shape>", "<Shape >"), encoding="utf-8")
+
+    # Act
+    resultado = await _ejecutar(
+        _runner_que_observa(tmp_path, {}, _cambiar), lock_manager, snapshot_manager, instancia.destino()
+    )
+    # Assert
+    assert resultado.estado is EstadoBodySlide.EVIDENCE_INCOMPLETE
+    assert resultado.success is False
+    assert "catálogo cambió durante el build" in resultado.message
+    assert instancia.foto_del_mod() == antes
+    assert listar_publicaciones(instancia.almacen) == []
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_cambio_que_se_revierte_durante_el_build_no_altera_lo_leido(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """A→B→A con ``rename``: BodySlide leyó la copia (A) y la vista final vuelve a ser A."""
+    osp = instancia.osp("CBBE")
+    original = osp.read_bytes()
+
+    def _ida_y_vuelta() -> None:
+        tmp = osp.with_name("tmp.osp.part")
+        tmp.write_bytes(original.replace(b"<Shape>", b"<Shape >"))
+        tmp.replace(osp)
+        tmp.write_bytes(original)
+        tmp.replace(osp)
+
+    resultado = await _ejecutar(
+        _runner_que_observa(tmp_path, {}, _ida_y_vuelta), lock_manager, snapshot_manager, instancia.destino()
+    )
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_shapedata_que_nadie_provee_no_lanza_bodyslide(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    import shutil
+
+    shutil.rmtree(instancia.mods / MOD_DEL_CATALOGO / _CATALOGO / "ShapeData")
+    runner = _runner(tmp_path)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "ShapeData/CBBE" in resultado.message
+    runner.run_batch.assert_not_awaited()
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_re_indexado_que_falla_despues_del_build_no_publica(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sin poder comparar la vista final con la copia no hay evidencia: nunca un estado de éxito."""
+    from sky_claw.local.mo2 import ganadores
+
+    original = ganadores.indexar_ganadores
+    llamadas = {"catalogo": 0}
+
+    def _falla_la_segunda(**kwargs: Any) -> Any:
+        if kwargs.get("prefijo") == _CATALOGO:
+            llamadas["catalogo"] += 1
+            if llamadas["catalogo"] == 2:
+                raise ganadores.GanadoresError("índice roto")
+        return original(**kwargs)
+
+    monkeypatch.setattr(ganadores, "indexar_ganadores", _falla_la_segunda)
+    antes = instancia.foto_del_mod()
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.EVIDENCE_INCOMPLETE
+    assert "índice roto" in resultado.message
+    assert instancia.foto_del_mod() == antes
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_cancelar_durante_la_copia_espera_al_hilo_antes_de_descartar_el_staging(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review Codex (#1092, P2): cancelar un ``to_thread`` no detiene el hilo. Si el staging se
+    descartara mientras la copia sigue escribiendo, la copia lo recrearía después de la limpieza."""
+    import threading
+    import time
+
+    empezo = threading.Event()
+
+    def _copia_lenta(destino: Any, grupo: str, corrida: pathlib.Path, preset: str | None) -> Any:
+        empezo.set()
+        time.sleep(0.3)
+        (corrida / "proyecto").mkdir(parents=True, exist_ok=True)
+        (corrida / "proyecto" / "tarde.osp").write_bytes(b"x")
+        return _fallo_de_prueba()
+
+    def _fallo_de_prueba() -> ResultadoDelServicio:
+        return ResultadoDelServicio(
+            estado=EstadoBodySlide.PRECONDITION_FAILED, payload={"success": False, "message": "x", "error": "x"}
+        )
+
+    monkeypatch.setattr(bodyslide_service, "_preparar_catalogo", _copia_lenta)
+    tarea = asyncio.ensure_future(_ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino()))
+    while not empezo.is_set():
+        await asyncio.sleep(0.01)
+    tarea.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    # El hilo ya terminó cuando la cancelación se propaga: esperar más no puede recrear nada.
+    await asyncio.sleep(0.5)
+    assert instancia.corridas_en_staging() == []
+
+
+def test_el_mod_del_catalogo_es_el_de_menor_prioridad_del_escenario(instancia: Instancia) -> None:
+    """Guarda del escenario: el catálogo nunca tapa la salida en estos tests."""
+    assert instancia.modlist.read_text(encoding="utf-8").splitlines()[-1] == f"+{MOD_DEL_CATALOGO}"
 
 
 # ---------------------------------------------------------------------------
@@ -996,3 +1486,130 @@ def test_published_es_exito_y_success_del_runner_solo_vale_en_legacy() -> None:
         ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": False, "message": "x"})
     with pytest.raises(ValueError):
         ResultadoDelServicio(estado=EstadoBodySlide.PUBLISH_ROLLED_BACK, payload={"success": True, "message": ""})
+
+
+# ── punta a punta con el runner real (PR 3b-2b) ────────────────────────────────
+
+
+def _runner_real(tmp_path: pathlib.Path, instancia: Instancia, observado: dict[str, Any]) -> Any:
+    """``BodySlideRunner`` de producción; solo ``run_capture`` (el proceso) es un doble."""
+    from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
+
+    exe = tmp_path / "BodySlide" / "BodySlide.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    (exe.parent / "Config.xml").write_text("<Config>\n  <TargetGame>4</TargetGame>\n</Config>\n", encoding="utf-8")
+    runner = BodySlideRunner(
+        BodySlideConfig(
+            bodyslide_exe=exe,
+            game_path=tmp_path / "game",
+            quiet_verified=True,
+            expected_target_game=4,
+            almacen_de_journal=AlmacenDeJournal(tmp_path / "estado_runner", endurecer=_sin_endurecer),
+        )
+    )
+
+    def _proceso(argv: list[str], *_a: Any, **_k: Any) -> tuple[bytes, bytes, int]:
+        observado["argv"] = list(argv)
+        observado["config"] = (exe.parent / "Config.xml").read_text(encoding="utf-8")
+        salida = pathlib.Path(argv[argv.index("-t") + 1])
+        (salida / MALLA).parent.mkdir(parents=True, exist_ok=True)
+        (salida / MALLA).write_bytes(b"malla construida")
+        with (exe.parent / "Log_BS.txt").open("ab") as log:
+            log.write(b"[#Log 2026-12-05]\nAll command-line build sets processed successfully!\n")
+        return (b"", b"", 0)
+
+    observado["proceso"] = AsyncMock(side_effect=_proceso)
+    return runner
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_punta_a_punta_el_manifiesto_certificado_publica_con_success_del_runner(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: el catálogo declara el grupo y un preset único que lo nombra.
+    _declarar_presets(instancia, '<Preset name="Curvas" set="CBBE-0"><Group name="CBBE"/></Preset>')
+    observado: dict[str, Any] = {}
+    runner = _runner_real(tmp_path, instancia, observado)
+    # Act
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", observado["proceso"]):
+        resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, "Curvas")
+    # Assert: el runner real dio SUCCESS (manifiesto certificado + preset verificado) y se publicó.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED, resultado.payload
+    argv = observado["argv"]
+    assert argv[argv.index("-p") + 1] == "Curvas"
+    # BodySlide leyó la copia fija de la corrida como ProjectPath (D-D), no el catálogo vivo.
+    proyecto = re.search(r"<ProjectPath>(.*)</ProjectPath>", observado["config"])
+    assert proyecto is not None
+    assert pathlib.Path(proyecto.group(1)).name == "proyecto"
+    assert pathlib.Path(proyecto.group(1)).parent.parent == raiz_de_staging(instancia.mods)
+    assert instancia.foto_del_mod()[MALLA] == b"malla construida"
+    assert MALLA in instancia.manifiesto().grupos["CBBE"].obligatorios
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_preset_certificado_con_espacios_no_lanza_otro_preset(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: la copia declara " Curvas " (con espacios) y se pide ese nombre exacto. Review Codex
+    # #1097: certificarlo y emitir ``-p Curvas`` construiría con otro preset dando SUCCESS.
+    _declarar_presets(instancia, '<Preset name=" Curvas " set="CBBE-0"><Group name="CBBE"/></Preset>')
+    antes = instancia.foto_del_mod()
+    observado: dict[str, Any] = {}
+    runner = _runner_real(tmp_path, instancia, observado)
+    # Act
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", observado["proceso"]):
+        resultado = await _ejecutar_con_preset(runner, lock_manager, snapshot_manager, instancia, " Curvas ")
+    # Assert: no hay spawn ni publicación.
+    assert resultado.estado is not EstadoBodySlide.PUBLISHED
+    observado["proceso"].assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
+
+
+# ── D-B: el informe declara «.tri no verificado» (review CodeRabbit #1097) ──────
+
+
+async def _ejecutar_con_morfos(
+    runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, build_morphs: bool
+) -> ResultadoDelServicio:
+    servicio = BodySlidePipelineService(
+        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=instancia.destino()
+    )
+    return await servicio.ejecutar(group="CBBE", preset=None, build_morphs=build_morphs)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_con_morfos_pedidos_y_tri_no_exigido_el_informe_lo_declara_no_verificado(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Act: se emite -tri, pero el catálogo no predice morfos (D-B): ningún .tri es requisito.
+    resultado = await _ejecutar_con_morfos(_runner(tmp_path), lock_manager, snapshot_manager, instancia, True)
+    # Assert: el veredicto lo deciden las mallas y el informe avisa que el .tri no se verificó.
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert resultado.payload["success"] is True
+    assert resultado.payload["message"] == ""
+    assert ".tri no verificado" in resultado.payload["aviso_tri"]
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_sin_morfos_pedidos_no_hay_aviso_de_tri(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Act: sin -tri no hay .tri que verificar.
+    resultado = await _ejecutar_con_morfos(_runner(tmp_path), lock_manager, snapshot_manager, instancia, False)
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PUBLISHED
+    assert "aviso_tri" not in resultado.payload
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_el_aviso_de_tri_sobrevive_a_un_desenlace_sin_exito_por_sombra(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: un mod de mayor prioridad tapa la malla obligatoria (veto de sombra).
+    _tapar(instancia, MALLA)
+    # Act
+    resultado = await _ejecutar_con_morfos(_runner(tmp_path), lock_manager, snapshot_manager, instancia, True)
+    # Assert: el informe del mod publicado sigue declarando el .tri no verificado.
+    assert resultado.estado is not EstadoBodySlide.PUBLISHED
+    assert ".tri no verificado" in resultado.payload["aviso_tri"]

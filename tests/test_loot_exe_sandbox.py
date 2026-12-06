@@ -18,6 +18,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from sky_claw.app.agent.tools import AsyncToolRegistry
+from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.local.loot.cli import LOOTResult
+from tests._loot_witness import TESTIGO_FRESCO
 
 
 def _make_registry(
@@ -28,6 +31,10 @@ def _make_registry(
     local_cfg: object | None = None,
     path_validator: object | None = None,
 ) -> AsyncToolRegistry:
+    perfil = tmp_path / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    for archivo in ("plugins.txt", "loadorder.txt"):
+        (perfil / archivo).write_text("Skyrim.esm\n", encoding="utf-8")
     mo2 = MagicMock()
     mo2.root = tmp_path
     return AsyncToolRegistry(
@@ -38,11 +45,12 @@ def _make_registry(
         loot_runner=loot_runner,
         local_cfg=local_cfg,
         path_validator=path_validator,
+        snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
     )
 
 
-def _sort_result() -> MagicMock:
-    return MagicMock(success=True, return_code=0, sorted_plugins=[], warnings=[], errors=[])
+def _sort_result() -> LOOTResult:
+    return LOOTResult(return_code=0, sorted_plugins=["Skyrim.esm"], execution_witness=TESTIGO_FRESCO)
 
 
 # ---------------------------------------------------------------------------

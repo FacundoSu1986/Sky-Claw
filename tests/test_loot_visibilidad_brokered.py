@@ -312,6 +312,9 @@ _CONSTRUCTORES = {
     ("local/mo2/brokered_synthesis.py", "run_pipeline", "synthesis"),
     # PR 2c-2b: BodySlide brokered (dormido); lleva expected_plugins como todo job mutante.
     ("local/mo2/brokered_bodyslide.py", "lanzar", "bodyslide"),
+    # NGIO brokered: sonda health de sincronización + lanzamiento ngio con expected_plugins.
+    ("local/tools/grass_cache_runner.py", "_lanzar_ngio_brokered", "health"),
+    ("local/tools/grass_cache_runner.py", "_lanzar_ngio_brokered", "ngio"),
 }
 _SIN_EVIDENCIA_DE_VISIBILIDAD = frozenset({"health"})
 
