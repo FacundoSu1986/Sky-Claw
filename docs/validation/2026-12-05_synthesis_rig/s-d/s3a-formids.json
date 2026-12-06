@@ -1,0 +1,87 @@
+{
+  "caso": "s3a",
+  "veredicto": "PASS",
+  "n": 15,
+  "light": false,
+  "corridas": [
+    {
+      "rc": 0,
+      "duracion_s": 5.6,
+      "outputs": [
+        {
+          "path": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Rig.esp",
+          "bytes": 1446,
+          "sha256": "b6f88a85c8eeb4e83bbaa0f6515020024de77de72aa7b1c5e36e78a64470b7bf"
+        }
+      ]
+    },
+    {
+      "rc": 0,
+      "duracion_s": 4.0,
+      "outputs": [
+        {
+          "path": "<RIG>\\mo2\\mods\\Sky-Claw Synthesis Output\\Rig.esp",
+          "bytes": 1446,
+          "sha256": "b6f88a85c8eeb4e83bbaa0f6515020024de77de72aa7b1c5e36e78a64470b7bf"
+        }
+      ]
+    }
+  ],
+  "salidas": {
+    "Rig.esp": {
+      "masters": [
+        "Synthetic001.esm",
+        "Synthetic002.esm",
+        "Synthetic003.esm",
+        "Synthetic004.esm",
+        "Synthetic005.esm",
+        "Synthetic006.esm",
+        "Synthetic007.esm",
+        "Synthetic008.esm",
+        "Synthetic009.esm",
+        "Synthetic010.esm",
+        "Synthetic011.esm",
+        "Synthetic012.esm",
+        "Synthetic013.esm",
+        "Synthetic014.esm",
+        "Synthetic015.esm"
+      ],
+      "n_masters": 15,
+      "registros": 15,
+      "identidades": [
+        "Rig.esp|00000000|FLST|Rig_Master_000",
+        "Rig.esp|00000001|FLST|Rig_Master_001",
+        "Rig.esp|00000002|FLST|Rig_Master_002",
+        "Rig.esp|00000003|FLST|Rig_Master_003",
+        "Rig.esp|00000004|FLST|Rig_Master_004",
+        "Rig.esp|00000005|FLST|Rig_Master_005",
+        "Rig.esp|00000006|FLST|Rig_Master_006",
+        "Rig.esp|00000007|FLST|Rig_Master_007",
+        "Rig.esp|00000008|FLST|Rig_Master_008",
+        "Rig.esp|00000009|FLST|Rig_Master_009",
+        "Rig.esp|0000000A|FLST|Rig_Master_010",
+        "Rig.esp|0000000B|FLST|Rig_Master_011",
+        "Rig.esp|0000000C|FLST|Rig_Master_012",
+        "Rig.esp|0000000D|FLST|Rig_Master_013",
+        "Rig.esp|0000000E|FLST|Rig_Master_014"
+      ]
+    }
+  },
+  "estables": true,
+  "persistencia": {
+    "RigPatcher.txt": 15,
+    "TextFileSharedFormKeyAllocator.marker": 0
+  },
+  "etapas_previas": {
+    "esperados": [
+      "Rig.esp"
+    ],
+    "producidos": [
+      "Rig.esp"
+    ],
+    "faltantes": [],
+    "verde": true,
+    "detalle": "EvidenciaDeEtapasPrevias(faltantes=())"
+  },
+  "sha_patcher": "9734861e61a0cfc32d7dc45eeb83f09e44fdf941ccdb629776776cc96fe3dc38"
+}

@@ -1,0 +1,14 @@
+{
+  "caso": "C2''",
+  "veredicto": "PASS",
+  "error_tipo": "Fase1Error",
+  "error_texto": "El SynthesisPreset del perfil 'SynthesisRig' no es utilizable (El preset <RIG>\\home\\.sky_claw\\state\\synthesis_presets\\9786fb59d10283122475e939124a8c2060b7cc60c51da68b0b4de7089a26e35a.json es del perfil 'OtroPerfilQueNoEsElActivo', no de 'SynthesisRig'): volvé a fijarlo",
+  "hitl_count": 0,
+  "hitl": [],
+  "shims_corridas": [],
+  "monitor": {
+    "conexiones_unicas": []
+  },
+  "preset_ajeno_path": "<RIG>\\home\\.sky_claw\\state\\synthesis_presets\\9786fb59d10283122475e939124a8c2060b7cc60c51da68b0b4de7089a26e35a.json",
+  "preset_ajeno_sha256": "07b1f99abf26573e0dcf658520f4db3885f54cdc0525c2d156140ad62dc5f858"
+}

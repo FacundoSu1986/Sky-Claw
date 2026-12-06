@@ -1,0 +1,32 @@
+{
+  "caso": "C7",
+  "ini": "<RIG>\\mo2\\ModOrganizer.ini",
+  "sha256_antes": "25ff0eb1dee0dac60cfc1b1012e16184b0928abfeaacd31e8920c3a1fc1daf10",
+  "mo2_abierto": true,
+  "mo2_procesos": [
+    {
+      "name": "ModOrganizer.exe",
+      "pid": 21200
+    }
+  ],
+  "inicio": "2026-12-05T18:37:47-0300",
+  "primera_adquisicion": {
+    "estado": "EXCLUSION_ESTABLISHED",
+    "autoriza": true,
+    "diagnostico": "DiagnosticoExclusion(estado=<EstadoExclusion.ESTABLISHED: 'EXCLUSION_ESTABLISHED'>, ruta=WindowsPath('<RIG>/mo2/ModOrganizer.ini'), motivo='exclusión de mutación establecida sobre el archivo retenido', intentos=1, identidad=IdentidadIni(volumen=8271613248876064243, indice=1407374884549600, nlinks=1))"
+  },
+  "segundo_proceso": {
+    "rc": 0,
+    "stdout": "{\"estado\": \"EXCLUSION_NOT_ESTABLISHED\", \"autoriza\": false, \"diagnostico\": \"DiagnosticoExclusion(estado=<EstadoExclusion.NOT_ESTABLISHED: 'EXCLUSION_NOT_ESTABLISHED'>, ruta=WindowsPath('<RIG>/mo2/ModOrganizer.ini'), motivo='otro proceso mantiene el archivo abierto con un modo incompatible (WinError 32): no se puede tomar la exclusi\\u00f3n sin desalojarlo', intentos=40, identidad=None)\"}",
+    "stderr": ""
+  },
+  "tras_cerrar": {
+    "estado": "EXCLUSION_ESTABLISHED",
+    "autoriza": true,
+    "diagnostico": "DiagnosticoExclusion(estado=<EstadoExclusion.ESTABLISHED: 'EXCLUSION_ESTABLISHED'>, ruta=WindowsPath('<RIG>/mo2/ModOrganizer.ini'), motivo='exclusión de mutación establecida sobre el archivo retenido', intentos=1, identidad=IdentidadIni(volumen=8271613248876064243, indice=1407374884549600, nlinks=1))"
+  },
+  "sha256_despues": "25ff0eb1dee0dac60cfc1b1012e16184b0928abfeaacd31e8920c3a1fc1daf10",
+  "ini_intacto": true,
+  "veredicto": "PASS",
+  "fin": "2026-12-05T18:37:47-0300"
+}
