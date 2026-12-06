@@ -1252,4 +1252,6 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
     assert "ucrtbase.dll" in notices_txt
     assert "VCRUNTIME140.dll" in notices_txt
     assert "`GPL_MIGRATION_HOLD` remain **ACTIVE**" not in notices_txt
-    assert "RELEASE_PUBLICATION_HOLD" in notices_txt
+    assert "`RELEASE_PUBLICATION_HOLD` remains **ACTIVE**" not in notices_txt
+    assert "`RELEASE_PUBLICATION_HOLD` is **CLOSED**" in notices_txt
+    assert "PR-LIC-07" in notices_txt

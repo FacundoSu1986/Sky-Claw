@@ -11,6 +11,16 @@
 > `origin/main` `53083c0`; los cambios posteriores de esta rama no se afirman
 > integrados en `origin/main`.
 >
+> **Re-baseline parcial 2026-12-06 (`PR-LIC-07` sobre `main` `c1ab6214`):** cubre exclusivamente
+> la reactivación del workflow controlado de release (`.github/workflows/release.yml`) para ambos
+> perfiles (`base` y `native-parallax`) usando `scripts/build_controlado.py`, verificación fail-closed
+> del gate técnico y legal (`technical_build_valid`, `certifiable_controlled_build`, `legal_gate_passed`,
+> `legal_blockers=[]`), descarga verificada por hash (`scripts/empaquetar_fuentes_copyleft.py fetch-sources`)
+> y empaquetado/verificación del zip acompañante de fuentes copyleft (`pack`), firma Cosign keyless de
+> ambos artefactos (`.exe` y `-compliance-sources.zip`), y cierre de `RELEASE_PUBLICATION_HOLD` en
+> `THIRD_PARTY_NOTICES.md` (con hash actualizado en `manifest.json`). Mantiene `.github/workflows/ci.yml`
+> sin publicar artefactos de ejecutable. **No** es una reverificación integral del resto de la tabla.
+>
 > **Re-baseline parcial 2026-12-06 (`PR-LIC-06` sobre `main` `fca6d9ae`):** cubre exclusivamente
 > la migración de licencia del proyecto de `MIT` a `GPL-3.0-or-later` (`LICENSE`, `pyproject.toml`,
 > `README.md`, `scripts/inventario_ejecutable.py`, `scripts/reconciliar_sbom.py`), aclarando que el
