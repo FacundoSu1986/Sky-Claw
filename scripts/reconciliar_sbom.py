@@ -1349,24 +1349,30 @@ def reconciliar(
     exe_pkg_id = "SPDXRef-Package-SkyClawApp-Exe"
     exe_file_id = "SPDXRef-File-SkyClawApp-Exe"
 
-    spdx_packages: list[dict[str, Any]] = [
-        {
-            "SPDXID": exe_pkg_id,
-            "name": exe_name,
-            "versionInfo": "frozen-candidate",
-            "downloadLocation": "NOASSERTION",
-            "filesAnalyzed": False,
-            "checksums": [{"algorithm": "SHA256", "checksumValue": exe_sha256}] if exe_sha256 else [],
-            "licenseDeclared": "MIT",
-            "licenseConcluded": (
-                "NOASSERTION"
-                if (pending_legal or license_uncertainties or unidentified or inventory_schema_errors)
-                else "MIT"
-            ),
-            "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
-            "primaryPackagePurpose": "APPLICATION",
-        }
-    ]
+    tiene_bloqueo_licencia_exe = bool(pending_legal or license_uncertainties or unidentified or inventory_schema_errors)
+    exe_licencia_concluida = (
+        "NOASSERTION"
+        if tiene_bloqueo_licencia_exe
+        else ("GPL-3.0-only" if gpl3_attributed_entries else "GPL-3.0-or-later")
+    )
+    exe_pkg_dict: dict[str, Any] = {
+        "SPDXID": exe_pkg_id,
+        "name": exe_name,
+        "versionInfo": "frozen-candidate",
+        "downloadLocation": "NOASSERTION",
+        "filesAnalyzed": False,
+        "checksums": [{"algorithm": "SHA256", "checksumValue": exe_sha256}] if exe_sha256 else [],
+        "licenseDeclared": "GPL-3.0-or-later",
+        "licenseConcluded": exe_licencia_concluida,
+        "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
+        "primaryPackagePurpose": "APPLICATION",
+    }
+    if gpl3_attributed_entries:
+        exe_pkg_dict["comment"] = (
+            "Código propio bajo GPL-3.0-or-later; el binario combinado se distribuye bajo GPL-3.0-only "
+            "por incluir transcripción atribuida GPL-3.0-only (auto_parallax_regla.py)."
+        )
+    spdx_packages: list[dict[str, Any]] = [exe_pkg_dict]
     spdx_relationships: list[dict[str, str]] = [
         {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": exe_pkg_id},
         {"spdxElementId": exe_pkg_id, "relationshipType": "CONTAINS", "relatedSpdxElement": exe_file_id},
@@ -1533,7 +1539,7 @@ def reconciliar(
                 "versionInfo": "embedded-bundle",
                 "downloadLocation": "NOASSERTION",
                 "filesAnalyzed": False,
-                "licenseDeclared": "MIT",
+                "licenseDeclared": "GPL-3.0-or-later",
                 "licenseConcluded": "NOASSERTION",
                 "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
                 "comment": (

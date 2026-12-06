@@ -1170,7 +1170,7 @@ def test_f09_representa_skyclaw_bridge_y_frontera_mo2_in_process_en_inventario_y
     # Assert — skyclaw_bridge aparece como componente identificable con frontera MO2 resuelta (PR-LIC-05)
     entrada_bridge = next(e for e in inventario["entries"] if "skyclaw_bridge/protocol.py" in e["name"])
     assert entrada_bridge["technical_origin"] == inv.OrigenTecnico.MO2_PLUGIN_IN_PROCESS.value
-    assert entrada_bridge["redistribution_rights_status"] == inv.EstadoDerechosRedistribucion.PROPIO_MIT.value
+    assert entrada_bridge["redistribution_rights_status"] == inv.EstadoDerechosRedistribucion.PROPIO_GPL3.value
 
     pkg_mo2 = next((p for p in sbom["packages"] if p["name"] == "skyclaw-mo2-bridge-plugin"), None)
     assert pkg_mo2 is not None
@@ -1468,7 +1468,7 @@ def test_f15_rechaza_falso_positivo_vs_fixedfileinfo_en_bytes_crudos_no_pe(tmp_p
 
 
 def test_f16_no_clasifica_prefijo_sky_claw_dentro_de_zip_anidado_como_codigo_propio_mit(tmp_path: Path) -> None:
-    # Arrange — un ZIP anidado contiene sky_claw/evil.py; no debe clasificarse como FIRST_PARTY_CODE/PROPIO_MIT
+    # Arrange — un ZIP anidado contiene sky_claw/evil.py; no debe clasificarse como FIRST_PARTY_CODE/PROPIO_GPL3
     pyz_bytes = _construir_pyz_bytes({"sky_claw": (1, b"s")})
     base_lib_envenenado = _construir_zip_bytes(
         [
@@ -1493,7 +1493,7 @@ def test_f16_no_clasifica_prefijo_sky_claw_dentro_de_zip_anidado_como_codigo_pro
     # Assert
     e_evil = next(e for e in inventario["entries"] if e["name"] == "sky_claw/evil.py")
     assert e_evil["component_category"] == inv.CategoriaComponente.UNIDENTIFIED.value
-    assert e_evil["redistribution_rights_status"] != inv.EstadoDerechosRedistribucion.PROPIO_MIT.value
+    assert e_evil["redistribution_rights_status"] != inv.EstadoDerechosRedistribucion.PROPIO_GPL3.value
 
     e_font_fake = next(
         e for e in inventario["entries"] if e["name"] == "sky_claw/app/gui/assets/fonts/cinzel-fake.woff2"
@@ -2009,3 +2009,55 @@ def test_lic05b_activos_propios_nicegui_requieren_paquete_nicegui_verificado(tmp
         creado_en="2026-12-06T00:00:00Z",
     )
     assert rep_con["license_uncertainties"] == []
+
+
+def test_lic06_sbom_emite_gpl3_or_later_y_gpl3_only_en_binario_combinado(tmp_path: Path) -> None:
+    """PR-LIC-06: código propio usa PROPIO_GPL3 / GPL-3.0-or-later, y el EXE combinado con auto_parallax_regla concluye GPL-3.0-only."""
+    manifest = _cargar_manifest_real()
+
+    # Caso 1: sin auto_parallax_regla.py => licenseDeclared y licenseConcluded = GPL-3.0-or-later
+    exe_puro = _exe_completo_limpio(tmp_path, incluir_mo2_bridge=True)
+    inv_puro = inv.inventariar_ejecutable(exe_puro)
+    e_bridge = next(e for e in inv_puro["entries"] if "skyclaw_bridge" in e["name"])
+    assert e_bridge["redistribution_rights_status"] == inv.EstadoDerechosRedistribucion.PROPIO_GPL3.value
+
+    sbom_puro, rep_puro, _ = rec.reconciliar(
+        inv_puro,
+        _entorno_limpio(),
+        license_manifest=manifest,
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert rep_puro["license_uncertainties"] == []
+    pkg_exe_puro = next(p for p in sbom_puro["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClawApp-Exe")
+    assert pkg_exe_puro["licenseDeclared"] == "GPL-3.0-or-later"
+    assert pkg_exe_puro["licenseConcluded"] == "GPL-3.0-or-later"
+    pkg_mo2 = next(p for p in sbom_puro["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClaw-MO2-Bridge")
+    assert pkg_mo2["licenseDeclared"] == "GPL-3.0-or-later"
+
+    # Caso 2: con auto_parallax_regla.py (GPL-3.0-only) => binario combinado concluye GPL-3.0-only
+    pyz_comb = _construir_pyz_bytes(
+        {
+            "sky_claw": (1, b"sky-code"),
+            "sky_claw.local.assets.auto_parallax_regla": (0, b"gpl3-only"),
+            "pydantic": (1, b"pyd-code"),
+        }
+    )
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+    exe_comb = _construir_carchive_exe(
+        tmp_path / "combinado.exe",
+        [
+            ("PYZ-00.pyz", pyz_comb, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+        ],
+    )
+    sbom_comb, rep_comb, _ = rec.reconciliar(
+        inv.inventariar_ejecutable(exe_comb),
+        _entorno_limpio(),
+        license_manifest=manifest,
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert rep_comb["license_uncertainties"] == []
+    pkg_exe_comb = next(p for p in sbom_comb["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClawApp-Exe")
+    assert pkg_exe_comb["licenseDeclared"] == "GPL-3.0-or-later"
+    assert pkg_exe_comb["licenseConcluded"] == "GPL-3.0-only"
+    assert "auto_parallax_regla" in pkg_exe_comb.get("comment", "")

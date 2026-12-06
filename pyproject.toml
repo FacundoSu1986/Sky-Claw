@@ -6,6 +6,8 @@ build-backend = "hatchling.build"
 name = "sky-claw"
 dynamic = ["version"]
 description = "Autonomous Skyrim mod management agent via Mod Organizer 2"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
 dependencies = [
     "aiofiles>=24.1,<25",
