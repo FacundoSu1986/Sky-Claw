@@ -333,3 +333,94 @@ async def test_el_preparador_le_pasa_los_pins_a_la_fase1(
     )
     await prep.preparar(tmp_path / "s.json", "Default", ["g"])
     assert capturado["pins"] == pins
+
+
+# --- F1 (rig 2026-12-05, C2' en frío): sin preset se falla ANTES de cualquier build o descarga -------
+
+
+def _patcher_estatico(tmp_path: pathlib.Path, tipo: str) -> dict[str, Any]:
+    """Un patcher que se prepara sin pin: Solution local o Git en un commit fijo."""
+    from tests.test_synthesis_fase1 import _SLN, _solucion
+
+    if tipo == "solution":
+        sln = _solucion(tmp_path, data=False, internal=False)
+        return {"$type": _SLN, "On": True, "ID": "s", "SolutionPath": str(sln), "ProjectSubpath": "Proy/Proy.csproj"}
+    return _git_patcher(ID="fijo", PatcherVersioning="Commit", TargetCommit=_SHA_C)
+
+
+@pytest.mark.parametrize("estatico", ["solution", "git_commit"])
+@pytest.mark.parametrize(
+    "dinamico",
+    [
+        {"PatcherVersioning": "Tag", "TargetTag": "v1.2"},
+        {"PatcherVersioning": "Branch", "AutoUpdateToBranchTip": True, "TargetBranch": "main"},
+    ],
+    ids=["tag", "rama"],
+)
+async def test_sin_preset_falla_antes_de_la_red(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, estatico: str, dinamico: dict[str, Any]
+) -> None:
+    """El rig midió restore/fetch (y su HITL) de los patchers ANTERIORES al dinámico antes del error.
+
+    Fail-closed no alcanza: la Fase 1 sin preset tiene que ser fail-fast. Se enumeran los dos tipos de
+    patcher que se preparan sin pin (Solution y Git en commit) delante de los dos dinámicos (tag y rama).
+    """
+    settings = _perfil(tmp_path, [_patcher_estatico(tmp_path, estatico), _git_patcher(**dinamico)])
+    fakes = _Fakes(tmp_path)
+
+    with pytest.raises(f1.Fase1Error, match="fijá el SynthesisPreset"):
+        await _preparar(tmp_path, settings, fakes, monkeypatch)
+
+    assert fakes.compilaciones == []
+    assert fakes.descargas == []
+
+
+async def test_un_pin_invalido_tambien_falla_antes_de_la_red(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La validación previa cubre las dos negativas del pin: ausente y con forma inválida."""
+    settings = _perfil(
+        tmp_path,
+        [_patcher_estatico(tmp_path, "solution"), _git_patcher(PatcherVersioning="Tag", TargetTag="v1.2")],
+    )
+    fakes = _Fakes(tmp_path)
+    monkeypatch.setattr(f1, "compilar_patcher_local", fakes.compilar)
+    monkeypatch.setattr(f1, "obtener_fuentes_git", fakes.bajar)
+    git = tmp_path / "git.exe"
+    git.write_bytes(b"git")
+
+    with pytest.raises(f1.Fase1Error, match="no es un commit completo"):
+        await f1.preparar_fase1(
+            settings,
+            "Default",
+            None,
+            cache_raiz=tmp_path / "cache",
+            directorio_shims=tmp_path / "corrida" / "shims",
+            dotnet=tmp_path / "dotnet" / "dotnet.exe",
+            git=git,
+            hitl=object(),  # type: ignore[arg-type]
+            timeout_s=60,
+            max_output_bytes=1_000_000,
+            pins={sg.ref_remoto("https://github.com/Autor/Repo", "tag", "v1.2"): "no-es-un-sha"},
+        )
+
+    assert fakes.compilaciones == []
+    assert fakes.descargas == []
+
+
+def test_la_validacion_previa_cubre_todo_tipo_que_consume_pins() -> None:
+    """Ancla enumerante de F1: los tipos de patcher están congelados y solo ``git`` lee pins.
+
+    Un tipo nuevo rompe el censo hasta que se decida si entra a la validación previa de
+    ``preparar_fase1`` (hoy, ``patcher.tipo == "git"``).
+    """
+    import ast
+    import inspect
+
+    assert set(f1.PREPARADORES) == {"cli", "solution", "git"}
+    lectores = {
+        tipo
+        for tipo, fn in f1.PREPARADORES.items()
+        if any(isinstance(n, ast.Attribute) and n.attr == "pins" for n in ast.walk(ast.parse(inspect.getsource(fn))))
+    }
+    assert lectores == {"git"}

@@ -802,6 +802,17 @@ x64 instalado):
   - **Limitación declarada (🟡):** standalone sigue con el `dotnet` del sistema. No recibe Fase 1 ni
     la clave, y cablearla exige atravesar `supervisor.py` (zona D-01). Queda fijado por
     `test_el_runner_standalone_sigue_con_el_dotnet_del_sistema` y como pendiente aparte.
+- **F1 — la Fase 1 sin preset falla antes de la red (hallazgo C2' del rig del 5 de diciembre de 2026):**
+  con el preset ausente, `preparar_fase1` preparaba los patchers en orden y el pin recién se miraba al
+  llegar al patcher dinámico. Los anteriores ya se habían compilado o bajado, con su HITL de
+  `synthesis-restore`/`synthesis-git-fetch` y su egress: fallaba cerrado, pero no rápido.
+  - **Arreglo:** antes de preparar el primer patcher, `preparar_fase1` resuelve el commit de todo patcher
+    Git con `_commit_del_patcher_git`, la misma función que usa `_preparar_git`. Un pin ausente o con forma
+    inválida corta sin builds, sin descargas y sin HITL.
+  - **Anclas:** `test_sin_preset_falla_antes_de_la_red` enumera los dos tipos que se preparan sin pin
+    (Solution y Git en commit) delante de los dos dinámicos (tag y rama).
+    `test_la_validacion_previa_cubre_todo_tipo_que_consume_pins` congela los tipos de patcher y exige
+    que solo `git` lea pins.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable
