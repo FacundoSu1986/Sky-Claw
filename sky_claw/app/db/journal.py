@@ -686,6 +686,11 @@ async def _ejecutar_migraciones_en_transaccion_propia(
     elif error_primario is not None:
         try:
             await completar(conn.rollback())
+        except asyncio.CancelledError as error:
+            if cancelacion is None:
+                cancelacion = error
+            if _observar_transaccion_activa(conn) is True:
+                error_rollback = error
         except BaseException as error:  # noqa: BLE001 - diagnóstico, no silencio
             error_rollback = error
     else:
@@ -711,6 +716,11 @@ async def _ejecutar_migraciones_en_transaccion_propia(
             error_primario = error
             try:
                 await completar(conn.rollback())
+            except asyncio.CancelledError as error_rb:
+                if cancelacion is None:
+                    cancelacion = error_rb
+                if _observar_transaccion_activa(conn) is True:
+                    error_rollback = error_rb
             except BaseException as error_rb:  # noqa: BLE001 - diagnóstico, no silencio
                 error_rollback = error_rb
         else:
@@ -736,8 +746,10 @@ async def _ejecutar_migraciones_en_transaccion_propia(
         raise _encadenar_excepciones(error_primario or error_rollback, error_rollback)
 
     if error_primario is not None:
-        if cancelacion is not None and cancelacion is error_primario:
-            return cancelacion
+        if cancelacion is not None:
+            if cancelacion is error_primario:
+                return cancelacion
+            return _encadenar_excepciones(cancelacion, error_primario)
         return error_primario
 
     return cancelacion

@@ -758,3 +758,90 @@ async def test_f02j_10_fallo_de_cierre_en_descarte_retiene_custodia_y_permite_re
             if _handle_o_worker_activo(c, esperar_s=0.0):
                 with contextlib.suppress(BaseException):
                     await original_close(c)
+
+
+# ---------------------------------------------------------------------------
+# F02J-11 — cancelación recibida durante el rollback de migración standalone
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("origen", ["ddl", "commit"])
+async def test_f02j_11_cancelacion_durante_rollback_preserva_cancelacion_y_causa(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, origen: str
+) -> None:
+    """Fallo ordinario (DDL o commit) + cancelación durante rollback ⇒ propaga ``CancelledError``.
+
+    ``_completar_blindado`` completa el rollback antes de relanzar la cancelación
+    externa. Esa cancelación NO puede confundirse con un fallo de rollback ni
+    convertirse en ``JournalConnectionError``: la tarea debe quedar cancelada
+    (``task.cancelled() is True``) con el error primario como causa y la conexión
+    cerrada sin publicar.
+    """
+    db = tmp_path / f"f02j_11_cancel_rb_{origen}.db"
+    await _sembrar_tabla_historica(db)
+
+    original_execute = aiosqlite.Connection._execute
+    original_commit = aiosqlite.Connection.commit
+    original_rollback = aiosqlite.Connection.rollback
+    original_close = aiosqlite.Connection.close
+
+    error_primario = sqlite3.OperationalError(f"fallo ordinario inyectado en {origen}")
+    rollback_en_vuelo = asyncio.Event()
+    liberar_rollback = asyncio.Event()
+    estados_tras_rollback: list[bool] = []
+    conexiones: list[aiosqlite.Connection] = []
+
+    async def execute_observado(conn_self: Any, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if conn_self not in conexiones:
+            conexiones.append(conn_self)
+        sql = args[0] if args and isinstance(args[0], str) else ""
+        if origen == "ddl" and "ALTER TABLE artifact_evidence_resolutions" in sql:
+            raise error_primario
+        return await original_execute(conn_self, fn, *args, **kwargs)
+
+    async def commit_que_falla(conn_self: Any) -> Any:
+        raise error_primario
+
+    async def rollback_lento(conn_self: Any) -> Any:
+        rollback_en_vuelo.set()
+        await liberar_rollback.wait()
+        resultado = await original_rollback(conn_self)
+        estados_tras_rollback.append(_transaccion_abierta(conn_self))
+        return resultado
+
+    monkeypatch.setattr(aiosqlite.Connection, "_execute", execute_observado)
+    if origen == "commit":
+        monkeypatch.setattr(aiosqlite.Connection, "commit", commit_que_falla)
+    monkeypatch.setattr(aiosqlite.Connection, "rollback", rollback_lento)
+
+    journal = _journal(db)
+    tarea = asyncio.create_task(journal.open())
+    try:
+        await asyncio.wait_for(rollback_en_vuelo.wait(), timeout=10.0)
+        tarea.cancel()
+        await asyncio.sleep(0.01)
+        liberar_rollback.set()
+
+        with pytest.raises(asyncio.CancelledError) as info:
+            await asyncio.wait_for(tarea, timeout=10.0)
+
+        assert tarea.cancelled(), "la cancelación recibida durante el rollback fue descartada"
+        assert info.value.__cause__ is error_primario, (
+            f"se perdió el error primario bajo la cancelación: {info.value.__cause__!r}"
+        )
+        assert estados_tras_rollback == [False], (
+            f"el rollback blindado no llegó a cerrar la transacción: {estados_tras_rollback}"
+        )
+        assert journal._db is None, "se publicó una conexión tras cancelación durante rollback"
+        assert conexiones and not _handle_o_worker_activo(conexiones[0]), "el worker quedó vivo"
+    finally:
+        liberar_rollback.set()
+        monkeypatch.setattr(aiosqlite.Connection, "_execute", original_execute)
+        monkeypatch.setattr(aiosqlite.Connection, "commit", original_commit)
+        monkeypatch.setattr(aiosqlite.Connection, "rollback", original_rollback)
+        with contextlib.suppress(BaseException):
+            await journal.close()
+        for c in conexiones:
+            if _handle_o_worker_activo(c, esperar_s=0.0):
+                with contextlib.suppress(BaseException):
+                    await original_close(c)
