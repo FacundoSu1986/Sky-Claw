@@ -32,7 +32,7 @@
     "nota": "No se usaron credenciales ni API keys del operador."
   },
   "redaccion": {
-    "regla": "C:\\Users\\<usuario>\\ se reemplaza por C:\\Users\\<usuario>\\ en los documentos del paquete; los JSON crudos conservan rutas del perfil del operador sólo cuando son necesarias para reproducir y se marcan como crudas."
+    "regla": "El nombre de la cuenta de Windows y el nombre del equipo se redactan en todo el paquete, JSON crudos incluidos (regla 5 de docs/operations/r0_recertificacion_en_rig.md): C:\\Users\\<cuenta>\\ pasa a C:\\Users\\<usuario>\\ y el nombre del equipo a <equipo>. Es la única edición posterior a la medición sobre los JSON crudos (cases/e2.json, path_env; environment.json, equipo); se hizo en la revisión del PR con autorización del dueño."
   },
   "artefactos_temporales": {
     "candidato_worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",

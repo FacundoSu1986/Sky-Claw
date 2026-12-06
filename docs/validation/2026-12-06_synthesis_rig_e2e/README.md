@@ -60,4 +60,5 @@ No construye `SynthesisPipelineService` ni `BrokeredSynthesisRunner`: los arma e
 - No reemplaza una corrida con el `.exe` productivo disparado desde su GUI.
 - **No prueba la ausencia de procesos huérfanos tras `cerrar()` en E4 ni en E4b:** los JSON guardan solo los monitores tomados durante la corrida (con worker, CLI y patchers vivos); no hay una muestra posterior al cierre.
 - La pertenencia al Job de E1 se midió solo en la corrida 2 (`Local\SkyClawVfs-6a877133…`): la corrida 1 registró `pids: null` y la 3 no tiene registro. De los 7 miembros, 5 tienen imagen identificada; los pid 20792 y 15004 tienen la pertenencia confirmada pero su imagen no se capturó.
+- **Redacción:** el nombre de la cuenta de Windows y el del equipo se redactaron después de medir, también en dos JSON crudos (`cases/e2.json`, `environment.json`), con autorización del dueño; ver `isolation.json`. Es la única edición posterior a la medición sobre la evidencia cruda.
 - No es reproducible solo con el paquete: el driver de composición es local del rig, no está commiteado ni incluido, y el `.exe` candidato y su worktree se borraron al cerrar.
