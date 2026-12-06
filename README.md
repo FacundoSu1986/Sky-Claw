@@ -24,7 +24,7 @@ Sky-Claw is a local, AI-assisted control plane for Skyrim Special Edition and An
 > integral del resto del README.
 
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
-![License MIT](https://img.shields.io/badge/License-MIT-green)
+![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3-blue)
 ![Tests](https://img.shields.io/badge/Tests-Passing-brightgreen)
 
 ---
@@ -184,4 +184,8 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 
 ## 📄 Licencia
 
-MIT
+`GPL-3.0-or-later` para el código propio del repositorio (ver [LICENSE](LICENSE)).
+El ejecutable combinado `SkyClawApp.exe` se distribuye bajo **`GPL-3.0-only`** por incluir
+la transcripción atribuida `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`).
+Las atribuciones de terceros, obligaciones copyleft (LGPL/MPL) y textos verbatim están en
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

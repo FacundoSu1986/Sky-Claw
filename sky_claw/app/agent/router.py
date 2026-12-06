@@ -25,6 +25,7 @@ from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
 from sky_claw.app.agent.xml_tool_call_parser import extract_tool_calls, has_tool_calls
+from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, convertir_a_wal
 from sky_claw.app.core.errors import (
     AgentOrchestrationError,
@@ -52,6 +53,10 @@ if TYPE_CHECKING:
     from sky_claw.app.security.credential_vault import CredentialVault
 
 logger = logging.getLogger(__name__)
+
+#: Presupuesto de adquisición de la exclusión de bootstrap en el camino
+#: standalone (mismo valor que los demás consumidores sin lifecycle).
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 _BLOCKED_TOOL_RESULT = json.dumps(
     {
@@ -231,6 +236,8 @@ class LLMRouter:
             backwards compatibility with existing call-sites.
     """
 
+    _conexion_en_custodia: aiosqlite.Connection | None = None
+
     def __init__(
         self,
         provider: LLMProvider | None = None,
@@ -276,6 +283,7 @@ class LLMRouter:
         self._lifecycle = lifecycle  # DatabaseLifecycleManager | None (M-01.1 DI)
         self._owns_conn: bool = False  # True when we opened the connection directly (no lifecycle)
         self._conn: aiosqlite.Connection | None = None
+        self._conexion_en_custodia: aiosqlite.Connection | None = None
         # R-2: serializa el acceso a la conexión de historial. Sin él, un close()
         # en shutdown podía nular self._conn entre el execute() y el commit() de
         # _save_message (o cerrar la conexión durante un _load_context en vuelo),
@@ -356,28 +364,99 @@ class LLMRouter:
         regla (local + cierre ante ``BaseException``).
         """
         async with self._conn_lock:
+            if self._conexion_en_custodia is not None:
+                raise RuntimeError(
+                    f"LLMRouter({self._db_path}) conserva una conexión propia sin cierre "
+                    "confirmado bajo custodia; ejecutar close() antes de reabrir"
+                )
             if self._conn is not None:
                 return
             if self._lifecycle is not None:
-                self._owns_conn = False
-                async with self._lifecycle.operation(self._db_path) as conn:
+                # D2: el ``executescript`` del schema es DDL y compite
+                # CROSS-PROCESS. ``operation()`` sólo serializa dentro de este
+                # intérprete (``asyncio.Lock`` por path), así que dos procesos
+                # podían ejecutar el DDL a la vez y dejar el schema a medias.
+                # ``bootstrap_operation`` añade la exclusión de bootstrap por
+                # recurso, con el MISMO orden ya declarado:
+                #   _conn_lock → path (write lock) → bootstrap
+                # No se envuelve en un ``async_bootstrap_lock`` propio: sería una
+                # adquisición anidada sobre el mismo recurso (deadlock, no espera).
+                #
+                # D-R1-01: la publicación va FUERA del cuerpo y las dos
+                # asignaciones juntas. Publicar como última línea del cuerpo —con
+                # ``_owns_conn`` escrito ANTES del bloque— dejaba, ante una
+                # liberación fallida, ``_conn`` publicado y ``_owns_conn``
+                # decidido en otro instante del ciclo: ``close()`` tenía que
+                # inferir si debía cerrar una conexión del lifecycle. Juntas y
+                # después del cuerpo: publicado ⇒ ``_owns_conn is False`` en el
+                # mismo acto, y un cuerpo fallido no publica nada.
+                async with self._lifecycle.bootstrap_operation(self._db_path) as conn:
                     await conn.executescript(_HISTORY_SCHEMA)
-                    self._conn = conn
-            else:
-                # #474: hermano standalone del fix #473 (mismo patrón que
-                # ``DistributedLockManager.initialize``). La conexión vive en una
-                # local hasta que PRAGMA + DDL terminan; ante cualquier fallo
-                # (incluida la cancelación) se cierra y NO se publica.
-                conn = await aiosqlite.connect(self._db_path)
-                try:
-                    await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await conn.executescript(_HISTORY_SCHEMA)
-                except BaseException:
-                    with contextlib.suppress(Exception):
-                        await conn.close()
-                    raise
-                self._owns_conn = True
                 self._conn = conn
+                self._owns_conn = False
+            else:
+                # #474 / D-R1-03 / F01: rama standalone con conexión propia.
+                # La exclusión cubre connect + WAL + schema; un fallo interno
+                # cierra antes de soltar la exclusión y un fallo al salir
+                # (``__aexit__``) cierra en el manejador exterior. Si el cierre
+                # no se confirma, se retiene custodia recuperable y se falla
+                # cerrado.
+                conn_standalone: aiosqlite.Connection | None = None
+                cierre_interno_intentado = False
+                try:
+                    async with async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S):
+                        conn_standalone = await aiosqlite.connect(self._db_path)
+                        try:
+                            await convertir_a_wal(conn_standalone, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                            await conn_standalone.executescript(_HISTORY_SCHEMA)
+                        except BaseException as interno:
+                            cierre_interno_intentado = True
+                            conexion_fallida, conn_standalone = conn_standalone, None
+                            await self._descartar_conexion_propia(conexion_fallida, interno)
+                            raise
+                except BaseException as exc:
+                    if conn_standalone is not None and not cierre_interno_intentado:
+                        conexion_fallida, conn_standalone = conn_standalone, None
+                        await self._descartar_conexion_propia(conexion_fallida, exc)
+                    raise
+                assert conn_standalone is not None
+                self._owns_conn = True
+                self._conn = conn_standalone
+
+    async def _descartar_conexion_propia(
+        self,
+        conn: aiosqlite.Connection,
+        primaria: BaseException,
+    ) -> None:
+        """Cierra la conexión propia bajo blindaje y retiene custodia si el cierre falla."""
+        tarea = asyncio.ensure_future(conn.close())
+        cancelacion_externa: asyncio.CancelledError | None = None
+        actual = asyncio.current_task()
+
+        while not tarea.done():
+            try:
+                await asyncio.shield(tarea)
+            except asyncio.CancelledError as err:
+                if cancelacion_externa is None and actual is not None and actual.cancelling() > 0:
+                    cancelacion_externa = err
+            except BaseException:
+                if tarea.done():
+                    break
+                raise
+
+        error_cierre = tarea.exception() if not tarea.cancelled() else asyncio.CancelledError()
+        if error_cierre is not None:
+            self._conexion_en_custodia = conn
+            nota = (
+                "limpieza incompleta: el cierre de la conexión propia falló con "
+                f"{type(error_cierre).__name__}: {error_cierre}"
+            )
+            logger.error("LLMRouter: %s", nota, exc_info=error_cierre)
+            with contextlib.suppress(BaseException):
+                primaria.add_note(nota)
+
+        if cancelacion_externa is not None and not isinstance(primaria, asyncio.CancelledError):
+            raise cancelacion_externa from primaria
 
     async def close(self) -> None:
         """Close the history database (lifecycle-owned connections stay open)."""
@@ -386,10 +465,21 @@ class LLMRouter:
         async with self._conn_lock:
             if self._conn is not None:
                 if self._owns_conn:
-                    await self._conn.close()
+                    conn = self._conn
+                    self._conn = None
                     self._owns_conn = False
-                # Si el lifecycle es externo, el propietario cierra en shutdown_all().
-                self._conn = None
+                    try:
+                        await conn.close()
+                    except BaseException:
+                        self._conexion_en_custodia = conn
+                        raise
+                else:
+                    # Si el lifecycle es externo, el propietario cierra en shutdown_all().
+                    self._conn = None
+            if self._conexion_en_custodia is not None:
+                pendiente = self._conexion_en_custodia
+                await pendiente.close()
+                self._conexion_en_custodia = None
 
     # ------------------------------------------------------------------
     # LLM Hot-Swapping Factory Pattern (SRE Phase 1)

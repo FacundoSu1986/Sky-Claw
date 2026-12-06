@@ -346,6 +346,7 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/assets/asset_scanner.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
+        "sky_claw/local/loot/masterlist_telemetry.py",
         # NP-A0g: el diagnóstico del perfil (antes en `native_parallax/cli.py`) lee el modlist con `read_enabled_mods` e
         # INTERPRETA la prioridad (qué capa queda por encima del mod de salida); es solo lectura.
         "sky_claw/local/native_parallax/diagnostico_perfil.py",
