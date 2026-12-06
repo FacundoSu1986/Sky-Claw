@@ -59,9 +59,13 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
 
 - CI con **Bandit** (SAST) y **pip-audit --strict** sobre `requirements.lock` con hashes
   enforced; `npm audit` para el gateway de Telegram.
-- El workflow de release conserva la receta para construir el artefacto PyInstaller,
-  pero su job `release` está pausado intencionalmente. La release histórica pública
-  `v0.2.4` contiene `SkyClawApp.exe`, `sky-claw-v0.2.4-sbom.spdx.json` y
+- El workflow de release (`.github/workflows/release.yml`, reactivado en
+  `PR-LIC-07`) ejecuta `scripts/build_controlado.py` para los perfiles `base` y
+  `native-parallax`, exige gate técnico y legal en verde, empaqueta y verifica
+  el zip de fuentes copyleft, firma ejecutables y zips con Cosign keyless
+  (OIDC), y publica solo ante tags `v*` (`workflow_dispatch` corre como dry-run
+  sin publicar). La release histórica pública `v0.2.4` contiene
+  `SkyClawApp.exe`, `sky-claw-v0.2.4-sbom.spdx.json` y
   `SkyClawApp.exe.bundle.json`. La presencia de esos artefactos no equivale a una
   verificación criptográfica independiente, firma Authenticode ni cold boot; no deben
   anunciarse como garantías hasta validarlos específicamente.
