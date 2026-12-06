@@ -279,7 +279,7 @@ def test_el_handshake_de_la_pestana_refresca_modal_y_grilla() -> None:
         and nodo.func.attr == "refresh"
         and isinstance(nodo.func.value, ast.Name)
     }
-    assert refrescados == {"_hitl_modal_panel", "_rituales"}
+    assert refrescados == {"_hitl_modal_panel", "_rituales", "_ritual_loot_result_panel"}
 
 
 # ── El single-flight dura hasta el FINAL de la operación (P1 de la auditoría de #923) ──
