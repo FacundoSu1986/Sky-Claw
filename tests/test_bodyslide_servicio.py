@@ -63,7 +63,7 @@ ESTADOS_ESPERADOS: frozenset[str] = frozenset(
         "LOCK_UNAVAILABLE",
         "EXECUTION_ERROR",
         "RESULT_WITHOUT_STATE",
-        # Reservados para 2b–2d (brief §6.4): ningún camino los emite en 2a.
+        # Liberados en 2c-1, 2c-2b y 2d-2c-2b; los que siguen reservados están en RESERVADOS_ESPERADOS.
         "PRECONDITION_FAILED",
         "CONFIG_IO_HUNG",
         "WRITE_OUTSIDE_STAGING",
@@ -80,15 +80,20 @@ ESTADOS_ESPERADOS: frozenset[str] = frozenset(
         "PUBLISH_ROLLED_BACK",
         "PUBLISH_ROLLBACK_PENDING",
         "PUBLISHED",
+        # PR 3b-1: catálogo antes del spawn y veto de sombra.
+        "CONFLICT_IN_GROUP",
+        "PUBLISHED_SHADOWED",
+        "HOLD_SHADOW_UNVERIFIED",
     }
 )
 
-RESERVADOS_ESPERADOS: frozenset[str] = frozenset(
+#: 2d-2c-2b liberó los ocho que emite la publicación; quedan los de timeout y cancelación.
+RESERVADOS_ESPERADOS: frozenset[str] = frozenset({"WRITE_OUTSIDE_STAGING", "TIMEOUT", "CANCELLED"})
+
+#: Solo los emite el servicio al publicar: un runner que los reporte no se acepta.
+DE_LA_PUBLICACION_ESPERADOS: frozenset[str] = frozenset(
     {
-        "WRITE_OUTSIDE_STAGING",
         "STAGING_TAMPERED",
-        "TIMEOUT",
-        "CANCELLED",
         "HOLD_LEASE_LOST",
         "OUTPUT_MOD_NOT_READY",
         "OUTPUT_MOD_NOT_OWNED",
@@ -96,6 +101,10 @@ RESERVADOS_ESPERADOS: frozenset[str] = frozenset(
         "PUBLISH_ROLLED_BACK",
         "PUBLISH_ROLLBACK_PENDING",
         "PUBLISHED",
+        # PR 3b-1: catálogo antes del spawn y veto de sombra.
+        "CONFLICT_IN_GROUP",
+        "PUBLISHED_SHADOWED",
+        "HOLD_SHADOW_UNVERIFIED",
     }
 )
 
@@ -113,6 +122,20 @@ def test_los_reservados_estan_congelados_y_pertenecen_al_vocabulario() -> None:
     assert set(EstadoBodySlide) >= ESTADOS_RESERVADOS
 
 
+def test_exito_y_estados_de_la_publicacion_estan_congelados() -> None:
+    """``SUCCESS`` (legacy) y ``PUBLISHED`` son los únicos éxitos; los de la publicación son del servicio."""
+    assert {e.value for e in bodyslide_service.ESTADOS_DE_EXITO} == {"SUCCESS", "PUBLISHED"}
+    assert {e.value for e in bodyslide_service.ESTADOS_DE_LA_PUBLICACION} == DE_LA_PUBLICACION_ESPERADOS
+    assert not (bodyslide_service.ESTADOS_DE_LA_PUBLICACION & ESTADOS_RESERVADOS)
+
+
+@pytest.mark.parametrize("estado", sorted(DE_LA_PUBLICACION_ESPERADOS | RESERVADOS_ESPERADOS))
+def test_un_runner_no_puede_reportar_un_estado_del_servicio(estado: str) -> None:
+    """Enumera la familia completa: ningún estado de la publicación ni reservado viaja desde el runner."""
+    resultado = SimpleNamespace(success=False, estado=estado)
+    assert bodyslide_service._estado_del_resultado(resultado) is EstadoBodySlide.RESULT_WITHOUT_STATE
+
+
 def _referencias_a_estados(arbol: ast.AST) -> set[str]:
     """``EstadoBodySlide.X`` usados como valor (no definidos) en el módulo."""
     return {
@@ -122,7 +145,7 @@ def _referencias_a_estados(arbol: ast.AST) -> set[str]:
     }
 
 
-def test_el_servicio_no_emite_estados_reservados_en_2a() -> None:
+def test_el_servicio_no_emite_estados_reservados() -> None:
     # Arrange
     arbol = ast.parse(_SERVICIO.read_text(encoding="utf-8"))
     # Act: las referencias dentro de ESTADOS_RESERVADOS son su definición, no una emisión.
@@ -197,9 +220,9 @@ def test_el_resultado_tipado_exige_exito_si_y_solo_si_success() -> None:
         ResultadoDelServicio(estado=EstadoBodySlide.EVIDENCE_INCOMPLETE, payload={"success": True, "message": ""})
     with pytest.raises(ValueError):
         ResultadoDelServicio(estado=EstadoBodySlide.SUCCESS, payload={"success": False, "message": "x"})
-    # Un reservado no puede construirse en 2a.
+    # Un reservado no puede construirse.
     with pytest.raises(ValueError):
-        ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": False, "message": "x"})
+        ResultadoDelServicio(estado=EstadoBodySlide.TIMEOUT, payload={"success": False, "message": "x"})
 
 
 # ---------------------------------------------------------------------------

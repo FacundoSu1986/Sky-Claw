@@ -45,7 +45,9 @@ from sky_claw.local.tools.bodyslide_runner import (
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 _CONFIG = "<Config>\n  <TargetGame>4</TargetGame>\n  <ProjectPath>/mis/proyectos</ProjectPath>\n</Config>\n"
 _APP = "<BodySlideConfig><SelectedPreset>Viejo</SelectedPreset></BodySlideConfig>\n"
-_MANIFIESTO = ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture")
+_MANIFIESTO = ManifiestoArtefactos(
+    nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+)
 
 
 class _Lanzador:

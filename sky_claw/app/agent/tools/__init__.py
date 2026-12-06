@@ -55,11 +55,12 @@ from .schemas import (
     UninstallModParams,
     XEditAnalysisParams,
 )
-from .synthesis_tools import iniciar_run_synthesis, synthesis_status
+from .synthesis_tools import iniciar_fijar_preset_synthesis, iniciar_run_synthesis, synthesis_status
 from .system_tools import (
     analyze_esp_conflicts,
     check_load_order,
     close_game,
+    destino_de_bodyslide,
     detect_conflicts,
     generate_bashed_patch,
     install_mod_from_archive,
@@ -394,6 +395,14 @@ class AsyncToolRegistry:
             return None
         return BodySlideRunner(BodySlideConfig(bodyslide_exe=exe, game_path=self._runner_game_path()))
 
+    def _resolve_bodyslide_destino(self) -> Any:
+        """``DestinoDePublicacion`` de la instancia MO2 de este registry (BodySlide 2d-2c-2c).
+
+        Bloqueante (lee la identidad de la máquina): la tool lo llama en un hilo. Sale del ``mo2`` y
+        del perfil que el registry ya validó, nunca de argumentos del LLM.
+        """
+        return destino_de_bodyslide(self._mo2, self._mo2_profile)
+
     def _resolve_loot_exe(self) -> pathlib.Path | None:
         """Call-time LOOT exe: prefer ``local_cfg.loot_exe``, else the constructor path.
 
@@ -671,6 +680,7 @@ class AsyncToolRegistry:
                 build_morphs=build_morphs,
                 lock_manager=self._lock_manager,
                 snapshot_manager=self._snapshot_manager,
+                destino=self._resolve_bodyslide_destino,
             ),
         )
         # Review Codex #1024: el aviso de fin viaja por notify_operator, que sin Telegram no entrega
@@ -707,6 +717,25 @@ class AsyncToolRegistry:
             ),
             params_model=None,
             fn=lambda: synthesis_status(self._synthesis_jobs),
+        )
+        # PR-4b3 (ADR 0019 §2.6): fijar el SynthesisPreset del perfil activo. Tercer tipo de trabajo del
+        # MISMO gestor (git ls-remote + HITL superan el round de 120 s). Solo el agente fija presets.
+        self._tools["fijar_preset_synthesis"] = ToolDescriptor(
+            name="fijar_preset_synthesis",
+            description=(
+                "Pin the Synthesis patchers that follow a latest tag or a branch tip to their current commits "
+                "(the SynthesisPreset of the active profile). Only the brokered Synthesis backend applies the "
+                "preset; in standalone mode Synthesis resolves tags and branches itself and the result carries a "
+                "warning. Runs as a background job (the GitHub lookup asks the operator for approval) and returns "
+                "a job id: check it with synthesis_status. Re-run it to update the pinned commits."
+            ),
+            params_model=None,
+            fn=lambda: iniciar_fijar_preset_synthesis(
+                self._synthesis_jobs,
+                path_resolver=self._path_resolver,
+                hitl=self._hitl,
+                local_cfg=self._local_cfg,
+            ),
         )
         # FASE 6: Direct runner tools
         self._tools["generate_bashed_patch"] = ToolDescriptor(
@@ -819,7 +848,10 @@ class AsyncToolRegistry:
         # External Tools
         self._tools["setup_tools"] = ToolDescriptor(
             name="setup_tools",
-            description="Download and install external modding tools.",
+            description=(
+                "Download and install external modding tools. 'synthesis' (opt-in) installs as a background "
+                "job and returns a job id: check it with synthesis_status."
+            ),
             params_model=SetupToolsParams,
             fn=lambda tools=None: setup_tools(
                 self._tools_installer,
@@ -832,6 +864,8 @@ class AsyncToolRegistry:
                 mods_dir=getattr(self._mo2, "mods_dir", None),
                 mo2=self._mo2,
                 profile=self._mo2_profile,
+                # PR-4b2: `synthesis` se instala como trabajo en el MISMO gestor de run_synthesis.
+                synthesis_jobs=self._synthesis_jobs,
             ),
         )
 

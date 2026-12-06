@@ -6,16 +6,21 @@ machine-verifiable SHA-256 hashes are stored in `licenses/third_party/` and
 bundled inside `SkyClawApp.exe` (exportable via `SkyClawApp.exe --export-licenses <DIR>`).
 
 > **Alcance legal y técnico de este documento:** Este archivo y `licenses/third_party/`
-> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-01`.
-> **No constituye cumplimiento documental ni jurídico integral**: permanecen textos
-> pendientes de verificación upstream en 9 activos frontend vendorizados de NiceGUI (`PR-LIC-04`),
-> y **no satisface**
-> de las obligaciones de disponibilidad de código fuente o reemplazo/relinking de
-> bibliotecas `LGPL-2.1-or-later` (`py7zr`, `inflate64`, `multivolumefile`, `pybcj`, `pyppmd`)
-> ni de `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`, `orjson`), las cuales se tratan
-> explícitamente en **PR-LIC-02**, ni resuelve las revisiones jurídicas pendientes de
-> `PR-LIC-04` (frontera MO2/PyQt6, `auto_parallax_regla.py`, recursos gráficos IA y
-> Microsoft Windows Runtime).
+> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-04 / PKG-02C`
+> (`nicegui==3.12.0`).
+> **No constituye cumplimiento documental ni jurídico integral** (`legal_certification=False`,
+> `public_distribution_satisfied=False`): tras `PKG-02`, `PKG-02B` y `PKG-02C`, **las 17
+> entradas frontend de NiceGUI efectivamente redistribuidas en `SkyClawApp.exe`** alcanzan
+> `FULL_TEXT_VERIFIED` (incluidos `js:codemirror@6.0.2` [89/89 paquetes] y `js:mermaid@11.15.0`
+> [83/83 paquetes runtime]), mientras que **`js:plotly@3.1.1` queda excluido de `SkyClawApp.exe`**
+> en ambos perfiles (`base` y `native-parallax`) vía `sky_claw.spec` (módulo `nicegui.elements.plotly`
+> y subárbol `nicegui/elements/plotly/` ausentes de los inventarios 03B), conservando sus textos
+> históricos y estado `PENDING_DOCUMENTARY_EVIDENCE` únicamente para artefactos históricos previos.
+> Asimismo, este archivo **no sustituye** las obligaciones de disponibilidad de código fuente o
+> reemplazo/relinking de bibliotecas `LGPL-2.1-or-later` (`py7zr`, `inflate64`, `multivolumefile`,
+> `pybcj`, `pyppmd`) ni de `MPL-2.0 §3.2` (`bidict`, `certifi`, `grpcio`, `orjson`), tratadas en
+> **PR-LIC-02**, ni resuelve las revisiones jurídicas pendientes de `PR-LIC-04` (frontera
+> MO2/PyQt6, `auto_parallax_regla.py`, recursos gráficos IA y Microsoft Windows Runtime).
 
 > **Normalización de hashes en `manifest.json`:** Los hashes SHA-256 de `licenses/third_party/manifest.json`
 > corresponden a **texto canónico normalizado a LF (`\n`)** para garantizar paridad entre checkouts Git
@@ -179,31 +184,111 @@ Original verbatim license/NOTICE texts for every package are indexed by SHA-256 
 
 ## 6. Vendored Frontend Libraries & Fonts (via `nicegui==3.12.0`, 18 entries)
 
-Each vendored library/font below is registered individually in `licenses/third_party/manifest.json`.
-Full verbatim upstream license texts are bundled for components with verified exact versions (`FULL_TEXT_VERIFIED`);
-components without verifiable upstream text or version remain explicitly marked `PENDING_DOCUMENTARY_EVIDENCE` for `PR-LIC-04`
-(a short JS/CSS banner is **not** treated as a full license text).
+Each vendored library/font below is registered individually in `licenses/third_party/manifest.json`
+and verified directly against the exact `nicegui-3.12.0-py3-none-any.whl` bundle (`SHA-256: 1bdc6ef423f091afddc05ea3bcf5beac1b3c3d27081b0df243aaccf03e612434`),
+its distributed `.js`/`.js.map` bundles, and official npm tarballs (not merely `package-lock.json`).
+Full verbatim upstream license texts and `NOTICE` files are bundled for components with verified
+exact versions and complete transitive bundle coverage (`FULL_TEXT_VERIFIED`); components whose
+distributed bundles embed transitive dependencies lacking complete verbatim license coverage remain
+explicitly marked `PENDING_DOCUMENTARY_EVIDENCE` (a short JS/CSS banner or top-level `LICENSE` alone
+is **not** treated as complete transitive bundle coverage).
 
 | Library | Version | Concluded License | Evidence Status | Document Coverage | Phase |
 |---|---|---|---|---|---|
 | quasar | `2.18.5` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | vue | `3.5.22` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | socket.io-client | `4.8.1` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
-| immutable | `bundled` | `MIT` | `VERIFIED_EXACT_ARTIFACT` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
-| DOMPurify (`dompurify`) | `3.4.0` | `Apache-2.0 OR MPL-2.0` | `SUPPORTED_BY_METADATA` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
+| immutable | `5.1.5` | `MIT` | `VERIFIED_EXACT_ARTIFACT` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
+| DOMPurify (`dompurify`) | `3.4.0` | `Apache-2.0` (elected from `Apache-2.0 OR MPL-2.0`) | `SUPPORTED_BY_METADATA` | `FULL_TEXT_VERIFIED` | `PR-LIC-05` |
 | leaflet + leaflet.draw | `1.9.4 / 1.0.4` | `BSD-2-Clause AND MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | three.js | `r180` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
 | sortablejs | `1.15.7` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
-| xterm.js | `bundled` | `MIT` | `SUPPORTED_BY_METADATA` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| tailwindcss | `4.1.13` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| sass (dart-sass) | `unverified` | `NOASSERTION` | `EVIDENCE_MISSING` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| unocss | `unverified` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| mermaid | `unverified` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| codemirror | `unverified` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| apache-echarts | `unverified` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| plotly.js | `unverified` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
-| ag-grid-community | `unverified` | `NOASSERTION` | `INFERRED` | `PENDING_DOCUMENTARY_EVIDENCE` | `PR-LIC-04` |
+| xterm.js + addons | `5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
+| tailwindcss (`@tailwindcss/browser`) | `4.1.13` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
+| sass (dart-sass) | `1.94.0` | `MIT AND BSD-3-Clause AND Apache-2.0` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
+| unocss (`core`, `runtime`, `preset-mini`, `preset-wind3`, `preset-wind4`, `extractor-arbitrary-variants`) | `66.6.0` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
+| mermaid | `11.15.0` | `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-05` |
+| codemirror | `6.0.2` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02B` |
+| apache-echarts + echarts-gl (+ `zrender`, `claygl`, `tslib`) | `echarts 6.0.0 / echarts-gl 2.0.9` | `Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
+| plotly.js | `3.1.1` | `NOASSERTION` | `NOT_REDISTRIBUTED_IN_EXECUTABLES` | `PENDING_DOCUMENTARY_EVIDENCE` (histórico; excluido en `base` y `native-parallax`) | `PR-LIC-04-PKG02C` |
+| ag-grid-community | `34.2.0` | `MIT` | `VERIFIED_PRIMARY_SOURCE` | `FULL_TEXT_VERIFIED` | `PR-LIC-04-PKG02` |
 | Roboto & Material Icons/Symbols (via NiceGUI) | `Material Icons 1.017 / Symbols 2.911 / Roboto 3.009` | `Apache-2.0` | `SUPPORTED_BY_METADATA` | `FULL_TEXT_VERIFIED` | `PR-LIC-01-IMPL` |
+
+### 6.1. Original Copyright Notices, `NOTICE` Files & Transitive Bundle Audit (`PR-LIC-04 / PKG-02`)
+
+- **`immutable` (`5.1.5`, `MIT`):** Verified directly from `nicegui/static/immutable.es.js` (`version="5.1.5"`).
+  Copyright (c) 2014-present, Lee Byron and other contributors. Full verbatim license preserved in `licenses/third_party/texts/`.
+- **`@tailwindcss/browser` (`4.1.13`, `MIT`):** Copyright (c) Tailwind Labs, Inc. Full verbatim `LICENSE` preserved.
+- **`sass` (`1.94.0`, `MIT AND BSD-3-Clause AND Apache-2.0`):** Copyright (c) 2016, Google Inc. (Dart Sass) and
+  Copyright 2012-2023 the Dart project authors and third-party Dart library authors. Full consolidated 86,113-byte
+  `LICENSE` (covering Dart Sass, Dart SDK, and 40 compiled Dart dependencies including `MIT`, `BSD-3-Clause`, and
+  `Apache-2.0` sections) preserved verbatim.
+- **`unocss` (`66.6.0`, `MIT`):** Distributed files `nicegui/static/unocss/{core,preset-mini,preset-wind3,preset-wind4}.global.js`
+  embed `@unocss/core`, `@unocss/runtime`, `@unocss/preset-mini`, `@unocss/preset-wind3`, `@unocss/preset-wind4`, and
+  `@unocss/extractor-arbitrary-variants` (all `66.6.0`). All npm tarballs carry the byte-identical MIT `LICENSE`:
+  Copyright (c) 2021-PRESENT Anthony Fu.
+- **`xterm.js` (`@xterm/xterm@5.5.0`, `@xterm/addon-fit@0.10.0`, `@xterm/addon-web-links@0.11.0`, `MIT`):**
+  Source map verification of `nicegui/elements/xterm/dist/index.js.map` confirms exactly those 3 packages. All 3
+  individual verbatim `LICENSE` files are preserved: Copyright (c) 2017-2019 The xterm.js authors; Copyright (c) 2014-2016
+  SourceLair Private Company; Copyright (c) 2012-2013 Christopher Jeffrey.
+- **`apache-echarts` (`echarts@6.0.0`) & `echarts-gl` (`2.0.9`) + bundled transitives (`Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD`):**
+  Source map verification of `nicegui/elements/echart/dist/*.js.map` confirms exactly 5 bundled npm packages, each
+  with its individual verbatim license and required `NOTICE` preserved in `licenses/third_party/texts/`:
+  - **Apache ECharts (`echarts@6.0.0`, `Apache-2.0` + `BSD-3-Clause` subcomponent `d3.js`):**
+    `Apache ECharts — Copyright 2017-2025 The Apache Software Foundation. This product includes software developed at The Apache Software Foundation (https://www.apache.org/).`
+    Includes verbatim `LICENSE`, `NOTICE`, and `licenses/LICENSE-d3` (`licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt`, Copyright 2010-2016 Mike Bostock).
+  - **`echarts-gl@2.0.9` (`BSD-3-Clause`):** Copyright (c) 2017, Baidu Inc.
+  - **`zrender@6.0.0` (`BSD-3-Clause`):** Copyright (c) 2017, Baidu Inc.
+  - **`claygl@1.3.0` (`BSD-2-Clause`):** Copyright (c) 2014, Yi Shen.
+  - **`tslib@2.3.0` (`0BSD`):** Copyright (c) Microsoft Corporation.
+- **`ag-grid-community` (`34.2.0`, `MIT`):** Source map confirms single bundled package `ag-grid-community@34.2.0`.
+  Copyright (c) 2015-2025 AG GRID LTD. Full verbatim `LICENSE.txt` preserved.
+- **`codemirror` (`6.0.2`, `MIT` — `FULL_TEXT_VERIFIED`, `PR-LIC-04 / PKG-02B`):**
+  Source maps (`nicegui/elements/codemirror/dist/*.js.map`) confirm exactly **89** bundled npm packages (100% `MIT`,
+  0 missing licenses):
+  - **53 non-`@uiw` packages (confirmed in source maps — `1 + 30 + 17 + 1 + 1 + 3 = 53`):** `codemirror@6.0.2` (1),
+    30 `@codemirror/*`, 17 `@lezer/*`, `@babel/runtime@7.28.4` (1), `@marijn/find-cluster-break@1.0.2` (1), and
+    3 unscoped packages (`crelt@1.0.6`, `style-mod@4.1.2`, `w3c-keyname@2.2.8`)
+    — all 53 npm tarballs audited (`0` unmapped), yielding **12 deduplicated verbatim MIT `LICENSE` files** preserved in
+    `licenses/third_party/texts/` (preserving individual copyright holders: Marijn Haverbeke and others, Arun Srinivasan,
+    Sebastian McKenzie and other contributors).
+  - **36 `@uiw/*` packages (`@uiw/codemirror-themes@4.25.2` + 35 `@uiw/codemirror-theme-*@4.25.2`, confirmed in source maps):**
+    upstream monorepo `https://github.com/uiwjs/react-codemirror` at exact tag **`v4.25.2`** declares `"workspaces": ["themes/**", ...]`
+    and `"license": "MIT"` in `themes/*/package.json`, governed by the root verbatim `LICENSE`
+    (`licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt`, `MIT License — Copyright (c) 2021 uiw`).
+- **`mermaid` (`11.15.0`, `MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense` — `FULL_TEXT_VERIFIED`, `PR-LIC-04 / PKG-02B` + `PR-LIC-05`):**
+  Direct bundle inspection of `nicegui/elements/mermaid/dist/*.js` (47 chunks, imported from `mermaid/dist/mermaid.esm.min.mjs`)
+  differentiates:
+  - **Confirmed embedded in bundle:** `mermaid@11.15.0` (Copyright (c) 2014 - 2022 Knut Sveidqvist, `MIT`), `cytoscape@3.33.1`,
+    `lodash-es`, `js-yaml@4.1.1`, `dompurify@3.4.0` (`Apache-2.0` elected from `Apache-2.0 OR MPL-2.0`, `PR-LIC-05`), `d3` / `d3-*` (`ISC` / `BSD-3-Clause`),
+    `dagre-d3-es@7.0.14`, `katex@0.16.25`, `chevrotain`, `dayjs@1.11.19`, `marked@16.3.0`, `khroma@2.1.0` (`MIT`, verified verbatim
+    from npm tarball `license` file despite omitted `package.json` metadata).
+  - **Conservative verified runtime superset (inferred — no transitive `node_modules` source maps in upstream `mermaid.esm.min.mjs`):**
+    all **83/83** runtime packages in `nicegui/elements/mermaid/package-lock.json` (excluding compile-time `@types/*`) have
+    verbatim `LICENSE` files in their npm tarballs (**0 missing**, **0 `NOTICE` files**, **0 GPL/LGPL/proprietary**), deduplicated
+    by exact LF SHA-256 into **58 verbatim `LICENSE` files** preserved in `licenses/third_party/texts/`. For bundled `dompurify@3.4.0`,
+    the owner elected `Apache-2.0` in `PR-LIC-05` (`source_obligation: NONE`, `B-LIC02-03` dual-license election resolved).
+- **`plotly.js` (`3.1.1`, `NOASSERTION` — `NOT_REDISTRIBUTED_IN_EXECUTABLES` / `PENDING_DOCUMENTARY_EVIDENCE` histórico, `PR-LIC-04 / PKG-02C`):**
+  **Excluido de `SkyClawApp.exe` en ambos perfiles (`base` y `native-parallax`)** mediante `sky_claw.spec` (`excludes` para
+  `nicegui.elements.plotly` y filtro acotado a `nicegui/elements/plotly/` antes de exportar el Analysis TOC y construir el
+  ejecutable; Sky-Claw tiene `0` consumidores de Plotly). Los textos verbatim ya recolectados se preservan únicamente como
+  antecedente histórico para artefactos previos a `PKG-02C`:
+  - **Resueltos y preservados verbatim (histórico):** `plotly.js@3.1.1` (`MIT`, Copyright (c) 2016-2024 Plotly Technologies Inc.),
+    **`@plotly/mapbox-gl@1.13.4` and `mapbox-gl@1.13.3`** (`vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt`:
+    Mapbox GL JS v1.13.x, `BSD-3-Clause` Copyright (c) 2020 Mapbox + `glfx.js` `MIT` + `d3-color` `BSD-3-Clause`, pre-v2 y
+    GPL-compatible), **`maplibre-gl@4.7.1`** (`BSD-3-Clause`, `vendored_maplibre_gl_4.7.1_LICENSE_ee5fc05a0677.txt`), y los 5
+    paquetes con `LICENSE` en tarball confirmados por banners (`ieee754`, `safe-buffer`, `object-assign`, `polybooljs`, `@plotly/d3`).
+  - **Pendientes solo para artefactos históricos pre-`PKG-02C`:** `buffer`, `pad-left`, `repeat-string` (embebidos con banner
+    inline MIT en `plotly.min.js`, sin entrada propia en `package-lock.json`), `native-promise-only@0.8.1` (sin archivo `LICENSE`
+    en tarball), y los 33 paquetes no-dev del lock de Plotly sin archivo `LICENSE` en tarball — incluidos
+    **`@mapbox/jsonlint-lines-primitives@2.0.2`** (`license=None`), **`xtend@2.2.0`** (`license=None`) y **`weak-map@1.0.8`**
+    (`Apache-2.0` sin `LICENSE` en tarball). No se redistribuyen en los ejecutables `base` ni `native-parallax` de `PKG-02C`.
+
+### 6.2. Non-Redistributed PyPI Reconciliation (`lxml-html-clean==0.4.7`)
+
+- `lxml-html-clean==0.4.7` (`BSD-3-Clause`, updated in lockfiles via `#1061`) remains classified under
+  `verified_not_redistributed_pypi` in `licenses/third_party/manifest.json` after real executable inventory verification
+  confirms it is not packaged in `SkyClawApp.exe` (neither `base` nor `native-parallax` profile).
 
 ---
 
@@ -219,12 +304,15 @@ components without verifiable upstream text or version remain explicitly marked 
     `docs/license_notices.rst` [7-zip/p7zip & pyzstd]) and the 4 `MPL-2.0` / composite libraries
     (`bidict==0.23.1`, `certifi==2026.10.19`, `grpcio==1.80.0` [full sdist preserving consolidated `LICENSE`
     and `etc/roots.pem`], `orjson==3.11.9` [73/88 `src/*.rs` MPL-2.0 + 34 permissive vendored crates]).
-  - `js:dompurify@3.4.0` preserves its declared dual expression `Apache-2.0 OR MPL-2.0`; electing
-    `Apache-2.0` is documented as the candidate option pending formal legal confirmation in `PR-LIC-04`.
+  - `js:dompurify@3.4.0` and `js:mermaid@11.15.0` (bundled `dompurify@3.4.0`): owner elected `Apache-2.0` from their dual license (`Apache-2.0 OR MPL-2.0`) in `PR-LIC-05` (`B-LIC02-03` dual-license election resolved).
   - **Public distribution status:** `RELEASE_PUBLICATION_HOLD` and `GPL_MIGRATION_HOLD` remain **ACTIVE**.
-    No public release or download link is active yet; upon future authorized public distribution (`PR-LIC-04`/`PR-LIC-05`),
+    No public release or download link is active yet; upon future authorized public distribution (`PR-LIC-06`/`PR-LIC-07`),
     the companion `compliance-sources.zip` will be offered with equivalent access from the same distribution
     point (LGPL-2.1 §6(d) and MPL-2.0 §3.2(a)). Technical bundle readiness (`technical_bundle_valid`) does
-    **not** grant legal certification (`B-LIC02-03` pending).
-- **Separate Clean-Room Mission:** `sky_claw/local/assets/auto_parallax_regla.py` (`LEGAL_REVIEW_REQUIRED`, upstream `doodlum/skyrim-auto-parallax` `GPL-3.0-only`).
-- **PR-LIC-04 (Legal Gate & Boundaries):** `skyclaw-mo2-bridge-plugin` (in-process MO2/`mobase`/`PyQt6` boundary), 9 NiceGUI vendored frontend assets in `PENDING_DOCUMENTARY_EVIDENCE`, GUI AI-generated images (`alduin_menace_bg.jpg`, `stone_bg.png`, `parchment.png`), and Microsoft Windows Runtime DLLs.
+    **not** grant legal certification.
+- **Owner Decisions Recorded in PR-LIC-05:**
+  - `sky_claw/app/gui/assets/dragon_hero_bg.jpg`: generated by the owner with Grok Imagine; does not depict the Skyrim character (`OWNER_DECLARED_AI_ORIGIN`).
+  - `parchment.png` (unused) and `stone_bg.png` (unknown origin): removed from the repository; stone backdrop replaced by pure CSS gradients.
+  - `sky_claw/local/assets/auto_parallax_regla.py`: declared transcription of `src/XSEPlugin.cpp` from `doodlum/skyrim-auto-parallax` (`https://github.com/doodlum/skyrim-auto-parallax`, `GPL-3.0-only`), retained with SPDX header and attribution (`GPL3_ONLY_ATTRIBUTED`; project license transition to `GPL-3.0-or-later` tracked in `PR-LIC-06`).
+  - `skyclaw-mo2-bridge-plugin` (`sky_claw/local/mo2/plugin_bundle/skyclaw_bridge`): runs in-process inside Mod Organizer 2 (GPL) without bundling `mobase` or `PyQt6`; not a redistribution blocker.
+- **Remaining Pending Scope:** Microsoft Windows Runtime DLLs (`System Library Exception` under GPLv3 in `PR-LIC-06`), project license migration (`PR-LIC-06`), and release workflow reactivation (`PR-LIC-07`); `js:plotly` excluded from `SkyClawApp.exe` in `base` and `native-parallax` via `PKG-02C`.

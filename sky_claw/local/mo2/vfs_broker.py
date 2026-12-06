@@ -23,6 +23,7 @@ from typing import Any
 
 import psutil
 
+from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.app.security.file_permissions import restrict_to_owner
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
@@ -91,38 +92,30 @@ async def _cancel_and_join(task: asyncio.Future[Any]) -> None:
         await task
 
 
+#: Atributo que marca una excepción de ``open_session`` levantada ANTES de crear
+#: el driver: ningún mensaje ``launch`` salió hacia el bridge, así que no existe
+#: worker cuya terminalidad haya que demostrar. Es deliberadamente distinto de la
+#: marca de terminalidad confirmada de ``rollback_veto``: dice «no se remitió»,
+#: no «se observó la salida», y sólo lo lee quien sabe distinguirlo.
+JOB_NO_REMITIDO_ATTR = "vfs_job_no_remitido"
+
+
+def marcar_job_no_remitido(exc: BaseException | None) -> None:
+    """Marca una excepción de apertura levantada antes de remitir el job."""
+    if exc is not None:
+        setattr(exc, JOB_NO_REMITIDO_ATTR, True)
+
+
+def job_no_remitido(exc: BaseException) -> bool:
+    """True si la excepción prueba que el job nunca se remitió al bridge."""
+    return getattr(exc, JOB_NO_REMITIDO_ATTR, False) is True
+
+
 def vfs_instance_id(mo2_root: pathlib.Path) -> str:
     """Deriva un identificador estable sin filtrar la ruta local por IPC/logs."""
     normalized = os.path.normcase(str(mo2_root.resolve())).casefold()
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
     return f"mo2-{digest}"
-
-
-def proceso_dueno_sigue_vivo(pid: int, create_time_esperado: object) -> bool:
-    """¿El proceso ``pid`` sigue siendo el dueño original (mismo PID Y misma identidad)?
-
-    Conservadora: ante la duda, el dueño está vivo. ``create_time_esperado`` es el ``create_time`` que el dueño
-    registró en el lock; sin él (lock antiguo) no se puede probar que el PID cambió de dueño y se asume vivo.
-    """
-    # Sin atajo para el PID propio: el SO puede haberle dado a ESTE proceso el PID de un dueño que ya murió (reciclado), y
-    # entonces el ``create_time`` registrado no coincide con el propio y el dueño original no está vivo. Con identidad
-    # igual (o sin ella, en un lock antiguo) sigue siendo «vivo», como antes.
-    # Liveness vía psutil + create_time, NO os.kill(pid, 0): en Windows os.kill
-    # sobre un PID reciclado por un proceso protegido del SO lanza un SystemError
-    # irrecuperable (OSError con excepción C sin traducir), y un PID simplemente
-    # reusado se leería como "vivo" y el lock jamás se reclamaría (deadlock de
-    # arranque tras un crash del broker). create_time da la identidad estable del
-    # proceso, mismo patrón que vfs.MO2Controller._kill_process_tree (review #302).
-    try:
-        create_time = psutil.Process(pid).create_time()
-    except psutil.NoSuchProcess:
-        return False  # el dueño murió: PID libre → lock reclamable
-    except psutil.Error:
-        return True  # no verificable (AccessDenied/…): conservador, no robar el lock
-    # Vivo salvo que el create_time registrado no coincida (PID reusado por otro
-    # proceso ⇒ el dueño original ya murió). Un lock antiguo sin create_time
-    # (None) no dispara la reclamación: se trata como vivo (conservador).
-    return not (isinstance(create_time_esperado, (int, float)) and create_time != create_time_esperado)
 
 
 def lock_de_instancia_tiene_dueno_vivo(lock_path: pathlib.Path) -> bool:
@@ -880,9 +873,14 @@ class VfsExecutionBroker:
         await asyncio.to_thread(manifest_path.unlink, missing_ok=True)
 
     def _mensaje_de_launch(
-        self, job: VfsJob, manifest_path: pathlib.Path, overwrite_mod: str | None
+        self,
+        job: VfsJob,
+        manifest_path: pathlib.Path,
+        overwrite_mod: str | None,
+        *,
+        refresh_profile: bool = False,
     ) -> dict[str, object]:
-        return {
+        mensaje: dict[str, object] = {
             "protocol_version": VFS_PROTOCOL_VERSION,
             "type": "launch_worker",
             "job_id": job.job_id,
@@ -891,6 +889,9 @@ class VfsExecutionBroker:
             "overwrite_mod": overwrite_mod,
             "job_object": self._job_objects[job.job_id],
         }
+        if refresh_profile:
+            mensaje["refresh_profile"] = True
+        return mensaje
 
     async def submit(
         self,
@@ -903,15 +904,23 @@ class VfsExecutionBroker:
         install_root: pathlib.Path | None = None,
         virtual_data_dir: pathlib.Path,
         overwrite_mod: str | None = None,
+        refresh_profile: bool = False,
     ) -> VfsJobResult:
         """Serializa, lanza y espera un único job para esta instancia."""
-        self._precondiciones(job, challenge)
-        raices = self._raices_efectivas(
-            mo2_root=mo2_root,
-            data_root=data_root,
-            mods_dir=mods_dir,
-            install_root=install_root,
-        )
+        if job.tool_id == "ngio":
+            raise VfsBrokerError("NGIO requiere open_session para supervisar Skyrim")
+        try:
+            self._precondiciones(job, challenge)
+            raices = self._raices_efectivas(
+                mo2_root=mo2_root,
+                data_root=data_root,
+                mods_dir=mods_dir,
+                install_root=install_root,
+            )
+        except BaseException as exc:
+            # Hermano de `open_session`: rechazo previo, ni manifiesto ni launch.
+            marcar_job_no_remitido(exc)
+            raise
 
         async with self._instance_lock:
             if self._quarantine_reason is not None:
@@ -923,7 +932,9 @@ class VfsExecutionBroker:
             await self._esperar_sin_renovacion_del_descriptor(manifest_path)
             result_future, exit_future = self._registrar_job(job, challenge)
             try:
-                await self._send_bridge(self._mensaje_de_launch(job, manifest_path, overwrite_mod))
+                await self._send_bridge(
+                    self._mensaje_de_launch(job, manifest_path, overwrite_mod, refresh_profile=refresh_profile)
+                )
                 try:
                     return await self._await_job_completion(
                         result_future,
@@ -945,7 +956,7 @@ class VfsExecutionBroker:
 
                         mark_unknown_terminality(err, teardown_error=td_err)
                     raise err from exc
-                except asyncio.CancelledError:
+                except asyncio.CancelledError as exc:
                     td_err = None
                     try:
                         await self._send_cancel(job.job_id)
@@ -958,6 +969,9 @@ class VfsExecutionBroker:
                         mark_unknown_terminality(canc, teardown_error=td_err)
                         canc.__cause__ = td_err
                         raise canc from td_err
+                    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+                    mark_confirmed_terminality(exc)
                     raise
                 except Exception as exc:
                     # Un resultado inválido o un fallo de lifecycle tampoco
@@ -971,6 +985,10 @@ class VfsExecutionBroker:
                         from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 
                         mark_unknown_terminality(exc, teardown_error=td_err)
+                    else:
+                        from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+                        mark_confirmed_terminality(exc)
                     raise
             finally:
                 await self._limpiar_registro(job.job_id, manifest_path, result_future)
@@ -1001,17 +1019,28 @@ class VfsExecutionBroker:
         misma instancia espera al terminal (no se libera mientras el tool vive).
         Lo libera el ``finally`` del driver, que también limpia el tracking.
         """
-        self._precondiciones(job, challenge)
-        raices = self._raices_efectivas(
-            mo2_root=mo2_root,
-            data_root=data_root,
-            mods_dir=mods_dir,
-            install_root=install_root,
-        )
+        try:
+            self._precondiciones(job, challenge)
+            raices = self._raices_efectivas(
+                mo2_root=mo2_root,
+                data_root=data_root,
+                mods_dir=mods_dir,
+                install_root=install_root,
+            )
+        except BaseException as exc:
+            # Rechazo de validación previa: ni manifiesto ni launch.
+            marcar_job_no_remitido(exc)
+            raise
         # El lock se adquiere ACÁ y lo libera el finally del driver (o el except
         # de abajo si ni siquiera llegó a existir): una sesión viva serializa la
         # instancia tanto como un submit en vuelo.
-        await self._instance_lock.acquire()
+        try:
+            await self._instance_lock.acquire()
+        except BaseException as exc:
+            # Cancelado esperando el lock (otra sesión de la instancia en vuelo):
+            # no se escribió manifiesto ni se envió launch.
+            marcar_job_no_remitido(exc)
+            raise
         driver_creado = False
         try:
             if self._quarantine_reason is not None:
@@ -1054,19 +1083,41 @@ class VfsExecutionBroker:
             driver_creado = True
             try:
                 await sesion._esperar_tool_started()
-            except BaseException:
+            except BaseException as exc:
                 with contextlib.suppress(asyncio.CancelledError):
                     await sesion._fence_de_teardown()
+                if sesion.confirmed_terminal and not sesion.terminality_unknown:
+                    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+                    mark_confirmed_terminality(exc)
                 raise
             return sesion
-        except BaseException:
+        except BaseException as exc_apertura:
             # Sin driver (fallo antes de crearlo) no hay finally que limpie ni
             # libere el lock: se descarta lo que se haya alcanzado a escribir o
             # registrar y recién ahí se libera. Con driver, su finally es el
             # único responsable.
             if not driver_creado:
-                await self._descartar_apertura_sin_driver(job.job_id)
-                self._instance_lock.release()
+                # El launch sólo lo envía el driver: sin driver no hubo worker.
+                marcar_job_no_remitido(exc_apertura)
+                try:
+                    await self._descartar_apertura_sin_driver(job.job_id)
+                except Exception as exc_limpieza:  # noqa: BLE001 - la causa original manda
+                    # La limpieza fallida no tapa la causa ni retiene la instancia:
+                    # queda visible en el log y como nota de la excepción original.
+                    logger.error(
+                        "no se pudo descartar la apertura sin driver del job %s: %s",
+                        job.job_id,
+                        exc_limpieza,
+                        exc_info=True,
+                    )
+                    exc_apertura.add_note(f"limpieza de la apertura fallida: {exc_limpieza!r}")
+                except BaseException as exc_limpieza:
+                    # Cancelada durante la limpieza: sigue sin haber launch.
+                    marcar_job_no_remitido(exc_limpieza)
+                    raise
+                finally:
+                    self._instance_lock.release()
             raise
 
     async def _conducir_sesion(
@@ -1581,7 +1632,10 @@ class VfsExecutionBroker:
                         break
         except (TimeoutError, VfsFrameError, VfsBrokerError, ConnectionError, OSError) as exc:
             if not self._closing:
-                logger.warning("Conexión del MO2 bridge terminada: %s", exc)
+                if worker_job_id is not None:
+                    logger.info("Conexión del VFS worker %s cerrada: %s", worker_job_id, exc)
+                else:
+                    logger.warning("Conexión del MO2 bridge terminada: %s", exc)
         finally:
             if self._bridge_writer is writer:
                 self._bridge_writer = None

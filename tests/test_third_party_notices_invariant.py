@@ -543,3 +543,683 @@ def test_export_licenses_rechaza_symlink_en_destino(tmp_path: Path) -> None:
     codigo = exportar_licencias_terceros(enlace / "salida", origen_base=REPO_ROOT)
     assert codigo != 0
     assert not (objetivo / "salida").exists()
+
+
+# ── 4. Invariantes y negativos AAA de PKG-02 (frontend nicegui==3.12.0) ──────
+
+
+def validar_integridad_manifiesto_pkg02(
+    manifiesto: dict[str, Any],
+    raiz_repo: Path,
+    paquetes_lock: dict[str, str] | None = None,
+) -> list[str]:
+    """Valida esquema, duplicados, ausencia de documentos, hashes, versiones y cobertura honesta."""
+    errores: list[str] = []
+    if manifiesto.get("schema_version") != 1:
+        errores.append(f"schema_version inválido: {manifiesto.get('schema_version')!r}")
+
+    docs_por_ruta: dict[str, dict[str, Any]] = {}
+    for doc in manifiesto.get("documents", []):
+        rel = doc.get("path", "")
+        docs_por_ruta[rel] = doc
+        ruta = raiz_repo / rel
+        if not ruta.is_file():
+            errores.append(f"Documento ausente en disco: {rel}")
+            continue
+        datos = ruta.read_bytes().replace(b"\r\n", b"\n")
+        if len(datos) != doc.get("bytes"):
+            errores.append(f"Tamaño incompatible para {rel}: real={len(datos)} manifiesto={doc.get('bytes')}")
+        sha_real = hashlib.sha256(datos).hexdigest()
+        if sha_real != doc.get("sha256"):
+            errores.append(f"Hash SHA-256 incorrecto para {rel}: real={sha_real} manifiesto={doc.get('sha256')}")
+        if not doc.get("referenced_by"):
+            errores.append(f"Referencia incompleta (referenced_by vacío) en documento: {rel}")
+
+    ids_vistos: set[str] = set()
+    for comp in manifiesto.get("components", []):
+        cid = comp.get("component_id", "<sin-id>")
+        if cid in ids_vistos:
+            errores.append(f"component_id duplicado en manifiesto: {cid}")
+        ids_vistos.add(cid)
+        tipo = comp.get("type")
+        version = str(comp.get("version", "")).strip()
+        cobertura = comp.get("document_coverage")
+        docs_ref = comp.get("license_documents") or []
+        if not docs_ref:
+            errores.append(f"Referencia incompleta (sin license_documents) en componente: {cid}")
+        for ref in docs_ref:
+            if ref not in docs_por_ruta:
+                errores.append(f"Referencia incompleta: {cid} apunta a documento ausente del índice: {ref}")
+
+        if paquetes_lock is not None and tipo == "pypi_package":
+            nombre = comp.get("name", "")
+            ver_lock = paquetes_lock.get(nombre)
+            if ver_lock is None or version != ver_lock:
+                errores.append(f"Versión incompatible para {cid}: manifiesto={version!r} lock={ver_lock!r}")
+
+        if tipo == "vendored_frontend_asset" and cobertura == "FULL_TEXT_VERIFIED":
+            if version.lower() in ("", "unverified", "bundled"):
+                errores.append(f"Versión incompatible para componente FULL_TEXT_VERIFIED {cid}: {version!r}")
+            if comp.get("license_concluded") == "NOASSERTION":
+                errores.append(f"FULL_TEXT_VERIFIED incompatible con NOASSERTION en {cid}")
+            if comp.get("compliance_status") == "LEGAL_REVIEW_REQUIRED":
+                errores.append(f"FULL_TEXT_VERIFIED incompatible con LEGAL_REVIEW_REQUIRED en {cid}")
+            ev = str(comp.get("evidence_status", ""))
+            if ev not in ("VERIFIED_PRIMARY_SOURCE", "VERIFIED_EXACT_ARTIFACT", "SUPPORTED_BY_METADATA"):
+                errores.append(f"FULL_TEXT_VERIFIED incompatible con evidence_status={ev!r} en {cid}")
+            if len(docs_ref) < 2:
+                errores.append(f"FULL_TEXT_VERIFIED {cid} requiere al menos 2 documentos (texto íntegro + índice)")
+            for campo_req in ("license_declared", "evidence_status", "remediation_phase", "source_obligation"):
+                if not comp.get(campo_req):
+                    errores.append(f"Campo obligatorio {campo_req} ausente en componente FULL_TEXT_VERIFIED {cid}")
+
+    return errores
+
+
+def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta() -> None:
+    """PKG-02/02B: versiones exactas en nicegui==3.12.0, CodeMirror/Mermaid resueltos y Plotly honesto."""
+    manifiesto = _cargar_manifiesto()
+    lock_np = _parsear_paquetes_lock(REPO_ROOT / "requirements-native-parallax.lock")
+    lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
+
+    # lxml-html-clean==0.4.7 reconciliado en locks y mantenido como no redistribuido
+    assert lock_base["lxml-html-clean"] == "0.4.7"
+    assert lock_np["lxml-html-clean"] == "0.4.7"
+    assert "lxml-html-clean" in manifiesto["verified_not_redistributed_pypi"]
+
+    # Cero errores de integridad general en el manifiesto real
+    assert validar_integridad_manifiesto_pkg02(manifiesto, REPO_ROOT, paquetes_lock=lock_np) == []
+
+    vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
+
+    # js:immutable actualizado desde 'bundled' a la versión exacta 5.1.5
+    assert vendorizados["js:immutable"]["version"] == "5.1.5"
+    assert vendorizados["js:immutable"]["license_concluded"] == "MIT"
+    assert vendorizados["js:immutable"]["document_coverage"] == "FULL_TEXT_VERIFIED"
+
+    # Ningún componente frontend queda en 'unverified' o 'bundled'
+    for vid, vcomp in vendorizados.items():
+        assert str(vcomp["version"]).strip().lower() not in ("", "unverified", "bundled"), (
+            f"{vid} conserva versión sin verificar: {vcomp['version']!r}"
+        )
+
+    # 8 de los 9 componentes resueltos con cobertura documental completa (incluyendo CodeMirror y Mermaid en PKG-02B)
+    esperados_verificados: dict[str, tuple[str, str]] = {
+        "js:tailwindcss": ("4.1.13", "MIT"),
+        "js:sass": ("1.94.0", "MIT AND BSD-3-Clause AND Apache-2.0"),
+        "js:unocss": ("66.6.0", "MIT"),
+        "js:xterm": ("5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0", "MIT"),
+        "js:echarts": ("echarts 6.0.0 / echarts-gl 2.0.9", "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD"),
+        "js:ag-grid-community": ("34.2.0", "MIT"),
+        "js:codemirror": ("6.0.2", "MIT"),
+        "js:mermaid": (
+            "11.15.0",
+            "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense",
+        ),
+    }
+    for vid, (ver_esperada, lic_esperada) in esperados_verificados.items():
+        comp = vendorizados[vid]
+        assert comp["version"] == ver_esperada, f"Versión inesperada en {vid}: {comp['version']!r}"
+        assert comp["license_concluded"] == lic_esperada, f"SPDX inesperado en {vid}: {comp['license_concluded']!r}"
+        assert comp["document_coverage"] == "FULL_TEXT_VERIFIED", f"{vid} debería ser FULL_TEXT_VERIFIED"
+        assert comp["compliance_status"] == "REQUIRES_NOTICE_PACKAGING"
+
+    # ECharts preserva licencias individuales de ECharts, ECharts GL, NOTICE de Apache y transitivos reales
+    docs_echarts = " ".join(vendorizados["js:echarts"]["license_documents"])
+    for marca in (
+        "echarts_6.0.0_LICENSE",
+        "echarts_6.0.0_NOTICE",
+        "echarts_6.0.0_LICENSE_d3",
+        "echarts_gl_2.0.9_LICENSE",
+        "zrender",
+        "claygl",
+        "tslib",
+    ):
+        assert marca in docs_echarts, f"Falta documento individual de ECharts ({marca}) en {docs_echarts}"
+
+    # Xterm preserva los 3 textos verbatim (xterm + addon-fit + addon-web-links)
+    docs_xterm = " ".join(vendorizados["js:xterm"]["license_documents"])
+    for marca in ("xterm_5.5.0_LICENSE", "addon_fit_0.10.0_LICENSE", "addon_web_links_0.11.0_LICENSE"):
+        assert marca in docs_xterm, f"Falta documento verbatim de Xterm ({marca}) en {docs_xterm}"
+
+    # CodeMirror 6.0.2 (PKG-02B) preserva los 12 textos non-@uiw deduplicados + LICENSE raíz @uiw v4.25.2
+    docs_cm = " ".join(vendorizados["js:codemirror"]["license_documents"])
+    for marca in ("codemirror_6.0.2_LICENSE", "uiw_react_codemirror_4.25.2_LICENSE", "babel_runtime_7.28.4_LICENSE"):
+        assert marca in docs_cm, f"Falta documento verbatim de CodeMirror ({marca}) en {docs_cm}"
+    assert len(vendorizados["js:codemirror"]["license_documents"]) >= 14
+
+    # Mermaid 11.15.0 (PKG-02B) y dompurify@3.4.0: elección Apache-2.0 registrada por el propietario (PR-LIC-05)
+    assert vendorizados["js:mermaid"]["source_obligation"] == "NONE"
+    assert len(vendorizados["js:mermaid"]["license_documents"]) >= 58
+    assert vendorizados["js:dompurify"]["license_concluded"] == "Apache-2.0"
+    assert vendorizados["js:dompurify"]["source_obligation"] == "NONE"
+
+    # Plotly.js 3.1.1 (PKG-02C): excluido de SkyClawApp.exe en ambos perfiles (base y native-parallax);
+    # no debe figurar en verified_not_redistributed_pypi (lista exclusiva de PyPI) y conserva textos históricos.
+    plotly = vendorizados["js:plotly"]
+    assert "js:plotly" not in manifiesto["verified_not_redistributed_pypi"]
+    assert "plotly" not in manifiesto["verified_not_redistributed_pypi"]
+    assert plotly["version"] == "3.1.1"
+    assert plotly["license_concluded"] == "NOASSERTION"
+    assert plotly["document_coverage"] == "PENDING_DOCUMENTARY_EVIDENCE"
+    assert plotly["compliance_status"] == "NOT_REDISTRIBUTED_IN_EXECUTABLES"
+    assert plotly["redistributed_in_executables"] is False
+    assert plotly["excluded_from_executables"] == ["base", "native-parallax"]
+    assert "jsonlint-lines-primitives" in plotly["unresolved_questions"]
+    assert "xtend" in plotly["unresolved_questions"]
+    docs_plotly = " ".join(plotly["license_documents"])
+    for marca in ("plotly_js_3.1.1_LICENSE", "plotly_mapbox_gl_1.13.4_LICENSE", "maplibre_gl_4.7.1_LICENSE"):
+        assert marca in docs_plotly, f"Falta documento verbatim resuelto de Plotly ({marca}) en {docs_plotly}"
+
+    # Conciliación de threads #4810620644 (CodeMirror 30 @codemirror/* -> suma 53) y #4810620649 (pad-left/repeat-string)
+    avisos = NOTICES_PATH.read_text(encoding="utf-8")
+    assert "30 `@codemirror/*`" in avisos
+    assert "pad-left" in avisos and "repeat-string" in avisos
+
+
+def test_validar_integridad_manifiesto_pkg02_acepta_manifiesto_sintetico_valido(tmp_path: Path) -> None:
+    """Thread #4806394292 / #4806405545: test unitario positivo aislado sobre manifiesto sintético válido."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_valido")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].extend(
+        [
+            {
+                "component_id": "js:demo-verificado",
+                "name": "demo-verificado",
+                "version": "1.2.3",
+                "type": "vendored_frontend_asset",
+                "license_declared": "MIT",
+                "license_concluded": "MIT",
+                "source_obligation": "NO",
+                "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+                "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+                "remediation_phase": "PR-LIC-04-PKG02B",
+                "document_coverage": "FULL_TEXT_VERIFIED",
+                "license_documents": [
+                    "licenses/third_party/texts/demo.txt",
+                    "THIRD_PARTY_NOTICES.md",
+                ],
+            },
+            {
+                "component_id": "js:demo-pendiente",
+                "name": "demo-pendiente",
+                "version": "2.0.0",
+                "type": "vendored_frontend_asset",
+                "license_declared": "MIT",
+                "license_concluded": "NOASSERTION",
+                "source_obligation": "NO",
+                "evidence_status": "PARTIAL_PRIMARY_SOURCE",
+                "compliance_status": "LEGAL_REVIEW_REQUIRED",
+                "remediation_phase": "PR-LIC-04-PKG02B",
+                "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE",
+                "license_documents": ["licenses/third_party/texts/demo.txt"],
+            },
+        ]
+    )
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen, paquetes_lock={"demo": "1.0.0"})
+
+    # Assert
+    assert errores == []
+
+
+def test_pkg02b_correspondencia_contra_paquete_nicegui_instalado() -> None:
+    """Thread #4806405568 / #4806405545: oráculo independiente contra el paquete nicegui instalado real."""
+    import importlib.metadata
+
+    import nicegui
+
+    lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
+    ver_instalada = importlib.metadata.version("nicegui")
+    if ver_instalada != lock_base["nicegui"]:
+        if os.environ.get("SKYCLAW_CERTIFY_NICEGUI_MATCH") == "1":
+            pytest.fail(
+                f"Modo certificante activo: nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})"
+            )
+        pytest.skip(
+            f"Entorno local no certificante: nicegui instalado ({ver_instalada}) difiere del lock ({lock_base['nicegui']})"
+        )
+
+    raiz_ng = Path(nicegui.__file__).resolve().parent
+    manifiesto = _cargar_manifiesto()
+    vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
+
+    # 1. immutable.es.js real coincide con js:immutable
+    imm_txt = (raiz_ng / "static" / "immutable.es.js").read_text(encoding="utf-8")
+    m_imm = re.search(r'version\s*=\s*["\']([^"\']+)["\']', imm_txt)
+    assert m_imm is not None
+    assert vendorizados["js:immutable"]["version"] == m_imm.group(1)
+
+    # 2. tailwindcss.min.js real contiene la versión exacta declarada
+    tw_txt = (raiz_ng / "static" / "tailwindcss.min.js").read_text(encoding="utf-8", errors="replace")
+    assert f'"{vendorizados["js:tailwindcss"]["version"]}"' in tw_txt
+
+    # 3. package-lock.json embebidos en nicegui/elements/* coinciden con las versiones del manifiesto
+    comprobaciones = [
+        ("codemirror", "codemirror", "js:codemirror"),
+        ("mermaid", "mermaid", "js:mermaid"),
+        ("plotly", "plotly.js", "js:plotly"),
+        ("aggrid", "ag-grid-community", "js:ag-grid-community"),
+    ]
+    for subdir, npm_pkg, cid in comprobaciones:
+        lock_json = json.loads((raiz_ng / "elements" / subdir / "package-lock.json").read_text(encoding="utf-8"))
+        ver_npm = lock_json["packages"][f"node_modules/{npm_pkg}"]["version"]
+        assert vendorizados[cid]["version"] == ver_npm, (
+            f"Desajuste entre nicegui instalado ({npm_pkg}@{ver_npm}) y manifest.json ({cid}={vendorizados[cid]['version']})"
+        )
+
+    # 4. ECharts + ECharts GL y Xterm + addons coinciden con los lockfiles reales de nicegui
+    ech_lock = json.loads((raiz_ng / "elements" / "echart" / "package-lock.json").read_text(encoding="utf-8"))
+    assert ech_lock["packages"]["node_modules/echarts"]["version"] in vendorizados["js:echarts"]["version"]
+    assert ech_lock["packages"]["node_modules/echarts-gl"]["version"] in vendorizados["js:echarts"]["version"]
+
+    xt_lock = json.loads((raiz_ng / "elements" / "xterm" / "package-lock.json").read_text(encoding="utf-8"))
+    for pkg_xt in ("@xterm/xterm", "@xterm/addon-fit", "@xterm/addon-web-links"):
+        assert xt_lock["packages"][f"node_modules/{pkg_xt}"]["version"] in vendorizados["js:xterm"]["version"]
+
+
+def test_negativo_ausencia_de_documento_frontend_falla(tmp_path: Path) -> None:
+    """AAA negativo: la ausencia en disco de un LICENSE frontend se detecta y bloquea --export-licenses."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_ausente")
+    (origen / "licenses" / "third_party" / "texts" / "demo.txt").unlink()
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+    codigo_export = exportar_licencias_terceros(tmp_path / "export_ausente", origen_base=origen)
+
+    # Assert
+    assert any("Documento ausente en disco" in e for e in errores)
+    assert codigo_export != 0
+    assert not (tmp_path / "export_ausente").exists()
+
+
+def test_negativo_hash_incorrecto_en_documento_frontend_falla(tmp_path: Path) -> None:
+    """AAA negativo: un hash SHA-256 incorrecto en manifest.json se detecta y bloquea --export-licenses."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_hash")
+    mp = origen / "licenses" / "third_party" / "manifest.json"
+    manifiesto = json.loads(mp.read_text(encoding="utf-8"))
+    manifiesto["documents"][-1]["sha256"] = "0" * 64
+    mp.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+    codigo_export = exportar_licencias_terceros(tmp_path / "export_hash", origen_base=origen)
+
+    # Assert
+    assert any("Hash SHA-256 incorrecto" in e for e in errores)
+    assert codigo_export != 0
+    assert not (tmp_path / "export_hash").exists()
+
+
+def test_negativo_version_incompatible_y_bundled_en_full_text_falla(tmp_path: Path) -> None:
+    """AAA negativo: versión incompatible contra lock o 'bundled' en FULL_TEXT_VERIFIED fallan."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_ver")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].append(
+        {
+            "component_id": "js:immutable",
+            "name": "immutable",
+            "version": "bundled",
+            "type": "vendored_frontend_asset",
+            "license_concluded": "MIT",
+            "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "license_documents": ["licenses/third_party/texts/demo.txt"],
+        }
+    )
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen, paquetes_lock={"demo": "2.0.0"})
+
+    # Assert
+    assert any("Versión incompatible para pypi:demo@1.0.0" in e for e in errores)
+    assert any("Versión incompatible para componente FULL_TEXT_VERIFIED js:immutable" in e for e in errores)
+
+
+def test_negativo_referencia_incompleta_en_componente_frontend_falla(tmp_path: Path) -> None:
+    """AAA negativo: un componente que referencia un NOTICE ausente del índice falla cerrado."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_ref")
+    mp = origen / "licenses" / "third_party" / "manifest.json"
+    manifiesto = json.loads(mp.read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].append(
+        {
+            "component_id": "js:echarts",
+            "name": "apache-echarts",
+            "version": "echarts 6.0.0 / echarts-gl 2.0.9",
+            "type": "vendored_frontend_asset",
+            "license_concluded": "Apache-2.0 AND BSD-3-Clause",
+            "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "license_documents": ["licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_inexistente.txt"],
+        }
+    )
+    mp.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+    codigo_export = exportar_licencias_terceros(tmp_path / "export_ref", origen_base=origen)
+
+    # Assert
+    assert any("Referencia incompleta: js:echarts apunta a documento ausente" in e for e in errores)
+    assert codigo_export != 0
+    assert not (tmp_path / "export_ref").exists()
+
+
+def test_negativo_full_text_verified_con_obligacion_sin_resolver_falla(tmp_path: Path) -> None:
+    """AAA negativo: declarar FULL_TEXT_VERIFIED sobre un componente NOASSERTION o LEGAL_REVIEW_REQUIRED falla."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_falso_verde")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    manifiesto["components"].append(
+        {
+            "component_id": "js:mermaid",
+            "name": "mermaid",
+            "version": "11.15.0",
+            "type": "vendored_frontend_asset",
+            "license_concluded": "NOASSERTION",
+            "compliance_status": "LEGAL_REVIEW_REQUIRED",
+            "document_coverage": "FULL_TEXT_VERIFIED",
+            "license_documents": ["licenses/third_party/texts/demo.txt"],
+        }
+    )
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+
+    # Assert
+    assert any("FULL_TEXT_VERIFIED incompatible con NOASSERTION en js:mermaid" in e for e in errores)
+    assert any("FULL_TEXT_VERIFIED incompatible con LEGAL_REVIEW_REQUIRED en js:mermaid" in e for e in errores)
+
+
+def test_negativo_full_text_verified_rechaza_evidencia_parcial_doc_unico_y_id_duplicado(tmp_path: Path) -> None:
+    """Thread #4806405554 / #4806394263: AAA negativo contra falso FULL_TEXT_VERIFIED, doc único e ID duplicado."""
+    # Arrange
+    origen = _crear_origen_minimo(tmp_path / "origen_pkg02b_neg")
+    manifiesto = json.loads((origen / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    for doc in manifiesto["documents"]:
+        doc["referenced_by"] = ["pypi:demo@1.0.0"]
+    comp_parcial = {
+        "component_id": "js:falso-completo",
+        "name": "falso-completo",
+        "version": "1.0.0",
+        "type": "vendored_frontend_asset",
+        "license_declared": "MIT",
+        "license_concluded": "MIT",
+        "source_obligation": "NO",
+        "evidence_status": "PARTIAL_PRIMARY_SOURCE",
+        "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+        "remediation_phase": "PR-LIC-04-PKG02B",
+        "document_coverage": "FULL_TEXT_VERIFIED",
+        "license_documents": ["licenses/third_party/texts/demo.txt"],
+    }
+    manifiesto["components"].extend([comp_parcial, dict(comp_parcial)])
+
+    # Act
+    errores = validar_integridad_manifiesto_pkg02(manifiesto, origen)
+
+    # Assert
+    assert any("evidence_status='PARTIAL_PRIMARY_SOURCE'" in e for e in errores)
+    assert any("requiere al menos 2 documentos" in e for e in errores)
+    assert any("component_id duplicado en manifiesto: js:falso-completo" in e for e in errores)
+
+
+# ── 5. Regresiones PKG-02C: exclusión de Plotly en SkyClawApp.exe ────────────
+
+
+def validar_exclusion_plotly_en_inventario(inventario: Any) -> list[str]:
+    """Valida formato real de inventory.json (entries/name) y falla si reaparece módulo o recurso Plotly."""
+    if not isinstance(inventario, dict):
+        return ["Inventario ausente o malformado: se esperaba un objeto JSON"]
+    entradas = inventario.get("entries")
+    if not isinstance(entradas, list) or len(entradas) == 0:
+        return ["Inventario malformado o vacío: 'entries' debe ser una lista no vacía"]
+
+    errores: list[str] = []
+    for idx, entry in enumerate(entradas):
+        if not isinstance(entry, dict):
+            errores.append(f"Entrada malformada en inventario[{idx}]: se esperaba dict")
+            continue
+        ruta_raw = entry.get("name") if entry.get("name") is not None else entry.get("internal_path")
+        ruta = str(ruta_raw or "").strip().replace("\\", "/")
+        if not ruta:
+            errores.append(f"Entrada sin 'name' ni 'internal_path' en inventario[{idx}]")
+            continue
+        ruta_low = ruta.lower()
+        contenedor = str(entry.get("container", ""))
+        if ruta_low == "nicegui.elements.plotly" or ruta_low.startswith("nicegui.elements.plotly."):
+            errores.append(f"Módulo Python Plotly prohibido en inventario ({contenedor}): {ruta}")
+        elif ruta_low == "nicegui/elements/plotly" or ruta_low.startswith("nicegui/elements/plotly/"):
+            errores.append(f"Recurso Plotly prohibido en inventario ({contenedor}): {ruta}")
+    return errores
+
+
+def _extraer_tramo_filtrado_plotly(codigo_spec: str) -> str:
+    """Extrae el tramo real de sky_claw.spec que filtra a.datas y a.pure antes de PYZ y EXE."""
+    marcador_analysis = "a = Analysis("
+    marcador_inicio = "def _es_recurso_plotly_excluido("
+    marcador_fin = "# PR-LIC-03B (B04/B13):"
+    marcador_pyz = "pyz = PYZ("
+    marcador_exe = "exe = EXE("
+
+    pos_analysis = codigo_spec.find(marcador_analysis)
+    pos_inicio = codigo_spec.find(marcador_inicio)
+    pos_fin = codigo_spec.find(marcador_fin)
+    pos_pyz = codigo_spec.find(marcador_pyz)
+    pos_exe = codigo_spec.find(marcador_exe)
+
+    assert pos_analysis != -1, f"No se encontró el límite '{marcador_analysis}' en sky_claw.spec"
+    assert pos_inicio != -1, f"No se encontró el límite '{marcador_inicio}' en sky_claw.spec"
+    assert pos_fin != -1, f"No se encontró el límite '{marcador_fin}' en sky_claw.spec"
+    assert pos_pyz != -1, f"No se encontró el límite '{marcador_pyz}' en sky_claw.spec"
+    assert pos_exe != -1, f"No se encontró el límite '{marcador_exe}' en sky_claw.spec"
+    assert pos_analysis < pos_inicio < pos_fin < pos_pyz < pos_exe, (
+        "Orden inesperado en sky_claw.spec: el tramo de filtrado Plotly debe ubicarse entre Analysis y PYZ/EXE"
+    )
+    return codigo_spec[pos_inicio:pos_fin]
+
+
+def _ejecutar_spec_con_analysis_simulado(
+    codigo_spec: str,
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    """Ejecuta el tramo real de filtrado de sky_claw.spec sin requerir PyInstaller."""
+    tramo_filtrado = _extraer_tramo_filtrado_plotly(codigo_spec)
+    datas_iniciales: list[tuple[str, str, str]] = [
+        ("nicegui/static/quasar.umd.prod.js", "quasar.umd.prod.js", "DATA"),
+        ("nicegui/static/vue.esm-browser.prod.js", "vue.esm-browser.prod.js", "DATA"),
+        ("nicegui/elements/echart/dist/index.js", "echart/index.js", "DATA"),
+        (
+            "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+            "vendored_plotly_js.txt",
+            "DATA",
+        ),
+        ("nicegui/elements/plotly/dist/index.js", "plotly/index.js", "DATA"),
+        ("nicegui\\elements\\plotly\\plotly.js", "plotly/plotly.js", "DATA"),
+    ]
+    pure_iniciales: list[tuple[str, str, str]] = [
+        ("nicegui.elements.echart", "echart.py", "PYMODULE"),
+        ("nicegui.elements.codemirror", "codemirror.py", "PYMODULE"),
+        ("nicegui.elements.plotly", "plotly/__init__.py", "PYMODULE"),
+        ("nicegui.elements.plotly.plotly", "plotly/plotly.py", "PYMODULE"),
+    ]
+
+    class _FakeAnalysis:
+        def __init__(self) -> None:
+            self.datas = list(datas_iniciales)
+            self.pure = list(pure_iniciales)
+
+    fake_a = _FakeAnalysis()
+    ns: dict[str, Any] = {"a": fake_a}
+    exec(compile(tramo_filtrado, str(SPEC_PATH), "exec"), ns)  # noqa: S102
+    return fake_a.datas, fake_a.pure
+
+
+def _buscar_consumo_plotly_en_codigo(codigo: str, rel: str) -> list[str]:
+    """Detecta imports estáticos, accesos `.plotly` e imports/getattr dinámicos de Plotly por AST."""
+    import ast
+
+    arbol = ast.parse(codigo, filename=rel)
+    hallazgos: list[str] = []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Import):
+            for alias in nodo.names:
+                if "plotly" in alias.name.lower():
+                    hallazgos.append(f"{rel}: import {alias.name}")
+        elif isinstance(nodo, ast.ImportFrom):
+            mod = (nodo.module or "").lower()
+            if "plotly" in mod or any("plotly" in a.name.lower() for a in nodo.names):
+                hallazgos.append(f"{rel}: from {nodo.module} import ...")
+        elif isinstance(nodo, ast.Attribute) and nodo.attr.lower() == "plotly":
+            hallazgos.append(f"{rel}: .{nodo.attr}")
+        elif isinstance(nodo, ast.Call):
+            nombre_func = ""
+            if isinstance(nodo.func, ast.Name):
+                nombre_func = nodo.func.id
+            elif isinstance(nodo.func, ast.Attribute):
+                nombre_func = nodo.func.attr
+
+            if nombre_func in {"__import__", "import_module"} and nodo.args:
+                arg0 = nodo.args[0]
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and "plotly" in arg0.value.lower():
+                    hallazgos.append(f"{rel}: {nombre_func}({arg0.value!r})")
+            elif nombre_func == "getattr" and len(nodo.args) >= 2:
+                arg1 = nodo.args[1]
+                if isinstance(arg1, ast.Constant) and isinstance(arg1.value, str) and "plotly" in arg1.value.lower():
+                    hallazgos.append(f"{rel}: getattr(..., {arg1.value!r})")
+    return hallazgos
+
+
+def test_pkg02c_sky_claw_no_consume_plotly() -> None:
+    """Revalida por AST que ningún módulo Python en sky_claw/ importe o use Plotly (estático o dinámico)."""
+    # Auto-verificación del detector sobre imports y accesos dinámicos
+    assert _buscar_consumo_plotly_en_codigo('__import__("nicegui.elements.plotly")', "<mem>")
+    assert _buscar_consumo_plotly_en_codigo('importlib.import_module("nicegui.elements.plotly")', "<mem>")
+    assert _buscar_consumo_plotly_en_codigo('getattr(ui, "plotly")', "<mem>")
+
+    hallazgos: list[str] = []
+    for ruta in (REPO_ROOT / "sky_claw").rglob("*.py"):
+        rel = ruta.relative_to(REPO_ROOT).as_posix()
+        hallazgos.extend(_buscar_consumo_plotly_en_codigo(ruta.read_text(encoding="utf-8"), rel))
+    assert hallazgos == [], f"Consumidor o import de Plotly detectado en sky_claw/: {hallazgos}"
+
+
+def test_pkg02c_sky_claw_spec_excluye_plotly_antes_de_toc_y_preserva_recursos_nicegui() -> None:
+    """Ejecuta el filtrado real de sky_claw.spec y demuestra que quitar datas o pure hace fallar el invariante."""
+    spec = SPEC_PATH.read_text(encoding="utf-8")
+    assert '"nicegui.elements.plotly"' in spec
+    assert '"nicegui/elements/plotly/"' in spec
+
+    pos_filtro = spec.index("nicegui/elements/plotly/")
+    pos_toc = spec.index("SKYCLAW_EXPORT_ANALYSIS_TOC")
+    pos_exe = spec.index("exe = EXE(")
+    assert pos_filtro < pos_toc < pos_exe, (
+        "El filtro de Plotly debe ejecutarse antes de exportar el TOC y construir el EXE"
+    )
+
+    # 1. Spec real: ambos filtros activos -> PASS y preserva entradas ajenas a Plotly
+    datas_filtradas, pure_filtrados = _ejecutar_spec_con_analysis_simulado(spec)
+    dest_datas = [d[0] for d in datas_filtradas]
+    mod_pure = [p[0] for p in pure_filtrados]
+
+    assert not any("nicegui/elements/plotly" in d.replace("\\", "/").lower() for d in dest_datas)
+    assert not any(m.lower().startswith("nicegui.elements.plotly") for m in mod_pure)
+    assert "nicegui/static/quasar.umd.prod.js" in dest_datas
+    assert "nicegui/static/vue.esm-browser.prod.js" in dest_datas
+    assert "nicegui/elements/echart/dist/index.js" in dest_datas
+    assert "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt" in dest_datas
+    assert "nicegui.elements.echart" in mod_pure
+    assert "nicegui.elements.codemirror" in mod_pure
+
+    # 2. Mutación discriminante: quitar solo el filtro de recursos (a.datas) debe dejar recursos Plotly (FAIL)
+    spec_sin_filtro_datas, reemplazos_datas = re.subn(
+        r"^a\.datas\s*=.*$",
+        "a.datas = a.datas  # mutado: sin filtro de recursos",
+        spec,
+        flags=re.MULTILINE,
+    )
+    assert reemplazos_datas == 1
+    datas_mut, pure_mut = _ejecutar_spec_con_analysis_simulado(spec_sin_filtro_datas)
+    assert any("nicegui/elements/plotly" in d[0].replace("\\", "/").lower() for d in datas_mut)
+    assert not any(p[0].lower().startswith("nicegui.elements.plotly") for p in pure_mut)
+
+    # 3. Mutación discriminante: quitar solo el filtro de módulos (a.pure) debe dejar módulos Plotly (FAIL)
+    spec_sin_filtro_pure, reemplazos_pure = re.subn(
+        r"^a\.pure\s*=\s*\[.*?^\]",
+        "a.pure = a.pure  # mutado: sin filtro de módulos",
+        spec,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert reemplazos_pure == 1
+    datas_mut2, pure_mut2 = _ejecutar_spec_con_analysis_simulado(spec_sin_filtro_pure)
+    assert not any("nicegui/elements/plotly" in d[0].replace("\\", "/").lower() for d in datas_mut2)
+    assert any(p[0].lower().startswith("nicegui.elements.plotly") for p in pure_mut2)
+
+    # 4. Fail-closed: si falta el límite del tramo de filtrado en el spec, debe fallar con mensaje claro
+    with pytest.raises(AssertionError, match="No se encontró el límite"):
+        _extraer_tramo_filtrado_plotly(spec.replace("# PR-LIC-03B (B04/B13):", "# limite_removido"))
+
+
+def test_pkg02c_negativo_reaparicion_de_modulo_o_recurso_plotly_en_inventario_falla() -> None:
+    """AAA negativo: con formato real (entries + name), reaparición o inventario ausente/malformado/vacío falla."""
+    # Arrange: formato real de inventory.json usando 'name'
+    inventario_contaminado = {
+        "schema_version": 1,
+        "entries": [
+            {"container": "CArchive", "name": "nicegui/static/vue.esm-browser.prod.js"},
+            {
+                "container": "CArchive",
+                "name": "sky_claw/legal/licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
+            },
+            {"container": "CArchive", "name": "nicegui/elements/plotly/dist/index.js"},
+            {"container": "PYZ:PYZ.pyz", "name": "nicegui.elements.plotly"},
+            {"container": "PYZ:PYZ.pyz", "name": "nicegui.elements.plotly.plotly"},
+        ],
+    }
+
+    # Act
+    errores = validar_exclusion_plotly_en_inventario(inventario_contaminado)
+
+    # Assert
+    assert len(errores) == 3
+    assert any("Recurso Plotly prohibido" in e and "nicegui/elements/plotly/dist/index.js" in e for e in errores)
+    assert any("Módulo Python Plotly prohibido" in e and "nicegui.elements.plotly" in e for e in errores)
+    assert not any("vendored_plotly_js_3.1.1_LICENSE" in e for e in errores)
+    assert not any("vue.esm-browser.prod.js" in e for e in errores)
+
+
+@pytest.mark.parametrize(
+    "inventario_invalido",
+    [
+        None,
+        "no-es-dict",
+        {},
+        {"entries": "no-es-lista"},
+        {"entries": []},
+        {"entries": ["entrada-no-dict"]},
+        {"entries": [{"container": "CArchive"}]},
+    ],
+)
+def test_pkg02c_negativo_inventario_ausente_malformado_o_vacio_falla(inventario_invalido: Any) -> None:
+    """AAA negativo: un inventory.json ausente, malformado o vacío produce error explícito."""
+    errores = validar_exclusion_plotly_en_inventario(inventario_invalido)
+    assert len(errores) >= 1

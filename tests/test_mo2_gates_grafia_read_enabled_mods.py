@@ -575,6 +575,10 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/tools/dyndolod_guia.py": 1,
     # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis, solo lectura.
     "sky_claw/local/tools/synthesis_activacion.py": 1,
+    # BodySlide 2d-2c-2b: ``published_shadowed`` (después de publicar; desde 3b-1, veto de sombra).
+    # BodySlide 3b-1/3b-2a: el catálogo del perfil (``_indexar_catalogo``: la copia fija antes del
+    # spawn y el re-indexado TOCTOU después). Las dos alimentan a ``indexar_ganadores``.
+    "sky_claw/local/tools/bodyslide_service.py": 2,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
     "sky_claw/local/validators/etapas_previas_lods.py": 1,
 }
@@ -593,6 +597,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/tools/output_targets.py": "enumera_capas",
     # PR-2b3: "¿está habilitado `Sky-Claw Synthesis Output`?" se contesta con la primitiva canónica.
     "sky_claw/local/tools/synthesis_activacion.py": "resuelve_indice",
+    # BodySlide 2d-2c-2b: qué mod gana cada malla publicada lo contesta ``indexar_ganadores``.
+    "sky_claw/local/tools/bodyslide_service.py": "delega_a_indexar_ganadores",
     "sky_claw/local/tools/wrye_bash_service.py": "delega_a_bashed_patch_en_overlay",
     "sky_claw/local/validators/etapas_previas_lods.py": "enumera_capas",
 }

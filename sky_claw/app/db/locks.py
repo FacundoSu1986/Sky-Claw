@@ -2050,11 +2050,7 @@ class SnapshotTransactionLock:
                     # manual) en vez de dar por buena una restauración corrupta.
                     # Snapshots sin sidecar .meta.json (pre-SSP-001) no tienen
                     # checksum esperado → la verificación se omite sola.
-                    await self._snapshot_manager.restore_snapshot(
-                        snap.snapshot_path,
-                        pathlib.Path(snap.original_path),
-                        verify_checksum=True,
-                    )
+                    await self._restaurar_snapshot(snap)
                 except Exception as rollback_exc:
                     logger.critical(
                         "ROLLBACK FAILED for %s: %s — manual recovery required",
@@ -2099,6 +2095,15 @@ class SnapshotTransactionLock:
         # original exception is never masked.
         if failures and exc_val is None:
             raise SnapshotRollbackError(f"force_rollback failed to restore {len(failures)} file(s): {failures}")
+
+    async def _restaurar_snapshot(self, snap: Any) -> None:
+        """Restaura UN snapshot. Punto de extensión: una subclase que necesite
+        acotar o autorizar cada restauración por separado lo sobreescribe."""
+        await self._snapshot_manager.restore_snapshot(
+            snap.snapshot_path,
+            pathlib.Path(snap.original_path),
+            verify_checksum=True,
+        )
 
     async def _liberar_definitivo(
         self,

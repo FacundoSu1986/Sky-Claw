@@ -353,6 +353,11 @@ def _borrar_corrida(corrida: pathlib.Path) -> None:
 class PreparadorFase1Protocol(Protocol):
     """Lo que el servicio necesita de la Fase 1: el mapa ``ID canónico → shim`` de UNA corrida."""
 
+    @property
+    def dotnet(self) -> pathlib.Path:
+        """El ``dotnet`` x64 validado que compila los shims; la Fase 2 brokered corre con el mismo (F2)."""
+        ...
+
     async def preparar(
         self, settings_path: pathlib.Path, profile_identifier: str, patcher_ids: list[str]
     ) -> Mapping[str, pathlib.Path]: ...
@@ -381,10 +386,35 @@ class PreparadorFase1:
     max_output_bytes: int = MAX_SALIDA_FASE1_BYTES
     #: PR-3k: commits fijados por el ``SynthesisPreset`` del perfil (``SynthesisPreset.pins``).
     pins: Mapping[RefRemoto, str] | None = None
+    #: PR-4b3: directorio de presets por ``(settings, perfil)``. Con él, cada corrida carga el preset de
+    #: SU settings y SU perfil (el perfil recién se conoce en :meth:`preparar`). Excluyente con ``pins``.
+    directorio_de_presets: pathlib.Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.pins is not None and self.directorio_de_presets is not None:
+            raise ValueError("pins y directorio_de_presets son excluyentes: el preset sale de un solo lugar")
+
+    async def _pins_de_la_corrida(self, settings_path: pathlib.Path, perfil: str) -> Mapping[RefRemoto, str] | None:
+        """Los pins de ESTA corrida. Sin preset fijado, vacíos: un tag/rama dinámico falla como siempre."""
+        if self.directorio_de_presets is None:
+            return self.pins
+        from sky_claw.local.tools.synthesis_presets import PresetError, cargar_preset_del_perfil
+
+        try:
+            preset = await asyncio.to_thread(
+                cargar_preset_del_perfil, self.directorio_de_presets, settings_path, perfil
+            )
+        except PresetError as exc:
+            raise Fase1Error(
+                f"El SynthesisPreset del perfil {perfil!r} no es utilizable ({exc}): volvé a fijarlo"
+            ) from exc
+        return {} if preset is None else preset.pins
 
     async def preparar(
         self, settings_path: pathlib.Path, profile_identifier: str, patcher_ids: list[str]
     ) -> dict[str, pathlib.Path]:
+        # Antes de crear la carpeta de la corrida: un preset inutilizable no deja nada atrás.
+        pins = await self._pins_de_la_corrida(settings_path, profile_identifier)
         raiz = self.raiz_shims if self.raiz_shims is not None else pathlib.Path(tempfile.gettempdir())
         try:
             corrida = pathlib.Path(await asyncio.to_thread(tempfile.mkdtemp, prefix=PREFIJO_CORRIDA_DE_SHIMS, dir=raiz))
@@ -402,7 +432,7 @@ class PreparadorFase1:
                 hitl=self.hitl,
                 timeout_s=self.timeout_s,
                 max_output_bytes=self.max_output_bytes,
-                pins=self.pins,
+                pins=pins,
             )
         except Exception:
             # Nada se despachó: la carpeta (vacía o a medias) no la usa nadie. Una cancelación NO entra

@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import sys
+from collections.abc import Callable
 
 import pytest
 
@@ -31,6 +32,7 @@ from sky_claw.local.tools.bodyslide_salida import (
     CLAVES_DE_GRUPO,
     CLAVES_DEL_MANIFIESTO,
     MANIFIESTO_EN_EL_MOD,
+    META_INI,
     ArchivosDeGrupo,
     ConflictoEntreGruposError,
     ManifiestoDePropiedad,
@@ -39,6 +41,8 @@ from sky_claw.local.tools.bodyslide_salida import (
     PublicacionNoVerificadaError,
     armar_mod_nuevo,
     exigir_mod_de_salida,
+    exigir_sin_cambios,
+    sha_de_meta_ini,
     verificar_mod_publicado,
 )
 
@@ -511,10 +515,109 @@ def test_verificacion_rechaza_una_raiz_que_no_es_carpeta(rig: _Rig, tmp_path: pa
         verificar_mod_publicado(archivo, ManifiestoDePropiedad(grupos={}))
 
 
+# --- exigir_sin_cambios (2d-2c-2b) ---------------------------------------
+
+
+def _ajeno(rig: _Rig) -> None:
+    _escribir(rig.mod / "textures" / "ajeno.dds", b"del usuario")
+
+
+def _hash_editado(rig: _Rig) -> None:
+    (rig.mod / CUERPO).write_bytes(b"editado")
+
+
+def _archivo_borrado(rig: _Rig) -> None:
+    (rig.mod / CUERPO).unlink()
+
+
+def _manifiesto_reescrito(rig: _Rig) -> None:
+    _escribir(rig.mod / MANIFIESTO_EN_EL_MOD, ManifiestoDePropiedad(grupos={}).a_bytes())
+
+
+@pytest.mark.parametrize("cambio", [_ajeno, _hash_editado, _archivo_borrado, _manifiesto_reescrito])
+def test_exigir_sin_cambios_detecta_todo_cambio_desde_la_admision(rig: _Rig, cambio: Callable[[_Rig], None]) -> None:
+    # Arrange
+    rig.poblar({"CBBE": {CUERPO: b"cuerpo"}})
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    meta = sha_de_meta_ini(rig.mod)
+    exigir_sin_cambios(rig.mod, admitido, meta_ini_sha=meta)  # sin cambios: pasa
+    cambio(rig)
+    # Act / Assert
+    with pytest.raises(ModDeSalidaAjenoError):
+        exigir_sin_cambios(rig.mod, admitido, meta_ini_sha=meta)
+
+
+def test_exigir_sin_cambios_rechaza_un_mod_reemplazado_por_un_enlace(rig: _Rig, tmp_path: pathlib.Path) -> None:
+    # Arrange: el árbol de destino es idéntico; lo que cambió es que el mod ahora es un enlace.
+    rig.poblar({"CBBE": {CUERPO: b"cuerpo"}})
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    real = tmp_path / "real"
+    rig.mod.rename(real)
+    try:
+        rig.mod.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("este sistema no permite crear enlaces simbólicos")
+    # Act / Assert
+    with pytest.raises(ModDeSalidaAjenoError, match="carpeta real"):
+        exigir_sin_cambios(rig.mod, admitido, meta_ini_sha=None)
+
+
+def test_exigir_sin_cambios_acepta_la_primera_publicacion_sin_manifiesto(rig: _Rig) -> None:
+    _escribir(rig.mod / "meta.ini", b"[General]\n")
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    exigir_sin_cambios(rig.mod, admitido, meta_ini_sha=sha_de_meta_ini(rig.mod))
+
+
+def _meta_creado(rig: _Rig) -> None:
+    _escribir(rig.mod / META_INI, b"[General]\nnotes=del operador\n")
+
+
+def _meta_editado(rig: _Rig) -> None:
+    _escribir(rig.mod / META_INI, b"[General]\ncategories=7\n")
+
+
+def _meta_borrado(rig: _Rig) -> None:
+    (rig.mod / META_INI).unlink()
+
+
+@pytest.mark.parametrize(
+    ("previo", "cambio"),
+    [(None, _meta_creado), (b"[General]\n", _meta_editado), (b"[General]\n", _meta_borrado)],
+    ids=["creado", "editado", "borrado"],
+)
+def test_exigir_sin_cambios_detecta_un_cambio_de_meta_ini(
+    rig: _Rig, previo: bytes | None, cambio: Callable[[_Rig], None]
+) -> None:
+    # Review Codex #1066: el meta.ini no figura en el manifiesto, pero el armado copia el de la
+    # admisión; una edición del operador en el medio iría al backup y se descartaría.
+    # Arrange
+    if previo is not None:
+        _escribir(rig.mod / META_INI, previo)
+    rig.poblar({"CBBE": {CUERPO: b"cuerpo"}})
+    admitido = exigir_mod_de_salida(rig.mods, rig.modlist)
+    meta = sha_de_meta_ini(rig.mod)
+    cambio(rig)
+    # Act / Assert
+    with pytest.raises(ModDeSalidaAjenoError, match="meta.ini"):
+        exigir_sin_cambios(rig.mod, admitido, meta_ini_sha=meta)
+
+
+def test_sha_de_meta_ini_rechaza_un_meta_ini_enlazado(rig: _Rig, tmp_path: pathlib.Path) -> None:
+    real = tmp_path / "meta_real.ini"
+    real.write_bytes(b"[General]\n")
+    try:
+        (rig.mod / META_INI).symlink_to(real)
+    except OSError:
+        pytest.skip("este sistema no permite crear enlaces simbólicos")
+    with pytest.raises(OSError):
+        sha_de_meta_ini(rig.mod)
+
+
 # --- anclas ---------------------------------------------------------------
 
 
-def test_dormido_ningun_modulo_productivo_lo_importa() -> None:
+def test_solo_el_servicio_lo_importa() -> None:
+    """Desde 2d-2c-2b el único usuario es el servicio, y solo detrás de la barrera productiva."""
     importadores = []
     for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
@@ -526,7 +629,7 @@ def test_dormido_ningun_modulo_productivo_lo_importa() -> None:
                 nombres = [a.name for a in nodo.names]
             if any(n.endswith("bodyslide_salida") for n in nombres):
                 importadores.append(archivo.relative_to(RAIZ).as_posix())
-    assert importadores == []
+    assert sorted(set(importadores)) == ["sky_claw/local/tools/bodyslide_service.py"]
 
 
 def test_el_modulo_no_escribe_en_mods_fuera_del_destino() -> None:

@@ -1,0 +1,40 @@
+# Coordinación transversal de load-order
+
+## Autoridad y alcance
+
+El recurso `load-order` conserva su alcance global por usuario en el host. LOOT puede resolver simultáneamente archivos del perfil MO2 y de LocalAppData. Particionar por perfil lo dejaría compartir uno de esos destinos. Por eso el dominio se serializa de forma conservadora aunque dos perfiles concretos tengan rutas disjuntas.
+
+La autoridad vive en `SystemPaths.runtime_state_dir()/load_order/locks.db`, independiente del cwd, checkout y staging. Se reutilizan el lifecycle SQLite y `SnapshotTransactionLock`, siguiendo el precedente de ADR 0011. Los journals, snapshots, bases de otros rituales y bases de etapa 9 conservan sus ubicaciones.
+
+## Admisión, lease y salida
+
+1. El corte habilitado se verifica antes de abrir la autoridad. Requiere parada coordinada y revisión de reservas previas. Ejecutables sin este protocolo son incompatibles. La DB con el esquema de reserva se provisiona antes del marcador cutover-v1. La ausencia del archivo o esquema bloquea. El gate no infiere la ausencia de versiones viejas de la muerte de un PID ni de un único staging.
+2. Una fila exclusiva por dominio se adquiere antes de snapshots y antes del lease con TTL. Lleva token de reserva distinto del token `acquired_at`. La expiración del lease jamás elimina la reserva. Una nueva admisión compite en el mismo almacenamiento incluso tras reinicio.
+3. Toda mutación requiere reserva propia y lease vigente. La reserva permanece durante cualquier operación en vuelo, incluido rollback. La ventana acotada de retirada del fence de Grass requiere ambos al entrar. Mientras se drena el unlink, la reserva sigue vigente. Una pérdida de lease o un fallo del unlink impide eliminar la reserva.
+4. La confirmación de cierre pertenece al llamador que puede probar terminalidad y cleanup. Se elimina la reserva por su token y sólo si el lease correspondiente sigue vigente en la transacción de cierre. El rollback del contexto corre antes de liberar la reserva. No se mantiene una transacción de escritura SQLite durante procesos externos o filesystem en vuelo.
+5. Orden en Grass: `grass-cache` → reserva `load-order` → lease `load-order`. Los demás participantes sólo toman reserva → lease. La adquisición fallida o la cancelación no pueden borrar una reserva ajena. Si se pierde una prueba de propiedad, se conserva el bloqueo para recuperación fuera de una ejecución activa.
+
+## Censo de superficies
+
+- LOOT GUI y agente convergen en `LootSortingService.sort_load_order`. El fallback directo de agente carece de autoridad y debe quedar cerrado. Los runners directo y broker se ejecutan por el mismo servicio. El worker recibe la ejecución del broker como descendiente de esa admisión. Un timeout sin reap se propaga como terminalidad desconocida y veta el rollback y el cierre.
+- El preview nominalmente de lectura abre `SnapshotTransactionLock(force_rollback=True)`; la restauración puede reescribir el orden y participa.
+- La recuperación que restaura snapshots de `plugins.txt` o `loadorder.txt` participa aunque su entrada no se llame LOOT. El reconciliador de Grass tampoco puede barrer un flag mientras la autoridad esté ocupada.
+- Los modos asistidos de Wrye Bash leen el perfil; la construcción manual en MO2 queda fuera de los procesos que Sky-Claw controla. El normalizador de activación de Synthesis produce un diff; el runner lee o copia el listing a su entrada de CLI. El dry-run de xEdit es lector. Los outputs propios de Synthesis y los archivos ESP de xEdit no son los listings protegidos. El censo congela los dos lanzadores LOOT y los dos puntos que llaman a restore_snapshot.
+- Grass P1 y la autoridad durable se activan como una sola unidad. El servicio P1 comparte la transacción con el runner y sigue contrastando ambas leases y los marcadores propios antes de mutar. El servicio acredita el cierre después de terminalidad integral P1, neutralización, teardown y retirada propia.
+
+## Write-set y oráculos
+
+Implementar la autoridad en `sky_claw/app/db/load_order_coordination.py`, cablear sólo los puntos reales de admisión/cierre y sus composition roots, y adaptar tests directamente relacionados. Los fixtures viven en temporales. Conservar un censo de los callers productivos antes de recomendar cierre. Probar con procesos independientes y SQLite real la exclusión por cwd, el reinicio tras expiración, la retirada con un contender concurrente, el rechazo de token ajeno, la cancelación y la salida positiva.
+
+La habilitación real requiere autorización específica de cutover. Las pruebas crean su propia habilitación en temporales. El diseño no borra, mueve ni combina datos legacy. Ante reserva pendiente o estado corrupto, se conserva la exclusión y se escala.
+
+
+## Retirada del protocolo y estado indeterminado
+
+La vuelta a una versión anterior exige detener los procesos cooperantes, verificar sus hijos, preservar el directorio durable y comprobar que no hay una reserva ni fences pendientes. Retirar la marca de cutover deshabilita nuevas admisiones del binario nuevo. Una reserva pendiente exige recuperación supervisada con prueba externa de terminalidad y del estado de los recursos. La expiración, reinicio, cambio de cwd y DB inaccesible no autorizan borrar una reserva. Perfiles de laboratorio con HOME alternativo deben estar físicamente aislados de las herramientas y destinos de la cuenta productiva.
+
+## E/S indeterminada y recuperación
+
+La espera de una escritura tiene un presupuesto de observación de 120 s. Una preparación pesada tiene 900 s y una cancelación acota el drenaje a 15 s adicionales. El reloj del llamador no prueba que un hilo haya terminado. Al vencer, la tarea iniciada se conserva supervisada, la transacción de ritual pierde la aptitud para iniciar otra operación o acreditar cierre, y SQLite conserva su reserva. Ninguna transacción SQLite se mantiene durante la E/S. El resultado y el evento señalan la reserva pendiente y el journal permanece PENDING. La finalización tardía se registra y nunca recupera la aptitud para liberar.
+
+El corte se habilita únicamente tras detener y retirar de los puntos de arranque todas las versiones anteriores, incluido cualquier servicio, worker o ejecución portátil que pueda tocar los mismos recursos. La marca durable sólo controla a binarios cooperantes con este protocolo. No contiene una versión previa que ignore la marca. El inventario de rutas y la retirada de versiones deben verificarse fuera de Sky-Claw antes de provisionar la autoridad. Revisar siempre fences y reservas anteriores con los procesos detenidos. La recuperación requiere reconocer al titular por token, demostrar que ningún proceso o hilo anterior puede seguir tocando esos recursos y reconciliar el filesystem antes de intervenir la reserva.

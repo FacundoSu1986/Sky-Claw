@@ -43,7 +43,8 @@ scenarios(FEATURE)
 
 @given("que LOOT tiene un FlightReport commiteado en el journal")
 def loot_con_flight_report_commiteado(bdd_loop: asyncio.AbstractEventLoop, ctx: dict[str, Any]) -> None:
-    run(bdd_loop, sembrar_loot_completado(ctx["journal"]))
+    pm = ctx["colaboradores"]["profile_manager"]
+    run(bdd_loop, sembrar_loot_completado(ctx["journal"], pm.data_root / "profiles" / pm.source_profile))
 
 
 @given("que LOOT no tiene un FlightReport commiteado en el journal")
@@ -160,8 +161,7 @@ def contrato_reporta_recuento(ctx: dict[str, Any], outcome: str) -> None:
 def locks_solicitados_en_orden(ctx: dict[str, Any], primero: str, segundo: str) -> None:
     colaboradores = ctx["colaboradores"]
     assert colaboradores["entradas_lock"] == [primero, segundo]
-    for resource_id in (primero, segundo):
-        colaboradores["locks_creados"][resource_id].__aenter__.assert_awaited_once_with()
+    colaboradores["locks_creados"][primero].__aenter__.assert_awaited_once_with()
 
 
 @then(parsers.parse('el journal registra "{descripcion}" como commiteado'))

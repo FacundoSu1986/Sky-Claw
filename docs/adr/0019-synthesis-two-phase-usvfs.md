@@ -688,9 +688,120 @@ x64 instalado):
     corrida lanzada desde Telegram no recibe el pedido por ese canal: sin aprobación en la GUI, vence
     y se descarta. Falla cerrada; las `instrucciones` de `run_synthesis` lo dicen. El ruteo de esa
     HITL por origen queda para un PR propio, revisado aparte porque toca P1-7 y ADR 0005.
-  - **Pendiente (PR-4b2):** `setup_tools(tool="synthesis")` con HITL de egress (sobre
-    `ToolsInstaller.ensure_synthesis_cli`) y la carga de los pins de `SynthesisPreset` en el
-    preparador.
+  - **Pendiente (PR-4b2, ver abajo):** `setup_tools(tool="synthesis")`. La carga de los pins de
+    `SynthesisPreset` pasa a PR-4b3.
+- **PR-4b2 (instalar el Synthesis CLI desde el agente LLM):** `setup_tools(tool="synthesis")`.
+  - **Propiedad:** toda superficie que instale Synthesis pasa por la misma aprobación y el mismo lock.
+    Los dos viven dentro de `ToolsInstaller.ensure_synthesis_cli`: la HITL de cada egress (fuentes
+    por git y restore de NuGet) y el lock cross-process de la carpeta de instalación.
+  - **Decisión (b), agent-only:** el registro no le da `installer_method` a Synthesis, así que
+    `RITUAL_INSTALLER_MAP` no lo incluye y la GUI no tiene «Instalar». Opt-in: no está en la lista
+    default de `setup_tools`; se pide por nombre.
+  - **Una sola regla de admisión de la toolchain:** `validar_rutas_de_synthesis` (en
+    `synthesis_cableado.py`) la comparten el cableado del arranque y `setup_tools`: dotnet x64
+    absoluto y git absoluto existente. Sin eso no se instala nada ni se abre red.
+  - **Fuera del round del router** (triage de Codex en #1079): el router cancela cada tool a los
+    120 s y la primera instalación espera aprobaciones humanas, baja fuentes, restaura NuGet y
+    compila. La rama valida las rutas y lanza un trabajo de tipo `instalacion` en el MISMO
+    `GestorDeTrabajosDeSynthesis` de `run_synthesis` (`iniciar_instalacion`), y responde con
+    `trabajo_id`. Una sola ranura para los dos tipos: instalar el CLI y correr el pipeline nunca se
+    pisan. El cierre y el aviso por `notify_operator` ya estaban cableados en `AppContext`, que no se
+    toca; el estado se consulta con `synthesis_status`.
+  - **Resultado del trabajo:** el CLI queda en `install_dir/SynthesisCLI` (raíz del sandbox). El
+    trabajo guarda `synthesis_exe` en la config, fija `SYNTHESIS_EXE` en la sesión viva y persiste la
+    config él mismo, porque termina después del guardado de `setup_tools`. Con el contrato
+    `success`/`message` de sus hermanas, instalado pero sin guardar es `success: False` con el aviso
+    de persistencia.
+  - **Anclas** (`tests/test_setup_tools_synthesis.py`):
+    - censo AST: el único llamador de `ensure_synthesis_cli` en `sky_claw/` es `external_tools.py`;
+    - ningún spec del registro tiene `installer_method == "ensure_synthesis_cli"`;
+    - la respuesta llega con la instalación todavía viva, y la ranura es la de `run_synthesis` (en
+      los dos órdenes);
+    - rutas inválidas (siete casos) fallan cerradas sin ocupar la ranura ni tocar la sesión; sin
+      gestor, falla cerrada;
+    - un `ToolInstallError` deja el trabajo fallido y no fija la sesión; un guardado fallido o sin
+      ruta degrada con el aviso de persistencia; `cerrar()` cancela la instalación viva;
+    - el descriptor del registry le pasa `self._synthesis_jobs` a `setup_tools`.
+
+    Además, `RAMAS_DE_SETUP_TOOLS` (`test_setup_tools_persistencia.py`) registra que la rama no
+    escribe config (lo hace el trabajo), el set de ramas despachadas (`test_ritual_install.py`) suma
+    `synthesis` y `RITUAL_INSTALLER_MAP` sigue igual.
+  - **Limitación declarada (🟡, decisión del propietario):** el servicio resuelve el CLI solo desde
+    `SYNTHESIS_EXE`. Sembrarlo al arranque desde `synthesis_exe` toca `app_context.py` (zona D-01) y
+    queda para un PR coordinado. Hasta entonces, tras reiniciar, el operador vuelve a correr
+    `setup_tools` con `synthesis` (idempotente: `already_installed`, sin red) o declara
+    `SYNTHESIS_EXE`. La respuesta de la tool lo dice en `aviso`.
+  - **Pendiente (PR-4b3, ver abajo):** ubicación del preset por perfil, la tool del agente que lo
+    corrige y la carga de los pins de `SynthesisPreset` en el preparador.
+- **PR-4b3 (el `SynthesisPreset` por perfil, de punta a punta):**
+  - **Ubicación:** `runtime_state_dir()/synthesis_presets/<sha256(settings, perfil)>.json`
+    (`ruta_del_preset`). El settings se resuelve a absoluto y se normaliza (`normcase`), así que la
+    clave no depende del `cwd` ni de cómo se escribió la ruta. El nombre es un hash: ningún perfil
+    escapa del directorio. El esquema del preset no cambia (`perfil` ya viajaba adentro) y
+    `cargar_preset_del_perfil` lo verifica: un preset de otro perfil, ilegible o corrupto es
+    `PresetError`; uno ausente es `None`.
+  - **Carga en la corrida, no en el arranque:** el perfil recién se conoce al correr, así que
+    `PreparadorFase1` recibe `directorio_de_presets` (lo fija el cableado; `app_context.py` no se
+    toca) y `preparar()` carga el preset del `settings_path` y del perfil EXACTOS de esa corrida,
+    antes de crear la carpeta de shims. Sin preset, los pins quedan vacíos y un tag o rama dinámico
+    falla con el error de siempre («fijá el SynthesisPreset del perfil»), sin red; un perfil sin
+    patchers dinámicos corre igual. Un preset ajeno o corrupto es `Fase1Error` y no deja nada atrás.
+    `pins` fijos y `directorio_de_presets` son excluyentes.
+  - **Propiedad: fijar y correr resuelven el mismo `(settings, perfil)`.** La regla que el servicio
+    tenía en línea se extrajo a `resolver_perfil_de_synthesis` (`synthesis_service.py`): override,
+    si no `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS`, si no el perfil activo de MO2
+    (componente seguro) y `<cwd>/PipelineSettings.json`. La usan la corrida y la tool del agente.
+  - **Tool `fijar_preset_synthesis` (agent-only, sin parámetros):** tercer tipo de trabajo
+    (`preset`) del MISMO `GestorDeTrabajosDeSynthesis`, porque `git ls-remote` más la HITL superan
+    el round de 120 s. Valida la toolchain con `validar_rutas_de_synthesis` (el `git` que consulta es
+    el que después baja las fuentes) y falla cerrada sin lanzar si falta el gestor, el resolutor de
+    rutas o el `HITLGuard`. El trabajo fija todos los patchers habilitados del perfil (cubre
+    cualquier selección de la corrida) con una sola aprobación, y guarda el preset de forma atómica.
+    La GUI no fija presets: corre con lo que haya.
+  - **Anclas** (`tests/test_synthesis_preset_por_perfil.py`):
+    - censo AST: el único llamador de `fijar_preset` y de `guardar_preset` en `sky_claw/` es
+      `synthesis_tools.py`;
+    - censo AST: los únicos llamadores de `resolver_perfil_de_synthesis` son el servicio y
+      `synthesis_tools.py`, y en `synthesis_service.py` las variables de entorno de settings y perfil
+      solo se leen dentro del resolvedor;
+    - de punta a punta: el preset que guarda el trabajo es el que lee `preparar()` con el
+      `(settings, perfil)` que resuelve el servicio;
+    - la ranura se comparte en los dos órdenes con `run_synthesis`; HITL denegada deja el trabajo
+      fallido sin escribir el preset; el cableado del arranque le da a la Fase 1 el directorio de
+      presets; el descriptor del registry pasa `self._synthesis_jobs`, `self._path_resolver`,
+      `self._hitl` y `self._local_cfg`.
+
+    Además, `TOOLS_CON_LAMBDA_EN_EL_REGISTRY` suma `fijar_preset_synthesis` y el conteo del registry
+    pasa de 29 a 30.
+  - **Solo brokered aplica el preset** (review de Codex en #1086): la Fase 1 corre únicamente en
+    el dominio `virtual_usvfs`. En standalone el CLI de upstream resuelve tags y ramas por su
+    cuenta, así que la tool lo dice en su descripción y, si el backend configurado es standalone
+    (misma `dominio_de_visibilidad_del_backend` que el servicio), el resultado lleva
+    `aviso = AVISO_PRESET_SIN_EFECTO_EN_STANDALONE`. Aplicar los pins en standalone queda fuera de
+    alcance. Mientras siga el HOLD de brokered, el preset se guarda pero ninguna corrida lo consume
+    todavía.
+  - **Limitación declarada (🟡):** `etapas_previas_lods.py` y `dyndolod_service.py` leen
+    `SYNTHESIS_PROFILE_IDENTIFIER`/`SYNTHESIS_PIPELINE_SETTINGS` con su propia regla (`or` en vez de
+    la precedencia del servicio). Son lectores de la etapa 9, no fijan ni corren Synthesis; unificarlos
+    queda fuera de este PR.
+- **F2 — el runtime .NET de la Fase 2 brokered (hallazgo del rig del 5 de diciembre de 2026):**
+  `SynthesisPipelineService` armaba el `SynthesisConfig` brokered sin `dotnet_root`, así que la
+  Fase 2 corría con el `dotnet` del `PATH` aunque `synthesis_dotnet_path` estuviera configurado. Con el
+  `.exe` congelado y sin el runtime 3.1 global, un patcher `netcoreapp3.1` no arrancaba (el rig lo
+  midió con una inyección declarada del arnés).
+  - **Arreglo:** el runner brokered recibe `dotnet_root` del `PreparadorFase1`, el mismo `dotnet` x64
+    que compila los shims y que el cableado ya validó con `validar_rutas_de_synthesis`. No hay una
+    segunda regla de admisión, y `PreparadorFase1Protocol` expone `dotnet` como propiedad. Sin
+    preparador no se inventa ruta: el servicio falla cerrado antes de despachar, como antes.
+  - **Ancla:** `test_censo_de_configs_del_runner_en_el_servicio` enumera por AST cada
+    `SynthesisConfig(...)` del servicio con su fuente de `dotnet_root`, por igualdad literal. Un tercer
+    sitio rompe el censo hasta que se decida si recibe el runtime.
+  - **Efecto declarado:** el worker confina `dotnet_root` a sus raíces autorizadas (las del sandbox y
+    `Program Files\dotnet`). Un `synthesis_dotnet_path` fuera de esas raíces ahora falla cerrado en la
+    Fase 2 brokered en vez de correr con otro runtime.
+  - **Limitación declarada (🟡):** standalone sigue con el `dotnet` del sistema. No recibe Fase 1 ni
+    la clave, y cablearla exige atravesar `supervisor.py` (zona D-01). Queda fijado por
+    `test_el_runner_standalone_sigue_con_el_dotnet_del_sistema` y como pendiente aparte.
 - **No verificado aún:**
   - **Pendiente de rig:** S3 (auto-split con más de 254 masters) y S4 completo (5/5 ciclos y la
     cancelación en la Fase 2, C6b), ambos sobre `.NET 10 SDK` x64 en el rig Windows con MO2 portable

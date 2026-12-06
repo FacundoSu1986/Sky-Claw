@@ -160,7 +160,11 @@ async def test_cancelacion_con_rollback_completo_marca_rolled_back(
     lock_manager, snapshot_manager, journal, tmp_path
 ) -> None:  # noqa: ANN001
     resolver, plugins = _plugins(tmp_path)
-    runner = _runner_que_muta_y_lanza(plugins, asyncio.CancelledError())
+    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+    error = asyncio.CancelledError()
+    mark_confirmed_terminality(error)
+    runner = _runner_que_muta_y_lanza(plugins, error)
 
     with pytest.raises(asyncio.CancelledError):
         await _servicio(lock_manager, snapshot_manager, runner, resolver, journal).sort_load_order()
@@ -174,7 +178,11 @@ async def test_rollback_completo_marca_rolled_back(
     lock_manager, snapshot_manager, journal, tmp_path, nombre: str, fabrica: Any
 ) -> None:  # noqa: ANN001
     resolver, plugins = _plugins(tmp_path)
-    runner = _runner_que_muta_y_lanza(plugins, fabrica())
+    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+    error = fabrica()
+    mark_confirmed_terminality(error)
+    runner = _runner_que_muta_y_lanza(plugins, error)
     res = await _servicio(lock_manager, snapshot_manager, runner, resolver, journal).sort_load_order()
 
     assert res["rolled_back"] is True, nombre
@@ -182,6 +190,19 @@ async def test_rollback_completo_marca_rolled_back(
     assert "snapshots" not in res
     assert plugins.read_bytes() == _PLUGINS
     assert (await _ultima_tx(journal)).status == TransactionStatus.ROLLED_BACK
+
+
+async def test_una_salida_sin_evidencia_no_certifica_rollback(
+    lock_manager, snapshot_manager, journal, tmp_path
+) -> None:  # noqa: ANN001
+    resolver, plugins = _plugins(tmp_path)
+    runner = _runner_que_muta_y_lanza(plugins, RuntimeError("salida sin evidencia de cierre"))
+    res = await _servicio(lock_manager, snapshot_manager, runner, resolver, journal).sort_load_order()
+    assert res["success"] is False
+    assert res["rolled_back"] is False
+    assert res["rollback_vetoed"] is True
+    assert plugins.read_bytes() == _MUTADO
+    assert (await _ultima_tx(journal)).status == TransactionStatus.PENDING
 
 
 async def test_restore_incompleto_deja_la_tx_pendiente_con_critical(

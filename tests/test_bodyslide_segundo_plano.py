@@ -555,3 +555,70 @@ async def test_un_aviso_de_cancelacion_colgado_esta_acotado() -> None:
         await asyncio.wait_for(gestor.cerrar(), timeout=5)
 
     assert gestor.actual is not None and gestor.actual.estado == "cancelado"
+
+
+# ---------------------------------------------------------------------------
+# 2d-2c-2c: el destino de la publicación sale de la instancia MO2 del registry
+# ---------------------------------------------------------------------------
+
+
+async def test_el_registry_construye_el_destino_desde_la_instancia_mo2(tmp_path: pathlib.Path) -> None:
+    """La tool del agente le pasa al servicio el destino de SU instancia MO2 (nunca del LLM)."""
+    from sky_claw.local.tools import bodyslide_service
+    from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+
+    # Arrange
+    recibido: dict[str, Any] = {}
+
+    class _Servicio:
+        def __init__(self, **kwargs: Any) -> None:
+            recibido.update(kwargs)
+
+        async def ejecutar(self, **_kwargs: Any) -> Any:
+            return MagicMock(payload={"success": True, "message": ""})
+
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    runner = MagicMock(spec=BodySlideRunner)
+    reg = _registry(tmp_path, runner, gestor)
+    reg._mo2.mods_dir = tmp_path / "mo2" / "mods"
+    reg._mo2.data_root = tmp_path / "mo2"
+    with (
+        patch.object(bodyslide_service, "BodySlidePipelineService", _Servicio),
+        patch.object(bodyslide_service, "identidad_de_maquina", return_value="maquina-1"),
+    ):
+        # Act
+        await reg.execute("run_bodyslide", {"group": "CBBE"})
+        await _terminar(gestor)
+
+    # Assert
+    destino = recibido["publicacion"]
+    assert isinstance(destino, bodyslide_service.DestinoDePublicacion)
+    assert destino.mods_dir == tmp_path / "mo2" / "mods"
+    assert destino.data_root == tmp_path / "mo2"
+    assert destino.modlist == tmp_path / "mo2" / "profiles" / "Default" / "modlist.txt"
+    assert destino.maquina == "maquina-1"
+    assert isinstance(destino.almacen, AlmacenDeJournal)
+
+
+def test_sin_instancia_mo2_no_hay_destino_y_el_servicio_decide(tmp_path: pathlib.Path) -> None:
+    """Sin ``mo2`` el resolvedor devuelve ``None``: no rompe el camino legacy (barrera baja) y con la
+    barrera alta el servicio falla cerrado con PROTECTION_MISSING."""
+    reg = _registry(tmp_path, None, GestorDeTrabajosDeBodySlide(notificar=_Avisos()))
+    reg._mo2 = None
+    assert reg._resolve_bodyslide_destino() is None
+
+
+def test_todo_constructor_productivo_del_servicio_recibe_el_destino() -> None:
+    """Enumera los ``BodySlidePipelineService(...)`` de producción: todos pasan ``publicacion=``.
+
+    Sin el destino, la barrera alta falla cerrado con PROTECTION_MISSING; un constructor nuevo
+    (la GUI de PR 4) rompe el censo hasta que decide de dónde sale su destino.
+    """
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    sitios: dict[str, bool] = {}
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+        for llamada in _llamadas(arbol, "BodySlidePipelineService"):
+            clave = archivo.relative_to(raiz).as_posix()
+            sitios[clave] = any(k.arg == "publicacion" for k in llamada.keywords)
+    assert sitios == {"sky_claw/app/agent/tools/system_tools.py": True}

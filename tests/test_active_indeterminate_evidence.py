@@ -532,7 +532,7 @@ async def test_startup_no_refabrica_con_tx_fail_stale_rolled_back(tmp_path: path
 
     async with aiosqlite.connect(str(ctx["db_path"])) as conn:
         await conn.execute(
-            "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+            "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
             (tx_fail,),
         )
         await conn.commit()
@@ -859,7 +859,7 @@ async def test_resume_no_silencia_la_evidencia_de_otro_artifact(tmp_path: pathli
 
     async with aiosqlite.connect(str(db_path)) as conn:
         await conn.execute(
-            "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+            "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
             (tx_fail,),
         )
         await conn.commit()
@@ -1122,7 +1122,7 @@ async def test_reemplazo_con_receipt_unresolved_lo_marca_superseded(tmp_path: pa
     # Envejecer + sweepear: TX_FAIL → ROLLED_BACK + receipt UNRESOLVED.
     async with aiosqlite.connect(str(esc["db_path"])) as conn:
         await conn.execute(
-            "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+            "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
             (tx_fail,),
         )
         await conn.commit()

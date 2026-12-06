@@ -599,7 +599,7 @@ async def test_journal_sweep_uses_single_boundary(tmp_path: Path, lifecycle: Dat
 
     tx_id = await journal.begin_transaction("huerfana")
     await db.execute(
-        "UPDATE transactions SET created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+        "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
         (tx_id,),
     )
     await db.commit()
@@ -1657,6 +1657,20 @@ _HELPERS_DE_MODULO_QUE_EMITEN_SQL = frozenset(
         # standalone—, así que la serialización la sostiene ese ``async with``
         # del llamador, no este helper.
         "_ejecutar_migraciones_en_transaccion_propia",
+        # R-A: agrega owner_pid/owner_create_time a ``transactions``. Mismo
+        # contrato que el de arriba: único caller ``open()``, dentro del
+        # boundary de migración con ``BEGIN IMMEDIATE`` en ambas ramas.
+        #
+        # E R1 (integración): el CONFLICTO de este archivo fue justamente éste —
+        # los dos lados agregaron una entrada al mismo ``frozenset`` y ninguna
+        # de las dos podía desaparecer. Pero el lado del candidato cambió el
+        # CALLER de este helper: ``_ejecutar_migraciones_en_transaccion_propia``
+        # ya no invoca sólo las migraciones de #655, recibe
+        # ``migraciones_extra`` y ejecuta también las de acá. La entrada del
+        # helper no cambia; lo que cambia es que ahora su ``BEGIN IMMEDIATE``
+        # cubre las dos. El contrato se sostiene y sigue siendo ``open()`` el
+        # único caller, bajo la exclusión del bootstrap.
+        "_migrar_dueno_de_transacciones_en_conn",
     }
 )
 # F02 (D R2): ``transactional_bootstrap`` entra al conjunto. Es el boundary que

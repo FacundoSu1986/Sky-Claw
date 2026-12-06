@@ -563,6 +563,7 @@ class DatabaseLifecycleConfig(BaseModel):
     enable_signal_handlers: bool = True
     busy_timeout_ms: int = Field(default=BUSY_TIMEOUT_POR_DEFECTO_MS, ge=0, le=BUSY_TIMEOUT_MAX_MS)
     synchronous_mode: str = "NORMAL"
+    recover_orphaned_wal: bool = True
 
 
 class WALHealth(BaseModel):
@@ -1058,10 +1059,21 @@ class DatabaseLifecycleManager:
         try:
             async with async_bootstrap_lock(path_str, timeout=_TIMEOUT_BOOTSTRAP_S):
                 # Step 1: Check for orphaned WAL files (crash recovery)
+                #
+                # E R1 (integración): origin/main agregó el flag
+                # ``recover_orphaned_wal`` a ``DatabaseLifecycleConfig`` para
+                # poder APAGAR el recovery (necesario en los rigs que exigen
+                # observar el WAL huérfano sin que el manager lo consuma). El
+                # candidato, en paralelo, MOVIÓ este bloque del preludio de
+                # ``_init_single`` al cuerpo de la exclusión cross-process, para
+                # que el recovery y la apertura ocurran bajo el mismo lock. Las
+                # dos cosas son compatibles y se conservan juntas: el flag se
+                # respeta en el punto al que migró el bloque, no se reabre el
+                # preludio (eso reintroduciría la carrera que el candidato cerró).
                 wal_path = Path(path_str + "-wal")
                 shm_path = Path(path_str + "-shm")
 
-                if wal_path.exists() or shm_path.exists():
+                if self._config.recover_orphaned_wal and (wal_path.exists() or shm_path.exists()):
                     logger.warning(
                         "Recovering from orphaned WAL file at %s (wal=%s, shm=%s)",
                         path_str,

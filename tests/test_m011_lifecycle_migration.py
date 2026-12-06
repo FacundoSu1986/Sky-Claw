@@ -157,6 +157,8 @@ _SITIOS_LOCK_MANAGER_PRODUCTIVOS: set[tuple[str, str, str]] = {
     # de parallax, también sobre estado durable POR USUARIO. Mismo criterio que
     # la etapa 9: recibe `lifecycle=` y no queda exento por ser nuevo (NP-A0, que
     # lo cablea, es quien le pasa el lifecycle de la app).
+    # B4: autoridad durable de load-order por usuario; pasa `lifecycle=self._lifecycle`.
+    ("sky_claw/app/db/load_order_coordination.py", "__init__", "<sin-variable>"),
     ("sky_claw/local/native_parallax/output_writer.py", "construir_coordinacion_de_salida", "<sin-variable>"),
 }
 

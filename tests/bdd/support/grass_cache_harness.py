@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from sky_claw.app.db.journal import OperationJournal, OperationType, TransactionStatus
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.orchestrator.dispatcher_dependencies import (
     OrchestrationDispatcherDependencies,
 )
@@ -94,6 +95,9 @@ def _lock_tx_fake(resource_id: str, entradas: list[str]) -> MagicMock:
 
     tx.__aenter__ = AsyncMock(side_effect=_entrar)
     tx.__aexit__ = AsyncMock(return_value=False)
+    # I5: el servicio verifica ownership con la primitiva REAL antes de mutar. El doble
+    # debe responderla como el lock vigente, no como un atributo cualquiera de MagicMock.
+    tx.assert_owned = AsyncMock(return_value=None)
     tx.rollback_completed = False
     return tx
 
@@ -105,10 +109,21 @@ def construir_servicio_grass(
     rutas = preparar_entorno_mo2(tmp_path)
 
     profile_manager = AsyncMock()
+    profile_manager.install_root = rutas["mo2_root"]
+    profile_manager.data_root = rutas["mo2_root"]
+    profile_manager.mods_dir = rutas["mo2_root"] / "mods"
+    profile_manager.config_mod_path = rutas["mo2_root"] / "mods" / "SkyClaw-GrassCache-Config"
     profile_manager.clone_profile = "SkyClaw-GrassCache"
+    profile_manager.data_root = rutas["mo2_root"]
+    profile_manager.source_profile = "Default"
     profile_manager.teardown.return_value = []
 
     runner = AsyncMock()
+    runner.neutralizacion = None
+    runner.terminalidad_integral = True
+    # P1: el doble modela un run CERTIFICADO (verdict + alcance). El BDD exige
+    # success is True y message == ""; con la política nueva esos dos valores son la
+    # CONSECUENCIA de la evidencia, así que el doble tiene que traerla.
     runner.run.return_value = GrassCacheRunResult(
         success=True,
         message="",
@@ -117,6 +132,10 @@ def construir_servicio_grass(
         cgid_count=120,
         cache_size_mb=45.5,
         elapsed_s=3600.0,
+        verdict="completed_verified",
+        certificado=True,
+        alcance_certificado="corrida_completa",
+        evidencia={"worldspaces_solicitados": [], "cobertura_usvfs": "no_verificada"},
     )
     runner_factory = MagicMock(return_value=runner)
 
@@ -131,6 +150,22 @@ def construir_servicio_grass(
         locks_creados[resource_id] = lock
         return lock
 
+    salida = runner.run.return_value
+
+    async def _observar_admision() -> GrassCacheRunResult:
+        import contextlib
+        import sqlite3
+
+        with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as con:
+            recurso = con.execute(
+                "SELECT resource_id FROM resource_locks WHERE agent_id=?", (GrassCacheService.AGENT_ID,)
+            ).fetchone()
+            titular = con.execute("SELECT agent FROM load_order_reservation").fetchone()
+        assert recurso == ("load-order",) and titular == (GrassCacheService.AGENT_ID,)
+        entradas_lock.append(recurso[0])
+        return salida
+
+    runner.run.side_effect = _observar_admision
     event_bus = AsyncMock()
     colaboradores: dict[str, Any] = {
         "profile_manager": profile_manager,
@@ -222,13 +257,17 @@ async def abrir_journal_real(db_path: pathlib.Path) -> OperationJournal:
     return journal
 
 
-async def sembrar_loot_completado(journal: OperationJournal) -> None:
-    """Registra el FlightReport commiteado que satisface el guard Stage 5→8."""
+async def sembrar_loot_completado(journal: OperationJournal, perfil: pathlib.Path) -> None:
+    """Registra el FlightReport commiteado que satisface el guard Stage 5→8.
+
+    ``perfil`` es el directorio del perfil de MO2 que el sort tocó: desde D-01
+    el guard sólo cuenta operaciones de LOOT sobre el perfil de SU instalación.
+    """
     loot_tx = await journal.begin_transaction("LOOT sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
     loot_op = await journal.begin_operation(
         agent_id=GrassCacheService.LOOT_AGENT_ID,
         operation_type=OperationType.FILE_MODIFY,
-        target_path="plugins.txt",
+        target_path=str(perfil / "loadorder.txt"),
         transaction_id=loot_tx,
         metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
     )

@@ -64,7 +64,7 @@ def _rmtree_force(path: pathlib.Path) -> None:
 DEFAULT_SPAWN_TIMEOUT = 5
 
 
-async def _write_modlist_atomic(path: pathlib.Path, lines: list[str]) -> None:
+async def _write_modlist_atomic(path: pathlib.Path, lines: list[str], *, bom: bool = True) -> None:
     """Write *lines* to *path* with UTF-8 BOM, using an atomic tmp->rename swap.
 
     Each line is normalised to end with ``\\n`` so MO2 is happy on all
@@ -75,7 +75,7 @@ async def _write_modlist_atomic(path: pathlib.Path, lines: list[str]) -> None:
     tmp: pathlib.Path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
     normalised = [(line if line.endswith("\n") else line.rstrip("\r\n") + "\n") for line in lines]
     try:
-        async with aiofiles.open(tmp, mode="w", encoding="utf-8-sig") as fh:
+        async with aiofiles.open(tmp, mode="w", encoding="utf-8-sig" if bom else "utf-8") as fh:
             await fh.writelines(normalised)
         await asyncio.to_thread(os.replace, tmp, path)
     except Exception:
@@ -110,6 +110,19 @@ def _clave_de_nombre_de_mod(nombre: str) -> str:
 
 class ModlistParseError(Exception):
     """Raised when a modlist.txt line cannot be parsed."""
+
+
+SPAWN_NO_CREADO_ATTR = "mo2_spawn_no_creado"
+
+
+def marcar_spawn_no_creado(exc: BaseException) -> None:
+    """Prueba explícita de que ``launch_game`` rechazó ANTES de crear proceso alguno."""
+    setattr(exc, SPAWN_NO_CREADO_ATTR, True)
+
+
+def spawn_no_creado(exc: BaseException | None) -> bool:
+    """``True`` sólo si la excepción lleva la prueba de que no se creó proceso."""
+    return exc is not None and getattr(exc, SPAWN_NO_CREADO_ATTR, False) is True
 
 
 class GameLaunchTimeoutError(RuntimeError):
@@ -414,6 +427,15 @@ class MO2Controller:
         """Add *mod_name* as enabled (``+``) with highest priority in the profile modlist."""
         await self.add_mod_to_modlist(mod_name, profile=profile, highest_priority=True)
 
+    async def preparar_modlist_brokered(self, profile: str) -> None:
+        """Escribe el formato nativo de MO2 antes de firmar el perfil clonado."""
+        assert_safe_component(profile, field="profile")
+        path = self._validator.validate(self._data_root / "profiles" / profile / "modlist.txt")
+        async with self._modlist_lock:
+            async with aiofiles.open(path, encoding="utf-8-sig") as fh:
+                lines = await fh.readlines()
+            await _write_modlist_atomic(path, lines, bom=False)
+
     async def remove_mod_from_modlist(
         self,
         mod_name: str,
@@ -579,7 +601,9 @@ class MO2Controller:
         validated_exe = self._validator.validate(mo2_exe)
 
         if not validated_exe.exists():
-            raise FileNotFoundError(f"MO2 executable not found: {validated_exe}")
+            ausente = FileNotFoundError(f"MO2 executable not found: {validated_exe}")
+            marcar_spawn_no_creado(ausente)  # todavía no se creó ningún proceso
+            raise ausente
 
         # TASK-011: cwd must be the native filesystem path.
         # Under WSL2 this is the Linux path (/mnt/c/...); on native Windows
@@ -599,7 +623,9 @@ class MO2Controller:
                 creationflags=creationflags_sin_consola(),
             )
         except FileNotFoundError:
-            raise FileNotFoundError(f"MO2 executable not found: {validated_exe}") from None
+            ausente = FileNotFoundError(f"MO2 executable not found: {validated_exe}")
+            marcar_spawn_no_creado(ausente)  # create_subprocess_exec no creó el proceso
+            raise ausente from None
 
         # §1.1: registrar el PID ANTES de verificar el spawn. Si MO2 muere (o la
         # operación se cancela) entre la verificación y el registro, un PID sin
@@ -690,24 +716,19 @@ class MO2Controller:
         Separado para envolver en ``asyncio.to_thread``. Best-effort: procesos ya
         muertos o sin permiso se ignoran.
 
-        Si se pasa *expected_create_time*, se verifica la identidad del proceso
-        antes de matar: un PID reusado por el SO (tras morir el MO2 original)
-        tendría otro ``create_time`` → no se mata un proceso ajeno del usuario
-        (review Codex #302). ``None`` (create_time no capturado al lanzar) omite
-        el chequeo: el proceso casi siempre ya murió (``NoSuchProcess``).
+        Exige la identidad observada al lanzar. Si sólo quedó el número de
+        PID, Windows pudo reasignarlo a otro proceso antes del cierre.
         """
         killed: list[str] = []
+        if expected_create_time is None:
+            logger.warning("No se mata el árbol MO2 de PID=%s: identidad del lanzador no registrada.", pid)
+            return killed
         try:
             root = psutil.Process(pid)
+            if root.create_time() != expected_create_time:
+                return killed
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return killed
-
-        if expected_create_time is not None:
-            try:
-                if root.create_time() != expected_create_time:
-                    return killed  # PID reusado: NO es el proceso que lanzamos
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                return killed
 
         # Recolectar el árbol (hijos primero) antes de matar, para no perder la
         # relación padre-hijo cuando el padre muere.

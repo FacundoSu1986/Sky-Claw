@@ -11,14 +11,17 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import pathlib
 import shutil
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sky_claw.app.db.journal import JournalSnapshotError
+from sky_claw.aislamiento import perfil_aislado
+from sky_claw.app.db.journal import UMBRAL_PENDING_HUERFANA_HORAS, JournalSnapshotError
+from sky_claw.app.security import known_folders
 from sky_claw.app.security.links import (
     iter_archivos_propios,
     link_kind_and_identity_or_raise,
@@ -71,6 +74,117 @@ class CleanupResult:
 # =============================================================================
 # FILE SNAPSHOT MANAGER
 # =============================================================================
+
+
+#: Centinela: Windows no contestó dónde está ``LocalAppData``. Bajo aislamiento cuenta como «toca el host»
+#: (fail-closed): sin saber dónde está el perfil real no se puede probar que una ruta quede fuera.
+HOST_INDETERMINADO = object()
+
+
+def _localappdata_del_host() -> tuple[pathlib.PurePath, ...] | object | None:
+    """Bases del ``%LOCALAPPDATA%`` REAL del operador, independientes de la variable de entorno.
+
+    Fuente primaria: el perfil de la CUENTA por token (``GetUserProfileDirectoryW``) + ``AppData\\Local``.
+    No depende de ``USERPROFILE``/``LOCALAPPDATA``, que un arnés redirige. Se suma la Known Folder si contesta
+    (cubre una redirección de carpetas por política). ``None`` fuera de Windows; :data:`HOST_INDETERMINADO`
+    si en Windows no contestó ninguna de las dos.
+    """
+    if not known_folders.plataforma_resuelve_known_folders():
+        return None
+    bases: list[pathlib.PurePath] = []
+    perfil = known_folders.directorio_de_perfil_de_la_cuenta()
+    if perfil is not None:
+        bases.append(perfil / "AppData" / "Local")
+    efectiva = known_folders.resolver_localappdata_efectiva()
+    if efectiva is not None:
+        bases.append(efectiva)
+    return tuple(bases) if bases else HOST_INDETERMINADO
+
+
+def toca_localappdata_del_host(ruta: pathlib.Path) -> bool:
+    """¿Bajo el perfil aislado, ``ruta`` cae dentro del ``%LOCALAPPDATA%`` REAL del operador (salvo su ``Temp``)?
+
+    Fuera del aislamiento siempre es ``False``: en producción LOOT sin VFS reescribe ese ``plugins.txt`` y DEBE
+    snapshotearse. Bajo aislamiento un host indeterminado cuenta como ``True`` (fail-closed).
+    """
+    if not perfil_aislado():
+        return False
+    host = _localappdata_del_host()
+    if host is None:
+        return False
+    if isinstance(host, pathlib.PurePath):
+        host = (host,)
+    if not isinstance(host, tuple):
+        return True
+    # ``realpath`` y no ``abspath``: un symlink o junction del rig que apunte al perfil real esquivaría la guarda
+    # (``copy2`` sigue el enlace). Se resuelven las DOS rutas antes de contener y antes de la excepción de Temp.
+    candidata = _canonica(ruta)
+    return any(_dentro_salvo_temp(candidata, _canonica(b)) for b in host)
+
+
+def _sin_prefijo_verbatim(ruta: str) -> str:
+    """Quita ``\\\\?\\`` / ``\\\\?\\UNC\\``: ``ntpath.realpath`` los conserva si la entrada los trae, y una ruta
+    verbatim al perfil real no tendría a la base (sin prefijo) entre sus ``parents`` (review CodeRabbit #1090)."""
+    for prefijo, reemplazo in (("\\\\?\\UNC\\", "\\\\"), ("\\\\?\\", ""), ("//?/UNC/", "//"), ("//?/", "")):
+        if ruta[: len(prefijo)].upper() == prefijo.upper():
+            return reemplazo + ruta[len(prefijo) :]
+    return ruta
+
+
+def _canonica(ruta: pathlib.PurePath | str) -> pathlib.Path:
+    return pathlib.Path(os.path.normcase(_sin_prefijo_verbatim(os.path.realpath(ruta))))
+
+
+def _dentro_salvo_temp(candidata: pathlib.Path, base: pathlib.Path) -> bool:
+    if candidata != base and base not in candidata.parents:
+        return False
+    # ``<LocalAppData>\\Temp`` es el TEMP por defecto de Windows: ahí viven los laboratorios del rig y el
+    # ``tmp_path`` de pytest. No es perfil del operador (juego, MO2, LOOT, paquetes de la Store).
+    temp = base / os.path.normcase("Temp")
+    return not (candidata == temp or temp in candidata.parents)
+
+
+class LocalAppDataDelHostEnAislamientoError(JournalSnapshotError):
+    """Bajo ``SKYCLAW_ISOLATED`` un snapshot o restore apuntó al ``%LOCALAPPDATA%`` REAL del operador.
+
+    Es un ``JournalSnapshotError`` a propósito: todo servicio ya trata ese error como fallo ANTES de mutar
+    (``SnapshotTransactionLock`` libera el lock y propaga sin haber lanzado la herramienta).
+    """
+
+
+def _exigir_fuera_del_localappdata_del_host(ruta: pathlib.Path) -> None:
+    """Guarda única de ``FileSnapshotManager``: toda copia de o hacia un target pasa por acá (incidente F0).
+
+    La propiedad: *el aislamiento solo protege si TODOS los accesos participan*. Ponerla en este sumidero cubre por
+    construcción al lock, a ``RollbackManager`` y a ``sync_engine``; el ancla AST de
+    ``tests/test_aislamiento_localappdata.py`` congela qué métodos copian y exige que cada uno la invoque.
+    """
+    if toca_localappdata_del_host(ruta):
+        raise LocalAppDataDelHostEnAislamientoError(
+            f"Perfil aislado (SKYCLAW_ISOLATED): {ruta} está en el LOCALAPPDATA real del host. "
+            "Redirigí LOCALAPPDATA al perfil del rig; no se snapshotea ni se restaura el perfil del operador."
+        )
+
+
+def en_ventana_de_tx(dia: datetime, *, ahora: datetime | None = None) -> bool:
+    """¿La carpeta de snapshots del ``dia`` (UTC) puede tener material de una TX viva?
+
+    REV-03. Ninguna operación real dura más de ``UMBRAL_PENDING_HUERFANA_HORAS``
+    (decisión del propietario, 2026-12-04): una TX viva empezó después de
+    ``ahora - umbral``, y su snapshot cayó en la carpeta de esa fecha o en una
+    posterior. Esas carpetas no se borran por ningún camino de retención. Es
+    el mismo umbral con el que el sweep declara huérfana una TX.
+    """
+    referencia = ahora if ahora is not None else datetime.now(UTC)
+    limite = (referencia - timedelta(hours=UMBRAL_PENDING_HUERFANA_HORAS)).date()
+    return dia.date() >= limite
+
+
+def _fecha_de_carpeta(nombre: str) -> datetime | None:
+    try:
+        return datetime.strptime(nombre, "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        return None
 
 
 class FileSnapshotManager:
@@ -166,6 +280,7 @@ class FileSnapshotManager:
         Raises:
             JournalSnapshotError: Si el archivo no existe o falla la copia.
         """
+        _exigir_fuera_del_localappdata_del_host(file_path)
         if not file_path.exists():
             raise JournalSnapshotError(f"Cannot create snapshot: file does not exist: {file_path}")
 
@@ -248,6 +363,7 @@ class FileSnapshotManager:
         Returns:
             SnapshotInfo con información del snapshot creado.
         """
+        _exigir_fuera_del_localappdata_del_host(file_path)
         if not file_path.exists():
             raise JournalSnapshotError(f"Cannot create snapshot: file does not exist: {file_path}")
 
@@ -311,6 +427,7 @@ class FileSnapshotManager:
             JournalSnapshotError: Si el snapshot no existe o la verificación falla.
         """
         snapshot_file = pathlib.Path(snapshot_path)
+        _exigir_fuera_del_localappdata_del_host(target)
 
         if not snapshot_file.exists():
             raise JournalSnapshotError(f"Snapshot file does not exist: {snapshot_path}")
@@ -421,6 +538,9 @@ class FileSnapshotManager:
 
                     if dir_timestamp >= cutoff_time:
                         continue
+                    if en_ventana_de_tx(dir_dt):
+                        # REV-03: puede tener material de una TX viva.
+                        continue
 
                     dir_size, file_count = await asyncio.to_thread(_scan_dir_stats, date_dir)
 
@@ -503,7 +623,9 @@ class FileSnapshotManager:
                     # afuera, de medir con el.
                     propios = dict(iter_archivos_propios(self._snapshot_dir))
                     candidatos = [
-                        (ruta, propios[ruta]) for ruta in self._snapshot_dir.rglob(pattern) if ruta in propios
+                        (ruta, propios[ruta])
+                        for ruta in self._snapshot_dir.rglob(pattern)
+                        if ruta in propios and not self._en_carpeta_protegida(ruta)
                     ]
 
                     borrados = 0
@@ -555,6 +677,15 @@ class FileSnapshotManager:
     # SIZE MANAGEMENT
     # =========================================================================
 
+    def _en_carpeta_protegida(self, ruta: pathlib.Path) -> bool:
+        """REV-03: ¿``ruta`` vive en una carpeta de fecha dentro de la ventana de TX viva?"""
+        try:
+            primera = ruta.relative_to(self._snapshot_dir).parts[0]
+        except (ValueError, IndexError):
+            return False
+        dia = _fecha_de_carpeta(primera)
+        return dia is not None and en_ventana_de_tx(dia)
+
     async def _enforce_size_limit(self) -> None:
         """
         Elimina snapshots más antiguos si se excede el límite de tamaño.
@@ -582,6 +713,11 @@ class FileSnapshotManager:
                     # SSP-003: Usar UTC consistentemente (no time.mktime que asume timezone local)
                     dir_dt = datetime.strptime(date_dir.name, "%Y-%m-%d").replace(tzinfo=UTC)
                     dir_timestamp = dir_dt.timestamp()
+                    if en_ventana_de_tx(dir_dt):
+                        # REV-03: material posible de una TX viva. El store
+                        # puede quedar sobre el límite: perder espacio es
+                        # recuperable, perder el rollback no.
+                        continue
                     date_dirs.append((date_dir, dir_timestamp))
                 except ValueError:
                     continue

@@ -1,0 +1,33 @@
+{
+  "service_noidentity": {
+    "variante": "service-noidentity",
+    "estado": "PRECONDITION_FAILED",
+    "success": false,
+    "message": "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó.",
+    "duracion_s": 0.0,
+    "payload": {
+      "success": false,
+      "message": "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó.",
+      "error": "Sin identidad de máquina no se journalea la publicación: BodySlide no se lanzó."
+    }
+  },
+  "runner_noidentity": {
+    "variante": "runner-noidentity",
+    "estado": "CONFIG_PRECONDITION_FAILED",
+    "success": false,
+    "message": "No se pudo establecer la identidad de la máquina o de la instalación de BodySlide: sin ella el journal no sería recuperable, así que no se muta la config.",
+    "duracion_s": 0.0
+  },
+  "escenario_intacto": true,
+  "capas_intactas": {
+    "mod_body_slide": true,
+    "mod_cbbe": true,
+    "mod_output": true,
+    "scratch": true,
+    "overwrite": true,
+    "staging_skyclaw": true,
+    "scenario": true
+  },
+  "procesos": [],
+  "journals": []
+}

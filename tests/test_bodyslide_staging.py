@@ -398,8 +398,9 @@ def test_retener_y_revalidar_un_staging_intacto(mods_dir: pathlib.Path) -> None:
 
 
 def test_los_modulos_productivos_que_usan_el_staging_estan_censados() -> None:
-    """Dormido: la publicación (2d-2b1) toma la raíz para los backups; desde 2d-2c-2a el runner recibe
-    el staging (solo el tipo) y el worker VFS deriva su salida. Un usuario nuevo rompe el ancla."""
+    """La publicación (2d-2b1) toma la raíz para los backups; desde 2d-2c-2a el runner recibe el
+    staging (solo el tipo) y el worker VFS deriva su salida; desde 2d-2c-2b el servicio lo crea,
+    lo retiene y lo revalida (detrás de la barrera). Un usuario nuevo rompe el ancla."""
     usuarios: set[str] = set()
     for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
         if ruta.name == "bodyslide_staging.py":
@@ -415,4 +416,5 @@ def test_los_modulos_productivos_que_usan_el_staging_estan_censados() -> None:
         "sky_claw/local/tools/bodyslide_publicacion.py",
         "sky_claw/local/tools/bodyslide_runner.py",
         "sky_claw/local/mo2/vfs_worker.py",
+        "sky_claw/local/tools/bodyslide_service.py",
     }

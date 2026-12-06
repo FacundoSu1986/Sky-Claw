@@ -1,0 +1,46 @@
+{
+  "antes": {
+    "escenario_hash_arbol": "17befc642da96c40eeb54f25a6d97f8ff77b67188114d74336b40e4386692fa1",
+    "escenario_archivos": [
+      "BodySlide.exe",
+      "Config.xml"
+    ],
+    "capas": {
+      "mod_body_slide": {
+        "existe": true,
+        "archivos": 273,
+        "hash_arbol": "cd56fa962da7459034cdbc1faf5b69a9f25aa55d097770a6188fab6a1dd977c3"
+      },
+      "mod_cbbe": {
+        "existe": true,
+        "archivos": 83,
+        "hash_arbol": "20bceb07dc4d75faf41f1e84e9f22aa89bc40adafcff7de5abca68cd40171c88"
+      },
+      "mod_output": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scratch": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "overwrite": {
+        "existe": true,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staging_skyclaw": {
+        "existe": false,
+        "archivos": 0,
+        "hash_arbol": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scenario": {
+        "existe": true,
+        "archivos": 2,
+        "hash_arbol": "57954386bcc8007bf09027677c31ad76bb33b482a9e0feb58dbf0c9245e8852f"
+      }
+    }
+  }
+}

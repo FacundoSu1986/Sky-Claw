@@ -1,0 +1,11 @@
+{
+  "accion": "config",
+  "omitido_por_lock": false,
+  "informes": [
+    {
+      "journal": "65f13840619e42111ac2cfa43694815a.json",
+      "veredicto": "HOLD_TERMINALITY_UNKNOWN",
+      "detalle": "la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)"
+    }
+  ]
+}

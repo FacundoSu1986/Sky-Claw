@@ -37,7 +37,9 @@ from sky_claw.local.tools.bodyslide_runner import (
 
 _CONFIG = "<Config>\n  <TargetGame>4</TargetGame>\n  <ProjectPath>/mis/proyectos</ProjectPath>\n</Config>\n"
 _APP = "<BodySlideConfig><SelectedPreset>Viejo</SelectedPreset></BodySlideConfig>\n"
-_MANIFIESTO = ManifiestoArtefactos(nif_requeridos=1, verificado=True, procedencia="fixture")
+_MANIFIESTO = ManifiestoArtefactos(
+    nif_requeridos=1, nif_rutas=frozenset({"cuerpo.nif"}), verificado=True, procedencia="fixture"
+)
 
 
 def _almacen(tmp_path: pathlib.Path) -> AlmacenDeJournal:
@@ -693,3 +695,70 @@ def test_cr12_un_archivo_ilegible_tampoco_impide_registrar_terminal(
     monkeypatch.setattr(bj, "_huella_actual", real)
     assert tx.restaurar().veredicto is bj.Veredicto.RESTAURADO
     assert (exe_dir / "Config.xml").read_text(encoding="utf-8") == _CONFIG
+
+
+# ---------------------------------------------------------------------------
+# PR 3b-2a: ProjectPath hacia la copia fija, dentro de la misma transacción
+# ---------------------------------------------------------------------------
+
+
+async def test_con_la_copia_bodyslide_la_ve_como_project_path_y_despues_se_restaura(tmp_path: pathlib.Path) -> None:
+    # Arrange
+    runner = _runner(tmp_path)
+    exe = runner.config.bodyslide_exe
+    original = (exe.parent / "Config.xml").read_bytes()
+    destino = _destino(tmp_path)
+    copia = tmp_path / "corrida" / "proyecto"
+    copia.mkdir(parents=True)
+    observado: dict[str, object] = {"journal": _ruta_del_journal(runner)}
+    # Act
+    with patch(
+        "sky_claw.local.tools.bodyslide_runner.run_capture",
+        AsyncMock(side_effect=_efecto_que_construye(destino, exe, observado)),
+    ):
+        resultado = await runner.run_batch(
+            "CBBE", str(destino), manifest=_MANIFIESTO, preset="Zeroed", preset_verified=True, project_path=copia
+        )
+    # Assert: al spawn la config apuntaba a la copia; al terminar vuelve el original byte a byte.
+    al_spawn = observado["config_al_spawn"]
+    assert isinstance(al_spawn, bytes)
+    assert f"<ProjectPath>{copia.resolve()}</ProjectPath>".encode() in al_spawn
+    assert resultado.success is True
+    assert (exe.parent / "Config.xml").read_bytes() == original
+
+
+async def test_una_copia_ausente_no_lanza_bodyslide(tmp_path: pathlib.Path) -> None:
+    """Sin la carpeta, BodySlide volvería a ``AppDir`` en silencio: no se siembra ni se lanza."""
+    runner = _runner(tmp_path)
+    original = (runner.config.bodyslide_exe.parent / "Config.xml").read_bytes()
+    run_capture = AsyncMock()
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture):
+        resultado = await runner.run_batch(
+            "CBBE", str(_destino(tmp_path)), manifest=_MANIFIESTO, project_path=tmp_path / "no_existe"
+        )
+    assert resultado.success is False
+    assert resultado.estado == "CONFIG_PRECONDITION_FAILED"
+    assert "ProjectPath" in resultado.message
+    assert run_capture.await_count == 0
+    assert (runner.config.bodyslide_exe.parent / "Config.xml").read_bytes() == original
+
+
+def test_todas_las_cuentas_de_la_siembra_del_runner_llevan_la_copia() -> None:
+    """Ancla que enumera (AGENTS.md, «hermano en el mismo archivo»): la siembra se calcula dos veces
+    —antes del snapshot del journal y en la verificación 3c— y las dos tienen que ver la misma copia.
+    Una cuenta nueva sin ``project_path`` rompe el test."""
+    import ast
+    import inspect
+
+    from sky_claw.local.tools import bodyslide_runner
+
+    arbol = ast.parse(inspect.getsource(bodyslide_runner))
+    llamadas = [
+        nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call)
+        and any(isinstance(a, ast.Name) and a.id == "calcular_config_sembrada" for a in nodo.args)
+    ]
+    assert len(llamadas) == 2, "el detector tiene que ver las dos cuentas de la siembra"
+    for llamada in llamadas:
+        assert "project_path" in {k.arg for k in llamada.keywords}, ast.unparse(llamada)

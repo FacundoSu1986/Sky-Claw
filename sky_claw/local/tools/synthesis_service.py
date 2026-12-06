@@ -161,6 +161,54 @@ def _sembrar_raiz_administrada(raiz: pathlib.Path, backup: pathlib.Path | None, 
             shutil.copy2(entrada, raiz / entrada.name)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class PerfilDeSynthesis:
+    """El perfil de MO2, el perfil de Synthesis y el ``PipelineSettings.json`` de una corrida."""
+
+    mo2_profile: str
+    synthesis_profile: str
+    settings_path: pathlib.Path
+
+
+def resolver_perfil_de_synthesis(
+    path_resolver: Any,
+    *,
+    synthesis_profile_identifier: str | None = None,
+    synthesis_settings_path: pathlib.Path | str | None = None,
+) -> PerfilDeSynthesis:
+    """ÚNICA regla de ``(settings, perfil)`` de Synthesis (PR-4b3): la usan la corrida y el preset.
+
+    Perfil de Synthesis: el override, si no ``SYNTHESIS_PROFILE_IDENTIFIER``, si no el perfil activo de
+    MO2 (validado como componente seguro). Settings: el override, si no ``SYNTHESIS_PIPELINE_SETTINGS``,
+    si no ``<cwd>/PipelineSettings.json`` (default de upstream). Fijar el preset con otra regla dejaría
+    un preset que la corrida nunca encuentra.
+    """
+    mo2_profile = path_resolver.get_active_profile()
+    if not isinstance(mo2_profile, str) or not mo2_profile.strip():
+        raise SynthesisExecutionError("Cannot initialize SynthesisRunner: the active MO2 profile is unresolved")
+    try:
+        mo2_profile = assert_safe_component(mo2_profile.strip(), field="active MO2 profile")
+    except PathViolationError as exc:
+        raise SynthesisExecutionError(f"Cannot resolve active MO2 profile safely: {exc}", stderr=str(exc)) from exc
+
+    if synthesis_profile_identifier is not None:
+        configured_profile: object = synthesis_profile_identifier
+    elif "SYNTHESIS_PROFILE_IDENTIFIER" in os.environ:
+        configured_profile = os.environ["SYNTHESIS_PROFILE_IDENTIFIER"]
+    else:
+        configured_profile = mo2_profile
+    if not isinstance(configured_profile, str) or not configured_profile.strip():
+        raise SynthesisExecutionError("SYNTHESIS_PROFILE_IDENTIFIER must be a non-empty Synthesis nickname or ID")
+
+    configured_settings = synthesis_settings_path or os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
+    settings_path = (
+        pathlib.Path(configured_settings) if configured_settings else pathlib.Path.cwd() / "PipelineSettings.json"
+    )
+    return PerfilDeSynthesis(
+        mo2_profile=mo2_profile, synthesis_profile=configured_profile.strip(), settings_path=settings_path
+    )
+
+
 class SynthesisPipelineService:
     """Servicio dedicado para la ejecución del pipeline de Synthesis.
 
@@ -256,6 +304,17 @@ class SynthesisPipelineService:
         """
         return self._data_visibility_domain == "virtual_usvfs"
 
+    def _dotnet_root_de_la_fase1(self) -> pathlib.Path | None:
+        """Runtime .NET de la Fase 2 brokered: el MISMO ``dotnet`` x64 que compiló los shims (F2).
+
+        El cableado ya lo validó (``validar_rutas_de_synthesis``) al armar el preparador; leerlo de ahí
+        evita una segunda regla de admisión. Sin preparador no se inventa ruta: el servicio falla
+        cerrado antes de despachar. El worker igual confina ``dotnet_root`` a sus raíces autorizadas.
+        """
+        if self._preparador_fase1 is None:
+            return None
+        return self._preparador_fase1.dotnet.parent
+
     def _ensure_synthesis_runner(self) -> Any:
         """Inicializa lazily el SynthesisRunner validando paths del entorno.
 
@@ -333,23 +392,14 @@ class SynthesisPipelineService:
         )
         assert output_path is not None  # mo2_path ya validado arriba
 
-        mo2_profile = self._path_resolver.get_active_profile()
-        if not isinstance(mo2_profile, str) or not mo2_profile.strip():
-            raise SynthesisExecutionError("Cannot initialize SynthesisRunner: the active MO2 profile is unresolved")
-        try:
-            mo2_profile = assert_safe_component(mo2_profile.strip(), field="active MO2 profile")
-        except PathViolationError as exc:
-            raise SynthesisExecutionError(f"Cannot resolve active MO2 profile safely: {exc}", stderr=str(exc)) from exc
-
-        if self._synthesis_profile_identifier is not None:
-            configured_profile = self._synthesis_profile_identifier
-        elif "SYNTHESIS_PROFILE_IDENTIFIER" in os.environ:
-            configured_profile = os.environ["SYNTHESIS_PROFILE_IDENTIFIER"]
-        else:
-            configured_profile = mo2_profile
-        if not isinstance(configured_profile, str) or not configured_profile.strip():
-            raise SynthesisExecutionError("SYNTHESIS_PROFILE_IDENTIFIER must be a non-empty Synthesis nickname or ID")
-        synthesis_profile = configured_profile.strip()
+        perfil = resolver_perfil_de_synthesis(
+            self._path_resolver,
+            synthesis_profile_identifier=self._synthesis_profile_identifier,
+            synthesis_settings_path=self._synthesis_settings_path,
+        )
+        mo2_profile = perfil.mo2_profile
+        synthesis_profile = perfil.synthesis_profile
+        settings_path = perfil.settings_path
 
         load_order_file = mo2_path / "profiles" / mo2_profile / "plugins.txt"
         if load_order_file.is_symlink() or not load_order_file.is_file():
@@ -357,10 +407,6 @@ class SynthesisPipelineService:
                 f"The active MO2 profile {mo2_profile!r} has no regular plugins.txt under {mo2_path / 'profiles'}"
             )
 
-        configured_settings = self._synthesis_settings_path or os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
-        settings_path = (
-            pathlib.Path(configured_settings) if configured_settings else pathlib.Path.cwd() / "PipelineSettings.json"
-        )
         if solicitado != _brokered_synthesis.SYNTHESIS_BACKEND_STANDALONE:
             candidate_mods = resolve_mods_dir()
             resolved_mods_dir = candidate_mods if isinstance(candidate_mods, pathlib.Path) else None
@@ -378,6 +424,7 @@ class SynthesisPipelineService:
                 block_building_within_mo2=True,
                 shortcircuit=True,
                 require_patcher_receipts=True,
+                dotnet_root=self._dotnet_root_de_la_fase1(),
             )
             resolved_runner = _brokered_synthesis.resolve_synthesis_backend_runner(
                 backend=self._synthesis_backend,

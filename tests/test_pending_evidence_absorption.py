@@ -211,7 +211,7 @@ async def _absorciones(db: pathlib.Path) -> list[tuple[int, str, int]]:
 async def _envejecer(db: pathlib.Path, tx_id: int, horas: int) -> None:
     async with aiosqlite.connect(str(db)) as conn:
         await conn.execute(
-            "UPDATE transactions SET created_at = datetime('now', ?) WHERE transaction_id = ?",
+            "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', ?) WHERE transaction_id = ?",
             (f"-{horas} hours", tx_id),
         )
         await conn.commit()

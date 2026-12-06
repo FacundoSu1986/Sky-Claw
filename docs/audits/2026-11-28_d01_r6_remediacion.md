@@ -456,7 +456,7 @@ raíz HISTÓRICA; guarda de symlink en Windows; el test de backups concurrentes 
 íntegro y que ambos workers terminen.
 
 **Diferidos 🟡 (decisión del propietario, documentados):**
-- *Rollback cruzado entre instalaciones*: con el journal por usuario, dos instalaciones de MO2 del
+- *Rollback cruzado entre instalaciones* (**cerrado en §R7.5.11**): con el journal por usuario, dos instalaciones de MO2 del
   mismo usuario comparten `journal.db`; `undo_last_operation(agent_id)` podría elegir una entrada
   de la otra instalación. Mitigación = particionar el journal por instalación (cambio de esquema y
   de contrato de rollback). Misma familia que R-A; condición del gate NGIO.
@@ -506,14 +506,224 @@ destapó un hermano más: declarar una raíz con bytes no UTF-8 lanzaba `Unicode
   (concurrencia GUI + agente: hacen falta LOOT standalone, MO2 abierto por el operador y una
   copia autorizada).
 
+### R7.5.8 Rig Windows sobre `bf2ee9f6` — R0, R2 y R3 certificados
+
+Rig en Windows real (`G:\SkyClaw_R0_Rig_G\d01_lab`, NTFS, CPython 3.11.9, Windows 10 19045) sobre
+`bf2ee9f6` (#1064), descendiente de `923e9e21` (#1055) y `7bd38313` (#1056). Dos corridas del
+2026-12-03; informes y evidencia fuera del repo, en la máquina del operador
+(`INFORME_D01_R3.md`, `INFORME_D01_R3b.md`). Suite D-01 en cada corrida: 102 passed, 8 skipped,
+2 xfailed (REV-03). Manifiestos de juego, MO2 y LOOT idénticos antes y después.
+
+- **R0 (declaración legada):** el `.json` con nombre `normcase` escrito por `ffcaafc2` se lee y la
+  admisión da OK. Verifica en Windows la compatibilidad de lectura de #1055.
+- **R2 (NTFS sensible a mayúsculas, `setCaseSensitiveInfo` elevado):** `Foo` y `foo` persisten como
+  dos declaraciones; la admisión bloquea sólo por `Foo` (TX pendiente) y retirar `Foo` deja `foo`.
+  R2e (opcional): el deny sobre la carpeta no impide atravesarla, así que el bloqueo fue por la TX
+  pendiente y no por falta de permiso; el caso sin permiso queda cubierto por los tests.
+- **R3 (GUI + agente desde cwd distintos):** el agente se armó con `AsyncToolRegistry` sin LLM.
+  GUI primero: el agente espera el lock. Agente primero: la GUI es rechazada por `lock_contention`
+  sin lanzar LOOT ni abrir TX. Máximo un `LOOT.exe` vivo, journal 7 `committed` / 0 `PENDING`,
+  ningún `locks.db` en los cwd. La base del rig coincide con la de producción
+  (`_BaseDeCoordinacionDurable` en `app_context.py`).
+
+Hallazgos del rig, revisados contra el código:
+
+- **H3** (`files_touched` en el `%LOCALAPPDATA%` del host): artefacto del arnés, que usó un
+  `LOOTRunner` directo. Producción construye siempre `BrokeredLootRunner` o `VfsRequiredLootRunner`
+  y resuelve con `solo_perfil=True`.
+- **H1** (preflight de LOOT amarillo en la GUI): preexistente y ajeno a D-01; queda 🟡 en
+  `pending_ooda_status.md`.
+- **H2** (el worker congelado no arranca desde `E:` y sí desde `G:`): `NO_VERIFICADO`; falta el
+  sistema de archivos de `E:`.
+
+### R7.5.9 R-A cerrado — el sweep no terminaliza la TX de un dueño vivo
+
+`transactions` gana `owner_pid` y `owner_create_time` (migración idempotente dentro del boundary
+de `open()`, en las dos ramas). Los dos `INSERT` de `begin_transaction` usan un único literal
+que registra el dueño. `sweep_stale_pending` elige candidatas por antigüedad y descarta las de
+dueño vivo o no verificable, con la regla de `proceso_dueno_sigue_vivo` (movida a
+`sky_claw/app/core/vida_de_proceso.py`; el broker la reexporta). Las filas sin dueño (previas a
+R-A) se barren como antes.
+
+- **Propiedad:** *una TX `pending` sólo es huérfana si su proceso dueño ya no existe*.
+- **Anclas:** `tests/test_journal_sweep_dueno_vivo.py`. Dos procesos OS: B arranca con A vivo
+  y no toca su TX de 48 h; C arranca con A muerto y la barre. Censo de `INSERT INTO
+  transactions` congelado.
+- **Tests existentes:** los que simulaban una «sesión anterior caída» con una TX del propio
+  proceso ahora marcan además el dueño como muerto (`owner_create_time = -1`).
+
+### R7.5.10 REV-03 cerrado
+
+La retención de snapshots ya no borra material dentro de la ventana de TX viva (6 h, el mismo
+umbral del sweep). Los tres caminos que borran consultan `en_ventana_de_tx`, y un censo AST lo
+congela. El test de dos procesos dejó de ser `xfail(strict=True)`. Mutante (ventana desactivada):
+8 tests fallan.
+
+### R7.5.11 Selección por agente acotada a la instalación
+
+Con el journal compartido, `get_last_operation(agent_id)` podía devolver la fila de otra
+instalación. Se resolvió acotando la selección en vez de particionar el esquema:
+`get_last_operation(..., bajo_raiz=...)` sólo cuenta operaciones cuyo `target_path` o algún
+`metadata.files_touched` está bajo esa raíz (comparación por componentes, `Default2` no está bajo
+`Default`). El único consumidor productivo, el guard Stage 5→8 de grass, la acota al perfil de
+origen de su instalación (`data_root/profiles/<source_profile>`) y ahora resuelve las dependencias
+antes del guard. `undo_last_operation` y `execute_rollback` no tienen consumidor productivo; el
+censo AST de `tests/test_seleccion_por_instalacion.py` congela eso y exige `bajo_raiz` en toda
+llamada nueva a `get_last_operation`.
+
+Diferido 🟡 (previo, de LOOT): sin raíz de instancia, `LootSortingService._ensure_load_order_resolver`
+usa el perfil `Default` aunque el activo sea otro. En ese entorno, el sort deja evidencia bajo un perfil
+distinto del que el guard de grass exige, y el guard bloquea (fail-closed; el escape es `force_stage_guard`).
+La corrección corresponde al resolver de LOOT, no a este cambio.
+
+### R7.5.12 Rig Windows R8 sobre `251f35f` — R-A, REV-03 y selección por instalación
+
+Rig en Windows real (`G:\SkyClaw_R0_Rig_G\d01_lab\r8`, NTFS, CPython 3.11.9, Windows 10 19045,
+sesión no elevada) sobre `251f35f` (#1073), que tiene como ancestros a #1069 (R-A) y #1072 (REV-03).
+Corrida del 2026-12-04. El informe y la evidencia quedan en la máquina del operador
+(`INFORME_D01_R8.md`). Los manifiestos de juego, MO2 y LOOT son idénticos antes y después, y
+coinciden con los de R7.5.8.
+
+- **P0 (suites):** 271 passed y 2 skipped, sin `xfail`. Los dos skips son del entorno: `chmod 000`
+  no niega lectura en Windows, y crear symlinks exige privilegio (WinError 1314).
+- **P1 (R-A, tres procesos del sistema operativo):** la TX de 7 h con dueño vivo no se barre
+  (0 receipts); muerto el dueño, pasa a `rolled_back` con su receipt. Como control, la TX de 1 h
+  con dueño muerto no se toca.
+- **P2 (REV-03):** los tres caminos que borran conservan la carpeta de hoy y borran la de hace
+  3 días. A las 22:25 UTC la de ayer se borra, como corresponde: la ventana arranca en la fecha de
+  (ahora − 6 h). El borde de las 05:00/07:00 UTC se verificó sobre `en_ventana_de_tx`.
+- **P3 (#1073):** cada instalación ve su propia operación y sin `bajo_raiz` aparece la más nueva.
+  `Default2` no cae bajo `Default`. Una ruta con mayúsculas distintas sí coincide por `normcase`:
+  es el caso que CI Linux no cubre.
+- **P4 (datos de H2, solo lectura):** `E:` y `G:` son NTFS con clúster de 4 KiB, así que el tipo
+  de sistema de archivos no explica H2. `fsutil` (volumeinfo, 8dot3name) necesita elevación:
+  `NO_VERIFICADO`.
+
+### R7.5.13 Forense F0 de las raíces legadas (R1–R4) — conciliado contra el código
+
+Con autorización expresa del propietario (2026-12-05), el agente de la PC copió en solo lectura las
+cuatro raíces vedadas a `G:\SkyClaw_R0_Rig_G\d01_lab\forense\` y analizó solo la copia. Partió de
+`c7bb4fde` (#1085). El informe queda en la máquina del operador (`INFORME_D01_F0.md`, SHA-256
+`e8413d73…0546` en `manifiestos\_hashes_manifiestos.txt`).
+
+**Integridad (VERIFICADO_POR_EJECUCIÓN).** Los manifiestos SHA-256 PRE, POST, de la copia sellada
+y de un re-hash de cierre tomado después de todo el análisis son idénticos en las cuatro raíces:
+contenido, tamaño y mtime, también de los directorios. Sobre los originales no se abrió SQLite,
+`DisableLastAccess` está activo, hay 0 reparse points y no había procesos ni handles abiertos.
+
+**Inventario (VERIFICADO_POR_EJECUCIÓN, sobre la copia de trabajo):**
+
+| Raíz | Estado | Contenido |
+|---|---|---|
+| R1 `E:\Skyclaw_Main_Sync\.skyclaw_backups` | `OK`/`OK` | 3 TX `loot_sort`, todas `rolled_back`; 12 snapshots del `rollback_plan` ausentes (no existe `snapshots\`) |
+| R2 `E:\.skyclaw_backups` | `PENDIENTE` (1) | TX DynDOLOD del 2026-11-20 |
+| R3 `E:\SkyClaw_R0_Rig\work` | `PENDIENTE` en 2 raíces anidadas (4 y 6) | TX DynDOLOD, handoff `awaiting_deployment`, receipt `unresolved` |
+| R4 `E:\SkyClaw_R0_Rig\work_noascii` | `PENDIENTE` (2) | TX DynDOLOD de la serie no-ASCII |
+
+`integrity_check` da `ok` en las 10 bases. Hay 0 leases. Todo `target_path` y `files_touched` de
+R2–R4 cae bajo `E:\SkyClaw_R0_Rig`, el rig de laboratorio.
+
+**Conciliación con el código (CLAIM → EXTRACT → DOUBT → RECONCILE):**
+
+1. *«Entries con `rolled_back=0` y TX `rolled_back` es una anomalía»* → **descartado**
+   (VERIFICADO_LEYENDO_CÓDIGO). LOOT restaura con `SnapshotTransactionLock` y cierra con
+   `mark_transaction_rolled_back` (`journal.py`), que solo actualiza `transactions`. El
+   `rolled_back=1` por entry es del camino `undo`/`execute_rollback`, que LOOT no usa. Es el
+   estado normal.
+2. *«Una TX `loot_sort` en `rolled_back` no prueba nada sobre el perfil real»* → **depende del
+   código que corrió**. Desde `7320127` (#1016, 2026-11-24), `_cerrar_journal_tras_fallo` marca
+   `rolled_back` solo si `tx.rollback_completed`, es decir, si se restauraron **todos** los
+   snapshots. Cada restore usa `verify_checksum=True` contra el sidecar `.meta.json` y, si falla,
+   vuelve al backup. Hay una sola excepción, la falla al persistir el manifiesto, y es anterior a
+   que LOOT corra. Antes de `7320127` la marca era incondicional. Entonces, si el código del
+   29-nov contiene `7320127`, el contenido de `plugins.txt`/`loadorder.txt` del host volvió
+   byte a byte al estado previo. Además, `copy2` preserva el mtime: cuadra con las fechas de
+   octubre y noviembre del perfil real. **Qué SHA corrió es NO_VERIFICADO.**
+3. *Por qué aparece el perfil real del host en `files_touched`* → es la clase F-04
+   (`docs/operations/loot_smoke_rig.md`: «LOOT ordenaba el Skyrim del host»). #1054 la cerró el
+   2026-11-30 en el camino brokered con `solo_perfil=True`. Las 3 TX del 29-nov, con fixtures
+   `dbg_*` creados 1–2 s antes de cada una, son corridas de depuración anteriores a ese fix
+   (REPORTADO_SIN_VERIFICAR hasta F0b).
+4. *«`locks.db` escrita por SQLite 3.50.4 prueba una escritura ajena y una recuperación WAL»* →
+   **rebajado**. La cabecera (offset 96) se midió (VERIFICADO), pero solo registra la biblioteca
+   que escribió la página 1 por última vez. La base es de junio (contador 2, 3 páginas) y otro
+   intérprete del operador alcanza para explicarlo. Sin frames de WAL ni log, la «recuperación WAL
+   ajena» queda **NO_VERIFICADO** y no tiene fuente: el paquete F0 no la menciona.
+5. *Quién borró `snapshots\` a las 11:50:43* → **NO_VERIFICADO**. Tiene que ser algo que borre la
+   carpeta entera, no una fecha. Las tres rutas del `FileSnapshotManager` borran por fecha, y hoy
+   respetan la ventana de REV-03. El teardown del arnés de depuración es compatible.
+
+**🟡 Residual (texto previo a la remediación; superado por §R7.5.14, que agrega la guarda en `FileSnapshotManager`).** El camino no-brokered de LOOT
+(`_ensure_load_order_resolver`) sigue incluyendo `%LOCALAPPDATA%` por diseño: con `--game-path`,
+LOOT escribe ahí. Bajo `SKYCLAW_ISOLATED=1` esa ruta **no** se redirige, así que un arnés aislado
+que no redirija `LOCALAPPDATA` snapshotea y restaura el perfil real. Hoy lo protege solo la
+disciplina del rig (F0 sí la redirigió). Según la propiedad de §Perfil aislado (*el aislamiento
+solo protege si TODOS los accesos participan*), es un acceso al host fuera del censo de
+`tests/test_aislamiento_perfil.py`. Queda para decisión del propietario.
+
+**Adjudicación propuesta (no aplicada; decide el propietario):**
+
+- **R1 → INDETERMINADO, cerrable con F0b.** Pasa a DESCARTAR, con el sello de G: como
+  preservación, si se demuestran dos cosas: (a) que el SHA que corrió las TX 1–3 tiene a
+  `7320127` como ancestro; (b) que no hay `ROLLBACK FAILED` ni «queda PENDIENTE» para esas TX en la
+  evidencia de la corrida. Si (a) falla, el impacto sobre el perfil real sigue desconocido y hace
+  falta un respaldo previo del propietario.
+- **R2, R3 y R4 → PRESERVAR** (sello en G:) y **excluir del cutover productivo**: sus `PENDIENTE`
+  solo nombran artefactos del rig de laboratorio. El protocolo §2 prohíbe convertirlos a
+  `rolled_back` por antigüedad, y no se tocan.
+
+Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HOLD_PENDING_D01`.
+
+### R7.5.14 F0 cerrado — F0b y decisión del propietario
+
+F0b quedó en `INFORME_D01_F0b.md`, con SHA-256 `24e87086…0af9`. Partió de copias forenses y no tocó R1–R4.
+
+- **Qué código corrió (VERIFICADO_POR_ARTEFACTO).** El código ejecutado fue el del worktree
+  `.worktrees\d01-f0-diagnosis` en `e388d328`. Lo prueban el reflog, 192 `.pyc` creados entre
+  11:41:32 y 11:50:44 UTC y que ningún otro checkout tenga bytecode nuevo en esa ventana. Las
+  barreras `entered_A`/`done_A` de `dbg_*` coinciden al milisegundo con las 3 TX.
+- **El gate de #1016 estaba (VERIFICADO_POR_EJECUCIÓN).** `git merge-base --is-ancestor 7320127
+  e388d328` da exit 0. Leído en `e388d328`: `rolled_back` solo con `recuperacion.probada`,
+  `rollback_completed` exige todos los snapshots sin fallas y el restore usa `verify_checksum=True`.
+- **Conclusión.** Con ese código, un restore incompleto deja la TX en `PENDIENTE`. Por eso, las 3 TX
+  en `rolled_back` prueban que el restore copió completo el snapshot previo sobre el
+  `plugins.txt`/`loadorder.txt` real: el impacto neto es nulo. Límite: `verify_checksum=True` solo
+  compara SHA-256 si existe el sidecar `.meta.json`. `create_snapshot` siempre lo escribe, pero
+  `snapshots\` se borró después y su presencia al restaurar queda **NO_VERIFICADO**.
+- **Lo que sigue sin atribuir.** Quién lanzó el arnés (NO_VERIFICADO). Quién borró `snapshots\`
+  (NO_VERIFICADO; el producto queda refutado porque solo borra carpetas de más de 30 días).
+- **Causa raíz.** El arnés corrió con `HOME` aislado, pero con el `cwd` en la raíz del repo y el
+  `LOCALAPPDATA` real. Se corrige en este mismo PR: ver abajo.
+
+**Decisión del propietario (2026-12-05).**
+
+- **R1:** DESCARTAR. Se cierra el incidente F0 y deja de aplicar el protocolo §1.5 para esta raíz.
+  El sello forense de G: se preserva y el original no se toca.
+- **R2, R3 y R4:** PRESERVAR (sello en G:) y excluir del cutover productivo.
+
+**Remediación de la causa.** Bajo `SKYCLAW_ISOLATED`, `FileSnapshotManager` rechaza snapshotear o
+restaurar dentro del `%LOCALAPPDATA%` **real** del operador. La ruta sale del perfil de la cuenta,
+leído del token (`GetUserProfileDirectoryW`), más la Known Folder si contesta. Nunca sale de las
+variables de entorno: CI Windows mostró que la Known Folder sola no contesta cuando el entorno
+redirige el perfil. Antes de contener se resuelven los enlaces. Se exceptúa su `Temp`. Si Windows no
+contesta, falla cerrado. Error: `LocalAppDataDelHostEnAislamientoError`, que es un
+`JournalSnapshotError`, así que falla antes de mutar. La guarda vive en el sumidero de toda copia,
+así que el lock, `RollbackManager` y `sync_engine` participan por construcción. Ancla:
+`tests/test_aislamiento_localappdata.py`, donde el AST congela los métodos que llaman a `copy2`
+(`create_snapshot`, `create_snapshot_sync`, `restore_snapshot`) y exige la guarda en cada uno. Con
+el mutante (guarda quitada de `restore_snapshot`) el ancla falla.
+
 ## R7.6 Lo que sigue sin estar certificado
 
-- **Windows nativo**: nada de R7 corrió en Windows; los tests multiproceso corrieron en Linux.
-  Falta el CI del SHA exacto (shards 1–6 windows-latest) y un rig MO2 real.
+- **Windows nativo**: certificado sólo en el alcance probado: CI windows-latest y el rig de R7.5.8
+  (R0, R2 y R3 sobre NTFS en `G:`) y el rig R8 de §R7.5.12 (R-A, REV-03 y selección por
+  instalación). El arranque del worker congelado desde `E:` (H2) sigue `NO_VERIFICADO`: los dos
+  volúmenes son NTFS con clúster de 4 KiB, y falta `fsutil` en una consola elevada.
 - **Cutover real**: nunca se ejecutó sobre una instalación; el protocolo sigue «propuesto».
-- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: `IMPACT_UNKNOWN`, intocado; precondición
-  explícita del cutover (protocolo §1.5).
-- REV-03 y R-A abiertos como deuda declarada (arriba).
+- **`E:\Skyclaw_Main_Sync\.skyclaw_backups`**: incidente F0 **cerrado** (§R7.5.14): impacto nulo
+  verificado y decisión DESCARTAR del propietario. El original no se toca.
+- El rollback entre instalaciones (hilo de #1043 sobre `get_last_operation`) se cerró en
+  §R7.5.11; REV-03 se cerró en §R7.5.10.
 
 ## R7.7 Dictamen
 
