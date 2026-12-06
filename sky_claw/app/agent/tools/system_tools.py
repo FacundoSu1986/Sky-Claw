@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import pathlib
+import posixpath
 from typing import Any
 
 from sky_claw.app.core.models import LootExecutionParams
@@ -243,7 +244,10 @@ def _carpetas_con_gch(mods_dir: pathlib.Path) -> frozenset[str] | None:
 def _copio_la_dll_de_gch(files_copied: Any) -> bool:
     """``True`` si la instalación copió ``SKSE/Plugins/GrassCacheHelperNG.dll`` (sin distinguir mayúsculas)."""
     buscado = "/".join(GCH_DLL_REL).lower()
-    return any(str(f).replace("\\", "/").lower().lstrip("/") == buscado for f in files_copied or ())
+    # ``files_copied`` guarda el destino tal como lo escribió el FOMOD (``./``, ``..`` contenido,
+    # ``\``); el instalador lo resuelve con ``safe_join``, así que se compara normalizado
+    # (review #1109). Un destino que escapa (``../``) no normaliza al buscado.
+    return any(posixpath.normpath(str(f).replace("\\", "/").lstrip("/")).lower() == buscado for f in files_copied or ())
 
 
 def _respuesta_registro_fallido(result: Any, exc: BaseException, *, motivo: str = "") -> str:

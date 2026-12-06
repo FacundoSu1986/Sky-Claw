@@ -751,3 +751,29 @@ def test_todo_modulo_de_grass_nace_estricto_en_mypy() -> None:
     assert "sky_claw.local.mo2.grass_consumo" in modulos
     fuera = {m for m in modulos if not any(fnmatch.fnmatchcase(m, patron) for patron in estrictos)}
     assert fuera == set()
+
+
+@pytest.mark.parametrize(
+    "destino",
+    [
+        "SKSE/Plugins/GrassCacheHelperNG.dll",
+        "./SKSE/Plugins/GrassCacheHelperNG.dll",
+        "SKSE\\Plugins\\grasscachehelperng.DLL",
+        "SKSE/Otra/../Plugins/GrassCacheHelperNG.dll",
+        "/SKSE/Plugins/GrassCacheHelperNG.dll",
+    ],
+)
+def test_la_dll_copiada_se_reconoce_con_la_semantica_de_rutas_del_instalador(destino: str) -> None:
+    """Un destino FOMOD válido con ``./``, ``..`` contenido o ``\\`` es la misma DLL (review #1109)."""
+    from sky_claw.app.agent.tools.system_tools import _copio_la_dll_de_gch
+
+    assert _copio_la_dll_de_gch([destino])
+
+
+@pytest.mark.parametrize(
+    "destino", ["SKSE/Plugins/Otro.dll", "Plugins/GrassCacheHelperNG.dll", "../SKSE/Plugins/GrassCacheHelperNG.dll"]
+)
+def test_otros_destinos_no_son_la_dll_de_gch(destino: str) -> None:
+    from sky_claw.app.agent.tools.system_tools import _copio_la_dll_de_gch
+
+    assert not _copio_la_dll_de_gch([destino])
