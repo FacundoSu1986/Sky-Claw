@@ -172,8 +172,9 @@ class VfsBridgeLaunchError(VfsBrokerError):
 _MARCA_RECHAZO_BREAKAWAY = "sin permiso de breakaway"
 _PISTA_BREAKAWAY = (
     " — Remediación: el proceso que lanza MO2 hereda un Job Object que no permite breakaway (pasa al "
-    "correrlo desde el shell de un IDE o de un agente). Relanzá el arnés fuera de ese Job, por ejemplo "
-    "con Start-Process desde una consola PowerShell propia o con Win32_Process.Create; ver "
+    "correrlo desde el shell de un IDE o de un agente). Cerrá el ModOrganizer.exe que quedó abierto dentro "
+    "de ese Job y volvé a lanzar MO2 (o el arnés que lo lanza) fuera de él, por ejemplo con Start-Process "
+    "desde una consola PowerShell propia o con Win32_Process.Create; ver "
     "docs/operations/loot_smoke_rig.md (F-02)."
 )
 

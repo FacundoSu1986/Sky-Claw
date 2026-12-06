@@ -28,6 +28,8 @@ def test_el_rechazo_de_breakaway_agrega_la_remediacion() -> None:
 
     assert detalle.startswith(_RECHAZO_BREAKAWAY)
     assert "fuera" in detalle and "proceso que lanza MO2" in detalle
+    # Un MO2 que ya corre dentro del Job no cambia relanzando solo el arnés: hay que cerrarlo.
+    assert "Cerrá el ModOrganizer.exe" in detalle
 
 
 @pytest.mark.parametrize(
