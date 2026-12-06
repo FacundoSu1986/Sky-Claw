@@ -208,6 +208,7 @@ def test_release_gate_ejecuta_y_exige_veredicto_tecnico_y_legal_en_verde(tmp_pat
         ("legal_blockers_no_vacio", {"legal_blockers": ["license_uncertainty"]}),
         ("technical_blockers_no_vacio", {"technical_blockers": ["smoke_failed"]}),
         ("certifiable_false", {"certifiable_controlled_build": False}),
+        ("technical_build_invalid", {"technical_build_valid": False}),
     ):
         manifiesto_bad = {
             "profile": "base",
