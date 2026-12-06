@@ -37,6 +37,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "loot_log",
     "verification",
     "masterlist",
+    "masterlist_telemetria",
 )
 
 

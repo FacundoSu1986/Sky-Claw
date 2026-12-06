@@ -224,6 +224,62 @@ def test_resumen_loot_exito_con_errores_en_log_es_warning() -> None:
     assert resumen.tono == "warning"
 
 
+def test_resumen_loot_expone_telemetria_masterlist_y_degrada_a_warning_si_hay_sucios() -> None:
+    """Telemetría masterlist (PR-C): plugins sucios confirmados degradan a warning; Bash Tags se preservan."""
+    resumen = extraer_resumen_loot(
+        {
+            "success": True,
+            "outcome": "changed",
+            "outcome_detail": "Orden actualizado.",
+            "masterlist_telemetria": {
+                "plugins_analizados": 3,
+                "sucios": [
+                    {
+                        "plugin": "Update.esm",
+                        "crc": "0x22923819",
+                        "itm": 92,
+                        "udr": 3,
+                        "nav": 0,
+                        "util": "SSEEdit 4.0.4",
+                    }
+                ],
+                "bash_tags": [{"plugin": "Uno.esp", "tags": ["Relev", "-Delev"]}],
+                "tags_condicionales_omitidos": 1,
+                "sin_verificar_crc": 0,
+                "avisos": [],
+            },
+        }
+    )
+    assert resumen is not None
+    assert resumen.tono == "warning"
+    assert resumen.plugins_sucios == (("Update.esm", 92, 3, 0, "SSEEdit 4.0.4"),)
+    assert resumen.bash_tags_plugins == (("Uno.esp", ("Relev", "-Delev")),)
+    assert resumen.telemetria_avisos == ()
+    assert resumen.tags_condicionales_omitidos == 1
+    assert resumen.sin_verificar_crc == 0
+
+    # Sin sucios ni avisos, con Bash Tags recomendados -> sigue verde (positive)
+    limpio = extraer_resumen_loot(
+        {
+            "success": True,
+            "outcome": "no_change",
+            "outcome_detail": "Sin cambios.",
+            "masterlist_telemetria": {
+                "plugins_analizados": 2,
+                "sucios": [],
+                "bash_tags": [{"plugin": "Uno.esp", "tags": ["Relev"]}],
+                "tags_condicionales_omitidos": 0,
+                "sin_verificar_crc": 0,
+                "avisos": [],
+            },
+        }
+    )
+    assert limpio is not None
+    assert limpio.tono == "positive"
+    assert limpio.plugins_sucios == ()
+    assert limpio.bash_tags_plugins == (("Uno.esp", ("Relev",)),)
+
+
 def test_la_x_del_panel_de_loot_no_borra_el_resultado_de_otro_ritual() -> None:
     """P1-A: ``clear_loot_result_owned`` es fail-closed y jamás borra una acción de otro ritual."""
     store = ReactiveStore()
