@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 import aiosqlite
 
+from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, convertir_a_wal
 from sky_claw.app.core.event_bus import Event, Subscriber
 
@@ -27,6 +28,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger("SkyClaw.DLQ")
 
 _T = TypeVar("_T")
+
+#: Presupuesto de la exclusión de bootstrap cross-process del camino standalone.
+#: El mismo valor que usa ``journal.open()`` (REV-02/C3) para que dos consumidores
+#: de la misma base no esperen presupuestos distintos.
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 
 class _FinalizacionFallidaTrasCancelacion(asyncio.CancelledError):
@@ -137,6 +143,11 @@ class DLQManager:
         self._lifecycle = lifecycle  # DatabaseLifecycleManager | None (M-01.1 DI)
         self._retry_task: asyncio.Task[None] | None = None
         self._schema_ensured: bool = False
+        # F03: True mientras corre la ventana de bootstrap standalone, que ya
+        # tiene TOMADO ``async_bootstrap_lock``. ``_connect`` lo consulta para no
+        # re-adquirir el mismo lock (no es reentrante: sería un deadlock de 30 s)
+        # y para no re-aplicar el WAL, que la ventana ya aplicó.
+        self._bootstrap_lock_held: bool = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -225,14 +236,77 @@ class DLQManager:
     # ------------------------------------------------------------------
 
     async def _ensure_schema(self) -> None:
-        """Crea el directorio y la tabla si no existen (idempotente por instancia)."""
+        """Crea el directorio y la tabla si no existen (idempotente por instancia).
+
+        F03 (D R2). El camino STANDALONE no tenía exclusión cross-process en
+        NINGUNO de sus dos pasos:
+
+        - ``_connect`` abre con ``aiosqlite.connect`` y aplica
+          ``convertir_a_wal``. Ese PRAGMA cambia el modo de journal del ARCHIVO,
+          no de la conexión: dos procesos convirtiendo a la vez una base
+          inexistente dejan al perdedor con ``SQLITE_READONLY`` permanente.
+        - ``_ensure_schema`` emitía el ``CREATE TABLE`` bajo
+          ``_write_transaction`` ⇒ ``self._lock``, que es un ``asyncio.Lock``:
+          serializa dentro de ESTE intérprete y nada más.
+
+        La ventana protegida es el BOOTSTRAP COMPLETO — connect + WAL + PRAGMAs
+        + DDL + commit— y se toma ``async_bootstrap_lock`` UNA sola vez, acá
+        arriba. ``_connect`` NO lo adquiere: recibe ``_bootstrap_lock_held`` en
+        True y omite el WAL porque ya se aplicó dentro de esta misma ventana.
+        Anidar el mismo lock de path es un deadlock: el ``threading.Lock``
+        intraproceso de ``async_bootstrap_lock`` no es reentrante y quemaría el
+        presupuesto de 30 s.
+
+        El lock se suelta al salir del ``async with``, ANTES de que la instancia
+        haga su primera escritura normal. Una escritura por operación NO toma
+        esta exclusión: sostenerla durante toda la vida del manager convertiría
+        la DLQ en un cuello de botella global.
+
+        F02 (D R2). La rama con lifecycle tenía la finalización transaccional
+        escrita a mano y estaba MAL: el ``commit()`` quedaba FUERA del ``try``
+        que protegía el rollback, así que un fallo de commit dejaba la
+        transacción abierta sobre la conexión COMPARTIDA; y el rollback iba
+        envuelto en ``contextlib.suppress(Exception)``, con lo que uno fallido
+        desaparecía en silencio. Ahora la rama compone
+        ``lifecycle.transactional_bootstrap()``, que aporta BEGIN/commit/rollback
+        con la MISMA finalización que ya usaba ``transaction()``
+        (``_rollback_after_failure``: matriz de cancelación + cuarentena si el
+        rollback no se confirma). No se duplica esa lógica ni se re-adquiere el
+        path ni el bootstrap.
+
+        ``BEGIN IMMEDIATE`` sigue siendo necesario en las DOS ramas: ni
+        ``transactional_bootstrap`` por afuera del contrato ni
+        ``_write_transaction`` abren transacción por sí solos para el consumidor
+        —el primero la abre y la finaliza; el segundo sólo aporta lock y
+        finalización—. Sin ``BEGIN`` el ``CREATE`` correría en autocommit y el
+        rollback no revertiría nada.
+
+        Mismo criterio que ``journal.py::open`` (#655): una decisión, dos ramas,
+        dos abridores. El ancla de abridores lo registra como 2, no como 1.
+        """
         if self._schema_ensured:
             return
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        async with self._write_transaction() as db:
-            await db.execute("BEGIN IMMEDIATE")
-            await db.execute(_CREATE_TABLE)
-            await db.execute(_CREATE_INDEX)
+        if self._lifecycle is not None:
+            # La finalización (commit DENTRO del alcance protegido + rollback con
+            # cuarentena si falla) es del boundary, no del consumidor.
+            async with self._lifecycle.transactional_bootstrap(self._db_path) as conn:
+                await conn.execute(_CREATE_TABLE)
+                await conn.execute(_CREATE_INDEX)
+        else:
+            # F03: UNA exclusión para la ventana entera (connect + WAL + DDL +
+            # commit). ``_bootstrap_lock_held`` es lo que impide que ``_connect``
+            # vuelva a tomarla —deadlock garantizado— y lo que le dice que el
+            # WAL ya está aplicado.
+            async with async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S):
+                self._bootstrap_lock_held = True
+                try:
+                    async with self._write_transaction() as db:
+                        await db.execute("BEGIN IMMEDIATE")
+                        await db.execute(_CREATE_TABLE)
+                        await db.execute(_CREATE_INDEX)
+                finally:
+                    self._bootstrap_lock_held = False
         self._schema_ensured = True
 
     async def _recover_stale_rows(self) -> None:
@@ -298,7 +372,20 @@ class DLQManager:
         cancelacion: asyncio.CancelledError | None = None
         error_close = None
         try:
-            await convertir_a_wal(db, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+            # F03: ``convertir_a_wal`` muta el modo de journal del ARCHIVO, no de
+            # la conexión. Dos procesos convirtiendo a la vez una base
+            # inexistente dejan al perdedor con ``SQLITE_READONLY`` permanente.
+            #
+            # La condición es ``_bootstrap_lock_held``: DENTRO de la ventana de
+            # bootstrap el lock ya está tomado y es AQUÍ donde el WAL tiene que
+            # correr —es el único punto donde la conversión queda bajo la
+            # exclusión cross-process—. Fuera de la ventana el archivo ya está en
+            # WAL desde el bootstrap y volver a mutar el modo no aporta; el
+            # ``busy_timeout`` sí se fija siempre, porque una conexión nueva no lo
+            # hereda de ninguna otra.
+            await db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_POR_DEFECTO_MS}")
+            if self._bootstrap_lock_held:
+                await convertir_a_wal(db, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
             await db.execute("PRAGMA foreign_keys=ON")
             await db.execute("PRAGMA synchronous=NORMAL")
             db.row_factory = aiosqlite.Row

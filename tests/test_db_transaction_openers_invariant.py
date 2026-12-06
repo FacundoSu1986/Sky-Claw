@@ -31,10 +31,10 @@ Por qué el inventario se congela: un ``BEGIN`` o ``BEGIN DEFERRED``
 nuevo en un writer cambia el aislamiento prometido por
 ``DatabaseLifecycleManager.transaction()`` (la promoción
 deferred→write abre la ventana de ``SQLITE_BUSY_SNAPSHOT``). Cada
-abridor es una decisión de contrato tomada una por una: ``init_db`` y
-``_ensure_schema`` reservan la write transaction desde el inicio
-porque declaran su cuerpo como escritura. Romper el ancla fuerza a
-re-explicitar la decisión.
+abridor es una decisión de contrato tomada una por una: el helper
+``_begin_immediate`` (que ``transactional_bootstrap`` delega) reserva la
+write transaction desde el inicio porque declara su cuerpo como escritura.
+Romper el ancla fuerza a re-explicitar la decisión.
 """
 
 from __future__ import annotations
@@ -51,20 +51,45 @@ PAQUETE = RAIZ / "sky_claw"
 # como 2, no colapsan a 1.
 ABRIDORES_ESPERADOS: Counter[tuple[str, str, str]] = Counter(
     {
-        # #719: el BEGIN sigue siendo el mismo abridor de la inicialización de
-        # DatabaseAgent; su símbolo contenedor es _init_db_con_lock porque
-        # init_db lo invoca bajo _ownership_lock (serialización init/close).
-        ("sky_claw/app/core/database.py", "_init_db_con_lock", "BEGIN IMMEDIATE"): 1,
+        # D-R2/§9: el ancla declaraba abridores en símbolos que YA NO
+        # CONTIENEN el literal tras el Write-Set de D R1/D R2:
+        #   - ``database._init_db_con_lock``  -> el BEGIN migró al boundary
+        #   - ``journal.open`` (x2)           -> el BEGIN migró al helper
+        # y no declaraba dos que SÍ existen. El desalineamiento se detectó al
+        # correr el ancla (gate §9, logs/142 y 143), NO se asumió.
+        #
+        # Se corrige AHORA contra el inventario medido, y cada entrada lleva su
+        # justificación; ninguna se añade "para que pase". El ancla sigue
+        # gobernando: un BEGIN nuevo o una multiplicidad distinta vuelven a
+        # romperlo.
+        # F01/F02: el boundary de bootstrap transaccional abre su PROPIO
+        # BEGIN IMMEDIATE. Reserva RESERVED antes de la reconstrucción, de modo
+        # que la escritura quede serializada entre procesos y el DDL no corra en
+        # autocommit (DB "a medias" si falla el statement siguiente).
+        #
+        # E R1 (H-1): el literal YA NO vive en ``transactional_bootstrap``. El
+        # Write-Set de D R3 (F01) lo movió al helper ``_begin_immediate``, que es
+        # quien lo emite y quien completa de forma observada (BEGIN-1..BEGIN-5).
+        # ``transactional_bootstrap`` ahora sólo DELEGA (``await
+        # self._begin_immediate(db_path, conn)``). La entrada anterior se había
+        # actualizado en D R2 —ver el comentario de abajo—, ANTES de que el helper
+        # existiera: la compuerta quedó desarmada justo en el símbolo que protege.
+        # El inventario medido da cardinalidad 4, la misma de antes: se renombra
+        # el símbolo, no se agrega ni se quita ningún abridor.
+        ("sky_claw/app/core/db_lifecycle.py", "_begin_immediate", "BEGIN IMMEDIATE"): 1,
+        # D-R1-03: el DDL del schema de la DLQ. Con lifecycle el boundary es
+        # ``bootstrap_operation``, que entrega la conexión CRUDA (no abre: el
+        # caller manda); sin lifecycle es ``_write_transaction``, que aporta lock
+        # y commit/rollback pero tampoco abre. El BEGIN es del consumidor. Se
+        # midió 1 (no 2): las dos ramas comparten el MISMO literal, así que el
+        # ancla lo ve una vez. Declarar 2 era una suposición, no una medición.
         ("sky_claw/app/core/dlq_manager.py", "_ensure_schema", "BEGIN IMMEDIATE"): 1,
-        # #655: el boundary de migración del open() (reconstrucción de esquema
-        # de artifact_evidence_resolutions + backfill legacy) declara su cuerpo
-        # como escritura — igual criterio que init_db/_ensure_schema. Además es
-        # la única forma de que el DDL sea atómico: el modo legacy de Python
-        # sqlite3 auto-BEGINA solo ante DML, y sin BEGIN explícito cada
-        # statement DDL de la migración correría en autocommit (DB "a medias"
-        # si la copia/validación falla). Dos porque el boundary tiene las dos
-        # ramas (lifecycle y standalone), que comparten la misma decisión.
-        ("sky_claw/app/db/journal.py", "open", "BEGIN IMMEDIATE"): 2,
+        # #655: el boundary de migración. Antes el literal vivía en ``open()``;
+        # el Write-Set lo movió al helper ``_ejecutar_migraciones_en_transaccion_propia``,
+        # que es donde hoy se abre la transacción propia de la migración. El
+        # motivo es el mismo: sin BEGIN explícito cada statement DDL correría en
+        # autocommit y una copia/validación fallida dejaría la base a medias.
+        ("sky_claw/app/db/journal.py", "_ejecutar_migraciones_en_transaccion_propia", "BEGIN IMMEDIATE"): 1,
         # D-01 R7: lectura CONSISTENTE de una base LEGADA ajena. La conexión es
         # `mode=ro`/`immutable=1` (no puede escribir), así que el BEGIN diferido
         # nunca se promueve a escritura y no existe la ventana BUSY_SNAPSHOT que

@@ -165,9 +165,34 @@ class TestInit:
 
         assert exc_info.value is error_pragmas
         conn.close.assert_awaited_once_with()
-        assert "no se pudo cerrar la conexión no registrada" in caplog.text
+        # F01 (D R2): el desenlace de este escenario CAMBIÓ, y el test tiene que
+        # afirmar el nuevo, no el viejo. Antes: ``_apply_pragmas`` falla, el
+        # cierre de la conexión no registrada también, y el código se limitaba a
+        # anotar "no se pudo cerrar la conexión no registrada" y ABANDONARLA —su
+        # fd quedaba fuera del registro y sin nadie que reintentara el cierre—
+        # mientras ``managed_paths`` quedaba vacío, que es exactamente la fuga
+        # que F01 vino a cerrar.
+        #
+        # Ahora ese mismo desenlace retiene ownership (la conexión queda
+        # registrada bajo la clave del path para que ``shutdown_all()`` la
+        # reintente) y deja el path fail-closed. Las dos cosas se afirman por
+        # separado: retener sin cuarentena deja el path servible con una
+        # conexión envenenada, y cuarentenar sin retener pierde el fd.
+        path_key = manager._resolve_key(db_path)
+        assert manager._connections.get(path_key) is conn
+        assert path_key in manager._quarantined_paths
+        assert "ownership retenido y path en cuarentena" in caplog.text
         assert "close deliberadamente fallido" in caplog.text
-        assert manager.managed_paths == []
+        # ``managed_paths`` YA NO queda vacío, y eso es el cambio de F01, no una
+        # relajación: ``managed_paths`` serializa las claves de ``_connections``,
+        # así que retener ownership bajo la clave del path implica exactamente
+        # una entrada. Las dos aserciones no pueden coexistir —"retuvo la
+        # conexión" y "el registro está vacío" se contradicen— y la vieja
+        # afirmación era cierta sólo con la conducta vieja, la que abandonaba el
+        # fd. Lo que hay que afirmar es que la ÚNICA entrada es la retenida y
+        # que NO es una publicación: no entra al pool de trabajo, el path queda
+        # fail-closed y ``shutdown_all()`` es quien puede reintentar el cierre.
+        assert manager.managed_paths == [path_key]
 
     @pytest.mark.asyncio
     async def test_init_single_cancelado_espera_close_y_preserva_cancelacion_original(
