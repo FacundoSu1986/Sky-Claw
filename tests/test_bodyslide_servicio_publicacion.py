@@ -1649,3 +1649,63 @@ async def test_el_conflicto_con_un_grupo_fuera_del_catalogo_nombra_solo_los_outf
     mensaje = resultado.payload["message"]
     assert "CBBE-0" in mensaje
     assert "UNP" in mensaje
+    assert "fuera del catálogo" in mensaje
+
+
+# --- Detalle de CONFLICT_BETWEEN_GROUPS: atribución del .tri y presupuesto del router (review CodeRabbit #1101) ---
+
+
+def _catalogo_con(autores_por_grupo: dict[str, dict[str, tuple[str, ...]]]) -> Any:
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
+
+    def salidas_de_grupo(grupo: str) -> Any:
+        if grupo not in autores_por_grupo:
+            raise CatalogoError("GRUPO_INEXISTENTE", grupo)
+        return SimpleNamespace(autores=autores_por_grupo[grupo])
+
+    return SimpleNamespace(salidas_de_grupo=salidas_de_grupo)
+
+
+def test_un_choque_solo_en_el_tri_se_atribuye_a_los_outfits_de_sus_mallas() -> None:
+    # Arrange: CBBE con pesos (body_0/_1.nif) y UNP sin pesos (body.nif) escriben el mismo body.tri.
+    catalogo = _catalogo_con(
+        {
+            "CBBE": {"meshes/a/body_0.nif": ("CBBE-0",), "meshes/a/body_1.nif": ("CBBE-0",)},
+            "UNP": {"meshes/a/body.nif": ("UNP-0",)},
+        }
+    )
+    # Act
+    mensaje = bodyslide_service._detalle_del_conflicto("base", (("meshes/a/Body.tri", "UNP"),), catalogo, "CBBE")
+    # Assert
+    assert "CBBE [CBBE-0]" in mensaje and "UNP [UNP-0]" in mensaje
+    assert "fuera del catálogo" not in mensaje
+
+
+def test_un_grupo_presente_sin_atribucion_para_la_ruta_no_se_declara_fuera_del_catalogo() -> None:
+    # Arrange: UNP está en el catálogo pero ninguna de sus mallas explica la ruta del choque.
+    catalogo = _catalogo_con({"CBBE": {}, "UNP": {"meshes/b/otra.nif": ("UNP-0",)}})
+    # Act
+    mensaje = bodyslide_service._detalle_del_conflicto("base", (("meshes/a/x.nif", "UNP"),), catalogo, "CBBE")
+    # Assert
+    assert "fuera del catálogo" not in mensaje
+    assert "UNP [sin atribución]" in mensaje
+
+
+def test_el_detalle_del_conflicto_entra_en_el_presupuesto_del_router_con_estado_contrato() -> None:
+    # Arrange: diez choques con rutas largas, outfits de nombre largo de los dos lados.
+    import json
+
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+
+    rutas = [f"meshes/armor/{'a' * 60}{i}/body0.nif" for i in range(10)]
+    autores = {r.lower(): (f"Outfit {'x' * 40} {i}",) for i, r in enumerate(rutas)}
+    catalogo = _catalogo_con({"CBBE": autores, "UNP": autores})
+    base = "el grupo 'CBBE' produce archivos de otro grupo: " + "; ".join(f"'{r}' ya es del grupo 'UNP'" for r in rutas)
+    # Act
+    mensaje = bodyslide_service._detalle_del_conflicto(base, tuple((r, "UNP") for r in rutas), catalogo, "CBBE")
+    fallo = bodyslide_service._fallo(EstadoBodySlide.CONFLICT_BETWEEN_GROUPS, mensaje)
+    serializado = json.dumps({**fallo.payload, "estado_contrato": fallo.estado.value}, ensure_ascii=False)
+    # Assert: cabe con margen para el envoltorio de bodyslide_status, y el JSON queda entero.
+    assert len(mensaje) <= bodyslide_service._MAXIMO_DETALLE_DE_CONFLICTO
+    assert len(serializado) <= MAX_TOOL_RESULT_CHARS - 1000
+    assert json.loads(serializado)["estado_contrato"] == "CONFLICT_BETWEEN_GROUPS"
