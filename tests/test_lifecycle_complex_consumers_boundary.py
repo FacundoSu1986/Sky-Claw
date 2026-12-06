@@ -381,11 +381,20 @@ _ROUTER_PY = _PAQUETE / "app" / "agent" / "router.py"
 
 _ORDER_ESPERADO = {"open": 1, "_save_message": 1, "_load_context": 1}
 
+#: Boundaries del lifecycle que ESTABLECEN el orden ``_conn_lock → boundary``.
+#:
+#: ``operation`` y ``transaction`` no son los únicos: ``bootstrap_operation``
+#: compone ``path → conexión → bootstrap`` y lo usan los consumidores que
+#: escriben DDL. Dejarlo fuera del conjunto hacía que el ancla de ``router.open``
+#: lo IGNORARA y el conteo esperado de ``open`` quedara en 0 sin que nada
+#: fallara — un ancla que deja de ver el sitio que vigila no puede gobernarlo.
+_BOUNDARIES_DEL_LIFECYCLE = {"operation", "transaction", "bootstrap_operation"}
+
 
 def test_router_orden_de_locks_conn_lock_antes_del_boundary() -> None:
-    """Ancla de orden estructural (PR-1b2a): TODO llamada a
-    ``self._lifecycle.operation/transaction`` del router está léxicamente DENTRO
-    de un ``async with self._conn_lock`` — el orden único es ``_conn_lock`` →
+    """Ancla de orden estructural (PR-1b2a): TODO llamada a un boundary del
+    lifecycle del router está léxicamente DENTRO de un
+    ``async with self._conn_lock`` — el orden único es ``_conn_lock`` →
     boundary del path. Invertir el orden (boundary primero, lock después) rompe
     el test. Es INVENTARIO de orden, no prueba de seguridad conductual (eso lo
     hacen las carreras con barreras de arriba)."""
@@ -398,7 +407,7 @@ def test_router_orden_de_locks_conn_lock_antes_del_boundary() -> None:
         if not (
             isinstance(nodo, ast.Call)
             and isinstance(nodo.func, ast.Attribute)
-            and nodo.func.attr in {"operation", "transaction"}
+            and nodo.func.attr in _BOUNDARIES_DEL_LIFECYCLE
             and isinstance(nodo.func.value, ast.Attribute)
             and nodo.func.value.attr == "_lifecycle"
         ):

@@ -23,6 +23,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
     DatabaseConnectionQuarantinedError,
@@ -35,6 +36,10 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 logger = logging.getLogger(__name__)
+
+#: Presupuesto de adquisición de la exclusión de bootstrap en el camino
+#: standalone (mismo valor que los demás consumidores sin lifecycle).
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 
 class DatabaseError(Exception):
@@ -300,71 +305,105 @@ class AsyncModRegistry:
                 # Lifecycle managers spawn non-daemon aiosqlite worker threads;
                 # on CPython 3.11 those threads block process exit when callers
                 # omit close(), causing observed CI 20-minute timeouts.
+                # D-R1-03 — el camino standalone también coordina su CREACIÓN
+                # ------------------------------------------------------------
+                # Este camino no tiene lifecycle, así que ``bootstrap_operation``
+                # no existe: la exclusión se toma DIRECTA con
+                # ``async_bootstrap_lock`` y cubre todo lo que CREA o REEMPLAZA
+                # el archivo:
+                #
+                #   1. ``connect`` + ``convertir_a_wal`` (el perdedor de dos
+                #      conversiones queda en SQLITE_READONLY);
+                #   2. ``PRAGMA quick_check`` (leer mientras otro proceso escribe
+                #      el schema da un falso corrupto);
+                #   3. la rama de RECUPERACIÓN: rename del archivo corrupto +
+                #      ``connect`` + WAL del reconstruido. Sin exclusión, dos
+                #      procesos pueden renombrar y reconstruir a la vez y dejar
+                #      dos bases o un rename sobre un archivo ya movido;
+                #   4. el ``CREATE`` del schema (se hace más abajo, con el
+                #      boundary ya tomado).
+                #
+                # Se toma UNA sola vez para las cuatro: volver a pedirla en el
+                # mismo recurso cuelga el ``threading.Lock`` intraproceso, que no
+                # es reentrante. Por eso la rama de recuperación queda ANIDADA
+                # dentro de esta misma ventana y no abre otra.
                 self._owns_conn = True
-                try:
-                    direct_conn = await aiosqlite.connect(self._db_path)
-                    conn = direct_conn
-                    direct_conn.row_factory = aiosqlite.Row
-                    await convertir_a_wal(direct_conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await direct_conn.execute("PRAGMA foreign_keys=ON")
-                    await direct_conn.execute("PRAGMA synchronous=NORMAL")
+                async with async_bootstrap_lock(self._db_path, timeout=_TIMEOUT_BOOTSTRAP_S):
+                    try:
+                        direct_conn = await aiosqlite.connect(self._db_path)
+                        conn = direct_conn
+                        direct_conn.row_factory = aiosqlite.Row
+                        await convertir_a_wal(direct_conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                        await direct_conn.execute("PRAGMA foreign_keys=ON")
+                        await direct_conn.execute("PRAGMA synchronous=NORMAL")
 
-                    async with direct_conn.execute("PRAGMA quick_check") as cur:
-                        row = await cur.fetchone()
-                        if row is None or str(row[0]).lower() != "ok":
-                            raise _DatabaseCorruptionError(f"SQLite integrity check failed for {self._db_path}")
+                        async with direct_conn.execute("PRAGMA quick_check") as cur:
+                            row = await cur.fetchone()
+                            if row is None or str(row[0]).lower() != "ok":
+                                raise _DatabaseCorruptionError(f"SQLite integrity check failed for {self._db_path}")
 
-                except _DatabaseCorruptionError:
-                    if "direct_conn" in locals():
-                        with contextlib.suppress(Exception):
-                            await direct_conn.close()
-                    conn = None
+                    except _DatabaseCorruptionError:
+                        if "direct_conn" in locals():
+                            with contextlib.suppress(Exception):
+                                await direct_conn.close()
+                        conn = None
 
-                    db_file = pathlib.Path(self._db_path)
-                    if db_file.exists():
-                        backup_path = db_file.with_name(f"{db_file.stem}.corrupt.{int(time.time())}{db_file.suffix}")
+                        db_file = pathlib.Path(self._db_path)
+                        if db_file.exists():
+                            backup_path = db_file.with_name(
+                                f"{db_file.stem}.corrupt.{int(time.time())}{db_file.suffix}"
+                            )
 
-                        @retry(
-                            retry=retry_if_exception_type(OSError),
-                            stop=stop_after_attempt(5),
-                            wait=wait_exponential(multiplier=1, min=1, max=10),
-                            reraise=True,
-                        )
-                        async def _do_backup_direct():
-                            await asyncio.to_thread(db_file.rename, backup_path)
+                            @retry(
+                                retry=retry_if_exception_type(OSError),
+                                stop=stop_after_attempt(5),
+                                wait=wait_exponential(multiplier=1, min=1, max=10),
+                                reraise=True,
+                            )
+                            async def _do_backup_direct():
+                                await asyncio.to_thread(db_file.rename, backup_path)
 
-                        try:
-                            await _do_backup_direct()
-                            logger.warning("Corrupt database moved to %s. Rebuilding...", backup_path)
-                        except OSError as e:
-                            logger.error("Failed to backup corrupt database: %s", e)
-                            raise
+                            try:
+                                await _do_backup_direct()
+                                logger.warning("Corrupt database moved to %s. Rebuilding...", backup_path)
+                            except OSError as e:
+                                logger.error("Failed to backup corrupt database: %s", e)
+                                raise
 
-                    recovered_conn = await aiosqlite.connect(self._db_path)
-                    conn = recovered_conn
-                    recovered_conn.row_factory = aiosqlite.Row
-                    await convertir_a_wal(recovered_conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                    await recovered_conn.execute("PRAGMA foreign_keys=ON")
-                    await recovered_conn.execute("PRAGMA synchronous=NORMAL")
+                        recovered_conn = await aiosqlite.connect(self._db_path)
+                        conn = recovered_conn
+                        recovered_conn.row_factory = aiosqlite.Row
+                        await convertir_a_wal(recovered_conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
+                        await recovered_conn.execute("PRAGMA foreign_keys=ON")
+                        await recovered_conn.execute("PRAGMA synchronous=NORMAL")
 
-                except Exception as exc:
-                    if "direct_conn" in locals() and direct_conn is not None:
-                        with contextlib.suppress(Exception):
-                            await direct_conn.close()
-                    logger.error("Failed to open async registry: %s", exc)
-                    raise
+                    except Exception as exc:
+                        if "direct_conn" in locals() and direct_conn is not None:
+                            with contextlib.suppress(Exception):
+                                await direct_conn.close()
+                        logger.error("Failed to open async registry: %s", exc)
+                        raise
+
+                    # D-R1-03: el schema corre DENTRO de la misma ventana de
+                    # exclusión que creó la conexión. Pedirla otra vez acá
+                    # colgaría el ``threading.Lock`` intraproceso del mecanismo,
+                    # que no es reentrante.
+                    assert conn is not None
+                    await conn.executescript(_SCHEMA_SQL)
 
             # El schema es DDL: executescript emite un COMMIT implícito de cualquier
             # transacción pendiente en la conexión compartida, así que en el camino
             # lifecycle debe correr bajo el boundary del path (nunca con SQL ajeno
-            # en vuelo). En standalone la conexión es propia y no hace falta.
+            # en vuelo).
             if self._lifecycle is not None:
-                async with self._lifecycle.operation(self._db_path) as schema_conn:
+                # D2: DDL ⇒ además de la exclusión intraproceso del path hace falta
+                # la CROSS-PROCESS de bootstrap. ``operation()`` sólo da la primera;
+                # dos procesos ejecutando el schema a la vez lo dejan a medias o al
+                # perdedor en SQLITE_READONLY. ``bootstrap_operation`` las compone
+                # con el orden ya declarado (path → bootstrap), sin anidar.
+                async with self._lifecycle.bootstrap_operation(self._db_path) as schema_conn:
                     await schema_conn.executescript(_SCHEMA_SQL)
                     conn = schema_conn
-            else:
-                assert conn is not None
-                await conn.executescript(_SCHEMA_SQL)
 
             # Publicar la conexión recién al final de todo el setup exitoso.
             self._conn = conn
