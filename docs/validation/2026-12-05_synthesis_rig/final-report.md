@@ -122,7 +122,15 @@ esperado. Los `dotnet.exe` observados son el `--info` del CLI y el shim; **no** 
 - **No certifica** la cancelación con restore/build en curso en la Fase 1: la cancelación de C6a/S4 ocurrió
   durante la espera del HITL `synthesis-restore` (ver la corrección en la fila C6a).
 - **No certifica** el estado final de las TX 1–3 de C6b: quedaron `PENDING` al cierre; no se observó el
-  barrido de `sweep_stale_pending` ni otra reconciliación.
+  barrido de `sweep_stale_pending` ni otra reconciliación. **Disposición (no destructiva):** el journal
+  corresponde al perfil aislado del rig (fila «Aislamiento»; el log no imprime su ruta), no al de
+  producción, y no se edita a mano. Por código, la próxima apertura
+  de ese journal barre al arrancar las `PENDING` con más de `UMBRAL_PENDING_HUERFANA_HORAS` (6 h) y dueño
+  muerto: las pasa a `ROLLED_BACK` con su recibo durable en `stale_pending_sweep_receipts`
+  (`sky_claw/app/db/journal.py`, `sweep_stale_pending`). La raíz administrada ya quedó restaurada por el
+  rollback del move-aside, así que no hay archivo que recuperar. **Pendiente para la próxima sesión del
+  rig:** consultar en solo lectura `transactions` (ids 1–3) y sus recibos, y anexar el resultado; si el
+  journal ya no existe, declararlo como limitación.
 - **No certifica** una limpieza de shims por parte del servicio en cancelación: PR-3j la omite a propósito;
   la limpieza de C6a/C6b la hizo el arnés con `rmtree_link_aware` y se reporta como sonda, no como
   comportamiento del producto.
