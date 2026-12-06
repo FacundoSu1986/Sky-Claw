@@ -1982,11 +1982,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "MPL-2.0 §3.2 source availability mechanism in frozen distribution (PR-LIC-02)",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/MPL-2.0_f3f53adcecaa.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-07: MPL-2.0 §3.2 source availability satisfied by companion hash-verified compliance-sources.zip (signed with Cosign) published alongside each release binary."
     },
     {
       "component_id": "pypi:brotli@1.2.1",
@@ -2024,12 +2025,13 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "MPL-2.0 §3.2 source availability mechanism in frozen distribution (PR-LIC-02)",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/certifi_licenses__LICENSE_e93716da6b9c.txt",
         "licenses/third_party/texts/MPL-2.0_f3f53adcecaa.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-07: MPL-2.0 §3.2 source availability satisfied by companion hash-verified compliance-sources.zip (signed with Cosign) published alongside each release binary."
     },
     {
       "component_id": "pypi:cffi@2.0.0",
@@ -2262,11 +2264,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "MPL-2.0 §3.2 source availability mechanism in frozen distribution (PR-LIC-02)",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/grpcio_licenses__LICENSE_58c86a3f2b5c.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-07: MPL-2.0 §3.2 source availability satisfied by companion hash-verified compliance-sources.zip (signed with Cosign) published alongside each release binary."
     },
     {
       "component_id": "pypi:h11@0.16.0",
@@ -2430,11 +2433,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "LGPL-2.1 relinking/replacement mechanism in PyInstaller onefile",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/inflate64_licenses__COPYING_dc626520dcd5.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-06/PR-LIC-07: LGPL-2.1 §6/§3 satisfied by GPL-3.0 combined binary distribution with complete app source, hash-verified LGPL sdists, REBUILD_WITH_MODIFIED_LGPL.md, and recombinar_lgpl.py in companion compliance-sources.zip."
     },
     {
       "component_id": "pypi:itsdangerous@2.2.0",
@@ -2661,11 +2665,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "LGPL-2.1 relinking/replacement mechanism in PyInstaller onefile",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/inflate64_licenses__COPYING_dc626520dcd5.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-06/PR-LIC-07: LGPL-2.1 §6/§3 satisfied by GPL-3.0 combined binary distribution with complete app source, hash-verified LGPL sdists, REBUILD_WITH_MODIFIED_LGPL.md, and recombinar_lgpl.py in companion compliance-sources.zip."
     },
     {
       "component_id": "pypi:nicegui@3.12.0",
@@ -2886,13 +2891,14 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "MPL-2.0 §3.2 source availability mechanism in frozen distribution (PR-LIC-02)",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/orjson_licenses__LICENSE-APACHE_a60eea817514.txt",
         "licenses/third_party/texts/orjson_licenses__LICENSE-MIT_23f18e03dc49.txt",
         "licenses/third_party/texts/orjson_licenses__LICENSE-MPL-2_66a3107d5ad6.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-07: MPL-2.0 §3.2 source availability satisfied by companion hash-verified compliance-sources.zip (signed with Cosign) published alongside each release binary."
     },
     {
       "component_id": "pypi:pefile@2024.8.26",
@@ -3036,11 +3042,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "LGPL-2.1 relinking/replacement mechanism in PyInstaller onefile",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/inflate64_licenses__COPYING_dc626520dcd5.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-06/PR-LIC-07: LGPL-2.1 §6/§3 satisfied by GPL-3.0 combined binary distribution with complete app source, hash-verified LGPL sdists, REBUILD_WITH_MODIFIED_LGPL.md, and recombinar_lgpl.py in companion compliance-sources.zip."
     },
     {
       "component_id": "pypi:pybcj@1.0.7",
@@ -3057,11 +3064,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "LGPL-2.1 relinking/replacement mechanism in PyInstaller onefile",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/inflate64_licenses__COPYING_dc626520dcd5.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-06/PR-LIC-07: LGPL-2.1 §6/§3 satisfied by GPL-3.0 combined binary distribution with complete app source, hash-verified LGPL sdists, REBUILD_WITH_MODIFIED_LGPL.md, and recombinar_lgpl.py in companion compliance-sources.zip."
     },
     {
       "component_id": "pypi:pycparser@3.0",
@@ -3185,11 +3193,12 @@
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REMEDIATION_REQUIRED",
       "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "LGPL-2.1 relinking/replacement mechanism in PyInstaller onefile",
+      "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/inflate64_licenses__COPYING_dc626520dcd5.txt"
       ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "PR-LIC-02/PR-LIC-06/PR-LIC-07: LGPL-2.1 §6/§3 satisfied by GPL-3.0 combined binary distribution with complete app source, hash-verified LGPL sdists, REBUILD_WITH_MODIFIED_LGPL.md, and recombinar_lgpl.py in companion compliance-sources.zip."
     },
     {
       "component_id": "pypi:python-dotenv@1.2.2",
