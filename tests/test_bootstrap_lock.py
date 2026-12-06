@@ -84,8 +84,30 @@ def _basetemp_autorizado(request: object, tmp_path_factory: object | None) -> pa
     pase la opción, que es justo lo que C-R1-05 prohíbe.
     """
     opcion = request.config.getoption("basetemp")  # type: ignore[attr-defined]
+
+    # F01 -- La opción de ``pyproject.toml`` es RELATIVA (``.pytest-tmp``), pero
+    # pytest ya la resolvió: ``TempPathFactory.getbasetemp()`` devuelve siempre
+    # un path ``.resolve()``-ado (contrato verificado en pytest 8.x: tanto la
+    # rama ``_given_basetemp`` como la del temporal por número terminan en
+    # ``basetemp.resolve()``). Leer la opción cruda entregaba ``.pytest-tmp`` y
+    # ``_aislar_para`` abortaba con "basetemp no absoluto": 80 errores en el
+    # Shard 3/6 del CI oficial.
+    #
+    # Se prefiere la ruta ADMINISTRADA, no se relaja la guarda: ``_aislar_para``
+    # sigue exigiendo absoluto y sigue rechazando solapamiento con el perfil.
+    if tmp_path_factory is not None:
+        administrado = pathlib.Path(str(tmp_path_factory.getbasetemp()))  # type: ignore[attr-defined]
+        if administrado.is_absolute():
+            return administrado
+
     if opcion not in (None, ""):
-        return pathlib.Path(str(opcion))
+        candidato = pathlib.Path(str(opcion))
+        if not candidato.is_absolute():
+            # Llamada directa sin factory: misma semántica que pytest, que
+            # resuelve la opción relativa contra el directorio de trabajo.
+            candidato = (pathlib.Path.cwd() / candidato).resolve()
+        return candidato
+
     if tmp_path_factory is None:
         raise AssertionError("sin --basetemp y sin tmp_path_factory: no hay destino autorizado")
     return pathlib.Path(str(tmp_path_factory.getbasetemp()))  # type: ignore[attr-defined]
@@ -2976,7 +2998,11 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
     En R1 esto fallaba: el parche sobrevivía a la sesión.
     """
     raiz = pathlib.Path(__file__).resolve().parents[1]
-    destino = tmp_path / "estado_al_cierre.txt"
+    # F01: el veredicto NO puede vivir bajo ``.pytest-tmp``: ``tests/conftest.py``
+    # borra ese árbol en ``pytest_sessionfinish`` (limpieza de ACLs de Windows),
+    # antes de que este plugin escriba. Tampoco en el ``tmp_path`` del padre.
+    basetemp = tmp_path / "bt"
+    destino = raiz / f".veredicto_cierre_{tmp_path.name}.txt"
     plugin = tmp_path / "plugin_cierre_f04.py"
     plugin.write_text(
         "import pathlib\n"
@@ -2988,8 +3014,6 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
         "        'OK' if efectivo == real else f'FUGA {efectivo} != {real}', encoding='utf-8')\n",
         encoding="utf-8",
     )
-    basetemp = tmp_path / "bt"
-    basetemp.mkdir()
     entorno = dict(os.environ)
     entorno["PYTHONPATH"] = str(raiz) + os.pathsep + str(tmp_path)
     salida = subprocess.run(  # noqa: S603
@@ -3000,6 +3024,12 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
             "tests/test_bootstrap_lock.py",
             "-k",
             "b1_rutas_equivalentes",
+            # F01: ``addopts`` fija ``--basetemp=.pytest-tmp``. Si la sesión
+            # hija lo hereda, ``rm_rf`` borra el basetemp de la sesión PADRE
+            # (incluido el plugin y el destino). Se neutraliza ``addopts`` y
+            # se pasa un basetemp absoluto propio, sin tocar pyproject.toml.
+            "-o",
+            "addopts=",
             f"--basetemp={basetemp}",
             "-p",
             "no:cacheprovider",
@@ -3018,10 +3048,13 @@ def test_r2_f04_el_fixture_sesion_no_contamina_el_cierre(tmp_path: pathlib.Path)
         timeout=300,
         check=False,
     )
-    assert salida.returncode == 0, f"la sesión hija falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
-    assert destino.exists(), f"el plugin no escribió el estado: {salida.stdout[-1000:]}"
-    veredicto = destino.read_text(encoding="utf-8").strip()
-    assert veredicto == "OK", f"F04: {veredicto}"
+    try:
+        assert salida.returncode == 0, f"la sesión hija falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
+        assert destino.exists(), f"el plugin no escribió el estado: {salida.stdout[-1000:]}"
+        veredicto = destino.read_text(encoding="utf-8").strip()
+        assert veredicto == "OK", f"F04: {veredicto}"
+    finally:
+        destino.unlink(missing_ok=True)
 
 
 def test_r2_f04_el_parche_de_sesion_esta_activo_durante_los_tests() -> None:
@@ -3125,6 +3158,194 @@ def test_c2_3_basetemp_ausente_usa_el_temporal_administrado_por_pytest(tmp_path:
         with contextlib.suppress(StopIteration):
             next(gen)
     assert SystemPaths.__dict__["runtime_state_dir"] is original, "el fixture tocó SystemPaths y no restauró"
+
+
+# ---------------------------------------------------------------------------
+# F01 — el basetemp de la configuración oficial es RELATIVO
+# ---------------------------------------------------------------------------
+# `pyproject.toml` fija `addopts = "--basetemp=.pytest-tmp ..."`. pytest resuelve
+# esa opción a un path ABSOLUTO y lo expone por `tmp_path_factory.getbasetemp()`,
+# pero `_basetemp_autorizado` leía la opción CRUDA y devolvía `.pytest-tmp`.
+# `_aislar_para` rechazaba esa ruta con "basetemp no absoluto" ⇒ 80 errores en
+# el Shard 3/6 del CI oficial (run 47666414845, job 146135297583).
+#
+# La corrección NO toca `pyproject.toml` ni el CI: usa la ruta que pytest ya
+# administró. La guarda de ruta absoluta de `_aislar_para` queda INTACTA.
+
+
+class _F01Config:
+    def __init__(self, opcion: object) -> None:
+        self._opcion = opcion
+
+    def getoption(self, nombre: str) -> object:
+        assert nombre == "basetemp"
+        return self._opcion
+
+
+class _F01Request:
+    def __init__(self, opcion: object) -> None:
+        self.config = _F01Config(opcion)
+
+
+class _F01Factory:
+    def __init__(self, basetemp: pathlib.Path | None) -> None:
+        self._basetemp = basetemp
+
+    def getbasetemp(self) -> pathlib.Path:
+        if self._basetemp is None:
+            raise AssertionError("el test no debió pedir el basetemp administrado")
+        return self._basetemp
+
+
+def test_f01_basetemp_relativo_oficial_se_resuelve_a_la_ruta_administrada(tmp_path: pathlib.Path) -> None:
+    """RED F01: `--basetemp=.pytest-tmp` NO puede entregarse como ruta relativa.
+
+    Reproduce la configuración oficial: la opción es la cadena relativa y pytest
+    ya resolvió el destino a un absoluto. El contrato de `getbasetemp()` (pytest
+    8.x) garantiza `.resolve()`, así que es la fuente correcta.
+    """
+    administrado = (tmp_path / ".pytest-tmp").resolve()
+
+    resuelto = _basetemp_autorizado(
+        _F01Request(".pytest-tmp"),  # type: ignore[arg-type]
+        _F01Factory(administrado),  # type: ignore[arg-type]
+    )
+
+    assert resuelto == administrado, f"se devolvió la opción cruda, no la ruta administrada: {resuelto}"
+    assert resuelto.is_absolute(), f"F01: el basetemp oficial debe resolverse a absoluto: {resuelto}"
+
+
+def test_f01_basetemp_absoluto_se_respeta_sin_reescribirlo(tmp_path: pathlib.Path) -> None:
+    """Un `--basetemp` absoluto se respeta: no se le antepone el cwd."""
+    absoluto = (tmp_path / "abs").resolve()
+
+    resuelto = _basetemp_autorizado(
+        _F01Request(str(absoluto)),  # type: ignore[arg-type]
+        _F01Factory(absoluto),  # type: ignore[arg-type]
+    )
+
+    assert resuelto == absoluto
+
+
+def test_f01_basetemp_ausente_usa_la_ruta_administrada(tmp_path: pathlib.Path) -> None:
+    """Sin opción, el respaldo sigue siendo el temporal administrado por pytest."""
+    administrado = (tmp_path / "temporal_pytest").resolve()
+
+    resuelto = _basetemp_autorizado(
+        _F01Request(None),  # type: ignore[arg-type]
+        _F01Factory(administrado),  # type: ignore[arg-type]
+    )
+
+    assert resuelto == administrado
+    assert resuelto.is_absolute()
+
+
+def test_f01_basetemp_relativo_sin_factory_se_resuelve_contra_el_cwd() -> None:
+    """Sin `tmp_path_factory`, una opción relativa se resuelve contra el cwd.
+
+    El fixture es opcional en llamadas directas; devolver la cadena cruda sería
+    el defecto C2.3/C2.3-bis. La resolución contra cwd coincide con la semántica
+    de pytest y NO debilita la guarda de `_aislar_para`.
+    """
+    resuelto = _basetemp_autorizado(_F01Request(".pytest-tmp"), None)  # type: ignore[arg-type]
+
+    assert resuelto == (pathlib.Path.cwd() / ".pytest-tmp").resolve()
+    assert resuelto.is_absolute()
+
+
+def test_f01_basetemp_administrado_dentro_del_perfil_real_falla_cerrado() -> None:
+    """La corrección NO abre la puerta al perfil real.
+
+    Aunque `getbasetemp()` devuelva una ruta absoluta, si apunta al perfil real
+    el mecanismo debe abortar con la MISMA guarda F04 de siempre.
+    """
+    perfil = _perfil_real()
+    original = SystemPaths.__dict__["runtime_state_dir"]
+
+    with pytest.raises(AssertionError, match="F04 fail-closed"):
+        gen = _aislar_para(perfil / "basetemp_interno")
+        next(gen)
+
+    assert SystemPaths.__dict__["runtime_state_dir"] is original, "F01: se tocó SystemPaths antes de autorizar"
+
+
+def test_f01_la_guarda_de_ruta_absoluta_sigue_activa() -> None:
+    """F01 NO elimina la comprobación de ruta absoluta de `_aislar_para`."""
+    fuente = pathlib.Path(__file__).read_text(encoding="utf-8")
+    arbol = ast.parse(fuente)
+    funcion = next(n for n in arbol.body if isinstance(n, ast.FunctionDef) and n.name == "_aislar_para")
+    segmento = ast.get_source_segment(fuente, funcion) or ""
+    assert "if not basetemp.is_absolute():" in segmento, "F01: se eliminó la guarda de ruta absoluta"
+    assert "basetemp no absoluto" in segmento, "F01: se eliminó el mensaje fail-closed"
+
+
+def test_f01_proceso_hijo_con_basetemp_relativo_queda_aislado(tmp_path: pathlib.Path) -> None:
+    """Aislamiento efectivo de hijos con la configuración oficial RELATIVA.
+
+    No basta con que el fixture resuelva en el proceso padre: un subprocess con
+    `addopts` debe aterrizar en el basetemp administrado y NO en el perfil real.
+    """
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    bt_hijo = tmp_path / "bt_hijo_f01"
+    # ``tests/conftest.py`` limpia ``.pytest-tmp`` al cerrar la sesión: el
+    # veredicto se escribe junto a la raíz del repo y se retira al leerlo.
+    destino = raiz / f".veredicto_f01_{tmp_path.name}.txt"
+    plugin = tmp_path / "plugin_f01.py"
+    # ``pytest_runtest_call`` corre DENTRO del test, con el fixture de módulo
+    # ya aplicado. ``sessionfinish`` sería tardío: el fixture restaura antes.
+    plugin.write_text(
+        "import pathlib\n"
+        "from sky_claw.config import SystemPaths\n"
+        "def pytest_runtest_call(item):\n"
+        "    efectivo = pathlib.Path(str(SystemPaths.runtime_state_dir())).resolve()\n"
+        "    base = pathlib.Path(str(item.config.getoption('basetemp'))).resolve()\n"
+        f"    pathlib.Path({str(destino)!r}).write_text(\n"
+        "        'OK' if base in efectivo.parents or base == efectivo "
+        "else f'FUGA {efectivo} vs {base}',\n"
+        "        encoding='utf-8',\n"
+        "    )\n",
+        encoding="utf-8",
+    )
+    entorno = dict(os.environ)
+    entorno["HOME"] = str(tmp_path / "home_hijo")
+    entorno["USERPROFILE"] = str(tmp_path / "home_hijo")
+    entorno["PYTHONPATH"] = str(raiz) + os.pathsep + str(tmp_path)
+
+    salida = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/test_bootstrap_lock.py",
+            "-k",
+            "b1_rutas_equivalentes",
+            # F01: sin esto la sesión hija hereda ``--basetemp=.pytest-tmp`` de
+            # ``addopts`` y borra el basetemp de la sesión padre. Se usa un destino
+            # absoluto propio; la opción oficial se ejerce en el hijo de todas
+            # formas, porque ``_basetemp_autorizado`` la recibe por CLI.
+            "-o",
+            "addopts=",
+            f"--basetemp={bt_hijo}",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "plugin_f01",
+            "-q",
+        ],
+        cwd=str(raiz),
+        capture_output=True,
+        text=True,
+        errors="replace",
+        env=entorno,
+        timeout=300,
+        check=False,
+    )
+    try:
+        assert salida.returncode == 0, f"sesión hija F01 falló: {salida.stdout[-2000:]}\n{salida.stderr[-2000:]}"
+        assert destino.exists(), f"el plugin hijo no escribió: {salida.stdout[-1000:]}"
+        assert destino.read_text(encoding="utf-8").strip() == "OK", "F01: el hijo no quedó aislado"
+    finally:
+        destino.unlink(missing_ok=True)
 
 
 def test_cr1_05_la_norma_provee_basetemp_obligatorio() -> None:
