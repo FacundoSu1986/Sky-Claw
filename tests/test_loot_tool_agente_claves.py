@@ -113,6 +113,7 @@ def test_claves_del_servicio_congeladas_por_igualdad_literal() -> None:
         "loot_log",
         "verification",
         "masterlist",
+        "masterlist_telemetria",
     )
 
 
@@ -168,6 +169,23 @@ async def test_run_loot_sort_reenvia_masterlist_cuando_el_servicio_lo_emite() ->
             "acciones": {"prelude": "vigente", "masterlist": "copia_anterior"},
             "avisos": ["Sin red: se reutilizó copia previa."],
         },
+        "masterlist_telemetria": {
+            "plugins_analizados": 2,
+            "sucios": [
+                {
+                    "plugin": "Update.esm",
+                    "crc": "0x12345678",
+                    "itm": 92,
+                    "udr": 3,
+                    "nav": 0,
+                    "util": "SSEEdit 4.0.4",
+                }
+            ],
+            "bash_tags": [{"plugin": "Update.esm", "tags": ["Delev"]}],
+            "tags_condicionales_omitidos": 1,
+            "sin_verificar_crc": 0,
+            "avisos": [],
+        },
     }
 
     fake_service = MagicMock()
@@ -189,6 +207,8 @@ async def test_run_loot_sort_reenvia_masterlist_cuando_el_servicio_lo_emite() ->
         "acciones": {"prelude": "vigente", "masterlist": "copia_anterior"},
         "avisos": ["Sin red: se reutilizó copia previa."],
     }
+    assert payload["masterlist_telemetria"]["sucios"][0]["plugin"] == "Update.esm"
+    assert payload["masterlist_telemetria"]["bash_tags"] == [{"plugin": "Update.esm", "tags": ["Delev"]}]
 
 
 async def test_run_loot_sort_no_fabrica_masterlist_cuando_el_servicio_no_lo_emite() -> None:

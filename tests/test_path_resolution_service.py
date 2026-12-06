@@ -2304,7 +2304,7 @@ class TestAnclaSemanticaDeRaicesMo2:
         "sky_claw/app/orchestrator/dispatcher_dependencies.py": 1,
         "sky_claw/app/orchestrator/preview/chain_preview_service.py": 1,
         "sky_claw/local/tools/dyndolod_service.py": 1,
-        "sky_claw/local/tools/loot_service.py": 2,
+        "sky_claw/local/tools/loot_service.py": 3,
         "sky_claw/local/tools/pandora_service.py": 1,
         "sky_claw/local/tools/synthesis_service.py": 3,
         "sky_claw/local/tools/wrye_bash_service.py": 4,
@@ -2336,7 +2336,7 @@ class TestAnclaSemanticaDeRaicesMo2:
     _MODS_BEST_EFFORT: dict[str, int] = {
         "sky_claw/app/orchestrator/preview/chain_preview_service.py": 1,
         "sky_claw/local/tools/dyndolod_service.py": 1,
-        "sky_claw/local/tools/loot_service.py": 1,
+        "sky_claw/local/tools/loot_service.py": 2,
         "sky_claw/local/tools/pandora_service.py": 1,
         # #841: los tres usos alimentan sensores read-only (sensor VFS, gate de
         # visibilidad y cota de fan-in). No son destinos de escritura; si el
