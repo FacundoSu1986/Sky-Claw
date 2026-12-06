@@ -317,10 +317,11 @@ class TestMO2CloseGameAsync:
         """M-8: close_game() mata el árbol del PID lanzado y NO procesos homónimos ajenos."""
         mo2_root, validator = tmp_mo2_env
         controller = MO2Controller(mo2_root, validator)
-        controller._launched_procs = {42: None}  # PID del ModOrganizer.exe lanzado
+        controller._launched_procs = {42: 1234.5}  # PID e identidad del ModOrganizer.exe lanzado
 
         root = MagicMock()
         root.pid = 42
+        root.create_time = MagicMock(return_value=1234.5)
         root.name = MagicMock(return_value="ModOrganizer.exe")
         root.kill = MagicMock()
         root.children = MagicMock(return_value=[])

@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from sky_claw.local.ai.patch_advisor_llm import LLMCallable
     from sky_claw.local.assets import AssetConflictReport
     from sky_claw.local.mo2.brokered_synthesis import VfsBrokerProtocol
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
     from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
     from sky_claw.local.tools.grass_cache_service import GrassRuntimeDeps
     from sky_claw.local.tools.loot_service import LootRunnerProtocol
@@ -174,6 +175,7 @@ def build_orchestration_composition(
     # alimenta desde la config (``AppContext``) es PR-4.
     synthesis_backend: str = "standalone",
     synthesis_vfs_broker: VfsBrokerProtocol | None = None,
+    grass_vfs_broker: VfsExecutionBroker | None = None,
     synthesis_instance_id: str | None = None,
     synthesis_preparador_fase1: PreparadorFase1Protocol | None = None,
 ) -> OrchestrationComposition:
@@ -326,6 +328,7 @@ def build_orchestration_composition(
         event_bus=event_bus,
         xedit_runner_provider=xedit_service.ensure_xedit_runner,
         runtime_deps_provider=grass_runtime_deps_provider,
+        vfs_broker=grass_vfs_broker,
     )
 
     # Etapa 6 ASISTIDA (ADR 0016). El servicio prepara y verifica sin mutar el parche ni

@@ -84,12 +84,7 @@ async def run_loot_sort(
 
     Args are pre-validated by AsyncToolRegistry.execute() via ProfileParams.
 
-    Audit #190: LOOT ``--sort`` mutates the shared load order. When the
-    distributed lock is wired (production via ``app_context``), delegate to
-    :class:`LootSortingService` so this live agent path serializes on the same
-    ``load-order`` lock as the GUI orchestrator / dry-run preview — the
-    cross-process lock only protects if every mutator participates. Without a
-    lock manager (legacy callers / tests) the sort runs directly.
+    El sort del agente usa la misma admisión durable que la GUI y necesita snapshots.
 
     PR #171 follow-up (same Codex P1 vector as pandora/bodyslide): ``loot_exe``
     is config-controlled (local_cfg / CLI args), so the lazily built runner
@@ -116,91 +111,62 @@ async def run_loot_sort(
     if loot_runner is None:
         return json.dumps({"error": "LOOT runner is not configured"})
 
-    if lock_manager is not None and snapshot_manager is not None:
-        from sky_claw.local.tools.loot_service import LootSortingService
+    if snapshot_manager is None:
+        return json.dumps({"success": False, "message": "LOOT requiere un gestor de snapshots configurado"})
 
-        service = LootSortingService(
-            lock_manager=lock_manager,
-            snapshot_manager=snapshot_manager,
-            loot_runner=loot_runner,
-            # Sin path_resolver en este path: loot_exe + mo2.root alimentan el
-            # preflight perezoso — sin esto el guard era un no-op en el camino
-            # del agente (review Codex PR #240 P1).
-            loot_exe=loot_exe,
-            mo2_root=getattr(mo2, "root", None),
-            # T-26 (follow-up de #243): la caja negra de vuelo también en el
-            # path del agente. None = comportamiento previo intacto.
-            journal=journal,
-            # PR-B: paridad con la GUI — el masterlist sale por el gateway del agente.
-            masterlist_fetcher=masterlist_fetcher,
-        )
-        # update_masterlist=False preserves the agent tool's prior no-network
-        # behavior (ProfileParams has no masterlist flag).
-        # LootSortingService converts lock contention / LOOTNotFound / timeout to
-        # dicts; catch anything else (e.g. OSError on an unexecutable binary) so
-        # the tool keeps its "always return JSON" contract (the lock is still
-        # released by SnapshotTransactionLock.__aexit__ before the exception).
-        try:
-            res = await service.sort_load_order(LootExecutionParams(profile_name=profile, update_masterlist=False))
-        except Exception as exc:
-            return json.dumps({"error": str(exc)})
-        out: dict[str, Any] = {
-            "profile": profile,
-            "success": res.get("success", False),
-            # Contrato success/message (AGENTS.md): el canónico del servicio,
-            # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
-            "message": res.get("message", ""),
-            "return_code": res.get("return_code", -1),
-            "sorted_plugins": res.get("sorted_plugins", []),
-            "warnings": res.get("warnings", []),
-            "errors": res.get("errors", []),
-        }
-        # PR-2: el veredicto verificado cruza también esta superficie (hermana de
-        # la GUI, que reenvía el dict del servicio tal cual). Sin esto el agente
-        # LLM no distinguiría CHANGED de NO_CHANGE ni vería la razón tipada de un
-        # FAIL. Ancla: tests/test_loot_verified_outcome.py.
-        # M2/A1/A4/C1/H-03: también la evidencia de recuperación (rolled_back,
-        # rollback_vetoed, snapshots), el log de LOOT, la verificación física y
-        # el informe de masterlist.
-        # Anclas: tests/test_loot_integridad_de_activos.py y
-        # tests/test_loot_tool_agente_claves.py.
-        for clave in _CLAVES_DEL_SERVICIO:
-            if clave in res:
-                out[clave] = res[clave]
-        if not out["success"] and res.get("logs"):
-            out["error"] = res["logs"]
-        return json.dumps(out)
+    from sky_claw.local.tools.loot_service import LootSortingService
 
-    # Rama sin lock (legacy/tests; producción siempre cablea lock+snapshot y va por
-    # el servicio de arriba). Rebindear el runner al perfil pedido ANTES de ordenar:
-    # un `BrokeredLootRunner` viene atado al perfil con el que se construyó, así que
-    # sin esto se ordenaba ese y el payload informaba el pedido — el resultado decía
-    # un perfil sobre el que no actuó (review CodeRabbit #460). `for_profile`
-    # devuelve `self` cuando coinciden, así que el caso normal no paga nada.
-    # La detección sale del alias público de `loot_service`, que es su fuente única:
-    # duplicarla acá reabriría el desfasaje que ese helper existe para cerrar.
-    # El rebind va DENTRO del try: `for_profile` construye un runner nuevo cuyo
-    # `__init__` resuelve tres paths (`.resolve()` puede lanzar OSError), así que
-    # dejarlo afuera rompía el contrato "siempre JSON" de esta tool justo en el
-    # código que este PR agregó (review Qodo #460).
+    service = LootSortingService(
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        loot_runner=loot_runner,
+        # Sin path_resolver en este path: loot_exe + mo2.root alimentan el
+        # preflight perezoso — sin esto el guard era un no-op en el camino
+        # del agente (review Codex PR #240 P1).
+        loot_exe=loot_exe,
+        mo2_root=getattr(mo2, "root", None),
+        # T-26 (follow-up de #243): la caja negra de vuelo también en el
+        # path del agente. None = comportamiento previo intacto.
+        journal=journal,
+        # PR-B: paridad con la GUI — el masterlist sale por el gateway del agente.
+        masterlist_fetcher=masterlist_fetcher,
+    )
+    # update_masterlist=False preserves the agent tool's prior no-network
+    # behavior (ProfileParams has no masterlist flag).
+    # LootSortingService converts lock contention / LOOTNotFound / timeout to
+    # dicts; catch anything else (e.g. OSError on an unexecutable binary) so
+    # the tool keeps its "always return JSON" contract (the lock is still
+    # released by SnapshotTransactionLock.__aexit__ before the exception).
     try:
-        from sky_claw.local.tools.loot_service import es_runner_por_perfil
-
-        if es_runner_por_perfil(loot_runner):
-            loot_runner = loot_runner.for_profile(profile)
-        result = await loot_runner.sort()
+        res = await service.sort_load_order(LootExecutionParams(profile_name=profile, update_masterlist=False))
     except Exception as exc:
         return json.dumps({"error": str(exc)})
-    return json.dumps(
-        {
-            "profile": profile,
-            "success": result.success,
-            "return_code": result.return_code,
-            "sorted_plugins": result.sorted_plugins,
-            "warnings": result.warnings,
-            "errors": result.errors,
-        }
-    )
+    out: dict[str, Any] = {
+        "profile": profile,
+        "success": res.get("success", False),
+        # Contrato success/message (AGENTS.md): el canónico del servicio,
+        # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
+        "message": res.get("message", ""),
+        "return_code": res.get("return_code", -1),
+        "sorted_plugins": res.get("sorted_plugins", []),
+        "warnings": res.get("warnings", []),
+        "errors": res.get("errors", []),
+    }
+    # PR-2: el veredicto verificado cruza también esta superficie (hermana de
+    # la GUI, que reenvía el dict del servicio tal cual). Sin esto el agente
+    # LLM no distinguiría CHANGED de NO_CHANGE ni vería la razón tipada de un
+    # FAIL. Ancla: tests/test_loot_verified_outcome.py.
+    # M2/A1/A4/C1/H-03: también la evidencia de recuperación (rolled_back,
+    # rollback_vetoed, snapshots), el log de LOOT, la verificación física y
+    # el informe de masterlist.
+    # Anclas: tests/test_loot_integridad_de_activos.py y
+    # tests/test_loot_tool_agente_claves.py.
+    for clave in _CLAVES_DEL_SERVICIO:
+        if clave in res:
+            out[clave] = res[clave]
+    if not out["success"] and res.get("logs"):
+        out["error"] = res["logs"]
+    return json.dumps(out)
 
 
 async def run_xedit_script(xedit_runner: Any, script_name: str, plugins: list[str]) -> str:

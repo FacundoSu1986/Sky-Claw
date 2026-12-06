@@ -419,6 +419,7 @@ def test_los_metodos_que_leen_el_modlist_estan_enumerados() -> None:
     assert leen_el_modlist == {
         "read_modlist",
         "add_mod_to_modlist",
+        "preparar_modlist_brokered",
         "remove_mod_from_modlist",
         "toggle_mod_in_modlist",
     }

@@ -366,6 +366,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # P0 CS: activa los mods recién instalados en el perfil de sesión.
         "sky_claw/app/gui/controllers/ritual_runner.py",
         "sky_claw/app/agent/tools/external_tools.py",
+        # NGIO brokered: prepara modlist.txt del clon antes de lanzar vía VFS Broker.
+        "sky_claw/local/tools/grass_cache_service.py",
     },
     # Family C: Non-Priority I/O (operaciones sobre modlist.txt sin interpretar jerarquía/orden)
     "FAMILY_C_NON_PRIORITY_IO": {
@@ -433,6 +435,7 @@ MODLIST_MUTADORES = frozenset(
     {
         "add_mod_to_modlist",
         "add_mod_to_modlist_highest_priority",
+        "preparar_modlist_brokered",
         "remove_mod_from_modlist",
         "toggle_mod_in_modlist",
     }

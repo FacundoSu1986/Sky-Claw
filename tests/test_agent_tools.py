@@ -236,10 +236,22 @@ class TestDetectConflicts:
 
 class TestRunLootSort:
     @pytest.mark.asyncio
-    async def test_run_loot_sort_missing_exe(self, tool_registry: AsyncToolRegistry) -> None:
+    async def test_run_loot_sort_missing_exe(self, tool_registry: AsyncToolRegistry, tmp_path: pathlib.Path) -> None:
+        # B4: sin gestor de snapshots configurado el sort falla cerrado.
+        sin_snapshots = json.loads(await tool_registry.execute("run_loot_sort", {"profile": "Default"}))
+        assert sin_snapshots["success"] is False
+        assert "snapshots" in sin_snapshots["message"].lower()
+
+        # Con gestor de snapshots y LOOT.exe ausente, reporta precondición fallida.
+        from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+
+        snapshots = FileSnapshotManager(snapshot_dir=tmp_path / "snapshots")
+        await snapshots.initialize()
+        tool_registry._snapshot_manager = snapshots
         result = json.loads(await tool_registry.execute("run_loot_sort", {"profile": "Default"}))
-        assert "error" in result
-        assert "not configured" in result["error"] or "not found" in result["error"]
+        assert result["success"] is False
+        mensaje = (result.get("error") or result.get("message") or "").lower()
+        assert "not configured" in mensaje or "not found" in mensaje or "no encontrado" in mensaje or "loot" in mensaje
 
 
 # ------------------------------------------------------------------

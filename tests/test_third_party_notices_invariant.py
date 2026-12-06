@@ -654,7 +654,7 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
         "js:codemirror": ("6.0.2", "MIT"),
         "js:mermaid": (
             "11.15.0",
-            "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense AND (Apache-2.0 OR MPL-2.0)",
+            "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense",
         ),
     }
     for vid, (ver_esperada, lic_esperada) in esperados_verificados.items():
@@ -688,9 +688,11 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
         assert marca in docs_cm, f"Falta documento verbatim de CodeMirror ({marca}) en {docs_cm}"
     assert len(vendorizados["js:codemirror"]["license_documents"]) >= 14
 
-    # Mermaid 11.15.0 (PKG-02B) cubre el 100% de sus 83 paquetes runtime (58 textos deduplicados) + B-LIC02-03
-    assert vendorizados["js:mermaid"]["source_obligation"] == "NO_IF_APACHE_2_0_ELECTED"
+    # Mermaid 11.15.0 (PKG-02B) y dompurify@3.4.0: elección Apache-2.0 registrada por el propietario (PR-LIC-05)
+    assert vendorizados["js:mermaid"]["source_obligation"] == "NONE"
     assert len(vendorizados["js:mermaid"]["license_documents"]) >= 58
+    assert vendorizados["js:dompurify"]["license_concluded"] == "Apache-2.0"
+    assert vendorizados["js:dompurify"]["source_obligation"] == "NONE"
 
     # Plotly.js 3.1.1 (PKG-02C): excluido de SkyClawApp.exe en ambos perfiles (base y native-parallax);
     # no debe figurar en verified_not_redistributed_pypi (lista exclusiva de PyPI) y conserva textos históricos.

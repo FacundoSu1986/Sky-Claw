@@ -30,7 +30,8 @@ import pathlib
 from typing import TYPE_CHECKING
 
 from sky_claw.app.core.event_bus import CoreEventBus, Event
-from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.orchestrator.preview.manifest import (
     LoadOrderDiff,
@@ -41,7 +42,6 @@ from sky_claw.app.orchestrator.preview.manifest import (
 from sky_claw.local.tools.dyndolod_runner import ReadinessMode
 from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
 from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
-from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
 from sky_claw.local.tools.xedit_service import XEditPipelineService
 from sky_claw.local.xedit.patch_advisor import recommend
 
@@ -59,12 +59,6 @@ logger = logging.getLogger("SkyClaw.ChainPreviewService")
 
 #: Topic the Operations Hub WebSocket fan-out forwards to the browser.
 PREVIEW_TOPIC = "ops.hitl.preview"
-
-#: Resource id for the chain-wide transaction lock. Shared with the real LOOT
-#: sort (LootSortingService) so a dry-run preview and a real sort serialize on
-#: the load order instead of racing — the preview's force-rollback can no longer
-#: clobber a concurrent real sort (audit #190).
-_RESOURCE_ID = LOAD_ORDER_RESOURCE_ID
 
 
 def _summarize_approaches(recs: Sequence[PatchRecommendation]) -> str:
@@ -108,7 +102,6 @@ class ChainPreviewService:
         stage9_coordination: Stage9Coordination | None = None,
         workspace: WorkspaceResuelto | None = None,
     ) -> None:
-        self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._path_validator = path_validator
         self._event_bus = event_bus
@@ -199,15 +192,17 @@ class ChainPreviewService:
 
         # One transaction over the whole chain.  force_rollback=True reverts the
         # load-order file on a CLEAN exit too — that is the dry-run guarantee.
-        async with SnapshotTransactionLock(
-            lock_manager=self._lock_manager,
-            snapshot_manager=self._snapshot_manager,
-            resource_id=_RESOURCE_ID,
-            agent_id=self.AGENT_ID,
-            target_files=[safe_load_order],
-            force_rollback=True,
-            metadata={"workflow_id": workflow_id, "preview": True},
+        async with (
+            LoadOrderCoordination() as coordinacion,
+            coordinacion.transaccion(
+                snapshot_manager=self._snapshot_manager,
+                agent_id=self.AGENT_ID,
+                target_files=[safe_load_order],
+                force_rollback=True,
+                metadata={"workflow_id": workflow_id, "preview": True},
+            ) as tx,
         ):
+            tx.acreditar_cierre()
             loot_stage = await self._preview_loot(safe_load_order)
             sorted_order = loot_stage.load_order_diff.after if loot_stage.load_order_diff else []
 

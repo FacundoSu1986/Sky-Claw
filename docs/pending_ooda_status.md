@@ -11,6 +11,16 @@
 > `origin/main` `53083c0`; los cambios posteriores de esta rama no se afirman
 > integrados en `origin/main`.
 >
+> **Re-baseline parcial 2026-12-05 (`PR-LIC-05` sobre `main` `692b257e`):** cubre exclusivamente
+> la limpieza de assets GUI y el registro de decisiones del propietario para desbloquear el gate
+> SBOM — imagen hero renombrada a `dragon_hero_bg.jpg` (`OWNER_DECLARED_AI_ORIGIN`),
+> retiro de `parchment.png` y reemplazo de `stone_bg.png` por fondo CSS, elección `Apache-2.0` en
+> `js:dompurify`/`js:mermaid`, atribución `SPDX-License-Identifier: GPL-3.0-only` en
+> `auto_parallax_regla.py` (`GPL3_ONLY_ATTRIBUTED`) y cierre del bloqueante del bridge MO2 en
+> `scripts/reconciliar_sbom.py`. No modifica `LICENSE`, `pyproject.toml` (eso es `PR-LIC-06`) ni
+> `.github/workflows/release.yml` (eso es `PR-LIC-07`); mantiene activos `GPL_MIGRATION_HOLD` y
+> `RELEASE_PUBLICATION_HOLD`. **No** es una reverificación integral del resto de la tabla.
+>
 > **Re-baseline parcial 2026-08-16 sobre `main` `f8e8a4f`:** cubre las filas de la
 > etapa 9 de DynDOLOD y nada más —
 > «Clasificación del log de la etapa 9», «Candidato de salida de TexGen», la

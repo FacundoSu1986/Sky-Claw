@@ -21,8 +21,8 @@ VFS_MANIFEST_PROTOCOL_VERSION = 2
 # Identificadores de herramienta cerrados. Añadir otro exige un handler
 # específico, una familia de ejecutable y pruebas adversariales: el broker no
 # es una puerta para ejecutar procesos arbitrarios.
-ALLOWED_VFS_TOOL_IDS = frozenset({"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide"})
-ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod"})
+ALLOWED_VFS_TOOL_IDS = frozenset({"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio"})
+ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod", "ngio"})
 VFS_TOOL_EXECUTABLE_NAMES = {
     "texgen": "texgenx64.exe",
     "dyndolod": "dyndolodx64.exe",
@@ -98,6 +98,22 @@ def _mapping(value: object, *, field: str) -> dict[str, JsonValue]:
     return parsed
 
 
+def _validate_expected_plugins(expected_plugins: object) -> None:
+    if expected_plugins is None:
+        return
+    if not isinstance(expected_plugins, list):
+        raise VfsProtocolError("payload.expected_plugins debe ser una lista de nombres de plugin")
+    seen_plugins: set[str] = set()
+    for raw_plugin in expected_plugins:
+        plugin = _safe_component(raw_plugin, field="expected_plugins[]")
+        if not plugin.lower().endswith((".esp", ".esm", ".esl")):
+            raise VfsProtocolError(f"payload.expected_plugins contiene un nombre no-plugin: {plugin!r}")
+        key = plugin.lower()
+        if key in seen_plugins:
+            raise VfsProtocolError(f"payload.expected_plugins repite el plugin {plugin!r}")
+        seen_plugins.add(key)
+
+
 def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) -> None:
     """Valida la forma común, cerrada y sin shell de un tool GUI brokered.
 
@@ -106,6 +122,24 @@ def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) 
     evita que un payload mal formado cruce el IPC y, sobre todo, congela que los
     handlers de sesión exigen ``executable``, ``argv`` y ``cwd`` y sólo admiten ``expected_plugins`` como evidencia opcional de load order.
     """
+    if tool_id == "ngio":
+        if not payload:
+            return
+        required_ngio = {"run_id", "mode", "flag_sha256"}
+        allowed_ngio = required_ngio | {"expected_plugins"}
+        run_id = payload.get("run_id")
+        if (
+            not required_ngio.issubset(payload)
+            or set(payload) - allowed_ngio
+            or not isinstance(run_id, str)
+            or len(run_id) != 32
+            or any(c not in "0123456789abcdef" for c in run_id)
+            or payload.get("mode") not in ("new", "resume", "rebuild")
+        ):
+            raise VfsProtocolError("payload de ngio debe identificar un precache autorizado")
+        _require_fingerprint(payload.get("flag_sha256"))
+        _validate_expected_plugins(payload.get("expected_plugins"))
+        return
     if tool_id not in ALLOWED_VFS_SESSION_TOOL_IDS:
         return
     expected_name = VFS_TOOL_EXECUTABLE_NAMES[tool_id]
@@ -131,19 +165,7 @@ def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) 
         raise VfsProtocolError("payload.cwd debe ser un string no vacío")
     if not pathlib.Path(cwd).is_absolute():
         raise VfsProtocolError("payload.cwd debe ser una ruta absoluta")
-    expected_plugins = payload.get("expected_plugins")
-    if expected_plugins is not None:
-        if not isinstance(expected_plugins, list):
-            raise VfsProtocolError("payload.expected_plugins debe ser una lista de nombres de plugin")
-        seen_plugins: set[str] = set()
-        for raw_plugin in expected_plugins:
-            plugin = _safe_component(raw_plugin, field="expected_plugins[]")
-            if not plugin.lower().endswith((".esp", ".esm", ".esl")):
-                raise VfsProtocolError(f"payload.expected_plugins contiene un nombre no-plugin: {plugin!r}")
-            key = plugin.lower()
-            if key in seen_plugins:
-                raise VfsProtocolError(f"payload.expected_plugins repite el plugin {plugin!r}")
-            seen_plugins.add(key)
+    _validate_expected_plugins(payload.get("expected_plugins"))
 
 
 def _absolute_paths(value: object, *, field: str) -> tuple[pathlib.Path, ...]:
@@ -239,6 +261,9 @@ class VfsJob:
             raise VfsProtocolError("timeout_seconds debe estar entre 0 y 86400")
         parsed_payload = _mapping(payload, field="payload")
         _validate_session_tool_payload(tool, parsed_payload)
+        targets = _absolute_paths(mutation_targets, field="mutation_targets")
+        if tool == "ngio" and targets:
+            raise VfsProtocolError("la sesión de arranque NGIO no admite mutation_targets")
         return cls(
             protocol_version=version,
             job_id=job,
@@ -248,7 +273,7 @@ class VfsJob:
             payload=parsed_payload,
             timeout_seconds=timeout,
             expected_fingerprint=_require_fingerprint(expected_fingerprint),
-            mutation_targets=_absolute_paths(mutation_targets, field="mutation_targets"),
+            mutation_targets=targets,
         )
 
     def to_dict(self) -> dict[str, JsonValue]:
@@ -389,19 +414,27 @@ class VfsToolStartedEvent:
 
     job_id: str
     tool_pid: int
+    create_time: float | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "job_id", _require_job_id(self.job_id))
         object.__setattr__(self, "tool_pid", _require_tool_pid(self.tool_pid))
+        if self.create_time is not None and (
+            type(self.create_time) not in (float, int) or not math.isfinite(self.create_time) or self.create_time <= 0
+        ):
+            raise VfsProtocolError("create_time del tool inválido")
 
     def to_dict(self) -> dict[str, JsonValue]:
-        return {
+        datos: dict[str, JsonValue] = {
             "protocol_version": VFS_PROTOCOL_VERSION,
             "type": "event",
             "event": VFS_SESSION_TOOL_STARTED,
             "job_id": self.job_id,
             "tool_pid": self.tool_pid,
         }
+        if self.create_time is not None:
+            datos["create_time"] = self.create_time
+        return datos
 
 
 @dataclass(frozen=True, slots=True)
@@ -451,12 +484,18 @@ def parse_worker_event(raw: object) -> VfsSessionEvent:
         if not isinstance(nombre, str) or nombre not in ALLOWED_VFS_SESSION_EVENTS:
             raise VfsProtocolError(f"evento de sesión no permitido: {nombre!r}")
         claves = _SESSION_EVENT_KEYS[nombre]
+        if nombre == VFS_SESSION_TOOL_STARTED and "create_time" in raw:
+            if raw["create_time"] is None:
+                raise VfsProtocolError("create_time del tool inválido")
+            claves = claves | {"create_time"}
         if set(raw) != claves:
             inesperadas = sorted(set(raw) - claves)
             faltantes = sorted(claves - set(raw))
             raise VfsProtocolError(f"campos inválidos en {nombre}: inesperados={inesperadas} faltantes={faltantes}")
         if nombre == VFS_SESSION_TOOL_STARTED:
-            return VfsToolStartedEvent(job_id=raw["job_id"], tool_pid=raw["tool_pid"])
+            return VfsToolStartedEvent(
+                job_id=raw["job_id"], tool_pid=raw["tool_pid"], create_time=raw.get("create_time")
+            )
         return VfsToolExitEvent(job_id=raw["job_id"], exit_code=raw["exit_code"])
     except VfsSessionEventError:
         raise
