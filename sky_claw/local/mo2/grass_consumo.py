@@ -59,10 +59,12 @@ class GrassCacheHelperSinCacheError(RuntimeError):
     tiene que reaccionar, porque su instalación fue lo que activó GCH (review #1109).
     """
 
-    def __init__(self, mensaje: str, *, nombre: str = "", ya_habilitado: bool = False) -> None:
+    def __init__(self, mensaje: str, *, nombre: str = "", ya_habilitado: bool = False, es_gch: bool = False) -> None:
         super().__init__(mensaje)
         self.nombre = nombre
         self.ya_habilitado = ya_habilitado
+        #: ``True`` solo si se CONFIRMÓ que la carpeta trae GCH (no si no se pudo inspeccionar).
+        self.es_gch = es_gch
 
 
 def mods_habilitados(lineas: Iterable[str]) -> dict[str, str]:
@@ -209,10 +211,12 @@ def exigir_registro_permitido(
             "pasto y sin ningún error: deshabilitalo en MO2 hasta que exista esa caché.",
             nombre=nombre,
             ya_habilitado=True,
+            es_gch=True,
         )
     raise GrassCacheHelperSinCacheError(
         f"No habilité '{nombre}' en el perfil '{perfil}': es Grass Cache Helper NG y todavía no "
         "hay una caché de pasto certificada. Sin caché (.cgid) Skyrim queda sin pasto y sin "
         "ningún error. Queda instalado e inactivo hasta que exista esa caché.",
         nombre=nombre,
+        es_gch=True,
     )

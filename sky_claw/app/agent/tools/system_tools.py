@@ -226,18 +226,19 @@ async def preview_mod_installer(fomod_installer: Any, archive_path: str) -> str:
     )
 
 
-def _respuesta_registro_fallido(result: Any, exc: BaseException, *, detalle: str = "") -> str:
+def _respuesta_registro_fallido(result: Any, exc: BaseException, *, motivo: str = "") -> str:
     """Fallo parcial: los archivos quedaron en mods/ pero el registro en modlist falló.
 
-    Se reporta como fallo conservando los campos estructurados para diagnóstico. ``detalle``
-    dice qué pasó con la entrada del perfil cuando no es «no se activó» (review #1109).
+    Se reporta como fallo conservando los campos estructurados para diagnóstico. ``motivo``
+    reemplaza el texto de la excepción cuando el handler actuó sobre la entrada del perfil, así
+    el mensaje describe el estado FINAL y no el del rechazo (review #1109).
     """
     error_modlist = sanitize_for_prompt(f"modlist: {exc}", max_length=256)
     return json.dumps(
         {
             "success": False,
             "message": sanitize_for_prompt(
-                f"El mod se instaló pero no se registró en modlist.txt: {exc}{detalle}",
+                f"El mod se instaló pero no se registró en modlist.txt: {motivo or exc}",
                 max_length=512,
             ),
             "mod_name": result.mod_name,
@@ -352,7 +353,9 @@ async def _instalar_con_contrato(
         except asyncio.CancelledError:
             raise
         except GrassCacheHelperSinCacheError as exc:
-            if not exc.ya_habilitado:
+            # Solo se actúa si se CONFIRMÓ que la carpeta trae GCH: una carpeta que no se pudo
+            # inspeccionar no se deshabilita a ciegas (se reporta el rechazo tal cual).
+            if not (exc.ya_habilitado and exc.es_gch):
                 return _respuesta_registro_fallido(result, exc)
             # La entrada ya estaba habilitada: ESTA instalación fue la que puso GCH en una
             # carpeta que MO2 monta, así que el rechazo solo no alcanza (GCH quedaría activo sin
@@ -367,17 +370,19 @@ async def _instalar_con_contrato(
                 return _respuesta_registro_fallido(
                     result,
                     exc,
-                    detalle=(
-                        f" ATENCIÓN: no pude deshabilitarlo ({exc_toggle}); GCH sigue ACTIVO sin caché: "
-                        "deshabilitalo en MO2."
+                    motivo=(
+                        f"'{result.mod_name}' ya estaba habilitado y esta instalación le puso Grass Cache "
+                        f"Helper NG. ATENCIÓN: no pude deshabilitarlo ({exc_toggle}); GCH sigue ACTIVO sin "
+                        "caché y Skyrim queda sin pasto: deshabilitalo en MO2."
                     ),
                 )
             return _respuesta_registro_fallido(
                 result,
                 exc,
-                detalle=(
-                    " La entrada ya estaba habilitada y esta instalación le puso GCH: la deshabilité "
-                    "para que Skyrim no quede sin pasto. Los archivos quedan en mods/."
+                motivo=(
+                    f"'{result.mod_name}' ya estaba habilitado y esta instalación le puso Grass Cache "
+                    "Helper NG, que sin caché de pasto deja Skyrim sin pasto: deshabilité la entrada para "
+                    "deshacer ese efecto. Los archivos quedan en mods/."
                 ),
             )
         except Exception as exc:

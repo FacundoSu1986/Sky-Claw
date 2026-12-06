@@ -340,9 +340,47 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     assert salida["success"] is False
     assert "pasto" in salida["message"]
     assert "deshabilité" in salida["message"]
+    # El mensaje describe el estado FINAL: no puede decir a la vez «sigue habilitado».
+    assert "sigue habilitado" not in salida["message"]
     assert "-GCH desde archivo" in _lineas(modlist)
     assert "+GCH desde archivo" not in _lineas(modlist)
     assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
+
+
+class _FomodQueInstalaIlegible:
+    def __init__(self, mo2: MO2Controller) -> None:
+        self._mo2 = mo2
+
+    async def install(self, *, archive_path: Any, mo2_mods_dir: pathlib.Path, selections: Any) -> InstallResult:
+        _mod_comun(self._mo2, "Mod Ilegible")
+        return InstallResult(mod_name="Mod Ilegible", files_copied=["SKSE/Plugins/OtroPlugin.dll"], installed=True)
+
+
+async def test_install_sobre_entrada_habilitada_con_carpeta_ilegible_no_la_deshabilita(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1109: sin confirmar que es GCH no se desactiva nada a ciegas; se reporta el rechazo."""
+    mo2, modlist = _mo2(tmp_path, "# Managed by Mod Organizer\n+Mod Ilegible\n")
+    antes = modlist.read_bytes()
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
+    scandir_real = os.scandir
+
+    def _scandir(ruta: Any) -> Any:
+        if pathlib.Path(ruta) == mo2.mods_dir / "Mod Ilegible":
+            raise PermissionError(13, "acceso denegado", str(ruta))
+        return scandir_real(ruta)
+
+    monkeypatch.setattr(grass_consumo.os, "scandir", _scandir)
+
+    crudo = await system_tools.install_mod_from_archive(
+        mo2, _FomodQueInstalaIlegible(mo2), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+    )
+
+    salida = json.loads(crudo)
+    assert salida["success"] is False
+    assert "inspeccionar" in salida["message"]
+    assert modlist.read_bytes() == antes
 
 
 async def test_registrar_gch_ya_habilitado_no_dice_que_queda_inactivo(tmp_path: pathlib.Path) -> None:
