@@ -511,13 +511,15 @@ def _preparar_catalogo(
 # caracteres: sin este tope, un conflicto con rutas largas perdía ``estado_contrato`` y el JSON entero.
 # Se mide ya serializado (review CodeRabbit #1101): una comilla o un carácter de control ocupan 2 o 6.
 _MAXIMO_DETALLE_DE_CONFLICTO = 1400
+# ASCII a propósito: el NFKC de ``sanitize_for_prompt`` convierte «…» en «...» y crecería tras el tope.
+_ELIPSIS = "..."
 
 
 def _acotar_serializado(texto: str, maximo: int) -> str:
     """El prefijo más largo de ``texto`` cuyo JSON (peor caso, ``ensure_ascii``) ocupa ``<= maximo``."""
     if len(json.dumps(texto)) - 2 <= maximo:
         return texto
-    disponible = maximo - (len(json.dumps("…")) - 2)  # la elipsis también se serializa
+    disponible = maximo - len(_ELIPSIS)
     corte = 0
     for caracter in texto:
         costo = len(json.dumps(caracter)) - 2
@@ -525,7 +527,7 @@ def _acotar_serializado(texto: str, maximo: int) -> str:
             break
         disponible -= costo
         corte += 1
-    return texto[:corte] + "…"
+    return texto[:corte] + _ELIPSIS
 
 
 def _outfits_de_la_ruta(autores: Mapping[str, tuple[str, ...]], ruta: str) -> tuple[str, ...]:
@@ -575,7 +577,9 @@ def _detalle_del_conflicto(mensaje: str, choques: tuple[tuple[str, str], ...], c
             de_alla = ", ".join(_outfits_de_la_ruta(del_otro, ruta)) or "sin atribución"
         partes.append(f"'{ruta}': {grupo} [{de_aca}] contra {otro} [{de_alla}]")
     completo = f"{mensaje}. Outfits que chocan: " + "; ".join(partes) if partes else mensaje
-    return _acotar_serializado(completo, _MAXIMO_DETALLE_DE_CONFLICTO)
+    # Sanear ANTES de acotar: el NFKC de sanitize_for_prompt expande (U+FDFA son 18 caracteres) y
+    # saneado es idempotente, así que el sanitize del llamador ya no puede pasar el tope (review #1101).
+    return _acotar_serializado(sanitize_for_prompt(completo), _MAXIMO_DETALLE_DE_CONFLICTO)
 
 
 def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
