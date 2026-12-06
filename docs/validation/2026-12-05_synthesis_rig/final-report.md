@@ -81,8 +81,8 @@ esperado. Los `dotnet.exe` observados son el `--info` del CLI y el shim; **no** 
   `SynthesisPipelineService._ensure_synthesis_runner` construye `SynthesisConfig` sin `dotnet_root`; la
   clave de config sólo alimenta la Fase 1 y `setup_tools`. Con el `.exe` congelado y sin el runtime 3.1
   en `PATH`/global, el patcher WDD (`netcoreapp3.1`) no arranca. En este rig el arnés inyecta el runner con
-  `dotnet_root=<RIG>/tools/Synthesis/dotnet10` (que incluye 3.1.32) y lo declara. **PR correctivo
-  propuesto (aparte):** propagar `dotnet_root` desde `synthesis_dotnet_path` al `SynthesisConfig` del
+  `dotnet_root=<RIG>/tools/Synthesis/dotnet10` (que incluye 3.1.32) y lo declara. **Corrección (la
+  que se propuso al medir, aplicada después en #1096):** propagar `dotnet_root` desde `synthesis_dotnet_path` al `SynthesisConfig` del
   servicio, con test. La medición C4 es válida con esa inyección; no certifica el camino productivo sin
   ella. **Corregido después en #1096** (el runner brokered recibe el `dotnet_root` del `PreparadorFase1`
   ya validado; standalone sigue con el `dotnet` del sistema, ver ADR 0019 F2). La limitación de C4 se
@@ -153,10 +153,10 @@ propia; este paquete no lo sustituye).
 > - **Estado:** `DONE_WITH_LIMITATIONS`
 > - **Recomendación:** la operación de dos fases quedó verificada de punta a punta bajo MO2/USVFS real en
 >   este rig (C1', C2'' , C3–C5, C6a —cancelación antes del build—, C7, C8), con C6b y S4 medidos y S3a/S3b verdes. **No hay P0/P1 de
->   código.** Quedan: C2' frío como **FAIL** de fail-fast/egress (PR correctivo aparte), la propagación de
->   `dotnet_root` al runner (F2, corregido después en #1096), la cancelación con build en curso (no medida), la limpieza de shims en cancelación (decisión de producto) y la
+>   código.** Quedan: C2' frío como **FAIL** de fail-fast/egress (PR correctivo aparte), la cancelación con build en curso (no medida), la limpieza de shims en cancelación (decisión de producto) y la
 >   verificación E2E de contención del árbol .NET sobre el binario final, que es requisito del PR que
->   levante el HOLD.
+>   levante el HOLD. F2 (`dotnet_root` del runner brokered) ya no queda pendiente: se corrigió
+>   después en #1096.
 > - **SHA / versión verificada:** `5b9a10667ad33f6def5d375a61a988c00e0da177`; exe
 >   `0b729785f3d50dc06f6c4a3e6309a367f46ab0bcc96cf22f10c53e3734c64515`; .NET 10.0.404; MO2 2.5.2;
 >   USVFS 0.5.6.1; Skyrim 1.6.1170.0; Synthesis CLI 0.36.6 `c2329015…`.
