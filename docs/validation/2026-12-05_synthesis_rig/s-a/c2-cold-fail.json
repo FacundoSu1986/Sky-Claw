@@ -1,0 +1,634 @@
+{
+  "caso": "C2'",
+  "veredicto": "FAIL",
+  "error_tipo": "Fase1Error",
+  "error_texto": "Patcher 'wdd-tag' (git): sigue el tag '1.2' de tr4wzified/waterdoesdamagepatcher y no hay un commit fijado: fijá el SynthesisPreset del perfil (la Fase 1 no consulta la red por su cuenta)",
+  "hitl_count": 1,
+  "hitl": [
+    {
+      "ts": 1796506847.276469,
+      "request_id": "synthesis-restore-4b2769f8f62f",
+      "category": "download",
+      "reason": "Descargar los paquetes NuGet del patcher TofuPatcher?",
+      "detail": "Solución: <RIG>\\home\\.sky_claw\\state\\synthesis_cache\\git\\4e25cbca4d7e38e86fb85d92d2ba5680\\arbol\nProyecto: TofuPatcher/TofuPatcher.csproj\nHosts: api.nuget.org\nComando: dotnet restore (paquetes NuGet del patcher)",
+      "url": null
+    }
+  ],
+  "shims_corridas": [],
+  "monitor": {
+    "conexiones_unicas": [
+      "23.64.58.205:443"
+    ],
+    "procesos": [
+      {
+        "t": 1796506847.237,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506847.379,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 2436,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506854.115,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 20800,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506854.583,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 19752,
+            "ppid": 20800,
+            "nombre": "csc.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\sdk\\10.0.404\\Roslyn\\bincore\\csc.exe"
+          },
+          {
+            "pid": 20800,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506855.187,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 12764,
+            "ppid": 20800,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 19752,
+            "ppid": 20800,
+            "nombre": "csc.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\sdk\\10.0.404\\Roslyn\\bincore\\csc.exe"
+          },
+          {
+            "pid": 20800,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506855.261,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 11304,
+            "ppid": 12764,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 12764,
+            "ppid": 20800,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 19752,
+            "ppid": 20800,
+            "nombre": "csc.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\sdk\\10.0.404\\Roslyn\\bincore\\csc.exe"
+          },
+          {
+            "pid": 20800,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506855.477,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 19752,
+            "ppid": 20800,
+            "nombre": "csc.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\sdk\\10.0.404\\Roslyn\\bincore\\csc.exe"
+          },
+          {
+            "pid": 20800,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506855.607,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 20800,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506855.997,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506856.067,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          },
+          {
+            "pid": 21948,
+            "ppid": 19596,
+            "nombre": "dotnet.exe",
+            "exe": "<RIG>\\tools\\dotnet10\\dotnet.exe"
+          }
+        ]
+      },
+      {
+        "t": 1796506856.335,
+        "procesos": [
+          {
+            "pid": 332,
+            "ppid": 19596,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 5696,
+            "ppid": 1852,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8204,
+            "ppid": 22616,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 8524,
+            "ppid": 10016,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 15452,
+            "ppid": 15408,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 16116,
+            "ppid": 19224,
+            "nombre": "git.exe",
+            "exe": "C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git.exe"
+          },
+          {
+            "pid": 21200,
+            "ppid": 5060,
+            "nombre": "ModOrganizer.exe",
+            "exe": "<RIG>\\mo2\\ModOrganizer.exe"
+          }
+        ]
+      }
+    ]
+  },
+  "preset_existe_antes": false,
+  "preset_existe_despues": false
+}
