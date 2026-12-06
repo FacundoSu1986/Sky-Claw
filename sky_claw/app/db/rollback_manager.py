@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .journal import JournalSnapshotError, OperationJournal, OperationStatus, OperationType
+from .load_order_coordination import LoadOrderCoordination
+from .locks import LockError
 
 if TYPE_CHECKING:
     from .snapshot_manager import CleanupResult, FileSnapshotManager, SnapshotInfo, SnapshotStats
@@ -138,6 +140,31 @@ class RollbackManager:
         Idempotente (T2-02): nunca re-lanza el fallo de restore; marca la entry
         como ROLLED_BACK SIEMPRE para que un retry no re-procese la misma entry.
         """
+        if entry.snapshot_path:
+            target = pathlib.Path(entry.target_path)
+            try:
+                destino = target.resolve()
+                if {target.name.casefold(), destino.name.casefold()} & {"plugins.txt", "loadorder.txt"}:
+                    async with (
+                        LoadOrderCoordination() as coordinacion,
+                        coordinacion.transaccion(
+                            agent_id="journal-load-order-rollback", snapshot_manager=self._snapshots
+                        ) as tx,
+                    ):
+                        actual = await self._journal.get_operation_by_id(entry.id)
+                        if actual is None or actual.status == OperationStatus.ROLLED_BACK:
+                            tx.acreditar_cierre()
+                            return RollbackResult(success=True, transaction_id=entry.id)
+                        await tx.assert_owned()
+                        resultado = await tx.drenar_mutacion(self._restore_and_mark(actual, log_scope=log_scope))
+                        if resultado.success:
+                            tx.acreditar_cierre()
+                        return resultado
+            except (LockError, OSError, RuntimeError) as exc:
+                return RollbackResult(success=False, transaction_id=entry.id, errors=(str(exc),))
+        return await self._restore_and_mark(entry, log_scope=log_scope)
+
+    async def _restore_and_mark(self, entry: Any, *, log_scope: str) -> RollbackResult:
         partial_errors: list[str] = []
         restored = 0
 

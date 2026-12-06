@@ -353,6 +353,11 @@ def _borrar_corrida(corrida: pathlib.Path) -> None:
 class PreparadorFase1Protocol(Protocol):
     """Lo que el servicio necesita de la Fase 1: el mapa ``ID canónico → shim`` de UNA corrida."""
 
+    @property
+    def dotnet(self) -> pathlib.Path:
+        """El ``dotnet`` x64 validado que compila los shims; la Fase 2 brokered corre con el mismo (F2)."""
+        ...
+
     async def preparar(
         self, settings_path: pathlib.Path, profile_identifier: str, patcher_ids: list[str]
     ) -> Mapping[str, pathlib.Path]: ...

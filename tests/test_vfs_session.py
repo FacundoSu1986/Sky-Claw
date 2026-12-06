@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import gc
 import json
 import pathlib
@@ -26,8 +27,10 @@ from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
     VfsBrokerError,
     VfsExecutionBroker,
+    VfsInstanceQuarantinedError,
     VfsJobTimeoutError,
     VfsWorkerDisconnectedError,
+    job_no_remitido,
 )
 from sky_claw.local.mo2.vfs_contracts import (
     VFS_PROTOCOL_VERSION,
@@ -478,6 +481,8 @@ async def test_worker_no_puede_inyectar_eventos_atribuidos_a_otro_job(tmp_path: 
 async def test_open_session_falla_con_la_causa_si_el_worker_muere_antes_de_tool_started(
     tmp_path: pathlib.Path,
 ) -> None:
+    from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+
     mo2, data, challenge, job = _entorno(tmp_path)
     broker = await _broker(tmp_path)
     bridge = await _BridgeFalso.conectar(broker)
@@ -496,8 +501,10 @@ async def test_open_session_falla_con_la_causa_si_el_worker_muere_antes_de_tool_
         )
         await bridge.worker_exit(job.job_id)
 
-        with pytest.raises(VfsSessionProtocolError, match="attestation VFS falló"):
+        with pytest.raises(VfsSessionProtocolError, match="attestation VFS falló") as fallo:
             await asyncio.wait_for(apertura, timeout=3)
+        assert exception_confirms_terminality(fallo.value)
+        assert not exception_forbids_rollback(fallo.value)
         assert not broker._instance_lock.locked()
     finally:
         if worker is not None:
@@ -525,14 +532,50 @@ async def test_apertura_fallida_tras_el_manifiesto_no_deja_artefactos(
             raise VfsBrokerError("fallo simulado post-manifiesto")
 
         monkeypatch.setattr(broker, "_escribir_manifiesto", fallar_despues_de_escribir)
-        with pytest.raises(VfsBrokerError, match="post-manifiesto"):
+        with pytest.raises(VfsBrokerError, match="post-manifiesto") as fallo:
             await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
 
+        # Sin driver no salió ningún launch: el broker lo deja probado en la excepción.
+        assert job_no_remitido(fallo.value)
         assert not broker._instance_lock.locked()
         assert job.job_id not in broker._pending
         assert job.job_id not in broker._worker_exit
         assert job.job_id not in broker._job_event_queues
         assert not (broker._jobs_dir / f"{job.job_id}.json").exists()
+    finally:
+        await bridge.cerrar()
+        await broker.close()
+
+
+async def test_limpieza_fallida_sin_driver_libera_el_lock_y_conserva_la_marca(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si el descarte previo al driver falla, el lock de instancia igual se libera.
+
+    Sin driver nadie más lo suelta: un ``PermissionError`` al borrar el manifiesto dejaba la
+    instancia tomada para siempre y la excepción sin la prueba de «job no remitido».
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    try:
+        original = broker._escribir_manifiesto
+
+        async def fallar_despues_de_escribir(*args: object, **kwargs: object) -> pathlib.Path:
+            await original(*args, **kwargs)  # type: ignore[arg-type]
+            raise VfsBrokerError("fallo simulado post-manifiesto")
+
+        async def descarte_que_falla(_job_id: str) -> None:
+            raise PermissionError("manifiesto bloqueado")
+
+        monkeypatch.setattr(broker, "_escribir_manifiesto", fallar_despues_de_escribir)
+        monkeypatch.setattr(broker, "_descartar_apertura_sin_driver", descarte_que_falla)
+        with pytest.raises(VfsBrokerError, match="post-manifiesto") as fallo:
+            await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+
+        assert job_no_remitido(fallo.value)
+        assert not broker._instance_lock.locked()
+        assert any("manifiesto bloqueado" in nota for nota in getattr(fallo.value, "__notes__", []))
     finally:
         await bridge.cerrar()
         await broker.close()
@@ -731,6 +774,56 @@ async def test_cancel_detiene_el_job_y_espera_el_fence_de_worker_exit(tmp_path: 
         assert sesion.returncode is None
         await asyncio.wait_for(sesion.cancel(), timeout=3)  # cancel repetido es idempotente
         assert not broker._instance_lock.locked()
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
+
+
+async def test_cancel_tras_un_driver_exitoso_acredita_la_terminalidad(tmp_path: pathlib.Path) -> None:
+    """Resultado válido + ``worker_exit`` antes del cierre: ``cancel()`` acredita la terminalidad.
+
+    El runner NGIO cierra la sesión con ``cancel()`` y nunca llama a ``result()``. Si el driver ya
+    terminó con éxito entre dos sondeos, la prueba de cierre del broker existía y se perdía: la corrida
+    normal quedaba ``indeterminado`` y retenía perfil, fence y reserva B4.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    worker = None
+    try:
+        sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data, pid=7171)
+        await worker.exited(0)
+        await worker.resultado(_resultado(job.job_id, challenge))
+        await bridge.worker_exit(job.job_id)
+        await _esperar_driver_terminado(sesion)
+        assert not sesion.confirmed_terminal
+
+        await asyncio.wait_for(sesion.cancel(), timeout=3)
+        assert sesion.confirmed_terminal
+        assert not sesion.terminality_unknown
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
+
+
+async def test_cancel_tras_un_driver_fallido_no_acredita_la_terminalidad(tmp_path: pathlib.Path) -> None:
+    """Un driver que terminó con error no aporta prueba de cierre por esta vía (fail-closed)."""
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    worker = None
+    try:
+        sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data, pid=7272)
+        await bridge.worker_exit(job.job_id, exit_code=1)  # sin resultado
+        await _esperar_driver_terminado(sesion)
+
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(sesion.cancel(), timeout=3)
+        assert not sesion.confirmed_terminal
     finally:
         if worker is not None:
             await worker.cerrar()
@@ -1096,4 +1189,91 @@ async def test_sesion_end_to_end_cancel_mata_el_proceso_real(tmp_path: pathlib.P
             with contextlib.suppress(asyncio.CancelledError):
                 await worker_task
         await bridge.cerrar()
+        await broker.close()
+
+
+async def test_apertura_cancelada_esperando_el_lock_de_instancia_prueba_que_no_se_remitio(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Cancelar mientras otra sesión retiene la instancia deja la prueba de «job no remitido».
+
+    Sin esa marca, el runner NGIO trataba el vencimiento de su plazo de arranque
+    como terminalidad desconocida y retenía fence, perfil y reserva B4 aunque no
+    hubiera worker alguno.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    try:
+        await broker._instance_lock.acquire()  # otra sesión de la instancia en vuelo
+        marcas: list[bool] = []
+
+        async def _abrir() -> None:
+            # Se lee la marca sobre el MISMO CancelledError que levanta open_session.
+            try:
+                await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+            except asyncio.CancelledError as exc:
+                marcas.append(job_no_remitido(exc))
+                raise
+
+        tarea = asyncio.ensure_future(_abrir())
+        await asyncio.sleep(0.05)
+        assert not tarea.done()
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+        assert marcas == [True]
+        assert not (broker._jobs_dir / f"{job.job_id}.json").exists()
+        assert job.job_id not in broker._pending
+        broker._instance_lock.release()
+        assert not broker._instance_lock.locked()
+    finally:
+        await bridge.cerrar()
+        await broker.close()
+
+
+@pytest.mark.parametrize("superficie", ["open_session", "submit"])
+@pytest.mark.parametrize(
+    "caso",
+    ["instancia_ajena", "perfil_distinto", "sin_raices", "en_cuarentena"],
+)
+async def test_validacion_previa_fallida_de_open_session_prueba_que_no_se_remitio(
+    tmp_path: pathlib.Path, caso: str, superficie: str
+) -> None:
+    """Toda validación previa al manifiesto lleva la prueba de «job no remitido».
+
+    Sin la marca, el runner NGIO no podía distinguir un rechazo de precondición
+    (nada lanzado) de un fallo con worker en vuelo y retenía fence, perfil y
+    reserva B4 como si la terminalidad fuera desconocida.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+
+    async def no_debe_esperar_al_bridge(*_a: object, **_k: object) -> None:
+        raise AssertionError("la validación previa no puede llegar a wait_until_ready")
+
+    broker.wait_until_ready = no_debe_esperar_al_bridge  # type: ignore[method-assign]
+    try:
+        raices: dict[str, pathlib.Path | None] = {"mo2_root": mo2}
+        esperado: tuple[type[Exception], str]
+        if caso == "instancia_ajena":
+            job = dataclasses.replace(job, instance_id="otra-instancia")
+            esperado = (VfsBrokerError, "otra instancia")
+        elif caso == "perfil_distinto":
+            job = dataclasses.replace(job, profile="OtroPerfil")
+            esperado = (VfsBrokerError, "perfil/fingerprint")
+        elif caso == "sin_raices":
+            raices = {"mo2_root": None}
+            esperado = (VfsBrokerError, "data_root o mo2_root")
+        else:
+            broker._quarantine_reason = "prueba"
+            esperado = (VfsInstanceQuarantinedError, "cuarentena")
+        with pytest.raises(esperado[0], match=esperado[1]) as fallo:
+            # Las dos superficies comparten `_precondiciones`/`_raices_efectivas`: ambas marcan.
+            await getattr(broker, superficie)(job, challenge=challenge, virtual_data_dir=data, **raices)
+        assert job_no_remitido(fallo.value)
+        assert not broker._instance_lock.locked()
+        assert not (broker._jobs_dir / f"{job.job_id}.json").exists()
+    finally:
+        broker._quarantine_reason = None
         await broker.close()

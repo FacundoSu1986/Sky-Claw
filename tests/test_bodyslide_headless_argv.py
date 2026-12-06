@@ -67,6 +67,19 @@ def test_preset_vacio_se_rechaza() -> None:
         construir_argv(EXE, "CBBE", "C:/salida", preset="  ", preset_verified=True)
 
 
+@pytest.mark.parametrize("preset", [" Curvas", "Curvas ", " Curvas ", "\tCurvas"])
+def test_preset_con_espacios_alrededor_se_rechaza_en_vez_de_recortarse(preset: str) -> None:
+    # Review Codex #1097: el servicio certifica el nombre EXACTO de la copia; si el argv lo
+    # recortara, ``-p`` nombraría otro preset (o ninguno) con ``preset_verified=True``.
+    with pytest.raises(HeadlessContractError, match="espacios"):
+        construir_argv(EXE, "CBBE", "C:/salida", preset=preset, preset_verified=True)
+
+
+def test_preset_valido_se_emite_tal_cual() -> None:
+    argv = construir_argv(EXE, "CBBE", "C:/salida", preset="Zeroed Sliders", preset_verified=True)
+    assert argv[argv.index("-p") + 1] == "Zeroed Sliders"
+
+
 @pytest.mark.parametrize("group", ["", "   ", "..", ".", "a/b", "a\\b", "a\x00b"])
 def test_group_invalido_se_rechaza(group: str) -> None:
     with pytest.raises(HeadlessContractError):

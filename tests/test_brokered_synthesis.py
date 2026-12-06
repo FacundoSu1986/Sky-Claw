@@ -1524,9 +1524,13 @@ async def test_worker_synthesis_rechaza_mapa_de_shims_invalido_antes_de_lanzar(
 class _PreparadorFalso:
     """Deja un shim con forma válida bajo *raiz* (una raíz autorizada del worker) sin compilar nada."""
 
-    def __init__(self, raiz: pathlib.Path, *, error: Exception | None = None) -> None:
+    def __init__(
+        self, raiz: pathlib.Path, *, error: Exception | None = None, dotnet: pathlib.Path | None = None
+    ) -> None:
         self._raiz = raiz
         self._error = error
+        # El dotnet x64 que el cableado validó para la Fase 1 (F2: también es el runtime de la Fase 2).
+        self.dotnet = dotnet if dotnet is not None else raiz / "dotnet" / "dotnet.exe"
         self.llamadas: list[tuple[pathlib.Path, str, list[str]]] = []
         self.liberadas: list[dict[str, pathlib.Path]] = []
 
@@ -1871,3 +1875,83 @@ async def test_los_logs_de_los_shims_llevan_stage_y_tx_id(
         await svc._liberar_shims({"a": tmp_path / "s.exe"}, conservar=False, tx_id=None)
     registros = [r for r in caplog.records if "shims" in r.getMessage().casefold()]
     assert [(r.pipeline_stage, r.tx_id) for r in registros] == [(7, 42), (7, None)]  # type: ignore[attr-defined]
+
+
+# --- F2 (rig 2026-12-05): el runtime .NET de la Fase 2 brokered es el que validó el cableado -----
+
+
+async def test_el_runner_brokered_recibe_el_dotnet_validado_de_la_fase1(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin esto, el patcher ``netcoreapp3.1`` del rig no arrancaba con el ``.exe`` congelado.
+
+    El runner brokered corría con el ``dotnet`` del ``PATH`` aunque ``synthesis_dotnet_path``
+    estuviera configurado: la clave sólo alimentaba la Fase 1. La Fase 2 tiene que correr con el
+    MISMO runtime que compiló los shims, y la fuente es el preparador que ya lo validó.
+    """
+    monkeypatch.setattr(brokered_synthesis, "_CONTENCION_SYNTHESIS_VERIFICADA", True)
+    rutas = _escenario_mo2(tmp_path)
+    dotnet = tmp_path / "herramientas" / "dotnet10" / "dotnet.exe"
+    preparador = _PreparadorFalso(rutas["mo2"] / "fase1", dotnet=dotnet)
+    svc = _servicio_brokered(rutas, MagicMock(submit=AsyncMock()), preparador)
+
+    runner = svc._ensure_synthesis_runner()
+
+    assert isinstance(runner, brokered_synthesis.BrokeredSynthesisRunner)
+    assert runner._config.dotnet_root == dotnet.parent
+
+
+async def test_el_runner_brokered_sin_fase1_no_inventa_un_dotnet(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin preparador el servicio falla cerrado antes de despachar; el runner no fabrica una ruta."""
+    monkeypatch.setattr(brokered_synthesis, "_CONTENCION_SYNTHESIS_VERIFICADA", True)
+    rutas = _escenario_mo2(tmp_path)
+    svc = _servicio_brokered(rutas, MagicMock(submit=AsyncMock()), None)
+
+    runner = svc._ensure_synthesis_runner()
+
+    assert runner._config.dotnet_root is None
+
+
+def test_el_runner_standalone_sigue_con_el_dotnet_del_sistema(tmp_path: pathlib.Path) -> None:
+    """Alcance declarado de F2: standalone no recibe Fase 1 ni ``synthesis_dotnet_path`` (ADR 0019 §4).
+
+    Cablearle la clave exige atravesar ``supervisor.py`` (zona D-01); queda como pendiente aparte. Este
+    caso fija el comportamiento de hoy para que un cambio lo haga a propósito, no por arrastre.
+    """
+    rutas = _escenario_mo2(tmp_path)
+    svc = SynthesisPipelineService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        journal=MagicMock(),
+        path_resolver=_resolver_para_servicio(rutas),
+        event_bus=MagicMock(),
+        synthesis_settings_path=rutas["settings"],
+        preparador_fase1=_PreparadorFalso(rutas["mo2"] / "fase1", dotnet=tmp_path / "d" / "dotnet.exe"),
+    )
+
+    runner = svc._ensure_synthesis_runner()
+
+    assert isinstance(runner, SynthesisRunner)
+    assert runner._config.dotnet_root is None
+
+
+def test_censo_de_configs_del_runner_en_el_servicio() -> None:
+    """Ancla enumerante: cada ``SynthesisConfig(...)`` del servicio declara su fuente de ``dotnet_root``.
+
+    Un tercer sitio de construcción rompe el censo hasta que se decide si recibe el runtime de la
+    Fase 1. Igualdad literal: el brokered lo recibe del helper; el standalone, por ahora, no.
+    """
+    import ast
+    import inspect
+
+    from sky_claw.local.tools import synthesis_service
+
+    arbol = ast.parse(inspect.getsource(synthesis_service))
+    sitios: list[str | None] = []
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Call) and getattr(nodo.func, "id", None) == "SynthesisConfig":
+            valor = next((kw.value for kw in nodo.keywords if kw.arg == "dotnet_root"), None)
+            sitios.append(None if valor is None else ast.unparse(valor))
+    assert sorted(sitios, key=str) == sorted(["self._dotnet_root_de_la_fase1()", None], key=str)

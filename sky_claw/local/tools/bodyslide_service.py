@@ -197,6 +197,7 @@ class RunnerDeBodySlide(Protocol):
         output_path: str,
         *,
         preset: str | None = ...,
+        preset_verified: bool = ...,
         build_morphs: bool = ...,
         staging: Any = ...,
         manifest: Any = ...,
@@ -431,15 +432,20 @@ def _indexar_catalogo(destino: DestinoDePublicacion) -> Any:
 
 
 def _preparar_catalogo(
-    destino: DestinoDePublicacion, grupo: str, corrida: pathlib.Path
-) -> tuple[ManifiestoArtefactos, CopiaFija] | ResultadoDelServicio:
+    destino: DestinoDePublicacion, grupo: str, corrida: pathlib.Path, preset: str | None
+) -> tuple[ManifiestoArtefactos, CopiaFija, bool] | ResultadoDelServicio:
     """Copia fija del catálogo y lo que ``-g grupo`` tiene que escribir según ESA copia (PR 3b-2a).
 
     BodySlide leerá la copia como ``ProjectPath`` (D-D): el catálogo, las rutas del manifiesto y la
     procedencia salen de lo que se copió, no de la vista viva. Devuelve un
     :class:`ResultadoDelServicio` de fallo, sin lanzar nada, si el índice, la copia o el catálogo
-    fallan o si dos outfits del grupo escriben la misma malla (D-E). El manifiesto sigue con
-    ``verificado=False`` hasta PR 3b-2b.
+    fallan, si dos outfits del grupo escriben la misma malla (D-E) o si el preset pedido no está
+    verificado en la copia (D-C).
+
+    PR 3b-2b: este es el ÚNICO productor de ``ManifiestoArtefactos(verificado=True)`` y de
+    ``preset_verified=True`` (D-G, censo en ``tests/test_bodyslide_certificacion_censo.py``). El
+    manifiesto queda certificado con la procedencia de la copia, y el tercer elemento dice si hay
+    un preset verificado para pasar con ``-p``.
     """
     from sky_claw.local.mo2.ganadores import GanadoresError
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
@@ -465,6 +471,17 @@ def _preparar_catalogo(
             EstadoBodySlide.PRECONDITION_FAILED,
             sanitize_for_prompt(f"BodySlide no se lanzó: no se pudo indexar el catálogo del perfil: {exc}"),
         )
+    # D-C sobre la copia: un preset que BodySlide no encontraría, repetido o de otro grupo cambiaría
+    # en silencio las mallas construidas. No se degrada a "sin preset": se falla antes del spawn.
+    preset_verified = preset is not None and copia.catalogo.preset_verificado(preset, grupo)
+    if preset is not None and not preset_verified:
+        return _fallo(
+            EstadoBodySlide.PRECONDITION_FAILED,
+            sanitize_for_prompt(
+                f"BodySlide no se lanzó: el preset {preset!r} no está verificado para el grupo '{grupo}' "
+                "(tiene que existir una sola vez en SliderPresets y declarar el grupo)."
+            ),
+        )
     if salidas.conflictos:
         detalle = "; ".join(f"'{c.salida}' la escriben {', '.join(c.outfits)}" for c in salidas.conflictos[:10])
         return _fallo(
@@ -472,13 +489,29 @@ def _preparar_catalogo(
             sanitize_for_prompt(f"BodySlide no se lanzó: outfits del grupo '{grupo}' chocan: {detalle}"),
         )
     try:
-        esperado = ManifiestoArtefactos(nif_requeridos=len(salidas.nif), nif_rutas=frozenset(salidas.nif))
+        esperado = ManifiestoArtefactos(
+            nif_requeridos=len(salidas.nif),
+            nif_rutas=frozenset(salidas.nif),
+            verificado=True,
+            procedencia=copia.catalogo.procedencia,
+        )
     except HeadlessContractError as exc:
         return _fallo(
             EstadoBodySlide.PRECONDITION_FAILED,
             sanitize_for_prompt(f"BodySlide no se lanzó: el catálogo declara una salida inválida: {exc}"),
         )
-    return esperado, copia
+    return esperado, copia, preset_verified
+
+
+def _aviso_de_tri(esperado: ManifiestoArtefactos, *, build_morphs: bool) -> str | None:
+    """D-B: con ``-tri`` emitido y ningún ``.tri`` exigido, el informe lo declara no verificado.
+
+    El veredicto lo deciden las mallas; el ``.tri`` solo entra como requisito cuando se puede afirmar
+    que el set declara morfos, y el catálogo todavía no lo predice. Sin ``-tri`` no hay nada que avisar.
+    """
+    if not build_morphs or esperado.tri_requeridos > 0:
+        return None
+    return ".tri no verificado: se pidieron morfos (-tri), pero el catálogo no predice cuáles; el veredicto lo deciden las mallas."
 
 
 def _catalogo_sin_cambios(destino: DestinoDePublicacion, procedencia: str) -> str | None:
@@ -760,10 +793,10 @@ class BodySlidePipelineService:
             # cuando la copia terminó; si no, la recrearía después (review Codex #1092).
             from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 
-            preparado = await mutar_hasta_terminal(_preparar_catalogo, destino, group, staging.corrida)
+            preparado = await mutar_hasta_terminal(_preparar_catalogo, destino, group, staging.corrida, preset)
             if isinstance(preparado, ResultadoDelServicio):
                 return preparado
-            esperado, copia = preparado
+            esperado, copia, preset_verified = preparado
             # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
             # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
             conservar_staging = True
@@ -773,6 +806,7 @@ class BodySlidePipelineService:
                         group,
                         str(staging.salida),
                         preset=preset,
+                        preset_verified=preset_verified,
                         build_morphs=build_morphs,
                         staging=staging,
                         manifest=esperado,
@@ -837,6 +871,7 @@ class BodySlidePipelineService:
                 manifiesto=nuevo,
                 group=group,
                 result=result,
+                aviso_tri=_aviso_de_tri(esperado, build_morphs=build_morphs),
             )
         finally:
             if not conservar_staging:
@@ -854,6 +889,7 @@ class BodySlidePipelineService:
         manifiesto: ManifiestoDePropiedad,
         group: str,
         result: Any,
+        aviso_tri: str | None = None,
     ) -> ResultadoDelServicio:
         from sky_claw.local.tools import bodyslide_salida as salida
         from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
@@ -972,6 +1008,8 @@ class BodySlidePipelineService:
         payload = {**_dict_de_resultado(result), "published_shadowed": sombras}
         if error_de_sombra is not None:
             payload["published_shadowed_error"] = error_de_sombra
+        if aviso_tri is not None:
+            payload["aviso_tri"] = aviso_tri
         if estado is not EstadoBodySlide.PUBLISHED:
             payload.update({"success": False, "message": aviso, "error": aviso})
         return ResultadoDelServicio(estado=estado, payload=payload)

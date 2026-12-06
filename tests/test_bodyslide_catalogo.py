@@ -135,6 +135,7 @@ def test_el_vocabulario_de_errores_esta_congelado() -> None:
                 "GRUPO_SIN_OUTFITS",
                 "DATAFOLDER_INVALIDO",
                 "DATAFOLDER_NO_DECLARADO",
+                "SOURCEFILE_INVALIDO",
             }
         )
         == CODIGOS_DE_CATALOGO
@@ -601,3 +602,61 @@ def test_la_carpeta_del_set_entra_aunque_todas_las_formas_declaren_la_suya(insta
     instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
     instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
     assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("Compartida", "Local")
+
+
+# ── SourceFile (PR 3b-2b) ──────────────────────────────────────────────────────
+# ``SliderSet::LoadSliderSet`` lee ``<SourceFile>`` como texto libre y ``GetInputFileName`` lo concatena
+# a ``ShapeData/<carpeta del set>`` sin validarlo (review CodeRabbit #1092). Antes de certificar, la
+# malla de entrada no puede salir de la carpeta copiada: el catálogo lo exige para el grupo que se
+# construye, no para outfits ajenos (como upstream, que solo lee la entrada del set que construye).
+
+
+def _con_fuente(nombre: str, fuente: str, archivo: str = "cuerpo") -> str:
+    return _set(nombre, archivo=archivo, extra=f"<SourceFile>{fuente}</SourceFile><DataFolder>CBBE</DataFolder>")
+
+
+@pytest.mark.parametrize(
+    "fuente", ["..\\Compartida\\Body.nif", "C:\\abs.nif", "\\abs.nif", "a\\.\\b.nif", "a\\\\b.nif"]
+)
+def test_un_sourcefile_que_sale_de_la_carpeta_del_set_falla_cerrado(instancia: Instancia, fuente: str) -> None:
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_con_fuente("S", fuente)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).carpetas_de_datos("G")
+    assert _codigo(exc) == "SOURCEFILE_INVALIDO"
+
+
+@pytest.mark.parametrize("fuente", ["Body.nif", "Sub\\Body.nif", "Sub/Body.nif"])
+def test_un_sourcefile_dentro_de_la_carpeta_del_set_se_acepta(instancia: Instancia, fuente: str) -> None:
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_con_fuente("S", fuente)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)
+
+
+def test_un_sourcefile_invalido_de_un_outfit_ajeno_no_bloquea_al_grupo(instancia: Instancia) -> None:
+    instancia.archivo(
+        "A",
+        f"{_SETS}/a.osp",
+        _osp(_con_fuente("Mio", "Body.nif", "mio"), _con_fuente("Otro", "..\\fuera.nif", "otro")),
+    )
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("Mio",)), ("H", ("Otro",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)
+
+
+def test_un_sourcefile_sin_carpeta_propia_del_set_falla_cerrado(instancia: Instancia) -> None:
+    """Sin ``<DataFolder>`` del set, ``GetInputFileName`` lee ``ShapeData/<SourceFile>`` (la raíz), que la
+    copia fija no lleva: las carpetas de las formas no la cubren (review CodeRabbit #1097)."""
+    extra = '<SourceFile>Body.nif</SourceFile><Shape DataFolder="CBBE">Body</Shape>'
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    with pytest.raises(CatalogoError) as exc:
+        construir_catalogo(instancia.indice()).carpetas_de_datos("G")
+    assert _codigo(exc) == "SOURCEFILE_INVALIDO"
+
+
+def test_un_sourcefile_vacio_sin_carpeta_propia_se_acepta(instancia: Instancia) -> None:
+    # Vacío equivale a no declararlo: no hay malla de entrada que leer de la raíz.
+    extra = '<SourceFile></SourceFile><Shape DataFolder="CBBE">Body</Shape>'
+    instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
+    instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
+    assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)

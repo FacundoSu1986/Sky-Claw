@@ -398,8 +398,11 @@ def render_forge_dashboard(
         "--sky-accent:#c8a86a; position:relative; display:flex; height:100vh; width:100%; overflow:hidden;"
         "font-family:'EB Garamond',Georgia,serif; color:#e8e2d4;"
         "background:radial-gradient(130% 62% at 50% -12%, rgba(64,156,131,.18), transparent 56%),"
-        "linear-gradient(180deg, rgba(8,11,15,.93), rgba(7,9,12,.975)), url('/assets/stone_bg.png');"
-        "background-size:auto,auto,440px; background-attachment:fixed; -webkit-font-smoothing:antialiased;"
+        "linear-gradient(180deg, rgba(8,11,15,.91), rgba(7,9,12,.975)),"
+        "repeating-linear-gradient(135deg, rgba(255,255,255,.018) 0px, rgba(255,255,255,.018) 2px, transparent 2px, transparent 14px),"
+        "repeating-linear-gradient(45deg, rgba(200,168,106,.014) 0px, rgba(200,168,106,.014) 1px, transparent 1px, transparent 22px),"
+        "radial-gradient(circle at 20% 30%, #1a212b 0%, #0d1117 48%, #07090c 100%);"
+        "background-attachment:fixed; -webkit-font-smoothing:antialiased;"
     )
     # Fase 2: expose the HITL respond callback to the module-level modal panel.
     _HITL_CALLBACKS["respond"] = _cb(callbacks, "on_hitl_respond")
@@ -1553,7 +1556,7 @@ def _hero(active: int, conflicts: int, callbacks: dict[str, Callable]) -> None:
     )
     with ui.element("section").style(sec):
         ui.html(
-            "<div style=\"position:absolute; inset:0; background:url('/assets/alduin_menace_bg.jpg') center 32%/cover; transform:scale(1.04);\"></div>"
+            "<div style=\"position:absolute; inset:0; background:url('/assets/dragon_hero_bg.jpg') center 32%/cover; transform:scale(1.04);\"></div>"
             '<div style="position:absolute; inset:0; background:linear-gradient(92deg, rgba(8,10,14,.85) 0%, rgba(8,10,14,.8) 34%, rgba(8,10,14,.32) 62%, rgba(10,12,16,.6) 100%);"></div>'
             '<div style="position:absolute; inset:0; background:linear-gradient(0deg, rgba(7,9,12,.96) 2%, transparent 42%);"></div>'
             '<div class="sc-deco" style="position:absolute; left:-10%; right:-10%; top:-46%; height:80%; pointer-events:none; background:radial-gradient(60% 100% at 50% 100%, rgba(70,180,150,.3), transparent 70%); filter:blur(26px); animation:scAurora 13s ease-in-out infinite;"></div>'

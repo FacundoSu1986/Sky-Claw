@@ -257,3 +257,102 @@ def test_fuera_de_windows_el_job_nativo_falla_cerrado_con_nombre() -> None:
     # Act / Assert: el controlador de producción usa Win32JobObject(nombre); sin Windows no hay contención posible.
     with pytest.raises(BridgeCommandError, match="Windows"):
         puente.Win32JobObject(NOMBRE)
+
+
+def test_refresh_profile_solo_refresca_mo2_cuando_se_pide_y_antes_del_job(tmp_path: pathlib.Path) -> None:
+    bitacora: list[str] = []
+    eventos: list[dict[str, object]] = []
+    controlador, organizer, manifiesto = _controlador(tmp_path, bitacora, eventos)
+    organizer.refresh = lambda save_changes=True: bitacora.append(f"refresh:{save_changes}")
+
+    # Por defecto (sin refresh_profile) no llama a organizer.refresh
+    controlador.launch(_mensaje(manifiesto))
+    assert bitacora == [f"job:{NOMBRE}", "startApplication"]
+    organizer.liberar.set()
+    controlador.wait_for_monitors(timeout=1)
+
+    # Con refresh_profile=True llama refresh(False) antes de crear el Job y lanzar
+    bitacora.clear()
+    organizer.liberar.clear()
+    msg_refresh = dict(_mensaje(manifiesto))
+    msg_refresh["refresh_profile"] = True
+    controlador.launch(msg_refresh)
+    assert bitacora == ["refresh:False", f"job:{NOMBRE}", "startApplication"]
+    organizer.liberar.set()
+    controlador.wait_for_monitors(timeout=1)
+
+
+@pytest.mark.parametrize("invalido", ["true", 1, None, []])
+def test_refresh_profile_no_booleano_se_rechaza(tmp_path: pathlib.Path, invalido: object) -> None:
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    manifiesto = jobs / "job.json"
+    manifiesto.write_text("{}", encoding="utf-8")
+    msg = dict(_mensaje(manifiesto))
+    msg["refresh_profile"] = invalido
+    with pytest.raises(BridgeCommandError, match="refresh_profile debe ser booleano"):
+        validate_launch_request(msg, jobs_root=jobs)
+
+
+def test_refresh_profile_falla_cerrado_si_organizer_no_soporta_refresh(tmp_path: pathlib.Path) -> None:
+    bitacora: list[str] = []
+    eventos: list[dict[str, object]] = []
+    controlador, _organizer, manifiesto = _controlador(tmp_path, bitacora, eventos)
+    msg = dict(_mensaje(manifiesto))
+    msg["refresh_profile"] = True
+    with pytest.raises(BridgeCommandError, match="no soporta refresh"):
+        controlador.launch(msg)
+    assert bitacora == [] and eventos == []
+
+
+def test_solicitud_temprana_no_ejecuta_refresh_ni_start_application_y_cliente_arranca_una_vez(
+    tmp_path: pathlib.Path,
+) -> None:
+    bitacora: list[str] = []
+    eventos: list[dict[str, object]] = []
+    arranques_cliente: list[str] = []
+    gate = puente.BridgeStartupGate(lambda: arranques_cliente.append("start"))
+
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    manifiesto = jobs / "job.json"
+    manifiesto.write_text("{}", encoding="utf-8")
+    worker = tmp_path / "worker.exe"
+    worker.write_bytes(b"")
+    descriptor = tmp_path / "broker.json"
+    descriptor.write_text("{}", encoding="utf-8")
+
+    organizer = _Organizer(bitacora)
+    organizer.refresh = lambda save_changes=True: bitacora.append(f"refresh:{save_changes}")
+    controlador = BridgeLaunchController(
+        organizer=organizer,
+        worker_executable=worker,
+        worker_prefix=("--vfs-worker",),
+        descriptor_path=descriptor,
+        jobs_root=jobs,
+        send_event=eventos.append,
+        job_factory=lambda nombre: _Job(nombre, bitacora),
+        process_waiter=lambda _h: (True, 0),
+        breakaway_checker=lambda: None,
+        ready_checker=gate.require_ready,
+    )
+
+    msg = dict(_mensaje(manifiesto))
+    msg["refresh_profile"] = True
+
+    # Antes de onUserInterfaceInitialized: rechaza sin llamar a refresh, job_factory ni startApplication.
+    assert not gate.is_ready
+    with pytest.raises(BridgeCommandError, match="inicializando la UI"):
+        controlador.launch(msg)
+    assert bitacora == [] and eventos == [] and arranques_cliente == []
+
+    # Al dispararse onUserInterfaceInitialized (incluso dos veces), el cliente arranca estrictamente UNA vez.
+    assert gate.mark_ui_ready(object()) is True
+    assert gate.mark_ui_ready(object()) is False
+    assert arranques_cliente == ["start"]
+
+    # Una vez listo, el mismo launch ejecuta refresh(False) -> job -> startApplication en orden.
+    controlador.launch(msg)
+    assert bitacora == ["refresh:False", f"job:{NOMBRE}", "startApplication"]
+    organizer.liberar.set()
+    controlador.wait_for_monitors(timeout=1)
