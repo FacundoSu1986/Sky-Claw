@@ -742,18 +742,17 @@ REV-03, rollback entre instalaciones, F0, H2).
   `loadorder.txt`. Synthesis, BodySlide, DynDOLOD y Wrye Bash los leen. #1096 y #1097 (posteriores
   a #1087) no tocan B4, el broker ni el journal.
 - **Rig Windows + MO2 sobre `d780eee8` (VERIFICADO_POR_ARTEFACTO).** El rig descartable
-  `G:\SkyClaw_R0_Rig_G\work
-gio-estabilidad-20261202` corrió con `SKYCLAW_ISOLATED=1`, el home
+  `G:\SkyClaw_R0_Rig_G\work\ngio-estabilidad-20261202` corrió con `SKYCLAW_ISOLATED=1`, el home
   redirigido y `force_stage_guard=True` (Stage 8 aislado, igual que en #1087). Evidencia en
-  `G:\Tests_Agentes\claude
-gio-liberacionig\`. Las 3 corridas son las primeras sobre el
+  `G:\Tests_Agentes\claude\ngio-liberacion\rig\`. Las 3 corridas son las primeras sobre el
   código final: los 8 fixes de la revisión de #1087 llegaron después de su rig.
   - **NEW** (Sovngarde, caché vacío): `completed_verified` en 37 s, 41 `.cgid`
     (1.356.351 B) y `lanzamiento: atribuido`, con `terminalidad_integral`.
   - **S02** (cancelación a mitad de la generación): se canceló con 16 `.cgid`. El teardown quitó el
     clon y el mod de config. No quedaron flag, fences, reserva B4 ni leases, y el progreso quedó
     archivado.
-  - **S03** (RESUME sobre ese caché): 41 `.cgid`, con 10 heredados y 32 nuevos. El veredicto fue
+  - **S03** (RESUME sobre ese caché): 41 `.cgid` más 1 `.fail` en el inventario final (42 archivos): 10 heredados de S02 y
+    32 nuevos, contados sobre esos 42 (fuente: `evidencia` del resultado en `s03-summary.json`). El veredicto fue
     `completed_unverified`, fail-closed, por el `.fail` histórico `Sovngardex0015y0020.fail`
     (1 fallo histórico y 0 atribuibles), igual que en el S03 de #1087. El cierre volvió a ser
     completo.
