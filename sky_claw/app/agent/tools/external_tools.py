@@ -141,8 +141,8 @@ def _marcar_grass_cache_helper(mods: list[Any]) -> list[bool]:
     return marcas
 
 
-def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[frozenset[str] | None, list[str]]:
-    """Mods con Grass Cache Helper NG habilitados en el perfil (claves ``lower()``) y advertencias.
+def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[tuple[str, ...] | None, list[str]]:
+    """Mods con Grass Cache Helper NG habilitados en el perfil (detectados por contenido) y advertencias.
 
     ``None`` si el perfil no se pudo leer. Avisa si GCH YA está habilitado sin caché de pasto
     visible. Solo lectura: no lo deshabilita (decidirlo es del operador). Cubre los perfiles que
@@ -159,28 +159,30 @@ def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[f
     try:
         con_gch = mods_habilitados_con_gch(modlist.read_text(encoding="utf-8-sig").splitlines(), mods_dir)
     except FileNotFoundError:
-        return frozenset(), []
+        return (), []
     except (OSError, UnicodeError) as exc:
         return None, [f"No pude verificar si Grass Cache Helper NG está habilitado sin caché en '{profile}': {exc}"]
-    habilitados = frozenset(nombre.lower() for nombre in con_gch)
     if not con_gch or hay_cache_de_pasto_visible(
         modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
     ):
-        return habilitados, []
-    return habilitados, [
+        return con_gch, []
+    return con_gch, [
         f"Grass Cache Helper NG está habilitado en el perfil '{profile}' ({', '.join(con_gch)}) y no hay "
         "caché de pasto (*.cgid) visible: Skyrim va a quedar sin pasto. Deshabilitalo en MO2 hasta "
         "generar la caché."
     ]
 
 
-def _estado_de_gch_instalado(gch_instalados: list[str], habilitados: frozenset[str] | None) -> str:
-    """Estado REAL de los GCH que instaló esta corrida: nunca «inactivo» si el perfil ya lo tenía."""
-    if habilitados is None:
+def _estado_de_gch_en_el_perfil(gch_habilitados: tuple[str, ...] | None) -> str:
+    """Estado EFECTIVO de Grass Cache Helper NG en el perfil, para el campo ``gch`` del resultado.
+
+    Nunca «inactivo» si el perfil ya tenía un GCH habilitado (con cualquier nombre de carpeta:
+    se detecta por contenido, así que no hace falta comparar nombres). ``no_verificado`` si el
+    perfil no se pudo leer.
+    """
+    if gch_habilitados is None:
         return "no_verificado"
-    if any(nombre.lower() in habilitados for nombre in gch_instalados):
-        return "habilitado_previamente"
-    return "instalado_inactivo"
+    return "habilitado_previamente" if gch_habilitados else "instalado_inactivo"
 
 
 async def _instalar_synthesis(
@@ -445,7 +447,7 @@ async def setup_tools(
                         "mod_dirs": [str(m.mod_dir) for m in mods],
                         "versions": {m.mod_name: m.version for m in mods},
                         **(
-                            {"gch": _estado_de_gch_instalado(gch_inactivos, gch_habilitados), "gch_mods": gch_inactivos}
+                            {"gch": _estado_de_gch_en_el_perfil(gch_habilitados), "gch_mods": gch_inactivos}
                             if gch_inactivos
                             else {}
                         ),
