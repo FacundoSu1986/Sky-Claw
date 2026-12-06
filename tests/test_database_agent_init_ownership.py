@@ -147,23 +147,42 @@ async def test_fallo_ddl_no_publica_conexion_y_el_reintento_completa_el_esquema(
         debe_fallar = True
 
         @asynccontextmanager
+        async def _execute_con_fallo(self, conn: aiosqlite.Connection) -> AsyncGenerator[aiosqlite.Connection, None]:
+            execute_original = conn.execute
+
+            async def execute_con_fallo(sql: str, *args: object) -> aiosqlite.Cursor:
+                if type(self).debe_fallar and "CREATE TABLE IF NOT EXISTS conflicts" in sql:
+                    raise sqlite3.OperationalError("fallo DDL inducido")
+                return await execute_original(sql, *args)
+
+            monkeypatch.setattr(conn, "execute", execute_con_fallo)
+            try:
+                yield conn
+            finally:
+                monkeypatch.setattr(conn, "execute", execute_original)
+
+        @asynccontextmanager
         async def transaction(
             self,
             transaction_path: Path | str,
         ) -> AsyncGenerator[aiosqlite.Connection, None]:
-            async with super().transaction(transaction_path) as conn:
-                execute_original = conn.execute
+            # D-R1-02: el schema de DatabaseAgent ya NO pasa por ``transaction()``
+            # —va por ``bootstrap_operation``, que es el único boundary que cruza
+            # procesos—, así que inyectar acá ya no alcanzaría al DDL. Se mantiene
+            # porque hay escrituras de negocio que sí usan ``transaction()``.
+            async with super().transaction(transaction_path) as conn, self._execute_con_fallo(conn) as envuelto:
+                yield envuelto
 
-                async def execute_con_fallo(sql: str, *args: object) -> aiosqlite.Cursor:
-                    if type(self).debe_fallar and "CREATE TABLE IF NOT EXISTS conflicts" in sql:
-                        raise sqlite3.OperationalError("fallo DDL inducido")
-                    return await execute_original(sql, *args)
-
-                monkeypatch.setattr(conn, "execute", execute_con_fallo)
-                try:
-                    yield conn
-                finally:
-                    monkeypatch.setattr(conn, "execute", execute_original)
+        @asynccontextmanager
+        async def bootstrap_operation(
+            self,
+            operation_path: Path | str,
+        ) -> AsyncGenerator[aiosqlite.Connection, None]:
+            async with (
+                super().bootstrap_operation(operation_path) as conn,
+                self._execute_con_fallo(conn) as envuelto,
+            ):
+                yield envuelto
 
     fabrica = _Fabrica(db_path, LifecycleFallaDDL)
     _instalar_fabrica(monkeypatch, fabrica)
@@ -203,24 +222,40 @@ async def test_cancelacion_durante_el_ddl_no_publica_y_permite_reintentar(
 
     class LifecycleDDLLento(_LifecycleRastreado):
         @asynccontextmanager
+        async def _execute_lento(self, conn: aiosqlite.Connection) -> AsyncGenerator[aiosqlite.Connection, None]:
+            execute_original = conn.execute
+
+            async def execute_lento(sql: str, *args: object) -> aiosqlite.Cursor:
+                if estado["bloquear"] and "CREATE TABLE IF NOT EXISTS conflicts" in sql:
+                    ddl_en_curso.set()
+                    await liberar_ddl.wait()
+                return await execute_original(sql, *args)
+
+            monkeypatch.setattr(conn, "execute", execute_lento)
+            try:
+                yield conn
+            finally:
+                monkeypatch.setattr(conn, "execute", execute_original)
+
+        @asynccontextmanager
         async def transaction(
             self,
             transaction_path: Path | str,
         ) -> AsyncGenerator[aiosqlite.Connection, None]:
-            async with super().transaction(transaction_path) as conn:
-                execute_original = conn.execute
+            async with super().transaction(transaction_path) as conn, self._execute_lento(conn) as envuelto:
+                yield envuelto
 
-                async def execute_lento(sql: str, *args: object) -> aiosqlite.Cursor:
-                    if estado["bloquear"] and "CREATE TABLE IF NOT EXISTS conflicts" in sql:
-                        ddl_en_curso.set()
-                        await liberar_ddl.wait()
-                    return await execute_original(sql, *args)
-
-                monkeypatch.setattr(conn, "execute", execute_lento)
-                try:
-                    yield conn
-                finally:
-                    monkeypatch.setattr(conn, "execute", execute_original)
+        @asynccontextmanager
+        async def bootstrap_operation(
+            self,
+            operation_path: Path | str,
+        ) -> AsyncGenerator[aiosqlite.Connection, None]:
+            # D-R1-02: el DDL del schema va por acá, no por ``transaction()``.
+            async with (
+                super().bootstrap_operation(operation_path) as conn,
+                self._execute_lento(conn) as envuelto,
+            ):
+                yield envuelto
 
     fabrica = _Fabrica(db_path, LifecycleDDLLento)
     _instalar_fabrica(monkeypatch, fabrica)

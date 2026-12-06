@@ -32,6 +32,8 @@ from typing import Any, NamedTuple
 import aiosqlite
 from pydantic import BaseModel, ConfigDict, Field
 
+from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
+
 logger = logging.getLogger("SkyClaw.DatabaseLifecycle")
 
 # ---------------------------------------------------------------------------
@@ -51,6 +53,16 @@ _CONVERSION_WAL_RETRY_SLEEP_S = 0.005
 
 #: Ventana de espera de las aperturas standalone: el default de ``sqlite3.connect`` y del config.
 BUSY_TIMEOUT_POR_DEFECTO_MS = 5000
+
+#: Presupuesto de la exclusión de bootstrap del lifecycle (D1).
+#:
+#: Cubre la adquisición COMPLETA —identidad canónica del recurso, directorio de
+#: locks, cerrojo intraproceso y byte-lock—, no cada reintento. El bootstrap de
+#: un path es corto (connect + WAL + pragmas); un presupuesto amplio sólo se
+#: consume cuando otro PROCESO está inicializando la misma base, y en ese caso
+#: esperar es exactamente lo correcto: el que llega segundo encuentra el trabajo
+#: hecho en vez de competir por él.
+_TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 #: Techo representable por la API C de SQLite (``int`` con signo de 32 bits).
 #: Medido en este entorno (SQLite 3.45.1): ``PRAGMA busy_timeout=2147483648``
@@ -643,6 +655,28 @@ class DatabaseConnectionReplacedError(RuntimeError):
     """
 
 
+class DatabaseTransactionAlreadyOpenError(RuntimeError):
+    """El boundary transaccional recibió una conexión con una transacción abierta.
+
+    F01 (D R3). ``transactional_bootstrap`` emite su propio ``BEGIN IMMEDIATE``,
+    así que entrar con una transacción ya abierta significa una de dos cosas, y
+    ninguna admite adivinar:
+
+    - la conexión es de otro dueño, o
+    - quedó sucia por un defecto anterior.
+
+    En los dos casos revertirla "por las dudas" destruiría trabajo ajeno y
+    borraría la evidencia del defecto previo; adoptarla publicaría estado
+    residual como si fuera propio. Se falla cerrado y se deja el estado como
+    está, para que el dueño lo resuelva.
+
+    No se cuarentena el path: la cuarentena afirma "esta conexión no sirve" y
+    acá no se midió eso — lo que se midió es que no es nuestra. El fallo es
+    observable por excepción y se repite mientras el residuo exista, que es
+    justamente lo que se busca: que no pase inadvertido.
+    """
+
+
 class _CloseOutcome(NamedTuple):
     """Desenlace REAL de un cierre físico, con sus tres ejes separados.
 
@@ -659,6 +693,131 @@ class _CloseOutcome(NamedTuple):
     closed: bool
     error: BaseException | None
     cancellation: asyncio.CancelledError | None
+
+
+# ---------------------------------------------------------------------------
+# Primitivos compartidos de finalización
+# ---------------------------------------------------------------------------
+#
+# F02 (D R3). ``CredentialVault`` tiene pool PRIVADO: no hay admisión, ni
+# ``L_path``, ni registro de conexiones, ni cuarentena — el mecanismo del
+# manager no aplica. Lo que SÍ aplica es cómo se completa una operación de base
+# de datos bajo cancelación y cómo se caracteriza un cierre. Eso se extrajo acá,
+# a nivel de módulo, para que el pool privado lo REUSE en vez de reimplementar
+# una segunda política de finalización. El manager conserva sus métodos como
+# delegadores, así que sus llamadores y sus anclas no cambian.
+
+
+async def completar_operacion_db(awaitable: Awaitable[object]) -> None:
+    """Completa una operación SQLite aunque el llamador sea cancelado.
+
+    ``Awaitable[object]`` y no ``Awaitable[None]``: el primitivo completa la
+    operación y DESCARTA su resultado, así que sirve igual para ``commit()``
+    (que no devuelve nada) que para ``execute()`` (que devuelve un cursor). El
+    tipo anterior mentía sobre el segundo caso y mypy lo detectó.
+    """
+    task = asyncio.ensure_future(awaitable)
+    cancelación: asyncio.CancelledError | None = None
+    current_task = asyncio.current_task()
+
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as error:
+            cancelación_externa = not task.cancelled() or (current_task is not None and current_task.cancelling() > 0)
+            if cancelación_externa and cancelación is None:
+                cancelación = error
+        except BaseException:
+            if task.done():
+                break
+            raise
+
+    try:
+        task.result()
+    except asyncio.CancelledError as error:
+        if cancelación is not None:
+            raise _DatabaseOperationFailedAfterCancellation(
+                cancelación,
+                error,
+            ) from error
+        raise _DatabaseOperationCancelled(error) from error
+    except BaseException as error:
+        if cancelación is not None:
+            raise _DatabaseOperationFailedAfterCancellation(
+                cancelación,
+                error,
+            ) from error
+        raise
+
+    if cancelación is not None:
+        raise cancelación
+
+
+async def cerrar_conexion(
+    conn: aiosqlite.Connection,
+    *,
+    shielded: bool,
+) -> _CloseOutcome:
+    """Cierra una conexión y CARACTERIZA el resultado, sin decidir ownership.
+
+    ``shielded`` decide si la cancelación del llamador puede abortar el cierre,
+    y las dos respuestas son correctas para distintos dueños:
+
+    - ``True`` — el cierre corre DENTRO de una unidad ajena (rollback fallido de
+      ``transaction()``, rescate de ``_init_single``, apertura fallida del pool
+      privado del vault). Ahí la conexión es compartida o ya no tiene dueño
+      usable, y dejarla a medio cerrar rompe a terceros o deja un worker
+      non-daemon vivo, así que el cierre se completa aunque cancelen.
+    - ``False`` — el cierre ES el trabajo del llamador (ventana de
+      ``recover_connection()``). Blindarlo volvería incancelable una recovery
+      trabada, y además rompe el contrato de que una cancelación externa llegue
+      al cierre conservando su identidad.
+
+    Los cinco desenlaces de la matriz, y por qué ninguno se infiere del tipo de
+    la excepción sola:
+
+    - CLOSE-1 retorno limpio ................ cerró.
+    - CLOSE-2 excepción ordinaria ........... NO cerró (fd probablemente vivo).
+    - CLOSE-3 ``CancelledError`` pelada ..... SÍ cerró. Blindado,
+      ``completar_operacion_db`` sólo la levanta DESPUÉS de que ``task.result()``
+      salió bien: la cancelación es del llamador y el cierre ya terminó.
+    - CLOSE-4 ``…FailedAfterCancellation`` .. NO cerró, y además hay una
+      cancelación externa que conservar. Devolver sólo el error la descartaba en
+      silencio.
+    - CLOSE-5 ``…OperationCancelled`` ....... NO cerró; la cancelación nació
+      dentro del cierre y no hay nada externo que restaurar, así que viaja como
+      error de diagnóstico y no como cancelación.
+
+    El orden de los ``except`` importa: las dos privadas son subclases de
+    ``CancelledError`` y tienen que filtrarse antes que la pelada.
+    """
+    if not shielded:
+        try:
+            await conn.close()
+        except asyncio.CancelledError as error:
+            tarea = asyncio.current_task()
+            # `cancelling() > 0` es la evidencia de que la cancelación se pidió
+            # sobre ESTA tarea: sólo entonces hay identidad externa que
+            # conservar. Si no, la cancelación nació dentro del cierre (CLOSE-5)
+            # y es un fallo más, no algo que restaurar.
+            if tarea is not None and tarea.cancelling() > 0:
+                return _CloseOutcome(False, None, error)
+            return _CloseOutcome(False, error, None)
+        except BaseException as error:
+            return _CloseOutcome(False, error, None)
+        return _CloseOutcome(True, None, None)
+
+    try:
+        await completar_operacion_db(conn.close())
+    except _DatabaseOperationFailedAfterCancellation as error:  # CLOSE-4
+        return _CloseOutcome(False, error.operation_error, error.cancellation)
+    except _DatabaseOperationCancelled as error:  # CLOSE-5
+        return _CloseOutcome(False, error.cause, None)
+    except asyncio.CancelledError as error:  # CLOSE-3
+        return _CloseOutcome(True, None, error)
+    except BaseException as error:  # CLOSE-2
+        return _CloseOutcome(False, error, None)
+    return _CloseOutcome(True, None, None)  # CLOSE-1
 
 
 # ---------------------------------------------------------------------------
@@ -850,72 +1009,194 @@ class DatabaseLifecycleManager:
                 self._release()
 
     async def _init_single(self, db_path: Path) -> None:
-        """Initialize a single database with recovery and pragmas."""
-        # Usar la misma clave canonizada que get_connection para consistencia
+        """Initialize a single database with recovery and pragmas.
+
+        D1 — el bootstrap de un path es una carrera CROSS-PROCESS
+        ---------------------------------------------------------
+        ``_init_single`` abre la base, fija ``busy_timeout`` y convierte el
+        archivo a WAL. ``convertir_a_wal`` cambia el modo de journal del
+        ARCHIVO —no de la conexión—, así que dos procesos que inicialicen la
+        misma base a la vez compiten por estado a nivel de archivo y el perdedor
+        puede quedar con ``SQLITE_READONLY`` permanente o con el WAL a medio
+        convertir. El ``_init_lock`` del manager es un ``asyncio.Lock``:
+        serializa dentro de ESTE intérprete y no dice nada sobre otro proceso.
+
+        Por eso el cuerpo corre bajo ``async_bootstrap_lock``. El orden de
+        adquisición es el único compatible con los caminos reales:
+
+            transition → path (write lock) → init_lock → bootstrap
+
+        ``operation()``/``init_all()`` ya toman el path ANTES de llegar acá, así
+        que el bootstrap queda como el eslabón más interno. Invertirlo
+        (bootstrap → path) cerraría un ciclo con cualquier consumidor que
+        sostenga el path y espere el bootstrap.
+        """
         path_str = str(db_path.resolve())
-
-        # Step 1: Check for orphaned WAL files (crash recovery)
-        wal_path = Path(path_str + "-wal")
-        shm_path = Path(path_str + "-shm")
-
-        if self._config.recover_orphaned_wal and (wal_path.exists() or shm_path.exists()):
-            logger.warning(
-                "Recovering from orphaned WAL file at %s (wal=%s, shm=%s)",
-                path_str,
-                wal_path.exists(),
-                shm_path.exists(),
-            )
-            await self._recover_orphaned_wal(db_path, wal_path, shm_path)
-            # Cierre NO confirmado dentro del recovery (clase C vía
-            # ``_cerrar_conexion_de_recovery``; en clase A y B el error
-            # propaga y nunca se llega acá): la conexión temporal quedó
-            # registrada como única owner y el path fail-closed. Publicar
-            # acá una conexión nueva PISA esa entrada y destruye el único
-            # owner de una conexión posiblemente viva — exactamente lo que
-            # la cuarentena existe para impedir. La señal es el REGISTRO,
-            # no la membresía en ``_quarantined_paths``: en la ventana de
-            # ``recover_connection()`` el path YA está cuarentenado por la
-            # propia ventana (con el registro vacío), y ahí el reabrir es
-            # legítimo. Al llegar acá el registro ESTABA vacío para este
-            # path (``_resolve_connection`` sólo llama a ``_init_single``
-            # tras el doble chequeo bajo ``_init_lock``), así que cualquier
-            # entrada presente la puso el recovery. Fail-closed inmediato:
-            # ninguna ruta de inicialización abre ni publica reemplazo; la
-            # salida es reintentar ``shutdown_all()`` (contrato de la
-            # cuarentena).
-            if self._connections.get(path_str) is not None:
-                raise DatabaseConnectionQuarantinedError(
-                    f"Recovery for {path_str} ended with an unconfirmed close; "
-                    "the temporary connection is retained and the path is quarantined"
-                )
-
-        # Step 2: Open connection and apply pragmas. Until registration succeeds,
-        # this local scope is the connection's only owner.
-        conn = await aiosqlite.connect(path_str)
+        # D-R1-01 — la publicación va FUERA de la exclusión
+        # --------------------------------------------------
+        # ``self._connections[path_str] = conn`` es la PUBLICACIÓN del pool: es
+        # lo que hace que ``get_connection`` devuelva esta conexión para siempre.
+        # Tiene que ejecutarse sólo si el ``async with`` cerró LIMPIO.
+        #
+        # ``async_bootstrap_lock`` lanza ``BootstrapLockError`` desde su
+        # ``finally`` cuando la liberación falla sin excepción primaria. Un
+        # gestor que lanza en ``__aexit__`` aborta las sentencias que siguen al
+        # bloque, así que publicar afuera invierte exactamente el desenlace
+        # incorrecto: escribir la publicación como última línea del cuerpo la
+        # ejecuta igual en ese caso, y entonces el llamador ve una excepción
+        # mientras el pool ya considera el path inicializado.
+        #
+        # ``conn`` se liga a ``None`` antes del ``try`` para que el ``except``
+        # nunca lea una local sin ligar; el ``except`` sólo corre si el bloque
+        # falló y el registro ya apunta a nuestra conexión.
+        conn: aiosqlite.Connection | None = None
+        # F01 (D R2): marca de "el ``except`` interno del bootstrap ya resolvió el
+        # cierre de esta conexión". Se liga ANTES del ``try`` porque el ``except``
+        # exterior puede correr sin que el ``try`` interno llegue a ejecutarse
+        # (p. ej. ``aiosqlite.connect`` lanza): leerla sin ligar sería un
+        # ``UnboundLocalError`` que taparía el error real.
+        cierre_interno_intentado = False
         try:
-            conn.row_factory = aiosqlite.Row
-            await self._apply_pragmas(conn, path_str)
-        except BaseException:
-            # CancelledError is a BaseException on Python 3.11. The close must
-            # finish before the original startup failure is propagated.
-            # Sin `_invalidate_under_boundary`: esta conexión NUNCA llegó a
-            # registrarse (el registro es la línea siguiente al try), así que no
-            # hay entrada que mutar ni identidad que custodiar — sólo cerrar.
-            close_error = (await self._close_connection(conn, shielded=True)).error
-            if close_error is not None and not isinstance(close_error, asyncio.CancelledError):
-                logger.critical(
-                    "DatabaseLifecycle: no se pudo cerrar la conexión no registrada para %s",
-                    path_str,
-                    exc_info=(
-                        type(close_error),
-                        close_error,
-                        close_error.__traceback__,
-                    ),
-                )
-            raise
+            async with async_bootstrap_lock(path_str, timeout=_TIMEOUT_BOOTSTRAP_S):
+                # Step 1: Check for orphaned WAL files (crash recovery)
+                #
+                # E R1 (integración): origin/main agregó el flag
+                # ``recover_orphaned_wal`` a ``DatabaseLifecycleConfig`` para
+                # poder APAGAR el recovery (necesario en los rigs que exigen
+                # observar el WAL huérfano sin que el manager lo consuma). El
+                # candidato, en paralelo, MOVIÓ este bloque del preludio de
+                # ``_init_single`` al cuerpo de la exclusión cross-process, para
+                # que el recovery y la apertura ocurran bajo el mismo lock. Las
+                # dos cosas son compatibles y se conservan juntas: el flag se
+                # respeta en el punto al que migró el bloque, no se reabre el
+                # preludio (eso reintroduciría la carrera que el candidato cerró).
+                wal_path = Path(path_str + "-wal")
+                shm_path = Path(path_str + "-shm")
 
-        self._connections[path_str] = conn
-        logger.info("DatabaseLifecycle: initialized %s with WAL mode", path_str)
+                if self._config.recover_orphaned_wal and (wal_path.exists() or shm_path.exists()):
+                    logger.warning(
+                        "Recovering from orphaned WAL file at %s (wal=%s, shm=%s)",
+                        path_str,
+                        wal_path.exists(),
+                        shm_path.exists(),
+                    )
+                    await self._recover_orphaned_wal(db_path, wal_path, shm_path)
+                    # Cierre NO confirmado dentro del recovery (clase C vía
+                    # ``_cerrar_conexion_de_recovery``; en clase A y B el error
+                    # propaga y nunca se llega acá): la conexión temporal quedó
+                    # registrada como única owner y el path fail-closed. Publicar
+                    # acá una conexión nueva PISA esa entrada y destruye el único
+                    # owner de una conexión posiblemente viva — exactamente lo que
+                    # la cuarentena existe para impedir. La señal es el REGISTRO,
+                    # no la membresía en ``_quarantined_paths``: en la ventana de
+                    # ``recover_connection()`` el path YA está cuarentenado por la
+                    # propia ventana (con el registro vacío), y ahí el reabrir es
+                    # legítimo. Al llegar acá el registro ESTABA vacío para este
+                    # path (``_resolve_connection`` sólo llama a ``_init_single``
+                    # tras el doble chequeo bajo ``_init_lock``), así que cualquier
+                    # entrada presente la puso el recovery. Fail-closed inmediato:
+                    # ninguna ruta de inicialización abre ni publica reemplazo; la
+                    # salida es reintentar ``shutdown_all()`` (contrato de la
+                    # cuarentena).
+                    if self._connections.get(path_str) is not None:
+                        raise DatabaseConnectionQuarantinedError(
+                            f"Recovery for {path_str} ended with an unconfirmed close; "
+                            "the temporary connection is retained and the path is quarantined"
+                        )
+
+                # Step 2: Open connection and apply pragmas. Until registration succeeds,
+                # this local scope is the connection's only owner.
+                conn = await aiosqlite.connect(path_str)
+                try:
+                    conn.row_factory = aiosqlite.Row
+                    await self._apply_pragmas(conn, path_str)
+                except BaseException:
+                    # CancelledError is a BaseException on Python 3.11. The close must
+                    # finish before the original startup failure is propagated.
+                    # Sin `_invalidate_under_boundary`: esta conexión NUNCA llegó a
+                    # registrarse (el registro es la línea siguiente al try), así que no
+                    # hay entrada que mutar ni identidad que custodiar — sólo cerrar.
+                    #
+                    # F01 (D R2): este ``except`` es el que distingue FALLO INTERNO
+                    # del bootstrap de FALLO AL SALIR de la exclusión. El ``except``
+                    # exterior también ve ``conn`` no registrada y no puede saber, por
+                    # sí solo, si esta rama ya cerró la conexión; sin la marca,
+                    # intentaría cerrarla por segunda vez (y sobre una conexión ya
+                    # cerrada el veredicto de ``_close_connection`` no es
+                    # information sobre el estado real).
+                    cierre_interno_intentado = True
+                    outcome = await self._close_connection(conn, shielded=True)
+                    if not outcome.closed:
+                        # FALLO INTERNO con cierre NO confirmado: la conexión sigue
+                        # viva y sin dueño. Misma política que F01: retener
+                        # ownership y dejar el path fail-closed, en vez de anotar el
+                        # error y abandonarla.
+                        self._retener_ownership_tras_cierre_no_confirmado(db_path, conn, outcome)
+                    elif outcome.error is not None and not isinstance(outcome.error, asyncio.CancelledError):
+                        logger.critical(
+                            "DatabaseLifecycle: no se pudo cerrar la conexión no registrada para %s",
+                            path_str,
+                            exc_info=(
+                                type(outcome.error),
+                                outcome.error,
+                                outcome.error.__traceback__,
+                            ),
+                        )
+                    raise
+
+                logger.info("DatabaseLifecycle: initialized %s with WAL mode", path_str)
+            self._connections[path_str] = conn
+        except BaseException:
+            # F01 (D R2) — tres desenlaces, y hasta acá dos de ellos estaban
+            # confundidos en una sola condición.
+            #
+            # (a) ``cierre_interno_intentado``: el fallo vino del bootstrap
+            #     interno (``_apply_pragmas``). Esa rama YA resolvió el cierre —y
+            #     ya retuvo ownership si no se confirmó—. Volver a cerrar sería
+            #     pedirle a una conexión ya cerrada un veredicto que no describe
+            #     su estado, y si retuvo ownership el registro AHORA la contiene,
+            #     así que caería en (c) y ``_invalidate_under_boundary`` la
+            #     cerraría por segunda vez. Nada que hacer: propagar.
+            #
+            # (b) ``conn`` abierta y el registro NO la contiene: se abrió pero
+            #     NUNCA llegó al pool. Es el camino que abrió esta revisión: la
+            #     publicación quedó fuera del ``async with``, así que un fallo al
+            #     SALIR de la exclusión salta acá con el registro vacío. La
+            #     auditoría midió exactamente esto — ``closed=False``,
+            #     ``registered=False``. ``_invalidate_under_boundary`` NO sirve
+            #     acá: su guard de identidad devuelve ``None`` para una conexión
+            #     no registrada y con él se pierde la cuarentena, además de que su
+            #     contrato asume una entrada que custodiar. Se usa la política que
+            #     YA existe para "conexión no publicada cuyo cierre hay que
+            #     resolver": la misma del recovery.
+            #
+            # (c) ``conn`` publicada y el registro la contiene: el bloque absorbió
+            #     la publicación y falló después. Se deshace con el mecanismo que
+            #     ya gobierna este caso: ``_invalidate_under_boundary`` cierra
+            #     PRIMERO y muta el registro DESPUÉS —al revés dejaría la conexión
+            #     sin owner ni forma de reintentar el cierre—, con guard de
+            #     identidad (no pisa un reemplazo) y cuarentena si el cierre no se
+            #     confirma. No se vuelve a tomar ``L_path``: ``_init_single`` corre
+            #     bajo ``_init_lock`` con el path ya tomado (``asyncio.Lock`` no es
+            #     reentrante).
+            if conn is not None and not cierre_interno_intentado:
+                if self._connections.get(path_str) is conn:
+                    await self._invalidate_under_boundary(db_path, conn, shielded=True)
+                else:
+                    outcome = await self._close_connection(conn, shielded=True)
+                    if not outcome.closed:
+                        # Cierre NO confirmado: la conexión sigue viva. Retener
+                        # ownership es obligatorio —si no, su fd queda fuera del
+                        # registro y sin nadie que reintente— y el path
+                        # fail-closed.
+                        self._retener_ownership_tras_cierre_no_confirmado(db_path, conn, outcome)
+                    # Cierre confirmado: no queda NADA que publicar. El registro
+                    # del path se deja intacto a propósito: acá estaba vacío para
+                    # este path (``_resolve_connection`` sólo entra tras el doble
+                    # chequeo bajo ``_init_lock``), así que no hay entrada fantasma
+                    # que crear ni ajena que pisar. Y no se reabre: el llamador
+                    # reintenta.
+            raise
 
     async def _recover_orphaned_wal(
         self,
@@ -1039,14 +1320,12 @@ class DatabaseLifecycleManager:
         cierre se complete aunque la cancelación externa haya llegado
         al recovery (close failure no debe perder el cancel original).
 
-        Close NO confirmado: decisión explícita de ownership. La
-        conexión quedó viva y sin dueño — nadie más la va a cerrar.
-        Se registra en ``_connections`` bajo la clave canónica del
-        path (si no hay ya una entrada) para que ``shutdown_all()``
-        pueda reintentar el cierre, y el path queda fail-closed
-        (cuarentena): no vuelve a servir conexiones hasta que esa
-        conexión se cierre. Sin el registro, el fallo de cierre
-        quedaría oculto y la conexión filtraría para siempre.
+        Close NO confirmado: delega en
+        ``_retener_ownership_tras_cierre_no_confirmado``, que registra la
+        conexión bajo la clave canónica del path (si no hay ya una entrada)
+        para que ``shutdown_all()`` pueda reintentar el cierre, y deja el path
+        fail-closed (cuarentena). Sin el registro, el fallo de cierre quedaría
+        oculto y la conexión filtraría para siempre.
 
         Returns:
             True si el cierre fue confirmado; False si se retuvo
@@ -1057,15 +1336,37 @@ class DatabaseLifecycleManager:
         outcome = await self._close_connection(conn, shielded=True)
         if outcome.closed:
             return True
-        # Close NO confirmado: retener ownership explícitamente.
+        self._retener_ownership_tras_cierre_no_confirmado(db_path, conn, outcome)
+        return False
+
+    def _retener_ownership_tras_cierre_no_confirmado(
+        self,
+        db_path: Path | str,
+        conn: aiosqlite.Connection,
+        outcome: _CloseOutcome,
+    ) -> None:
+        """Política ÚNICA de ownership para una conexión con cierre no confirmado.
+
+        La conexión quedó viva y sin dueño: nadie más la va a cerrar. Hay que
+        (a) registrarla bajo la clave canónica del path —sin pisar una entrada
+        de otro dueño— para que ``shutdown_all()`` pueda reintentar el cierre, y
+        (b) dejar el path fail-closed (cuarentena), porque la entrada retenida
+        ya no sirve para trabajo nuevo.
+
+        Es la política compartida por los dos caminos que pueden terminar con un
+        cierre no confirmado de una conexión que NO está publicada en el pool:
+        el recovery (``_cerrar_conexion_de_recovery``) y el bootstrap abortado
+        en la salida de la exclusión (``_init_single``). Vive en un solo lugar a
+        propósito: dos copias divergen, y la que se olvide deja la fuga invisible
+        —que es exactamente el defecto que F01 documenta.
+        """
         path_key = self._resolve_key(db_path)
         if self._connections.get(path_key) is not conn:
             self._connections[path_key] = conn
         self._quarantined_paths.add(path_key)
         if outcome.error is not None and not isinstance(outcome.error, asyncio.CancelledError):
             logger.critical(
-                "DatabaseLifecycle: no se pudo cerrar la conexión de recovery para %s; "
-                "ownership retenido y path en cuarentena",
+                "DatabaseLifecycle: no se pudo cerrar la conexión para %s; ownership retenido y path en cuarentena",
                 path_key,
                 exc_info=(
                     type(outcome.error),
@@ -1073,7 +1374,6 @@ class DatabaseLifecycleManager:
                     outcome.error.__traceback__,
                 ),
             )
-        return False
 
     async def _enter_wal_mode(self, conn: aiosqlite.Connection, path_str: str) -> None:
         """Convierte a WAL con el reintento compartido, en la ventana del config (ver ``convertir_a_wal``)."""
@@ -1610,6 +1910,206 @@ class DatabaseLifecycleManager:
             await self._init_single(path_obj)
             return self._connections[path_str]
 
+    @asynccontextmanager
+    async def bootstrap_operation(self, db_path: Path | str) -> AsyncGenerator[aiosqlite.Connection, None]:
+        """Boundary de BOOTSTRAP: path → conexión → exclusión cross-process.
+
+        D1 — dueño ÚNICO del boundary
+        -----------------------------
+        ``operation()`` protege la conexión compartida con un ``asyncio.Lock``
+        por path: serializa dentro de este proceso. El DDL de un consumidor
+        delegado (crear el schema de Locks, de Journal, del registry…) seguía
+        compitiendo CROSS-PROCESS, porque el lock del path no cruza procesos y
+        el DDL no es idempotente bajo concurrencia: dos ``executescript``
+        simultáneos sobre la misma base dejan el schema a medias o el perdedor
+        en ``SQLITE_READONLY``.
+
+        Este boundary envuelve las dos cosas con el MISMO orden de adquisición
+        que ``_init_single``::
+
+            path (write lock) → conexión → bootstrap
+
+        Nunca al revés. El consumidor NO debe envolver esto en su propio
+        ``async_bootstrap_lock``: sería una adquisición anidada sobre el mismo
+        recurso y el ``threading.Lock`` intraproceso del mecanismo no es
+        reentrante (deadlock, no espera).
+
+        La conexión se resuelve ANTES de tomar el bootstrap y con el path ya
+        tomado. En la primera apertura ``_resolve_connection`` entra a
+        ``_init_single``, que toma y SUELTA su propia exclusión; recién después
+        se toma la de este boundary. Son dos adquisiciones SECUENCIALES, no
+        anidadas — por eso ``profundidad_maxima_de_exclusion()`` se queda en 1.
+        """
+        self._admit()
+        try:
+            async with self.get_write_lock(db_path):
+                conn = await self._resolve_connection(db_path)
+                async with async_bootstrap_lock(self._resolve_key(db_path), timeout=_TIMEOUT_BOOTSTRAP_S):
+                    yield conn
+        finally:
+            self._release()
+
+    async def _begin_immediate(
+        self,
+        db_path: Path | str,
+        conn: aiosqlite.Connection,
+    ) -> None:
+        """Emite ``BEGIN IMMEDIATE`` con finalización observada y reversión propia.
+
+        F01 (D R3). El ``BEGIN`` NO es un preludio: es la primera operación de la
+        transacción, y su ``await`` puede ser cancelado DESPUÉS de que SQLite ya
+        la abrió. Dejarlo fuera del alcance protegido —como estaba— permitía
+        exactamente eso, y la auditoría independiente lo midió con SQLite real:
+
+            exclusión liberada: True
+            transacción abierta: True
+            rollbacks: 0
+
+        La conexión es COMPARTIDA y sigue en el registro, así que no se descarta:
+        se publicaba al siguiente consumidor con una transacción residual y la
+        exclusión ya suelta.
+
+        Por qué el ``await`` pelado no alcanza — medido en aiosqlite 0.22.1::
+
+            # Connection._execute
+            self._tx.put_nowait((future, function))   # ENCOLA
+            return await future                       # punto de cancelación
+
+            # _connection_worker_thread
+            future, function = tx.get()
+            result = function()                       # EJECUTA, pase lo que pase
+
+        El trabajo queda encolado ANTES del punto donde la cancelación alcanza al
+        llamador, y el hilo worker lo ejecuta igual. Cancelar el ``await`` no
+        cancela el ``BEGIN``: sólo hace que nadie mire su resultado. Por eso hay
+        que ESPERARLO (``_await_db_operation``, la política que ya usaban
+        ``commit`` y ``rollback``) y después decidir con el estado real.
+
+        Los cinco desenlaces, y por qué ninguno se decide por el tipo solo:
+
+        - BEGIN-1 retorno limpio ............... transacción abierta, nuestra.
+        - BEGIN-2 fallo del statement .......... NO hay transacción (SQLite no
+          la abre si el statement devuelve error). No se revierte: revertir acá
+          daría "cannot rollback - no transaction is active", que el mecanismo
+          leería como rollback NO confirmado y cuarentenaría una conexión sana.
+        - BEGIN-3 cancelación con el BEGIN ya completado .... se revierte.
+        - BEGIN-4 cancelación y fallo a la vez .. no hay transacción; se
+          conservan la cancelación (identidad) y el error (cadena causal).
+        - BEGIN-5 resultado indeterminado ....... se consulta ``in_transaction``
+          en vez de revertir a ciegas.
+
+        Contrato 8: revertir una transacción que este boundary NO abrió está
+        prohibido. La precondición de BEGIN-1 la vuelve distinguible: si al
+        entrar ya había una, se falla cerrado sin tocarla.
+        """
+        if bool(conn.in_transaction):
+            raise DatabaseTransactionAlreadyOpenError(
+                "transactional_bootstrap recibió una conexión con una transacción "
+                "ya abierta; no se revierte ni se adopta estado de otro dueño"
+            )
+
+        try:
+            await self._await_db_operation(conn.execute("BEGIN IMMEDIATE"))
+        except _DatabaseOperationFailedAfterCancellation as error:
+            # BEGIN-4: el statement falló => no hay transacción que revertir. Se
+            # preserva la cancelación con su identidad y el error encadenado.
+            raise error.cancellation from error.operation_error
+        except _DatabaseOperationCancelled as error:
+            # BEGIN-5: la tarea que emitía el BEGIN fue cancelada, así que el
+            # resultado es indeterminado. Se consulta el estado REAL en vez de
+            # revertir a ciegas sobre lo que quizá nunca existió.
+            if bool(conn.in_transaction):
+                await self._rollback_after_failure(db_path, conn, error.cause)
+            raise error.cause from error
+        except asyncio.CancelledError as error:
+            # BEGIN-3: ``_await_db_operation`` sólo levanta la cancelación pelada
+            # DESPUÉS de que la operación terminó bien. Es decir: el BEGIN está
+            # aplicado y el llamador fue cancelado. La transacción es NUESTRA y
+            # está abierta, así que revertir es obligatorio.
+            await self._rollback_after_failure(db_path, conn, error, error)
+            raise
+        except BaseException:
+            # BEGIN-2: fallo real del statement, sin transacción abierta. El
+            # error se propaga tal cual, sin tocar el rollback.
+            raise
+
+    @asynccontextmanager
+    async def transactional_bootstrap(self, db_path: Path | str) -> AsyncGenerator[aiosqlite.Connection, None]:
+        """Boundary de bootstrap CON garantías transaccionales completas.
+
+        F02 (D R2). ``bootstrap_operation`` entrega la conexión cruda y deja
+        ``BEGIN``/``commit``/``rollback`` en manos del consumidor. El consumidor
+        lo hizo a mano —``dlq_manager._ensure_schema``— y lo hizo mal: puso
+        ``commit()`` FUERA del ``try`` que protegía el rollback, así que un fallo
+        de commit no revertía nada y dejaba una transacción abierta sobre la
+        conexión COMPARTIDA. Además envolvía el rollback en un
+        ``suppress(Exception)``, con lo que un rollback fallido desaparecía.
+
+        Este boundary aporta la finalización que ya existía para ``transaction()``
+        —``_rollback_after_failure``, con su matriz de cancelación y su
+        cuarentena por rollback fallido— sin reabrir locks ni duplicar la
+        política. El consumo es::
+
+            async with lifecycle.transactional_bootstrap(path) as conn:
+                await conn.execute(_CREATE_TABLE)   # dentro de la transacción
+                await conn.execute(_CREATE_INDEX)
+
+        El ``BEGIN IMMEDIATE`` lo emite este boundary: reserva RESERVED y
+        serializa la escritura entre procesos, que es lo que el DDL del schema
+        necesita cuando dos procesos arrancan a la vez.
+
+        Adquisiciones: reusa EXACTAMENTE el orden de ``bootstrap_operation``
+        (``path → conexión → bootstrap``). No se adquiere nada dos veces y no se
+        anida ``transaction()`` adentro: eso volvería a tomar el lock del path y
+        el ``asyncio.Lock`` no es reentrante —deadlock, no espera—.
+
+        La cancelación y el rollback fallido se resuelven en
+        ``_rollback_after_failure``; si el rollback no se confirma, ese helper
+        cuarentena el path, así que el fallo es observable y no silencioso.
+
+        F01 (D R3) — la cancelación durante el ``BEGIN``: el ``BEGIN`` ya NO se
+        emite suelto. Lo emite ``_begin_immediate``, que lo completa de forma
+        observada y revierte la transacción si el llamador fue cancelado en el
+        camino. Antes de esa corrección, cancelar durante el ``BEGIN`` liberaba
+        la exclusión con la transacción ABIERTA sobre la conexión compartida y
+        cero rollbacks (medido por la auditoría independiente).
+        """
+        async with self.bootstrap_operation(db_path) as conn:
+            # F01 (D R3): el ``BEGIN`` es la PRIMERA operación de la transacción,
+            # no un preludio. Su ``await`` puede ser cancelado después de que
+            # SQLite ya la abrió, y aiosqlite ejecuta el trabajo encolado aunque
+            # el ``await`` muera. ``_begin_immediate`` lo completa de forma
+            # observada y revierte si quedó abierto; ver su docstring para los
+            # cinco desenlaces y por qué la reversión no es indiscriminada.
+            await self._begin_immediate(db_path, conn)
+            try:
+                yield conn
+            except BaseException as error:
+                cancellation = error if isinstance(error, asyncio.CancelledError) else None
+                await self._rollback_after_failure(db_path, conn, error, cancellation)
+                raise
+
+            # El commit está DENTRO del alcance protegido: si falla, el rollback
+            # corre y la transacción no queda abierta. Es el defecto F02.
+            try:
+                await self._await_db_operation(conn.commit())
+            except _DatabaseOperationFailedAfterCancellation as error:
+                await self._rollback_after_failure(
+                    db_path,
+                    conn,
+                    error.operation_error,
+                    error.cancellation,
+                )
+            except _DatabaseOperationCancelled as error:
+                await self._rollback_after_failure(db_path, conn, error.cause)
+                raise error.cause from error
+            except asyncio.CancelledError:
+                # El commit terminó; sólo resta restaurar la cancelación.
+                raise
+            except BaseException as error:
+                await self._rollback_after_failure(db_path, conn, error)
+                raise
+
     async def get_connection(self, db_path: Path | str) -> aiosqlite.Connection:
         """Return the managed connection for db_path, initializing on demand.
 
@@ -1632,45 +2132,19 @@ class DatabaseLifecycleManager:
             self._release()
 
     @staticmethod
-    async def _await_db_operation(awaitable: Awaitable[None]) -> None:
-        """Completa una operación SQLite aunque el llamador sea cancelado."""
-        task = asyncio.ensure_future(awaitable)
-        cancelación: asyncio.CancelledError | None = None
-        current_task = asyncio.current_task()
+    async def _await_db_operation(awaitable: Awaitable[object]) -> None:
+        """Completa una operación SQLite aunque el llamador sea cancelado.
 
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError as error:
-                cancelación_externa = not task.cancelled() or (
-                    current_task is not None and current_task.cancelling() > 0
-                )
-                if cancelación_externa and cancelación is None:
-                    cancelación = error
-            except BaseException:
-                if task.done():
-                    break
-                raise
+        Delegador de ``completar_operacion_db`` (F02/D R3): el primitivo se
+        movió a nivel de módulo para que el pool privado de ``CredentialVault``
+        lo reuse en vez de reimplementar una segunda política de finalización.
+        El método se conserva porque es la API que usan los llamadores de este
+        módulo y las anclas que los censan.
 
-        try:
-            task.result()
-        except asyncio.CancelledError as error:
-            if cancelación is not None:
-                raise _DatabaseOperationFailedAfterCancellation(
-                    cancelación,
-                    error,
-                ) from error
-            raise _DatabaseOperationCancelled(error) from error
-        except BaseException as error:
-            if cancelación is not None:
-                raise _DatabaseOperationFailedAfterCancellation(
-                    cancelación,
-                    error,
-                ) from error
-            raise
-
-        if cancelación is not None:
-            raise cancelación
+        ``Awaitable[object]``: completa y DESCARTA el resultado, así que acepta
+        tanto ``commit()`` (nada) como ``execute()`` (un cursor).
+        """
+        await completar_operacion_db(awaitable)
 
     async def _close_connection(
         self,
@@ -1680,63 +2154,14 @@ class DatabaseLifecycleManager:
     ) -> _CloseOutcome:
         """Cierra una conexión y CARACTERIZA el resultado, sin decidir ownership.
 
-        ``shielded`` decide si la cancelación del llamador puede abortar el
-        cierre, y las dos respuestas son correctas para distintos dueños:
-
-        - ``True`` — el cierre corre DENTRO de una unidad ajena (rollback fallido
-          de ``transaction()``, rescate de ``_init_single``). Ahí la conexión es
-          compartida y dejarla a medio cerrar rompe a terceros, así que el cierre
-          se completa aunque cancelen al llamador.
-        - ``False`` — el cierre ES el trabajo del llamador (ventana de
-          ``recover_connection()``). Blindarlo volvería incancelable una recovery
-          trabada, y además rompe el contrato de que una cancelación externa
-          llegue al cierre conservando su identidad.
-
-        Los cinco desenlaces de la matriz, y por qué ninguno se infiere del tipo
-        de la excepción sola:
-
-        - CLOSE-1 retorno limpio ................ cerró.
-        - CLOSE-2 excepción ordinaria ........... NO cerró (fd probablemente vivo).
-        - CLOSE-3 ``CancelledError`` pelada ..... SÍ cerró. Blindado,
-          ``_await_db_operation`` sólo la levanta DESPUÉS de que ``task.result()``
-          salió bien: la cancelación es del llamador y el cierre ya terminó.
-        - CLOSE-4 ``…FailedAfterCancellation`` .. NO cerró, y además hay una
-          cancelación externa que conservar. Devolver sólo el error —como se hacía
-          antes— la descartaba en silencio.
-        - CLOSE-5 ``…OperationCancelled`` ....... NO cerró; la cancelación nació
-          dentro del cierre y no hay nada externo que restaurar, así que viaja
-          como error de diagnóstico y no como cancelación.
-
-        El orden de los ``except`` importa: las dos privadas son subclases de
-        ``CancelledError`` y tienen que filtrarse antes que la pelada.
+        Delegador de ``cerrar_conexion`` (F02/D R3): la matriz CLOSE-1..CLOSE-5
+        se movió a nivel de módulo para que el pool privado de
+        ``CredentialVault`` la reuse en vez de reimplementar una segunda política
+        de cierre. El método se conserva porque es la API que usan los llamadores
+        de este módulo y las anclas que los censan; ver el docstring del
+        primitivo para el significado de cada desenlace.
         """
-        if not shielded:
-            try:
-                await conn.close()
-            except asyncio.CancelledError as error:
-                tarea = asyncio.current_task()
-                # `cancelling() > 0` es la evidencia de que la cancelación se
-                # pidió sobre ESTA tarea: sólo entonces hay identidad externa que
-                # conservar. Si no, la cancelación nació dentro del cierre
-                # (CLOSE-5) y es un fallo más, no algo que restaurar.
-                if tarea is not None and tarea.cancelling() > 0:
-                    return _CloseOutcome(False, None, error)
-                return _CloseOutcome(False, error, None)
-            except BaseException as error:
-                return _CloseOutcome(False, error, None)
-            return _CloseOutcome(True, None, None)
-
-        try:
-            await self._await_db_operation(conn.close())
-        except _DatabaseOperationFailedAfterCancellation as error:  # CLOSE-4
-            return _CloseOutcome(False, error.operation_error, error.cancellation)
-        except _DatabaseOperationCancelled as error:  # CLOSE-5
-            return _CloseOutcome(False, error.cause, None)
-        except asyncio.CancelledError as error:  # CLOSE-3
-            return _CloseOutcome(True, None, error)
-        except BaseException as error:  # CLOSE-2
-            return _CloseOutcome(False, error, None)
-        return _CloseOutcome(True, None, None)  # CLOSE-1
+        return await cerrar_conexion(conn, shielded=shielded)
 
     async def _invalidate_under_boundary(
         self,

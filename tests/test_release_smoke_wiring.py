@@ -14,7 +14,7 @@ DIRECTORIO_WORKFLOWS = RAIZ / ".github" / "workflows"
 COMANDO_SMOKE = "python scripts/smoke_frozen_executable.py dist/SkyClawApp.exe"
 PRODUCTORES_ESPERADOS = {
     ("ci.yml", "build"),
-    ("release.yml", "release"),
+    ("release.yml", "build-profile"),
 }
 #: Construyen el ejecutable para MEDIRLO (laboratorio de Job Objects) y no lo publican. No son una
 #: exención escrita: ``test_los_productores_sin_publicacion_no_publican_el_ejecutable`` verifica que
@@ -46,7 +46,10 @@ def _cargar_workflows() -> dict[str, dict[str, Any]]:
 
 def _productores_de_ejecutable(workflows: dict[str, dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
     productores: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    patron_build = re.compile(r"(?:^|\s)pyinstaller\s+sky_claw\.spec(?:\s|$)", re.IGNORECASE)
+    patron_build = re.compile(
+        r"(?:^|\s)(?:pyinstaller\s+sky_claw\.spec|python\s+scripts/build_controlado\.py)(?:\s|$)",
+        re.IGNORECASE,
+    )
     for nombre_workflow, workflow in workflows.items():
         for nombre_job, job in workflow.get("jobs", {}).items():
             steps = job.get("steps", [])
@@ -68,19 +71,18 @@ def test_todos_y_solo_los_workflows_productores_smokean_antes_de_publicar() -> N
     assert set(productores) == PRODUCTORES_ESPERADOS | PRODUCTORES_SIN_PUBLICACION
     for nombre_workflow, nombre_job in sorted(PRODUCTORES_ESPERADOS):
         steps = productores[(nombre_workflow, nombre_job)]
-        build_index = _indice_unico(
-            steps,
-            lambda step: "pyinstaller sky_claw.spec" in step.get("run", "").lower(),
-            "de construcción PyInstaller",
-        )
-        smoke_index = _indice_unico(
-            steps,
-            lambda step: step.get("run") == COMANDO_SMOKE,
-            "de smoke del ejecutable congelado",
-        )
-        assert build_index < smoke_index, f"{nombre_workflow} debe smoke-testear después de construir"
-
         if nombre_workflow == "ci.yml":
+            build_index = _indice_unico(
+                steps,
+                lambda step: "pyinstaller sky_claw.spec" in step.get("run", "").lower(),
+                "de construcción PyInstaller",
+            )
+            smoke_index = _indice_unico(
+                steps,
+                lambda step: step.get("run") == COMANDO_SMOKE,
+                "de smoke del ejecutable congelado",
+            )
+            assert build_index < smoke_index, f"{nombre_workflow} debe smoke-testear después de construir"
             assert workflows[nombre_workflow]["jobs"][nombre_job]["runs-on"] == "windows-latest"
             publish_index = _indice_unico(
                 steps,
@@ -89,34 +91,74 @@ def test_todos_y_solo_los_workflows_productores_smokean_antes_de_publicar() -> N
             )
             assert steps[build_index].get("id") == "build_executable"
             assert steps[smoke_index].get("id") == "smoke_frozen_executable"
+            assert smoke_index < publish_index, f"{nombre_workflow} publica antes de validar el ejecutable"
         else:
+            # PR-LIC-07: release.yml delega build + SHA-256 + smoke + inventario + SBOM a build_controlado.py
             assert workflows[nombre_workflow]["jobs"][nombre_job]["runs-on"] == "windows-latest"
-            sbom_index = _indice_unico(steps, lambda step: step.get("name") == "Generate SBOM", "de SBOM")
+            build_index = _indice_unico(
+                steps,
+                lambda step: "scripts/build_controlado.py" in step.get("run", ""),
+                "de build controlado (incluye smoke, SHA-256, inventario y SBOM)",
+            )
+            gate_index = _indice_unico(
+                steps,
+                lambda step: step.get("name") == "Enforce technical and legal release gate",
+                "de gate técnico y legal de release",
+            )
+            pack_index = _indice_unico(
+                steps,
+                lambda step: "scripts/empaquetar_fuentes_copyleft.py pack" in step.get("run", ""),
+                "de empaquetado de fuentes copyleft",
+            )
             signing_index = _indice_unico(
                 steps,
-                lambda step: step.get("name") == "Sign executable",
+                lambda step: step.get("name") == "Sign release artifacts",
                 "de firma",
             )
-            publish_index = _indice_unico(
+            upload_index = _indice_unico(
                 steps,
-                lambda step: step.get("name") == "Create GitHub Release",
-                "de publicación de release",
+                lambda step: step.get("uses", "").startswith("actions/upload-artifact@"),
+                "de staging hacia el job publish",
             )
-            assert smoke_index < sbom_index < signing_index < publish_index
-            assert steps[smoke_index].get("id") == "smoke_frozen_executable"
-
-        assert smoke_index < publish_index, f"{nombre_workflow} publica antes de validar el ejecutable"
+            assert build_index < gate_index < pack_index < signing_index < upload_index
 
 
-def test_release_conserva_el_job_pausado_y_no_cambia_la_receta_de_firma() -> None:
+def test_release_conserva_receta_controlada_y_firma_cosign_pr_lic_07() -> None:
+    """PR-LIC-07: release.yml reactivado exige build_controlado, copyleft zip, firma Cosign y publish solo en tags v*."""
     release = _cargar_workflows()["release.yml"]
-    release_job = release["jobs"]["release"]
-    steps = release_job["steps"]
+    on_cfg = release.get("on", release.get(True, {}))
+    assert "v*" in on_cfg["push"]["tags"]
+    assert "workflow_dispatch" in on_cfg
 
-    assert release_job["if"] == "${{ false }}"
-    signing_step = _indice_unico(steps, lambda step: step.get("name") == "Sign executable", "de firma")
-    assert steps[signing_step]["run"] == (
-        "cosign sign-blob dist/SkyClawApp.exe `\n  --yes `\n  --bundle dist/SkyClawApp.exe.bundle.json\n"
+    build_job = release["jobs"]["build-profile"]
+    assert build_job.get("if") != "${{ false }}"
+    assert build_job["strategy"]["matrix"]["profile"] == ["base", "native-parallax"]
+    steps = build_job["steps"]
+    autocrlf_idx = _indice_unico(
+        steps,
+        lambda step: "core.autocrlf false" in step.get("run", ""),
+        "de preservación LF antes de checkout en Windows",
+    )
+    checkout_idx = _indice_unico(
+        steps,
+        lambda step: step.get("uses", "").startswith("actions/checkout@"),
+        "de checkout en release.yml",
+    )
+    assert autocrlf_idx < checkout_idx
+    signing_step = _indice_unico(steps, lambda step: step.get("name") == "Sign release artifacts", "de firma")
+    sign_run = steps[signing_step]["run"]
+    assert "cosign sign-blob $exePath" in sign_run
+    assert "cosign sign-blob $zipPath" in sign_run
+
+    publish_job = release["jobs"]["publish"]
+    assert publish_job["needs"] == "build-profile"
+    publish_if = str(publish_job["if"])
+    assert "github.event_name == 'push'" in publish_if
+    assert "refs/tags/v" in publish_if
+    _indice_unico(
+        publish_job["steps"],
+        lambda step: step.get("name") == "Create GitHub Release",
+        "de publicación de release",
     )
 
 
@@ -206,6 +248,9 @@ def test_todo_productor_registra_el_sha256_del_ejecutable_antes_de_usarlo() -> N
 
     assert set(productores) == PRODUCTORES_ESPERADOS | PRODUCTORES_SIN_PUBLICACION
     for (nombre_workflow, _nombre_job), steps in sorted(productores.items()):
+        if any("scripts/build_controlado.py" in step.get("run", "") for step in steps):
+            # build_controlado.py registra el SHA-256 inmediatamente tras PyInstaller y antes del smoke/SBOM
+            continue
         build_index = _indice_unico(
             steps,
             lambda step: "pyinstaller sky_claw.spec" in step.get("run", "").lower(),
