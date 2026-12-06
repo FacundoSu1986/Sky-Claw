@@ -577,8 +577,8 @@ def _detalle_del_conflicto(mensaje: str, choques: tuple[tuple[str, str], ...], c
             de_alla = ", ".join(_outfits_de_la_ruta(del_otro, ruta)) or "sin atribución"
         partes.append(f"'{ruta}': {grupo} [{de_aca}] contra {otro} [{de_alla}]")
     completo = f"{mensaje}. Outfits que chocan: " + "; ".join(partes) if partes else mensaje
-    # Sanear ANTES de acotar: el NFKC de sanitize_for_prompt expande (U+FDFA son 18 caracteres) y
-    # saneado es idempotente, así que el sanitize del llamador ya no puede pasar el tope (review #1101).
+    # Sanear ANTES de acotar y una sola vez (review #1101): el NFKC de sanitize_for_prompt expande (U+FDFA
+    # son 18 caracteres) y el saneado no es idempotente, así que el llamador entrega este texto tal cual.
     return _acotar_serializado(sanitize_for_prompt(completo), _MAXIMO_DETALLE_DE_CONFLICTO)
 
 
@@ -937,7 +937,8 @@ class BodySlidePipelineService:
             except salida.ConflictoEntreGruposError as exc:
                 return _fallo(
                     EstadoBodySlide.CONFLICT_BETWEEN_GROUPS,
-                    sanitize_for_prompt(_detalle_del_conflicto(str(exc), exc.choques, copia.catalogo, group)),
+                    # Ya saneado y acotado: otra pasada lo agrandaría (el saneado no es idempotente).
+                    _detalle_del_conflicto(str(exc), exc.choques, copia.catalogo, group),
                 )
             except salida.ModDeSalidaAjenoError as exc:
                 return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_OWNED, sanitize_for_prompt(str(exc)))

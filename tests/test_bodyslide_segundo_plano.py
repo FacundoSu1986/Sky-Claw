@@ -666,8 +666,8 @@ async def test_todo_resultado_terminado_lleva_estado_contrato(respuesta: object,
 
 @pytest.mark.parametrize(
     "relleno",
-    ['"', "\\", "\x01", "ñ", "😀", "\ufdfa"],
-    ids=["comilla", "barra", "control", "no-ascii", "astral", "nfkc-expande"],
+    ['"', "\\", "\x01", "ñ", "😀", "\ufdfa", "\u01d5<|\u031b"],
+    ids=["comilla", "barra", "control", "no-ascii", "astral", "nfkc-expande", "no-idempotente"],
 )
 async def test_bodyslide_status_con_conflicto_cabe_en_el_router_con_estado_contrato(relleno: str) -> None:
     """Review CodeRabbit #1101: el presupuesto se mide sobre el JSON FINAL, con escapes y las dos copias.
@@ -679,7 +679,6 @@ async def test_bodyslide_status_con_conflicto_cabe_en_el_router_con_estado_contr
 
     from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
     from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
-    from sky_claw.app.security.sanitize import sanitize_for_prompt
     from sky_claw.local.tools import bodyslide_service
     from sky_claw.local.tools.bodyslide_service import EstadoBodySlide
 
@@ -688,10 +687,8 @@ async def test_bodyslide_status_con_conflicto_cabe_en_el_router_con_estado_contr
     autores = {r.lower(): (relleno * 1400,) for r in rutas}
     catalogo = SimpleNamespace(salidas_de_grupo=lambda _g: SimpleNamespace(autores=autores))
     base = "el grupo 'CBBE' produce archivos de otro grupo: " + "; ".join(f"'{r}' ya es del grupo 'UNP'" for r in rutas)
-    # El texto que el servicio entrega a _fallo: saneado (el NFKC de sanitize_for_prompt expande) y acotado.
-    detalle = sanitize_for_prompt(
-        bodyslide_service._detalle_del_conflicto(base, tuple((r, "UNP") for r in rutas), catalogo, "CBBE")
-    )
+    # El texto que el servicio entrega a _fallo tal cual: ya saneado y acotado (ver el test de integración).
+    detalle = bodyslide_service._detalle_del_conflicto(base, tuple((r, "UNP") for r in rutas), catalogo, "CBBE")
     resultado = bodyslide_service._fallo(EstadoBodySlide.CONFLICT_BETWEEN_GROUPS, detalle)
 
     async def _ejecutar() -> str:

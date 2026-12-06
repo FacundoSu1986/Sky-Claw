@@ -1709,3 +1709,36 @@ def test_el_detalle_del_conflicto_entra_en_el_presupuesto_del_router_con_estado_
     assert len(mensaje) <= bodyslide_service._MAXIMO_DETALLE_DE_CONFLICTO
     assert len(serializado) <= MAX_TOOL_RESULT_CHARS - 1000
     assert json.loads(serializado)["estado_contrato"] == "CONFLICT_BETWEEN_GROUPS"
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_el_servicio_entrega_el_detalle_del_conflicto_sin_otra_pasada_que_lo_agrande(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """Review CodeRabbit #1101: el saneado NO es idempotente (NFKC reordena tras quitar un delimitador).
+
+    Propiedad: *el texto que acota ``_detalle_del_conflicto`` es exactamente el que llega a ``_fallo``*.
+    Una segunda pasada de ``sanitize_for_prompt`` en la llamada lo agrandaba (1395 → 2091 serializado).
+    """
+    import json
+
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+
+    # Arrange: el conflicto real, con un detalle hostil inyectado en la función verdadera.
+    _conflicto(instancia, tmp_path)
+    instancia.declarar_grupo("UNP", [MALLA])
+    real = bodyslide_service._detalle_del_conflicto
+    hostil = "Ǖ<|̛" * 2000
+
+    def _con_detalle_hostil(_mensaje: str, choques: Any, catalogo: Any, grupo: str) -> str:
+        return real(hostil, choques, catalogo, grupo)
+
+    # Act
+    with patch.object(bodyslide_service, "_detalle_del_conflicto", _con_detalle_hostil):
+        resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    # Assert
+    assert resultado.estado is EstadoBodySlide.CONFLICT_BETWEEN_GROUPS
+    mensaje = resultado.payload["message"]
+    assert len(json.dumps(mensaje)) - 2 <= bodyslide_service._MAXIMO_DETALLE_DE_CONFLICTO
+    serializado = json.dumps({"estado_contrato": resultado.estado.value, **resultado.payload})
+    assert len(serializado) <= MAX_TOOL_RESULT_CHARS - 1000
