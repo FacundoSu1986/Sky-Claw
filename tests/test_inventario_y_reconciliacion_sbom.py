@@ -1843,3 +1843,111 @@ def test_lic05b_cli_acepta_license_manifest_y_falla_cerrado_si_no_existe(tmp_pat
     assert codigo_err == rec.EXIT_ERROR
     assert not sbom_path.exists()
     assert not rep_path.exists()
+
+
+def test_lic05b_p1_activo_frontend_no_inventariado_y_exclusion_en_static_fallan_cerrado(tmp_path: Path) -> None:
+    """P1.1 + P2.1: un activo frontend desconocido o un componente excluido bajo nicegui/static/ mantienen incertidumbre."""
+    manifest = _cargar_manifest_real()
+    pyz_bytes = _construir_pyz_bytes({"sky_claw": (1, b"s")})
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+
+    # P1.1: activo frontend no mapeado en ningún componente del manifest
+    exe_desconocido = _construir_carchive_exe(
+        tmp_path / "frontend_desconocido.exe",
+        [
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+            ("nicegui/static/quasar.umd.prod.js", b"var q=1;", "x", True),
+            ("nicegui/static/unknown_vendor_lib.min.js", b"var u=1;", "x", True),
+        ],
+    )
+    _, rep_desc, cod_desc = rec.reconciliar(
+        inv.inventariar_ejecutable(exe_desconocido),
+        [],
+        license_manifest=manifest,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert cod_desc == 1
+    assert rep_desc["gate_passed"] is False
+    inc_desc = [u for u in rep_desc["license_uncertainties"] if u["package"] == "nicegui-vendored-frontend-assets"]
+    assert len(inc_desc) == 1
+    assert "nicegui/static/unknown_vendor_lib.min.js" in inc_desc[0]["reason"]
+
+    # P2.1: marcar js:quasar como excluido mientras nicegui/static/quasar.umd.prod.js sigue en el EXE
+    manifest_sin_quasar = json.loads(_MANIFEST_REAL_PATH.read_text(encoding="utf-8"))
+    for comp in manifest_sin_quasar["components"]:
+        if comp.get("component_id") == "js:quasar":
+            comp["compliance_status"] = "NOT_REDISTRIBUTED_IN_EXECUTABLES"
+            comp["excluded_from_executables"] = ["base", "native-parallax"]
+            break
+    exe_quasar = _construir_carchive_exe(
+        tmp_path / "frontend_quasar_excluido.exe",
+        [
+            ("PYZ-00.pyz", pyz_bytes, "z", False),
+            ("base_library.zip", base_lib, "x", False),
+            ("nicegui/static/quasar.umd.prod.js", b"var q=1;", "x", True),
+        ],
+    )
+    _, rep_q, cod_q = rec.reconciliar(
+        inv.inventariar_ejecutable(exe_quasar),
+        [],
+        license_manifest=manifest_sin_quasar,
+        perfil_build="base",
+        creado_en="2026-12-06T00:00:00Z",
+    )
+    assert cod_q == 1
+    assert rep_q["gate_passed"] is False
+    inc_q = [u for u in rep_q["license_uncertainties"] if u["package"] == "nicegui-vendored-frontend-assets"]
+    assert len(inc_q) == 1
+    assert "nicegui/static/quasar.umd.prod.js" in inc_q[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    "valor_invalido",
+    [None, "", "None", "NONE", "NOASSERTION", "BSD License", "MIT AND", 123],
+)
+def test_lic05b_p1_license_concluded_null_o_invalido_en_manifest_falla_cerrado(
+    tmp_path: Path,
+    valor_invalido: Any,
+) -> None:
+    """P1.2 + M5: license_concluded null, no-string, sentinel o expresión SPDX inválida nunca se concluye."""
+    manifest = json.loads(_MANIFEST_REAL_PATH.read_text(encoding="utf-8"))
+    for comp in manifest["components"]:
+        if comp.get("component_id") == "pypi:pydantic@2.12.5":
+            comp["license_concluded"] = valor_invalido
+            break
+
+    pyz_bytes = _construir_pyz_bytes({"sky_claw": (1, b"s"), "pydantic": (1, b"p")})
+    base_lib = _construir_zip_bytes([("json/__init__.pyc", b"j")])
+    exe = _construir_carchive_exe(
+        tmp_path / "lic_invalida.exe",
+        [("PYZ-00.pyz", pyz_bytes, "z", False), ("base_library.zip", base_lib, "x", False)],
+    )
+    entorno = [
+        rec.PaqueteEntorno(
+            nombre="pydantic",
+            version="2.12.5",
+            licencia_declarada="MIT",
+            licencia_concluida="NOASSERTION",
+            evidencia="METADATA:License",
+            confianza="MEDIA",
+            procedencia="entorno-build-python",
+            estado_revision_juridica="PENDIENTE_REVISION_HUMANA",
+            archivos_record=("pydantic/__init__.py",),
+            modulos_top_level=("pydantic",),
+        )
+    ]
+
+    sbom, reporte, codigo = rec.reconciliar(
+        inv.inventariar_ejecutable(exe),
+        entorno,
+        license_manifest=manifest,
+        creado_en="2026-12-06T00:00:00Z",
+    )
+
+    assert codigo == 1
+    assert reporte["gate_passed"] is False
+    assert any(u["package"] == "pydantic" for u in reporte["license_uncertainties"])
+    pkg_pyd = next(p for p in sbom["packages"] if p["name"] == "pydantic")
+    assert pkg_pyd["licenseConcluded"] == "NOASSERTION"

@@ -49,9 +49,47 @@ EXIT_FAIL_CLOSED = 1
 EXIT_ERROR = 2
 
 _MANIFEST_LICENCIAS_POR_DEFECTO = _RAIZ_REPO / "licenses" / "third_party" / "manifest.json"
-_PREFIJOS_FRONTEND_EXCLUIDOS: dict[str, tuple[str, ...]] = {
+
+#: Mapa explícito de ``component_id`` (``vendored_frontend_asset``) a prefijos de ruta dentro del EXE.
+#: Sirve tanto para verificar exclusiones (fail-closed si un componente excluido no tiene mapa)
+#: como para exigir que cada activo frontend del EXE corresponda a un componente activo verificado.
+_MAPA_RUTAS_FRONTEND_VENDORIZADO: dict[str, tuple[str, ...]] = {
+    "js:quasar": ("nicegui/static/quasar.", "nicegui/static/lang/"),
+    "js:vue": ("nicegui/static/vue.",),
+    "js:socket.io-client": ("nicegui/static/socket.io.",),
+    "js:immutable": ("nicegui/static/immutable.",),
+    "js:dompurify": ("nicegui/static/dompurify.",),
+    "js:tailwindcss": ("nicegui/static/tailwindcss.", "nicegui/static/headwind.css"),
+    "js:sass": ("nicegui/static/sass.",),
+    "js:unocss": ("nicegui/static/unocss/",),
+    "font:nicegui-roboto-material": ("nicegui/static/fonts/", "nicegui/static/fonts.css"),
+    "js:ag-grid-community": ("nicegui/elements/aggrid/",),
+    "js:codemirror": ("nicegui/elements/codemirror/",),
+    "js:echarts": ("nicegui/elements/echart/",),
+    "js:leaflet": ("nicegui/elements/leaflet/",),
+    "js:mermaid": ("nicegui/elements/mermaid/",),
+    "js:threejs": ("nicegui/elements/scene/",),
+    "js:sortablejs": ("nicegui/elements/sortable/",),
+    "js:xterm": ("nicegui/elements/xterm/",),
     "js:plotly": ("nicegui/elements/plotly/",),
 }
+
+#: Rutas propias del paquete ``nicegui`` (cubiertas por ``pypi:nicegui``, no librerías JS externas).
+_RUTAS_PROPIAS_NICEGUI_EXACTAS: frozenset[str] = frozenset(
+    {
+        "nicegui/static/nicegui.css",
+        "nicegui/static/nicegui.js",
+        "nicegui/static/sad_face.svg",
+        "nicegui/templates/index.html",
+        "nicegui/functions/refreshable.js",
+    }
+)
+_PREFIJOS_PROPIOS_NICEGUI: tuple[str, ...] = (
+    "nicegui/static/utils/",
+    "nicegui/elements/anywidget/",
+    "nicegui/elements/joystick/",
+    "nicegui/elements/json_editor/",
+)
 
 _SPDXID_RE = re.compile(r"^SPDXRef-[A-Za-z0-9.-]+$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -824,14 +862,20 @@ def _resolver_paquete_desde_manifest(
     if entrada is None:
         return pkg, False, None
 
-    cobertura = str(entrada.get("document_coverage", "")).strip()
-    evidencia_estado = str(entrada.get("evidence_status", "")).strip()
-    lic_concl = str(entrada.get("license_concluded", "")).strip()
+    cobertura_raw = entrada.get("document_coverage")
+    evidencia_raw = entrada.get("evidence_status")
+    lic_concl_raw = entrada.get("license_concluded")
+    if not isinstance(cobertura_raw, str) or not isinstance(evidencia_raw, str) or not isinstance(lic_concl_raw, str):
+        return pkg, False, None
+
+    cobertura = cobertura_raw.strip()
+    evidencia_estado = evidencia_raw.strip()
+    lic_concl = lic_concl_raw.strip()
     if (
         cobertura != "FULL_TEXT_VERIFIED"
         or not evidencia_estado.startswith("VERIFIED_")
         or not _es_expresion_spdx_valida(lic_concl)
-        or lic_concl in {"NOASSERTION", "NONE", "UNKNOWN"}
+        or lic_concl.upper() in {"NOASSERTION", "NONE", "UNKNOWN"}
     ):
         return pkg, False, None
 
@@ -853,6 +897,25 @@ def _resolver_paquete_desde_manifest(
             "remediation_phase": str(entrada.get("remediation_phase", "")),
         }
     return pkg_resuelto, True, obligacion_fuente
+
+
+def _coincide_prefijo_frontend(ruta_low: str, prefijo: str) -> bool:
+    pref_low = prefijo.casefold()
+    if pref_low.endswith("/"):
+        return ruta_low == pref_low.rstrip("/") or ruta_low.startswith(pref_low)
+    return ruta_low == pref_low or ruta_low.startswith(pref_low)
+
+
+def _es_activo_propio_nicegui(ruta_low: str) -> bool:
+    if ruta_low in _RUTAS_PROPIAS_NICEGUI_EXACTAS:
+        return True
+    if any(ruta_low.startswith(pref) for pref in _PREFIJOS_PROPIOS_NICEGUI):
+        return True
+    # Wrappers Vue propios de NiceGUI directamente bajo nicegui/elements/<nombre>.js (sin subdirectorio)
+    if ruta_low.startswith("nicegui/elements/") and ruta_low.endswith(".js"):
+        resto = ruta_low[len("nicegui/elements/") :]
+        return "/" not in resto
+    return False
 
 
 def _evaluar_frontend_vendorizado(
@@ -898,28 +961,51 @@ def _evaluar_frontend_vendorizado(
             motivos.append("componentes frontend sin cobertura FULL_TEXT_VERIFIED: " + ", ".join(sin_cobertura))
 
     prefijos_excluidos: list[str] = []
+    excluidos_sin_mapa: list[str] = []
     for comp in excluidos:
         cid = str(comp.get("component_id", "")).strip()
-        prefijos = _PREFIJOS_FRONTEND_EXCLUIDOS.get(cid)
-        if prefijos is None and cid.startswith("js:"):
-            slug = cid.split(":", 1)[1].strip().casefold()
-            prefijos = (f"nicegui/elements/{slug}/",) if slug else ()
-        if prefijos:
+        prefijos = _MAPA_RUTAS_FRONTEND_VENDORIZADO.get(cid)
+        if not prefijos:
+            excluidos_sin_mapa.append(cid or "?")
+        else:
             prefijos_excluidos.extend(prefijos)
+    if excluidos_sin_mapa:
+        motivos.append(
+            "componentes frontend excluidos sin mapeo de rutas explícito: " + ", ".join(sorted(set(excluidos_sin_mapa)))
+        )
+
+    prefijos_activos: list[str] = []
+    for comp in activos_perfil:
+        if str(comp.get("document_coverage", "")).strip() != "FULL_TEXT_VERIFIED":
+            continue
+        cid = str(comp.get("component_id", "")).strip()
+        prefijos = _MAPA_RUTAS_FRONTEND_VENDORIZADO.get(cid)
+        if prefijos:
+            prefijos_activos.extend(prefijos)
 
     archivos_excluidos: list[str] = []
+    archivos_sin_componente: list[str] = []
     for item in vendored_frontend:
         ruta = str(item.get("name", "")).replace("\\", "/")
         ruta_low = ruta.casefold()
-        for pref in prefijos_excluidos:
-            pref_low = pref.casefold()
-            if ruta_low == pref_low.rstrip("/") or ruta_low.startswith(pref_low):
-                archivos_excluidos.append(ruta)
-                break
+        if any(_coincide_prefijo_frontend(ruta_low, pref) for pref in prefijos_excluidos):
+            archivos_excluidos.append(ruta)
+            continue
+        if any(_coincide_prefijo_frontend(ruta_low, pref) for pref in prefijos_activos):
+            continue
+        if _es_activo_propio_nicegui(ruta_low):
+            continue
+        archivos_sin_componente.append(ruta)
+
     if archivos_excluidos:
         motivos.append(
             "archivos vendorizados bajo componente excluido presentes en el EXE: "
             + ", ".join(sorted(set(archivos_excluidos))[:10])
+        )
+    if archivos_sin_componente:
+        motivos.append(
+            "archivos frontend vendorizados sin componente verificado en manifest: "
+            + ", ".join(sorted(set(archivos_sin_componente))[:10])
         )
 
     return "; ".join(motivos) if motivos else None
