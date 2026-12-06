@@ -1278,6 +1278,15 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:3px; font-family:'EB Garamond',serif; font-size:12px; color:#e0b341;\">Aviso telemetría: {_e(aviso_tel)}</div>"
         )
+    notas_tel: list[str] = []
+    if resumen.sin_verificar_crc > 0:
+        notas_tel.append(f"{resumen.sin_verificar_crc} plugin(s) sin verificar CRC")
+    if resumen.tags_condicionales_omitidos > 0:
+        notas_tel.append(f"{resumen.tags_condicionales_omitidos} tag(s) condicionales omitidos")
+    if notas_tel:
+        bloques.append(
+            f"<div style=\"margin-top:3px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Telemetría: {' · '.join(notas_tel)}</div>"
+        )
     lineas_log = resumen.log_fatales or resumen.log_errores
     if lineas_log:
         items_log = "".join(f"<li>{_e(linea)}</li>" for linea in lineas_log[:3])

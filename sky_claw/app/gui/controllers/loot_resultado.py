@@ -83,6 +83,8 @@ class ResumenResultadoLoot:
     plugins_sucios: tuple[tuple[str, int, int, int, str], ...] = ()
     bash_tags_plugins: tuple[tuple[str, tuple[str, ...]], ...] = ()
     telemetria_avisos: tuple[str, ...] = ()
+    tags_condicionales_omitidos: int = 0
+    sin_verificar_crc: int = 0
 
 
 def _extraer_snapshots(raw: object) -> tuple[tuple[str, str], ...]:
@@ -158,9 +160,11 @@ def _extraer_masterlist_telemetria(
     tuple[tuple[str, int, int, int, str], ...],
     tuple[tuple[str, tuple[str, ...]], ...],
     tuple[str, ...],
+    int,
+    int,
 ]:
     if not isinstance(raw, Mapping):
-        return (), (), ()
+        return (), (), (), 0, 0
     sucios: list[tuple[str, int, int, int, str]] = []
     sucios_raw = raw.get("sucios")
     if isinstance(sucios_raw, list):
@@ -198,7 +202,9 @@ def _extraer_masterlist_telemetria(
     avisos = (
         tuple(a.strip() for a in avisos_raw if isinstance(a, str) and a.strip()) if isinstance(avisos_raw, list) else ()
     )
-    return tuple(sucios), tuple(tags_plugins), avisos
+    tags_cond = _entero_seguro(raw.get("tags_condicionales_omitidos"))
+    sin_crc = _entero_seguro(raw.get("sin_verificar_crc"))
+    return tuple(sucios), tuple(tags_plugins), avisos, tags_cond, sin_crc
 
 
 def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
@@ -228,7 +234,7 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
     restaurado = bool(resultado.get("rolled_back", False)) and not rollback_vetado
     snapshots = _extraer_snapshots(resultado.get("snapshots"))
     acciones_ml, avisos_ml = _extraer_masterlist(resultado.get("masterlist"))
-    plugins_sucios, bash_tags_plugins, avisos_telemetria = _extraer_masterlist_telemetria(
+    plugins_sucios, bash_tags_plugins, avisos_telemetria, tags_cond, sin_crc = _extraer_masterlist_telemetria(
         resultado.get("masterlist_telemetria")
     )
     fatales, errores = _extraer_loot_log(resultado.get("loot_log"))
@@ -263,6 +269,8 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
         plugins_sucios=plugins_sucios,
         bash_tags_plugins=bash_tags_plugins,
         telemetria_avisos=avisos_telemetria,
+        tags_condicionales_omitidos=tags_cond,
+        sin_verificar_crc=sin_crc,
     )
 
 

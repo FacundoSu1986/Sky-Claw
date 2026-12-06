@@ -250,6 +250,56 @@ plugins:
         assert r3.bash_tags[0].tags == ("Relev", "Delev")
 
 
+def test_capa_superior_ilegible_no_cae_a_data_ni_confirma_sucio_falso(tmp_path: pathlib.Path) -> None:
+    """Fail-closed en prioridad: si un mod superior falla al leerse, no confirma sucio de Data."""
+    import os as _os
+
+    limpiar_cache_masterlist_telemetry()
+    data_dir = tmp_path / "game" / "Data"
+    mo2_root = tmp_path / "mo2"
+    mods_dir = tmp_path / "custom_mods"
+    profile_dir = mo2_root / "profiles" / "Default"
+    for carpeta in (data_dir, mods_dir / "ModInaccesible", profile_dir):
+        carpeta.mkdir(parents=True)
+
+    bytes_sucio = b"TES4-update-sucio-en-data"
+    crc_sucio = _crc32_bytes(bytes_sucio)
+    (data_dir / "Update.esm").write_bytes(bytes_sucio)
+    (profile_dir / "modlist.txt").write_text("+ModInaccesible\n", encoding="utf-8")
+
+    ml = _escribir_masterlist(
+        tmp_path / "masterlist.yaml",
+        f"""
+plugins:
+  - name: 'Update.esm'
+    dirty:
+      - crc: {crc_sucio:#010X}
+        util: 'SSEEdit 4.0'
+        itm: 92
+""",
+    )
+
+    orig_scandir = _os.scandir
+
+    def _scandir_con_error(ruta: object) -> object:
+        if pathlib.Path(str(ruta)).name == "ModInaccesible":
+            raise PermissionError("acceso denegado al mod")
+        return orig_scandir(ruta)  # type: ignore[arg-type]
+
+    with patch("sky_claw.local.loot.masterlist_telemetry.os.scandir", side_effect=_scandir_con_error):
+        res = analizar_telemetria_masterlist(
+            masterlist_yaml=ml,
+            plugins_activos=["update.esm"],
+            game_data_dir=data_dir,
+            mo2_data_root=mo2_root,
+            mods_dir=mods_dir,
+            profile="Default",
+        )
+
+    assert res.sucios == ()
+    assert res.sin_verificar_crc == 1
+
+
 def test_to_dict_es_serializable_a_json(tmp_path: pathlib.Path) -> None:
     """El dict emitido por ``to_dict()`` es JSON puro y estable para servicio, agente y GUI."""
     limpiar_cache_masterlist_telemetry()
@@ -375,7 +425,7 @@ async def test_servicio_adjunta_masterlist_telemetria_en_sort_exitoso(tmp_path: 
             snapshot_manager=snap_mgr,
             path_resolver=MagicMock(
                 get_mo2_instance_data_root=MagicMock(return_value=None),
-                get_mo2_mods_dir=MagicMock(return_value=None),
+                get_mo2_mods_path_best_effort=MagicMock(return_value=None),
                 get_active_profile=MagicMock(return_value="Default"),
             ),
             loot_runner=runner,
@@ -403,5 +453,11 @@ async def test_servicio_adjunta_masterlist_telemetria_en_sort_exitoso(tmp_path: 
         assert res_corrupto["outcome"] == "no_change"
         assert res_corrupto["masterlist_telemetria"]["sucios"] == []
         assert len(res_corrupto["masterlist_telemetria"]["avisos"]) == 1
+
+        # Fail-open: un OSError en path_resolver tampoco rompe el sort exitoso
+        svc._path_resolver.get_mo2_instance_data_root.side_effect = OSError("permiso denegado")
+        res_resolver_error = await svc.sort_load_order()
+        assert res_resolver_error["success"] is True
+        assert "masterlist_telemetria" not in res_resolver_error
     finally:
         await lock_mgr.close()

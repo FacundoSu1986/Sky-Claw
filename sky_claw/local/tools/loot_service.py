@@ -1587,27 +1587,25 @@ class LootSortingService:
         params: LootExecutionParams | None,
     ) -> TelemetriaMasterlist | None:
         """Extrae telemetría dirty/ITM/UDR y Bash Tags fuera del lock (fail-open)."""
-        mo2_data_root: pathlib.Path | None = None
-        mods_dir: pathlib.Path | None = None
-        profile: str | None = None
-        if params is not None and isinstance(getattr(params, "profile_name", None), str):
-            profile = params.profile_name
-        if self._path_resolver is not None:
-            raw_data = self._path_resolver.get_mo2_instance_data_root()
-            if isinstance(raw_data, pathlib.Path):
-                mo2_data_root = raw_data
-            get_mods = getattr(self._path_resolver, "get_mo2_mods_dir", None)
-            if callable(get_mods):
-                raw_mods = get_mods()
+        try:
+            mo2_data_root: pathlib.Path | None = None
+            mods_dir: pathlib.Path | None = None
+            profile: str | None = None
+            if params is not None and isinstance(getattr(params, "profile_name", None), str):
+                profile = params.profile_name
+            if self._path_resolver is not None:
+                raw_data = self._path_resolver.get_mo2_instance_data_root()
+                if isinstance(raw_data, pathlib.Path):
+                    mo2_data_root = raw_data
+                raw_mods = self._path_resolver.get_mo2_mods_path_best_effort()
                 if isinstance(raw_mods, pathlib.Path):
                     mods_dir = raw_mods
-            if not profile:
-                raw_prof = self._path_resolver.get_active_profile()
-                if isinstance(raw_prof, str) and raw_prof:
-                    profile = raw_prof
-        if mo2_data_root is None and isinstance(self._mo2_root, pathlib.Path):
-            mo2_data_root = self._mo2_root
-        try:
+                if not profile:
+                    raw_prof = self._path_resolver.get_active_profile()
+                    if isinstance(raw_prof, str) and raw_prof:
+                        profile = raw_prof
+            if mo2_data_root is None and isinstance(self._mo2_root, pathlib.Path):
+                mo2_data_root = self._mo2_root
             return await asyncio.to_thread(
                 analizar_telemetria_masterlist,
                 masterlist_yaml=masterlist_yaml,

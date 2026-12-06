@@ -40,9 +40,6 @@ _CRC_CHUNK_BYTES: Final[int] = 65_536
 _REGEX_METACHARS: Final[frozenset[str]] = frozenset("*?[]()^$\\|+/")
 _PLUGIN_EXTENSIONS: Final[tuple[str, ...]] = (".esm", ".esp", ".esl")
 
-# Usa la extensión en C de PyYAML cuando está disponible (~10x más rápida en 8 MiB).
-_YAML_LOADER: type[yaml.SafeLoader] = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
 
 @dataclass(frozen=True, slots=True)
 class PluginSucioMasterlist:
@@ -274,7 +271,11 @@ def _cargar_indice_masterlist(ruta: pathlib.Path) -> dict[str, _EntradaPluginInd
             return en_cache
 
     texto = ruta.read_text(encoding="utf-8")
-    doc = yaml.load(texto, Loader=_YAML_LOADER)  # noqa: S506 — _YAML_LOADER es CSafeLoader o SafeLoader
+    doc = (
+        yaml.load(texto, Loader=yaml.CSafeLoader)  # nosec B506
+        if hasattr(yaml, "CSafeLoader")
+        else yaml.safe_load(texto)
+    )
     indice = _indexar_documento_yaml(doc)
 
     with _CACHE_LOCK:
@@ -290,42 +291,69 @@ def _construir_capas_busqueda(
     mo2_data_root: pathlib.Path | None,
     mods_dir: pathlib.Path | None,
     profile: str | None,
-) -> list[pathlib.Path]:
-    """Devuelve las carpetas de búsqueda en orden de prioridad decreciente de MO2.
+) -> tuple[list[pathlib.Path], bool]:
+    """Devuelve ``(capas, capas_incompletas)`` en orden de prioridad decreciente de MO2.
 
     1. ``<mo2_data_root>/overwrite`` (máxima prioridad en MO2)
     2. Mods habilitados en ``modlist.txt`` del perfil (mayor prioridad primero)
     3. ``game_data_dir`` (base del juego + Creation Club)
+
+    Si alguna capa superior (``overwrite``, ``modlist.txt`` o la carpeta ``mods``)
+    no se pudo inspeccionar, ``capas_incompletas`` vale ``True`` y **no** se agrega
+    ``game_data_dir`` para evitar confirmar un CRC sucio de una capa inferior que
+    podría estar pisada por un mod limpio inaccesible.
     """
     capas: list[pathlib.Path] = []
+    capas_incompletas = False
     if mo2_data_root is not None:
         overwrite = mo2_data_root / "overwrite"
-        if not overwrite.is_symlink() and overwrite.is_dir():
+        if overwrite.is_symlink():
+            capas_incompletas = True
+        elif overwrite.is_dir():
             capas.append(overwrite)
-        if profile:
+        if profile and not capas_incompletas:
             modlist_path = mo2_data_root / "profiles" / profile / "modlist.txt"
-            carpeta_mods = mods_dir if mods_dir is not None else (mo2_data_root / "mods")
-            if not modlist_path.is_symlink() and modlist_path.is_file() and carpeta_mods.is_dir():
+            if modlist_path.is_symlink():
+                capas_incompletas = True
+            elif modlist_path.is_file():
                 try:
                     # read_enabled_mods devuelve prioridad CRECIENTE (último = ganador).
                     habilitados = read_enabled_mods(modlist_path)
                 except (VfsAttestationError, OSError) as exc:
                     logger.warning("No se pudo leer modlist.txt para telemetría masterlist: %s", exc)
+                    capas_incompletas = True
                     habilitados = ()
-                for nombre_mod in reversed(habilitados):
-                    mod_dir = carpeta_mods / nombre_mod
-                    if not mod_dir.is_symlink() and mod_dir.is_dir():
-                        capas.append(mod_dir)
-    if game_data_dir is not None and not game_data_dir.is_symlink() and game_data_dir.is_dir():
+                if habilitados:
+                    if mods_dir is None or mods_dir.is_symlink() or not mods_dir.is_dir():
+                        capas_incompletas = True
+                    else:
+                        for nombre_mod in reversed(habilitados):
+                            mod_dir = mods_dir / nombre_mod
+                            if mod_dir.is_symlink():
+                                capas_incompletas = True
+                                break
+                            if mod_dir.is_dir():
+                                capas.append(mod_dir)
+    if (
+        not capas_incompletas
+        and game_data_dir is not None
+        and not game_data_dir.is_symlink()
+        and game_data_dir.is_dir()
+    ):
         capas.append(game_data_dir)
-    return capas
+    return capas, capas_incompletas
 
 
 def _ubicar_plugins_fisicos(
     claves_buscadas: set[str],
     capas: list[pathlib.Path],
 ) -> dict[str, pathlib.Path]:
-    """Resuelve la ruta física ganadora (case-insensitive) para cada plugin solicitado."""
+    """Resuelve la ruta física ganadora (case-insensitive) para cada plugin solicitado.
+
+    Fail-closed en la cadena de prioridad: si una capa superior falla al listarse
+    (p. ej. ``PermissionError``), se detiene la búsqueda y no se cae a capas
+    inferiores para los candidatos aún no resueltos (contarán como ``sin_verificar_crc``).
+    """
     if not claves_buscadas or not capas:
         return {}
     encontrados: dict[str, pathlib.Path] = {}
@@ -346,8 +374,9 @@ def _ubicar_plugins_fisicos(
                         continue
                     encontrados[nombre_lower] = pathlib.Path(entry.path)
                     pendientes.discard(nombre_lower)
-        except OSError:
-            continue
+        except OSError as exc:
+            logger.warning("No se pudo inspeccionar la capa %s para telemetría masterlist: %s", capa, exc)
+            break
     return encontrados
 
 
@@ -400,7 +429,7 @@ def analizar_telemetria_masterlist(
         )
 
     candidatos_dirty = {clave for clave in activos_norm if (ent := indice.get(clave)) is not None and ent.dirty}
-    capas = _construir_capas_busqueda(
+    capas, _capas_incompletas = _construir_capas_busqueda(
         game_data_dir=game_data_dir,
         mo2_data_root=mo2_data_root,
         mods_dir=mods_dir,

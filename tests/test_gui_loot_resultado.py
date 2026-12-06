@@ -255,6 +255,8 @@ def test_resumen_loot_expone_telemetria_masterlist_y_degrada_a_warning_si_hay_su
     assert resumen.plugins_sucios == (("Update.esm", 92, 3, 0, "SSEEdit 4.0.4"),)
     assert resumen.bash_tags_plugins == (("Uno.esp", ("Relev", "-Delev")),)
     assert resumen.telemetria_avisos == ()
+    assert resumen.tags_condicionales_omitidos == 1
+    assert resumen.sin_verificar_crc == 0
 
     # Sin sucios ni avisos, con Bash Tags recomendados -> sigue verde (positive)
     limpio = extraer_resumen_loot(
