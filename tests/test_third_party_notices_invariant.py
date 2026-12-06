@@ -1223,3 +1223,33 @@ def test_pkg02c_negativo_inventario_ausente_malformado_o_vacio_falla(inventario_
     """AAA negativo: un inventory.json ausente, malformado o vacío produce error explícito."""
     errores = validar_exclusion_plotly_en_inventario(inventario_invalido)
     assert len(errores) >= 1
+
+
+def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
+    """Ancla PR-LIC-06: LICENSE, pyproject.toml, README.md y THIRD_PARTY_NOTICES.md reflejan GPL-3.0-or-later y mantienen RELEASE_PUBLICATION_HOLD."""
+    import tomllib
+
+    lic_txt = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert "GNU GENERAL PUBLIC LICENSE" in lic_txt
+    assert "Version 3, 29 June 2007" in lic_txt
+    assert "MIT License" not in lic_txt
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project = pyproject["project"]
+    assert project.get("license") == "GPL-3.0-or-later AND GPL-3.0-only"
+    assert "LICENSE" in project.get("license-files", [])
+    build_reqs = pyproject["build-system"]["requires"]
+    assert any(r.startswith("hatchling>=1.27") for r in build_reqs)
+
+    readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "GPL-3.0-or-later" in readme_txt
+    assert "GPL-3.0-only" in readme_txt
+    assert "License-MIT" not in readme_txt
+
+    notices_txt = NOTICES_PATH.read_text(encoding="utf-8")
+    assert "System Library Exception" in notices_txt
+    assert "GPLv3 §1" in notices_txt
+    assert "ucrtbase.dll" in notices_txt
+    assert "VCRUNTIME140.dll" in notices_txt
+    assert "`GPL_MIGRATION_HOLD` remain **ACTIVE**" not in notices_txt
+    assert "RELEASE_PUBLICATION_HOLD" in notices_txt

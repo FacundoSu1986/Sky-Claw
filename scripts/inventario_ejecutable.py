@@ -178,12 +178,12 @@ class OrigenTecnico(StrEnum):
 
 
 class EstadoDerechosRedistribucion(StrEnum):
-    PROPIO_MIT = "PROPIO_MIT"
+    PROPIO_GPL3 = "PROPIO_GPL3"
     OWNER_DECLARED_AI_ORIGIN = "OWNER_DECLARED_AI_ORIGIN"
     GPL3_ONLY_ATTRIBUTED = "GPL3_ONLY_ATTRIBUTED"
     TERCERO_CON_LICENCIA_VERIFICADA = "TERCERO_CON_LICENCIA_VERIFICADA"
     PENDIENTE_REVISION_JURIDICA = "PENDIENTE_REVISION_JURIDICA"
-    SYSTEM_LIBRARY_REVISAR = "SYSTEM_LIBRARY_REVISAR"
+    SYSTEM_LIBRARY_GPL3_SEC1 = "SYSTEM_LIBRARY_GPL3_SEC1"
     NO_VERIFICADO = "NO_VERIFICADO"
 
 
@@ -575,7 +575,7 @@ def _clasificar_entrada_base(nombre_norm: str, typecode: str, contenedor: str) -
         return (
             CategoriaComponente.FIRST_PARTY_CODE.value,
             OrigenTecnico.MO2_PLUGIN_IN_PROCESS.value,
-            EstadoDerechosRedistribucion.PROPIO_MIT.value,
+            EstadoDerechosRedistribucion.PROPIO_GPL3.value,
         )
 
     # Fuentes tipográficas SIL OFL-1.1 propias de la GUI (solo en CArchive)
@@ -596,12 +596,12 @@ def _clasificar_entrada_base(nombre_norm: str, typecode: str, contenedor: str) -
             return (
                 CategoriaComponente.FIRST_PARTY_ASSET.value,
                 OrigenTecnico.REPO_PROPIO.value,
-                EstadoDerechosRedistribucion.PROPIO_MIT.value,
+                EstadoDerechosRedistribucion.PROPIO_GPL3.value,
             )
         return (
             CategoriaComponente.FIRST_PARTY_CODE.value,
             OrigenTecnico.REPO_PROPIO.value,
-            EstadoDerechosRedistribucion.PROPIO_MIT.value,
+            EstadoDerechosRedistribucion.PROPIO_GPL3.value,
         )
 
     # DLLs de sistema de Windows (solo en CArchive)
@@ -609,7 +609,7 @@ def _clasificar_entrada_base(nombre_norm: str, typecode: str, contenedor: str) -
         return (
             CategoriaComponente.WINDOWS_SYSTEM_DLL.value,
             OrigenTecnico.WINDOWS_OS_RUNTIME.value,
-            EstadoDerechosRedistribucion.SYSTEM_LIBRARY_REVISAR.value,
+            EstadoDerechosRedistribucion.SYSTEM_LIBRARY_GPL3_SEC1.value,
         )
 
     # F03: Bibliotecas nativas de terceros embebidas por CPython Windows (solo en CArchive)
