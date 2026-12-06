@@ -1,4 +1,4 @@
-# journal.db del rig, lectura read-only 2026-12-06
+# journal.db del rig, lectura read-only 2026-12-06 (actualizado tras E2/E4b)
 
 transaction_id | status | description | created_at
 1 | pending | synthesis_pipeline | 2026-12-06 19:19:53
@@ -11,6 +11,11 @@ transaction_id | status | description | created_at
 8 | committed | synthesis_pipeline | 2026-12-06 19:52:53
 9 | committed | synthesis_pipeline | 2026-12-06 19:54:39
 10 | pending | synthesis_pipeline | 2026-12-06 19:57:03
+11 | pending | synthesis_pipeline | 2026-12-06 20:09:40
+12 | committed | synthesis_pipeline | 2026-12-06 20:15:32
+13 | pending | synthesis_pipeline | 2026-12-06 20:17:46
+14 | pending | synthesis_pipeline | 2026-12-06 20:18:58
+15 | pending | synthesis_pipeline | 2026-12-06 20:21:22
 
 journal_entries:
 1 | 1 | completed | 0 | file_modify
@@ -30,3 +35,9 @@ journal_entries:
 15 | 9 | completed | 0 | file_modify
 16 | 9 | completed | 0 | file_modify
 17 | 10 | completed | 0 | file_modify
+18 | 11 | completed | 0 | file_modify
+19 | 12 | completed | 0 | file_modify
+20 | 12 | completed | 0 | file_modify
+21 | 13 | completed | 0 | file_modify
+22 | 14 | completed | 0 | file_modify
+23 | 15 | completed | 0 | file_modify

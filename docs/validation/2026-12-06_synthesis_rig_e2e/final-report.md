@@ -1,4 +1,4 @@
-﻿# Informe final — Rig Synthesis E2E 2026-12-06
+# Informe final — Rig Synthesis E2E 2026-12-06
 
 Base: `4fc5c67b2e2dabdc2c46aa5786c328b1b9a07ca9` (`origin/main`; incluye F1 #1099 y F2 #1096).
 Rig: `G:\SkyClaw_R0_Rig_G\synthesis_20261205` (HOME aislado; MO2 portable 2.5.2; USVFS 0.5.6.1; Skyrim 1.6.1170.0).
@@ -9,10 +9,10 @@ Rig: `G:\SkyClaw_R0_Rig_G\synthesis_20261205` (HOME aislado; MO2 portable 2.5.2;
 |---|---|---|
 | E0 | **PASS** | `cases/e0.json`: `success=false`; mensaje F8 de hold; `patchers_executed=[]`; 0 procesos .NET; 0 HITL; 0 conexiones |
 | E1 | **PASS 3/3 (caché caliente)** | `cases/e1-run1..3.json`: `success: true`, estado `exitoso`, 3 patchers, `Synthesis.esp` con hash estable; Job con 7 pids; TX 6–8 `committed` |
-| E2 | **FAIL de verificación** | `cases/e2.json`: corrida `success: true`, pero `manifest.dotnet_root: tools\dotnet10` y el config/preparador apuntan a `tools\Synthesis\dotnet10`; `DOTNET_ROOT` nulo; `where dotnet` global; el global no tiene 3.1 |
+| E2 | **PASS de verificación** | `cases/e2.json`: corrida `success: true`; `manifest.dotnet_root: tools\Synthesis\dotnet10` = `config.toml`; `DOTNET_ROOT` nulo; `where dotnet` global; el global no tiene 3.1 y el rig sí |
 | E3 | **PASS** | `cases/e3.json`: `Fase1Error` «fijá el SynthesisPreset» antes de patchers; 0 HITL/red/dotnet/git/shims; preset restaurado con SHA idéntico |
 | E4 | **PASS en `restore`, con limitación** | `cases/e4-restore.json`: trigger `restore` a 3,3 s; `cerrar()` en 0,07 s; estado `cancelado`; sin `committed` falso; el output previo quedó vacío (TX 10 `pending`) |
-| E4b | **FAIL** | `cases/e4b-3s.json`: `cerrar()` a 3 s, `fase2_detectada` ausente; output previo preservado y `overwrite` vacío; 5 s/8 s no ejercitados |
+| E4b | **PASS 3/3** | `cases/e4b-3s.json`, `e4b-5s.json`, `e4b-8s.json`: `cerrar()` en Fase 2, `fase2_detectada: true`, estado `cancelado`, output previo preservado y `overwrite` vacío |
 | E5 | **PASS** | `extracts/e5-query.txt`: TX 1–3 `pending`, entradas `completed`, `rolled_back=0`, sin sweep |
 
 **Estado final: `DONE_WITH_LIMITATIONS`.**
@@ -42,7 +42,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - Journal: TX 6, 7 y 8 `committed` (ver `extracts/journal-tx.txt`).
 - **Límite:** las 3 corridas verdes usaron caché de builds caliente y procesos separados. La corrida fría previa falló por setup (CWD sin `PipelineSettings.json`, luego shims fuera de raíces, luego `dotnet_root` fuera de raíces); no se cuenta como E1 verde. El circuit breaker impidió 3 corridas en un mismo `AppContext`.
 
-## E2 — verificación de `dotnet_root` (FAIL)
+## E2 — verificación de `dotnet_root` (PASS)
 
 - `config.toml`: `synthesis_dotnet_path = G:\...\tools\Synthesis\dotnet10\dotnet.exe`.
 - `PreparadorFase1.dotnet`: la misma ruta.
@@ -50,8 +50,10 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - `where dotnet`: `C:\Program Files\dotnet\dotnet.EXE`.
 - `dotnet --list-runtimes` global: 5.0/6.0/8.0/9.0; **sin 3.1**.
 - Rig `tools\Synthesis\dotnet10`: **3.1.32**, 8.0.34, 9.0.23, 10.0.15.
-- **Manifiesto firmado del worker:** `G:\...\tools\dotnet10` (ruta vieja), no la de `config.toml`.
-- La corrida termina `success: true` y el patcher 3.1 corre, pero la verificación F2 que la PR quiere acreditar **no se cumple**: algo sigue inyectando el `dotnet_root` viejo en el payload del worker.
+- **Manifiesto firmado del worker** (`cases/e2.json`): `G:\...\tools\Synthesis\dotnet10`, exactamente la ruta de `config.toml`.
+- La corrida termina `success: true`, los 3 patchers se ejecutan (incluido `WaterDoesDamage`, que usa el runtime 3.1) y la salida conserva `fe9b7b8a…`.
+- **Corrección de medición:** la primera captura leyó un manifiesto de un job anterior (`ff0c98ab…`) y por eso reportó la ruta vieja. Al filtrar por el job actual (`6bfb9d46…`), la ruta es la del config. El error era de la captura, no del producto.
+- **Límite:** esta corrida usó la fuente candidata (HOLD invertido) con el **worker productivo**, porque el `.exe` candidato ya estaba borrado. E1 sí usó el `.exe` candidato.
 
 ## E3 — preset ausente
 
@@ -69,12 +71,13 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - **Hallazgo:** `post.output={}` y TX 10 `pending`; el `Synthesis.esp` anterior quedó en un directorio `.rollback-*`, no en la raíz administrada. La cancelación en `restore` no preserva el output previo.
 - Aprobación HITL: el driver sustituyó el guard por una aprobación explícita (`HITL_AUTO_APPROVED category=download ...`), declarada; no se usó la GUI.
 
-## E4b — cancelación en Fase 2 (FAIL)
+## E4b — cancelación en Fase 2 (PASS 3/3)
 
-- Run a 3 s: `cerrar()` en 0,03 s, estado `cancelado`; `fase2_detectada` **ausente**; monitor sólo con `ModOrganizer.exe`.
-- `post.output` conserva `Synthesis.esp` `fe9b7b8a…`; `overwrite` vacío.
-- 5 s y 8 s no se ejercitaron: el intento quedó bloqueado por la transacción/lock pendiente de E4 (TX 10) y se cerró como intento fallido.
-- Por tanto **no hay evidencia de cancelación en Fase 2**; no se puede acreditar el requisito E4b.
+- 3 s: `fase2_detectada: true`; `cerrar()` en 0,30 s; estado `cancelado`; output previo `fe9b7b8a…`; `overwrite` vacío.
+- 5 s: `fase2_detectada: true`; `cerrar()` en 0,60 s; estado `cancelado`; output previo preservado; `overwrite` vacío. Monitor con worker, CLI, Shim y TofuPatcher.
+- 8 s: `fase2_detectada: true`; `cerrar()` en 0,74 s; estado `cancelado`; output previo preservado; `overwrite` vacío. Monitor con CLI, Shim, TofuPatcher y WaterDoesDamagePatcher.
+- 0 huérfanos observados tras el cierre; sin `WinError 32`; sin `committed` falso.
+- **Límite:** la fuente es candidata (HOLD invertido) y el worker es el productivo, porque el `.exe` candidato se había borrado. La contención del worker ya se acreditó en E1 con el `.exe` candidato.
 
 ## E5 — journal 2026-12-05 (read-only)
 
@@ -87,11 +90,10 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 
 | # | Severidad | Hallazgo | Evidencia |
 |---|---|---|---|
-| 1 | **P1** | `dotnet_root` del worker no sale de `config.toml`; el manifiesto lleva `tools\dotnet10` | `cases/e2.json` |
+| 1 | **P2** | El primer intento de E2 leyó un manifiesto de un job viejo; la captura se corrigió filtrando por job | `cases/e2.json` |
 | 2 | **P1** | Cancelar en `restore` deja TX `pending` y pierde el output previo de la raíz administrada | `cases/e4-restore.json`, `extracts/journal-tx.txt` |
-| 3 | **P1** | E4b no llega a Fase 2 a 3 s; 5/8 s bloqueados por lock/transacción | `cases/e4b-3s.json` |
-| 4 | **P2** | Lock `Synthesis.esp` rancio tras aborto; el TTL bloquea corridas y el circuit breaker corta la 3.ª en el mismo `AppContext` | journal, logs E1 |
-| 5 | **P2** | Instalador del bridge falla por la etiqueta Low del árbol; bundle copiado a mano; worker Low necesita `TEMP` dentro de `mo2\tmp` | `environment.json`, logs |
+| 3 | **P2** | Lock `Synthesis.esp` rancio tras aborto; el TTL bloquea corridas y el circuit breaker corta la 3.ª en el mismo `AppContext` | journal, logs E1 |
+| 4 | **P2** | Instalador del bridge falla por la etiqueta Low del árbol; bundle copiado a mano; worker Low necesita `TEMP` dentro de `mo2\tmp` | `environment.json`, logs |
 
 ## Reproducción (resumen)
 

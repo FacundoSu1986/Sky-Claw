@@ -60,6 +60,11 @@
     "worktree_existe": false,
     "comando": "git worktree remove --force"
   },
+  "corridas_post_borrado": {
+    "e2": "fuente candidata + worker productivo para verificar el manifiesto; no usó el .exe candidato",
+    "e4b": "fuente candidata + worker productivo; la contención con el .exe candidato se midió en E1",
+    "motivo": "el .exe candidato y su worktree se borraron antes de la última captura corregida"
+  },
   "no_commiteado": [
     "El cambio de HOLD del candidato no se commiteó ni se pusheó.",
     "El binario candidato y su worktree se eliminaron al cierre."
