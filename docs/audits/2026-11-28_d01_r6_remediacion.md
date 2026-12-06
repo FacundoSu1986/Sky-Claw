@@ -672,7 +672,8 @@ solo protege si TODOS los accesos participan*), es un acceso al host fuera del c
   solo nombran artefactos del rig de laboratorio. El protocolo §2 prohíbe convertirlos a
   `rolled_back` por antigüedad, y no se tocan.
 
-Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HOLD_PENDING_D01`.
+Hasta la decisión, el protocolo §1.5 sigue vigente y NGIO sigue en `NGIO_B4_HOLD_PENDING_D01`
+(superado: ver §R7.5.15).
 
 ### R7.5.14 F0 cerrado — F0b y decisión del propietario
 
@@ -712,6 +713,58 @@ así que el lock, `RollbackManager` y `sync_engine` participan por construcción
 `tests/test_aislamiento_localappdata.py`, donde el AST congela los métodos que llaman a `copy2`
 (`create_snapshot`, `create_snapshot_sync`, `restore_snapshot`) y exige la guarda en cada uno. Con
 el mutante (guarda quitada de `restore_snapshot`) el ancla falla.
+
+### R7.5.15 NGIO liberado — compatibilidad D-01 + B4 sobre `main`
+
+**Estado: `NGIO_B4_HOLD_PENDING_D01` → `NGIO_REANUDADO`.** La única condición pendiente era la
+compatibilidad de B4 con D-01. Se cerró en #1087 (squash `95d2c3ba`) y se revalidó sobre el `main`
+posterior (`d780eee8`). Para la liberación no se repitió ninguna auditoría ya cerrada (D-01, R-A,
+REV-03, rollback entre instalaciones, F0, H2).
+
+- **Integración (VERIFICADO_POR_EJECUCIÓN).** El candidato B4 `8509057b` y el head de #1027
+  (`8aadbd5d`) son ancestros de `2ef263fd`, el head probado de #1087. El squash `95d2c3ba` tiene
+  un solo padre y el mismo árbol. La tabla de conflictos por invariante (R1–R15) contra #1063 y
+  #1073 quedó en el cuerpo de #1087. El CI de `95d2c3ba` dio 29 checks OK y 5 saltados. El de
+  `d780eee8`, 28 OK y 12 saltados.
+- **a) Base común.** `LoadOrderCoordination` vive en `SystemPaths.runtime_state_dir()/load_order`
+  y no depende de la carpeta de trabajo. Ancla: `test_un_solo_mutador_en_dos_cwd_y_reinicio`.
+  Participan LOOT, la reversión del journal, la vista previa y el servicio y la recuperación de
+  grass. El AST congela quién lanza LOOT y quién restaura desde el journal
+  (`test_todos_los_lanzadores_loot_y_restauradores_del_journal_estan_censados`).
+- **b) Lease vencida.** La reserva B4 no expira: si la lease caduca, la exclusión se mantiene y la
+  recuperación no retira el marcador
+  (`test_servicio_loot_en_otro_proceso_sigue_excluido_con_lease_vencido`,
+  `test_recovery_no_retira_flag_de_reserva_con_lease_vencido`). B4 no tiene un barrido propio que
+  duplique el de R-A. No hubo cambio de esquema del journal.
+- **c) Journal.** Suites de journal, D-01, coordinación de load-order, grass, broker y sesión VFS,
+  rollback y BDD sobre `d780eee8`: **1131 pasan y 34 se saltan**.
+- **d) Censo de superficies.** Solo LOOT y los restauradores del journal escriben `plugins.txt` y
+  `loadorder.txt`. Synthesis, BodySlide, DynDOLOD y Wrye Bash los leen. #1096 y #1097 (posteriores
+  a #1087) no tocan B4, el broker ni el journal.
+- **Rig Windows + MO2 sobre `d780eee8` (VERIFICADO_POR_ARTEFACTO).** El rig descartable
+  `G:\SkyClaw_R0_Rig_G\work
+gio-estabilidad-20261202` corrió con `SKYCLAW_ISOLATED=1`, el home
+  redirigido y `force_stage_guard=True` (Stage 8 aislado, igual que en #1087). Evidencia en
+  `G:\Tests_Agentes\claude
+gio-liberacionig\`. Las 3 corridas son las primeras sobre el
+  código final: los 8 fixes de la revisión de #1087 llegaron después de su rig.
+  - **NEW** (Sovngarde, caché vacío): `completed_verified` en 37 s, 41 `.cgid`
+    (1.356.351 B) y `lanzamiento: atribuido`, con `terminalidad_integral`.
+  - **S02** (cancelación a mitad de la generación): se canceló con 16 `.cgid`. El teardown quitó el
+    clon y el mod de config. No quedaron flag, fences, reserva B4 ni leases, y el progreso quedó
+    archivado.
+  - **S03** (RESUME sobre ese caché): 41 `.cgid`, con 10 heredados y 32 nuevos. El veredicto fue
+    `completed_unverified`, fail-closed, por el `.fail` histórico `Sovngardex0015y0020.fail`
+    (1 fallo histórico y 0 atribuibles), igual que en el S03 de #1087. El cierre volvió a ser
+    completo.
+  - **Intento descartado.** Un primer S03 lanzado desde un shell que heredaba un Job Object sin
+    breakaway terminó en `spawn_failed` antes de lanzar (el rechazo fail-closed es el esperado). Se
+    conserva como `s03-intento1-job.log`. No es un defecto del producto.
+
+**Diferidos 🟡 (no bloquean la liberación):** la carrera de una cancelación justo antes del envío
+del launch NGIO (fail-closed), la reserva B4 retenida sin recuperación automática tras un drenaje
+vencido, el perfil `Default` del resolver en `system_tools.py` (ya estaba en `main`) y que
+Synthesis y DynDOLOD lean el load-order sin entrar a B4.
 
 ## R7.6 Lo que sigue sin estar certificado
 
