@@ -70,7 +70,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 - 0 procesos huérfanos observados; 0 conexiones externas.
 - **Corrección de atribución:** el JSON ya trae `pre.output={}` y `post.output={}`; el output faltaba antes de E4. La TX 10 se creó a las 19:57:03Z, 45 s antes del inicio de E4 (19:57:48Z); no la causa E4. Por código, la Fase 1 termina antes de `begin_transaction` y del `move-aside`.
 - Aprobación HITL: el driver sustituyó el guard por una aprobación explícita (`HITL_AUTO_APPROVED category=download ...`), declarada; no se usó la GUI.
-- **Pendiente aparte:** la corrida no registrada que dejó la TX 10 se documenta en `notes/tx10-tx11.md`; es P1 candidato, no un fallo de E4.
+- **Pendiente aparte:** la corrida no registrada que dejó la TX 10 se documenta en `notes/tx10-tx11.md`; no es un fallo de E4. Explicada: muerte dura del driver; la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) se observó sobre el backup huérfano de la TX 11 al arrancar E2; la de la TX 10 no se observó porque la reemplazó una restauración manual del operador (~16:58).
 
 ## E4b — cancelación en Fase 2 (PASS 3/3)
 
@@ -93,7 +93,7 @@ Binario candidato: `SkyClawApp_candidato_4fc5c67b.exe`, SHA-256 `0e604b0b…`, 5
 | # | Severidad | Hallazgo | Evidencia |
 |---|---|---|---|
 | 1 | **P2** | El primer intento de E2 leyó un manifiesto de un job viejo; la captura se corrigió filtrando por job | `cases/e2.json` |
-| 2 | **P1 candidato** | **TX 10 — corrida no registrada:** `e4-restore1` cortado abruptamente en Fase 2 tras el `move-aside` (19:57:03Z); TX queda `pending`; sin `lease_lost`, veto de terminalidad ni error de move-aside en logs. Reconstrucción y rollback en `notes/tx10-tx11.md` | `notes/tx10-tx11.md`, logs E4, journal |
+| 2 | **Explicado (sin defecto)** | **TX 10 — corrida no registrada:** `e4-restore1` cortado abruptamente en Fase 2 tras el `move-aside` (19:57:03Z); TX queda `pending`; sin `lease_lost`, veto de terminalidad ni error de move-aside en logs. Reconstrucción y rollback en `notes/tx10-tx11.md`. Explicada: muerte dura del driver; la recuperación de arranque de U-08 (`sky_claw/local/tools/rollback_reconciler.py`, productor `synthesis`) se observó sobre el backup huérfano de la TX 11 al arrancar E2; la de la TX 10 no se observó porque la reemplazó una restauración manual del operador (~16:58) | `notes/tx10-tx11.md`, logs E4, journal |
 | 3 | **P2** | Lock `Synthesis.esp` rancio tras aborto; el TTL bloquea corridas y el circuit breaker corta la 3.ª en el mismo `AppContext` | journal, logs E1 |
 | 4 | **P2** | Instalador del bridge falla por la etiqueta Low del árbol; bundle copiado a mano; worker Low necesita `TEMP` dentro de `mo2\tmp` | `environment.json`, logs |
 
