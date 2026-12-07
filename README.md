@@ -8,8 +8,9 @@
 
 Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer 2.
 **No reemplaza** MO2, LOOT ni xEdit: los maneja por vos, con lenguaje natural o con
-una GUI, y te pide aprobación antes de las operaciones sensibles (descargas,
-escrituras en el perfil). El LLM puede ser local (Ollama, sin API key) o por API.
+una GUI. Las descargas y los rituales de la GUI piden aprobación humana antes de
+ejecutarse; los demás mutadores que corre el agente LLM no (ver *Seguridad* más
+abajo). El LLM puede ser local (Ollama, sin API key) o por API.
 
 **Estado:** en desarrollo activo. Abajo está qué tiene evidencia hoy y qué no.
 
@@ -89,9 +90,12 @@ Usuario (GUI / CLI / Telegram)
 ```
 
 Seguridad, en corto: la red sale solo a dominios autorizados (`NetworkGateway`),
-las descargas esperan aprobación humana (`HITLGuard`), las escrituras se limitan a
-MO2 y a carpetas autorizadas, y el xEdit que expone el agente LLM solo corre scripts
-de diagnóstico de una allowlist. El detalle, con sus límites, está en
+las descargas y los rituales de la GUI esperan aprobación humana (`HITLGuard`), las
+escrituras se limitan a MO2 y a carpetas autorizadas, y el xEdit que expone el agente
+LLM solo corre scripts de diagnóstico de una allowlist. **Límite deliberado:** cuando
+el agente LLM (CLI, Telegram, `/api/chat`) corre LOOT, Pandora o BodySlide, **no** pide aprobación;
+solo un lock los serializa contra otros mutadores, y el operador del chat es el humano
+de confianza. El detalle, con sus límites, está en
 [fronteras de seguridad](docs/architecture/security_boundaries.md) y
 [`SECURITY.md`](SECURITY.md).
 
