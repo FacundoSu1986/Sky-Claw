@@ -47,12 +47,28 @@ BodySlide». Si la llamada no trae preset, el servicio lo toma de `bodyslide_pre
 tampoco está ahí, devuelve `PRECONDITION_FAILED` sin spawn, con un mensaje que le dice al operador
 que elija uno. El agente LLM, ante ese estado, le **pregunta** al operador y no reintenta solo.
 La resolución vive en `BodySlidePipelineService`, no en la tool ni en la GUI.
+
+Un preset **explícito** en la llamada no reemplaza la elección guardada por sí solo: que el catálogo lo
+verifique prueba que existe, no que el operador lo eligió. El servicio lo acepta solo si coincide con
+`bodyslide_presets[grupo]`; si difiere, devuelve `PRECONDITION_FAILED` sin spawn y pide confirmarlo.
+Cambiar la elección es una escritura de config confirmada por el operador (la GUI de 4b, o el agente
+después de preguntarle), nunca un efecto lateral de `ejecutar`. Por eso 4a también saca de la
+descripción del parámetro `preset` de la tool la instrucción de usar `Zeroed Sliders` por su cuenta.
+
+**Alcance de D-I respecto de la barrera.** Con `_CONTENCION_BODYSLIDE_VERIFICADA = False`, `ejecutar`
+corre el camino legacy: ahí `preset=None` sí lanza BodySlide con su `SelectedPreset`, y un preset
+explícito lo rechaza el runner antes del spawn porque ese camino no produce `preset_verified`. D-I se
+aplica **solo en el camino con la barrera alta** (`_publicar`), que es el único que verifica el preset
+sobre la copia fija y puede publicar. El camino legacy no cambia en 4a: nunca publica, y retirarlo es
+decisión del PR de Activación.
 *Propiedad del mecanismo:* «el preset efectivo es conocido solo si TODAS las superficies lo resuelven
 en el mismo lugar».
 
 **D-J — La lista que ve el operador es la verificada.** El servicio expone una lectura
-`presets_verificados(grupo)` calculada con `Catalogo.preset_verificado` sobre la vista del perfil.
-La GUI solo ofrece esos nombres. La verificación de la corrida (D-C sobre la copia fija) **no
+`presets_verificados(grupo)` calculada con `Catalogo.preset_verificado` sobre la vista del perfil y
+filtrada además por el contrato de nombres del runner (`_validar_preset` en `bodyslide_headless.py`:
+sin rutas, sin `?`/`:`, sin `.xml` y solo `[a-zA-Z0-9_.\- ]`). Un preset único pero con un nombre que
+el runner rechaza (por ejemplo `Curvy (CBBE)`) no se ofrece. La GUI solo ofrece esos nombres. La verificación de la corrida (D-C sobre la copia fija) **no
 cambia**: un preset que dejó de ser válido entre la elección y la corrida sigue dando
 `PRECONDITION_FAILED`.
 
@@ -74,8 +90,12 @@ journal, destino y certificación que usa el agente. El censo de superficies se 
 AST quién construye `BodySlidePipelineService` y quién llama `ejecutar`, congelado por igualdad.
 
 **D-M — Conflictos dentro del grupo (`BuildSelection.xml`).** Ante `CONFLICT_IN_GROUP`, el operador
-elige un ganador por salida. La elección se escribe con `serializar_build_selection` en la copia fija
-(nunca en el `BuildSelection.xml` del operador), se verifica antes del spawn y entra al manifiesto.
+elige un ganador por salida. BodySlide **no** lee la selección de la copia fija: `GetBuildSelection`
+usa `Config["AppDir"] + "/BuildSelection.xml"` (informe C4,
+`docs/validation/2026-11-29_bodyslide_c4/INFORME_REVISION_PROMPT.md`). 4c tiene que definir cómo
+entregar el archivo escrito con `serializar_build_selection` en el `AppDir` efectivo, guardando el
+`BuildSelection.xml` del operador y restaurándolo después con journal, verificar la selección en esa
+ruta antes del spawn e incluirla en el manifiesto. *Abierto:* el mecanismo concreto se diseña en 4c.
 Un ganador declarado así puede llegar a `PUBLISHED`; una selección que el plan no declaró sigue en
 `EVIDENCE_INCOMPLETE`. Persistencia de los ganadores: misma receta que D-H.
 
@@ -83,7 +103,7 @@ Un ganador declarado así puede llegar a `PUBLISHED`; una selección que el plan
 
 | PR | Contenido | Ancla |
 |---|---|---|
-| **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el servicio (D-H, D-I); la tool del agente deja de aceptar «último usado» y su descripción dice que pregunte | test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio): sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; ancla AST de que la resolución vive solo en el servicio |
+| **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el camino con la barrera alta (D-H, D-I); la tool del agente deja de aceptar «último usado», su descripción dice que pregunte y pierde la instrucción de `Zeroed Sliders` | test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio), con la barrera alta parcheada en el test: sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; preset explícito distinto del guardado ⇒ `PRECONDITION_FAILED` sin spawn; ancla AST de que la resolución vive solo en el servicio; test de que el camino legacy no cambia |
 | **4b** | `presets_verificados(grupo)`; operación en el despachador de la GUI y su vista de elección; preselección D-J2 y sugerencia D-K | censo de constructores y llamadores de `ejecutar` (igualdad literal); test de la vista con catálogo sintético; paridad GUI ↔ agente sobre el mismo campo de config |
 | **4c** | Elección de ganadores ante `CONFLICT_IN_GROUP` y su escritura en la copia (D-M); `evaluar_veredicto` distingue selección declarada de no declarada | tests de veredicto por cada combinación (declarada / no declarada / ganador ausente en disco); censo de llamadores de `serializar_build_selection` |
 
