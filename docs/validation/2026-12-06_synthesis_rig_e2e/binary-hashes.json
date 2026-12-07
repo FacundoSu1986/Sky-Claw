@@ -1,0 +1,72 @@
+{
+  "fecha": "2026-12-06",
+  "commit_base": "4fc5c67b2e2dabdc2c46aa5786c328b1b9a07ca9",
+  "commit_base_descripcion": "origin/main al inicio; incluye F1 (#1099) y F2 (#1096)",
+  "productivo": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+    "sha256": "ae8b04d6eae9bca8e340bb5cecf16f7b40c2e9aa98de1ff8713c8ff869c9c79e",
+    "bytes": 56264686,
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-20261206",
+    "build": "uv run --with pyinstaller pyinstaller sky_claw.spec --clean --noconfirm",
+    "smoke": "PASS (scripts/smoke_frozen_executable.py)",
+    "hold": "presente (brokered rechaza fail-closed)"
+  },
+  "candidato": {
+    "ruta_original": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_candidato_4fc5c67b.exe",
+    "sha256": "0e604b0b13f38156273260d895f023ccf68bd597b7c8568836de1553380e5607",
+    "bytes": 56264245,
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",
+    "diff": "una sola línea en sky_claw/local/mo2/brokered_synthesis.py:48, HOLD invertido a habilitado; sin commit ni push",
+    "smoke": "PASS",
+    "eliminado_al_cierre": true
+  },
+  "worker": {
+    "binario": "SkyClawApp_candidato_4fc5c67b.exe",
+    "sha256": "0e604b0b13f38156273260d895f023ccf68bd597b7c8568836de1553380e5607",
+    "lanzado_por": "MO2/USVFS bridge",
+    "job_object_ejemplo": "Local\\SkyClawVfs-6a877133b74b44ddeffa39039b0bb50e",
+    "pids_en_job": [
+      4852,
+      4448,
+      14396,
+      20792,
+      13708,
+      15004,
+      18176
+    ]
+  },
+  "synthesis_cli": {
+    "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6",
+    "bytes": 162816
+  },
+  "bridge_bundle": {
+    "digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+    "worker_executable": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_candidato_4fc5c67b.exe"
+  },
+  "salida_synthesis_esp": {
+    "sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "bytes": 528120,
+    "mod": "Sky-Claw Synthesis Output"
+  },
+  "preset": {
+    "sha256": "58a9b203d81067a039d310a0edce0082b382922d14c084faea0b8cf90a01c269",
+    "restaurado_byte_a_byte": true
+  },
+  "borrado": {
+    "candidato_exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_candidato_4fc5c67b.exe",
+    "sha256_antes_de_borrar": "0e604b0b13f38156273260d895f023ccf68bd597b7c8568836de1553380e5607",
+    "exe_existe": false,
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",
+    "worktree_existe": false,
+    "comando": "git worktree remove --force"
+  },
+  "corridas_post_borrado": {
+    "e2": "fuente candidata + worker productivo para verificar el manifiesto; no usó el .exe candidato",
+    "e4b": "fuente candidata + worker productivo; la contención con el .exe candidato se midió en E1",
+    "motivo": "el .exe candidato y su worktree se borraron antes de la última captura corregida"
+  },
+  "no_commiteado": [
+    "El cambio de HOLD del candidato no se commiteó ni se pusheó.",
+    "El binario candidato y su worktree se eliminaron al cierre."
+  ]
+}

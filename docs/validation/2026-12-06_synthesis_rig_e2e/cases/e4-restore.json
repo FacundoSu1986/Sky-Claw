@@ -1,0 +1,145 @@
+{
+  "caso": "e4",
+  "inicio": "2026-12-06T16:57:48-0300",
+  "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",
+  "wiring": {
+    "backend": "brokered",
+    "instance_id": "mo2-71c5f0019c6bfccb",
+    "preparador": "PreparadorFase1",
+    "hold_modulo": true,
+    "mo2_profile": "SynthesisRig",
+    "synthesis_jobs": "GestorDeTrabajosDeSynthesis"
+  },
+  "pre": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {},
+    "shims": []
+  },
+  "runs": [
+    {
+      "indice": 1,
+      "inicio_job": {
+        "success": true,
+        "message": "",
+        "estado": "en_curso",
+        "trabajo_id": "synthesis-20261206-195756-bbbad5",
+        "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+      },
+      "trigger": {
+        "tipo": "restore",
+        "visto": "restore",
+        "elapsed_s": 3.3
+      },
+      "cancelacion": {
+        "via": "GestorDeTrabajosDeSynthesis.cerrar()",
+        "trigger": "restore",
+        "duracion_cierre_s": 0.07
+      },
+      "estado_job": {
+        "id": "synthesis-20261206-195756-bbbad5",
+        "tipo": "corrida",
+        "estado": "cancelado",
+        "resultado": null,
+        "status": {
+          "success": true,
+          "message": "",
+          "trabajo": {
+            "trabajo_id": "synthesis-20261206-195756-bbbad5",
+            "tipo": "corrida",
+            "estado": "cancelado",
+            "parametros": {
+              "create_snapshot": true
+            },
+            "iniciado_en": 1796587076.3304186,
+            "duracion_segundos": 3.4
+          }
+        }
+      },
+      "monitor_parcial": {
+        "procesos": [
+          {
+            "pid": 19256,
+            "ppid": 10308,
+            "nombre": "ModOrganizer.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe"
+            ]
+          },
+          {
+            "pid": 22108,
+            "ppid": 12176,
+            "nombre": "dotnet.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+              "restore",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\.trabajo-e1e124e73f9344cbb683ccd00a331886\\fuentes\\TofuPatcher\\TofuPatcher.csproj",
+              "--disable-build-servers",
+              "--configfile",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\.trabajo-e1e124e73f9344cbb683ccd00a331886\\nuget.config",
+              "-p:Configuration=Release",
+              "-p:RestoreSources=https://api.nuget.org/v3/index.json",
+              "-p:RestoreAdditionalProjectSources="
+            ]
+          }
+        ],
+        "conexiones_externas": [],
+        "error": null
+      },
+      "post": {
+        "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+        "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+        "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+        "output": {},
+        "overwrite": {},
+        "shims": []
+      }
+    }
+  ],
+  "monitor": {
+    "procesos": [
+      {
+        "pid": 19256,
+        "ppid": 10308,
+        "nombre": "ModOrganizer.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe"
+        ]
+      },
+      {
+        "pid": 22108,
+        "ppid": 12176,
+        "nombre": "dotnet.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+          "restore",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\.trabajo-e1e124e73f9344cbb683ccd00a331886\\fuentes\\TofuPatcher\\TofuPatcher.csproj",
+          "--disable-build-servers",
+          "--configfile",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\.trabajo-e1e124e73f9344cbb683ccd00a331886\\nuget.config",
+          "-p:Configuration=Release",
+          "-p:RestoreSources=https://api.nuget.org/v3/index.json",
+          "-p:RestoreAdditionalProjectSources="
+        ]
+      }
+    ],
+    "conexiones_externas": [],
+    "error": null
+  },
+  "post": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {},
+    "overwrite": {},
+    "shims": []
+  },
+  "aprobaciones": [],
+  "ctx_stop": "ok",
+  "fin": "2026-12-06T16:58:01-0300"
+}
