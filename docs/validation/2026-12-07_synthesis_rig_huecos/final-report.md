@@ -50,6 +50,7 @@ Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. Rig `G:\SkyClaw_R0_Rig_G\synthe
 - Estado posterior: TX **32 `pending`**, raíz `{}`, rollback con `Synthesis.esp` `fe9b7b8a…`; copia read-only en `extracts/h3-journal.db`.
 - `h3-recover` (AppContext + SupervisorAgent, 8 s) dejó raíz `{}`, los 4 rollbacks intactos y **ningún mensaje del reconciliador**. No se restauró a mano.
 - Se liberó el lock `Synthesis.esp` con `DistributedLockManager.force_release()` tras TTL vencido y lock contention persistente (log `logs/h3-release-lock.log`); es una intervención registrada, no una restauración de la raíz.
+- **Repetición posterior (16:23:18):** el auto-kill disparó con el rollback `…1796671398738430200`, pero el producto falló el endurecimiento ACL del manifiesto (`Owner-only ACL enforcement failed … .json.tmp`) y la TX 33 terminó `rolled_back`; la raíz quedó con `Synthesis.esp` y no quedó rollback. No es una muerte dura limpia. Evidencia: `cases/h3-kill-attempt2.json`.
 - **H3 no acredita U-08**: la restauración automática no ocurrió. Es un hallazgo P1.
 
 ## H5 — E1 en frío
@@ -69,6 +70,7 @@ Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. Rig `G:\SkyClaw_R0_Rig_G\synthe
 |---|---|
 | **P1** | H3: la raíz no se restaura automáticamente tras muerte dura en `move-aside`; TX pendiente y rollback huérfano quedan, con la raíz vacía. |
 | **P1** | H2: 2/3 corridas dejan un miembro del Job sin imagen identificable (no está en el árbol del runner); no se puede acreditar N/N de miembros. |
+| **P1** | El manifiesto del bridge falla el endurecimiento ACL (`Owner-only ACL enforcement failed … .json.tmp`) en la repetición H3; la TX 33 quedó `rolled_back` antes de una muerte dura limpia. |
 | **P2** | Lock `Synthesis.esp` sigue en `lock contention` con TTL vencido; fue necesario `force_release` para continuar H3. |
 | **P2** | H5 requiere abrir MO2 después de que el driver publica el descriptor; el orden inverso deja al plugin sin descriptor y la corrida se cuelga. |
 | **P2** | El sampler necesitó tabla global a 20 ms; a 200 ms se perdían procesos muy cortos. Los intentos fallidos quedan en el paquete. |

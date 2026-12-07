@@ -1,0 +1,24 @@
+{
+  "caso": "h3",
+  "inicio": "2026-12-07T16:23:15-0300",
+  "pid": 14904,
+  "log": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\logs\\h3-run.log",
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "fase": "pre-lanzamiento",
+  "inicio_job": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261207-192318-2245fd",
+    "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+  },
+  "kill": {
+    "ts": "2026-12-07T16:23:18-0300",
+    "pid": 14904,
+    "rollback": "Sky-Claw Synthesis Output.rollback-1796671398738430200",
+    "comando": "taskkill /F /T /PID 14904"
+  }
+}

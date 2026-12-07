@@ -44,6 +44,7 @@ Driver de composición productiva (`driver/huecos_driver.py`) que arranca `AppCo
 - El driver detectó el `move-aside` por la aparición del rollback `…1796670945504023900` y ejecutó `taskkill /F /T /PID 12264` (auto-kill) a las **16:15:45**.
 - La TX 32 quedó `pending`; la raíz quedó vacía; el rollback contiene `Synthesis.esp` con SHA `fe9b7b8a…`.
 - `h3-recover` arrancó `AppContext` + `SupervisorAgent` y esperó 8 s: raíz vacía, los 4 rollbacks intactos, sin mensaje de `rollback_reconciler`. **No se restauró a mano**.
+- Una repetición con el rollback limpio (`cases/h3-kill-attempt2.json`) auto-mata a las 16:23:18, pero el producto falla el endurecimiento ACL del manifiesto y la TX 33 termina `rolled_back`; no es una muerte dura limpia.
 - La TX 29 (intento anterior) también quedó `pending`; el lock `Synthesis.esp` se liberó con `DistributedLockManager.force_release()` tras el TTL vencido (log `logs/h3-release-lock.log`), porque el servicio seguía en lock contention.
 
 ## H4 — comandos exactos
