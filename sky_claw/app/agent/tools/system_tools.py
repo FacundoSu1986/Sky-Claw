@@ -13,13 +13,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import pathlib
+import posixpath
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
@@ -226,6 +229,62 @@ async def preview_mod_installer(fomod_installer: Any, archive_path: str) -> str:
     )
 
 
+def _carpetas_con_gch(mods_dir: pathlib.Path) -> frozenset[str] | None:
+    """Carpetas de ``mods/`` (en minúscula) que traen GCH O que no se pudieron inspeccionar.
+
+    Se inspecciona carpeta por carpeta (review #1109): un mod ajeno ilegible (antivirus, lock)
+    cuenta como «desconocido» solo para sí mismo y no anula la corrección de otra carpeta.
+    Desconocido se trata como «ya traía GCH»: nunca se apaga algo sin saber qué había. ``None``
+    si no se pudo listar ``mods/`` en absoluto.
+    """
+    previos: set[str] = set()
+    try:
+        with os.scandir(mods_dir) as entradas:
+            for e in entradas:
+                try:
+                    if e.is_dir() and contiene_grass_cache_helper(pathlib.Path(e.path)):
+                        previos.add(e.name.lower())
+                except OSError:
+                    previos.add(e.name.lower())
+    except FileNotFoundError:
+        return frozenset()
+    except OSError:
+        return None
+    return frozenset(previos)
+
+
+def _copio_la_dll_de_gch(files_copied: Any) -> bool:
+    """``True`` si la instalación copió ``SKSE/Plugins/GrassCacheHelperNG.dll`` (sin distinguir mayúsculas)."""
+    buscado = "/".join(GCH_DLL_REL).lower()
+    # ``files_copied`` guarda el destino tal como lo escribió el FOMOD (``./``, ``..`` contenido,
+    # ``\``); el instalador lo resuelve con ``safe_join``, así que se compara normalizado
+    # (review #1109). Un destino que escapa (``../``) no normaliza al buscado.
+    return any(posixpath.normpath(str(f).replace("\\", "/").lstrip("/")).lower() == buscado for f in files_copied or ())
+
+
+def _respuesta_registro_fallido(result: Any, exc: BaseException, *, motivo: str = "") -> str:
+    """Fallo parcial: los archivos quedaron en mods/ pero el registro en modlist falló.
+
+    Se reporta como fallo conservando los campos estructurados para diagnóstico. ``motivo``
+    reemplaza el texto de la excepción cuando el handler actuó sobre la entrada del perfil, así
+    el mensaje describe el estado FINAL y no el del rechazo (review #1109).
+    """
+    error_modlist = sanitize_for_prompt(f"modlist: {motivo or exc}", max_length=512)
+    return json.dumps(
+        {
+            "success": False,
+            "message": sanitize_for_prompt(
+                f"El mod se instaló pero no se registró en modlist.txt: {motivo or exc}",
+                max_length=512,
+            ),
+            "mod_name": result.mod_name,
+            "files_copied": result.files_copied,
+            "pending_decisions": result.pending_decisions,
+            "errors": [error_modlist],
+        }
+    )
+
+
 async def install_mod_from_archive(
     mo2: Any,
     fomod_installer: Any,
@@ -310,6 +369,10 @@ async def _instalar_con_contrato(
     archivo o un mensaje de excepción del sistema puede contener texto no
     confiable).
     """
+    # Foto ANTES de instalar de qué carpetas ya traían GCH: la instalación solo puede deshacer lo
+    # que ella causó. Un GCH que ya estaba se conserva y se avisa (decisión del propietario,
+    # 06/12, review #1109). ``None`` = no se pudo mirar: entonces no se apaga nada.
+    gch_previos = await asyncio.to_thread(_carpetas_con_gch, mo2_mods_dir)
     try:
         result = await fomod_installer.install(
             archive_path=pathlib.Path(archive_path),
@@ -329,25 +392,51 @@ async def _instalar_con_contrato(
             await mo2.add_mod_to_modlist(result.mod_name, profile=profile)
         except asyncio.CancelledError:
             raise
+        except GrassCacheHelperSinCacheError as exc:
+            # Solo se actúa si se CONFIRMÓ que la carpeta trae GCH: una carpeta que no se pudo
+            # inspeccionar no se deshabilita a ciegas (se reporta el rechazo tal cual).
+            # Y solo si fue ESTA instalación la que puso GCH: copió la DLL y la carpeta no lo traía
+            # antes. Un GCH que ya estaba activo se conserva aunque se haya sobrescrito su DLL.
+            causado_por_esta_instalacion = (
+                gch_previos is not None
+                and result.mod_name.lower() not in gch_previos
+                and _copio_la_dll_de_gch(result.files_copied)
+            )
+            if not (exc.ya_habilitado and exc.es_gch and causado_por_esta_instalacion):
+                return _respuesta_registro_fallido(result, exc)
+            # La entrada ya estaba habilitada: ESTA instalación fue la que puso GCH en una
+            # carpeta que MO2 monta, así que el rechazo solo no alcanza (GCH quedaría activo sin
+            # caché). Se deshace el efecto de la instalación deshabilitando la entrada
+            # (deshabilitar siempre se permite) y se reporta tal cual (review #1109).
+            try:
+                await mo2.toggle_mod_in_modlist(result.mod_name, profile, False)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc_toggle:
+                logger.exception("No se pudo deshabilitar %s tras instalar GCH", result.mod_name)
+                return _respuesta_registro_fallido(
+                    result,
+                    exc,
+                    motivo=(
+                        # La advertencia va ANTES de los datos variables: el límite de largo
+                        # puede cortar el final, nunca el aviso (review #1109).
+                        "ATENCIÓN: Grass Cache Helper NG sigue ACTIVO sin caché y Skyrim queda sin "
+                        f"pasto: deshabilitá '{result.mod_name}' en MO2. Esta instalación le puso GCH a "
+                        f"una entrada ya habilitada y no pude deshabilitarla ({exc_toggle})."
+                    ),
+                )
+            return _respuesta_registro_fallido(
+                result,
+                exc,
+                motivo=(
+                    f"'{result.mod_name}' ya estaba habilitado y esta instalación le puso Grass Cache "
+                    "Helper NG, que sin caché de pasto deja Skyrim sin pasto: deshabilité la entrada para "
+                    "deshacer ese efecto. Los archivos quedan en mods/."
+                ),
+            )
         except Exception as exc:
             logger.exception("Registro en modlist falló para %s", result.mod_name)
-            # Fallo parcial: los archivos quedaron en mods/ pero el mod no se
-            # activa en MO2 — se reporta como fallo conservando los campos
-            # estructurados para diagnóstico.
-            error_modlist = sanitize_for_prompt(f"modlist: {exc}", max_length=256)
-            return json.dumps(
-                {
-                    "success": False,
-                    "message": sanitize_for_prompt(
-                        f"El mod se instaló pero no se registró en modlist.txt: {exc}",
-                        max_length=256,
-                    ),
-                    "mod_name": result.mod_name,
-                    "files_copied": result.files_copied,
-                    "pending_decisions": result.pending_decisions,
-                    "errors": [error_modlist],
-                }
-            )
+            return _respuesta_registro_fallido(result, exc)
 
     return json.dumps(
         {
