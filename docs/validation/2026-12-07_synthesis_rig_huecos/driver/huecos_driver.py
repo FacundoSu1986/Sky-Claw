@@ -803,12 +803,16 @@ async def run_h3_recover(args, logger) -> None:
 
 
 def main() -> int:
+    global HOME, CACHE
     ap = argparse.ArgumentParser()
     ap.add_argument("caso", choices=["h0", "h1-e4", "h1-e4b", "h2", "h3", "h3-recover", "h5", "warmup"])
     ap.add_argument("--worktree", required=True)
     ap.add_argument("--delay", type=float, default=3.0)
     ap.add_argument("--label", default="1")
+    ap.add_argument("--home", default=str(HOME))
     args = ap.parse_args()
+    HOME = pathlib.Path(args.home).resolve()
+    CACHE = HOME / ".sky_claw" / "state" / "synthesis_cache" / "builds"
     wt = pathlib.Path(args.worktree).resolve()
     os.environ["SKYCLAW_ISOLATED"] = "1"
     os.environ["HOME"] = str(HOME)

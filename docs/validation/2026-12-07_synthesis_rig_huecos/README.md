@@ -1,4 +1,4 @@
-# Rig Synthesis — cierre de huecos 2026-12-07
+﻿# Rig Synthesis — cierre de huecos 2026-12-07
 
 Paquete de medición en Windows 10 + MO2 portable 2.5.2 / USVFS 0.5.6.1 / Skyrim SE 1.6.1170. Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. **No incluye cambios de producto ni levanta el HOLD**: sólo documentación, evidencia redactada al capturar y el driver versionado.
 
@@ -83,3 +83,4 @@ python driver/huecos_driver.py h3-recover --worktree <cand>
 - H1/H5 usan HITL aprobado por el driver (declarado), no por la GUI.
 - H3/H5/H1/H2 usan el worker candidato; H0 usa composición productiva, no el `.exe` GUI.
 - Cualquier afirmación no enlazada a un archivo del paquete queda como **reportado por el operador, no verificable desde el paquete**.
+

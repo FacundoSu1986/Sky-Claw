@@ -1,4 +1,4 @@
-{
+﻿{
   "fecha": "2026-12-07",
   "base_sha": "d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0",
   "productivo": {
@@ -27,13 +27,21 @@
     "lanzador": "MO2/USVFS bridge",
     "job_ejemplo": "Local\\SkyClawVfs-518ef7562986f1559493b0046ad0d55b"
   },
-  "synthesis_cli": {"sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6", "bytes": 162816},
-  "bridge_bundle": {"digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb"},
-  "salida": {"Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275", "bytes": 528120},
+  "synthesis_cli": {
+    "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6",
+    "bytes": 162816
+  },
+  "bridge_bundle": {
+    "digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb"
+  },
+  "salida": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "bytes": 528120
+  },
   "driver": {
     "archivo": "driver/huecos_driver.py",
-    "sha256": "fe151c00e7ec050e01de794fda1e3e1a33e3dd3aeb9f06326332f299c3236b2c",
-    "bytes": 36177,
+    "sha256": "f35338bfd72262c254daea27b90fd233b92c7566d685b07b5a6c36a1675ed1f1",
+    "bytes": 37239,
     "h3_kill": "driver/h3_kill.py",
     "h3_kill_sha256": "a5e12ea2bf3ade43ee8dec66bea6b17412840142d212e83aa9c23f8621e0e501"
   },
@@ -42,3 +50,4 @@
     "candidato_worktree": true
   }
 }
+

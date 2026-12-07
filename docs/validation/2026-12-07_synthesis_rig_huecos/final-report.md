@@ -1,4 +1,4 @@
-# Informe final — huecos rig Synthesis 2026-12-07
+﻿# Informe final — huecos rig Synthesis 2026-12-07
 
 Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. Rig `G:\SkyClaw_R0_Rig_G\synthesis_20261205`. Sin cambios de producto y sin push del cambio de HOLD.
 
@@ -62,7 +62,7 @@ Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. Rig `G:\SkyClaw_R0_Rig_G\synthe
 
 ## H4 — reproducibilidad
 
-`driver/huecos_driver.py` SHA-256 `fe151c00e7ec050e01de794fda1e3e1a33e3dd3aeb9f06326332f299c3236b2c` (36.177 B); `driver/h3_kill.py` SHA-256 `a5e12ea2bf3ade43ee8dec66bea6b17412840142d212e83aa9c23f8621e0e501`. Comandos en README. El driver `h3` usa auto-kill por hilo al ver el rollback; el killer externo es alternativa. H3/H2 fallan por el producto/entorno, no por el driver.
+`driver/huecos_driver.py` SHA-256 `f35338bfd72262c254daea27b90fd233b92c7566d685b07b5a6c36a1675ed1f1` (36.177 B); `driver/h3_kill.py` SHA-256 `a5e12ea2bf3ade43ee8dec66bea6b17412840142d212e83aa9c23f8621e0e501`. Comandos en README. El driver `h3` usa auto-kill por hilo al ver el rollback; el killer externo es alternativa. H3/H2 fallan por el producto/entorno, no por el driver.
 
 ## Hallazgos
 
@@ -83,3 +83,4 @@ Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. Rig `G:\SkyClaw_R0_Rig_G\synthe
 - H1/H5 usan HITL auto-aprobado por el driver, no por la GUI.
 - H1/H5/H2 usan el worker candidato; la fuente del servicio es el worktree candidato, no el `.exe` de la app.
 - Lo no enlazado a un archivo del paquete es **reportado por el operador, no verificable desde el paquete**.
+
