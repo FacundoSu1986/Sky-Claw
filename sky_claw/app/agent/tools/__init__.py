@@ -706,9 +706,10 @@ class AsyncToolRegistry:
         self._tools["save_bodyslide_preset"] = ToolDescriptor(
             name="save_bodyslide_preset",
             description=(
-                "Save the BodySlide preset the operator chose for a preset group, so run_bodyslide builds "
-                "that group with it. Use only the group and preset the operator named; Sky-Claw asks the "
-                "operator to approve the exact pair before writing anything."
+                "Save the BodySlide preset the operator chose for a preset group. run_bodyslide builds the "
+                "group with it once BodySlide containment is enabled; until then the saved choice is not "
+                "applied. Use only the group and preset the operator named; Sky-Claw asks the operator to "
+                "approve the exact pair before writing anything."
             ),
             params_model=BodySlidePresetParams,
             fn=lambda group, preset: guardar_preset_bodyslide(

@@ -16,7 +16,6 @@ elección se guarda en la config como un mapa ``{grupo: preset}`` y este módulo
 
 from __future__ import annotations
 
-import asyncio
 import pathlib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ from sky_claw.local.tools.bodyslide_headless import (
     validar_nombre_de_grupo,
     validar_nombre_de_preset,
 )
+from sky_claw.local.tools.synthesis_shim import hilo_hasta_terminar
 
 #: Nombre del campo en la config. Solo este módulo y los defaults de ``Config`` lo nombran.
 CAMPO_DE_PRESETS = "bodyslide_presets"
@@ -106,11 +106,13 @@ async def guardar_preset_de_grupo_bloqueante(path: pathlib.Path, grupo: str, pre
     """Envoltorio async de :func:`guardar_preset_de_grupo` bajo el lock de escritura compartido.
 
     Es el mismo lock de ``persistir_campo_bloqueante`` y ``guardar_config_bloqueante``: la relectura y
-    la escritura forman un solo ciclo, así dos guardados concurrentes no se pisan.
+    la escritura forman un solo ciclo, así dos guardados concurrentes no se pisan. Un hilo no se cancela:
+    si cancelan al llamador, el lock se sostiene hasta que el hilo termina (``hilo_hasta_terminar``), porque
+    soltarlo antes dejaría a otro guardado releer el mapa viejo y borrar este grupo al escribir.
     """
     validar_par_guardable(grupo, preset)
     async with _obtener_lock_de_escritura():
-        await asyncio.to_thread(guardar_preset_de_grupo, path, grupo, preset)
+        await hilo_hasta_terminar(guardar_preset_de_grupo, path, grupo, preset)
 
 
 @dataclass(frozen=True, slots=True)

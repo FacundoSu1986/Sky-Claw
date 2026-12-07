@@ -195,6 +195,7 @@ def load(path: pathlib.Path = _DEFAULT_PATH) -> LocalConfig:
             ngio_mods=data.get("ngio_mods"),
             community_shaders_mods=data.get("community_shaders_mods"),
             first_run=data.get("first_run", True),
+            bodyslide_presets=data.get("bodyslide_presets"),
         )
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to load local config: %s", exc)

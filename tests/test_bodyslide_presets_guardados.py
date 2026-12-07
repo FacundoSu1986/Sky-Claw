@@ -194,13 +194,15 @@ def _importadores_de(modulo: str) -> set[str]:
 
 
 def test_solo_la_funcion_de_guardado_conoce_el_nombre_del_campo() -> None:
-    """Censo por igualdad: el campo se nombra en los defaults y en su módulo, en ningún otro lado.
+    """Censo por igualdad: el campo se nombra en los defaults, en su módulo y en el lector JSON legacy.
 
     Un escritor nuevo que reasigne el mapa desde su propia instancia de ``Config`` rompe este ancla
-    hasta que pasa por ``guardar_preset_de_grupo``.
+    hasta que pasa por ``guardar_preset_de_grupo``. ``local_config.py`` solo LEE el campo en ``load()``:
+    sin esa lectura, el formato JSON perdía los grupos guardados (review CodeRabbit #1118).
     """
     assert _modulos_que_nombran("bodyslide_presets") == {
         "sky_claw/config.py",
+        "sky_claw/local/local_config.py",
         "sky_claw/local/tools/bodyslide_presets.py",
     }
 
@@ -339,3 +341,101 @@ def test_la_descripcion_del_preset_ya_no_elige_por_el_operador() -> None:
     assert "last used" not in descripcion
     assert "ask the operator" in descripcion
     assert "save_bodyslide_preset" in descripcion
+
+
+# ---------------------------------------------------------------------------
+# Review CodeRabbit #1118: config JSON legacy y cancelación del guardado
+# ---------------------------------------------------------------------------
+
+
+def test_todo_campo_de_local_config_sobrevive_guardar_y_recargar(tmp_path: pathlib.Path) -> None:
+    """El formato JSON legacy relee cada campo que escribe: si ``load()`` omite uno, el próximo guardado
+    parte de un default y lo pierde. Enumera los campos de la dataclass en vez de muestrear uno."""
+    import dataclasses
+
+    from sky_claw.local.local_config import LocalConfig, load, save
+
+    # Arrange: un valor no-default por campo, según su tipo declarado.
+    valores: dict[str, Any] = {}
+    for campo in dataclasses.fields(LocalConfig):
+        tipo = str(campo.type)
+        if "bool" in tipo:
+            valores[campo.name] = not campo.default
+        elif "dict" in tipo:
+            valores[campo.name] = {"CBBE": "Curvas"}
+        elif "list" in tipo:
+            valores[campo.name] = ["Un mod"]
+        else:
+            valores[campo.name] = f"valor-{campo.name}"
+    ruta = tmp_path / "sky_claw_config.json"
+    # Act
+    save(LocalConfig(**valores), ruta)
+    recargado = load(ruta)
+    # Assert
+    perdidos = {nombre for nombre, valor in valores.items() if getattr(recargado, nombre) != valor}
+    assert perdidos == set()
+
+
+def test_con_config_json_guardar_otro_grupo_conserva_el_anterior(tmp_path: pathlib.Path) -> None:
+    ruta = tmp_path / "sky_claw_config.json"
+    ruta.write_text(json.dumps({"mo2_root": "D:/Modding/MO2"}), encoding="utf-8")
+    guardar_preset_de_grupo(ruta, "CBBE", "Zeroed Sliders")
+    guardar_preset_de_grupo(ruta, "UNP", "Curvas")
+    assert leer_presets(ruta) == {"CBBE": "Zeroed Sliders", "UNP": "Curvas"}
+
+
+async def test_cancelar_un_guardado_sostiene_el_lock_hasta_que_termina_el_hilo(
+    config_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un hilo no se cancela: si el lock se suelta al cancelar al llamador, otro guardado relee el mapa
+    viejo mientras el primero todavía escribe, y el último en escribir borra el grupo del otro."""
+    import threading
+
+    from sky_claw.local import local_config
+    from sky_claw.local.tools import bodyslide_presets
+
+    arranco = threading.Event()
+    liberar = threading.Event()
+    guardar_real = bodyslide_presets.guardar_preset_de_grupo
+
+    def guardar_lento(path: pathlib.Path, grupo: str, preset: str) -> None:
+        arranco.set()
+        liberar.wait(timeout=10)
+        guardar_real(path, grupo, preset)
+
+    monkeypatch.setattr(bodyslide_presets, "guardar_preset_de_grupo", guardar_lento)
+    lock = local_config._obtener_lock_de_escritura()
+    # Arrange: el guardado queda en vuelo dentro del hilo.
+    tarea = asyncio.ensure_future(guardar_preset_de_grupo_bloqueante(config_path, "CBBE", "Zeroed Sliders"))
+    while not arranco.is_set():
+        await asyncio.sleep(0.01)
+    # Act: cancelan al llamador mientras el hilo sigue escribiendo.
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    # Assert: el lock sigue tomado hasta que el hilo termina; recién ahí se propaga la cancelación.
+    assert lock.locked()
+    liberar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+    assert not lock.locked()
+    assert leer_presets(config_path) == {"CBBE": "Zeroed Sliders"}
+
+
+def test_los_textos_del_agente_no_prometen_el_preset_guardado_con_la_barrera_baja() -> None:
+    """Con ``_CONTENCION_BODYSLIDE_VERIFICADA = False`` el camino legacy no lee la elección guardada: ni la
+    descripción del preset, ni la de la tool de guardado, ni lo que ve el operador al aprobar pueden
+    decir lo contrario."""
+    import inspect
+
+    from sky_claw.app.agent.tools import AsyncToolRegistry, bodyslide_tools
+    from sky_claw.app.agent.tools.schemas import BodySlideBatchParams
+
+    descripcion_preset = BodySlideBatchParams.model_fields["preset"].description or ""
+    registry = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None)
+    descripcion_tool = registry.tools["save_bodyslide_preset"].description
+    fuente_de_la_tool = inspect.getsource(bodyslide_tools.guardar_preset_bodyslide)
+
+    for texto in (descripcion_preset, descripcion_tool):
+        assert "containment" in texto
+    assert "Las próximas corridas del grupo usan este preset" not in fuente_de_la_tool
+    assert "contención" in fuente_de_la_tool

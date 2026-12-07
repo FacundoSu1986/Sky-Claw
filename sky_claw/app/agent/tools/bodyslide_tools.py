@@ -353,7 +353,10 @@ async def guardar_preset_bodyslide(
     decision = await hitl.request_approval(
         request_id=new_hitl_request_id("bodyslide-preset"),
         reason=f"Guardar el preset de BodySlide {preset!r} para el grupo {group!r}",
-        detail=f"Grupo: {group!r}  |  Preset: {preset!r}  |  Las próximas corridas del grupo usan este preset.",
+        detail=(
+            f"Grupo: {group!r}  |  Preset: {preset!r}  |  Se aplica cuando la contención de BodySlide esté "
+            "activa; hasta entonces BodySlide conserva su propio preset seleccionado."
+        ),
         category="tool_execution",
     )
     if decision is not Decision.APPROVED:

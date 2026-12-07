@@ -426,9 +426,10 @@ class BodySlideBatchParams(pydantic.BaseModel):
         default=None,
         description=(
             "BodySlide preset to build with (forwarded as -p). The body style is the operator's choice, "
-            "saved once per group: omit it to build with the preset the operator saved for this group. "
-            "If none is saved, the run does not start: ask the operator which preset to use and save it "
-            "with save_bodyslide_preset; never pick one yourself. A preset given here must be the saved one."
+            "saved once per group with save_bodyslide_preset; never pick one yourself, ask the operator. "
+            "Only once BodySlide containment is enabled: an omitted preset builds with the saved one, a run "
+            "with none saved does not start, and a preset given here must be the saved one. Until then the "
+            "saved choice is not applied, and an omitted preset keeps BodySlide's own selected preset."
         ),
     )
     build_morphs: bool = pydantic.Field(
