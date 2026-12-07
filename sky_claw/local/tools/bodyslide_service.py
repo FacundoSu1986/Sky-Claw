@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
     from sky_claw.local.tools.bodyslide_salida import ManifiestoDePropiedad
+    from sky_claw.local.tools.bodyslide_sugerencia import EleccionDePreset, ModDeCuerpo
 
 logger = logging.getLogger("SkyClaw.BodySlideService")
 
@@ -186,6 +187,7 @@ class ResultadoDelServicio:
 
 class _ConfigDelRunner(Protocol):
     game_path: pathlib.Path | None
+    bodyslide_exe: pathlib.Path
 
 
 class RunnerDeBodySlide(Protocol):
@@ -433,6 +435,58 @@ def _indexar_catalogo(destino: DestinoDePublicacion) -> Any:
         enabled=read_enabled_mods(destino.modlist),
         prefijo=RAIZ_VIRTUAL_DE_BODYSLIDE,
     )
+
+
+def _leer_presets_verificados(destino: DestinoDePublicacion, grupo: str) -> tuple[str, ...]:
+    """D-J (PR 4b1): los presets del perfil que la corrida aceptaría con ``-p`` para *grupo*. Bloqueante.
+
+    Mismo índice y mismo catálogo que la corrida (``_indexar_catalogo``), más el contrato de nombres del
+    runner: un preset único con un nombre que ``-p`` rechaza no se ofrece.
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError, construir_catalogo
+    from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_preset
+    from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
+
+    try:
+        catalogo = construir_catalogo(_indexar_catalogo(destino))
+    except CatalogoError as exc:
+        raise PresetsNoLegiblesError(
+            sanitize_for_prompt(f"catálogo de BodySlide inválido ({exc.codigo}): {exc.mensaje}")
+        ) from exc
+    except (GanadoresError, VfsAttestationError, OSError) as exc:
+        raise PresetsNoLegiblesError(sanitize_for_prompt(f"no se pudo leer la vista del perfil de MO2: {exc}")) from exc
+    aceptados: list[str] = []
+    for nombre in catalogo.presets_verificados(grupo):
+        try:
+            validar_nombre_de_preset(nombre)
+        except HeadlessContractError:
+            continue
+        aceptados.append(nombre)
+    return tuple(aceptados)
+
+
+def _leer_mods_de_cuerpo(destino: DestinoDePublicacion) -> frozenset[ModDeCuerpo]:
+    """D-K (PR 4b1): los mods de cuerpo activos en el perfil. Bloqueante.
+
+    Es solo una fuente de sugerencia: si la vista no se puede leer, no hay sugerencia (conjunto vacío).
+    """
+    from sky_claw.local.mo2.ganadores import GanadoresError, indexar_ganadores
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
+    from sky_claw.local.tools.bodyslide_sugerencia import PREFIJO_DE_PLUGINS_SKSE, detectar_mods_de_cuerpo
+
+    try:
+        ganadores = indexar_ganadores(
+            mods_dir=destino.mods_dir,
+            data_root=destino.data_root,
+            enabled=read_enabled_mods(destino.modlist),
+            prefijo=PREFIJO_DE_PLUGINS_SKSE,
+        )
+    except (GanadoresError, VfsAttestationError, OSError) as exc:
+        logger.warning("No se pudieron detectar mods de cuerpo en el perfil (%s): sin sugerencia D-K", exc)
+        return frozenset()
+    return detectar_mods_de_cuerpo(ganadores)
 
 
 def _preparar_catalogo(
@@ -803,6 +857,74 @@ class BodySlidePipelineService:
         if resuelto.preset is None:
             return _fallo(EstadoBodySlide.PRECONDITION_FAILED, sanitize_for_prompt(resuelto.motivo))
         return resuelto.preset
+
+    # ------------------------------------------------------------------
+    # PR 4b1 (D-J, D-J2, D-K): lecturas para la vista de elección. Nunca escriben ni lanzan BodySlide.
+    # ------------------------------------------------------------------
+
+    def _destino_para_leer(self, grupo: str) -> DestinoDePublicacion:
+        from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_grupo
+        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
+
+        try:
+            validar_nombre_de_grupo(grupo)
+        except HeadlessContractError as exc:
+            raise PresetsNoLegiblesError(sanitize_for_prompt(f"grupo de BodySlide inválido: {exc}")) from exc
+        if self._publicacion is None:
+            raise PresetsNoLegiblesError("no hay perfil de MO2 configurado de donde leer los presets de BodySlide")
+        return self._publicacion
+
+    async def presets_verificados(self, grupo: str) -> tuple[str, ...]:
+        """D-J: los presets que el operador puede elegir para *grupo*.
+
+        Raises:
+            PresetsNoLegiblesError: grupo inválido, sin perfil configurado o catálogo ilegible.
+        """
+        destino = self._destino_para_leer(grupo)
+        return await asyncio.to_thread(_leer_presets_verificados, destino, grupo)
+
+    async def mods_de_cuerpo(self) -> frozenset[ModDeCuerpo]:
+        """D-K: los mods de cuerpo activos en el perfil (vacío si no hay perfil o no se puede leer)."""
+        if self._publicacion is None:
+            return frozenset()
+        return await asyncio.to_thread(_leer_mods_de_cuerpo, self._publicacion)
+
+    async def eleccion_de_preset(self, grupo: str) -> EleccionDePreset:
+        """Lo que la vista de elección necesita para *grupo*: la lista, lo guardado y la sugerencia.
+
+        La lista y lo guardado son hechos: si no se pueden leer, se lanza. Las fuentes de sugerencia
+        (el último preset de BodySlide y los mods de cuerpo) degradan a «sin sugerencia».
+
+        Raises:
+            PresetsNoLegiblesError: la lista o la elección guardada no se pudieron leer.
+        """
+        from sky_claw.local.tools.bodyslide_sugerencia import (
+            EleccionDePreset,
+            PresetsNoLegiblesError,
+            leer_preset_seleccionado,
+            sugerir_preset,
+        )
+
+        verificados = await self.presets_verificados(grupo)
+        guardado: str | None = None
+        if self._presets is not None:
+            try:
+                guardado = (await asyncio.to_thread(self._presets)).get(grupo)
+            except (OSError, ValueError) as exc:
+                raise PresetsNoLegiblesError(
+                    sanitize_for_prompt(f"no se pudo leer el preset guardado del grupo: {exc}")
+                ) from exc
+        seleccionado: str | None = None
+        exe = getattr(getattr(self._runner, "config", None), "bodyslide_exe", None)
+        if isinstance(exe, pathlib.Path):
+            seleccionado = await asyncio.to_thread(leer_preset_seleccionado, exe)
+        sugerencia = sugerir_preset(
+            verificados=verificados,
+            guardado=guardado,
+            seleccionado=seleccionado,
+            mods_de_cuerpo=await self.mods_de_cuerpo(),
+        )
+        return EleccionDePreset(grupo=grupo, verificados=verificados, guardado=guardado, sugerencia=sugerencia)
 
     async def _publicar(
         self,

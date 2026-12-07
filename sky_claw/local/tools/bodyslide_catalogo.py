@@ -309,6 +309,15 @@ class Catalogo:
         candidatos = [p for p in self._presets if p.nombre == nombre]
         return len(candidatos) == 1 and grupo in candidatos[0].grupos
 
+    def presets_verificados(self, grupo: str) -> tuple[str, ...]:
+        """Los presets que :meth:`preset_verificado` acepta para *grupo*, sin repetir y ordenados (D-J, PR 4b1).
+
+        Usa el MISMO criterio que la verificación de la corrida: lo que esta lista ofrece es lo que la
+        corrida aceptaría sobre una copia con el mismo catálogo.
+        """
+        nombres = {p.nombre for p in self._presets if self.preset_verificado(p.nombre, grupo)}
+        return tuple(sorted(nombres, key=lambda nombre: (nombre.lower(), nombre)))
+
 
 def construir_catalogo(
     ganadores: GanadoresDelPerfil,
