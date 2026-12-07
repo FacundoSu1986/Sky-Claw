@@ -222,18 +222,26 @@ def hay_cache_de_pasto_visible(
     Se evalúa el GANADOR de cada ruta (review #1125): MO2 expone el archivo del proveedor de más
     prioridad, así que un ``.cgid`` vacío (o una carpeta con ese nombre) en un mod de más
     prioridad o en el ``overwrite`` tapa al válido de abajo. La ruta se compara sin mayúsculas.
-    Un proveedor que no se puede leer deja sin saber qué gana: «sin caché» (fail-closed).
+
+    Se recorre de MAYOR a menor prioridad: la primera aparición de una ruta es su ganador. Un
+    proveedor que no se puede leer puede tapar cualquier ruta de los de abajo, así que el
+    recorrido se corta ahí (fail-closed); los ganadores ya decididos por encima de él siguen
+    siendo ciertos, porque nada de menos prioridad los tapa (review #1125).
     """
+    proveedores = proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir)
     ganadores: dict[str, bool] = {}
-    for proveedor in proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir):
+    for proveedor in reversed(proveedores):
         try:
             with os.scandir(proveedor.carpeta) as entradas:
-                for entrada in entradas:
-                    if clasificar(entrada.name) is not Artefacto.NORMAL:
-                        continue
-                    ganadores[entrada.name.lower()] = (
+                propios = {
+                    entrada.name.lower(): (
                         entrada.is_file(follow_symlinks=False) and entrada.stat(follow_symlinks=False).st_size > 0
                     )
+                    for entrada in entradas
+                    if clasificar(entrada.name) is Artefacto.NORMAL
+                }
         except OSError:
-            return False
+            break
+        for ruta, valido in propios.items():
+            ganadores.setdefault(ruta, valido)
     return any(ganadores.values())

@@ -225,6 +225,42 @@ def test_un_proveedor_ilegible_es_sin_cache(tmp_path: pathlib.Path, monkeypatch:
     assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
 
 
+def _proveedor_ilegible(monkeypatch: pytest.MonkeyPatch, ilegible: pathlib.Path) -> None:
+    scandir_real = os.scandir
+
+    def _scandir(ruta: object) -> object:
+        if pathlib.Path(str(ruta)) == ilegible:
+            raise PermissionError(13, "acceso denegado", str(ruta))
+        return scandir_real(ruta)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+
+def test_un_mod_ilegible_de_menos_prioridad_no_tapa_al_overwrite(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1125: lo de menos prioridad no puede tapar al ``overwrite``; su ganador es seguro."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+High\n+Low\n")
+    ilegible = mods / "Low" / "Grass"
+    ilegible.mkdir(parents=True)
+    (mods / "High" / "Grass").mkdir(parents=True)
+    _cgid(overwrite / "Grass")
+    _proveedor_ilegible(monkeypatch, ilegible)
+    assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_lo_que_esta_debajo_de_un_proveedor_ilegible_queda_incierto(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El ilegible de más prioridad puede tapar a la caché de abajo: fail-closed."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+High\n+Low\n")
+    _cgid(mods / "Low" / "Grass")
+    ilegible = mods / "High" / "Grass"
+    ilegible.mkdir(parents=True)
+    _proveedor_ilegible(monkeypatch, ilegible)
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
 def test_un_mod_deshabilitado_no_aporta_cache(tmp_path: pathlib.Path) -> None:
     modlist_txt, mods, overwrite = _instancia(tmp_path, "-Grass Cache\n")
     _cgid(mods / "Grass Cache" / "Grass")
