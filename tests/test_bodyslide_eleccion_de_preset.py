@@ -152,27 +152,32 @@ def test_lee_el_selected_preset_con_la_forma_del_archivo_real(tmp_path: pathlib.
     assert leer_preset_seleccionado(exe) == "Curvas"
 
 
+_SIN_SELECTED_PRESET_INEQUIVOCO: list[tuple[str, str | bytes | None]] = [
+    ("vacío como en el rig C4", _BODYSLIDE_XML_DEL_RIG.format(valor="")),
+    # El valor se compara exacto: recortarlo convertiría « Curvas » en otro preset, «Curvas».
+    ("con espacios alrededor", _BODYSLIDE_XML_DEL_RIG.format(valor=" Curvas ")),
+    ("con salto de línea", _BODYSLIDE_XML_DEL_RIG.format(valor="Curvas\n")),
+    ("solo espacios", _BODYSLIDE_XML_DEL_RIG.format(valor="   ")),
+    ("archivo ausente", None),
+    ("XML roto", "<BodySlideConfig><SelectedPreset>Curvas"),
+    ("raíz ajena", "<Otra><SelectedPreset>Curvas</SelectedPreset></Otra>"),
+    (
+        "dos valores: ambiguo",
+        "<BodySlideConfig><SelectedPreset>A</SelectedPreset><SelectedPreset>B</SelectedPreset></BodySlideConfig>",
+    ),
+    (
+        "DTD con entidad",
+        '<!DOCTYPE x [<!ENTITY e "Curvas">]><BodySlideConfig><SelectedPreset>&e;</SelectedPreset></BodySlideConfig>',
+    ),
+    ("demasiado grande", b"<BodySlideConfig>" + b" " * (5 * 1024 * 1024) + b"</BodySlideConfig>"),
+]
+
+
 @pytest.mark.parametrize(
     ("caso", "contenido"),
-    [
-        ("vacío como en el rig C4", _BODYSLIDE_XML_DEL_RIG.format(valor="")),
-        # El valor se compara exacto: recortarlo convertiría « Curvas » en otro preset, «Curvas».
-        ("con espacios alrededor", _BODYSLIDE_XML_DEL_RIG.format(valor=" Curvas ")),
-        ("con salto de línea", _BODYSLIDE_XML_DEL_RIG.format(valor="Curvas\n")),
-        ("solo espacios", _BODYSLIDE_XML_DEL_RIG.format(valor="   ")),
-        ("archivo ausente", None),
-        ("XML roto", "<BodySlideConfig><SelectedPreset>Curvas"),
-        ("raíz ajena", "<Otra><SelectedPreset>Curvas</SelectedPreset></Otra>"),
-        (
-            "dos valores: ambiguo",
-            "<BodySlideConfig><SelectedPreset>A</SelectedPreset><SelectedPreset>B</SelectedPreset></BodySlideConfig>",
-        ),
-        (
-            "DTD con entidad",
-            '<!DOCTYPE x [<!ENTITY e "Curvas">]><BodySlideConfig><SelectedPreset>&e;</SelectedPreset></BodySlideConfig>',
-        ),
-        ("demasiado grande", b"<BodySlideConfig>" + b" " * (5 * 1024 * 1024) + b"</BodySlideConfig>"),
-    ],
+    _SIN_SELECTED_PRESET_INEQUIVOCO,
+    # Id = el caso: con el contenido en el id, Windows rechaza ``PYTEST_CURRENT_TEST`` (> 32767 caracteres).
+    ids=[caso for caso, _ in _SIN_SELECTED_PRESET_INEQUIVOCO],
 )
 def test_sin_un_selected_preset_inequivoco_no_hay_sugerencia(
     tmp_path: pathlib.Path, caso: str, contenido: str | bytes | None
