@@ -448,3 +448,60 @@ def test_el_dispatcher_entrega_el_cableado_de_las_dependencias() -> None:
     dispatcher = build_orchestration_dispatcher(deps)
     for nombre in ("leer_eleccion_bodyslide", "guardar_preset_bodyslide", "run_bodyslide"):
         assert dispatcher._strategies[nombre]._cableado is cableado
+
+
+# ---------------------------------------------------------------------------
+# Review CodeRabbit #1122: el cartel de aprobación y las salidas legacy
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("barrera", "payload", "esperado", "prohibido"),
+    [
+        # Barrera baja (producción hoy): sin ``-p``, BodySlide construye con SU ``SelectedPreset``.
+        (False, {"group": "CBBE"}, "SelectedPreset", "guardó"),
+        (False, {"group": "CBBE", "preset": ""}, "SelectedPreset", "guardó"),
+        # Barrera alta: el servicio resuelve el preset que guardó el operador.
+        (True, {"group": "CBBE"}, "guardó", "SelectedPreset"),
+        # Preset explícito: se nombra tal cual, con cualquier barrera.
+        (False, {"group": "CBBE", "preset": "Curvas"}, "'Curvas'", "SelectedPreset"),
+        (True, {"group": "CBBE", "preset": "Curvas"}, "'Curvas'", "guardó"),
+    ],
+    ids=["baja-sin", "baja-vacio", "alta-sin", "baja-explicito", "alta-explicito"],
+)
+def test_el_cartel_de_aprobacion_nombra_el_preset_que_se_va_a_construir(
+    barrera: bool, payload: dict[str, Any], esperado: str, prohibido: str
+) -> None:
+    estrategia = RunBodySlideStrategy(cableado=None, lock_manager=None, snapshot_manager=None)
+    with patch("sky_claw.local.tools.bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA", barrera):
+        texto = estrategia.describe_for_approval(payload)
+    assert esperado in texto
+    assert prohibido not in texto
+
+
+@pytest.mark.parametrize(
+    ("runner", "lock_manager", "estado"),
+    [
+        (None, "lm", EstadoBodySlide.RUNNER_NOT_CONFIGURED),
+        (
+            SimpleNamespace(config=SimpleNamespace(bodyslide_exe=None, game_path=None)),
+            None,
+            EstadoBodySlide.PROTECTION_MISSING,
+        ),
+    ],
+    ids=["sin-runner", "sin-proteccion"],
+)
+async def test_las_salidas_legacy_del_servicio_llegan_con_success_y_message(
+    runner: Any, lock_manager: Any, estado: EstadoBodySlide
+) -> None:
+    # Arrange: el servicio REAL, con sus ramas legacy ``{"error": ...}`` (sin ``success``).
+    cableado = CableadoDeBodySlide(runner=lambda: runner, destino=lambda: None, presets=None, config_path=None)
+    estrategia = RunBodySlideStrategy(cableado=cableado, lock_manager=lock_manager, snapshot_manager="sm")
+    # Act
+    respuesta = await estrategia.execute({"group": "CBBE"})
+    # Assert: contrato ``success``/``message`` de AGENTS.md, el veredicto primero y la clave legacy intacta.
+    assert next(iter(respuesta)) == "estado_contrato"
+    assert respuesta["estado_contrato"] == estado.value
+    assert respuesta["success"] is False
+    assert respuesta["message"] == respuesta["error"]
+    assert respuesta["message"]

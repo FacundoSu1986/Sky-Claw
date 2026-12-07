@@ -166,8 +166,18 @@ class RunBodySlideStrategy:
             raise ValueError(motivo)
 
     def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
+        """El cartel nombra el preset que la corrida va a usar de verdad (review CodeRabbit #1122)."""
+        from sky_claw.local.tools import bodyslide_service
+
         preset = payload_dict.get("preset")
-        preset_texto = preset if isinstance(preset, str) and preset else "el preset guardado para el grupo"
+        if isinstance(preset, str) and preset:
+            preset_texto = f"el preset {preset!r}"
+        # La barrera se lee en cada aprobación, igual que la lee ``ejecutar`` en cada corrida.
+        elif bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA:
+            preset_texto = "el preset que el operador guardó para el grupo"
+        else:
+            # Camino legacy: sin ``-p``, BodySlide construye con el último preset que eligió en su ventana.
+            preset_texto = "el último preset elegido en BodySlide (SelectedPreset de BodySlide.xml)"
         return f"Construir las mallas de BodySlide del grupo {payload_dict.get('group')!r} con {preset_texto}."
 
     @staticmethod
@@ -200,7 +210,17 @@ class RunBodySlideStrategy:
         )
         # PR 3c (D-F): el veredicto del contrato viaja primero y aparte de ``success``/``message``, igual
         # que en la tool del agente.
-        return {"estado_contrato": resultado.estado.value, **resultado.payload}
+        salida = {"estado_contrato": resultado.estado.value, **resultado.payload}
+        if "success" not in salida:
+            # Las ramas legacy del servicio (runner ausente, protección faltante) traen solo ``error``. Esta
+            # tool es nueva y emite el contrato ``success``/``message`` de AGENTS.md; la traducción la hace
+            # la única pieza que conoce las claves legacy. La clave ``error`` se conserva.
+            from sky_claw.local.tools.tool_result import normalize_tool_result
+
+            normalizado = normalize_tool_result(salida)
+            salida["success"] = normalizado["success"]
+            salida["message"] = normalizado["message"]
+        return salida
 
 
 __all__ = [
