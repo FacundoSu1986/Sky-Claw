@@ -117,8 +117,11 @@ def leer_preset_seleccionado(exe: pathlib.Path) -> str | None:
     nodos = raiz.findall("SelectedPreset")
     if len(nodos) != 1:
         return None
-    valor = (nodos[0].text or "").strip()
-    return valor or None
+    valor = nodos[0].text or ""
+    # Exacto: recortar convertiría un nombre con espacios en otro preset de la lista verificada.
+    if not valor or valor != valor.strip():
+        return None
+    return valor
 
 
 def sugerir_preset(

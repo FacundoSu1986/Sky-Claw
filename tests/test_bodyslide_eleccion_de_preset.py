@@ -156,6 +156,10 @@ def test_lee_el_selected_preset_con_la_forma_del_archivo_real(tmp_path: pathlib.
     ("caso", "contenido"),
     [
         ("vacío como en el rig C4", _BODYSLIDE_XML_DEL_RIG.format(valor="")),
+        # El valor se compara exacto: recortarlo convertiría « Curvas » en otro preset, «Curvas».
+        ("con espacios alrededor", _BODYSLIDE_XML_DEL_RIG.format(valor=" Curvas ")),
+        ("con salto de línea", _BODYSLIDE_XML_DEL_RIG.format(valor="Curvas\n")),
+        ("solo espacios", _BODYSLIDE_XML_DEL_RIG.format(valor="   ")),
         ("archivo ausente", None),
         ("XML roto", "<BodySlideConfig><SelectedPreset>Curvas"),
         ("raíz ajena", "<Otra><SelectedPreset>Curvas</SelectedPreset></Otra>"),
