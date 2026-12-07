@@ -66,6 +66,8 @@ Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. Rig `G:\SkyClaw_R0_Rig_G\synthe
 
 ## Hallazgos
 
+> **Anotación posterior a la medición:** H3 se lee como **INCONCLUSO** (recover con el lock vivo y logs del reconciliador sin capturar), el defecto real del reconciliador se corrige en #1124, y la huella del driver de H4, `extracts/` y varias limitaciones del driver tienen fe de erratas. Ver «Anotación posterior» y «Fe de erratas» en `README.md`. La tabla de abajo queda como la midió el rig.
+
 | Severidad | Hallazgo |
 |---|---|
 | **P1** | H3: la raíz no se restaura automáticamente tras muerte dura en `move-aside`; TX pendiente y rollback huérfano quedan, con la raíz vacía. |
