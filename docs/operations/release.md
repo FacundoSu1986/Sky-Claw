@@ -9,8 +9,7 @@
 > `.github/workflows/release.yml`, `sky_claw.spec`, `build.bat`,
 > `CHANGELOG.md` y `DEPLOYMENT.md`.
 >
-> **Última verificación:** 2026-07-26 sobre
-> `codex/crash-logging-async-safe` `74bdb8f`.
+> **Última verificación:** 2026-12-06 sobre `main` (tras `PR-LIC-07`).
 
 ## Qué existe
 
@@ -24,8 +23,15 @@
 - Runbook de deployment y checklist de rig real.
 - La release `v0.2.4`, cuyo workflow terminó correctamente, publicó
   `SkyClawApp.exe`, el SBOM SPDX y `SkyClawApp.exe.bundle.json`.
-- `.github/workflows/release.yml` ejecuta `Cosign sign-blob` keyless mediante
-  OIDC y publica el bundle junto con el ejecutable y el SBOM.
+- `.github/workflows/release.yml` (reactivado en `PR-LIC-07`) construye los
+  perfiles `base` y `native-parallax` con `scripts/build_controlado.py`,
+  reconcilia el SBOM SPDX contra `licenses/third_party/manifest.json`, genera y
+  verifica el paquete de fuentes copyleft
+  (`SkyClawApp-<ver>-<profile>-compliance-sources.zip`), ejecuta
+  `Cosign sign-blob` keyless mediante OIDC sobre ejecutables y zips, y publica
+  los artefactos en GitHub Releases solo en tags `v*` (`workflow_dispatch` corre
+  como dry-run). `.github/workflows/ci.yml` mantiene suspendida la subida de
+  `SkyClawApp.exe`.
 
 ## Cosign no equivale a Authenticode
 

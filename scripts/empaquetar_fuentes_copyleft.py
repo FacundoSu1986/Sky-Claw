@@ -646,6 +646,19 @@ def _verificar_sdist_pkg_info(sdist_path: Path, *, expected_name: str, expected_
         raise EmpaquetadoCopyleftError(f"sdist {sdist_path.name} carece de PKG-INFO de nivel superior")
 
 
+def _derivar_estado_revision_componente(entrada_manifest: Mapping[str, Any] | None) -> tuple[str, str]:
+    """Deriva ``(legal_review_status, publication_blocker)`` desde la entrada real en ``manifest.json`` (fail-closed)."""
+    if not isinstance(entrada_manifest, Mapping):
+        return ("PENDING_LEGAL_REVIEW", "OPEN_UNRESOLVED_QUESTION")
+    evidencia_ok = str(entrada_manifest.get("evidence_status", "")).strip() == "VERIFIED_EXACT_ARTIFACT"
+    cobertura_ok = str(entrada_manifest.get("document_coverage", "")).strip() == "FULL_TEXT_VERIFIED"
+    sin_preguntas = str(entrada_manifest.get("unresolved_questions", "")).strip() == ""
+    tiene_resolucion = bool(str(entrada_manifest.get("owner_resolution", "")).strip())
+    if evidencia_ok and cobertura_ok and sin_preguntas and tiene_resolucion:
+        return ("RESOLVED_BY_OWNER", "NONE")
+    return ("PENDING_LEGAL_REVIEW", "OPEN_UNRESOLVED_QUESTION")
+
+
 def _resolver_version_app_desde_pyproject(
     pyproject_bytes: bytes,
     *,
@@ -921,6 +934,11 @@ def empaquetar_paquete_cumplimiento(
         # 2c. Copiar y verificar los 9 sdists contra hashes del lock y PKG-INFO interno
         comp_entries: list[dict[str, Any]] = []
         build_env_ev = identidad["build_env_evidence"]
+        manifest_por_nombre: dict[str, Mapping[str, Any]] = {
+            _normalizar_pep503(str(c.get("name", ""))): c
+            for c in pr_lic_01_manifest.get("components", [])
+            if isinstance(c, Mapping) and str(c.get("type", "")).strip() == "pypi_package"
+        }
         for nombre, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items()):
             ver = meta["version"]
             sdist_fn = f"{nombre}-{ver}.tar.gz"
@@ -945,6 +963,9 @@ def empaquetar_paquete_cumplimiento(
             shutil.copy2(src_cand, dst_p)
 
             ev_pkg = build_env_ev[nombre]
+            legal_review_status, publication_blocker = _derivar_estado_revision_componente(
+                manifest_por_nombre.get(_normalizar_pep503(nombre))
+            )
             comp_entries.append(
                 {
                     "component_id": f"pypi:{nombre}@{ver}",
@@ -966,8 +987,8 @@ def empaquetar_paquete_cumplimiento(
                     "vendored_notices_ref": meta["avisos_vendorizados"],
                     "relink_required": meta["relink_requerido"],
                     "local_modifications": False,
-                    "legal_review_status": "PENDING_LEGAL_REVIEW",
-                    "publication_blocker": "YES_UNTIL_PR_LIC_04_LEGAL_SIGN_OFF",
+                    "legal_review_status": legal_review_status,
+                    "publication_blocker": publication_blocker,
                 }
             )
 

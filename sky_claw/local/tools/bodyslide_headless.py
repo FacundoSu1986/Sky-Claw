@@ -247,6 +247,15 @@ def validar_nombre_de_grupo(value: object) -> str:
     return _validar_nombre_de_grupo(value)
 
 
+def validar_nombre_de_preset(value: str) -> str:
+    """Versión pública del contrato de nombres del preset para quien lo guarda ANTES del runner.
+
+    BodySlide PR 4a (D-J): un preset que ``_validar_preset`` rechaza nunca podría llegar a ``-p``, así
+    que tampoco se guarda como elección del operador. Misma regla, una sola implementación.
+    """
+    return _validar_preset(value)
+
+
 def exigir_identidad_de_grupo_unica(group: str, existentes: Iterable[str]) -> None:
     """Rechaza un grupo que sólo difiere en mayúsculas de una carpeta existente del staging (cierre #1003).
 

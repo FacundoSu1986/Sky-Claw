@@ -1,0 +1,101 @@
+{
+  "caso": "e0",
+  "inicio": "2026-12-06T15:47:50-0300",
+  "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-20261206",
+  "wiring": {
+    "backend": "brokered",
+    "instance_id": "mo2-71c5f0019c6bfccb",
+    "preparador": "PreparadorFase1",
+    "hold_modulo": false,
+    "mo2_profile": "SynthesisRig",
+    "synthesis_jobs": "GestorDeTrabajosDeSynthesis"
+  },
+  "pre": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "shims": []
+  },
+  "inicio_job": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261206-184755-e69204",
+    "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+  },
+  "resultado": {
+    "success": false,
+    "message": "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md.",
+    "output_esp": null,
+    "return_code": -1,
+    "stdout": "",
+    "stderr": "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md.",
+    "patchers_executed": [],
+    "errors": [
+      "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md."
+    ]
+  },
+  "estado_job": {
+    "id": "synthesis-20261206-184755-e69204",
+    "tipo": "corrida",
+    "estado": "fallido",
+    "resultado": {
+      "success": false,
+      "message": "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md.",
+      "output_esp": null,
+      "return_code": -1,
+      "stdout": "",
+      "stderr": "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md.",
+      "patchers_executed": [],
+      "errors": [
+        "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md."
+      ]
+    },
+    "status": {
+      "success": true,
+      "message": "",
+      "trabajo": {
+        "trabajo_id": "synthesis-20261206-184755-e69204",
+        "tipo": "corrida",
+        "estado": "fallido",
+        "parametros": {
+          "create_snapshot": true
+        },
+        "iniciado_en": 1796582875.8351977,
+        "duracion_segundos": 0.0,
+        "resultado": {
+          "success": false,
+          "message": "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md.",
+          "return_code": -1,
+          "output_esp": null,
+          "patchers_executed": [],
+          "errors": [
+            "F8 guard: el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback a standalone. Usá synthesis_backend='standalone' mientras dure el hold. Ver docs/adr/0019-synthesis-two-phase-usvfs.md."
+          ],
+          "errors_total": 1
+        }
+      }
+    }
+  },
+  "monitor": {
+    "procesos": [],
+    "conexiones_externas": [],
+    "error": null
+  },
+  "post": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "e3c2fc549816246801ae0e9e7196d85022876cf21fbc6bf206d1a22d6a2a16e1",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "overwrite": {},
+    "shims": []
+  },
+  "aprobaciones": [],
+  "ctx_stop": "ok",
+  "fin": "2026-12-06T15:47:58-0300"
+}

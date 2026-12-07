@@ -14,19 +14,22 @@ TASK-011 Single Source of Truth:
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import pathlib
+from collections.abc import Callable
 from typing import Any
 
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
+from sky_claw.local.tools.bodyslide_presets import leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
 
-from .bodyslide_tools import bodyslide_status, iniciar_run_bodyslide
+from .bodyslide_tools import bodyslide_status, guardar_preset_bodyslide, iniciar_run_bodyslide
 from .db_tools import install_mod, search_mod
 from .descriptor import ToolDescriptor
 from .external_tools import setup_tools
@@ -38,6 +41,7 @@ from .schemas import (
     AnalyzeConflictsParams,
     AuditarPluginNativoParams,
     BodySlideBatchParams,
+    BodySlidePresetParams,
     DiagnosticarParallaxParams,
     DownloadModParams,
     EvaluarElegibilidadParallaxParams,
@@ -395,6 +399,17 @@ class AsyncToolRegistry:
             return None
         return BodySlideRunner(BodySlideConfig(bodyslide_exe=exe, game_path=self._runner_game_path()))
 
+    def _lector_de_presets_bodyslide(self) -> Callable[[], dict[str, str]] | None:
+        """Lector de los presets que eligió el operador (BodySlide PR 4a, D-H/D-I).
+
+        Lee el ``config_path`` del registry en cada llamada, no el ``local_cfg`` vivo: la GUI pudo
+        guardar otro grupo después de que este objeto se construyó. Sin ruta no hay lector y el
+        servicio, con la barrera alta, falla cerrado.
+        """
+        if self._config_path is None:
+            return None
+        return functools.partial(leer_presets, self._config_path)
+
     def _resolve_bodyslide_destino(self) -> Any:
         """``DestinoDePublicacion`` de la instancia MO2 de este registry (BodySlide 2d-2c-2c).
 
@@ -681,6 +696,24 @@ class AsyncToolRegistry:
                 lock_manager=self._lock_manager,
                 snapshot_manager=self._snapshot_manager,
                 destino=self._resolve_bodyslide_destino,
+                # PR 4a (D-I): el servicio resuelve el preset con lo que eligió el operador.
+                presets=self._lector_de_presets_bodyslide(),
+            ),
+        )
+        # PR 4a (D-I): la elección del preset es del operador. Esta tool la guarda solo con su
+        # aprobación explícita del par exacto (los argumentos del LLM no cuentan como confirmación),
+        # por la misma función de guardado que usará la GUI de PR 4b.
+        self._tools["save_bodyslide_preset"] = ToolDescriptor(
+            name="save_bodyslide_preset",
+            description=(
+                "Save the BodySlide preset the operator chose for a preset group. run_bodyslide builds the "
+                "group with it once BodySlide containment is enabled; until then the saved choice is not "
+                "applied. Use only the group and preset the operator named; Sky-Claw asks the operator to "
+                "approve the exact pair before writing anything."
+            ),
+            params_model=BodySlidePresetParams,
+            fn=lambda group, preset: guardar_preset_bodyslide(
+                self._hitl, self._config_path, group=group, preset=preset
             ),
         )
         # Review Codex #1024: el aviso de fin viaja por notify_operator, que sin Telegram no entrega
@@ -876,6 +909,7 @@ __all__ = [
     "AsyncToolRegistry",
     "AuditarPluginNativoParams",
     "BodySlideBatchParams",
+    "BodySlidePresetParams",
     "DiagnosticarParallaxParams",
     "DownloadModParams",
     "EvaluarElegibilidadParallaxParams",

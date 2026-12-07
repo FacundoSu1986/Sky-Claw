@@ -2,173 +2,123 @@
 
 **Local AI-assisted Skyrim SE/AE mod management and automation for Mod Organizer 2 (MO2), LOOT, xEdit, FOMOD and Nexus Mods.**
 
-Sky-Claw is a local, AI-assisted control plane for Skyrim Special Edition and Anniversary Edition modding. It combines natural-language workflows with human approval gates, traceability and integrations around the existing Skyrim modding toolchain instead of replacing it with an unrestricted autonomous agent.
-
-> **Audiencia:** usuarios, operadores y contribuidores.
->
-> **Estado:** producto en desarrollo; las garantías por subsistema se detallan
-> en la documentación enlazada.
->
-> **Fuentes canónicas:** runtime, ADR vigentes, `DEPLOYMENT.md` y `SECURITY.md`.
->
-> **Última verificación integral:** 2026-07-25 sobre `origin/main` `c6ab35e`.
->
-> **Sincronización DB/lifecycle:** 2026-08-16 sobre `main` `7156718`; no implica
-> reverificación integral del resto de claims del README.
->
-> **Sincronización release/empaquetado:** 2026-08-16 sobre `main` `f6d502c`;
-> limitada al estado público de los artefactos de `v0.2.4`.
->
-> **Sincronización parcial xEdit LLM:** 2026-09-04 sobre `main` `10354c2b` (#548);
-> limitada a la frontera read-only de `run_xedit_script`. No implica reverificación
-> integral del resto del README.
-
+[![CI](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml?query=branch%3Amain)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3-blue)
-![Tests](https://img.shields.io/badge/Tests-Passing-brightgreen)
+
+Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer 2.
+**No reemplaza** MO2, LOOT ni xEdit: los maneja por vos, con lenguaje natural o con
+una GUI. Por defecto, las descargas, la instalación de mods y los rituales de la
+GUI piden aprobación humana antes de ejecutarse; LOOT, Pandora y BodySlide corridos
+por el agente LLM no (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
+
+**Estado:** en desarrollo activo. Abajo está qué tiene evidencia hoy y qué no.
 
 ---
 
-## 🚀 Descripción
+## Estado real
 
-Sky-Claw es un plano de control local asistido por IA para gestionar mods de
-Skyrim SE/AE a través de Mod Organizer 2 (MO2). Permite buscar, descargar,
-instalar y analizar conflictos usando lenguaje natural, con locks, trazabilidad
-y gates humanos en las operaciones que los requieren. Su norte es una
-**caja negra de vuelo**, no un agente autónomo irrestricto.
+Cada fila dice **cómo** se sabe, no solo qué se afirma. Si la evidencia es un test,
+corre en el [CI de `main`](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml?query=branch%3Amain)
+en Windows con Python 3.11 y 3.12 (el badge de arriba es ese CI). Los tests de CI
+**no** tienen MO2, Skyrim ni LOOT reales: usan dobles en los bordes. Lo que se probó
+contra un juego y un MO2 reales figura aparte, como *rig real*.
 
-### Capacidades principales
+| Qué | Estado | Evidencia |
+|---|---|---|
+| Buscar mods en Nexus y registro local (SQLite) | ✅ CI | [`test_search_nexus.py`](tests/test_search_nexus.py), [`test_async_registry.py`](tests/test_async_registry.py) |
+| Descargar mods con aprobación humana (HITL) | ✅ CI | [`test_nexus_downloader.py`](tests/test_nexus_downloader.py), [`test_hitl_wiring.py`](tests/test_hitl_wiring.py) |
+| Instalar FOMOD | ✅ CI | [`test_fomod_installer.py`](tests/test_fomod_installer.py), [`test_fomod.py`](tests/test_fomod.py) |
+| Leer y ordenar el `modlist.txt` de MO2 | ✅ CI | [`test_mo2_modlist_priority.py`](tests/test_mo2_modlist_priority.py) |
+| Ordenar plugins con LOOT (lock, journal, rollback) | ✅ CI · ⏳ rig real | [`test_loot_service.py`](tests/test_loot_service.py); el smoke en rig real está [preparado pero **no ejecutado**](docs/operations/loot_smoke_rig.md) |
+| xEdit desde el agente, solo lectura (`run_xedit_script`) | ✅ CI | [`test_xedit_agent_readonly_policy.py`](tests/test_xedit_agent_readonly_policy.py) |
+| Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
+| Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
+| Allowlist de red (`NetworkGateway`) | ✅ CI | [`test_network_gateway.py`](tests/test_network_gateway.py) |
+| GUI, CLI y Telegram | ✅ CI | [`test_cli_modes.py`](tests/test_cli_modes.py), [`test_telegram.py`](tests/test_telegram.py), `tests/test_gui_*.py` |
+| Proveedores LLM (Anthropic, OpenAI, DeepSeek, Ollama) | ✅ CI, sin APIs reales | [`test_providers.py`](tests/test_providers.py), [`test_router.py`](tests/test_router.py) |
+| Ejecutable `.exe` | 🟡 | Último publicado: [`v0.2.4`](https://github.com/FacundoSu1986/Sky-Claw/releases/tag/v0.2.4) (2026-06-24), **anterior** a buena parte de `main`. Firma, cold boot y smokes reales no verificados para esa versión |
 
-- **Skyrim SE/AE + Mod Organizer 2:** automatización orientada a perfiles y flujos de modding sobre MO2.
-- **LOOT y xEdit:** ejecución integrada para ordenar plugins y analizar o transformar datos del load order.
-- **FOMOD y Nexus Mods:** resolución de instaladores FOMOD y flujos de descarga controlados.
-- **IA local o por API:** proveedores Anthropic, OpenAI, DeepSeek y Ollama detrás de una interfaz unificada.
-- **Human-in-the-loop (HITL):** operaciones sensibles pueden requerir aprobación humana antes de ejecutarse.
-- **GUI, CLI y Telegram:** varias superficies de interacción sobre el mismo plano de control.
+**Leyenda:** ✅ CI = cubierto por tests automáticos · 🟡 = probado en parte o con
+limitaciones documentadas · ⏳ = procedimiento escrito, todavía sin ejecutar.
 
-**Novedades de la Versión Moderna:**
-- **Soporte Multi-LLM**: Elegí entre Anthropic (Claude), OpenAI (GPT-4), DeepSeek o ejecución local con Ollama.
-- **Interfaz Gráfica (GUI)**: Interfaz moderna basada en NiceGUI (web/escritorio) para una gestión visual.
-- **Configuración TOML**: Gestión simplificada en `~/.sky_claw/config.toml`.
-- **Asistente de Inicio**: Configuración guiada automática con `local_scripts/scripts/first_run.py`.
-- **Seguridad HITL**: Aprobación interactiva en los handlers y rituales que
-  cablean un gate humano.
-- **[Community Shaders](docs/user/community_shaders.md)**: Instalación opt-in de
-  Community Shaders y sus dependencias, con los requisitos del entorno verificados antes
-  de descargar nada.
+**Lo que todavía no tiene evidencia:** un flujo completo *buscar → instalar → LOOT*
+corrido de punta a punta en un MO2 real, comprobando que el perfil queda sano.
+Mientras no exista, usá Sky-Claw sobre un **perfil descartable** de MO2 con backup.
+
+El inventario completo de pendientes, verificado contra el código, está en
+[`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
 
 ---
 
-## 🏗️ Arquitectura Moderna
+## Probarlo (Windows, desde el código fuente)
+
+Requisitos: Windows, Python ≥ 3.11, [`uv`](https://docs.astral.sh/uv/) en el `PATH`
+(`pip install uv`; `build.bat` corta si no lo encuentra) y MO2 configurado para
+Skyrim SE/AE.
+
+```batch
+git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.bat
+.venv\Scripts\python local_scripts\scripts\first_run.py
+.venv\Scripts\python -m sky_claw --mode gui
+```
+
+1. `build.bat` crea el entorno virtual `.venv\` e instala dependencias.
+2. `first_run.py` es un asistente: te pide proveedor de LLM (con Ollama no hace
+   falta API key), detecta las rutas de MO2 y Skyrim, y deja Nexus y Telegram
+   como opcionales. Guarda todo en `~/.sky_claw/config.toml`.
+3. Abre la GUI. También existen `--mode cli` y `--mode telegram`.
+
+Guía paso a paso y problemas comunes: [`QUICKSTART.md`](QUICKSTART.md).
+
+---
+
+## Cómo está armado
 
 ```
 Usuario (GUI / CLI / Telegram)
          |
-    LLMRouter (Mensajería + Tool Dispatch)
-         |
-    LLMProvider (Interfaz Unificada)
-    |-- AnthropicProvider
-    |-- OpenAIProvider
-    |-- DeepSeekProvider
-    |-- OllamaProvider
+    LLMRouter  ->  LLMProvider (Anthropic | OpenAI | DeepSeek | Ollama)
          |
    AsyncToolRegistry
    |-- search_mod        -> AsyncModRegistry (SQLite)
    |-- check_load_order  -> MO2Controller (modlist.txt)
    |-- detect_conflicts  -> SQL JOIN sobre dependencias
    |-- run_loot_sort     -> VfsExecutionBroker -> worker LOOT bajo MO2/USVFS
-   |-- run_xedit_script  -> xedit_readonly_tool (allowlist read-only + staging canónico) -> XEditRunner
+   |-- run_xedit_script  -> allowlist read-only -> XEditRunner
    |-- download_mod      -> NexusDownloader + HITLGuard
          |
-    MO2 Portable / Skyrim SE
+    MO2 / Skyrim SE
 ```
 
-La persistencia SQLite gestionada usa `DatabaseLifecycleManager`: los
-consumidores lifecycle-backed mantienen `operation()` o `transaction()` durante
-la unidad SQL completa. Obtener una conexión mediante `get_connection()` no
-conserva por sí solo el boundary frente a un shutdown concurrente. Véase
-[Datos, persistencia y recuperación](docs/architecture/data_persistence_recovery.md).
+Seguridad, en corto: la red sale solo a dominios autorizados (`NetworkGateway`),
+las descargas, la instalación de mods y los rituales de la GUI esperan aprobación humana
+(`HITLGuard`) salvo que actives la auto-aprobación de la GUI («Modo local» para rituales,
+`gui_auto_approve_downloads` para descargas; ambas apagadas por defecto), las
+escrituras se limitan a MO2 y a carpetas autorizadas, y el xEdit que expone el agente
+LLM solo corre scripts de diagnóstico de una allowlist. **Límite deliberado:** cuando
+el agente LLM (CLI, Telegram, `/api/chat`) corre LOOT, Pandora o BodySlide, **no** pide aprobación;
+solo un lock los serializa contra otros mutadores, y el operador del chat es el humano
+de confianza. El detalle, con sus límites, está en
+[fronteras de seguridad](docs/architecture/security_boundaries.md) y
+[`SECURITY.md`](SECURITY.md).
 
 ---
 
-## 📦 Instalación
+## Qué leer después
 
-Sky-Claw incluye scripts automáticos para facilitar la instalación:
+| Si querés… | Leé |
+|---|---|
+| Usarlo | [`QUICKSTART.md`](QUICKSTART.md), [`docs/user/`](docs/user/) |
+| Entender la arquitectura | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/architecture/`](docs/architecture/) |
+| Contribuir | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| Saber qué doc manda cuando dos se contradicen | [Fuentes de verdad](docs/documentation/source_of_truth.md) |
+| Todo lo demás, por audiencia | [Portal de documentación](docs/README.md) |
 
-1. **Clonar y Construir**:
-   ```batch
-   git clone https://github.com/FacundoSu1986/sky-claw.git
-   cd sky-claw
-   build.bat
-   ```
-
-2. **Configurar**:
-   Ejecutá el asistente para configurar tus API Keys y detectar tus rutas de MO2:
-   ```bash
-   python local_scripts/scripts/first_run.py
-   ```
-
----
-
-## 🎮 Uso
-
-### Modo Gráfico (GUI)
-```bash
-python -m sky_claw --mode gui
-```
-
-### Modo Telegram (HITL Interactivo)
-```bash
-python -m sky_claw --mode telegram
-```
-
-### Modo Terminal (CLI)
-```bash
-python -m sky_claw --mode cli
-```
-
----
-
-## 🛡️ Seguridad Zero-Trust
-
-Sky-Claw aplica una política de seguridad estricta:
-- **NetworkGateway**: Solo permite conexiones a dominios autorizados (`*.nexusmods.com`, `api.telegram.org`, `openai.com`, etc.).
-- **HITLGuard**: `download_mod` y los rituales que lo inyectan esperan una
-  decisión humana; una ruta sin ese wiring no hereda HITL automáticamente.
-- **Sandboxing**: Todas las operaciones de archivo están restringidas al directorio de MO2 y carpetas de instalación autorizadas.
-- **xEdit del agente LLM read-only** (#548): la tool `run_xedit_script` que expone el
-  agente sólo ejecuta una allowlist de scripts de diagnóstico bundleados read-only;
-  el schema y el runtime comparten esa política, un nombre desconocido falla cerrado
-  y se exige staging canónico antes de ejecutar. Esto **no** convierte en read-only a
-  todas las rutas internas de xEdit: los rituales/orquestador mutantes usan otra
-  frontera (ver [fronteras de seguridad](docs/architecture/security_boundaries.md)).
-
----
-
-## 👨‍💻 Para Desarrolladores
-
-Sky-Claw es un ecosistema asíncrono complejo. Si deseas contribuir, añadir nuevas herramientas o entender cómo funciona el orquestador por dentro, consulta la siguiente documentación:
-
-- **[Arquitectura del Sistema](ARCHITECTURE.md):** Topología de capas, flujo de datos asíncrono y modelo de seguridad.
-- **[Guía de Contribución](CONTRIBUTING.md):** Setup del entorno de desarrollo, flujo de trabajo TDD, convenciones de código y proceso de PRs.
-- **[Manual de Agentes y Tools](docs/agents/tool_creation.md):** Tutorial para extender el sistema con nuevos Tool Runners y proveedores LLM.
-- **[SOP del Pipeline de Modding](sky_claw/local/AGENTS.md):** Reglas de negocio inmutables para la orquestación de herramientas de Skyrim.
-- **[Portal de Documentación](docs/README.md):** Guías para usuarios, operadores, desarrolladores y agentes.
-- **[Fuentes de verdad](docs/documentation/source_of_truth.md):** Precedencia para resolver contradicciones y `DOCUMENTATION_DRIFT`.
-
----
-
-## ✅ Roadmap (Estado Actual)
-
-- [x] Soporte Multi-LLM (OpenAI, Anthropic, DeepSeek, Ollama)
-- [x] Interfaz Gráfica Moderna (NiceGUI)
-- [x] Configuración centralizada TOML
-- [x] Asistente interactivo de primera ejecución
-- [x] HITL en handlers y rituales cableados a un gate humano
-- [x] Base de datos async distribuida
-- [x] Wrapper xEdit y LOOT headless
-- [x] Parser y resolución FOMOD
-- [x] Empaquetado `.exe` único publicado en `v0.2.4` (firma, cold boot y smokes reales quedan fuera de esta verificación)
+`AGENTS.md`, `CLAUDE.md` y `CLEAN_ROOM.md` son instrucciones para los agentes de
+código (Claude Code, Codex…) que trabajan en el repo. No hace falta leerlos para
+usar Sky-Claw. Sí explican por qué el repo tiene tantos tests que congelan
+invariantes.
 
 ---
 
