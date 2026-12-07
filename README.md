@@ -30,7 +30,8 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Instalar FOMOD | ✅ CI | [`test_fomod_installer.py`](tests/test_fomod_installer.py), [`test_fomod.py`](tests/test_fomod.py) |
 | Leer y ordenar el `modlist.txt` de MO2 | ✅ CI | [`test_mo2_modlist_priority.py`](tests/test_mo2_modlist_priority.py) |
 | Ordenar plugins con LOOT (lock, journal, rollback) | ✅ CI · ⏳ rig real | [`test_loot_service.py`](tests/test_loot_service.py); el smoke en rig real está [preparado pero **no ejecutado**](docs/operations/loot_smoke_rig.md) |
-| xEdit desde el agente, solo lectura | ✅ CI · 🟡 rig real | [`test_xedit_agent_readonly_policy.py`](tests/test_xedit_agent_readonly_policy.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
+| xEdit desde el agente, solo lectura (`run_xedit_script`) | ✅ CI | [`test_xedit_agent_readonly_policy.py`](tests/test_xedit_agent_readonly_policy.py) |
+| Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
 | Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
 | Allowlist de red (`NetworkGateway`) | ✅ CI | [`test_network_gateway.py`](tests/test_network_gateway.py) |
 | GUI, CLI y Telegram | ✅ CI | [`test_cli_modes.py`](tests/test_cli_modes.py), [`test_telegram.py`](tests/test_telegram.py), `tests/test_gui_*.py` |
