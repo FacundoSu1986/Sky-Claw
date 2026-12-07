@@ -84,3 +84,17 @@ python driver/huecos_driver.py h3-recover --worktree <cand>
 - H3/H5/H1/H2 usan el worker candidato; H0 usa composición productiva, no el `.exe` GUI.
 - Cualquier afirmación no enlazada a un archivo del paquete queda como **reportado por el operador, no verificable desde el paquete**.
 
+## Anotación posterior — revisión de código (2026-12-07)
+
+Agregada después de la medición, desde la revisión del código y de este mismo paquete. **No modifica la evidencia cruda** (`cases/`, `logs/`, `extracts/`, `driver/`) ni el semáforo de arriba, que queda como lo midió el rig.
+
+**H3 se lee como INCONCLUSO, no como fallo demostrado de U-08**, por dos motivos verificables en el paquete:
+
+1. **Los logs del reconciliador no se capturaron.** `setup_log` en `driver/huecos_driver.py` registra solo el logger `huecos` con `propagate=False`; los mensajes de `sky_claw.local.tools.rollback_reconciler` no llegan a ningún archivo. "Sin mensaje del reconciliador" no prueba que el barrido no haya corrido.
+2. **El recover corrió con el lock vivo.** `logs/h3-release-lock.log` muestra el lock `Synthesis.esp` con `expires_at=1796671173.23` (16:19:33 local). Los dos `h3-recover` (`logs/h3-recovery.log`, 16:16:28 y 16:16:53) corrieron antes de ese vencimiento; con un lock vivo, `_bajo_el_lock_del_ritual` saltea el productor **por diseño** (no puede distinguir un dueño muerto de una corrida en vuelo). No se repitió el recover después del vencimiento.
+
+**Defecto real encontrado al revisarlo (🔴 P1, integridad de datos):** con varios backups huérfanos del mismo destino, `_reconciliar_move_aside` restauraba el primero en orden alfabético —el **más viejo** por nonce— y lo reportaba como "último estado bueno". Con los 4 rollbacks de `cases/h3-recovery.json`, un recover tras el vencimiento habría restaurado `…1796587780982468000` y no `…1796670945504023900` (TX 32), aunque TX 30/31 commitearon entre medio. Se corrige en **#1124**: con más de un backup del mismo destino no se restaura ninguno, se preservan todos y se avisa (resolución manual).
+
+**No verificado desde el paquete:** por qué TX 30–32 commitearon mientras la lease de TX 29 parecía viva; la hora del `force_release` (el log no la registra); el sistema de archivos donde falló el ACL del manifiesto; la identidad del miembro extra del Job en H2 (🟡, sin evidencia de defecto).
+
+**Re-medición de H3 pendiente, después de #1124:** capturar los logs de `sky_claw` (handler en el root logger), partir de un estado con **un solo** backup del destino y correr el recover **después** del `expires_at` del lock.
