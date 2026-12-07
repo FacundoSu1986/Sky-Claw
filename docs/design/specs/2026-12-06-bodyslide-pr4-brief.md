@@ -51,9 +51,16 @@ La resolución vive en `BodySlidePipelineService`, no en la tool ni en la GUI.
 Un preset **explícito** en la llamada no reemplaza la elección guardada por sí solo: que el catálogo lo
 verifique prueba que existe, no que el operador lo eligió. El servicio lo acepta solo si coincide con
 `bodyslide_presets[grupo]`; si difiere, devuelve `PRECONDITION_FAILED` sin spawn y pide confirmarlo.
-Cambiar la elección es una escritura de config confirmada por el operador (la GUI de 4b, o el agente
-después de preguntarle), nunca un efecto lateral de `ejecutar`. Por eso 4a también saca de la
-descripción del parámetro `preset` de la tool la instrucción de usar `Zeroed Sliders` por su cuenta.
+Cambiar la elección es una escritura de config confirmada por el operador, nunca un efecto lateral de
+`ejecutar`. Hoy ninguna tool del agente escribe `bodyslide_presets` (las escrituras de config del
+agente en `external_tools.py` solo guardan rutas de ejecutables), así que **4a agrega una tool del
+agente dedicada a guardar la elección**: recibe grupo y preset que el operador confirmó en la
+conversación, valida el nombre con el contrato del runner (`_validar_preset`), reasigna el mapa
+entero con `escribir_campo` y persiste con `guardar_config_bloqueante`. No lanza BodySlide; la
+verificación contra el catálogo sigue siendo la de la corrida (D-C). La GUI de 4b escribe el mismo
+campo con la misma función de escritura, así las dos superficies guardan la elección en el mismo
+lugar. Por eso 4a también saca de la descripción del parámetro `preset` de la tool la instrucción de
+usar `Zeroed Sliders` por su cuenta.
 
 **Alcance de D-I respecto de la barrera.** Con `_CONTENCION_BODYSLIDE_VERIFICADA = False`, `ejecutar`
 corre el camino legacy: ahí `preset=None` sí lanza BodySlide con su `SelectedPreset`, y un preset
@@ -103,12 +110,14 @@ Un ganador declarado así puede llegar a `PUBLISHED`; una selección que el plan
 
 | PR | Contenido | Ancla |
 |---|---|---|
-| **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el camino con la barrera alta (D-H, D-I); la tool del agente deja de aceptar «último usado», su descripción dice que pregunte y pierde la instrucción de `Zeroed Sliders` | test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio), con la barrera alta parcheada en el test: sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; preset explícito distinto del guardado ⇒ `PRECONDITION_FAILED` sin spawn; ancla AST de que la resolución vive solo en el servicio; test de que el camino legacy no cambia |
+| **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el camino con la barrera alta (D-H, D-I); tool del agente que guarda la elección confirmada por el operador (D-I); la tool `run_bodyslide` deja de aceptar «último usado», su descripción dice que pregunte y pierde la instrucción de `Zeroed Sliders` | test de la tool de guardado (reasigna el mapa entero, persiste y sobrevive a recargar la config; un nombre que `_validar_preset` rechaza no se guarda); test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio), con la barrera alta parcheada en el test: sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; preset explícito distinto del guardado ⇒ `PRECONDITION_FAILED` sin spawn; ancla AST de que la resolución vive solo en el servicio; test de que el camino legacy no cambia |
 | **4b** | `presets_verificados(grupo)`; operación en el despachador de la GUI y su vista de elección; preselección D-J2 y sugerencia D-K | censo de constructores y llamadores de `ejecutar` (igualdad literal); test de la vista con catálogo sintético; paridad GUI ↔ agente sobre el mismo campo de config |
 | **4c** | Elección de ganadores ante `CONFLICT_IN_GROUP` y su escritura en la copia (D-M); `evaluar_veredicto` distingue selección declarada de no declarada | tests de veredicto por cada combinación (declarada / no declarada / ganador ausente en disco); censo de llamadores de `serializar_build_selection` |
 
 4a y 4b entran en este ciclo; **4c queda para después del PR de Activación** (decisión del
-propietario). 4a ya hace que el agente no construya con un preset desconocido.
+propietario). Con la barrera alta, 4a hace que el agente no construya con un preset desconocido.
+Mientras la barrera siga baja, el camino legacy no cambia: `preset=None` todavía lanza BodySlide con su
+`SelectedPreset` (sin publicar nunca), y cerrarlo es decisión del PR de Activación.
 
 ## 5. Fuera de alcance
 
