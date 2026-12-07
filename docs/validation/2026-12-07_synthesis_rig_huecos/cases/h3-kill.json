@@ -1,0 +1,80 @@
+{
+  "caso": "h3-kill",
+  "captura": "derivada del log h3-run y del estado posterior; no se restauró nada a mano",
+  "ts": "2026-12-07T16:15:45-0300",
+  "driver_pid": 12264,
+  "kill": {
+    "comando": "taskkill /F /T /PID 12264",
+    "ts": "2026-12-07T16:15:45-0300",
+    "rollback": "Sky-Claw Synthesis Output.rollback-1796670945504023900"
+  },
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "rollbacks": [
+    "Sky-Claw Synthesis Output.rollback-1796587780982468000",
+    "Sky-Claw Synthesis Output.rollback-1796668751248360200",
+    "Sky-Claw Synthesis Output.rollback-1796670573252812900",
+    "Sky-Claw Synthesis Output.rollback-1796670945504023900"
+  ],
+  "post_output": {},
+  "rollback_hashes": {
+    "Sky-Claw Synthesis Output.rollback-1796587780982468000": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "Sky-Claw Synthesis Output.rollback-1796668751248360200": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "Sky-Claw Synthesis Output.rollback-1796670573252812900": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "Sky-Claw Synthesis Output.rollback-1796670945504023900": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    }
+  },
+  "journal_copy": "E:\\skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\extracts\\h3-journal.db",
+  "journal_tx": [
+    {
+      "tx": 32,
+      "status": "pending",
+      "created_at": "2026-12-07 19:15:45",
+      "committed_at": null,
+      "owner_pid": 12264
+    },
+    {
+      "tx": 31,
+      "status": "committed",
+      "created_at": "2026-12-07 19:14:49",
+      "committed_at": "2026-12-07 19:15:00",
+      "owner_pid": 4288
+    },
+    {
+      "tx": 30,
+      "status": "committed",
+      "created_at": "2026-12-07 19:13:51",
+      "committed_at": "2026-12-07 19:14:04",
+      "owner_pid": 2572
+    },
+    {
+      "tx": 29,
+      "status": "pending",
+      "created_at": "2026-12-07 19:09:33",
+      "committed_at": null,
+      "owner_pid": 596
+    },
+    {
+      "tx": 28,
+      "status": "committed",
+      "created_at": "2026-12-07 19:08:50",
+      "committed_at": "2026-12-07 19:09:04",
+      "owner_pid": 15780
+    },
+    {
+      "tx": 27,
+      "status": "committed",
+      "created_at": "2026-12-07 19:07:39",
+      "committed_at": "2026-12-07 19:07:54",
+      "owner_pid": 13672
+    }
+  ]
+}

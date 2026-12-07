@@ -1,0 +1,84 @@
+# Rig Synthesis — cierre de huecos 2026-12-07
+
+Paquete de medición en Windows 10 + MO2 portable 2.5.2 / USVFS 0.5.6.1 / Skyrim SE 1.6.1170. Base `d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0`. **No incluye cambios de producto ni levanta el HOLD**: sólo documentación, evidencia redactada al capturar y el driver versionado.
+
+## Semáforo
+
+| Caso | Estado | Evidencia |
+|---|---|---|
+| **H0** — HOLD productivo | **PASS** | `cases/h0.json`: F8 de hold, `patchers_executed=[]`, 0 procesos .NET/shims, 0 HITL. Composición `AppContext + SupervisorAgent + tool`; GUI no ejercida. **Conexiones externas no muestreadas** (limitación) |
+| **H1** — cancelación y huérfanos | **PASS 4/4** | `cases/h1-e4b-3/5/8.json` y `cases/h1-e4.json`: `cancelado`, `fase2_detectada` o trigger `restore`, +0/+2/+10/+30 s sin procesos nuevos del runner, `WinError 32=false`, output previo idéntico, `overwrite={}`. TX de cancelación `pending`, sin `committed` falso |
+| **H2** — pertenencia al Job | **FAIL estricto** | `cases/h2-run1/2/3.json`: árbol del runner **N/N 3/3** (13/13, 12/12, 14/14) y sin fuera persistente; pero el Job tenía **1 miembro extra sin imagen** en 2/3 corridas (13/14, 13/14). No se puede afirmar “cada miembro N/N” |
+| **H3** — muerte dura y reconciliación | **FAIL** | `cases/h3-kill.json`: `taskkill /F /T /PID 12264` a las 16:15:45, TX 32 `pending`, rollback `…1796670945504023900` con `Synthesis.esp fe9b7b8a…`, raíz vacía. `cases/h3-recovery.json`: la raíz siguió vacía y los 4 rollbacks siguieron; **no hubo restauración automática** ni mensaje del reconciliador |
+| **H4** — driver versionado | **PASS con limitación** | `driver/huecos_driver.py` (SHA-256 `fe151c00…`) y `driver/h3_kill.py` (`a5e12ea2…`), comandos exactos abajo. El driver puede re-correr H0/H1/H5; H2/H3 reproducen los fallos documentados |
+| **H5** — E1 en frío | **PASS** | `cases/h5.json`: caché 6211 archivos/906.026.930 B → 0 → 6211; CWD con `PipelineSettings.json`, `TEMP=mo2\tmp`, `dotnet_root` en `tools\Synthesis\dotnet10`; `success=true`, 3 patchers, `Synthesis.esp` `fe9b7b8a…`, TX 17 `committed` |
+
+**Estado final: `DONE_WITH_LIMITATIONS`.** H2 estricto y H3 no pasan; H0/H1/H5 sí.
+
+## Método
+
+Driver de composición productiva (`driver/huecos_driver.py`) que arranca `AppContext` real, construye `SupervisorAgent` real, publica la entrada del dispatcher y usa `iniciar_run_synthesis` / `GestorDeTrabajosDeSynthesis`. No construye `SynthesisPipelineService` ni `BrokeredSynthesisRunner`.
+
+- Productivo: worktree `rig-synthesis-huecos-20261207`, `.exe` con HOLD.
+- Candidato: worktree `rig-synthesis-huecos-candidate-20261207`, **una sola línea** en `brokered_synthesis.py:48`; rama local nunca pusheada; `.exe` candidato es el worker de MO2/USVFS.
+- HITL: el driver sustituye el guard por aprobación explícita (declarado); no se usó la GUI.
+- `SKYCLAW_ISOLATED=1`, HOME aislado y `TEMP/TMP=mo2\tmp` en todos los procesos. MO2 se abrió con `Abrir_MO2_Rig.bat`.
+- La raíz `Sky-Claw Synthesis Output` **no se restauró a mano**. H3 intentó la recuperación automática y falló; se documenta.
+
+## H1 — cancelaciones
+
+- E4b: 3 s, 5 s y 8 s desde Fase 2; `cerrar()` 0,116/0,6/0,74 s; estado `cancelado`; `fase2_detectada=true`.
+- E4: trigger `dotnet restore` a 0,95 s; `cerrar()` 0,071 s; estado `cancelado`.
+- Snapshots `+0/+2/+10/+30 s`: no hay `dotnet.exe`, `MSBuild`, `Synthesis.Bethesda.CLI`, shims ni patchers nuevos respecto de t0. Los únicos procesos nuevos son `powershell.exe`/`DeepSeek Harness.exe` del propio operador.
+- Output previo y posterior: `Synthesis.esp` `fe9b7b8a…`; `overwrite={}`; `WinError 32=false`; journal de cancelación `pending`, sin `committed`.
+
+## H2 — por qué FAIL estricto
+
+- Corrida 1: árbol 13/13 identificado; Job 14, 13 identificados; 1 pid del Job sin imagen (no estaba en el árbol).
+- Corrida 2: árbol 12/12; Job 14, 13 identificados; 1 extra; 1 fuera transitorio (7704), 0 persistente.
+- Corrida 3: árbol 14/14; Job 14/14.
+- **No hay proceso del árbol fuera del Job de forma persistente**, pero el requisito “cada miembro del Job con su imagen (N de N)” falla en 2 de 3. El pid extra no estaba en el árbol y ya no existía al primer muestreo; no se puede identificar. No se inventa una identidad.
+
+## H3 — qué pasó
+
+- El driver detectó el `move-aside` por la aparición del rollback `…1796670945504023900` y ejecutó `taskkill /F /T /PID 12264` (auto-kill) a las **16:15:45**.
+- La TX 32 quedó `pending`; la raíz quedó vacía; el rollback contiene `Synthesis.esp` con SHA `fe9b7b8a…`.
+- `h3-recover` arrancó `AppContext` + `SupervisorAgent` y esperó 8 s: raíz vacía, los 4 rollbacks intactos, sin mensaje de `rollback_reconciler`. **No se restauró a mano**.
+- La TX 29 (intento anterior) también quedó `pending`; el lock `Synthesis.esp` se liberó con `DistributedLockManager.force_release()` tras el TTL vencido (log `logs/h3-release-lock.log`), porque el servicio seguía en lock contention.
+
+## H4 — comandos exactos
+
+Con el rig, MO2 cerrada, `bridge_config.json` apuntando al candidato y `Abrir_MO2_Rig.bat`:
+
+```text
+python driver/huecos_driver.py h0  --worktree <prod>
+python driver/huecos_driver.py h5  --worktree <cand>
+python driver/huecos_driver.py h1-e4b --worktree <cand> --delay 3 --label 3
+python driver/huecos_driver.py h1-e4b --worktree <cand> --delay 5 --label 5
+python driver/huecos_driver.py h1-e4b --worktree <cand> --delay 8 --label 8
+python driver/huecos_driver.py h1-e4  --worktree <cand>
+python driver/huecos_driver.py h2  --worktree <cand> --label 1
+python driver/huecos_driver.py h2  --worktree <cand> --label 2
+python driver/huecos_driver.py h2  --worktree <cand> --label 3
+python driver/huecos_driver.py h3  --worktree <cand>
+python driver/huecos_driver.py h3-recover --worktree <cand>
+```
+
+`h3` hace el taskkill desde un hilo del propio driver al ver el rollback nuevo; `driver/h3_kill.py` queda como killer externo alternativo.
+
+## Evidencia
+
+- `cases/`: JSON de cada corrida; `h2-run1-sampler-bug*.json` son intentos descartados por el sampler, no cuentan en el semáforo.
+- `logs/`: logs del driver y logs de intentos (redactados).
+- `extracts/journal-huecos.db`, `extracts/h3-journal.db`: copias read-only; `extracts/h3-journal.db` contiene TX 32 `pending`.
+- `environment.json`, `binary-hashes.json`, `isolation.json`.
+- `driver/huecos_driver.py`, `driver/h3_kill.py`, con SHA-256.
+
+## Qué NO prueba
+
+- H0 no se disparó desde la GUI del `.exe`: sin proveedor LLM local permitido; la composición es la misma, pero la superficie GUI queda **no ejercida**.
+- H2 no acredita N/N de todos los miembros del Job en 2/3; sólo el árbol del runner.
+- H3 no acredita la restauración automática U-08: la raíz quedó vacía y los rollbacks intactos. Es un hallazgo, no un PASS.
+- H1/H5 usan HITL aprobado por el driver (declarado), no por la GUI.
+- H3/H5/H1/H2 usan el worker candidato; H0 usa composición productiva, no el `.exe` GUI.
+- Cualquier afirmación no enlazada a un archivo del paquete queda como **reportado por el operador, no verificable desde el paquete**.
