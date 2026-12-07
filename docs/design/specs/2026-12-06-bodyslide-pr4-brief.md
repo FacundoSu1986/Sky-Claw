@@ -37,9 +37,14 @@ no un dato técnico que Sky-Claw pueda deducir. Hoy:
 ## 3. Decisiones propuestas
 
 **D-H — El preset lo elige el operador, y una sola vez por grupo.** La elección se guarda en la
-config como un mapa `bodyslide_presets: {grupo: preset}`, escrito con `escribir_campo` (reasignando
-el mapa entero, nunca mutándolo en el lugar) y persistido con `persistir_campo_bloqueante` /
-`guardar_config_bloqueante`. Sky-Claw nunca elige un preset por su cuenta. Las corridas siguientes del mismo grupo usan el preset
+config como un mapa `bodyslide_presets: {grupo: preset}`. Se escribe **una entrada por vez** con
+una única función de guardado por grupo: bajo el lock de escritura compartido
+(`_obtener_lock_de_escritura`), relee el mapa **desde el disco**, cambia solo la entrada del grupo,
+reasigna la clave entera con `escribir_campo` y persiste. Reasignar el mapa que una instancia de
+`Config` tiene en memoria no alcanza: el merge-on-save de `Config.save()` compara por clave de primer
+nivel, así que un mapa viejo pisaría las entradas que otra superficie guardó mientras tanto (la GUI
+guarda G2, el agente guarda G1 desde su copia vieja y G2 desaparece sin error). La GUI y el agente usan
+esa misma función. Sky-Claw nunca elige un preset por su cuenta. Las corridas siguientes del mismo grupo usan el preset
 guardado sin volver a preguntar: el operador elige **una sola vez** por grupo.
 
 **D-I — Sin preset no se construye.** Se elimina el significado «`None` = el último que usó
@@ -54,12 +59,16 @@ verifique prueba que existe, no que el operador lo eligió. El servicio lo acept
 Cambiar la elección es una escritura de config confirmada por el operador, nunca un efecto lateral de
 `ejecutar`. Hoy ninguna tool del agente escribe `bodyslide_presets` (las escrituras de config del
 agente en `external_tools.py` solo guardan rutas de ejecutables), así que **4a agrega una tool del
-agente dedicada a guardar la elección**: recibe grupo y preset que el operador confirmó en la
-conversación, valida el nombre con el contrato del runner (`_validar_preset`), reasigna el mapa
-entero con `escribir_campo` y persiste con `guardar_config_bloqueante`. No lanza BodySlide; la
-verificación contra el catálogo sigue siendo la de la corrida (D-C). La GUI de 4b escribe el mismo
-campo con la misma función de escritura, así las dos superficies guardan la elección en el mismo
-lugar. Por eso 4a también saca de la descripción del parámetro `preset` de la tool la instrucción de
+agente dedicada a guardar la elección**. Sus argumentos no cuentan como confirmación: el agente
+podría pasar un grupo o un preset que el operador no eligió. Por eso la tool valida el nombre con el
+contrato del runner (`_validar_preset`) y después pide aprobación explícita al operador con
+`HITLGuard.request_approval`, mostrando el grupo y el preset exactos (el mismo mecanismo de
+aprobación específica que ya usan, por ejemplo, las tools de `nexus_tools.py`). Sin `HITLGuard`, con
+la aprobación rechazada o vencida, no escribe nada y devuelve `success=False`. Solo con la aprobación
+llama a la función de guardado por grupo de D-H. No lanza BodySlide; la verificación contra el
+catálogo sigue siendo la de la corrida (D-C). En la GUI de 4b la confirmación es la acción del
+operador en la vista, y escribe con la misma función, así las dos superficies guardan la elección en
+el mismo lugar. Por eso 4a también saca de la descripción del parámetro `preset` de la tool la instrucción de
 usar `Zeroed Sliders` por su cuenta.
 
 **Alcance de D-I respecto de la barrera.** Con `_CONTENCION_BODYSLIDE_VERIFICADA = False`, `ejecutar`
@@ -110,7 +119,7 @@ Un ganador declarado así puede llegar a `PUBLISHED`; una selección que el plan
 
 | PR | Contenido | Ancla |
 |---|---|---|
-| **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el camino con la barrera alta (D-H, D-I); tool del agente que guarda la elección confirmada por el operador (D-I); la tool `run_bodyslide` deja de aceptar «último usado», su descripción dice que pregunte y pierde la instrucción de `Zeroed Sliders` | test de la tool de guardado (reasigna el mapa entero, persiste y sobrevive a recargar la config; un nombre que `_validar_preset` rechaza no se guarda); test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio), con la barrera alta parcheada en el test: sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; preset explícito distinto del guardado ⇒ `PRECONDITION_FAILED` sin spawn; ancla AST de que la resolución vive solo en el servicio; test de que el camino legacy no cambia |
+| **4a** | Campo `bodyslide_presets` en la config; resolución del preset en el camino con la barrera alta (D-H, D-I); tool del agente que guarda la elección confirmada por el operador (D-I); la tool `run_bodyslide` deja de aceptar «último usado», su descripción dice que pregunte y pierde la instrucción de `Zeroed Sliders` | test de la tool de guardado (persiste y sobrevive a recargar la config; un nombre que `_validar_preset` rechaza no se guarda; sin aprobación, rechazada o sin `HITLGuard` no se escribe nada); test de carrera de la función de guardado por grupo (una instancia guarda G2, otra con el mapa viejo guarda G1, y las dos entradas sobreviven en disco); test paramétrico sobre las dos superficies (tool del agente y llamada directa al servicio), con la barrera alta parcheada en el test: sin preset ni config ⇒ `PRECONDITION_FAILED` sin spawn; con config ⇒ el preset guardado llega a `-p`; preset explícito distinto del guardado ⇒ `PRECONDITION_FAILED` sin spawn; ancla AST de que la resolución vive solo en el servicio; test de que el camino legacy no cambia |
 | **4b** | `presets_verificados(grupo)`; operación en el despachador de la GUI y su vista de elección; preselección D-J2 y sugerencia D-K | censo de constructores y llamadores de `ejecutar` (igualdad literal); test de la vista con catálogo sintético; paridad GUI ↔ agente sobre el mismo campo de config |
 | **4c** | Elección de ganadores ante `CONFLICT_IN_GROUP` y su escritura en la copia (D-M); `evaluar_veredicto` distingue selección declarada de no declarada | tests de veredicto por cada combinación (declarada / no declarada / ganador ausente en disco); censo de llamadores de `serializar_build_selection` |
 
@@ -130,6 +139,8 @@ cambiar el preregistro N1 (ahí el preset se fija a mano en §3).
 | Riesgo | Mitigación |
 |---|---|
 | Una superficie resuelve el preset y la otra no (la regla del hermano) | D-I pone la resolución en el servicio; 4a la ancla por AST y con un test que recorre las dos superficies |
+| Guardar el preset de un grupo borra el de otro (mapa viejo en memoria) | una única función de guardado por grupo que relee el disco bajo el lock; test de carrera en 4a |
+| El agente guarda un preset que el operador no eligió | la tool de guardado exige aprobación explícita (`HITLGuard`) con grupo y preset exactos |
 | El campo nuevo de config se pierde al reiniciar | `escribir_campo` + persistencia con lock; entra al cierre paramétrico de `tests/test_local_config_persistencia.py` |
 | El preset elegido deja de existir (mod desinstalado) | la verificación de la corrida no cambia: `PRECONDITION_FAILED` sin spawn y el operador vuelve a elegir |
 | Romper llamadas existentes que pasan `preset=None` | con la barrera baja no hay corridas productivas; el cambio de contrato se documenta en la descripción de la tool |
