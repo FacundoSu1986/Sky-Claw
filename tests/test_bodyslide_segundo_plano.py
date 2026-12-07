@@ -624,7 +624,12 @@ def test_todo_constructor_productivo_del_servicio_recibe_el_destino_y_los_preset
             clave = archivo.relative_to(raiz).as_posix()
             nombres = {k.arg for k in llamada.keywords}
             sitios[clave] = ("publicacion" in nombres, "presets" in nombres)
-    assert sitios == {"sky_claw/app/agent/tools/system_tools.py": (True, True)}
+    assert sitios == {
+        "sky_claw/app/agent/tools/system_tools.py": (True, True),
+        # PR 4b2a (D-L): la GUI los saca del MISMO cableado que el agente
+        # (``tests/test_bodyslide_superficie_gui.py`` congela el juego completo de argumentos).
+        "sky_claw/app/orchestrator/tool_strategies/bodyslide.py": (True, True),
+    }
 
 
 def test_toda_llamada_productiva_con_runner_reenvia_los_presets() -> None:

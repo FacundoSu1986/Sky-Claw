@@ -25,6 +25,7 @@ from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
+from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.bodyslide_presets import leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
@@ -410,6 +411,40 @@ class AsyncToolRegistry:
             return None
         return functools.partial(leer_presets, self._config_path)
 
+    @property
+    def bodyslide_cableado(self) -> CableadoDeBodySlide:
+        """Los resolvedores de BodySlide de este registry, para el agente y para la GUI (PR 4b2a, D-L).
+
+        ``AppContext`` le pasa ESTE objeto al supervisor de la GUI: las dos superficies resuelven el
+        ejecutable, el destino y los presets guardados en el mismo lugar. ``run_bodyslide`` también lo
+        usa, así el agente consume lo mismo que publica.
+        """
+        return CableadoDeBodySlide(
+            runner=self._resolve_bodyslide_runner,
+            destino=self._resolve_bodyslide_destino,
+            presets=self._lector_de_presets_bodyslide(),
+            config_path=self._config_path,
+        )
+
+    async def _iniciar_run_bodyslide(
+        self, *, group: str, output_path: str, preset: str | None, build_morphs: bool
+    ) -> str:
+        """``run_bodyslide`` sobre el cableado que este registry publica (el mismo que recibe la GUI)."""
+        cableado = self.bodyslide_cableado
+        return await iniciar_run_bodyslide(
+            self._bodyslide_jobs,
+            cableado.runner(),
+            group=group,
+            output_path=output_path,
+            preset=preset,
+            build_morphs=build_morphs,
+            lock_manager=self._lock_manager,
+            snapshot_manager=self._snapshot_manager,
+            destino=cableado.destino,
+            # PR 4a (D-I): el servicio resuelve el preset con lo que eligió el operador.
+            presets=cableado.presets,
+        )
+
     def _resolve_bodyslide_destino(self) -> Any:
         """``DestinoDePublicacion`` de la instancia MO2 de este registry (BodySlide 2d-2c-2c).
 
@@ -686,18 +721,8 @@ class AsyncToolRegistry:
             # run_loot_sort / run_pandora) so the agent path participates in the
             # cross-process lock instead of building meshes unsynchronized.
             # PR 2c-2a: la corrida vive en el gestor, fuera del round del router.
-            fn=lambda group="CBBE", output_path="meshes", preset=None, build_morphs=True: iniciar_run_bodyslide(
-                self._bodyslide_jobs,
-                self._resolve_bodyslide_runner(),
-                group=group,
-                output_path=output_path,
-                preset=preset,
-                build_morphs=build_morphs,
-                lock_manager=self._lock_manager,
-                snapshot_manager=self._snapshot_manager,
-                destino=self._resolve_bodyslide_destino,
-                # PR 4a (D-I): el servicio resuelve el preset con lo que eligió el operador.
-                presets=self._lector_de_presets_bodyslide(),
+            fn=lambda group="CBBE", output_path="meshes", preset=None, build_morphs=True: self._iniciar_run_bodyslide(
+                group=group, output_path=output_path, preset=preset, build_morphs=build_morphs
             ),
         )
         # PR 4a (D-I): la elección del preset es del operador. Esta tool la guarda solo con su

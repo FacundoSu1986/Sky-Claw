@@ -208,10 +208,14 @@ def test_solo_la_funcion_de_guardado_conoce_el_nombre_del_campo() -> None:
 
 
 def test_quienes_usan_los_presets_guardados_estan_congelados() -> None:
-    """La lectura llega al servicio inyectada; el guardado, solo por la tool de guardado."""
+    """La lectura llega al servicio inyectada; el guardado, solo por la tool del agente y la de la GUI (4b2a).
+
+    Las dos guardan con la MISMA ``guardar_preset_de_grupo_bloqueante``.
+    """
     assert _importadores_de("bodyslide_presets") == {
         "sky_claw/app/agent/tools/__init__.py",
         "sky_claw/app/agent/tools/bodyslide_tools.py",
+        "sky_claw/app/orchestrator/tool_strategies/bodyslide.py",
         "sky_claw/local/tools/bodyslide_service.py",
     }
 
