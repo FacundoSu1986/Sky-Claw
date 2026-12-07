@@ -26,9 +26,13 @@ SUPERFICIE_DISPATCHER_DEPENDENCIES = frozenset(
         # D-3: lo usa solo ``GenerateLodsStrategy`` (confirmación del operador de la GUI si faltan las etapas 6–8). Grass
         # Cache no lo toca, así que el doble de este harness lo deja en su default (``None``).
         "aprobar_sin_etapas_previas",
+        # PR 4b2a (D-L): el cableado de BodySlide y los dueños del lock y del snapshot que reciben sus tres strategies.
+        # Grass Cache no los toca: el doble los deja en su default (``None``).
+        "bodyslide_cableado",
         "default_profile_getter",
         "dyndolod_service",
         "grass_cache_service",
+        "lock_manager",
         "loot_service",
         "pandora_service",
         "plugin_limit_guard",
@@ -38,6 +42,7 @@ SUPERFICIE_DISPATCHER_DEPENDENCIES = frozenset(
         "scan_asset_conflicts",
         "scan_asset_conflicts_json",
         "scraper",
+        "snapshot_manager",
         # PR-2b3 (ADR 0019): selector del backend de Synthesis; lo usa solo ``ExecuteSynthesisPipelineStrategy`` para
         # decidir el clon. Grass Cache no lo toca: el doble lo deja en su default (``standalone``).
         "synthesis_backend",
