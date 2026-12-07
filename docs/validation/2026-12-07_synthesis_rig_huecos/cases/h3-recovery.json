@@ -1,0 +1,116 @@
+{
+  "caso": "h3-recovery",
+  "inicio": "2026-12-07T16:16:53-0300",
+  "pre_output": {},
+  "rollbacks_antes": [
+    "Sky-Claw Synthesis Output.rollback-1796587780982468000",
+    "Sky-Claw Synthesis Output.rollback-1796668751248360200",
+    "Sky-Claw Synthesis Output.rollback-1796670573252812900",
+    "Sky-Claw Synthesis Output.rollback-1796670945504023900"
+  ],
+  "post_output": {},
+  "rollbacks_despues": [
+    "Sky-Claw Synthesis Output.rollback-1796587780982468000",
+    "Sky-Claw Synthesis Output.rollback-1796668751248360200",
+    "Sky-Claw Synthesis Output.rollback-1796670573252812900",
+    "Sky-Claw Synthesis Output.rollback-1796670945504023900"
+  ],
+  "journal": [
+    {
+      "tx": 25,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:04:22",
+      "committed_at": "2026-12-07 19:04:35",
+      "rolled_back_at": null,
+      "owner_pid": 17804,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 26,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:06:12",
+      "committed_at": "2026-12-07 19:06:26",
+      "rolled_back_at": null,
+      "owner_pid": 18492,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 27,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:07:39",
+      "committed_at": "2026-12-07 19:07:54",
+      "rolled_back_at": null,
+      "owner_pid": 13672,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 28,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:08:50",
+      "committed_at": "2026-12-07 19:09:04",
+      "rolled_back_at": null,
+      "owner_pid": 15780,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 29,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:09:33",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 596,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 30,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:13:51",
+      "committed_at": "2026-12-07 19:14:04",
+      "rolled_back_at": null,
+      "owner_pid": 2572,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 31,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:14:49",
+      "committed_at": "2026-12-07 19:15:00",
+      "rolled_back_at": null,
+      "owner_pid": 4288,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 32,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:15:45",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 12264,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    }
+  ]
+}
