@@ -67,6 +67,13 @@ def _instancia(tmp_path: pathlib.Path, modlist: str) -> tuple[pathlib.Path, path
         ("PrecacheGrass.txt", None),
         ("leeme.cgid.txt", None),
         ("cgid", None),
+        # Review #1125: NGIO ignora un nombre sin coordenadas de celda; no puede dar un falso verde.
+        ("foo.cgid", None),
+        (".cgid", None),
+        ("Tamrielx0001y0002.extra.cgid", None),
+        ("foo.WIN.cgid", None),
+        ("Tamrielx0001.cgid", None),
+        ("TAMRIELX0001Y-0002.cgid", Artefacto.NORMAL),
     ],
 )
 def test_clasifica_cada_artefacto_sin_distinguir_mayusculas(nombre: str, esperado: Artefacto | None) -> None:
@@ -171,6 +178,53 @@ def test_una_cache_solo_estacional_no_es_visible(tmp_path: pathlib.Path) -> None
     assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
 
 
+@pytest.mark.parametrize(
+    ("bajo", "alto"),
+    [
+        ("Grass Bajo", "Grass Alto"),  # mod de más prioridad tapa al de menos
+        ("Grass Bajo", None),  # el overwrite tapa a todo mod
+    ],
+)
+def test_solo_cuenta_el_archivo_que_gana_el_overlay(tmp_path: pathlib.Path, bajo: str, alto: str | None) -> None:
+    """Review #1125: un ``.cgid`` vacío de más prioridad tapa al válido; MO2 expone el ganador."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Alto\n+Grass Bajo\n")
+    _cgid(mods / bajo / "Grass")
+    destino_alto = (mods / alto) if alto else overwrite
+    _cgid(destino_alto / "grass", f"{CELDA.upper()}.CGID", b"")  # misma ruta con otra grafía
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_una_carpeta_con_el_nombre_del_cgid_tambien_lo_tapa(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Bajo\n")
+    _cgid(mods / "Grass Bajo" / "Grass")
+    (overwrite / "Grass" / f"{CELDA}.cgid").mkdir(parents=True)
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_ganador_valido_de_otra_celda_sigue_contando(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Bajo\n")
+    _cgid(mods / "Grass Bajo" / "Grass", "Tamrielx0005y0005.cgid")
+    _cgid(overwrite / "Grass", f"{CELDA}.cgid", b"")
+    assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_proveedor_ilegible_es_sin_cache(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail-closed: si no se puede leer un proveedor, no se sabe qué gana en el overlay."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Bajo\n")
+    _cgid(mods / "Grass Bajo" / "Grass")
+    ilegible = overwrite / "Grass"
+    ilegible.mkdir()
+    scandir_real = os.scandir
+
+    def _scandir(ruta: object) -> object:
+        if pathlib.Path(str(ruta)) == ilegible:
+            raise PermissionError(13, "acceso denegado", str(ruta))
+        return scandir_real(ruta)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
 def test_un_mod_deshabilitado_no_aporta_cache(tmp_path: pathlib.Path) -> None:
     modlist_txt, mods, overwrite = _instancia(tmp_path, "-Grass Cache\n")
     _cgid(mods / "Grass Cache" / "Grass")
@@ -213,7 +267,7 @@ _LITERALES_DE_CACHE = frozenset({".cgid", "*.cgid", ".dgid", ".fail", "Grass", "
 #:  - ``asset_scanner``: ``"grass"`` es una categoría de assets, no la caché.
 CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
     "sky_claw/local/assets/asset_scanner.py": frozenset({"grass"}),
-    "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", ".dgid", ".fail", "Grass", "grass"}),
+    "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", "Grass", "grass"}),
     "sky_claw/local/tools/grass_cache_runner.py": frozenset({"*.cgid", ".cgid", ".dgid", ".fail"}),
     "sky_claw/local/tools/grass_cache_safety.py": frozenset({".cgid", ".dgid", ".fail"}),
 }

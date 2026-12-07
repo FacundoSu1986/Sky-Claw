@@ -27,6 +27,7 @@ from __future__ import annotations
 import enum
 import os
 import pathlib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -60,6 +61,12 @@ class Artefacto(enum.Enum):
     FAIL = "fail"  # contador de intentos de una celda que no terminó
 
 
+#: Nombre de celda de NGIO, ``<Worldspace>x<X>y<Y>`` (``"Grass\\%sx%04dy%04d.cgid"``). Es la misma
+#: forma que ``grass_cache_runner._WS_DE_ARTEFACTO``: NGIO ignora un ``.cgid`` sin coordenadas
+#: parseables, así que un nombre que no la cumple no es caché (review #1125).
+_CELDA = re.compile(r"^.+x-?\d+y-?\d+$", re.IGNORECASE)
+
+
 def _estacion(nombre: str) -> str | None:
     """``"WIN"`` para ``x.WIN.cgid``; ``None`` si el ``.cgid`` es normal."""
     base = nombre[: -len(".cgid")]
@@ -70,13 +77,26 @@ def _estacion(nombre: str) -> str | None:
 
 
 def clasificar(nombre: str) -> Artefacto | None:
-    """Tipo de artefacto por nombre, sin distinguir mayúsculas; ``None`` si no es de la caché."""
-    bajo = nombre.lower()
-    if bajo.endswith(".cgid") and len(bajo) > len(".cgid"):
-        return Artefacto.ESTACIONAL if _estacion(nombre) else Artefacto.NORMAL
-    if bajo.endswith(".dgid") and len(bajo) > len(".dgid"):
+    """Tipo de artefacto por nombre, sin distinguir mayúsculas; ``None`` si no es de la caché.
+
+    El tallo tiene que ser un nombre de celda de NGIO (sin el sufijo de estación, si lo hay):
+    ``foo.cgid`` o ``<celda>.extra.cgid`` no son caché aunque terminen en ``.cgid``.
+    """
+    tallo, punto, extension = nombre.rpartition(".")
+    if not punto:
+        return None
+    extension = extension.lower()
+    if extension == "cgid":
+        estacion = _estacion(nombre)
+        celda = tallo[: -(len(estacion) + 1)] if estacion else tallo
+        if not _CELDA.match(celda):
+            return None
+        return Artefacto.ESTACIONAL if estacion else Artefacto.NORMAL
+    if not _CELDA.match(tallo):
+        return None
+    if extension == "dgid":
         return Artefacto.DGID
-    if bajo.endswith(".fail") and len(bajo) > len(".fail"):
+    if extension == "fail":
         return Artefacto.FAIL
     return None
 
@@ -193,13 +213,27 @@ def hay_cache_de_pasto_visible(
     mods_dir: pathlib.Path | None,
     overwrite_dir: pathlib.Path | None,
 ) -> bool:
-    """¿Algún proveedor del overlay trae al menos un ``.cgid`` NORMAL real?
+    """¿El overlay EXPONE al menos un ``.cgid`` NORMAL real?
 
     Es la única pregunta «¿hay caché de pasto visible?» del repo: la usan el guard de la etapa 8
     y la advertencia de Grass Cache Helper NG de ``setup_tools``, así las dos contestan lo mismo.
     Una caché solo estacional no cuenta.
+
+    Se evalúa el GANADOR de cada ruta (review #1125): MO2 expone el archivo del proveedor de más
+    prioridad, así que un ``.cgid`` vacío (o una carpeta con ese nombre) en un mod de más
+    prioridad o en el ``overwrite`` tapa al válido de abajo. La ruta se compara sin mayúsculas.
+    Un proveedor que no se puede leer deja sin saber qué gana: «sin caché» (fail-closed).
     """
-    return any(
-        inventariar(p.carpeta).tiene_cache_normal
-        for p in proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir)
-    )
+    ganadores: dict[str, bool] = {}
+    for proveedor in proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir):
+        try:
+            with os.scandir(proveedor.carpeta) as entradas:
+                for entrada in entradas:
+                    if clasificar(entrada.name) is not Artefacto.NORMAL:
+                        continue
+                    ganadores[entrada.name.lower()] = (
+                        entrada.is_file(follow_symlinks=False) and entrada.stat(follow_symlinks=False).st_size > 0
+                    )
+        except OSError:
+            return False
+    return any(ganadores.values())

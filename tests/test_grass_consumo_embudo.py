@@ -630,7 +630,7 @@ async def test_setup_tools_no_advierte_si_hay_cache_visible(
     mo2, _ = _mo2(tmp_path, f"+{NOMBRE_GCH.lower()}\n")
     cache = mo2.data_root / "overwrite" / "Grass"
     cache.mkdir(parents=True)
-    (cache / "Tamriel.cgid").write_bytes(b"cache")
+    (cache / "Tamrielx0001y0002.cgid").write_bytes(b"cache")
 
     entrada = await _setup_tools_ngio(mo2, tmp_path, monkeypatch, _resultados_ae(mo2))
 
