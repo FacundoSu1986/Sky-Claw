@@ -1,0 +1,78 @@
+{
+  "fecha": "2026-12-06",
+  "equipo": "<equipo>",
+  "so": {
+    "nombre": "Windows 10 Pro",
+    "build": "19045",
+    "arquitectura": "x64"
+  },
+  "juego": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game",
+    "version": "1.6.1170.0"
+  },
+  "mo2": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2",
+    "version": "2.5.2",
+    "revision": "9c130cbf",
+    "portable": true,
+    "perfil": "SynthesisRig",
+    "usvfs": "0.5.6.1",
+    "lanzador_con_temp_del_rig": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\Abrir_MO2_Rig.bat"
+  },
+  "home_aislado": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+  "config": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\config.toml",
+  "config_efectiva": {
+    "mo2_root": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2",
+    "skyrim_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game",
+    "synthesis_backend": "brokered",
+    "synthesis_dotnet_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+    "synthesis_git_path": "C:\\Program Files\\Git\\cmd\\git.exe",
+    "synthesis_exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+    "llm_provider": "ollama",
+    "ollama_model": "rig-mock",
+    "first_run": false
+  },
+  "dotnet": {
+    "global": {
+      "exe": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "sdk": "10.0.404",
+      "list_runtimes_sin_3_1": true,
+      "nota": "El runtime 3.1 no está instalado en el dotnet global; el `where dotnet` resuelve el global."
+    },
+    "rig": {
+      "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+      "runtime_3_1": "3.1.32",
+      "runtimes": [
+        "3.1.32",
+        "8.0.34",
+        "9.0.23",
+        "10.0.15"
+      ]
+    }
+  },
+  "synthesis_cli": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+    "version_interna": "0.36.6",
+    "bytes": 162816,
+    "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6"
+  },
+  "preset": {
+    "directorio": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_presets",
+    "archivos": [
+      "3eea7a58a9462024e434935ca7c8f1786aa6d7ac1c7edd7ee2b518df082b046c.json",
+      "9786fb59d10283122475e939124a8c2060b7cc60c51da68b0b4de7089a26e35a.json"
+    ],
+    "sha256": "58a9b203d81067a039d310a0edce0082b382922d14c084faea0b8cf90a01c269",
+    "backup_e3": "G:\\Tests_Agentes\\lead\\synthesis_e3_preset_backup"
+  },
+  "bridge": {
+    "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+    "worker_executable": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_candidato_4fc5c67b.exe",
+    "instalacion": "manual en el rig; el instalador del producto falló por la etiqueta de integridad Low del árbol, no por el bundle"
+  },
+  "salida": {
+    "mod": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output",
+    "esp": "Synthesis.esp",
+    "sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  }
+}

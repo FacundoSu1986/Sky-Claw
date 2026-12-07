@@ -27,6 +27,7 @@ import pathlib
 import sqlite3
 import textwrap
 import threading
+import time
 from typing import Any
 
 import aiosqlite
@@ -1438,6 +1439,14 @@ _TIMEOUT_EVENTO_S = 10.0
 #: ``_close_lock`` lo impide y la ventana se agota sin que la cuenta suba. Un
 #: valor generoso no cuesta tiempo de pared y descarta el falso verde por
 #: muestrear demasiado pronto.
+#:
+#: LÍMITE: girar turnos sólo adelanta lo que corre EN el loop. Un desenlace que
+#: depende de un hilo —el cierre real de aiosqlite— no avanza con ``sleep(0)``:
+#: 2000 turnos son unos 5 ms de reloj, y en Windows el cierre real los supera
+#: (rojo de main en el run 47711818987). Para esperar a que una tarea TERMINE
+#: se usa ``_esperar_desenlace``; esta ventana queda para "algo que, si existe,
+#: aparece dentro del loop". ``test_las_ventanas_de_turnos_no_esperan_desenlaces``
+#: congela qué espera cada una.
 _TURNOS_VENTANA = 2000
 
 _CONVERTIR_A_WAL_ORIGINAL = vault_mod.convertir_a_wal
@@ -1627,6 +1636,12 @@ class _DobleDeCierre:
         self.cerradas: set[int] = set()
         self.gate: dict[int, asyncio.Event] = {}
         self.en_cierre: dict[int, asyncio.Event] = {}
+        #: Segundos que el cierre REAL tarda en un hilo una vez concedido el
+        #: permiso. Modela lo que en Windows es rutina —planificación de hilos,
+        #: granularidad del timer, el antivirus sobre el cierre del handle— y en
+        #: Linux casi no existe: que el desenlace de un cierre real dependa del
+        #: RELOJ y no de cuántos turnos gire el loop.
+        self.latencia: dict[int, float] = {}
 
     def __get__(self, instancia: Any, propietario: Any = None) -> Any:
         """Enlaza el doble a ``instancia``, como haría un método real."""
@@ -1650,6 +1665,11 @@ class _DobleDeCierre:
             # expire en el escenario correcto; el ``wait_for`` sólo existe para que
             # un defecto (nadie libera) falle con un mensaje en vez de colgar.
             await asyncio.wait_for(permiso.wait(), timeout=_TIMEOUT_EVENTO_S)
+        latencia = self.latencia.get(identidad, 0.0)
+        if latencia > 0:
+            # En un HILO, como el cierre real de aiosqlite: el loop sigue libre
+            # y ningún ``sleep(0)`` adelanta este desenlace.
+            await asyncio.to_thread(time.sleep, latencia)
         if self.fallan_todas or identidad in self.fallan:
             raise sqlite3.OperationalError("fallo inyectado: cierre rechazado")
         resultado = await self.original(conn_self)
@@ -1657,17 +1677,21 @@ class _DobleDeCierre:
         self.cerradas.add(identidad)
         return resultado
 
-    def suspender(self, conn: Any) -> tuple[asyncio.Event, asyncio.Event]:
+    def suspender(self, conn: Any, latencia_cierre_s: float = 0.0) -> tuple[asyncio.Event, asyncio.Event]:
         """Deja el cierre de ``conn`` detenido hasta que el test libere ``gate``.
 
         Devuelve ``(llegada, gate)``: ``llegada`` se dispara desde DENTRO del
         cierre, así que esperarla prueba que el cierre empezó; ``gate`` es el
         permiso que el test concede cuando quiere que termine.
+
+        ``latencia_cierre_s`` es lo que el cierre real tarda, en un hilo, DESPUÉS
+        del permiso (ver ``self.latencia``).
         """
         gate = asyncio.Event()
         llegada = asyncio.Event()
         self.gate[id(conn)] = gate
         self.en_cierre[id(conn)] = llegada
+        self.latencia[id(conn)] = latencia_cierre_s
         return llegada, gate
 
     def soltar(self, conn: Any) -> None:
@@ -1700,6 +1724,20 @@ async def _esperar(evento: asyncio.Event, descripcion: str) -> None:
         await asyncio.wait_for(evento.wait(), timeout=_TIMEOUT_EVENTO_S)
     except TimeoutError:  # pragma: no cover - sólo con defecto
         pytest.fail(f"el escenario no alcanzó el estado esperado: {descripcion}")
+
+
+async def _esperar_desenlace(tarea: asyncio.Task[Any]) -> None:
+    """Espera a que ``tarea`` TERMINE, por el hecho y no por turnos del loop.
+
+    Es el hermano de ``_esperar`` para tareas. Usa ``asyncio.wait`` y no
+    ``wait_for`` porque ``wait_for`` cancelaría la tarea al vencer el plazo, y acá
+    la tarea es la que el escenario ya canceló: una segunda cancelación cambiaría
+    el estado que se mide. El plazo no decide nada en el escenario correcto
+    —``wait`` vuelve en cuanto la tarea termina—; sólo convierte "nunca termina"
+    (un defecto) en un fallo legible. Quien llama conserva su propio ``assert``
+    sobre ``tarea.done()``: el mensaje de qué estado no se alcanzó es suyo.
+    """
+    await asyncio.wait({tarea}, timeout=_TIMEOUT_EVENTO_S)
 
 
 async def _correr(awaitable: Any) -> None:
@@ -3131,8 +3169,21 @@ async def test_f_recuperacion_real_sin_workers_non_daemon(
 # ---------------------------------------------------------------------------
 
 
+#: Latencias del cierre REAL de la PRIMERA conexión en los escenarios de drenaje
+#: interrumpido. ``0.0`` es lo que mide Linux; la lenta reproduce el rojo de
+#: Windows en main (run 47711818987): con 5 ms ya alcanzaba, porque 2000 turnos
+#: de ``sleep(0)`` duran unos 5 ms de reloj. Se deja holgada para que el caso no
+#: dependa de la velocidad del runner.
+_LATENCIAS_DE_CIERRE = pytest.mark.parametrize(
+    "latencia_cierre_s",
+    [0.0, 0.25],
+    ids=["cierre-inmediato", "cierre-lento-como-windows"],
+)
+
+
+@_LATENCIAS_DE_CIERRE
 async def test_f01_r5_06_el_drenaje_interrumpido_no_publica_exito_en_el_segundo_cierre(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, latencia_cierre_s: float
 ) -> None:
     """§2: ¿un drenaje interrumpido deja la cola servible para el segundo ``close()``?
 
@@ -3228,7 +3279,7 @@ async def test_f01_r5_06_el_drenaje_interrumpido_no_publica_exito_en_el_segundo_
         # corre, y se libera en el paso 2 para que el cierre real de la PRIMERA
         # termine y el aborto ocurra donde el contrato dice: al sacar de la cola
         # la SEGUNDA.
-        llego_primera, permiso_primera = doble.suspender(primera)
+        llego_primera, permiso_primera = doble.suspender(primera, latencia_cierre_s)
 
         # -- 1. Inicia el shutdown -------------------------------------------
         primer_cierre = asyncio.create_task(pool.close(), name="close-1")
@@ -3243,10 +3294,11 @@ async def test_f01_r5_06_el_drenaje_interrumpido_no_publica_exito_en_el_segundo_
         primer_cierre.cancel()
 
         # -- 3. Estado de ambas conexiones y propagación de la cancelación ---
-        for _ in range(_TURNOS_VENTANA):
-            if primer_cierre.done():
-                break
-            await asyncio.sleep(0)
+        # Se espera el DESENLACE, no una cuenta de turnos: cancelado, ``close()``
+        # sigue esperando a la tarea hija blindada de ``completar_operacion_db``,
+        # que termina cuando el cierre REAL de la PRIMERA vuelve de su hilo. Eso
+        # es reloj, y ``sleep(0)`` no lo adelanta (ver ``_TURNOS_VENTANA``).
+        await _esperar_desenlace(primer_cierre)
 
         assert primer_cierre.done(), (
             "la cancelación no interrumpió el shutdown: close() siguió corriendo. El escenario no llegó a "
@@ -3351,8 +3403,9 @@ async def test_f01_r5_06_el_drenaje_interrumpido_no_publica_exito_en_el_segundo_
     )
 
 
+@_LATENCIAS_DE_CIERRE
 async def test_f01_r5_07_el_veredicto_cuenta_la_conexion_que_quedo_en_la_cola(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, latencia_cierre_s: float
 ) -> None:
     """§2 (segunda mitad): la cola participa del veredicto, no sólo del reintento.
 
@@ -3400,7 +3453,7 @@ async def test_f01_r5_07_el_veredicto_cuenta_la_conexion_que_quedo_en_la_cola(
         primera, segunda = publicadas
         assert id(primera) != id(segunda), "las dos conexiones encoladas son la MISMA instancia"
 
-        llego_primera, permiso_primera = doble.suspender(primera)
+        llego_primera, permiso_primera = doble.suspender(primera, latencia_cierre_s)
 
         # -- Se inicia el shutdown y se interrumpe con la SEGUNDA en la cola -
         primer_cierre = asyncio.create_task(pool.close(), name="close-1")
@@ -3408,10 +3461,9 @@ async def test_f01_r5_07_el_veredicto_cuenta_la_conexion_que_quedo_en_la_cola(
         permiso_primera.set()
         primer_cierre.cancel()
 
-        for _ in range(_TURNOS_VENTANA):
-            if primer_cierre.done():
-                break
-            await asyncio.sleep(0)
+        # El desenlace depende del cierre REAL de la PRIMERA, que corre en un
+        # hilo: se espera el hecho, no turnos del loop (ver ``_TURNOS_VENTANA``).
+        await _esperar_desenlace(primer_cierre)
         assert primer_cierre.done(), (
             "la cancelación no interrumpió el shutdown: el escenario no llegó a producir el estado que mide"
         )
@@ -3467,3 +3519,63 @@ async def test_f01_r5_07_el_veredicto_cuenta_la_conexion_que_quedo_en_la_cola(
                 except asyncio.QueueEmpty:
                     break
         await _rescatar(publicadas, pendientes)
+
+
+# ---------------------------------------------------------------------------
+# Ancla del arnés: una ventana de turnos no espera desenlaces que dependen del reloj
+# ---------------------------------------------------------------------------
+
+
+def _esperas_por_turnos(arbol: ast.AST) -> list[tuple[str, list[str]]]:
+    """Todo bucle que cede con ``await asyncio.sleep(0)``, con las condiciones que lo cortan.
+
+    Se detecta por FORMA, no por el nombre ``_TURNOS_VENTANA``: una ventana
+    renombrada o con otro límite pertenece a la misma familia.
+    """
+    esperas: list[tuple[str, list[str]]] = []
+    for nodo in ast.walk(arbol):
+        if not isinstance(nodo, (ast.For, ast.AsyncFor, ast.While)):
+            continue
+        cede = any(
+            isinstance(sub, ast.Await) and ast.unparse(sub.value) == "asyncio.sleep(0)"
+            for hijo in nodo.body
+            for sub in ast.walk(hijo)
+        )
+        if not cede:
+            continue
+        cabecera = ast.unparse(nodo.iter) if isinstance(nodo, (ast.For, ast.AsyncFor)) else ast.unparse(nodo.test)
+        condiciones = [ast.unparse(hijo.test) for hijo in nodo.body if isinstance(hijo, ast.If)]
+        esperas.append((cabecera, condiciones))
+    return esperas
+
+
+def test_las_ventanas_de_turnos_no_esperan_desenlaces() -> None:
+    """La PROPIEDAD: girar ``sleep(0)`` sólo adelanta lo que corre EN el loop.
+
+    Rojo de main en el run 47711818987 (Windows, py3.11): R5-06 y R5-07 esperaban
+    ``primer_cierre.done()`` girando 2000 turnos, unos 5 ms de reloj. Ese
+    desenlace depende del cierre REAL de aiosqlite, que corre en un hilo; en
+    Windows tardó más que la ventana y el escenario "no llegó al estado que mide"
+    sin que el pool hubiera hecho nada mal. Esperar a que una tarea termine es
+    trabajo de ``_esperar_desenlace`` (acotado por reloj, no por turnos).
+
+    Se ENUMERA cada espera por turnos del archivo y se congela por igualdad
+    literal: una nueva —o una que vuelva a cortar por ``.done()``— rompe el
+    ancla hasta que alguien decide si lo que espera vive dentro del loop.
+    """
+    arbol = ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"))
+    esperas = _esperas_por_turnos(arbol)
+
+    cortan_por_desenlace = [e for e in esperas if any(".done()" in c for c in e[1])]
+    assert not cortan_por_desenlace, (
+        f"ventana(s) de turnos que esperan a que una tarea TERMINE: {cortan_por_desenlace}. Si el desenlace "
+        "depende de un hilo (cierre real de aiosqlite), ningún sleep(0) lo adelanta: usar _esperar_desenlace"
+    )
+    assert esperas == [
+        # Muestras "dejar correr lo que ya está listo", sin condición: lo que
+        # afirman después es AUSENCIA (o lo esperan con ``wait_for`` acotado).
+        ("range(5)", []),
+        # Solapamiento de dos dueños: si existe, aparece DENTRO del loop.
+        ("range(_TURNOS_VENTANA)", ["maximo_concurrente > 1"]),
+        ("range(5)", []),
+    ], f"el censo de esperas por turnos cambió: {esperas}"
