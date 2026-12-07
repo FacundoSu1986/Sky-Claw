@@ -28,13 +28,16 @@ import asyncio
 import contextlib
 import json
 import logging
+import pathlib
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
+from sky_claw.app.security.hitl import Decision, new_hitl_request_id
+from sky_claw.app.security.sanitize import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -281,12 +284,14 @@ async def iniciar_run_bodyslide(
     lock_manager: Any | None,
     snapshot_manager: Any | None,
     destino: Callable[[], Any] | None = None,
+    presets: Callable[[], Mapping[str, str]] | None = None,
 ) -> str:
     """Tool ``run_bodyslide``: lanza la corrida como trabajo y responde con su ``trabajo_id``.
 
     Sin runner configurado responde enseguida (no hay nada que correr ni que esperar). Sin
     gestor falla cerrada: correr dentro del round del router es justo lo que este módulo evita.
     ``destino`` arma el ``DestinoDePublicacion`` de la instancia MO2 del registry (2d-2c-2c).
+    ``presets`` lee los presets que eligió el operador (PR 4a); el servicio resuelve con él.
     """
     if runner is None:
         return await run_bodyslide_batch(None, group, output_path, preset, build_morphs)
@@ -305,10 +310,59 @@ async def iniciar_run_bodyslide(
             lock_manager=lock_manager,
             snapshot_manager=snapshot_manager,
             publicacion=publicacion,
+            presets=presets,
         )
 
     parametros = {"group": group, "preset": preset, "build_morphs": build_morphs}
     return json.dumps(gestor.iniciar(_ejecutar, parametros=parametros))
+
+
+async def guardar_preset_bodyslide(
+    hitl: Any | None,
+    config_path: pathlib.Path | None,
+    *,
+    group: str,
+    preset: str,
+) -> str:
+    """Tool ``save_bodyslide_preset``: guarda el preset que el operador eligió para ``group`` (PR 4a).
+
+    Los argumentos del agente NO cuentan como confirmación: el agente podría pasar un grupo o un
+    preset que el operador no eligió, y después ese valor pasaría por elección del operador (D-I). Por
+    eso la tool valida los nombres y pide aprobación explícita mostrando el par exacto. Sin canal de
+    aprobación, rechazada o vencida, no escribe nada. Guarda por la misma función que usará la GUI
+    (PR 4b), que relee el disco y cambia solo la entrada del grupo.
+    """
+    from sky_claw.local.tools.bodyslide_presets import (
+        PresetNoGuardableError,
+        PresetsIlegiblesError,
+        guardar_preset_de_grupo_bloqueante,
+        validar_par_guardable,
+    )
+
+    def _fallo(mensaje: str) -> str:
+        return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje)})
+
+    if config_path is None:
+        return _fallo("No hay archivo de configuración donde guardar el preset de BodySlide.")
+    try:
+        validar_par_guardable(group, preset)
+    except PresetNoGuardableError as exc:
+        return _fallo(f"El preset no se guardó: {exc}")
+    if hitl is None:
+        return _fallo("El preset no se guardó: no hay canal para pedir la aprobación del operador.")
+    decision = await hitl.request_approval(
+        request_id=new_hitl_request_id("bodyslide-preset"),
+        reason=f"Guardar el preset de BodySlide {preset!r} para el grupo {group!r}",
+        detail=f"Grupo: {group!r}  |  Preset: {preset!r}  |  Las próximas corridas del grupo usan este preset.",
+        category="tool_execution",
+    )
+    if decision is not Decision.APPROVED:
+        return _fallo(f"El preset no se guardó: el operador no lo aprobó ({decision.value}).")
+    try:
+        await guardar_preset_de_grupo_bloqueante(config_path, group, preset)
+    except (PresetNoGuardableError, PresetsIlegiblesError, OSError, ValueError) as exc:
+        return _fallo(f"El preset no se guardó: {exc}")
+    return json.dumps({"success": True, "message": "", "group": group, "preset": preset})
 
 
 __all__ = [
@@ -316,5 +370,6 @@ __all__ = [
     "GestorDeTrabajosDeBodySlide",
     "TrabajoDeBodySlide",
     "bodyslide_status",
+    "guardar_preset_bodyslide",
     "iniciar_run_bodyslide",
 ]

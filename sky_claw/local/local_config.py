@@ -58,6 +58,9 @@ class LocalConfig:
     skyrim_path: str | None = None
     pandora_exe: str | None = None
     bodyslide_exe: str | None = None
+    # BodySlide PR 4a (D-H): {grupo: preset} elegido por el operador. Sin este campo, el `save` JSON
+    # (dataclass) descartaría el mapa que `bodyslide_presets.guardar_preset_de_grupo` escribe.
+    bodyslide_presets: dict[str, str] | None = None
     wrye_bash_exe: str | None = None
     # Nombres de los mods MO2 instalados por ensure_ngio (NGIO no tiene exe;
     # el orquestador los necesita para add_mod_to_modlist).

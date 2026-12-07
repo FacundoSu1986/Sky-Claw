@@ -1,0 +1,163 @@
+"""BodySlide PR 4a — el preset que eligió el operador, uno por grupo (D-H, D-I).
+
+Brief: ``docs/design/specs/2026-12-06-bodyslide-pr4-brief.md`` §3.
+
+El estilo de cuerpo es una decisión de gusto del operador, no un dato que Sky-Claw pueda deducir. La
+elección se guarda en la config como un mapa ``{grupo: preset}`` y este módulo es su único dueño:
+
+- **Guardar** cambia UNA entrada, releyendo el mapa del disco bajo el lock de escritura compartido.
+  El merge-on-save de ``Config.save()`` compara por clave de primer nivel: reasignar el mapa que una
+  instancia vieja tiene en memoria borraría en silencio los grupos que otra superficie guardó. La GUI
+  y el agente guardan por la misma función; ``tests/test_bodyslide_presets_guardados.py`` congela por
+  AST quién conoce el nombre del campo.
+- **Resolver** el preset de una corrida es :func:`resolver_preset`, que llama solo
+  ``BodySlidePipelineService`` (censo en ``tests/test_bodyslide_servicio_publicacion.py``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import pathlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from sky_claw.local.local_config import (
+    _obtener_lock_de_escritura,
+    abrir_config_para_persistir,
+    escribir_campo,
+    guardar_config,
+)
+from sky_claw.local.tools.bodyslide_headless import (
+    HeadlessContractError,
+    validar_nombre_de_grupo,
+    validar_nombre_de_preset,
+)
+
+#: Nombre del campo en la config. Solo este módulo y los defaults de ``Config`` lo nombran.
+CAMPO_DE_PRESETS = "bodyslide_presets"
+
+
+class PresetsIlegiblesError(ValueError):
+    """El valor guardado no es un mapa ``{texto: texto}``: no se interpreta ni se sobrescribe."""
+
+
+class PresetNoGuardableError(ValueError):
+    """El grupo o el preset no cumplen el contrato de nombres del runner: no se guarda."""
+
+
+def presets_de(config: Any) -> dict[str, str]:
+    """Devuelve el mapa ``{grupo: preset}`` de ``config`` (vacío si no hay elección guardada).
+
+    Raises:
+        PresetsIlegiblesError: el campo existe pero no es un mapa de textos a textos.
+    """
+    valor = getattr(config, CAMPO_DE_PRESETS, None)
+    if valor is None:
+        return {}
+    if not isinstance(valor, Mapping) or not all(
+        isinstance(grupo, str) and isinstance(preset, str) for grupo, preset in valor.items()
+    ):
+        raise PresetsIlegiblesError(f"'{CAMPO_DE_PRESETS}' en la config no es un mapa de grupo a preset")
+    return dict(valor)
+
+
+def leer_presets(path: pathlib.Path) -> dict[str, str]:
+    """Lee el mapa desde el disco. Bloqueante (I/O): llamar desde un hilo en contexto async.
+
+    Un archivo ilegible propaga el error del parser (fail-closed, como ``abrir_config_para_persistir``).
+    """
+    return presets_de(abrir_config_para_persistir(path))
+
+
+def validar_par_guardable(grupo: str, preset: str) -> None:
+    """Valida grupo y preset con el contrato de nombres del runner, antes de pedir aprobación.
+
+    Raises:
+        PresetNoGuardableError: alguno de los dos nunca podría llegar a ``-g``/``-p``.
+    """
+    try:
+        validar_nombre_de_grupo(grupo)
+        validar_nombre_de_preset(preset)
+    except HeadlessContractError as exc:
+        raise PresetNoGuardableError(str(exc)) from exc
+
+
+def guardar_preset_de_grupo(path: pathlib.Path, grupo: str, preset: str) -> None:
+    """Guarda ``preset`` como la elección de ``grupo``, sin tocar las de otros grupos.
+
+    Relee el mapa del disco, cambia solo la entrada de ``grupo`` y reasigna la clave entera (una
+    mutación en el lugar no avanza la generación y no se persistiría). Bloqueante: desde código async,
+    usar :func:`guardar_preset_de_grupo_bloqueante`, que además serializa con el lock de escritura.
+
+    Raises:
+        PresetNoGuardableError: el grupo o el preset no cumplen el contrato de nombres del runner.
+        PresetsIlegiblesError: el mapa guardado no se puede interpretar; no se sobrescribe.
+    """
+    validar_par_guardable(grupo, preset)
+    config = abrir_config_para_persistir(path)
+    mapa = presets_de(config)
+    mapa[grupo] = preset
+    escribir_campo(config, CAMPO_DE_PRESETS, mapa)
+    guardar_config(config, path)
+
+
+async def guardar_preset_de_grupo_bloqueante(path: pathlib.Path, grupo: str, preset: str) -> None:
+    """Envoltorio async de :func:`guardar_preset_de_grupo` bajo el lock de escritura compartido.
+
+    Es el mismo lock de ``persistir_campo_bloqueante`` y ``guardar_config_bloqueante``: la relectura y
+    la escritura forman un solo ciclo, así dos guardados concurrentes no se pisan.
+    """
+    validar_par_guardable(grupo, preset)
+    async with _obtener_lock_de_escritura():
+        await asyncio.to_thread(guardar_preset_de_grupo, path, grupo, preset)
+
+
+@dataclass(frozen=True, slots=True)
+class PresetResuelto:
+    """El preset con el que corre BodySlide, o el motivo por el que no se lanza."""
+
+    preset: str | None
+    motivo: str = ""
+
+
+def resolver_preset(guardados: Mapping[str, str], grupo: str, pedido: str | None) -> PresetResuelto:
+    """D-I: el preset de la corrida es el que el operador eligió para el grupo.
+
+    - Sin preset pedido, se usa el guardado; sin guardado, no se construye.
+    - Un preset pedido solo vale si coincide con el guardado: que el catálogo lo verifique prueba que
+      existe, no que el operador lo eligió. Cambiar la elección es una escritura confirmada.
+    """
+    guardado = guardados.get(grupo)
+    if guardado is None:
+        return PresetResuelto(
+            preset=None,
+            motivo=(
+                f"BodySlide no se lanzó: el operador todavía no eligió un preset para el grupo '{grupo}'. "
+                "Preguntale cuál quiere y guardalo con save_bodyslide_preset; no elijas uno por tu cuenta."
+            ),
+        )
+    if pedido is not None and pedido != guardado:
+        return PresetResuelto(
+            preset=None,
+            motivo=(
+                f"BodySlide no se lanzó: el preset {pedido!r} no es el que el operador eligió para el grupo "
+                f"'{grupo}' ({guardado!r}). Para cambiarlo, confirmalo con el operador y guardalo con "
+                "save_bodyslide_preset."
+            ),
+        )
+    return PresetResuelto(preset=guardado)
+
+
+__all__ = [
+    "CAMPO_DE_PRESETS",
+    "PresetNoGuardableError",
+    "PresetResuelto",
+    "PresetsIlegiblesError",
+    "guardar_preset_de_grupo",
+    "guardar_preset_de_grupo_bloqueante",
+    "leer_presets",
+    "presets_de",
+    "resolver_preset",
+    "validar_par_guardable",
+]

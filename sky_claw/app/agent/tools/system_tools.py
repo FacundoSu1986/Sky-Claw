@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import pathlib
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from sky_claw.app.core.models import LootExecutionParams
@@ -772,6 +773,7 @@ async def run_bodyslide_batch(
     lock_manager: Any | None = None,
     snapshot_manager: Any | None = None,
     publicacion: Any | None = None,
+    presets: Callable[[], Mapping[str, str]] | None = None,
 ) -> str:
     """Execute BodySlide in batch mode via the shared ``BodySlidePipelineService``.
 
@@ -790,6 +792,9 @@ async def run_bodyslide_batch(
 
     ``publicacion`` (2d-2c-2c) es el ``DestinoDePublicacion`` de la instancia MO2: lo arma el
     registry, nunca el LLM. Con la barrera baja el servicio lo ignora.
+
+    ``presets`` (PR 4a, D-I) lee los presets que eligió el operador; lo arma el registry. La resolución
+    del preset vive en el servicio, no acá: esta tool solo reenvía el ``preset`` que pidió el LLM.
     """
     from sky_claw.local.tools.bodyslide_service import BodySlidePipelineService
 
@@ -799,6 +804,8 @@ async def run_bodyslide_batch(
         snapshot_manager=snapshot_manager,
         # 2d-2c-2c: el destino viene de la instancia MO2 del registry; solo se usa con la barrera alta.
         publicacion=publicacion,
+        # PR 4a: el lector de los presets guardados; solo se usa con la barrera alta.
+        presets=presets,
     )
     resultado = await servicio.ejecutar(group=group, preset=preset, build_morphs=build_morphs)
     # PR 3c (D-F): el veredicto del contrato viaja en su propio campo, separado de ``success``/``message``
