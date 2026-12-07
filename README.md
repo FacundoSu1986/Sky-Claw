@@ -8,9 +8,9 @@
 
 Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer 2.
 **No reemplaza** MO2, LOOT ni xEdit: los maneja por vos, con lenguaje natural o con
-una GUI. Las descargas y los rituales de la GUI piden aprobación humana antes de
-ejecutarse; los demás mutadores que corre el agente LLM no (ver *Seguridad* más
-abajo). El LLM puede ser local (Ollama, sin API key) o por API.
+una GUI. Por defecto, las descargas, la instalación de mods y los rituales de la
+GUI piden aprobación humana antes de ejecutarse; LOOT, Pandora y BodySlide corridos
+por el agente LLM no (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
 
 **Estado:** en desarrollo activo. Abajo está qué tiene evidencia hoy y qué no.
 
@@ -53,7 +53,9 @@ El inventario completo de pendientes, verificado contra el código, está en
 
 ## Probarlo (Windows, desde el código fuente)
 
-Requisitos: Windows, Python ≥ 3.11 y MO2 configurado para Skyrim SE/AE.
+Requisitos: Windows, Python ≥ 3.11, [`uv`](https://docs.astral.sh/uv/) en el `PATH`
+(`pip install uv`; `build.bat` corta si no lo encuentra) y MO2 configurado para
+Skyrim SE/AE.
 
 ```batch
 git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.bat
@@ -90,7 +92,9 @@ Usuario (GUI / CLI / Telegram)
 ```
 
 Seguridad, en corto: la red sale solo a dominios autorizados (`NetworkGateway`),
-las descargas y los rituales de la GUI esperan aprobación humana (`HITLGuard`), las
+las descargas, la instalación de mods y los rituales de la GUI esperan aprobación humana
+(`HITLGuard`) salvo que actives la auto-aprobación de la GUI («Modo local» para rituales,
+`gui_auto_approve_downloads` para descargas; ambas apagadas por defecto), las
 escrituras se limitan a MO2 y a carpetas autorizadas, y el xEdit que expone el agente
 LLM solo corre scripts de diagnóstico de una allowlist. **Límite deliberado:** cuando
 el agente LLM (CLI, Telegram, `/api/chat`) corre LOOT, Pandora o BodySlide, **no** pide aprobación;
