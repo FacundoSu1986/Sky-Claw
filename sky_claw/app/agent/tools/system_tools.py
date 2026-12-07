@@ -230,16 +230,27 @@ async def preview_mod_installer(fomod_installer: Any, archive_path: str) -> str:
 
 
 def _carpetas_con_gch(mods_dir: pathlib.Path) -> frozenset[str] | None:
-    """Nombres (en minúscula) de las carpetas de ``mods/`` que traen GCH, o ``None`` si no se pudo mirar."""
+    """Carpetas de ``mods/`` (en minúscula) que traen GCH O que no se pudieron inspeccionar.
+
+    Se inspecciona carpeta por carpeta (review #1109): un mod ajeno ilegible (antivirus, lock)
+    cuenta como «desconocido» solo para sí mismo y no anula la corrección de otra carpeta.
+    Desconocido se trata como «ya traía GCH»: nunca se apaga algo sin saber qué había. ``None``
+    si no se pudo listar ``mods/`` en absoluto.
+    """
+    previos: set[str] = set()
     try:
         with os.scandir(mods_dir) as entradas:
-            return frozenset(
-                e.name.lower() for e in entradas if e.is_dir() and contiene_grass_cache_helper(pathlib.Path(e.path))
-            )
+            for e in entradas:
+                try:
+                    if e.is_dir() and contiene_grass_cache_helper(pathlib.Path(e.path)):
+                        previos.add(e.name.lower())
+                except OSError:
+                    previos.add(e.name.lower())
     except FileNotFoundError:
         return frozenset()
     except OSError:
         return None
+    return frozenset(previos)
 
 
 def _copio_la_dll_de_gch(files_copied: Any) -> bool:

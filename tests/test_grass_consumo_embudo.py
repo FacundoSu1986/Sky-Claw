@@ -348,6 +348,34 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
 
 
+async def test_una_carpeta_ajena_ilegible_no_impide_deshabilitar_el_gch_que_puso_la_instalacion(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1109: la foto previa es por carpeta; otro mod ilegible no anula la corrección."""
+    mo2, modlist = _mo2(tmp_path, "# Managed by Mod Organizer\n+GCH desde archivo\n")
+    ajena = mo2.mods_dir / "Otro Mod"
+    ajena.mkdir(parents=True)
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
+    scandir_real = os.scandir
+
+    def _scandir(ruta: Any) -> Any:
+        if pathlib.Path(ruta) == ajena:
+            raise PermissionError(13, "acceso denegado", str(ruta))
+        return scandir_real(ruta)
+
+    monkeypatch.setattr(os, "scandir", _scandir)
+
+    crudo = await system_tools.install_mod_from_archive(
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+    )
+
+    salida = json.loads(crudo)
+    assert salida["success"] is False
+    assert "deshabilité" in salida["message"]
+    assert "-GCH desde archivo" in _lineas(modlist)
+
+
 async def test_si_no_puede_deshabilitar_el_aviso_de_gch_activo_sobrevive_a_un_error_largo(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
