@@ -13,8 +13,9 @@ leer:
 
 * etapa 6 — el artefacto ``BASHED_PATCH_NAME`` habilitado en el ``plugins.txt`` del perfil;
 * etapa 7 — ``Synthesis.esp`` habilitado en el mismo ``plugins.txt``;
-* etapa 8 — al menos un ``*.cgid`` (archivo regular, no vacío, no enlace) bajo
-  ``Grass/`` en el ``overwrite`` de MO2 o en un mod habilitado del ``modlist.txt``.
+* etapa 8 — al menos un ``.cgid`` NORMAL real (no solo estacional) bajo ``grass/``,
+  con cualquier grafía, en el ``overwrite`` de MO2 o en un mod habilitado del ``modlist.txt``
+  (lector único: ``sky_claw.local.mo2.grass_overlay``).
 
 **No** prueba que se hayan regenerado DESPUÉS del último cambio de load order:
 eso exige un registro de corridas por etapa que el repo no tiene. Un artefacto
@@ -36,7 +37,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
+from sky_claw.local.mo2.grass_overlay import hay_cache_de_pasto_visible
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
@@ -72,51 +73,6 @@ def _plugins_habilitados(plugins_txt: pathlib.Path) -> set[str] | None:
     if ordenados is None:
         return None
     return {p.lower() for p in ordenados}
-
-
-def _tiene_cgid(carpeta: pathlib.Path) -> bool:
-    """Al menos un ``*.cgid`` que sea archivo REGULAR (no enlace, no carpeta) y no vacío.
-
-    El nombre solo no prueba un cache: un directorio, un placeholder de una corrida
-    fallida o un enlace colgado también matchean ``*.cgid``. La extensión se compara
-    sin mayúsculas (en Windows el filesystem tampoco las distingue).
-    """
-    try:
-        if not carpeta.is_dir():
-            return False
-        with os.scandir(carpeta) as entradas:
-            return any(
-                entrada.name.lower().endswith(".cgid")
-                and entrada.is_file(follow_symlinks=False)
-                and entrada.stat(follow_symlinks=False).st_size > 0
-                for entrada in entradas
-            )
-    except OSError:
-        return False
-
-
-def hay_cache_de_pasto_visible(
-    *,
-    modlist_txt: pathlib.Path | None,
-    mods_dir: pathlib.Path | None,
-    overwrite_dir: pathlib.Path | None,
-) -> bool:
-    """¿Hay al menos un ``*.cgid`` real bajo ``Grass/`` en ``overwrite`` o en un mod habilitado?
-
-    Es la única pregunta «¿hay caché de pasto visible?» del repo: la usan el guard de la
-    etapa 8 y la advertencia de Grass Cache Helper NG de ``setup_tools``, así las dos
-    contestan lo mismo. Fail-closed: un ``modlist.txt`` malformado cuenta como «sin mods
-    habilitados», nunca como «hay caché».
-    """
-    if overwrite_dir is not None and _tiene_cgid(overwrite_dir / "Grass"):
-        return True
-    if modlist_txt is None or mods_dir is None:
-        return False
-    try:
-        habilitados_mods = read_enabled_mods(modlist_txt)
-    except VfsAttestationError:
-        habilitados_mods = ()
-    return any(_tiene_cgid(mods_dir / nombre / "Grass") for nombre in habilitados_mods)
 
 
 def descubrir_plugins_de_synthesis(

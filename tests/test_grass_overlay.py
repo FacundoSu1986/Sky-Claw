@@ -1,0 +1,266 @@
+"""PR-B — lector único del overlay de ``grass/`` (plan Grass Cache, invariante I-4).
+
+Toda pregunta «¿hay caché de pasto?» pasa por ``sky_claw.local.mo2.grass_overlay``: no distingue
+mayúsculas en la carpeta (el rig usa ``grass``, NGIO crea ``Grass``, el CI corre en Linux) y
+clasifica cada artefacto. Una caché solo estacional NO cuenta: GCH en modo normal busca el
+``.cgid`` normal y, en 1.0.3, el estacional no tiene fallback al normal (hallazgo #14 del plan).
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import pathlib
+
+import pytest
+
+from sky_claw.local.mo2 import grass_overlay
+from sky_claw.local.mo2.grass_overlay import (
+    Artefacto,
+    carpeta_grass,
+    clasificar,
+    hay_cache_de_pasto_visible,
+    inventariar,
+    proveedores_de_grass,
+)
+
+RAIZ_REPO = pathlib.Path(__file__).resolve().parent.parent
+GRAFIAS = ("Grass", "grass", "GRASS")
+CELDA = "Tamrielx0001y-002"
+
+
+def _cgid(carpeta: pathlib.Path, nombre: str = f"{CELDA}.cgid", contenido: bytes = b"cgid") -> pathlib.Path:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    archivo = carpeta / nombre
+    archivo.write_bytes(contenido)
+    return archivo
+
+
+def _instancia(tmp_path: pathlib.Path, modlist: str) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    overwrite = tmp_path / "overwrite"
+    overwrite.mkdir()
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    perfil = tmp_path / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    modlist_txt = perfil / "modlist.txt"
+    modlist_txt.write_text(modlist, encoding="utf-8")
+    return modlist_txt, mods, overwrite
+
+
+# --- clasificación ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("nombre", "esperado"),
+    [
+        (f"{CELDA}.cgid", Artefacto.NORMAL),
+        (f"{CELDA}.CGID", Artefacto.NORMAL),
+        (f"{CELDA}.WIN.cgid", Artefacto.ESTACIONAL),
+        (f"{CELDA}.spr.cgid", Artefacto.ESTACIONAL),
+        (f"{CELDA}.SUM.CGID", Artefacto.ESTACIONAL),
+        (f"{CELDA}.Aut.cgid", Artefacto.ESTACIONAL),
+        (f"{CELDA}.dgid", Artefacto.DGID),
+        (f"{CELDA}.DGID", Artefacto.DGID),
+        (f"{CELDA}.fail", Artefacto.FAIL),
+        (f"{CELDA}.FAIL", Artefacto.FAIL),
+        ("PrecacheGrass.txt", None),
+        ("leeme.cgid.txt", None),
+        ("cgid", None),
+    ],
+)
+def test_clasifica_cada_artefacto_sin_distinguir_mayusculas(nombre: str, esperado: Artefacto | None) -> None:
+    assert clasificar(nombre) is esperado
+
+
+def test_el_vocabulario_de_artefactos_es_cerrado() -> None:
+    assert {a.value for a in Artefacto} == {"normal", "estacional", "dgid", "fail"}
+
+
+# --- carpeta grass/ ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS)
+def test_carpeta_grass_encuentra_la_grafia_real(tmp_path: pathlib.Path, grafia: str) -> None:
+    (tmp_path / grafia).mkdir()
+    assert carpeta_grass(tmp_path).name == grafia
+
+
+def test_carpeta_grass_sin_carpeta_devuelve_la_grafia_de_ngio(tmp_path: pathlib.Path) -> None:
+    """NGIO crea ``Grass`` con mayúscula (F0-E3): es la ruta que va a existir."""
+    assert carpeta_grass(tmp_path) == tmp_path / "Grass"
+    assert carpeta_grass(tmp_path / "no-existe") == tmp_path / "no-existe" / "Grass"
+
+
+def test_un_archivo_llamado_grass_no_es_la_carpeta(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "grass").write_text("x", encoding="utf-8")
+    assert carpeta_grass(tmp_path) == tmp_path / "Grass"
+
+
+# --- inventario -------------------------------------------------------------------------------
+
+
+def test_inventario_cuenta_por_tipo_solo_archivos_regulares(tmp_path: pathlib.Path) -> None:
+    carpeta = tmp_path / "grass"
+    _cgid(carpeta)
+    _cgid(carpeta, f"{CELDA}.WIN.cgid")
+    _cgid(carpeta, f"{CELDA}.SUM.cgid")
+    _cgid(carpeta, f"{CELDA}.dgid")
+    _cgid(carpeta, f"{CELDA}.fail", b"1\n")
+    _cgid(carpeta, "vacio.cgid", b"")  # una corrida fallida deja placeholders vacíos
+    (carpeta / "carpeta.cgid").mkdir()  # el nombre solo no prueba nada
+    _cgid(carpeta, "otro.txt")
+
+    inv = inventariar(carpeta)
+
+    assert inv.normales == 1
+    assert inv.estacionales == {"WIN": 1, "SUM": 1}
+    assert inv.dgid == 1
+    assert inv.fail == 1
+    assert inv.tiene_cache_normal is True
+
+
+def test_una_cache_solo_estacional_no_es_cache_normal(tmp_path: pathlib.Path) -> None:
+    carpeta = tmp_path / "Grass"
+    _cgid(carpeta, f"{CELDA}.WIN.cgid")
+    assert inventariar(carpeta).tiene_cache_normal is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="crear symlinks en Windows exige privilegios")
+def test_un_enlace_no_cuenta_como_cgid(tmp_path: pathlib.Path) -> None:
+    real = _cgid(tmp_path / "afuera")
+    carpeta = tmp_path / "Grass"
+    carpeta.mkdir()
+    (carpeta / f"{CELDA}.cgid").symlink_to(real)
+    assert inventariar(carpeta).normales == 0
+
+
+def test_inventario_de_una_carpeta_ausente_esta_vacio(tmp_path: pathlib.Path) -> None:
+    inv = inventariar(tmp_path / "Grass")
+    assert (inv.normales, inv.dgid, inv.fail, dict(inv.estacionales)) == (0, 0, 0, {})
+
+
+# --- overlay ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS)
+def test_cache_en_overwrite_es_visible_con_cualquier_grafia(tmp_path: pathlib.Path, grafia: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    _cgid(overwrite / grafia)
+    assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS)
+def test_cache_en_un_mod_habilitado_es_visible_con_cualquier_grafia(tmp_path: pathlib.Path, grafia: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Cache\n")
+    _cgid(mods / "Grass Cache" / grafia)
+    assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_el_nombre_del_mod_tampoco_distingue_mayusculas(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+grass cache\n")
+    _cgid(mods / "Grass Cache" / "Grass")
+    assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_una_cache_solo_estacional_no_es_visible(tmp_path: pathlib.Path) -> None:
+    """Hallazgo #14: una caché solo estacional pasaba el guard del Stage 9."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Cache\n")
+    _cgid(overwrite / "Grass", f"{CELDA}.WIN.cgid")
+    _cgid(mods / "Grass Cache" / "grass", f"{CELDA}.AUT.cgid")
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_mod_deshabilitado_no_aporta_cache(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "-Grass Cache\n")
+    _cgid(mods / "Grass Cache" / "Grass")
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_modlist_malformado_es_sin_cache(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Grass Cache\nlinea rota\n")
+    _cgid(mods / "Grass Cache" / "Grass")
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_proveedores_en_orden_de_prioridad_con_overwrite_al_final(tmp_path: pathlib.Path) -> None:
+    """Prioridad creciente («último gana»): MO2 pone el ``overwrite`` por encima de todo mod."""
+    # modlist.txt en disco va de MAYOR a menor prioridad.
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Alto\n+Sin Grass\n+Bajo\n")
+    _cgid(mods / "Alto" / "Grass")
+    _cgid(mods / "Bajo" / "grass")
+    (mods / "Sin Grass").mkdir()
+    _cgid(overwrite / "GRASS")
+
+    proveedores = proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+    assert [(p.origen, p.mod) for p in proveedores] == [("mod", "Bajo"), ("mod", "Alto"), ("overwrite", None)]
+    assert proveedores[0].carpeta == mods / "Bajo" / "grass"
+    assert proveedores[-1].carpeta == overwrite / "GRASS"
+
+
+# --- censo (I-4) ------------------------------------------------------------------------------
+
+#: Literales que delatan a un lector propio de la caché de pasto.
+_LITERALES_DE_CACHE = frozenset({".cgid", "*.cgid", ".dgid", ".fail", "Grass", "grass", "GRASS"})
+
+#: Módulos de ``sky_claw/`` con esos literales fuera de un docstring, por igualdad literal. Un
+#: lector nuevo rompe el censo: o usa ``grass_overlay`` o se decide su exención acá.
+#:  - ``grass_overlay``: el lector único.
+#:  - ``grass_cache_runner`` y ``grass_cache_safety``: inventarían el directorio de SALIDA de
+#:    NGIO (``overwrite/Grass``, que reciben ya resuelto) para el veredicto y el respaldo, no
+#:    contestan «¿hay caché visible?». Migrarlos queda fuera de PR-B.
+#:  - ``asset_scanner``: ``"grass"`` es una categoría de assets, no la caché.
+CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
+    "sky_claw/local/assets/asset_scanner.py": frozenset({"grass"}),
+    "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", ".dgid", ".fail", "Grass", "grass"}),
+    "sky_claw/local/tools/grass_cache_runner.py": frozenset({"*.cgid", ".cgid", ".dgid", ".fail"}),
+    "sky_claw/local/tools/grass_cache_safety.py": frozenset({".cgid", ".dgid", ".fail"}),
+}
+
+
+def _literales_fuera_de_docstrings(arbol: ast.AST) -> set[str]:
+    docstrings: set[int] = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and nodo.body:
+            primero = nodo.body[0]
+            if isinstance(primero, ast.Expr) and isinstance(primero.value, ast.Constant):
+                docstrings.add(id(primero.value))
+    return {
+        nodo.value
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Constant)
+        and isinstance(nodo.value, str)
+        and id(nodo) not in docstrings
+        and nodo.value in _LITERALES_DE_CACHE
+    }
+
+
+def test_censo_de_modulos_que_leen_la_cache_de_pasto() -> None:
+    encontrados: dict[str, frozenset[str]] = {}
+    for ruta in sorted((RAIZ_REPO / "sky_claw").rglob("*.py")):
+        literales = _literales_fuera_de_docstrings(ast.parse(ruta.read_text(encoding="utf-8")))
+        if literales:
+            encontrados[ruta.relative_to(RAIZ_REPO).as_posix()] = frozenset(literales)
+    assert encontrados == CENSO_DE_LECTORES_DE_CACHE
+
+
+def test_las_rutas_de_la_cache_de_ngio_salen_del_lector_unico() -> None:
+    """Los dos sitios que arman ``overwrite/Grass`` para el ritual y el fence son hermanos."""
+    for rel in ("sky_claw/app/orchestrator/grass_runtime_deps.py", "sky_claw/local/mo2/vfs_worker.py"):
+        arbol = ast.parse((RAIZ_REPO / rel).read_text(encoding="utf-8"))
+        nombres = {n.id for n in ast.walk(arbol) if isinstance(n, ast.Name)} | {
+            n.attr for n in ast.walk(arbol) if isinstance(n, ast.Attribute)
+        }
+        assert "carpeta_grass" in nombres, rel
+
+
+def test_hay_cache_de_pasto_visible_tiene_una_sola_definicion() -> None:
+    definiciones = [
+        ruta.relative_to(RAIZ_REPO).as_posix()
+        for ruta in (RAIZ_REPO / "sky_claw").rglob("*.py")
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8")))
+        if isinstance(nodo, ast.FunctionDef) and nodo.name in {"hay_cache_de_pasto_visible", "_tiene_cgid"}
+    ]
+    assert definiciones == ["sky_claw/local/mo2/grass_overlay.py"]
+    assert grass_overlay.hay_cache_de_pasto_visible is hay_cache_de_pasto_visible
