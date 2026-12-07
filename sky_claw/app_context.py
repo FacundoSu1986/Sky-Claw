@@ -79,6 +79,7 @@ from sky_claw.local.mo2.brokered_loot import (
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
+from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
 from sky_claw.local.tools.synthesis_cableado import (
     CableadoDeSynthesis,
@@ -627,6 +628,9 @@ class AppContext:
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
+        #: PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; el bootloader se lo
+        #: entrega al supervisor de la GUI. ``None`` hasta que ``start_full`` arma el registry.
+        self.bodyslide_cableado: CableadoDeBodySlide | None = None
 
         self.hitl: HITLGuard | None = None
         # Registry efímero: request_id → mensaje Telegram exacto. Nunca se
@@ -1015,6 +1019,7 @@ class AppContext:
         self.vfs_loot_runner = None
         self.dyndolod_spawn_strategy = None
         self.synthesis_cableado = None
+        self.bodyslide_cableado = None
         self.install_dir = None
         self.mo2_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
@@ -2662,6 +2667,8 @@ class AppContext:
                 # `plugins.txt` del perfil ni la superposición del artefacto.
                 path_resolver=path_service,
             )
+            # PR 4b2a (D-L): la GUI usa los MISMOS resolvedores de BodySlide que este registry.
+            self.bodyslide_cableado = tool_registry.bodyslide_cableado
 
             history_db = str(self._args.db_path).replace(".db", "_history.db")
             mo2_profile_path = mo2.data_root / "profiles" / active_profile

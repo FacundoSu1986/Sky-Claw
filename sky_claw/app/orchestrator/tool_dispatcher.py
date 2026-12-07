@@ -27,6 +27,11 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
     ToolNotFoundError,
     ToolStrategy,
 )
+from sky_claw.app.orchestrator.tool_strategies.bodyslide import (
+    GuardarPresetBodySlideStrategy,
+    LeerEleccionBodySlideStrategy,
+    RunBodySlideStrategy,
+)
 from sky_claw.app.orchestrator.tool_strategies.diagnosticar_perfil_parallax import DiagnosticarPerfilParallaxStrategy
 from sky_claw.app.orchestrator.tool_strategies.evaluar_elegibilidad_parallax import EvaluarElegibilidadParallaxStrategy
 from sky_claw.app.orchestrator.tool_strategies.execute_loot_sorting import (
@@ -439,6 +444,40 @@ def build_orchestration_dispatcher(
             ErrorWrappingMiddleware("ParallaxEligibilityFailed"),
             DictResultGuardMiddleware("InvalidParallaxEligibilityResult"),
         ],
+    )
+
+    # PR 4b2a (D-L): BodySlide desde la GUI, sobre el MISMO cableado que usa el agente LLM. La lectura de la
+    # elección y el guardado del preset no llevan gate: al dispatcher solo llega la GUI y el clic del
+    # operador en la vista es la confirmación (D-I). La corrida es destructiva → gate innermost.
+    dispatcher.register(
+        LeerEleccionBodySlideStrategy(
+            cableado=dependencies.bodyslide_cableado,
+            lock_manager=dependencies.lock_manager,
+            snapshot_manager=dependencies.snapshot_manager,
+        ),
+        middleware=[
+            ErrorWrappingMiddleware("BodySlidePresetChoiceFailed"),
+            DictResultGuardMiddleware("InvalidBodySlidePresetChoiceResult"),
+        ],
+    )
+    dispatcher.register(
+        GuardarPresetBodySlideStrategy(cableado=dependencies.bodyslide_cableado),
+        middleware=[
+            ErrorWrappingMiddleware("BodySlidePresetSaveFailed"),
+            DictResultGuardMiddleware("InvalidBodySlidePresetSaveResult"),
+        ],
+    )
+    dispatcher.register(
+        RunBodySlideStrategy(
+            cableado=dependencies.bodyslide_cableado,
+            lock_manager=dependencies.lock_manager,
+            snapshot_manager=dependencies.snapshot_manager,
+        ),
+        middleware=_destructive_middleware(
+            error_reason="BodySlideExecutionFailed",
+            invalid_result_reason="InvalidBodySlideResult",
+            gate=gate,
+        ),
     )
 
     return dispatcher

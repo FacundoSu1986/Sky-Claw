@@ -609,6 +609,9 @@ def run_nicegui(
             # PR-4a (ADR 0019): el MISMO cableado de Synthesis que `AppContext` resolvió del
             # config (backend, broker, `instance_id`, Fase 1). `standalone` por defecto.
             synthesis_cableado=ctx.synthesis_cableado,
+            # PR 4b2a (D-L): el MISMO cableado de BodySlide que usa el agente (ejecutable, destino MO2 y
+            # presets guardados). La GUI no los resuelve por su cuenta.
+            bodyslide_cableado=ctx.bodyslide_cableado,
             grass_vfs_broker=ctx.vfs_broker,
             loot_runner=ctx.vfs_loot_runner,
             # La GUI es el path productivo: nunca degrada a un subprocess LOOT

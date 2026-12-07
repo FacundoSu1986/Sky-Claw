@@ -79,6 +79,7 @@ if TYPE_CHECKING:
     from sky_claw.local.assets import AssetConflictReport
     from sky_claw.local.mo2.brokered_synthesis import VfsBrokerProtocol
     from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+    from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
     from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
     from sky_claw.local.tools.grass_cache_service import GrassRuntimeDeps
     from sky_claw.local.tools.loot_service import LootRunnerProtocol
@@ -178,6 +179,8 @@ def build_orchestration_composition(
     grass_vfs_broker: VfsExecutionBroker | None = None,
     synthesis_instance_id: str | None = None,
     synthesis_preparador_fase1: PreparadorFase1Protocol | None = None,
+    # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; la GUI lo usa tal cual.
+    bodyslide_cableado: CableadoDeBodySlide | None = None,
 ) -> OrchestrationComposition:
     """Construye el grafo completo de servicios, providers, middleware y dispatcher.
 
@@ -413,6 +416,9 @@ def build_orchestration_composition(
         # remoto tiene el suyo en AppContext, sobre el mismo guard.
         aprobar_sin_etapas_previas=AprobadorDesatendidoHITL(hitl_guard=hitl_guard).aprobar_sin_etapas_previas_asistido,
         synthesis_backend=synthesis_backend,
+        bodyslide_cableado=bodyslide_cableado,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
     )
 
     # ------------------------------------------------------------------

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from sky_claw.app.security.path_validator import PathValidator
     from sky_claw.local.assets import AssetConflictReport
     from sky_claw.local.mo2.brokered_synthesis import VfsBrokerProtocol
+    from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
     from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
     from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
     from sky_claw.local.tools.grass_cache_service import GrassCacheService
@@ -79,6 +80,13 @@ class OrchestrationDispatcherDependencies:
     #: PR-2b3 (ADR 0019): el MISMO selector que recibe la factory; la strategy lo usa para decidir si
     #: clona el overwrite. ``standalone`` por defecto; ``brokered`` sigue bloqueado por el HOLD.
     synthesis_backend: str = "standalone"
+    #: PR 4b2a (D-L): el MISMO cableado de BodySlide que publica el registry del agente. ``None`` = sin
+    #: BodySlide en esta sesión: sus tres tools contestan con el motivo, sin tocar nada.
+    bodyslide_cableado: CableadoDeBodySlide | None = None
+    #: El lock y los snapshots del supervisor, para el servicio de BodySlide de la GUI (los otros servicios
+    #: los reciben al construirse en la composición).
+    lock_manager: DistributedLockManager | None = None
+    snapshot_manager: FileSnapshotManager | None = None
 
 
 def build_preview_chain_service_provider(
