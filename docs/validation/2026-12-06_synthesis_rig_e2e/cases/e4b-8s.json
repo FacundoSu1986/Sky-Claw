@@ -1,0 +1,469 @@
+{
+  "caso": "e4b",
+  "inicio": "2026-12-06T17:20:19-0300",
+  "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-e2e-candidate-20261206",
+  "wiring": {
+    "backend": "brokered",
+    "instance_id": "mo2-71c5f0019c6bfccb",
+    "preparador": "PreparadorFase1",
+    "hold_modulo": true,
+    "mo2_profile": "SynthesisRig",
+    "synthesis_jobs": "GestorDeTrabajosDeSynthesis"
+  },
+  "pre": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "93299338b91daa950acc729d0a225d783cb2a23242506115ded7227e3f82fccb",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "shims": []
+  },
+  "runs": [
+    {
+      "indice": 1,
+      "inicio_job": {
+        "success": true,
+        "message": "",
+        "estado": "en_curso",
+        "trabajo_id": "synthesis-20261206-202028-fac6a5",
+        "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+      },
+      "fase2_detectada": true,
+      "cancelacion": {
+        "via": "GestorDeTrabajosDeSynthesis.cerrar()",
+        "delay_s": 8.0,
+        "duracion_cierre_s": 0.74
+      },
+      "estado_job": {
+        "id": "synthesis-20261206-202028-fac6a5",
+        "tipo": "corrida",
+        "estado": "cancelado",
+        "resultado": null,
+        "status": {
+          "success": true,
+          "message": "",
+          "trabajo": {
+            "trabajo_id": "synthesis-20261206-202028-fac6a5",
+            "tipo": "corrida",
+            "estado": "cancelado",
+            "parametros": {
+              "create_snapshot": true
+            },
+            "iniciado_en": 1796588428.0179107,
+            "duracion_segundos": 67.6
+          }
+        }
+      },
+      "monitor_parcial": {
+        "procesos": [
+          {
+            "pid": 3332,
+            "ppid": 23592,
+            "nombre": "Synthesis.Bethesda.CLI.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+              "run-pipeline",
+              "--OutputDirectory",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output",
+              "--PipelineSettingsPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-4lyzttp5.json",
+              "--ProfileIdentifier",
+              "SynthesisRig",
+              "--DataFolderPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+              "--LoadOrderFilePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-plugins-66vkn7z2.txt",
+              "--BlockBuildingWithinMo2",
+              "--Shortcircuit"
+            ]
+          },
+          {
+            "pid": 6868,
+            "ppid": 24836,
+            "nombre": "TofuPatcher.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\35b8cc74c21a78a5bc10202911473b1c\\salida\\TofuPatcher.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\35b8cc74c21a78a5bc10202911473b1c\\salida\\TofuPatcher.exe",
+              "run-patcher",
+              "--DataFolderPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+              "--ExtraDataFolder",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\TofuPatcher",
+              "--FormIDRangeMode",
+              "Auto",
+              "--GameRelease",
+              "SkyrimSE",
+              "--ModKey",
+              "Synthesis.esp",
+              "--LoadOrderFilePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+              "--LoadOrderIncludesCreationClub",
+              "--OutputPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+              "--PatcherName",
+              "TofuPatcher",
+              "--SourcePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Seed Mod\\Synthesis.esp",
+              "--SplitIfMaxMastersExceeded"
+            ]
+          },
+          {
+            "pid": 11772,
+            "ppid": 21092,
+            "nombre": "WaterDoesDamagePatcher.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\ea7c1fcbd6871e3b9815c585c9f1e330\\salida\\WaterDoesDamagePatcher.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\ea7c1fcbd6871e3b9815c585c9f1e330\\salida\\WaterDoesDamagePatcher.exe",
+              "run-patcher",
+              "--DataFolderPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+              "--ExtraDataFolder",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\WaterDoesDamage",
+              "--FormIDRangeMode",
+              "Auto",
+              "--GameRelease",
+              "SkyrimSE",
+              "--ModKey",
+              "Synthesis.esp",
+              "--LoadOrderFilePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+              "--LoadOrderIncludesCreationClub",
+              "--OutputPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+              "--PatcherName",
+              "WaterDoesDamage",
+              "--SourcePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+              "--SplitIfMaxMastersExceeded"
+            ]
+          },
+          {
+            "pid": 18340,
+            "ppid": 18984,
+            "nombre": "ModOrganizer.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe"
+            ]
+          },
+          {
+            "pid": 21092,
+            "ppid": 3332,
+            "nombre": "SkyClawSynthesisShim.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\01-wdd-tag\\SkyClawSynthesisShim.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\01-wdd-tag\\SkyClawSynthesisShim.exe",
+              "run-patcher",
+              "--DataFolderPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+              "--ExtraDataFolder",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\WaterDoesDamage",
+              "--FormIDRangeMode",
+              "Auto",
+              "--GameRelease",
+              "SkyrimSE",
+              "--ModKey",
+              "Synthesis.esp",
+              "--LoadOrderFilePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+              "--LoadOrderIncludesCreationClub",
+              "--OutputPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+              "--PatcherName",
+              "WaterDoesDamage",
+              "--SourcePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+              "--SplitIfMaxMastersExceeded"
+            ]
+          },
+          {
+            "pid": 23480,
+            "ppid": 18340,
+            "nombre": "SkyClawApp_productivo_4fc5c67b.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+              "--vfs-worker",
+              "--manifest",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\f3441f2c-739f-4924-8337-bc0b1263483d.json",
+              "--descriptor",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+              "--job-object",
+              "Local\\SkyClawVfs-a8dd7380bd07a9e93d8b6c11ef28d0a7",
+              "--job-id",
+              "f3441f2c-739f-4924-8337-bc0b1263483d"
+            ]
+          },
+          {
+            "pid": 23592,
+            "ppid": 23480,
+            "nombre": "SkyClawApp_productivo_4fc5c67b.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+              "--vfs-worker",
+              "--manifest",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\f3441f2c-739f-4924-8337-bc0b1263483d.json",
+              "--descriptor",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+              "--job-object",
+              "Local\\SkyClawVfs-a8dd7380bd07a9e93d8b6c11ef28d0a7",
+              "--job-id",
+              "f3441f2c-739f-4924-8337-bc0b1263483d"
+            ]
+          },
+          {
+            "pid": 24836,
+            "ppid": 3332,
+            "nombre": "SkyClawSynthesisShim.exe",
+            "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\00-tofu-commit\\SkyClawSynthesisShim.exe",
+            "cmdline": [
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\00-tofu-commit\\SkyClawSynthesisShim.exe",
+              "run-patcher",
+              "--DataFolderPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+              "--ExtraDataFolder",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\TofuPatcher",
+              "--FormIDRangeMode",
+              "Auto",
+              "--GameRelease",
+              "SkyrimSE",
+              "--ModKey",
+              "Synthesis.esp",
+              "--LoadOrderFilePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+              "--LoadOrderIncludesCreationClub",
+              "--OutputPath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+              "--PatcherName",
+              "TofuPatcher",
+              "--SourcePath",
+              "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Seed Mod\\Synthesis.esp",
+              "--SplitIfMaxMastersExceeded"
+            ]
+          }
+        ],
+        "conexiones_externas": [],
+        "error": null
+      },
+      "post": {
+        "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+        "modlist": "93299338b91daa950acc729d0a225d783cb2a23242506115ded7227e3f82fccb",
+        "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+        "output": {
+          "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+        },
+        "overwrite": {},
+        "shims": []
+      }
+    }
+  ],
+  "monitor": {
+    "procesos": [
+      {
+        "pid": 3332,
+        "ppid": 23592,
+        "nombre": "Synthesis.Bethesda.CLI.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+          "run-pipeline",
+          "--OutputDirectory",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output",
+          "--PipelineSettingsPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-4lyzttp5.json",
+          "--ProfileIdentifier",
+          "SynthesisRig",
+          "--DataFolderPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+          "--LoadOrderFilePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-plugins-66vkn7z2.txt",
+          "--BlockBuildingWithinMo2",
+          "--Shortcircuit"
+        ]
+      },
+      {
+        "pid": 6868,
+        "ppid": 24836,
+        "nombre": "TofuPatcher.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\35b8cc74c21a78a5bc10202911473b1c\\salida\\TofuPatcher.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\35b8cc74c21a78a5bc10202911473b1c\\salida\\TofuPatcher.exe",
+          "run-patcher",
+          "--DataFolderPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+          "--ExtraDataFolder",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\TofuPatcher",
+          "--FormIDRangeMode",
+          "Auto",
+          "--GameRelease",
+          "SkyrimSE",
+          "--ModKey",
+          "Synthesis.esp",
+          "--LoadOrderFilePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+          "--LoadOrderIncludesCreationClub",
+          "--OutputPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+          "--PatcherName",
+          "TofuPatcher",
+          "--SourcePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Seed Mod\\Synthesis.esp",
+          "--SplitIfMaxMastersExceeded"
+        ]
+      },
+      {
+        "pid": 11772,
+        "ppid": 21092,
+        "nombre": "WaterDoesDamagePatcher.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\ea7c1fcbd6871e3b9815c585c9f1e330\\salida\\WaterDoesDamagePatcher.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\ea7c1fcbd6871e3b9815c585c9f1e330\\salida\\WaterDoesDamagePatcher.exe",
+          "run-patcher",
+          "--DataFolderPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+          "--ExtraDataFolder",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\WaterDoesDamage",
+          "--FormIDRangeMode",
+          "Auto",
+          "--GameRelease",
+          "SkyrimSE",
+          "--ModKey",
+          "Synthesis.esp",
+          "--LoadOrderFilePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+          "--LoadOrderIncludesCreationClub",
+          "--OutputPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+          "--PatcherName",
+          "WaterDoesDamage",
+          "--SourcePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+          "--SplitIfMaxMastersExceeded"
+        ]
+      },
+      {
+        "pid": 18340,
+        "ppid": 18984,
+        "nombre": "ModOrganizer.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe"
+        ]
+      },
+      {
+        "pid": 21092,
+        "ppid": 3332,
+        "nombre": "SkyClawSynthesisShim.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\01-wdd-tag\\SkyClawSynthesisShim.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\01-wdd-tag\\SkyClawSynthesisShim.exe",
+          "run-patcher",
+          "--DataFolderPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+          "--ExtraDataFolder",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\WaterDoesDamage",
+          "--FormIDRangeMode",
+          "Auto",
+          "--GameRelease",
+          "SkyrimSE",
+          "--ModKey",
+          "Synthesis.esp",
+          "--LoadOrderFilePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+          "--LoadOrderIncludesCreationClub",
+          "--OutputPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+          "--PatcherName",
+          "WaterDoesDamage",
+          "--SourcePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+          "--SplitIfMaxMastersExceeded"
+        ]
+      },
+      {
+        "pid": 23480,
+        "ppid": 18340,
+        "nombre": "SkyClawApp_productivo_4fc5c67b.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+          "--vfs-worker",
+          "--manifest",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\f3441f2c-739f-4924-8337-bc0b1263483d.json",
+          "--descriptor",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+          "--job-object",
+          "Local\\SkyClawVfs-a8dd7380bd07a9e93d8b6c11ef28d0a7",
+          "--job-id",
+          "f3441f2c-739f-4924-8337-bc0b1263483d"
+        ]
+      },
+      {
+        "pid": 23592,
+        "ppid": 23480,
+        "nombre": "SkyClawApp_productivo_4fc5c67b.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_productivo_4fc5c67b.exe",
+          "--vfs-worker",
+          "--manifest",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\f3441f2c-739f-4924-8337-bc0b1263483d.json",
+          "--descriptor",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+          "--job-object",
+          "Local\\SkyClawVfs-a8dd7380bd07a9e93d8b6c11ef28d0a7",
+          "--job-id",
+          "f3441f2c-739f-4924-8337-bc0b1263483d"
+        ]
+      },
+      {
+        "pid": 24836,
+        "ppid": 3332,
+        "nombre": "SkyClawSynthesisShim.exe",
+        "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\00-tofu-commit\\SkyClawSynthesisShim.exe",
+        "cmdline": [
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wuy1gweo\\shims\\00-tofu-commit\\SkyClawSynthesisShim.exe",
+          "run-patcher",
+          "--DataFolderPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+          "--ExtraDataFolder",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\TofuPatcher",
+          "--FormIDRangeMode",
+          "Auto",
+          "--GameRelease",
+          "SkyrimSE",
+          "--ModKey",
+          "Synthesis.esp",
+          "--LoadOrderFilePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+          "--LoadOrderIncludesCreationClub",
+          "--OutputPath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+          "--PatcherName",
+          "TofuPatcher",
+          "--SourcePath",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-ywi_v87c\\Synthesis\\rig-synthesis\\Workspace\\Seed Mod\\Synthesis.esp",
+          "--SplitIfMaxMastersExceeded"
+        ]
+      }
+    ],
+    "conexiones_externas": [],
+    "error": null
+  },
+  "post": {
+    "plugins": "6d8e47ee83672c8c9d3bfc32bd21e93c3993df7b65dbc9df71fa0bb57f82d05d",
+    "modlist": "93299338b91daa950acc729d0a225d783cb2a23242506115ded7227e3f82fccb",
+    "settings": "a113c8b2a149789d241b8c9861943bb748c914f2a407f9b819a25d29ecc9bd13",
+    "output": {
+      "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+    },
+    "overwrite": {},
+    "shims": []
+  },
+  "aprobaciones": [],
+  "ctx_stop": "ok",
+  "fin": "2026-12-06T17:21:38-0300"
+}
