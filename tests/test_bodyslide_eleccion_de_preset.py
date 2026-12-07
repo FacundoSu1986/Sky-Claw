@@ -33,6 +33,7 @@ from sky_claw.local.tools.bodyslide_catalogo import construir_catalogo
 from sky_claw.local.tools.bodyslide_service import BodySlidePipelineService
 from sky_claw.local.tools.bodyslide_sugerencia import (
     PRESET_SIN_MORFOS,
+    PRESETS_SIN_MORFOS,
     ModDeCuerpo,
     OrigenDeLaSugerencia,
     PresetsNoLegiblesError,
@@ -235,6 +236,8 @@ def test_la_deteccion_es_por_las_rutas_verificadas() -> None:
 
 _VERIFICADOS = ("Curvas", PRESET_SIN_MORFOS, "Delgada")
 _CON_OBODY = frozenset({ModDeCuerpo.OBODY_NG})
+_HIMBO_EN_CERO = "HIMBO Zero for OBody"
+_VERIFICADOS_HIMBO = (_HIMBO_EN_CERO, "Delgada")
 
 #: (guardado, seleccionado, mods de cuerpo, verificados) -> (preset marcado, origen). Congelada por igualdad.
 _TABLA = {
@@ -247,7 +250,17 @@ _TABLA = {
     (None, "No verificado", frozenset(), _VERIFICADOS): (None, OrigenDeLaSugerencia.NINGUNO),
     (None, None, frozenset(), _VERIFICADOS): (None, OrigenDeLaSugerencia.NINGUNO),
     (None, None, _CON_OBODY, ()): (None, OrigenDeLaSugerencia.NINGUNO),
+    # D-K con HIMBO: su preset en cero también cuenta, sin mirar el nombre del grupo.
+    (None, "Delgada", _CON_OBODY, _VERIFICADOS_HIMBO): (_HIMBO_EN_CERO, OrigenDeLaSugerencia.MOD_DE_CUERPO),
+    ("Delgada", None, _CON_OBODY, _VERIFICADOS_HIMBO): ("Delgada", OrigenDeLaSugerencia.GUARDADO),
+    (None, "Delgada", frozenset(), _VERIFICADOS_HIMBO): ("Delgada", OrigenDeLaSugerencia.ULTIMO_DE_BODYSLIDE),
 }
+
+
+def test_los_presets_en_cero_reconocidos_estan_congelados() -> None:
+    # El nombre de HIMBO sale de la guía de OBody NG (NO_VERIFICADO acá: Nexus bloqueado). Reconocer el
+    # nombre no prueba que los morfos estén en cero: por eso es solo una sugerencia que el operador confirma.
+    assert PRESETS_SIN_MORFOS == (PRESET_SIN_MORFOS, _HIMBO_EN_CERO)
 
 
 @pytest.mark.parametrize(("entrada", "esperado"), list(_TABLA.items()))
