@@ -580,7 +580,9 @@ CENSO_DE_LECTORES = {
     # BodySlide 2d-2c-2b: ``published_shadowed`` (después de publicar; desde 3b-1, veto de sombra).
     # BodySlide 3b-1/3b-2a: el catálogo del perfil (``_indexar_catalogo``: la copia fija antes del
     # spawn y el re-indexado TOCTOU después). Las dos alimentan a ``indexar_ganadores``.
-    "sky_claw/local/tools/bodyslide_service.py": 2,
+    # BodySlide 4b1 (D-K): ``_leer_mods_de_cuerpo`` indexa ``SKSE/Plugins`` para la sugerencia de
+    # preset, también vía ``indexar_ganadores``; ante un perfil ambiguo no hay sugerencia.
+    "sky_claw/local/tools/bodyslide_service.py": 3,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
     "sky_claw/local/validators/etapas_previas_lods.py": 1,
 }
