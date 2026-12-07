@@ -539,9 +539,29 @@ async def _reconciliar_move_aside(
       servicio recreó tras el move-aside (R0 brokered 1), no salida nueva: se
       descarta (``rmdir``, que falla si tiene algo) y se restaura como el caso
       ausente. Un enlace nunca cuenta como vacío propio.
+    - **Varios backups del MISMO destino** → no se elige ninguno: se preservan todos y
+      no se toca el destino. ``DirectoryRollback`` aparta lo que encuentre, incluida la
+      carpeta recreada vacía, así que el más nuevo puede no tener nada y el más viejo
+      puede ser anterior a un commit intermedio (rig H3, PR #1123). Desde el disco no
+      hay forma de saber cuál es el último estado bueno.
     """
-    for backup in await asyncio.to_thread(_listar_backups_move_aside, destinos):
-        destino = backup.with_name(SUFIJO_MOVE_ASIDE.sub("", backup.name))
+    backups = await asyncio.to_thread(_listar_backups_move_aside, destinos)
+    por_destino: dict[pathlib.Path, list[pathlib.Path]] = {}
+    for backup in backups:
+        por_destino.setdefault(backup.with_name(SUFIJO_MOVE_ASIDE.sub("", backup.name)), []).append(backup)
+    for destino, grupo in por_destino.items():
+        if len(grupo) > 1:
+            logger.warning(
+                "Hay %d backups de rollback huérfanos para '%s' (%s): no se restaura ninguno "
+                "porque desde el disco no se sabe cuál es el último estado bueno. Se preservan "
+                "todos y el destino queda como está. Resolución manual.",
+                len(grupo),
+                destino,
+                ", ".join(b.name for b in grupo),
+            )
+            acc.preservados.extend(grupo)
+            continue
+        backup = grupo[0]
         # ``path_present`` y no ``exists``: si el destino es un enlace ROTO,
         # ``exists()`` da False y caeríamos al ``rename`` de abajo, que **reemplaza**
         # el enlace en silencio — destruyendo algo del usuario que este
