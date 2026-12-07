@@ -338,6 +338,8 @@ async def test_el_merge_on_save_conserva_lo_que_el_otro_camino_guardo(
         ("install_dir", "D:/Otro/Tools"),
         ("first_run", False),
         ("external_work_root", "E:/Sky-Claw Work"),
+        # PR 4a (BodySlide D-H): mapa {grupo: preset}; el default es un mapa vacío.
+        ("bodyslide_presets", {"CBBE": "Zeroed Sliders"}),
     ],
 )
 async def test_un_config_vivo_no_pisa_campos_frescos_que_vienen_de_defaults(

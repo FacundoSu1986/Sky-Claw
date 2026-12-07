@@ -45,7 +45,7 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from sky_claw.local.tools.bodyslide_catalogo import Catalogo
     from sky_claw.local.tools.bodyslide_copia import CopiaFija
@@ -622,6 +622,9 @@ class BodySlidePipelineService:
         snapshot_manager: gestor de snapshots; sin él, falla cerrada.
         publicacion: destino de la publicación (2d-2c-2b). Solo se usa con la barrera
             ``_CONTENCION_BODYSLIDE_VERIFICADA`` alta; con la barrera alta y sin destino, falla cerrada.
+        presets: lector BLOQUEANTE de los presets que eligió el operador, ``{grupo: preset}`` (PR 4a,
+            D-H/D-I). Se llama en cada corrida, en un hilo, para ver lo que otra superficie haya
+            guardado. Solo se usa con la barrera alta; sin lector, falla cerrada.
     """
 
     def __init__(
@@ -631,11 +634,13 @@ class BodySlidePipelineService:
         lock_manager: Any | None,
         snapshot_manager: Any | None,
         publicacion: DestinoDePublicacion | None = None,
+        presets: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
         self._runner = runner
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._publicacion = publicacion
+        self._presets = presets
 
     async def ejecutar(self, *, group: str, preset: str | None, build_morphs: bool) -> ResultadoDelServicio:
         """Corre BodySlide para ``group`` bajo el lock ``bodyslide-meshes``.
@@ -680,13 +685,16 @@ class BodySlidePipelineService:
                     EstadoBodySlide.PROTECTION_MISSING,
                     "BodySlide con la barrera alta publica al mod de salida; falta el destino de publicación.",
                 )
+            resuelto = await self._resolver_preset(group, preset)
+            if isinstance(resuelto, ResultadoDelServicio):
+                return resuelto
             return await self._publicar(
                 runner,
                 self._publicacion,
                 lock_manager=lock_manager,
                 snapshot_manager=snapshot_manager,
                 group=group,
-                preset=preset,
+                preset=resuelto,
                 build_morphs=build_morphs,
             )
 
@@ -768,6 +776,33 @@ class BodySlidePipelineService:
             return _fallo(EstadoBodySlide.EXECUTION_ERROR, sanitize_for_prompt(str(exc)))
 
         return ResultadoDelServicio(estado=_estado_del_resultado(result), payload=_dict_de_resultado(result))
+
+    async def _resolver_preset(self, group: str, preset: str | None) -> str | ResultadoDelServicio:
+        """PR 4a (D-I): el preset de la corrida es el que eligió el operador para el grupo.
+
+        Propiedad: *el preset efectivo es conocido solo si TODAS las superficies lo resuelven en el
+        mismo lugar*: acá, antes de tomar el lock y sin mutar nada. Sin lector, con un lector que falla
+        o sin elección guardada, BodySlide no se lanza (``PRECONDITION_FAILED``). Solo corre con la
+        barrera alta: el camino legacy no cambia en 4a (brief §3, «Alcance de D-I»).
+        """
+        from sky_claw.local.tools.bodyslide_presets import resolver_preset
+
+        if self._presets is None:
+            return _fallo(
+                EstadoBodySlide.PRECONDITION_FAILED,
+                "BodySlide no se lanzó: no hay de dónde leer el preset que eligió el operador.",
+            )
+        try:
+            guardados = await asyncio.to_thread(self._presets)
+        except (OSError, ValueError) as exc:
+            return _fallo(
+                EstadoBodySlide.PRECONDITION_FAILED,
+                sanitize_for_prompt(f"BodySlide no se lanzó: no se pudo leer el preset que eligió el operador: {exc}"),
+            )
+        resuelto = resolver_preset(guardados, group, preset)
+        if resuelto.preset is None:
+            return _fallo(EstadoBodySlide.PRECONDITION_FAILED, sanitize_for_prompt(resuelto.motivo))
+        return resuelto.preset
 
     async def _publicar(
         self,

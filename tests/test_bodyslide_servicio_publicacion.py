@@ -56,6 +56,16 @@ MOD_DEL_CATALOGO = "BodySlide"
 _CATALOGO = "CalienteTools/BodySlide"
 
 
+def preset_base(grupo: str) -> str:
+    """Preset que el escenario declara para ``grupo`` y que el operador «eligió» (PR 4a, D-H)."""
+    return f"Base {grupo}"
+
+
+def _elegidos(**por_grupo: str) -> Callable[[], dict[str, str]]:
+    """Lector de presets guardados que el servicio recibe inyectado (PR 4a, D-I)."""
+    return lambda: dict(por_grupo)
+
+
 def _sha(datos: bytes) -> str:
     return hashlib.sha256(datos).hexdigest()
 
@@ -132,6 +142,14 @@ class Instancia:
         # PR 3b-2a: la carpeta de ShapeData que el set declara viaja en la copia fija.
         (raiz / "ShapeData" / grupo).mkdir(parents=True, exist_ok=True)
         (raiz / "ShapeData" / grupo / "Body.nif").write_bytes(b"forma base")
+        # PR 4a (D-I): sin preset elegido no se construye. Cada grupo declara su preset base, en un
+        # archivo propio para que ``_declarar_presets`` (``Presets.xml``) no lo pise.
+        (raiz / "SliderPresets").mkdir(parents=True, exist_ok=True)
+        (raiz / "SliderPresets" / f"Base-{grupo}.xml").write_text(
+            f'<SliderPresets><Preset name="{preset_base(grupo)}" set="{grupo}-0"><Group name="{grupo}"/></Preset>'
+            "</SliderPresets>",
+            encoding="utf-8",
+        )
 
     def osp(self, grupo: str) -> pathlib.Path:
         return self.mods / MOD_DEL_CATALOGO / _CATALOGO / "SliderSets" / f"{grupo}.osp"
@@ -216,7 +234,11 @@ async def _ejecutar(
     runner: Any, lock_manager: Any, snapshot_manager: Any, destino: DestinoDePublicacion | None, group: str = "CBBE"
 ) -> ResultadoDelServicio:
     servicio = BodySlidePipelineService(
-        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=destino
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=destino,
+        presets=_elegidos(**{group: preset_base(group)}),
     )
     return await servicio.ejecutar(group=group, preset=None, build_morphs=True)
 
@@ -356,8 +378,9 @@ async def test_el_runner_recibe_el_manifiesto_certificado_por_la_copia(
     assert manifiesto.nif_requeridos == 1
     assert manifiesto.nif_rutas == frozenset({MALLA})
     assert manifiesto.procedencia
-    # Sin preset no hay nada que verificar: el runner no recibe la certificación.
-    assert kwargs["preset_verified"] is False
+    # PR 4a (D-I): el preset elegido para el grupo llega certificado por la misma copia.
+    assert kwargs["preset"] == preset_base("CBBE")
+    assert kwargs["preset_verified"] is True
 
 
 def _declarar_presets(instancia: Instancia, xml: str, archivo: str = "Presets.xml") -> None:
@@ -370,7 +393,11 @@ async def _ejecutar_con_preset(
     runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, preset: str
 ) -> ResultadoDelServicio:
     servicio = BodySlidePipelineService(
-        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=instancia.destino()
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino(),
+        presets=_elegidos(CBBE=preset),
     )
     return await servicio.ejecutar(group="CBBE", preset=preset, build_morphs=True)
 
@@ -688,7 +715,13 @@ async def test_bodyslide_recibe_la_copia_fija_como_project_path(
     proyecto = observado["project_path"]
     assert isinstance(proyecto, pathlib.Path)
     assert proyecto.parent.parent == raiz_de_staging(instancia.mods)
-    assert observado["contenido"] == ["ShapeData/CBBE/Body.nif", "SliderGroups/CBBE.xml", "SliderSets/CBBE.osp"]
+    # PR 4a: el preset elegido viaja en la copia, que es donde se verifica (D-C).
+    assert observado["contenido"] == [
+        "ShapeData/CBBE/Body.nif",
+        "SliderGroups/CBBE.xml",
+        "SliderPresets/Base-CBBE.xml",
+        "SliderSets/CBBE.osp",
+    ]
     # La copia se descarta con el staging.
     assert instancia.corridas_en_staging() == []
 
@@ -1573,7 +1606,11 @@ async def _ejecutar_con_morfos(
     runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, build_morphs: bool
 ) -> ResultadoDelServicio:
     servicio = BodySlidePipelineService(
-        runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager, publicacion=instancia.destino()
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino(),
+        presets=_elegidos(CBBE=preset_base("CBBE")),
     )
     return await servicio.ejecutar(group="CBBE", preset=None, build_morphs=build_morphs)
 
@@ -1742,3 +1779,171 @@ async def test_el_servicio_entrega_el_detalle_del_conflicto_sin_otra_pasada_que_
     assert len(json.dumps(mensaje)) - 2 <= bodyslide_service._MAXIMO_DETALLE_DE_CONFLICTO
     serializado = json.dumps({"estado_contrato": resultado.estado.value, **resultado.payload})
     assert len(serializado) <= MAX_TOOL_RESULT_CHARS - 1000
+
+
+# ---------------------------------------------------------------------------
+# PR 4a (D-H, D-I): el preset lo elige el operador y se resuelve en el servicio
+# ---------------------------------------------------------------------------
+#
+# Brief ``docs/design/specs/2026-12-06-bodyslide-pr4-brief.md`` §3 y §4. Propiedad: *el preset
+# efectivo es conocido solo si TODAS las superficies lo resuelven en el mismo lugar*. Por eso cada caso
+# corre sobre las dos superficies: la llamada directa al servicio y la función que usa la tool del
+# agente (``run_bodyslide_batch``). El camino legacy (barrera baja) no cambia.
+
+
+async def _por_el_servicio(
+    runner: Any,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    instancia: Instancia,
+    preset: str | None,
+    presets: Callable[[], dict[str, str]] | None,
+) -> str:
+    servicio = BodySlidePipelineService(
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino(),
+        presets=presets,
+    )
+    return (await servicio.ejecutar(group="CBBE", preset=preset, build_morphs=True)).estado.value
+
+
+async def _por_la_tool_del_agente(
+    runner: Any,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    instancia: Instancia,
+    preset: str | None,
+    presets: Callable[[], dict[str, str]] | None,
+) -> str:
+    import json
+
+    from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
+
+    respuesta = await run_bodyslide_batch(
+        runner,
+        "CBBE",
+        "meshes",
+        preset,
+        True,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino(),
+        presets=presets,
+    )
+    return str(json.loads(respuesta)["estado_contrato"])
+
+
+_SUPERFICIES = pytest.mark.parametrize(
+    "superficie", [_por_el_servicio, _por_la_tool_del_agente], ids=["servicio", "tool-del-agente"]
+)
+
+
+def _falla_al_leer() -> dict[str, str]:
+    raise OSError("config.toml bloqueado por otro proceso")
+
+
+@_SUPERFICIES
+@pytest.mark.usefixtures("barrera_alta")
+@pytest.mark.parametrize(
+    ("preset", "presets"),
+    [
+        (None, _elegidos()),
+        (None, _elegidos(UNP="Base UNP")),
+        ("Base CBBE", _elegidos()),
+        ("Otro", _elegidos(CBBE="Base CBBE")),
+        (None, None),
+        (None, _falla_al_leer),
+    ],
+    ids=[
+        "sin-preset-ni-eleccion",
+        "solo-otro-grupo-elegido",
+        "explicito-sin-eleccion",
+        "explicito-distinto-del-elegido",
+        "sin-lector",
+        "lector-que-falla",
+    ],
+)
+async def test_sin_eleccion_del_operador_no_se_lanza(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    superficie: Any,
+    preset: str | None,
+    presets: Callable[[], dict[str, str]] | None,
+) -> None:
+    # Arrange
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path)
+    # Act
+    estado = await superficie(runner, lock_manager, snapshot_manager, instancia, preset, presets)
+    # Assert: precondición fallida, sin spawn, sin staging y el mod intacto.
+    assert estado == EstadoBodySlide.PRECONDITION_FAILED.value
+    runner.run_batch.assert_not_awaited()
+    assert instancia.corridas_en_staging() == []
+    assert instancia.foto_del_mod() == antes
+
+
+@_SUPERFICIES
+@pytest.mark.usefixtures("barrera_alta")
+@pytest.mark.parametrize("preset", [None, "Base CBBE"], ids=["omitido", "explicito-igual"])
+async def test_el_preset_elegido_llega_a_p_certificado(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    superficie: Any,
+    preset: str | None,
+) -> None:
+    # Arrange
+    runner = _runner(tmp_path)
+    # Act
+    estado = await superficie(
+        runner, lock_manager, snapshot_manager, instancia, preset, _elegidos(CBBE="Base CBBE", UNP="Base UNP")
+    )
+    # Assert
+    assert estado == EstadoBodySlide.PUBLISHED.value
+    kwargs = runner.run_batch.await_args.kwargs
+    assert kwargs["preset"] == "Base CBBE"
+    assert kwargs["preset_verified"] is True
+
+
+async def test_con_la_barrera_baja_el_camino_legacy_no_consulta_los_presets(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """4a no cambia el camino legacy: ``preset=None`` sigue lanzando sin ``-p`` y sin leer la config."""
+    # Arrange
+    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
+    lector = MagicMock(side_effect=AssertionError("el camino legacy no lee los presets"))
+    runner = _runner(tmp_path)
+    servicio = BodySlidePipelineService(
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino(),
+        presets=lector,
+    )
+    # Act
+    resultado = await servicio.ejecutar(group="CBBE", preset=None, build_morphs=True)
+    # Assert
+    assert resultado.estado is EstadoBodySlide.SUCCESS
+    assert runner.run_batch.await_args.kwargs["preset"] is None
+    lector.assert_not_called()
+
+
+def test_la_resolucion_del_preset_vive_solo_en_el_servicio() -> None:
+    """Censo por igualdad de quién llama a ``resolver_preset``: un segundo resolvedor rompe el ancla."""
+    import ast
+
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    llamadores: set[str] = set()
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
+            if isinstance(nodo, ast.Call):
+                func = nodo.func
+                nombre = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+                if nombre == "resolver_preset":
+                    llamadores.add(archivo.relative_to(raiz).as_posix())
+    assert llamadores == {"sky_claw/local/tools/bodyslide_service.py"}
