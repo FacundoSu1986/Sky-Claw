@@ -1496,7 +1496,9 @@ def _bodyslide_eleccion_panel() -> None:
                 eleccion = ui.radio(vista["opciones"], value=vista["marcado"])
                 grupo = vista["grupo"]
                 with ui.element("div").style("display:flex; gap:8px; flex-wrap:wrap;"):
-                    guardar = ui.element("button").classes("sc-btn").style("padding:8px 10px; font-size:11px;")
+                    guardar = (
+                        ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:8px 10px; font-size:11px;")
+                    )
                     with guardar:
                         ui.html("Guardar elección")
                     guardar.on(
