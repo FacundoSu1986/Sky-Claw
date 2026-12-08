@@ -1,0 +1,2 @@
+2026-12-08 07:46:57,119 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:46:57,119 INFO    sky_claw.app.db.locks: DistributedLockManager closed
