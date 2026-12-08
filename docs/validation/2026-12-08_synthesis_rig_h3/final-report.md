@@ -46,7 +46,7 @@ Base `6479b188ab31f3f31979b6df1fda0c1af78bd05d`, que incluye `36d5edcb` (`git me
 ## Intentos descartados (no cuentan para los oráculos)
 
 - `cases/p0-inventario-intento1.json` y `extracts/journal-p0-intento1.json`: el primer P0 usó una columna inexistente del journal (`entry_id`); se corrigió el driver y se repitió. Se conserva el intento crudo.
-- `cases/h3-driver-final.json`: intento previo de H3-kill que terminó antes de lanzar por cuarentena del broker (lock huérfano). Se conserva; el H3-kill válido es `cases/h3-kill.json`.
+- `cases/h3-driver-final.json`: intento previo de H3-kill que terminó antes de lanzar por cuarentena del broker (lock huérfano). Se conserva; el H3-kill válido es `cases/h3-kill.json`. *(Corregido en la revisión: el archivo registra que el supervisor de la GUI no publicó su dispatcher y `RuntimeError: el gestor no creó el trabajo`, no una cuarentena. Que la cuarentena fuera la causa de fondo es **no verificado**.)*
 - No se sobrescribió evidencia válida; las anotaciones van en este informe.
 
 ## Cierre
@@ -57,7 +57,7 @@ Base `6479b188ab31f3f31979b6df1fda0c1af78bd05d`, que incluye `36d5edcb` (`git me
 
 ## Intervención de operador
 
-> **Nota de revisión (2026-12-08):** el párrafo siguiente no coincide con la evidencia del paquete. `logs/quarantine-verificacion.json` registra la liberación de un lock del **PID 2184** a las **07:36:58**, después de H3-kill. La liberación del PID 1208 anterior al kill no figura en ningún archivo, porque el script pisa sus logs. Ver README, «Anotación posterior», puntos 2 y 4–6. `environment.json` repite el mismo texto y queda corregido por esta nota.
+> **Nota de revisión (2026-12-08):** el párrafo siguiente no coincide con la evidencia del paquete. `logs/quarantine-verificacion.json` registra la liberación de un lock del **PID 2184** a las **07:36:58**, después de H3-kill. La liberación del PID 1208 anterior al kill no figura en ningún archivo, porque el script pisa sus logs. Ver README, «Anotación posterior», puntos 2 y 4–8. Además, el script **no** inspeccionó los PID de los workers de los 8 manifiestos, solo listó sus nombres: que no hubiera workers vivos lo afirma el operador y el script no lo verificó. `environment.json` repite el mismo texto y queda corregido por esta nota.
 
 Antes de H3-kill, el broker VFS quedó en cuarentena por un lock de instancia huérfano de intentos previos. Se verificó con `driver/operator_release_quarantine.py` que el lock pid 1208 estaba muerto, que no había procesos SkyClaw/dotnet/CLI del rig y que los 8 manifiestos históricos no tenían workers vivos. Recién entonces se liberó la cuarentena por la API del producto y se cerró el broker. Evidencia: `logs/quarantine-verificacion.json`, `logs/quarantine-release.log`. Esto **no** lo hizo el driver de medición.
 
