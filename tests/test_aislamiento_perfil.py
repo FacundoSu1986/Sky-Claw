@@ -553,6 +553,86 @@ def test_toda_llamada_al_keyring_sobrevive_a_un_backend_que_falla() -> None:
     assert sin_proteger == [], f"llamadas sin captura de KeyringError/Exception: {sin_proteger}"
 
 
+#: Funciones que ESCRIBEN secretos al keyring desde una superficie de usuario (asistente, Ajustes, frontend web), con su
+#: receta. Bajo el perfil aislado el keyring falla a propósito y no hay backend de archivo que lo reemplace: «guardado» =
+#: consulta ``perfil_aislado()`` ANTES de su primera escritura y avisa con ``mensaje_de_claves_con_perfil_aislado`` (rig
+#: 2026-12-07, P5: el asistente terminaba en un error genérico); «primitiva» = solo la llaman escritores guardados.
+#: Una función nueva que escriba al keyring rompe la igualdad hasta que se decide su receta.
+ESCRITORES_DE_SECRETOS_EN_SUPERFICIES = {
+    ("sky_claw/app/comms/frontend_bridge.py", "_handle_update_config"): "guardado",
+    ("sky_claw/app/comms/frontend_bridge.py", "_set_keyring"): "primitiva",
+    ("sky_claw/app/gui/setup_wizard.py", "_validate_and_save"): "guardado",
+    ("sky_claw/app/gui/sky_claw_gui.py", "save_settings"): "guardado",
+}
+#: Escriben al keyring pero NO son superficies de usuario: ``Config.save`` es fail-closed (conserva el plaintext del TOML
+#: si el keyring falla; ancla ``tests/test_config_secretos_sin_keyring.py``) y ``LocalConfig`` es el formato legado,
+#: best-effort y sin pantalla propia.
+MODULOS_QUE_ESCRIBEN_SECRETOS_FUERA_DE_SUPERFICIES = {"sky_claw/config.py", "sky_claw/local/local_config.py"}
+_ESCRITURAS_AL_KEYRING = {"set_password", "_set_keyring"}
+
+
+def _llamadas_por_funcion(arbol: ast.Module) -> dict[str, list[ast.Call]]:
+    """Cada ``Call`` asignado a su función MÁS INTERNA (una función anidada no le presta sus llamadas a la de afuera)."""
+    por_funcion: dict[str, list[ast.Call]] = {}
+
+    def visitar(nodo: ast.AST, funcion: str | None) -> None:
+        for hijo in ast.iter_child_nodes(nodo):
+            if isinstance(hijo, ast.FunctionDef | ast.AsyncFunctionDef):
+                visitar(hijo, hijo.name)
+                continue
+            if isinstance(hijo, ast.Call) and funcion is not None:
+                por_funcion.setdefault(funcion, []).append(hijo)
+            visitar(hijo, funcion)
+
+    visitar(arbol, None)
+    return por_funcion
+
+
+def _escritores_de_secretos() -> dict[tuple[str, str], list[ast.Call]]:
+    escritores: dict[tuple[str, str], list[ast.Call]] = {}
+    for ruta, arbol in _arboles("sky_claw", "scripts"):
+        for funcion, llamadas in _llamadas_por_funcion(arbol).items():
+            escrituras = [llamada for llamada in llamadas if _nombre(llamada.func) in _ESCRITURAS_AL_KEYRING]
+            if escrituras:
+                escritores[(ruta, funcion)] = escrituras
+    return escritores
+
+
+def test_el_censo_de_escritores_de_secretos_esta_congelado() -> None:
+    escritores = _escritores_de_secretos()
+    fuera = {clave for clave in escritores if clave[0] in MODULOS_QUE_ESCRIBEN_SECRETOS_FUERA_DE_SUPERFICIES}
+
+    assert {ruta for ruta, _funcion in fuera} == MODULOS_QUE_ESCRIBEN_SECRETOS_FUERA_DE_SUPERFICIES
+    assert set(escritores) - fuera == set(ESCRITORES_DE_SECRETOS_EN_SUPERFICIES)
+
+
+def test_cada_superficie_que_escribe_secretos_avisa_del_perfil_aislado_antes_de_escribir() -> None:
+    """Propiedad: *ninguna superficie intenta el keyring bajo el perfil aislado; todas remiten al config.toml*."""
+    escritores = _escritores_de_secretos()
+    sin_guardar = []
+    for (ruta, funcion), receta in ESCRITORES_DE_SECRETOS_EN_SUPERFICIES.items():
+        if receta != "guardado":
+            continue
+        llamadas = _llamadas_por_funcion(ast.parse((RAIZ / ruta).read_text(encoding="utf-8")))[funcion]
+        primera_escritura = min(llamada.lineno for llamada in escritores[(ruta, funcion)])
+        guardas = [llamada.lineno for llamada in llamadas if _nombre(llamada.func) == "perfil_aislado"]
+        avisa = any(_nombre(llamada.func) == "mensaje_de_claves_con_perfil_aislado" for llamada in llamadas)
+        if not (guardas and min(guardas) < primera_escritura and avisa):
+            sin_guardar.append(f"{ruta}::{funcion}")
+
+    assert sin_guardar == []
+
+
+def test_la_primitiva_de_escritura_solo_la_llaman_escritores_guardados() -> None:
+    escritores = _escritores_de_secretos()
+    primitivas = {
+        funcion for (_ruta, funcion), receta in ESCRITORES_DE_SECRETOS_EN_SUPERFICIES.items() if receta == "primitiva"
+    }
+    for (ruta, funcion), escrituras in escritores.items():
+        if any(_nombre(llamada.func) in primitivas for llamada in escrituras):
+            assert ESCRITORES_DE_SECRETOS_EN_SUPERFICIES.get((ruta, funcion)) == "guardado", f"{ruta}::{funcion}"
+
+
 #: Módulos que leen el REGISTRO de Windows, con su receta. Los «guardado» respetan el interruptor (se prueban abajo); el
 #: «exento» queda a propósito, con su razón: este censo obliga a decidirlo para un lector nuevo.
 LECTORES_DEL_REGISTRO = {

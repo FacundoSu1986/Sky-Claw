@@ -1,12 +1,14 @@
-"""BodySlide PR 4b2a — la superficie GUI de BodySlide en el dispatcher (D-L del brief PR 4).
+"""BodySlide PR 4b2a/4b2b — la superficie GUI de BodySlide en el dispatcher (D-L del brief PR 4).
 
 Brief: ``docs/design/specs/2026-12-06-bodyslide-pr4-brief.md`` §3 (D-I, D-J, D-J2, D-K, D-L).
 
-Las tres tools trabajan sobre el MISMO ``CableadoDeBodySlide`` que usa el agente LLM: lo publica el
+Las cuatro tools trabajan sobre el MISMO ``CableadoDeBodySlide`` que usa el agente LLM: lo publica el
 ``AsyncToolRegistry`` y ``AppContext`` se lo entrega al supervisor. Ninguna resuelve el ejecutable, el
 destino ni los presets por su cuenta. Las dos que tocan el servicio lo construyen con los mismos
 argumentos que la tool del agente (``tests/test_bodyslide_superficie_gui.py`` lo verifica por AST).
 
+- ``listar_grupos_bodyslide`` — solo lectura, sin gate (PR 4b2b): los grupos del catálogo que el runner
+  acepta, para que la vista ofrezca una lista en vez de un campo de texto.
 - ``leer_eleccion_bodyslide`` — solo lectura, sin gate: la lista verificada del grupo (D-J), el preset
   guardado y la sugerencia (D-J2, D-K). Nunca escribe ni elige.
 - ``guardar_preset_bodyslide`` — sin gate HITL: al dispatcher solo llega la GUI (``ritual_runner``) y la
@@ -14,7 +16,10 @@ argumentos que la tool del agente (``tests/test_bodyslide_superficie_gui.py`` lo
   ``save_bodyslide_preset`` del agente, que relee el disco y cambia solo la entrada del grupo.
 - ``run_bodyslide`` — destructiva, en ``DESTRUCTIVE_TOOL_PATTERNS``: corre
   ``BodySlidePipelineService.ejecutar``, el mismo dueño del lock, el journal, el destino y la
-  certificación que usa el agente.
+  certificación que usa el agente. El preset es OBLIGATORIO (PR 4b2b, review Codex #1122): el cartel de
+  aprobación nombra el preset exacto y la corrida usa ese valor, así que guardar otro mientras se espera
+  la aprobación no cambia lo que se construye (con la barrera alta, el servicio rechaza un preset distinto
+  del guardado sin spawn).
 
 El grupo, el preset y ``build_morphs`` salen del payload; el perfil, la instancia MO2 y el ejecutable no:
 son los de la sesión.
@@ -71,6 +76,35 @@ async def _servicio(cableado: CableadoDeBodySlide, *, lock_manager: Any, snapsho
         publicacion=publicacion,
         presets=cableado.presets,
     )
+
+
+class ListarGruposBodySlideStrategy:
+    """Los grupos que la vista ofrece: los del catálogo del perfil que el runner acepta. Solo lectura."""
+
+    name = "listar_grupos_bodyslide"
+
+    def __init__(self, *, cableado: CableadoDeBodySlide | None, lock_manager: Any, snapshot_manager: Any) -> None:
+        self._cableado = cableado
+        self._lock_manager = lock_manager
+        self._snapshot_manager = snapshot_manager
+
+    async def execute(self, payload_dict: dict[str, Any]) -> dict[str, Any]:
+        motivo = _exigir_claves(payload_dict, obligatorias=set(), opcionales=set())
+        if motivo is not None:
+            return _fallo(motivo)
+        if self._cableado is None:
+            return _fallo(MOTIVO_SIN_CABLEADO)
+        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
+
+        servicio = await _servicio(
+            self._cableado, lock_manager=self._lock_manager, snapshot_manager=self._snapshot_manager
+        )
+        try:
+            grupos = await servicio.grupos_disponibles()
+        except PresetsNoLegiblesError as exc:
+            # Sin catálogo legible no se ofrece una lista inventada: la vista muestra el motivo.
+            return _fallo(f"No se pudo leer la lista de grupos de BodySlide: {exc}")
+        return {"success": True, "message": "", "grupos": list(grupos)}
 
 
 class LeerEleccionBodySlideStrategy:
@@ -160,36 +194,31 @@ class RunBodySlideStrategy:
         self._snapshot_manager = snapshot_manager
 
     def validate_for_approval(self, payload_dict: dict[str, Any]) -> None:
-        """El gate rechaza antes de preguntar un payload que la corrida no honraría."""
+        """El gate rechaza antes de preguntar lo que la corrida no honraría (review Qodo #1122: sin cableado)."""
         motivo = self._motivo_de_rechazo(payload_dict)
+        if motivo is None and self._cableado is None:
+            motivo = MOTIVO_SIN_CABLEADO
         if motivo is not None:
             raise ValueError(motivo)
 
     def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
-        """El cartel nombra el preset que la corrida va a usar de verdad (review CodeRabbit #1122)."""
-        from sky_claw.local.tools import bodyslide_service
-
-        preset = payload_dict.get("preset")
-        if isinstance(preset, str) and preset:
-            preset_texto = f"el preset {preset!r}"
-        # La barrera se lee en cada aprobación, igual que la lee ``ejecutar`` en cada corrida.
-        elif bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA:
-            preset_texto = "el preset que el operador guardó para el grupo"
-        else:
-            # Camino legacy: sin ``-p``, BodySlide construye con el último preset que eligió en su ventana.
-            preset_texto = "el último preset elegido en BodySlide (SelectedPreset de BodySlide.xml)"
-        return f"Construir las mallas de BodySlide del grupo {payload_dict.get('group')!r} con {preset_texto}."
+        """El cartel nombra el preset exacto que la corrida va a usar: el del payload, que es obligatorio."""
+        return (
+            f"Construir las mallas de BodySlide del grupo {payload_dict.get('group')!r} "
+            f"con el preset {payload_dict.get('preset')!r}."
+        )
 
     @staticmethod
     def _motivo_de_rechazo(payload_dict: dict[str, Any]) -> str | None:
-        motivo = _exigir_claves(payload_dict, obligatorias={"group"}, opcionales={"preset", "build_morphs"})
+        motivo = _exigir_claves(payload_dict, obligatorias={"group", "preset"}, opcionales={"build_morphs"})
         if motivo is not None:
             return motivo
         if _grupo_del_payload(payload_dict) is None:
             return "Falta 'group'."
         preset = payload_dict.get("preset")
-        if preset is not None and not isinstance(preset, str):
-            return "'preset' tiene que ser texto."
+        if not isinstance(preset, str) or not preset.strip():
+            # Review Codex #1122: sin preset, lo que se construye no es lo que el operador aprobó.
+            return "Falta 'preset': la corrida usa el preset que el operador eligió y aprobó."
         if not isinstance(payload_dict.get("build_morphs", True), bool):
             return "'build_morphs' tiene que ser verdadero o falso."
         return None
@@ -205,7 +234,7 @@ class RunBodySlideStrategy:
         )
         resultado = await servicio.ejecutar(
             group=payload_dict["group"],
-            preset=payload_dict.get("preset") or None,
+            preset=payload_dict["preset"],
             build_morphs=payload_dict.get("build_morphs", True),
         )
         # PR 3c (D-F): el veredicto del contrato viaja primero y aparte de ``success``/``message``, igual
@@ -227,5 +256,6 @@ __all__ = [
     "MOTIVO_SIN_CABLEADO",
     "GuardarPresetBodySlideStrategy",
     "LeerEleccionBodySlideStrategy",
+    "ListarGruposBodySlideStrategy",
     "RunBodySlideStrategy",
 ]

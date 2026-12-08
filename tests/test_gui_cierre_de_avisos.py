@@ -45,6 +45,8 @@ _FAMILIA_DE_CIERRE: dict[tuple[str, str], str] = {
     ("views/forge_dashboard.py", "_ritual_loot_result_panel:x"): "Cerrar resumen de LOOT",
     ("views/forge_dashboard.py", "_ritual_preflight_panel:x"): "Cerrar semáforo de preflight",
     ("views/forge_dashboard.py", "_parallax_diagnostico_panel:x"): "Cerrar informe de parallax",
+    # BodySlide PR 4b2b: la elección de grupo y preset (misma tarjeta oscura que la de parallax).
+    ("views/forge_dashboard.py", "_bodyslide_eleccion_panel:x"): "Cerrar la elección de BodySlide",
 }
 
 #: Fondos sobre los que se dibuja la ×: el tramo CLARO del gradiente del aviso (el peor caso para
@@ -400,6 +402,10 @@ _SLOTS: dict[str, tuple[Any, Any]] = {
             {"por_pestana": {"t": {"mod": "M", "resultado": {"success": True}}}},
         ),
         lambda s: rr.diagnostico_parallax_de(s, "t"),
+    ),
+    "_bodyslide_eleccion_panel": (
+        lambda s: rr._escribir_elecciones(s, {"t": {"grupos": ["CBBE"], "grupo": None, "eleccion": None}}),
+        lambda s: rr.eleccion_bodyslide_de(s, "t"),
     ),
 }
 
