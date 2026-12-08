@@ -114,8 +114,9 @@ def test_inventario_cuenta_por_tipo_solo_archivos_regulares(tmp_path: pathlib.Pa
     _cgid(carpeta, f"{CELDA}.SUM.cgid")
     _cgid(carpeta, f"{CELDA}.dgid")
     _cgid(carpeta, f"{CELDA}.fail", b"1\n")
-    _cgid(carpeta, "vacio.cgid", b"")  # una corrida fallida deja placeholders vacíos
-    (carpeta / "carpeta.cgid").mkdir()  # el nombre solo no prueba nada
+    _cgid(carpeta, "Tamrielx0002y0002.cgid", b"")  # una corrida fallida deja placeholders vacíos
+    _cgid(carpeta, "Tamrielx0003y0003.WIN.cgid", b"")  # un estacional vacío tampoco cuenta
+    (carpeta / "Tamrielx0004y0004.cgid").mkdir()  # el nombre solo no prueba nada
     _cgid(carpeta, "otro.txt")
 
     inv = inventariar(carpeta)
@@ -139,6 +140,19 @@ def test_un_enlace_no_cuenta_como_cgid(tmp_path: pathlib.Path) -> None:
     carpeta = tmp_path / "Grass"
     carpeta.mkdir()
     (carpeta / f"{CELDA}.cgid").symlink_to(real)
+    assert inventariar(carpeta).normales == 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="los junctions son de Windows")
+def test_un_junction_con_nombre_de_cgid_no_cuenta_en_el_inventario(tmp_path: pathlib.Path) -> None:
+    """Un junction llamado ``<celda>.cgid`` no es archivo regular y no cuenta en ``inventariar``."""
+    import _winapi
+
+    afuera = tmp_path / "afuera"
+    afuera.mkdir()
+    carpeta = tmp_path / "Grass"
+    carpeta.mkdir()
+    _winapi.CreateJunction(str(afuera), str(carpeta / f"{CELDA}.cgid"))
     assert inventariar(carpeta).normales == 0
 
 
@@ -341,6 +355,36 @@ def test_un_grass_junction_no_es_proveedor(tmp_path: pathlib.Path) -> None:
     _winapi.CreateJunction(str(afuera), str(overwrite / "Grass"))
     assert proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite) == ()
     assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_mod_o_overwrite_enlazado_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    """La guarda anti-enlaces cubre también la carpeta raíz del mod y el ``overwrite``."""
+    modlist_txt, mods, _ = _instancia(tmp_path, "+Enlazado\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera / "Grass")
+    overwrite_enlazado = tmp_path / "overwrite_enlace"
+    try:
+        (mods / "Enlazado").symlink_to(afuera, target_is_directory=True)
+        overwrite_enlazado.symlink_to(afuera, target_is_directory=True)
+    except OSError:
+        pytest.skip("no se pueden crear enlaces en este sistema")
+    assert proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite_enlazado) == ()
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite_enlazado)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="los junctions son de Windows")
+def test_un_mod_o_overwrite_junction_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    """Un junction en ``mods/<mod>`` o en ``overwrite`` no puede colar caché externa al overlay."""
+    import _winapi
+
+    modlist_txt, mods, _ = _instancia(tmp_path, "+Enlazado\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera / "Grass")
+    overwrite_junction = tmp_path / "overwrite_junction"
+    _winapi.CreateJunction(str(afuera), str(mods / "Enlazado"))
+    _winapi.CreateJunction(str(afuera), str(overwrite_junction))
+    assert proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite_junction) == ()
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite_junction)
 
 
 def test_un_mod_deshabilitado_no_aporta_cache(tmp_path: pathlib.Path) -> None:

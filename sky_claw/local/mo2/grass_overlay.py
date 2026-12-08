@@ -208,6 +208,8 @@ def _proveedor(origen: str, mod: str | None, base: pathlib.Path | None) -> Prove
         return None
     grass = base / CARPETA_GRASS
     try:
+        if not _es_carpeta_real(base):
+            return None
         grass = _carpeta_grass_estricta(base)
         if not _es_carpeta_real(grass):
             return None

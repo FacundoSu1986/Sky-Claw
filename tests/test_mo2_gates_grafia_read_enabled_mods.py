@@ -544,11 +544,20 @@ def test_bashed_patch_en_overlay_no_decide_por_grafia(inst: Instancia) -> None:
 
 def test_validador_de_etapas_previas_degrada_a_no_enumerable_ante_ambiguedad(inst: Instancia) -> None:
     """El validador LOD es best-effort: un perfil ambiguo no puede hacerle afirmar la etapa 8."""
-    inst.escribir_modlist("X", "x")
     grass = inst.carpeta("x") / "Grass"
     grass.mkdir(parents=True, exist_ok=True)
-    (grass / "Tamriel.cgid").write_bytes(b"cgid")
+    (grass / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")
 
+    inst.escribir_modlist("x")
+    control = verificar_etapas_previas_de_lods(
+        plugins_txt=None,
+        modlist_txt=inst.modlist,
+        mods_dir=inst.mods,
+        overwrite_dir=None,
+    )
+    assert not any("etapa 8" in faltante for faltante in control.faltantes)
+
+    inst.escribir_modlist("X", "x")
     evidencia = verificar_etapas_previas_de_lods(
         plugins_txt=None,
         modlist_txt=inst.modlist,
