@@ -362,6 +362,10 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # `grass/` de MAYOR a menor prioridad para resolver qué `.cgid` gana cada ruta. Interpreta la prioridad ⇒
         # Family A; es solo lectura.
         "sky_claw/local/mo2/grass_overlay.py",
+        # PR-C grass cache: `grass_preflight` lee el perfil con `read_enabled_mods` y recorre las capas de MAYOR
+        # a menor prioridad para resolver el `po3_SeasonsOfSkyrim.ini` ganador del overlay. Interpreta prioridad ⇒
+        # Family A; es solo lectura.
+        "sky_claw/local/tools/grass_preflight.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
