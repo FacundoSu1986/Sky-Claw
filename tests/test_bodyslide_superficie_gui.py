@@ -113,6 +113,8 @@ def test_toda_construccion_del_servicio_usa_los_mismos_argumentos() -> None:
     # Assert: las dos superficies, y las dos con el juego completo.
     assert set(construcciones) == {
         "sky_claw/app/agent/tools/system_tools.py:run_bodyslide_batch",
+        # El agente lee la elección con la que le pregunta el preset al operador (misma lectura que la GUI).
+        "sky_claw/app/agent/tools/system_tools.py:preguntar_preset_bodyslide",
         "sky_claw/app/orchestrator/tool_strategies/bodyslide.py:_servicio",
     }
     for sitio, argumentos in construcciones.items():
@@ -189,9 +191,11 @@ async def test_run_bodyslide_del_agente_consume_el_cableado_que_publica(tmp_path
     with (
         patch.object(type(reg), "_resolve_bodyslide_runner", lambda _self: runner),
         patch("sky_claw.app.agent.tools.iniciar_run_bodyslide", new=AsyncMock(return_value="{}")) as iniciar,
+        # Con la barrera alta y un preset elegido el gate deja construir (test_bodyslide_agente_pide_preset).
+        patch("sky_claw.local.tools.bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA", True),
     ):
         # Act
-        await reg._iniciar_run_bodyslide(group="CBBE", output_path="x", preset=None, build_morphs=True)
+        await reg._iniciar_run_bodyslide(group="CBBE", output_path="x", preset="Curvas", build_morphs=True)
     # Assert
     args, kwargs = iniciar.call_args
     assert args[1] is runner

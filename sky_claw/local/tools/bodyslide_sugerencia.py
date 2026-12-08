@@ -24,6 +24,7 @@ import pathlib
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import defusedxml.ElementTree as DefusedElementTree
 from defusedxml import DefusedXmlException
@@ -87,6 +88,20 @@ class EleccionDePreset:
     verificados: tuple[str, ...]
     guardado: str | None
     sugerencia: SugerenciaDePreset
+
+
+def eleccion_como_dict(eleccion: EleccionDePreset) -> dict[str, Any]:
+    """La forma en que las dos superficies (GUI y agente LLM) describen la elección de un grupo.
+
+    Una sola función para las dos: si la GUI y el agente armaran el dict por su cuenta, un campo
+    nuevo llegaría a una superficie y no a la otra.
+    """
+    return {
+        "group": eleccion.grupo,
+        "verificados": list(eleccion.verificados),
+        "guardado": eleccion.guardado,
+        "sugerencia": {"preset": eleccion.sugerencia.preset, "origen": eleccion.sugerencia.origen.value},
+    }
 
 
 def detectar_mods_de_cuerpo(ganadores: GanadoresDelPerfil) -> frozenset[ModDeCuerpo]:

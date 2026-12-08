@@ -65,6 +65,15 @@ logger = logging.getLogger("SkyClaw.BodySlideService")
 _CONTENCION_BODYSLIDE_VERIFICADA = False
 
 
+def construccion_con_preset_habilitada() -> bool:
+    """``True`` solo con la barrera alta: el único camino que construye con el preset elegido (``-p`` verificado).
+
+    La única lectura de la barrera para las superficies (GUI y agente LLM): con ella baja, la corrida no
+    puede honrar un preset explícito, así que ninguna superficie ofrece construir; solo guardar la elección.
+    """
+    return bool(_CONTENCION_BODYSLIDE_VERIFICADA)
+
+
 class EstadoBodySlide(enum.StrEnum):
     """Vocabulario CERRADO de estados de una corrida de BodySlide.
 
