@@ -157,22 +157,28 @@ def _build_environment_scanner(ctx: AppContext):
 
     A config-read failure degrades gracefully to a bare (auto-detect-only)
     scanner; the scan must never block GUI startup.
+
+    MO2: the installation the app already controls (``ctx.mo2.install_root``) wins
+    over ``mo2_root`` from the config — the panel must report the same instance the
+    rituals operate on (rig MVP 2026-12-07, P15b).
     """
     from sky_claw.config import Config
     from sky_claw.local.discovery.scanner import EnvironmentScanner
 
+    mo2_controlado = getattr(getattr(ctx, "mo2", None), "install_root", None)
     try:
         cfg = Config(ctx.config_path)
     except Exception:
         logger.exception("Could not load config for environment scan; using auto-detect only")
-        return EnvironmentScanner()
+        return EnvironmentScanner(mo2_path=mo2_controlado)
 
     skyrim_path = (getattr(cfg, "skyrim_path", "") or "").strip() or None
+    mo2_path = mo2_controlado or (getattr(cfg, "mo2_root", "") or "").strip() or None
     # Map scanner tool keys (scanner.py tool_defs) → configured exe keys. Blank
     # config values are dropped by the scanner, so pass them through untouched.
     tool_path_cfg_keys = build_tool_path_cfg_keys()
     tool_paths = {key: getattr(cfg, cfg_key, "") for key, cfg_key in tool_path_cfg_keys.items()}
-    return EnvironmentScanner(skyrim_path=skyrim_path, tool_paths=tool_paths)
+    return EnvironmentScanner(skyrim_path=skyrim_path, tool_paths=tool_paths, mo2_path=mo2_path)
 
 
 # Map EnvironmentScanner snapshot fields → the env vars the supervisor's
