@@ -124,7 +124,7 @@ class LeerEleccionBodySlideStrategy:
             return _fallo(motivo or "Falta 'group'.")
         if self._cableado is None:
             return _fallo(MOTIVO_SIN_CABLEADO)
-        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
+        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError, eleccion_como_dict
 
         servicio = await _servicio(
             self._cableado, lock_manager=self._lock_manager, snapshot_manager=self._snapshot_manager
@@ -134,14 +134,7 @@ class LeerEleccionBodySlideStrategy:
         except PresetsNoLegiblesError as exc:
             # Sin lista verificada no se ofrece una inventada: la vista muestra el motivo.
             return _fallo(f"No se pudo leer la lista de presets del grupo: {exc}", group=grupo)
-        return {
-            "success": True,
-            "message": "",
-            "group": eleccion.grupo,
-            "verificados": list(eleccion.verificados),
-            "guardado": eleccion.guardado,
-            "sugerencia": {"preset": eleccion.sugerencia.preset, "origen": eleccion.sugerencia.origen.value},
-        }
+        return {"success": True, "message": "", **eleccion_como_dict(eleccion)}
 
 
 class GuardarPresetBodySlideStrategy:

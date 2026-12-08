@@ -852,6 +852,113 @@ def destino_de_bodyslide(mo2: Any, perfil: str) -> Any:
     return destino_de_instancia(mods_dir=mo2.mods_dir, data_root=mo2.data_root, perfil=perfil)
 
 
+#: Lo que el agente hace con un preset explícito mientras la barrera está baja (igual que la GUI).
+MOTIVO_CONSTRUCCION_NO_HABILITADA = (
+    "Construir BodySlide desde Sky-Claw con un preset elegido todavía no está habilitado. "
+    "No se construyó nada: guardá la elección del operador con save_bodyslide_preset."
+)
+
+
+async def respuesta_sin_construir_bodyslide(
+    bodyslide_runner: Any,
+    group: str,
+    preset: str | None,
+    *,
+    lock_manager: Any | None = None,
+    snapshot_manager: Any | None = None,
+    destino: Callable[[], Any] | None = None,
+    presets: Callable[[], Mapping[str, str]] | None = None,
+) -> str | None:
+    """El gate de ``run_bodyslide`` del agente, igual que la GUI. ``None`` = se puede construir.
+
+    - Sin preset: no lanza nada y devuelve la elección del grupo para preguntarle al operador.
+    - Con preset y la barrera baja: no construye (la corrida no puede honrarlo); se guarda con
+      ``save_bodyslide_preset``, como el botón «Guardar elección» de la GUI.
+    """
+    from sky_claw.local.tools.bodyslide_service import construccion_con_preset_habilitada
+
+    if not (isinstance(preset, str) and preset.strip()):
+        # 2d-2c-2c: el destino lee la identidad de la máquina; fuera del event loop.
+        publicacion = None if destino is None else await asyncio.to_thread(destino)
+        return await preguntar_preset_bodyslide(
+            bodyslide_runner,
+            group,
+            lock_manager=lock_manager,
+            snapshot_manager=snapshot_manager,
+            publicacion=publicacion,
+            presets=presets,
+        )
+    if not construccion_con_preset_habilitada():
+        return json.dumps(
+            {"success": False, "message": MOTIVO_CONSTRUCCION_NO_HABILITADA, "group": group, "preset": preset},
+            ensure_ascii=False,
+        )
+    return None
+
+
+async def preguntar_preset_bodyslide(
+    bodyslide_runner: Any,
+    group: str,
+    *,
+    lock_manager: Any | None = None,
+    snapshot_manager: Any | None = None,
+    publicacion: Any | None = None,
+    presets: Callable[[], Mapping[str, str]] | None = None,
+) -> str:
+    """``run_bodyslide`` sin preset: no lanza nada y devuelve lo necesario para preguntarle al operador.
+
+    Misma lectura que la vista de elección de la GUI (``eleccion_de_preset`` del servicio, con la forma de
+    ``eleccion_como_dict``): la lista verificada del grupo, lo guardado y la sugerencia. El preset es una
+    decisión del operador; el agente pregunta, nunca elige.
+    """
+    from sky_claw.local.tools.bodyslide_service import (
+        BodySlidePipelineService,
+        construccion_con_preset_habilitada,
+    )
+    from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError, eleccion_como_dict
+
+    servicio = BodySlidePipelineService(
+        runner=bodyslide_runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=publicacion,
+        presets=presets,
+    )
+    try:
+        eleccion = await servicio.eleccion_de_preset(group)
+    except PresetsNoLegiblesError as exc:
+        # Sin lista verificada no se ofrece una inventada.
+        motivo = f"No se pudo leer la lista de presets del grupo {group!r}: {exc}. No se lanzó nada."
+        return json.dumps({"success": False, "message": motivo, "group": group}, ensure_ascii=False)
+    habilitada = construccion_con_preset_habilitada()
+    if not eleccion.verificados:
+        mensaje = (
+            f"No hay presets verificados para el grupo {group!r}: revisá que el mod del preset esté activo "
+            "en el perfil. No se lanzó nada."
+        )
+    else:
+        siguiente = (
+            "Después llamá a run_bodyslide con ese preset."
+            if habilitada
+            else "Construir con un preset elegido todavía no está habilitado: guardá su respuesta con "
+            "save_bodyslide_preset."
+        )
+        mensaje = (
+            f"Falta el preset: preguntale al operador con qué preset construir el grupo {group!r}, "
+            f"mostrándole los presets verificados (y la sugerencia, si hay). No elijas vos. {siguiente}"
+        )
+    return json.dumps(
+        {
+            "success": False,
+            "message": mensaje,
+            "necesita_preset": True,
+            "construccion_habilitada": habilitada,
+            **eleccion_como_dict(eleccion),
+        },
+        ensure_ascii=False,
+    )
+
+
 async def run_bodyslide_batch(
     bodyslide_runner: Any,
     group: str = "CBBE",
