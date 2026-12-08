@@ -534,16 +534,24 @@ def save_settings(
     """
     import keyring
 
+    from sky_claw.aislamiento import mensaje_de_claves_con_perfil_aislado, perfil_aislado
     from sky_claw.app.gui.setup_wizard import validate_credentials
 
     provider = (payload.get("llm_provider") or "").strip()
     api_key = (payload.get("llm_api_key") or "").strip()
     telegram_token = (payload.get("telegram_bot_token") or "").strip()
     telegram_chatid = (payload.get("telegram_chat_id") or "").strip()
+    nexus_key = (payload.get("nexus_api_key") or "").strip()
+    search_key = (payload.get("search_api_key") or "").strip()
 
     error = validate_credentials(provider, api_key, telegram_token, telegram_chatid, require_api_key=False)
     if error is not None:
         return error
+
+    # Perfil aislado: el keyring falla a propósito. Con una clave tipeada no se guarda NADA (ni el TOML) y se dice a
+    # dónde va la clave; sin claves, lo que no es secreto se sigue guardando (rig 2026-12-07, P5).
+    if perfil_aislado() and any((api_key, nexus_key, search_key, telegram_token)):
+        return mensaje_de_claves_con_perfil_aislado("Ajustes", config_path)
 
     # Preferencias de aprobación: ausente = no cambiar; presente = sólo
     # "true"/"false". Se validan TODAS antes de tocar keyring o TOML.
@@ -585,8 +593,8 @@ def save_settings(
     secrets_map = {
         "llm_api_key": api_key,
         f"{provider}_api_key": api_key,
-        "nexus_api_key": (payload.get("nexus_api_key") or "").strip(),
-        "search_api_key": (payload.get("search_api_key") or "").strip(),
+        "nexus_api_key": nexus_key,
+        "search_api_key": search_key,
         "telegram_bot_token": telegram_token,
     }
     try:
