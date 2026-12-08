@@ -79,6 +79,7 @@ __all__ = [
     "cargar_runtime_clone_record",
     "evaluar_etiqueta_mic_archivo",
     "evaluar_herencia_mic_clone_parent",
+    "evaluar_herencia_mic_hijos_directos",
     "leer_runtime_clone_record",
     "registrar_runtime_clone_record",
     "validar_clone_id",
@@ -98,6 +99,8 @@ _LABEL_SECURITY_INFORMATION = 0x00000010
 _ACL_SIZE_INFORMATION = 2
 _SYSTEM_MANDATORY_LABEL_ACE_TYPE = 0x11
 _SYSTEM_MANDATORY_LABEL_NO_WRITE_UP = 0x00000001
+#: Alias público: ``security.file_permissions`` exige NO_WRITE_UP en etiquetas explícitas.
+SYSTEM_MANDATORY_LABEL_NO_WRITE_UP = _SYSTEM_MANDATORY_LABEL_NO_WRITE_UP
 _SYSTEM_MANDATORY_LABEL_NO_READ_UP = 0x00000002
 _SYSTEM_MANDATORY_LABEL_NO_EXECUTE_UP = 0x00000004
 _SYSTEM_MANDATORY_LABEL_VALID_MASK = (
@@ -187,6 +190,9 @@ class MicEvaluationResult:
     effective_rid: int | None
     validated_on_windows: bool
     detail: str
+    #: Máscara de política de la ACE evaluada (NW/NR/NX) cuando hay una etiqueta explícita
+    #: única; ``None`` si no la hay o la evidencia es ambigua.
+    mask: int | None = None
 
     @property
     def is_compatible(self) -> bool:
@@ -621,6 +627,7 @@ def _evaluar_conjunto_aces_mic(
             return MicEvaluationResult(
                 status=MicEvaluationStatus.INCOMPATIBLE_LOW,
                 effective_rid=primera.rid,
+                mask=primera.mask,
                 validated_on_windows=True,
                 detail=(
                     f"aprovisionamiento rechazado antes de copiar: el directorio destino '{objetivo}' posee "
@@ -634,6 +641,7 @@ def _evaluar_conjunto_aces_mic(
         return MicEvaluationResult(
             status=MicEvaluationStatus.INCOMPATIBLE_LOW,
             effective_rid=primera.rid,
+            mask=primera.mask,
             validated_on_windows=True,
             detail=(
                 f"ejecutable '{objetivo}' posee etiqueta MIC incompatible {etiqueta_txt}{flags_txt}: "
@@ -649,6 +657,7 @@ def _evaluar_conjunto_aces_mic(
             return MicEvaluationResult(
                 status=MicEvaluationStatus.INCOMPATIBLE_POLICY,
                 effective_rid=primera.rid,
+                mask=primera.mask,
                 validated_on_windows=True,
                 detail=(
                     f"aprovisionamiento rechazado antes de copiar: el directorio destino '{objetivo}' posee "
@@ -662,6 +671,7 @@ def _evaluar_conjunto_aces_mic(
         return MicEvaluationResult(
             status=MicEvaluationStatus.INCOMPATIBLE_POLICY,
             effective_rid=primera.rid,
+            mask=primera.mask,
             validated_on_windows=True,
             detail=(
                 f"ejecutable '{objetivo}' posee política MIC restrictiva incompatible {etiqueta_txt} "
@@ -675,6 +685,7 @@ def _evaluar_conjunto_aces_mic(
         return MicEvaluationResult(
             status=MicEvaluationStatus.VERIFIED_COMPATIBLE,
             effective_rid=primera.rid,
+            mask=primera.mask,
             validated_on_windows=True,
             detail=f"herencia MIC compatible en '{objetivo}': {etiqueta_txt} (flags={flags_txt})",
         )
@@ -682,6 +693,7 @@ def _evaluar_conjunto_aces_mic(
     return MicEvaluationResult(
         status=MicEvaluationStatus.VERIFIED_COMPATIBLE,
         effective_rid=primera.rid,
+        mask=primera.mask,
         validated_on_windows=True,
         detail=f"etiqueta MIC compatible en '{objetivo}': {etiqueta_txt}{flags_txt}",
     )
@@ -765,6 +777,44 @@ def evaluar_herencia_mic_clone_parent(clone_parent: pathlib.Path) -> MicEvaluati
         )
 
     return _evaluar_conjunto_aces_mic(heredables_a_archivos_nietos, objetivo=padre, es_directorio_padre=True)
+
+
+def evaluar_herencia_mic_hijos_directos(directorio: pathlib.Path) -> MicEvaluationResult:
+    """Evalúa la etiqueta MIC que heredarían los hijos INMEDIATOS (archivos y carpetas) de *directorio*.
+
+    A diferencia de ``evaluar_herencia_mic_clone_parent`` (que filtra a los nietos de un
+    Clone), acá ``NO_PROPAGATE_INHERIT_ACE`` no excluye: según las reglas de herencia de
+    ACEs, ``NP`` corta la propagación recién después del primer nivel. Toda ACE con
+    ``OBJECT_INHERIT_ACE`` (archivos hijos) o ``CONTAINER_INHERIT_ACE`` (carpetas hijas)
+    alcanza a lo que se cree adentro, haya o no ``IO``.
+    """
+    carpeta = pathlib.Path(directorio)
+    estado, aces, detalle = _leer_aces_etiqueta_mic(carpeta)
+    if estado is _EstadoLecturaMic.NO_WINDOWS:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.NOT_APPLICABLE_NON_WINDOWS,
+            effective_rid=None,
+            validated_on_windows=False,
+            detail=detalle,
+        )
+    if estado is _EstadoLecturaMic.MISSING:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.MISSING, effective_rid=None, validated_on_windows=True, detail=detalle
+        )
+    if estado is _EstadoLecturaMic.INDETERMINATE:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.INDETERMINATE, effective_rid=None, validated_on_windows=True, detail=detalle
+        )
+
+    heredables_a_hijos = [a for a in aces if a.ace_flags & (_OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE)]
+    if not heredables_a_hijos:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM,
+            effective_rid=SECURITY_MANDATORY_MEDIUM_RID,
+            validated_on_windows=True,
+            detail=f"'{carpeta}' no propaga etiquetas MIC a sus hijos inmediatos",
+        )
+    return _evaluar_conjunto_aces_mic(heredables_a_hijos, objetivo=carpeta, es_directorio_padre=True)
 
 
 #: Charset seguro para clone_id: alfanuméricos, guiones, puntos y guiones bajos simples.
