@@ -304,6 +304,10 @@ class Catalogo:
                 carpetas.setdefault(carpeta.lower(), carpeta)
         return tuple(carpetas[clave] for clave in sorted(carpetas))
 
+    def grupos(self) -> tuple[str, ...]:
+        """Los grupos que declara el catálogo, sin repetir y ordenados (PR 4b2b: la lista de la vista)."""
+        return tuple(sorted(self._grupos, key=lambda nombre: (nombre.lower(), nombre)))
+
     def preset_verificado(self, nombre: str, grupo: str) -> bool:
         """``True`` solo si el preset existe UNA vez en el perfil y declara *grupo* (D-C del brief)."""
         candidatos = [p for p in self._presets if p.nombre == nombre]

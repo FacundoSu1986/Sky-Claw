@@ -1672,3 +1672,257 @@ def lineas_del_diagnostico_parallax(resultado: Any) -> list[str]:
     if alcance:
         lineas.append(alcance)
     return lineas
+
+
+# ── BodySlide PR 4b2b: la vista de elección del preset (D-H, D-I, D-J, D-J2, D-K, D-L) ──────────────────────────────
+# La tarjeta de BodySlide no despacha el payload genérico del ritual: abre esta elección. Las lecturas (grupos y elección
+# de un grupo) y el guardado van al dispatcher por el MISMO camino que los rituales; la corrida es ``run_ritual`` con
+# grupo y preset EXPLÍCITOS, así que el cartel de aprobación nombra el preset exacto que se construye (review Codex #1122).
+#
+# Propiedad del mecanismo: *el preset que se construye es el que el operador vio y confirmó*. Solo se confirma un preset
+# de la lista verificada que esta pestaña leyó para ESE grupo; nada se elige por el operador.
+#
+# El estado es por PESTAÑA, igual que el diagnóstico de parallax: una clave, un slot por ``tab_id``.
+STORE_KEY_BODYSLIDE_ELECCION = "bodyslide_eleccion"
+
+#: Nombres de las tools en el dispatcher (``tool_strategies/bodyslide.py``).
+NOMBRE_TOOL_GRUPOS_BODYSLIDE = "listar_grupos_bodyslide"
+NOMBRE_TOOL_ELECCION_BODYSLIDE = "leer_eleccion_bodyslide"
+NOMBRE_TOOL_GUARDAR_PRESET_BODYSLIDE = "guardar_preset_bodyslide"
+
+_ELECCION_POR_PESTANA = "por_pestana"
+
+_NOTA_POR_ORIGEN = {
+    "guardado": "Es el preset que guardaste para este grupo.",
+    "mod_de_cuerpo": "Sugerido porque el perfil tiene OBody NG o AutoBody: confirmalo antes de guardar.",
+    "ultimo_de_bodyslide": "Es el último preset que usaste en BodySlide: confirmalo antes de guardar.",
+}
+
+
+def _elecciones_por_pestana(store: ReactiveStore) -> dict[str, dict[str, Any]]:
+    raw = store.get(STORE_KEY_BODYSLIDE_ELECCION)
+    if not isinstance(raw, dict):
+        return {}
+    por_pestana = raw.get(_ELECCION_POR_PESTANA)
+    return dict(por_pestana) if isinstance(por_pestana, dict) else {}
+
+
+def _escribir_elecciones(store: ReactiveStore, por_pestana: dict[str, dict[str, Any]]) -> None:
+    """ÚNICO punto que escribe ``STORE_KEY_BODYSLIDE_ELECCION``."""
+    store.set(STORE_KEY_BODYSLIDE_ELECCION, {_ELECCION_POR_PESTANA: dict(por_pestana)} if por_pestana else None)
+
+
+def eleccion_bodyslide_de(store: ReactiveStore, tab_id: str | None) -> dict[str, Any] | None:
+    """La elección abierta en la pestaña ``tab_id``, o ``None``."""
+    if tab_id is None:
+        return None
+    entrada = _elecciones_por_pestana(store).get(tab_id)
+    return entrada if isinstance(entrada, dict) else None
+
+
+def limpiar_eleccion_bodyslide(store: ReactiveStore, tab_id: str | None) -> None:
+    """Cierra la elección de ``tab_id`` sin tocar la de otra pestaña."""
+    por_pestana = _elecciones_por_pestana(store)
+    if tab_id is None or tab_id not in por_pestana:
+        return
+    del por_pestana[tab_id]
+    _escribir_elecciones(store, por_pestana)
+
+
+def _guardar_eleccion(store: ReactiveStore, tab_id: str, entrada: dict[str, Any]) -> None:
+    por_pestana = _elecciones_por_pestana(store)
+    por_pestana[tab_id] = entrada
+    _escribir_elecciones(store, por_pestana)
+
+
+def construccion_bodyslide_habilitada() -> bool:
+    """``True`` solo con la barrera de contención alta: el único camino que construye con ``-p`` verificado.
+
+    Con la barrera baja, el runner rechaza un preset explícito antes del spawn (camino legacy, brief PR 4 §3 «Alcance de
+    D-I»): la vista no le pide al operador una aprobación que la corrida no puede honrar, y solo ofrece guardar.
+    """
+    from sky_claw.local.tools import bodyslide_service
+
+    return bool(bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA)
+
+
+def _aviso(store: ReactiveStore, texto: str, tipo: str) -> None:
+    store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": texto, "type": tipo})
+
+
+def _precondiciones_de_lanzamiento(supervisor: Any, store: ReactiveStore, tab_id: str | None) -> bool:
+    if supervisor is None:
+        _aviso(store, "El daemon todavía no está listo. Probá de nuevo en un momento.", "negative")
+        return False
+    if tab_id is None:
+        _aviso(store, "No pude identificar la pestaña: recargá la página y probá de nuevo.", "warning")
+        return False
+    return True
+
+
+async def _despachar_bodyslide(
+    supervisor: Any, store: ReactiveStore, tab_id: str, nombre: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Despacha una tool de BodySlide con el dueño de pestaña armado; devuelve ``success``/``message``. Nunca levanta.
+
+    Mismo trato que todo lanzador de este módulo (P1-7): la identidad de pestaña y el seguimiento de la aprobación
+    pendiente se arman por task. Hoy estas tools no piden aprobación, pero si algún día se las gateara, la aprobación
+    quedaría scoped a ESTA pestaña y el ``finally`` solo limpiaría la propia.
+    """
+    cid_token = _ritual_tab_id.set(tab_id)
+    pending_token = _gui_pending_request_id.set(None)
+    try:
+        # Un click del operador ES intervención humana (mismo contrato que ``run_ritual``).
+        reset_guardrail = getattr(supervisor, "reset_loop_guardrail", None)
+        if callable(reset_guardrail):
+            reset_guardrail()
+        resultado = await supervisor.dispatch_tool(nombre, payload)
+    except Exception as exc:  # noqa: BLE001 — task fire-and-forget: no puede tumbar el loop
+        logger.exception("BodySlide: la tool %s falló", nombre)
+        return {"success": False, "message": f"La operación de BodySlide falló: {type(exc).__name__}"}
+    finally:
+        pending_request_id = _gui_pending_request_id.get()
+        _gui_pending_request_id.reset(pending_token)
+        _ritual_tab_id.reset(cid_token)
+        if pending_request_id is not None:
+            clear_owned_hitl(store, tab_id, request_id=pending_request_id)
+    if not isinstance(resultado, dict):
+        return {"success": False, "message": "BodySlide devolvió una respuesta inválida."}
+    normalizado = normalize_tool_result(resultado)
+    return {**resultado, "success": normalizado["success"], "message": normalizado["message"]}
+
+
+async def run_eleccion_bodyslide(
+    *,
+    supervisor: Any,
+    store: ReactiveStore,
+    tab_id: str | None = None,
+    group: str | None = None,
+) -> None:
+    """Abre la elección (lee los grupos) o, con ``group``, lee la lista verificada y la sugerencia de ese grupo.
+
+    Nunca levanta. Un fallo de lectura queda en el slot de la pestaña con su motivo: la vista lo muestra en vez de
+    ofrecer una lista inventada.
+    """
+    if not _precondiciones_de_lanzamiento(supervisor, store, tab_id) or tab_id is None:
+        return
+    if group is None:
+        respuesta = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_GRUPOS_BODYSLIDE, {})
+        grupos = respuesta.get("grupos")
+        if respuesta["success"] and isinstance(grupos, list) and all(isinstance(g, str) for g in grupos):
+            entrada = {"grupos": list(grupos), "grupo": None, "eleccion": None, "error": None}
+        else:
+            motivo = respuesta["message"] or "No se pudo leer la lista de grupos de BodySlide."
+            entrada = {"grupos": [], "grupo": None, "eleccion": None, "error": motivo}
+        _guardar_eleccion(store, tab_id, entrada)
+        return
+    abierta = eleccion_bodyslide_de(store, tab_id)
+    grupos_vistos = abierta.get("grupos") if abierta else None
+    if not isinstance(grupos_vistos, list) or group not in grupos_vistos:
+        _aviso(store, "Elegí un grupo de la lista.", "warning")
+        return
+    respuesta = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_ELECCION_BODYSLIDE, {"group": group})
+    if eleccion_bodyslide_de(store, tab_id) is None:
+        return  # El operador cerró la elección mientras se leía: no se reabre sola.
+    if respuesta["success"]:
+        entrada = {"grupos": list(grupos_vistos), "grupo": group, "eleccion": respuesta, "error": None}
+    else:
+        motivo = respuesta["message"] or "No se pudo leer la lista de presets del grupo."
+        entrada = {"grupos": list(grupos_vistos), "grupo": group, "eleccion": None, "error": motivo}
+    _guardar_eleccion(store, tab_id, entrada)
+
+
+async def run_construir_bodyslide(
+    group: Any,
+    preset: Any,
+    *,
+    construir: bool,
+    supervisor: Any,
+    store: ReactiveStore,
+    tab_id: str | None = None,
+    auto_approve: bool = False,
+) -> None:
+    """Confirma el preset elegido: lo guarda si cambió (D-H) y, con ``construir``, corre BodySlide con ESE preset.
+
+    Solo acepta un preset de la lista verificada que esta pestaña leyó para ``group``. La corrida es ``run_ritual`` con
+    grupo y preset explícitos: el cartel de aprobación los nombra y la corrida usa esos valores. Si el guardado falla,
+    no se construye. Nunca levanta.
+    """
+    if not _precondiciones_de_lanzamiento(supervisor, store, tab_id) or tab_id is None:
+        return
+    abierta = eleccion_bodyslide_de(store, tab_id)
+    eleccion = abierta.get("eleccion") if abierta else None
+    verificados = eleccion.get("verificados") if isinstance(eleccion, dict) else None
+    if (
+        abierta is None
+        or not isinstance(eleccion, dict)
+        or not isinstance(group, str)
+        or abierta.get("grupo") != group
+        or not isinstance(preset, str)
+        or not isinstance(verificados, list)
+        or preset not in verificados
+    ):
+        _aviso(store, "Elegí un preset de la lista del grupo.", "warning")
+        return
+    if store.get(STORE_KEY_RITUAL_IN_FLIGHT):
+        _aviso(store, "Ya hay un ritual en curso o esperando aprobación. Esperá a que termine.", "warning")
+        return
+    if construir and not construccion_bodyslide_habilitada():
+        _aviso(store, "Construir desde Sky-Claw todavía no está habilitado: podés guardar tu elección.", "warning")
+        return
+    if preset != eleccion.get("guardado"):
+        guardado = await _despachar_bodyslide(
+            supervisor, store, tab_id, NOMBRE_TOOL_GUARDAR_PRESET_BODYSLIDE, {"group": group, "preset": preset}
+        )
+        if not guardado["success"]:
+            _aviso(store, guardado["message"] or "El preset no se guardó.", "negative")
+            return
+    limpiar_eleccion_bodyslide(store, tab_id)
+    if not construir:
+        _aviso(store, f"Guardado: el grupo «{group}» se construye con el preset «{preset}».", "positive")
+        return
+    await run_ritual(
+        "bodyslide",
+        supervisor=supervisor,
+        store=store,
+        auto_approve=auto_approve,
+        tab_id=tab_id,
+        payload={"group": group, "preset": preset},
+    )
+
+
+def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
+    """Lo que dibuja la vista de elección a partir del slot de la pestaña. Puro: sin NiceGUI ni store.
+
+    El preset marcado es la sugerencia del servicio (D-J2, D-K), y solo si está en la lista verificada (D-J).
+    """
+    if not isinstance(entrada, dict):
+        return None
+    grupos = [g for g in entrada.get("grupos") or [] if isinstance(g, str)]
+    grupo = entrada.get("grupo") if isinstance(entrada.get("grupo"), str) else None
+    eleccion = entrada.get("eleccion") if isinstance(entrada.get("eleccion"), dict) else None
+    error = entrada.get("error") if isinstance(entrada.get("error"), str) and entrada.get("error") else None
+    opciones: list[str] = []
+    marcado: str | None = None
+    nota = ""
+    if eleccion is not None:
+        opciones = [p for p in eleccion.get("verificados") or [] if isinstance(p, str)]
+        sugerencia = eleccion.get("sugerencia") if isinstance(eleccion.get("sugerencia"), dict) else {}
+        candidato = sugerencia.get("preset")
+        marcado = candidato if isinstance(candidato, str) and candidato in opciones else None
+        if not opciones:
+            nota = "No hay presets verificados para este grupo: revisá que el mod del preset esté activo en el perfil."
+        elif marcado is None:
+            nota = "Elegí el preset con el que se construye este grupo."
+        else:
+            nota = _NOTA_POR_ORIGEN.get(str(sugerencia.get("origen")), "Sugerencia: confirmala antes de guardar.")
+    return {
+        "grupos": grupos,
+        "grupo": grupo,
+        "opciones": opciones,
+        "marcado": marcado,
+        "nota": nota,
+        "error": error,
+        "puede_confirmar": marcado is not None,
+        "construccion_habilitada": construccion_bodyslide_habilitada(),
+    }
