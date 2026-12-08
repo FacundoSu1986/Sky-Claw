@@ -64,7 +64,8 @@ _TOOLS = [
     "preview_chain",
     "diagnosticar_parallax_perfil",
     "evaluar_parallax_elegibilidad",
-    # PR 4b2a (D-L): BodySlide desde la GUI.
+    # PR 4b2a (D-L): BodySlide desde la GUI. PR 4b2b: la lista de grupos de la vista de elección.
+    "listar_grupos_bodyslide",
     "leer_eleccion_bodyslide",
     "guardar_preset_bodyslide",
     "run_bodyslide",
@@ -94,7 +95,7 @@ def test_modulos_de_la_frontera_no_conocen_supervisor_y_exponen_la_firma_nueva()
     ]
 
 
-def test_builder_registra_exactamente_las_dieciocho_tools() -> None:
+def test_builder_registra_exactamente_las_diecinueve_tools() -> None:
     dispatcher = build_orchestration_dispatcher(crear_dependencias_dispatcher())
     assert dispatcher.registered_tools() == _TOOLS
 

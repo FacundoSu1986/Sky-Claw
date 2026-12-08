@@ -55,8 +55,11 @@ from sky_claw.local.discovery.scanner import EnvironmentScanner
 # ==============================================================================
 
 
-def test_registry_contiene_exactamente_las_siete_herramientas_actuales() -> None:
-    """Congelar por igualdad de conjunto que el registry solo contiene las 7 herramientas actuales."""
+def test_registry_contiene_exactamente_las_ocho_herramientas_actuales() -> None:
+    """Congelar por igualdad de conjunto que el registry solo contiene las 8 herramientas actuales.
+
+    BodySlide entra en PR 4b2b: es el ritual de la grilla que corre ``run_bodyslide`` desde la GUI.
+    """
     herramientas_esperadas = {
         "skse",
         "loot",
@@ -64,10 +67,11 @@ def test_registry_contiene_exactamente_las_siete_herramientas_actuales() -> None
         "pandora",
         "wrye_bash",
         "dyndolod",
+        "bodyslide",
         "community_shaders",
     }
     assert set(EXTERNAL_TOOL_REGISTRY) == herramientas_esperadas
-    assert len(EXTERNAL_TOOL_REGISTRY) == 7
+    assert len(EXTERNAL_TOOL_REGISTRY) == 8
 
 
 # ==============================================================================
@@ -85,7 +89,7 @@ def test_identidad_key_y_spec() -> None:
 def test_iter_external_tool_specs_mantiene_orden_declarativo() -> None:
     """La iteración del registry respeta el orden y devuelve todas las specs."""
     specs = iter_external_tool_specs()
-    assert len(specs) == 7
+    assert len(specs) == 8
     assert [s.key for s in specs] == [
         "skse",
         "loot",
@@ -93,6 +97,7 @@ def test_iter_external_tool_specs_mantiene_orden_declarativo() -> None:
         "pandora",
         "wrye_bash",
         "dyndolod",
+        "bodyslide",
         "community_shaders",
     ]
 
@@ -144,7 +149,7 @@ def test_construccion_con_claves_duplicadas_falla_cerrado() -> None:
 def test_proyeccion_tool_defs_es_identica_a_la_forma_historica() -> None:
     """La proyección build_tool_defs() reproduce con exactitud literal los datos de tool_defs."""
     defs = build_tool_defs()
-    assert len(defs) == 7
+    assert len(defs) == 8
 
     assert defs == (
         (
@@ -190,6 +195,13 @@ def test_proyeccion_tool_defs_es_identica_a_la_forma_historica() -> None:
             False,
         ),
         (
+            "bodyslide",
+            ("BodySlide x64.exe", "BodySlide.exe"),
+            "Construir las mallas de cuerpos y ropa (BodySlide)",
+            "https://www.nexusmods.com/skyrimspecialedition/mods/201",
+            False,
+        ),
+        (
             "community_shaders",
             ("community_shaders.exe",),
             "Renderizado moderno (Community Shaders) - Instalable desde el dashboard",
@@ -225,6 +237,8 @@ def test_derivacion_ritual_tool_map_es_identica_a_la_historica() -> None:
         "dyndolod": "generate_lods",
         "pandora": "generate_animations",
         "xedit": "quick_auto_clean",
+        # PR 4b2b: la tarjeta de BodySlide abre la vista de elección y corre con grupo y preset explícitos.
+        "bodyslide": "run_bodyslide",
     }
     # SKSE y Community Shaders no tienen dispatcher
     assert "skse" not in RITUAL_TOOL_MAP
@@ -280,6 +294,8 @@ def test_derivacion_tool_path_cfg_keys() -> None:
         "xedit": "xedit_exe",
         "pandora": "pandora_exe",
         "wrye_bash": "wrye_bash_exe",
+        # PR 4b2b: el mismo campo que resuelve el runner del cableado de BodySlide.
+        "bodyslide": "bodyslide_exe",
     }
 
 
