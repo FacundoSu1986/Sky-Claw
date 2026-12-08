@@ -562,7 +562,8 @@ def _fail_closed(path: Path, reason: str) -> None:
 
 #: Clasificación de ``MicEvaluationStatus`` (``frozen_runtime.clones``) para un
 #: artefacto owner-only, como strings (la enum es ``StrEnum``) para no importar
-#: ``clones`` al cargar este módulo. Se acepta sin etiqueta, Medium o High; aunque
+#: ``clones`` al cargar este módulo. Se acepta sin etiqueta, Medium o High (estos dos solo
+#: con NO_WRITE_UP, ver ``_ESTADOS_MIC_EXPLICITOS``); aunque
 #: High con NO_READ_UP/NO_EXECUTE_UP sea "incompatible" para ejecutar MO2, para un
 #: secreto es MÁS estricto que Medium, no una fuga. Se rechaza Low (habilita
 #: escrituras de procesos Low del mismo usuario) y todo lo que no se pudo verificar.
@@ -571,6 +572,9 @@ def _fail_closed(path: Path, reason: str) -> None:
 _ESTADOS_MIC_ACEPTADOS: frozenset[str] = frozenset(
     {"UNLABELED_DEFAULT_MEDIUM", "VERIFIED_COMPATIBLE", "INCOMPATIBLE_POLICY"}
 )
+#: Aceptados que vienen de una etiqueta EXPLÍCITA: además exigen NO_WRITE_UP en su máscara.
+#: ``UNLABELED_DEFAULT_MEDIUM`` no la necesita: el Medium implícito ya trae NO_WRITE_UP.
+_ESTADOS_MIC_EXPLICITOS: frozenset[str] = frozenset({"VERIFIED_COMPATIBLE", "INCOMPATIBLE_POLICY"})
 _ESTADOS_MIC_RECHAZADOS: frozenset[str] = frozenset(
     {"INCOMPATIBLE_LOW", "INDETERMINATE", "MISSING", "NOT_APPLICABLE_NON_WINDOWS"}
 )
@@ -608,6 +612,7 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
     """
     try:
         from sky_claw.local.frozen_runtime.clones import (
+            SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
             evaluar_etiqueta_mic_archivo,
             evaluar_herencia_mic_clone_parent,
         )
@@ -621,14 +626,38 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
 
     try:
         es_carpeta = path.is_dir()
-    except OSError:
-        es_carpeta = False
+    except OSError as exc:
+        # Sin saber si es carpeta no se puede evaluar la etiqueta heredable: asumir
+        # archivo la saltearía. Fail-closed, sin destruir.
+        raise EtiquetaIntegridadInseguraError(
+            path,
+            estado="INDETERMINATE",
+            detalle=f"no se pudo determinar si es una carpeta ({exc})",
+        ) from exc
     evaluaciones = [evaluar_etiqueta_mic_archivo(path)]
     if es_carpeta:
         evaluaciones.append(evaluar_herencia_mic_clone_parent(path))
 
     for resultado in evaluaciones:
         estado = str(resultado.status)
+        if estado in _ESTADOS_MIC_EXPLICITOS and not (resultado.mask or 0) & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP:
+            # Con la DACL owner-only, NO_WRITE_UP es lo único que frena a un proceso Low del
+            # mismo usuario. Una etiqueta explícita sin él (o de máscara desconocida) deja el
+            # secreto más expuesto que sin etiqueta, cuyo Medium implícito sí lo trae.
+            logger.error(
+                "SECURITY: %s quedó owner-only pero su etiqueta de integridad no trae NO_WRITE_UP (%s, mask=%s)",
+                path,
+                estado,
+                resultado.mask,
+            )
+            raise EtiquetaIntegridadInseguraError(
+                path,
+                estado=estado,
+                detalle=(
+                    f"etiqueta {estado} sin la política NO_WRITE_UP (mask={resultado.mask}): un proceso de "
+                    "integridad menor del mismo usuario podría escribirlo"
+                ),
+            )
         if estado in _ESTADOS_MIC_ACEPTADOS:
             continue
         raiz = _raiz_del_arbol_low(path, evaluar_etiqueta_mic_archivo) if estado == "INCOMPATIBLE_LOW" else None

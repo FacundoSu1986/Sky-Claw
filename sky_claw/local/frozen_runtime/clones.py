@@ -98,6 +98,8 @@ _LABEL_SECURITY_INFORMATION = 0x00000010
 _ACL_SIZE_INFORMATION = 2
 _SYSTEM_MANDATORY_LABEL_ACE_TYPE = 0x11
 _SYSTEM_MANDATORY_LABEL_NO_WRITE_UP = 0x00000001
+#: Alias público: ``security.file_permissions`` exige NO_WRITE_UP en etiquetas explícitas.
+SYSTEM_MANDATORY_LABEL_NO_WRITE_UP = _SYSTEM_MANDATORY_LABEL_NO_WRITE_UP
 _SYSTEM_MANDATORY_LABEL_NO_READ_UP = 0x00000002
 _SYSTEM_MANDATORY_LABEL_NO_EXECUTE_UP = 0x00000004
 _SYSTEM_MANDATORY_LABEL_VALID_MASK = (
@@ -187,6 +189,9 @@ class MicEvaluationResult:
     effective_rid: int | None
     validated_on_windows: bool
     detail: str
+    #: Máscara de política de la ACE evaluada (NW/NR/NX) cuando hay una etiqueta explícita
+    #: única; ``None`` si no la hay o la evidencia es ambigua.
+    mask: int | None = None
 
     @property
     def is_compatible(self) -> bool:
@@ -621,6 +626,7 @@ def _evaluar_conjunto_aces_mic(
             return MicEvaluationResult(
                 status=MicEvaluationStatus.INCOMPATIBLE_LOW,
                 effective_rid=primera.rid,
+                mask=primera.mask,
                 validated_on_windows=True,
                 detail=(
                     f"aprovisionamiento rechazado antes de copiar: el directorio destino '{objetivo}' posee "
@@ -634,6 +640,7 @@ def _evaluar_conjunto_aces_mic(
         return MicEvaluationResult(
             status=MicEvaluationStatus.INCOMPATIBLE_LOW,
             effective_rid=primera.rid,
+            mask=primera.mask,
             validated_on_windows=True,
             detail=(
                 f"ejecutable '{objetivo}' posee etiqueta MIC incompatible {etiqueta_txt}{flags_txt}: "
@@ -649,6 +656,7 @@ def _evaluar_conjunto_aces_mic(
             return MicEvaluationResult(
                 status=MicEvaluationStatus.INCOMPATIBLE_POLICY,
                 effective_rid=primera.rid,
+                mask=primera.mask,
                 validated_on_windows=True,
                 detail=(
                     f"aprovisionamiento rechazado antes de copiar: el directorio destino '{objetivo}' posee "
@@ -662,6 +670,7 @@ def _evaluar_conjunto_aces_mic(
         return MicEvaluationResult(
             status=MicEvaluationStatus.INCOMPATIBLE_POLICY,
             effective_rid=primera.rid,
+            mask=primera.mask,
             validated_on_windows=True,
             detail=(
                 f"ejecutable '{objetivo}' posee política MIC restrictiva incompatible {etiqueta_txt} "
@@ -675,6 +684,7 @@ def _evaluar_conjunto_aces_mic(
         return MicEvaluationResult(
             status=MicEvaluationStatus.VERIFIED_COMPATIBLE,
             effective_rid=primera.rid,
+            mask=primera.mask,
             validated_on_windows=True,
             detail=f"herencia MIC compatible en '{objetivo}': {etiqueta_txt} (flags={flags_txt})",
         )
@@ -682,6 +692,7 @@ def _evaluar_conjunto_aces_mic(
     return MicEvaluationResult(
         status=MicEvaluationStatus.VERIFIED_COMPATIBLE,
         effective_rid=primera.rid,
+        mask=primera.mask,
         validated_on_windows=True,
         detail=f"etiqueta MIC compatible en '{objetivo}': {etiqueta_txt}{flags_txt}",
     )

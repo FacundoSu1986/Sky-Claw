@@ -655,9 +655,14 @@ def _fake_run_para(salida_de_exito: str, salida_verify: str) -> Callable[..., Ma
     return fake_run
 
 
-def _resultado_mic(estado: MicEvaluationStatus) -> MicEvaluationResult:
+#: ``SYSTEM_MANDATORY_LABEL_NO_WRITE_UP``: la política que impide escribir a un proceso de
+#: integridad menor. Es la que trae toda etiqueta que fija ``icacls /setintegritylevel``.
+_NW = 0x1
+
+
+def _resultado_mic(estado: MicEvaluationStatus, mascara: int | None = _NW) -> MicEvaluationResult:
     return MicEvaluationResult(
-        status=estado, effective_rid=None, validated_on_windows=True, detail=f"simulado {estado}"
+        status=estado, effective_rid=None, validated_on_windows=True, detail=f"simulado {estado}", mask=mascara
     )
 
 
@@ -770,6 +775,76 @@ def test_si_el_lector_mic_no_carga_falla_cerrado_sin_borrar(tmp_path, force_wind
         restrict_to_owner(objetivo)
     assert info.value.estado == "INDETERMINATE"
     assert objetivo.read_bytes() == b"secreto"
+
+
+#: Estados aceptados que provienen de una etiqueta EXPLÍCITA (traen la máscara de la ACE).
+_ESTADOS_CON_ETIQUETA_EXPLICITA = (MicEvaluationStatus.VERIFIED_COMPATIBLE, MicEvaluationStatus.INCOMPATIBLE_POLICY)
+
+
+@pytest.mark.parametrize("lector", ["propia", "heredable"])
+@pytest.mark.parametrize("estado", _ESTADOS_CON_ETIQUETA_EXPLICITA, ids=lambda e: e.value)
+@pytest.mark.parametrize("mascara", [0x0, 0x2, 0x4, 0x6, None], ids=lambda m: f"mask={m}")
+def test_etiqueta_explicita_sin_no_write_up_se_rechaza_sin_borrar(tmp_path, force_windows, lector, estado, mascara):
+    """Una etiqueta explícita sin NO_WRITE_UP deja escribir a un proceso Low del mismo usuario.
+
+    Con la DACL owner-only, el único freno a un proceso Low es NO_WRITE_UP: sin él (High
+    con solo NR/NX, o cualquier nivel con máscara 0) el secreto queda MÁS expuesto que sin
+    etiqueta (Medium implícito ya trae NO_WRITE_UP). Máscara desconocida (``None``) falla
+    cerrado. Vale para la etiqueta propia y para la heredable de una carpeta.
+    """
+    _rig, objetivo, permisos_dueno = _preparar_objetivo(tmp_path, "carpeta")
+    salida = _salida_icacls(str(objetivo), etiqueta=("High", "(OI)(CI)(NR)"), permisos_dueno=permisos_dueno)
+    sin_nw = _resultado_mic(estado, mascara)
+    medium = _resultado_mic(MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM, None)
+    with (
+        patch("getpass.getuser", return_value="testuser"),
+        patch("subprocess.run", side_effect=_fake_run_para("usuario", salida)),
+        patch(
+            "sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo",
+            return_value=sin_nw if lector == "propia" else medium,
+        ),
+        patch(
+            "sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_clone_parent",
+            return_value=sin_nw if lector == "heredable" else medium,
+        ),
+        pytest.raises(EtiquetaIntegridadInseguraError) as info,
+    ):
+        restrict_to_owner(objetivo)
+    assert "NO_WRITE_UP" in info.value.detalle
+    assert (objetivo / "vault_salt.bin").read_bytes() == b"sal"
+
+
+@pytest.mark.parametrize("estado", _ESTADOS_CON_ETIQUETA_EXPLICITA, ids=lambda e: e.value)
+@pytest.mark.parametrize("mascara", [0x1, 0x3, 0x5, 0x7], ids=lambda m: f"mask={m}")
+def test_etiqueta_explicita_con_no_write_up_se_acepta(tmp_path, force_windows, estado, mascara):
+    """Con NO_WRITE_UP la etiqueta explícita es al menos tan estricta como Medium implícito."""
+    _rig, objetivo, permisos_dueno = _preparar_objetivo(tmp_path, "archivo")
+    salida = _salida_icacls(str(objetivo), etiqueta=("High", "(NW)"), permisos_dueno=permisos_dueno)
+    with (
+        patch("getpass.getuser", return_value="testuser"),
+        patch("subprocess.run", side_effect=_fake_run_para("usuario", salida)),
+        patch(
+            "sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo",
+            return_value=_resultado_mic(estado, mascara),
+        ),
+    ):
+        restrict_to_owner(objetivo)
+
+
+def test_si_no_se_sabe_si_es_carpeta_falla_cerrado_sin_borrar(tmp_path):
+    """Sin saber si es carpeta no se puede evaluar la etiqueta heredable: se rechaza, no se asume archivo."""
+    _rig, objetivo, _permisos = _preparar_objetivo(tmp_path, "carpeta")
+    with (
+        patch.object(Path, "is_dir", side_effect=OSError("bloqueado por el antivirus")),
+        patch(
+            "sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo",
+            return_value=_resultado_mic(MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM, None),
+        ),
+        pytest.raises(EtiquetaIntegridadInseguraError) as info,
+    ):
+        fp_mod._exigir_etiqueta_integridad_segura(objetivo)
+    assert info.value.estado == "INDETERMINATE"
+    assert (objetivo / "vault_salt.bin").read_bytes() == b"sal"
 
 
 # ---------------------------------------------------------------------------
