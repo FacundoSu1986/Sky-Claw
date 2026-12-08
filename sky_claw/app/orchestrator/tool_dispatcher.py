@@ -30,6 +30,7 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
 from sky_claw.app.orchestrator.tool_strategies.bodyslide import (
     GuardarPresetBodySlideStrategy,
     LeerEleccionBodySlideStrategy,
+    ListarGruposBodySlideStrategy,
     RunBodySlideStrategy,
 )
 from sky_claw.app.orchestrator.tool_strategies.diagnosticar_perfil_parallax import DiagnosticarPerfilParallaxStrategy
@@ -449,6 +450,17 @@ def build_orchestration_dispatcher(
     # PR 4b2a (D-L): BodySlide desde la GUI, sobre el MISMO cableado que usa el agente LLM. La lectura de la
     # elección y el guardado del preset no llevan gate: al dispatcher solo llega la GUI y el clic del
     # operador en la vista es la confirmación (D-I). La corrida es destructiva → gate innermost.
+    dispatcher.register(
+        ListarGruposBodySlideStrategy(
+            cableado=dependencies.bodyslide_cableado,
+            lock_manager=dependencies.lock_manager,
+            snapshot_manager=dependencies.snapshot_manager,
+        ),
+        middleware=[
+            ErrorWrappingMiddleware("BodySlideGroupListFailed"),
+            DictResultGuardMiddleware("InvalidBodySlideGroupListResult"),
+        ],
+    )
     dispatcher.register(
         LeerEleccionBodySlideStrategy(
             cableado=dependencies.bodyslide_cableado,

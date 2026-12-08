@@ -271,6 +271,10 @@ MODULOS_QUE_IMPORTAN_EL_SERVICIO: set[str] = {
     # ``_CONTENCION_BODYSLIDE_VERIFICADA`` del servicio (una sola barrera para toda la tool).
     # No construye el servicio: el censo de constructores no cambia.
     "sky_claw/local/mo2/brokered_bodyslide.py",
+    # PR 4b2b: la vista de elección de la GUI lee la MISMA barrera para decidir si ofrece
+    # «Guardar y forjar» (con la barrera baja la corrida no puede honrar un preset explícito).
+    # Tampoco construye el servicio: la construcción sigue pasando por el dispatcher.
+    "sky_claw/app/gui/controllers/ritual_runner.py",
 }
 
 
