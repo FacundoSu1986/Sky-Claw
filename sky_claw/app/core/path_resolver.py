@@ -20,6 +20,7 @@ import pathlib
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from sky_claw.aislamiento import perfil_aislado
 from sky_claw.app.core.contracts import PathValidatorProtocol
 from sky_claw.app.security.path_validator import assert_safe_component
 
@@ -408,6 +409,30 @@ def descubrir_metadata_instancia_mo2(
         ini=_canonicalizar(ini_global),
         descargas=_canonicalizar_opcional(metadata.descargas),
     )
+
+
+def ini_de_la_instancia_mo2(install_dir: pathlib.Path | None) -> pathlib.Path | None:
+    """``ModOrganizer.ini`` de la instancia que usa la instalación *install_dir*, o ``None``.
+
+    Elige el mismo archivo que :func:`descubrir_metadata_instancia_mo2`: el INI portable junto al ejecutable y,
+    si no hay, la única instancia global. Se diferencia en dos cosas:
+
+    - **Nunca lanza.** Una instancia ambigua o ilegible se trata como «no sé» y devuelve ``None``. Los
+      consumidores leen claves opcionales del INI (``[customExecutables]``), así que la incertidumbre es ausencia.
+    - **Con el perfil aislado** (``SKYCLAW_ISOLATED``) solo vale el INI portable. La instancia global vive en el
+      ``%LOCALAPPDATA%`` real de la máquina, y el perfil aislado no descubre la máquina real.
+    """
+    if install_dir is None:
+        return None
+    if perfil_aislado():
+        portable = install_dir / "ModOrganizer.ini"
+        return _canonicalizar(portable) if portable.is_file() else None
+    try:
+        metadata = descubrir_metadata_instancia_mo2(install_dir)
+    except RuntimeError as exc:
+        logger.warning("No se pudo elegir el ModOrganizer.ini de la instancia de %s: %s", install_dir, exc)
+        return None
+    return metadata.ini if metadata is not None else None
 
 
 def _canonicalizar_opcional(path: pathlib.Path | None) -> pathlib.Path | None:

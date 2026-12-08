@@ -356,8 +356,12 @@ class EnvironmentScanner:
         *,
         skyrim_path: str | pathlib.Path | None = None,
         tool_paths: dict[str, str] | None = None,
+        mo2_path: str | pathlib.Path | None = None,
     ) -> None:
         self._configured_skyrim_path = pathlib.Path(skyrim_path) if skyrim_path else None
+        # La instalación de MO2 que la app ya usa (controlador de `AppContext` o `mo2_root` de la config). Sin ella,
+        # el panel decía «MO2 No detectado» con la instancia del rig configurada y abierta (rig MVP 2026-12-07, P15b).
+        self._configured_mo2_path = pathlib.Path(mo2_path) if mo2_path else None
         # Drop empty/whitespace entries (Config defaults the keys to "") so a blank
         # value never masks auto-detection.
         self._configured_tool_paths: dict[str, pathlib.Path] = {
@@ -680,6 +684,12 @@ class EnvironmentScanner:
 
     async def _find_mo2(self) -> pathlib.Path | None:
         """Locate Mod Organizer 2."""
+        # La instalación configurada gana, como `skyrim_path` en `_find_skyrim`: es la que opera la app. El
+        # aislamiento apaga el DESCUBRIMIENTO, no la configuración, así que vale también con el perfil aislado.
+        configured = self._configured_mo2_path
+        if configured is not None and (configured / "ModOrganizer.exe").exists():
+            return configured
+
         # Perfil aislado: rutas comunes, AppData y Program Files son la máquina REAL del usuario. Paridad con
         # `AutoDetector.find_mo2`.
         if perfil_aislado():
