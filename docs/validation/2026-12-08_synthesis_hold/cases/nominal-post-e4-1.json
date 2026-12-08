@@ -1,0 +1,392 @@
+{
+  "caso": "nominal",
+  "etiqueta": "post-e4-1",
+  "run_id": "nominal-post-e4-1",
+  "nonce": "d8085a97bbfe",
+  "inicio": "2026-12-08T18:42:06.454-03:00",
+  "host_pid": 3760,
+  "host_ct": 1796766122.7684872,
+  "corte_tipo": null,
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "cache_antes": {
+    "existe": true,
+    "archivos": 2729,
+    "bytes": 467162253
+  },
+  "lease_antes": null,
+  "canario": {
+    "pids": [
+      5396,
+      12244,
+      22556,
+      26768,
+      27272,
+      34632,
+      26548,
+      19632,
+      15624,
+      20228
+    ],
+    "desde": 1796766126.7957714,
+    "hasta": 1796766126.9635522
+  },
+  "desde": 1796766126.9635522,
+  "observador_json": "nominal-post-e4-1-observador.json",
+  "observador_pid": 11208,
+  "inicio_job": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261208-214206-24ef5a",
+    "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+  },
+  "fin_tarea_ts": 1796766174.037995,
+  "estado_job": {
+    "estado": "exitoso",
+    "status": {
+      "success": true,
+      "message": "",
+      "trabajo": {
+        "trabajo_id": "synthesis-20261208-214206-24ef5a",
+        "tipo": "corrida",
+        "estado": "exitoso",
+        "parametros": {
+          "create_snapshot": true
+        },
+        "iniciado_en": 1796766126.9664183,
+        "duracion_segundos": 47.1,
+        "resultado": {
+          "success": true,
+          "message": "",
+          "return_code": 0,
+          "output_esp": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "patchers_executed": [
+            "TofuPatcher",
+            "WaterDoesDamage",
+            "MinimalPatcher",
+            "patch."
+          ],
+          "activacion": {
+            "disponible": true,
+            "mod": "Sky-Claw Synthesis Output",
+            "estado_del_mod": "deshabilitado",
+            "plugins_ausentes": [
+              "Synthesis.esp"
+            ],
+            "plugins_inactivos": [],
+            "grupos_no_contiguos": [],
+            "despues_de_lod": [],
+            "cambios_requeridos": [
+              "Habilitar '+Sky-Claw Synthesis Output' en modlist.txt (hoy: deshabilitado).",
+              "Agregar y activar Synthesis.esp en plugins.txt."
+            ],
+            "aplicado": false
+          },
+          "output_esps": [
+            "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp"
+          ],
+          "output_esps_total": 1,
+          "errors": [],
+          "errors_total": 0
+        }
+      }
+    }
+  },
+  "post_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "post_rollbacks": [],
+  "overwrite": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0
+  },
+  "cache_despues": {
+    "existe": true,
+    "archivos": 6211,
+    "bytes": 906026930
+  },
+  "lease_despues": null,
+  "journal": [
+    {
+      "tx": 30,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:13:51",
+      "committed_at": "2026-12-07 19:14:04",
+      "rolled_back_at": null,
+      "owner_pid": 2572,
+      "entries": [
+        [
+          47,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          48,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 31,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:14:49",
+      "committed_at": "2026-12-07 19:15:00",
+      "rolled_back_at": null,
+      "owner_pid": 4288,
+      "entries": [
+        [
+          49,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          50,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 32,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:15:45",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 12264,
+      "entries": [
+        [
+          51,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 33,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:23:18",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 19:23:18",
+      "owner_pid": 14904,
+      "entries": [
+        [
+          52,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 34,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 10:36:14",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 21:25:17",
+      "owner_pid": 2184,
+      "entries": [
+        [
+          53,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 35,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:29:26",
+      "committed_at": "2026-12-08 21:30:00",
+      "rolled_back_at": null,
+      "owner_pid": 26676,
+      "entries": [
+        [
+          54,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          55,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 36,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:30:32",
+      "committed_at": "2026-12-08 21:30:44",
+      "rolled_back_at": null,
+      "owner_pid": 26676,
+      "entries": [
+        [
+          56,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          57,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 37,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:37:51",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 11188,
+      "entries": [
+        [
+          58,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 38,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:38:40",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 20044,
+      "entries": [
+        [
+          59,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 39,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:39:37",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 13968,
+      "entries": [
+        [
+          60,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 40,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:40:21",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 21:40:27",
+      "owner_pid": 12688,
+      "entries": [
+        [
+          61,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          62,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 41,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:42:40",
+      "committed_at": "2026-12-08 21:42:54",
+      "rolled_back_at": null,
+      "owner_pid": 3760,
+      "entries": [
+        [
+          63,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          64,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    }
+  ],
+  "observador_rc": 0,
+  "hitl_auto": [
+    {
+      "category": "download",
+      "reason": "Descargar los paquetes NuGet del patcher TofuPatcher?",
+      "ts": 1796766127.1064272
+    },
+    {
+      "category": "download",
+      "reason": "Descargar los paquetes NuGet del patcher WaterDoesDamage?",
+      "ts": 1796766132.993674
+    },
+    {
+      "category": "download",
+      "reason": "Descargar los paquetes NuGet del patcher SkyClawSynthesisShim?",
+      "ts": 1796766149.6153288
+    }
+  ],
+  "fin": "2026-12-08T18:43:23.987-03:00"
+}

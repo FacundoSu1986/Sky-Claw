@@ -1,0 +1,21 @@
+{
+  "c1": {
+    "head": "4fd7d48ea44ea24a91072211f68a2077591e7aa1",
+    "sky_claw_limpio": true
+  },
+  "exe": {
+    "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "sha256": "44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c"
+  },
+  "sky_claw_file": "E:\\Skyclaw_Main_Sync\\.claude\\worktrees\\modest-jepsen-8dd873\\sky_claw\\__init__.py",
+  "bridge": {
+    "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+    "descriptor_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+    "instance_id": "mo2-71c5f0019c6bfccb",
+    "protocol_version": 1,
+    "worker_executable": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "worker_prefix": [
+      "--vfs-worker"
+    ]
+  }
+}
