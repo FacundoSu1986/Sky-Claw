@@ -465,3 +465,37 @@ class TestGuardiaQueSeRearma:
 
         with pytest.raises(LOOTNotFoundError, match="instancia inconsistente"):
             await guardia.sort()
+
+    async def test_un_rearme_colgado_tiene_techo_y_no_cuelga_el_sort(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Review Codex #1132: el rearme lee disco (INI de MO2, rutas). Un volumen lento o desconectado no puede colgar
+        el sort ni el cierre: hilo *daemon* de ``run_off_loop`` con el techo de los detectores, nunca
+        ``asyncio.to_thread`` (cuyos hilos ``asyncio.run`` joinea sin timeout al cerrar)."""
+        import asyncio
+        import inspect
+        import threading
+
+        from sky_claw import config
+
+        monkeypatch.setattr(config, "SEARCH_TIMEOUT_SECONDS", 0.2)
+        liberar = threading.Event()
+
+        def _colgado(_perfil: str) -> object:
+            liberar.wait(10)
+            raise AssertionError("el rearme no debió esperar al disco colgado")
+
+        guardia = VfsRequiredLootRunner("F8 guard: faltan rutas", reconstruir=_colgado, perfil="Rig")
+        try:
+            with pytest.raises(LOOTNotFoundError, match="superó"):
+                await asyncio.wait_for(guardia.sort(), timeout=5)
+        finally:
+            liberar.set()
+
+        import textwrap
+
+        arbol = ast.parse(textwrap.dedent(inspect.getsource(VfsRequiredLootRunner._rearmar)))
+        llamados = {
+            n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", None)
+            for n in ast.walk(arbol)
+            if isinstance(n, ast.Call)
+        }
+        assert "run_off_loop" in llamados and "to_thread" not in llamados

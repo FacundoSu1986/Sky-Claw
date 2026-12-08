@@ -445,9 +445,19 @@ class VfsRequiredLootRunner:
     async def _rearmar(self) -> BrokeredLootRunner:
         if self._reconstruir is None or self._perfil is None:
             raise LOOTNotFoundError(self._message)
+        # Lee disco (INI de MO2, rutas). Hilo *daemon* con el techo de los detectores, como las lecturas de la instancia
+        # en el arranque: un volumen lento o desconectado no puede colgar el sort ni el cierre (los hilos de
+        # ``asyncio.to_thread`` los joinea ``asyncio.run`` sin timeout). Review Codex #1132.
+        from sky_claw import config
+        from sky_claw.local.auto_detect import run_off_loop
+
+        reconstruir, perfil, techo = self._reconstruir, self._perfil, config.SEARCH_TIMEOUT_SECONDS
         try:
-            # Lee disco (INI de MO2, rutas): fuera del loop, como `mutation_targets` en `BrokeredLootRunner.sort`.
-            runner = await asyncio.to_thread(self._reconstruir, self._perfil)
+            runner = await asyncio.wait_for(run_off_loop(lambda: reconstruir(perfil)), timeout=techo)
+        except TimeoutError as exc:
+            raise LOOTNotFoundError(
+                f"{self._message} Rearmar el runner de LOOT superó {techo}s (¿disco lento o desconectado?)."
+            ) from exc
         except Exception as exc:
             raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
         if isinstance(runner, VfsRequiredLootRunner):
