@@ -28,6 +28,7 @@ import enum
 import os
 import pathlib
 import re
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -170,6 +171,34 @@ class ProveedorGrass:
     origen: str  # "mod" | "overwrite"
     mod: str | None
     carpeta: pathlib.Path
+    #: ``False`` si no se pudo mirar (permisos, I/O): puede tapar a los de menos prioridad, así que
+    #: quien recorra el overlay tiene que cortar ahí (fail-closed), no saltearlo.
+    legible: bool = True
+
+
+def _es_carpeta_real(ruta: pathlib.Path) -> bool:
+    """¿``ruta`` es una carpeta de verdad? Sin seguir enlaces ni junctions (review #1125).
+
+    «No existe» es ``False``; cualquier otro ``OSError`` se propaga: «no lo pude mirar».
+    """
+    try:
+        info = ruta.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_reparse_tag", 0)
+
+
+def _proveedor(origen: str, mod: str | None, base: pathlib.Path | None) -> ProveedorGrass | None:
+    """El proveedor de ``base`` (carpeta del mod o ``overwrite``), ilegible si no se pudo mirar."""
+    if base is None:
+        return None
+    grass = carpeta_grass(base)
+    try:
+        if not _es_carpeta_real(grass):
+            return None
+    except OSError:
+        return ProveedorGrass(origen=origen, mod=mod, carpeta=grass, legible=False)
+    return ProveedorGrass(origen=origen, mod=mod, carpeta=grass)
 
 
 def proveedores_de_grass(
@@ -180,7 +209,8 @@ def proveedores_de_grass(
 ) -> tuple[ProveedorGrass, ...]:
     """Proveedores de ``grass/`` en prioridad creciente: mods habilitados y el ``overwrite`` al final.
 
-    Solo aparecen los que tienen una carpeta ``grass/`` (con cualquier grafía).
+    Aparecen los que tienen una carpeta ``grass/`` real (cualquier grafía; un enlace no cuenta) y,
+    marcados ``legible=False``, los que no se pudieron mirar: nunca se descartan en silencio.
     """
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 
@@ -194,16 +224,16 @@ def proveedores_de_grass(
             try:
                 carpeta_mod = resolver_carpeta_de_mod(mods_dir, nombre)
             except OSError:
+                proveedores.append(
+                    ProveedorGrass(origen="mod", mod=nombre, carpeta=mods_dir / nombre / CARPETA_GRASS, legible=False)
+                )
                 continue
-            if carpeta_mod is None:
-                continue
-            grass = carpeta_grass(carpeta_mod)
-            if grass.is_dir():
-                proveedores.append(ProveedorGrass(origen="mod", mod=nombre, carpeta=grass))
-    if overwrite_dir is not None:
-        grass = carpeta_grass(overwrite_dir)
-        if grass.is_dir():
-            proveedores.append(ProveedorGrass(origen="overwrite", mod=None, carpeta=grass))
+            proveedor = _proveedor("mod", nombre, carpeta_mod)
+            if proveedor is not None:
+                proveedores.append(proveedor)
+    proveedor = _proveedor("overwrite", None, overwrite_dir)
+    if proveedor is not None:
+        proveedores.append(proveedor)
     return tuple(proveedores)
 
 
@@ -231,6 +261,8 @@ def hay_cache_de_pasto_visible(
     proveedores = proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir)
     ganadores: dict[str, bool] = {}
     for proveedor in reversed(proveedores):
+        if not proveedor.legible:
+            break
         try:
             with os.scandir(proveedor.carpeta) as entradas:
                 propios = {

@@ -261,6 +261,58 @@ def test_lo_que_esta_debajo_de_un_proveedor_ilegible_queda_incierto(
     assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
 
 
+def _lstat_ilegible(monkeypatch: pytest.MonkeyPatch, ilegible: pathlib.Path) -> None:
+    lstat_real = pathlib.Path.lstat
+
+    def _lstat(self: pathlib.Path) -> os.stat_result:
+        if self == ilegible:
+            raise PermissionError(13, "acceso denegado", str(self))
+        return lstat_real(self)
+
+    monkeypatch.setattr(pathlib.Path, "lstat", _lstat)
+
+
+def test_un_grass_que_no_se_puede_mirar_corta_el_recorrido_sin_excepcion(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1125: un ``PermissionError`` al mirar ``grass/`` llega al corte fail-closed, no escapa."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+High\n+Low\n")
+    _cgid(mods / "Low" / "Grass")
+    ilegible = mods / "High" / "Grass"
+    ilegible.mkdir(parents=True)
+    _lstat_ilegible(monkeypatch, ilegible)
+
+    proveedores = proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+    assert [(p.mod, p.legible) for p in proveedores] == [("Low", True), ("High", False)]
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_grass_ilegible_debajo_del_overwrite_no_tapa_su_cache(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Low\n")
+    ilegible = mods / "Low" / "Grass"
+    ilegible.mkdir(parents=True)
+    _cgid(overwrite / "Grass")
+    _lstat_ilegible(monkeypatch, ilegible)
+    assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
+def test_un_grass_enlazado_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    """Review #1125: una carpeta ``Grass`` que es enlace no cuenta, ni en un mod ni en el overwrite."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Enlazado\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera)
+    (mods / "Enlazado").mkdir()
+    try:
+        (mods / "Enlazado" / "Grass").symlink_to(afuera, target_is_directory=True)
+        (overwrite / "Grass").symlink_to(afuera, target_is_directory=True)
+    except OSError:
+        pytest.skip("no se pueden crear enlaces en este sistema")
+    assert proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite) == ()
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
 def test_un_mod_deshabilitado_no_aporta_cache(tmp_path: pathlib.Path) -> None:
     modlist_txt, mods, overwrite = _instancia(tmp_path, "-Grass Cache\n")
     _cgid(mods / "Grass Cache" / "Grass")
