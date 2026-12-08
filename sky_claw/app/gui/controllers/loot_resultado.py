@@ -38,6 +38,7 @@ CLAVES_ESTRUCTURADAS_LOOT: frozenset[str] = frozenset(
         "verification",
         "masterlist",
         "masterlist_telemetria",
+        "cutover_requerido",
     }
 )
 
@@ -85,6 +86,8 @@ class ResumenResultadoLoot:
     telemetria_avisos: tuple[str, ...] = ()
     tags_condicionales_omitidos: int = 0
     sin_verificar_crc: int = 0
+    #: Usuario nuevo sin la autoridad de load-order: el panel ofrece «Habilitar orden de carga» (rig MVP, P11).
+    cutover_requerido: bool = False
 
 
 def _extraer_snapshots(raw: object) -> tuple[tuple[str, str], ...]:
@@ -249,7 +252,12 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
     else:
         tono = "negative"
 
-    titulo = _TITULOS_POR_OUTCOME.get(outcome, "LOOT: resultado del ordenamiento")
+    cutover_requerido = resultado.get("cutover_requerido") is True
+    titulo = (
+        "LOOT: falta habilitar el orden de carga"
+        if cutover_requerido
+        else _TITULOS_POR_OUTCOME.get(outcome, "LOOT: resultado del ordenamiento")
+    )
     return ResumenResultadoLoot(
         tono=tono,
         titulo=titulo,
@@ -271,6 +279,8 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
         telemetria_avisos=avisos_telemetria,
         tags_condicionales_omitidos=tags_cond,
         sin_verificar_crc=sin_crc,
+        # Sólo un ``True`` explícito: cualquier otro valor no ofrece habilitar (fail-closed).
+        cutover_requerido=cutover_requerido,
     )
 
 
