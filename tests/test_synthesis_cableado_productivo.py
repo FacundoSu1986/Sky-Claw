@@ -206,8 +206,15 @@ async def test_brokered_fallido_no_adjunta_diff() -> None:
     raices.assert_not_called()
 
 
+@pytest.fixture
+def barrera_reimpuesta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reimpone el HOLD (``False``) sólo en este test, por string: el censo AST de la barrera no lo cuenta."""
+    monkeypatch.setattr("sky_claw.local.mo2.brokered_synthesis._CONTENCION_SYNTHESIS_VERIFICADA", False)
+
+
+@pytest.mark.usefixtures("barrera_reimpuesta")
 async def test_brokered_con_el_hold_real_falla_cerrado_sin_clon(tmp_path: pathlib.Path) -> None:
-    """Punta a punta con el servicio REAL: el HOLD corta antes del lock y sin fallback.
+    """Punta a punta con el servicio REAL: con el HOLD reimpuesto, corta antes del lock y sin fallback.
 
     El literal del HOLD solo lo nombra ``test_brokered_synthesis.py`` (barrera enumerada por AST); acá se
     verifica su efecto observable.
@@ -225,6 +232,30 @@ async def test_brokered_con_el_hold_real_falla_cerrado_sin_clon(tmp_path: pathli
 
     assert result["success"] is False
     assert "WIRING_SECURITY_HOLD" in result["message"]
+    assert "activacion" not in result
+
+
+async def test_brokered_con_la_barrera_de_produccion_lo_frenan_los_otros_guards_sin_clon(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Sin ``monkeypatch``, por la strategy que comparten la GUI y el agente LLM (PR-4b1).
+
+    Con el HOLD levantado, un brokered sin broker ni Fase 1 ya no lo frena la barrera: lo frenan los
+    guards que siguen en pie, igual de cerrados (sin journal, sin clon del overwrite, sin fallback).
+    """
+    journal = MagicMock()
+    journal.begin_transaction = AsyncMock(side_effect=AssertionError("un brokered incompleto corta antes"))
+    strategy = _strategy(
+        "brokered",
+        service_factory=lambda output_path, j: _servicio("brokered", output_path, j),
+        real_journal_provider=lambda: journal,
+    )
+    strategy._emit_flight_report = AsyncMock()  # type: ignore[method-assign]
+
+    result = await strategy.execute({"patcher_ids": ["a"]})
+
+    assert result["success"] is False
+    assert "WIRING_SECURITY_HOLD" not in result["message"]
     assert "activacion" not in result
 
 

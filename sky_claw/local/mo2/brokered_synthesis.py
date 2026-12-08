@@ -43,13 +43,19 @@ SYNTHESIS_BACKEND_STANDALONE = "standalone"
 SYNTHESIS_BACKEND_BROKERED = "brokered"
 _BACKENDS_VALIDOS: frozenset[str] = frozenset({SYNTHESIS_BACKEND_STANDALONE, SYNTHESIS_BACKEND_BROKERED})
 
-# Hold E3-R3 equivalente a brokered_dyndolod / brokered_loot: no habilitar
-# hasta verificar contención real del worker en Windows + gates S1-S5 (ADR 0019 §3.2).
-_CONTENCION_SYNTHESIS_VERIFICADA = False
+#: Barrera E3-R3 del backend brokered de Synthesis, hermana de la de ``brokered_dyndolod``.
+#: LEVANTADA con la evidencia de contención del árbol .NET (CLI → shims → ``dotnet``/patchers) sobre el
+#: binario final, medida en rig Windows + MO2/USVFS contra un preregistro sellado, y el visto bueno del
+#: auditor independiente (ADR 0019 §4; paquete ``docs/validation/2026-12-08_synthesis_hold/``). La
+#: barrera tiene DOS lectores: ``resolve_synthesis_backend_runner`` y el ``hold_activo`` de
+#: ``SynthesisPipelineService._ensure_synthesis_runner``. **Para reimponer el HOLD, volvé el literal a
+#: ``False`` en un PR** (rompe a propósito ``tests/test_brokered_synthesis.py``): el guard y sus anclas
+#: siguen vivos.
+_CONTENCION_SYNTHESIS_VERIFICADA = True
 
 _MOTIVO_DEL_HOLD = (
     "el backend 'brokered' está en WIRING_SECURITY_HOLD: la contención del worker en el Job Object "
-    "y los gates empíricos S1-S5 sobre Windows+MO2 no están verificados de punta a punta. "
+    "se declaró no verificada y la barrera de contención de Synthesis está puesta. "
     "No se construye BrokeredSynthesisRunner ni se lanza ninguna herramienta, y no hay fallback "
     "a standalone. Usá synthesis_backend='standalone' mientras dure el hold. "
     "Ver docs/adr/0019-synthesis-two-phase-usvfs.md."
