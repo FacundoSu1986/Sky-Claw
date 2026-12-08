@@ -1,0 +1,33 @@
+# DESVÍO D-1 — Las horas de la traza WMI llegan tarde (declarado durante el rig, 2026-12-08 ~18:35)
+
+**Qué pasó.** Al analizar la PRIMERA corrida (`e1-A01`) con `hold_analisis.py` (v1, sellado), el veredicto fue
+INCONCLUSO con motivos (iii)/(iv) y «el host no aparece en la traza». Revisando los datos crudos, la causa es del
+instrumento, no del producto: `Win32_ProcessStartTrace`/`Win32_ProcessStopTrace` estampan `TIME_CREATED` cuando
+WMI **entrega** el evento, no cuando nace o muere el proceso. Cruzando los 16 procesos del árbol que el observador
+vio con su `create_time` real (psutil), la traza llega **entre 0,64 y 2,25 s tarde (mediana 1,09 s), nunca antes**.
+Ejemplo: el hijo onefile del worker (PID 18916) nació a `…368,53` y la traza lo fecha `…369,61`. El preregistro
+suponía un reloj común con 0,25 s de tolerancia.
+
+**Lo que NO cambia.** Casos, N, oráculos (i)–(v), discriminación, reglas de parada y de levantamiento, driver,
+observador y trazador. La medición sigue igual. El análisis v1 se conserva tal cual y su salida
+(`cases/veredictos.json`) se publica junto a la de v2.
+
+**Lo que cambia (solo la lectura de horas, `driver/hold_analisis_v2.py` → `cases/veredictos_v2.json`).**
+- Cada hora de la traza `t` se toma como el intervalo `[t − 3,0 s, t]`. La cota de 3,0 s es la máxima medida (2,25 s)
+  con margen. **La cota se verifica contra los datos**: si en cualquier corrida un retraso medido (traza − create_time
+  de psutil) cae fuera de `[−0,05 s, 3,0 s]`, esa corrida queda INCONCLUSA.
+- Cuando el observador vio el proceso, su `create_time` exacto reemplaza al arranque de la traza.
+- (iii) identidad: un PID del Job tiene que poder ser un proceso del árbol **posiblemente** vivo en ese instante.
+- (iv) nadie afuera: se exige estar en el Job solo en las muestras en que el proceso está **seguro** vivo.
+- (ii) conteo: una muestra es evaluable si ningún arranque del árbol puede caer a ±0,25 s de ella, considerando el
+  intervalo completo.
+- Plazos de los cortes (+5 s / +30 s) y fin del árbol: falla solo lo que **seguro** llegó tarde.
+
+**Efecto esperado y por qué no favorece al PASS.** Las reglas de (iii) y (iv) quedan más laxas en la ventana
+ambigua, pero (ii) sigue exigiendo igualdad **exacta** entre `TotalProcesses` y el árbol de la traza, y esa igualdad
+no depende de las horas. En `e1-A01` (ii) dio 16 = 16 con la v1. Un proceso de vida corta que no entrara al Job
+seguiría rompiendo (ii).
+
+**Cronología para el auditor.** Este desvío y `hold_analisis_v2.py` se empujan a `docs/synthesis-hold-evidencia`
+habiendo visto solamente el veredicto v1 de `e1-A01`. El resto de las corridas (`e1-A02` en adelante) se analiza
+recién después de ese push.
