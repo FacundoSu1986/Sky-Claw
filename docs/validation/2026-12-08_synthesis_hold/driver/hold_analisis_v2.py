@@ -315,7 +315,8 @@ def analizar(caso: dict, eventos: list[dict], instancias: list[dict]) -> dict:
             v["motivos"].append(f"estado {estado!r} != 'cancelado'")
         if tipo == "e3":
             texto = json.dumps(caso.get("estado_job"), ensure_ascii=False).lower()
-            if estado != "fallido" or "timeout" not in texto and "plazo" not in texto:
+            # D-5: el producto dice «timed out»; el chequeo original solo buscaba «timeout»/«plazo».
+            if estado != "fallido" or not any(k in texto for k in ("timeout", "timed out", "plazo")):
                 v["motivos"].append("E3 no terminó como fallido por timeout")
     v["veredicto"] = "INCONCLUSO" if v["inconcluso"] else ("FAIL" if v["motivos"] else "PASS")
     return v

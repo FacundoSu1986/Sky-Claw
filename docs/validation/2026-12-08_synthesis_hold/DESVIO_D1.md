@@ -74,3 +74,10 @@ Regla agregada, que se suma a la original y no la reemplaza: (ii) se cumple si a
 porque `TotalProcesses` es monótono y solo cuenta procesos asignados: igualar el árbol entero prueba que cada
 proceso del árbol entró al Job, y no superarlo excluye miembros ajenos (que además verifica (iii)). Si no se cumple,
 rige la regla original de muestra evaluable.
+
+## D-5 — El chequeo de texto de E3 no reconocía «timed out» (declarado ~18:43, visto `e3-1`)
+
+`e3-1` terminó `fallido` con `"Synthesis timed out after 5s"` (`return_code -1`). El criterio sellado («estado
+`fallido` con motivo de timeout») se cumple, pero el código buscaba solo las subcadenas `timeout` o `plazo`. Se
+agrega `timed out`. Es un error de implementación del análisis; el criterio no cambia. Antes de la corrección,
+`e3-1` daba FAIL con el único motivo «E3 no terminó como fallido por timeout». La contención dio (ii) 9 = 9.
