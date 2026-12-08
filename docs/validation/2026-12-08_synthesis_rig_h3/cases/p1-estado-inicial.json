@@ -1,0 +1,36 @@
+{
+  "caso": "p1-estado-inicial",
+  "ts": "2026-12-08T07:30:17-03:00",
+  "archivo": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\_archivo_h3_20261208",
+  "root_antes": {
+    "existe": true,
+    "archivos": 1,
+    "bytes": 528120,
+    "vacio": false
+  },
+  "rollbacks_antes": [],
+  "lock_antes": null,
+  "acciones": [
+    {
+      "copiar": {
+        "origen": "Sky-Claw Synthesis Output",
+        "destino": "Sky-Claw Synthesis Output",
+        "archivos": 1,
+        "tree": {
+          "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+        }
+      }
+    }
+  ],
+  "root_despues": {
+    "existe": true,
+    "archivos": 1,
+    "bytes": 528120,
+    "vacio": false
+  },
+  "root_tree_despues": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "rollbacks_despues": [],
+  "lock_despues": null
+}

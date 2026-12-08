@@ -1,0 +1,40 @@
+{
+  "fecha": "2026-12-08",
+  "regla": "SKYCLAW_ISOLATED=1 en todo proceso que construye AppContext o Config; HOME y perfiles aislados en el rig.",
+  "variables": {
+    "SKYCLAW_ISOLATED": "1",
+    "HOME": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+    "USERPROFILE": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+    "LOCALAPPDATA": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\AppData\\Local",
+    "APPDATA": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\AppData\\Roaming",
+    "TEMP": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp",
+    "TMP": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp",
+    "DOTNET_ROOT": null,
+    "DOTNET_ROOT_X64": null
+  },
+  "prohibiciones_respetadas": {
+    "sin_force_release": true,
+    "sin_task_cancel": true,
+    "sin_restauracion_manual_de_la_raiz": true,
+    "sin_cambios_de_producto": true,
+    "sin_commit_ni_push_del_cambio_de_hold": true,
+    "sin_liberacion_de_cuarentena_desde_el_driver": true
+  },
+  "cuarentena_broker": {
+    "hubo_cuarentena": true,
+    "motivo": "reclamación de lock huérfano tras salida no limpia de broker previo",
+    "liberada_por": "operador (acción manual fuera del driver)",
+    "verificacion": "logs/quarantine-verificacion.json y logs/quarantine-release.log",
+    "verificacion_contenido": "lock pid muerto; 0 procesos SkyClaw/dotnet/CLI del rig; manifiestos históricos sin workers vivos"
+  },
+  "redaccion": {
+    "captura": "handler de producto y logs del driver redactan C:\\Users\\<usuario>, <usuario> y <equipo>",
+    "verificacion": "búsqueda case-insensitive de usuario/equipo en todo el paquete antes del commit",
+    "resultado": "0 coincidencias"
+  },
+  "procesos": {
+    "mo2_abierto_por_operador": true,
+    "orden": "descriptor primero, MO2 después",
+    "mo2_cerrado_tras_kill": true
+  }
+}

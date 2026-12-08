@@ -1,0 +1,204 @@
+{
+  "caso": "h3-control",
+  "inicio": "2026-12-08T07:37:11-03:00",
+  "home": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+  "lock_antes": {
+    "resource_id": "Synthesis.esp",
+    "agent_id": "synthesis-service",
+    "acquired_at": 1796726174.953422,
+    "acquired_at_local": "2026-12-08T07:36:14-03:00",
+    "expires_at": 1796726774.953422,
+    "expires_at_local": "2026-12-08T07:46:14-03:00",
+    "is_expired": false,
+    "now": 1796726231.0591657,
+    "now_local": "2026-12-08T07:37:11-03:00",
+    "remaining_s": 543.8942563533783
+  },
+  "pre_output": {},
+  "pre_root": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0,
+    "vacio": true
+  },
+  "rollbacks_antes": [
+    {
+      "nombre": "Sky-Claw Synthesis Output.rollback-1796726174976461100",
+      "nonce": 1796726174976461100,
+      "archivos": 1,
+      "bytes": 528120,
+      "vacio": false,
+      "synthesis_esp_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+      "synthesis_esp_bytes": 528120,
+      "tree": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      }
+    }
+  ],
+  "arranque_terminado": "2026-12-08T07:37:12-03:00",
+  "post_output": {},
+  "post_root": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0,
+    "vacio": true
+  },
+  "rollbacks_despues": [
+    {
+      "nombre": "Sky-Claw Synthesis Output.rollback-1796726174976461100",
+      "nonce": 1796726174976461100,
+      "archivos": 1,
+      "bytes": 528120,
+      "vacio": false,
+      "synthesis_esp_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+      "synthesis_esp_bytes": 528120,
+      "tree": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      }
+    }
+  ],
+  "journal": [
+    {
+      "tx": 29,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:09:33",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 596,
+      "entries": [
+        {
+          "id": 46,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        }
+      ]
+    },
+    {
+      "tx": 30,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:13:51",
+      "committed_at": "2026-12-07 19:14:04",
+      "rolled_back_at": null,
+      "owner_pid": 2572,
+      "entries": [
+        {
+          "id": 47,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        },
+        {
+          "id": 48,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        }
+      ]
+    },
+    {
+      "tx": 31,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:14:49",
+      "committed_at": "2026-12-07 19:15:00",
+      "rolled_back_at": null,
+      "owner_pid": 4288,
+      "entries": [
+        {
+          "id": 49,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        },
+        {
+          "id": 50,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        }
+      ]
+    },
+    {
+      "tx": 32,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:15:45",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 12264,
+      "entries": [
+        {
+          "id": 51,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        }
+      ]
+    },
+    {
+      "tx": 33,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:23:18",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 19:23:18",
+      "owner_pid": 14904,
+      "entries": [
+        {
+          "id": 52,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        }
+      ]
+    },
+    {
+      "tx": 34,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 10:36:14",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 2184,
+      "entries": [
+        {
+          "id": 53,
+          "status": "completed",
+          "operation_type": "file_modify",
+          "target_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          "snapshot_path": "None",
+          "rolled_back": 0
+        }
+      ]
+    }
+  ],
+  "lock_despues": {
+    "resource_id": "Synthesis.esp",
+    "agent_id": "synthesis-service",
+    "acquired_at": 1796726174.953422,
+    "acquired_at_local": "2026-12-08T07:36:14-03:00",
+    "expires_at": 1796726774.953422,
+    "expires_at_local": "2026-12-08T07:46:14-03:00",
+    "is_expired": false,
+    "now": 1796726232.0157475,
+    "now_local": "2026-12-08T07:37:12-03:00",
+    "remaining_s": 542.9376745223999
+  }
+}

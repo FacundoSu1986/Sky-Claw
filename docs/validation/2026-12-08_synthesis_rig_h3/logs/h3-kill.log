@@ -1,0 +1,10 @@
+2026-12-08 07:30:46,258 INFO    h3: INICIO caso=h3-kill worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-h3-candidate-20261208 home=G:\SkyClaw_R0_Rig_G\synthesis_20261205\home
+2026-12-08 07:30:46,833 INFO    h3: H3-kill control escrito pid=15724
+2026-12-08 07:32:15,801 INFO    h3: INICIO caso=h3-kill worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-h3-candidate-20261208 home=G:\SkyClaw_R0_Rig_G\synthesis_20261205\home
+2026-12-08 07:32:16,418 INFO    h3: H3-kill control escrito pid=1208
+2026-12-08 07:33:59,334 INFO    h3: INICIO caso=h3-kill worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-h3-candidate-20261208 home=G:\SkyClaw_R0_Rig_G\synthesis_20261205\home
+2026-12-08 07:33:59,927 INFO    h3: H3-kill control escrito pid=15140
+2026-12-08 07:35:21,470 INFO    h3: H3-kill job None; esperando move-aside
+2026-12-08 07:36:00,673 INFO    h3: INICIO caso=h3-kill worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-h3-candidate-20261208 home=G:\SkyClaw_R0_Rig_G\synthesis_20261205\home
+2026-12-08 07:36:01,289 INFO    h3: H3-kill control escrito pid=2184
+2026-12-08 07:36:04,280 INFO    h3: H3-kill job synthesis-20261208-103604-757216; esperando move-aside
