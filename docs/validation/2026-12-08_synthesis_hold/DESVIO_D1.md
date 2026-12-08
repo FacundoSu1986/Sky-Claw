@@ -45,3 +45,19 @@ Corrección en `hold_analisis_v2.py`, que alinea el código con el texto sellado
 habiendo visto los veredictos de `e1-A01` y `e1-A02` (v1 y v2 previos), que quedan en el historial de la rama.
 
 Veredictos v2 previos a D-2 (salida de consola, el archivo se sobrescribió): `e1-A01` FAIL «(v) 27 procesos del host sin fin»; `e1-A02` FAIL «(v) 3 procesos del host sin fin». En ambas, (ii) 16 = 16.
+
+## D-3 — La serie E1 en un solo proceso choca con el cortacircuitos anti-bucle (declarado ~18:40)
+
+`e1-A03` terminó `fallido` en 0 s con `CircuitBreakerTripped`. Es el `LoopGuardrailMiddleware` del dispatcher
+(`tool_strategies/middleware.py`, `max_repeats=3`): la tercera llamada idéntica consecutiva a
+`execute_synthesis_pipeline` en el mismo proceso abre el circuito, y queda abierto hasta un rearme humano o un
+reinicio. No se lanzó ningún worker. El diseño «10 corridas en un proceso» del preregistro era incompatible con esa
+guarda del producto. Que exista la guarda es intencional; no es un defecto de contención.
+
+- `e1-A03` a `e1-A10` quedan como **NO_EJECUTADA**: no son evidencia en ningún sentido y no cuentan para N.
+  Mientras el proceso de la serie siguió vivo, se cerraron a mano SUS observadores en espera para no perder 300 s por
+  corrida rechazada. Quedan registrados en `logs/observadores_cortados_D3.jsonl`, y el host no se tocó.
+- E1 se completa hasta N = 10 con **8 corridas nominales, una por proceso** (`nominal --label e1-Bxx`), con el mismo
+  driver, observador y criterios. Se suman a `e1-A01` y `e1-A02`.
+- **Hallazgo de producto 🟡 (fuera del alcance, no verificado en la GUI):** si la GUI comparte este dispatcher, un
+  usuario que corre Synthesis tres veces seguidas en una sesión quedaría bloqueado hasta reiniciar.

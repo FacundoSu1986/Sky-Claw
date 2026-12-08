@@ -183,6 +183,12 @@ def analizar(caso: dict, eventos: list[dict], instancias: list[dict]) -> dict:
     run_id = caso["run_id"]
     tipo = caso["caso"]
     v: dict = {"run_id": run_id, "caso": tipo, "motivos": [], "inconcluso": []}
+    # D-3: el cortacircuitos anti-bucle del dispatcher rechazó la corrida antes de lanzar nada: no es evidencia.
+    resultado = (((caso.get("estado_job") or {}).get("status") or {}).get("trabajo") or {}).get("resultado") or {}
+    if resultado.get("reason") == "CircuitBreakerTripped":
+        v["veredicto"] = "NO_EJECUTADA"
+        v["inconcluso"].append("rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta")
+        return v
     obs = None
     if caso.get("observador_json"):
         p = CASES / caso["observador_json"]
