@@ -68,7 +68,7 @@ class DrenajeLoadOrderIndeterminadoError(LockLeaseLostError):
 # un estado que el runbook manda inspeccionar a mano, y se falla cerrado sin tocar nada.
 
 _NOMBRE_MARCA = "cutover-v1"
-_RUNBOOK_CUTOVER = "docs/design/specs/load-order-cutover-laboratorio.md"
+RUNBOOK_CUTOVER = "docs/design/specs/load-order-cutover-laboratorio.md"
 COMO_HABILITAR_EL_ORDEN = (
     "Falta habilitar el orden de carga en este usuario. Cerrá cualquier otra versión de Sky-Claw y usá "
     "«Habilitar orden de carga» en el resultado de «Ordenar Mods» de la GUI, o `--mode load-order-cutover "
@@ -195,7 +195,14 @@ def _crear_marca(marca: pathlib.Path) -> None:
     finally:
         os.close(descriptor)
     if marca.read_bytes() != _CORTE_HABILITADO:
-        raise CutoverIndeterminadoError(f"La marca {marca} no quedó con el contenido esperado. Ver {_RUNBOOK_CUTOVER}.")
+        raise CutoverIndeterminadoError(f"La marca {marca} no quedó con el contenido esperado. Ver {RUNBOOK_CUTOVER}.")
+
+
+#: Las tablas que deja el paso 5 del runbook y su conteo, como consultas literales (sin armar SQL con texto).
+_CONTEO_POR_TABLA = {
+    "resource_locks": "SELECT COUNT(*) FROM resource_locks",
+    "load_order_reservation": "SELECT COUNT(*) FROM load_order_reservation",
+}
 
 
 async def _primer_valor(conn: aiosqlite.Connection, sql: str) -> object:
@@ -212,15 +219,15 @@ async def _comprobar_db_provisionada(conn: aiosqlite.Connection, db_path: pathli
     if str(await _primer_valor(conn, "PRAGMA journal_mode")).lower() != "wal":
         problemas.append("journal_mode distinto de wal")
     tablas = {fila[0] for fila in await conn.execute_fetchall("SELECT name FROM sqlite_master WHERE type='table'")}
-    for tabla in ("resource_locks", "load_order_reservation"):
+    for tabla, conteo in _CONTEO_POR_TABLA.items():
         if tabla not in tablas:
             problemas.append(f"falta la tabla {tabla}")
-        elif await _primer_valor(conn, f"SELECT COUNT(*) FROM {tabla}") != 0:  # noqa: S608 — nombre fijo
+        elif await _primer_valor(conn, conteo) != 0:
             problemas.append(f"la tabla {tabla} no está vacía")
     if problemas:
         raise CutoverIndeterminadoError(
             f"La autoridad recién creada en {db_path} no pasó las comprobaciones ({'; '.join(problemas)}). "
-            f"No se creó la marca. Ver {_RUNBOOK_CUTOVER}."
+            f"No se creó la marca. Ver {RUNBOOK_CUTOVER}."
         )
 
 
@@ -266,7 +273,7 @@ async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None
     if previo.estado is EstadoCutover.INDETERMINADO:
         raise CutoverIndeterminadoError(
             f"No se habilita el orden de carga: hay un estado previo que hay que revisar a mano ({previo.detalle}). "
-            f"Seguí el runbook {_RUNBOOK_CUTOVER}."
+            f"Seguí el runbook {RUNBOOK_CUTOVER}."
         )
     directorio = raiz / "load_order"
     await asyncio.to_thread(directorio.mkdir, parents=True, exist_ok=True)
@@ -282,7 +289,7 @@ async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None
     final = await asyncio.to_thread(estado_cutover, raiz)
     if final.estado is not EstadoCutover.PROVISIONADO:
         raise CutoverIndeterminadoError(
-            f"La autoridad quedó en estado {final.estado.value} ({final.detalle}). Ver {_RUNBOOK_CUTOVER}."
+            f"La autoridad quedó en estado {final.estado.value} ({final.detalle}). Ver {RUNBOOK_CUTOVER}."
         )
     logger.critical("Cutover de load-order habilitado en %s.", directorio)
     return final

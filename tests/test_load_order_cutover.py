@@ -517,3 +517,21 @@ def test_la_gui_cablea_el_boton_al_controlador_del_cutover() -> None:
     volcado = ast.dump(panel)
     assert "cutover_requerido" in volcado
     assert "_open_habilitar_orden_dialog" in volcado
+
+
+async def test_el_cli_status_ante_un_estado_parcial_sale_con_codigo_1(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review Codex #1133: un script que consulta ``status`` tiene que ver que la autoridad necesita revisión."""
+    from sky_claw import __main__ as principal
+    from sky_claw.config import SystemPaths
+
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: tmp_path))
+    _solo_la_db(tmp_path)
+    antes = sorted(p.name for p in _dominio(tmp_path).iterdir())
+
+    with pytest.raises(SystemExit) as salida:
+        await principal._main(principal._parse_args(["--mode", "load-order-cutover"]))
+
+    assert salida.value.code == 1
+    assert sorted(p.name for p in _dominio(tmp_path).iterdir()) == antes

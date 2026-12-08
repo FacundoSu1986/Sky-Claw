@@ -86,8 +86,8 @@ con `cutover_requerido`. Es la misma primitiva que el botón «Habilitar orden d
 - `provision` exige `--cutover-evidence` y sólo habilita un usuario nuevo: sin rastros de una autoridad previa ni
   fences de Grass. Antes, cerrá cualquier otra versión de Sky-Claw. Sobre una autoridad ya habilitada no toca nada.
 
-Un estado parcial o raro (`indeterminado`) no se habilita: sale con código `1`, el motivo en el log y remite al
-runbook `docs/design/specs/load-order-cutover-laboratorio.md`. Ancla: `tests/test_load_order_cutover.py`.
+Un estado parcial o raro (`indeterminado`) no se habilita. Tanto `status` como `provision` salen con código `1`,
+el motivo en el log y la remisión al runbook `docs/design/specs/load-order-cutover-laboratorio.md`. Ancla: `tests/test_load_order_cutover.py`.
 
 `bodyslide-recovery` tampoco arranca el daemon: arrancarlo tomaría el recurso `bodyslide-meshes` que el operador
 está liberando. Cerrá Sky-Claw antes. Tres acciones:

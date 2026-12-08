@@ -897,7 +897,13 @@ async def _run_load_order_cutover(args: argparse.Namespace) -> DiagnosticoCutove
     Despachado ANTES de ``AppContext``, como ``vfs-quarantine``. Habilitar pasa por ``provisionar_cutover``, la misma
     primitiva que el botón de la GUI; un estado parcial se rechaza y remite al runbook.
     """
-    from sky_claw.app.db.load_order_coordination import EstadoCutover, estado_cutover, provisionar_cutover
+    from sky_claw.app.db.load_order_coordination import (
+        RUNBOOK_CUTOVER,
+        CutoverIndeterminadoError,
+        EstadoCutover,
+        estado_cutover,
+        provisionar_cutover,
+    )
 
     if args.cutover_action == "provision":
         diagnostico = await provisionar_cutover(args.cutover_evidence or "")
@@ -912,7 +918,11 @@ async def _run_load_order_cutover(args: argparse.Namespace) -> DiagnosticoCutove
             '--mode load-order-cutover --cutover-action provision --cutover-evidence "<qué verificaste>"'
         )
     else:
-        logger.warning("Estado del orden de carga indeterminado: %s", diagnostico.detalle)
+        # Review Codex #1133: un script que consulta el estado tiene que ver el código 1, como en ``provision``.
+        raise CutoverIndeterminadoError(
+            f"Estado del orden de carga indeterminado ({diagnostico.detalle}). Revisalo a mano con el runbook "
+            f"{RUNBOOK_CUTOVER}."
+        )
     return diagnostico
 
 
