@@ -298,6 +298,20 @@ def test_un_grass_ilegible_debajo_del_overwrite_no_tapa_su_cache(
     assert hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
 
 
+def test_si_no_se_puede_listar_la_carpeta_del_mod_el_proveedor_queda_ilegible(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1125: sin poder listar el mod no se sabe si trae ``grass/``; no se descarta."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+High\n+Low\n")
+    _cgid(mods / "Low" / "Grass")
+    (mods / "High" / "grass").mkdir(parents=True)  # minúscula: en Linux, ``High/Grass`` no existe
+    _proveedor_ilegible(monkeypatch, mods / "High")
+
+    proveedores = proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+    assert [(p.mod, p.legible) for p in proveedores] == [("Low", True), ("High", False)]
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
 def test_un_grass_enlazado_no_es_proveedor(tmp_path: pathlib.Path) -> None:
     """Review #1125: una carpeta ``Grass`` que es enlace no cuenta, ni en un mod ni en el overwrite."""
     modlist_txt, mods, overwrite = _instancia(tmp_path, "+Enlazado\n")

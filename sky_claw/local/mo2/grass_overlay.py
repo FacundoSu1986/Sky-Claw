@@ -110,11 +110,24 @@ def carpeta_grass(base: pathlib.Path) -> pathlib.Path:
     quien lea después esa ruta ve el mismo error.
     """
     try:
+        return _carpeta_grass_estricta(base)
+    except OSError:
+        return base / CARPETA_GRASS
+
+
+def _carpeta_grass_estricta(base: pathlib.Path) -> pathlib.Path:
+    """Como :func:`carpeta_grass`, pero un error al listar ``base`` (distinto de «no existe») se propaga.
+
+    El overlay la usa para no confundir «no pude listar el mod» con «el mod no trae ``grass/``»:
+    en un sistema que distingue mayúsculas, ``base/Grass`` puede no existir aunque exista
+    ``base/grass`` (review #1125).
+    """
+    try:
         with os.scandir(base) as entradas:
             for entrada in entradas:
                 if entrada.name.lower() == "grass" and entrada.is_dir(follow_symlinks=False):
                     return pathlib.Path(entrada.path)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         pass
     return base / CARPETA_GRASS
 
@@ -192,8 +205,9 @@ def _proveedor(origen: str, mod: str | None, base: pathlib.Path | None) -> Prove
     """El proveedor de ``base`` (carpeta del mod o ``overwrite``), ilegible si no se pudo mirar."""
     if base is None:
         return None
-    grass = carpeta_grass(base)
+    grass = base / CARPETA_GRASS
     try:
+        grass = _carpeta_grass_estricta(base)
         if not _es_carpeta_real(grass):
             return None
     except OSError:
