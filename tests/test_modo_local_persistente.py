@@ -169,7 +169,8 @@ def test_todo_auto_approve_del_gui_sale_del_unico_seam() -> None:
         for kw in nodo.keywords
         if kw.arg == "auto_approve"
     ]
-    assert fuentes == ["modo_local_enabled()", "modo_local_enabled()"], fuentes
+    # Tres lanzadores con aprobación: ritual, instalación y construcción de BodySlide (PR 4b2b).
+    assert fuentes == ["modo_local_enabled()", "modo_local_enabled()", "modo_local_enabled()"], fuentes
 
 
 def test_la_preferencia_solo_la_lee_el_seam() -> None:

@@ -56,6 +56,8 @@ def test_ritual_tool_map_covers_the_wired_rituals() -> None:
         "dyndolod": "generate_lods",
         "pandora": "generate_animations",
         "xedit": "quick_auto_clean",
+        # PR 4b2b: la tarjeta de BodySlide abre la vista de elección; nunca corre con el payload vacío.
+        "bodyslide": "run_bodyslide",
     }
 
 
@@ -65,8 +67,9 @@ def test_ritual_tool_name_known_and_unmapped() -> None:
     assert ritual_tool_name("dyndolod") == "generate_lods"
     assert ritual_tool_name("pandora") == "generate_animations"
     assert ritual_tool_name("xedit") == "quick_auto_clean"
+    assert ritual_tool_name("bodyslide") == "run_bodyslide"
     # Una clave desconocida no tiene destino de dispatch.
-    assert ritual_tool_name("bodyslide") is None
+    assert ritual_tool_name("skse") is None
 
 
 # ── Result summary ───────────────────────────────────────────────────────────────
@@ -316,7 +319,7 @@ async def test_run_ritual_dispatches_mapped_tool_and_publishes_feedback() -> Non
 async def test_run_ritual_unmapped_ritual_does_not_dispatch() -> None:
     store = ReactiveStore()
     sup = _FakeSupervisor()
-    await run_ritual("bodyslide", supervisor=sup, store=store)  # clave sin estrategia en el dispatcher
+    await run_ritual("skse", supervisor=sup, store=store)  # clave sin estrategia en el dispatcher
     assert sup.calls == []
     fb = store.get("ritual_feedback")
     assert fb is not None and fb["type"] in {"info", "warning"}

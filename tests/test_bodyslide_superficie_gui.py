@@ -285,10 +285,10 @@ _PAYLOADS_INVALIDOS_DE_GUARDADO = [
 ]
 _PAYLOADS_INVALIDOS_DE_CORRIDA = [
     {},
-    {"group": " "},
+    {"group": " ", "preset": "Curvas"},
     {"group": "CBBE", "preset": 3},
-    {"group": "CBBE", "build_morphs": "si"},
-    {"group": "CBBE", "output_path": "C:/x"},
+    {"group": "CBBE", "preset": "Curvas", "build_morphs": "si"},
+    {"group": "CBBE", "preset": "Curvas", "output_path": "C:/x"},
 ]
 
 
@@ -345,7 +345,10 @@ async def test_la_corrida_rechaza_payloads_invalidos_antes_del_gate_y_sin_correr
     [
         (LeerEleccionBodySlideStrategy(cableado=None, lock_manager=None, snapshot_manager=None), {"group": "CBBE"}),
         (GuardarPresetBodySlideStrategy(cableado=None), {"group": "CBBE", "preset": "x"}),
-        (RunBodySlideStrategy(cableado=None, lock_manager=None, snapshot_manager=None), {"group": "CBBE"}),
+        (
+            RunBodySlideStrategy(cableado=None, lock_manager=None, snapshot_manager=None),
+            {"group": "CBBE", "preset": "x"},
+        ),
     ],
     ids=["leer", "guardar", "correr"],
 )
@@ -409,19 +412,6 @@ async def test_la_corrida_llama_a_ejecutar_con_el_payload_y_resuelve_fuera_del_l
     assert respuesta["estado_contrato"] == EstadoBodySlide.SUCCESS.value
 
 
-async def test_la_corrida_sin_preset_deja_que_el_servicio_lo_resuelva() -> None:
-    cableado, _ = _cableado_espia()
-    servicio = MagicMock()
-    servicio.ejecutar = AsyncMock(
-        return_value=ResultadoDelServicio(estado=EstadoBodySlide.SUCCESS, payload={"success": True, "message": ""})
-    )
-    with patch("sky_claw.local.tools.bodyslide_service.BodySlidePipelineService", return_value=servicio):
-        await RunBodySlideStrategy(cableado=cableado, lock_manager=None, snapshot_manager=None).execute(
-            {"group": "CBBE", "preset": ""}
-        )
-    servicio.ejecutar.assert_awaited_once_with(group="CBBE", preset=None, build_morphs=True)
-
-
 # ---------------------------------------------------------------------------
 # El gate HITL: solo la corrida
 # ---------------------------------------------------------------------------
@@ -455,28 +445,8 @@ def test_el_dispatcher_entrega_el_cableado_de_las_dependencias() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("barrera", "payload", "esperado", "prohibido"),
-    [
-        # Barrera baja (producción hoy): sin ``-p``, BodySlide construye con SU ``SelectedPreset``.
-        (False, {"group": "CBBE"}, "SelectedPreset", "guardó"),
-        (False, {"group": "CBBE", "preset": ""}, "SelectedPreset", "guardó"),
-        # Barrera alta: el servicio resuelve el preset que guardó el operador.
-        (True, {"group": "CBBE"}, "guardó", "SelectedPreset"),
-        # Preset explícito: se nombra tal cual, con cualquier barrera.
-        (False, {"group": "CBBE", "preset": "Curvas"}, "'Curvas'", "SelectedPreset"),
-        (True, {"group": "CBBE", "preset": "Curvas"}, "'Curvas'", "guardó"),
-    ],
-    ids=["baja-sin", "baja-vacio", "alta-sin", "baja-explicito", "alta-explicito"],
-)
-def test_el_cartel_de_aprobacion_nombra_el_preset_que_se_va_a_construir(
-    barrera: bool, payload: dict[str, Any], esperado: str, prohibido: str
-) -> None:
-    estrategia = RunBodySlideStrategy(cableado=None, lock_manager=None, snapshot_manager=None)
-    with patch("sky_claw.local.tools.bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA", barrera):
-        texto = estrategia.describe_for_approval(payload)
-    assert esperado in texto
-    assert prohibido not in texto
+# El cartel (siempre con el preset explícito del payload) y la corrida sin preset viven en
+# ``tests/test_bodyslide_vista_eleccion.py`` desde PR 4b2b (review Codex #1122).
 
 
 @pytest.mark.parametrize(
@@ -498,7 +468,7 @@ async def test_las_salidas_legacy_del_servicio_llegan_con_success_y_message(
     cableado = CableadoDeBodySlide(runner=lambda: runner, destino=lambda: None, presets=None, config_path=None)
     estrategia = RunBodySlideStrategy(cableado=cableado, lock_manager=lock_manager, snapshot_manager="sm")
     # Act
-    respuesta = await estrategia.execute({"group": "CBBE"})
+    respuesta = await estrategia.execute({"group": "CBBE", "preset": "Curvas"})
     # Assert: contrato ``success``/``message`` de AGENTS.md, el veredicto primero y la clave legacy intacta.
     assert next(iter(respuesta)) == "estado_contrato"
     assert respuesta["estado_contrato"] == estado.value

@@ -44,6 +44,7 @@ from sky_claw.app.gui.controllers.etapa9_estado import (
     revisar_checklist,
 )
 from sky_claw.app.gui.controllers.ritual_runner import (
+    STORE_KEY_BODYSLIDE_ELECCION,
     STORE_KEY_DIAGNOSTICO_PARALLAX,
     STORE_KEY_PENDING_HITL,
     STORE_KEY_RITUAL_EN_CURSO,
@@ -54,7 +55,9 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     payload_de_generar,
     resolve_pending_hitl_request,
     resolve_visible_pending_hitl,
+    run_construir_bodyslide,
     run_diagnostico_parallax,
+    run_eleccion_bodyslide,
     run_ritual,
     run_ritual_install,
     run_ritual_resume,
@@ -77,6 +80,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     PREFERENCIAS_DE_APROBACION,
     STORE_KEY_ENV,
     STORE_KEY_MODO_LOCAL_DEFECTO,
+    _bodyslide_eleccion_panel,
     _hitl_modal_panel,
     _parallax_diagnostico_panel,
     _ritual_feedback_panel,
@@ -895,6 +899,30 @@ def main_page() -> None:
         name="gui-parallax-elegibilidad",
     )
 
+    # BodySlide PR 4b2b: la tarjeta abre la elección (grupos), el select lee la elección del grupo y «Guardar» /
+    # «Guardar y forjar» confirman el preset. Todo por ``ritual_runner`` (único llamador de ``dispatch_tool`` de la
+    # GUI); la corrida es ``run_ritual`` con grupo y preset explícitos, así que lleva el Modo local de ESTE cliente.
+    callbacks["on_bodyslide_abrir"] = lambda: create_tracked_task(
+        run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id()),
+        name="gui-bodyslide-abrir",
+    )
+    callbacks["on_bodyslide_grupo"] = lambda grupo: create_tracked_task(
+        run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id(), group=grupo),
+        name="gui-bodyslide-grupo",
+    )
+    callbacks["on_bodyslide_confirmar"] = lambda grupo, preset, construir: create_tracked_task(
+        run_construir_bodyslide(
+            grupo,
+            preset,
+            construir=construir,
+            supervisor=runtime.supervisor,
+            store=get_store(),
+            tab_id=current_tab_id(),
+            auto_approve=modo_local_enabled(),
+        ),
+        name="gui-bodyslide-confirmar",
+    )
+
     def _on_hitl_respond(request_id: str, approved: bool) -> None:
         _dispatch_hitl_response(
             request_id,
@@ -1258,6 +1286,8 @@ def setup_app() -> None:
     store.subscribe(STORE_KEY_RITUAL_LAST_RESULT, _ritual_loot_result_panel.refresh)
     # NP-A0i: el diagnóstico de parallax también va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_DIAGNOSTICO_PARALLAX, _parallax_diagnostico_panel.refresh)
+    # BodySlide PR 4b2b: la elección de grupo y preset va por su propio @ui.refreshable (no resetea el chat).
+    store.subscribe(STORE_KEY_BODYSLIDE_ELECCION, _bodyslide_eleccion_panel.refresh)
 
     # Descargas: la carga del historial se dispara al navegar a la sección (no
     # en el render — review Copilot #224), y todos los refresh de esta pantalla
