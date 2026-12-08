@@ -1672,6 +1672,7 @@ def test_rombo_d6_como_glifo_de_estado() -> None:
         "ok": "OK",
         "success": "OK",
         "registered": "REGISTRADO",
+        "unvalidated": "SIN VALIDAR",
         "failed": "FALLÓ",
         "error": "ERROR",
     }
