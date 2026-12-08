@@ -210,6 +210,9 @@ _CAMPOS_DE_PERFIL = {"profile", "profile_name", "source_profile"}
 #: el perfil viaja EN la llamada, y entonces tiene que ser el de la sesión — que es
 #: exactamente donde `execute_loot_sorting` se caía al default de pydantic.
 RITUALES_QUE_LLEVAN_PERFIL: dict[str, bool] = {
+    # PR 4b2b: el perfil de BodySlide es el del destino del cableado de la sesión; el payload solo trae
+    # grupo, preset y morfos (``RunBodySlideStrategy`` rechaza cualquier otra clave).
+    "bodyslide": False,
     "dyndolod": False,
     "loot": True,
     "pandora": False,

@@ -1,0 +1,31 @@
+{
+  "ts": "2026-12-08T07:36:58-03:00",
+  "instance_id": "mo2-71c5f0019c6bfccb",
+  "lock": {
+    "create_time": 1796726160.446418,
+    "pid": 2184,
+    "session_id": "2c442d1b-3d95-4bd1-b787-eb22e70a341f"
+  },
+  "lock_pid_vivo": false,
+  "procesos_rig_vivos": [],
+  "jobs_historicos": [
+    ".2729c99d-4343-42b9-94c6-89cfdf1d08b7.json.89bc7682a47a4f2fae5d75f967854136.tmp",
+    "246835cc-e2d3-42f3-897f-80484bb4d7a0.json",
+    "383148e0-4802-46c6-a2a7-a5ca48873559.json",
+    "85603db7-436f-4468-ad5a-0156e6f20f09.json",
+    "95dc418d-4a84-4b89-8b96-8be6714d0e93.json",
+    "a20c6d46-5b0f-4c15-9b4c-aca86c19a567.json",
+    "e6b92534-3920-48a7-ae42-5298a5af7475.json",
+    "ff0c98ab-6a5c-4c58-9016-7d27f0024353.json"
+  ],
+  "quarantine_antes": null,
+  "release": {
+    "ts": "2026-12-08T07:36:58-03:00",
+    "resultado": "liberada",
+    "quarantine_reason_antes": "reclamación de lock huérfano tras salida no limpia de broker previo",
+    "evidencia": "operador lead 2026-12-08: lock 2184 muerto; 0 procesos SkyClaw/dotnet/CLI del rig; 8 manifiestos históricos sin workers vivos",
+    "quarantine_despues_existe": false,
+    "lock_despues_existe": false,
+    "procesos_rig_vivos": []
+  }
+}

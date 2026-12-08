@@ -106,14 +106,18 @@ _CANDIDATE_PF_PATHS: tuple[str, ...] = (
 #               donde vive el propio ModOrganizer.ini (compat portable).
 #   - mods()  = [Settings] mod_directory; si falta, "%BASE_DIR%/mods", y el
 #               literal %BASE_DIR% se sustituye por base() (resolve()).
+#   - downloads() = [Settings] download_directory; si falta,
+#               "%BASE_DIR%/downloads" (misma regla que mods()).
 #
 # Las claves se escriben con separadores "/" (Qt INI). gamePath y
 # selected_profile van serializados como @ByteArray (Qt) y NO se usan acá:
-# base_directory/mod_directory son texto plano. Un mod_directory vacío cuenta
-# como ausente — MO2 mismo borra la clave al vaciarla (setConfigurablePath).
+# base_directory/mod_directory/download_directory son texto plano. Un valor
+# vacío cuenta como ausente — MO2 mismo borra la clave al vaciarla
+# (setConfigurablePath).
 _SECCION_SETTINGS_DE_MO2 = "Settings"
 _CLAVE_BASE_DIRECTORY_DE_MO2 = "base_directory"
 _CLAVE_MOD_DIRECTORY_DE_MO2 = "mod_directory"
+_CLAVE_DOWNLOAD_DIRECTORY_DE_MO2 = "download_directory"
 _VAR_BASE_DIR_DE_MO2 = "%BASE_DIR%"
 
 
@@ -178,6 +182,10 @@ class MetadataInstanciaMO2:
     ``ini`` es el ``ModOrganizer.ini`` del que se derivó (portable o global);
     ``None`` cuando no hubo INI (``mo2_path_datos``). Lo consume quien re-deriva la
     instancia desde su INI —el xEdit Bridge, ADR 0018— para que lea ESE archivo.
+    ``descargas`` es ``download_directory`` (con ``%BASE_DIR%`` expandido) o
+    ``raiz_datos/downloads``; ``None`` si la instancia declara una carpeta no
+    absoluta. A diferencia de ``mods``, una carpeta de descargas inutilizable NO
+    invalida la metadata: el resto de las tools no la necesita (rig 2026-12-07, F5).
     """
 
     raiz_datos: pathlib.Path
@@ -185,6 +193,7 @@ class MetadataInstanciaMO2:
     origen: str
     mod_directory_declarado: bool = False
     ini: pathlib.Path | None = None
+    descargas: pathlib.Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,11 +231,20 @@ def parsear_metadata_instancia_mo2(
     mods = pathlib.Path(mods_str)
     if not mods.is_absolute() or not base.is_absolute():
         return None
+    descargas_str = valores.get(_CLAVE_DOWNLOAD_DIRECTORY_DE_MO2) or f"{base_str}/downloads"
+    ruta_descargas = pathlib.Path(descargas_str.replace(_VAR_BASE_DIR_DE_MO2, base_str))
+    descargas = ruta_descargas if ruta_descargas.is_absolute() else None
+    if descargas is None:
+        logger.warning(
+            "El ModOrganizer.ini declara una carpeta de descargas no absoluta (%s): no se usa.",
+            descargas_str,
+        )
     return MetadataInstanciaMO2(
         raiz_datos=base,
         mods=mods,
         origen="portable",
         mod_directory_declarado=custom_mods,
+        descargas=descargas,
     )
 
 
@@ -319,6 +337,7 @@ def descubrir_metadata_instancia_mo2(
                 origen="portable",
                 mod_directory_declarado=metadata.mod_directory_declarado,
                 ini=_canonicalizar(ini_portable),
+                descargas=_canonicalizar_opcional(metadata.descargas),
             )
 
     # 2. Deferencia: un MO2_PATH explícito con semántica de datos (sin exe,
@@ -333,6 +352,7 @@ def descubrir_metadata_instancia_mo2(
             mods=_canonicalizar(install_dir / "mods"),
             origen="mo2_path_datos",
             mod_directory_declarado=False,
+            descargas=_canonicalizar(install_dir / "downloads"),
         )
 
     # 3. Instancia global: %LOCALAPPDATA%/ModOrganizer/<instancia>/ModOrganizer.ini
@@ -387,6 +407,7 @@ def descubrir_metadata_instancia_mo2(
         origen="global",
         mod_directory_declarado=metadata.mod_directory_declarado,
         ini=_canonicalizar(ini_global),
+        descargas=_canonicalizar_opcional(metadata.descargas),
     )
 
 
@@ -412,6 +433,10 @@ def ini_de_la_instancia_mo2(install_dir: pathlib.Path | None) -> pathlib.Path | 
         logger.warning("No se pudo elegir el ModOrganizer.ini de la instancia de %s: %s", install_dir, exc)
         return None
     return metadata.ini if metadata is not None else None
+
+
+def _canonicalizar_opcional(path: pathlib.Path | None) -> pathlib.Path | None:
+    return _canonicalizar(path) if path is not None else None
 
 
 def _canonicalizar(path: pathlib.Path) -> pathlib.Path:
@@ -793,12 +818,25 @@ class PathResolutionService:
                 f"sandbox. Verifique que la base de la instancia esté registrada "
                 f"o configure MO2_MODS_PATH o MO2_PATH con la ubicación correcta."
             ) from exc
+        descargas_validadas: pathlib.Path | None = None
+        if metadata.descargas is not None:
+            try:
+                descargas_validadas = self._path_validator.validate(metadata.descargas)
+            except Exception as exc:
+                # Sin raise: las descargas no son precondición del resto de las
+                # tools. Quien las necesite recibe ``None`` y falla con su error.
+                security_logger.warning(
+                    "Carpeta de descargas de la instancia MO2 (%s) rechazada por PathValidator: %s",
+                    metadata.descargas,
+                    exc,
+                )
         return MetadataInstanciaMO2(
             raiz_datos=raiz_validada,
             mods=mods_validado,
             origen=metadata.origen,
             mod_directory_declarado=metadata.mod_directory_declarado,
             ini=metadata.ini,
+            descargas=descargas_validadas,
         )
 
     @staticmethod
@@ -1251,6 +1289,31 @@ class PathResolutionService:
             return metadata.raiz_datos
         if install_dir is not None and self._es_directorio_real(install_dir, "instance_data_legacy"):
             return install_dir
+        return None
+
+    def get_mo2_downloads_dir(self) -> pathlib.Path | None:
+        """Carpeta de DESCARGAS de la instancia MO2 (``[Settings] download_directory``), validada contra el sandbox.
+
+        Es la carpeta donde MO2 busca los archivos para instalar, así que es el destino por defecto de las descargas
+        de Sky-Claw (rig MVP 2026-12-07, F5: el default ``<C:>\\MO2Portable\\downloads`` quedaba fuera de la instancia
+        y del sandbox del instalador). Misma derivación que :meth:`get_mo2_mods_path`:
+
+        - con metadata de instancia: ``download_directory`` o ``<base>/downloads``. Si la instancia declara una carpeta
+          inutilizable (relativa o fuera del sandbox) devuelve ``None`` y **no** degrada a ``<base>/downloads``: MO2
+          seguiría buscando en la otra, y lo descargado no aparecería nunca;
+        - sin metadata (portable legacy sin INI): ``<instalación>/downloads``;
+        - sin instalación conocida, o metadata inconsistente: ``None``.
+        """
+        install_dir = self._directorio_instalacion_mo2()
+        try:
+            metadata = self._metadata_de_instancia(install_dir)
+        except RuntimeError as exc:
+            logger.debug("Metadata de instancia MO2 no utilizable (%s); sin carpeta de descargas.", exc)
+            return None
+        if metadata is not None:
+            return metadata.descargas
+        if install_dir is not None and self._es_directorio_real(install_dir, "downloads_legacy"):
+            return install_dir / "downloads"
         return None
 
     def raices_de_instancia_mo2(self, *, install_de_respaldo: pathlib.Path | None = None) -> RaicesDeInstanciaMO2:
