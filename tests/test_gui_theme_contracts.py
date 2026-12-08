@@ -1205,6 +1205,7 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_settings_screen:btn": "gold",
     "_downloads_screen:deny": "danger",
     "_downloads_screen:approve": "gold",
+    "_downloads_screen:pedir": "gold",
     "_placeholder:b": "gold",
     "_bodyslide_eleccion_panel:guardar": "ghost",
     "_bodyslide_eleccion_panel:forjar": "gold",

@@ -2666,6 +2666,46 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
     history: list[dict[str, Any]] = downloads.get("history") or []
     on_respond = _cb(callbacks, "on_hitl_respond")
 
+    # ── Pedir por id (PR-10, rig MVP 2026-12-07, P6b) ──
+    # Misma tool que el agente (`download_mod`): la solicitud cae en la Puerta de abajo y hay que aprobarla.
+    on_pedir = _cb(callbacks, "on_descarga_por_id")
+    if on_pedir is not None:
+        with ui.element("section").style(
+            "display:flex; flex-direction:column; gap:8px; max-width:760px; padding:16px 18px; margin-bottom:22px;"
+            " border-radius:5px; background:rgba(62,39,35,.3); border:1px solid rgba(200,168,106,.25);"
+        ):
+            ui.html(
+                "<span style=\"font-family:'Cinzel',serif; font-weight:700; font-size:12px; letter-spacing:.16em;"
+                ' color:#c9b998;">PEDIR UNA DESCARGA DE NEXUS</span>'
+            )
+            with ui.element("div").style("display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap;"):
+                campo_id = (
+                    ui.input(placeholder="Número o enlace del mod (Skyrim SE)")
+                    .props("dense outlined dark")
+                    .style("flex:2; min-width:240px;")
+                )
+                campo_archivo = (
+                    ui.input(placeholder="Número de archivo (opcional)")
+                    .props("dense outlined dark")
+                    .style("flex:1; min-width:160px;")
+                )
+                pedir = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--gold")
+                    .style("padding:9px 18px; font-size:12px; letter-spacing:.06em;")
+                )
+                with pedir:
+                    ui.html("Pedir descarga")
+                pedir.on(
+                    "click",
+                    lambda _=None: on_pedir(str(campo_id.value or ""), str(campo_archivo.value or "")),
+                )
+            ui.html(
+                "<span style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:13px; color:#8a8068;\">"
+                "Sin número de archivo se baja el archivo principal. Antes de bajar nada vas a tener que aprobarlo acá abajo."
+                "</span>"
+            )
+
     # ── Puerta de aprobación ──
     ui.html(
         '<div style="display:flex; align-items:center; gap:16px; margin-bottom:14px;">'
