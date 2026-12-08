@@ -8,7 +8,7 @@ import warnings
 sys.path.append(str(pathlib.Path(__file__).parent.parent))
 
 from sky_claw.config import Config
-from sky_claw.local.auto_detect import AutoDetector
+from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2
 
 
 def _mask_secret(secret: str) -> str:
@@ -136,10 +136,13 @@ async def first_run_wizard() -> None:
     detected = await AutoDetector.detect_all()
 
     mo2_default = detected.get("mo2_root", config.mo2_root)
-    skyrim_default = detected.get("skyrim_path", config.skyrim_path)
     # Audit L-1: validate user-entered paths before saving so a typo
     # surfaces here rather than during the first real tool run.
     mo2_root = _prompt_for_validated_path("MO2 Root", mo2_default, require_file="ModOrganizer.exe")
+    # El juego que lanza la instancia MO2 elegida manda sobre el que encuentre la autodetección: si no, el
+    # operador que acepta el default termina con el Skyrim de Steam y MO2 con otro (rig 2026-12-07, P4).
+    juego_de_mo2 = juego_declarado_por_la_instancia_mo2(pathlib.Path(mo2_root))
+    skyrim_default = str(juego_de_mo2) if juego_de_mo2 is not None else detected.get("skyrim_path", config.skyrim_path)
     skyrim_path = _prompt_for_validated_path("Skyrim", skyrim_default)
 
     print("\n[3/3] Telegram (Opcional)")

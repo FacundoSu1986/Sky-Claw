@@ -3,6 +3,9 @@
 Searches common Windows paths, the Windows registry, and Steam
 library folders to locate the tools Sky-Claw needs.  Every search
 has a hard timeout so the startup experience stays fast.
+
+Antes de buscar Skyrim en la máquina, ``juego_declarado_por_la_instancia_mo2`` lee el
+``gamePath`` de la instancia MO2 configurada: el juego que MO2 lanza manda.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 from sky_claw.aislamiento import perfil_aislado
+from sky_claw.app.core.path_resolver import descubrir_metadata_instancia_mo2
 from sky_claw.config import (
     LOOT_SEARCH_PATHS,
     MO2_COMMON_PATHS,
@@ -25,6 +29,9 @@ from sky_claw.config import (
     STEAM_DEFAULT_PATHS,
     XEDIT_SEARCH_PATHS,
 )
+from sky_claw.local.frozen_runtime.effective_runtime.mo2_ini import leer_game_path_de_mo2
+from sky_claw.local.frozen_runtime.effective_runtime.models import ObservationState
+from sky_claw.local.frozen_runtime.storage import clones_state_dir, default_storage_root
 
 logger = logging.getLogger(__name__)
 
@@ -366,3 +373,63 @@ class AutoDetector:
             "loot_exe": _to_str(loot),
             "xedit_exe": _to_str(xedit),
         }
+
+
+def juego_declarado_por_la_instancia_mo2(
+    mo2_root: pathlib.Path,
+    *,
+    storage_root: pathlib.Path | None = None,
+) -> pathlib.Path | None:
+    """``gamePath`` de la instancia MO2 configurada, si es un Skyrim utilizable; si no, ``None``.
+
+    MO2 lanza el juego desde ese ``gamePath``. Si el zero-config eligiera otro (el de Steam, por registro), LOOT, el
+    sandbox y MO2 operarían sobre instalaciones distintas: rig MVP 2026-12-07, P4. Leer la config de la instancia NO es
+    descubrir la máquina, así que vale bajo perfil aislado, con una excepción: la instancia GLOBAL de
+    ``%LOCALAPPDATA%`` sí es la máquina real, y bajo aislamiento solo se lee el INI portable de ``mo2_root``.
+
+    Todo el que elige el juego con ``find_skyrim``/``detect_all`` la consulta antes (el arranque y ``first_run.py``):
+    el ancla de ``tests/test_rutas_desde_instancia_mo2.py`` enumera a esos llamadores y rompe con uno nuevo.
+
+    ``None`` (el caller sigue con ``AutoDetector``) cuando:
+
+    - no hay INI de instancia o su metadata es inconsistente;
+    - ``gamePath`` no está ``OBSERVED`` (ausente o ilegible: nunca se adivina el valor);
+    - la carpeta no contiene ``SkyrimSE.exe`` ni ``Skyrim.exe``;
+    - el Frozen Runtime tiene Clones registrados (o no se puede saber): el ``gamePath`` podría ser un Clone, y la
+      superficie 1 del game path la gobierna el binder de P5 con su oráculo (ADR 0012 §29.4), no el zero-config.
+    """
+    if perfil_aislado():
+        ini_portable = mo2_root / "ModOrganizer.ini"
+        ini: pathlib.Path | None = ini_portable if ini_portable.is_file() else None
+    else:
+        try:
+            metadata = descubrir_metadata_instancia_mo2(mo2_root)
+        except RuntimeError as exc:
+            logger.info("Zero-config: metadata de la instancia MO2 inconsistente; no se lee gamePath (%s).", exc)
+            return None
+        ini = metadata.ini if metadata is not None else None
+    if ini is None:
+        return None
+
+    evidencia = leer_game_path_de_mo2(ini)
+    if evidencia.state is not ObservationState.OBSERVED or not evidencia.path:
+        logger.info("Zero-config: la instancia MO2 no declara un gamePath legible (%s).", evidencia.detail)
+        return None
+    juego = pathlib.Path(evidencia.path)
+    if not ((juego / "SkyrimSE.exe").is_file() or (juego / "Skyrim.exe").is_file()):
+        logger.warning("Zero-config: el gamePath de la instancia MO2 (%s) no contiene el ejecutable de Skyrim.", juego)
+        return None
+
+    clones = clones_state_dir(storage_root if storage_root is not None else default_storage_root())
+    try:
+        hay_clones = clones.is_dir() and any(clones.glob("*.json"))
+    except OSError:
+        hay_clones = True
+    if hay_clones:
+        logger.warning(
+            "Zero-config: hay Clones del Frozen Runtime registrados; el gamePath de MO2 (%s) no se adopta sin el "
+            "oráculo de P5.",
+            juego,
+        )
+        return None
+    return juego
