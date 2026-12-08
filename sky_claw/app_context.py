@@ -62,7 +62,7 @@ from sky_claw.app.security.path_validator import PathValidator, assert_safe_comp
 from sky_claw.app.security.prompt_armor import build_system_header
 from sky_claw.config import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, Config, SystemPaths
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
-from sky_claw.local.auto_detect import AutoDetector, run_off_loop
+from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo
 from sky_claw.local.local_config import load as _load_legacy_json
 from sky_claw.local.mo2.brokered_dyndolod import (
@@ -79,6 +79,7 @@ from sky_claw.local.mo2.brokered_loot import (
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
+from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
 from sky_claw.local.tools.synthesis_cableado import (
     CableadoDeSynthesis,
@@ -354,12 +355,16 @@ class NetworkContext:
             self.session = aiohttp.ClientSession(
                 connector=GatewayTCPConnector(self.gateway, limit=20),
             )
-        if nexus_key:
+        if nexus_key and staging_dir is not None:
             self.downloader = NexusDownloader(
                 api_key=nexus_key,
                 gateway=self.gateway,
                 staging_dir=staging_dir,
             )
+        else:
+            # Sin clave o sin carpeta válida no queda vivo el descargador de una
+            # inicialización anterior (otra instancia MO2): las descargas quedan off.
+            self.downloader = None
 
     async def close(self) -> None:
         if self.session is not None:
@@ -488,6 +493,26 @@ def _mods_candidatos_para_sandbox(mo2_root: pathlib.Path) -> list[pathlib.Path]:
     return candidatos
 
 
+def _descargas_candidatas_para_sandbox(mo2_root: pathlib.Path) -> list[pathlib.Path]:
+    """``download_directory`` de la instancia como raíz de sandbox: hermano de :func:`_mods_candidatos_para_sandbox`.
+
+    Las descargas van por defecto a la carpeta que declara la instancia (``PathResolutionService.get_mo2_downloads_dir``,
+    rig 2026-12-07 F5). Si la instancia la declara fuera de su base —otro disco, como puede pasar con ``mod_directory``—
+    tiene que entrar al sandbox por la misma regla que ``mods``, o el instalador rechaza el archivo que MO2 sí ve.
+    Misma exclusión que ``mods``: raíz de unidad o carpeta inexistente no se registran.
+    """
+    try:
+        metadata = descubrir_metadata_instancia_mo2(mo2_root)
+    except RuntimeError:
+        return []
+    if metadata is None or metadata.descargas is None:
+        return []
+    descargas = metadata.descargas.resolve(strict=False)
+    if descargas.is_absolute() and descargas.parent != descargas and descargas.is_dir():
+        return [descargas]
+    return []
+
+
 def _raiz_declarada_del_xedit_bridge() -> pathlib.Path | None:
     """``XEDIT_BRIDGE_ROOT`` si el operador la declaró y apunta a un directorio absoluto existente (#917).
 
@@ -580,6 +605,9 @@ def _construir_raices_sandbox(
     for cand in _mods_candidatos_para_sandbox(mo2_root):
         if cand not in roots:
             roots.append(cand)
+    for cand in _descargas_candidatas_para_sandbox(mo2_root):
+        if cand not in roots:
+            roots.append(cand)
     # PR-1: LOOT data root propiedad de Sky-Claw
     try:
         loot_base = Config.DEFAULT_CONFIG_DIR / "state" / "loot"
@@ -627,6 +655,9 @@ class AppContext:
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
+        #: PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; el bootloader se lo
+        #: entrega al supervisor de la GUI. ``None`` hasta que ``start_full`` arma el registry.
+        self.bodyslide_cableado: CableadoDeBodySlide | None = None
 
         self.hitl: HITLGuard | None = None
         # Registry efímero: request_id → mensaje Telegram exacto. Nunca se
@@ -1015,6 +1046,7 @@ class AppContext:
         self.vfs_loot_runner = None
         self.dyndolod_spawn_strategy = None
         self.synthesis_cableado = None
+        self.bodyslide_cableado = None
         self.install_dir = None
         self.mo2_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
@@ -1685,7 +1717,10 @@ class AppContext:
                     logger.info("Zero-config: MO2 detected at %s", detected_mo2)
 
             if not local_cfg.skyrim_path:
-                detected_skyrim = await self._await_startup(AutoDetector.find_skyrim())
+                # Primero el juego que MO2 mismo lanza (rig 2026-12-07, P4); la autodetección es el respaldo.
+                detected_skyrim = await self._await_startup(juego_declarado_por_la_instancia_mo2_async(mo2_root))
+                if detected_skyrim is None:
+                    detected_skyrim = await self._await_startup(AutoDetector.find_skyrim())
                 if detected_skyrim is not None:
                     escribir_campo(local_cfg, "skyrim_path", str(detected_skyrim))
                     config_changed = True
@@ -1803,7 +1838,15 @@ class AppContext:
             )
             self.mo2 = mo2
 
-            await self._await_startup(self.network.initialize(nexus_key, self._args.staging_dir))
+            # Sin --staging-dir, las descargas van a la carpeta que la instancia MO2 declara (download_directory o
+            # <base>/downloads): es donde MO2 las busca para instalar, y ya está en el sandbox (rig 2026-12-07, F5).
+            staging_dir = getattr(self._args, "staging_dir", None) or path_service.get_mo2_downloads_dir()
+            if staging_dir is None:
+                logger.warning(
+                    "No hay carpeta de descargas: la instancia MO2 no declara una utilizable y no se pasó "
+                    "--staging-dir. Las descargas de Nexus quedan deshabilitadas."
+                )
+            await self._await_startup(self.network.initialize(nexus_key, staging_dir))
 
             masterlist = MasterlistClient(gateway=self.network.gateway, api_key=nexus_key)
 
@@ -2120,6 +2163,7 @@ class AppContext:
                 broker = VfsExecutionBroker(
                     instance_id=instance_id,
                     state_dir=Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id,
+                    mo2_root=mo2_root,
                 )
                 self._push_startup_cleanup(self._close_vfs_broker, broker)
                 await self._await_startup(broker.start())
@@ -2662,6 +2706,8 @@ class AppContext:
                 # `plugins.txt` del perfil ni la superposición del artefacto.
                 path_resolver=path_service,
             )
+            # PR 4b2a (D-L): la GUI usa los MISMOS resolvedores de BodySlide que este registry.
+            self.bodyslide_cableado = tool_registry.bodyslide_cableado
 
             history_db = str(self._args.db_path).replace(".db", "_history.db")
             mo2_profile_path = mo2.data_root / "profiles" / active_profile

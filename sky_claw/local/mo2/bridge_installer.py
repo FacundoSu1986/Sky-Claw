@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 import shutil
@@ -19,6 +20,9 @@ from sky_claw.app.security.path_validator import PathViolationError, assert_safe
 from sky_claw.local.mo2.bridge_bundle import RUTA_DEL_BUNDLE
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import bundle_digest
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
+from sky_claw.local.tools._dir_rollback import _fs_op_with_retry_sync
+
+logger = logging.getLogger(__name__)
 
 
 class MO2BridgeInstallError(RuntimeError):
@@ -65,7 +69,14 @@ class MO2BridgeInstaller:
             raise MO2BridgeInstallError(f"bundle del bridge ausente en {self._bundle}")
 
         plugins = root / "plugins"
-        plugins.mkdir(parents=True, exist_ok=True)
+        # Toda mutación del disco pasa por el reintento ante el bloqueo transitorio de AV/indexer (WinError 5/32), el
+        # mismo que ``_dir_rollback`` ya tolera, y queda dentro del manejo de errores: en el rig del 2026-12-07 este
+        # comando dio ``WinError 5`` sin decir en qué ruta ni en qué paso.
+        try:
+            _fs_op_with_retry_sync(plugins.mkdir, parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.error("No se pudo crear la carpeta de plugins de MO2 %s: %s", plugins, exc)
+            raise MO2BridgeInstallError(f"no se pudo crear la carpeta de plugins de MO2 {plugins}: {exc}") from exc
         destination = plugins / "skyclaw_bridge"
         # `link_kind` y no `is_symlink()`: éste es ciego a los junctions de
         # Windows, y el guard tenía una cadena de falla concreta — un junction
@@ -82,6 +93,7 @@ class MO2BridgeInstaller:
         staging = plugins / f".skyclaw_bridge.{suffix}.tmp"
         backup = plugins / f".skyclaw_bridge.{suffix}.backup"
         moved_old = False
+        paso = f"copiar el bundle a {staging}"
         try:
             # La fuente se copia siguiendo enlaces: un symlink o junction dentro de ella copiaría contenido de otro lugar.
             exigir_arbol_copiable_sin_reparse(self._bundle)
@@ -98,6 +110,7 @@ class MO2BridgeInstaller:
                     "la copia del bundle no coincide con la fuente (copia incompleta o alterada)"
                 )
             config_path = staging / "bridge_config.json"
+            paso = f"escribir {config_path}"
             config_path.write_text(
                 json.dumps(
                     {
@@ -113,18 +126,71 @@ class MO2BridgeInstaller:
                 ),
                 encoding="utf-8",
             )
+            paso = f"restringir los permisos de {staging}"
             self._harden_tree(staging)
             if destination.exists():
-                os.replace(destination, backup)
+                paso = f"apartar el bridge anterior {destination} -> {backup}"
+                _fs_op_with_retry_sync(os.replace, destination, backup)
                 moved_old = True
-            os.replace(staging, destination)
+            paso = f"mover el bridge nuevo {staging} -> {destination}"
+            _fs_op_with_retry_sync(os.replace, staging, destination)
         except Exception as exc:
-            if moved_old and backup.exists() and not destination.exists():
-                os.replace(backup, destination)
-            rmtree_link_aware(staging)
-            raise MO2BridgeInstallError(f"no se pudo instalar el bridge: {exc}") from exc
-        rmtree_link_aware(backup)
+            logger.error("No se pudo instalar el bridge MO2 al %s: %s", paso, exc, exc_info=True)
+            detalle = self._deshacer_instalacion_fallida(
+                staging=staging, backup=backup, destination=destination, moved_old=moved_old
+            )
+            raise MO2BridgeInstallError(f"no se pudo instalar el bridge (al {paso}): {exc}{detalle}") from exc
+        try:
+            # Llamada directa dentro del reintento (no por referencia): así el censo de `test_borrado_recursivo.py`
+            # sigue viendo esta invocación y su política de `limpiar_readonly`.
+            _fs_op_with_retry_sync(lambda: rmtree_link_aware(backup))
+        except OSError as exc:
+            # El swap ya terminó: el bridge NUEVO está instalado. Fallar acá era un falso negativo; lo que queda es un
+            # residuo del bridge anterior, que se reporta con su ruta para borrarlo a mano.
+            logger.warning(
+                "Bridge MO2 instalado en %s, pero quedó un residuo: no se pudo borrar el bridge anterior apartado en "
+                "%s (%s). Se puede borrar a mano con MO2 cerrado.",
+                destination,
+                backup,
+                exc,
+            )
         return destination.resolve()
+
+    @staticmethod
+    def _deshacer_instalacion_fallida(
+        *,
+        staging: pathlib.Path,
+        backup: pathlib.Path,
+        destination: pathlib.Path,
+        moved_old: bool,
+    ) -> str:
+        """Deshace lo que pueda de una instalación fallida SIN tapar el error original; nunca lanza ``OSError``.
+
+        Cada paso falla por separado y va al log. Devuelve un agregado para el mensaje de error cuando el operador tiene
+        que actuar: si el bridge anterior no volvió a su lugar, se dice dónde quedó (nunca se borra: es su instalación).
+        """
+        detalle = ""
+        if moved_old:
+            restaurado = False
+            try:
+                if backup.exists() and not destination.exists():
+                    _fs_op_with_retry_sync(os.replace, backup, destination)
+                    restaurado = True
+            except OSError as exc:
+                logger.error("No se pudo devolver el bridge anterior de %s a %s: %s", backup, destination, exc)
+            if not restaurado:
+                detalle = (
+                    f"; el bridge anterior quedó apartado en {backup}: con MO2 cerrado, renombralo a {destination.name}"
+                )
+        try:
+            _fs_op_with_retry_sync(lambda: rmtree_link_aware(staging))
+        except OSError as exc:
+            logger.warning(
+                "Quedó un residuo de la instalación fallida en %s (%s). Se puede borrar a mano con MO2 cerrado.",
+                staging,
+                exc,
+            )
+        return detalle
 
     def _harden_tree(self, root: pathlib.Path) -> None:
         # Archivos primero; endurecer el directorio padre al final preserva el

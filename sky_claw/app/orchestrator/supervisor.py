@@ -147,6 +147,9 @@ class SupervisorAgent:
         # misma frontera de dominio que `stage9_coordination`.
         synthesis_cableado=None,  # CableadoDeSynthesis | None
         grass_vfs_broker=None,
+        # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente LLM. El supervisor solo
+        # lo pasa al composition root, igual que ``synthesis_cableado``. ``None`` = sin BodySlide en la GUI.
+        bodyslide_cableado=None,  # CableadoDeBodySlide | None
     ):
         self.db = DatabaseAgent()
         # C2: reutilizar el NetworkGateway del AppContext cuando se inyecta, para
@@ -284,6 +287,7 @@ class SupervisorAgent:
             ),
             # PR-B: el masterlist de LOOT sale por el MISMO gateway del daemon.
             gateway=self.gateway,
+            bodyslide_cableado=bodyslide_cableado,
         )
         self._synthesis_service = composition.synthesis_service
         self._dyndolod_service = composition.dyndolod_service

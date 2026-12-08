@@ -115,6 +115,17 @@ _RAW_SPECS: tuple[ExternalToolSpec, ...] = (
         dispatcher_tool_name="generate_lods",
         snapshot_env_var="DYNDLOD_EXE",
     ),
+    # BodySlide PR 4b2b (D-L): la tarjeta de la GUI corre ``run_bodyslide`` sobre el MISMO cableado que el
+    # agente; el scanner lee la ruta del MISMO campo de config que usa ese cableado (``bodyslide_exe``).
+    ExternalToolSpec(
+        key="bodyslide",
+        exe_names=("BodySlide x64.exe", "BodySlide.exe"),
+        friendly_action="Construir las mallas de cuerpos y ropa (BodySlide)",
+        download_url="https://www.nexusmods.com/skyrimspecialedition/mods/201",
+        is_critical=False,
+        dispatcher_tool_name="run_bodyslide",
+        config_field="bodyslide_exe",
+    ),
     ExternalToolSpec(
         key="community_shaders",
         exe_names=("community_shaders.exe",),

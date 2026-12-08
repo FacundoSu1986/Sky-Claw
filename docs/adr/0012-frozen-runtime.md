@@ -1776,7 +1776,7 @@ deja escrituras aterrizando en el runtime saliente.
 
 | # | Superficie | Clase | Dónde |
 |---|---|---|---|
-| 1 | `skyrim_path` persistido (zero-config) | persistida | `local/auto_detect.py::AutoDetector._find_skyrim_inner`, `app_context.py::start_full` (`escribir_campo(local_cfg, "skyrim_path", …)`) |
+| 1 | `skyrim_path` persistido (zero-config) | persistida | `local/auto_detect.py::juego_declarado_por_la_instancia_mo2` (el `gamePath` de la superficie 5, **solo** si contiene el ejecutable y no hay Clones registrados) y, de respaldo, `AutoDetector._find_skyrim_inner`; los escritores son `app_context.py::start_full` (`escribir_campo(local_cfg, "skyrim_path", …)`) y el asistente `local_scripts/scripts/first_run.py`, congelados en `tests/test_rutas_desde_instancia_mo2.py` |
 | 5 | `gamePath` de MO2 | persistida | `ModOrganizer.ini` como `@ByteArray` de Qt; `path_resolver.py` documenta explícitamente que **no** lo decodifica |
 
 **Clase 2 — derivadas (4):**

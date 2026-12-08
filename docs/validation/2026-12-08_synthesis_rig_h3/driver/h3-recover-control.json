@@ -1,0 +1,38 @@
+{
+  "caso": "h3-recover",
+  "inicio": "2026-12-08T07:37:26-03:00",
+  "home": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+  "lock_antes": {
+    "resource_id": "Synthesis.esp",
+    "agent_id": "synthesis-service",
+    "acquired_at": 1796726174.953422,
+    "acquired_at_local": "2026-12-08T07:36:14-03:00",
+    "expires_at": 1796726774.953422,
+    "expires_at_local": "2026-12-08T07:46:14-03:00",
+    "is_expired": false,
+    "now": 1796726246.5887053,
+    "now_local": "2026-12-08T07:37:26-03:00",
+    "remaining_s": 528.3647167682648
+  },
+  "pre_output": {},
+  "pre_root": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0,
+    "vacio": true
+  },
+  "rollbacks_antes": [
+    {
+      "nombre": "Sky-Claw Synthesis Output.rollback-1796726174976461100",
+      "nonce": 1796726174976461100,
+      "archivos": 1,
+      "bytes": 528120,
+      "vacio": false,
+      "synthesis_esp_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+      "synthesis_esp_bytes": 528120,
+      "tree": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      }
+    }
+  ]
+}

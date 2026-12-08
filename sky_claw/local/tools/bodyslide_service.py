@@ -65,6 +65,15 @@ logger = logging.getLogger("SkyClaw.BodySlideService")
 _CONTENCION_BODYSLIDE_VERIFICADA = False
 
 
+def construccion_con_preset_habilitada() -> bool:
+    """``True`` solo con la barrera alta: el único camino que construye con el preset elegido (``-p`` verificado).
+
+    La única lectura de la barrera para las superficies (GUI y agente LLM): con ella baja, la corrida no
+    puede honrar un preset explícito, así que ninguna superficie ofrece construir; solo guardar la elección.
+    """
+    return bool(_CONTENCION_BODYSLIDE_VERIFICADA)
+
+
 class EstadoBodySlide(enum.StrEnum):
     """Vocabulario CERRADO de estados de una corrida de BodySlide.
 
@@ -437,26 +446,53 @@ def _indexar_catalogo(destino: DestinoDePublicacion) -> Any:
     )
 
 
-def _leer_presets_verificados(destino: DestinoDePublicacion, grupo: str) -> tuple[str, ...]:
-    """D-J (PR 4b1): los presets del perfil que la corrida aceptaría con ``-p`` para *grupo*. Bloqueante.
+def _catalogo_para_leer(destino: DestinoDePublicacion) -> Catalogo:
+    """El catálogo de la vista del perfil, con el MISMO índice que la corrida (``_indexar_catalogo``). Bloqueante.
 
-    Mismo índice y mismo catálogo que la corrida (``_indexar_catalogo``), más el contrato de nombres del
-    runner: un preset único con un nombre que ``-p`` rechaza no se ofrece.
+    Raises:
+        PresetsNoLegiblesError: el catálogo o la vista del perfil no se pudieron leer.
     """
     from sky_claw.local.mo2.ganadores import GanadoresError
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
     from sky_claw.local.tools.bodyslide_catalogo import CatalogoError, construir_catalogo
-    from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_preset
     from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
 
     try:
-        catalogo = construir_catalogo(_indexar_catalogo(destino))
+        return construir_catalogo(_indexar_catalogo(destino))
     except CatalogoError as exc:
         raise PresetsNoLegiblesError(
             sanitize_for_prompt(f"catálogo de BodySlide inválido ({exc.codigo}): {exc.mensaje}")
         ) from exc
     except (GanadoresError, VfsAttestationError, OSError) as exc:
         raise PresetsNoLegiblesError(sanitize_for_prompt(f"no se pudo leer la vista del perfil de MO2: {exc}")) from exc
+
+
+def _leer_grupos(destino: DestinoDePublicacion) -> tuple[str, ...]:
+    """PR 4b2b: los grupos del catálogo que la corrida aceptaría con ``-g``. Bloqueante.
+
+    Mismo criterio que D-J para los presets: un grupo con un nombre que el runner rechaza no se ofrece.
+    """
+    from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_grupo
+
+    aceptados: list[str] = []
+    for nombre in _catalogo_para_leer(destino).grupos():
+        try:
+            validar_nombre_de_grupo(nombre)
+        except HeadlessContractError:
+            continue
+        aceptados.append(nombre)
+    return tuple(aceptados)
+
+
+def _leer_presets_verificados(destino: DestinoDePublicacion, grupo: str) -> tuple[str, ...]:
+    """D-J (PR 4b1): los presets del perfil que la corrida aceptaría con ``-p`` para *grupo*. Bloqueante.
+
+    Mismo índice y mismo catálogo que la corrida (``_indexar_catalogo``), más el contrato de nombres del
+    runner: un preset único con un nombre que ``-p`` rechaza no se ofrece.
+    """
+    from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_preset
+
+    catalogo = _catalogo_para_leer(destino)
     aceptados: list[str] = []
     for nombre in catalogo.presets_verificados(grupo):
         try:
@@ -873,6 +909,18 @@ class BodySlidePipelineService:
         if self._publicacion is None:
             raise PresetsNoLegiblesError("no hay perfil de MO2 configurado de donde leer los presets de BodySlide")
         return self._publicacion
+
+    async def grupos_disponibles(self) -> tuple[str, ...]:
+        """PR 4b2b: los grupos que el operador puede elegir en la vista.
+
+        Raises:
+            PresetsNoLegiblesError: sin perfil configurado o catálogo ilegible.
+        """
+        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
+
+        if self._publicacion is None:
+            raise PresetsNoLegiblesError("no hay perfil de MO2 configurado de donde leer los grupos de BodySlide")
+        return await asyncio.to_thread(_leer_grupos, self._publicacion)
 
     async def presets_verificados(self, grupo: str) -> tuple[str, ...]:
         """D-J: los presets que el operador puede elegir para *grupo*.

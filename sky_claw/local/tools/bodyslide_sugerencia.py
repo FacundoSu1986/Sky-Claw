@@ -24,6 +24,7 @@ import pathlib
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import defusedxml.ElementTree as DefusedElementTree
 from defusedxml import DefusedXmlException
@@ -34,6 +35,12 @@ logger = logging.getLogger(__name__)
 
 #: El preset sin morfos horneados que necesitan los distribuidores de cuerpos en tiempo de juego (D-K).
 PRESET_SIN_MORFOS = "Zeroed Sliders"
+#: El de HIMBO, según la guía de OBody NG (NO_VERIFICADO: Nexus no es accesible desde el entorno de CI).
+PRESET_SIN_MORFOS_HIMBO = "HIMBO Zero for OBody"
+#: Presets en cero que se reconocen, en orden de preferencia. Se sugiere el primero que esté verificado para
+#: el grupo, sin mirar el nombre del grupo. Reconocer el nombre no prueba que los morfos estén en cero: por
+#: eso es solo una sugerencia que el operador confirma.
+PRESETS_SIN_MORFOS: tuple[str, ...] = (PRESET_SIN_MORFOS, PRESET_SIN_MORFOS_HIMBO)
 #: Config de la app de BodySlide, junto al ejecutable (mismo ``AppDir`` que journalea el runner).
 NOMBRE_DE_LA_CONFIG_DE_LA_APP = "BodySlide.xml"
 #: Tope de lectura de ``BodySlide.xml``: el mismo que el journal acepta para una config de BodySlide.
@@ -81,6 +88,20 @@ class EleccionDePreset:
     verificados: tuple[str, ...]
     guardado: str | None
     sugerencia: SugerenciaDePreset
+
+
+def eleccion_como_dict(eleccion: EleccionDePreset) -> dict[str, Any]:
+    """La forma en que las dos superficies (GUI y agente LLM) describen la elección de un grupo.
+
+    Una sola función para las dos: si la GUI y el agente armaran el dict por su cuenta, un campo
+    nuevo llegaría a una superficie y no a la otra.
+    """
+    return {
+        "group": eleccion.grupo,
+        "verificados": list(eleccion.verificados),
+        "guardado": eleccion.guardado,
+        "sugerencia": {"preset": eleccion.sugerencia.preset, "origen": eleccion.sugerencia.origen.value},
+    }
 
 
 def detectar_mods_de_cuerpo(ganadores: GanadoresDelPerfil) -> frozenset[ModDeCuerpo]:
@@ -134,14 +155,16 @@ def sugerir_preset(
     """El preset que se muestra marcado, en este orden, y solo si está en *verificados*.
 
     1. El que el operador ya guardó para el grupo.
-    2. :data:`PRESET_SIN_MORFOS` si el perfil tiene un mod de cuerpo (D-K): construir con otro preset
-       sumaría sus morfos a los que el mod aplica en el juego.
+    2. El primero de :data:`PRESETS_SIN_MORFOS` que esté verificado, si el perfil tiene un mod de cuerpo
+       (D-K): construir con otro preset sumaría sus morfos a los que el mod aplica en el juego.
     3. El último preset que usó BodySlide (D-J2).
     """
     if guardado is not None and guardado in verificados:
         return SugerenciaDePreset(preset=guardado, origen=OrigenDeLaSugerencia.GUARDADO)
-    if mods_de_cuerpo and PRESET_SIN_MORFOS in verificados:
-        return SugerenciaDePreset(preset=PRESET_SIN_MORFOS, origen=OrigenDeLaSugerencia.MOD_DE_CUERPO)
+    if mods_de_cuerpo:
+        for en_cero in PRESETS_SIN_MORFOS:
+            if en_cero in verificados:
+                return SugerenciaDePreset(preset=en_cero, origen=OrigenDeLaSugerencia.MOD_DE_CUERPO)
     if seleccionado is not None and seleccionado in verificados:
         return SugerenciaDePreset(preset=seleccionado, origen=OrigenDeLaSugerencia.ULTIMO_DE_BODYSLIDE)
     return SugerenciaDePreset(preset=None, origen=OrigenDeLaSugerencia.NINGUNO)
@@ -151,7 +174,9 @@ __all__ = [
     "ARCHIVO_DE_CADA_MOD",
     "NOMBRE_DE_LA_CONFIG_DE_LA_APP",
     "PREFIJO_DE_PLUGINS_SKSE",
+    "PRESETS_SIN_MORFOS",
     "PRESET_SIN_MORFOS",
+    "PRESET_SIN_MORFOS_HIMBO",
     "EleccionDePreset",
     "ModDeCuerpo",
     "OrigenDeLaSugerencia",

@@ -38,6 +38,10 @@ _CAMPOS_DEPENDENCIAS = [
     "xedit_bridge_service",
     "aprobar_sin_etapas_previas",
     "synthesis_backend",
+    # PR 4b2a (D-L): el cableado de BodySlide del agente y el lock/snapshots del supervisor.
+    "bodyslide_cableado",
+    "lock_manager",
+    "snapshot_manager",
 ]
 
 _TOOLS = [
@@ -60,6 +64,11 @@ _TOOLS = [
     "preview_chain",
     "diagnosticar_parallax_perfil",
     "evaluar_parallax_elegibilidad",
+    # PR 4b2a (D-L): BodySlide desde la GUI. PR 4b2b: la lista de grupos de la vista de elección.
+    "listar_grupos_bodyslide",
+    "leer_eleccion_bodyslide",
+    "guardar_preset_bodyslide",
+    "run_bodyslide",
 ]
 
 
@@ -86,7 +95,7 @@ def test_modulos_de_la_frontera_no_conocen_supervisor_y_exponen_la_firma_nueva()
     ]
 
 
-def test_builder_registra_exactamente_las_dieciocho_tools() -> None:
+def test_builder_registra_exactamente_las_diecinueve_tools() -> None:
     dispatcher = build_orchestration_dispatcher(crear_dependencias_dispatcher())
     assert dispatcher.registered_tools() == _TOOLS
 
@@ -115,6 +124,8 @@ def test_gate_hitl_envuelve_exactamente_las_siete_tools_destructivas() -> None:
         "quick_auto_clean",
         "generate_grass_cache",
         "admitir_plugin_nativo",
+        # PR 4b2a: solo la corrida; la lectura de la elección y el guardado del preset van sin gate.
+        "run_bodyslide",
     }
     assert [type(item) for item in dispatcher._middleware["generate_bashed_patch"]] == [
         ErrorWrappingMiddleware,

@@ -39,7 +39,7 @@ PR_AGENT_TOML = RAIZ / ".pr_agent.toml"
 # audite el release contra `.pr_agent.toml` y contra las recetas de routing de
 # los workflows. Al subir la versión, actualizar este SHA junto con los tres
 # `uses:` de .github/workflows/qodo-*.yml.
-PINNED_ACTION_REF_ESPERADA = "e673a02076ce09a4726c3d0c3cc85780e59ca52b"
+PINNED_ACTION_REF_ESPERADA = "e34269a5faca6de7c5ef29b0a8eee417ee3019d0"
 CANONICAL_ACTION_REPO = "Codium-ai/pr-agent"
 
 CLAVES_ROUTING = (

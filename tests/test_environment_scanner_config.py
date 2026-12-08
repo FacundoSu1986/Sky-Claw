@@ -18,6 +18,7 @@ from unittest.mock import Mock
 import pytest
 
 from sky_claw.local.discovery import scanner as scanner_module
+from sky_claw.local.discovery.registry import EXTERNAL_TOOL_REGISTRY
 from sky_claw.local.discovery.scanner import (
     _DYNDOLOD_NAMES,
     _LOOT_NAMES,
@@ -47,6 +48,8 @@ _GENERIC_TOOLS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("pandora", _PANDORA_NAMES, "Pandora Behaviour Engine+"),
     ("wrye_bash", _WRYE_BASH_NAMES, "Wrye Bash"),
     ("dyndolod", _DYNDOLOD_NAMES, "DynDOLOD64"),
+    # PR 4b2b: BodySlide entra al registro como ritual de la grilla; la ruta sale de ``bodyslide_exe``.
+    ("bodyslide", EXTERNAL_TOOL_REGISTRY["bodyslide"].exe_names, "BodySlide x64"),
 )
 
 

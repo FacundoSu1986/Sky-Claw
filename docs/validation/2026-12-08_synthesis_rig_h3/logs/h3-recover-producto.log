@@ -1,0 +1,87 @@
+2026-12-08 07:37:26,588 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:37:26,588 INFO    sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-08 07:46:44,957 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:46:44,957 INFO    sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-08 07:46:44,957 INFO    sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-08 07:46:44,960 INFO    sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-08 07:46:44,960 INFO    sky_claw.app.core.cutover_admission: Cutover D-01 admitido
+2026-12-08 07:46:44,960 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: registered atexit handler for WAL checkpoint
+2026-12-08 07:46:44,976 INFO    sky_claw: start_minimal complete — config_path=G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\config.toml, session ready
+2026-12-08 07:46:44,977 INFO    sky_claw: start_full — Config path: G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\config.toml (exists=True)
+2026-12-08 07:46:44,977 INFO    sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-08 07:46:44,978 INFO    sky_claw: Using mo2_root from config (exists): G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2
+2026-12-08 07:46:44,978 WARNING sky_claw: LLM provider config error: No API key found for provider 'ollama'. Checked keyring keys: 'ollama_api_key' and 'llm_api_key'. — falling back to Ollama
+2026-12-08 07:46:44,982 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mod_registry.db with WAL mode
+2026-12-08 07:46:44,988 INFO    sky_claw: AppContext: raíz de instancia MO2 (origen=portable) registrada en el sandbox: G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2
+2026-12-08 07:46:44,995 DEBUG   sky_claw.app.scraper.masterlist: Circuit breaker initialized in CLOSED state
+2026-12-08 07:46:44,995 INFO    sky_claw.app.scraper.masterlist: Circuit breaker has been manually reset to CLOSED
+2026-12-08 07:46:44,995 INFO    sky_claw.app.scraper.masterlist: MasterlistClient initialized with fresh circuit breaker state
+2026-12-08 07:46:44,996 INFO    sky_claw.app.core.tracing: tracing_disabled: OTEL_EXPORTER_OTLP_ENDPOINT not set
+2026-12-08 07:46:45,145 INFO    SkyClaw.AuthToken: Auth token generated (TTL=3600s)
+2026-12-08 07:46:45,145 INFO    SkyClaw.AuthToken: Token rotation started (interval=1800s)
+2026-12-08 07:46:45,145 INFO    sky_claw.app.core.metrics_server: metrics_server_started
+2026-12-08 07:46:45,145 INFO    sky_claw: metrics_endpoint_enabled
+2026-12-08 07:46:45,151 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\locks.db with WAL mode
+2026-12-08 07:46:45,152 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:46:45,438 INFO    sky_claw: VFS execution broker iniciado para la instancia mo2-71c5f0019c6bfccb
+2026-12-08 07:46:45,443 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:46:45,443 INFO    sky_claw.app.db.snapshot_manager: Snapshot manager initialized
+2026-12-08 07:46:45,481 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\journal.db with WAL mode
+2026-12-08 07:46:45,484 INFO    sky_claw.app.db.journal: Journal database opened
+2026-12-08 07:46:45,503 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\dyndolod\stage9_locks.db with WAL mode
+2026-12-08 07:46:45,505 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:46:45,507 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,507 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,516 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,516 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,519 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,522 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,522 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,527 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,530 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,533 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,533 INFO    sky_claw.local.tools.rollback_reconciler: Destino 'G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mods\Sky-Claw Synthesis Output' vacío descartado: es el mod recreado tras el move-aside de una corrida interrumpida antes de empaquetar, no salida nueva.
+2026-12-08 07:46:45,533 INFO    sky_claw.local.tools.rollback_reconciler: Restaurado 'G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mods\Sky-Claw Synthesis Output' desde el backup huérfano de una muerte dura previa: el ritual no llegó a regenerarlo y este era el último estado bueno.
+2026-12-08 07:46:45,536 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,536 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,541 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,543 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,544 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,544 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,547 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,547 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,554 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,554 INFO    sky_claw.app.db.locks: Lock acquired
+2026-12-08 07:46:45,561 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,561 INFO    SkyClaw.BrokeredDynDOLOD: DynDOLOD: backend standalone (configurado explícitamente).
+2026-12-08 07:46:45,622 INFO    sky_claw: Hot-swap de credenciales Zero-Trust deshabilitado: SKYCLAW_VAULT_MASTER_KEY no configurada.
+2026-12-08 07:46:45,622 INFO    SkyClaw.SemanticRouter: SemanticRouter inicializado con threshold=0.7
+2026-12-08 07:46:45,627 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mod_registry_history.db with WAL mode
+2026-12-08 07:46:45,627 INFO    sky_claw: start_full complete
+2026-12-08 07:46:45,634 INFO    sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-08 07:46:45,637 INFO    sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-08 07:46:45,637 INFO    sky_claw.app.db.locks: Lock released
+2026-12-08 07:46:45,637 INFO    sky_claw.app.db.journal: Journal database closed
+2026-12-08 07:46:45,637 INFO    sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-08 07:46:45,637 INFO    sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-08 07:46:45,637 INFO    sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-08 07:46:45,637 INFO    sky_claw.app.core.metrics_server: metrics_server_stopped
+2026-12-08 07:46:45,637 INFO    SkyClaw.AuthToken: Token rotation stopped
+2026-12-08 07:46:45,637 INFO    sky_claw.app.core.tracing: tracing_shutdown
+2026-12-08 07:46:45,637 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutting down 5 connections...
+2026-12-08 07:46:45,640 INFO    SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mod_registry.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-08 07:46:45,645 INFO    SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\locks.db: 0 frames checkpointed, WAL size 94792→0 bytes
+2026-12-08 07:46:45,645 INFO    SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\journal.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-08 07:46:45,648 INFO    SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\dyndolod\stage9_locks.db: 0 frames checkpointed, WAL size 107152→0 bytes
+2026-12-08 07:46:45,651 INFO    SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mod_registry_history.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-08 07:46:45,651 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mod_registry.db
+2026-12-08 07:46:45,651 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\locks.db
+2026-12-08 07:46:45,653 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\journal.db
+2026-12-08 07:46:45,653 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\dyndolod\stage9_locks.db
+2026-12-08 07:46:45,653 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\mod_registry_history.db
+2026-12-08 07:46:45,656 INFO    SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutdown complete
+2026-12-08 07:46:45,658 INFO    SkyClaw.DatabaseLifecycle: Sync shutdown checkpoint for mod_registry.db completed in 0.00s
+2026-12-08 07:46:45,661 INFO    SkyClaw.DatabaseLifecycle: Sync shutdown checkpoint for G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\locks.db completed in 0.00s
+2026-12-08 07:46:45,661 INFO    SkyClaw.DatabaseLifecycle: Sync shutdown checkpoint for G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\locks\journal.db completed in 0.00s
+2026-12-08 07:46:45,664 INFO    SkyClaw.DatabaseLifecycle: Sync shutdown checkpoint for G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw\state\dyndolod\stage9_locks.db completed in 0.00s
+2026-12-08 07:46:45,664 INFO    SkyClaw.DatabaseLifecycle: Sync shutdown checkpoint for mod_registry_history.db completed in 0.02s

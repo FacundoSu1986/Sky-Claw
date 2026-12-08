@@ -109,3 +109,52 @@ def test_save_whitelist_propagates_persistence_failures(tmp_path: Path, monkeypa
 
     assert not gov.whitelist_path.with_suffix(".json.tmp").exists()
     assert not gov._hmac_sig_path.with_suffix(".hmac.tmp").exists()
+
+
+def test_clave_hmac_bajo_etiqueta_low_no_se_regenera_ni_se_borra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P3 (rig 2026-12-07): una etiqueta de integridad Low no es una fuga de la clave.
+
+    Regenerarla no arregla la etiqueta (la clave nueva hereda la misma) y sí rompe la
+    cadena HMAC de la whitelist: la clave existente se conserva y el error se propaga.
+    """
+    from sky_claw.app.security.file_permissions import EtiquetaIntegridadInseguraError
+
+    GovernanceManager._instance = None
+    gov = GovernanceManager(base_path=str(tmp_path))
+    clave = b"k" * 32
+    gov._hmac_key_path.write_bytes(clave)
+
+    def _etiqueta_low(path: Path) -> None:
+        raise EtiquetaIntegridadInseguraError(path, estado="INCOMPATIBLE_LOW", detalle="simulado")
+
+    monkeypatch.setattr("sky_claw.app.security.governance.restrict_to_owner", _etiqueta_low)
+
+    with pytest.raises(EtiquetaIntegridadInseguraError):
+        gov._get_or_create_hmac_key()
+
+    assert gov._hmac_key_path.read_bytes() == clave
+    assert not gov._hmac_key_path.with_suffix(".tmp").exists()
+
+
+def test_clave_hmac_que_no_se_puede_endurecer_se_regenera(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M-03 sigue vigente para una falla de ACL real: la clave expuesta se reemplaza."""
+    GovernanceManager._instance = None
+    gov = GovernanceManager(base_path=str(tmp_path))
+    vieja = b"v" * 32
+    gov._hmac_key_path.write_bytes(vieja)
+    llamadas: list[Path] = []
+
+    def _falla_solo_la_clave_vieja(path: Path) -> None:
+        llamadas.append(path)
+        if path == gov._hmac_key_path:
+            raise PermissionError("DACL con ACE ajena")
+
+    monkeypatch.setattr("sky_claw.app.security.governance.restrict_to_owner", _falla_solo_la_clave_vieja)
+
+    nueva = gov._get_or_create_hmac_key()
+
+    assert nueva != vieja
+    assert gov._hmac_key_path.read_bytes() == nueva
+    assert llamadas == [gov._hmac_key_path, gov._hmac_key_path.with_suffix(".tmp")]

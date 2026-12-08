@@ -285,8 +285,17 @@ async def test_un_dispatch_concurrente_no_hereda_el_cliente() -> None:
 #: ``run_diagnostico_parallax`` (NP-A0i) es el cuarto miembro: hoy su tool es de SOLO LECTURA y el dispatcher la registra sin gate HITL, pero
 #: recibe ``store`` y ``tab_id`` como sus hermanos, así que se la trata igual en vez de excluirla con un párrafo: si algún día se la gateara,
 #: la aprobación quedaría scoped a su pestaña y su ``finally`` no desalojaría una ajena.
+#: ``run_eleccion_bodyslide`` y ``run_construir_bodyslide`` (BodySlide PR 4b2b) leen y guardan la elección de la vista por el
+#: dispatcher; la corrida sale por ``run_ritual``. Sus tools de lectura y guardado van sin gate, pero se las trata igual.
 LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
-    {"run_ritual", "run_ritual_install", "run_ritual_resume", "run_diagnostico_parallax"}
+    {
+        "run_ritual",
+        "run_ritual_install",
+        "run_ritual_resume",
+        "run_diagnostico_parallax",
+        "run_eleccion_bodyslide",
+        "run_construir_bodyslide",
+    }
 )
 
 
@@ -375,12 +384,47 @@ async def _invocar_run_ritual_install(store: ReactiveStore, tab_id: str | None, 
     await run_ritual_install("loot", app_context=_Ctx(), store=store, tab_id=tab_id)
 
 
+async def _invocar_run_eleccion_bodyslide(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
+    """Misma receta que ``run_ritual``: el espía corre inline en la task del lanzador (la lectura de los grupos)."""
+    from sky_claw.app.gui.controllers.ritual_runner import run_eleccion_bodyslide
+
+    class _Supervisor:
+        async def dispatch_tool(self, _name: str, _args: dict) -> dict:
+            await _ejecutar_espia(espia)
+            return {"success": True, "message": "", "grupos": ["CBBE"]}
+
+    await run_eleccion_bodyslide(supervisor=_Supervisor(), store=store, tab_id=tab_id)
+
+
+async def _invocar_run_construir_bodyslide(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
+    """El espía corre en el guardado del preset, el dispatch propio de este lanzador (sin construir: la corrida es
+    ``run_ritual``, que tiene su propia receta)."""
+    from sky_claw.app.gui.controllers import ritual_runner
+
+    if tab_id is not None:
+        ritual_runner._escribir_elecciones(
+            store,
+            {tab_id: {"grupos": ["CBBE"], "grupo": "CBBE", "eleccion": {"verificados": ["Curvas"], "guardado": None}}},
+        )
+
+    class _Supervisor:
+        async def dispatch_tool(self, _name: str, _args: dict) -> dict:
+            await _ejecutar_espia(espia)
+            return {"success": True, "message": ""}
+
+    await ritual_runner.run_construir_bodyslide(
+        "CBBE", "Curvas", construir=False, supervisor=_Supervisor(), store=store, tab_id=tab_id
+    )
+
+
 #: Cómo llevar a cada lanzador hasta su punto de aprobación HITL.
 RECETAS_DE_INVOCACION = {
     "run_ritual": _invocar_run_ritual,
     "run_ritual_install": _invocar_run_ritual_install,
     "run_ritual_resume": _invocar_run_ritual_resume,
     "run_diagnostico_parallax": _invocar_run_diagnostico_parallax,
+    "run_eleccion_bodyslide": _invocar_run_eleccion_bodyslide,
+    "run_construir_bodyslide": _invocar_run_construir_bodyslide,
 }
 
 

@@ -258,15 +258,23 @@ def test_nadie_reasigna_la_barrera_productiva() -> None:
 # Censo de superficies
 # ---------------------------------------------------------------------------
 
-#: Hoy hay UNA superficie viva (la tool del agente). PR 4 agrega la GUI y tiene
-#: que aparecer acá, construyendo el MISMO servicio.
-SUPERFICIES_QUE_CONSTRUYEN_EL_SERVICIO: set[str] = {"sky_claw/app/agent/tools/system_tools.py"}
+#: Las dos superficies vivas: la tool del agente y, desde PR 4b2a (D-L), el dispatcher de la GUI. Las dos
+#: construyen el MISMO servicio con los mismos argumentos (``tests/test_bodyslide_superficie_gui.py``).
+SUPERFICIES_QUE_CONSTRUYEN_EL_SERVICIO: set[str] = {
+    "sky_claw/app/agent/tools/system_tools.py",
+    "sky_claw/app/orchestrator/tool_strategies/bodyslide.py",
+}
 MODULOS_QUE_IMPORTAN_EL_SERVICIO: set[str] = {
     "sky_claw/app/agent/tools/system_tools.py",
+    "sky_claw/app/orchestrator/tool_strategies/bodyslide.py",
     # PR 2c-2b: el resolvedor del lanzador brokered lee la barrera
     # ``_CONTENCION_BODYSLIDE_VERIFICADA`` del servicio (una sola barrera para toda la tool).
     # No construye el servicio: el censo de constructores no cambia.
     "sky_claw/local/mo2/brokered_bodyslide.py",
+    # PR 4b2b: la vista de elección de la GUI lee la MISMA barrera para decidir si ofrece
+    # «Guardar y forjar» (con la barrera baja la corrida no puede honrar un preset explícito).
+    # Tampoco construye el servicio: la construcción sigue pasando por el dispatcher.
+    "sky_claw/app/gui/controllers/ritual_runner.py",
 }
 
 
