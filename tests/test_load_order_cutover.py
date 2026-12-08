@@ -436,6 +436,60 @@ async def test_dos_clics_seguidos_provisionan_una_sola_vez(
     assert not cutover_controller._EN_CURSO, "el candado se suelta al terminar"
 
 
+async def test_con_un_ritual_en_curso_no_se_habilita(tmp_path: pathlib.Path) -> None:
+    """Review #1133: habilitar y los rituales comparten el single-flight; el ritual que ya corre conserva lo suyo."""
+    from sky_claw.app.gui.controllers import ritual_runner
+    from sky_claw.app.gui.controllers.cutover_controller import MENSAJE_RITUAL_EN_CURSO
+
+    store = _store_con_resultado_de_loot("tab-A")
+    ritual_runner._marcar_en_curso(store, "loot", ritual_runner.FASE_EJECUTANDO)
+
+    assert await habilitar_orden_de_carga("cerré todo", store=store, tab_id="tab-A", state_root=tmp_path) is None
+
+    assert store.get(STORE_KEY_RITUAL_FEEDBACK) == {"text": MENSAJE_RITUAL_EN_CURSO, "type": "warning"}
+    assert not _dominio(tmp_path).exists()
+    assert ritual_runner.ritual_en_curso(store) == {"tool_key": "loot", "fase": ritual_runner.FASE_EJECUTANDO}
+    assert resolve_loot_resultado(store, "tab-A") is not None
+
+
+async def test_mientras_se_habilita_no_arranca_un_ritual_y_al_final_se_suelta(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1133: un LOOT lanzado durante el aprovisionamiento se rechaza; su resultado y feedback no se pisan."""
+    import asyncio
+
+    from sky_claw.app.gui.controllers import cutover_controller, ritual_runner
+
+    soltar = asyncio.Event()
+    original = cutover_controller.provisionar_cutover
+
+    async def _lenta(evidencia: str, *, state_root: pathlib.Path | None = None) -> object:
+        await soltar.wait()
+        return await original(evidencia, state_root=state_root)
+
+    monkeypatch.setattr(cutover_controller, "provisionar_cutover", _lenta)
+    store = _store_con_resultado_de_loot("tab-A")
+    despachos: list[str] = []
+
+    class _Supervisor:
+        async def dispatch_tool(self, name: str, _args: dict) -> dict:
+            despachos.append(name)
+            return {"success": True}
+
+    habilitando = asyncio.create_task(
+        habilitar_orden_de_carga("cerré todo", store=store, tab_id="tab-A", state_root=tmp_path)
+    )
+    await asyncio.sleep(0)
+    assert ritual_runner.ritual_en_curso(store) is not None
+
+    await ritual_runner.run_ritual("loot", supervisor=_Supervisor(), store=store, tab_id="tab-A")
+    assert despachos == [], "un ritual no puede arrancar mientras se habilita el orden de carga"
+
+    soltar.set()
+    assert await habilitando is not None
+    assert ritual_runner.ritual_en_curso(store) is None, "el single-flight se suelta al terminar"
+
+
 @pytest.mark.parametrize(("valor", "esperado"), [("", None), ("  ", None), (None, None), (" verifiqué ", "verifiqué")])
 def test_el_modal_no_confirma_sin_evidencia(valor: object, esperado: str | None) -> None:
     from sky_claw.app.gui.views import forge_dashboard

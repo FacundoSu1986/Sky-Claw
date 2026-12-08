@@ -21,7 +21,11 @@ from sky_claw.app.db.load_order_coordination import (
     provisionar_cutover,
 )
 from sky_claw.app.gui.controllers.loot_resultado import clear_loot_result_owned
-from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK
+from sky_claw.app.gui.controllers.ritual_runner import (
+    STORE_KEY_RITUAL_FEEDBACK,
+    soltar_single_flight_de_rituales,
+    tomar_single_flight_de_rituales,
+)
 
 if TYPE_CHECKING:
     import pathlib
@@ -33,6 +37,10 @@ logger = logging.getLogger(__name__)
 MENSAJE_HABILITADO = "Orden de carga habilitado. Ya podés usar «Ordenar Mods»."
 MENSAJE_FALTA_EVIDENCIA = "Escribí qué verificaste antes de habilitar el orden de carga."
 MENSAJE_EN_CURSO = "Ya se está habilitando el orden de carga; esperá el resultado."
+MENSAJE_RITUAL_EN_CURSO = "Hay un ritual en curso; esperá a que termine para habilitar el orden de carga."
+
+#: Clave con la que el aprovisionamiento toma el single-flight de los rituales (``ritual_en_curso`` la publica).
+TOOL_KEY_CUTOVER = "load_order_cutover"
 
 # Single-flight de proceso: un doble clic en «Habilitar» (o dos pestañas) no corre dos provisiones a la vez. Sin esto la
 # segunda podía leer la autoridad a medio crear y mostrar un error después del éxito. La GUI corre en un único event
@@ -61,11 +69,18 @@ async def habilitar_orden_de_carga(
     if _CLAVE_EN_CURSO in _EN_CURSO:
         store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_EN_CURSO, "type": "warning"})
         return None
+    # Review #1133: el aprovisionamiento comparte el single-flight de los rituales. Mientras se habilita no arranca un
+    # LOOT (que publicaría un resultado que el éxito de acá borraría) ni otro ritual (cuyo feedback se pisaría); y un
+    # ritual en curso impide habilitar, porque los dos tocan la misma autoridad de load-order.
+    if not tomar_single_flight_de_rituales(store, TOOL_KEY_CUTOVER):
+        store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_RITUAL_EN_CURSO, "type": "warning"})
+        return None
     _EN_CURSO.add(_CLAVE_EN_CURSO)
     try:
         return await _habilitar(texto, store=store, tab_id=tab_id, state_root=state_root)
     finally:
         _EN_CURSO.discard(_CLAVE_EN_CURSO)
+        soltar_single_flight_de_rituales(store)
 
 
 async def _habilitar(
