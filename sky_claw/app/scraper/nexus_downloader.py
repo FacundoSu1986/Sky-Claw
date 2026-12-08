@@ -275,6 +275,13 @@ class NexusDownloader:
             download_retry_wait if download_retry_wait is not None else wait_exponential(multiplier=4, min=5, max=120)
         )
 
+    def pagina_de_archivo(self, file_info: FileInfo) -> str:
+        """Página pública de Nexus donde el operador baja el archivo a mano (cuenta gratuita)."""
+        return (
+            f"https://www.nexusmods.com/{self._game_domain}"
+            f"/mods/{file_info.nexus_id}?tab=files&file_id={file_info.file_id}"
+        )
+
     @property
     def staging_dir(self) -> pathlib.Path:
         return self._staging_dir
@@ -818,10 +825,7 @@ class NexusDownloader:
         import shutil
         import webbrowser
 
-        url = (
-            f"https://www.nexusmods.com/{self._game_domain}"
-            f"/mods/{file_info.nexus_id}?tab=files&file_id={file_info.file_id}"
-        )
+        url = self.pagina_de_archivo(file_info)
 
         logger.info("Premium required. Opening browser for manual download: %s", url)
         try:
@@ -841,8 +845,22 @@ class NexusDownloader:
         elapsed = 0.0
 
         while elapsed < timeout_seconds:
-            # El nombre exacto en la carpeta de descargas manda: es justo lo pedido.
-            if self._archivo_listo(dest, file_info) and await self._estable(dest, file_info):
+            # Review #1136: el nombre exacto y las copias se cuentan JUNTOS antes de elegir. Si el exacto es un archivo
+            # viejo y el navegador guardó el nuevo como «(1)», preferir el exacto entregaría el viejo.
+            exacto_listo = self._archivo_listo(dest, file_info)
+            listas = [
+                candidata
+                for carpeta in carpetas
+                for candidata in _candidatas_del_navegador(carpeta, file_info.file_name)
+                if candidata != dest and self._archivo_listo(candidata, file_info)
+            ]
+            if len(listas) + (1 if exacto_listo else 0) > 1:
+                todas = ([dest] if exacto_listo else []) + listas
+                raise DownloadError(
+                    f"Hay más de un archivo que puede ser {file_info.file_name!r}: "
+                    f"{', '.join(str(c) for c in todas)}. Dejá uno solo y volvé a pedir la descarga."
+                )
+            if exacto_listo and await self._estable(dest, file_info):
                 try:
                     validacion = await self._validate_manual_hash(file_info, dest, session)
                     logger.info("Descarga manual detectada en la carpeta de descargas: %s", dest)
@@ -850,17 +868,6 @@ class NexusDownloader:
                 except PermissionError:
                     pass
 
-            listas = [
-                candidata
-                for carpeta in carpetas
-                for candidata in _candidatas_del_navegador(carpeta, file_info.file_name)
-                if candidata != dest and self._archivo_listo(candidata, file_info)
-            ]
-            if len(listas) > 1:
-                raise DownloadError(
-                    f"Hay más de un archivo que puede ser {file_info.file_name!r}: "
-                    f"{', '.join(str(c) for c in listas)}. Dejá uno solo y volvé a pedir la descarga."
-                )
             if listas and await self._estable(listas[0], file_info):
                 candidata = listas[0]
                 try:

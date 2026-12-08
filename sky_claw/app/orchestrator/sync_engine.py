@@ -989,7 +989,14 @@ class SyncEngine:
             async with self._download_semaphore:
                 try:
                     resultado = await coro
-                    fila = al_completar(resultado) if al_completar is not None else None
+                    fila: tuple[str, str] | None = None
+                    if al_completar is not None:
+                        try:
+                            fila = al_completar(resultado)
+                        except Exception as cb_exc:
+                            # Review #1136: la descarga ya terminó bien; un fallo al describirla no la vuelve fallida.
+                            logger.error("No se pudo describir la descarga completada (%s): %s", context, cb_exc)
+                            fila = ("success", f"{context}: descargada (sin detalle: {cb_exc})")
                     if fila is not None:
                         estado, detalle = fila
                         try:

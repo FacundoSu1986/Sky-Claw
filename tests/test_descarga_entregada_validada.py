@@ -210,6 +210,35 @@ async def test_dos_copias_posibles_no_se_elige_ninguna(tmp_path: pathlib.Path, s
     assert sorted(p.name for p in descargador.staging_dir.iterdir()) == ["Mod (1).zip", "Mod (2).zip"]
 
 
+@pytest.mark.parametrize("copia", ["Mod (1).zip", "legado"])
+async def test_el_exacto_y_una_copia_juntos_son_ambiguos(
+    tmp_path: pathlib.Path, sin_navegador: None, copia: str
+) -> None:
+    """Review #1136: si el exacto es viejo y el navegador guardó el nuevo como «(1)», no se elige el exacto a ciegas."""
+    descargador = _make_downloader(tmp_path)
+    descargador.staging_dir.mkdir(parents=True)
+    (descargador.staging_dir / "Mod.zip").write_bytes(_CONTENIDO)
+    if copia == "legado":
+        legado = descargador._carpetas_del_fallback()[-1]
+        assert legado != descargador.staging_dir
+        legado.mkdir(parents=True, exist_ok=True)
+        (legado / "Mod.zip").write_bytes(_CONTENIDO)
+    else:
+        (descargador.staging_dir / copia).write_bytes(_CONTENIDO)
+    sesion = _make_session(_respuesta_md5_search())
+
+    with pytest.raises(DownloadError, match="más de un archivo"):
+        await descargador._handle_manual_fallback(
+            _info_manual(), descargador.staging_dir / "Mod.zip", None, session=sesion
+        )
+
+
+def test_la_pagina_de_archivo_es_la_de_nexus(tmp_path: pathlib.Path) -> None:
+    pagina = _make_downloader(tmp_path).pagina_de_archivo(_info_manual())
+    assert pagina.startswith("https://www.nexusmods.com/skyrimspecialedition/mods/100?tab=files")
+    assert "file_id=200" in pagina
+
+
 def test_solo_cuentan_las_copias_del_mismo_archivo(tmp_path: pathlib.Path) -> None:
     for nombre in (
         "Mod.zip",
@@ -246,6 +275,7 @@ def _descargador_simulado(staging: pathlib.Path, download_url: str) -> MagicMock
     descargador.staging_dir = staging
     descargador.get_file_info = AsyncMock(return_value=_info_manual(download_url=download_url))
     descargador.descargar = AsyncMock(return_value=DescargaEntregada(staging / "Mod.zip", VALIDADO_MD5_SEARCH))
+    descargador.pagina_de_archivo = MagicMock(return_value="https://www.nexusmods.com/skyrimspecialedition/mods/100")
     return descargador
 
 
@@ -283,6 +313,9 @@ async def test_download_mod_no_presenta_la_carpeta_como_resultado(
     detalle = hitl.request_approval.await_args.kwargs["detail"]
     assert "FREE_FALLBACK" not in detalle
     assert (str(tmp_path / "downloads") in detalle) is manual
+    # Review #1136: el centinela tampoco va en el campo URL que dibuja la GUI.
+    url = hitl.request_approval.await_args.kwargs["url"]
+    assert url == ("https://www.nexusmods.com/skyrimspecialedition/mods/100" if manual else download_url)
     assert cola.enqueue_download.call_args.kwargs["al_completar"] is fila_de_descarga_entregada
     cola.enqueue_download.call_args.args[0].close()
 
@@ -338,6 +371,45 @@ async def test_la_cola_registra_la_descarga_completada(tmp_path: pathlib.Path) -
     await motor.enqueue_download(_baja(), context="x", al_completar=lambda r: ("success", f"detalle {r}"))
 
     motor._registry.log_tasks_batch.assert_awaited_once_with([(None, "download_mod", "success", "detalle hecho")])
+
+
+async def test_si_describir_la_descarga_falla_igual_queda_como_completada() -> None:
+    """Review #1136: un fallo de ``al_completar`` no convierte una descarga terminada en fallida."""
+    import asyncio
+
+    from sky_claw.app.orchestrator.sync_engine import SyncEngine
+
+    motor = SyncEngine.__new__(SyncEngine)
+    motor._download_semaphore = asyncio.Semaphore(1)
+    motor._download_tasks = set()
+    motor._registry = MagicMock()
+    motor._registry.log_tasks_batch = AsyncMock()
+
+    async def _baja() -> str:
+        return "hecho"
+
+    def _roto(_resultado: object) -> tuple[str, str]:
+        raise KeyError("forma inesperada")
+
+    await motor.enqueue_download(_baja(), context="nexus_id=1", al_completar=_roto)
+
+    ((filas,),) = [c.args for c in motor._registry.log_tasks_batch.await_args_list]
+    assert [(estado, accion) for _, accion, estado, _ in filas] == [("success", "download_mod")]
+
+
+def test_sin_gateway_la_descarga_encolada_queda_como_fallida() -> None:
+    """Review #1136: ``_do_download`` sin gateway lanza (la cola lo registra «failed») en vez de devolver None y perderse."""
+    from sky_claw.app.agent.tools import nexus_tools
+
+    fuente = pathlib.Path(nexus_tools.__file__).read_text(encoding="utf-8")
+    arbol = ast.parse(fuente)
+    do_download = next(n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_do_download")
+    sin_gateway = next(
+        n
+        for n in ast.walk(do_download)
+        if isinstance(n, ast.If) and isinstance(n.test, ast.Compare) and "_gateway" in ast.unparse(n.test)
+    )
+    assert any(isinstance(n, ast.Raise) for n in sin_gateway.body), "sin gateway tiene que lanzar, no devolver None"
 
 
 # ── Ancla: toda descarga encolada registra su resultado ───────────────────────

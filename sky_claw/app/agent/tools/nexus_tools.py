@@ -144,7 +144,8 @@ async def download_mod(
                 f"Operator approval required to download mod {nexus_id} / file {file_id} "
                 f"({safe_file_name}, {size_mb:.1f} MB)"
             ),
-            url=file_info.download_url,
+            # Review #1136: con cuenta gratuita no hay URL de descarga; se muestra la página de Nexus, no el centinela.
+            url=downloader.pagina_de_archivo(file_info) if manual else file_info.download_url,
             detail=detail,
             category="download",
         )
@@ -174,14 +175,14 @@ async def download_mod(
         _file_id = file_id
         _gateway = gateway
 
-        async def _do_download() -> DescargaEntregada | None:
+        async def _do_download() -> DescargaEntregada:
             # TASK-013 P1: Defense-in-depth — _gateway must be set; the early
             # return above guarantees this when session=None, but an explicit
             # check guards against future callers that supply a pre-built session
             # while omitting the gateway.
             if _gateway is None:
-                logger.error("_do_download: no gateway available — aborting enqueued download")
-                return None
+                # Review #1136: lanzar (no devolver None) para que la cola lo deje en Descargas como «failed».
+                raise RuntimeError("no hay NetworkGateway: se abortó la descarga encolada (Zero-Trust)")
             dl_session = aiohttp.ClientSession(
                 connector=GatewayTCPConnector(_gateway, limit=10),
             )
