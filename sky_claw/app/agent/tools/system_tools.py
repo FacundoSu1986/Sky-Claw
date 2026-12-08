@@ -938,7 +938,10 @@ async def preguntar_preset_bodyslide(
         )
     else:
         siguiente = (
-            "Después llamá a run_bodyslide con ese preset."
+            # Review CodeRabbit #1131: ``resolver_preset`` rechaza un preset distinto del guardado, así que
+            # un cambio de elección se guarda antes de construir, igual que en la GUI.
+            "Si elige uno distinto del guardado, guardalo primero con save_bodyslide_preset; después llamá "
+            "a run_bodyslide con ese preset."
             if habilitada
             else "Construir con un preset elegido todavía no está habilitado: guardá su respuesta con "
             "save_bodyslide_preset."

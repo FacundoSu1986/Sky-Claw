@@ -108,6 +108,9 @@ async def test_sin_preset_el_agente_pregunta_con_la_lista_verificada_y_no_lanza_
     assert respuesta["guardado"] == "Curvas"
     assert respuesta["sugerencia"] == {"preset": "Curvas", "origen": "guardado"}
     assert respuesta["construccion_habilitada"] is barrera
+    # Review CodeRabbit #1131: con la barrera alta, ``resolver_preset`` rechaza un preset distinto del
+    # guardado; el paso siguiente manda a guardar primero (como la GUI), con la barrera alta o baja.
+    assert "save_bodyslide_preset" in respuesta["message"]
 
 
 async def test_sin_preset_y_sin_lista_legible_falla_con_el_motivo_sin_inventar_opciones(
