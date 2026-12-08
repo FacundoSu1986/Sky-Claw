@@ -1,0 +1,46 @@
+{
+  "fecha": "2026-12-08",
+  "base_sha": "6479b188ab31f3f31979b6df1fda0c1af78bd05d",
+  "base_incluye": "36d5edcb",
+  "candidato": {
+    "rama_local": "rig/synthesis-h3-candidate-20261208",
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-h3-candidate-20261208",
+    "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_h3_candidato.exe",
+    "sha256": "742fd61537931adc78fabf22d9e5b1d9524996345614bf2b1a11f31f89927237",
+    "bytes": 56347072,
+    "build": "uv run --with pyinstaller pyinstaller sky_claw.spec --clean --noconfirm",
+    "smoke": "PASS (scripts/smoke_frozen_executable.py)",
+    "diff": "sky_claw/local/mo2/brokered_synthesis.py:48 _CONTENCION_SYNTHESIS_VERIFICADA = True",
+    "commit": null,
+    "push": false,
+    "borrado_al_cierre": true,
+    "test_path_al_cierre": false,
+    "rama_local_borrada": true
+  },
+  "driver": {
+    "principal": {
+      "archivo": "driver/h3_driver.py",
+      "bytes": 26276,
+      "sha256": "f529ff377aae4f27100b41f701fd615006b66920b80d9759836862cea611126e"
+    },
+    "watcher": {
+      "archivo": "driver/h3_watch.py",
+      "bytes": 7305,
+      "sha256": "b75bb307cf358e0d1e4357db9977a0d1abce1ecd1453fb24887ffc88fe8657cb"
+    },
+    "operador_cuarentena": {
+      "archivo": "driver/operator_release_quarantine.py",
+      "bytes": 4757,
+      "sha256": "de255d56120366aa1eb2af5ea0ad25ac1f73cbe421fe0b5c8404eb26d9d6ea72"
+    }
+  },
+  "bridge": {
+    "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+    "worker_executable": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_h3_candidato.exe"
+  },
+  "salida": {
+    "Synthesis.esp_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "bytes": 528120
+  },
+  "estado_final": "DONE"
+}

@@ -1,0 +1,22 @@
+{
+  "caso": "cierre",
+  "ts": "2026-12-08T07:46:56-03:00",
+  "root": {
+    "existe": true,
+    "archivos": 1,
+    "bytes": 528120,
+    "vacio": false
+  },
+  "root_tree": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "rollbacks": [],
+  "lock": null,
+  "procesos": [],
+  "archivo": {
+    "existe": true,
+    "archivos": 1,
+    "bytes": 528120,
+    "vacio": false
+  }
+}

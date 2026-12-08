@@ -1,0 +1,9 @@
+{
+  "ts": "2026-12-08T07:36:58-03:00",
+  "resultado": "liberada",
+  "quarantine_reason_antes": "reclamación de lock huérfano tras salida no limpia de broker previo",
+  "evidencia": "operador lead 2026-12-08: lock 2184 muerto; 0 procesos SkyClaw/dotnet/CLI del rig; 8 manifiestos históricos sin workers vivos",
+  "quarantine_despues_existe": false,
+  "lock_despues_existe": false,
+  "procesos_rig_vivos": []
+}
