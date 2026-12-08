@@ -34,6 +34,7 @@ from sky_claw.local.mo2.vfs_attestation import (
     VfsAttestationChallenge,
     VfsAttestationError,
     build_attestation_challenge,
+    read_enabled_mods,
     read_enabled_plugins,
 )
 from sky_claw.local.mo2.vfs_broker import VfsJobTimeoutError
@@ -135,10 +136,13 @@ class BrokeredBodySlideLanzador:
         """Dónde puede dejar o editar BodySlide su log bajo USVFS (hallazgo A del seco del rig N1).
 
         USVFS crea un archivo nuevo en el ``overwrite`` (o en el mod forzado como overwrite) y edita
-        en su lugar el que ya existe en un mod o en el ``Data`` físico. Por eso se declaran todas: al
-        lado del exe, la misma ruta relativa en cada mod, en el ``overwrite`` y en el ``Data``. El
-        runner atribuye solo si cambió exactamente una. Un exe que no está dentro de un mod ni del
-        ``Data`` no tiene ruta relativa que enumerar: ``ValueError`` y no se lanza.
+        en su lugar el que ya existe en un mod habilitado o en el ``Data`` físico. Por eso se declaran
+        todas: al lado del exe, la misma ruta relativa en cada mod HABILITADO del perfil y en el mod
+        forzado, en el ``overwrite`` y en el ``Data``. Un mod deshabilitado no se expone al perfil y
+        no es candidato (review Codex #1139). El runner atribuye solo si cambió exactamente una.
+
+        ``ValueError`` (no se lanza): un exe que no está dentro de un mod ni del ``Data`` no tiene
+        ruta relativa que enumerar, y sin el ``modlist.txt`` no se sabe qué mods expone USVFS.
         """
         carpeta = exe.parent
         en_mods = _relativa(carpeta, self._mods_dir)
@@ -152,8 +156,16 @@ class BrokeredBodySlideLanzador:
                     f"ni del Data '{self._virtual_data_dir}'"
                 )
             relativa = en_data
+        modlist = self._data_root / "profiles" / self._profile / "modlist.txt"
+        try:
+            habilitados = read_enabled_mods(modlist)
+        except VfsAttestationError as exc:
+            raise ValueError(f"no se pueden enumerar los mods del perfil '{self._profile}': {exc}") from exc
+        mods = list(habilitados)
+        if self._overwrite_mod is not None:
+            mods.append(self._overwrite_mod)
         candidatas = [carpeta / NOMBRE_DEL_LOG]
-        candidatas.extend(mod / relativa / NOMBRE_DEL_LOG for mod in sorted(self._mods_dir.iterdir()) if mod.is_dir())
+        candidatas.extend(self._mods_dir / mod / relativa / NOMBRE_DEL_LOG for mod in mods)
         candidatas.append(self._data_root / "overwrite" / relativa / NOMBRE_DEL_LOG)
         candidatas.append(self._virtual_data_dir / relativa / NOMBRE_DEL_LOG)
         unicas: dict[str, pathlib.Path] = {}

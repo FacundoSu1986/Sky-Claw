@@ -56,9 +56,10 @@ def _escenario(tmp_path: pathlib.Path) -> dict[str, pathlib.Path]:
     mods = mo2 / "mods"
     data = tmp_path / "Skyrim" / "Data"
     exe = mods / MOD_BODYSLIDE / REL / "BodySlide x64.exe"
-    for carpeta in (perfil, mods / "CBBE" / "meshes", data, exe.parent, mo2 / "overwrite"):
+    for carpeta in (perfil, mods / "CBBE" / "meshes", mods / "Viejo", data, exe.parent, mo2 / "overwrite"):
         carpeta.mkdir(parents=True, exist_ok=True)
-    (perfil / "modlist.txt").write_text(f"+{MOD_BODYSLIDE}\n+CBBE\n", encoding="utf-8-sig")
+    # ``Viejo`` está instalado pero deshabilitado: USVFS no lo expone al perfil (review Codex #1139).
+    (perfil / "modlist.txt").write_text(f"+{MOD_BODYSLIDE}\n+CBBE\n-Viejo\n", encoding="utf-8-sig")
     (perfil / "plugins.txt").write_text("", encoding="utf-8")
     exe.write_bytes(EXE_BYTES)
     (exe.parent / "Config.xml").write_text(_CONFIG, encoding="utf-8")
@@ -97,7 +98,9 @@ class _BrokerQueDejaElLog:
         )
 
 
-def _lanzador(rutas: dict[str, pathlib.Path], broker: Any) -> BrokeredBodySlideLanzador:
+def _lanzador(
+    rutas: dict[str, pathlib.Path], broker: Any, *, overwrite_mod: str | None = None
+) -> BrokeredBodySlideLanzador:
     return BrokeredBodySlideLanzador(
         broker=broker,
         instance_id="portable-main",
@@ -106,6 +109,7 @@ def _lanzador(rutas: dict[str, pathlib.Path], broker: Any) -> BrokeredBodySlideL
         mods_dir=rutas["mods"],
         install_root=rutas["mo2"],
         virtual_data_dir=rutas["data"],
+        overwrite_mod=overwrite_mod,
     )
 
 
@@ -220,6 +224,42 @@ async def test_un_exe_fuera_de_los_mods_y_del_data_no_se_lanza(tmp_path: pathlib
     assert (afuera.parent / "Config.xml").read_text(encoding="utf-8") == _CONFIG
 
 
+async def test_un_log_ilegible_en_un_mod_deshabilitado_no_bloquea_la_corrida(tmp_path: pathlib.Path) -> None:
+    """Review Codex #1139: USVFS no escribe en un mod deshabilitado, así que no es candidato."""
+    rutas = _escenario(tmp_path)
+    # Un directorio con el nombre del log: existe y no se puede leer como archivo, también como root.
+    (rutas["mods"] / "Viejo" / REL / NOMBRE_DEL_LOG).mkdir(parents=True)
+    broker = _BrokerQueDejaElLog({rutas["overwrite"] / REL / NOMBRE_DEL_LOG: _LOG_NUEVO})
+
+    resultado = await _correr(tmp_path, rutas, _lanzador(rutas, broker))
+
+    assert resultado.estado == "SUCCESS", resultado.message
+
+
+async def test_un_log_ilegible_en_un_mod_habilitado_no_se_lanza(tmp_path: pathlib.Path) -> None:
+    """El fallo cerrado de siempre sigue en pie para las rutas que USVFS sí puede tocar."""
+    rutas = _escenario(tmp_path)
+    (rutas["mods"] / "CBBE" / REL / NOMBRE_DEL_LOG).mkdir(parents=True)
+    broker = _BrokerQueDejaElLog({})
+
+    resultado = await _correr(tmp_path, rutas, _lanzador(rutas, broker))
+
+    assert resultado.estado == "CONFIG_PRECONDITION_FAILED"
+    assert broker.jobs == []
+
+
+async def test_un_modlist_ilegible_no_se_lanza(tmp_path: pathlib.Path) -> None:
+    """Sin el modlist no se sabe qué mods expone USVFS: no se puede enumerar dónde cae el log."""
+    rutas = _escenario(tmp_path)
+    (rutas["mo2"] / "profiles" / "N1" / "modlist.txt").write_text("linea invalida\n", encoding="utf-8")
+    broker = _BrokerQueDejaElLog({})
+
+    resultado = await _correr(tmp_path, rutas, _lanzador(rutas, broker))
+
+    assert resultado.estado == "CONFIG_PRECONDITION_FAILED"
+    assert broker.jobs == []
+
+
 # --------------------------------------------------------------------- rutas declaradas por lanzador
 
 
@@ -236,6 +276,17 @@ def test_el_brokered_declara_exe_cada_mod_overwrite_y_data(tmp_path: pathlib.Pat
     }
     normalizar = {pathlib.Path(str(p).casefold()) for p in esperadas}
     assert {pathlib.Path(str(p).casefold()) for p in declaradas} == normalizar
+
+
+def test_el_brokered_declara_el_mod_forzado_como_overwrite_aunque_no_este_habilitado(tmp_path: pathlib.Path) -> None:
+    """Con un overwrite forzado (D3), USVFS crea los archivos nuevos en ese mod."""
+    rutas = _escenario(tmp_path)
+
+    declaradas = _lanzador(rutas, None, overwrite_mod="Viejo").rutas_del_log(rutas["exe"])
+
+    assert pathlib.Path(str(rutas["mods"] / "Viejo" / REL / NOMBRE_DEL_LOG).casefold()) in {
+        pathlib.Path(str(p).casefold()) for p in declaradas
+    }
 
 
 def test_el_brokered_con_el_exe_en_el_data_fisico_usa_la_misma_ruta_relativa(tmp_path: pathlib.Path) -> None:
