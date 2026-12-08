@@ -1,0 +1,3 @@
+2026-12-07 15:57:37,906 INFO    huecos: INICIO caso=warmup worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 15:57:43,240 INFO    huecos: warmup job synthesis-20261207-185743-e95990
+2026-12-07 15:59:15,260 INFO    huecos: warmup estado exitoso

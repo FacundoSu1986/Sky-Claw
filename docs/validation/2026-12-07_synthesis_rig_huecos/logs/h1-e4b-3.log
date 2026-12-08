@@ -1,0 +1,6 @@
+2026-12-07 15:51:19,377 INFO    huecos: INICIO caso=h1-e4b worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=3
+2026-12-07 15:51:27,177 INFO    huecos: snapshot +0s: 8 procesos relevantes
+2026-12-07 15:51:29,053 INFO    huecos: snapshot +2s: 8 procesos relevantes
+2026-12-07 15:51:37,052 INFO    huecos: snapshot +10s: 8 procesos relevantes
+2026-12-07 15:51:57,050 INFO    huecos: snapshot +30s: 8 procesos relevantes
+2026-12-07 15:51:57,087 INFO    huecos: EVIDENCIA E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-20261207\docs\validation\2026-12-07_synthesis_rig_huecos\cases\h1-e4b-3.json

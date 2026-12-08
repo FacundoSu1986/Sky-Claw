@@ -1,0 +1,41 @@
+{
+  "fecha": "2026-12-07",
+  "regla": "SKYCLAW_ISOLATED=1 y HOME aislado en todo proceso Sky-Claw (driver, worker y app de recuperación).",
+  "variables": {
+    "SKYCLAW_ISOLATED": "1",
+    "HOME": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+    "USERPROFILE": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+    "LOCALAPPDATA": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\AppData\\Local",
+    "APPDATA": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\AppData\\Roaming",
+    "TEMP": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp",
+    "TMP": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp",
+    "DOTNET_ROOT": null,
+    "DOTNET_ROOT_X64": null
+  },
+  "prohibiciones_respetadas": {
+    "sin_mo2_global": true,
+    "sin_localappdata_modorganizer_global": true,
+    "sin_tokens_del_operador": true,
+    "sin_commits_ni_push_del_cambio_de_hold": true,
+    "sin_edicion_manual_del_journal": true,
+    "sin_task_cancel": true,
+    "sin_restauracion_manual_de_la_raiz": true,
+    "mo2_abierto_cerrado_por_operador": true
+  },
+  "mo2": {
+    "instancia": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2",
+    "perfil": "SynthesisRig",
+    "lanzador": "Abrir_MO2_Rig.bat",
+    "motivo_lanzador": "El worker Low-IL necesita TEMP/TMP dentro de mo2\\tmp; el .bat los fija antes de abrir MO2."
+  },
+  "redaccion": {
+    "captura": "strings de casos, logs del driver y logs de producto copiados con reemplazo C:\\Users\\<usuario>, <usuario>, <equipo>",
+    "verificacion": "búsqueda de nombre de cuenta y equipo en todo el paquete antes del commit",
+    "resultado": "0 coincidencias"
+  },
+  "intervenciones": [
+    "H5: MO2 se abrió después del driver (el intento con MO2 abierta antes del descriptor se descartó).",
+    "H3: DistributedLockManager.force_release('Synthesis.esp') tras TTL vencido y lock contention; se registra en logs/h3-release-lock.log.",
+    "No se restauró a mano Sky-Claw Synthesis Output."
+  ]
+}
