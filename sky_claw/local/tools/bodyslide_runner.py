@@ -72,6 +72,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     iniciar_transaccion,
 )
 from sky_claw.local.tools.bodyslide_lanzador import (
+    NOMBRE_DEL_LOG,
     LanzadorDeBodySlide,
     PedidoDeLanzamiento,
     SalidaDelLanzamiento,
@@ -91,8 +92,9 @@ _EXTENSIONES_DE_ARTEFACTO = (".nif", ".tri")
 #: Nombre del log que ``Log::Initialize`` (``src/utils/Log.cpp``) crea al lado
 #: del ejecutable. Es el ÚNICO diagnóstico que BodySlide emite: el binario se
 #: linkea ``/SUBSYSTEM:Windows`` (``BodySlide.vcxproj``), así que no escribe a
-#: stdout ni a stderr nunca.
-_NOMBRE_DEL_LOG = "Log_BS.txt"
+#: stdout ni a stderr nunca. Bajo MO2/USVFS el archivo físico puede caer en otro
+#: lugar: cada lanzador declara dónde (``rutas_del_log``).
+_NOMBRE_DEL_LOG = NOMBRE_DEL_LOG
 
 #: Cuánto del final del log se adjunta al mensaje de fallo. El log acumula hasta
 #: cuatro corridas antes de rotar, así que leerlo entero traería ruido viejo.
@@ -185,6 +187,10 @@ class LanzadorStandalone:
         )
         return SalidaDelLanzamiento(stdout=stdout, stderr=stderr, return_code=return_code)
 
+    def rutas_del_log(self, exe: pathlib.Path) -> tuple[pathlib.Path, ...]:
+        """Sin VFS, BodySlide escribe el log al lado del ejecutable y en ningún otro lugar."""
+        return (exe.parent / _NOMBRE_DEL_LOG,)
+
 
 @dataclass
 class BodySlideResult:
@@ -262,7 +268,7 @@ class _ColaDeLog:
     conflicto_verificable: bool
 
 
-def _leer_log(exe: pathlib.Path) -> _ColaDeLog:
+def _leer_log(exe: pathlib.Path, *, log: pathlib.Path | None = None) -> _ColaDeLog:
     """Devuelve la cola atribuible al último ``[#Log`` de la corrida.
 
     ``Log::Initialize`` (``src/utils/Log.cpp``) escribe una firma ``[#Log <fecha>]``
@@ -271,9 +277,11 @@ def _leer_log(exe: pathlib.Path) -> _ColaDeLog:
     lo que separa "esta corrida falló" de "alguna de las tres anteriores falló".
 
     Best-effort ante I/O: si falta o no se puede atribuir, ``atribuible=False`` y
-    JAMÁS puede contar como éxito.
+    JAMÁS puede contar como éxito. ``log`` es la ruta física a leer (por defecto, al
+    lado del exe).
     """
-    log = exe.parent / _NOMBRE_DEL_LOG
+    if log is None:
+        log = exe.parent / _NOMBRE_DEL_LOG
     try:
         with log.open("rb") as handle:
             handle.seek(0, 2)
@@ -335,7 +343,7 @@ class _SnapshotDeLog:
     crudo: bytes
 
 
-def _snapshot_log_inicial(exe: pathlib.Path) -> _SnapshotDeLog | None:
+def _snapshot_log_inicial(exe: pathlib.Path, *, log: pathlib.Path | None = None) -> _SnapshotDeLog | None:
     """Snapshot del log ANTES del spawn: objeto co-relacionado o ``None``.
 
     Es la evidencia de que la corrida no escribió log: el archivo byte-idéntico
@@ -347,8 +355,11 @@ def _snapshot_log_inicial(exe: pathlib.Path) -> _SnapshotDeLog | None:
     que se reestructura (contenido cambiado pero las firmas conservan offsets
     y conteo, P1-D). Sin offset no se puede separar "nuevo run" de "archivo
     editado in-place".
+
+    ``log`` es la ruta física a mirar (por defecto, al lado del exe).
     """
-    log = exe.parent / _NOMBRE_DEL_LOG
+    if log is None:
+        log = exe.parent / _NOMBRE_DEL_LOG
     # P1-B (revisión #1003): AUSENTE e ILEGIBLE no son lo mismo. Sólo un
     # archivo que no existe devuelve ``None`` ("no había log"). Un log que existe
     # pero no se pudo leer (AV, lock de otro proceso, permisos) NO prueba nada
@@ -388,6 +399,7 @@ def _atribuir_log_a_corrida(
     exe: pathlib.Path,
     pre_snapshot: _SnapshotDeLog | None,
     *,
+    log: pathlib.Path | None = None,
     reintentos: int = _REINTENTOS_DEL_LOG,
     retraso: float = _RETRASO_ENTRE_REINTENTOS_S,
 ) -> _ColaDeLog:
@@ -413,7 +425,7 @@ def _atribuir_log_a_corrida(
     girar.
     """
     try:
-        actual = _snapshot_log_inicial(exe)
+        actual = _snapshot_log_inicial(exe, log=log)
     except BodySlideExecutionError:
         # Ilegible DESPUÉS de la corrida: no hay evidencia, no se atribuye.
         return _ColaDeLog("", False, False, False, False)
@@ -445,14 +457,60 @@ def _atribuir_log_a_corrida(
             # mismo conteo, misma firma) ⇒ el cambio no es del run actual.
             return _ColaDeLog("", False, False, False, False)
 
-    cola = _leer_log(exe)
+    cola = _leer_log(exe, log=log)
     for _ in range(1, reintentos):
         if cola.atribuible:
             break
         time.sleep(retraso)
-        cola = _leer_log(exe)
+        cola = _leer_log(exe, log=log)
 
     return cola
+
+
+_NO_ATRIBUIBLE = _ColaDeLog("", False, False, False, False)
+
+
+def _snapshot_de_candidatos(
+    exe: pathlib.Path, rutas: tuple[pathlib.Path, ...]
+) -> dict[pathlib.Path, _SnapshotDeLog | None]:
+    """Snapshot ANTES del spawn de cada ruta donde el lanzador puede dejar el log.
+
+    Fail-closed igual que una ruta sola: una ruta que existe y no se puede leer lanza
+    ``BodySlideExecutionError`` y el runner no spawnea.
+    """
+    return {ruta: _snapshot_log_inicial(exe, log=ruta) for ruta in rutas}
+
+
+def _cambio_desde(previo: _SnapshotDeLog | None, ruta: pathlib.Path) -> bool:
+    """¿La ruta cambió desde el snapshot? Una ruta ilegible después cuenta como cambiada."""
+    try:
+        crudo = ruta.read_bytes()
+    except FileNotFoundError:
+        return previo is not None
+    except OSError:
+        return True
+    return previo is None or crudo != previo.crudo
+
+
+def _atribuir_entre_candidatos(exe: pathlib.Path, previos: dict[pathlib.Path, _SnapshotDeLog | None]) -> _ColaDeLog:
+    """Atribuye el log solo si cambió en EXACTAMENTE una de las rutas declaradas.
+
+    Hallazgo A del seco del rig N1: bajo USVFS el log nuevo cae en el ``overwrite`` y el que ya
+    existía se edita en su mod, no al lado del exe. Ninguna ruta cambiada ⇒ la corrida no escribió
+    log. Más de una ⇒ no hay prueba de cuál es de esta corrida: fallo cerrado. La ruta que cambió
+    pasa por la misma atribución por firma que una ruta sola (P0-3/P1-D/P1-8).
+    """
+    cambiadas = [ruta for ruta, previo in previos.items() if _cambio_desde(previo, ruta)]
+    if len(cambiadas) != 1:
+        if len(cambiadas) > 1:
+            logger.error(
+                "BodySlide: el log cambió en %d lugares (%s); no se atribuye a esta corrida.",
+                len(cambiadas),
+                ", ".join(str(ruta) for ruta in cambiadas),
+            )
+        return _NO_ATRIBUIBLE
+    (ruta,) = cambiadas
+    return _atribuir_log_a_corrida(exe, previos[ruta], log=ruta)
 
 
 def _verificar_identidad_del_staging(raiz: pathlib.Path, candidato: pathlib.Path) -> None:
@@ -648,8 +706,17 @@ class BodySlideRunner:
         #    Snapshot del log: evidencia la ausencia de escritura de este run (P0-3).
         exe_dir = self.config.bodyslide_exe.parent
         almacen = self.config.almacen_de_journal or AlmacenDeJournal()
+        lanzador = self.config.lanzador if self.config.lanzador is not None else LanzadorStandalone()
         try:
-            pre_snapshot_log = await asyncio.to_thread(_snapshot_log_inicial, self.config.bodyslide_exe)
+            rutas_del_log = await asyncio.to_thread(lanzador.rutas_del_log, self.config.bodyslide_exe)
+        except (OSError, ValueError) as exc:
+            message = f"No se puede enumerar dónde dejaría BodySlide su log; la corrida no sería atribuible: {exc}"
+            logger.error("BodySlide aborted before spawn: %s", message)
+            return resultado_de_fallo("CONFIG_PRECONDITION_FAILED", message)
+        try:
+            pre_snapshot_log = await asyncio.to_thread(
+                _snapshot_de_candidatos, self.config.bodyslide_exe, rutas_del_log
+            )
         except BodySlideExecutionError as exc:
             message = str(exc)
             logger.error("BodySlide aborted before spawn: %s", message)
@@ -791,7 +858,6 @@ class BodySlideRunner:
             #     proceso pudo seguir vivo: HOLD sin restaurar. Una cancelación tampoco prueba
             #     terminalidad (el reap puede quedar a medias). Tabla congelada en
             #     ``tests/test_bodyslide_lanzador.py``.
-            lanzador = self.config.lanzador if self.config.lanzador is not None else LanzadorStandalone()
             pedido = PedidoDeLanzamiento(
                 argv=tuple(args),
                 exe=self.config.bodyslide_exe,
@@ -835,7 +901,7 @@ class BodySlideRunner:
             stdout, stderr, return_code = salida.stdout, salida.stderr, salida.return_code
 
             nuevos_nif, nuevos_tri, rutas_nif = await asyncio.to_thread(_contar_archivos_nuevos, destino, previos)
-            log = await asyncio.to_thread(_atribuir_log_a_corrida, self.config.bodyslide_exe, pre_snapshot_log)
+            log = await asyncio.to_thread(_atribuir_entre_candidatos, self.config.bodyslide_exe, pre_snapshot_log)
 
             evidencia = EvidenciaDeBuild(
                 return_code=return_code,

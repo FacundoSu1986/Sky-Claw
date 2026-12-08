@@ -59,6 +59,10 @@ class _Lanzador:
         self.exe = exe
         self.pedidos: list[PedidoDeLanzamiento] = []
 
+    def rutas_del_log(self, exe: pathlib.Path) -> tuple[pathlib.Path, ...]:
+        # Contrato del lanzador: este falso escribe el log al lado del exe, como el standalone.
+        return (exe.parent / "Log_BS.txt",)
+
     async def lanzar(self, pedido: PedidoDeLanzamiento) -> SalidaDelLanzamiento:
         self.pedidos.append(pedido)
         # La corrida tocó la config antes de terminar (o de perderse el rastro).
