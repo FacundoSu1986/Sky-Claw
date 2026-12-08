@@ -118,6 +118,17 @@ def vfs_instance_id(mo2_root: pathlib.Path) -> str:
     return f"mo2-{digest}"
 
 
+def _es_la_misma_ruta(a: pathlib.Path, b: pathlib.Path) -> bool:
+    """¿*a* y *b* nombran el mismo archivo? Compara sin distinguir mayúsculas en Windows; si difieren, prueba la identidad
+    en disco (nombres cortos 8.3, junctions). Ante la duda (``samefile`` falla) son distintas."""
+    if os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b))):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
+
+
 def lock_de_instancia_tiene_dueno_vivo(lock_path: pathlib.Path) -> bool:
     """¿El lock de instancia en ``lock_path`` pertenece a un proceso que sigue vivo?
 
@@ -252,6 +263,7 @@ class VfsExecutionBroker:
         post_result_cancel_grace_seconds: float = _POST_RESULT_CANCEL_GRACE_SECONDS,
         expected_bundle_digest: str | None = None,
         descriptor_renewal_seconds: float = _DESCRIPTOR_RENEWAL_SECONDS,
+        mo2_root: pathlib.Path | None = None,
     ) -> None:
         try:
             self._instance_id = assert_safe_component(instance_id, field="instance_id")
@@ -289,6 +301,9 @@ class VfsExecutionBroker:
         # solo para probar. ``_bridge_rechazado`` guarda el último motivo accionable para decírselo a quien espera.
         self._expected_bundle_digest = expected_bundle_digest
         self._bridge_rechazado: str | None = None
+        # Raíz de la instancia MO2 (donde está ``plugins/skyclaw_bridge``): con ella, ``start()`` compara el descriptor
+        # que el bridge instalado va a buscar con el que este broker publica. ``None`` = no se compara (tests).
+        self._mo2_root = None if mo2_root is None else mo2_root.resolve()
         self._state_dir = state_dir.resolve()
         self._jobs_dir = self._state_dir / "jobs"
         self._descriptor_path = self._state_dir / f"{self._instance_id}.json"
@@ -569,6 +584,10 @@ class VfsExecutionBroker:
             socket = server.sockets[0]
             port = int(socket.getsockname()[1])
             await asyncio.to_thread(self._write_descriptor, port)
+            # Diagnóstico del bridge instalado (P2). Va DENTRO del ``try`` y después de publicar el descriptor (la
+            # comparación en disco lo necesita): una cancelación acá limpia como cualquier otra del arranque, y el
+            # método nunca lanza ``Exception``, así que no tumba un arranque sano.
+            await asyncio.to_thread(self._verificar_el_descriptor_del_bridge_instalado)
             self._renovacion_del_descriptor = asyncio.create_task(
                 self._renovar_el_descriptor(),
                 name=f"vfs-descriptor-renewal-{self._instance_id}",
@@ -582,6 +601,63 @@ class VfsExecutionBroker:
             self._server = None
             await asyncio.to_thread(self._release_instance_file_lock)
             raise
+
+    def _verificar_el_descriptor_del_bridge_instalado(self) -> None:
+        """¿El bridge instalado busca el descriptor donde este broker lo publica? (rig 2026-12-07, P2)
+
+        El instalador fija ``descriptor_path`` en ``bridge_config.json`` con el HOME de quien instaló (``Path.home()``,
+        que en Windows sale de ``USERPROFILE``) y el broker lo publica bajo el HOME de quien corre. Si el perfil de
+        usuario cambió entre instalar y correr, el bridge nunca encuentra el descriptor y la espera terminaba en "no se
+        conectó" sin motivo. El motivo queda en ``_bridge_rechazado``, como el del digest distinto; las rutas (que
+        llevan el nombre de usuario) van solo al log del operador.
+
+        Si lo que difiere es el NOMBRE del descriptor (``<instancia>.json``), el bridge se instaló para otra instancia de
+        MO2 (otro ``--mo2-root``), no con otro perfil: el motivo lo distingue para no mandar al operador a cambiar de
+        cuenta sin arreglar nada.
+
+        Es un diagnóstico, no un gate: el bridge igual no conectaría, así que no bloquea el arranque, y una config
+        ausente o ilegible no acusa al perfil. Nunca lanza ``Exception``.
+        """
+        try:
+            self._comparar_el_descriptor_del_bridge_instalado()
+        except Exception:
+            logger.warning("No se pudo comparar el descriptor del MO2 bridge instalado", exc_info=True)
+
+    def _comparar_el_descriptor_del_bridge_instalado(self) -> None:
+        if self._mo2_root is None:
+            return
+        config = self._mo2_root / "plugins" / "skyclaw_bridge" / "bridge_config.json"
+        try:
+            datos = json.loads(config.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, UnicodeError, ValueError):
+            logger.warning("No se pudo leer %s para comparar el descriptor del bridge", config, exc_info=True)
+            return
+        declarado = datos.get("descriptor_path") if isinstance(datos, dict) else None
+        if not isinstance(declarado, str) or not declarado:
+            return
+        descriptor_declarado = pathlib.Path(declarado)
+        if _es_la_misma_ruta(descriptor_declarado, self._descriptor_path):
+            return
+        if os.path.normcase(descriptor_declarado.name) != os.path.normcase(self._descriptor_path.name):
+            causa = "es de otra instancia de MO2 (se instaló con otro --mo2-root)"
+            arreglo = "con `--mo2-root` apuntando a esta instancia"
+        else:
+            causa = "se instaló con otro perfil de usuario (USERPROFILE) que el que corre Sky-Claw"
+            arreglo = "desde el mismo usuario y USERPROFILE con el que corre Sky-Claw"
+        logger.warning(
+            "El MO2 bridge instalado (%s) busca el descriptor del broker en %s, pero este broker lo publica en %s: %s.",
+            config,
+            declarado,
+            self._descriptor_path,
+            causa,
+            extra={"event": "bridge_descriptor_mismatch", "operation": "vfs_broker"},
+        )
+        self._bridge_rechazado = (
+            f"el MO2 bridge instalado busca el descriptor del broker en otra carpeta: {causa}. Reinstalá el puente con "
+            f"`--mode install-vfs-bridge` {arreglo}, y reabrí MO2 (las rutas están en el log del broker)"
+        )
 
     def _acquire_instance_file_lock(self) -> None:
         self._state_dir.mkdir(parents=True, exist_ok=True)

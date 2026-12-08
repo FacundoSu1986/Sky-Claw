@@ -62,6 +62,33 @@ Salen del rig anterior (§8-bis y §11 de su informe) y de [la validación base]
    Límite conocido: la lectura de solo lectura de `HKCU` que hace la identidad de la instancia de MO2 no se aísla (ver
    `tests/test_aislamiento_perfil.py`, `LECTORES_DEL_REGISTRO`).
 
+   **Las claves van en el `config.toml` del perfil, no en el asistente.** Con la variable activa, ni el asistente de primer
+   arranque, ni Ajustes, ni el frontend web pueden guardar claves: lo avisan y no guardan nada. Las claves en texto plano del
+   `config.toml` del perfil **sí** valen bajo aislamiento: `Config` las lee y, como el keyring falla, no las borra del archivo.
+   No se instala un backend de keyring de archivo (`keyrings.alt`): rompe el aislamiento a propósito
+   (`tests/test_aislamiento_perfil.py`). Plantilla para `<HOME aislado>\.sky_claw\config.toml`:
+
+   ```toml
+   # Perfil aislado del rig (SKYCLAW_ISOLATED=1). Tiene claves: NO va a la evidencia (regla 5) y se borra al cerrar el rig.
+   first_run = false          # sin esto aparece el asistente, que no puede guardar claves con el perfil aislado
+   llm_provider = "deepseek"  # "deepseek", "anthropic", "openai" u "ollama"
+   deepseek_api_key = "<clave de prueba del proveedor>"  # se llama <proveedor>_api_key; con ollama no hace falta
+   # Rutas de Windows entre comillas simples: así TOML no interpreta las barras invertidas.
+   skyrim_path = 'D:\Rig\Skyrim Special Edition'
+   mo2_root = 'D:\Rig\MO2Portable'
+
+   # Opcionales, solo si el paquete los usa (nunca los del operador):
+   # nexus_api_key = "<clave de prueba de Nexus>"
+   # search_api_key = "<clave de prueba del buscador>"
+   # telegram_bot_token = "<token del bot de prueba dedicado>"  # R0-12
+   # telegram_chat_id = "<id numérico del chat de prueba>"
+   # ws_auth_token = "<token largo al azar>"  # solo si se usa el frontend web
+   ```
+
+   Las claves sensibles que `Config` reconoce son las de `_CLAVES_SENSIBLES` (`sky_claw/config.py`): `llm_api_key` (genérica,
+   de respaldo), `openai_api_key`, `anthropic_api_key`, `deepseek_api_key`, `nexus_api_key`, `search_api_key`,
+   `telegram_bot_token` y `ws_auth_token`.
+
 ## Decisiones previas del aprobador
 
 Hay una restricción de diseño que condiciona el plan, y conviene resolverla **antes** de empezar:

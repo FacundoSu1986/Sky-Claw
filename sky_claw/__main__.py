@@ -775,6 +775,7 @@ async def _run_vfs_health(args: argparse.Namespace) -> None:
     broker = VfsExecutionBroker(
         instance_id=instance_id,
         state_dir=Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id,
+        mo2_root=resolved_install,
     )
     await broker.start()
     try:
