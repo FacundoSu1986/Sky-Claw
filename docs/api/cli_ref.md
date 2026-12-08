@@ -60,6 +60,14 @@ requiere reiniciar Sky-Claw con otro `--profile` (o con otro `MO2_PROFILE`). Un
 nombre con separadores de ruta o metacaracteres aborta el arranque antes de tocar el
 filesystem.
 
+## GUI sin navegador (rigs y agentes)
+
+Con `SKY_CLAW_GUI_NO_BROWSER=1` (sólo ese valor exacto), `--mode gui` no abre el navegador **ni** arma el watchdog
+de cierre: el operador abre `http://localhost:8080` a mano y el proceso lo cierra quien lo lanzó. Van juntos a
+propósito: sin navegador propio, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque
+sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8). Sin la variable, el `.exe` sigue cerrándose al
+cerrar la pestaña (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`, `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
+
 ## Precondiciones especiales
 
 `install-vfs-bridge` falla fuera de Windows. En producción exige un ejecutable

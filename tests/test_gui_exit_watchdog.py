@@ -337,6 +337,7 @@ def test_gui_mode_arma_el_watchdog(monkeypatch) -> None:
     """El modo GUI (el .exe de escritorio) debe cerrarse al cerrar la ventana."""
     from sky_claw.app.modes import gui_mode
 
+    monkeypatch.delenv("SKY_CLAW_GUI_NO_BROWSER", raising=False)
     capturado: dict[str, object] = {}
     monkeypatch.setattr(gui_mode, "run_nicegui", lambda args, **kw: capturado.update(kw))
 
@@ -345,6 +346,31 @@ def test_gui_mode_arma_el_watchdog(monkeypatch) -> None:
     assert capturado.get("exit_on_last_client") is True, (
         "gui_mode no arma el watchdog: cerrar la ventana no mata el proceso"
     )
+
+
+@pytest.mark.parametrize(
+    ("valor", "sin_navegador"),
+    [(None, False), ("1", True), (" 1 ", True), ("0", False), ("true", False), ("", False)],
+)
+def test_gui_sin_navegador_no_abre_ni_arma_el_watchdog(monkeypatch, valor: str | None, sin_navegador: bool) -> None:
+    """Rig MVP 2026-12-07 (P7, P8): ``SKY_CLAW_GUI_NO_BROWSER=1`` (sólo ese valor) apaga navegador y watchdog juntos.
+
+    Van juntos a propósito: sin navegador propio el watchdog mataba la app a los 90 s o tras una consulta HTTP; y con
+    navegador propio sin watchdog volvería el WinError 10048 al cerrar la pestaña.
+    """
+    from sky_claw.app.modes import gui_mode
+
+    if valor is None:
+        monkeypatch.delenv("SKY_CLAW_GUI_NO_BROWSER", raising=False)
+    else:
+        monkeypatch.setenv("SKY_CLAW_GUI_NO_BROWSER", valor)
+    capturado: dict[str, object] = {}
+    monkeypatch.setattr(gui_mode, "run_nicegui", lambda args, **kw: capturado.update(kw))
+
+    gui_mode.run_gui_mode(object())
+
+    assert capturado["show"] is (not sin_navegador)
+    assert capturado["exit_on_last_client"] is (not sin_navegador)
 
 
 def test_web_mode_no_arma_el_watchdog(monkeypatch) -> None:
