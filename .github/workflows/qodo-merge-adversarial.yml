@@ -54,7 +54,7 @@ jobs:
       # seteada, get_repo_settings() ya lee de la default branch por su cuenta
       # (no hace falta fijarla explícitamente: sería el mismo valor).
       - name: "Ejecutar Qodo Merge / PR-Agent"
-        uses: Codium-ai/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b # v0.50.0
+        uses: Codium-ai/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Data policy: .github/AI_REVIEW_DATA_POLICY.md — solo datos públicos; revisar proveedores antes de cambiar modelos.
@@ -165,7 +165,7 @@ jobs:
       # aportaba la protección que su comentario describía; se eliminó.
       - name: "Ejecutar Qodo Merge / PR-Agent"
         if: steps.gate.outputs.run == 'true'
-        uses: Codium-ai/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b # v0.50.0
+        uses: Codium-ai/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Data policy: .github/AI_REVIEW_DATA_POLICY.md — solo datos públicos; revisar proveedores antes de cambiar modelos.

@@ -72,6 +72,7 @@ from .system_tools import (
     launch_game,
     preview_mod_installer,
     resolve_fomod,
+    respuesta_sin_construir_bodyslide,
     run_bodyslide_batch,
     run_loot_sort,
     run_pandora,
@@ -429,11 +430,29 @@ class AsyncToolRegistry:
     async def _iniciar_run_bodyslide(
         self, *, group: str, output_path: str, preset: str | None, build_morphs: bool
     ) -> str:
-        """``run_bodyslide`` sobre el cableado que este registry publica (el mismo que recibe la GUI)."""
+        """``run_bodyslide`` sobre el cableado que este registry publica (el mismo que recibe la GUI).
+
+        Igual que la GUI (decisión del propietario): sin preset no se lanza nada y se devuelve la elección
+        para preguntarle al operador; con la barrera baja, un preset explícito no construye (se guarda con
+        ``save_bodyslide_preset``). Sin runner configurado responde ``not configured`` antes de preguntar.
+        """
         cableado = self.bodyslide_cableado
+        runner = cableado.runner()
+        if runner is not None:
+            sin_construir = await respuesta_sin_construir_bodyslide(
+                runner,
+                group,
+                preset,
+                lock_manager=self._lock_manager,
+                snapshot_manager=self._snapshot_manager,
+                destino=cableado.destino,
+                presets=cableado.presets,
+            )
+            if sin_construir is not None:
+                return sin_construir
         return await iniciar_run_bodyslide(
             self._bodyslide_jobs,
-            cableado.runner(),
+            runner,
             group=group,
             output_path=output_path,
             preset=preset,
@@ -714,7 +733,8 @@ class AsyncToolRegistry:
             description=(
                 "Execute BodySlide in batch mode for a preset group as a background job and return "
                 "immediately with a job id; the operator is notified on their channel when it finishes. "
-                "Check the state and the result with bodyslide_status."
+                "Check the state and the result with bodyslide_status. The preset is the operator's choice: "
+                "call it without a preset to get the verified presets and ask the operator, never pick one."
             ),
             params_model=BodySlideBatchParams,
             # Codex #213 P1: serialize on the shared bodyslide-meshes lock (like

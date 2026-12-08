@@ -1743,7 +1743,7 @@ def construccion_bodyslide_habilitada() -> bool:
     """
     from sky_claw.local.tools import bodyslide_service
 
-    return bool(bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA)
+    return bodyslide_service.construccion_con_preset_habilitada()
 
 
 def _aviso(store: ReactiveStore, texto: str, tipo: str) -> None:
