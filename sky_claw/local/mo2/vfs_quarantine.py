@@ -29,6 +29,7 @@ from typing import Any
 
 from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.local.mo2.vfs_broker import (
+    RAZON_LOCK_HUERFANO_RECLAMADO,
     VfsBrokerError,
     lock_de_instancia_tiene_dueno_vivo,
 )
@@ -39,11 +40,13 @@ _PASOS_PREVIOS_A_LIBERAR = (
     "Cerrá Sky-Claw, confirmá en el Administrador de tareas que no queda vivo ningún proceso del job (el worker "
     "SkyClawApp.exe --vfs-worker ni la herramienta que lanzó: TexGen, DynDOLOD, LODGen…) y corré "
 )
-#: Sin job (lock huérfano reclamado) no hay herramienta que buscar: sólo un Sky-Claw anterior que se cerró sin limpiar
-#: (rig MVP 2026-12-07, P12). Nombrar TexGen/DynDOLOD ahí confundía al operador.
+#: Sin job registrado (lock huérfano reclamado; rig MVP 2026-12-07, P12). Review #1137: que no haya job registrado NO
+#: prueba que no haya trabajo: el Sky-Claw anterior pudo morir a mitad de uno sin llegar a escribir el marcador, y el
+#: worker o la herramienta pueden seguir vivos. Por eso el operador verifica las dos cosas.
 _PASOS_PREVIOS_A_LIBERAR_SIN_TRABAJO = (
-    "No quedó ningún trabajo en curso: un Sky-Claw anterior se cerró sin limpiar. Cerrá Sky-Claw, confirmá en el "
-    "Administrador de tareas que no queda otro abierto y corré "
+    "Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún trabajo, pero pudo haber dejado uno "
+    "corriendo. Cerrá Sky-Claw, confirmá en el Administrador de tareas que no queda otro Sky-Claw ni nada que haya "
+    "lanzado (el worker SkyClawApp.exe --vfs-worker, TexGen, DynDOLOD, LODGen…) y corré "
 )
 
 
@@ -124,8 +127,16 @@ class EstadoDeCuarentena:
 
     @property
     def sin_trabajo(self) -> bool:
-        """Cuarentena sin job: la del lock huérfano (persistida como marcador sin job o todavía como lock)."""
-        return self.job_id is None and self.origen in (OrigenDeCuarentena.MARCADOR, OrigenDeCuarentena.LOCK_HUERFANO)
+        """Cuarentena del lock huérfano: todavía como lock, o persistida como marcador CON la razón de la reclamación.
+
+        Review #1137: un marcador sin ``job_id`` pero con otra razón (terminalidad desconocida, marcador viejo) no es
+        este caso y conserva los pasos generales.
+        """
+        if self.job_id is not None:
+            return False
+        if self.origen is OrigenDeCuarentena.LOCK_HUERFANO:
+            return True
+        return self.origen is OrigenDeCuarentena.MARCADOR and self.razon == RAZON_LOCK_HUERFANO_RECLAMADO
 
 
 @dataclass(frozen=True, slots=True)

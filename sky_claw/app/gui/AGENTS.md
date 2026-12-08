@@ -19,7 +19,8 @@ Aplican [`../AGENTS.md`](../AGENTS.md) y las reglas raíz.
   `controllers/etapa9_estado.leer_estado_de_la_etapa9` lee `servicio.progreso_actual` y `AppContext.estado_de_cuarentena_vfs`, y los hechos del
   progreso salen de `dyndolod_progreso.progreso_en_hechos`, nunca de una copia de la GUI. Son hechos, no un veredicto: ningún texto dice «colgado».
   Solo lectura; una falla de lectura se loguea y se omite. Ancla: `tests/test_gui_estado_de_la_etapa9.py`.
-  Única excepción (P12 del rig MVP): la cuarentena del lock huérfano sin trabajos
+  Única excepción (P12 del rig MVP): la cuarentena del lock huérfano sin job registrado (el operador verifica que no
+  quedó vivo ni el worker ni la herramienta, porque eso el broker nuevo no lo puede saber)
   (`VfsExecutionBroker.cuarentena_liberable_por_el_operador`) se libera con «Liberar cuarentena», con evidencia, por
   `controllers/cuarentena_controller` → `AppContext.liberar_cuarentena_vfs`. Ancla: `tests/test_liberar_cuarentena_gui.py`.
 - **El modo de interacción de la etapa 9 se elige por conexión y se lee SOLO en el click handler** (H-12): `modo_de_interaccion_del_cliente()`

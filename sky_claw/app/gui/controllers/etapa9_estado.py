@@ -160,8 +160,9 @@ def texto_de_cuarentena(cuarentena: Mapping[str, Any]) -> str:
     if cuarentena.get("liberable") is True:
         return (
             "La instancia de MO2 está en cuarentena: Sky-Claw no lanza nada en ella hasta que la liberes. "
-            f"Motivo: {cuarentena['razon']}. No quedó ningún trabajo en curso: un Sky-Claw anterior se cerró sin "
-            "limpiar. Si no hay otro Sky-Claw abierto, liberala con «Liberar cuarentena»."
+            f"Motivo: {cuarentena['razon']}. Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún "
+            "trabajo. Si no hay otro Sky-Claw abierto ni nada que haya lanzado (TexGen, DynDOLOD, LODGen…), liberala con "
+            "«Liberar cuarentena»."
         )
     return (
         "La instancia de MO2 está en cuarentena: Sky-Claw no lanza nada en ella hasta que la liberes. "

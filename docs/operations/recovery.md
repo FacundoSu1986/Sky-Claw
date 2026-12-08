@@ -122,9 +122,12 @@ Si se detecta `VfsInstanceQuarantinedError`:
    Eventos `worker_exit` de jobs ajenos no alteran la cuarentena.
 3. **Lock huérfano sin trabajos (GUI):**
    Si un Sky-Claw anterior se cerró sin limpiar, el arranque siguiente reclama su lock y deja la instancia
-   en cuarentena **sin job** (razón «reclamación de lock huérfano…»). Si además no hay ningún trabajo en
-   curso, el panel de la etapa 9 muestra «Liberar cuarentena». El botón pide escribir qué se verificó (que
-   no queda otro Sky-Claw abierto) y llama a `AppContext.liberar_cuarentena_vfs`, que vuelve a comprobar
+   en cuarentena **sin job registrado** (razón «reclamación de lock huérfano…»). Si el broker nuevo no tiene
+   trabajos propios en curso, el panel de la etapa 9 muestra «Liberar cuarentena». «Sin job registrado» no
+   prueba que no quede trabajo: el Sky-Claw anterior pudo morir a mitad de uno sin escribir el marcador. Por
+   eso el botón pide escribir qué se verificó: que no queda otro Sky-Claw abierto ni nada que haya lanzado
+   (el worker `SkyClawApp.exe --vfs-worker`, TexGen, DynDOLOD, LODGen…). Después llama a
+   `AppContext.liberar_cuarentena_vfs`, que vuelve a comprobar
    que la cuarentena es liberable y usa `release_quarantine` del broker vivo (registro `CRITICAL` con la
    evidencia). Cualquier otra cuarentena (con job, marcador ilegible, lock envenenado) no ofrece el botón
    y sigue por los pasos de abajo (rig MVP 2026-12-07, P12).

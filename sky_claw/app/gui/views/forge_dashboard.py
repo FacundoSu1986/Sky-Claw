@@ -872,13 +872,15 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
-            "Un Sky-Claw anterior se cerró sin limpiar y no quedó ningún trabajo en curso.</div>"
+            "Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún trabajo, pero pudo haber dejado uno "
+            "corriendo.</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
-            "<strong>Antes de confirmar, revisá en el Administrador de tareas que no haya otro Sky-Claw abierto.</strong></div>"
+            "<strong>Antes de confirmar, revisá en el Administrador de tareas que no haya otro Sky-Claw abierto ni nada "
+            "que haya lanzado: el worker SkyClawApp.exe --vfs-worker, TexGen, DynDOLOD, LODGen…</strong></div>"
         )
         evidencia = (
             ui.textarea(
-                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw»)"
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni TexGen ni DynDOLOD»)"
             )
             .props("outlined autogrow dense")
             .style("width:100%; margin-bottom:16px;")

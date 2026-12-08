@@ -184,7 +184,7 @@ async def test_el_contexto_sin_cuarentena_o_sin_broker_no_hace_nada() -> None:
         await AppContext.liberar_cuarentena_vfs(_contexto(types.SimpleNamespace(quarantine_reason=None)), "x")
 
 
-def test_el_estado_marca_liberable_y_no_nombra_herramientas() -> None:
+def test_el_estado_marca_liberable_y_pide_verificar_lo_que_pudo_quedar_vivo() -> None:
     liberable = types.SimpleNamespace(
         quarantine_reason=RAZON_LOCK_HUERFANO_RECLAMADO, cuarentena_liberable_por_el_operador=True
     )
@@ -194,8 +194,12 @@ def test_el_estado_marca_liberable_y_no_nombra_herramientas() -> None:
     otro = AppContext.estado_de_cuarentena_vfs(_contexto(con_job))
 
     assert estado is not None and estado["liberable"] is True
-    assert "TexGen" not in estado["como_liberar"]
-    assert "TexGen" not in texto_de_cuarentena(estado)
+    # Review #1137: «sin job registrado» no prueba «sin trabajo»; el texto no lo afirma y pide verificar el worker.
+    assert "no dejó registrado ningún trabajo" in estado["como_liberar"]
+    assert "--vfs-worker" in estado["como_liberar"]
+    assert "no quedó ningún trabajo" not in texto_de_cuarentena(estado).lower()
+    assert "TexGen" in texto_de_cuarentena(estado)
+    assert "--mode vfs-quarantine" not in texto_de_cuarentena(estado)
     assert "«Liberar cuarentena»" in texto_de_cuarentena(estado)
     assert otro is not None and otro["liberable"] is False
     assert "TexGen" in otro["como_liberar"]
@@ -205,7 +209,7 @@ def test_el_estado_marca_liberable_y_no_nombra_herramientas() -> None:
 # ── Hermano CLI: el mismo texto sin herramientas cuando no hay job ───────────────────────────────────────────────────
 
 
-async def test_la_cli_tampoco_nombra_herramientas_sin_job(tmp_path: pathlib.Path) -> None:
+async def test_la_cli_sin_job_registrado_lo_dice_y_pide_verificar(tmp_path: pathlib.Path) -> None:
     state_dir = tmp_path / "estado"
     primero = await _arrancado_con_lock_huerfano(state_dir)
     await primero.close()
@@ -213,7 +217,35 @@ async def test_la_cli_tampoco_nombra_herramientas_sin_job(tmp_path: pathlib.Path
     estado = leer_estado_de_cuarentena(state_dir, _INSTANCIA)
 
     assert estado.en_cuarentena and estado.sin_trabajo
-    assert "TexGen" not in vfs_quarantine.como_liberar(pathlib.Path("D:/MO2"), sin_trabajo=estado.sin_trabajo)
+    texto = vfs_quarantine.como_liberar(pathlib.Path("D:/MO2"), sin_trabajo=estado.sin_trabajo)
+    assert "no dejó registrado ningún trabajo" in texto and "--vfs-worker" in texto
+
+
+@pytest.mark.parametrize(
+    ("origen", "razon", "job_id", "esperado"),
+    [
+        ("LOCK_HUERFANO", "cualquiera", None, True),
+        ("MARCADOR", RAZON_LOCK_HUERFANO_RECLAMADO, None, True),
+        # Review #1137: un marcador sin job pero con otra razón no es el lock huérfano: pasos generales.
+        ("MARCADOR", "terminalidad indeterminada previa", None, False),
+        ("MARCADOR", RAZON_LOCK_HUERFANO_RECLAMADO, "job-1", False),
+        ("LOCK_ENVENENADO", RAZON_LOCK_HUERFANO_RECLAMADO, None, False),
+    ],
+)
+def test_sin_trabajo_es_solo_el_lock_huerfano(origen: str, razon: str, job_id: str | None, esperado: bool) -> None:
+    estado = vfs_quarantine.EstadoDeCuarentena(
+        instance_id=_INSTANCIA,
+        state_dir=pathlib.Path("D:/estado"),
+        origen=vfs_quarantine.OrigenDeCuarentena[origen],
+        razon=razon,
+        job_id=job_id,
+        error_type=None,
+        detalle=None,
+        desde=None,
+        pid_dueno=None,
+        dueno_vivo=False,
+    )
+    assert estado.sin_trabajo is esperado
 
 
 async def test_con_job_la_cli_sigue_nombrando_las_herramientas(tmp_path: pathlib.Path) -> None:
