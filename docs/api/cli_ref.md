@@ -41,7 +41,7 @@ ancla `tests/test_cli_help_defaults.py`.
 | `--webhook-host` | `127.0.0.1` | Parámetro conservado para modo Telegram |
 | `--webhook-port` | `8080` | Parámetro conservado para modo Telegram |
 | `--operator-chat-id` | config o vacío | Operador HITL autorizado |
-| `--staging-dir` | `<base>\MO2Portable\downloads` | Staging de descargas |
+| `--staging-dir` | carpeta de descargas de la instancia MO2 (`download_directory` del `ModOrganizer.ini`, o `<base>\downloads`) | Destino de las descargas de Nexus |
 | `--xedit-exe` | config o vacío | SSEEdit |
 | `--install-dir` | `<base>\Modding` | Instalación automática de tools |
 | `-v`, `--verbose` | desactivado | Logging DEBUG |
