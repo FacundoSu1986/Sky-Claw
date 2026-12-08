@@ -616,7 +616,7 @@ class VfsExecutionBroker:
         cuenta sin arreglar nada.
 
         Es un diagnóstico, no un gate: el bridge igual no conectaría, así que no bloquea el arranque, y una config
-        ausente o ilegible no acusa al perfil. Nunca lanza ``Exception``.
+        ausente no deja motivo y una ilegible deja uno que no acusa al perfil. Nunca lanza ``Exception``.
         """
         try:
             self._comparar_el_descriptor_del_bridge_instalado()
@@ -631,8 +631,16 @@ class VfsExecutionBroker:
             datos = json.loads(config.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError) as exc:
             logger.warning("No se pudo leer %s para comparar el descriptor del bridge", config, exc_info=True)
+            # Presente pero ilegible: JSON roto, o endurecida owner-only por OTRA cuenta (DEPLOYMENT.md). No se pudo
+            # comparar, así que no se acusa al perfil; pero la espera dice qué hacer en vez de un "no se conectó" mudo.
+            # Solo el tipo del error: el mensaje y la ruta llevan el nombre de usuario.
+            self._bridge_rechazado = (
+                f"no se pudo leer la bridge_config.json del MO2 bridge instalado ({type(exc).__name__}). Reinstalá el "
+                "puente con `--mode install-vfs-bridge` desde el usuario con el que corre Sky-Claw, y reabrí MO2 "
+                "(la ruta está en el log del broker)"
+            )
             return
         declarado = datos.get("descriptor_path") if isinstance(datos, dict) else None
         if not isinstance(declarado, str) or not declarado:

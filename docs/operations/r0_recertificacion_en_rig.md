@@ -82,12 +82,14 @@ Salen del rig anterior (§8-bis y §11 de su informe) y de [la validación base]
    # search_api_key = "<clave de prueba del buscador>"
    # telegram_bot_token = "<token del bot de prueba dedicado>"  # R0-12
    # telegram_chat_id = "<id numérico del chat de prueba>"
-   # ws_auth_token = "<token largo al azar>"  # solo si se usa el frontend web
    ```
 
    Las claves sensibles que `Config` reconoce son las de `_CLAVES_SENSIBLES` (`sky_claw/config.py`): `llm_api_key` (genérica,
    de respaldo), `openai_api_key`, `anthropic_api_key`, `deepseek_api_key`, `nexus_api_key`, `search_api_key`,
    `telegram_bot_token` y `ws_auth_token`.
+
+   El frontend web **no** se puede usar con el perfil aislado: `FrontendBridge` lee `ws_auth_token` solo del keyring, que
+   con `SKYCLAW_ISOLATED=1` falla a propósito, así que ponerlo en este TOML no habilita la autenticación.
 
 ## Decisiones previas del aprobador
 

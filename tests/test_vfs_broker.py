@@ -1559,6 +1559,40 @@ async def test_sin_bridge_instalado_o_con_config_ilegible_el_broker_arranca_y_no
     assert _MOTIVO_DE_OTRO_PERFIL not in str(error.value)
 
 
+@pytest.mark.parametrize("falla", ["json_roto", "sin_permiso"])
+async def test_una_config_del_bridge_ilegible_da_un_motivo_accionable_sin_acusar_al_perfil(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, falla: str
+) -> None:
+    """Config presente pero ilegible (JSON roto, o endurecida por OTRA cuenta): la espera dice qué hacer.
+
+    Antes terminaba en un «no se conectó» mudo. El motivo nombra el archivo y la reinstalación, no
+    acusa al perfil (no se pudo comparar nada) y no lleva rutas (llevan el nombre de usuario).
+    """
+    mo2 = _mo2_con_bridge_config(tmp_path, "{no es json" if falla == "json_roto" else json.dumps({}))
+    if falla == "sin_permiso":
+        leer_original = pathlib.Path.read_text
+
+        def leer(self: pathlib.Path, *args: object, **kwargs: object) -> str:
+            if self.name == "bridge_config.json":
+                raise PermissionError("acceso denegado")
+            return leer_original(self, *args, **kwargs)
+
+        monkeypatch.setattr(pathlib.Path, "read_text", leer)
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=tmp_path / "Users" / "Operador")
+
+    await broker.start()
+    try:
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    mensaje = str(error.value)
+    assert "bridge_config.json" in mensaje and "install-vfs-bridge" in mensaje
+    assert _MOTIVO_DE_OTRO_PERFIL not in mensaje
+    assert str(tmp_path) not in mensaje
+
+
 @pytest.mark.parametrize("mismo_perfil", [True, False], ids=["mismo_perfil", "perfil_distinto"])
 async def test_el_instalador_y_el_broker_comparten_el_contrato_del_descriptor(
     tmp_path: pathlib.Path, mismo_perfil: bool
