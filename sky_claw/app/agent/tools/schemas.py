@@ -427,7 +427,7 @@ class BodySlideBatchParams(pydantic.BaseModel):
         description=(
             "BodySlide preset to build with (forwarded as -p). The body style is the operator's choice: "
             "never pick one yourself. If you omit it, nothing runs and the result lists the group's verified "
-            "presets, the saved one and a suggestion: show them to the operator and ask which one to use. "
+            "presets, the saved one and a suggestion: show them and ask the operator which one to use. "
             "Building with a chosen preset only works once BodySlide containment is enabled "
             "(construccion_habilitada); until then a preset given here does not build, so save the "
             "operator's answer with save_bodyslide_preset instead. A preset given here must be the saved one."

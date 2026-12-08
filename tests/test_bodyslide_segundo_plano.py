@@ -318,7 +318,12 @@ async def test_el_registry_lanza_la_corrida_en_segundo_plano_con_los_parametros_
     transaction.__aenter__ = AsyncMock(return_value=transaction)
     transaction.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("sky_claw.app.db.locks.SnapshotTransactionLock", return_value=transaction):
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
+    # mecánica del trabajo en segundo plano, no la elección.
+    with (
+        patch("sky_claw.app.db.locks.SnapshotTransactionLock", return_value=transaction),
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
+    ):
         # Act
         respuesta = json.loads(
             await reg.execute("run_bodyslide", {"group": "3BA", "preset": "Zeroed Sliders", "build_morphs": False})
@@ -582,9 +587,12 @@ async def test_el_registry_construye_el_destino_desde_la_instancia_mo2(tmp_path:
     reg = _registry(tmp_path, runner, gestor)
     reg._mo2.mods_dir = tmp_path / "mo2" / "mods"
     reg._mo2.data_root = tmp_path / "mo2"
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
+    # mecánica del trabajo en segundo plano, no la elección.
     with (
         patch.object(bodyslide_service, "BodySlidePipelineService", _Servicio),
         patch.object(bodyslide_service, "identidad_de_maquina", return_value="maquina-1"),
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
     ):
         # Act
         await reg.execute("run_bodyslide", {"group": "CBBE"})
