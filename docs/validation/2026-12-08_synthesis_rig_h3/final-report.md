@@ -57,6 +57,8 @@ Base `6479b188ab31f3f31979b6df1fda0c1af78bd05d`, que incluye `36d5edcb` (`git me
 
 ## Intervención de operador
 
+> **Nota de revisión (2026-12-08):** el párrafo siguiente no coincide con la evidencia del paquete. `logs/quarantine-verificacion.json` registra la liberación de un lock del **PID 2184** a las **07:36:58**, después de H3-kill. La liberación del PID 1208 anterior al kill no figura en ningún archivo, porque el script pisa sus logs. Ver README, «Anotación posterior», puntos 2 y 4–6. `environment.json` repite el mismo texto y queda corregido por esta nota.
+
 Antes de H3-kill, el broker VFS quedó en cuarentena por un lock de instancia huérfano de intentos previos. Se verificó con `driver/operator_release_quarantine.py` que el lock pid 1208 estaba muerto, que no había procesos SkyClaw/dotnet/CLI del rig y que los 8 manifiestos históricos no tenían workers vivos. Recién entonces se liberó la cuarentena por la API del producto y se cerró el broker. Evidencia: `logs/quarantine-verificacion.json`, `logs/quarantine-release.log`. Esto **no** lo hizo el driver de medición.
 
 ## Qué NO prueba
