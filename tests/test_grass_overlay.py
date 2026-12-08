@@ -327,6 +327,22 @@ def test_un_grass_enlazado_no_es_proveedor(tmp_path: pathlib.Path) -> None:
     assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="los junctions son de Windows")
+def test_un_grass_junction_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    """Review #1125: un junction no es symlink (``islink`` no lo ve); ``_es_carpeta_real`` lo
+    descarta por su reparse tag, ni en un mod ni en el overwrite. Crear uno no exige admin."""
+    import _winapi
+
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Enlazado\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera)
+    (mods / "Enlazado").mkdir()
+    _winapi.CreateJunction(str(afuera), str(mods / "Enlazado" / "Grass"))
+    _winapi.CreateJunction(str(afuera), str(overwrite / "Grass"))
+    assert proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite) == ()
+    assert not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite)
+
+
 def test_un_mod_deshabilitado_no_aporta_cache(tmp_path: pathlib.Path) -> None:
     modlist_txt, mods, overwrite = _instancia(tmp_path, "-Grass Cache\n")
     _cgid(mods / "Grass Cache" / "Grass")

@@ -264,7 +264,9 @@ def verificar_etapas_previas_de_lods(
 
     if not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir):
         faltantes.append(
-            "etapa 8 (No Grass In Objects): no hay cache de grass (*.cgid) en overwrite/Grass ni en un mod habilitado"
+            "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un "
+            "mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las "
+            "cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
         )
     return EvidenciaDeEtapasPrevias(faltantes=tuple(faltantes))
 

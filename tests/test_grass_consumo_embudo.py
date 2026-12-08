@@ -621,6 +621,25 @@ async def test_setup_tools_advierte_gch_activo_sin_cache_visible(
     assert entrada["gch"] == "habilitado_previamente"
 
 
+async def test_setup_tools_advierte_si_solo_hay_cache_estacional(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1125 (hallazgo #14): una caché solo estacional no es caché de pasto visible, así
+    que el consumidor sigue avisando que GCH está activo sin caché."""
+    mo2, modlist = _mo2(tmp_path, f"+{NOMBRE_GCH}\n")
+    cache = mo2.data_root / "overwrite" / "Grass"
+    cache.mkdir(parents=True)
+    for estacion in ("WIN", "SPR", "SUM", "AUT"):
+        (cache / f"Tamrielx0001y0002.{estacion}.cgid").write_bytes(b"cache")
+
+    entrada = await _setup_tools_ngio(mo2, tmp_path, monkeypatch, _resultados_ae(mo2))
+
+    advertencias = entrada["advertencias"]
+    assert len(advertencias) == 1
+    assert NOMBRE_GCH in advertencias[0]
+    assert f"+{NOMBRE_GCH}" in _lineas(modlist)
+
+
 async def test_setup_tools_no_advierte_si_hay_cache_visible(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
