@@ -244,6 +244,8 @@ The brokered job carries `expected_plugins`: the worker refuses to launch LOOT i
 
 **Outputs:** Consolidated plugin(s) per active group (`<Group>.esp`, defaulting historically to `Synthesis.esp`), plus any split files (`<Group>_2.esp`..`<Group>_N.esp`) if auto-split is triggered. Note: with `UpdateLoadOrderAfterRun=False`, generated plugins must be explicitly enabled in the MO2 active profile.
 
+**Backend brokered (ADR 0019 / E3-R3):** selectable explicitly via `synthesis_backend = "brokered"` in `config.toml` (default `"standalone"`; invalid/incomplete brokered config fails closed without falling back to standalone). `_CONTENCION_SYNTHESIS_VERIFICADA` (`sky_claw/local/mo2/brokered_synthesis.py`) was lifted to `True` on 2026-12-08 after rig evidence on the final binary (PR #1142, `docs/validation/2026-12-08_synthesis_hold/final-report.md`) and independent auditor `APTO` with own rig evidence. Setting the literal back to `False` re-imposes the HOLD.
+
 **Exceptions:**
 - **Error "DotNet SDK Not Detected":** Windows environment collision with x86 (32-bit) dotnet vestiges. Solution: use the official .NET uninstall tool (`dotnet-core-uninstall`) or "Apps & Features" to remove the x86 runtime, then install the **x64 channel SDK** (not the runtime alone — see §0 directive #10). Do NOT hand-delete `C:\Program Files (x86)\dotnet`; that path is owned by Windows Installer and direct removal can break MSI-revert.
 - **Failure "Max Masters Exceeded":** Skyrim rejects any `.esp` requiring more than 254 masters. In loads exceeding ~1000 mods, Synthesis will fail here. ENABLE the directive **`Split Files if Max Masters Exceeded`** (Auto-Split) to fragment the output into `_2.._N` files.
