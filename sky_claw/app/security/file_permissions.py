@@ -12,6 +12,14 @@ callers handle higher-level cleanup.
 **POSIX** raises ``PermissionError`` on ``os.chmod`` failure but does *not*
 unlink the file — the chmod failure itself indicates a permission problem on
 the filesystem, not a leaked secret.
+
+**Etiqueta de integridad (MIC)** — ``icacls <ruta>`` también imprime la etiqueta
+obligatoria del objeto (``Mandatory Label\\Low Mandatory Level:(I)(NW)``). No es
+una ACE de otro principal: vive en la SACL, ``/inheritance:r`` no la quita, y su
+nombre se traduce según el idioma de Windows. Se reconoce por sus tokens de
+política (``NW``/``NR``/``NX``) y se evalúa aparte leyendo la SACL por Win32: sin
+etiqueta, Medium o High se acepta; Low (u otra no verificable) lanza
+:class:`EtiquetaIntegridadInseguraError` **sin destruir nada**.
 """
 
 from __future__ import annotations
@@ -23,16 +31,67 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sky_claw.sin_consola import creationflags_sin_consola
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
     from pathlib import Path
+
+    from sky_claw.local.frozen_runtime.clones import MicEvaluationResult
 
 logger = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
+
+
+class EtiquetaIntegridadInseguraError(PermissionError):
+    """La DACL quedó owner-only, pero la etiqueta de integridad (MIC) no es segura.
+
+    No es una fuga hacia otro principal: con una etiqueta Low cualquier proceso de
+    integridad baja del MISMO usuario (un navegador en sandbox, por ejemplo) puede
+    escribir el artefacto. Nunca se destruye el artefacto por esto: borrarlo no
+    arregla la etiqueta de la carpeta de la que se hereda y sí pierde el secreto
+    (la sal del vault, la clave HMAC de la whitelist…). Subclase de
+    ``PermissionError`` para que todo caller siga fallando cerrado.
+    """
+
+    def __init__(
+        self,
+        ruta: Path,
+        *,
+        estado: str,
+        detalle: str,
+        raiz_etiquetada: Path | None = None,
+    ) -> None:
+        self.ruta = ruta
+        self.estado = estado
+        self.detalle = detalle
+        self.raiz_etiquetada = raiz_etiquetada
+        super().__init__(self._componer_mensaje())
+
+    def _componer_mensaje(self) -> str:
+        if self.estado == "INCOMPATIBLE_LOW":
+            # Sin ``detalle``: el de ``clones`` habla de ejecutables, USVFS y Clones, y
+            # confundiría sobre un secreto. Queda en el log y en el atributo.
+            raiz = self.raiz_etiquetada or self.ruta
+            return (
+                f"'{self.ruta}' quedó con permisos solo para tu usuario, pero Windows le aplica una "
+                f"etiqueta de integridad Low (la carpeta más alta del árbol con esa etiqueta es "
+                f"'{raiz}'): con ella cualquier proceso de integridad baja de tu usuario puede "
+                "modificarlo. No se borró nada. Para seguir: mové HOME o la instancia de MO2 fuera de "
+                f"'{raiz}', o subí su etiqueta a Medium con: "
+                f'icacls "{raiz}" /setintegritylevel (OI)(CI)M'
+            )
+        return (
+            f"'{self.ruta}' quedó con permisos solo para tu usuario, pero no se pudo confirmar que su "
+            f"etiqueta de integridad de Windows sea segura ({self.estado}: {self.detalle}). No se borró "
+            f'nada. Revisala con: icacls "{self.ruta}". Si muestra un nivel Low o varias etiquetas, '
+            "mové HOME o la instancia de MO2 fuera de ese árbol, o fijá Medium en la carpeta raíz "
+            'del árbol con: icacls "<carpeta raíz>" /setintegritylevel (OI)(CI)M.'
+        )
 
 
 def restrict_to_owner(path: Path) -> None:
@@ -61,6 +120,10 @@ def restrict_to_owner(path: Path) -> None:
             el estado owner-only no puede ser aplicado o verificado. Files
             son unlinked antes de raise para que un artefacto leaky nunca
             persista; directorios se preservan (callers manejan cleanup).
+        EtiquetaIntegridadInseguraError: (subclase de ``PermissionError``) la
+            DACL quedó owner-only pero la etiqueta de integridad de Windows es
+            Low o no se pudo verificar. NO se destruye nada; el mensaje dice
+            qué carpeta corregir.
     """
     # T1-04 (review): is_symlink ANTES de exists. lstat() no sigue el link,
     # asi que detecta dangling symlinks tambien (para esos exists()==False
@@ -305,6 +368,80 @@ def _is_transient_session_principal(ident: str) -> bool:
     return ident.startswith("s-1-5-5-") or "logonsessionid_" in ident
 
 
+#: Política de una ACE de etiqueta obligatoria (``SYSTEM_MANDATORY_LABEL_ACE``):
+#: NO_WRITE_UP, NO_READ_UP y NO_EXECUTE_UP. icacls la imprime con estos tokens fijos
+#: (no se traducen) y NUNCA los usa para una ACE de la DACL, cuyos derechos son
+#: ``F``/``M``/``RX``/``R``/``W``/``D``/``N`` o la lista de derechos específicos. El
+#: NOMBRE del principal sí se traduce (``Mandatory Label\\Low Mandatory Level`` en
+#: inglés), por eso la línea de etiqueta se reconoce por sus permisos y no por su texto.
+_TOKENS_POLITICA_MIC: frozenset[str] = frozenset({"NW", "NR", "NX"})
+#: Banderas de herencia que icacls antepone a cualquier ACE, de la DACL o de etiqueta.
+_TOKENS_HERENCIA: frozenset[str] = frozenset({"I", "OI", "CI", "IO", "NP"})
+#: Grupos ``(XX)`` consecutivos tras ``:(``; admite la forma con coma ``(GR,GE)``.
+_RE_GRUPOS_DE_PERMISOS = re.compile(r"((?:\([A-Za-z,]+\))+)")
+
+
+@dataclass(frozen=True)
+class _AceIcacls:
+    """Una entrada ``IDENTIFICADOR:(PERMISOS)`` de la salida de ``icacls <ruta>``."""
+
+    identificador: str  # sin el ``*`` de la sintaxis de SID y en minúsculas
+    permisos: str  # grupos ``(XX)`` en mayúsculas, p. ej. ``"(OI)(CI)(F)"``
+
+    @property
+    def es_etiqueta_integridad(self) -> bool:
+        """True si es la etiqueta de integridad (SACL), no una ACE de la DACL.
+
+        Exige al menos un token de política MIC y que TODO el resto sean banderas de
+        herencia: un derecho de DACL mezclado (``(NW)(F)``) no es una etiqueta, y un
+        principal que se llame como la etiqueta pero tenga ``(F)`` tampoco.
+        """
+        tokens = {token for grupo in re.findall(r"\(([A-Z,]+)\)", self.permisos) for token in grupo.split(",") if token}
+        return bool(tokens & _TOKENS_POLITICA_MIC) and tokens <= (_TOKENS_POLITICA_MIC | _TOKENS_HERENCIA)
+
+
+def _iterar_aces_icacls(icacls_output: str) -> Iterator[_AceIcacls]:
+    """Tokenización ÚNICA de la salida de ``icacls <ruta>`` (DACL y etiqueta).
+
+    Todos los parsers del módulo pasan por acá, así que la separación de la línea de
+    etiqueta de integridad no puede quedar en uno y faltar en su gemelo (el defecto
+    del rig 2026-12-07 estaba en los dos). Se parte cada línea en ``:(`` para que
+    los principales con espacios (``NT AUTHORITY\\SYSTEM``, ``CREATOR OWNER``) se
+    extraigan enteros:
+
+    * Caso 1 — tras una ACE previa en la misma línea: el identificador es lo que
+      sigue al último ``)`` (``"F) NT AUTHORITY\\SYSTEM"`` → ``NT AUTHORITY\\SYSTEM``).
+    * Caso 2 — primer segmento de una línea indentada: el segmento entero.
+    * Caso 3 — primer segmento de la línea de la ruta (``C:\\ruta IDENTIFICADOR``):
+      el último token separado por espacios. Tras el ``/inheritance:r /grant:r`` del
+      endurecimiento solo el dueño aparece ahí, así que la heurística alcanza.
+    """
+    for line in icacls_output.splitlines():
+        if ":(" not in line:
+            continue
+        # La línea de la ruta (la primera de icacls) no empieza con espacios.
+        is_path_line = bool(line) and not line[0].isspace()
+        parts = line.split(":(")
+        for i, segment in enumerate(parts[:-1]):
+            last_paren = segment.rfind(")")
+            if last_paren != -1:
+                candidate = segment[last_paren + 1 :].strip()  # Caso 1
+            elif i == 0 and not is_path_line:
+                candidate = segment.strip()  # Caso 2
+            else:
+                candidate = segment.strip().split()[-1] if segment.strip() else ""  # Caso 3
+            if not candidate:
+                continue
+            match = _RE_GRUPOS_DE_PERMISOS.match("(" + parts[i + 1])
+            perms = match.group(1).upper() if match else ""
+            yield _AceIcacls(identificador=candidate.lstrip("*").lower(), permisos=perms)
+
+
+def _salida_declara_etiqueta_integridad(icacls_output: str) -> bool:
+    """True si ``icacls <ruta>`` muestra una etiqueta de integridad (en cualquier idioma)."""
+    return any(ace.es_etiqueta_integridad for ace in _iterar_aces_icacls(icacls_output))
+
+
 def _dacl_is_owner_only(
     icacls_output: str,
     allowed_identifiers: list[str],
@@ -313,10 +450,9 @@ def _dacl_is_owner_only(
 ) -> bool:
     """Parse ``icacls <path>`` stdout and assert every ACE belongs to an allowed identifier.
 
-    Uses line-based parsing around the ``:(`` separator so that
-    space-containing ACE principals such as ``NT AUTHORITY\\SYSTEM`` and
-    ``CREATOR OWNER`` are extracted in full rather than being split at the
-    embedded space.
+    Tokeniza con :func:`_iterar_aces_icacls` (principales con espacios completos).
+    La línea de etiqueta de integridad se salta: no es un principal con acceso,
+    se evalúa aparte (:func:`_exigir_etiqueta_integridad_segura`).
 
     Args:
         icacls_output: stdout from ``icacls <path>`` (no flags).
@@ -356,86 +492,38 @@ def _dacl_is_owner_only(
     # (e.g. "EVIL\alice:(F)" on a domain-joined host) is detected and rejected.
     bare_domain_map: dict[str, str] = {}
 
-    for line in icacls_output.splitlines():
-        # Skip lines that have no ACE pattern at all.
-        if ":(" not in line:
+    for ace in _iterar_aces_icacls(icacls_output):
+        if ace.es_etiqueta_integridad:
+            # Etiqueta de integridad (SACL), no un principal con acceso: se evalúa
+            # aparte por Win32. Tomarla por una ACE ajena destruía el artefacto.
             continue
 
-        # Determine whether this is an indented ACE-only line or the path line
-        # (the first line emitted by icacls, which carries the file path before
-        # the first ACE).  Indented lines start with whitespace; the path line
-        # does not.
-        is_path_line = bool(line) and not line[0].isspace()
+        ident = ace.identificador
+        bare = ident.split("\\")[-1]
 
-        # Split on ":(" to locate every ACE boundary on this line.
-        # For "  NT AUTHORITY\SYSTEM:(F)(OI)":
-        #   parts = ["  NT AUTHORITY\SYSTEM", "F)(OI)"]
-        # For "C:\file alice:(F)":
-        #   parts = ["C:\file alice", "F)"]
-        # For "  alice:(F) BUILTIN\Admins:(F)":
-        #   parts = ["  alice", "F) BUILTIN\Admins", "F)"]
-        parts = line.split(":(")
-
-        for i, segment in enumerate(parts[:-1]):
-            # Locate the identifier preceding this ":(":
-            #
-            # Case 1 — after a previous ACE on the same line (i > 0, or i == 0
-            #           when the segment contains a closing paren from the path):
-            #   The previous ACE's permissions end with ")".  Everything after
-            #   the last ")" is the next identifier (may contain spaces, e.g.
-            #   "F) NT AUTHORITY\SYSTEM" → identifier = "NT AUTHORITY\SYSTEM").
-            #
-            # Case 2 — first segment on an indented line (no previous ACE):
-            #   The full stripped segment is the identifier (handles
-            #   "  NT AUTHORITY\SYSTEM" → "NT AUTHORITY\SYSTEM").
-            #
-            # Case 3 — first segment on the path line (is_path_line, i == 0):
-            #   Format is "C:\path\file IDENTIFIER".  The identifier is the
-            #   last whitespace-delimited token.  Space-containing identifiers
-            #   on the path line are not expected after our /inheritance:r
-            #   /grant:r hardening (only the owner ACE appears there), so the
-            #   last-token heuristic is sufficient in practice.
-
-            last_paren = segment.rfind(")")
-            if last_paren != -1:
-                # Case 1: identifier follows the last closing paren
-                candidate = segment[last_paren + 1 :].strip()
-            elif i == 0 and not is_path_line:
-                # Case 2: indented line, full stripped segment is the identifier
-                candidate = segment.strip()
-            else:
-                # Case 3: path line, take the last whitespace-delimited token
-                candidate = segment.strip().split()[-1] if segment.strip() else ""
-
-            if not candidate:
+        if _is_transient_session_principal(ident):
+            # A logon-session ACE is session-local, but only the *current*
+            # session is safe — a different/unknown session is not the owner
+            # and must be rejected, not tolerated (Codex P1).
+            if _logon_session_matches(ident, current_logon_sid):
                 continue
+            return False
 
-            ident = candidate.lstrip("*").lower()
-            bare = ident.split("\\")[-1]
-
-            if _is_transient_session_principal(ident):
-                # A logon-session ACE is session-local, but only the *current*
-                # session is safe — a different/unknown session is not the owner
-                # and must be rejected, not tolerated (Codex P1).
-                if _logon_session_matches(ident, current_logon_sid):
-                    continue
-                return False
-
-            if ident in allowed_full:
-                # Exact (possibly domain-qualified) match.
-                found_any = True
-            elif bare in allowed_bare:
-                # Bare-name fallback: icacls rendered our grant as DOMAIN\alice.
-                # Guard against domain collisions on domain-joined hosts:
-                # if the same bare name already appeared under a *different*
-                # domain-qualified form, treat it as a non-owner ACE.
-                prev = bare_domain_map.get(bare)
-                if prev is not None and prev != ident:
-                    return False  # CORP\alice already seen, now EVIL\alice
-                bare_domain_map[bare] = ident
-                found_any = True
-            else:
-                return False
+        if ident in allowed_full:
+            # Exact (possibly domain-qualified) match.
+            found_any = True
+        elif bare in allowed_bare:
+            # Bare-name fallback: icacls rendered our grant as DOMAIN\alice.
+            # Guard against domain collisions on domain-joined hosts:
+            # if the same bare name already appeared under a *different*
+            # domain-qualified form, treat it as a non-owner ACE.
+            prev = bare_domain_map.get(bare)
+            if prev is not None and prev != ident:
+                return False  # CORP\alice already seen, now EVIL\alice
+            bare_domain_map[bare] = ident
+            found_any = True
+        else:
+            return False
 
     return found_any
 
@@ -453,6 +541,10 @@ def _fail_closed(path: Path, reason: str) -> None:
     and audit logs can distinguish a clean destroy from a best-effort
     attempt that was blocked (e.g. a locked file on Windows).
 
+    Solo para fugas de la DACL. La etiqueta de integridad nunca llega acá: los
+    parsers la separan y :func:`_exigir_etiqueta_integridad_segura` lanza sin
+    destruir (rig 2026-12-07: esto borraba la sal del vault y la clave HMAC).
+
     Always raises; never returns.
     """
     destroyed = False
@@ -466,6 +558,87 @@ def _fail_closed(path: Path, reason: str) -> None:
 
     outcome = "artifact destroyed" if destroyed else "artifact destruction attempted"
     raise PermissionError(f"Owner-only ACL enforcement failed for {path}; {outcome} to prevent leak. Reason: {reason}")
+
+
+#: Clasificación de ``MicEvaluationStatus`` (``frozen_runtime.clones``) para un
+#: artefacto owner-only, como strings (la enum es ``StrEnum``) para no importar
+#: ``clones`` al cargar este módulo. Se acepta sin etiqueta, Medium o High; aunque
+#: High con NO_READ_UP/NO_EXECUTE_UP sea "incompatible" para ejecutar MO2, para un
+#: secreto es MÁS estricto que Medium, no una fuga. Se rechaza Low (habilita
+#: escrituras de procesos Low del mismo usuario) y todo lo que no se pudo verificar.
+#: ``tests/test_file_permissions_post_validation.py`` congela que la partición cubra
+#: la enum entera: un estado nuevo rompe el test hasta clasificarlo.
+_ESTADOS_MIC_ACEPTADOS: frozenset[str] = frozenset(
+    {"UNLABELED_DEFAULT_MEDIUM", "VERIFIED_COMPATIBLE", "INCOMPATIBLE_POLICY"}
+)
+_ESTADOS_MIC_RECHAZADOS: frozenset[str] = frozenset(
+    {"INCOMPATIBLE_LOW", "INDETERMINATE", "MISSING", "NOT_APPLICABLE_NON_WINDOWS"}
+)
+
+
+def _raiz_del_arbol_low(path: Path, evaluar: Callable[[Path], MicEvaluationResult]) -> Path:
+    """Sube por los ancestros mientras sigan con etiqueta Low; devuelve el más alto.
+
+    Es la carpeta concreta a la que apuntar ``/setintegritylevel`` (o de la que
+    sacar HOME/MO2): aplicarlo sobre el hijo dejaría la herencia Low intacta.
+    """
+    raiz = path
+    for padre in path.absolute().parents:
+        try:
+            estado = evaluar(padre).status
+        except Exception:  # best-effort: solo mejora el mensaje de un error que ya se lanza
+            break
+        if estado != "INCOMPATIBLE_LOW":
+            break
+        raiz = padre
+    return raiz
+
+
+def _exigir_etiqueta_integridad_segura(path: Path) -> None:
+    """Evalúa por Win32 la etiqueta de integridad de *path*; lanza sin destruir si no es segura.
+
+    Reutiliza ``evaluar_etiqueta_mic_archivo`` (lee la SACL, no depende del idioma de
+    icacls). En una carpeta también ``evaluar_herencia_mic_clone_parent``: una
+    etiqueta Low heredable haría Low a lo que se cree adentro. El import es perezoso:
+    ``clones`` arrastra el paquete ``frozen_runtime`` entero y solo hace falta cuando
+    icacls mostró una etiqueta. Si no carga, se falla cerrado (sin destruir).
+
+    Raises:
+        EtiquetaIntegridadInseguraError: etiqueta Low o no verificable.
+    """
+    try:
+        from sky_claw.local.frozen_runtime.clones import (
+            evaluar_etiqueta_mic_archivo,
+            evaluar_herencia_mic_clone_parent,
+        )
+    except Exception as exc:
+        logger.error("No se pudo cargar el lector de etiquetas MIC para %s: %s", path, exc)
+        raise EtiquetaIntegridadInseguraError(
+            path,
+            estado="INDETERMINATE",
+            detalle=f"no se pudo cargar el lector de etiquetas MIC ({exc})",
+        ) from exc
+
+    try:
+        es_carpeta = path.is_dir()
+    except OSError:
+        es_carpeta = False
+    evaluaciones = [evaluar_etiqueta_mic_archivo(path)]
+    if es_carpeta:
+        evaluaciones.append(evaluar_herencia_mic_clone_parent(path))
+
+    for resultado in evaluaciones:
+        estado = str(resultado.status)
+        if estado in _ESTADOS_MIC_ACEPTADOS:
+            continue
+        raiz = _raiz_del_arbol_low(path, evaluar_etiqueta_mic_archivo) if estado == "INCOMPATIBLE_LOW" else None
+        logger.error(
+            "SECURITY: %s quedó owner-only pero su etiqueta de integridad no es segura (%s): %s",
+            path,
+            estado,
+            resultado.detail,
+        )
+        raise EtiquetaIntegridadInseguraError(path, estado=estado, detalle=resultado.detail, raiz_etiquetada=raiz)
 
 
 def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
@@ -499,38 +672,25 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
             path,
             f"DACL contains non-owner ACEs after hardening: {result.stdout!r}",
         )
+    # DACL owner-only confirmada. La etiqueta de integridad, si icacls la mostró, se
+    # evalúa aparte y nunca destruye (no es una fuga a otro principal).
+    if _salida_declara_etiqueta_integridad(result.stdout):
+        _exigir_etiqueta_integridad_segura(path)
 
 
 def _parse_aces_with_perms(icacls_output: str) -> list[tuple[str, str]]:
-    """Parse icacls stdout into ``(normalized_identifier, perms)`` ACE tuples.
+    """Parse icacls stdout into ``(normalized_identifier, perms)`` DACL ACE tuples.
 
     ``perms`` is the raw, upper-cased flag blob immediately following the
-    identifier, e.g. ``"(OI)(CI)(F)"``.  Identifier tokenisation mirrors
-    :func:`_dacl_is_owner_only` (handles spaces in ``NT AUTHORITY\\…`` names and
-    multiple ACEs per line); the perms are the leading ``(XX)`` groups of the
-    next split segment.
+    identifier, e.g. ``"(OI)(CI)(F)"``.  Comparte la tokenización con
+    :func:`_dacl_is_owner_only` (:func:`_iterar_aces_icacls`) y, como él, excluye
+    la línea de etiqueta de integridad: no es una ACE de la DACL.
     """
-    aces: list[tuple[str, str]] = []
-    for line in icacls_output.splitlines():
-        if ":(" not in line:
-            continue
-        is_path_line = bool(line) and not line[0].isspace()
-        parts = line.split(":(")
-        for i, segment in enumerate(parts[:-1]):
-            last_paren = segment.rfind(")")
-            if last_paren != -1:
-                candidate = segment[last_paren + 1 :].strip()
-            elif i == 0 and not is_path_line:
-                candidate = segment.strip()
-            else:
-                candidate = segment.strip().split()[-1] if segment.strip() else ""
-            if not candidate:
-                continue
-            ident = candidate.lstrip("*").lower()
-            match = re.match(r"((?:\([A-Za-z]+\))+)", "(" + parts[i + 1])
-            perms = match.group(1).upper() if match else ""
-            aces.append((ident, perms))
-    return aces
+    return [
+        (ace.identificador, ace.permisos)
+        for ace in _iterar_aces_icacls(icacls_output)
+        if not ace.es_etiqueta_integridad
+    ]
 
 
 def _dacl_owner_has_inherited_full_control(
@@ -585,6 +745,11 @@ def _effective_dacl_grants_inherited_owner_only(
     artifact.  Used to decide whether a non-zero icacls *exit code* reflects a
     genuine failure or a benign one (e.g. an unresolvable ``/remove`` that ran
     AFTER the owner ``/grant`` already applied).
+
+    Hermano de :func:`_verify_dacl`: si la DACL pasa y icacls mostró una etiqueta
+    de integridad, la evalúa igual que él. Una etiqueta insegura LANZA
+    :class:`EtiquetaIntegridadInseguraError` en vez de devolver ``False``, porque
+    ``False`` lleva a ``_fail_closed`` y destruiría el artefacto.
     """
     try:
         result = subprocess.run(
@@ -598,12 +763,16 @@ def _effective_dacl_grants_inherited_owner_only(
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return False
-    return _dacl_owner_has_inherited_full_control(
+    if not _dacl_owner_has_inherited_full_control(
         result.stdout,
         allowed_identifiers,
         require_inheritance=require_inheritance,
         current_logon_sid=current_logon_sid,
-    )
+    ):
+        return False
+    if _salida_declara_etiqueta_integridad(result.stdout):
+        _exigir_etiqueta_integridad_segura(path)
+    return True
 
 
 def _restrict_windows(path: Path) -> None:

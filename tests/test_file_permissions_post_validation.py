@@ -12,8 +12,13 @@ icacls/SID-fallback strategy with verify mocked to pass.
 
 from __future__ import annotations
 
+import ast
+import inspect
+import itertools
 import subprocess
 import sys
+import textwrap
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -21,10 +26,12 @@ import pytest
 
 import sky_claw.app.security.file_permissions as fp_mod
 from sky_claw.app.security.file_permissions import (
+    EtiquetaIntegridadInseguraError,
     _dacl_is_owner_only,
     restrict_to_owner,
     restrict_to_owner_async,
 )
+from sky_claw.local.frozen_runtime.clones import MicEvaluationResult, MicEvaluationStatus
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -361,6 +368,411 @@ class TestAsyncFailClosed:
 
 
 # ---------------------------------------------------------------------------
+# P3 (rig 2026-12-07): la línea de etiqueta de integridad (MIC) no es una ACE
+# ---------------------------------------------------------------------------
+#
+# Con ``~\.sky_claw`` bajo una carpeta con etiqueta Low heredada, ``icacls <ruta>``
+# imprime, además de la DACL, la línea ``Mandatory Label\Low Mandatory Level:(I)(NW)``.
+# Esa etiqueta vive en la SACL —``/inheritance:r`` no la quita— y el parser la tomaba
+# por la ACE de otro principal: ``_fail_closed`` BORRABA el secreto (y governance
+# regeneraba la clave HMAC). La propiedad que fijan estos tests: *la etiqueta se
+# reconoce por su estructura y se evalúa aparte por Win32; nunca destruye nada*.
+
+#: Principal que icacls imprime para la etiqueta, por nivel e idioma. El NOMBRE se
+#: traduce en Windows localizados; los tokens de permisos (``NW``/``NR``/``NX``,
+#: ``I``/``OI``/``CI``) no. Los nombres no ingleses son ilustrativos —el parser no
+#: los mira, y justamente eso es lo que se verifica—.
+_NOMBRES_ETIQUETA: dict[tuple[str, str], str] = {
+    ("Low", "en"): "Mandatory Label\\Low Mandatory Level",
+    ("Medium", "en"): "Mandatory Label\\Medium Mandatory Level",
+    ("High", "en"): "Mandatory Label\\High Mandatory Level",
+    ("Low", "es"): "Etiqueta obligatoria\\Nivel obligatorio bajo",
+    ("Medium", "es"): "Etiqueta obligatoria\\Nivel obligatorio medio",
+    ("High", "es"): "Etiqueta obligatoria\\Nivel obligatorio alto",
+    ("Low", "de"): "Verbindliche Beschriftung\\Niedrige Verbindlichkeitsstufe",
+    ("Medium", "de"): "Verbindliche Beschriftung\\Mittlere Verbindlichkeitsstufe",
+    ("High", "de"): "Verbindliche Beschriftung\\Hohe Verbindlichkeitsstufe",
+}
+_NIVELES = ("Low", "Medium", "High")
+_IDIOMAS = ("en", "es", "de")
+_RESUMEN_POR_IDIOMA = {
+    "en": "Successfully processed 1 files; Failed processing 0 files",
+    "es": "Se procesaron correctamente 1 archivos; error al procesar 0 archivos",
+    "de": "1 Dateien erfolgreich verarbeitet, bei 0 Dateien ist ein Verarbeitungsfehler aufgetreten.",
+}
+#: Formas en que la etiqueta aparece. ``(I)(NW)`` sobre un archivo y
+#: ``(I)(OI)(CI)(NW)`` sobre una carpeta son las del rig real (heredadas); la
+#: explícita es la que deja ``icacls /setintegritylevel (OI)(CI)L``; las dos últimas
+#: cubren políticas con más de un bit, en grupos separados o con coma.
+_FORMAS_ETIQUETA: dict[str, tuple[str, str]] = {
+    # nombre: (permisos de la etiqueta, permisos del dueño en la DACL)
+    "archivo_heredada": ("(I)(NW)", "(F)"),
+    "carpeta_heredada": ("(I)(OI)(CI)(NW)", "(OI)(CI)(F)"),
+    "carpeta_explicita": ("(OI)(CI)(NW)", "(OI)(CI)(F)"),
+    "politica_en_grupos": ("(NW)(NR)(NX)", "(F)"),
+    "politica_con_coma": ("(I)(NW,NR)", "(F)"),
+}
+_PRINCIPAL_DUENO = "DESKTOP-ABC\\testuser"
+_SANGRIA = " " * 35
+
+
+def _salida_icacls(
+    ruta: str,
+    *,
+    idioma: str = "en",
+    etiqueta: tuple[str, str] | None = None,
+    permisos_dueno: str = "(F)",
+    extra: str = "",
+) -> str:
+    """Salida de ``icacls <ruta>`` con DACL owner-only y, opcionalmente, la etiqueta.
+
+    *etiqueta* es ``(nivel, permisos)``; *extra* agrega líneas de DACL tal cual.
+    """
+    lineas = [f"{ruta} {_PRINCIPAL_DUENO}:{permisos_dueno}"]
+    if extra:
+        lineas.append(extra)
+    if etiqueta is not None:
+        nivel, permisos = etiqueta
+        lineas.append(f"{_SANGRIA}{_NOMBRES_ETIQUETA[(nivel, idioma)]}:{permisos}")
+    return "\n".join(lineas) + f"\n\n{_RESUMEN_POR_IDIOMA[idioma]}\n"
+
+
+#: Grilla completa nivel × idioma × forma. Se ENUMERA, no se muestrea: el test de
+#: abajo congela que la grilla cubra el producto entero.
+_CASOS_CON_ETIQUETA = [
+    pytest.param(nivel, idioma, forma, id=f"{nivel}-{idioma}-{forma}")
+    for nivel, idioma, forma in itertools.product(_NIVELES, _IDIOMAS, _FORMAS_ETIQUETA)
+]
+
+
+def test_la_grilla_de_etiquetas_cubre_todos_los_niveles_e_idiomas():
+    """Ancla: nadie saca un nivel o un idioma de la grilla sin romper este test."""
+    assert set(_NOMBRES_ETIQUETA) == set(itertools.product(_NIVELES, _IDIOMAS))
+    assert len(_CASOS_CON_ETIQUETA) == len(_NIVELES) * len(_IDIOMAS) * len(_FORMAS_ETIQUETA)
+    assert set(_IDIOMAS) == set(_RESUMEN_POR_IDIOMA)
+
+
+# --- Familia de parsers: toda función que recibe la salida cruda de icacls -----------
+
+
+def _parsers_de_salida_icacls() -> set[str]:
+    """Detecta por introspección toda función del módulo que parsea ``icacls_output``."""
+    return {
+        nombre
+        for nombre, funcion in inspect.getmembers(fp_mod, inspect.isfunction)
+        if funcion.__module__ == fp_mod.__name__ and "icacls_output" in inspect.signature(funcion).parameters
+    }
+
+
+#: Para cada parser, qué tiene que contestar ante una DACL owner-only con etiqueta.
+#: Un parser nuevo rompe el ancla hasta que se le escribe su veredicto, y el
+#: veredicto lo mete en la grilla de comportamiento.
+_VEREDICTO_CON_ETIQUETA: dict[str, Callable[[str, str], bool]] = {
+    "_iterar_aces_icacls": lambda salida, _p: (
+        [a.es_etiqueta_integridad for a in fp_mod._iterar_aces_icacls(salida)] == [False, True]
+    ),
+    "_dacl_is_owner_only": lambda salida, _p: fp_mod._dacl_is_owner_only(salida, ["testuser"]) is True,
+    "_parse_aces_with_perms": lambda salida, permisos_dueno: (
+        fp_mod._parse_aces_with_perms(salida) == [(_PRINCIPAL_DUENO.lower(), permisos_dueno)]
+    ),
+    "_dacl_owner_has_inherited_full_control": lambda salida, permisos_dueno: (
+        fp_mod._dacl_owner_has_inherited_full_control(
+            salida, [_PRINCIPAL_DUENO], require_inheritance="(OI)" in permisos_dueno
+        )
+        is True
+    ),
+    "_salida_declara_etiqueta_integridad": lambda salida, _p: (
+        fp_mod._salida_declara_etiqueta_integridad(salida) is True
+    ),
+}
+
+
+def test_la_familia_de_parsers_de_icacls_esta_congelada():
+    """Ancla enumerante: todo parser de la salida de icacls tiene veredicto con etiqueta.
+
+    El defecto del rig estaba en DOS parsers gemelos (``_dacl_is_owner_only`` y
+    ``_parse_aces_with_perms``); un tercero que aparezca sin tratar la etiqueta
+    reintroduce el borrado. Se detecta por la firma, no por una lista a mano.
+    """
+    assert (
+        _parsers_de_salida_icacls()
+        == set(_VEREDICTO_CON_ETIQUETA)
+        == {
+            "_iterar_aces_icacls",
+            "_dacl_is_owner_only",
+            "_parse_aces_with_perms",
+            "_dacl_owner_has_inherited_full_control",
+            "_salida_declara_etiqueta_integridad",
+        }
+    )
+
+
+@pytest.mark.parametrize("parser", sorted(_VEREDICTO_CON_ETIQUETA))
+@pytest.mark.parametrize(("nivel", "idioma", "forma"), _CASOS_CON_ETIQUETA)
+def test_cada_parser_separa_la_etiqueta_en_todo_nivel_e_idioma(parser, nivel, idioma, forma):
+    """La etiqueta (Low, Medium o High; inglés o localizada) no es otro principal."""
+    permisos_etiqueta, permisos_dueno = _FORMAS_ETIQUETA[forma]
+    salida = _salida_icacls(
+        "C:\\rig\\.sky_claw",
+        idioma=idioma,
+        etiqueta=(nivel, permisos_etiqueta),
+        permisos_dueno=permisos_dueno,
+    )
+    assert _VEREDICTO_CON_ETIQUETA[parser](salida, permisos_dueno), salida
+
+
+@pytest.mark.parametrize("idioma", _IDIOMAS)
+def test_sin_etiqueta_nada_cambia(idioma):
+    """Caso sin etiqueta: DACL owner-only aceptada y ninguna etiqueta declarada."""
+    salida = _salida_icacls("C:\\home\\.sky_claw", idioma=idioma, permisos_dueno="(OI)(CI)(F)")
+    assert fp_mod._dacl_is_owner_only(salida, ["testuser"]) is True
+    assert fp_mod._dacl_owner_has_inherited_full_control(salida, [_PRINCIPAL_DUENO], require_inheritance=True)
+    assert fp_mod._parse_aces_with_perms(salida) == [(_PRINCIPAL_DUENO.lower(), "(OI)(CI)(F)")]
+    assert fp_mod._salida_declara_etiqueta_integridad(salida) is False
+
+
+@pytest.mark.parametrize("idioma", _IDIOMAS)
+@pytest.mark.parametrize("fuga", ["Everyone:(R)", "BUILTIN\\Usuarios:(I)(RX)", "EVIL\\testuser:(F)"])
+def test_separar_la_etiqueta_no_esconde_una_fuga_real(idioma, fuga):
+    """Etiqueta Low + una ACE ajena: la DACL sigue rechazada (y el artefacto se destruye)."""
+    salida = _salida_icacls(
+        "C:\\rig\\secreto.bin",
+        idioma=idioma,
+        etiqueta=("Low", "(I)(NW)"),
+        extra=f"{_SANGRIA}{fuga}",
+    )
+    assert fp_mod._dacl_is_owner_only(salida, ["testuser"]) is False
+    assert fp_mod._dacl_owner_has_inherited_full_control(salida, [_PRINCIPAL_DUENO], require_inheritance=False) is False
+
+
+def test_la_etiqueta_se_reconoce_por_estructura_y_no_por_el_texto():
+    """El nombre de la etiqueta con derechos de DACL es un principal ajeno; los tokens mandan.
+
+    Un principal que se LLAME como la etiqueta pero tenga derechos de DACL ``(F)`` no
+    puede colarse como etiqueta. Y una etiqueta con un nombre que el código no conoce
+    (otro idioma) se reconoce igual por sus tokens ``NW``/``NR``/``NX``.
+    """
+    disfrazada = _salida_icacls("C:\\x", extra=f"{_SANGRIA}Mandatory Label\\Low Mandatory Level:(F)")
+    assert fp_mod._salida_declara_etiqueta_integridad(disfrazada) is False
+    assert fp_mod._dacl_is_owner_only(disfrazada, ["testuser"]) is False
+
+    desconocida = _salida_icacls("C:\\x", extra=f"{_SANGRIA}Etichetta obbligatoria\\Livello basso:(I)(NW)")
+    assert fp_mod._salida_declara_etiqueta_integridad(desconocida) is True
+    assert fp_mod._dacl_is_owner_only(desconocida, ["testuser"]) is True
+
+    # Mezclar un derecho de DACL con un token de política no es una etiqueta.
+    mixta = _salida_icacls("C:\\x", extra=f"{_SANGRIA}Otro\\Principal:(NW)(F)")
+    assert fp_mod._salida_declara_etiqueta_integridad(mixta) is False
+    assert fp_mod._dacl_is_owner_only(mixta, ["testuser"]) is False
+
+
+# --- Clasificación de MicEvaluationStatus: toda la enum, sin huecos -----------------
+
+
+def test_todo_estado_mic_esta_clasificado_como_aceptado_o_rechazado():
+    """Ancla: un estado nuevo en ``MicEvaluationStatus`` rompe el test hasta clasificarlo."""
+    aceptados = fp_mod._ESTADOS_MIC_ACEPTADOS
+    rechazados = fp_mod._ESTADOS_MIC_RECHAZADOS
+    assert not (aceptados & rechazados)
+    assert aceptados | rechazados == {estado.value for estado in MicEvaluationStatus}
+    # Sin etiqueta, Medium o High (aunque High+NR/NX sea "incompatible" para ejecutar MO2,
+    # para un secreto owner-only es MÁS estricto que Medium: no es una fuga).
+    assert aceptados == {"UNLABELED_DEFAULT_MEDIUM", "VERIFIED_COMPATIBLE", "INCOMPATIBLE_POLICY"}
+    assert rechazados == {"INCOMPATIBLE_LOW", "INDETERMINATE", "MISSING", "NOT_APPLICABLE_NON_WINDOWS"}
+
+
+# --- Familia de verificadores: toda función que corre ``icacls <ruta>`` -------------
+
+
+def _verificadores_que_leen_la_dacl() -> dict[str, ast.FunctionDef]:
+    """Funciones del módulo que llaman ``subprocess.run(["icacls", <ruta>], ...)`` (2 elementos)."""
+    arbol = ast.parse(textwrap.dedent(inspect.getsource(fp_mod)))
+    encontrados: dict[str, ast.FunctionDef] = {}
+    for funcion in ast.walk(arbol):
+        if not isinstance(funcion, ast.FunctionDef):
+            continue
+        for nodo in ast.walk(funcion):
+            if (
+                isinstance(nodo, ast.Call)
+                and isinstance(nodo.func, ast.Attribute)
+                and nodo.func.attr == "run"
+                and nodo.args
+                and isinstance(nodo.args[0], ast.List)
+                and len(nodo.args[0].elts) == 2
+                and isinstance(nodo.args[0].elts[0], ast.Constant)
+                and nodo.args[0].elts[0].value == "icacls"
+            ):
+                encontrados[funcion.name] = funcion
+    return encontrados
+
+
+def test_todo_verificador_de_la_dacl_evalua_la_etiqueta():
+    """Ancla enumerante (hermanos): las DOS superficies que aceptan una DACL —la
+    verificación normal y la del camino degradado— evalúan la etiqueta aparte.
+
+    Si la etiqueta se evaluara solo en una, la otra volvería a aceptar Low (o a
+    destruir el artefacto devolviendo ``False``).
+    """
+    verificadores = _verificadores_que_leen_la_dacl()
+    assert set(verificadores) == {"_verify_dacl", "_effective_dacl_grants_inherited_owner_only"}
+    for nombre, funcion in verificadores.items():
+        llamadas = {
+            nodo.func.id for nodo in ast.walk(funcion) if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
+        }
+        assert "_exigir_etiqueta_integridad_segura" in llamadas, nombre
+
+
+# --- Comportamiento end-to-end por cada salida de éxito de _restrict_windows -------
+
+_SID = "S-1-5-21-1-2-3-1001"
+
+#: Las tres salidas de éxito de ``_restrict_windows``: grant por nombre + verify,
+#: grant por SID + verify, y grant por SID con exit != 0 + verificador degradado.
+_SALIDAS_DE_EXITO = ("usuario", "sid", "sid_degradado")
+
+
+def _fake_run_para(salida_de_exito: str, salida_verify: str) -> Callable[..., MagicMock]:
+    """``subprocess.run`` simulado que fuerza *salida_de_exito* y devuelve *salida_verify*."""
+
+    def fake_run(cmd, **kwargs):
+        if "powershell" in cmd[0].lower():
+            m = MagicMock()
+            m.stdout = f"{_SID}\n" if "User.Value" in " ".join(cmd) else f"{_PRINCIPAL_DUENO}\n"
+            return m
+        if cmd[0] == "whoami":
+            m = MagicMock(returncode=0)
+            m.stdout = ""
+            return m
+        if "/grant:r" in cmd:
+            por_sid = cmd[cmd.index("/grant:r") + 1].startswith("*")
+            if salida_de_exito == "usuario" or (por_sid and salida_de_exito == "sid"):
+                return _completed()
+            raise subprocess.CalledProcessError(1332, "icacls")
+        if cmd[0] == "icacls":
+            return _completed(stdout=salida_verify)
+        raise AssertionError(f"llamada inesperada: {cmd}")
+
+    return fake_run
+
+
+def _resultado_mic(estado: MicEvaluationStatus) -> MicEvaluationResult:
+    return MicEvaluationResult(
+        status=estado, effective_rid=None, validated_on_windows=True, detail=f"simulado {estado}"
+    )
+
+
+def _preparar_objetivo(tmp_path: Path, tipo: str) -> tuple[Path, Path, str]:
+    """Crea ``<tmp>/rig/.sky_claw`` (carpeta) o ``<tmp>/rig/.sky_claw/clave.bin`` (archivo)."""
+    rig = tmp_path / "rig"
+    carpeta = rig / ".sky_claw"
+    carpeta.mkdir(parents=True)
+    (carpeta / "vault_salt.bin").write_bytes(b"sal")
+    if tipo == "carpeta":
+        return rig, carpeta, "(OI)(CI)(F)"
+    archivo = carpeta / "clave.bin"
+    archivo.write_bytes(b"secreto")
+    return rig, archivo, "(F)"
+
+
+@pytest.mark.parametrize("tipo", ["archivo", "carpeta"])
+@pytest.mark.parametrize("estado", list(MicEvaluationStatus), ids=lambda e: e.value)
+@pytest.mark.parametrize("salida_de_exito", _SALIDAS_DE_EXITO)
+def test_etiqueta_evaluada_aparte_en_toda_salida_de_exito(tmp_path, force_windows, salida_de_exito, estado, tipo):
+    """Toda salida de éxito × todo estado MIC × archivo/carpeta.
+
+    Aceptado → no se lanza nada. Rechazado → ``EtiquetaIntegridadInseguraError`` y el
+    artefacto (y lo que hay dentro de la carpeta) queda intacto: nunca se destruye.
+    """
+    rig, objetivo, permisos_dueno = _preparar_objetivo(tmp_path, tipo)
+    salida = _salida_icacls(
+        str(objetivo),
+        etiqueta=("Low", "(I)(OI)(CI)(NW)" if tipo == "carpeta" else "(I)(NW)"),
+        permisos_dueno=permisos_dueno,
+    )
+    contenido = {p: p.read_bytes() for p in rig.rglob("*") if p.is_file()}
+
+    def evaluar(ruta):
+        # Solo el árbol del rig tiene la etiqueta simulada; sus ancestros no.
+        dentro = Path(ruta) == rig or rig in Path(ruta).parents
+        return _resultado_mic(estado if dentro else MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM)
+
+    with (
+        patch("getpass.getuser", return_value="testuser"),
+        patch("subprocess.run", side_effect=_fake_run_para(salida_de_exito, salida)),
+        patch("sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo", side_effect=evaluar),
+        patch("sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_clone_parent", side_effect=evaluar),
+    ):
+        if estado.value in fp_mod._ESTADOS_MIC_ACEPTADOS:
+            restrict_to_owner(objetivo)
+        else:
+            with pytest.raises(EtiquetaIntegridadInseguraError) as info:
+                restrict_to_owner(objetivo)
+            assert isinstance(info.value, PermissionError)
+            mensaje = str(info.value)
+            assert "destroyed" not in mensaje
+            assert "No se borró nada" in mensaje
+            assert info.value.estado == estado.value
+            if estado is MicEvaluationStatus.INCOMPATIBLE_LOW:
+                # La acción concreta apunta a la raíz del árbol etiquetado, no al hijo.
+                assert info.value.raiz_etiquetada == rig
+                assert f'icacls "{rig}" /setintegritylevel (OI)(CI)M' in mensaje
+                # El detalle de ``clones`` (habla de ejecutables/USVFS) no va al usuario.
+                assert info.value.detalle not in mensaje
+
+    assert {p: p.read_bytes() for p in rig.rglob("*") if p.is_file()} == contenido
+
+
+@pytest.mark.parametrize("salida_de_exito", _SALIDAS_DE_EXITO)
+def test_sin_etiqueta_no_se_consulta_la_sacl(tmp_path, force_windows, salida_de_exito):
+    """Sin línea de etiqueta no se carga ni se llama al lector Win32 (comportamiento previo)."""
+    _rig, objetivo, permisos_dueno = _preparar_objetivo(tmp_path, "archivo")
+    salida = _salida_icacls(str(objetivo), permisos_dueno=permisos_dueno)
+    with (
+        patch("getpass.getuser", return_value="testuser"),
+        patch("subprocess.run", side_effect=_fake_run_para(salida_de_exito, salida)),
+        patch("sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo") as lector,
+    ):
+        restrict_to_owner(objetivo)
+    lector.assert_not_called()
+
+
+def test_carpeta_con_etiqueta_low_solo_heredable_se_rechaza(tmp_path, force_windows):
+    """Carpeta Medium cuya etiqueta heredable es Low: lo que se cree adentro sería Low."""
+    _rig, objetivo, permisos_dueno = _preparar_objetivo(tmp_path, "carpeta")
+    salida = _salida_icacls(str(objetivo), etiqueta=("Low", "(OI)(CI)(IO)(NW)"), permisos_dueno=permisos_dueno)
+    with (
+        patch("getpass.getuser", return_value="testuser"),
+        patch("subprocess.run", side_effect=_fake_run_para("usuario", salida)),
+        patch(
+            "sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo",
+            return_value=_resultado_mic(MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM),
+        ),
+        patch(
+            "sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_clone_parent",
+            return_value=_resultado_mic(MicEvaluationStatus.INCOMPATIBLE_LOW),
+        ),
+        pytest.raises(EtiquetaIntegridadInseguraError, match="setintegritylevel"),
+    ):
+        restrict_to_owner(objetivo)
+    assert objetivo.is_dir()
+
+
+def test_si_el_lector_mic_no_carga_falla_cerrado_sin_borrar(tmp_path, force_windows):
+    """Si el lector Win32 no se puede importar, no se acepta la etiqueta ni se borra nada."""
+    _rig, objetivo, permisos_dueno = _preparar_objetivo(tmp_path, "archivo")
+    salida = _salida_icacls(str(objetivo), etiqueta=("Low", "(I)(NW)"), permisos_dueno=permisos_dueno)
+    with (
+        patch("getpass.getuser", return_value="testuser"),
+        patch("subprocess.run", side_effect=_fake_run_para("usuario", salida)),
+        patch.dict(sys.modules, {"sky_claw.local.frozen_runtime.clones": None}),
+        pytest.raises(EtiquetaIntegridadInseguraError) as info,
+    ):
+        restrict_to_owner(objetivo)
+    assert info.value.estado == "INDETERMINATE"
+    assert objetivo.read_bytes() == b"secreto"
+
+
+# ---------------------------------------------------------------------------
 # Real-icacls integration test — only runs on Windows hosts
 # ---------------------------------------------------------------------------
 
@@ -396,3 +808,68 @@ class TestRealIcacls:
         except PermissionError as exc:
             pytest.skip(f"icacls cannot harden tmp_path on this host: {exc}")
         assert target.exists()
+
+
+def _fijar_etiqueta_o_saltear(carpeta: Path, nivel: str) -> None:
+    """Reproduce el rig: etiqueta heredable ``(OI)(CI)<nivel>`` sobre *carpeta*.
+
+    Fijar la etiqueta exige WRITE_OWNER; si el ACL heredado solo da Modify (p. ej.
+    una unidad de datos), el dueño se concede Full Control primero (tiene WRITE_DAC
+    implícito sobre lo que creó). Si el host igual no lo permite, se saltea.
+    """
+    sid = fp_mod._get_current_user_sid()
+    if sid is None:
+        pytest.skip("no se pudo resolver el SID del usuario actual")
+    pasos = (
+        ["icacls", str(carpeta), "/grant", f"*{sid}:(OI)(CI)(F)"],
+        ["icacls", str(carpeta), "/setintegritylevel", f"(OI)(CI){nivel}"],
+    )
+    for paso in pasos:
+        res = subprocess.run(paso, capture_output=True, text=True, timeout=30, check=False)
+        if res.returncode != 0:
+            pytest.skip(f"el host no permite {' '.join(paso[2:])}: {res.stdout.strip()} {res.stderr.strip()}")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="etiquetas MIC e icacls solo existen en Windows")
+class TestRealEtiquetaIntegridad:
+    """El síntoma real del rig 2026-12-07, con icacls y la SACL de verdad."""
+
+    def test_archivo_bajo_arbol_low_no_se_destruye_y_explica_la_salida(self, tmp_path):
+        rig = tmp_path / "rig"
+        rig.mkdir()
+        _fijar_etiqueta_o_saltear(rig, "L")
+        secreto = rig / "clave.bin"
+        secreto.write_bytes(b"z" * 32)
+
+        with pytest.raises(EtiquetaIntegridadInseguraError) as info:
+            restrict_to_owner(secreto)
+
+        assert secreto.read_bytes() == b"z" * 32, "la etiqueta Low no puede destruir el secreto"
+        assert info.value.estado == "INCOMPATIBLE_LOW"
+        assert info.value.raiz_etiquetada == rig
+        assert f'icacls "{rig}" /setintegritylevel (OI)(CI)M' in str(info.value)
+
+    def test_carpeta_bajo_arbol_low_se_preserva(self, tmp_path):
+        rig = tmp_path / "rig"
+        carpeta = rig / ".sky_claw"
+        carpeta.mkdir(parents=True)
+        _fijar_etiqueta_o_saltear(rig, "L")
+        (carpeta / "vault_salt.bin").write_bytes(b"s" * 32)
+
+        with pytest.raises(EtiquetaIntegridadInseguraError):
+            restrict_to_owner(carpeta)
+
+        assert (carpeta / "vault_salt.bin").read_bytes() == b"s" * 32
+
+    def test_etiqueta_medium_explicita_se_acepta(self, tmp_path):
+        """Tras la acción sugerida (``/setintegritylevel (OI)(CI)M``) el endurecimiento pasa."""
+        rig = tmp_path / "rig"
+        rig.mkdir()
+        _fijar_etiqueta_o_saltear(rig, "M")
+        secreto = rig / "clave.bin"
+        secreto.write_bytes(b"m" * 32)
+
+        restrict_to_owner(secreto)
+        restrict_to_owner(rig)
+
+        assert secreto.read_bytes() == b"m" * 32

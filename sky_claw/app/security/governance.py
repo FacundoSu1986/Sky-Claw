@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 
 from sky_claw.app.core.db_lifecycle import DatabaseLifecycleShuttingDownError
-from sky_claw.app.security.file_permissions import restrict_to_owner
+from sky_claw.app.security.file_permissions import EtiquetaIntegridadInseguraError, restrict_to_owner
 
 if TYPE_CHECKING:
     from sky_claw.app.core.db_lifecycle import DatabaseLifecycleManager
@@ -132,6 +132,11 @@ class GovernanceManager:
         raises PermissionError after destroying the artifact), fall through
         to regeneration so the whitelist HMAC chain is preserved with a
         fresh, secure key rather than silently returning a world-readable one.
+
+        Excepción: ``EtiquetaIntegridadInseguraError`` (etiqueta de integridad
+        Low de la carpeta) se propaga sin borrar ni regenerar. La DACL de la clave
+        quedó owner-only; regenerar no arregla la etiqueta (la clave nueva la
+        heredaría) y sí rompería la cadena HMAC de la whitelist.
         """
         if self._hmac_key_path.exists():
             # Tighten ACLs on every load so upgrades from older installations
@@ -140,6 +145,8 @@ class GovernanceManager:
             try:
                 restrict_to_owner(self._hmac_key_path)
                 return self._hmac_key_path.read_bytes()
+            except EtiquetaIntegridadInseguraError:
+                raise
             except PermissionError as exc:
                 logger.warning(
                     "HMAC key %s could not be hardened (%s); regenerating to fail closed.",
