@@ -129,7 +129,14 @@ def criterios_job(obs: dict, d: list[dict], raiz: dict) -> dict:
     starts = sorted(ini_max(x) for x in d)
     evaluables = [m for m in validas if all(m["ts"] > ini_max(x) + TOL or m["ts"] < ini_min(x) - TOL for x in d)]
     ultima = evaluables[-1] if evaluables else None
-    if ultima is None or ultima["ts"] < starts[-1] + TOL:
+    completas = [m for m in validas if m["job"]["total_processes"] == len(d)]
+    if completas and all(m["job"]["total_processes"] <= len(d) for m in validas):
+        # D-4: TotalProcesses es monótono y solo cuenta miembros; si iguala al árbol COMPLETO de la traza y ninguna
+        # muestra lo supera, todo proceso del árbol entró al Job y no hubo miembros ajenos (sin depender de horas).
+        r["ii_total"] = True
+        r["ii_detalle"] = {"regla": "D-4 árbol completo", "total_processes": len(d), "arbol_traza": len(d),
+                           "ts": completas[0]["ts"]}
+    elif ultima is None or ultima["ts"] < starts[-1] + TOL:
         r["ii_total"] = None
         r["ii_detalle"] = "sin muestra evaluable posterior al último arranque del árbol"
     else:

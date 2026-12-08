@@ -61,3 +61,16 @@ guarda del producto. Que exista la guarda es intencional; no es un defecto de co
   driver, observador y criterios. Se suman a `e1-A01` y `e1-A02`.
 - **Hallazgo de producto 🟡 (fuera del alcance, no verificado en la GUI):** si la GUI comparte este dispatcher, un
   usuario que corre Synthesis tres veces seguidas en una sesión quedaría bloqueado hasta reiniciar.
+
+## D-4 — (ii) también se prueba con el árbol COMPLETO (declarado ~18:42, visto `e2-cli`)
+
+En los cortes, el teardown lanza procesos (por ejemplo el `taskkill` del worker) a décimas del fin del Job, y WMI
+entrega los eventos en paquetes. Con la cota de D-1 no queda ninguna muestra «lejos» de un arranque, y (ii) daba
+«sin muestra evaluable» aunque los datos eran inequívocos: en `e2-cli`, la última muestra (+0,10 s) tenía
+`TotalProcesses = 9` y la traza, 9 procesos en el árbol.
+
+Regla agregada, que se suma a la original y no la reemplaza: (ii) se cumple si alguna muestra válida tiene
+`TotalProcesses` igual al tamaño del árbol completo de la traza y **ninguna** muestra lo supera. Es suficiente,
+porque `TotalProcesses` es monótono y solo cuenta procesos asignados: igualar el árbol entero prueba que cada
+proceso del árbol entró al Job, y no superarlo excluye miembros ajenos (que además verifica (iii)). Si no se cumple,
+rige la regla original de muestra evaluable.
