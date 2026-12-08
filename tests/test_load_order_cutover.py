@@ -535,3 +535,28 @@ async def test_el_cli_status_ante_un_estado_parcial_sale_con_codigo_1(
 
     assert salida.value.code == 1
     assert sorted(p.name for p in _dominio(tmp_path).iterdir()) == antes
+
+
+@pytest.mark.parametrize("error", [OSError("disco lleno"), sqlite3.OperationalError("database is locked")])
+async def test_el_cli_ante_un_error_de_disco_sale_con_codigo_1_y_el_motivo(
+    error: Exception, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review #1133: como ``vfs-quarantine``, un disco que falla es un rechazo con motivo, no un traceback."""
+    from sky_claw import __main__ as principal
+    from sky_claw.app.db import load_order_coordination as coordinacion_mod
+    from sky_claw.config import SystemPaths
+
+    async def _falla(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(coordinacion_mod, "provisionar_cutover", _falla)
+    args = principal._parse_args(
+        ["--mode", "load-order-cutover", "--cutover-action", "provision", "--cutover-evidence", "cerré todo"]
+    )
+
+    with pytest.raises(SystemExit) as salida:
+        await principal._main(args)
+
+    assert salida.value.code == 1
+    assert str(error) in caplog.text and "--cutover-action status" in caplog.text

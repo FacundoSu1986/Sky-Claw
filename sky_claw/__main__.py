@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import signal
+import sqlite3
 import sys
 from typing import TYPE_CHECKING, NoReturn
 
@@ -994,6 +995,13 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             # Rechazo ESPERADO (sin evidencia o estado previo a revisar): no se habilitó nada y el operador necesita
             # el motivo, no un traceback.
             logger.error("No se habilitó el orden de carga: %s", exc)
+            sys.exit(1)
+        except (OSError, sqlite3.Error) as exc:
+            # Review #1133: el disco o SQLite fallaron a mitad de camino. Como en ``vfs-quarantine``, es un rechazo
+            # con motivo; ``status`` dice si quedó algo a medias (``indeterminado``, que se revisa con el runbook).
+            logger.error(
+                "No se pudo habilitar el orden de carga: %s. Revisá el estado con --cutover-action status.", exc
+            )
             sys.exit(1)
         return
     if args.mode == "bodyslide-recovery":

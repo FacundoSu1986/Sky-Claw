@@ -87,7 +87,8 @@ con `cutover_requerido`. Es la misma primitiva que el botón «Habilitar orden d
   fences de Grass. Antes, cerrá cualquier otra versión de Sky-Claw. Sobre una autoridad ya habilitada no toca nada.
 
 Un estado parcial o raro (`indeterminado`) no se habilita. Tanto `status` como `provision` salen con código `1`,
-el motivo en el log y la remisión al runbook `docs/design/specs/load-order-cutover-laboratorio.md`. Ancla: `tests/test_load_order_cutover.py`.
+el motivo en el log y la remisión al runbook `docs/design/specs/load-order-cutover-laboratorio.md`. Un error de disco o de SQLite a mitad
+de `provision` también sale con código `1` y el motivo, sin traceback; `status` dice si quedó algo a medias. Ancla: `tests/test_load_order_cutover.py`.
 
 `bodyslide-recovery` tampoco arranca el daemon: arrancarlo tomaría el recurso `bodyslide-meshes` que el operador
 está liberando. Cerrá Sky-Claw antes. Tres acciones:
