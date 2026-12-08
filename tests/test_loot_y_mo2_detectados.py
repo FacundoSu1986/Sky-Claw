@@ -201,7 +201,9 @@ def test_el_arranque_consulta_la_instancia_antes_de_escanear_la_maquina() -> Non
 
 
 class TestEscanerConMo2Configurado:
-    async def test_prefiere_la_instancia_configurada(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_prefiere_la_instancia_configurada(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from sky_claw.local.discovery import scanner as scanner_mod
 
         monkeypatch.setattr(scanner_mod, "MO2_COMMON_PATHS", ())
@@ -283,7 +285,9 @@ class TestMensajeDeGitHub:
         )
 
         with pytest.raises(ToolInstallError) as info:
-            await instalador._find_github_asset(object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot")
+            await instalador._find_github_asset(
+                object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot"
+            )
 
         mensaje = str(info.value)
         assert "límite" in mensaje
@@ -294,13 +298,17 @@ class TestMensajeDeGitHub:
         instalador = _instalador_con_respuesta(_RespuestaGitHub(429, {"X-RateLimit-Remaining": "0"}))
 
         with pytest.raises(ToolInstallError, match="límite"):
-            await instalador._find_github_asset(object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot")
+            await instalador._find_github_asset(
+                object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot"
+            )
 
     async def test_403_sin_cabeceras_de_limite_tambien_orienta(self) -> None:
         instalador = _instalador_con_respuesta(_RespuestaGitHub(403, {"Retry-After": "60"}))
 
         with pytest.raises(ToolInstallError) as info:
-            await instalador._find_github_asset(object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot")
+            await instalador._find_github_asset(
+                object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot"
+            )
 
         mensaje = str(info.value)
         assert "403" in mensaje and "60" in mensaje and "ejecutable" in mensaje
@@ -309,7 +317,9 @@ class TestMensajeDeGitHub:
         instalador = _instalador_con_respuesta(_RespuestaGitHub(500, {}))
 
         with pytest.raises(ToolInstallError, match="GitHub API returned 500"):
-            await instalador._find_github_asset(object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot")
+            await instalador._find_github_asset(
+                object(), "https://api.github.com/repos/loot/loot/releases/latest", keyword="loot"
+            )
 
 
 # ── P10d: lo que instala la GUI queda registrado, como en el agente ─────────────

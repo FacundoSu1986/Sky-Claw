@@ -433,16 +433,21 @@ class VfsRequiredLootRunner:
         self._perfil = perfil
         self._runner: BrokeredLootRunner | None = None
 
+    def rearmable(self, reconstruir: ReconstructorDeLoot, *, perfil: str) -> VfsRequiredLootRunner:
+        """Esta misma guardia, pero que intenta rearmarse en cada ``sort`` (ver la clase)."""
+        return VfsRequiredLootRunner(self._message, reconstruir=reconstruir, perfil=perfil)
+
     def for_profile(self, profile: str) -> VfsRequiredLootRunner:
         if self._reconstruir is None or profile == self._perfil:
             return self
         return VfsRequiredLootRunner(self._message, reconstruir=self._reconstruir, perfil=profile)
 
-    def _rearmar(self) -> BrokeredLootRunner:
+    async def _rearmar(self) -> BrokeredLootRunner:
         if self._reconstruir is None or self._perfil is None:
             raise LOOTNotFoundError(self._message)
         try:
-            runner = self._reconstruir(self._perfil)
+            # Lee disco (INI de MO2, rutas): fuera del loop, como `mutation_targets` en `BrokeredLootRunner.sort`.
+            runner = await asyncio.to_thread(self._reconstruir, self._perfil)
         except Exception as exc:
             raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
         if isinstance(runner, VfsRequiredLootRunner):
@@ -452,7 +457,7 @@ class VfsRequiredLootRunner:
         return runner
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
-        runner = self._runner if self._runner is not None else self._rearmar()
+        runner = self._runner if self._runner is not None else await self._rearmar()
         return await runner.sort(update_masterlist=update_masterlist)
 
 
