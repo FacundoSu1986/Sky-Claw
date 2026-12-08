@@ -149,7 +149,7 @@ def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[t
     quedaron así antes del guard del embudo, cuando ``setup_tools`` activaba GCH en AE.
     """
     from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
-    from sky_claw.local.validators.etapas_previas_lods import hay_cache_de_pasto_visible
+    from sky_claw.local.mo2.grass_overlay import hay_cache_de_pasto_visible
 
     data_root = getattr(mo2, "data_root", None)
     mods_dir = getattr(mo2, "mods_dir", None)

@@ -17,6 +17,7 @@ import pathlib
 
 from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE, PathResolutionService
 from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.mo2.grass_overlay import carpeta_grass
 from sky_claw.local.mo2.grass_profile import GrassProfileManager
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools.grass_cache_service import GrassRuntimeDeps
@@ -97,7 +98,9 @@ class GrassRuntimeDepsProvider:
             profile_manager=profile_manager,
             mo2=mo2,
             game_path=game_path,
-            overwrite_grass_dir=data_root / "overwrite" / "Grass",
+            # Grafía real de la carpeta (lector único del overlay, PR-B); el fence la identifica
+            # en minúscula, así que coincide con la que arma el worker VFS (hermano).
+            overwrite_grass_dir=carpeta_grass(data_root / "overwrite"),
         )
 
     def _resolve_mo2_controller(

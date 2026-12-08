@@ -1515,6 +1515,7 @@ def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
     # carga `platform` y dispara `cmd.exe /c ver` antes del launch_ack (ancla
     # `tests/test_vfs_fence_e2e_proceso_real.py`).
     from sky_claw.config import SystemPaths
+    from sky_claw.local.mo2.grass_overlay import carpeta_grass
     from sky_claw.local.tools.grass_cache_fence import FenceScope, leer_fence, ruta_de_recurso
     from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG, PRECACHE_FLAG_ALTERNATIVO
 
@@ -1531,7 +1532,7 @@ def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
         return
     scope = FenceScope.desde_config(
         game_path=raiz,
-        overwrite_grass_dir=manifest.data_root / "overwrite" / "Grass",
+        overwrite_grass_dir=carpeta_grass(manifest.data_root / "overwrite"),
         rutas_mo2=(manifest.install_root, manifest.data_root, manifest.data_root / "profiles", manifest.mods_dir),
     )
     estado = SystemPaths.runtime_state_dir() / "grass_cache"
