@@ -579,6 +579,24 @@ async def test_la_lectura_de_la_instancia_no_bloquea_ni_cuelga_el_arranque(
         soltar.set()
 
 
+@pytest.mark.parametrize("error", [PermissionError(13, "denegado"), OSError(5, "E/S")], ids=["permiso", "io"])
+async def test_un_error_de_disco_al_leer_la_instancia_no_aborta_el_arranque(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    """Un ``OSError`` leyendo el INI o el ``gamePath`` (unidad sin permiso, E/S) no tumba el arranque.
+
+    ``Path.is_file`` propaga ``PermissionError``; antes de consultar la instancia, ese arranque
+    llegaba a ``AutoDetector``. La consulta es una preferencia, no un requisito: ante el error
+    devuelve ``None`` y el llamador sigue con el respaldo de autodetección.
+    """
+
+    def falla(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(auto_detect_mod, "juego_declarado_por_la_instancia_mo2", falla)
+    assert await auto_detect_mod.juego_declarado_por_la_instancia_mo2_async(tmp_path) is None
+
+
 def test_ningun_llamador_lee_la_instancia_en_el_hilo_del_loop_ni_en_to_thread() -> None:
     """Ancla: fuera de ``auto_detect`` (y sus tests de lógica) solo se usa la variante async."""
     for carpeta in ("sky_claw", "scripts", "local_scripts"):

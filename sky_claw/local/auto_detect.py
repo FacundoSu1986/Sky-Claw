@@ -446,8 +446,10 @@ async def juego_declarado_por_la_instancia_mo2_async(
     Lee el INI de MO2, el ``gamePath`` y el estado de Clones: E/S que se puede colgar en una
     unidad o VFS lenta. Corre en el hilo *daemon* de :func:`run_off_loop` (nunca
     ``asyncio.to_thread``, cuyos hilos non-daemon ``asyncio.run`` joinea sin timeout) con el
-    mismo techo que los detectores; si vence, devuelve ``None`` y el llamador sigue con el
-    respaldo de autodetección. Única entrada para los llamadores fuera de este módulo.
+    mismo techo que los detectores; si vence, o si el disco responde con un ``OSError``
+    (``Path.is_file`` propaga ``PermissionError``), devuelve ``None`` y el llamador sigue con el
+    respaldo de autodetección: la instancia es una preferencia, no un requisito del arranque.
+    Única entrada para los llamadores fuera de este módulo.
     """
     try:
         return await asyncio.wait_for(
@@ -459,5 +461,12 @@ async def juego_declarado_por_la_instancia_mo2_async(
             "Zero-config: leer la instancia MO2 (%s) superó %ss; se sigue con la autodetección.",
             mo2_root,
             _SEARCH_TIMEOUT,
+        )
+        return None
+    except OSError as exc:
+        logger.warning(
+            "Zero-config: no se pudo leer la instancia MO2 (%s): %s; se sigue con la autodetección.",
+            mo2_root,
+            exc,
         )
         return None
