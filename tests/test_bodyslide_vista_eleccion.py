@@ -15,6 +15,7 @@ vista armada desde un catálogo sintético, de punta a punta por la strategy rea
 from __future__ import annotations
 
 import ast
+import asyncio
 import pathlib
 from types import SimpleNamespace
 from typing import Any
@@ -245,7 +246,80 @@ async def test_elegir_un_grupo_lee_su_eleccion_y_conserva_los_grupos() -> None:
     await run_eleccion_bodyslide(supervisor=supervisor, store=store, tab_id="tab-A", group="CBBE")
     assert supervisor.llamadas[-1] == ("leer_eleccion_bodyslide", {"group": "CBBE"})
     entrada = eleccion_bodyslide_de(store, "tab-A")
-    assert entrada == {"grupos": ["CBBE", "UUNP"], "grupo": "CBBE", "eleccion": eleccion, "error": None}
+    assert entrada == {
+        "grupos": ["CBBE", "UUNP"],
+        "grupo": "CBBE",
+        "pedido": "CBBE",
+        "eleccion": eleccion,
+        "error": None,
+    }
+
+
+class _SupervisorConEsperas:
+    """Lee la elección de cada grupo, pero retiene la respuesta hasta que el test suelta su evento."""
+
+    def __init__(self) -> None:
+        self.esperas: dict[str, asyncio.Event] = {}
+
+    async def dispatch_tool(self, nombre: str, payload: dict[str, Any]) -> Any:
+        grupo = payload["group"]
+        espera = self.esperas.setdefault(grupo, asyncio.Event())
+        await espera.wait()
+        return {
+            "success": True,
+            "message": "",
+            "group": grupo,
+            "verificados": [f"Preset de {grupo}"],
+            "guardado": None,
+            "sugerencia": {"preset": None, "origen": "ninguno"},
+        }
+
+
+async def test_una_lectura_tardia_de_un_grupo_abandonado_no_pisa_la_eleccion_actual() -> None:
+    # Arrange: el operador pide CBBE y, antes de que responda, cambia a UUNP.
+    store = ReactiveStore()
+    ritual_runner._guardar_eleccion(
+        store, "tab-A", {"grupos": ["CBBE", "UUNP"], "grupo": None, "eleccion": None, "error": None}
+    )
+    supervisor = _SupervisorConEsperas()
+    supervisor.esperas["CBBE"] = asyncio.Event()
+    supervisor.esperas["UUNP"] = asyncio.Event()
+    lectura_cbbe = asyncio.create_task(
+        run_eleccion_bodyslide(supervisor=supervisor, store=store, tab_id="tab-A", group="CBBE")
+    )
+    await asyncio.sleep(0)
+    lectura_uunp = asyncio.create_task(
+        run_eleccion_bodyslide(supervisor=supervisor, store=store, tab_id="tab-A", group="UUNP")
+    )
+    await asyncio.sleep(0)
+    # Act: responde primero UUNP y después, tarde, CBBE.
+    supervisor.esperas["UUNP"].set()
+    await lectura_uunp
+    supervisor.esperas["CBBE"].set()
+    await lectura_cbbe
+    # Assert: manda el último pedido del operador.
+    entrada = eleccion_bodyslide_de(store, "tab-A")
+    assert entrada is not None
+    assert entrada["grupo"] == "UUNP"
+    assert entrada["eleccion"]["verificados"] == ["Preset de UUNP"]
+
+
+async def test_no_se_confirma_un_grupo_mientras_se_lee_otro() -> None:
+    # Arrange: el panel todavía muestra CBBE, pero el operador ya pidió UUNP.
+    store = ReactiveStore()
+    eleccion = {"success": True, "message": "", "group": "CBBE", "verificados": ["Curvas"], "guardado": "Curvas"}
+    ritual_runner._guardar_eleccion(
+        store,
+        "tab-A",
+        {"grupos": ["CBBE", "UUNP"], "grupo": "CBBE", "pedido": "UUNP", "eleccion": eleccion, "error": None},
+    )
+    supervisor = _SupervisorGrabador({})
+    # Act
+    await run_construir_bodyslide("CBBE", "Curvas", construir=False, supervisor=supervisor, store=store, tab_id="tab-A")
+    # Assert: no se guarda ni se despacha el grupo abandonado.
+    assert supervisor.llamadas == []
+    assert store.get(STORE_KEY_RITUAL_FEEDBACK)["type"] == "warning"
+    assert eleccion_bodyslide_de(store, "tab-A") is not None
 
 
 @pytest.mark.parametrize(

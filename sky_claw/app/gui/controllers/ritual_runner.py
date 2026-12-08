@@ -1821,14 +1821,21 @@ async def run_eleccion_bodyslide(
     if not isinstance(grupos_vistos, list) or group not in grupos_vistos:
         _aviso(store, "Elegí un grupo de la lista.", "warning")
         return
+    # ``pedido`` marca la última lectura que el operador pidió: una respuesta tardía de un grupo abandonado no
+    # puede pisar la de un pedido posterior, y mientras se lee no se confirma el grupo que todavía se muestra.
+    _guardar_eleccion(store, tab_id, {**abierta, "pedido": group})
     respuesta = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_ELECCION_BODYSLIDE, {"group": group})
-    if eleccion_bodyslide_de(store, tab_id) is None:
+    actual = eleccion_bodyslide_de(store, tab_id)
+    if actual is None:
         return  # El operador cerró la elección mientras se leía: no se reabre sola.
+    if actual.get("pedido") != group:
+        return  # Llegó tarde: el operador ya pidió otro grupo (o reabrió la lista).
+    base = {"grupos": list(grupos_vistos), "grupo": group, "pedido": group}
     if respuesta["success"]:
-        entrada = {"grupos": list(grupos_vistos), "grupo": group, "eleccion": respuesta, "error": None}
+        entrada = {**base, "eleccion": respuesta, "error": None}
     else:
         motivo = respuesta["message"] or "No se pudo leer la lista de presets del grupo."
-        entrada = {"grupos": list(grupos_vistos), "grupo": group, "eleccion": None, "error": motivo}
+        entrada = {**base, "eleccion": None, "error": motivo}
     _guardar_eleccion(store, tab_id, entrada)
 
 
@@ -1858,6 +1865,7 @@ async def run_construir_bodyslide(
         or not isinstance(eleccion, dict)
         or not isinstance(group, str)
         or abierta.get("grupo") != group
+        or abierta.get("pedido", group) != group
         or not isinstance(preset, str)
         or not isinstance(verificados, list)
         or preset not in verificados
