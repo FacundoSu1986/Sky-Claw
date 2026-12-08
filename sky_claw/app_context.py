@@ -62,7 +62,7 @@ from sky_claw.app.security.path_validator import PathValidator, assert_safe_comp
 from sky_claw.app.security.prompt_armor import build_system_header
 from sky_claw.config import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, Config, SystemPaths
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
-from sky_claw.local.auto_detect import AutoDetector, run_off_loop
+from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo
 from sky_claw.local.local_config import load as _load_legacy_json
 from sky_claw.local.mo2.brokered_dyndolod import (
@@ -355,12 +355,16 @@ class NetworkContext:
             self.session = aiohttp.ClientSession(
                 connector=GatewayTCPConnector(self.gateway, limit=20),
             )
-        if nexus_key:
+        if nexus_key and staging_dir is not None:
             self.downloader = NexusDownloader(
                 api_key=nexus_key,
                 gateway=self.gateway,
                 staging_dir=staging_dir,
             )
+        else:
+            # Sin clave o sin carpeta válida no queda vivo el descargador de una
+            # inicialización anterior (otra instancia MO2): las descargas quedan off.
+            self.downloader = None
 
     async def close(self) -> None:
         if self.session is not None:
@@ -489,6 +493,26 @@ def _mods_candidatos_para_sandbox(mo2_root: pathlib.Path) -> list[pathlib.Path]:
     return candidatos
 
 
+def _descargas_candidatas_para_sandbox(mo2_root: pathlib.Path) -> list[pathlib.Path]:
+    """``download_directory`` de la instancia como raíz de sandbox: hermano de :func:`_mods_candidatos_para_sandbox`.
+
+    Las descargas van por defecto a la carpeta que declara la instancia (``PathResolutionService.get_mo2_downloads_dir``,
+    rig 2026-12-07 F5). Si la instancia la declara fuera de su base —otro disco, como puede pasar con ``mod_directory``—
+    tiene que entrar al sandbox por la misma regla que ``mods``, o el instalador rechaza el archivo que MO2 sí ve.
+    Misma exclusión que ``mods``: raíz de unidad o carpeta inexistente no se registran.
+    """
+    try:
+        metadata = descubrir_metadata_instancia_mo2(mo2_root)
+    except RuntimeError:
+        return []
+    if metadata is None or metadata.descargas is None:
+        return []
+    descargas = metadata.descargas.resolve(strict=False)
+    if descargas.is_absolute() and descargas.parent != descargas and descargas.is_dir():
+        return [descargas]
+    return []
+
+
 def _raiz_declarada_del_xedit_bridge() -> pathlib.Path | None:
     """``XEDIT_BRIDGE_ROOT`` si el operador la declaró y apunta a un directorio absoluto existente (#917).
 
@@ -579,6 +603,9 @@ def _construir_raices_sandbox(
     if raiz_instancia and raiz_instancia not in roots:
         roots.append(raiz_instancia)
     for cand in _mods_candidatos_para_sandbox(mo2_root):
+        if cand not in roots:
+            roots.append(cand)
+    for cand in _descargas_candidatas_para_sandbox(mo2_root):
         if cand not in roots:
             roots.append(cand)
     # PR-1: LOOT data root propiedad de Sky-Claw
@@ -1690,7 +1717,10 @@ class AppContext:
                     logger.info("Zero-config: MO2 detected at %s", detected_mo2)
 
             if not local_cfg.skyrim_path:
-                detected_skyrim = await self._await_startup(AutoDetector.find_skyrim())
+                # Primero el juego que MO2 mismo lanza (rig 2026-12-07, P4); la autodetección es el respaldo.
+                detected_skyrim = await self._await_startup(juego_declarado_por_la_instancia_mo2_async(mo2_root))
+                if detected_skyrim is None:
+                    detected_skyrim = await self._await_startup(AutoDetector.find_skyrim())
                 if detected_skyrim is not None:
                     escribir_campo(local_cfg, "skyrim_path", str(detected_skyrim))
                     config_changed = True
@@ -1808,7 +1838,15 @@ class AppContext:
             )
             self.mo2 = mo2
 
-            await self._await_startup(self.network.initialize(nexus_key, self._args.staging_dir))
+            # Sin --staging-dir, las descargas van a la carpeta que la instancia MO2 declara (download_directory o
+            # <base>/downloads): es donde MO2 las busca para instalar, y ya está en el sandbox (rig 2026-12-07, F5).
+            staging_dir = getattr(self._args, "staging_dir", None) or path_service.get_mo2_downloads_dir()
+            if staging_dir is None:
+                logger.warning(
+                    "No hay carpeta de descargas: la instancia MO2 no declara una utilizable y no se pasó "
+                    "--staging-dir. Las descargas de Nexus quedan deshabilitadas."
+                )
+            await self._await_startup(self.network.initialize(nexus_key, staging_dir))
 
             masterlist = MasterlistClient(gateway=self.network.gateway, api_key=nexus_key)
 
