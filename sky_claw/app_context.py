@@ -60,7 +60,7 @@ from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
 from sky_claw.app.security.path_validator import PathValidator, assert_safe_component
 from sky_claw.app.security.prompt_armor import build_system_header
-from sky_claw.config import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, Config, SystemPaths
+from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo
@@ -75,6 +75,7 @@ from sky_claw.local.mo2.brokered_loot import (
     BrokeredLootRunner,
     VfsRequiredLootRunner,
     build_vfs_loot_runner,
+    loot_registrado_en_la_instancia_mo2,
 )
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
@@ -86,7 +87,7 @@ from sky_claw.local.tools.synthesis_cableado import (
     raiz_de_cache_de_synthesis,
     resolver_cableado_de_synthesis,
 )
-from sky_claw.local.tools_installer import ToolsInstaller, scan_common_paths
+from sky_claw.local.tools_installer import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, ToolsInstaller, scan_common_paths
 
 
 # Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
@@ -921,6 +922,25 @@ class AppContext:
         if perfil_aislado():
             return None
         return await run_off_loop(functools.partial(scan_common_paths, common_paths, exe_name))
+
+    async def _leer_de_la_instancia_mo2(
+        self, lectura: Callable[[], pathlib.Path | None], que: str
+    ) -> pathlib.Path | None:
+        """Una lectura de la instancia MO2 fuera del event loop y con techo; ante cualquier falla, ``None``.
+
+        Mismo patrón que ``juego_declarado_por_la_instancia_mo2_async``: hilo *daemon* de ``run_off_loop`` (nunca
+        ``asyncio.to_thread``, cuyos hilos ``asyncio.run`` joinea sin timeout) y el techo de los detectores. La
+        instancia es una preferencia: si la lectura vence o el disco falla, el arranque sigue con el escaneo.
+        """
+        try:
+            return await asyncio.wait_for(run_off_loop(lectura), timeout=SEARCH_TIMEOUT_SECONDS)
+        except TimeoutError:
+            logger.warning(
+                "Leer %s de la instancia MO2 superó %ss; se sigue con el escaneo.", que, SEARCH_TIMEOUT_SECONDS
+            )
+        except OSError as exc:
+            logger.warning("No se pudo leer %s de la instancia MO2: %s; se sigue con el escaneo.", que, exc)
+        return None
 
     def _push_startup_cleanup(
         self,
@@ -2139,7 +2159,15 @@ class AppContext:
                 if cfg_loot.exists():
                     loot_exe = cfg_loot
             if loot_exe is None or not loot_exe.exists():
-                found = await self._await_startup(self._scan_tool_paths(LOOT_COMMON_PATHS, "loot.exe"))
+                # P10b (rig MVP del 2026-12-07): el LOOT que la instancia MO2 ya declara en [customExecutables] gana
+                # sobre el que aparezca en la máquina. Sin esto, «Ordenar Mods» ofrecía instalar un LOOT que existía.
+                found = await self._await_startup(
+                    self._leer_de_la_instancia_mo2(
+                        functools.partial(loot_registrado_en_la_instancia_mo2, mo2_root), "el LOOT"
+                    )
+                )
+                if found is None:
+                    found = await self._await_startup(self._scan_tool_paths(LOOT_COMMON_PATHS, "loot.exe"))
                 if found:
                     loot_exe = found
                     escribir_campo(local_cfg, "loot_exe", str(found))
@@ -2227,6 +2255,38 @@ class AppContext:
                 profile=active_profile,
                 loot_data_path=loot_data_path_resolved,
             )
+            if broker is not None and isinstance(vfs_loot_runner, VfsRequiredLootRunner):
+                # P10d (rig MVP del 2026-12-07): el broker vive pero faltaban rutas (LOOT o Skyrim). La guardia se
+                # rearma al ordenar con las rutas VIGENTES, así que el LOOT que el operador instala o registra después
+                # del arranque se usa sin reiniciar. El reconstructor pasa por `build_vfs_loot_runner`, igual que acá:
+                # no abre un camino standalone. Lo comparten la GUI y el agente (los dos reciben este runner).
+                cli_loot = self._args.loot_exe
+
+                def _loot_vigente() -> pathlib.Path | None:
+                    # La GUI siembra LOOT_EXE al instalar; el agente escribe `loot_exe` en esta misma config.
+                    candidatos = (
+                        path_service.get_loot_exe(),
+                        pathlib.Path(local_cfg.loot_exe) if local_cfg.loot_exe else None,
+                        cli_loot,
+                    )
+                    for candidato in candidatos:
+                        if candidato is not None and candidato.is_file():
+                            return candidato
+                    return loot_registrado_en_la_instancia_mo2(mo2_root)
+
+                def _rearmar_runner_de_loot(perfil: str) -> BrokeredLootRunner | VfsRequiredLootRunner:
+                    return build_vfs_loot_runner(
+                        broker=broker,
+                        instance_id=instance_id,
+                        install_root=mo2.install_root,
+                        data_root=mo2.data_root,
+                        mods_dir=mo2.mods_dir,
+                        game_path=pathlib.Path(local_cfg.skyrim_path) if local_cfg.skyrim_path else None,
+                        loot_exe=_loot_vigente(),
+                        profile=perfil,
+                    )
+
+                vfs_loot_runner = vfs_loot_runner.rearmable(_rearmar_runner_de_loot, perfil=active_profile)
             self.vfs_broker = broker
             self.vfs_instance_id = instance_id
             self.vfs_loot_runner = vfs_loot_runner

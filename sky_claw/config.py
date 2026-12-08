@@ -834,16 +834,6 @@ GITHUB_RELEASE_ASSET_REDIRECT_HOSTS = frozenset(
 )
 HITL_TIMEOUT_SECONDS = 300
 
-# Refactored common paths using SystemPaths abstraction
-LOOT_COMMON_PATHS = [
-    SystemPaths.get_base_drive() / "Program Files/LOOT/loot.exe",
-    SystemPaths.get_base_drive() / "Program Files (x86)/LOOT/loot.exe",
-]
-XEDIT_COMMON_PATHS = [
-    SystemPaths.get_base_drive() / "Program Files/SSEEdit/SSEEdit.exe",
-    SystemPaths.modding_root() / "SSEEdit/SSEEdit.exe",
-]
-
 # Mapping of host patterns to allowed HTTP methods.
 ALLOWED_METHODS = {
     "api.nexusmods.com": frozenset(["GET", "POST", "HEAD"]),

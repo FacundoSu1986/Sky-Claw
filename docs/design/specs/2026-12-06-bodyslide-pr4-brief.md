@@ -123,8 +123,8 @@ Un ganador declarado así puede llegar a `PUBLISHED`; una selección que el plan
 | **4b** | `presets_verificados(grupo)`; operación en el despachador de la GUI y su vista de elección; preselección D-J2 y sugerencia D-K | censo de constructores y llamadores de `ejecutar` (igualdad literal); test de la vista con catálogo sintético; paridad GUI ↔ agente sobre el mismo campo de config |
 | **4c** | Elección de ganadores ante `CONFLICT_IN_GROUP` y su escritura en la copia (D-M); `evaluar_veredicto` distingue selección declarada de no declarada | tests de veredicto por cada combinación (declarada / no declarada / ganador ausente en disco); censo de llamadores de `serializar_build_selection` |
 
-4a y 4b entran en este ciclo; **4c queda para después del PR de Activación** (decisión del
-propietario). Con la barrera alta, 4a hace que el agente no construya con un preset desconocido.
+4a y 4b entran en este ciclo. **4c va antes del PR de Activación** (decisión del propietario del
+2026-12-08, que reemplaza la del 2026-12-06; ver §7.3). Con la barrera alta, 4a hace que el agente no construya con un preset desconocido.
 Mientras la barrera siga baja, el camino legacy no cambia: `preset=None` todavía lanza BodySlide con su
 `SelectedPreset` (sin publicar nunca), y cerrarlo es decisión del PR de Activación.
 
@@ -154,4 +154,9 @@ cambiar el preregistro N1 (ahí el preset se fija a mano en §3).
    Sky-Claw lo sepa. La comodidad se cubre con D-H (se elige una vez por grupo) y D-J2 (la primera
    vez se sugiere el último preset de BodySlide, verificado).
 2. **Un preset por grupo (`{grupo: preset}`): aprobado.**
-3. **4c: después del PR de Activación.**
+3. **4c: antes del PR de Activación** (revisada el 2026-12-08; la decisión del 2026-12-06 era
+   «después»). El seco del rig N1 mostró que los dos grupos de CBBE 2.0.3 (`CBBE` y `CBBE Bodies`)
+   tienen conflictos internos: siete outfits escriben `femalebody_0.nif` y `femalebody_1.nif`
+   (`docs/validation/2026-12-06_bodyslide_rig_n1/PREREGISTRO.md`, enmienda 2026-12-08 (2)). Sin 4c,
+   con la barrera alta, construir CBBE desde Sky-Claw daría siempre `CONFLICT_IN_GROUP`. N1 se mide
+   igual sobre un grupo propio de un outfit, porque mide la publicación y no la elección de ganadores.
