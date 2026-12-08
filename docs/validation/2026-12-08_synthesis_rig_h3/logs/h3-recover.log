@@ -1,0 +1,3 @@
+2026-12-08 07:37:25,728 INFO    h3: INICIO caso=h3-recover worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-h3-20261208 home=G:\SkyClaw_R0_Rig_G\synthesis_20261205\home
+2026-12-08 07:37:26,592 INFO    h3: H3-recover esperando vencimiento+30 s hasta 2026-12-08T07:46:44-03:00
+2026-12-08 07:46:45,658 INFO    h3: EVIDENCIA h3-recover
