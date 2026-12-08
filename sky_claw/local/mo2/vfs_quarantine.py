@@ -39,6 +39,12 @@ _PASOS_PREVIOS_A_LIBERAR = (
     "Cerrá Sky-Claw, confirmá en el Administrador de tareas que no queda vivo ningún proceso del job (el worker "
     "SkyClawApp.exe --vfs-worker ni la herramienta que lanzó: TexGen, DynDOLOD, LODGen…) y corré "
 )
+#: Sin job (lock huérfano reclamado) no hay herramienta que buscar: sólo un Sky-Claw anterior que se cerró sin limpiar
+#: (rig MVP 2026-12-07, P12). Nombrar TexGen/DynDOLOD ahí confundía al operador.
+_PASOS_PREVIOS_A_LIBERAR_SIN_TRABAJO = (
+    "No quedó ningún trabajo en curso: un Sky-Claw anterior se cerró sin limpiar. Cerrá Sky-Claw, confirmá en el "
+    "Administrador de tareas que no queda otro abierto y corré "
+)
 
 
 def _lanzador() -> str:
@@ -50,7 +56,7 @@ def _lanzador() -> str:
     return "SkyClawApp.exe" if getattr(sys, "frozen", False) else "python -m sky_claw"
 
 
-def como_liberar(mo2_root: pathlib.Path | None = None) -> str:
+def como_liberar(mo2_root: pathlib.Path | None = None, *, sin_trabajo: bool = False) -> str:
     """El procedimiento para el operador, en UN solo lugar: lo muestran ``--mode vfs-quarantine`` y ``lods_status``.
 
     La instancia sale de ``--mo2-root``: con la raíz de la sesión que quedó en cuarentena el comando apunta a ESA
@@ -58,10 +64,12 @@ def como_liberar(mo2_root: pathlib.Path | None = None) -> str:
     mientras la instancia real sigue aislada). ``None`` solo cuando quien muestra el texto no conoce la raíz.
 
     El comando lleva su ejecutable: sin él (``corré --mode …``) el operador no puede correrlo tal como está escrito.
+    *sin_trabajo*: la cuarentena no tiene job (lock huérfano reclamado); los pasos no nombran herramientas.
     """
     raiz = "" if mo2_root is None else f' --mo2-root "{mo2_root}"'
+    pasos = _PASOS_PREVIOS_A_LIBERAR_SIN_TRABAJO if sin_trabajo else _PASOS_PREVIOS_A_LIBERAR
     return (
-        f"{_PASOS_PREVIOS_A_LIBERAR}{_lanzador()} --mode vfs-quarantine{raiz} "
+        f"{pasos}{_lanzador()} --mode vfs-quarantine{raiz} "
         '--vfs-quarantine-action release --vfs-evidence "<qué verificaste>"'
     )
 
@@ -113,6 +121,11 @@ class EstadoDeCuarentena:
     @property
     def en_cuarentena(self) -> bool:
         return self.origen is not None
+
+    @property
+    def sin_trabajo(self) -> bool:
+        """Cuarentena sin job: la del lock huérfano (persistida como marcador sin job o todavía como lock)."""
+        return self.job_id is None and self.origen in (OrigenDeCuarentena.MARCADOR, OrigenDeCuarentena.LOCK_HUERFANO)
 
 
 @dataclass(frozen=True, slots=True)

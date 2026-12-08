@@ -77,7 +77,7 @@ from sky_claw.local.mo2.brokered_loot import (
     build_vfs_loot_runner,
 )
 from sky_claw.local.mo2.vfs import MO2Controller
-from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
+from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
@@ -2821,12 +2821,38 @@ class AppContext:
                 self._cleanup_polling_registrado = None
 
     def estado_de_cuarentena_vfs(self) -> dict[str, Any] | None:
-        """H-4: la cuarentena del broker VFS tal como la ven el agente (``lods_status``) y la GUI (``None`` si no hay)."""
+        """H-4: la cuarentena del broker VFS tal como la ven el agente (``lods_status``) y la GUI (``None`` si no hay).
+
+        ``liberable``: es la del lock huérfano sin trabajos en curso, la única que la GUI deja liberar con el broker
+        vivo (rig MVP 2026-12-07, P12). El resto se libera con ``--mode vfs-quarantine`` y Sky-Claw cerrado.
+        """
         broker = self.vfs_broker
         razon = None if broker is None else broker.quarantine_reason
         if razon is None:
             return None
-        return {"activa": True, "razon": razon, "como_liberar": como_liberar(self.mo2_install_dir)}
+        liberable = getattr(broker, "cuarentena_liberable_por_el_operador", False) is True
+        return {
+            "activa": True,
+            "razon": razon,
+            "liberable": liberable,
+            "como_liberar": como_liberar(self.mo2_install_dir, sin_trabajo=liberable),
+        }
+
+    async def liberar_cuarentena_vfs(self, evidencia: str) -> None:
+        """Libera desde la GUI la cuarentena del lock huérfano (rig MVP 2026-12-07, P12). Fail-closed.
+
+        Hermano de ``--mode vfs-quarantine release``: los dos exigen evidencia no vacía y dejan el registro
+        ``CRITICAL`` (acá lo escribe ``release_quarantine`` del broker vivo, que además limpia su estado en memoria;
+        la CLI no puede, porque corre sin broker). Cualquier cuarentena que no sea la liberable se rechaza.
+        """
+        if not isinstance(evidencia, str) or not evidencia.strip():
+            raise VfsBrokerError("se requiere evidencia explícita (qué verificaste) para levantar la cuarentena")
+        broker = self.vfs_broker
+        if broker is None or broker.quarantine_reason is None:
+            raise VfsBrokerError("la instancia de MO2 no está en cuarentena: no hay nada que liberar")
+        if not broker.cuarentena_liberable_por_el_operador:
+            raise VfsBrokerError(f"esta cuarentena no se libera desde la GUI: {como_liberar(self.mo2_install_dir)}")
+        await broker.release_quarantine(evidence=evidencia.strip())
 
     async def _close_vfs_broker(self, broker: VfsExecutionBroker) -> None:
         """Cierra IPC VFS y retira referencias publicadas por esta generacion."""
