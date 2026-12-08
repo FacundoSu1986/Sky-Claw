@@ -36,13 +36,13 @@ Scripts (SHA-256 al sellar):
 
 | Script | SHA-256 |
 |---|---|
-| `driver/hold_driver.py` | `43013d7d8847e570fbdf99536d38b1cd9d2a6c86466d32392b08815e7b47e006` |
-| `driver/hold_observador.py` | `722e6ef808a0cd9bcd0496d7a0bd703e107f5d482a7d5a45376c335fa60a2a3a` |
-| `driver/hold_analisis.py` | `1b260c1f410ba9b216e2fbdb352e7d9e1b6134fbf0d1235ac5a4c169ca6dfa87` |
+| `driver/hold_driver.py` | `bcff478c22fe6e32898762569bfd9006c57ab01a3d82ea4fe848befc33a342d8` |
+| `driver/hold_observador.py` | `b88f8ca5fd6f1fd6dc3372ab2e304da29dc5379303bd715b2f70dc104d6cd453` |
+| `driver/hold_analisis.py` | `690d45985a130cfbd536b5ddc4e80311c40c123cdb334d8e64cc2602e7852d29` |
 | `driver/hold_secuencia.py` | `cfb51f31dcaf6abef6239bf2e5e8207f5deeffeb1f0228479331e72b7ef3ac2e` |
 | `driver/traza_procesos.ps1` | `c86e52bc6f5a47165246c255aa42f7cdb9c0554242b74bb7b53788da655d1617` |
 | `driver/Iniciar_Trazador.bat` | `9ba3dd52b92e6a9577fbd524b9dbae39dc9fd081ed45b1369d87ed2fba0c25ea` |
-| `driver/verificar_cuarentena.py` | `586f94ad3aa46546797fb83f137d28654ce2635582ec45218842e8feda975091` |
+| `driver/verificar_cuarentena.py` | `1ecd00faeac0a8f12a2e2cbd1b7fe9d01c25c92b7e8c6a19b73d7746be38f985` |
 | `calibracion/calibrar_accounting.py` | `1d36621655bc65740c0ad7d81e6f6d89863ad3acf0cfa944e8fb1496e466e1b8` |
 
 ## 3. Instrumentos
