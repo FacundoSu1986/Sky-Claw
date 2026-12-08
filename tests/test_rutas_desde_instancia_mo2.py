@@ -25,6 +25,7 @@ import sys
 import tomllib
 import types
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -371,3 +372,123 @@ def test_todo_el_que_autodetecta_el_juego_consulta_antes_la_instancia_mo2() -> N
 
     assert set(llamadores) == LLAMADORES_DE_LA_AUTODETECCION_DEL_JUEGO
     assert all(llamadores.values()), f"autodetectan el juego sin consultar la instancia MO2: {llamadores}"
+
+
+# ── La carpeta de descargas de MO2 no ve archivos a medio bajar ─────────────────
+
+
+def _respuesta_que_mira_la_carpeta(contenido: bytes, carpeta: pathlib.Path, vistos: list[list[str]]) -> Any:
+    from tests.test_nexus_downloader import _make_aiohttp_response
+
+    respuesta = _make_aiohttp_response(content=contenido)
+    original = respuesta.content.iter_chunked
+
+    async def _espiando(tamanio: int) -> Any:
+        async for trozo in original(tamanio):
+            vistos.append(sorted(p.name for p in carpeta.iterdir()))
+            yield trozo
+
+    respuesta.content.iter_chunked = _espiando
+    return respuesta
+
+
+async def test_mo2_no_ve_el_archivo_hasta_que_la_descarga_esta_validada(tmp_path: pathlib.Path) -> None:
+    """Las descargas caen ahora en la carpeta que MO2 vigila (F5): el nombre final aparece recién validado."""
+    from tests.test_nexus_downloader import _make_downloader, _make_file_info, _make_session, _md5_of
+
+    contenido = b"x" * 3000
+    descargador = _make_downloader(tmp_path, chunk_size=1000)
+    descargador.staging_dir.mkdir(parents=True)
+    vistos: list[list[str]] = []
+    info = _make_file_info(
+        file_name="mod.zip",
+        size_bytes=len(contenido),
+        md5=_md5_of(contenido),
+        download_url="https://premium-files.nexusmods.com/mod.zip",
+    )
+
+    ruta = await descargador.download(
+        info, _make_session(_respuesta_que_mira_la_carpeta(contenido, descargador.staging_dir, vistos))
+    )
+
+    assert vistos, "el espía no vio ningún trozo"
+    assert all("mod.zip" not in nombres for nombres in vistos), f"MO2 vio el archivo a medio bajar: {vistos}"
+    assert ruta == descargador.staging_dir / "mod.zip" and ruta.read_bytes() == contenido
+    assert sorted(p.name for p in descargador.staging_dir.iterdir()) == ["mod.zip"]
+
+
+async def test_una_descarga_rechazada_no_deja_nada_en_la_carpeta_de_mo2(tmp_path: pathlib.Path) -> None:
+    from sky_claw.app.scraper.nexus_downloader import MD5ValidationError
+    from tests.test_nexus_downloader import _make_downloader, _make_file_info, _make_session
+
+    contenido = b"datos reales"
+    descargador = _make_downloader(tmp_path)
+    descargador.staging_dir.mkdir(parents=True)
+    vistos: list[list[str]] = []
+    respuestas = [_respuesta_que_mira_la_carpeta(contenido, descargador.staging_dir, vistos) for _ in range(5)]
+    info = _make_file_info(
+        file_name="malo.zip",
+        size_bytes=len(contenido),
+        md5="0" * 32,
+        download_url="https://premium-files.nexusmods.com/malo.zip",
+    )
+
+    with pytest.raises(MD5ValidationError):
+        await descargador.download(info, _make_session(*respuestas))
+
+    assert all("malo.zip" not in nombres for nombres in vistos)
+    assert list(descargador.staging_dir.iterdir()) == []
+
+
+async def test_el_fallback_manual_tampoco_publica_a_medio_copiar(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hermano del camino premium: la copia desde la carpeta del navegador también pasa por ``.part``."""
+    import shutil
+
+    from tests.test_nexus_downloader import _make_downloader, _make_file_info, _md5_of
+
+    contenido = b"zip bajado por el navegador"
+    descargador = _make_downloader(tmp_path)
+    descargador.staging_dir.mkdir(parents=True)
+    del_navegador = tmp_path / "downloads"  # el fallback mira <padre del staging>/downloads
+    del_navegador.mkdir()
+    (del_navegador / "mod.zip").write_bytes(contenido)
+    copiado_a: list[str] = []
+    copia_real = shutil.copy2
+
+    def _espia(origen: object, destino: object, *args: object, **kwargs: object) -> object:
+        copiado_a.append(pathlib.Path(str(destino)).name)
+        return copia_real(origen, destino, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", _espia)
+    monkeypatch.setattr("webbrowser.open", lambda *_a, **_k: True)
+    info = _make_file_info(
+        file_name="mod.zip", size_bytes=len(contenido), md5=_md5_of(contenido), download_url="FREE_FALLBACK"
+    )
+
+    ruta = await descargador._handle_manual_fallback(info, descargador.staging_dir / "mod.zip", None)
+
+    assert copiado_a == ["mod.zip.part"]
+    assert ruta.read_bytes() == contenido
+    assert sorted(p.name for p in descargador.staging_dir.iterdir()) == ["mod.zip"]
+
+
+async def test_el_fallback_manual_con_hash_malo_no_deja_nada(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.app.scraper.nexus_downloader import HashValidationError
+    from tests.test_nexus_downloader import _make_downloader, _make_file_info
+
+    contenido = b"zip manipulado"
+    descargador = _make_downloader(tmp_path)
+    descargador.staging_dir.mkdir(parents=True)
+    (tmp_path / "downloads").mkdir()
+    (tmp_path / "downloads" / "mod.zip").write_bytes(contenido)
+    monkeypatch.setattr("webbrowser.open", lambda *_a, **_k: True)
+    info = _make_file_info(file_name="mod.zip", size_bytes=len(contenido), md5="0" * 32, download_url="FREE_FALLBACK")
+
+    with pytest.raises(HashValidationError):
+        await descargador._handle_manual_fallback(info, descargador.staging_dir / "mod.zip", None)
+
+    assert list(descargador.staging_dir.iterdir()) == []

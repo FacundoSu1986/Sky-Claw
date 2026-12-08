@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import pathlib
 import re
 from collections.abc import Awaitable, Callable
@@ -45,6 +46,10 @@ _NEXUS_API_BASE = "https://api.nexusmods.com/v1"
 #: Nexus sirve files de varios GB legítimos: 4 GiB solo muerde cuerpos sin
 #: tamaño declarado (metadata rota), no archivos grandes con metadata sana.
 _NEXUS_FALLBACK_MAX_BYTES = 4 * 1024 * 1024 * 1024
+
+#: Sufijo del archivo mientras baja. La carpeta de descargas suele ser la que MO2 vigila (rig 2026-12-07, F5): con el
+#: nombre final, MO2 listaría un archivo a medio bajar y se podría instalar. MO2 no lista ``.part``.
+_SUFIJO_PARCIAL = ".part"
 
 ProgressCallback = Callable[["DownloadProgress"], Awaitable[None]] | None
 
@@ -425,6 +430,8 @@ class NexusDownloader:
 
                     self._staging_dir.mkdir(parents=True, exist_ok=True)
                     dest = safe_join(self._staging_dir, file_info.file_name)
+                    # Baja como <nombre>.part y toma su nombre recién validado: ver _SUFIJO_PARCIAL.
+                    parcial = dest.with_name(dest.name + _SUFIJO_PARCIAL)
 
                 progress = DownloadProgress(
                     file_name=file_info.file_name,
@@ -476,7 +483,7 @@ class NexusDownloader:
                             if content_length:
                                 progress.total_bytes = int(content_length)
 
-                        async with aiofiles.open(dest, "wb") as fh:
+                        async with aiofiles.open(parcial, "wb") as fh:
                             async for chunk in resp.content.iter_chunked(self._chunk_size):
                                 # Techo de bytes DURANTE el streaming — hermano de
                                 # `ToolsInstaller._download_asset`. Un cuerpo más largo
@@ -525,13 +532,13 @@ class NexusDownloader:
                     # Techo de bytes excedido: el parcial no sirve para nada y el
                     # error ya es descriptivo — limpiar y propagar sin re-envolver
                     # (re-envolver lo haría indistinguible de un fallo de red).
-                    await _cleanup(dest)
+                    await _cleanup(parcial)
                     raise
                 except aiohttp.ClientError as exc:
-                    await _cleanup(dest)
+                    await _cleanup(parcial)
                     raise DownloadError(f"Download failed for {file_info.file_name!r}: {exc}") from exc
                 except (TimeoutError, OSError) as exc:
-                    await _cleanup(dest)
+                    await _cleanup(parcial)
                     raise DownloadError(f"I/O or timeout error for {file_info.file_name!r}: {exc}") from exc
 
                 # POST-DOWNLOAD: Validación de Hash estricta (MD5 contra Nexus API).
@@ -539,7 +546,7 @@ class NexusDownloader:
                 if file_info.md5:
                     actual_md5 = md5_hash.hexdigest()
                     if actual_md5.lower() != file_info.md5.lower():
-                        await _cleanup(dest)
+                        await _cleanup(parcial)
                         raise HashValidationError(
                             f"MD5 mismatch for {file_info.file_name!r}: expected={file_info.md5!r} got={actual_md5!r}"
                         )
@@ -562,7 +569,7 @@ class NexusDownloader:
                             file_info.file_name,
                         )
                     elif actual_sha256.lower() != file_info.sha256.lower():
-                        await _cleanup(dest)
+                        await _cleanup(parcial)
                         raise HashValidationError(
                             f"SHA256 mismatch for {file_info.file_name!r}: "
                             f"expected={file_info.sha256!r} got={actual_sha256!r}"
@@ -570,6 +577,13 @@ class NexusDownloader:
                     else:
                         logger.info("SHA256 validado OK para %s", file_info.file_name)
 
+                try:
+                    os.replace(parcial, dest)
+                except OSError as exc:
+                    await _cleanup(parcial)
+                    raise DownloadError(
+                        f"No se pudo publicar {file_info.file_name!r} en la carpeta de descargas: {exc}"
+                    ) from exc
                 dest_result = dest
         return dest_result
 
@@ -714,9 +728,13 @@ class NexusDownloader:
                                 if target_size_new != target_size:
                                     raise PermissionError("File size changed, still downloading")
 
-                            await asyncio.to_thread(shutil.copy2, target_in_downloads, dest)
+                            # Hermano del camino premium: el staging puede ser la carpeta que MO2 vigila, así que
+                            # la copia se valida como .part y recién entonces toma su nombre (_SUFIJO_PARCIAL).
+                            parcial = dest.with_name(dest.name + _SUFIJO_PARCIAL)
+                            await asyncio.to_thread(shutil.copy2, target_in_downloads, parcial)
+                            await self._validate_manual_hash(file_info, parcial)
+                            await asyncio.to_thread(os.replace, parcial, dest)
                             logger.info("Manual download detected and copied: %s", dest)
-                            await self._validate_manual_hash(file_info, dest)
                             return dest
                         except (PermissionError, OSError):
                             pass
