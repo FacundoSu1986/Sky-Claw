@@ -36,6 +36,7 @@ import keyring
 import websockets
 from websockets.exceptions import ConnectionClosed, ConnectionClosedError
 
+from sky_claw.aislamiento import mensaje_de_claves_con_perfil_aislado, perfil_aislado
 from sky_claw.app.comms._transport import (
     DEFAULT_MAX_MESSAGE_BYTES,
     assert_safe_ws_url,
@@ -538,6 +539,14 @@ class FrontendBridge:
             llm_api_key = content.get("llm_api_key", "").strip()
             nexus_api_key = content.get("nexus_api_key", "").strip()
             search_api_key = content.get("search_api_key", "").strip()
+
+            # Perfil aislado: el keyring falla a propósito y ``Config.save`` no baja una clave nueva al TOML, así que la
+            # clave quedaba solo en memoria y se respondía éxito. Se rechaza ANTES de escribir nada (rig 2026-12-07, P5).
+            if perfil_aislado() and any((llm_api_key, nexus_api_key, search_api_key, telegram_token)):
+                await self._send_config_result(
+                    msg_id, False, mensaje_de_claves_con_perfil_aislado("la configuración desde el frontend", None)
+                )
+                return
 
             if llm_api_key:
                 # Store as generic llm_api_key

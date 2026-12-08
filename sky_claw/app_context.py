@@ -2125,6 +2125,7 @@ class AppContext:
                 broker = VfsExecutionBroker(
                     instance_id=instance_id,
                     state_dir=Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id,
+                    mo2_root=mo2_root,
                 )
                 self._push_startup_cleanup(self._close_vfs_broker, broker)
                 await self._await_startup(broker.start())
