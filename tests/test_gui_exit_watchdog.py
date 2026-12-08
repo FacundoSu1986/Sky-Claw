@@ -352,8 +352,10 @@ def test_gui_mode_arma_el_watchdog(monkeypatch) -> None:
     ("valor", "sin_navegador"),
     [(None, False), ("1", True), (" 1 ", True), ("0", False), ("true", False), ("", False)],
 )
-def test_gui_sin_navegador_no_abre_ni_arma_el_watchdog(monkeypatch, valor: str | None, sin_navegador: bool) -> None:
-    """Rig MVP 2026-12-07 (P7, P8): ``SKY_CLAW_GUI_NO_BROWSER=1`` (sólo ese valor) apaga navegador y watchdog juntos.
+def test_gui_sin_navegador_no_abre_ni_arma_el_watchdog(
+    monkeypatch, caplog, valor: str | None, sin_navegador: bool
+) -> None:
+    """Rig MVP 2026-12-07 (P7, P8): ``SKY_CLAW_GUI_NO_BROWSER=1`` (sólo ``1``, sin importar espacios) apaga navegador y watchdog juntos.
 
     Van juntos a propósito: sin navegador propio el watchdog mataba la app a los 90 s o tras una consulta HTTP; y con
     navegador propio sin watchdog volvería el WinError 10048 al cerrar la pestaña.
@@ -367,10 +369,13 @@ def test_gui_sin_navegador_no_abre_ni_arma_el_watchdog(monkeypatch, valor: str |
     capturado: dict[str, object] = {}
     monkeypatch.setattr(gui_mode, "run_nicegui", lambda args, **kw: capturado.update(kw))
 
-    gui_mode.run_gui_mode(object())
+    with caplog.at_level("WARNING", logger=gui_mode.logger.name):
+        gui_mode.run_gui_mode(object())
 
     assert capturado["show"] is (not sin_navegador)
     assert capturado["exit_on_last_client"] is (not sin_navegador)
+    # El operador se entera de que tiene que abrir la GUI a mano.
+    assert ("http://localhost:8080" in caplog.text) is sin_navegador
 
 
 def test_web_mode_no_arma_el_watchdog(monkeypatch) -> None:

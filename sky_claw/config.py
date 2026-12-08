@@ -987,7 +987,7 @@ def gui_sin_navegador() -> bool:
 
     Para rigs y agentes: el operador abre ``http://localhost:8080`` a mano y el proceso lo cierra quien lo lanzó. Sin
     navegador propio, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque sólo cuenta
-    sockets de NiceGUI. Se lee en cada llamada (no al importar) y sólo el valor exacto ``1`` lo activa.
+    sockets de NiceGUI. Se lee en cada llamada (no al importar) y sólo ``1`` lo activa (se ignoran espacios alrededor).
     """
     return os.getenv("SKY_CLAW_GUI_NO_BROWSER", "").strip() == "1"
 
