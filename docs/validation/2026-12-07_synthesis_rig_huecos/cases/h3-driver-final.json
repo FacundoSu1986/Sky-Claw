@@ -1,0 +1,12 @@
+{
+  "caso": "h3",
+  "inicio": "2026-12-07T16:22:31-0300",
+  "pid": 9708,
+  "log": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\logs\\h3-run.log",
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "fase": "pre-lanzamiento",
+  "error": "VfsBrokerError: la instancia mo2-71c5f0019c6bfccb ya esta poseida por otro broker"
+}

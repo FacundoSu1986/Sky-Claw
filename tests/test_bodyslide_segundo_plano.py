@@ -318,7 +318,12 @@ async def test_el_registry_lanza_la_corrida_en_segundo_plano_con_los_parametros_
     transaction.__aenter__ = AsyncMock(return_value=transaction)
     transaction.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("sky_claw.app.db.locks.SnapshotTransactionLock", return_value=transaction):
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
+    # mecánica del trabajo en segundo plano, no la elección.
+    with (
+        patch("sky_claw.app.db.locks.SnapshotTransactionLock", return_value=transaction),
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
+    ):
         # Act
         respuesta = json.loads(
             await reg.execute("run_bodyslide", {"group": "3BA", "preset": "Zeroed Sliders", "build_morphs": False})
@@ -582,9 +587,12 @@ async def test_el_registry_construye_el_destino_desde_la_instancia_mo2(tmp_path:
     reg = _registry(tmp_path, runner, gestor)
     reg._mo2.mods_dir = tmp_path / "mo2" / "mods"
     reg._mo2.data_root = tmp_path / "mo2"
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
+    # mecánica del trabajo en segundo plano, no la elección.
     with (
         patch.object(bodyslide_service, "BodySlidePipelineService", _Servicio),
         patch.object(bodyslide_service, "identidad_de_maquina", return_value="maquina-1"),
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
     ):
         # Act
         await reg.execute("run_bodyslide", {"group": "CBBE"})
@@ -608,20 +616,44 @@ def test_sin_instancia_mo2_no_hay_destino_y_el_servicio_decide(tmp_path: pathlib
     assert reg._resolve_bodyslide_destino() is None
 
 
-def test_todo_constructor_productivo_del_servicio_recibe_el_destino() -> None:
-    """Enumera los ``BodySlidePipelineService(...)`` de producción: todos pasan ``publicacion=``.
+def test_todo_constructor_productivo_del_servicio_recibe_el_destino_y_los_presets() -> None:
+    """Enumera los ``BodySlidePipelineService(...)`` de producción: todos pasan ``publicacion=`` y
+    ``presets=``.
 
-    Sin el destino, la barrera alta falla cerrado con PROTECTION_MISSING; un constructor nuevo
-    (la GUI de PR 4) rompe el censo hasta que decide de dónde sale su destino.
+    Sin el destino, la barrera alta falla cerrado con PROTECTION_MISSING; sin el lector de presets
+    guardados, con PRECONDITION_FAILED (PR 4a, D-I). Un constructor nuevo (la GUI de PR 4b) rompe el
+    censo hasta que decide de dónde salen los dos.
     """
     raiz = pathlib.Path(__file__).resolve().parents[1]
-    sitios: dict[str, bool] = {}
+    sitios: dict[str, tuple[bool, bool]] = {}
     for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
         for llamada in _llamadas(arbol, "BodySlidePipelineService"):
             clave = archivo.relative_to(raiz).as_posix()
-            sitios[clave] = any(k.arg == "publicacion" for k in llamada.keywords)
-    assert sitios == {"sky_claw/app/agent/tools/system_tools.py": True}
+            nombres = {k.arg for k in llamada.keywords}
+            sitios[clave] = ("publicacion" in nombres, "presets" in nombres)
+    assert sitios == {
+        "sky_claw/app/agent/tools/system_tools.py": (True, True),
+        # PR 4b2a (D-L): la GUI los saca del MISMO cableado que el agente
+        # (``tests/test_bodyslide_superficie_gui.py`` congela el juego completo de argumentos).
+        "sky_claw/app/orchestrator/tool_strategies/bodyslide.py": (True, True),
+    }
+
+
+def test_toda_llamada_productiva_con_runner_reenvia_los_presets() -> None:
+    """PR 4a: ``run_bodyslide_batch`` con un runner real reenvía ``presets=``; sin él la barrera alta
+    no tiene de dónde resolver el preset. La llamada con ``None`` (runner no configurado) no corre nada.
+    """
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    sitios: list[tuple[str, bool]] = []
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+        for llamada in _llamadas(arbol, "run_bodyslide_batch"):
+            primero = llamada.args[0] if llamada.args else None
+            if isinstance(primero, ast.Constant) and primero.value is None:
+                continue
+            sitios.append((archivo.relative_to(raiz).as_posix(), any(k.arg == "presets" for k in llamada.keywords)))
+    assert sitios == [("sky_claw/app/agent/tools/bodyslide_tools.py", True)]
 
 
 # ---------------------------------------------------------------------------

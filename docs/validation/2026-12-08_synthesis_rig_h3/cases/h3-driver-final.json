@@ -1,0 +1,24 @@
+{
+  "caso": "h3-kill",
+  "inicio": "2026-12-08T07:33:59-03:00",
+  "pid": 15140,
+  "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-h3-candidate-20261208",
+  "home": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "pre_root": {
+    "existe": true,
+    "archivos": 1,
+    "bytes": 528120,
+    "vacio": false
+  },
+  "lock_previo": null,
+  "estado": "lanzando",
+  "inicio_job": {
+    "success": false,
+    "message": "Synthesis no está disponible todavía: el supervisor de la GUI no publicó su dispatcher (no arrancó, o esta sesión no lo levanta). No se lanzó nada."
+  },
+  "error": "RuntimeError: el gestor no creó el trabajo"
+}

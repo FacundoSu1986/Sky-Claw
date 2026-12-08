@@ -1448,3 +1448,242 @@ def test_c4_los_plazos_del_teardown_estan_congelados_y_el_broker_de_produccion_u
         descriptor_hardener=lambda _path: None,
     )
     assert broker._connected_worker_exit_deadline == 90.0
+
+
+# ---------------------------------------------------------------------------
+# P2 (rig 2026-12-07): el bridge instalado busca el descriptor bajo OTRO perfil de usuario
+# ---------------------------------------------------------------------------
+#
+# El instalador fija ``descriptor_path`` en ``bridge_config.json`` con el HOME del que instaló (``Path.home()``, que en
+# Windows es ``USERPROFILE``); el broker lo publica bajo el HOME del que corre. Si el perfil cambió entre instalar y
+# correr, el bridge nunca encuentra el descriptor y todo terminaba en "MO2 bridge no se conectó al broker" sin motivo.
+
+_MOTIVO_DE_OTRO_PERFIL = "USERPROFILE"
+
+
+def _mo2_con_bridge_config(tmp_path: pathlib.Path, contenido: str | None) -> pathlib.Path:
+    """Una instancia MO2 cuyo ``plugins/skyclaw_bridge/bridge_config.json`` tiene *contenido* (``None`` = sin bridge)."""
+    mo2 = tmp_path / "MO2"
+    bridge = mo2 / "plugins" / "skyclaw_bridge"
+    bridge.mkdir(parents=True)
+    (mo2 / "ModOrganizer.exe").write_bytes(b"mo2")
+    if contenido is not None:
+        (bridge / "bridge_config.json").write_text(contenido, encoding="utf-8")
+    return mo2
+
+
+def _broker_de_la_instancia(tmp_path: pathlib.Path, mo2: pathlib.Path, home: pathlib.Path) -> VfsExecutionBroker:
+    """El broker como lo arma producción: descriptor bajo ``<home>/.sky_claw/vfs_bridge/<instancia>``."""
+    return VfsExecutionBroker(
+        instance_id="portable-main",
+        state_dir=home / ".sky_claw" / "vfs_bridge" / "portable-main",
+        secret=b"x" * 32,
+        descriptor_hardener=lambda _path: None,
+        mo2_root=mo2,
+    )
+
+
+async def test_si_el_bridge_instalado_busca_el_descriptor_bajo_otro_perfil_la_espera_dice_por_que_y_como_arreglarlo(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from sky_claw.local.mo2 import vfs_broker as modulo
+
+    otro_perfil = (
+        tmp_path / "Users" / "Instalador" / ".sky_claw" / "vfs_bridge" / "portable-main" / "portable-main.json"
+    )
+    mo2 = _mo2_con_bridge_config(tmp_path, json.dumps({"descriptor_path": str(otro_perfil)}))
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=tmp_path / "Users" / "Operador")
+
+    with caplog.at_level(logging.WARNING, logger=modulo.logger.name):
+        await broker.start()
+    try:
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    mensaje = str(error.value)
+    assert "no se conectó" in mensaje
+    assert _MOTIVO_DE_OTRO_PERFIL in mensaje and "install-vfs-bridge" in mensaje and "reabr" in mensaje
+    # Como el caso del digest: las rutas (con el nombre de usuario) van al log del operador, no al mensaje.
+    assert "Instalador" not in mensaje and "Operador" not in mensaje
+    log = "\n".join(r.getMessage() for r in caplog.records)
+    assert str(otro_perfil) in log and str(broker.descriptor_path) in log
+
+
+async def test_si_el_descriptor_del_bridge_instalado_es_el_del_broker_no_hay_motivo(tmp_path: pathlib.Path) -> None:
+    home = tmp_path / "Users" / "Operador"
+    mo2 = _mo2_con_bridge_config(tmp_path, None)
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=home)
+    (mo2 / "plugins" / "skyclaw_bridge" / "bridge_config.json").write_text(
+        json.dumps({"descriptor_path": str(broker.descriptor_path)}), encoding="utf-8"
+    )
+
+    await broker.start()
+    try:
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    assert _MOTIVO_DE_OTRO_PERFIL not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "contenido",
+    [
+        None,
+        "{no es json",
+        "[]",
+        json.dumps({}),
+        json.dumps({"descriptor_path": ""}),
+        json.dumps({"descriptor_path": 7}),
+    ],
+    ids=["sin_bridge", "json_roto", "no_es_objeto", "sin_clave", "vacio", "no_es_str"],
+)
+async def test_sin_bridge_instalado_o_con_config_ilegible_el_broker_arranca_y_no_inventa_motivo(
+    tmp_path: pathlib.Path, contenido: str | None
+) -> None:
+    """Es un diagnóstico, no un gate: una config que no se puede comparar no bloquea el arranque ni acusa al perfil."""
+    mo2 = _mo2_con_bridge_config(tmp_path, contenido)
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=tmp_path / "Users" / "Operador")
+
+    await broker.start()
+    try:
+        assert broker.descriptor_path.is_file()
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    assert _MOTIVO_DE_OTRO_PERFIL not in str(error.value)
+
+
+@pytest.mark.parametrize("falla", ["json_roto", "sin_permiso"])
+async def test_una_config_del_bridge_ilegible_da_un_motivo_accionable_sin_acusar_al_perfil(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, falla: str
+) -> None:
+    """Config presente pero ilegible (JSON roto, o endurecida por OTRA cuenta): la espera dice qué hacer.
+
+    Antes terminaba en un «no se conectó» mudo. El motivo nombra el archivo y la reinstalación, no
+    acusa al perfil (no se pudo comparar nada) y no lleva rutas (llevan el nombre de usuario).
+    """
+    mo2 = _mo2_con_bridge_config(tmp_path, "{no es json" if falla == "json_roto" else json.dumps({}))
+    if falla == "sin_permiso":
+        leer_original = pathlib.Path.read_text
+
+        def leer(self: pathlib.Path, *args: object, **kwargs: object) -> str:
+            if self.name == "bridge_config.json":
+                raise PermissionError("acceso denegado")
+            return leer_original(self, *args, **kwargs)
+
+        monkeypatch.setattr(pathlib.Path, "read_text", leer)
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=tmp_path / "Users" / "Operador")
+
+    await broker.start()
+    try:
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    mensaje = str(error.value)
+    assert "bridge_config.json" in mensaje and "install-vfs-bridge" in mensaje
+    assert _MOTIVO_DE_OTRO_PERFIL not in mensaje
+    assert str(tmp_path) not in mensaje
+
+
+@pytest.mark.parametrize("mismo_perfil", [True, False], ids=["mismo_perfil", "perfil_distinto"])
+async def test_el_instalador_y_el_broker_comparten_el_contrato_del_descriptor(
+    tmp_path: pathlib.Path, mismo_perfil: bool
+) -> None:
+    """Contrato de punta a punta con el instalador REAL: dónde deja ``bridge_config.json`` y bajo qué clave."""
+    from sky_claw.local.mo2.bridge_installer import MO2BridgeInstaller
+
+    mo2 = tmp_path / "MO2"
+    (mo2 / "plugins").mkdir(parents=True)
+    (mo2 / "ModOrganizer.exe").write_bytes(b"mo2")
+    worker = tmp_path / "SkyClawApp.exe"
+    worker.write_bytes(b"worker")
+    home_del_instalador = tmp_path / "Users" / "Operador"
+    home_del_broker = home_del_instalador if mismo_perfil else tmp_path / "Users" / "OtraCuenta"
+    MO2BridgeInstaller(hardener=lambda _path: None).install(
+        mo2_root=mo2,
+        worker_executable=worker,
+        worker_prefix=("--vfs-worker",),
+        descriptor_path=home_del_instalador / ".sky_claw" / "vfs_bridge" / "portable-main" / "portable-main.json",
+        instance_id="portable-main",
+    )
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=home_del_broker)
+
+    await broker.start()
+    try:
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    assert (_MOTIVO_DE_OTRO_PERFIL in str(error.value)) is not mismo_perfil
+
+
+#: Sitios de producción que construyen el broker. Un sitio nuevo rompe la igualdad hasta que se decide si pasa
+#: ``mo2_root`` (sin él, el broker no puede comparar el descriptor del bridge instalado y vuelve el "no se conectó" mudo).
+_SITIOS_QUE_CONSTRUYEN_EL_BROKER = {"sky_claw/__main__.py", "sky_claw/app_context.py"}
+
+
+def test_todo_sitio_de_produccion_que_construye_el_broker_le_pasa_mo2_root() -> None:
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    sitios: dict[str, list[bool]] = {}
+    for ruta in sorted((raiz / "sky_claw").rglob("*.py")):
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
+        for nodo in ast.walk(arbol):
+            if not isinstance(nodo, ast.Call):
+                continue
+            nombre = nodo.func.attr if isinstance(nodo.func, ast.Attribute) else getattr(nodo.func, "id", None)
+            if nombre == "VfsExecutionBroker":
+                relativa = ruta.relative_to(raiz).as_posix()
+                sitios.setdefault(relativa, []).append(any(kw.arg == "mo2_root" for kw in nodo.keywords))
+
+    assert set(sitios) == _SITIOS_QUE_CONSTRUYEN_EL_BROKER
+    assert all(all(pasa) for pasa in sitios.values()), f"sitios sin mo2_root: {sitios}"
+
+
+async def test_si_el_bridge_instalado_es_de_otra_instancia_el_motivo_no_culpa_al_perfil(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Mismo perfil pero otro ``<instancia>.json``: el bridge se instaló con otro ``--mo2-root``. Culpar al USERPROFILE
+    mandaría al operador a cambiar de cuenta sin arreglar nada."""
+    home = tmp_path / "Users" / "Operador"
+    otra_instancia = home / ".sky_claw" / "vfs_bridge" / "mo2-otra" / "mo2-otra.json"
+    mo2 = _mo2_con_bridge_config(tmp_path, json.dumps({"descriptor_path": str(otra_instancia)}))
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=home)
+
+    await broker.start()
+    try:
+        with pytest.raises(VfsBrokerError) as error:
+            await broker.wait_until_ready(timeout=0.01)
+    finally:
+        await broker.close()
+
+    mensaje = str(error.value)
+    assert "otra instancia" in mensaje and "--mo2-root" in mensaje and "install-vfs-bridge" in mensaje
+    assert _MOTIVO_DE_OTRO_PERFIL not in mensaje
+
+
+async def test_un_error_inesperado_del_diagnostico_no_tumba_el_arranque(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.mo2 import vfs_broker as modulo
+
+    def comparacion_rota(_a: pathlib.Path, _b: pathlib.Path) -> bool:
+        raise RecursionError("config patológica")
+
+    monkeypatch.setattr(modulo, "_es_la_misma_ruta", comparacion_rota)
+    mo2 = _mo2_con_bridge_config(tmp_path, json.dumps({"descriptor_path": "C:/otro/portable-main.json"}))
+    broker = _broker_de_la_instancia(tmp_path, mo2, home=tmp_path / "Users" / "Operador")
+
+    await broker.start()
+    try:
+        assert broker.descriptor_path.is_file()
+    finally:
+        await broker.close()

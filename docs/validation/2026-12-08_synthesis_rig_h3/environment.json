@@ -1,0 +1,96 @@
+{
+  "fecha": "2026-12-08",
+  "objetivo": "Re-medición H3/U-08: muerte dura post move-aside y reconciliación al arrancar, con control negativo de lock vivo",
+  "base_sha": "6479b188ab31f3f31979b6df1fda0c1af78bd05d",
+  "base_incluye_36d5edcb": true,
+  "verificacion_base": "git merge-base --is-ancestor 36d5edcb HEAD -> 0",
+  "worktrees": {
+    "base": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-h3-20261208",
+    "candidato": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-h3-candidate-20261208"
+  },
+  "rig": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205",
+  "home_aislado": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+  "mo2": {
+    "raiz": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2",
+    "version": "2.5.2",
+    "usvfs": "0.5.6.1",
+    "perfil": "SynthesisRig",
+    "lanzador": "Abrir_MO2_Rig.bat",
+    "orden": "AppContext publica descriptor -> operador abre MO2 -> bridge conecta"
+  },
+  "juego": {"ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game", "version": "1.6.1170.0"},
+  "sistema_archivos": {
+    "rig": {"unidad": "G:", "filesystem": "NTFS", "fsutil": "Acceso denegado; verificado por GetVolumeInformationW"},
+    "temp_y_manifiestos": {"unidad": "G:", "filesystem": "NTFS"}
+  },
+  "candidato": {
+    "rama_local": "rig/synthesis-h3-candidate-20261208",
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-h3-candidate-20261208",
+    "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_h3_candidato.exe",
+    "sha256": "742fd61537931adc78fabf22d9e5b1d9524996345614bf2b1a11f31f89927237",
+    "bytes": 56347072,
+    "smoke": "PASS (scripts/smoke_frozen_executable.py)",
+    "diff": "sky_claw/local/mo2/brokered_synthesis.py:48 _CONTENCION_SYNTHESIS_VERIFICADA = True",
+    "commit": null,
+    "push": false
+  },
+  "bridge": {
+    "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+    "descriptor_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+    "worker_executable": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_h3_candidato.exe"
+  },
+  "intervenciones_operador": [
+    "Antes de H3-kill, el broker quedó en cuarentena por un lock de instancia huérfano de intentos previos. Se verificó con driver/operator_release_quarantine.py: lock pid 1208 muerto, 0 procesos SkyClaw/dotnet/CLI del rig, 8 manifiestos históricos sin workers vivos. Recién entonces se liberó la cuarentena por la API del producto; log en logs/quarantine-verificacion.json y logs/quarantine-release.log.",
+    "P1 copió y verificó por hash la raíz y los residuos a _archivo_h3_20261208 antes de tocar nada.",
+    "Después de H3-kill se cerró MO2 (proceso 18908) antes de la verificación de workers y de la liberación de la cuarentena asociada al broker muerto.",
+    "No se usó DistributedLockManager.force_release().",
+    "No se restauró la raíz a mano después de H3-kill."
+  ],
+  "estado_h3_kill": {
+    "kill_ts": "2026-12-08T07:36:14-03:00",
+    "driver_pid": 2184,
+    "comando": "taskkill /F /T /PID 2184",
+    "nuevo_backup": "Sky-Claw Synthesis Output.rollback-1796726174976461100",
+    "backup_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "tx_pending": 34,
+    "root_post_kill": "vacía (0 archivos)",
+    "lock": {"agent_id": "synthesis-service", "expires_at_local": "2026-12-08T07:46:14-03:00"}
+  },
+  "estado_h3_control": {
+    "ts_local": "2026-12-08T07:37:11-03:00",
+    "lock_vivo": true,
+    "remaining_s": 543.9,
+    "mensaje_producto": "Reconciliación de 'synthesis' salteada: el lock 'Synthesis.esp' sigue vivo (ritual en curso).",
+    "root_antes_y_despues": "vacía (0 archivos)",
+    "backup_intacto_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "estado_h3_recover": {
+    "espera_hasta_local": "2026-12-08T07:46:44-03:00",
+    "inicio_arranque_local": "2026-12-08T07:46:44-03:00",
+    "restaurado_local": "2026-12-08T07:46:45-03:00",
+    "mensaje_producto": "Restaurado 'G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output' desde el backup huérfano de una muerte dura previa",
+    "root_despues": {"Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"},
+    "rollbacks_despues": 0,
+    "tx_pendiente_observada": 34,
+    "lock_despues": null
+  },
+  "cierre": {
+    "ts_local": "2026-12-08T07:46:56-03:00",
+    "root_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "rollbacks": 0,
+    "lock": null,
+    "procesos_rig": 0,
+    "archivo": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\_archivo_h3_20261208"
+  },
+  "estado_final": "DONE",
+  "estado_inicial_p1": {
+    "root_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "rollbacks": 0,
+    "lock": null
+  },
+  "driver": {
+    "principal": "driver/h3_driver.py",
+    "watcher": "driver/h3_watch.py",
+    "operador_cuarentena": "driver/operator_release_quarantine.py"
+  }
+}

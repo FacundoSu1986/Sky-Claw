@@ -64,6 +64,25 @@ def perfil_aislado() -> bool:
     return valor.strip().casefold() not in _VALORES_QUE_LO_APAGAN
 
 
+def mensaje_de_claves_con_perfil_aislado(superficie: str, config_path: str | os.PathLike[str] | None) -> str:
+    """Lo que ve el operador cuando *superficie* no puede guardar claves porque el perfil es aislado (rig 2026-12-07, P5).
+
+    Una sola copia para todas las superficies que escriben secretos (censo en ``tests/test_aislamiento_perfil.py``). No
+    sugiere un backend de keyring de archivo: el aislamiento lo prohíbe a propósito. Lo que SÍ vale bajo aislamiento son
+    las claves en texto plano del ``config.toml`` del perfil (``Config`` las lee y, con el keyring fallando, no las
+    borra del archivo).
+    """
+    destino = (
+        "el config.toml del perfil" if config_path is None else f"el config.toml del perfil ({os.fspath(config_path)})"
+    )
+    return (
+        f"Perfil aislado ({ENV_PERFIL_AISLADO}=1): el keyring está apagado a propósito y {superficie} no puede guardar "
+        f"claves, así que no se guardó nada. Escribí las claves en texto plano en {destino} (por ejemplo "
+        '`deepseek_api_key = "..."`; con `first_run = false` el asistente no vuelve a aparecer) y reiniciá Sky-Claw. '
+        "Hay una plantilla en docs/operations/r0_recertificacion_en_rig.md (regla 7)."
+    )
+
+
 #: Variable que ``keyring`` consulta en su primer uso para elegir backend (``keyring.core.load_env``).
 ENV_BACKEND_KEYRING = "PYTHON_KEYRING_BACKEND"
 

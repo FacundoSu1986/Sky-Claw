@@ -58,6 +58,9 @@ class LocalConfig:
     skyrim_path: str | None = None
     pandora_exe: str | None = None
     bodyslide_exe: str | None = None
+    # BodySlide PR 4a (D-H): {grupo: preset} elegido por el operador. Sin este campo, el `save` JSON
+    # (dataclass) descartaría el mapa que `bodyslide_presets.guardar_preset_de_grupo` escribe.
+    bodyslide_presets: dict[str, str] | None = None
     wrye_bash_exe: str | None = None
     # Nombres de los mods MO2 instalados por ensure_ngio (NGIO no tiene exe;
     # el orquestador los necesita para add_mod_to_modlist).
@@ -192,6 +195,7 @@ def load(path: pathlib.Path = _DEFAULT_PATH) -> LocalConfig:
             ngio_mods=data.get("ngio_mods"),
             community_shaders_mods=data.get("community_shaders_mods"),
             first_run=data.get("first_run", True),
+            bodyslide_presets=data.get("bodyslide_presets"),
         )
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to load local config: %s", exc)

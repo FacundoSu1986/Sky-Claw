@@ -1425,3 +1425,85 @@ async def test_un_mod_de_salida_vacio_que_es_un_junction_no_se_borra(
     assert ajena.is_dir()
     assert backup.exists()
     assert resultado.preservados == (backup,)
+
+
+# ---------------------------------------------------------------------------
+# Varios backups huérfanos del MISMO destino (rig H3, PR #1123)
+# ---------------------------------------------------------------------------
+#
+# ``DirectoryRollback.__aenter__`` aparta lo que encuentre en el destino, incluida la
+# carpeta que el servicio recreó VACÍA tras una muerte previa. Con dos o más backups
+# del mismo destino, desde el filesystem no se sabe cuál es el último estado bueno:
+# el más viejo puede ser anterior a un commit intermedio (rig H3: TX 30/31 commitearon
+# entre medio) y el más nuevo puede ser la carpeta vacía recreada. Antes se restauraba
+# el primero en orden alfabético —el más viejo— y se lo reportaba como "último estado
+# bueno". Ahora no se elige: se preservan todos, no se toca el destino y se avisa.
+
+_NONCE_VIEJO = "1796587780982468000"
+_NONCE_NUEVO = "1796670945504023900"
+
+
+def _dos_backups(mods: pathlib.Path, nombre: str) -> tuple[pathlib.Path, pathlib.Path]:
+    viejo = mods / f"{nombre}.rollback-{_NONCE_VIEJO}"
+    nuevo = mods / f"{nombre}.rollback-{_NONCE_NUEVO}"
+    for backup, contenido in ((viejo, "generación vieja"), (nuevo, "generación nueva")):
+        backup.mkdir()
+        (backup / "DynDOLOD.esp").write_text(contenido, encoding="utf-8")
+    return viejo, nuevo
+
+
+@pytest.mark.parametrize("estado_destino", ["ausente", "vacio_recreado", "presente"])
+async def test_varios_backups_del_mismo_destino_se_preservan_todos(
+    lock_manager: DistributedLockManager,
+    mods: pathlib.Path,
+    sandbox: pathlib.Path,
+    estado_destino: str,
+) -> None:
+    """Enumera los tres estados del destino: en ninguno se elige una generación."""
+    mod_name = DynDOLODRunner.DYNDOLLOD_MOD_NAME
+    viejo, nuevo = _dos_backups(mods, mod_name)
+    destino = mods / mod_name
+    if estado_destino != "ausente":
+        destino.mkdir()
+    if estado_destino == "presente":
+        (destino / "DynDOLOD.esp").write_text("salida nueva", encoding="utf-8")
+
+    resultado = await reconcile_orphan_rollback_backups(
+        productores=[_productor_dyndolod_externo_desde_mods(mods)],
+        sandbox_root=sandbox,
+        lock_manager=lock_manager,
+    )
+
+    assert (viejo / "DynDOLOD.esp").read_text(encoding="utf-8") == "generación vieja"
+    assert (nuevo / "DynDOLOD.esp").read_text(encoding="utf-8") == "generación nueva"
+    assert resultado.restaurados == ()
+    assert set(resultado.preservados) == {viejo, nuevo}
+    if estado_destino == "ausente":
+        assert not destino.exists()
+    elif estado_destino == "vacio_recreado":
+        assert destino.is_dir()
+        assert list(destino.iterdir()) == [], "el destino vacío no se descarta si no se va a restaurar"
+    else:
+        assert (destino / "DynDOLOD.esp").read_text(encoding="utf-8") == "salida nueva"
+
+
+async def test_la_ambiguedad_de_un_destino_no_frena_a_otro_destino_con_un_solo_backup(
+    lock_manager: DistributedLockManager,
+    mods: pathlib.Path,
+    sandbox: pathlib.Path,
+) -> None:
+    """La regla es POR destino: TexGen con un único backup se sigue restaurando."""
+    viejo, nuevo = _dos_backups(mods, DynDOLODRunner.DYNDOLLOD_MOD_NAME)
+    backup_texgen = _backup_move_aside(mods, DynDOLODRunner.TEXGEN_MOD_NAME, contenido="texturas previas")
+    destino_texgen = mods / DynDOLODRunner.TEXGEN_MOD_NAME
+
+    resultado = await reconcile_orphan_rollback_backups(
+        productores=[_productor_dyndolod_externo_desde_mods(mods)],
+        sandbox_root=sandbox,
+        lock_manager=lock_manager,
+    )
+
+    assert (destino_texgen / "DynDOLOD.esp").read_text(encoding="utf-8") == "texturas previas"
+    assert not backup_texgen.exists()
+    assert resultado.restaurados == (destino_texgen,)
+    assert set(resultado.preservados) == {viejo, nuevo}

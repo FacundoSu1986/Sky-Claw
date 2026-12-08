@@ -37,12 +37,15 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     STORE_KEY_RITUAL_FEEDBACK,
     STORE_KEY_RITUAL_PREFLIGHT,
     diagnostico_parallax_de,
+    eleccion_bodyslide_de,
     limpiar_diagnostico_parallax,
+    limpiar_eleccion_bodyslide,
     lineas_del_diagnostico_parallax,
     modo_de_interaccion_o_defecto,
     resolve_ritual_resume_action,
     resolve_visible_pending_hitl,
     ritual_en_curso,
+    vista_de_eleccion_bodyslide,
 )
 from sky_claw.app.gui.gui_helpers import _FRAGMENTO
 from sky_claw.app.gui.icons import (
@@ -71,6 +74,10 @@ _RITUAL_RESUME_CALLBACKS: dict[str, Callable] = {}
 # P-3c-2: la lectura del estado de la etapa 9 (progreso + cuarentena). La cablea el page (sky_claw_gui) a
 # ``leer_estado_de_la_etapa9``; el panel la consulta en cada refresco del timer vivo y no decide nada por su cuenta.
 _ETAPA9_CALLBACKS: dict[str, Callable] = {}
+
+# BodySlide PR 4b2b: abrir la elección, elegir grupo y confirmar el preset. Los cablea el page (sky_claw_gui) a los
+# lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador.
+_BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 
 # Guard en app.storage.client (P1-7): render_forge_dashboard puede re-ejecutarse
 # muchas veces en la vida de una pestaña — main_page es @ui.refreshable y hay
@@ -186,6 +193,16 @@ _RITUALS: list[dict[str, str]] = [
         "tool": "dyndolod",
         "tone": ACCENT,
     },
+    # BodySlide PR 4b2b: su botón no corre el payload genérico del ritual (sin grupo ni preset). Abre la vista de
+    # elección: el operador elige el grupo y confirma un preset verificado; la corrida lleva los dos explícitos.
+    {
+        "rune": "ᛒ",
+        "label": "Forjar Cuerpos",
+        "desc": "Construye las mallas de cuerpos y ropa con el preset que elijas.",
+        "tech": "BodySlide",
+        "tool": "bodyslide",
+        "tone": "#b07a5a",
+    },
     # SKSE no es un ritual que se "ejecute" como los otros cinco: es el runtime que
     # el juego carga. Vive igual en esta grilla porque es la ÚNICA superficie donde
     # el operador puede aprobar su instalación (`RITUAL_INSTALLER_MAP["skse"]`), y sin
@@ -215,6 +232,9 @@ _RITUALS: list[dict[str, str]] = [
         "tone": "#6f9c7a",
     },
 ]
+
+#: Rituales cuyo botón abre una elección antes de correr (BodySlide: grupo y preset). Nunca reciben ``on_ritual_run``.
+RITUALES_CON_ELECCION = frozenset({"bodyslide"})
 
 _STAT_RUNES = {"mods": "ᛗ", "pending": "ᛒ", "conflicts": "ᚤ", "space": "ᛜ"}
 
@@ -334,6 +354,9 @@ def _ritual_action(tool_key: str, state: str) -> str:
     componente que ya está instalado (revisión adversarial de #429).
     """
     if state == "available":
+        if tool_key in RITUALES_CON_ELECCION:
+            # BodySlide PR 4b2b: «run» despacharía el payload genérico, sin grupo ni preset.
+            return "elegir"
         return "run" if tool_key in RITUAL_TOOL_MAP else "installed"
     if state == "present_unverified":
         # Presencia sin compatibilidad probada: la única acción honesta es el seam
@@ -413,6 +436,9 @@ def render_forge_dashboard(
     _ETAPA9_CALLBACKS["estado"] = _cb(callbacks, "on_etapa9_estado")
     # #997: «Revisar de nuevo» de la guía de la etapa 9 (el checklist lo arma el servicio, en segundo plano).
     _ETAPA9_CALLBACKS["revisar"] = _cb(callbacks, "on_etapa9_revisar")
+    _BODYSLIDE_CALLBACKS["abrir"] = _cb(callbacks, "on_bodyslide_abrir")
+    _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
+    _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
     with ui.element("div").classes("sc-shell").style(root):
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
         # @ui.refreshable containers (never the whole page), so CPU/GPU/RAM pulse
@@ -456,6 +482,7 @@ def render_forge_dashboard(
             _ritual_loot_result_panel()
             _ritual_feedback_panel()
         _parallax_diagnostico_panel()
+        _bodyslide_eleccion_panel()
         _sidebar(active, conflicts, pending, active_section, callbacks, connected, perfil_mo2)
         with ui.element("div").style(
             "position:relative; z-index:2; flex:1; min-width:0; min-height:0; display:flex; flex-direction:column;"
@@ -1425,6 +1452,89 @@ def _parallax_diagnostico_panel() -> None:
             ui.html("&times;")
 
 
+@ui.refreshable
+def _bodyslide_eleccion_panel() -> None:
+    """BodySlide PR 4b2b: la elección de grupo y preset de esta pestaña, como panel descartable.
+
+    Todo lo que muestra sale de :func:`vista_de_eleccion_bodyslide` (puro, testeado con catálogo sintético). Los nombres
+    de grupos y presets los escribió un tercero (mods del perfil): se dibujan con ``ui.label``/``ui.select``/``ui.radio``,
+    que los escapan, nunca como HTML. Con la barrera de contención baja solo se ofrece guardar la elección.
+    """
+    vista = vista_de_eleccion_bodyslide(eleccion_bodyslide_de(get_store(), current_tab_id()))
+    if vista is None:
+        return
+    wrap = (
+        "position:fixed; right:22px; top:84px; z-index:1000; width:min(480px, calc(100vw - 44px));"
+        "max-height:70vh; display:flex; align-items:flex-start; gap:8px; overflow-wrap:anywhere;"
+    )
+    card = (
+        "flex:1; min-width:0; max-height:70vh; overflow:auto; padding:14px 16px; border-radius:10px;"
+        "background:rgba(14,12,9,.96); border:1px solid rgba(200,168,106,.35); display:flex; flex-direction:column; gap:10px;"
+    )
+    texto = "font-size:12.5px; line-height:1.5; color:#cfc5ad; word-break:break-word;"
+    on_grupo = _BODYSLIDE_CALLBACKS.get("grupo")
+    on_confirmar = _BODYSLIDE_CALLBACKS.get("confirmar")
+    with ui.element("div").style(wrap):
+        with ui.element("div").style(card):
+            ui.label("Forjar cuerpos · BodySlide").style(
+                "font-family:'Cinzel',serif; font-weight:700; font-size:13px; letter-spacing:.12em; color:#e7d6ad;"
+            )
+            if vista["grupos"]:
+                ui.select(
+                    vista["grupos"],
+                    value=vista["grupo"],
+                    label="Grupo",
+                    on_change=lambda e: on_grupo(e.value) if on_grupo is not None and e.value else None,
+                ).classes("w-full")
+            if vista["error"]:
+                ui.label(vista["error"]).style(texto + " color:#e08a7a;")
+            elif not vista["grupos"]:
+                ui.label("El perfil no declara grupos de BodySlide.").style(texto)
+            if vista["nota"]:
+                ui.label(vista["nota"]).style(texto)
+            if vista["opciones"]:
+                eleccion = ui.radio(vista["opciones"], value=vista["marcado"])
+                grupo = vista["grupo"]
+                with ui.element("div").style("display:flex; gap:8px; flex-wrap:wrap;"):
+                    guardar = (
+                        ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:8px 10px; font-size:11px;")
+                    )
+                    with guardar:
+                        ui.html("Guardar elección")
+                    guardar.on(
+                        "click",
+                        lambda _=None: on_confirmar(grupo, eleccion.value, False) if on_confirmar is not None else None,
+                    )
+                    if vista["construccion_habilitada"]:
+                        forjar = (
+                            ui.element("button")
+                            .classes("sc-btn sc-btn--gold")
+                            .style("padding:8px 10px; font-size:11px;")
+                        )
+                        with forjar:
+                            ui.html("Guardar y forjar")
+                        forjar.on(
+                            "click",
+                            lambda _=None: (
+                                on_confirmar(grupo, eleccion.value, True) if on_confirmar is not None else None
+                            ),
+                        )
+                    else:
+                        ui.label("Forjar desde Sky-Claw se habilita con la activación de BodySlide.").style(
+                            texto + " font-size:11.5px; color:#8a8270;"
+                        )
+        x = ui.element("button").props('aria-label="Cerrar la elección de BodySlide"').classes("sc-dismiss")
+        x.on(
+            "click",
+            lambda _=None: (
+                limpiar_eleccion_bodyslide(get_store(), current_tab_id()),
+                _bodyslide_eleccion_panel.refresh(),
+            ),
+        )
+        with x:
+            ui.html("&times;")
+
+
 # ── HEADER ─────────────────────────────────────────────────────────────────────
 def _header(
     section: str,
@@ -1880,7 +1990,12 @@ def _ritual_card(
         # (HITL-gated). Follow-up C: a "missing" tool with an auto-installer downloads
         # it through ToolsInstaller (download approval parks the GUI modal). Tools with
         # no installer (Wrye Bash / DynDOLOD) keep the honest interim notice.
-        if action == "run" and on_ritual_run is not None:
+        if action == "elegir":
+            btn_label = "Elegir y forjar"
+            on_abrir = _BODYSLIDE_CALLBACKS.get("abrir")
+            if on_abrir is not None:
+                b.on("click", lambda _=None: on_abrir())
+        elif action == "run" and on_ritual_run is not None:
             b.on("click", lambda _=None, tool=r["tool"]: on_ritual_run(tool))
         elif action == "install" and on_ritual_install is not None:
             b.on("click", lambda _=None, tool=r["tool"]: on_ritual_install(tool))

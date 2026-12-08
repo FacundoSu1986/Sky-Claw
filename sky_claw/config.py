@@ -493,6 +493,10 @@ class Config:
             "xedit_exe": "",
             "pandora_exe": "",
             "bodyslide_exe": "",
+            # BodySlide PR 4a (D-H): el preset que el operador eligió, uno por grupo ({grupo: preset}).
+            # Se escribe SOLO por `bodyslide_presets.guardar_preset_de_grupo`, que relee el disco bajo el
+            # lock y cambia una entrada: reasignar el mapa desde un objeto viejo borraría otros grupos.
+            "bodyslide_presets": {},
             "wrye_bash_exe": "",
             "skyrim_path": "",
             # ADR 0011 §2.1 — raíz de trabajo externa del pipeline DynDOLOD/TexGen.

@@ -79,6 +79,9 @@ DESTRUCTIVE_TOOL_PATTERNS: frozenset[str] = frozenset(
         # name="resolve_conflict_with_patch"); el alias viejo sin "_with"
         # nunca matcheó y dejaba la tool de xEdit SIN gate HITL.
         "resolve_conflict_with_patch",
+        # PR 4b2a (D-L): BodySlide reconstruye las mallas del grupo y, con la contención activa, publica el
+        # mod de salida. La lectura de la elección y el guardado del preset NO están acá (no mutan el juego).
+        "run_bodyslide",
         # Nota (ADR 0016 §7): ``generate_bashed_patch`` salió de este conjunto tras
         # retirar ``execute_pipeline`` (#862): tanto ``preparar`` como ``verificar``
         # son no destructivas (capturan/contrastan testigo durable sin escribir sobre

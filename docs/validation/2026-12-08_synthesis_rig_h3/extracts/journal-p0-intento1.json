@@ -1,0 +1,5 @@
+[
+  {
+    "error": "OperationalError: no such column: entry_id"
+  }
+]

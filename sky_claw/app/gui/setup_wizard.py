@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 import keyring
 from nicegui import ui
 
+from sky_claw.aislamiento import mensaje_de_claves_con_perfil_aislado, perfil_aislado
+
 from .gui_helpers import _FRAGMENTO, _load_css
 from .icons import _ICON_ROCKET, _icon_dragon_eye
 from .state import get_store
@@ -473,6 +475,18 @@ class SetupWizardModal:
         telegram_token: str,
         telegram_chatid: str,
     ) -> None:
+        # Perfil aislado: el keyring falla a propósito y este asistente siempre lo necesita (desactiva la búsqueda y
+        # genera ``ws_auth_token`` aunque no se tipee ninguna clave). Se avisa ANTES de intentar nada y no se guarda
+        # nada: el operador escribe las claves y ``first_run = false`` en el config.toml del perfil (rig 2026-12-07).
+        if perfil_aislado():
+            ui.notify(
+                mensaje_de_claves_con_perfil_aislado("el asistente", self._config_path),
+                type="negative",
+                multi_line=True,
+                close_button=True,
+                timeout=0,
+            )
+            return
         error = validate_credentials(provider, api_key, telegram_token, telegram_chatid, require_api_key=True)
         if error is not None:
             ui.notify(error, type="negative")
