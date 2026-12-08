@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import os
 import pathlib
 from collections.abc import Awaitable, Callable
 from typing import NoReturn, Protocol
@@ -404,18 +405,125 @@ class BrokeredLootRunner:
         )
 
 
+#: Lo que devuelve el reconstructor de la guardia: el runner productivo u otra guardia F8.
+ReconstructorDeLoot = Callable[[str], "BrokeredLootRunner | VfsRequiredLootRunner"]
+
+
 class VfsRequiredLootRunner:
-    """Guard explicito que impide reconstruir un subprocess standalone."""
+    """Guardia F8: impide reconstruir un subprocess standalone de LOOT.
 
-    def __init__(self, message: str) -> None:
+    Sin ``reconstruir`` es la guardia de siempre y ``sort`` falla con su motivo.
+
+    Con ``reconstruir``, cada ``sort`` intenta armar de nuevo el runner productivo con las rutas vigentes. El arranque
+    lo pasa cuando el broker existe pero faltaban rutas. Así, el LOOT que el operador instala o registra después del
+    arranque se usa sin reiniciar (rig MVP del 2026-12-07, P10d). La guardia no abre un camino standalone: el
+    reconstructor pasa por :func:`build_vfs_loot_runner`. Si sigue faltando algo, devuelve otra guardia y ``sort``
+    falla con el motivo NUEVO. El runner productivo se arma una sola vez y se reusa.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reconstruir: ReconstructorDeLoot | None = None,
+        perfil: str | None = None,
+    ) -> None:
         self._message = message
+        self._reconstruir = reconstruir
+        self._perfil = perfil
+        self._runner: BrokeredLootRunner | None = None
 
-    def for_profile(self, _profile: str) -> VfsRequiredLootRunner:
-        return self
+    def rearmable(self, reconstruir: ReconstructorDeLoot, *, perfil: str) -> VfsRequiredLootRunner:
+        """Esta misma guardia, pero que intenta rearmarse en cada ``sort`` (ver la clase)."""
+        return VfsRequiredLootRunner(self._message, reconstruir=reconstruir, perfil=perfil)
+
+    def for_profile(self, profile: str) -> VfsRequiredLootRunner:
+        if self._reconstruir is None or profile == self._perfil:
+            return self
+        return VfsRequiredLootRunner(self._message, reconstruir=self._reconstruir, perfil=profile)
+
+    async def _rearmar(self) -> BrokeredLootRunner:
+        if self._reconstruir is None or self._perfil is None:
+            raise LOOTNotFoundError(self._message)
+        # Lee disco (INI de MO2, rutas). Hilo *daemon* con el techo de los detectores, como las lecturas de la instancia
+        # en el arranque: un volumen lento o desconectado no puede colgar el sort ni el cierre (los hilos de
+        # ``asyncio.to_thread`` los joinea ``asyncio.run`` sin timeout). Review Codex #1132.
+        from sky_claw import config
+        from sky_claw.local.auto_detect import run_off_loop
+
+        reconstruir, perfil, techo = self._reconstruir, self._perfil, config.SEARCH_TIMEOUT_SECONDS
+        try:
+            runner = await asyncio.wait_for(run_off_loop(lambda: reconstruir(perfil)), timeout=techo)
+        except TimeoutError as exc:
+            raise LOOTNotFoundError(
+                f"{self._message} Rearmar el runner de LOOT superó {techo}s (¿disco lento o desconectado?)."
+            ) from exc
+        except Exception as exc:
+            raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
+        if isinstance(runner, VfsRequiredLootRunner):
+            raise LOOTNotFoundError(runner._message)
+        self._runner = runner
+        logger.info("LOOT: runner productivo rearmado para el perfil %s tras el arranque.", self._perfil)
+        return runner
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
-        del update_masterlist
-        raise LOOTNotFoundError(self._message)
+        runner = self._runner if self._runner is not None else await self._rearmar()
+        return await runner.sort(update_masterlist=update_masterlist)
+
+
+#: Único nombre del LOOT standalone que se adopta de ``[customExecutables]``.
+_NOMBRE_DEL_LOOT_STANDALONE = "loot.exe"
+
+
+def loot_registrado_en_la_instancia_mo2(mo2_root: pathlib.Path) -> pathlib.Path | None:
+    """El ``LOOT.exe`` standalone que la instancia MO2 declara en ``[customExecutables]``, o ``None``.
+
+    Es la fuente más fiel del LOOT del operador: MO2 lo lanza desde ahí. Nunca lanza, y falla cerrado (``None``)
+    en estos casos:
+
+    - no hay INI de instancia, o ``[customExecutables]`` tiene anomalías (``leer_ejecutables_de_mo2``);
+    - el binario es relativo o no existe;
+    - es el LOOT interno de MO2 (``_is_mo2_internal_loot``), que el runner rechazaría igual;
+    - hay dos LOOT distintos y ningún criterio para elegir.
+    """
+    from sky_claw.app.core.path_resolver import ini_de_la_instancia_mo2
+    from sky_claw.local.frozen_runtime.effective_runtime.mo2_ini import leer_ejecutables_de_mo2
+
+    ini = ini_de_la_instancia_mo2(mo2_root)
+    if ini is None:
+        return None
+    ejecutables = leer_ejecutables_de_mo2(ini)
+    anomalias = [e.anomalia for e in ejecutables if e.anomalia]
+    if anomalias:
+        logger.warning("LOOT: [customExecutables] de %s tiene anomalías; no se adopta su LOOT: %s", ini, anomalias)
+        return None
+    try:
+        raiz = mo2_root.resolve()
+    except OSError:
+        return None
+    candidatos: dict[str, pathlib.Path] = {}
+    for ejecutable in ejecutables:
+        binario = pathlib.Path(ejecutable.binary)
+        if binario.name.casefold() != _NOMBRE_DEL_LOOT_STANDALONE or not binario.is_absolute():
+            continue
+        try:
+            if not binario.is_file():
+                continue
+            resuelto = binario.resolve()
+        except OSError:
+            continue
+        if _is_mo2_internal_loot(resuelto, raiz):
+            continue
+        candidatos.setdefault(os.path.normcase(str(resuelto)), resuelto)
+    if len(candidatos) > 1:
+        logger.warning(
+            "LOOT: la instancia %s declara %d LOOT distintos; no se elige ninguno: %s",
+            mo2_root,
+            len(candidatos),
+            sorted(candidatos),
+        )
+        return None
+    return next(iter(candidatos.values()), None)
 
 
 def build_vfs_loot_runner(

@@ -30,6 +30,7 @@ from sky_claw.local.discovery.registry import (
     build_ritual_install_env,
     build_ritual_installer_map,
     build_ritual_tool_map,
+    get_tool_spec,
 )
 from sky_claw.local.tools.dyndolod_uia_contrato import ModoDeInteraccion
 from sky_claw.local.tools.tool_result import es_etapa_pendiente, normalize_tool_result
@@ -1371,6 +1372,38 @@ async def run_ritual_install(
         exe_path = getattr(result, "exe_path", None)
         if env_name and exe_path:
             os.environ[env_name] = str(exe_path)
+
+        # P10d (rig MVP del 2026-12-07): lo que instala la GUI queda registrado en la config, igual que en el agente
+        # (`setup_tools` → `escribir_campo(local_cfg, <campo>, ...)`). Sembrar solo la variable de entorno duraba lo que
+        # la sesión: al reiniciar, el arranque no encontraba la herramienta y la tarjeta volvía a ofrecer instalarla.
+        spec = get_tool_spec(tool_key)
+        campo = spec.config_field if spec is not None else None
+        if campo and exe_path:
+            config_path = getattr(app_context, "config_path", None)
+            motivo_sin_registro = ""
+            if config_path is None:
+                motivo_sin_registro = "no hay archivo de configuración en esta sesión"
+            else:
+                try:
+                    from sky_claw.local.local_config import persistir_campo_bloqueante
+
+                    await persistir_campo_bloqueante(config_path, campo, str(exe_path))
+                except Exception as exc:  # noqa: BLE001 — la instalación ya tuvo éxito; degradar el feedback
+                    logger.exception("No se pudo registrar %s en %s", campo, config_path)
+                    motivo_sin_registro = str(exc) or type(exc).__name__
+            if motivo_sin_registro:
+                store.set(
+                    STORE_KEY_RITUAL_FEEDBACK,
+                    {
+                        "text": (
+                            f"«{tool_key}» quedó instalado en {exe_path}, pero no se pudo registrar «{campo}» en la "
+                            f"configuración ({motivo_sin_registro}). Funciona en esta sesión; para que el próximo "
+                            f"arranque lo encuentre, cargá esa ruta en «{campo}» del config.toml."
+                        ),
+                        "type": "warning",
+                    },
+                )
+                return
 
         if tool_key == "community_shaders":
             # Contrato NGIO: activar en modlist.txt del perfil de sesión y persistir

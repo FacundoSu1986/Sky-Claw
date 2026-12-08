@@ -470,8 +470,45 @@ def test_todos_los_lanzadores_loot_y_restauradores_del_journal_estan_censados():
                     runners.add(rel)
                 if atrib.attr == "restore_snapshot":
                     restauradores.add(rel)
-    assert runners == {"sky_claw/local/tools/loot_service.py", "sky_claw/local/mo2/vfs_worker.py"}
+    # PR-2 (rig MVP 2026-12-07, P10d): la guardia F8 rearmada DELEGA en el runner reconstruido desde su propio
+    # ``sort``. No es una entrada nueva: a la guardia sólo se llega por ``LootSortingService``. Que sea sólo esa
+    # delegación lo congela ``test_brokered_loot_solo_delega_sort_desde_la_guardia``.
+    assert runners == {
+        "sky_claw/local/tools/loot_service.py",
+        "sky_claw/local/mo2/vfs_worker.py",
+        "sky_claw/local/mo2/brokered_loot.py",
+    }
     assert restauradores == {"sky_claw/app/db/locks.py", "sky_claw/app/db/rollback_manager.py"}
+
+
+def test_brokered_loot_solo_delega_sort_desde_la_guardia():
+    """La única llamada a ``runner.sort`` de ``brokered_loot`` es la de ``VfsRequiredLootRunner.sort``.
+
+    Una llamada nueva (otro método, otra clase o el nivel de módulo) sería una entrada al runner fuera de la
+    admisión de ``LootSortingService`` y rompe el ancla hasta revisarla.
+    """
+    import ast
+
+    ruta = Path(__file__).resolve().parent.parent / "sky_claw" / "local" / "mo2" / "brokered_loot.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+
+    def _es_sort_de_runner(nodo: ast.AST) -> bool:
+        return (
+            isinstance(nodo, ast.Call)
+            and isinstance(nodo.func, ast.Attribute)
+            and nodo.func.attr == "sort"
+            and isinstance(nodo.func.value, ast.Name)
+            and nodo.func.value.id in {"runner", "loot_runner"}
+        )
+
+    sitios: list[tuple[str, str]] = []
+    for clase in (n for n in ast.walk(arbol) if isinstance(n, ast.ClassDef)):
+        for metodo in (n for n in clase.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)):
+            sitios.extend((clase.name, metodo.name) for nodo in ast.walk(metodo) if _es_sort_de_runner(nodo))
+    total = sum(1 for nodo in ast.walk(arbol) if _es_sort_de_runner(nodo))
+
+    assert sitios == [("VfsRequiredLootRunner", "sort")]
+    assert total == len(sitios), "hay llamadas a runner.sort fuera de un método"
 
 
 async def test_undo_en_conflicto_conserva_el_orden_y_la_entrada_para_reintento(tmp_path: Path):

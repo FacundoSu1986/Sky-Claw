@@ -14,6 +14,7 @@ import inspect
 import os
 import pathlib
 import re
+import tomllib
 from dataclasses import dataclass
 
 import pytest
@@ -191,20 +192,45 @@ def test_install_env_map_matches_resolver_vars() -> None:
 
 
 # ── run_ritual_install flujo ────────────────────────────────────────────────────
-async def test_install_success_seeds_env_and_publishes_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_install_success_seeds_env_and_publishes_positive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
     # setenv (not delenv) so monkeypatch's teardown pops LOOT_EXE even though the
     # code under test sets it directly — otherwise the value leaks into later tests.
     monkeypatch.setenv("LOOT_EXE", "")
     store = ReactiveStore()
     installer = _FakeInstaller(exe_path="C:/Modding/LOOT/loot.exe")
-    ctx = _FakeAppContext(installer)
+    # Con config_path: desde P10d la GUI también registra `loot_exe` (sin archivo de config degrada a warning).
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('llm_provider = "anthropic"\n', encoding="utf-8")
+    ctx = _FakeAppContext(installer, config_path=config_path)
 
     await run_ritual_install("loot", app_context=ctx, store=store)
 
     assert installer.calls == [("ensure_loot", "C:/Modding", "sess")]
     assert os.environ.get("LOOT_EXE") == "C:/Modding/LOOT/loot.exe"
+    assert tomllib.loads(config_path.read_text(encoding="utf-8"))["loot_exe"] == "C:/Modding/LOOT/loot.exe"
     fb = store.get("ritual_feedback")
     assert fb is not None and fb["type"] == "positive"
+    assert not store.get("ritual_in_flight")
+
+
+async def test_install_sin_config_path_avisa_que_no_quedo_registrado(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sin archivo de config (arranque incompleto) la herramienta funciona en la sesión pero no queda registrada.
+
+    El cartel verde mentiría: al reiniciar, la tarjeta volvería a ofrecer instalarla. Mismo criterio que la rama de
+    Community Shaders sin ``config_path``.
+    """
+    monkeypatch.setenv("LOOT_EXE", "")
+    store = ReactiveStore()
+    ctx = _FakeAppContext(_FakeInstaller(exe_path="C:/Modding/LOOT/loot.exe"), config_path=None)
+
+    await run_ritual_install("loot", app_context=ctx, store=store)
+
+    fb = store.get("ritual_feedback")
+    assert fb is not None and fb["type"] == "warning"
+    assert "loot_exe" in fb["text"]
+    assert os.environ.get("LOOT_EXE") == "C:/Modding/LOOT/loot.exe"
     assert not store.get("ritual_in_flight")
 
 
