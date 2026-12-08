@@ -231,31 +231,6 @@ async def _comprobar_db_provisionada(conn: aiosqlite.Connection, db_path: pathli
         )
 
 
-async def _crear_autoridad(db_path: pathlib.Path) -> None:
-    """Paso 5 del runbook: ``initialize()`` del gestor de locks, el DDL de reservas y su verificación.
-
-    Todo pasa por el lifecycle del repo (``tests/test_db_connection_invariant.py``: nada de conexiones propias).
-    """
-    lifecycle = DatabaseLifecycleManager(
-        config=DatabaseLifecycleConfig(
-            enable_auto_checkpoint=False,
-            enable_signal_handlers=False,
-            synchronous_mode="FULL",
-            recover_orphaned_wal=False,
-        ),
-    )
-    manager = DistributedLockManager(db_path=db_path, lifecycle=lifecycle)
-    try:
-        await manager.initialize()
-        async with lifecycle.transaction(db_path) as conn:
-            await conn.execute(_RESERVAS_SQL)
-        async with lifecycle.operation(db_path) as conn:
-            await _comprobar_db_provisionada(conn, db_path)
-    finally:
-        await manager.close()
-        await lifecycle.shutdown_all()
-
-
 async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None = None) -> DiagnosticoCutover:
     """Habilita la autoridad durable de load-order de un usuario nuevo (pasos 5 y 6 del runbook).
 
@@ -279,7 +254,10 @@ async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None
     await asyncio.to_thread(directorio.mkdir, parents=True, exist_ok=True)
     db_path = directorio / "locks.db"
     logger.critical("Cutover de load-order: se habilita la autoridad durable en %s. Evidencia: %s", db_path, evidencia)
-    await _crear_autoridad(db_path)
+    # El gestor y el lifecycle son los de la coordinación: ningún sitio nuevo arma un DistributedLockManager
+    # (censos de `test_m011_lifecycle_migration` y `test_d01_r5_base_canonica_y_cutover`).
+    async with LoadOrderCoordination(raiz) as coordinacion:
+        await coordinacion._crear_autoridad()
     try:
         await asyncio.to_thread(_crear_marca, directorio / _NOMBRE_MARCA)
     except FileExistsError:
@@ -317,6 +295,21 @@ class LoadOrderCoordination:
 
     def _verificar_rutas(self) -> None:
         _verificar_autoridad(self._raiz)
+
+    async def _crear_autoridad(self) -> None:
+        """Paso 5 del runbook: ``initialize()`` del gestor, el DDL de reservas y su verificación.
+
+        Sólo la llama :func:`provisionar_cutover`, después de comprobar que el usuario es nuevo. El DDL corre en
+        ``transactional_bootstrap``, la ventana cross-process del lifecycle (``tests/test_bootstrap_lock_invariant.py``):
+        otro proceso que habilite a la vez no puede dejar el schema a medias.
+        """
+        async with self._guardia:
+            await self._manager.initialize()
+            self._inicializado = True
+        async with self._lifecycle.transactional_bootstrap(self.db_path) as conn:
+            await conn.execute(_RESERVAS_SQL)
+        async with self._lifecycle.operation(self.db_path) as conn:
+            await _comprobar_db_provisionada(conn, self.db_path)
 
     async def _reservar(self, agent_id: str, token: str) -> None:
         # Un usuario nuevo recibe la salida escrita, no un «Lock contention» (rig MVP 2026-12-07, P11). Un estado
