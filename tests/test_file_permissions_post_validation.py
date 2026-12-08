@@ -838,13 +838,13 @@ class TestRealEtiquetaIntegridad:
         rig = tmp_path / "rig"
         rig.mkdir()
         _fijar_etiqueta_o_saltear(rig, "L")
-        secreto = rig / "clave.bin"
-        secreto.write_bytes(b"z" * 32)
+        archivo = rig / "clave.bin"
+        archivo.write_bytes(b"z" * 32)
 
         with pytest.raises(EtiquetaIntegridadInseguraError) as info:
-            restrict_to_owner(secreto)
+            restrict_to_owner(archivo)
 
-        assert secreto.read_bytes() == b"z" * 32, "la etiqueta Low no puede destruir el secreto"
+        assert archivo.read_bytes() == b"z" * 32, "la etiqueta Low no puede destruir el secreto"
         assert info.value.estado == "INCOMPATIBLE_LOW"
         assert info.value.raiz_etiquetada == rig
         assert f'icacls "{rig}" /setintegritylevel (OI)(CI)M' in str(info.value)
@@ -866,10 +866,10 @@ class TestRealEtiquetaIntegridad:
         rig = tmp_path / "rig"
         rig.mkdir()
         _fijar_etiqueta_o_saltear(rig, "M")
-        secreto = rig / "clave.bin"
-        secreto.write_bytes(b"m" * 32)
+        archivo = rig / "clave.bin"
+        archivo.write_bytes(b"m" * 32)
 
-        restrict_to_owner(secreto)
+        restrict_to_owner(archivo)
         restrict_to_owner(rig)
 
-        assert secreto.read_bytes() == b"m" * 32
+        assert archivo.read_bytes() == b"m" * 32
