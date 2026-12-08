@@ -118,6 +118,11 @@ Esta ronda mide dos propiedades en el rig real:
    receta instala solo desde los locks del `main_sha` y, por ADR 0014, el perfil `base` excluye
    `numpy`/`pillow`. Por eso el exe sale más chico que el de PR 2 (unos 56 MB contra 81 MB): el de
    PR 2 se congeló con el venv de desarrollo del checkout (PR 2, desvío 5). No es un desvío de N1.
+   El árbol de `git archive` no trae `.git`, y la versión del proyecto sale de `hatch-vcs`, que sin
+   `.git` no tiene de dónde leerla. Por eso, antes de `--prepare-venv` se fija
+   `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+g<main_sha corto>` solo para esa terminal, como en
+   `docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md`. `build_controlado.py` la conserva al
+   instalar el proyecto. El valor usado se anota en `procedencia.txt`.
 
 ---
 
