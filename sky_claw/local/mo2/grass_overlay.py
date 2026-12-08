@@ -33,6 +33,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from sky_claw.app.security.links import reparse_tag_or_zero
 from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
 
 __all__ = [
@@ -198,7 +199,7 @@ def _es_carpeta_real(ruta: pathlib.Path) -> bool:
         info = ruta.lstat()
     except (FileNotFoundError, NotADirectoryError):
         return False
-    return stat.S_ISDIR(info.st_mode) and not getattr(info, "st_reparse_tag", 0)
+    return stat.S_ISDIR(info.st_mode) and not reparse_tag_or_zero(info)
 
 
 def _proveedor(origen: str, mod: str | None, base: pathlib.Path | None) -> ProveedorGrass | None:
