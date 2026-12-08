@@ -1,0 +1,610 @@
+{
+  "caso": "h1-e4",
+  "inicio": "2026-12-07T15:54:41-0300",
+  "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+  "cache_antes": {
+    "builds": {
+      "existe": true,
+      "archivos": 6211,
+      "bytes": 906026930
+    },
+    "mtime": 1796669369.8141806
+  },
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "output_existe": true,
+  "t0_procesos": [
+    {
+      "pid": 15864,
+      "ppid": 17892,
+      "nombre": "powershell.exe",
+      "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+      "start_time": 1796669679.9776733
+    },
+    {
+      "pid": 17216,
+      "ppid": 15864,
+      "nombre": "python.exe",
+      "exe": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe",
+      "cmdline": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+      "start_time": 1796669680.162852
+    },
+    {
+      "pid": 17892,
+      "ppid": 3368,
+      "nombre": "DeepSeek Harness.exe",
+      "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+      "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+      "start_time": 1796669679.8768404
+    },
+    {
+      "pid": 18504,
+      "ppid": 17216,
+      "nombre": "python.exe",
+      "exe": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+      "cmdline": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+      "start_time": 1796669680.168759
+    },
+    {
+      "pid": 18600,
+      "ppid": 3368,
+      "nombre": "DeepSeek Harness.exe",
+      "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+      "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $repo='E:\\Skyclaw_Main_Sync'; $base='d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0'\n$prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'\ngit -C $repo worktree add -b docs/synthesis-rig-huecos-20261207 $prod $base 2>&1 | Select-Object -Last 2\ngit -C $repo worktree add -b rig/synthesis-huecos-candidate-20261207 $cand $base 2>&1 | Select-Object -Last 2\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport pathlib\np=pathlib.Path(r'$cand\\sky_claw\\local\\mo2\\brokered_synthesis.py')\nt=p.read_text(encoding='utf-8')\nassert t.count('_CONTENCION_SYNTHESIS_VERIFICADA = False')==1\np.write_text(t.replace('_CONTENCION_SYNTHESIS_VERIFICADA = False','_CONTENCION_SYNTHESIS_VERIFICADA = True'),encoding='utf-8')\nprint('candidate edited')\n\"@\ngit -C $cand diff --unified=0 -- sky_claw/local/mo2/brokered_synthesis.py\nWrite-Host \"PROD=$(git -C $prod rev-parse HEAD) CAND=$(git -C $cand rev-parse HEAD)\"",
+      "start_time": 1796668206.1722822
+    },
+    {
+      "pid": 20288,
+      "ppid": 20216,
+      "nombre": "ModOrganizer.exe",
+      "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+      "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+      "start_time": 1796669222.1801555
+    }
+  ],
+  "cache_borrada_para_restore": {
+    "builds": {
+      "existe": true,
+      "archivos": 6211,
+      "bytes": 906026930
+    },
+    "mtime": 1796669369.8141806
+  },
+  "cache_despues_borrado": {
+    "builds": {
+      "existe": true,
+      "archivos": 0,
+      "bytes": 0
+    },
+    "mtime": 1796669686.4816499
+  },
+  "inicio_job": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261207-185449-78e183",
+    "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+  },
+  "trigger": {
+    "tipo": "restore",
+    "visto": true,
+    "elapsed_s": 0.95
+  },
+  "cancelacion": {
+    "via": "GestorDeTrabajosDeSynthesis.cerrar()",
+    "ts": "2026-12-07T15:54:50-0300",
+    "duracion_s": 0.071
+  },
+  "snapshots": [
+    {
+      "etiqueta": "+0s",
+      "ts": 0.31,
+      "procesos": [
+        {
+          "pid": 15864,
+          "ppid": 17892,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.9776733
+        },
+        {
+          "pid": 17216,
+          "ppid": 15864,
+          "nombre": "python.exe",
+          "exe": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe",
+          "cmdline": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.162852
+        },
+        {
+          "pid": 17536,
+          "ppid": 17968,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+          "start_time": 1796669682.6355999
+        },
+        {
+          "pid": 17892,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.8768404
+        },
+        {
+          "pid": 17968,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+          "start_time": 1796669682.523891
+        },
+        {
+          "pid": 18504,
+          "ppid": 17216,
+          "nombre": "python.exe",
+          "exe": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+          "cmdline": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.168759
+        },
+        {
+          "pid": 18600,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $repo='E:\\Skyclaw_Main_Sync'; $base='d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0'\n$prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'\ngit -C $repo worktree add -b docs/synthesis-rig-huecos-20261207 $prod $base 2>&1 | Select-Object -Last 2\ngit -C $repo worktree add -b rig/synthesis-huecos-candidate-20261207 $cand $base 2>&1 | Select-Object -Last 2\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport pathlib\np=pathlib.Path(r'$cand\\sky_claw\\local\\mo2\\brokered_synthesis.py')\nt=p.read_text(encoding='utf-8')\nassert t.count('_CONTENCION_SYNTHESIS_VERIFICADA = False')==1\np.write_text(t.replace('_CONTENCION_SYNTHESIS_VERIFICADA = False','_CONTENCION_SYNTHESIS_VERIFICADA = True'),encoding='utf-8')\nprint('candidate edited')\n\"@\ngit -C $cand diff --unified=0 -- sky_claw/local/mo2/brokered_synthesis.py\nWrite-Host \"PROD=$(git -C $prod rev-parse HEAD) CAND=$(git -C $cand rev-parse HEAD)\"",
+          "start_time": 1796668206.1722822
+        },
+        {
+          "pid": 20288,
+          "ppid": 20216,
+          "nombre": "ModOrganizer.exe",
+          "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "start_time": 1796669222.1801555
+        }
+      ]
+    },
+    {
+      "etiqueta": "+2s",
+      "ts": 2.294,
+      "procesos": [
+        {
+          "pid": 15864,
+          "ppid": 17892,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.9776733
+        },
+        {
+          "pid": 17216,
+          "ppid": 15864,
+          "nombre": "python.exe",
+          "exe": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe",
+          "cmdline": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.162852
+        },
+        {
+          "pid": 17536,
+          "ppid": 17968,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+          "start_time": 1796669682.6355999
+        },
+        {
+          "pid": 17892,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.8768404
+        },
+        {
+          "pid": 17968,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+          "start_time": 1796669682.523891
+        },
+        {
+          "pid": 18504,
+          "ppid": 17216,
+          "nombre": "python.exe",
+          "exe": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+          "cmdline": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.168759
+        },
+        {
+          "pid": 18600,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $repo='E:\\Skyclaw_Main_Sync'; $base='d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0'\n$prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'\ngit -C $repo worktree add -b docs/synthesis-rig-huecos-20261207 $prod $base 2>&1 | Select-Object -Last 2\ngit -C $repo worktree add -b rig/synthesis-huecos-candidate-20261207 $cand $base 2>&1 | Select-Object -Last 2\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport pathlib\np=pathlib.Path(r'$cand\\sky_claw\\local\\mo2\\brokered_synthesis.py')\nt=p.read_text(encoding='utf-8')\nassert t.count('_CONTENCION_SYNTHESIS_VERIFICADA = False')==1\np.write_text(t.replace('_CONTENCION_SYNTHESIS_VERIFICADA = False','_CONTENCION_SYNTHESIS_VERIFICADA = True'),encoding='utf-8')\nprint('candidate edited')\n\"@\ngit -C $cand diff --unified=0 -- sky_claw/local/mo2/brokered_synthesis.py\nWrite-Host \"PROD=$(git -C $prod rev-parse HEAD) CAND=$(git -C $cand rev-parse HEAD)\"",
+          "start_time": 1796668206.1722822
+        },
+        {
+          "pid": 20288,
+          "ppid": 20216,
+          "nombre": "ModOrganizer.exe",
+          "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "start_time": 1796669222.1801555
+        }
+      ]
+    },
+    {
+      "etiqueta": "+10s",
+      "ts": 10.322,
+      "procesos": [
+        {
+          "pid": 15864,
+          "ppid": 17892,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.9776733
+        },
+        {
+          "pid": 17216,
+          "ppid": 15864,
+          "nombre": "python.exe",
+          "exe": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe",
+          "cmdline": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.162852
+        },
+        {
+          "pid": 17536,
+          "ppid": 17968,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+          "start_time": 1796669682.6355999
+        },
+        {
+          "pid": 17892,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.8768404
+        },
+        {
+          "pid": 17968,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+          "start_time": 1796669682.523891
+        },
+        {
+          "pid": 18504,
+          "ppid": 17216,
+          "nombre": "python.exe",
+          "exe": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+          "cmdline": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.168759
+        },
+        {
+          "pid": 18600,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $repo='E:\\Skyclaw_Main_Sync'; $base='d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0'\n$prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'\ngit -C $repo worktree add -b docs/synthesis-rig-huecos-20261207 $prod $base 2>&1 | Select-Object -Last 2\ngit -C $repo worktree add -b rig/synthesis-huecos-candidate-20261207 $cand $base 2>&1 | Select-Object -Last 2\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport pathlib\np=pathlib.Path(r'$cand\\sky_claw\\local\\mo2\\brokered_synthesis.py')\nt=p.read_text(encoding='utf-8')\nassert t.count('_CONTENCION_SYNTHESIS_VERIFICADA = False')==1\np.write_text(t.replace('_CONTENCION_SYNTHESIS_VERIFICADA = False','_CONTENCION_SYNTHESIS_VERIFICADA = True'),encoding='utf-8')\nprint('candidate edited')\n\"@\ngit -C $cand diff --unified=0 -- sky_claw/local/mo2/brokered_synthesis.py\nWrite-Host \"PROD=$(git -C $prod rev-parse HEAD) CAND=$(git -C $cand rev-parse HEAD)\"",
+          "start_time": 1796668206.1722822
+        },
+        {
+          "pid": 20288,
+          "ppid": 20216,
+          "nombre": "ModOrganizer.exe",
+          "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "start_time": 1796669222.1801555
+        }
+      ]
+    },
+    {
+      "etiqueta": "+30s",
+      "ts": 30.255,
+      "procesos": [
+        {
+          "pid": 2932,
+          "ppid": 17056,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 25; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; Get-ChildItem 'E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases' | Select-Object Name,Length,LastWriteTime",
+          "start_time": 1796669716.3747544
+        },
+        {
+          "pid": 15864,
+          "ppid": 17892,
+          "nombre": "powershell.exe",
+          "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.9776733
+        },
+        {
+          "pid": 17056,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 25; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; Get-ChildItem 'E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases' | Select-Object Name,Length,LastWriteTime",
+          "start_time": 1796669716.278125
+        },
+        {
+          "pid": 17216,
+          "ppid": 15864,
+          "nombre": "python.exe",
+          "exe": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe",
+          "cmdline": "E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.162852
+        },
+        {
+          "pid": 17892,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'; $pkg=\"$prod\\docs\\validation\\2026-12-07_synthesis_rig_huecos\"; $RIG='G:\\SkyClaw_R0_Rig_G\\synthesis_20261205'\nRemove-Item Env:PYTHONUTF8,Env:PYTHONIOENCODING -ErrorAction SilentlyContinue\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' \"$pkg\\driver\\huecos_driver.py\" h1-e4 --worktree $cand *> \"$RIG\\work\\huecos\\h1-e4-console.log\"\nWrite-Host \"RC=$LASTEXITCODE\"",
+          "start_time": 1796669679.8768404
+        },
+        {
+          "pid": 18504,
+          "ppid": 17216,
+          "nombre": "python.exe",
+          "exe": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
+          "cmdline": "C:\\Users\\<usuario>\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\driver\\huecos_driver.py h1-e4 --worktree E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+          "start_time": 1796669680.168759
+        },
+        {
+          "pid": 18600,
+          "ppid": 3368,
+          "nombre": "DeepSeek Harness.exe",
+          "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+          "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); $repo='E:\\Skyclaw_Main_Sync'; $base='d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0'\n$prod='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207'; $cand='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207'\ngit -C $repo worktree add -b docs/synthesis-rig-huecos-20261207 $prod $base 2>&1 | Select-Object -Last 2\ngit -C $repo worktree add -b rig/synthesis-huecos-candidate-20261207 $cand $base 2>&1 | Select-Object -Last 2\n& 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport pathlib\np=pathlib.Path(r'$cand\\sky_claw\\local\\mo2\\brokered_synthesis.py')\nt=p.read_text(encoding='utf-8')\nassert t.count('_CONTENCION_SYNTHESIS_VERIFICADA = False')==1\np.write_text(t.replace('_CONTENCION_SYNTHESIS_VERIFICADA = False','_CONTENCION_SYNTHESIS_VERIFICADA = True'),encoding='utf-8')\nprint('candidate edited')\n\"@\ngit -C $cand diff --unified=0 -- sky_claw/local/mo2/brokered_synthesis.py\nWrite-Host \"PROD=$(git -C $prod rev-parse HEAD) CAND=$(git -C $cand rev-parse HEAD)\"",
+          "start_time": 1796668206.1722822
+        },
+        {
+          "pid": 20288,
+          "ppid": 20216,
+          "nombre": "ModOrganizer.exe",
+          "exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\ModOrganizer.exe",
+          "start_time": 1796669222.1801555
+        }
+      ]
+    }
+  ],
+  "estado_job": {
+    "id": "synthesis-20261207-185449-78e183",
+    "tipo": "corrida",
+    "estado": "cancelado",
+    "resultado": null,
+    "status": {
+      "success": true,
+      "message": "",
+      "trabajo": {
+        "trabajo_id": "synthesis-20261207-185449-78e183",
+        "tipo": "corrida",
+        "estado": "cancelado",
+        "parametros": {
+          "create_snapshot": true
+        },
+        "iniciado_en": 1796669689.1617951,
+        "duracion_segundos": 1.0
+      }
+    }
+  },
+  "post_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "overwrite": {},
+  "journal": [
+    {
+      "tx": 11,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-06 20:09:40",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 18:33:45",
+      "owner_pid": 23668,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 12,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-06 20:15:32",
+      "committed_at": "2026-12-06 20:15:46",
+      "rolled_back_at": null,
+      "owner_pid": 22376,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 13,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-06 20:17:46",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 18:33:45",
+      "owner_pid": 20296,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 14,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-06 20:18:58",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 18:33:45",
+      "owner_pid": 9020,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 15,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-06 20:21:22",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 18:33:45",
+      "owner_pid": 23516,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 16,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 18:39:11",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 12764,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 17,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 18:49:29",
+      "committed_at": "2026-12-07 18:50:00",
+      "rolled_back_at": null,
+      "owner_pid": 3088,
+      "entries": 2,
+      "completed": 2,
+      "rolled_back": 0
+    },
+    {
+      "tx": 18,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 18:51:26",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 19676,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 19,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 18:52:32",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 17836,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    },
+    {
+      "tx": 20,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 18:53:35",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 15080,
+      "entries": 1,
+      "completed": 1,
+      "rolled_back": 0
+    }
+  ],
+  "nuevos_despues_de_cerrar": [
+    {
+      "etiqueta": "+0s",
+      "pid": 17536,
+      "ppid": 17968,
+      "nombre": "powershell.exe",
+      "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+      "start_time": 1796669682.6355999
+    },
+    {
+      "etiqueta": "+0s",
+      "pid": 17968,
+      "ppid": 3368,
+      "nombre": "DeepSeek Harness.exe",
+      "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+      "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+      "start_time": 1796669682.523891
+    },
+    {
+      "etiqueta": "+2s",
+      "pid": 17536,
+      "ppid": 17968,
+      "nombre": "powershell.exe",
+      "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+      "start_time": 1796669682.6355999
+    },
+    {
+      "etiqueta": "+2s",
+      "pid": 17968,
+      "ppid": 3368,
+      "nombre": "DeepSeek Harness.exe",
+      "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+      "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+      "start_time": 1796669682.523891
+    },
+    {
+      "etiqueta": "+10s",
+      "pid": 17536,
+      "ppid": 17968,
+      "nombre": "powershell.exe",
+      "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+      "start_time": 1796669682.6355999
+    },
+    {
+      "etiqueta": "+10s",
+      "pid": 17968,
+      "ppid": 3368,
+      "nombre": "DeepSeek Harness.exe",
+      "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+      "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 30; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; if(Test-Path $p){ & 'E:\\Skyclaw_Main_Sync\\.venv\\Scripts\\python.exe' -c @\"\nimport json\nd=json.load(open(r'$p',encoding='utf-8')); print('trigger',d.get('trigger'),'state',d.get('estado_job',{}).get('estado'),'cancel',d.get('cancelacion'))\nprint('pre',d.get('pre_output'),'post',d.get('post_output'),'over',d.get('overwrite'),'win32',d.get('winerror32'))\n\"@ }",
+      "start_time": 1796669682.523891
+    },
+    {
+      "etiqueta": "+30s",
+      "pid": 2932,
+      "ppid": 17056,
+      "nombre": "powershell.exe",
+      "exe": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "cmdline": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 25; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; Get-ChildItem 'E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases' | Select-Object Name,Length,LastWriteTime",
+      "start_time": 1796669716.3747544
+    },
+    {
+      "etiqueta": "+30s",
+      "pid": 17056,
+      "ppid": 3368,
+      "nombre": "DeepSeek Harness.exe",
+      "exe": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe",
+      "cmdline": "G:\\IA\\Deep Seek\\DeepSeek Harness.exe G:\\IA\\Deep Seek\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-subprocess-local\\lib\\runner.js -- C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile -NonInteractive -Command [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); Start-Sleep -Seconds 25; $p='E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases\\h1-e4.json'; Test-Path $p; Get-ChildItem 'E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207\\docs\\validation\\2026-12-07_synthesis_rig_huecos\\cases' | Select-Object Name,Length,LastWriteTime",
+      "start_time": 1796669716.278125
+    }
+  ],
+  "winerror32": false,
+  "hitl_auto": [
+    {
+      "category": "download",
+      "reason": "Descargar los paquetes NuGet del patcher TofuPatcher?"
+    }
+  ],
+  "fin": "2026-12-07T15:55:20-0300"
+}

@@ -1,0 +1,14 @@
+{
+  "caso": "h3-setup",
+  "ts": "2026-12-07T16:21:28-0300",
+  "root_antes": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "rollbacks_antes": {},
+  "comandos": [],
+  "root_despues": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "sha256_esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+  "nota": "La raíz ya tenía Synthesis.esp fe9b… antes del setup; no se restauró a mano. Sólo se archivaron rollbacks viejos."
+}

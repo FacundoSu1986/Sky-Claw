@@ -186,6 +186,8 @@ TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     # dispatcher de la GUI) y su estado.
     "run_synthesis",
     "run_xedit_script",
+    # PR 4a (BodySlide D-I): guardar el preset que el operador eligió para un grupo, con su aprobación.
+    "save_bodyslide_preset",
     "search_mod",
     "search_nexus",
     "setup_tools",
@@ -593,9 +595,14 @@ async def test_run_bodyslide_tool_forwards_group_and_output(tmp_path: pathlib.Pa
     transaction.lease_lost = False
     transaction.__aenter__ = AsyncMock(return_value=transaction)
     transaction.__aexit__ = AsyncMock(return_value=None)
-    with patch(
-        "sky_claw.app.db.locks.SnapshotTransactionLock",
-        return_value=transaction,
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
+    # mecánica del trabajo en segundo plano, no la elección.
+    with (
+        patch(
+            "sky_claw.app.db.locks.SnapshotTransactionLock",
+            return_value=transaction,
+        ),
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
     ):
         result = await _resultado_del_trabajo(
             gestor, await reg.tools["run_bodyslide"].fn(group="3BA", output_path="out")
@@ -633,9 +640,14 @@ async def test_run_bodyslide_execute_despacha_preset_y_morphs(tmp_path: pathlib.
     transaction.lease_lost = False
     transaction.__aenter__ = AsyncMock(return_value=transaction)
     transaction.__aexit__ = AsyncMock(return_value=None)
-    with patch(
-        "sky_claw.app.db.locks.SnapshotTransactionLock",
-        return_value=transaction,
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
+    # mecánica del trabajo en segundo plano, no la elección.
+    with (
+        patch(
+            "sky_claw.app.db.locks.SnapshotTransactionLock",
+            return_value=transaction,
+        ),
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
     ):
         result = await _resultado_del_trabajo(
             gestor,

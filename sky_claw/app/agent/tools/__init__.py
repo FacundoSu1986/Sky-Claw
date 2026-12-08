@@ -14,19 +14,23 @@ TASK-011 Single Source of Truth:
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import pathlib
+from collections.abc import Callable
 from typing import Any
 
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
+from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
+from sky_claw.local.tools.bodyslide_presets import leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
 
-from .bodyslide_tools import bodyslide_status, iniciar_run_bodyslide
+from .bodyslide_tools import bodyslide_status, guardar_preset_bodyslide, iniciar_run_bodyslide
 from .db_tools import install_mod, search_mod
 from .descriptor import ToolDescriptor
 from .external_tools import setup_tools
@@ -38,6 +42,7 @@ from .schemas import (
     AnalyzeConflictsParams,
     AuditarPluginNativoParams,
     BodySlideBatchParams,
+    BodySlidePresetParams,
     DiagnosticarParallaxParams,
     DownloadModParams,
     EvaluarElegibilidadParallaxParams,
@@ -67,6 +72,7 @@ from .system_tools import (
     launch_game,
     preview_mod_installer,
     resolve_fomod,
+    respuesta_sin_construir_bodyslide,
     run_bodyslide_batch,
     run_loot_sort,
     run_pandora,
@@ -395,6 +401,69 @@ class AsyncToolRegistry:
             return None
         return BodySlideRunner(BodySlideConfig(bodyslide_exe=exe, game_path=self._runner_game_path()))
 
+    def _lector_de_presets_bodyslide(self) -> Callable[[], dict[str, str]] | None:
+        """Lector de los presets que eligió el operador (BodySlide PR 4a, D-H/D-I).
+
+        Lee el ``config_path`` del registry en cada llamada, no el ``local_cfg`` vivo: la GUI pudo
+        guardar otro grupo después de que este objeto se construyó. Sin ruta no hay lector y el
+        servicio, con la barrera alta, falla cerrado.
+        """
+        if self._config_path is None:
+            return None
+        return functools.partial(leer_presets, self._config_path)
+
+    @property
+    def bodyslide_cableado(self) -> CableadoDeBodySlide:
+        """Los resolvedores de BodySlide de este registry, para el agente y para la GUI (PR 4b2a, D-L).
+
+        ``AppContext`` le pasa ESTE objeto al supervisor de la GUI: las dos superficies resuelven el
+        ejecutable, el destino y los presets guardados en el mismo lugar. ``run_bodyslide`` también lo
+        usa, así el agente consume lo mismo que publica.
+        """
+        return CableadoDeBodySlide(
+            runner=self._resolve_bodyslide_runner,
+            destino=self._resolve_bodyslide_destino,
+            presets=self._lector_de_presets_bodyslide(),
+            config_path=self._config_path,
+        )
+
+    async def _iniciar_run_bodyslide(
+        self, *, group: str, output_path: str, preset: str | None, build_morphs: bool
+    ) -> str:
+        """``run_bodyslide`` sobre el cableado que este registry publica (el mismo que recibe la GUI).
+
+        Igual que la GUI (decisión del propietario): sin preset no se lanza nada y se devuelve la elección
+        para preguntarle al operador; con la barrera baja, un preset explícito no construye (se guarda con
+        ``save_bodyslide_preset``). Sin runner configurado responde ``not configured`` antes de preguntar.
+        """
+        cableado = self.bodyslide_cableado
+        runner = cableado.runner()
+        if runner is not None:
+            sin_construir = await respuesta_sin_construir_bodyslide(
+                runner,
+                group,
+                preset,
+                lock_manager=self._lock_manager,
+                snapshot_manager=self._snapshot_manager,
+                destino=cableado.destino,
+                presets=cableado.presets,
+            )
+            if sin_construir is not None:
+                return sin_construir
+        return await iniciar_run_bodyslide(
+            self._bodyslide_jobs,
+            runner,
+            group=group,
+            output_path=output_path,
+            preset=preset,
+            build_morphs=build_morphs,
+            lock_manager=self._lock_manager,
+            snapshot_manager=self._snapshot_manager,
+            destino=cableado.destino,
+            # PR 4a (D-I): el servicio resuelve el preset con lo que eligió el operador.
+            presets=cableado.presets,
+        )
+
     def _resolve_bodyslide_destino(self) -> Any:
         """``DestinoDePublicacion`` de la instancia MO2 de este registry (BodySlide 2d-2c-2c).
 
@@ -664,23 +733,32 @@ class AsyncToolRegistry:
             description=(
                 "Execute BodySlide in batch mode for a preset group as a background job and return "
                 "immediately with a job id; the operator is notified on their channel when it finishes. "
-                "Check the state and the result with bodyslide_status."
+                "Check the state and the result with bodyslide_status. The preset is the operator's choice: "
+                "call it without a preset to get the verified presets and ask the operator, never pick one."
             ),
             params_model=BodySlideBatchParams,
             # Codex #213 P1: serialize on the shared bodyslide-meshes lock (like
             # run_loot_sort / run_pandora) so the agent path participates in the
             # cross-process lock instead of building meshes unsynchronized.
             # PR 2c-2a: la corrida vive en el gestor, fuera del round del router.
-            fn=lambda group="CBBE", output_path="meshes", preset=None, build_morphs=True: iniciar_run_bodyslide(
-                self._bodyslide_jobs,
-                self._resolve_bodyslide_runner(),
-                group=group,
-                output_path=output_path,
-                preset=preset,
-                build_morphs=build_morphs,
-                lock_manager=self._lock_manager,
-                snapshot_manager=self._snapshot_manager,
-                destino=self._resolve_bodyslide_destino,
+            fn=lambda group="CBBE", output_path="meshes", preset=None, build_morphs=True: self._iniciar_run_bodyslide(
+                group=group, output_path=output_path, preset=preset, build_morphs=build_morphs
+            ),
+        )
+        # PR 4a (D-I): la elección del preset es del operador. Esta tool la guarda solo con su
+        # aprobación explícita del par exacto (los argumentos del LLM no cuentan como confirmación),
+        # por la misma función de guardado que usará la GUI de PR 4b.
+        self._tools["save_bodyslide_preset"] = ToolDescriptor(
+            name="save_bodyslide_preset",
+            description=(
+                "Save the BodySlide preset the operator chose for a preset group. run_bodyslide builds the "
+                "group with it once BodySlide containment is enabled; until then the saved choice is not "
+                "applied. Use only the group and preset the operator named; Sky-Claw asks the operator to "
+                "approve the exact pair before writing anything."
+            ),
+            params_model=BodySlidePresetParams,
+            fn=lambda group, preset: guardar_preset_bodyslide(
+                self._hitl, self._config_path, group=group, preset=preset
             ),
         )
         # Review Codex #1024: el aviso de fin viaja por notify_operator, que sin Telegram no entrega
@@ -876,6 +954,7 @@ __all__ = [
     "AsyncToolRegistry",
     "AuditarPluginNativoParams",
     "BodySlideBatchParams",
+    "BodySlidePresetParams",
     "DiagnosticarParallaxParams",
     "DownloadModParams",
     "EvaluarElegibilidadParallaxParams",

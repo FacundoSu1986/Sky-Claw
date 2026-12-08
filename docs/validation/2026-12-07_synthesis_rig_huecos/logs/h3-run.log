@@ -1,0 +1,21 @@
+2026-12-07 16:09:26,747 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:09:32,631 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:10:44,411 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:10:49,361 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:12:03,434 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:12:11,050 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:12:56,330 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:13:04,469 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:13:45,317 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:13:50,921 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:14:40,736 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:14:48,416 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:15:38,890 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:15:44,712 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:15:45,508 INFO    huecos: H3 move-aside detectado: Sky-Claw Synthesis Output.rollback-1796670945504023900; taskkill /F /T /PID 12264
+2026-12-07 16:21:48,129 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:21:56,426 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:22:31,351 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:23:14,830 INFO    huecos: INICIO caso=h3 worktree=E:\Skyclaw_Main_Sync\.worktrees\rig-synthesis-huecos-candidate-20261207 base_sha=1
+2026-12-07 16:23:18,045 INFO    huecos: H3 lanzado; esperando move-aside para taskkill externo
+2026-12-07 16:23:18,748 INFO    huecos: H3 move-aside detectado: Sky-Claw Synthesis Output.rollback-1796671398738430200; taskkill /F /T /PID 14904

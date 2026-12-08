@@ -1,0 +1,53 @@
+﻿{
+  "fecha": "2026-12-07",
+  "base_sha": "d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0",
+  "productivo": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_huecos_productivo.exe",
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207",
+    "sha256": "f4191fbb702d519c2b6cae48e6472019232b703595db98d193572e657d1b8aad",
+    "bytes": 56324156,
+    "build": "uv run --with pyinstaller pyinstaller sky_claw.spec --clean --noconfirm",
+    "smoke": "PASS (scripts/smoke_frozen_executable.py)"
+  },
+  "candidato": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_huecos_candidato.exe",
+    "worktree": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207",
+    "rama_local": "rig/synthesis-huecos-candidate-20261207",
+    "sha256": "ec135e273dbf5666fa6b82481ead13aa82f537b091074ad05e7abecf6bcf066d",
+    "bytes": 56324456,
+    "build": "uv run --with pyinstaller pyinstaller sky_claw.spec --clean --noconfirm",
+    "smoke": "PASS (scripts/smoke_frozen_executable.py)",
+    "diff_exacto": "diff --git a/sky_claw/local/mo2/brokered_synthesis.py b/sky_claw/local/mo2/brokered_synthesis.py\nindex 79bdf3c7..75731494 100644\n--- a/sky_claw/local/mo2/brokered_synthesis.py\n+++ b/sky_claw/local/mo2/brokered_synthesis.py\n@@ -48 +48 @@ _BACKENDS_VALIDOS: frozenset[str] = frozenset({SYNTHESIS_BACKEND_STANDALONE, SYNTHESIS_BACKEND_BROKERED})\n-_CONTENCION_SYNTHESIS_VERIFICADA = False\n+_CONTENCION_SYNTHESIS_VERIFICADA = True\n",
+    "commit": null,
+    "push": false
+  },
+  "worker": {
+    "binario": "SkyClawApp_huecos_candidato.exe",
+    "sha256": "ec135e273dbf5666fa6b82481ead13aa82f537b091074ad05e7abecf6bcf066d",
+    "lanzador": "MO2/USVFS bridge",
+    "job_ejemplo": "Local\\SkyClawVfs-518ef7562986f1559493b0046ad0d55b"
+  },
+  "synthesis_cli": {
+    "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6",
+    "bytes": 162816
+  },
+  "bridge_bundle": {
+    "digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb"
+  },
+  "salida": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275",
+    "bytes": 528120
+  },
+  "driver": {
+    "archivo": "driver/huecos_driver.py",
+    "sha256": "f35338bfd72262c254daea27b90fd233b92c7566d685b07b5a6c36a1675ed1f1",
+    "bytes": 37239,
+    "h3_kill": "driver/h3_kill.py",
+    "h3_kill_sha256": "a5e12ea2bf3ade43ee8dec66bea6b17412840142d212e83aa9c23f8621e0e501"
+  },
+  "borrado_al_cierre": {
+    "candidato_exe": true,
+    "candidato_worktree": true
+  }
+}
+

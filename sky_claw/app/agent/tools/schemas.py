@@ -425,10 +425,12 @@ class BodySlideBatchParams(pydantic.BaseModel):
     preset: str | None = pydantic.Field(
         default=None,
         description=(
-            "BodySlide preset to build with (forwarded as -p). Omitted from the command when null, "
-            "which keeps BodySlide's documented default ('last used preset'). Use 'Zeroed Sliders' "
-            "when the meshes will be morphed at runtime by OBody NG / AutoBody, so a static "
-            "deformation is not baked in on top of the dynamic one."
+            "BodySlide preset to build with (forwarded as -p). The body style is the operator's choice: "
+            "never pick one yourself. If you omit it, nothing runs and the result lists the group's verified "
+            "presets, the saved one and a suggestion: show them and ask the operator which one to use. "
+            "Building with a chosen preset only works once BodySlide containment is enabled "
+            "(construccion_habilitada); until then a preset given here does not build, so save the "
+            "operator's answer with save_bodyslide_preset instead. A preset given here must be the saved one."
         ),
     )
     build_morphs: bool = pydantic.Field(
@@ -503,6 +505,25 @@ class BodySlideBatchParams(pydantic.BaseModel):
         return validar_nombre_de_grupo(v)
 
 
+class BodySlidePresetParams(pydantic.BaseModel):
+    """Parameters for the ``save_bodyslide_preset`` tool (BodySlide PR 4a, D-I)."""
+
+    model_config = pydantic.ConfigDict(strict=True)
+
+    group: str = pydantic.Field(
+        min_length=1,
+        max_length=128,
+        pattern=_SAFE_NAME_PATTERN,
+        description="BodySlide preset group the operator chose a preset for.",
+    )
+    preset: str = pydantic.Field(
+        min_length=1,
+        max_length=128,
+        pattern=_SAFE_NAME_PATTERN,
+        description="Exact name of the preset the operator chose for that group.",
+    )
+
+
 class RunSynthesisParams(pydantic.BaseModel):
     """Parámetros del tool LLM ``run_synthesis`` (PR-4b1, ADR 0019 §2.6).
 
@@ -552,6 +573,7 @@ __all__ = [
     "AnalyzeConflictsParams",
     "AuditarPluginNativoParams",
     "BodySlideBatchParams",
+    "BodySlidePresetParams",
     "DownloadModParams",
     "GenerateBashedPatchParams",
     "InstallFromArchiveParams",

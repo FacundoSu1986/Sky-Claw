@@ -42,8 +42,8 @@ from sky_claw.local.discovery.scanner import (
 def test_registry_metadata_version_probe_kind() -> None:
     """Verifica que el registry declare los tipos de probe esperados para cada herramienta."""
     # Arrange & Act & Assert
-    # Exactamente 7 herramientas en P3
-    assert len(EXTERNAL_TOOL_REGISTRY) == 7
+    # 7 herramientas en P3; BodySlide se suma en PR 4b2b (sin probe de versión).
+    assert len(EXTERNAL_TOOL_REGISTRY) == 8
 
     # LOOT utiliza probe CLI
     spec_loot = EXTERNAL_TOOL_REGISTRY["loot"]

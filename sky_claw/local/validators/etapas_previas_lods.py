@@ -95,6 +95,30 @@ def _tiene_cgid(carpeta: pathlib.Path) -> bool:
         return False
 
 
+def hay_cache_de_pasto_visible(
+    *,
+    modlist_txt: pathlib.Path | None,
+    mods_dir: pathlib.Path | None,
+    overwrite_dir: pathlib.Path | None,
+) -> bool:
+    """¿Hay al menos un ``*.cgid`` real bajo ``Grass/`` en ``overwrite`` o en un mod habilitado?
+
+    Es la única pregunta «¿hay caché de pasto visible?» del repo: la usan el guard de la
+    etapa 8 y la advertencia de Grass Cache Helper NG de ``setup_tools``, así las dos
+    contestan lo mismo. Fail-closed: un ``modlist.txt`` malformado cuenta como «sin mods
+    habilitados», nunca como «hay caché».
+    """
+    if overwrite_dir is not None and _tiene_cgid(overwrite_dir / "Grass"):
+        return True
+    if modlist_txt is None or mods_dir is None:
+        return False
+    try:
+        habilitados_mods = read_enabled_mods(modlist_txt)
+    except VfsAttestationError:
+        habilitados_mods = ()
+    return any(_tiene_cgid(mods_dir / nombre / "Grass") for nombre in habilitados_mods)
+
+
 def descubrir_plugins_de_synthesis(
     *,
     settings_path: pathlib.Path | None = None,
@@ -282,14 +306,7 @@ def verificar_etapas_previas_de_lods(
                             f"'{g_j}' aparece antes que '{g_i}'"
                         )
 
-    grass = overwrite_dir is not None and _tiene_cgid(overwrite_dir / "Grass")
-    if not grass and modlist_txt is not None and mods_dir is not None:
-        try:
-            habilitados_mods = read_enabled_mods(modlist_txt)
-        except VfsAttestationError:
-            habilitados_mods = ()
-        grass = any(_tiene_cgid(mods_dir / nombre / "Grass") for nombre in habilitados_mods)
-    if not grass:
+    if not hay_cache_de_pasto_visible(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir):
         faltantes.append(
             "etapa 8 (No Grass In Objects): no hay cache de grass (*.cgid) en overwrite/Grass ni en un mod habilitado"
         )

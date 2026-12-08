@@ -483,6 +483,8 @@ class TestDestructiveToolPatterns:
             "generate_grass_cache",
             # ADR 0018: copia archivos al laboratorio del xEdit Bridge.
             "admitir_plugin_nativo",
+            # PR 4b2a: BodySlide reconstruye las mallas del grupo.
+            "run_bodyslide",
         }
         assert expected == DESTRUCTIVE_TOOL_PATTERNS
 

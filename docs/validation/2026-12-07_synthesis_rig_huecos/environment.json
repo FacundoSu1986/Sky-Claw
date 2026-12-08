@@ -1,0 +1,41 @@
+{
+  "fecha": "2026-12-07",
+  "base_sha": "d10a0bb6c778aa4c268236bcf8bb0d5f60666cd0",
+  "base_descripcion": "origin/main al iniciar (posterior a 65ab9c99; incluye #1119/#1120)",
+  "worktrees": {
+    "productivo": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-20261207",
+    "candidato": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-synthesis-huecos-candidate-20261207"
+  },
+  "so": {"nombre": "Windows 10 Pro", "build": "19045", "arquitectura": "x64"},
+  "rig": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205",
+  "home_aislado": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home",
+  "mo2": {"version": "2.5.2", "usvfs": "0.5.6.1", "perfil": "SynthesisRig", "portable": true, "lanzador": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\Abrir_MO2_Rig.bat"},
+  "juego": {"ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game", "version": "1.6.1170.0"},
+  "config": {
+    "ruta": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\config.toml",
+    "synthesis_backend": "brokered",
+    "synthesis_dotnet_path": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+    "synthesis_git_path": "C:\\Program Files\\Git\\cmd\\git.exe",
+    "synthesis_exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe"
+  },
+  "dotnet": {
+    "rig": {"exe": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe", "runtimes": ["3.1.32", "8.0.34", "9.0.23", "10.0.15"]},
+    "global": {"exe": "C:\\Program Files\\dotnet\\dotnet.exe", "sdk": "10.0.404", "tiene_3_1": false}
+  },
+  "synthesis_cli": {"bytes": 162816, "sha256": "c23290158aacfa3f111a31941f99294ea3538cba8c68296785e532b30df07de6"},
+  "preset": {"directorio": "home\\.sky_claw\\state\\synthesis_presets", "archivos": 2, "sha256": "58a9b203d81067a039d310a0edce0082b382922d14c084faea0b8cf90a01c269"},
+  "bridge": {"bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb", "worker_executable": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_huecos_candidato.exe"},
+  "cache": {"builds": "home\\.sky_claw\\state\\synthesis_cache\\builds", "antes_h5": {"archivos": 6211, "bytes": 906026930}, "despues_borrado": {"archivos": 0, "bytes": 0}, "despues_h5": {"archivos": 6211, "bytes": 906026930}},
+  "output": {"mod": "mo2\\mods\\Sky-Claw Synthesis Output", "esp_sha256": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275", "esp_bytes": 528120},
+  "estado_inicial": {
+    "journal_tx_previas": "TX 1-15 de 2026-12-06; H0 arrancó y barrió 7 pending viejas a rolled_back (producto, no edición manual)",
+    "rollbacks_previos": ["Sky-Claw Synthesis Output.rollback-1796587780982468000", "Sky-Claw Synthesis Output.rollback-1796668751248360200"]
+  },
+  "intervenciones_registradas": [
+    "H0: el arranque del producto barrió 7 TX pending viejas a rolled_back (log de H0).",
+    "H5 intento 1: se cortó el driver porque MO2 estaba abierta antes del descriptor; no produjo evidencia de caso.",
+    "H5 intento 2: falló por lock Synthesis.esp aún vivo; el intento 3 esperó el TTL y pasó.",
+    "H3: se liberó el lock Synthesis.esp con DistributedLockManager.force_release() porque el TTL había vencido y el servicio seguía en lock contention; quedó registrado en logs/h3-run.log y en el informe.",
+    "No se restauró a mano Sky-Claw Synthesis Output en ningún caso."
+  ]
+}

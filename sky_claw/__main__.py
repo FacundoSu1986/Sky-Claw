@@ -621,8 +621,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--staging-dir",
         type=pathlib.Path,
-        default=pathlib.Path(str(SystemPaths.get_base_drive() / "MO2Portable/downloads")),
-        help="MO2 staging directory for mod downloads",
+        # Sin valor: la carpeta de descargas que declara la instancia MO2 (download_directory o <base>/downloads).
+        # El default fijo en la unidad del sistema quedaba fuera de la instancia y del sandbox (rig 2026-12-07, F5).
+        default=None,
+        help="Directory for mod downloads. If omitted, the MO2 instance's download directory is used.",
     )
     parser.add_argument(
         "--xedit-exe",
@@ -775,6 +777,7 @@ async def _run_vfs_health(args: argparse.Namespace) -> None:
     broker = VfsExecutionBroker(
         instance_id=instance_id,
         state_dir=Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id,
+        mo2_root=resolved_install,
     )
     await broker.start()
     try:

@@ -1,0 +1,139 @@
+{
+  "h1": {
+    "h1-e4b-3.json": {
+      "estado": "cancelado",
+      "pre_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "post_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "overwrite": {},
+      "winerror32": false,
+      "fase2": true,
+      "trigger": null,
+      "nuevos_10": [
+        "powershell.exe",
+        "DeepSeek Harness.exe"
+      ],
+      "nuevos_30": [
+        "DeepSeek Harness.exe",
+        "powershell.exe"
+      ]
+    },
+    "h1-e4b-5.json": {
+      "estado": "cancelado",
+      "pre_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "post_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "overwrite": {},
+      "winerror32": false,
+      "fase2": true,
+      "trigger": null,
+      "nuevos_10": [
+        "DeepSeek Harness.exe",
+        "powershell.exe"
+      ],
+      "nuevos_30": [
+        "powershell.exe",
+        "DeepSeek Harness.exe"
+      ]
+    },
+    "h1-e4b-8.json": {
+      "estado": "cancelado",
+      "pre_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "post_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "overwrite": {},
+      "winerror32": false,
+      "fase2": true,
+      "trigger": null,
+      "nuevos_10": [
+        "DeepSeek Harness.exe",
+        "powershell.exe"
+      ],
+      "nuevos_30": [
+        "powershell.exe",
+        "DeepSeek Harness.exe"
+      ]
+    },
+    "h1-e4.json": {
+      "estado": "cancelado",
+      "pre_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "post_output": {
+        "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+      },
+      "overwrite": {},
+      "winerror32": false,
+      "fase2": null,
+      "trigger": {
+        "tipo": "restore",
+        "visto": true,
+        "elapsed_s": 0.95
+      },
+      "nuevos_10": [
+        "powershell.exe",
+        "DeepSeek Harness.exe"
+      ],
+      "nuevos_30": [
+        "powershell.exe",
+        "DeepSeek Harness.exe"
+      ]
+    }
+  },
+  "h2": {
+    "h2-run1.json": {
+      "pass": false,
+      "estado": "exitoso",
+      "tree": 13,
+      "tree_identificados": 13,
+      "job": 14,
+      "job_identificados": 13,
+      "unidentified": [
+        {
+          "pid": 19232,
+          "error": "no disponible al primer avistamiento"
+        }
+      ],
+      "outside_persistente": [],
+      "outside_transitorio": []
+    },
+    "h2-run2.json": {
+      "pass": false,
+      "estado": "exitoso",
+      "tree": 12,
+      "tree_identificados": 12,
+      "job": 14,
+      "job_identificados": 13,
+      "unidentified": [
+        {
+          "pid": 18664,
+          "error": "no disponible al primer avistamiento"
+        }
+      ],
+      "outside_persistente": [],
+      "outside_transitorio": [
+        7704
+      ]
+    },
+    "h2-run3.json": {
+      "pass": true,
+      "estado": "exitoso",
+      "tree": 14,
+      "tree_identificados": 14,
+      "job": 14,
+      "job_identificados": 14,
+      "unidentified": [],
+      "outside_persistente": [],
+      "outside_transitorio": []
+    }
+  }
+}

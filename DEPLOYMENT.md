@@ -59,6 +59,29 @@ el executable del worker, su prefijo y la ruta del descriptor efimero bajo
 `~\.sky_claw\vfs_bridge\<instance-id>`. Reinicia MO2 para que cargue un plugin
 nuevo. Si el executable de Sky-Claw cambia de ubicacion, reinstala el bridge.
 
+**Instalá y corré Sky-Claw con el mismo perfil de usuario.** El `~` de arriba es
+el perfil de Windows (`USERPROFILE`) de quien corre el instalador, y esa ruta
+queda fija en `<MO2>\plugins\skyclaw_bridge\bridge_config.json`. El broker
+publica el descriptor bajo el perfil de quien corre Sky-Claw. Si el bridge se
+instaló con otra cuenta o con otro `USERPROFILE` (un `runas`, un lanzador que
+cambia el perfil), el plugin nunca encuentra el descriptor. Al arrancar, el
+broker compara las dos rutas. Si difieren, deja las dos en su log y el error de
+espera dice que el bridge «se instaló con otro perfil de usuario
+(USERPROFILE)». Se arregla reinstalando el bridge desde la misma cuenta y el
+mismo `USERPROFILE` con el que corre Sky-Claw, y reabriendo MO2. Si lo que
+cambia es el nombre del descriptor, el error dice en cambio que el bridge «es
+de otra instancia de MO2»: se instaló con otro `--mo2-root`, y se reinstala
+apuntando a esta instancia.
+
+Si la instalación falla, el error dice en qué paso y en qué ruta, con el error
+original de Windows. Los bloqueos transitorios de antivirus o del indexador
+(`WinError 5`/`32`) se reintentan cinco veces antes de fallar. Si el bridge
+anterior no pudo volver a su lugar, el error dice dónde quedó apartado
+(`<MO2>\plugins\.skyclaw_bridge.<id>.backup`): renombralo a `skyclaw_bridge`
+con MO2 cerrado. Si el bridge nuevo quedó instalado pero no se pudo borrar el
+anterior, la instalación termina bien y el log avisa el residuo, que se puede
+borrar a mano con MO2 cerrado.
+
 Al iniciar Sky-Claw, el broker publica una sesion owner-only en loopback. El
 plugin reconecta cuando el descriptor aparece. Cada ejecucion usa un perfil
 explicito y falla cerrada si el bridge no conecta, si el perfil cambia o si no

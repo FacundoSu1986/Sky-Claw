@@ -1206,6 +1206,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_downloads_screen:deny": "danger",
     "_downloads_screen:approve": "gold",
     "_placeholder:b": "gold",
+    "_bodyslide_eleccion_panel:guardar": "ghost",
+    "_bodyslide_eleccion_panel:forjar": "gold",
 }
 
 #: Botones del shell deliberadamente FUERA de C2, decididos por identidad
@@ -1220,6 +1222,7 @@ _EXCEPCIONES_FUERA_DE_C2: dict[str, str] = {
     "_ritual_loot_result_panel:x": "botón icónico × de dismiss del panel de resultado estructurado de LOOT (H-02)",
     "_ritual_preflight_panel:x": "botón icónico × de dismiss del panel de preflight",
     "_parallax_diagnostico_panel:x": "botón icónico × de dismiss del panel de diagnóstico de parallax (NP-A0i)",
+    "_bodyslide_eleccion_panel:x": "botón icónico × de dismiss del panel de elección de BodySlide",
     "_header:gear": "botón icónico de Ajustes 40×40 (gear, sin texto)",
     "_ritual_card:b": "acción de tarjeta de ritual: color/borde dinámicos por estado del tool",
     "_orden_carga:vb": "link subrayado «Ver Todo», sin caja de botón",
