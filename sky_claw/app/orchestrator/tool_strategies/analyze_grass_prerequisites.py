@@ -1,9 +1,10 @@
-"""Strategy read-only de la Fase A del grass cache (PR-5) — SIN gate HITL.
+"""Strategy read-only de la Fase A + preflight del grass cache (PR-5 / PR-C) — SIN gate HITL.
 
 Diagnóstico previo al precache (Stage 8 del SOP): worldspaces con pasto para
-``Only-pregenerate-world-spaces`` + records GRAS con bounds nulos (la causa del
-fallo silencioso de NGIO). No muta nada: patrón ``preview_chain`` (wrapping de
-errores en el registro, sin ``HitlGateMiddleware``).
+``Only-pregenerate-world-spaces``, records GRAS con bounds nulos (la causa del
+fallo silencioso de NGIO) y preflight de entorno/dependencias/Seasons (PR-C).
+No muta nada: patrón ``preview_chain`` (wrapping de errores en el registro,
+sin ``HitlGateMiddleware``).
 """
 
 from __future__ import annotations

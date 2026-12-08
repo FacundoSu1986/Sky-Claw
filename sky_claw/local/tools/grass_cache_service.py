@@ -91,6 +91,11 @@ from sky_claw.local.tools.grass_cache_verdict import (
     VeredictoCache,
     invalidar_certificacion,
 )
+from sky_claw.local.tools.grass_preflight import (
+    ContextoPreflightGrass,
+    ResultadoPreflightGrass,
+    ejecutar_preflight_grass,
+)
 from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
 if TYPE_CHECKING:
@@ -389,6 +394,7 @@ class GrassCacheService:
         runner_factory: Callable[..., GrassCacheRunner] | None = None,
         lock_factory: Callable[..., SnapshotTransactionLock] | None = None,
         vfs_broker: VfsExecutionBroker | None = None,
+        preflight_runner: Callable[[ContextoPreflightGrass], ResultadoPreflightGrass] | None = None,
     ) -> None:
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
@@ -408,6 +414,7 @@ class GrassCacheService:
         self._runtime_deps_provider = runtime_deps_provider
         self._runner_factory = runner_factory if runner_factory is not None else GrassCacheRunner
         self._lock_factory = lock_factory if lock_factory is not None else SnapshotTransactionLock
+        self._preflight_runner = preflight_runner if preflight_runner is not None else ejecutar_preflight_grass
 
     def _ensure_runtime_deps(self) -> None:
         """Puebla (una vez) las deps de Fases B/C desde el provider lazy.
@@ -433,12 +440,32 @@ class GrassCacheService:
         self._game_path = deps.game_path
         self._overwrite_grass_dir = deps.overwrite_grass_dir
 
+    async def _ejecutar_preflight(
+        self,
+        pm: GrassProfileManager,
+        game_path: pathlib.Path,
+    ) -> ResultadoPreflightGrass:
+        """Ejecuta el preflight read-only (PR-C) fuera del event loop.
+
+        Es la única entrada compartida por ``generate`` y ``analyze_prerequisites``.
+        """
+        overwrite_dir = self._overwrite_grass_dir.parent if self._overwrite_grass_dir is not None else None
+        contexto = ContextoPreflightGrass(
+            game_path=game_path,
+            install_root=pm.install_root,
+            data_root=pm.data_root,
+            mods_dir=pm.mods_dir,
+            profile_name=pm.source_profile,
+            overwrite_dir=overwrite_dir,
+        )
+        return await asyncio.to_thread(self._preflight_runner, contexto)
+
     # ------------------------------------------------------------------
     # Fase A — diagnóstico read-only (sin lock, sin HITL)
     # ------------------------------------------------------------------
 
     async def analyze_prerequisites(self, plugins: list[str], *, timeout: int | None = None) -> dict[str, Any]:
-        """Worldspaces con pasto + zero-bounds; ``ready`` resume si se puede seguir."""
+        """Worldspaces con pasto + zero-bounds + preflight (PR-C); ``ready`` resume si se puede seguir."""
         try:
             if self._xedit_runner_provider is None:
                 raise GrassCacheServiceError(
@@ -448,16 +475,36 @@ class GrassCacheService:
             xedit_runner = self._xedit_runner_provider()
             ws = await self._analyzer.list_grass_worldspaces(plugins, xedit_runner, timeout=timeout)
             zb = await self._analyzer.detect_zero_bound_grass(plugins, xedit_runner, timeout=timeout)
+            self._ensure_runtime_deps()
+            preflight: ResultadoPreflightGrass | None = None
+            if self._profile_manager is not None and self._game_path is not None:
+                preflight = await self._ejecutar_preflight(self._profile_manager, self._game_path)
         except Exception as exc:  # noqa: BLE001 — el contrato exige dict, no excepción
             logger.warning("Fase A de grass falló", exc_info=True)
             return {"success": False, "message": str(exc)}
-        ready = bool(ws.editor_ids) and not zb.has_findings
+        if preflight is not None:
+            preflight_dict: dict[str, Any] = preflight.to_dict()
+            bloqueos = list(preflight.codigos_de_bloqueo)
+            preflight_ok = preflight.ok
+        else:
+            preflight_dict = {
+                "ok": False,
+                "disponible": False,
+                "bloqueos": [],
+                "codigos_bloqueo": [],
+                "mensaje": "No se pudo ejecutar el preflight: faltan dependencias de MO2 o game_path.",
+            }
+            bloqueos = []
+            preflight_ok = False
+        ready = bool(ws.editor_ids) and not zb.has_findings and preflight_ok
         return {
             "success": True,
             "message": "",
             "worldspaces": ws.to_dict(),
             "zero_bounds": zb.to_dict(),
             "editor_ids": ws.editor_ids,
+            "preflight": preflight_dict,
+            "bloqueos": bloqueos,
             "ready": ready,
         }
 
@@ -500,6 +547,28 @@ class GrassCacheService:
         )
         if guard is not None:
             return self._error(guard, inicio)
+
+        # PR-C: el preflight corre ANTES del fence y de cualquier lock o mutación.
+        try:
+            preflight = await self._ejecutar_preflight(pm, config.game_path)
+        except Exception as exc:  # noqa: BLE001 — fail-closed al contrato ante fallo del preflight
+            logger.warning(
+                "Preflight de grass falló de forma inesperada",
+                exc_info=True,
+                extra={"pipeline_stage": 8},
+            )
+            return self._error(f"Error inesperado durante el preflight de Grass Cache: {exc}", inicio)
+        if not preflight.ok:
+            logger.warning(
+                "Ritual de grass bloqueado por preflight: %s",
+                ", ".join(preflight.codigos_de_bloqueo),
+                extra={"pipeline_stage": 8},
+            )
+            return {
+                **self._error(preflight.resumen_bloqueos(), inicio),
+                "preflight": preflight.to_dict(),
+                "bloqueos": list(preflight.codigos_de_bloqueo),
+            }
 
         estado = self._raiz_de_estado()
         try:

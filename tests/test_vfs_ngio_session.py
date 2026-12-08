@@ -532,6 +532,8 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
         locks = DistributedLockManager(db_path=state / "locks.db")
         await locks.initialize()
         try:
+            from sky_claw.local.tools.grass_preflight import ResultadoPreflightGrass
+
             service = GrassCacheService(
                 lock_manager=locks,
                 snapshot_manager=FileSnapshotManager(state / "snapshots"),
@@ -541,6 +543,7 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
                 game_path=game,
                 overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
                 vfs_broker=_BrokerFallo(),
+                preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
             )
             res = await service.generate(
                 {

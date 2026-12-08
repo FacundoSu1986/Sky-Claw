@@ -1,0 +1,858 @@
+"""Tests de PR-C — Preflight de Grass Cache (NGIO + GCH + Seasons).
+
+Cubre:
+- Vocabulario cerrado de bloqueos (:class:`BloqueoPreflightGrass`) congelado por igualdad literal.
+- Cada uno de los 8 bloqueos: caso positivo (bloquea), caso limpio (OK) y borde fail-closed
+  (enlaces/junctions, archivos corruptos o errores de I/O).
+- Clasificación de Seasons of Skyrim (``seasons_presente ⇒ plan_estacional``) por DLL e INI
+  ganador del overlay (prioridad MO2).
+- Detección informativa de caché en ``Data/Grass`` físico del juego (reutilizando ``grass_overlay``
+  para respetar I-4) y archivos ``.bsa``.
+- Integración en :class:`GrassCacheService`:
+  - ``generate()`` corre el preflight ANTES del fence (``bloqueo_por_fence_scope``) y devuelve
+    contrato de error con ``preflight`` y ``bloqueos``.
+  - ``analyze_prerequisites()`` y :class:`AnalyzeGrassPrerequisitesStrategy` corren el mismo
+    preflight, devuelven ``preflight`` y ponen ``ready=False`` cuando hay bloqueos.
+- Anclas estructurales:
+  - I-6: todo ``sky_claw/**/*grass*.py`` está en el override estricto de ``mypy`` en ``pyproject.toml``.
+  - Paridad de los dos llamadores (``generate`` y ``analyze_prerequisites`` llaman al mismo helper).
+  - En producción (``build_orchestration_composition``), ``GrassCacheService`` usa el preflight REAL.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import pathlib
+import tomllib
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from sky_claw.app.db.journal import OperationStatus
+from sky_claw.app.orchestrator.tool_strategies.analyze_grass_prerequisites import (
+    AnalyzeGrassPrerequisitesStrategy,
+)
+from sky_claw.local.tools import grass_cache_service as gcs
+from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG_ALTERNATIVO
+from sky_claw.local.tools.grass_cache_service import GrassCacheService
+from sky_claw.local.tools.grass_preflight import (
+    ESTACIONES_POR_DEFECTO,
+    BloqueoDetectado,
+    BloqueoPreflightGrass,
+    ContextoPreflightGrass,
+    ResultadoPreflightGrass,
+    ejecutar_preflight_grass,
+)
+from sky_claw.local.tools.tool_result import normalize_tool_result
+from sky_claw.local.xedit.grass_analyzer import (
+    GrassWorldspace,
+    GrassWorldspaceReport,
+    ZeroBoundReport,
+)
+
+RAIZ_REPO = pathlib.Path(__file__).resolve().parent.parent
+
+VOCABULARIO_ESPERADO: frozenset[str] = frozenset(
+    {
+        "grass_cache_fixes_presente",
+        "flag_alternativo_presente",
+        "ngio_ausente",
+        "skse_ausente",
+        "address_library_ausente",
+        "juego_en_ejecucion",
+        "ini_globales",
+        "runtime_no_soportado",
+    }
+)
+
+
+def _crear_entorno_valido(
+    tmp_path: pathlib.Path,
+    *,
+    profile_name: str = "Default",
+    skse_dll: str = "skse64_1_6_1170.dll",
+    ngio_dll: str = "NGIO-NG.dll",
+    address_lib_bin: str = "versionlib-1-6-1170-0.bin",
+    con_settings_ini: bool = True,
+    local_settings_value: str = "true",
+    con_skyrim_ini: bool = True,
+) -> ContextoPreflightGrass:
+    """Arma un árbol sintético completo y sano que pasa todos los chequeos de preflight."""
+    game = tmp_path / "SkyrimSE"
+    (game / "Data").mkdir(parents=True)
+    (game / "SkyrimSE.exe").write_bytes(b"MZ_FAKE_PE")
+    (game / "skse64_loader.exe").write_bytes(b"MZ_SKSE")
+    (game / skse_dll).write_bytes(b"MZ_SKSE_DLL")
+
+    mo2 = tmp_path / "MO2"
+    profile_dir = mo2 / "profiles" / profile_name
+    profile_dir.mkdir(parents=True)
+    mods_dir = mo2 / "mods"
+    overwrite = mo2 / "overwrite"
+    mods_dir.mkdir(parents=True)
+    overwrite.mkdir(parents=True)
+
+    # Mods habilitados mínimos: NGIO + Address Library
+    ngio_dir = mods_dir / "No Grass In Objects" / "SKSE" / "Plugins"
+    ngio_dir.mkdir(parents=True)
+    (ngio_dir / ngio_dll).write_bytes(b"NGIO_DLL")
+
+    al_dir = mods_dir / "Address Library" / "SKSE" / "Plugins"
+    al_dir.mkdir(parents=True)
+    (al_dir / address_lib_bin).write_bytes(b"AL_BIN")
+
+    (profile_dir / "modlist.txt").write_text(
+        "+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+    (profile_dir / "plugins.txt").write_text(
+        "*Skyrim.esm\n*Update.esm\n",
+        encoding="utf-8",
+    )
+    if con_settings_ini:
+        (profile_dir / "settings.ini").write_text(
+            f"[General]\nLocalSettings={local_settings_value}\n",
+            encoding="utf-8",
+        )
+    if con_skyrim_ini:
+        (profile_dir / "Skyrim.ini").write_text("[General]\nsLanguage=ENGLISH\n", encoding="utf-8")
+
+    (mo2 / "ModOrganizer.ini").write_text(
+        "[General]\ngameName=Skyrim Special Edition\n\n[Settings]\nprofile_local_inis=true\n",
+        encoding="utf-8",
+    )
+
+    return ContextoPreflightGrass(
+        game_path=game,
+        install_root=mo2,
+        data_root=mo2,
+        mods_dir=mods_dir,
+        profile_name=profile_name,
+        overwrite_dir=overwrite,
+    )
+
+
+def _correr_ok(
+    ctx: ContextoPreflightGrass,
+    *,
+    version: str = "1.6.1170.0",
+    procesos: tuple[str, ...] = ("explorer.exe", "python.exe"),
+) -> ResultadoPreflightGrass:
+    return ejecutar_preflight_grass(
+        ctx,
+        process_lister=lambda: procesos,
+        version_reader=lambda _exe: version,
+    )
+
+
+def _codigos(res: ResultadoPreflightGrass) -> set[str]:
+    return set(res.codigos_de_bloqueo)
+
+
+# ---------------------------------------------------------------------------
+# 1. Vocabulario cerrado y entorno limpio
+# ---------------------------------------------------------------------------
+
+
+def test_el_vocabulario_de_bloqueos_es_cerrado() -> None:
+    """Ancla: el enum de bloqueos coincide por igualdad literal con el plan PR-C."""
+    assert {b.value for b in BloqueoPreflightGrass} == VOCABULARIO_ESPERADO
+
+
+def test_entorno_valido_pasa_preflight_sin_bloqueos(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.bloqueos == ()
+    assert res.codigos_de_bloqueo == ()
+    assert res.resumen_bloqueos() == ""
+    assert res.runtime_version == "1.6.1170.0"
+    assert res.skse_dll_esperado == "skse64_1_6_1170.dll"
+    assert res.seasons_presente is False
+    assert res.plan_estacional is False
+    assert res.estaciones_plan == ()
+    assert res.cache_fisico_data.presente is False
+
+    serializado = res.to_dict()
+    assert serializado["ok"] is True
+    assert serializado["bloqueos"] == []
+    assert serializado["codigos_bloqueo"] == []
+
+
+# ---------------------------------------------------------------------------
+# 2. grass_cache_fixes_presente
+# ---------------------------------------------------------------------------
+
+
+def test_bloquea_grass_cache_fixes_en_plugins_txt_sin_importar_mayusculas(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    ctx.plugins_txt.write_text("*Skyrim.esm\n*GRASS CACHE FIXES.ESP\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    assert not res.ok
+    assert _codigos(res) == {"grass_cache_fixes_presente"}
+
+
+def test_no_bloquea_grass_cache_fixes_si_esta_deshabilitado_en_plugins_y_modlist(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    # Listado sin asterisco en plugins.txt y deshabilitado (-) en modlist.txt
+    ctx.plugins_txt.write_text("*Skyrim.esm\nGrass Cache Fixes.esp\n", encoding="utf-8")
+    gcf_mod = ctx.mods_dir / "Grass Cache Fixes"
+    gcf_mod.mkdir()
+    (gcf_mod / "Grass Cache Fixes.esp").write_bytes(b"TES4")
+    (gcf_mod / "Grass Cache Fixes.bsa").write_bytes(b"BSA\x00")
+    ctx.modlist_txt.write_text(
+        "+No Grass In Objects\n+Address Library\n-Grass Cache Fixes\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+
+
+@pytest.mark.parametrize(
+    ("ubicacion", "archivo"),
+    [
+        ("mod", "Grass Cache Fixes.esp"),
+        ("mod", "grass cache fixes.bsa"),
+        ("overwrite", "GRASS CACHE FIXES.BSA"),
+        ("data", "Grass Cache Fixes.esp"),
+    ],
+)
+def test_bloquea_grass_cache_fixes_en_overlay_o_data(tmp_path: pathlib.Path, ubicacion: str, archivo: str) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    if ubicacion == "mod":
+        mod_dir = ctx.mods_dir / "GCF Mod"
+        mod_dir.mkdir()
+        (mod_dir / archivo).write_bytes(b"X")
+        ctx.modlist_txt.write_text(
+            "+GCF Mod\n+No Grass In Objects\n+Address Library\n",
+            encoding="utf-8",
+        )
+    elif ubicacion == "overwrite":
+        (ctx.overwrite_efectivo / archivo).write_bytes(b"X")
+    else:
+        (ctx.game_path / "Data" / archivo).write_bytes(b"X")
+
+    res = _correr_ok(ctx)
+
+    assert "grass_cache_fixes_presente" in _codigos(res)
+
+
+def test_plugins_txt_corrupto_falla_cerrado_en_grass_cache_fixes(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    ctx.plugins_txt.write_bytes(b"*NoEsUnPlugin.txt\n")
+
+    res = _correr_ok(ctx)
+
+    assert "grass_cache_fixes_presente" in _codigos(res)
+
+
+def test_modlist_malformado_falla_cerrado(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    ctx.modlist_txt.write_text("linea_invalida_sin_prefijo\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    assert not res.ok
+    assert "grass_cache_fixes_presente" in _codigos(res)
+
+
+# ---------------------------------------------------------------------------
+# 3. flag_alternativo_presente
+# ---------------------------------------------------------------------------
+
+
+def test_bloquea_flag_alternativo_presente(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / PRECACHE_FLAG_ALTERNATIVO).write_text("", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"flag_alternativo_presente"}
+
+
+def test_flag_alternativo_falla_cerrado_ante_error_os(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    from sky_claw.local.tools import grass_preflight
+
+    def _fallar(_ruta: pathlib.Path) -> bool:
+        raise PermissionError(13, "acceso denegado")
+
+    monkeypatch.setattr(grass_preflight, "path_present", _fallar)
+    res = _correr_ok(ctx)
+
+    assert "flag_alternativo_presente" in _codigos(res)
+
+
+# ---------------------------------------------------------------------------
+# 4. ngio_ausente / skse_ausente / address_library_ausente
+# ---------------------------------------------------------------------------
+
+
+def test_bloquea_ngio_ausente(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.mods_dir / "No Grass In Objects" / "SKSE" / "Plugins" / "NGIO-NG.dll").unlink()
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"ngio_ausente"}
+
+
+def test_acepta_grasscontrol_dll_y_mayusculas_distintas(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path, ngio_dll="grasscontrol.dll")
+    res = _correr_ok(ctx)
+    assert res.ok is True
+
+
+def test_acepta_ngio_en_data_o_overwrite(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.mods_dir / "No Grass In Objects" / "SKSE" / "Plugins" / "NGIO-NG.dll").unlink()
+    destino = ctx.overwrite_efectivo / "skse" / "plugins"
+    destino.mkdir(parents=True)
+    (destino / "NGIO-NG.DLL").write_bytes(b"DLL")
+
+    res = _correr_ok(ctx)
+    assert res.ok is True
+
+
+def test_bloquea_skse_sin_loader_o_sin_dll_o_dll_incompatible(tmp_path: pathlib.Path) -> None:
+    # Sin loader
+    ctx1 = _crear_entorno_valido(tmp_path / "c1")
+    (ctx1.game_path / "skse64_loader.exe").unlink()
+    assert _codigos(_correr_ok(ctx1)) == {"skse_ausente"}
+
+    # Sin DLL de runtime (solo steam_loader no alcanza)
+    ctx2 = _crear_entorno_valido(tmp_path / "c2")
+    (ctx2.game_path / "skse64_1_6_1170.dll").unlink()
+    (ctx2.game_path / "skse64_steam_loader.dll").write_bytes(b"STEAM")
+    assert _codigos(_correr_ok(ctx2)) == {"skse_ausente"}
+
+    # DLL de otro build (1.5.97 en juego 1.6.1170)
+    ctx3 = _crear_entorno_valido(tmp_path / "c3", skse_dll="skse64_1_5_97.dll")
+    assert _codigos(_correr_ok(ctx3, version="1.6.1170.0")) == {"skse_ausente"}
+
+
+def test_bloquea_address_library_ausente_y_acepta_se_y_ae(tmp_path: pathlib.Path) -> None:
+    ctx_sin = _crear_entorno_valido(tmp_path / "sin")
+    (ctx_sin.mods_dir / "Address Library" / "SKSE" / "Plugins" / "versionlib-1-6-1170-0.bin").unlink()
+    assert _codigos(_correr_ok(ctx_sin)) == {"address_library_ausente"}
+
+    # SE 1.5.97 usa version-1-5-97-0.bin
+    ctx_se = _crear_entorno_valido(
+        tmp_path / "se",
+        skse_dll="skse64_1_5_97.dll",
+        address_lib_bin="version-1-5-97-0.bin",
+    )
+    assert _correr_ok(ctx_se, version="1.5.97.0").ok is True
+
+
+# ---------------------------------------------------------------------------
+# 5. juego_en_ejecucion
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("proceso", ["SkyrimSE.exe", "skyrimse.exe", "skse64_loader.exe", "SKSE64_LOADER.EXE"])
+def test_bloquea_juego_en_ejecucion(tmp_path: pathlib.Path, proceso: str) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    res = _correr_ok(ctx, procesos=("explorer.exe", proceso))
+
+    assert _codigos(res) == {"juego_en_ejecucion"}
+
+
+def test_juego_en_ejecucion_falla_cerrado_si_detector_lanza(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+
+    def _detector_roto() -> list[str]:
+        raise RuntimeError("fallo al enumerar procesos")
+
+    res = ejecutar_preflight_grass(
+        ctx,
+        process_lister=_detector_roto,
+        version_reader=lambda _exe: "1.6.1170.0",
+    )
+
+    assert _codigos(res) == {"juego_en_ejecucion"}
+
+
+# ---------------------------------------------------------------------------
+# 6. ini_globales (D3: HOLD bloqueante cuando LocalSettings=false)
+# ---------------------------------------------------------------------------
+
+
+def test_bloquea_ini_globales_cuando_local_settings_es_false(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path, con_settings_ini=True, local_settings_value="false")
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"ini_globales"}
+
+
+def test_bloquea_ini_globales_si_falta_settings_y_falta_skyrim_ini_en_perfil(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path, con_settings_ini=False, con_skyrim_ini=False)
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"ini_globales"}
+
+
+def test_bloquea_ini_globales_si_modorganizer_ini_declara_profile_local_inis_false(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path, con_settings_ini=False, con_skyrim_ini=True)
+    (ctx.data_root / "ModOrganizer.ini").write_text(
+        "[Settings]\nprofile_local_inis=false\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"ini_globales"}
+
+
+def test_acepta_perfil_mo2_sin_settings_ini_pero_con_skyrim_ini_propio(tmp_path: pathlib.Path) -> None:
+    """En MO2 2.5.2 real, un perfil con INIs locales puede no tener settings.ini pero sí Skyrim.ini propio."""
+    ctx = _crear_entorno_valido(tmp_path, con_settings_ini=False, con_skyrim_ini=True)
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+
+
+def test_bloquea_ini_globales_si_settings_ini_tiene_valor_invalido(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path, con_settings_ini=True, local_settings_value="quizas")
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"ini_globales"}
+
+
+# ---------------------------------------------------------------------------
+# 7. runtime_no_soportado
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("version", ["", "1.6.640.0", "1.9.32.0", "desconocida"])
+def test_bloquea_runtime_desconocido_o_le(tmp_path: pathlib.Path, version: str) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    res = _correr_ok(ctx, version=version)
+
+    assert "runtime_no_soportado" in _codigos(res)
+
+
+def test_bloquea_skyrim_vr(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / "SkyrimSE.exe").unlink()
+    (ctx.game_path / "SkyrimVR.exe").write_bytes(b"MZ_VR")
+
+    res = _correr_ok(ctx)
+
+    assert "runtime_no_soportado" in _codigos(res)
+    bloqueo_rt = next(b for b in res.bloqueos if b.codigo is BloqueoPreflightGrass.RUNTIME_NO_SOPORTADO)
+    assert "vr" in bloqueo_rt.mensaje.lower()
+
+
+# ---------------------------------------------------------------------------
+# 8. Fail-closed ante enlaces / junctions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.name != "nt", reason="los junctions son de Windows")
+def test_un_junction_en_mod_habilitado_falla_cerrado(tmp_path: pathlib.Path) -> None:
+    import _winapi
+
+    ctx = _crear_entorno_valido(tmp_path)
+    afuera = tmp_path / "afuera"
+    afuera.mkdir()
+    _winapi.CreateJunction(str(afuera), str(ctx.mods_dir / "ModEnlazado"))
+    ctx.modlist_txt.write_text(
+        "+ModEnlazado\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert not res.ok
+    assert "grass_cache_fixes_presente" in _codigos(res)
+
+
+# ---------------------------------------------------------------------------
+# 9. Clasificación de Seasons (seasons_presente ⇒ plan_estacional)
+# ---------------------------------------------------------------------------
+
+
+def test_seasons_solo_dll_activa_plan_estacional_con_las_cuatro_estaciones(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    seasons_dir = ctx.mods_dir / "Seasons of Skyrim" / "SKSE" / "Plugins"
+    seasons_dir.mkdir(parents=True)
+    (seasons_dir / "po3_SeasonsOfSkyrim.dll").write_bytes(b"SEASONS_DLL")
+    ctx.modlist_txt.write_text(
+        "+Seasons of Skyrim\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.seasons_presente is True
+    assert res.plan_estacional is True
+    assert res.estaciones_plan == ESTACIONES_POR_DEFECTO
+
+
+def test_seasons_lee_ini_ganador_del_overlay_y_respeta_grass_true(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    mod_bajo = ctx.mods_dir / "Seasons Mod" / "SKSE" / "Plugins"
+    mod_bajo.mkdir(parents=True)
+    (mod_bajo / "po3_SeasonsOfSkyrim.dll").write_bytes(b"DLL")
+    (mod_bajo / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = true\n[Spring]\nGrass = true\n[Summer]\nGrass = true\n[Autumn]\nGrass = true\n",
+        encoding="utf-8",
+    )
+    # overwrite gana sobre el mod y desactiva Spring y Summer
+    ow_plugins = ctx.overwrite_efectivo / "SKSE" / "Plugins"
+    ow_plugins.mkdir(parents=True)
+    (ow_plugins / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = true\n[Spring]\nGrass = false\n[Summer]\nGrass = false\n[Autumn]\nGrass = true\n",
+        encoding="utf-8",
+    )
+    ctx.modlist_txt.write_text(
+        "+Seasons Mod\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.seasons_presente is True
+    assert res.plan_estacional is True
+    assert res.estaciones_plan == ("WIN", "AUT")
+
+
+def test_seasons_respeta_prioridad_modlist_alto_gana_sobre_bajo(tmp_path: pathlib.Path) -> None:
+    """En modlist.txt la primera línea habilitada tiene MAYOR prioridad: ModAlto gana sobre ModBajo."""
+    ctx = _crear_entorno_valido(tmp_path)
+    bajo = ctx.mods_dir / "Seasons Bajo" / "SKSE" / "Plugins"
+    bajo.mkdir(parents=True)
+    (bajo / "po3_SeasonsOfSkyrim.dll").write_bytes(b"DLL")
+    (bajo / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = false\n[Spring]\nGrass = false\n[Summer]\nGrass = false\n[Autumn]\nGrass = false\n",
+        encoding="utf-8",
+    )
+    alto = ctx.mods_dir / "Seasons Alto" / "SKSE" / "Plugins"
+    alto.mkdir(parents=True)
+    (alto / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = true\n[Spring]\nGrass = false\n[Summer]\nGrass = true\n[Autumn]\nGrass = false\n",
+        encoding="utf-8",
+    )
+    ctx.modlist_txt.write_text(
+        "+Seasons Alto\n+Seasons Bajo\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.seasons_presente is True
+    assert res.plan_estacional is True
+    assert res.estaciones_plan == ("WIN", "SUM")
+
+
+def test_seasons_todas_las_estaciones_en_false_no_arma_plan_estacional(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    seasons_dir = ctx.mods_dir / "Seasons" / "SKSE" / "Plugins"
+    seasons_dir.mkdir(parents=True)
+    (seasons_dir / "po3_SeasonsOfSkyrim.dll").write_bytes(b"DLL")
+    (seasons_dir / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = false\n[Spring]\nGrass = false\n[Summer]\nGrass = false\n[Autumn]\nGrass = false\n",
+        encoding="utf-8",
+    )
+    ctx.modlist_txt.write_text(
+        "+Seasons\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.seasons_presente is True
+    assert res.plan_estacional is False
+    assert res.estaciones_plan == ()
+
+
+def test_ini_globales_consulta_modorganizer_ini_en_install_root_si_difiere_de_data_root(
+    tmp_path: pathlib.Path,
+) -> None:
+    ctx = _crear_entorno_valido(tmp_path, con_settings_ini=False, con_skyrim_ini=True)
+    (ctx.data_root / "ModOrganizer.ini").unlink()
+    install_root = tmp_path / "MO2_Install"
+    install_root.mkdir()
+    (install_root / "ModOrganizer.ini").write_text(
+        "[Settings]\nprofile_local_inis=false\n",
+        encoding="utf-8",
+    )
+    ctx_separado = ContextoPreflightGrass(
+        game_path=ctx.game_path,
+        install_root=install_root,
+        data_root=ctx.data_root,
+        mods_dir=ctx.mods_dir,
+        profile_name=ctx.profile_name,
+        overwrite_dir=ctx.overwrite_efectivo,
+    )
+
+    res = _correr_ok(ctx_separado)
+
+    assert _codigos(res) == {"ini_globales"}
+
+
+# ---------------------------------------------------------------------------
+# 10. Reporte informativo de Data/Grass físico y .bsa (PR-B nota)
+# ---------------------------------------------------------------------------
+
+
+def test_reporta_cache_fisico_en_data_y_bsas_informativamente(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    carpeta_fisica = ctx.game_path / "Data" / "grass"
+    carpeta_fisica.mkdir(parents=True)
+    (carpeta_fisica / "Tamrielx0001y0002.cgid").write_bytes(b"CGID")
+    (carpeta_fisica / "Tamrielx0001y0002.WIN.cgid").write_bytes(b"WIN_CGID")
+    (ctx.mods_dir / "No Grass In Objects" / "CustomAssets.bsa").write_bytes(b"BSA\x00")
+    (ctx.game_path / "Data" / "Skyrim - Misc.bsa").write_bytes(b"VANILLA")
+    (ctx.game_path / "Data" / "ExtraMod.bsa").write_bytes(b"EXTRA")
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.cache_fisico_data.presente is True
+    assert res.cache_fisico_data.normales == 1
+    assert dict(res.cache_fisico_data.estacionales) == {"WIN": 1}
+    assert any("CustomAssets.bsa" in b for b in res.bsas_detectados)
+    assert any("ExtraMod.bsa" in b for b in res.bsas_detectados)
+    # Los BSAs vanilla base de Data/ no ensucian el listado
+    assert not any("Skyrim - Misc.bsa" in b for b in res.bsas_detectados)
+
+
+# ---------------------------------------------------------------------------
+# 11. Integración en GrassCacheService (generate ANTES del fence + analyze_prerequisites)
+# ---------------------------------------------------------------------------
+
+
+def _journal_loot_ok() -> AsyncMock:
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = MagicMock(
+        status=OperationStatus.COMPLETED,
+        metadata={"kind": "flight_report", "transaction_status": "committed"},
+    )
+    journal.begin_transaction.return_value = 99
+    return journal
+
+
+def _servicio_con_preflight(
+    tmp_path: pathlib.Path,
+    *,
+    preflight_runner: Any,
+) -> tuple[GrassCacheService, dict[str, Any]]:
+    ctx = _crear_entorno_valido(tmp_path)
+    pm = AsyncMock()
+    pm.install_root = ctx.install_root
+    pm.data_root = ctx.data_root
+    pm.mods_dir = ctx.mods_dir
+    pm.source_profile = ctx.profile_name
+    pm.clone_profile = "SkyClaw-GrassCache"
+    pm.config_mod_path = ctx.mods_dir / "SkyClaw - Grass Precache Config"
+    pm.teardown.return_value = []
+
+    analyzer = AsyncMock()
+    analyzer.list_grass_worldspaces.return_value = GrassWorldspaceReport(
+        worldspaces=[GrassWorldspace(form_id="0000003C", editor_id="Tamriel", plugin="Skyrim.esm")],
+        summary={"grass_worldspaces": 1},
+    )
+    analyzer.detect_zero_bound_grass.return_value = ZeroBoundReport(findings=[], summary={"zero_bounds": 0})
+
+    runner_factory = MagicMock()
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        journal=_journal_loot_ok(),
+        profile_manager=pm,
+        analyzer=analyzer,
+        xedit_runner_provider=lambda: MagicMock(),
+        mo2=MagicMock(),
+        game_path=ctx.game_path,
+        overwrite_grass_dir=ctx.overwrite_efectivo / "Grass",
+        runner_factory=runner_factory,
+        preflight_runner=preflight_runner,
+    )
+    return service, {"pm": pm, "runner_factory": runner_factory, "ctx": ctx}
+
+
+async def test_generate_bloquea_en_preflight_antes_del_fence(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    orden: list[str] = []
+
+    def _preflight_bloqueado(_ctx: ContextoPreflightGrass) -> ResultadoPreflightGrass:
+        orden.append("preflight")
+        return ResultadoPreflightGrass(
+            bloqueos=(
+                BloqueoDetectado(
+                    codigo=BloqueoPreflightGrass.GRASS_CACHE_FIXES_PRESENTE,
+                    mensaje="Grass Cache Fixes detectado.",
+                ),
+            )
+        )
+
+    def _fence_espia(*_args: Any, **_kwargs: Any) -> None:
+        orden.append("fence")
+        return None
+
+    monkeypatch.setattr(gcs, "bloqueo_por_fence_scope", _fence_espia)
+    service, col = _servicio_con_preflight(tmp_path, preflight_runner=_preflight_bloqueado)
+
+    res = await service.generate({"worldspaces": ["Tamriel"], "ack_usvfs_no_verificado": True})
+
+    assert res["success"] is False
+    assert "grass_cache_fixes_presente" in res["bloqueos"]
+    assert res["preflight"]["ok"] is False
+    assert normalize_tool_result(res)["message"] != "error desconocido"
+    assert orden == ["preflight"], "El preflight DEBE cortar ANTES de consultar bloqueo_por_fence_scope"
+    col["pm"].create_clone_profile.assert_not_awaited()
+    col["runner_factory"].assert_not_called()
+
+
+async def test_analyze_prerequisites_y_strategy_reflejan_bloqueo_de_preflight(tmp_path: pathlib.Path) -> None:
+    def _preflight_bloqueado(_ctx: ContextoPreflightGrass) -> ResultadoPreflightGrass:
+        return ResultadoPreflightGrass(
+            bloqueos=(
+                BloqueoDetectado(
+                    codigo=BloqueoPreflightGrass.INI_GLOBALES,
+                    mensaje="El perfil usa INIs globales.",
+                ),
+            ),
+            seasons_presente=True,
+            plan_estacional=True,
+            estaciones_plan=ESTACIONES_POR_DEFECTO,
+        )
+
+    service, _ = _servicio_con_preflight(tmp_path, preflight_runner=_preflight_bloqueado)
+    strategy = AnalyzeGrassPrerequisitesStrategy(service=service)
+
+    res = await strategy.execute({"plugins": ["Skyrim.esm"]})
+
+    assert res["success"] is True
+    assert res["ready"] is False
+    assert res["preflight"]["ok"] is False
+    assert res["preflight"]["seasons_presente"] is True
+    assert res["preflight"]["plan_estacional"] is True
+    assert res["bloqueos"] == ["ini_globales"]
+
+
+async def test_analyze_prerequisites_con_preflight_ok_marca_ready_true(tmp_path: pathlib.Path) -> None:
+    service, _ = _servicio_con_preflight(
+        tmp_path,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+    )
+
+    res = await service.analyze_prerequisites(["Skyrim.esm"])
+
+    assert res["success"] is True
+    assert res["ready"] is True
+    assert res["preflight"]["ok"] is True
+    assert res["bloqueos"] == []
+
+
+async def test_analyze_prerequisites_sin_deps_mo2_falla_cerrado_en_ready(tmp_path: pathlib.Path) -> None:
+    analyzer = AsyncMock()
+    analyzer.list_grass_worldspaces.return_value = GrassWorldspaceReport(
+        worldspaces=[GrassWorldspace(form_id="0000003C", editor_id="Tamriel", plugin="Skyrim.esm")],
+        summary={"grass_worldspaces": 1},
+    )
+    analyzer.detect_zero_bound_grass.return_value = ZeroBoundReport(findings=[], summary={"zero_bounds": 0})
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        analyzer=analyzer,
+        xedit_runner_provider=lambda: MagicMock(),
+    )
+
+    res = await service.analyze_prerequisites(["Skyrim.esm"])
+
+    assert res["success"] is True
+    assert res["ready"] is False
+    assert res["preflight"]["ok"] is False
+    assert res["preflight"]["disponible"] is False
+
+
+async def test_generate_error_inesperado_en_preflight_cumple_contrato_y_no_llega_al_fence(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fence_llamado = False
+
+    def _fence(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal fence_llamado
+        fence_llamado = True
+        return None
+
+    def _preflight_explosivo(_ctx: ContextoPreflightGrass) -> ResultadoPreflightGrass:
+        raise RuntimeError("fallo inesperado de lectura")
+
+    monkeypatch.setattr(gcs, "bloqueo_por_fence_scope", _fence)
+    service, _ = _servicio_con_preflight(tmp_path, preflight_runner=_preflight_explosivo)
+
+    res = await service.generate({"worldspaces": ["Tamriel"], "ack_usvfs_no_verificado": True})
+
+    assert res["success"] is False
+    assert "fallo inesperado de lectura" in res["message"]
+    assert normalize_tool_result(res)["message"] != "error desconocido"
+    assert fence_llamado is False
+
+
+# ---------------------------------------------------------------------------
+# 12. Anclas estructurales (I-6 mypy, paridad de llamadores, producción real)
+# ---------------------------------------------------------------------------
+
+
+def test_ancla_i6_todos_los_modulos_grass_estan_en_mypy_estricto() -> None:
+    """Invariante I-6: todo ``sky_claw/**/*grass*.py`` nace en el override estricto de mypy."""
+    pyproject = tomllib.loads((RAIZ_REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    overrides = pyproject["tool"]["mypy"]["overrides"]
+    modulos_estrictos: set[str] = set()
+    for override in overrides:
+        if override.get("ignore_errors") is False and (
+            override.get("strict") is True or override.get("disallow_untyped_defs") is True
+        ):
+            modulos_estrictos.update(override.get("module", []))
+
+    modulos_grass = {
+        ruta.relative_to(RAIZ_REPO).with_suffix("").as_posix().replace("/", ".")
+        for ruta in sorted((RAIZ_REPO / "sky_claw").rglob("*grass*.py"))
+    }
+    faltantes = sorted(modulos_grass - modulos_estrictos)
+    assert faltantes == [], f"Módulos de grass sin override estricto de mypy (I-6): {faltantes}"
+
+
+def test_paridad_de_llamadores_generate_y_analyze_usan_el_mismo_preflight() -> None:
+    """Ancla de hermanos: tanto ``generate`` como ``analyze_prerequisites`` llaman a ``_ejecutar_preflight``."""
+    ruta = RAIZ_REPO / "sky_claw" / "local" / "tools" / "grass_cache_service.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    clase = next(n for n in arbol.body if isinstance(n, ast.ClassDef) and n.name == "GrassCacheService")
+    metodos = {n.name: n for n in clase.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for nombre in ("generate", "analyze_prerequisites"):
+        assert nombre in metodos
+        llamadas = {
+            nodo.func.attr
+            for nodo in ast.walk(metodos[nombre])
+            if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)
+        }
+        assert "_ejecutar_preflight" in llamadas, f"{nombre} no invoca _ejecutar_preflight"
+
+
+def test_default_de_grass_cache_service_usa_preflight_real() -> None:
+    """En producción no hay no-op: sin inyección explícita el servicio ejecuta el preflight real."""
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+    )
+    assert service._preflight_runner is ejecutar_preflight_grass
