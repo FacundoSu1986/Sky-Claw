@@ -431,7 +431,7 @@ class NexusDownloader:
                     self._staging_dir.mkdir(parents=True, exist_ok=True)
                     dest = safe_join(self._staging_dir, file_info.file_name)
                     # Baja como <nombre>.part y toma su nombre recién validado: ver _SUFIJO_PARCIAL.
-                    parcial = dest.with_name(dest.name + _SUFIJO_PARCIAL)
+                    parcial = _ruta_parcial(self._staging_dir, file_info.file_name)
 
                 progress = DownloadProgress(
                     file_name=file_info.file_name,
@@ -730,7 +730,7 @@ class NexusDownloader:
 
                             # Hermano del camino premium: el staging puede ser la carpeta que MO2 vigila, así que
                             # la copia se valida como .part y recién entonces toma su nombre (_SUFIJO_PARCIAL).
-                            parcial = dest.with_name(dest.name + _SUFIJO_PARCIAL)
+                            parcial = _ruta_parcial(self._staging_dir, file_info.file_name)
                             await asyncio.to_thread(shutil.copy2, target_in_downloads, parcial)
                             await self._validate_manual_hash(file_info, parcial)
                             await asyncio.to_thread(os.replace, parcial, dest)
@@ -786,6 +786,16 @@ class NexusDownloader:
         # Prefer the first link (Nexus orders by preference).
         uri: str = links[0]["URI"]
         return uri
+
+
+def _ruta_parcial(staging_dir: pathlib.Path, file_name: str) -> pathlib.Path:
+    """``<staging>/<nombre>.part`` validado con ``safe_join``, igual que el destino.
+
+    Un ``.part`` que ya fuera un enlace hacia fuera del staging desviaría la escritura
+    (y la copia del fallback manual) fuera del sandbox: ``safe_join`` resuelve y lo rechaza
+    con ``PathViolationError``.
+    """
+    return safe_join(staging_dir, file_name + _SUFIJO_PARCIAL)
 
 
 async def _cleanup(path: pathlib.Path) -> None:

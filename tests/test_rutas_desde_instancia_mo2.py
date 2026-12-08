@@ -368,7 +368,7 @@ def test_todo_el_que_autodetecta_el_juego_consulta_antes_la_instancia_mo2() -> N
                 continue  # donde viven las entradas: detect_all llama a find_skyrim por diseño
             arbol = ast.parse(archivo.read_text(encoding="utf-8"), filename=relativo)
             if _nombres_llamados(arbol) & _AUTODETECCION_DEL_JUEGO:
-                llamadores[relativo] = "juego_declarado_por_la_instancia_mo2" in _nombres_referidos(arbol)
+                llamadores[relativo] = "juego_declarado_por_la_instancia_mo2_async" in _nombres_referidos(arbol)
 
     assert set(llamadores) == LLAMADORES_DE_LA_AUTODETECCION_DEL_JUEGO
     assert all(llamadores.values()), f"autodetectan el juego sin consultar la instancia MO2: {llamadores}"
@@ -492,3 +492,111 @@ async def test_el_fallback_manual_con_hash_malo_no_deja_nada(
         await descargador._handle_manual_fallback(info, descargador.staging_dir / "mod.zip", None)
 
     assert list(descargador.staging_dir.iterdir()) == []
+
+
+# ── El .part pasa por la misma validación de ruta que el destino ───────────────
+
+
+@pytest.mark.skipif(not hasattr(pathlib.Path, "symlink_to"), reason="sin symlinks")
+async def test_un_part_que_es_symlink_afuera_del_staging_no_se_escribe(tmp_path: pathlib.Path) -> None:
+    """Si ``<nombre>.part`` ya es un enlace que sale del staging, la descarga no lo sigue.
+
+    ``safe_join`` valida el destino; el ``.part`` también tiene que pasar por él, o un
+    enlace plantado en la carpeta de descargas desviaría la escritura fuera del sandbox.
+    """
+    from sky_claw.app.security.path_validator import PathViolationError
+    from tests.test_nexus_downloader import (
+        _make_aiohttp_response,
+        _make_downloader,
+        _make_file_info,
+        _make_session,
+        _md5_of,
+    )
+
+    contenido = b"x" * 300
+    descargador = _make_downloader(tmp_path)
+    descargador.staging_dir.mkdir(parents=True)
+    afuera = tmp_path / "afuera.bin"
+    afuera.write_bytes(b"intacto")
+    try:
+        (descargador.staging_dir / "mod.zip.part").symlink_to(afuera)
+    except OSError:
+        pytest.skip("este sistema no permite crear symlinks")
+    info = _make_file_info(
+        file_name="mod.zip",
+        size_bytes=len(contenido),
+        md5=_md5_of(contenido),
+        download_url="https://premium-files.nexusmods.com/mod.zip",
+    )
+
+    with pytest.raises(PathViolationError):
+        await descargador.download(info, _make_session(_make_aiohttp_response(content=contenido)))
+
+    assert afuera.read_bytes() == b"intacto"
+
+
+def test_toda_ruta_parcial_pasa_por_safe_join() -> None:
+    """Ancla enumerante: los DOS caminos que escriben un ``.part`` (premium y fallback manual) lo
+    construyen con ``_ruta_parcial`` (que valida con ``safe_join``), nunca con ``with_name`` a mano."""
+    import sky_claw.app.scraper.nexus_downloader as nd
+
+    fuente = pathlib.Path(nd.__file__).read_text(encoding="utf-8")
+    assert "+ _SUFIJO_PARCIAL)" not in fuente.split("def _ruta_parcial", 1)[0].split("_SUFIJO_PARCIAL = ", 1)[1]
+    arbol = ast.parse(fuente)
+    usos = [
+        f.name
+        for f in ast.walk(arbol)
+        if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and "_ruta_parcial"
+        in {n.func.id for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    ]
+    assert sorted(usos) == ["_handle_manual_fallback", "download"]
+
+
+# ── La lectura de la instancia no bloquea el arranque ──────────────────────────
+
+
+async def test_la_lectura_de_la_instancia_no_bloquea_ni_cuelga_el_arranque(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si leer la instancia se cuelga (unidad o VFS lenta), el arranque sigue con el respaldo.
+
+    Corre en el hilo daemon de ``run_off_loop`` con espera acotada, como los detectores, y no
+    en ``asyncio.to_thread`` (cuyos hilos non-daemon ``asyncio.run`` joinea sin timeout).
+    """
+    import threading
+
+    soltar = threading.Event()
+
+    def colgado(*_args: object, **_kwargs: object) -> None:
+        soltar.wait(5)
+
+    monkeypatch.setattr(auto_detect_mod, "juego_declarado_por_la_instancia_mo2", colgado)
+    monkeypatch.setattr(auto_detect_mod, "_SEARCH_TIMEOUT", 0.05)
+    try:
+        assert await auto_detect_mod.juego_declarado_por_la_instancia_mo2_async(tmp_path) is None
+    finally:
+        soltar.set()
+
+
+def test_ningun_llamador_lee_la_instancia_en_el_hilo_del_loop_ni_en_to_thread() -> None:
+    """Ancla: fuera de ``auto_detect`` (y sus tests de lógica) solo se usa la variante async."""
+    for carpeta in ("sky_claw", "scripts", "local_scripts"):
+        for archivo in sorted((RAIZ_DEL_REPO / carpeta).rglob("*.py")):
+            relativo = archivo.relative_to(RAIZ_DEL_REPO).as_posix()
+            if relativo == "sky_claw/local/auto_detect.py":
+                continue
+            arbol = ast.parse(archivo.read_text(encoding="utf-8"), filename=relativo)
+            assert "juego_declarado_por_la_instancia_mo2" not in _nombres_referidos(arbol), relativo
+
+
+async def test_reinicializar_sin_carpeta_de_descargas_quita_el_descargador(tmp_path: pathlib.Path) -> None:
+    """Si un reinicio ya no tiene carpeta válida, no queda vivo el descargador de la instancia anterior."""
+    red = app_context_mod.NetworkContext()
+    try:
+        await red.initialize("clave", tmp_path / "descargas")
+        assert red.downloader is not None
+        await red.initialize("clave", None)
+        assert red.downloader is None
+    finally:
+        await red.close()

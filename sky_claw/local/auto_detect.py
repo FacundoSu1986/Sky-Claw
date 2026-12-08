@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import pathlib
 import threading
@@ -433,3 +434,30 @@ def juego_declarado_por_la_instancia_mo2(
         )
         return None
     return juego
+
+
+async def juego_declarado_por_la_instancia_mo2_async(
+    mo2_root: pathlib.Path,
+    *,
+    storage_root: pathlib.Path | None = None,
+) -> pathlib.Path | None:
+    """:func:`juego_declarado_por_la_instancia_mo2` fuera del event loop y con espera acotada.
+
+    Lee el INI de MO2, el ``gamePath`` y el estado de Clones: E/S que se puede colgar en una
+    unidad o VFS lenta. Corre en el hilo *daemon* de :func:`run_off_loop` (nunca
+    ``asyncio.to_thread``, cuyos hilos non-daemon ``asyncio.run`` joinea sin timeout) con el
+    mismo techo que los detectores; si vence, devuelve ``None`` y el llamador sigue con el
+    respaldo de autodetección. Única entrada para los llamadores fuera de este módulo.
+    """
+    try:
+        return await asyncio.wait_for(
+            run_off_loop(functools.partial(juego_declarado_por_la_instancia_mo2, mo2_root, storage_root=storage_root)),
+            timeout=_SEARCH_TIMEOUT,
+        )
+    except TimeoutError:
+        logger.warning(
+            "Zero-config: leer la instancia MO2 (%s) superó %ss; se sigue con la autodetección.",
+            mo2_root,
+            _SEARCH_TIMEOUT,
+        )
+        return None

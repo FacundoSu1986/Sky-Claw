@@ -62,7 +62,7 @@ from sky_claw.app.security.path_validator import PathValidator, assert_safe_comp
 from sky_claw.app.security.prompt_armor import build_system_header
 from sky_claw.config import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, Config, SystemPaths
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
-from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2, run_off_loop
+from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo
 from sky_claw.local.local_config import load as _load_legacy_json
 from sky_claw.local.mo2.brokered_dyndolod import (
@@ -361,6 +361,10 @@ class NetworkContext:
                 gateway=self.gateway,
                 staging_dir=staging_dir,
             )
+        else:
+            # Sin clave o sin carpeta válida no queda vivo el descargador de una
+            # inicialización anterior (otra instancia MO2): las descargas quedan off.
+            self.downloader = None
 
     async def close(self) -> None:
         if self.session is not None:
@@ -1714,9 +1718,7 @@ class AppContext:
 
             if not local_cfg.skyrim_path:
                 # Primero el juego que MO2 mismo lanza (rig 2026-12-07, P4); la autodetección es el respaldo.
-                detected_skyrim = await self._await_startup(
-                    asyncio.to_thread(juego_declarado_por_la_instancia_mo2, mo2_root)
-                )
+                detected_skyrim = await self._await_startup(juego_declarado_por_la_instancia_mo2_async(mo2_root))
                 if detected_skyrim is None:
                     detected_skyrim = await self._await_startup(AutoDetector.find_skyrim())
                 if detected_skyrim is not None:
