@@ -13,6 +13,24 @@
 > Este preregistro reutiliza el rig, el arnés, la restauración y la evidencia de PR 2. Solo
 > describe lo que cambia.
 >
+> **Actualización 2026-12-08 (antes del sello).** PR 4a (D-I, #1118 en adelante) agregó al camino con la
+> barrera alta la resolución del preset elegido (`_resolver_preset` en `bodyslide_service.py`): sin lector
+> de presets o sin elección guardada para el grupo, el servicio devuelve `PRECONDITION_FAILED` sin spawn, y
+> un preset distinto del guardado también. El arnés de este borrador no pasaba ese lector, así que `N1-1`
+> habría fallado por la elección y no por lo que mide, y `N1-X-1` habría rechazado el preset por no ser el
+> elegido en lugar de por no estar verificado. Esta actualización agrega el lector al arnés (§2.2) y fija
+> la elección de cada corrida (§5). No cambia ninguna hipótesis ni ningún criterio PASS/FAIL.
+>
+> **Enmienda 2026-12-08 (2), antes del sello: grupo propio de un outfit.** El seco
+> (el `SECO.md` del intento del 2026-12-08, sin commitear) mostró que §3 no se podía completar.
+> CBBE 2.0.3 declara solo dos grupos, `CBBE` y `CBBE Bodies`. Los dos tienen los mismos 13 outfits y
+> los mismos dos conflictos internos: `femalebody_0.nif` y `femalebody_1.nif` los escriben 7 outfits
+> cada uno. `_preparar_catalogo` devuelve `CONFLICT_IN_GROUP` antes del spawn para todo grupo y
+> preset de CBBE. Elegir un ganador entre esos outfits es 4c (D-M del brief de PR 4), que todavía no
+> existe. El propietario decidió (§2.4) medir N1 sobre un grupo propio de un solo outfit, `SkyClaw N1`,
+> declarado por un mod mínimo del rig. Cambian §2, §3, §4 y §6.1. No cambia ninguna hipótesis ni
+> ningún criterio PASS/FAIL de §5: lo que se mide sigue siendo que lo publicado es lo certificado.
+>
 > **Esta ronda no levanta la barrera en el repo.** `_CONTENCION_BODYSLIDE_VERIFICADA` sigue en `False`
 > en el archivo. Como en PR 2, el arnés la levanta solo en memoria y no se commitea.
 
@@ -70,7 +88,12 @@ Esta ronda mide dos propiedades en el rig real:
    - identidad sintética, con el valor nuevo `MAQUINA_SINTETICA = "rig-n1-body-slide-2026-12"`;
    - `quiet_verified=True`;
    - construcción directa de `BrokeredBodySlideLanzador`, de `DestinoDePublicacion` y del lock
-     con TTL de 30 s.
+     con TTL de 30 s;
+   - **lector de presets (actualización 2026-12-08):** el arnés construye el servicio con
+     `presets=` igual a una función sin argumentos que devuelve `{grupo: preset_elegido}`, con el grupo
+     de §3 y el preset elegido que fija cada escenario (§5). Es el argumento que la app real llena desde
+     la config (`bodyslide_presets`); el arnés no escribe la config del rig. No toca la verificación del
+     catálogo ni el manifiesto.
 
    Se agrega un **espía de solo lectura** sobre `runner.run_batch` (review CodeRabbit #1106). El
    servicio guarda el manifiesto certificado solo en memoria: no sale en el payload, el journal de
@@ -83,6 +106,23 @@ Esta ronda mide dos propiedades en el rig real:
 3. **Señuelo en el `Data` físico (N1-F).** Hace falta autorización para escribir dos archivos en
    `skyrim\Data\CalienteTools\BodySlide\` durante `N1-F-1` y retirarlos al restaurar. Así lo
    describe §5.4.
+4. **Grupo propio de un outfit (enmienda 2026-12-08 (2)).** Resuelta el 2026-12-08: aprobada. Ningún
+   grupo de CBBE 2.0.3 es construible sin elegir ganadores (4c). N1 se mide sobre `SkyClaw N1`, un
+   grupo de BodySlide declarado por un mod mínimo del rig (§4.2) con un único miembro, el outfit
+   `CBBE Body` de `CBBE.osp`, y sobre el preset `SkyClaw N1`, que declara solo ese grupo. Los
+   grupos y presets propios son una función normal de BodySlide. El mod es parte de la base:
+   entra al inventario (§4.5) y a la procedencia del catálogo.
+5. **Receta del exe (enmienda 2026-12-08 (2)).** Resuelta el 2026-12-08: el exe se congela con la
+   receta controlada de CI, `scripts/build_controlado.py --prepare-venv <dir> --profile base`, más
+   `pyinstaller sky_claw.spec --clean` con ese venv, igual que el job de build de `ci.yml`. Esa
+   receta instala solo desde los locks del `main_sha` y, por ADR 0014, el perfil `base` excluye
+   `numpy`/`pillow`. Por eso el exe sale más chico que el de PR 2 (unos 56 MB contra 81 MB): el de
+   PR 2 se congeló con el venv de desarrollo del checkout (PR 2, desvío 5). No es un desvío de N1.
+   El árbol de `git archive` no trae `.git`, y la versión del proyecto sale de `hatch-vcs`, que sin
+   `.git` no tiene de dónde leerla. Por eso, antes de `--prepare-venv` se fija
+   `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+g<main_sha corto>` solo para esa terminal, como en
+   `docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md`. `build_controlado.py` la conserva al
+   instalar el proyecto. El valor usado se anota en `procedencia.txt`.
 
 ---
 
@@ -94,9 +134,9 @@ Igual que en PR 2 §3 salvo estos campos:
 |---|---|
 | `origin/main` (código certificado) | `COMPLETAR AL SELLAR`. Tiene que incluir #1101 (`abfaaa44`, PR 3c) |
 | Worktree de evidencia | `COMPLETAR AL SELLAR` (bajo `.worktrees/`, rama de este PR) |
-| Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1): `git archive <main_sha>` + `python -m PyInstaller sky_claw.spec --clean --noconfirm`, igual que en PR 2 §3, con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config |
-| Perfil MO2 | **`N1`**: copia nueva de `PR2`, con `Sky-Claw BodySlide Output` habilitado y **último** en prioridad, para que nada lo tape |
-| Grupo y preset | `COMPLETAR AL SELLAR`. El grupo es uno de `CBBE.osp` (CBBE 2.0.3) y el preset uno que lo declare. El seco tiene que mostrar que `copia.catalogo.preset_verificado(preset, grupo)` da `True` y que el grupo no tiene `conflictos` |
+| Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1) desde `git archive <main_sha>` con la receta de §2.5 (venv de `scripts/build_controlado.py --profile base` + `pyinstaller sky_claw.spec --clean`), con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config |
+| Perfil MO2 | **`N1`**: copia nueva de `PR2`, con el mod `Sky-Claw N1 Catalogo` (§4.2) habilitado y `Sky-Claw BodySlide Output` habilitado y **último** en prioridad, para que nada lo tape |
+| Grupo y preset | Grupo **`SkyClaw N1`** y preset **`SkyClaw N1`** (§2.4), declarados por `Sky-Claw N1 Catalogo`. El seco tiene que mostrar que `copia.catalogo.preset_verificado("SkyClaw N1", "SkyClaw N1")` da `True`, que el grupo tiene un solo miembro (`CBBE Body`) y que no tiene `conflictos`. `COMPLETAR AL SELLAR`: SHA-256 de los dos archivos del mod |
 | Rig, MO2, USVFS, Skyrim, BodySlide | Los mismos de PR 2 §3 (`G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, USVFS 0.5.6.1, BodySlide 6.2.0 con SHA-256 `356a6b79…`). Se re-verifican los hashes al sellar |
 | Entorno | `SKYCLAW_ISOLATED=1` en todo proceso Sky-Claw del rig, con el HOME del rig; el rig de Synthesis no corre en paralelo |
 
@@ -106,14 +146,24 @@ Igual que en PR 2 §3 salvo estos campos:
 
 1. Cerrar o restaurar todo lo pendiente de PR 2. No puede quedar ningún journal, cuarentena,
    `*.rollback-*` ni `mo2\.skyclaw`.
-2. Crear el perfil `N1` como pide §3.
+2. Crear el perfil `N1` como pide §3, con el mod mínimo `Sky-Claw N1 Catalogo` (§2.4). El mod tiene
+   exactamente dos archivos:
+   - `CalienteTools\BodySlide\SliderGroups\skyclaw_n1.xml`: un `<SliderGroups>` con un único
+     `<Group name="SkyClaw N1">` y un único `<Member name="CBBE Body"/>`.
+   - `CalienteTools\BodySlide\SliderPresets\skyclaw_n1.xml`: un `<SliderPresets>` con un único
+     `<Preset name="SkyClaw N1" set="...">`, copia de los sliders de `CBBE Curvy` de
+     `SliderPresets\CBBE.xml`, con el mismo `set` que ese preset y un único `<Group name="SkyClaw N1"/>`.
+
+   Los nombres de archivo no pisan ningún archivo de CBBE (`indexar_ganadores` resuelve por ruta) y
+   los dos nombres respetan el contrato de `_validar_preset`. Los señuelos de §5.3 y §5.4 declaran
+   «el mismo grupo», es decir `SkyClaw N1`.
 3. Vaciar `Sky-Claw BodySlide Output` y `Sky-Claw BodySlide Scratch`, y dejar el mod BodySlide con
    sus `Config.xml`/`BodySlide.xml`/`BuildSelection.xml` de base.
 4. Armar los dos señuelos **fuera** de las capas del rig, sin activarlos (§5.3 y §5.4).
 5. Tomar el inventario y los hashes del estado inicial con el script de PR 2 §4.5, **ampliado a
    todos los archivos** de cada capa y no solo a las mallas (review CodeRabbit #1106). Las capas son
-   el mod BodySlide, `CBBE`, `Sky-Claw BodySlide Output`, `Sky-Claw BodySlide Scratch`,
-   `overwrite` y el `Data` físico. Así, un `.osp`, un `.xml` o un `Config.xml` que cambie también se
+   el mod BodySlide, `CBBE`, `Sky-Claw N1 Catalogo`, `Sky-Claw BodySlide Output`,
+   `Sky-Claw BodySlide Scratch`, `overwrite` y el `Data` físico. Así, un `.osp`, un `.xml` o un `Config.xml` que cambie también se
    detecta en la regla de capas y en la restauración. `ESTADO_INICIAL.json` y los manifiestos por
    capa van a este directorio.
 
@@ -134,7 +184,9 @@ parada (§8).
 
 ### 5.1 `N1-X-1` — control negativo de preset
 
-Preset `SkyClaw-N1-Inexistente` con el grupo de §3.
+Preset `SkyClaw-N1-Inexistente` con el grupo de §3. La elección guardada que devuelve el lector de
+presets (§2.2) es ese mismo nombre, para que la resolución del preset elegido lo deje pasar y el rechazo
+venga de la verificación del catálogo, que es lo que se mide.
 
 - **PASS:** se cumplen las tres condiciones.
   1. Estado `PRECONDITION_FAILED` y `success=false`, con el mensaje de preset no verificado.
@@ -145,7 +197,8 @@ Preset `SkyClaw-N1-Inexistente` con el grupo de §3.
 
 ### 5.2 `N1-1` — N1
 
-El preset y el grupo son los de §3.
+El preset y el grupo son los de §3. La elección guardada que devuelve el lector de presets (§2.2) es el
+preset de §3; lo mismo vale para `N1-P-1` y `N1-F-1`.
 
 - **PASS:** se cumplen todas estas condiciones.
   1. Estado `PUBLISHED` y `success=true`.
@@ -224,7 +277,9 @@ El preregistro no apuesta a si la vista de MO2 incluye ese señuelo. La propieda
 
 El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
 
-1. El grupo y el preset de §3 pasan `preset_verificado` y no tienen conflictos. Se confirma
+1. El grupo y el preset de §3 (`SkyClaw N1`) pasan `preset_verificado`, el grupo tiene un solo
+   miembro y no tiene conflictos. El catálogo de la vista del perfil `N1` tiene que incluir los dos
+   archivos de `Sky-Claw N1 Catalogo` en su procedencia. Se confirma
    corriendo `_preparar_catalogo` sobre un staging de prueba, sin spawn. Esto se hace con un
    script de seco aparte, que no forma parte del arnés de escenarios del punto 3.
 2. Los dos outfits señuelo se pueden construir con BodySlide GUI fuera del rig de escenario.
@@ -232,7 +287,8 @@ El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
    `preset_verified=`, `_preparar_catalogo` y `evaluar_veredicto` tiene que dar **cero
    coincidencias** (el espía lee `preset_verified` de los `kwargs` y no lo asigna). La salida va
    a `fixtures.json` junto con el hash del arnés. El seco también muestra que el espía le pasa al
-   original los mismos objetos (`is`) que recibe.
+   original los mismos objetos (`is`) que recibe, y que el lector de presets devuelve exactamente
+   `{grupo: preset_elegido}` para cada escenario (§2.2, actualización 2026-12-08).
 4. La restauración (§9) vuelve al estado inicial.
 5. La lista blanca de cambios fuera del mod de salida (por ejemplo `Log_BS.txt`). Se toma de una
    corrida real de BodySlide. Dentro del mod de salida no hay lista blanca: la regla común de §5
