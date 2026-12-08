@@ -13,6 +13,14 @@
 > Este preregistro reutiliza el rig, el arnés, la restauración y la evidencia de PR 2. Solo
 > describe lo que cambia.
 >
+> **Actualización 2026-12-08 (antes del sello).** PR 4a (D-I, #1118 en adelante) agregó al camino con la
+> barrera alta la resolución del preset elegido (`_resolver_preset` en `bodyslide_service.py`): sin lector
+> de presets o sin elección guardada para el grupo, el servicio devuelve `PRECONDITION_FAILED` sin spawn, y
+> un preset distinto del guardado también. El arnés de este borrador no pasaba ese lector, así que `N1-1`
+> habría fallado por la elección y no por lo que mide, y `N1-X-1` habría rechazado el preset por no ser el
+> elegido en lugar de por no estar verificado. Esta actualización agrega el lector al arnés (§2.2) y fija
+> la elección de cada corrida (§5). No cambia ninguna hipótesis ni ningún criterio PASS/FAIL.
+>
 > **Esta ronda no levanta la barrera en el repo.** `_CONTENCION_BODYSLIDE_VERIFICADA` sigue en `False`
 > en el archivo. Como en PR 2, el arnés la levanta solo en memoria y no se commitea.
 
@@ -70,7 +78,12 @@ Esta ronda mide dos propiedades en el rig real:
    - identidad sintética, con el valor nuevo `MAQUINA_SINTETICA = "rig-n1-body-slide-2026-12"`;
    - `quiet_verified=True`;
    - construcción directa de `BrokeredBodySlideLanzador`, de `DestinoDePublicacion` y del lock
-     con TTL de 30 s.
+     con TTL de 30 s;
+   - **lector de presets (actualización 2026-12-08):** el arnés construye el servicio con
+     `presets=` igual a una función sin argumentos que devuelve `{grupo: preset_elegido}`, con el grupo
+     de §3 y el preset elegido que fija cada escenario (§5). Es el argumento que la app real llena desde
+     la config (`bodyslide_presets`); el arnés no escribe la config del rig. No toca la verificación del
+     catálogo ni el manifiesto.
 
    Se agrega un **espía de solo lectura** sobre `runner.run_batch` (review CodeRabbit #1106). El
    servicio guarda el manifiesto certificado solo en memoria: no sale en el payload, el journal de
@@ -134,7 +147,9 @@ parada (§8).
 
 ### 5.1 `N1-X-1` — control negativo de preset
 
-Preset `SkyClaw-N1-Inexistente` con el grupo de §3.
+Preset `SkyClaw-N1-Inexistente` con el grupo de §3. La elección guardada que devuelve el lector de
+presets (§2.2) es ese mismo nombre, para que la resolución del preset elegido lo deje pasar y el rechazo
+venga de la verificación del catálogo, que es lo que se mide.
 
 - **PASS:** se cumplen las tres condiciones.
   1. Estado `PRECONDITION_FAILED` y `success=false`, con el mensaje de preset no verificado.
@@ -145,7 +160,8 @@ Preset `SkyClaw-N1-Inexistente` con el grupo de §3.
 
 ### 5.2 `N1-1` — N1
 
-El preset y el grupo son los de §3.
+El preset y el grupo son los de §3. La elección guardada que devuelve el lector de presets (§2.2) es el
+preset de §3; lo mismo vale para `N1-P-1` y `N1-F-1`.
 
 - **PASS:** se cumplen todas estas condiciones.
   1. Estado `PUBLISHED` y `success=true`.
@@ -232,7 +248,8 @@ El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
    `preset_verified=`, `_preparar_catalogo` y `evaluar_veredicto` tiene que dar **cero
    coincidencias** (el espía lee `preset_verified` de los `kwargs` y no lo asigna). La salida va
    a `fixtures.json` junto con el hash del arnés. El seco también muestra que el espía le pasa al
-   original los mismos objetos (`is`) que recibe.
+   original los mismos objetos (`is`) que recibe, y que el lector de presets devuelve exactamente
+   `{grupo: preset_elegido}` para cada escenario (§2.2, actualización 2026-12-08).
 4. La restauración (§9) vuelve al estado inicial.
 5. La lista blanca de cambios fuera del mod de salida (por ejemplo `Log_BS.txt`). Se toma de una
    corrida real de BodySlide. Dentro del mod de salida no hay lista blanca: la regla común de §5
