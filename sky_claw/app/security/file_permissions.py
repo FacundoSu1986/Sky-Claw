@@ -602,8 +602,8 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
     """Evalúa por Win32 la etiqueta de integridad de *path*; lanza sin destruir si no es segura.
 
     Reutiliza ``evaluar_etiqueta_mic_archivo`` (lee la SACL, no depende del idioma de
-    icacls). En una carpeta también ``evaluar_herencia_mic_clone_parent``: una
-    etiqueta Low heredable haría Low a lo que se cree adentro. El import es perezoso:
+    icacls). En una carpeta también ``evaluar_herencia_mic_hijos_directos``: una
+    etiqueta Low heredable (incluso con ``NP``/``IO``) haría Low a lo que se cree adentro. El import es perezoso:
     ``clones`` arrastra el paquete ``frozen_runtime`` entero y solo hace falta cuando
     icacls mostró una etiqueta. Si no carga, se falla cerrado (sin destruir).
 
@@ -614,7 +614,7 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
         from sky_claw.local.frozen_runtime.clones import (
             SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
             evaluar_etiqueta_mic_archivo,
-            evaluar_herencia_mic_clone_parent,
+            evaluar_herencia_mic_hijos_directos,
         )
     except Exception as exc:
         logger.error("No se pudo cargar el lector de etiquetas MIC para %s: %s", path, exc)
@@ -636,7 +636,7 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
         ) from exc
     evaluaciones = [evaluar_etiqueta_mic_archivo(path)]
     if es_carpeta:
-        evaluaciones.append(evaluar_herencia_mic_clone_parent(path))
+        evaluaciones.append(evaluar_herencia_mic_hijos_directos(path))
 
     for resultado in evaluaciones:
         estado = str(resultado.status)

@@ -79,6 +79,7 @@ __all__ = [
     "cargar_runtime_clone_record",
     "evaluar_etiqueta_mic_archivo",
     "evaluar_herencia_mic_clone_parent",
+    "evaluar_herencia_mic_hijos_directos",
     "leer_runtime_clone_record",
     "registrar_runtime_clone_record",
     "validar_clone_id",
@@ -776,6 +777,44 @@ def evaluar_herencia_mic_clone_parent(clone_parent: pathlib.Path) -> MicEvaluati
         )
 
     return _evaluar_conjunto_aces_mic(heredables_a_archivos_nietos, objetivo=padre, es_directorio_padre=True)
+
+
+def evaluar_herencia_mic_hijos_directos(directorio: pathlib.Path) -> MicEvaluationResult:
+    """Evalúa la etiqueta MIC que heredarían los hijos INMEDIATOS (archivos y carpetas) de *directorio*.
+
+    A diferencia de ``evaluar_herencia_mic_clone_parent`` (que filtra a los nietos de un
+    Clone), acá ``NO_PROPAGATE_INHERIT_ACE`` no excluye: según las reglas de herencia de
+    ACEs, ``NP`` corta la propagación recién después del primer nivel. Toda ACE con
+    ``OBJECT_INHERIT_ACE`` (archivos hijos) o ``CONTAINER_INHERIT_ACE`` (carpetas hijas)
+    alcanza a lo que se cree adentro, haya o no ``IO``.
+    """
+    carpeta = pathlib.Path(directorio)
+    estado, aces, detalle = _leer_aces_etiqueta_mic(carpeta)
+    if estado is _EstadoLecturaMic.NO_WINDOWS:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.NOT_APPLICABLE_NON_WINDOWS,
+            effective_rid=None,
+            validated_on_windows=False,
+            detail=detalle,
+        )
+    if estado is _EstadoLecturaMic.MISSING:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.MISSING, effective_rid=None, validated_on_windows=True, detail=detalle
+        )
+    if estado is _EstadoLecturaMic.INDETERMINATE:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.INDETERMINATE, effective_rid=None, validated_on_windows=True, detail=detalle
+        )
+
+    heredables_a_hijos = [a for a in aces if a.ace_flags & (_OBJECT_INHERIT_ACE | _CONTAINER_INHERIT_ACE)]
+    if not heredables_a_hijos:
+        return MicEvaluationResult(
+            status=MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM,
+            effective_rid=SECURITY_MANDATORY_MEDIUM_RID,
+            validated_on_windows=True,
+            detail=f"'{carpeta}' no propaga etiquetas MIC a sus hijos inmediatos",
+        )
+    return _evaluar_conjunto_aces_mic(heredables_a_hijos, objetivo=carpeta, es_directorio_padre=True)
 
 
 #: Charset seguro para clone_id: alfanuméricos, guiones, puntos y guiones bajos simples.

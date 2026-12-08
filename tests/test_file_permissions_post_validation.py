@@ -705,7 +705,7 @@ def test_etiqueta_evaluada_aparte_en_toda_salida_de_exito(tmp_path, force_window
         patch("getpass.getuser", return_value="testuser"),
         patch("subprocess.run", side_effect=_fake_run_para(salida_de_exito, salida)),
         patch("sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo", side_effect=evaluar),
-        patch("sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_clone_parent", side_effect=evaluar),
+        patch("sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_hijos_directos", side_effect=evaluar),
     ):
         if estado.value in fp_mod._ESTADOS_MIC_ACEPTADOS:
             restrict_to_owner(objetivo)
@@ -753,7 +753,7 @@ def test_carpeta_con_etiqueta_low_solo_heredable_se_rechaza(tmp_path, force_wind
             return_value=_resultado_mic(MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM),
         ),
         patch(
-            "sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_clone_parent",
+            "sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_hijos_directos",
             return_value=_resultado_mic(MicEvaluationStatus.INCOMPATIBLE_LOW),
         ),
         pytest.raises(EtiquetaIntegridadInseguraError, match="setintegritylevel"),
@@ -804,7 +804,7 @@ def test_etiqueta_explicita_sin_no_write_up_se_rechaza_sin_borrar(tmp_path, forc
             return_value=sin_nw if lector == "propia" else medium,
         ),
         patch(
-            "sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_clone_parent",
+            "sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_hijos_directos",
             return_value=sin_nw if lector == "heredable" else medium,
         ),
         pytest.raises(EtiquetaIntegridadInseguraError) as info,
@@ -948,3 +948,38 @@ class TestRealEtiquetaIntegridad:
         restrict_to_owner(rig)
 
         assert archivo.read_bytes() == b"m" * 32
+
+
+@pytest.mark.parametrize(
+    ("ace_flags", "espera_rechazo"),
+    [
+        (0x01 | 0x04 | 0x08, True),  # (OI)(NP)(IO): los archivos hijos heredan Low
+        (0x02 | 0x08, True),  # (CI)(IO): las carpetas hijas heredan Low
+        (0x01 | 0x02, True),  # (OI)(CI)
+        (0x00, False),  # Low solo efectiva sobre la carpeta: no se hereda
+    ],
+    ids=["OI-NP-IO", "CI-IO", "OI-CI", "sin-herencia"],
+)
+def test_herencia_a_hijos_inmediatos_cuenta_aunque_tenga_np(tmp_path, monkeypatch, ace_flags, espera_rechazo):
+    """``NP`` solo corta después del primer nivel: los hijos inmediatos heredan igual."""
+    # Arrange
+    from sky_claw.local.frozen_runtime import clones as clones_mod
+
+    monkeypatch.setattr(
+        clones_mod,
+        "_leer_aces_etiqueta_mic",
+        lambda _p: (
+            clones_mod._EstadoLecturaMic.OK,
+            (clones_mod._MicAceObservada(rid=0x1000, ace_flags=ace_flags, mask=0x1),),
+            "",
+        ),
+    )
+
+    # Act
+    res = clones_mod.evaluar_herencia_mic_hijos_directos(tmp_path)
+
+    # Assert
+    if espera_rechazo:
+        assert res.status is MicEvaluationStatus.INCOMPATIBLE_LOW
+    else:
+        assert res.status is MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM
