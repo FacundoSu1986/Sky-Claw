@@ -17,6 +17,7 @@ import pathlib
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -676,6 +677,53 @@ class ModInstallResult:
 
 class ToolInstallError(Exception):
     """Raised when a tool installation fails."""
+
+
+def _cabecera_http(headers: Any, nombre: str) -> str | None:
+    """Valor de una cabecera sin depender de mayúsculas.
+
+    aiohttp entrega un ``CIMultiDict``, que ya ignora mayúsculas. Un ``dict`` plano no, y se recorre a mano.
+    """
+    if headers is None:
+        return None
+    valor = headers.get(nombre)
+    if valor is not None:
+        return str(valor)
+    buscado = nombre.casefold()
+    for clave, otro in headers.items():
+        if str(clave).casefold() == buscado:
+            return str(otro)
+    return None
+
+
+def mensaje_de_rechazo_de_github(status: int, headers: Any, url: str) -> str:
+    """Texto accionable para una respuesta no-200 de la API de releases de GitHub.
+
+    GitHub limita las consultas anónimas por IP. Al agotarlas responde 403 o 429 con ``X-RateLimit-Remaining: 0`` y
+    la hora de reinicio en ``X-RateLimit-Reset`` (epoch). El mensaje crudo «GitHub API returned 403» no decía qué hacer,
+    y el operador del rig tenía LOOT instalado (rig MVP del 2026-12-07, P10c). Otros estados conservan el mensaje de
+    siempre.
+    """
+    registrar = (
+        "Si ya la tenés instalada, registrá su ejecutable en la configuración (loot_exe, xedit_exe o pandora_exe "
+        "en config.toml) y Sky-Claw no necesita descargarla."
+    )
+    if status not in (403, 429):
+        return f"GitHub API returned {status} for {url}"
+    restante = _cabecera_http(headers, "X-RateLimit-Remaining")
+    if restante is not None and restante.strip() == "0":
+        cuando = "más tarde"
+        reinicio = _cabecera_http(headers, "X-RateLimit-Reset")
+        if reinicio is not None:
+            with contextlib.suppress(ValueError, OverflowError, OSError):
+                cuando = "después de las " + time.strftime("%H:%M", time.localtime(int(reinicio.strip())))
+        return (
+            f"GitHub rechazó la consulta ({status}): se agotó el límite de consultas de su API desde esta conexión. "
+            f"Reintentá {cuando}. {registrar}"
+        )
+    espera = _cabecera_http(headers, "Retry-After")
+    pausa = f" Pide esperar {espera.strip()} segundos antes de reintentar." if espera else ""
+    return f"GitHub rechazó la consulta ({status}) a {url}.{pausa} {registrar}"
 
 
 # ---------------------------------------------------------------------------
@@ -3121,7 +3169,9 @@ class ToolsInstaller:
         )
         try:
             if resp.status != 200:
-                raise ToolInstallError(f"GitHub API returned {resp.status} for {releases_url}")
+                raise ToolInstallError(
+                    mensaje_de_rechazo_de_github(resp.status, getattr(resp, "headers", None), releases_url)
+                )
             data: dict[str, Any] = await resp.json()
         except (aiohttp.ClientError, TimeoutError, EgressViolationError, NetworkGatewayTimeoutError) as exc:
             logger.error("GitHub API request failed for %s: %s", releases_url, exc)
