@@ -624,7 +624,7 @@ def _build_parser() -> argparse.ArgumentParser:
         # Sin valor: la carpeta de descargas que declara la instancia MO2 (download_directory o <base>/downloads).
         # El default fijo en la unidad del sistema quedaba fuera de la instancia y del sandbox (rig 2026-12-07, F5).
         default=None,
-        help="Directory for mod downloads (default: the MO2 instance's download directory)",
+        help="Directory for mod downloads. If omitted, the MO2 instance's download directory is used.",
     )
     parser.add_argument(
         "--xedit-exe",
