@@ -123,14 +123,29 @@ def test_sin_slot_el_aviso_va_a_cada_cliente_conectado(monkeypatch: pytest.Monke
 
     import nicegui
 
-    clientes = {"a": _Cliente(True, roto=True), "b": _Cliente(False), "c": _Cliente(True)}
+    # Review #1140: reconnect solapado — tab_id ya es None (has_socket_connection False) pero hay un socket vivo.
+    solapado = _Cliente(False)
+    solapado._num_connections = {"socket-nuevo": 1}  # type: ignore[attr-defined]
+    clientes = {"a": _Cliente(True, roto=True), "b": _Cliente(False), "c": _Cliente(True), "d": solapado}
     monkeypatch.setattr(sky_claw_gui.ui, "notify", _notify)
     monkeypatch.setattr(nicegui.Client, "instances", clientes)
 
     sky_claw_gui.avisar_a_los_clientes("Mod listo", type="positive")
 
-    # El cliente roto no corta a los demás; el desconectado no recibe nada.
-    assert llamadas == [("Mod listo", "positive")]
+    # El cliente roto no corta a los demás; el desconectado no recibe nada; el del reconnect solapado sí.
+    assert llamadas == [("Mod listo", "positive"), ("Mod listo", "positive")]
+
+
+def test_avisos_y_watchdog_comparten_la_definicion_de_socket_vivo() -> None:
+    """Una sola definición de «socket vivo»: el watchdog de cierre y los avisos sin slot no pueden divergir."""
+    from sky_claw.app.gui import _bootloader
+
+    arbol = ast.parse(inspect.getsource(_bootloader.contar_clientes_con_socket_vivo))
+    llamadas = {n.func.attr for n in ast.walk(arbol) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert "cliente_con_socket_vivo" in llamadas
+    arbol = ast.parse(inspect.getsource(sky_claw_gui.avisar_a_los_clientes))
+    nombres = {n.func.id for n in ast.walk(arbol) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "cliente_con_socket_vivo" in nombres
 
 
 def test_el_aviso_de_respuesta_del_llm_ya_no_es_un_toast(monkeypatch: pytest.MonkeyPatch) -> None:

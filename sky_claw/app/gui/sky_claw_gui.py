@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nicegui import app, ui
+from nicegui import Client, app, ui
 
 from sky_claw.app.core.database import DatabaseAgent
 from sky_claw.app.gui.agent_communication import AgentCommunicationClient
@@ -222,23 +222,43 @@ class _StoreProxy:
         self._store.set(self._key, value)
 
 
+def cliente_con_socket_vivo(cliente: Any) -> bool:
+    """El cliente NiceGUI tiene al menos un socket realmente vivo. Única definición: la usan el watchdog de cierre
+    (``_bootloader.contar_clientes_con_socket_vivo``) y los avisos sin slot (:func:`avisar_a_los_clientes`).
+
+    NO alcanza con ``Client.has_socket_connection``: en NiceGUI 3.12.1 es literalmente ``tab_id is not None``, y
+    ``Client.handle_disconnect`` hace ``self.tab_id = None`` INCONDICIONALMENTE. En un reconnect solapado —el socket de
+    reemplazo completa el handshake antes de que se procese la desconexión del viejo— ``_num_connections`` sigue
+    positivo (hay socket vivo) pero ``tab_id`` ya quedó en None, y ``handle_handshake`` nunca lo restaura.
+
+    ``_num_connections`` es privado, así que se degrada a la propiedad pública si una versión futura de NiceGUI lo saca.
+    """
+    conexiones = getattr(cliente, "_num_connections", None)
+    if conexiones is not None:
+        return any(n > 0 for n in conexiones.values())
+    return bool(getattr(cliente, "has_socket_connection", False))
+
+
 def avisar_a_los_clientes(message: str, *, type: str = "info") -> None:
-    """``ui.notify`` en el slot actual o, si no hay (callback del EventBus), en cada cliente con socket vivo."""
+    """``ui.notify`` en el slot actual o, si no hay (callback del EventBus), en cada cliente con socket vivo.
+
+    Con slot el aviso es para ESE cliente a propósito: el handler corre por una acción suya. Sin slot no hay a quién
+    atribuirlo, así que va a todos los conectados.
+    """
     try:
         ui.notify(message, type=type)
         return
     except RuntimeError:
         pass  # sin slot: callback del EventBus o de un hilo
-    from nicegui import Client
 
     for client in list(Client.instances.values()):
-        if not getattr(client, "has_socket_connection", False):
+        if not cliente_con_socket_vivo(client):
             continue
         try:
             with client:
                 ui.notify(message, type=type)
         except Exception:
-            logger.debug("No se pudo avisar a un cliente de la GUI", exc_info=True)
+            logger.warning("No se pudo avisar a un cliente de la GUI: %s", message, exc_info=True)
 
 
 class ReactiveState:
