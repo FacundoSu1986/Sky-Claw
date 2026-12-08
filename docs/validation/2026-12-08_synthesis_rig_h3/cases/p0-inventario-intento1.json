@@ -1,0 +1,38 @@
+{
+  "caso": "p0-inventario",
+  "ts": "2026-12-08T07:29:46-03:00",
+  "rig": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205",
+  "fs_rig": {
+    "unidad": "G:",
+    "fsutil_rc": 1,
+    "fsutil": "Error:  Acceso denegado.\n",
+    "volumen": "G:\\",
+    "filesystem": "NTFS",
+    "api_ok": true
+  },
+  "fs_temp": {
+    "unidad": "G:",
+    "fsutil_rc": 1,
+    "fsutil": "Error:  Acceso denegado.\n",
+    "volumen": "G:\\",
+    "filesystem": "NTFS",
+    "api_ok": true
+  },
+  "lock": null,
+  "root": {
+    "existe": true,
+    "archivos": 1,
+    "bytes": 528120,
+    "vacio": false
+  },
+  "root_tree": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "rollbacks": [],
+  "journal_tx29_33": [
+    {
+      "error": "OperationalError: no such column: entry_id"
+    }
+  ],
+  "procesos": []
+}
