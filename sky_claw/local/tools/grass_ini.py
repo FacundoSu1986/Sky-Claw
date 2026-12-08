@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING
 
 from sky_claw.app.security.links import (
     link_kind_and_identity_or_raise_with_retry,
-    link_kind_or_raise_with_retry,
     reject_unclassified_reparse_point,
     same_file_identity,
 )
@@ -341,24 +340,54 @@ def validar_destino_en_mod(
     mod_dir: pathlib.Path,
     ruta_relativa: pathlib.PurePosixPath,
 ) -> None:
-    """Exige que *path* coincida con ``mod_dir / ruta_relativa`` (fail-closed antes del gate)."""
+    """Exige que *path* coincida con ``mod_dir / ruta_relativa`` y sin enlaces en la cadena.
+
+    Inspecciona fail-closed ``mod_dir`` y cada componente existente de ``ruta_relativa``
+    antes de escribir en disco, para impedir escribir a través de un symlink/junction
+    en directorios intermedios (p.ej. ``mod_dir/SKSE`` o ``mod_dir/SKSE/Plugins``).
+    """
     esperado = os.path.normcase(os.path.abspath(mod_dir.joinpath(*ruta_relativa.parts)))
     actual = os.path.normcase(os.path.abspath(path))
     if actual != esperado:
         raise ValueError(
             f"El destino '{path}' no coincide con '{mod_dir.joinpath(*ruta_relativa.parts)}' para el gate de sombra."
         )
+    if ruta_relativa.is_absolute() or not ruta_relativa.parts or ".." in ruta_relativa.parts:
+        raise ValueError(f"ruta relativa insegura: {ruta_relativa}")
+
+    mod_abs = mod_dir.resolve() if not mod_dir.is_absolute() else mod_dir
+    lk_mod, info_mod = link_kind_and_identity_or_raise_with_retry(mod_abs)
+    if info_mod is not None:
+        _reject_link_or_reparse(mod_abs, lk_mod, info_mod)
+        if not stat.S_ISDIR(info_mod.st_mode):
+            raise OSError(f"la raíz del mod '{mod_abs}' no es un directorio")
+
+    actual_dir = mod_abs
+    for indice, tramo in enumerate(ruta_relativa.parts):
+        actual_dir = actual_dir / tramo
+        lk, info = link_kind_and_identity_or_raise_with_retry(actual_dir)
+        if info is None:
+            break
+        _reject_link_or_reparse(actual_dir, lk, info)
+        es_archivo = indice == len(ruta_relativa.parts) - 1
+        if not es_archivo and not stat.S_ISDIR(info.st_mode):
+            raise OSError(f"el componente intermedio '{actual_dir}' no es un directorio")
+        if es_archivo and not stat.S_ISREG(info.st_mode):
+            raise OSError(f"el destino '{actual_dir}' no es un archivo regular")
 
 
 def escribir_archivo_atomico(path: pathlib.Path, data: bytes) -> None:
     """Escribe *data* en *path* de forma atómica (tmp → ``os.replace``), sin ``.bak``.
 
-    Rechaza fail-closed si el destino ya existe como enlace o junction.
+    Rechaza fail-closed si el destino o su directorio padre ya existe como enlace/reparse point.
     """
+    lk_parent, info_parent = link_kind_and_identity_or_raise_with_retry(path.parent)
+    if info_parent is not None:
+        _reject_link_or_reparse(path.parent, lk_parent, info_parent)
     path.parent.mkdir(parents=True, exist_ok=True)
-    link_kind = link_kind_or_raise_with_retry(path)
-    if link_kind is not None:
-        raise OSError(f"el destino '{path}' es un {link_kind}: no se escribe a través de enlaces")
+    lk_dest, info_dest = link_kind_and_identity_or_raise_with_retry(path)
+    if info_dest is not None:
+        _reject_link_or_reparse(path, lk_dest, info_dest)
 
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:

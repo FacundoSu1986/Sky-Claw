@@ -330,6 +330,46 @@ def test_escritores_rechazan_mod_dir_divergente_del_destino(tmp_path: pathlib.Pa
         escribir_seasons_ini(otro_destino, TipoEstacion.INVIERNO, data_root=data_root, mod_dir=mod_dir)
 
 
+@junction_guard
+def test_escritores_rechazan_directorio_intermedio_junction_sin_escribir_afuera(tmp_path: pathlib.Path) -> None:
+    """Fail-closed: si ``mod_dir/SKSE`` es un junction hacia afuera, no debe escribir ni un byte en el destino ajeno."""
+    data_root = tmp_path / "mo2_data"
+    (data_root / "overwrite").mkdir(parents=True)
+    mod_dir = tmp_path / "mods" / "ModEnlazado"
+    mod_dir.mkdir(parents=True)
+    externo = tmp_path / "externo_skse"
+    (externo / "Plugins").mkdir(parents=True)
+    motivo = crear_junction(mod_dir / "SKSE", externo)
+    assert motivo is None, motivo
+
+    with pytest.raises((OSError, SombraEnOverwriteError)):
+        escribir_grasscontrol_ini(
+            mod_dir / GRASSCONTROL_REL,
+            construir_valores_grasscontrol(worldspaces=["Tamriel"]),
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    assert not (externo / "Plugins" / "GrassControl.ini").exists()
+
+    with pytest.raises((OSError, SombraEnOverwriteError)):
+        editar_gch_ini(
+            mod_dir / GCH_INI_REL,
+            {"UsingGrassLOD": 1},
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    assert not (externo / "Plugins" / "GrassCacheHelperNG.ini").exists()
+
+    with pytest.raises((OSError, SombraEnOverwriteError)):
+        escribir_seasons_ini(
+            mod_dir / SEASONS_INI_REL,
+            TipoEstacion.INVIERNO,
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    assert not (externo / "Plugins" / "po3_SeasonsOfSkyrim.ini").exists()
+
+
 # ---------------------------------------------------------------------------
 # 3. gch_ini — GrassCacheHelperNG.ini (emulación C++ GCH 1.0.3, trampas #9/#10)
 # ---------------------------------------------------------------------------
