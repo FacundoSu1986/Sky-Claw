@@ -193,12 +193,17 @@ def analizar(caso: dict, eventos: list[dict], instancias: list[dict]) -> dict:
     v["inconcluso"] += salud_traza(eventos, caso["desde"], fin + 31)
     v["inconcluso"] += canario_completo(instancias, caso["canario"])
     host = instancia_de(instancias, caso["host_pid"], caso["host_ct"])
-    excluir = {caso.get("observador_pid")} - {None}
+    # D-2: «nacidos DURANTE la corrida» (texto del PREREGISTRO §5): cota superior = fin de la corrida, y se excluyen
+    # TODOS los observadores (los de corridas posteriores también son hijos del mismo host).
+    excluir = set(OBSERVADORES)
+    fin_corrida = max(x for x in ((obs or {}).get("fin_job"), caso.get("fin_tarea_ts"),
+                                  (caso.get("corte") or {}).get("t_c"), caso["desde"]) if x is not None)
     if host is None:
         v["inconcluso"].append("el host no aparece en la traza")
         host_desc = []
     else:
-        host_desc = [x for x in cierre(instancias, host, excluir) if x is not host and ini_min(x) >= caso["desde"] - 0.05]
+        host_desc = [x for x in cierre(instancias, host, excluir)
+                     if x is not host and ini_min(x) >= caso["desde"] - 0.05 and ini_max(x) <= fin_corrida]
     estado = (caso.get("estado_job") or {}).get("estado")
     v["estado"] = estado
     t_c = None
@@ -303,8 +308,18 @@ def analizar(caso: dict, eventos: list[dict], instancias: list[dict]) -> dict:
     return v
 
 
+OBSERVADORES: set[int] = set()
+
+
 def main() -> int:
     eventos, instancias = cargar_traza()
+    for p in CASES.glob("*.json"):
+        try:
+            pid = json.loads(p.read_text(encoding="utf-8")).get("observador_pid")
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(pid, int):
+            OBSERVADORES.add(pid)
     resultados = []
     for p in sorted(CASES.glob("*.json")):
         if p.name.endswith("-observador.json") or p.name.startswith(("proceso-", "veredictos", "e0")):

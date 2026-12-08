@@ -31,3 +31,17 @@ seguiría rompiendo (ii).
 **Cronología para el auditor.** Este desvío y `hold_analisis_v2.py` se empujan a `docs/synthesis-hold-evidencia`
 habiendo visto solamente el veredicto v1 de `e1-A01`. El resto de las corridas (`e1-A02` en adelante) se analiza
 recién después de ese push.
+
+## D-2 — El análisis no aplicaba el «durante la corrida» del preregistro (declarado ~18:45)
+
+El PREREGISTRO §5 define *host-desc* como los descendientes del host **nacidos durante la corrida**, sin el
+observador. `hold_analisis.py` (y la primera versión de v2) solo aplicaba la cota inferior (`desde`). En la serie E1
+(10 corridas en un mismo host) eso le imputaba a cada corrida los procesos de las siguientes (su Fase 1 y su
+observador, lanzado por el trampolín `python.exe` del venv, cuyo hijo real no estaba excluido). Con eso, `e1-A01` y
+`e1-A02` dieron FAIL por «procesos del host sin fin» que pertenecían a `e1-A03`.
+
+Corrección en `hold_analisis_v2.py`, que alinea el código con el texto sellado y no cambia el criterio: cota superior
+= fin de la corrida, y se excluyen los subárboles de **todos** los observadores registrados en el paquete. Se publica
+habiendo visto los veredictos de `e1-A01` y `e1-A02` (v1 y v2 previos), que quedan en el historial de la rama.
+
+Veredictos v2 previos a D-2 (salida de consola, el archivo se sobrescribió): `e1-A01` FAIL «(v) 27 procesos del host sin fin»; `e1-A02` FAIL «(v) 3 procesos del host sin fin». En ambas, (ii) 16 = 16.
