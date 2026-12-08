@@ -582,6 +582,25 @@ def test_seasons_todas_las_estaciones_en_false_no_arma_plan_estacional(tmp_path:
     assert res.estaciones_plan == ()
 
 
+def test_seasons_ini_residual_en_overwrite_sin_dll_no_activa_plan_estacional(tmp_path: pathlib.Path) -> None:
+    """F0-E7: al deshabilitar Seasons queda po3_SeasonsOfSkyrim.ini en overwrite sin la DLL; no debe activar Seasons."""
+    ctx = _crear_entorno_valido(tmp_path)
+    ow_plugins = ctx.overwrite_efectivo / "SKSE" / "Plugins"
+    ow_plugins.mkdir(parents=True)
+    (ow_plugins / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = true\n[Spring]\nGrass = true\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.seasons_presente is False
+    assert res.plan_estacional is False
+    assert res.estaciones_plan == ()
+    assert any("po3_SeasonsOfSkyrim" in adv for adv in res.advertencias)
+
+
 def test_ini_globales_consulta_modorganizer_ini_en_install_root_si_difiere_de_data_root(
     tmp_path: pathlib.Path,
 ) -> None:

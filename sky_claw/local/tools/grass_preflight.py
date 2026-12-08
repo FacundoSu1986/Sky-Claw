@@ -948,7 +948,12 @@ def _clasificar_seasons(
         except OSError as exc:
             advertencias.append(f"No se pudo inspeccionar Seasons en {capa.origen}:{capa.etiqueta}: {exc}")
 
-    if not dll_presente and ini_ganador is None:
+    if not dll_presente:
+        if ini_ganador is not None:
+            advertencias.append(
+                f"Existe {ini_ganador} sin po3_SeasonsOfSkyrim.dll habilitada: "
+                "Seasons of Skyrim no está activo (INI residual)."
+            )
         return False, False, ()
 
     estaciones = _estaciones_desde_ini_seasons(ini_ganador) if ini_ganador is not None else ESTACIONES_POR_DEFECTO
