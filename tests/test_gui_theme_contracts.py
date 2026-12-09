@@ -1212,6 +1212,10 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_placeholder:b": "gold",
     "_bodyslide_eleccion_panel:guardar": "ghost",
     "_bodyslide_eleccion_panel:forjar": "gold",
+    # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del resultado de LOOT y su modal de confirmación.
+    "_ritual_loot_result_panel:habilitar": "gold",
+    "_open_habilitar_orden_dialog:cancel": "ghost",
+    "_open_habilitar_orden_dialog:ok": "gold",
 }
 
 #: Botones del shell deliberadamente FUERA de C2, decididos por identidad
