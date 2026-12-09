@@ -470,7 +470,7 @@ async def test_el_fallback_manual_tampoco_publica_a_medio_copiar(
     ruta = await descargador._handle_manual_fallback(info, descargador.staging_dir / "mod.zip", None)
 
     assert copiado_a == ["mod.zip.part"]
-    assert ruta.read_bytes() == contenido
+    assert ruta.ruta.read_bytes() == contenido
     assert sorted(p.name for p in descargador.staging_dir.iterdir()) == ["mod.zip"]
 
 
@@ -550,7 +550,7 @@ def test_toda_ruta_parcial_pasa_por_safe_join() -> None:
         and "_ruta_parcial"
         in {n.func.id for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     ]
-    assert sorted(usos) == ["_handle_manual_fallback", "download"]
+    assert sorted(usos) == ["_handle_manual_fallback", "descargar"]
 
 
 # ── La lectura de la instancia no bloquea el arranque ──────────────────────────
