@@ -1,9 +1,9 @@
 # PREREGISTRO — Rig real BodySlide N1 (publicación certificada por PR 3)
 
-> **Estado: BORRADOR — sin sellar.** Los campos `COMPLETAR AL SELLAR` (§3 y §11) los completa el
-> operador en el rig, después de la preparación (§4) y del seco (§6). Antes del sello no se corre
-> ningún escenario. Se sella con un commit y con `PREREGISTRO.md.sha256` calculado sobre el archivo
-> commiteado. Después del sello este archivo no se edita: todo desvío va a un `ADDENDUM_<fecha>.md`.
+> **Estado: SELLADO el 2026-12-09T16:08:11-03:00 (2026-12-09T19:08:11Z)**, con el seco de la
+> enmienda (3) en PASS (5/5) y los campos de §3 y §11 completos. `PREREGISTRO.md.sha256` se calcula
+> sobre este archivo commiteado. Después del sello este archivo no se edita: toda desviación
+> posterior va a un `ADDENDUM_<fecha>.md` aparte. Antes del sello no se corrió ningún escenario.
 >
 > **Origen:**
 > - [brief de PR 3](../../design/specs/2026-12-04-bodyslide-pr3-brief.md) §4 («Después: rig N1 chico
@@ -159,11 +159,11 @@ Igual que en PR 2 §3 salvo estos campos:
 
 | Dato | Valor |
 |---|---|
-| `origin/main` (código certificado) | `COMPLETAR AL SELLAR`. Tiene que incluir #1101 (`abfaaa44`, PR 3c) y #1139 (`a1d3af5f`, atribución del `Log_BS.txt` bajo MO2, enmienda (3)) |
-| Worktree de evidencia | `COMPLETAR AL SELLAR` (bajo `.worktrees/`, rama de este PR) |
-| Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1) desde `git archive <main_sha>` con la receta de §2.5 (venv de `scripts/build_controlado.py --profile base` + `pyinstaller sky_claw.spec --clean`), con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config |
+| `origin/main` (código certificado) | `127e505d83ef415155de702fc1cfd383b4c8a91f` (incluye #1101 `abfaaa44`, #1139 `a1d3af5f` y #1146 `127e505d`, la enmienda (3)) |
+| Worktree de evidencia | `E:\Skyclaw_Main_Sync\.worktrees\rig-n1`, rama `docs/bodyslide-rig-n1`, sincronizado con `git merge origin/main --no-ff` (HEAD `11047f59`, sin rebase) |
+| Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1) desde `git archive <main_sha>` con la receta de §2.5 (venv de `scripts/build_controlado.py --profile base` + `pyinstaller sky_claw.spec --clean`), con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. Construido desde `127e505d` con `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+g127e505d`; instalado en `exe_127e505d\SkyClawApp.exe`. `exe_sha256` `ce6fc1f2c40ee5c6559d7290ab53f5d3ed9d522daa7f59f6fc36a644dcf26b55` / 56.432.264 B; `bundle_digest` `40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb`; `bridge_config.json` SHA-256 `43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17` |
 | Perfil MO2 | **`N1`**: copia nueva de `PR2`, con el mod `Sky-Claw N1 Catalogo` (§4.2) habilitado y `Sky-Claw BodySlide Output` habilitado y con la **mayor** prioridad, para que nada lo tape. En `modlist.txt` es la primera línea habilitada (MO2 escribe el archivo de mayor a menor prioridad), y en la tupla de prioridad creciente de `read_enabled_mods` es la última. Esa es la palabra «último» de la redacción anterior (aclaración de la enmienda (3)) |
-| Grupo y preset | Grupo **`SkyClaw N1`** y preset **`SkyClaw N1`** (§2.4), declarados por `Sky-Claw N1 Catalogo`. El seco tiene que mostrar que `copia.catalogo.preset_verificado("SkyClaw N1", "SkyClaw N1")` da `True`, que el grupo tiene un solo miembro (`CBBE Body`) y que no tiene `conflictos`. `COMPLETAR AL SELLAR`: SHA-256 de los dos archivos del mod |
+| Grupo y preset | Grupo **`SkyClaw N1`** y preset **`SkyClaw N1`** (§2.4), declarados por `Sky-Claw N1 Catalogo`. El seco tiene que mostrar que `copia.catalogo.preset_verificado("SkyClaw N1", "SkyClaw N1")` da `True`, que el grupo tiene un solo miembro (`CBBE Body`) y que no tiene `conflictos`. SHA-256 de los dos archivos del mod: `SliderGroups\skyclaw_n1.xml` `15238994c9b9ea0bec356db2d6900c076d8fc4000861cf56a726c4b9b46375c7`; `SliderPresets\skyclaw_n1.xml` `30b933881bf4f128d5a87bd9ebf0817393cb40461c8b1e206ac46aaf551919ee`. Verificado en el seco §6.1: `preset_verificado=True`, 1 miembro, 0 conflictos |
 | Rig, MO2, USVFS, Skyrim, BodySlide | Los mismos de PR 2 §3 (`G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, USVFS 0.5.6.1, BodySlide 6.2.0 con SHA-256 `356a6b79…`). Se re-verifican los hashes al sellar |
 | Entorno | `SKYCLAW_ISOLATED=1` en todo proceso Sky-Claw del rig, con el HOME del rig; el rig de Synthesis no corre en paralelo |
 
@@ -415,18 +415,18 @@ Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas cuando la corrida llegó a 
 
 | Campo | Valor |
 |---|---|
-| `fecha_hora_sello_local` / `_utc` | `COMPLETAR AL SELLAR` |
+| `fecha_hora_sello_local` / `_utc` | `2026-12-09T16:08:11-03:00` / `2026-12-09T19:08:11Z` |
 | `decisiones_del_propietario` (§2) | resueltas el 2026-12-06: exe reconstruido, arnés sin el wrapper de inyección, señuelo en el `Data` físico autorizado. El 2026-12-08: grupo propio de un outfit, receta controlada del exe y reposición de los metadatos de MO2 |
-| `main_sha` | `COMPLETAR AL SELLAR` |
-| `exe_sha256` / `bridge_config_sha256` / `bundle_digest` | `COMPLETAR AL SELLAR` |
-| `grupo` / `preset` | `COMPLETAR AL SELLAR` |
-| `estado_inicial_json_sha256` y manifiestos por capa | `COMPLETAR AL SELLAR` |
-| `metadatos_mo2_sha256` (copias de `profiles\N1\*` y `ModOrganizer.ini` de §4.6, enmienda (3)) | `COMPLETAR AL SELLAR` |
-| `senuelos_sha256` (los 4 archivos de §5.3/§5.4) | `COMPLETAR AL SELLAR` |
-| `config_xml_con_senuelo_sha256` (`Config.xml` preparado con el `ProjectPath` señuelo de §5.3; se compara antes de `N1-P-1`) | `COMPLETAR AL SELLAR` |
-| `seco_sha256` (`SECO.md`) | `COMPLETAR AL SELLAR` |
+| `main_sha` | `127e505d83ef415155de702fc1cfd383b4c8a91f` |
+| `exe_sha256` / `bridge_config_sha256` / `bundle_digest` | `ce6fc1f2c40ee5c6559d7290ab53f5d3ed9d522daa7f59f6fc36a644dcf26b55` (56.432.264 B) / `43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17` / `40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb` |
+| `grupo` / `preset` | `SkyClaw N1` / `SkyClaw N1` |
+| `estado_inicial_json_sha256` y manifiestos por capa | `e1d08da41c4fbaac9dd0fa337a8ff197f9b06140aaf19e6cace76aa04805264f`; `archivos__mod__BodySlide_and_Outfit_Studio.sha256` `7faf58af1c6876812b9b41a44bce8934fbd4afe5ee3c12fa2af9b236d4dc5df2`; `archivos__mod__CBBE.sha256` `90d20fd530bc2406bc6c3e314dc69bc1da449abc6bc2ffcf5d8fbeb22a1928d3`; `archivos__mod__Sky-Claw_N1_Catalogo.sha256` `91e0d85741c7292a61e62fbd7d9371b781e6b1afff04e8e7975c3a671158cccf`; `archivos__mod__Sky-Claw_BodySlide_Output.sha256` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; `archivos__mod__Sky-Claw_BodySlide_Scratch.sha256` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; `archivos__overwrite.sha256` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; `archivos__skyrim_Data.sha256` `eca8b7758467389d30a86c434e3093adf939f6f6cd2e6c28e63b2c64ab7a6954` |
+| `metadatos_mo2_sha256` (copias de `profiles\N1\*` y `ModOrganizer.ini` de §4.6, enmienda (3)) | `ModOrganizer.ini` `8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a`; `profiles\N1\archives.txt` `30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9`; `profiles\N1\initweaks.ini` `c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c`; `profiles\N1\loadorder.txt` `e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1`; `profiles\N1\lockedorder.txt` `9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d`; `profiles\N1\modlist.txt` `bf3c94e37bb54f3ed0a2af84816bca11012c1651b57d14c82ba9bcf4674b3842`; `profiles\N1\plugins.txt` `3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6`; `profiles\N1\settings.ini` `254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6`; `profiles\N1\skyrim.ini` `c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84`; `profiles\N1\skyrimcustom.ini` `e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a`; `profiles\N1\skyrimprefs.ini` `38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912` |
+| `senuelos_sha256` (los 4 archivos de §5.3/§5.4) | `senuelo_proyecto\SliderSets\senuelo.osp` `73755a333eac5ba9052fc5577287f847d83daa36066f6670fe02893a784629ce`; `senuelo_proyecto\SliderGroups\senuelo.xml` `d9f04fb13bc9d1c9e99d02939f5c096316f45a5870cd16c297b60a38ac8387d7`; `senuelo_data\SliderSets\skyclaw_senuelo_f.osp` `1e3e92edd7c7ba00f4adb695fc9b32453c9afd4d189253db5b08f8eb75ee0cac`; `senuelo_data\SliderGroups\skyclaw_senuelo_f.xml` `128fe61db14041fb6c65e8d638b1fbdc634f6d88204e78d5ad894e71439c36d8` |
+| `config_xml_con_senuelo_sha256` (`Config.xml` preparado con el `ProjectPath` señuelo de §5.3; se compara antes de `N1-P-1`) | `d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e` (6.005 B) |
+| `seco_sha256` (`SECO.md`) | `a981d4bc17b8f50ecb7465997ca420f80f1359552d4f711f8056c01d1ce6ec0d` (22.412 B; no se edita después de calcularlo) |
 | `barrera_en_archivo` | `False` (se relee el módulo) |
-| `worktree_git_status` | limpio salvo esta documentación |
+| `worktree_git_status` | sin cambios de código; el commit de sello contiene esta documentación (este `PREREGISTRO.md`, `SECO.md`, `ESTADO_INICIAL.json`, `sha256sums/` y `SECO_intento1_descartado.md` + `SECO_intento2_descartado.md`); no se commitearon logs ni las copias de §4.6 |
 | `procesos_previos` | ninguno (sin MO2/BodySlide/OutfitStudio/SkyClawApp) |
 | `hash_del_preregistro` | `PREREGISTRO.md.sha256` (formato `sha256sum`) |
 
