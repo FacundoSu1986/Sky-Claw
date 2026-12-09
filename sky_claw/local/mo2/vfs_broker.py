@@ -48,6 +48,10 @@ from sky_claw.local.mo2.vfs_session import VfsProcessSession
 
 logger = logging.getLogger(__name__)
 
+#: Razón de la cuarentena que deja reclamar el lock de un broker que murió sin cerrar. Es la única sin job: la GUI
+#: la deja liberar (:attr:`VfsExecutionBroker.cuarentena_liberable_por_el_operador`).
+RAZON_LOCK_HUERFANO_RECLAMADO = "reclamación de lock huérfano tras salida no limpia de broker previo"
+
 _BRIDGE_CONNECT_TIMEOUT = 10.0
 _DESCRIPTOR_TTL_SECONDS = 24 * 60 * 60
 # El broker vive toda la sesión de la app y el bridge y el worker rechazan un descriptor vencido: se renueva cada hora
@@ -379,6 +383,20 @@ class VfsExecutionBroker:
         """Razón de la cuarentena activa si la instancia está aislada por terminalidad desconocida."""
         return self._quarantine_reason
 
+    @property
+    def cuarentena_liberable_por_el_operador(self) -> bool:
+        """La cuarentena es la del lock huérfano reclamado, sin job y sin trabajos en curso (rig MVP 2026-12-07, P12).
+
+        Es el único caso que la GUI deja liberar con el broker vivo: no hay un job cuya terminalidad dudar, sólo un
+        Sky-Claw anterior que se cerró sin limpiar. Cualquier otra cuarentena (con job, marcador ilegible, lock
+        envenenado) sigue siendo ``--mode vfs-quarantine`` con Sky-Claw cerrado.
+        """
+        return (
+            self._quarantine_reason == RAZON_LOCK_HUERFANO_RECLAMADO
+            and self._quarantined_job_id is None
+            and not any(not salida.done() for salida in self._worker_exit.values())
+        )
+
     def _load_quarantine(self) -> None:
         if self._quarantine_path.exists():
             try:
@@ -403,7 +421,7 @@ class VfsExecutionBroker:
                 pass
 
         if getattr(self, "_reclaimed_orphan_lock", False):
-            reason = "reclamación de lock huérfano tras salida no limpia de broker previo"
+            reason = RAZON_LOCK_HUERFANO_RECLAMADO
             self._quarantine_reason = reason
             self._quarantined_job_id = None
             payload = {
