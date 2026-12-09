@@ -129,10 +129,10 @@ class TipoEstacion(IntEnum):
 
 
 def _validar_tipo_estacion(valor: int | TipoEstacion) -> TipoEstacion:
-    if isinstance(valor, bool):
-        raise SeasonsIniError(f"Season Type debe ser entero 0..5, no booleano ({valor!r}).")
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise SeasonsIniError(f"Season Type debe ser entero 0..5, no {type(valor).__name__} ({valor!r}).")
     try:
-        return TipoEstacion(int(valor))
+        return TipoEstacion(valor)
     except ValueError as exc:
         raise SeasonsIniError(f"Season Type fuera de rango (esperado 0..5): {valor!r}.") from exc
 

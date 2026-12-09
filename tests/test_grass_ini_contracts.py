@@ -26,7 +26,7 @@ import tomllib
 import pytest
 
 from sky_claw.app.security.path_validator import PathValidator
-from sky_claw.local.mo2.grass_profile import GrassProfileManager
+from sky_claw.local.mo2.grass_profile import GrassProfileError, GrassProfileManager
 from sky_claw.local.tools import gch_ini, grass_ini, seasons_ini
 from sky_claw.local.tools.gch_ini import (
     GCH_INI_REL,
@@ -43,6 +43,7 @@ from sky_claw.local.tools.grass_ini import (
     SombraEnOverwriteError,
     construir_valores_grasscontrol,
     escribir_grasscontrol_ini,
+    leer_grasscontrol_efectivo,
     leer_grasscontrol_ini,
     parsear_grasscontrol_ini,
     verificar_sin_sombra_en_overwrite,
@@ -790,3 +791,130 @@ def test_ancla_i6_modulos_ini_de_grass_en_mypy_estricto() -> None:
     }
     fuera = {m for m in descubiertos if not any(fnmatch.fnmatchcase(m, p) for p in estrictos)}
     assert fuera == set()
+
+
+# ---------------------------------------------------------------------------
+# 7. Regresión P1 de revisión (Codex / Qodo)
+# ---------------------------------------------------------------------------
+
+
+def test_parsear_grasscontrol_recorta_comentarios_inline_fuera_de_comillas() -> None:
+    """Comentarios inline ``;`` y ``#`` se limpian fuera de comillas sin mutilar listas ``"A;B"``."""
+    texto = (
+        "[GrassConfig]\r\n"
+        "Extend-grass-distance = True ; distancia extendida\r\n"
+        "DynDOLOD-Grass-Mode = 2 # modo full\r\n"
+        "Smooth-grass-placement = False ; desactivado\r\n"
+        'Skip-pregenerate-world-spaces = "WorldA;WorldB" ; conservar separador interno\r\n'
+        'Only-pregenerate-world-spaces = "Tamriel;WhiterunWorld" # lista principal\r\n'
+    )
+    cfg = parsear_grasscontrol_ini(texto)
+
+    assert cfg.obtener("Extend-grass-distance") == "True"
+    assert cfg.obtener("DynDOLOD-Grass-Mode") == "2"
+    assert cfg.obtener("Smooth-grass-placement") == "False"
+    assert cfg.obtener("Skip-pregenerate-world-spaces") == '"WorldA;WorldB"'
+    assert cfg.skip_pregenerate_world_spaces == ("WorldA", "WorldB")
+    assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+
+
+def test_gate_sombra_rechaza_rutas_con_backslash(tmp_path: pathlib.Path) -> None:
+    """El gate compartido exige rutas POSIX '/' y rechaza '\\' explícitamente."""
+    data_root = tmp_path / "mo2"
+    mod_dir = data_root / "mods" / "TestMod"
+    mod_dir.mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="POSIX"):
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, ("SKSE\\Plugins\\GrassControl.ini",))
+    with pytest.raises(ValueError, match="POSIX"):
+        verificar_sin_sombra_en_overwrite(
+            data_root, mod_dir, (pathlib.PurePosixPath("SKSE\\Plugins\\GrassControl.ini"),)
+        )
+
+
+def test_seasons_rechaza_float_y_no_enteros_en_season_type(tmp_path: pathlib.Path) -> None:
+    """``Season Type`` no trunca floats como ``1.5`` ni acepta strings o booleanos."""
+    destino = tmp_path / "po3_SeasonsOfSkyrim.ini"
+    for invalido in (1.5, "1", True, False):
+        with pytest.raises(SeasonsIniError):
+            escribir_seasons_ini(destino, invalido)  # type: ignore[arg-type]
+
+
+async def test_build_config_mod_conserva_automaticamente_grasscontrol_efectivo_del_perfil(
+    tmp_path: pathlib.Path,
+) -> None:
+    """En producción ``build_config_mod`` lee el ``GrassControl.ini`` efectivo del perfil sin caller extra."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    # Prioridad MO2: primera línea = MAYOR prioridad. "NGIO Preset" gana sobre "No Grass In Objects".
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+NGIO Preset\r\n+No Grass In Objects\r\n")
+    (mo2_root / "overwrite").mkdir()
+
+    base_mod = mo2_root / "mods" / "No Grass In Objects" / "SKSE" / "Plugins"
+    base_mod.mkdir(parents=True)
+    (base_mod / "GrassControl.ini").write_text(
+        "[GrassConfig]\r\n"
+        "Extend-grass-distance=False\r\n"
+        "DynDOLOD-Grass-Mode=1\r\n"
+        "Smooth-grass-placement=True\r\n"
+        'Skip-pregenerate-world-spaces="LowWorld"\r\n',
+        encoding="utf-8",
+    )
+
+    preset_mod = mo2_root / "mods" / "NGIO Preset" / "SKSE" / "Plugins"
+    preset_mod.mkdir(parents=True)
+    (preset_mod / "GrassControl.ini").write_text(
+        "[GrassConfig]\r\n"
+        "Extend-grass-distance = True ; comentario inline\r\n"
+        "DynDOLOD-Grass-Mode = 2\r\n"
+        "Smooth-grass-placement = False\r\n"
+        'Skip-pregenerate-world-spaces = "ApocryphaWorld;Blackreach"\r\n',
+        encoding="utf-8",
+    )
+
+    # Verifica también la primitiva pública leer_grasscontrol_efectivo con overwrite opcional.
+    efectivo = leer_grasscontrol_efectivo(perfil / "modlist.txt", mo2_root / "mods")
+    assert efectivo is not None
+    assert efectivo.extend_grass_distance is True
+    assert efectivo.dyndolod_grass_mode == "2"
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+
+    # Llamada de producción SIN pasar existing_grasscontrol.
+    mod_dir = await mgr.build_config_mod(["Tamriel", "WhiterunWorld"])
+    cfg = leer_grasscontrol_ini(mod_dir / GRASSCONTROL_REL)
+    assert cfg.extend_grass_distance is True
+    assert cfg.dyndolod_grass_mode == "2"
+    assert cfg.smooth_grass_placement is False
+    assert cfg.skip_pregenerate_world_spaces == ("ApocryphaWorld", "Blackreach")
+    assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+
+    # Override explícito en params sigue ganando sobre lo conservado.
+    mod_dir = await mgr.build_config_mod(["Tamriel"], params={"DynDOLOD-Grass-Mode": "1"})
+    cfg2 = leer_grasscontrol_ini(mod_dir / GRASSCONTROL_REL)
+    assert cfg2.extend_grass_distance is True
+    assert cfg2.dyndolod_grass_mode == "1"
+
+
+@junction_guard
+async def test_build_config_mod_falla_cerrado_si_mod_efectivo_es_junction(tmp_path: pathlib.Path) -> None:
+    """Un junction en un mod habilitado al leer ``GrassControl.ini`` falla cerrado sin mutar el clon."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+ModEnlazado\r\n")
+    (mo2_root / "mods").mkdir()
+    (mo2_root / "overwrite").mkdir()
+
+    afuera = tmp_path / "afuera"
+    (afuera / "SKSE" / "Plugins").mkdir(parents=True)
+    (afuera / "SKSE" / "Plugins" / "GrassControl.ini").write_text("[GrassConfig]\r\n", encoding="utf-8")
+    crear_junction(mo2_root / "mods" / "ModEnlazado", afuera)
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+
+    with pytest.raises(GrassProfileError, match="GrassControl.ini"):
+        await mgr.build_config_mod(["Tamriel"])

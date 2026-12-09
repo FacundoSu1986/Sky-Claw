@@ -49,14 +49,17 @@ from sky_claw.local.mo2.profile_sandbox import (
     SandboxSymlinkError,
 )
 from sky_claw.local.mo2.vfs import MO2Controller, _rmtree_force
+from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
 from sky_claw.local.tools.grass_ini import (
     GRASSCONTROL_REL,
     GrassControlConfig,
+    GrassIniError,
     SombraEnOverwriteError,
     _read_file_bytes_link_safe,
     construir_valores_grasscontrol,
     escribir_archivo_atomico,
     escribir_grasscontrol_ini,
+    leer_grasscontrol_efectivo,
     verificar_sin_sombra_en_overwrite,
 )
 
@@ -326,8 +329,24 @@ class GrassProfileManager:
         await self._assert_not_link(raw_mod_dir)
         mod_dir = self._validator.validate(raw_mod_dir, strict_symlink=False)
 
+        efectivo = existing_grasscontrol
+        if efectivo is None:
+            modlist_clon = clon / "modlist.txt"
+            if modlist_clon.is_file():
+                try:
+                    efectivo = await asyncio.to_thread(
+                        leer_grasscontrol_efectivo,
+                        modlist_clon,
+                        self._mods_dir,
+                        excluir_mods=(self._config_mod_name,),
+                    )
+                except (GrassIniError, OSError, VfsAttestationError) as exc:
+                    raise GrassProfileError(
+                        f"No se pudo leer el GrassControl.ini efectivo del perfil clon '{self._clone_profile}': {exc}"
+                    ) from exc
+
         grass_values = construir_valores_grasscontrol(
-            existente=existing_grasscontrol,
+            existente=efectivo,
             worldspaces=worldspaces,
             use_grass_cache=True,
             only_load_from_cache=True,

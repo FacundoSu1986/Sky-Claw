@@ -33,6 +33,7 @@ from sky_claw.app.security.links import (
     reject_unclassified_reparse_point,
     same_file_identity,
 )
+from sky_claw.local.mo2.vfs_attestation import read_enabled_mods
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -281,6 +282,9 @@ def verificar_sin_sombra_en_overwrite(
         raise ValueError("rutas_relativas no puede estar vacía")
 
     for raw_rel in rutas_relativas:
+        raw_text = raw_rel.as_posix() if isinstance(raw_rel, pathlib.PurePosixPath) else raw_rel
+        if "\\" in raw_text:
+            raise ValueError(f"ruta relativa debe usar separador POSIX '/': {raw_rel!r}")
         relative_path = raw_rel if isinstance(raw_rel, pathlib.PurePosixPath) else pathlib.PurePosixPath(raw_rel)
         relative_name = relative_path.as_posix()
 
@@ -485,6 +489,17 @@ class GrassControlConfig:
         return _parsear_lista_worldspaces(self.obtener("Skip-pregenerate-world-spaces", "") or "")
 
 
+def _limpiar_valor_simpleini(raw_valor: str) -> str:
+    """Recorta espacios y comentarios inline ``;`` / ``#`` fuera de comillas dobles."""
+    en_comillas = False
+    for indice, ch in enumerate(raw_valor):
+        if ch == '"':
+            en_comillas = not en_comillas
+        elif not en_comillas and ch in _COMMENT_PREFIXES:
+            return raw_valor[:indice].strip()
+    return raw_valor.strip()
+
+
 def parsear_grasscontrol_ini(texto: str) -> GrassControlConfig:
     """Parsea ``GrassControl.ini`` con semántica ``CSimpleIniA`` (case-insensitive en ``[GrassConfig]``)."""
     if texto.startswith("\ufeff"):
@@ -510,18 +525,119 @@ def parsear_grasscontrol_ini(texto: str) -> GrassControlConfig:
         if not clave:
             continue
         clave_canonica = _CANONICO_POR_MINUSCULA.get(clave.lower(), clave)
-        valores[clave_canonica] = raw_valor.strip()
+        valores[clave_canonica] = _limpiar_valor_simpleini(raw_valor)
 
     return GrassControlConfig(valores=MappingProxyType(valores))
 
 
-def leer_grasscontrol_ini(path: pathlib.Path) -> GrassControlConfig:
-    """Lee y parsea un ``GrassControl.ini`` desde disco (tolera BOM UTF-8 y bytes ANSI)."""
-    datos = path.read_bytes()
+def _decodificar_grasscontrol_bytes(datos: bytes) -> GrassControlConfig:
     if datos.startswith(_BOM):
         datos = datos[len(_BOM) :]
     texto = datos.decode("utf-8", errors="surrogateescape")
     return parsear_grasscontrol_ini(texto)
+
+
+def leer_grasscontrol_ini(path: pathlib.Path) -> GrassControlConfig:
+    """Lee y parsea un ``GrassControl.ini`` desde disco (tolera BOM UTF-8 y bytes ANSI)."""
+    return _decodificar_grasscontrol_bytes(path.read_bytes())
+
+
+def _resolver_ruta_ci_sin_enlaces(
+    raiz: pathlib.Path,
+    partes: Sequence[str],
+) -> pathlib.PurePosixPath | None:
+    """Resuelve *partes* bajo *raiz* sin distinguir mayúsculas y sin seguir enlaces.
+
+    Devuelve ``None`` solo si algún tramo no existe en disco; enlaces, reparse points o
+    errores de lectura se propagan como ``OSError``.
+    """
+    actual = raiz
+    resueltas: list[str] = []
+    for indice, objetivo in enumerate(partes):
+        candidato = actual / objetivo
+        lk, info = link_kind_and_identity_or_raise_with_retry(candidato)
+        if info is not None:
+            _reject_link_or_reparse(candidato, lk, info)
+            nombre_real = objetivo
+        else:
+            objetivo_lower = objetivo.lower()
+            encontrado: str | None = None
+            with os.scandir(actual) as it:
+                for entrada in it:
+                    if entrada.name.lower() == objetivo_lower:
+                        ruta_entrada = actual / entrada.name
+                        lk_e, info_e = link_kind_and_identity_or_raise_with_retry(ruta_entrada)
+                        if info_e is None:
+                            continue
+                        _reject_link_or_reparse(ruta_entrada, lk_e, info_e)
+                        encontrado = entrada.name
+                        info = info_e
+                        break
+            if encontrado is None or info is None:
+                return None
+            nombre_real = encontrado
+
+        es_archivo = indice == len(partes) - 1
+        if not es_archivo and not stat.S_ISDIR(info.st_mode):
+            raise OSError(f"el componente intermedio '{actual / nombre_real}' no es un directorio")
+        if es_archivo and not stat.S_ISREG(info.st_mode):
+            raise OSError(f"el archivo esperado '{actual / nombre_real}' no es un archivo regular")
+        resueltas.append(nombre_real)
+        actual = actual / nombre_real
+    return pathlib.PurePosixPath(*resueltas)
+
+
+def leer_grasscontrol_efectivo(
+    modlist_txt: pathlib.Path,
+    mods_dir: pathlib.Path,
+    *,
+    overwrite_dir: pathlib.Path | None = None,
+    excluir_mods: Sequence[str] = (),
+) -> GrassControlConfig | None:
+    """Lee el ``GrassControl.ini`` efectivo ganador en el overlay MO2 (prioridad descendente).
+
+    Inspecciona ``overwrite_dir`` primero (si se provee) y luego los mods habilitados en
+    ``modlist_txt`` de MAYOR a MENOR prioridad (``reversed(read_enabled_mods(...))``),
+    omitiendo los nombres en *excluir_mods* (comparación insensible a mayúsculas).
+    Es link-safe y fail-closed ante enlaces/reparse points o errores de lectura; devuelve
+    ``None`` únicamente cuando ninguna capa contiene ``SKSE/Plugins/GrassControl.ini``.
+    """
+    enabled = read_enabled_mods(modlist_txt)
+    excluidos = {nombre.lower() for nombre in excluir_mods}
+
+    if overwrite_dir is not None:
+        lk_ow, info_ow = link_kind_and_identity_or_raise_with_retry(overwrite_dir)
+        if info_ow is not None:
+            _reject_link_or_reparse(overwrite_dir, lk_ow, info_ow)
+            rel_ow = _resolver_ruta_ci_sin_enlaces(overwrite_dir, GRASSCONTROL_REL.parts)
+            if rel_ow is not None:
+                datos_ow = _read_regular_file_beneath(overwrite_dir, rel_ow, allow_missing=True)
+                if datos_ow is not None:
+                    return _decodificar_grasscontrol_bytes(datos_ow)
+
+    lk_mods, info_mods = link_kind_and_identity_or_raise_with_retry(mods_dir)
+    if info_mods is None:
+        return None
+    _reject_link_or_reparse(mods_dir, lk_mods, info_mods)
+
+    for mod_name in reversed(enabled):
+        if mod_name.lower() in excluidos:
+            continue
+        if (
+            mod_name in {"", ".", ".."}
+            or pathlib.PurePath(mod_name).name != mod_name
+            or "/" in mod_name
+            or "\\" in mod_name
+        ):
+            continue
+        rel_mod = _resolver_ruta_ci_sin_enlaces(mods_dir, (mod_name, *GRASSCONTROL_REL.parts))
+        if rel_mod is None:
+            continue
+        datos = _read_regular_file_beneath(mods_dir, rel_mod, allow_missing=True)
+        if datos is not None:
+            return _decodificar_grasscontrol_bytes(datos)
+
+    return None
 
 
 def construir_valores_grasscontrol(
@@ -615,6 +731,7 @@ __all__ = [
     "escribir_archivo_atomico",
     "escribir_grasscontrol_ini",
     "formatear_worldspaces_ngio",
+    "leer_grasscontrol_efectivo",
     "leer_grasscontrol_ini",
     "parsear_grasscontrol_ini",
     "renderizar_grasscontrol_ini",

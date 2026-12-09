@@ -362,6 +362,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # `grass/` de MAYOR a menor prioridad para resolver qué `.cgid` gana cada ruta. Interpreta la prioridad ⇒
         # Family A; es solo lectura.
         "sky_claw/local/mo2/grass_overlay.py",
+        # PR-G grass cache: `grass_ini.leer_grasscontrol_efectivo` lee el perfil con `read_enabled_mods` y
+        # recorre las capas de MAYOR a menor prioridad para resolver qué `GrassControl.ini` efectivo conservar.
+        "sky_claw/local/tools/grass_ini.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
