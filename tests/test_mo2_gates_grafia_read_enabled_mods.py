@@ -579,6 +579,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/assets/asset_scanner.py": 1,
     # PR-C telemetría masterlist: enumera capas MO2 (overwrite > mods > Data) para verificar CRC32 de plugins sucios.
     "sky_claw/local/loot/masterlist_telemetry.py": 1,
+    # #1139: ``rutas_del_log`` enumera las capas (mods habilitados) donde BodySlide puede dejar su log.
+    "sky_claw/local/mo2/brokered_bodyslide.py": 1,
     "sky_claw/local/mo2/brokered_dyndolod.py": 2,
     # PR-B grass cache: el lector único del overlay de grass/ enumera las capas habilitadas.
     "sky_claw/local/mo2/grass_overlay.py": 1,
@@ -603,6 +605,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/assets/asset_scanner.py": "enumera_capas",
     # PR-C telemetría masterlist: enumera capas (overwrite, mods habilitados, Data) para ubicar el .esp/.esm ganador.
     "sky_claw/local/loot/masterlist_telemetry.py": "enumera_capas",
+    # #1139: enumera capas (mods habilitados) para declarar dónde puede caer ``Log_BS.txt``; no resuelve identidad.
+    "sky_claw/local/mo2/brokered_bodyslide.py": "enumera_capas",
     "sky_claw/local/mo2/brokered_dyndolod.py": "resuelve_indice",
     "sky_claw/local/mo2/ganadores.py": "exige_unico",
     # PR-B grass cache: enumera capas (mods habilitados y overwrite) para resolver el .cgid ganador por ruta.
