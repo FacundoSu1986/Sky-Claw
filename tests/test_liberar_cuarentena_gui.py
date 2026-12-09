@@ -344,3 +344,32 @@ def test_la_gui_libera_solo_por_el_contexto() -> None:
 
     # Igualdad literal: la ÚNICA vía es el getattr del controlador sobre el contexto; nunca el broker, por ningún camino.
     assert llamadas == ["controllers/cuarentena_controller.py:getattr(app_context, 'liberar_cuarentena_vfs')"]
+
+
+def test_los_tres_textos_piden_verificar_la_misma_lista() -> None:
+    """Review #1137: la CLI, el panel y el modal nombran lo que pudo quedar vivo desde UNA lista. El panel la había
+    copiado a mano y sin el worker. Ningún módulo de la GUI vuelve a escribirla literal."""
+    import ast
+
+    from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO, como_liberar
+
+    liberable = types.SimpleNamespace(
+        quarantine_reason=RAZON_LOCK_HUERFANO_RECLAMADO, cuarentena_liberable_por_el_operador=True
+    )
+    estado = AppContext.estado_de_cuarentena_vfs(_contexto(liberable))
+    assert estado is not None
+    assert "--vfs-worker" in QUE_PUDO_QUEDAR_VIVO
+    assert QUE_PUDO_QUEDAR_VIVO in texto_de_cuarentena(estado)
+    assert QUE_PUDO_QUEDAR_VIVO in como_liberar(sin_trabajo=True)
+
+    raiz = pathlib.Path(__file__).resolve().parents[1] / "sky_claw" / "app" / "gui"
+    copias: list[str] = []
+    usos: set[str] = set()
+    for archivo in sorted(raiz.rglob("*.py")):
+        for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
+            if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) and "LODGen" in nodo.value:
+                copias.append(archivo.relative_to(raiz).as_posix())
+            if isinstance(nodo, ast.Name) and nodo.id == "QUE_PUDO_QUEDAR_VIVO":
+                usos.add(archivo.relative_to(raiz).as_posix())
+    assert copias == []
+    assert usos == {"controllers/etapa9_estado.py", "views/forge_dashboard.py"}

@@ -56,6 +56,7 @@ from sky_claw.app.gui.icons import (
     _icon_dragon_eye,
 )
 from sky_claw.app.gui.state import get_store
+from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.guia_etapa9 import crear_guia_de_la_tarjeta, html_del_paso
@@ -876,7 +877,7 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
             "corriendo.</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
             "<strong>Antes de confirmar, revisá en el Administrador de tareas que no haya otro Sky-Claw abierto ni nada "
-            "que haya lanzado: el worker SkyClawApp.exe --vfs-worker, TexGen, DynDOLOD, LODGen…</strong></div>"
+            f"que haya lanzado: {QUE_PUDO_QUEDAR_VIVO}</strong></div>"
         )
         evidencia = (
             ui.textarea(

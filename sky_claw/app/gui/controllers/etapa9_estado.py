@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 from sky_claw.local.tools.dyndolod_guia import FaseEnCurso, checklist_temprano
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
 
@@ -161,8 +162,8 @@ def texto_de_cuarentena(cuarentena: Mapping[str, Any]) -> str:
         return (
             "La instancia de MO2 está en cuarentena: Sky-Claw no lanza nada en ella hasta que la liberes. "
             f"Motivo: {cuarentena['razon']}. Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún "
-            "trabajo. Si no hay otro Sky-Claw abierto ni nada que haya lanzado (TexGen, DynDOLOD, LODGen…), liberala con "
-            "«Liberar cuarentena»."
+            f"trabajo. Si no hay otro Sky-Claw abierto ni nada que haya lanzado ({QUE_PUDO_QUEDAR_VIVO}), liberala "
+            "con «Liberar cuarentena»."
         )
     return (
         "La instancia de MO2 está en cuarentena: Sky-Claw no lanza nada en ella hasta que la liberes. "
