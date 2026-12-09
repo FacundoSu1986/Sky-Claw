@@ -38,6 +38,8 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
+from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
+from sky_claw.app.gui.controllers.cutover_controller import habilitar_orden_de_carga
 from sky_claw.app.gui.controllers.etapa9_estado import (
     STORE_KEY_CHECKLIST_ETAPA9,
     leer_estado_de_la_etapa9,
@@ -877,7 +879,7 @@ def main_page() -> None:
     )
 
     # P-3c-2 (H-11 y H-4): progreso de la etapa 9 y cuarentena del broker VFS. UNA lectura, la misma fuente y los mismos
-    # hechos que ``lods_status``; solo lectura (liberar la cuarentena es ``--mode vfs-quarantine`` con Sky-Claw cerrado).
+    # hechos que ``lods_status``. Liberar es ``--mode vfs-quarantine`` con Sky-Claw cerrado, salvo el lock huérfano (P12).
     callbacks["on_etapa9_estado"] = lambda: leer_estado_de_la_etapa9(
         supervisor=runtime.supervisor,
         consultar_cuarentena=getattr(runtime.app_context, "estado_de_cuarentena_vfs", None),
@@ -885,6 +887,11 @@ def main_page() -> None:
     )
     # #997: «Revisar de nuevo» de la guía de la etapa 9 — el MISMO checklist que corre el servicio, en segundo plano.
     callbacks["on_etapa9_revisar"] = _revisar_checklist_de_la_etapa9
+    # Rig MVP 2026-12-07 (P12): «Liberar cuarentena» del lock huérfano; el contexto vuelve a comprobar que es liberable.
+    callbacks["on_cuarentena_liberar"] = lambda evidencia: create_tracked_task(
+        liberar_cuarentena(evidencia, store=get_store(), app_context=runtime.app_context),
+        name="gui-cuarentena-liberar",
+    )
 
     # F-001 (post-D2) / ADR 0016 §6: el botón de continuación del toast de
     # feedback. Es el MISMO dispatcher/supervisor que "Generar" — la vista sólo
@@ -970,6 +977,14 @@ def main_page() -> None:
             auto_approve=modo_local_enabled(),
         ),
         name="gui-bodyslide-confirmar",
+    )
+
+    # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de LOOT, con la evidencia que el operador escribió
+    # en el modal. Llama a la MISMA primitiva que ``--mode load-order-cutover --cutover-action provision``; Modo local
+    # no la aprueba sola (sin evidencia no hay habilitación).
+    callbacks["on_cutover_habilitar"] = lambda evidencia: create_tracked_task(
+        habilitar_orden_de_carga(evidencia, store=get_store(), tab_id=current_tab_id()),
+        name="gui-cutover-habilitar",
     )
 
     def _on_hitl_respond(request_id: str, approved: bool) -> None:

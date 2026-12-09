@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import enum
 import logging
+import os
+import pathlib
 import stat
 import time
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from aiosqlite import Error as SQLiteError
@@ -23,9 +28,10 @@ from sky_claw.app.security.links import link_kind_and_identity_or_raise
 from sky_claw.config import SystemPaths
 
 if TYPE_CHECKING:
-    import pathlib
     from collections.abc import Callable, Coroutine
     from types import TracebackType
+
+    import aiosqlite
 
     from sky_claw.app.db.locks import LockInfo
     from sky_claw.app.db.snapshot_manager import FileSnapshotManager
@@ -52,6 +58,221 @@ class DrenajeLoadOrderIndeterminadoError(LockLeaseLostError):
     """Se agotó la observación. La operación y su reserva pueden seguir activas."""
 
 
+# ---------------------------------------------------------------------------
+# Cutover: habilitar la autoridad durable de load-order (rig MVP 2026-12-07, P11)
+# ---------------------------------------------------------------------------
+# Un usuario nuevo no tiene `locks.db` ni `cutover-v1`, y sin ellos ninguna operación de load-order se admite. Antes
+# sólo el runbook de laboratorio sabía provisionarlos (docs/design/specs/load-order-cutover-laboratorio.md, pasos 5 y
+# 6). `provisionar_cutover` es ESA receta, y es la única pieza del producto que escribe la marca: la GUI (botón con
+# confirmación) y `--mode load-order-cutover` la llaman. Sólo habilita una autoridad NUEVA: cualquier rastro previo es
+# un estado que el runbook manda inspeccionar a mano, y se falla cerrado sin tocar nada.
+
+_NOMBRE_MARCA = "cutover-v1"
+RUNBOOK_CUTOVER = "docs/design/specs/load-order-cutover-laboratorio.md"
+COMO_HABILITAR_EL_ORDEN = (
+    "Falta habilitar el orden de carga en este usuario. Cerrá cualquier otra versión de Sky-Claw y usá "
+    "«Habilitar orden de carga» en el resultado de «Ordenar Mods» de la GUI, o `--mode load-order-cutover "
+    '--cutover-action provision --cutover-evidence "<qué verificaste>"`.'
+)
+
+
+class EstadoCutover(enum.StrEnum):
+    """Estado de la autoridad durable de load-order de este usuario."""
+
+    NO_PROVISIONADO = "no_provisionado"
+    PROVISIONADO = "provisionado"
+    INDETERMINADO = "indeterminado"
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticoCutover:
+    estado: EstadoCutover
+    detalle: str = ""
+
+
+class CutoverNoProvisionadoError(LockAcquisitionError):
+    """Usuario nuevo: la autoridad no existe y se puede habilitar. Lleva la salida en el mensaje."""
+
+    def __init__(self, agent_id: str) -> None:
+        super().__init__(LOAD_ORDER_RESOURCE_ID, agent_id, COMO_HABILITAR_EL_ORDEN)
+
+
+class CutoverIndeterminadoError(RuntimeError):
+    """Hay rastros de una autoridad previa o parcial: no se habilita, se inspecciona con el runbook."""
+
+
+def _raiz_de_estado(state_root: pathlib.Path | None) -> pathlib.Path:
+    return (state_root if state_root is not None else SystemPaths.runtime_state_dir()).resolve()
+
+
+def _verificar_autoridad(raiz: pathlib.Path) -> None:
+    """Gate de admisión: la autoridad está completa, sin enlaces y sin fences legacy. Lanza ``OSError`` si no."""
+    directorio = raiz / "load_order"
+    db_path = directorio / "locks.db"
+    for ruta in (
+        directorio,
+        db_path,
+        db_path.with_suffix(".db-wal"),
+        db_path.with_suffix(".db-shm"),
+        directorio / _NOMBRE_MARCA,
+    ):
+        enlace, identidad = link_kind_and_identity_or_raise(ruta)
+        if enlace is not None:
+            raise OSError(f"Ruta de coordinación de load-order enlazada: {ruta}")
+        if identidad is not None:
+            if ruta == directorio:
+                if not stat.S_ISDIR(identidad.st_mode):
+                    raise OSError(f"Se esperaba un directorio de coordinación: {ruta}")
+            elif not stat.S_ISREG(identidad.st_mode) or identidad.st_nlink != 1:
+                raise OSError(f"Archivo de coordinación no regular o compartido: {ruta}")
+    if not db_path.is_file():
+        raise OSError("Falta la DB durable de load-order; cutover no provisionado o estado retirado")
+    try:
+        with (directorio / _NOMBRE_MARCA).open("rb") as archivo:
+            if archivo.read(len(_CORTE_HABILITADO) + 1) != _CORTE_HABILITADO:
+                raise OSError("Marcador de cutover de load-order inválido")
+    except FileNotFoundError as exc:
+        raise OSError(
+            "Falta el cutover de load-order autorizado tras la parada coordinada de versiones legacy"
+        ) from exc
+
+    # Los marcadores P1 previos al cutover también ocupan el dominio. El
+    # orden se comprueba antes de admitir un titular y nunca se los adopta.
+    for ruta_legacy in (raiz / "grass_cache", raiz / "grass_cache" / "fence"):
+        enlace, identidad = link_kind_and_identity_or_raise(ruta_legacy)
+        if enlace is not None or (identidad is not None and not stat.S_ISDIR(identidad.st_mode)):
+            raise OSError(f"Estado de fences legacy indeterminado: {ruta_legacy}")
+    try:
+        if any((raiz / "grass_cache" / "fence").iterdir()):
+            raise OSError("Hay un fence de precache previo al cutover; requiere recuperación manual")
+    except FileNotFoundError:
+        pass
+
+
+def _rastros_de_una_autoridad(raiz: pathlib.Path) -> list[str]:
+    """Todo lo que impide tratar al usuario como nuevo: contenido del dominio, enlaces o fences de Grass."""
+    rastros: list[str] = []
+    directorio = raiz / "load_order"
+    enlace, identidad = link_kind_and_identity_or_raise(directorio)
+    if enlace is not None or (identidad is not None and not stat.S_ISDIR(identidad.st_mode)):
+        rastros.append(f"{directorio} no es un directorio propio")
+    elif identidad is not None:
+        rastros.extend(str(hijo) for hijo in sorted(directorio.iterdir()))
+    for ruta_legacy in (raiz / "grass_cache", raiz / "grass_cache" / "fence"):
+        enlace, identidad = link_kind_and_identity_or_raise(ruta_legacy)
+        if enlace is not None or (identidad is not None and not stat.S_ISDIR(identidad.st_mode)):
+            rastros.append(f"{ruta_legacy} no es un directorio propio")
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        rastros.extend(str(hijo) for hijo in sorted((raiz / "grass_cache" / "fence").iterdir()))
+    return rastros
+
+
+def estado_cutover(state_root: pathlib.Path | None = None) -> DiagnosticoCutover:
+    """Lee el estado de la autoridad sin abrir SQLite ni escribir. Nunca lanza.
+
+    ``NO_PROVISIONADO`` es sólo el usuario nuevo de verdad: ni el directorio de load-order tiene contenido ni hay
+    fences de Grass. Una autoridad completa que pasa el gate de admisión es ``PROVISIONADO``. Todo lo demás es
+    ``INDETERMINADO`` con el motivo.
+    """
+    raiz = _raiz_de_estado(state_root)
+    try:
+        rastros = _rastros_de_una_autoridad(raiz)
+        if not rastros:
+            return DiagnosticoCutover(EstadoCutover.NO_PROVISIONADO)
+        _verificar_autoridad(raiz)
+    except OSError as exc:
+        return DiagnosticoCutover(EstadoCutover.INDETERMINADO, str(exc))
+    return DiagnosticoCutover(EstadoCutover.PROVISIONADO)
+
+
+def _crear_marca(marca: pathlib.Path) -> None:
+    """Crea la marca sin reemplazar nada (``O_EXCL``), con fsync, y verifica los bytes."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(marca, flags, 0o600)
+    try:
+        os.write(descriptor, _CORTE_HABILITADO)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    if marca.read_bytes() != _CORTE_HABILITADO:
+        raise CutoverIndeterminadoError(f"La marca {marca} no quedó con el contenido esperado. Ver {RUNBOOK_CUTOVER}.")
+
+
+#: Las tablas que deja el paso 5 del runbook y su conteo, como consultas literales (sin armar SQL con texto).
+_CONTEO_POR_TABLA = {
+    "resource_locks": "SELECT COUNT(*) FROM resource_locks",
+    "load_order_reservation": "SELECT COUNT(*) FROM load_order_reservation",
+}
+
+
+async def _primer_valor(conn: aiosqlite.Connection, sql: str) -> object:
+    async with conn.execute(sql) as cursor:
+        fila = await cursor.fetchone()
+    return None if fila is None else fila[0]
+
+
+async def _comprobar_db_provisionada(conn: aiosqlite.Connection, db_path: pathlib.Path) -> None:
+    """Paso 5 del runbook, verificación: ``quick_check``, WAL y las dos tablas vacías. Lanza si algo no cuadra."""
+    problemas: list[str] = []
+    if await _primer_valor(conn, "PRAGMA quick_check") != "ok":
+        problemas.append("quick_check distinto de ok")
+    if str(await _primer_valor(conn, "PRAGMA journal_mode")).lower() != "wal":
+        problemas.append("journal_mode distinto de wal")
+    tablas = {fila[0] for fila in await conn.execute_fetchall("SELECT name FROM sqlite_master WHERE type='table'")}
+    for tabla, conteo in _CONTEO_POR_TABLA.items():
+        if tabla not in tablas:
+            problemas.append(f"falta la tabla {tabla}")
+        elif await _primer_valor(conn, conteo) != 0:
+            problemas.append(f"la tabla {tabla} no está vacía")
+    if problemas:
+        raise CutoverIndeterminadoError(
+            f"La autoridad recién creada en {db_path} no pasó las comprobaciones ({'; '.join(problemas)}). "
+            f"No se creó la marca. Ver {RUNBOOK_CUTOVER}."
+        )
+
+
+async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None = None) -> DiagnosticoCutover:
+    """Habilita la autoridad durable de load-order de un usuario nuevo (pasos 5 y 6 del runbook).
+
+    *evidencia* es lo que el operador verificó (que no queda otra versión de Sky-Claw abierta); es obligatoria y queda
+    en el log como ``CRITICAL``. Sobre una autoridad ya habilitada no toca nada y devuelve ``PROVISIONADO``. Sobre
+    cualquier estado parcial lanza :class:`CutoverIndeterminadoError` sin escribir. La E/S de disco corre fuera del
+    event loop; SQLite pasa por el lifecycle del repo, como el gate de admisión.
+    """
+    if not evidencia or not evidencia.strip():
+        raise ValueError("Para habilitar el orden de carga hace falta la evidencia de qué verificaste.")
+    raiz = _raiz_de_estado(state_root)
+    previo = await asyncio.to_thread(estado_cutover, raiz)
+    if previo.estado is EstadoCutover.PROVISIONADO:
+        return previo
+    if previo.estado is EstadoCutover.INDETERMINADO:
+        raise CutoverIndeterminadoError(
+            f"No se habilita el orden de carga: hay un estado previo que hay que revisar a mano ({previo.detalle}). "
+            f"Seguí el runbook {RUNBOOK_CUTOVER}."
+        )
+    directorio = raiz / "load_order"
+    await asyncio.to_thread(directorio.mkdir, parents=True, exist_ok=True)
+    db_path = directorio / "locks.db"
+    logger.critical("Cutover de load-order: se habilita la autoridad durable en %s. Evidencia: %s", db_path, evidencia)
+    # El gestor y el lifecycle son los de la coordinación: ningún sitio nuevo arma un DistributedLockManager
+    # (censos de `test_m011_lifecycle_migration` y `test_d01_r5_base_canonica_y_cutover`).
+    async with LoadOrderCoordination(raiz) as coordinacion:
+        await coordinacion._crear_autoridad()
+    try:
+        await asyncio.to_thread(_crear_marca, directorio / _NOMBRE_MARCA)
+    except FileExistsError:
+        # Otra habilitación (otra pestaña u otro proceso) escribió la marca entre la lectura y acá. No se reemplaza:
+        # decide el gate de admisión de abajo, igual que si la hubiera escrito esta llamada.
+        logger.warning("Cutover de load-order: la marca ya existía al crearla; se verifica la autoridad existente.")
+    final = await asyncio.to_thread(estado_cutover, raiz)
+    if final.estado is not EstadoCutover.PROVISIONADO:
+        raise CutoverIndeterminadoError(
+            f"La autoridad quedó en estado {final.estado.value} ({final.detalle}). Ver {RUNBOOK_CUTOVER}."
+        )
+    logger.critical("Cutover de load-order habilitado en %s.", directorio)
+    return final
+
+
 class LoadOrderCoordination:
     """Una reserva no expirable sostiene la exclusión al caducar el lease."""
 
@@ -73,46 +294,28 @@ class LoadOrderCoordination:
         self._inicializado = False
 
     def _verificar_rutas(self) -> None:
-        for ruta in (
-            self._directorio,
-            self.db_path,
-            self.db_path.with_suffix(".db-wal"),
-            self.db_path.with_suffix(".db-shm"),
-            self._directorio / "cutover-v1",
-        ):
-            enlace, identidad = link_kind_and_identity_or_raise(ruta)
-            if enlace is not None:
-                raise OSError(f"Ruta de coordinación de load-order enlazada: {ruta}")
-            if identidad is not None:
-                if ruta == self._directorio:
-                    if not stat.S_ISDIR(identidad.st_mode):
-                        raise OSError(f"Se esperaba un directorio de coordinación: {ruta}")
-                elif not stat.S_ISREG(identidad.st_mode) or identidad.st_nlink != 1:
-                    raise OSError(f"Archivo de coordinación no regular o compartido: {ruta}")
-        if not self.db_path.is_file():
-            raise OSError("Falta la DB durable de load-order; cutover no provisionado o estado retirado")
-        try:
-            with (self._directorio / "cutover-v1").open("rb") as archivo:
-                if archivo.read(len(_CORTE_HABILITADO) + 1) != _CORTE_HABILITADO:
-                    raise OSError("Marcador de cutover de load-order inválido")
-        except FileNotFoundError as exc:
-            raise OSError(
-                "Falta el cutover de load-order autorizado tras la parada coordinada de versiones legacy"
-            ) from exc
+        _verificar_autoridad(self._raiz)
 
-        # Los marcadores P1 previos al cutover también ocupan el dominio. El
-        # orden se comprueba antes de admitir un titular y nunca se los adopta.
-        for ruta_legacy in (self._raiz / "grass_cache", self._raiz / "grass_cache" / "fence"):
-            enlace, identidad = link_kind_and_identity_or_raise(ruta_legacy)
-            if enlace is not None or (identidad is not None and not stat.S_ISDIR(identidad.st_mode)):
-                raise OSError(f"Estado de fences legacy indeterminado: {ruta_legacy}")
-        try:
-            if any((self._raiz / "grass_cache" / "fence").iterdir()):
-                raise OSError("Hay un fence de precache previo al cutover; requiere recuperación manual")
-        except FileNotFoundError:
-            pass
+    async def _crear_autoridad(self) -> None:
+        """Paso 5 del runbook: ``initialize()`` del gestor, el DDL de reservas y su verificación.
+
+        Sólo la llama :func:`provisionar_cutover`, después de comprobar que el usuario es nuevo. El DDL corre en
+        ``transactional_bootstrap``, la ventana cross-process del lifecycle (``tests/test_bootstrap_lock_invariant.py``):
+        otro proceso que habilite a la vez no puede dejar el schema a medias.
+        """
+        async with self._guardia:
+            await self._manager.initialize()
+            self._inicializado = True
+        async with self._lifecycle.transactional_bootstrap(self.db_path) as conn:
+            await conn.execute(_RESERVAS_SQL)
+        async with self._lifecycle.operation(self.db_path) as conn:
+            await _comprobar_db_provisionada(conn, self.db_path)
 
     async def _reservar(self, agent_id: str, token: str) -> None:
+        # Un usuario nuevo recibe la salida escrita, no un «Lock contention» (rig MVP 2026-12-07, P11). Un estado
+        # parcial NO entra por acá: sigue siendo el rechazo genérico del gate, que no ofrece habilitar.
+        if (await asyncio.to_thread(estado_cutover, self._raiz)).estado is EstadoCutover.NO_PROVISIONADO:
+            raise CutoverNoProvisionadoError(agent_id)
         try:
             await asyncio.to_thread(self._verificar_rutas)
             async with self._guardia:

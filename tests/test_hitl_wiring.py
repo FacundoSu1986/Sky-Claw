@@ -16,7 +16,7 @@ from sky_claw.app.comms.telegram_sender import TelegramSender
 from sky_claw.app.db.async_registry import AsyncModRegistry
 from sky_claw.app.orchestrator.sync_engine import SyncEngine
 from sky_claw.app.scraper.masterlist import MasterlistClient
-from sky_claw.app.scraper.nexus_downloader import FileInfo, NexusDownloader
+from sky_claw.app.scraper.nexus_downloader import VALIDADO_MD5_SEARCH, DescargaEntregada, FileInfo, NexusDownloader
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.network_gateway import EgressPolicy, NetworkGateway
 from sky_claw.app.security.path_validator import PathValidator
@@ -840,12 +840,16 @@ class TestEndToEndHITLFlow:
         # una ClientSession REAL contra la entrada de api.nexusmods.com del
         # NetworkGateway y nadie la cerraria, dejando el socket huerfano cuyo
         # ResourceWarning estalla durante el GC de un test posterior sin
-        # relacion. Tambien se mockea `downloader.download`, que `_do_download()`
+        # relacion. Tambien se mockea `downloader.descargar`, que `_do_download()`
         # llama junto con `get_file_info`.
         with (
             patch("sky_claw.app.agent.tools.nexus_tools.aiohttp.ClientSession", return_value=mock_sess),
             patch.object(downloader, "get_file_info", return_value=fi),
-            patch.object(downloader, "download", return_value=tmp_path / "staging" / fi.file_name),
+            patch.object(
+                downloader,
+                "descargar",
+                return_value=DescargaEntregada(tmp_path / "staging" / fi.file_name, VALIDADO_MD5_SEARCH),
+            ),
             patch.object(sync_engine, "enqueue_download", side_effect=_fake_enqueue),
         ):
             tool_task = asyncio.create_task(_run_tool())

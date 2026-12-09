@@ -178,6 +178,7 @@ def test_el_contexto_traduce_la_cuarentena_del_broker_para_el_agente() -> None:
     assert estado == {
         "activa": True,
         "razon": "terminalidad desconocida",
+        "liberable": False,
         "como_liberar": vfs_quarantine.COMO_LIBERAR,
     }
 
