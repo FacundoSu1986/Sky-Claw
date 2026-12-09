@@ -92,6 +92,10 @@ class _LanzadorQueEscribe:
         self.pedidos: list[PedidoDeLanzamiento] = []
         self.config_durante: str = ""
 
+    def rutas_del_log(self, exe: pathlib.Path) -> tuple[pathlib.Path, ...]:
+        # Contrato del lanzador: este falso escribe el log al lado del exe, como el standalone.
+        return (exe.parent / "Log_BS.txt",)
+
     async def lanzar(self, pedido: PedidoDeLanzamiento) -> SalidaDelLanzamiento:
         self.pedidos.append(pedido)
         self.config_durante = (self.exe.parent / "Config.xml").read_text(encoding="utf-8")

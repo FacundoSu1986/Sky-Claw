@@ -42,12 +42,12 @@ def _perfil(
     overwrite.mkdir()
     if grass_en_overwrite:
         (overwrite / "Grass").mkdir()
-        (overwrite / "Grass" / "Tamriel.cgid").write_bytes(b"cgid")
+        (overwrite / "Grass" / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")
     mods = raiz / "mods"
     mods.mkdir()
     for mod in grass_en_mods:
         (mods / mod / "Grass").mkdir(parents=True)
-        (mods / mod / "Grass" / "Tamriel.cgid").write_bytes(b"cgid")
+        (mods / mod / "Grass" / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")
     return {
         "plugins_txt": perfil / "plugins.txt",
         "modlist_txt": perfil / "modlist.txt",
@@ -124,11 +124,14 @@ def _symlink_o_skip(enlace: pathlib.Path, destino: pathlib.Path) -> None:
 @pytest.mark.parametrize(
     "crear",
     [
-        pytest.param(lambda g: (g / "Tamriel.cgid").mkdir(), id="directorio"),
-        pytest.param(lambda g: (g / "Tamriel.cgid").write_bytes(b""), id="vacio"),
-        pytest.param(lambda g: _symlink_o_skip(g / "Tamriel.cgid", g / "no-existe.bin"), id="enlace_colgado"),
+        pytest.param(lambda g: (g / "Tamrielx0001y0002.cgid").mkdir(), id="directorio"),
+        pytest.param(lambda g: (g / "Tamrielx0001y0002.cgid").write_bytes(b""), id="vacio"),
+        pytest.param(lambda g: _symlink_o_skip(g / "Tamrielx0001y0002.cgid", g / "no-existe.bin"), id="enlace_colgado"),
         pytest.param(
-            lambda g: ((g / "real.bin").write_bytes(b"cgid"), _symlink_o_skip(g / "Tamriel.cgid", g / "real.bin")),
+            lambda g: (
+                (g / "real.bin").write_bytes(b"cgid"),
+                _symlink_o_skip(g / "Tamrielx0001y0002.cgid", g / "real.bin"),
+            ),
             id="enlace_a_archivo",
         ),
     ],
@@ -140,8 +143,18 @@ def test_verificar_etapas_previas_de_lods_con_cgid_no_regular_falta_la_etapa_8(t
     assert [f.split(" ")[1] for f in evidencia.faltantes] == ["8"]
 
 
+def test_el_faltante_de_la_etapa_8_describe_la_cache_que_exige(tmp_path):
+    """Review #1125: con solo cachés estacionales a la vista, el operador ve ``*.cgid`` en disco;
+    el mensaje tiene que decir que se exige una caché NORMAL con nombre de celda y no vacía."""
+    rutas = _grass_con(tmp_path, lambda g: (g / "Tamrielx0001y0002.WIN.cgid").write_bytes(b"cgid"))
+    (faltante,) = verificar_etapas_previas_de_lods(**rutas).faltantes
+    assert faltante.startswith("etapa 8 ")
+    for pieza in ("normal", "celda", "vac", "estacional"):
+        assert pieza in faltante
+
+
 def test_verificar_etapas_previas_de_lods_con_extension_en_mayusculas_cuenta_el_cache(tmp_path):
-    rutas = _grass_con(tmp_path, lambda g: (g / "Tamriel.CGID").write_bytes(b"cgid"))
+    rutas = _grass_con(tmp_path, lambda g: (g / "TamrielX0001Y0002.CGID").write_bytes(b"cgid"))
     assert verificar_etapas_previas_de_lods(**rutas).completas()
 
 
