@@ -648,6 +648,9 @@ async def test_cancelacion_con_la_apertura_en_cola_drena_la_apertura(tmp_path, c
     class _BrokerConInstanciaOcupada(_BrokerNgioFalso):
         async def open_session(self, job, **kwargs):
             self.aperturas.append(job)
+            # La cancelación llega CON la apertura ya en cola, no por reloj: con un timer fijo de 50 ms, un runner
+            # de CI lento cancelaba antes de llegar acá y el runner (correctamente) no abría nada.
+            asyncio.get_running_loop().call_soon(cancel.set)
             try:
                 await asyncio.Event().wait()  # esperando el lock de instancia
             except asyncio.CancelledError as exc:
@@ -660,7 +663,6 @@ async def test_cancelacion_con_la_apertura_en_cola_drena_la_apertura(tmp_path, c
     runner, _ = _runner_ngio_brokered(tmp_path, broker, spawn_window_s=60.0)
     cancel = asyncio.Event()
     runner._cancel_evento = cancel
-    asyncio.get_running_loop().call_later(0.05, cancel.set)
 
     with pytest.raises(OSError) as excinfo:
         await asyncio.wait_for(runner._lanzar_ngio_brokered(), timeout=5)
