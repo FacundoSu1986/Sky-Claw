@@ -330,7 +330,17 @@ def test_la_gui_libera_solo_por_el_contexto() -> None:
                 assert "liberar_cuarentena" not in {a.name for a in nodo.names}, archivo
             if isinstance(nodo, ast.Attribute) and nodo.attr in {"release_quarantine", "liberar_cuarentena_vfs"}:
                 llamadas.append(f"{archivo.relative_to(raiz).as_posix()}:{nodo.attr}")
+            # Review #1137: también por nombre en texto (``getattr(x, "release_quarantine")``), que no es un Attribute.
+            if (
+                isinstance(nodo, ast.Call)
+                and isinstance(nodo.func, ast.Name)
+                and nodo.func.id == "getattr"
+                and len(nodo.args) >= 2
+                and isinstance(nodo.args[1], ast.Constant)
+                and nodo.args[1].value in {"release_quarantine", "liberar_cuarentena_vfs"}
+            ):
+                objeto = ast.unparse(nodo.args[0])
+                llamadas.append(f"{archivo.relative_to(raiz).as_posix()}:getattr({objeto}, {nodo.args[1].value!r})")
 
-    assert llamadas == []  # la llamada va por getattr(app_context, "liberar_cuarentena_vfs") en el controlador
-    fuente = (raiz / "controllers" / "cuarentena_controller.py").read_text(encoding="utf-8")
-    assert 'getattr(app_context, "liberar_cuarentena_vfs", None)' in fuente
+    # Igualdad literal: la ÚNICA vía es el getattr del controlador sobre el contexto; nunca el broker, por ningún camino.
+    assert llamadas == ["controllers/cuarentena_controller.py:getattr(app_context, 'liberar_cuarentena_vfs')"]
