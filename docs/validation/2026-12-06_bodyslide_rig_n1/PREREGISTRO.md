@@ -31,6 +31,26 @@
 > declarado por un mod mínimo del rig. Cambian §2, §3, §4 y §6.1. No cambia ninguna hipótesis ni
 > ningún criterio PASS/FAIL de §5: lo que se mide sigue siendo que lo publicado es lo certificado.
 >
+> **Enmienda 2026-12-08 (3), antes del sello: log bajo MO2 y metadatos de MO2.** El segundo seco
+> (sobre `9fec530a`, con su `SECO.md` sin commitear) pasó §6.1, §6.2 y §6.3 y dejó dos bloqueantes:
+> - **A. El `Log_BS.txt` bajo USVFS.** BodySlide crea el log nuevo en el `overwrite` de MO2, y el runner
+>   solo lo buscaba junto al exe. La corrida real de §6.5 construyó bien las dos mallas y terminó en
+>   `EVIDENCE_INCOMPLETE`, así que `N1-1` habría fallado por eso y no por lo que mide (el mismo «log no
+>   atribuible» de R-Q en PR 2). Se corrigió en el producto con #1139: el lanzador declara todas las
+>   rutas físicas donde puede caer el log y el runner lo atribuye si cambió exactamente una. El exe
+>   tiene que salir de un `main_sha` que incluya #1139 (§3).
+> - **B. MO2 reescribe sus metadatos.** Al abrirse y cerrarse para la corrida, MO2 vació
+>   `profiles\N1\archives.txt` y reescribió `ModOrganizer.ini` con su estado de UI. §9 no los reponía y
+>   no había copia del `ModOrganizer.ini` del inventario. El propietario decidió (§2.6) copiarlos en la
+>   preparación y reponerlos en §9.
+>
+> La enmienda también aclara una ambigüedad de §3: «último en prioridad» se aplicó como la mayor
+> prioridad, que es lo que hace que nada tape la salida. Además, fija una regla para los builds
+> manuales (§6) a partir del único desvío del seco que tocó el rig: un build manual de BodySlide sin `-t`
+> escribió dos mallas en el `Data` físico. Se detectó, se retiraron y el `Data` volvió a su hash
+> completo. Cambian §2, §3, §4, §6, §9 y §11. No cambia ninguna hipótesis ni ningún criterio PASS/FAIL
+> de §5. El seco se repite completo: exe nuevo, inventario nuevo (§4.5) y lista blanca nueva (§6.5).
+>
 > **Esta ronda no levanta la barrera en el repo.** `_CONTENCION_BODYSLIDE_VERIFICADA` sigue en `False`
 > en el archivo. Como en PR 2, el arnés la levanta solo en memoria y no se commitea.
 
@@ -123,6 +143,13 @@ Esta ronda mide dos propiedades en el rig real:
    `SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+g<main_sha corto>` solo para esa terminal, como en
    `docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md`. `build_controlado.py` la conserva al
    instalar el proyecto. El valor usado se anota en `procedencia.txt`.
+6. **Metadatos de MO2 (enmienda 2026-12-08 (3)).** Resuelta el 2026-12-08: el estado inicial incluye
+   `mo2\profiles\N1\` completo y `mo2\ModOrganizer.ini`, que MO2 reescribe al abrirse y cerrarse.
+   Se copian en la preparación (§4.6) y §9 los repone byte a byte. Se descartaron dos alternativas:
+   capturar el estado inicial después de un arranque de calentamiento, porque MO2 puede volver a
+   reescribirlos en cada corrida, y sacarlos del estado estricto, porque `modlist.txt` y
+   `archives.txt` deciden qué ve el VFS. El hallazgo A del mismo seco no requería una decisión de
+   rig: se corrigió en el producto (#1139).
 
 ---
 
@@ -132,10 +159,10 @@ Igual que en PR 2 §3 salvo estos campos:
 
 | Dato | Valor |
 |---|---|
-| `origin/main` (código certificado) | `COMPLETAR AL SELLAR`. Tiene que incluir #1101 (`abfaaa44`, PR 3c) |
+| `origin/main` (código certificado) | `COMPLETAR AL SELLAR`. Tiene que incluir #1101 (`abfaaa44`, PR 3c) y #1139 (`a1d3af5f`, atribución del `Log_BS.txt` bajo MO2, enmienda (3)) |
 | Worktree de evidencia | `COMPLETAR AL SELLAR` (bajo `.worktrees/`, rama de este PR) |
 | Exe congelado y `bridge_config.json` | Exe **reconstruido** (§2.1) desde `git archive <main_sha>` con la receta de §2.5 (venv de `scripts/build_controlado.py --profile base` + `pyinstaller sky_claw.spec --clean`), con `procedencia.txt`, `MANIFIESTO.sha256` y el log de build junto al exe; después se reinstala el bridge. `COMPLETAR AL SELLAR`: SHA-256 y bytes del exe, `bundle_digest` y SHA-256 del config |
-| Perfil MO2 | **`N1`**: copia nueva de `PR2`, con el mod `Sky-Claw N1 Catalogo` (§4.2) habilitado y `Sky-Claw BodySlide Output` habilitado y **último** en prioridad, para que nada lo tape |
+| Perfil MO2 | **`N1`**: copia nueva de `PR2`, con el mod `Sky-Claw N1 Catalogo` (§4.2) habilitado y `Sky-Claw BodySlide Output` habilitado y con la **mayor** prioridad, para que nada lo tape. En `modlist.txt` es la primera línea habilitada (MO2 escribe el archivo de mayor a menor prioridad), y en la tupla de prioridad creciente de `read_enabled_mods` es la última. Esa es la palabra «último» de la redacción anterior (aclaración de la enmienda (3)) |
 | Grupo y preset | Grupo **`SkyClaw N1`** y preset **`SkyClaw N1`** (§2.4), declarados por `Sky-Claw N1 Catalogo`. El seco tiene que mostrar que `copia.catalogo.preset_verificado("SkyClaw N1", "SkyClaw N1")` da `True`, que el grupo tiene un solo miembro (`CBBE Body`) y que no tiene `conflictos`. `COMPLETAR AL SELLAR`: SHA-256 de los dos archivos del mod |
 | Rig, MO2, USVFS, Skyrim, BodySlide | Los mismos de PR 2 §3 (`G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, USVFS 0.5.6.1, BodySlide 6.2.0 con SHA-256 `356a6b79…`). Se re-verifican los hashes al sellar |
 | Entorno | `SKYCLAW_ISOLATED=1` en todo proceso Sky-Claw del rig, con el HOME del rig; el rig de Synthesis no corre en paralelo |
@@ -166,6 +193,13 @@ Igual que en PR 2 §3 salvo estos campos:
    `Sky-Claw BodySlide Scratch`, `overwrite` y el `Data` físico. Así, un `.osp`, un `.xml` o un `Config.xml` que cambie también se
    detecta en la regla de capas y en la restauración. `ESTADO_INICIAL.json` y los manifiestos por
    capa van a este directorio.
+6. **Copia de los metadatos de MO2 (enmienda 2026-12-08 (3), §2.6).** Con MO2 cerrado y después de
+   su último arranque de la preparación, copiar `mo2\profiles\N1\` completo y `mo2\ModOrganizer.ini`
+   a una carpeta del rig fuera de `mo2\` y de las capas. Registrar el SHA-256 de cada archivo copiado
+   en `ESTADO_INICIAL.json` y en §11. Las copias **no se commitean**: `ModOrganizer.ini` puede
+   contener rutas del perfil de Windows. Al repo van solo sus hashes. Este paso va antes del
+   inventario del paso 5 o junto con él, nunca después de otro arranque de MO2: los hashes del
+   inventario y los de las copias tienen que coincidir.
 
 ---
 
@@ -289,10 +323,21 @@ El seco valida cinco cosas y su resultado va a `SECO.md` en este directorio:
    a `fixtures.json` junto con el hash del arnés. El seco también muestra que el espía le pasa al
    original los mismos objetos (`is`) que recibe, y que el lector de presets devuelve exactamente
    `{grupo: preset_elegido}` para cada escenario (§2.2, actualización 2026-12-08).
-4. La restauración (§9) vuelve al estado inicial.
+4. La restauración (§9) vuelve al estado inicial, incluidos `mo2\profiles\N1\` y
+   `mo2\ModOrganizer.ini`, que se comparan contra los hashes de §4.6 (enmienda (3)).
 5. La lista blanca de cambios fuera del mod de salida (por ejemplo `Log_BS.txt`). Se toma de una
    corrida real de BodySlide. Dentro del mod de salida no hay lista blanca: la regla común de §5
-   ya fija qué puede cambiar ahí (los `.nif` y `.skyclaw/bodyslide_ownership.json`).
+   ya fija qué puede cambiar ahí (los `.nif` y `.skyclaw/bodyslide_ownership.json`). La corrida real
+   tiene que terminar en `SUCCESS` con el log atribuido (enmienda (3)). La lista blanca del seco
+   sobre `9fec530a` no vale: salió de un exe sin #1139 y de una corrida que terminó en
+   `EVIDENCE_INCOMPLETE`. Se vuelve a tomar con el exe de §3.
+
+**Builds manuales (enmienda 2026-12-08 (3)).** Todo build de BodySlide fuera de un escenario, sea
+de seco o de diagnóstico, lleva `-t` a un destino fuera del rig. Sin `-t`, BodySlide escribe en su
+`GameDataPath`, que es el `Data` físico. Así pasó en el seco sobre `9fec530a`: se crearon dos mallas
+en `Data\Meshes\skyclaw_senuelo_p\`. Se detectaron en la verificación previa y se retiraron, y el
+`Data` volvió a su hash completo. Si vuelve a pasar, se retira, se verifica el `Data` completo
+contra §4.5 y se anota en `SECO.md`.
 
 ---
 
@@ -330,7 +375,10 @@ Se suman dos causas:
 
 ## 9. Restauración entre corridas y parada
 
-El procedimiento es el de PR 2 §11, con dos cambios:
+El procedimiento es el de PR 2 §11, con tres cambios:
+- con MO2 cerrado, se reponen `mo2\profiles\N1\` y `mo2\ModOrganizer.ini` desde las copias de §4.6.
+  La carpeta del perfil se deja exactamente como en la copia, sin archivos de más ni de menos, y se
+  verifican sus hashes contra §4.6 (enmienda (3));
 - los señuelos se retiran y se verifica que el `Data` físico y el mod BodySlide vuelvan a sus
   hashes de §4.5;
 - después de `N1-P-1`, el «antes» con señuelo sirve **solo** para verificar el criterio 2 de §5.3.
@@ -368,11 +416,12 @@ Para `N1-1`, `N1-P-1` y `N1-F-1` se suman tres cosas cuando la corrida llegó a 
 | Campo | Valor |
 |---|---|
 | `fecha_hora_sello_local` / `_utc` | `COMPLETAR AL SELLAR` |
-| `decisiones_del_propietario` (§2) | resueltas el 2026-12-06: exe reconstruido, arnés sin el wrapper de inyección, señuelo en el `Data` físico autorizado |
+| `decisiones_del_propietario` (§2) | resueltas el 2026-12-06: exe reconstruido, arnés sin el wrapper de inyección, señuelo en el `Data` físico autorizado. El 2026-12-08: grupo propio de un outfit, receta controlada del exe y reposición de los metadatos de MO2 |
 | `main_sha` | `COMPLETAR AL SELLAR` |
 | `exe_sha256` / `bridge_config_sha256` / `bundle_digest` | `COMPLETAR AL SELLAR` |
 | `grupo` / `preset` | `COMPLETAR AL SELLAR` |
 | `estado_inicial_json_sha256` y manifiestos por capa | `COMPLETAR AL SELLAR` |
+| `metadatos_mo2_sha256` (copias de `profiles\N1\*` y `ModOrganizer.ini` de §4.6, enmienda (3)) | `COMPLETAR AL SELLAR` |
 | `senuelos_sha256` (los 4 archivos de §5.3/§5.4) | `COMPLETAR AL SELLAR` |
 | `config_xml_con_senuelo_sha256` (`Config.xml` preparado con el `ProjectPath` señuelo de §5.3; se compara antes de `N1-P-1`) | `COMPLETAR AL SELLAR` |
 | `seco_sha256` (`SECO.md`) | `COMPLETAR AL SELLAR` |
