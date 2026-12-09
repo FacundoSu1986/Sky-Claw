@@ -82,6 +82,10 @@ def _extraer_claves_de_dict_ast(nodo: ast.AST) -> set[str]:
                 and isinstance(sub.args[0].value, str)
             ):
                 claves.add(sub.args[0].value)
+        elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "_respuesta_de_fallo":
+            # Los kwargs de la fábrica terminan en la respuesta (`response.update(extra)`): también son claves emitidas.
+            # `recuperacion` es parámetro de la fábrica, no clave.
+            claves.update(k.arg for k in sub.keywords if k.arg is not None and k.arg != "recuperacion")
     return claves
 
 
@@ -114,6 +118,7 @@ def test_claves_del_servicio_congeladas_por_igualdad_literal() -> None:
         "verification",
         "masterlist",
         "masterlist_telemetria",
+        "cutover_requerido",
     )
 
 

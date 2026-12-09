@@ -38,6 +38,7 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
+from sky_claw.app.gui.controllers.cutover_controller import habilitar_orden_de_carga
 from sky_claw.app.gui.controllers.etapa9_estado import (
     STORE_KEY_CHECKLIST_ETAPA9,
     leer_estado_de_la_etapa9,
@@ -970,6 +971,14 @@ def main_page() -> None:
             auto_approve=modo_local_enabled(),
         ),
         name="gui-bodyslide-confirmar",
+    )
+
+    # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de LOOT, con la evidencia que el operador escribió
+    # en el modal. Llama a la MISMA primitiva que ``--mode load-order-cutover --cutover-action provision``; Modo local
+    # no la aprueba sola (sin evidencia no hay habilitación).
+    callbacks["on_cutover_habilitar"] = lambda evidencia: create_tracked_task(
+        habilitar_orden_de_carga(evidencia, store=get_store(), tab_id=current_tab_id()),
+        name="gui-cutover-habilitar",
     )
 
     def _on_hitl_respond(request_id: str, approved: bool) -> None:
