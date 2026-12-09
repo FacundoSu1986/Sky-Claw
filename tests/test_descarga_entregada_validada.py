@@ -26,6 +26,7 @@ from sky_claw.app.scraper.nexus_downloader import (
     ArchivoNoCorrespondeError,
     DescargaEntregada,
     DownloadError,
+    HashValidationError,
     _candidatas_del_navegador,
     _should_retry_nexus,
 )
@@ -194,6 +195,52 @@ async def test_la_copia_numerada_del_navegador_toma_el_nombre_canonico(
 
     assert entregada == DescargaEntregada(descargador.staging_dir / "Mod.zip", VALIDADO_MD5_SEARCH)
     assert sorted(p.name for p in descargador.staging_dir.iterdir()) == ["Mod.zip"]
+
+
+@pytest.mark.parametrize(
+    ("en_legacy", "nombre"),
+    [
+        pytest.param(False, "Mod.zip", id="exacto-en-descargas"),
+        pytest.param(False, "Mod (1).zip", id="copia-en-descargas"),
+        pytest.param(True, "Mod.zip", id="exacto-en-legacy"),
+        pytest.param(True, "Mod (1).zip", id="copia-en-legacy"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("md5", "respuesta", "error"),
+    [
+        pytest.param("", lambda: _respuesta_md5_search(file_id=999), ArchivoNoCorrespondeError, id="md5_search"),
+        pytest.param("0" * 32, lambda: _respuesta_md5_search(), HashValidationError, id="md5-de-nexus"),
+    ],
+)
+async def test_el_archivo_rechazado_se_borra_en_toda_carpeta(
+    tmp_path: pathlib.Path,
+    sin_navegador: None,
+    en_legacy: bool,
+    nombre: str,
+    md5: str,
+    respuesta: Any,
+    error: type[Exception],
+) -> None:
+    """Review #1136: cualquiera sea la carpeta y el nombre, un archivo rechazado no sobrevive. Si sobrevivía en la
+    carpeta legacy, cada reintento lo volvía a encontrar y fallaba igual, aunque el mensaje dijera «se descartó»."""
+    descargador = _make_downloader(tmp_path)
+    descargador.staging_dir.mkdir(parents=True)
+    carpeta = descargador.staging_dir.parent / "downloads" if en_legacy else descargador.staging_dir
+    assert carpeta in descargador._carpetas_del_fallback()
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / nombre).write_bytes(_CONTENIDO)
+
+    with pytest.raises(error):
+        await descargador._handle_manual_fallback(
+            _info_manual(md5=md5),
+            descargador.staging_dir / "Mod.zip",
+            None,
+            session=_make_session(respuesta()),
+        )
+
+    for directorio in (d for d in descargador._carpetas_del_fallback() if d.is_dir()):
+        assert list(directorio.iterdir()) == [], directorio
 
 
 async def test_dos_copias_posibles_no_se_elige_ninguna(tmp_path: pathlib.Path, sin_navegador: None) -> None:

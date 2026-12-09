@@ -880,7 +880,13 @@ class NexusDownloader:
                         # la copia se valida como .part y recién entonces toma su nombre (_SUFIJO_PARCIAL).
                         parcial = _ruta_parcial(self._staging_dir, file_info.file_name)
                         await asyncio.to_thread(shutil.copy2, candidata, parcial)
-                        validacion = await self._validate_manual_hash(file_info, parcial, session)
+                        try:
+                            validacion = await self._validate_manual_hash(file_info, parcial, session)
+                        except HashValidationError:
+                            # Review #1136: la validación borró el .part; el original rechazado también se va, como
+                            # en las otras ramas. Si no, cada reintento lo volvía a encontrar y fallaba igual.
+                            await _cleanup(candidata)
+                            raise
                         await asyncio.to_thread(os.replace, parcial, dest)
                     logger.info("Descarga manual detectada (%s) y publicada como %s", candidata, dest)
                     return DescargaEntregada(dest, validacion)
