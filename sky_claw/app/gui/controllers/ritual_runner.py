@@ -635,6 +635,23 @@ def _liberar_en_curso(store: ReactiveStore) -> None:
     store.set(STORE_KEY_RITUAL_EN_CURSO, None)
 
 
+def tomar_single_flight_de_rituales(store: ReactiveStore, tool_key: str) -> bool:
+    """Toma el single-flight de los rituales para una operación que no es un ritual (p. ej. habilitar el cutover).
+
+    Sin ``await`` entre la comprobación y la toma: en el único event loop de la GUI es atómico. Devuelve ``False`` si
+    ya hay algo corriendo; quien lo tomó lo suelta con :func:`soltar_single_flight_de_rituales` en un ``finally``.
+    """
+    if store.get(STORE_KEY_RITUAL_IN_FLIGHT):
+        return False
+    _marcar_en_curso(store, tool_key, FASE_EJECUTANDO)
+    return True
+
+
+def soltar_single_flight_de_rituales(store: ReactiveStore) -> None:
+    """Contraparte de :func:`tomar_single_flight_de_rituales`."""
+    _liberar_en_curso(store)
+
+
 def ritual_en_curso(store: ReactiveStore) -> dict[str, str] | None:
     """Qué tiene tomado el single-flight, o ``None`` si no hay nada corriendo.
 

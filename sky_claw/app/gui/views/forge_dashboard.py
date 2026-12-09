@@ -79,6 +79,10 @@ _ETAPA9_CALLBACKS: dict[str, Callable] = {}
 # lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador.
 _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 
+# P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de resultado de LOOT. Lo cablea el page (sky_claw_gui)
+# al controlador del cutover; el panel sólo junta la evidencia del operador en el modal de confirmación.
+_CUTOVER_CALLBACKS: dict[str, Callable] = {}
+
 # Guard en app.storage.client (P1-7): render_forge_dashboard puede re-ejecutarse
 # muchas veces en la vida de una pestaña — main_page es @ui.refreshable y hay
 # ~10 claves del store suscriptas a su refresh (active_section, mods_list, etc).
@@ -439,6 +443,7 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["abrir"] = _cb(callbacks, "on_bodyslide_abrir")
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
+    _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
     with ui.element("div").classes("sc-shell").style(root):
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
         # @ui.refreshable containers (never the whole page), so CPU/GPU/RAM pulse
@@ -1331,8 +1336,20 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Verificación: {' · '.join(partes_verif)}</div>"
         )
+    on_habilitar = _CUTOVER_CALLBACKS.get("habilitar") if resumen.cutover_requerido else None
     with ui.element("div").style(wrap):
-        ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>').style("flex:1; min-width:0;")
+        with ui.element("div").style("flex:1; min-width:0;"):
+            ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>')
+            if on_habilitar is not None:
+                # P11: usuario nuevo sin la autoridad de load-order. El botón abre la confirmación; no habilita solo.
+                habilitar = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--gold")
+                    .style("margin-top:10px; padding:8px 16px; font-size:12px; letter-spacing:.08em;")
+                )
+                with habilitar:
+                    ui.html("Habilitar orden de carga")
+                habilitar.on("click", lambda _=None, cb=on_habilitar: _open_habilitar_orden_dialog(cb))
         x = ui.element("button").props('aria-label="Cerrar resumen de LOOT"').classes("sc-dismiss")
         x.on(
             "click",
@@ -2056,6 +2073,12 @@ def _orden_carga(mods: list[dict[str, Any]], callbacks: dict[str, Callable]) -> 
             .style("max-height:392px; overflow-y:auto; overflow-x:hidden; padding:6px 10px;")
         ):
             on_mod = _cb(callbacks, "on_mod_click")
+            if not mods:
+                # Rig MVP 2026-12-07 (P15a): sin datos no se inventan mods; se dice que todavía no hay.
+                ui.html(
+                    "<div style=\"padding:18px 10px; font-family:'EB Garamond',serif; font-size:14px; color:#a99f88;\">"
+                    "Todavía no hay mods registrados. Aparecen cuando Sky-Claw lee la instancia de MO2.</div>"
+                ).style(_FRAGMENTO)
             for idx, m in enumerate(mods[:30], 1):
                 _mod_row(idx, m, on_mod)
 
@@ -2384,6 +2407,68 @@ def _conflict_row(c: dict[str, Any], on_resolve: Callable | None) -> None:
             with btn:
                 ui.html("Resolver")
             btn.on("click", lambda _=None, cc=c: _open_resolve_dialog(cc, on_resolve))
+
+
+def _evidencia_para_habilitar(valor: object) -> str | None:
+    """La evidencia del modal de «Habilitar orden de carga», o ``None`` si está vacía (no se llama al callback)."""
+    texto = str(valor or "").strip()
+    return texto or None
+
+
+def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
+    """Confirmación de «Habilitar orden de carga» (rig MVP 2026-12-07, P11).
+
+    Es un paso único por usuario: crea el registro que coordina quién puede tocar el orden de carga. El operador
+    cierra antes cualquier otra versión de Sky-Claw y escribe qué verificó; sin ese texto «Habilitar» no llama a
+    nada (el controlador vuelve a exigirlo).
+    """
+    card = (
+        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
+        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
+    )
+    with ui.dialog() as dialog, ui.element("div").style(card):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">HABILITAR ORDEN DE CARGA</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "Es un paso único para este usuario de Windows: Sky-Claw crea el registro que coordina quién puede ordenar los mods.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Antes de confirmar, cerrá cualquier otra versión de Sky-Claw</strong> (otra ventana, un ejecutable viejo "
+            "o una copia de prueba). Si queda una abierta, las dos podrían tocar el orden de carga a la vez.</div>"
+        )
+        evidencia = (
+            ui.textarea(
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «cerré el Sky-Claw viejo; el Administrador de tareas no muestra otro»)"
+            )
+            .props("outlined autogrow dense")
+            .style("width:100%; margin-bottom:16px;")
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Habilitar")
+
+            def _confirm(_: Any = None) -> None:
+                texto = _evidencia_para_habilitar(evidencia.value)
+                if texto is None:
+                    evidencia.props('error error-message="Escribí qué verificaste para poder habilitarlo."')
+                    return
+                on_habilitar(texto)
+                dialog.close()
+
+            ok.on("click", _confirm)
+    dialog.open()
 
 
 def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
