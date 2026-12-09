@@ -499,7 +499,8 @@ def test_no_hay_punto_de_suspension_entre_el_guard_y_la_toma_del_single_flight()
     arbol = ast.parse(pathlib.Path(rr.__file__).read_text(encoding="utf-8"))
     funciones = [n for n in arbol.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
     lanzadores = [f for f in funciones if _llama_a(f, "_marcar_en_curso")]
-    assert {f.name for f in lanzadores} == {"run_ritual", "run_ritual_install"}
+    # `tomar_single_flight_de_rituales` (review #1133): el aprovisionamiento del cutover toma el MISMO single-flight.
+    assert {f.name for f in lanzadores} == {"run_ritual", "run_ritual_install", "tomar_single_flight_de_rituales"}
 
     for funcion in lanzadores:
         guards = [
