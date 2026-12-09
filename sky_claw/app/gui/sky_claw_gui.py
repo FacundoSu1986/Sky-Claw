@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nicegui import app, ui
+from nicegui import Client, app, ui
 
 from sky_claw.app.core.database import DatabaseAgent
 from sky_claw.app.gui.agent_communication import AgentCommunicationClient
@@ -223,6 +223,45 @@ class _StoreProxy:
         self._store.set(self._key, value)
 
 
+def cliente_con_socket_vivo(cliente: Any) -> bool:
+    """El cliente NiceGUI tiene al menos un socket realmente vivo. Única definición: la usan el watchdog de cierre
+    (``_bootloader.contar_clientes_con_socket_vivo``) y los avisos sin slot (:func:`avisar_a_los_clientes`).
+
+    NO alcanza con ``Client.has_socket_connection``: en NiceGUI 3.12.1 es literalmente ``tab_id is not None``, y
+    ``Client.handle_disconnect`` hace ``self.tab_id = None`` INCONDICIONALMENTE. En un reconnect solapado —el socket de
+    reemplazo completa el handshake antes de que se procese la desconexión del viejo— ``_num_connections`` sigue
+    positivo (hay socket vivo) pero ``tab_id`` ya quedó en None, y ``handle_handshake`` nunca lo restaura.
+
+    ``_num_connections`` es privado, así que se degrada a la propiedad pública si una versión futura de NiceGUI lo saca.
+    """
+    conexiones = getattr(cliente, "_num_connections", None)
+    if conexiones is not None:
+        return any(n > 0 for n in conexiones.values())
+    return bool(getattr(cliente, "has_socket_connection", False))
+
+
+def avisar_a_los_clientes(message: str, *, type: str = "info") -> None:
+    """``ui.notify`` en el slot actual o, si no hay (callback del EventBus), en cada cliente con socket vivo.
+
+    Con slot el aviso es para ESE cliente a propósito: el handler corre por una acción suya. Sin slot no hay a quién
+    atribuirlo, así que va a todos los conectados.
+    """
+    try:
+        ui.notify(message, type=type)
+        return
+    except RuntimeError:
+        pass  # sin slot: callback del EventBus o de un hilo
+
+    for client in list(Client.instances.values()):
+        if not cliente_con_socket_vivo(client):
+            continue
+        try:
+            with client:
+                ui.notify(message, type=type)
+        except Exception:
+            logger.warning("No se pudo avisar a un cliente de la GUI: %s", message, exc_info=True)
+
+
 class ReactiveState:
     """ViewModel: proxies the reactive store and subscribes to the EventBus."""
 
@@ -313,7 +352,13 @@ class ReactiveState:
             logger.error("Error refrescando conflictos desde DB: %s", exc)
 
     def notify(self, message: str, type: str = "info") -> None:
-        ui.notify(message, type=type)
+        """Toast seguro también desde callbacks del EventBus (rig MVP 2026-12-07, P13).
+
+        El EventBus despacha con ``call_soon_threadsafe``, fuera de cualquier slot de NiceGUI: ``ui.notify`` lanzaba
+        ``RuntimeError`` y quedaba como «Unhandled event-loop exception» en cada evento. Sin slot, el aviso va a cada
+        cliente conectado; un cliente que se cae a mitad no rompe a los demás.
+        """
+        avisar_a_los_clientes(message, type=type)
 
     def handle_mod_added(self, event: SkyClawEvent) -> None:
         self.active_mods.set(self.active_mods.get() + 1)
@@ -334,8 +379,9 @@ class ReactiveState:
         self.is_agent_connected.set(connected)
 
     def _handle_llm_notification(self, event: SkyClawEvent) -> None:
-        response = event.data.get("response", event.data.get("text", ""))
-        self.notify(f"AI: {response[:80]}...", type="info")
+        # Rig MVP 2026-12-07 (P13): sin toast «AI:»; la respuesta ya se ve en el chat. Se mantiene la suscripción para
+        # que el ancla de handlers siga enumerándola.
+        return None
 
     def _handle_agent_status(self, event: SkyClawEvent) -> None:
         self.is_loading.set(event.data.get("is_thinking", False))
@@ -778,14 +824,9 @@ def main_page() -> None:
         "storage_used": state.storage_used,
     }
 
-    # Use live mod data from the store (written by _gui_mod_update_loop).
-    # Fall back to placeholder only until the first DB refresh arrives.
-    mods: list[dict[str, Any]] = get_store().get("mods_list") or [
-        {"name": "Skyrim 202X", "status": "active", "size_mb": 2400},
-        {"name": "Immersive Armors", "status": "active", "size_mb": 156},
-        {"name": "Lux Via", "status": "update", "size_mb": 89},
-        {"name": "Ordinator", "status": "conflict", "size_mb": 45},
-    ]
+    # Use live mod data from the store (written by _gui_mod_update_loop). Sin datos todavía, lista vacía: el panel
+    # muestra un estado vacío honesto en vez de mods de ejemplo (rig MVP 2026-12-07, P15a).
+    mods: list[dict[str, Any]] = get_store().get("mods_list") or []
 
     chat_messages = (
         _chat_controller.prepare_messages_for_view(state._app_state._chat_messages)
@@ -1214,16 +1255,13 @@ def setup_app() -> None:
     # superficie de exposición.
     app.add_static_files("/assets", str(_ASSETS_PATH))
 
-    async def _seed_db() -> None:
+    async def _init_db() -> None:
+        # Rig MVP 2026-12-07 (P15a): con la DB vacía se sembraban tres mods de ejemplo que la GUI mostraba como reales.
+        # Ahora la DB arranca vacía y el panel lo dice; los datos llegan del registro de MO2 (_gui_mod_update_loop).
         await get_db_agent().init_db()
-        mods = await get_db_agent().get_mods()
-        if not mods:
-            await get_db_agent().add_mod("Skyrim 202X", "9.0", 2400, "Nexusmods")
-            await get_db_agent().add_mod("Immersive Armors", "8.1", 156, "Nexusmods")
-            await get_db_agent().add_mod("Lux Via", "1.5", 89, "Nexusmods")
         await get_state().update_from_db()
 
-    app.on_startup(_seed_db)
+    app.on_startup(_init_db)
 
     # Defer EventBus.start() into the running NiceGUI loop. Calling it eagerly
     # here (before ui.run()) leaves _loop=None, so the processor thread silently
