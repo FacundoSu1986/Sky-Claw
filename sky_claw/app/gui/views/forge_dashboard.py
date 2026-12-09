@@ -2799,7 +2799,15 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             )
 
 
-_STATUS_COLORS = {"ok": GREEN, "success": GREEN, "registered": GREEN, "failed": RED, "error": RED}
+# "unvalidated": descarga entregada que Nexus no pudo confirmar con md5_search (rig MVP 2026-12-07, P9).
+_STATUS_COLORS = {
+    "ok": GREEN,
+    "success": GREEN,
+    "registered": GREEN,
+    "unvalidated": ACCENT,
+    "failed": RED,
+    "error": RED,
+}
 
 # Etiqueta legible de estado en el registro de la Puerta (D6): el color y el rombo
 # son decoración, la etiqueta es la señal. Cubre los estados del mapa de color;
@@ -2808,6 +2816,7 @@ _STATUS_LABELS: dict[str, str] = {
     "ok": "OK",
     "success": "OK",
     "registered": "REGISTRADO",
+    "unvalidated": "SIN VALIDAR",
     "failed": "FALLÓ",
     "error": "ERROR",
 }

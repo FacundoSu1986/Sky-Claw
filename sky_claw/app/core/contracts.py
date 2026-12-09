@@ -421,6 +421,7 @@ class DownloadQueue(Protocol):
         self,
         coro: Coroutine[Any, Any, Any],
         context: str = "unknown",
+        al_completar: Callable[[Any], tuple[str, str] | None] | None = None,
     ) -> asyncio.Task[Any]: ...
 
 
