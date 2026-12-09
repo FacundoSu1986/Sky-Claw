@@ -9,6 +9,7 @@ descargador ni a la cola de descargas por su cuenta (ancla AST).
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from typing import Any
 import pytest
 
 from sky_claw.app.gui.controllers.ritual_runner import (
+    STORE_KEY_DESCARGA_POR_ID_EN_CURSO,
     STORE_KEY_RITUAL_FEEDBACK,
     ritual_tab_id,
     run_descarga_por_id,
@@ -200,3 +202,45 @@ def test_el_contexto_pasa_por_execute_del_registry() -> None:
     assert len(llamadas) == 1
     primer_argumento = llamadas[0].args[0]
     assert isinstance(primer_argumento, ast.Constant) and primer_argumento.value == "download_mod"
+
+
+class _CtxBloqueado:
+    """Contexto cuya descarga queda esperando (como una aprobación HITL abierta) hasta que se la suelta."""
+
+    def __init__(self, *, falla: bool = False) -> None:
+        self.llamadas = 0
+        self.soltar = asyncio.Event()
+        self.empezo = asyncio.Event()
+        self._falla = falla
+
+    async def descargar_mod_por_id(self, nexus_id: int, file_id: int | None) -> dict[str, Any]:
+        self.llamadas += 1
+        self.empezo.set()
+        await self.soltar.wait()
+        if self._falla:
+            raise RuntimeError("se cayó la red")
+        return {"status": "enqueued"}
+
+
+@pytest.mark.parametrize("falla", [False, True])
+async def test_una_sola_descarga_pedida_a_la_vez_y_se_suelta_al_terminar(falla: bool) -> None:
+    """Review #1141: mientras una descarga espera aprobación, un segundo clic no llega a Nexus; al terminar (bien o
+    con excepción) el single-flight se suelta y se puede volver a pedir."""
+    ctx = _CtxBloqueado(falla=falla)
+    store = ReactiveStore()
+    primera = asyncio.create_task(run_descarga_por_id("12", "", app_context=ctx, store=store, tab_id="tab-A"))
+    await ctx.empezo.wait()
+    assert store.get(STORE_KEY_DESCARGA_POR_ID_EN_CURSO) is True
+
+    # Con tiempo límite: si el single-flight se rompe, el segundo pedido queda esperando la aprobación y el test
+    # falla en vez de colgarse.
+    await asyncio.wait_for(run_descarga_por_id("13", "", app_context=ctx, store=store, tab_id="tab-B"), timeout=5)
+    assert ctx.llamadas == 1
+    assert store.get(STORE_KEY_RITUAL_FEEDBACK)["type"] == "warning"
+
+    ctx.soltar.set()
+    await primera
+    assert store.get(STORE_KEY_DESCARGA_POR_ID_EN_CURSO) is False
+
+    await run_descarga_por_id("13", "", app_context=ctx, store=store, tab_id="tab-B")
+    assert ctx.llamadas == 2
