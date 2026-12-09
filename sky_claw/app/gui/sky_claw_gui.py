@@ -58,6 +58,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     resolve_pending_hitl_request,
     resolve_visible_pending_hitl,
     run_construir_bodyslide,
+    run_descarga_por_id,
     run_diagnostico_parallax,
     run_eleccion_bodyslide,
     run_ritual,
@@ -979,6 +980,19 @@ def main_page() -> None:
         name="gui-bodyslide-confirmar",
     )
 
+    # PR-10 (rig MVP 2026-12-07, P6b): pedir una descarga de Nexus por id. Misma tool que el agente (`download_mod`,
+    # vía AppContext.descargar_mod_por_id): la aprobación es obligatoria, queda a nombre de esta pestaña y NO se
+    # auto-aprueba con la preferencia de Ajustes (esa es para las herramientas de los rituales).
+    callbacks["on_descarga_por_id"] = lambda texto_id, texto_archivo: create_tracked_task(
+        run_descarga_por_id(
+            texto_id,
+            texto_archivo,
+            app_context=runtime.app_context,
+            store=get_store(),
+            tab_id=current_tab_id(),
+        ),
+        name="gui-descarga-por-id",
+    )
     # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de LOOT, con la evidencia que el operador escribió
     # en el modal. Llama a la MISMA primitiva que ``--mode load-order-cutover --cutover-action provision``; Modo local
     # no la aprueba sola (sin evidencia no hay habilitación).

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import functools
+import json
 import logging
 import os
 import pathlib
@@ -659,6 +660,9 @@ class AppContext:
         #: PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; el bootloader se lo
         #: entrega al supervisor de la GUI. ``None`` hasta que ``start_full`` arma el registry.
         self.bodyslide_cableado: CableadoDeBodySlide | None = None
+        #: PR-10 (rig MVP 2026-12-07, P6b): el registry de tools del agente. La GUI descarga por id a través de
+        #: ``descargar_mod_por_id``, que usa la MISMA tool ``download_mod`` (validación, allowlist y HITL).
+        self.tool_registry: AsyncToolRegistry | None = None
 
         self.hitl: HITLGuard | None = None
         # Registry efímero: request_id → mensaje Telegram exacto. Nunca se
@@ -1067,6 +1071,7 @@ class AppContext:
         self.dyndolod_spawn_strategy = None
         self.synthesis_cableado = None
         self.bodyslide_cableado = None
+        self.tool_registry = None
         self.install_dir = None
         self.mo2_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
@@ -2768,6 +2773,7 @@ class AppContext:
             )
             # PR 4b2a (D-L): la GUI usa los MISMOS resolvedores de BodySlide que este registry.
             self.bodyslide_cableado = tool_registry.bodyslide_cableado
+            self.tool_registry = tool_registry
 
             history_db = str(self._args.db_path).replace(".db", "_history.db")
             mo2_profile_path = mo2.data_root / "profiles" / active_profile
@@ -2879,6 +2885,33 @@ class AppContext:
                 self.polling = None
             if self._cleanup_polling_registrado is polling:
                 self._cleanup_polling_registrado = None
+
+    async def descargar_mod_por_id(self, nexus_id: int, file_id: int | None = None) -> dict[str, Any]:
+        """PR-10 (P6b): pide una descarga de Nexus por la MISMA puerta que el agente LLM.
+
+        Pasa por ``AsyncToolRegistry.execute("download_mod", ...)``: validación estricta de parámetros, allowlist de la
+        sesión y la aprobación HITL obligatoria de ``nexus_tools.download_mod``. Nunca lanza: un registry ausente o un
+        rechazo vuelve como ``{"success": False, "message": ...}`` para que la GUI lo muestre.
+        """
+        registry = self.tool_registry
+        if registry is None:
+            return {
+                "success": False,
+                "message": "El agente todavía no está listo para descargar (falta el registro de herramientas).",
+            }
+        argumentos: dict[str, Any] = {"nexus_id": nexus_id}
+        if file_id is not None:
+            argumentos["file_id"] = file_id
+        try:
+            crudo = await registry.execute("download_mod", argumentos)
+        except Exception as exc:  # noqa: BLE001 — allowlist, validación o fallo de la tool: se informa, no se propaga
+            logger.warning("Descarga por id rechazada: nexus_id=%s file_id=%s: %s", nexus_id, file_id, exc)
+            return {"success": False, "message": str(exc) or type(exc).__name__}
+        try:
+            resultado = json.loads(crudo)
+        except (TypeError, ValueError):
+            return {"success": False, "message": f"Respuesta inesperada de download_mod: {str(crudo)[:200]}"}
+        return resultado if isinstance(resultado, dict) else {"success": False, "message": str(resultado)[:200]}
 
     def estado_de_cuarentena_vfs(self) -> dict[str, Any] | None:
         """H-4: la cuarentena del broker VFS tal como la ven el agente (``lods_status``) y la GUI (``None`` si no hay).
