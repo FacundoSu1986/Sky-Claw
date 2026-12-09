@@ -252,8 +252,36 @@ class ResultadoPreflightGrass:
         return "Preflight de Grass Cache bloqueado: " + "; ".join(partes)
 
     def to_dict(self) -> dict[str, Any]:
+        if not self.ok:
+            status = "red"
+        elif self.advertencias:
+            status = "yellow"
+        else:
+            status = "green"
+        checks: list[dict[str, Any]] = [
+            {
+                "name": b.codigo.value,
+                "status": "red",
+                "summary": b.mensaje,
+                "details": [b.detalle] if b.detalle else [],
+            }
+            for b in self.bloqueos
+        ]
+        for adv in self.advertencias:
+            checks.append(
+                {
+                    "name": "advertencia_grass",
+                    "status": "yellow",
+                    "summary": adv,
+                    "details": [],
+                }
+            )
         return {
             "ok": self.ok,
+            "disponible": True,
+            "status": status,
+            "blocks_mutations": not self.ok,
+            "checks": checks,
             "bloqueos": [b.to_dict() for b in self.bloqueos],
             "codigos_bloqueo": list(self.codigos_de_bloqueo),
             "seasons_presente": self.seasons_presente,
@@ -635,14 +663,24 @@ def _chequear_skse(
 
 
 def _chequear_ngio(capas: Sequence[_CapaInspeccion]) -> BloqueoDetectado | None:
+    """Busca ``NGIO-NG.dll`` o ``GrassControl.dll`` de MAYOR a menor prioridad (fail-closed ante enlaces)."""
     errores: list[str] = []
-    for capa in capas:
+    for capa in reversed(capas):
         for dll in _NGIO_DLLS:
             try:
                 if _resolver_subruta_real(capa.ruta, ("SKSE", "Plugins", dll), archivo_final=True) is not None:
                     return None
             except OSError as exc:
+                # Una capa superior ilegible o enlazada puede tapar a las inferiores: cortar fail-closed.
                 errores.append(f"{capa.origen}:{capa.etiqueta}: {exc}")
+                return BloqueoDetectado(
+                    codigo=BloqueoPreflightGrass.NGIO_AUSENTE,
+                    mensaje=(
+                        "No se pudo verificar No Grass In Objects en una capa de mayor prioridad (fail-closed). "
+                        "Revisá enlaces, junctions o permisos en SKSE/Plugins."
+                    ),
+                    detalle="; ".join(errores),
+                )
     detalle = "; ".join(errores) if errores else "No se encontró SKSE/Plugins/NGIO-NG.dll ni GrassControl.dll."
     return BloqueoDetectado(
         codigo=BloqueoPreflightGrass.NGIO_AUSENTE,
@@ -654,30 +692,52 @@ def _chequear_ngio(capas: Sequence[_CapaInspeccion]) -> BloqueoDetectado | None:
     )
 
 
-def _es_binario_address_library(nombre: str) -> bool:
+def _es_binario_address_library(nombre: str, *, runtime_version: str | None = None) -> bool:
+    """Valida el nombre del binario de Address Library y, si se conoce el runtime, exige coincidencia."""
     bajo = nombre.lower()
+    if runtime_version:
+        segmentos = [s for s in runtime_version.strip().split(".") if s.isdigit()]
+        if len(segmentos) >= 3:
+            mayor, menor, parche = int(segmentos[0]), int(segmentos[1]), segmentos[2]
+            prefijo_ver = f"{mayor}-{menor}-{parche}"
+            if (mayor, menor) >= (1, 6):
+                return bajo.startswith(f"versionlib-{prefijo_ver}-") and bajo.endswith(".bin")
+            return bajo.startswith(f"version-{prefijo_ver}-") and bajo.endswith(".bin")
     if bajo.startswith("versionlib-") and bajo.endswith(".bin") and len(bajo) > len("versionlib-.bin"):
         return True
     return bool(_RE_ADDRESS_LIBRARY_SE.match(bajo))
 
 
-def _chequear_address_library(capas: Sequence[_CapaInspeccion]) -> BloqueoDetectado | None:
-    errores: list[str] = []
-    for capa in capas:
+def _chequear_address_library(
+    capas: Sequence[_CapaInspeccion],
+    *,
+    runtime_version: str | None = None,
+) -> BloqueoDetectado | None:
+    """Busca el binario de Address Library de MAYOR a menor prioridad (compatible con el runtime detectado)."""
+    for capa in reversed(capas):
         try:
             plugins_dir = _resolver_subruta_real(capa.ruta, ("SKSE", "Plugins"), archivo_final=False)
             if plugins_dir is None:
                 continue
             for nombre, _ruta in _listar_hijos_reales(plugins_dir):
-                if _es_binario_address_library(nombre):
+                if _es_binario_address_library(nombre, runtime_version=runtime_version):
                     return None
         except OSError as exc:
-            errores.append(f"{capa.origen}:{capa.etiqueta}: {exc}")
-    detalle = "; ".join(errores) if errores else "No se encontró SKSE/Plugins/versionlib-*.bin ni version-*.bin."
+            # Una capa superior ilegible o enlazada puede tapar a las inferiores: cortar fail-closed.
+            return BloqueoDetectado(
+                codigo=BloqueoPreflightGrass.ADDRESS_LIBRARY_AUSENTE,
+                mensaje=(
+                    "No se pudo verificar Address Library en una capa de mayor prioridad (fail-closed). "
+                    "Revisá enlaces, junctions o permisos en SKSE/Plugins."
+                ),
+                detalle=f"{capa.origen}:{capa.etiqueta}: {exc}",
+            )
+    sufijo_rt = f" para el runtime {runtime_version}" if runtime_version else ""
+    detalle = f"No se encontró binario compatible de Address Library{sufijo_rt} en SKSE/Plugins/."
     return BloqueoDetectado(
         codigo=BloqueoPreflightGrass.ADDRESS_LIBRARY_AUSENTE,
         mensaje=(
-            "Falta Address Library for SKSE Plugins (SKSE/Plugins/versionlib-*.bin) "
+            f"Falta Address Library for SKSE Plugins{sufijo_rt} (SKSE/Plugins/versionlib-*.bin) "
             "en los mods habilitados, overwrite o Data."
         ),
         detalle=detalle,
@@ -971,6 +1031,10 @@ def _inspeccionar_cache_fisico_data(
     try:
         if not _es_carpeta_real(carpeta_fisica):
             return CacheFisicoDataInfo(presente=False, ruta=str(carpeta_fisica))
+        # Confirmar que la carpeta realmente permite enumeración antes de delegar en `inventariar`
+        # (que degrada OSError a inventario vacío): distinguir carpeta vacía de carpeta ilegible.
+        with os.scandir(carpeta_fisica):
+            pass
     except OSError as exc:
         advertencias.append(f"No se pudo inspeccionar la caché física en {carpeta_fisica}: {exc}")
         return CacheFisicoDataInfo(presente=False, ruta=str(carpeta_fisica), ilegible=True, detalle=str(exc))
@@ -1067,7 +1131,7 @@ def ejecutar_preflight_grass(
     if bloqueo_ngio is not None:
         bloqueos.append(bloqueo_ngio)
 
-    bloqueo_al = _chequear_address_library(capas)
+    bloqueo_al = _chequear_address_library(capas, runtime_version=runtime_version)
     if bloqueo_al is not None:
         bloqueos.append(bloqueo_al)
 

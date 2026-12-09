@@ -92,6 +92,7 @@ from sky_claw.local.tools.grass_cache_verdict import (
     invalidar_certificacion,
 )
 from sky_claw.local.tools.grass_preflight import (
+    CacheFisicoDataInfo,
     ContextoPreflightGrass,
     ResultadoPreflightGrass,
     ejecutar_preflight_grass,
@@ -487,12 +488,31 @@ class GrassCacheService:
             bloqueos = list(preflight.codigos_de_bloqueo)
             preflight_ok = preflight.ok
         else:
+            mensaje_sin_deps = "No se pudo ejecutar el preflight: faltan dependencias de MO2 o game_path."
             preflight_dict = {
                 "ok": False,
                 "disponible": False,
+                "status": "red",
+                "blocks_mutations": True,
+                "checks": [
+                    {
+                        "name": "preflight_no_disponible",
+                        "status": "red",
+                        "summary": mensaje_sin_deps,
+                        "details": [],
+                    }
+                ],
                 "bloqueos": [],
                 "codigos_bloqueo": [],
-                "mensaje": "No se pudo ejecutar el preflight: faltan dependencias de MO2 o game_path.",
+                "seasons_presente": False,
+                "plan_estacional": False,
+                "estaciones_plan": [],
+                "runtime_version": None,
+                "skse_dll_esperado": None,
+                "cache_fisico_data": CacheFisicoDataInfo(presente=False).to_dict(),
+                "bsas_detectados": [],
+                "advertencias": [],
+                "mensaje": mensaje_sin_deps,
             }
             bloqueos = []
             preflight_ok = False
@@ -555,14 +575,14 @@ class GrassCacheService:
             logger.warning(
                 "Preflight de grass falló de forma inesperada",
                 exc_info=True,
-                extra={"pipeline_stage": 8},
+                extra={"pipeline_stage": 8, "tx_id": None},
             )
             return self._error(f"Error inesperado durante el preflight de Grass Cache: {exc}", inicio)
         if not preflight.ok:
             logger.warning(
                 "Ritual de grass bloqueado por preflight: %s",
                 ", ".join(preflight.codigos_de_bloqueo),
-                extra={"pipeline_stage": 8},
+                extra={"pipeline_stage": 8, "tx_id": None},
             )
             return {
                 **self._error(preflight.resumen_bloqueos(), inicio),

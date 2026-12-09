@@ -22,6 +22,7 @@ Cubre:
 from __future__ import annotations
 
 import ast
+import logging
 import os
 import pathlib
 import tomllib
@@ -31,6 +32,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from sky_claw.app.db.journal import OperationStatus
+from sky_claw.app.gui.views.sections.preflight_panel import build_preflight_view_model
 from sky_claw.app.orchestrator.tool_strategies.analyze_grass_prerequisites import (
     AnalyzeGrassPrerequisitesStrategy,
 )
@@ -875,3 +877,143 @@ def test_default_de_grass_cache_service_usa_preflight_real() -> None:
         snapshot_manager=MagicMock(),
     )
     assert service._preflight_runner is ejecutar_preflight_grass
+
+
+# ---------------------------------------------------------------------------
+# 13. Regresión P1 de revisión (Codex / CodeRabbit / Qodo)
+# ---------------------------------------------------------------------------
+
+
+def test_address_library_exige_binario_compatible_con_runtime_version(tmp_path: pathlib.Path) -> None:
+    """Un binario de Address Library de otra versión (ej. 1.6.640 en runtime 1.6.1170) bloquea."""
+    ctx = _crear_entorno_valido(tmp_path)
+    al_dir = ctx.mods_dir / "Address Library" / "SKSE" / "Plugins"
+    for f in al_dir.iterdir():
+        f.unlink()
+    (al_dir / "versionlib-1-6-640-0.bin").write_bytes(b"AL_VIEJA")
+
+    res_incomp = _correr_ok(ctx, version="1.6.1170.0")
+    assert _codigos(res_incomp) == {"address_library_ausente"}
+
+    # Un binario 1.5.97 (prefijo version-) sirve para 1.5.97.0, NO para 1.6.1170.0.
+    (al_dir / "versionlib-1-6-640-0.bin").unlink()
+    (al_dir / "version-1-5-97-0.bin").write_bytes(b"AL_SE")
+    (ctx.game_path / "skse64_1_5_97.dll").write_bytes(b"SKSE_SE")
+
+    assert _codigos(_correr_ok(ctx, version="1.6.1170.0")) == {"address_library_ausente"}
+    assert _correr_ok(ctx, version="1.5.97.0").ok is True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="CreateJunction requiere NTFS en Windows")
+def test_enlace_en_capa_superior_corta_ngio_y_address_library_sin_fallback(tmp_path: pathlib.Path) -> None:
+    """Si ``SKSE/Plugins`` de un mod de MAYOR prioridad es un junction, NGIO y Address Library fallan cerrado."""
+    import _winapi
+
+    ctx = _crear_entorno_valido(tmp_path)
+    afuera = tmp_path / "afuera_enlazado"
+    afuera.mkdir(parents=True)
+    mod_superior = ctx.mods_dir / "ModSuperiorEnlazado" / "SKSE"
+    mod_superior.mkdir(parents=True)
+    _winapi.CreateJunction(str(afuera), str(mod_superior / "Plugins"))
+    ctx.modlist_txt.write_text(
+        "+ModSuperiorEnlazado\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert not res.ok
+    assert {"ngio_ausente", "address_library_ausente"}.issubset(_codigos(res))
+
+
+def test_data_grass_ilegible_marca_ilegible_y_emite_advertencia(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si os.scandir sobre Data/Grass físico lanza OSError, reporta ilegible=True y advertencia."""
+    ctx = _crear_entorno_valido(tmp_path)
+    carpeta_fisica = ctx.game_path / "Data" / "Grass"
+    carpeta_fisica.mkdir(parents=True)
+    (carpeta_fisica / "Tamrielx0001y0002.cgid").write_bytes(b"CGID")
+
+    scandir_real = os.scandir
+    objetivo = os.path.normcase(str(carpeta_fisica))
+
+    def _scandir_fallando(ruta: Any = ".") -> Any:
+        if os.path.normcase(str(ruta)) == objetivo:
+            raise PermissionError("acceso denegado a Data/Grass")
+        return scandir_real(ruta)
+
+    monkeypatch.setattr(os, "scandir", _scandir_fallando)
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.cache_fisico_data.presente is False
+    assert res.cache_fisico_data.ilegible is True
+    assert any("Data/Grass" in adv for adv in res.advertencias)
+
+
+async def test_contrato_preflight_compatible_con_panel_gui(tmp_path: pathlib.Path) -> None:
+    """``result['preflight']`` produce status/blocks_mutations/checks fieles en el panel GUI."""
+    bloqueado = ResultadoPreflightGrass(
+        bloqueos=(
+            BloqueoDetectado(
+                codigo=BloqueoPreflightGrass.INI_GLOBALES,
+                mensaje="El perfil usa INIs globales.",
+            ),
+        ),
+    )
+    vm_rojo = build_preflight_view_model(bloqueado.to_dict())
+    assert vm_rojo["status"] == "red"
+    assert vm_rojo["blocks_mutations"] is True
+    assert any(c["name"] == "ini_globales" and c["status"] == "red" for c in vm_rojo["checks"])
+
+    ok_con_aviso = ResultadoPreflightGrass(advertencias=("Aviso menor",))
+    vm_amarillo = build_preflight_view_model(ok_con_aviso.to_dict())
+    assert vm_amarillo["status"] == "yellow"
+    assert vm_amarillo["blocks_mutations"] is False
+
+    ok_limpio = ResultadoPreflightGrass()
+    vm_verde = build_preflight_view_model(ok_limpio.to_dict())
+    assert vm_verde["status"] == "green"
+    assert vm_verde["blocks_mutations"] is False
+
+    # Sin dependencias de MO2: analyze_prerequisites también emite contrato rojo para GUI.
+    analyzer = AsyncMock()
+    analyzer.list_grass_worldspaces.return_value = GrassWorldspaceReport(
+        worldspaces=[GrassWorldspace(form_id="0000003C", editor_id="Tamriel", plugin="Skyrim.esm")],
+        summary={"grass_worldspaces": 1},
+    )
+    analyzer.detect_zero_bound_grass.return_value = ZeroBoundReport(findings=[], summary={"zero_bounds": 0})
+    service_sin_mo2 = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        analyzer=analyzer,
+        xedit_runner_provider=lambda: MagicMock(),
+    )
+    res_sin_mo2 = await service_sin_mo2.analyze_prerequisites(["Skyrim.esm"])
+    vm_sin_mo2 = build_preflight_view_model(res_sin_mo2["preflight"])
+    assert vm_sin_mo2["status"] == "red"
+    assert vm_sin_mo2["blocks_mutations"] is True
+    assert res_sin_mo2["preflight"]["disponible"] is False
+
+
+async def test_logs_de_bloqueo_y_error_de_preflight_incluyen_pipeline_stage_y_tx_id(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Todo registro de fallo con ``pipeline_stage`` lleva también ``tx_id`` (AGENTS.md)."""
+    bloqueado = ResultadoPreflightGrass(
+        bloqueos=(
+            BloqueoDetectado(
+                codigo=BloqueoPreflightGrass.NGIO_AUSENTE,
+                mensaje="NGIO no encontrado.",
+            ),
+        )
+    )
+    service, _ = _servicio_con_preflight(tmp_path, preflight_runner=lambda _ctx: bloqueado)
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        res = await service.generate({"worldspaces": ["Tamriel"], "ack_usvfs_no_verificado": True})
+    assert res["success"] is False
+    registros = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 8]
+    assert registros
+    assert all(hasattr(r, "tx_id") and r.tx_id is None for r in registros)
