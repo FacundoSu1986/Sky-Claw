@@ -2073,6 +2073,12 @@ def _orden_carga(mods: list[dict[str, Any]], callbacks: dict[str, Callable]) -> 
             .style("max-height:392px; overflow-y:auto; overflow-x:hidden; padding:6px 10px;")
         ):
             on_mod = _cb(callbacks, "on_mod_click")
+            if not mods:
+                # Rig MVP 2026-12-07 (P15a): sin datos no se inventan mods; se dice que todavía no hay.
+                ui.html(
+                    "<div style=\"padding:18px 10px; font-family:'EB Garamond',serif; font-size:14px; color:#a99f88;\">"
+                    "Todavía no hay mods registrados. Aparecen cuando Sky-Claw lee la instancia de MO2.</div>"
+                ).style(_FRAGMENTO)
             for idx, m in enumerate(mods[:30], 1):
                 _mod_row(idx, m, on_mod)
 
