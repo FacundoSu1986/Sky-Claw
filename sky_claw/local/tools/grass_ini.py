@@ -339,16 +339,40 @@ def verificar_sin_sombra_en_overwrite(
 # ---------------------------------------------------------------------------
 
 
+def _inspeccionar_cadena_existente_sin_enlaces(ruta_dir: pathlib.Path) -> pathlib.Path:
+    """Recorre todos los componentes existentes desde la raíz hasta *ruta_dir* sin resolver enlaces.
+
+    Usa ``os.path.abspath`` (nunca ``Path.resolve()``) para no atravesar symlinks ni junctions
+    antes de inspeccionar cada tramo con ``lstat``. Se detiene al primer componente ausente
+    (que podrá ser creado luego con ``mkdir``).
+    """
+    abs_dir = pathlib.Path(os.path.abspath(ruta_dir))
+    if not abs_dir.is_absolute() or ".." in abs_dir.parts:
+        raise OSError(f"la ruta '{ruta_dir}' no es una ruta segura")
+
+    actual = pathlib.Path(abs_dir.anchor)
+    for componente in ("", *abs_dir.parts[1:]):
+        if componente:
+            actual = actual / componente
+        lk, info = link_kind_and_identity_or_raise_with_retry(actual)
+        if info is None:
+            break
+        _reject_link_or_reparse(actual, lk, info)
+        if not stat.S_ISDIR(info.st_mode):
+            raise OSError(f"el componente '{actual}' no es un directorio")
+    return abs_dir
+
+
 def validar_destino_en_mod(
     path: pathlib.Path,
     mod_dir: pathlib.Path,
     ruta_relativa: pathlib.PurePosixPath,
 ) -> None:
-    """Exige que *path* coincida con ``mod_dir / ruta_relativa`` y sin enlaces en la cadena.
+    """Exige que *path* coincida con ``mod_dir / ruta_relativa`` y sin enlaces en toda la cadena.
 
-    Inspecciona fail-closed ``mod_dir`` y cada componente existente de ``ruta_relativa``
-    antes de escribir en disco, para impedir escribir a través de un symlink/junction
-    en directorios intermedios (p.ej. ``mod_dir/SKSE`` o ``mod_dir/SKSE/Plugins``).
+    Inspecciona fail-closed cada ancestro existente desde la raíz del volumen hasta ``mod_dir``
+    (p.ej. ``mods/``) y cada componente existente de ``ruta_relativa`` antes de escribir en disco,
+    para impedir escribir a través de un symlink/junction en directorios ancestros o intermedios.
     """
     esperado = os.path.normcase(os.path.abspath(mod_dir.joinpath(*ruta_relativa.parts)))
     actual = os.path.normcase(os.path.abspath(path))
@@ -359,12 +383,7 @@ def validar_destino_en_mod(
     if ruta_relativa.is_absolute() or not ruta_relativa.parts or ".." in ruta_relativa.parts:
         raise ValueError(f"ruta relativa insegura: {ruta_relativa}")
 
-    mod_abs = mod_dir.resolve() if not mod_dir.is_absolute() else mod_dir
-    lk_mod, info_mod = link_kind_and_identity_or_raise_with_retry(mod_abs)
-    if info_mod is not None:
-        _reject_link_or_reparse(mod_abs, lk_mod, info_mod)
-        if not stat.S_ISDIR(info_mod.st_mode):
-            raise OSError(f"la raíz del mod '{mod_abs}' no es un directorio")
+    mod_abs = _inspeccionar_cadena_existente_sin_enlaces(mod_dir)
 
     actual_dir = mod_abs
     for indice, tramo in enumerate(ruta_relativa.parts):
@@ -383,11 +402,9 @@ def validar_destino_en_mod(
 def escribir_archivo_atomico(path: pathlib.Path, data: bytes) -> None:
     """Escribe *data* en *path* de forma atómica (tmp → ``os.replace``), sin ``.bak``.
 
-    Rechaza fail-closed si el destino o su directorio padre ya existe como enlace/reparse point.
+    Rechaza fail-closed si el destino o cualquier directorio ancestro existente es un enlace/reparse point.
     """
-    lk_parent, info_parent = link_kind_and_identity_or_raise_with_retry(path.parent)
-    if info_parent is not None:
-        _reject_link_or_reparse(path.parent, lk_parent, info_parent)
+    _inspeccionar_cadena_existente_sin_enlaces(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     lk_dest, info_dest = link_kind_and_identity_or_raise_with_retry(path)
     if info_dest is not None:

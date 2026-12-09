@@ -918,3 +918,26 @@ async def test_build_config_mod_falla_cerrado_si_mod_efectivo_es_junction(tmp_pa
 
     with pytest.raises(GrassProfileError, match="GrassControl.ini"):
         await mgr.build_config_mod(["Tamriel"])
+
+
+@junction_guard
+def test_validar_destino_en_mod_rechaza_junction_en_ancestro_de_mod_dir(tmp_path: pathlib.Path) -> None:
+    """Un junction en un ancestro de ``mod_dir`` (p.ej. ``mods/``) se rechaza ANTES de escribir bytes."""
+    data_root = tmp_path / "mo2"
+    (data_root / "overwrite").mkdir(parents=True)
+    externo = tmp_path / "externo"
+    (externo / "ModTest" / "SKSE" / "Plugins").mkdir(parents=True)
+    crear_junction(data_root / "mods", externo)
+
+    mod_dir = data_root / "mods" / "ModTest"
+    destino = mod_dir / GRASSCONTROL_REL
+
+    with pytest.raises(OSError, match="junction"):
+        escribir_grasscontrol_ini(
+            destino,
+            construir_valores_grasscontrol(worldspaces=["Tamriel"]),
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+
+    assert not (externo / "ModTest" / "SKSE" / "Plugins" / "GrassControl.ini").exists()
