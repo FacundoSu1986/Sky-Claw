@@ -98,6 +98,8 @@ class _CtxEspia:
         ("1234", "", (1234, None)),
         (" 1234 ", "  ", (1234, None)),
         ("https://www.nexusmods.com/skyrimspecialedition/mods/1234?tab=files", "567", (1234, 567)),
+        ("nexusmods.com/skyrimspecialedition/mods/1234", "", (1234, None)),
+        ("https://www.nexusmods.com/skyrimspecialedition/mods/1234/", "", (1234, None)),
     ],
 )
 async def test_el_lanzador_acepta_id_o_enlace_y_archivo_opcional(
@@ -113,7 +115,19 @@ async def test_el_lanzador_acepta_id_o_enlace_y_archivo_opcional(
 
 @pytest.mark.parametrize(
     ("texto_id", "texto_archivo"),
-    [("", ""), ("abc", ""), ("0", ""), ("-3", ""), ("https://www.nexusmods.com/fallout4/mods/12", ""), ("12", "x1")],
+    [
+        ("", ""),
+        ("abc", ""),
+        ("0", ""),
+        ("-3", ""),
+        ("https://www.nexusmods.com/fallout4/mods/12", ""),
+        ("12", "x1"),
+        # Review #1141: el host tiene que ser Nexus; un enlace de Nexus incrustado en otra URL no cuenta.
+        ("https://evil.example/nexusmods.com/skyrimspecialedition/mods/9999", ""),
+        ("https://nexusmods.com.evil.example/skyrimspecialedition/mods/9999", ""),
+        ("https://evil.example/?u=https://www.nexusmods.com/skyrimspecialedition/mods/9999", ""),
+        ("ftp://www.nexusmods.com/skyrimspecialedition/mods/9999", ""),
+    ],
 )
 async def test_una_entrada_invalida_no_llega_a_nexus(texto_id: str, texto_archivo: str) -> None:
     ctx = _CtxEspia({"status": "enqueued"})
@@ -130,12 +144,16 @@ async def test_una_entrada_invalida_no_llega_a_nexus(texto_id: str, texto_archiv
         ({"status": "denied", "decision": "denied", "file_name": "a.7z"}, "warning"),
         ({"error": "Could not retrieve file metadata: 404"}, "negative"),
         ({"success": False, "message": "sin agente"}, "negative"),
+        # Review #1141: una clave legacy (``details``) también llega al operador, vía normalize_tool_result.
+        ({"success": False, "details": "cuota de Nexus agotada"}, "negative"),
     ],
 )
 async def test_el_resultado_se_cuenta_tal_cual(respuesta: dict[str, Any], tipo: str) -> None:
     store = ReactiveStore()
     await run_descarga_por_id("12", "", app_context=_CtxEspia(respuesta), store=store, tab_id="tab-A")
     assert store.get(STORE_KEY_RITUAL_FEEDBACK)["type"] == tipo
+    if "details" in respuesta:
+        assert "cuota de Nexus agotada" in store.get(STORE_KEY_RITUAL_FEEDBACK)["text"]
 
 
 async def test_sin_contexto_avisa_y_no_lanza() -> None:

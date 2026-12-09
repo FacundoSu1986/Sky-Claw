@@ -1977,7 +1977,9 @@ def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
 STORE_KEY_DESCARGA_POR_ID_EN_CURSO = "descarga_por_id_en_curso"
 
 #: Solo Skyrim SE: un enlace de otro juego con el mismo número NO es este mod (mismo criterio que ``search_nexus``).
-_ENLACE_DE_MOD_SE = re.compile(r"nexusmods\.com/skyrimspecialedition/mods/(\d+)", re.IGNORECASE)
+#: Review #1141: se compara contra la RUTA de la URL ya separada del host, nunca por búsqueda en el texto entero.
+_RUTA_DE_MOD_SE = re.compile(r"^/skyrimspecialedition/mods/(\d+)(?:/|$)", re.IGNORECASE)
+_HOSTS_DE_NEXUS = frozenset({"nexusmods.com", "www.nexusmods.com"})
 
 
 def _entero_positivo(texto: str) -> int | None:
@@ -1993,7 +1995,16 @@ def leer_id_de_nexus(texto: str) -> int | None:
     directo = _entero_positivo(texto)
     if directo is not None:
         return directo
-    coincidencia = _ENLACE_DE_MOD_SE.search(texto.strip())
+    limpio = texto.strip()
+    if "://" not in limpio:
+        limpio = f"https://{limpio}"
+    try:
+        partes = urlsplit(limpio)
+    except ValueError:
+        return None
+    if partes.scheme.lower() not in ("http", "https") or (partes.hostname or "").lower() not in _HOSTS_DE_NEXUS:
+        return None
+    coincidencia = _RUTA_DE_MOD_SE.match(partes.path)
     return _entero_positivo(coincidencia.group(1)) if coincidencia else None
 
 
@@ -2010,7 +2021,8 @@ def _feedback_de_descarga(resultado: dict[str, Any]) -> dict[str, str]:
             "text": f"Descarga de {archivo} no aprobada ({resultado.get('decision') or 'denegada'}).",
             "type": "warning",
         }
-    motivo = resultado.get("error") or resultado.get("message") or "error desconocido"
+    # Review #1141: el motivo sale del normalizador único (claves legacy incluidas), no de una lectura propia.
+    motivo = normalize_tool_result({**resultado, "success": False})["message"]
     return {"text": f"No se pudo pedir la descarga: {motivo}", "type": "negative"}
 
 
