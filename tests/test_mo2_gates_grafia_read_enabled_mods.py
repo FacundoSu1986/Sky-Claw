@@ -544,11 +544,20 @@ def test_bashed_patch_en_overlay_no_decide_por_grafia(inst: Instancia) -> None:
 
 def test_validador_de_etapas_previas_degrada_a_no_enumerable_ante_ambiguedad(inst: Instancia) -> None:
     """El validador LOD es best-effort: un perfil ambiguo no puede hacerle afirmar la etapa 8."""
-    inst.escribir_modlist("X", "x")
     grass = inst.carpeta("x") / "Grass"
     grass.mkdir(parents=True, exist_ok=True)
-    (grass / "Tamriel.cgid").write_bytes(b"cgid")
+    (grass / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")
 
+    inst.escribir_modlist("x")
+    control = verificar_etapas_previas_de_lods(
+        plugins_txt=None,
+        modlist_txt=inst.modlist,
+        mods_dir=inst.mods,
+        overwrite_dir=None,
+    )
+    assert not any("etapa 8" in faltante for faltante in control.faltantes)
+
+    inst.escribir_modlist("X", "x")
     evidencia = verificar_etapas_previas_de_lods(
         plugins_txt=None,
         modlist_txt=inst.modlist,
@@ -570,7 +579,11 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/assets/asset_scanner.py": 1,
     # PR-C telemetría masterlist: enumera capas MO2 (overwrite > mods > Data) para verificar CRC32 de plugins sucios.
     "sky_claw/local/loot/masterlist_telemetry.py": 1,
+    # #1139: ``rutas_del_log`` enumera las capas (mods habilitados) donde BodySlide puede dejar su log.
+    "sky_claw/local/mo2/brokered_bodyslide.py": 1,
     "sky_claw/local/mo2/brokered_dyndolod.py": 2,
+    # PR-B grass cache: el lector único del overlay de grass/ enumera las capas habilitadas.
+    "sky_claw/local/mo2/grass_overlay.py": 1,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
     # #997: la guía de la etapa 9 lista las capas de Data donde buscar el DLL de DynDOLOD DLL NG.
@@ -584,7 +597,6 @@ CENSO_DE_LECTORES = {
     # preset, también vía ``indexar_ganadores``; ante un perfil ambiguo no hay sugerencia.
     "sky_claw/local/tools/bodyslide_service.py": 3,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
-    "sky_claw/local/validators/etapas_previas_lods.py": 1,
 }
 
 #: Cómo contesta cada consumidor "¿dónde está este mod?". Incluye los INDIRECTOS
@@ -593,8 +605,12 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/assets/asset_scanner.py": "enumera_capas",
     # PR-C telemetría masterlist: enumera capas (overwrite, mods habilitados, Data) para ubicar el .esp/.esm ganador.
     "sky_claw/local/loot/masterlist_telemetry.py": "enumera_capas",
+    # #1139: enumera capas (mods habilitados) para declarar dónde puede caer ``Log_BS.txt``; no resuelve identidad.
+    "sky_claw/local/mo2/brokered_bodyslide.py": "enumera_capas",
     "sky_claw/local/mo2/brokered_dyndolod.py": "resuelve_indice",
     "sky_claw/local/mo2/ganadores.py": "exige_unico",
+    # PR-B grass cache: enumera capas (mods habilitados y overwrite) para resolver el .cgid ganador por ruta.
+    "sky_claw/local/mo2/grass_overlay.py": "enumera_capas",
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
     "sky_claw/local/native_parallax/diagnostico_perfil.py": "delega_a_indexar_ganadores",
@@ -606,7 +622,6 @@ CLASIFICACION_DE_CONSUMIDORES = {
     # BodySlide 2d-2c-2b: qué mod gana cada malla publicada lo contesta ``indexar_ganadores``.
     "sky_claw/local/tools/bodyslide_service.py": "delega_a_indexar_ganadores",
     "sky_claw/local/tools/wrye_bash_service.py": "delega_a_bashed_patch_en_overlay",
-    "sky_claw/local/validators/etapas_previas_lods.py": "enumera_capas",
 }
 
 MECANISMO_POR_CLASE = {

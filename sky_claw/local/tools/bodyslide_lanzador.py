@@ -17,6 +17,13 @@ Propiedad: *el lanzador reporta; el runner decide*. Todo lanzador cumple:
 
 La tabla se congela en ``tests/test_bodyslide_lanzador.py``.
 
+Segunda propiedad: *el log solo se atribuye bien si el runner mira TODOS los lugares donde el
+spawn del lanzador puede dejarlo*. Bajo MO2/USVFS, BodySlide crea el ``Log_BS.txt`` que no existía
+en el ``overwrite`` y edita en su lugar el que ya estaba en un mod: el lanzador es quien sabe dónde
+escribe su spawn y lo declara en ``rutas_del_log``. El runner atribuye el log solo si cambió en
+exactamente una de esas rutas (hallazgo A del seco del rig N1, 2026-12-08). Ancla:
+``tests/test_bodyslide_log_bajo_vfs.py``.
+
 Este módulo no lanza procesos: solo define el contrato.
 """
 
@@ -24,7 +31,11 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
-from typing import Protocol
+from typing import Final, Protocol
+
+#: Nombre del log de BodySlide (``Log::Initialize``). Vive en el contrato porque lo usan el runner,
+#: que lo atribuye, y cada lanzador, que declara dónde puede caer.
+NOMBRE_DEL_LOG: Final = "Log_BS.txt"
 
 
 class TerminalidadDesconocidaError(Exception):
@@ -71,8 +82,17 @@ class LanzadorDeBodySlide(Protocol):
 
     async def lanzar(self, pedido: PedidoDeLanzamiento) -> SalidaDelLanzamiento: ...
 
+    def rutas_del_log(self, exe: pathlib.Path) -> tuple[pathlib.Path, ...]:
+        """Todas las rutas físicas donde el spawn de ``exe`` puede dejar o editar ``Log_BS.txt``.
+
+        Puede tocar el disco. Un error (``ValueError``/``OSError``) significa que no se pueden
+        enumerar: el runner no lanza.
+        """
+        ...
+
 
 __all__ = [
+    "NOMBRE_DEL_LOG",
     "LanzadorDeBodySlide",
     "PedidoDeLanzamiento",
     "SalidaDelLanzamiento",

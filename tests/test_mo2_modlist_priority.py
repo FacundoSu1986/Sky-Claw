@@ -358,6 +358,10 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # resuelve qué mod de MAYOR prioridad tapa cada malla publicada. Interpreta la prioridad ⇒ Family A;
         # es solo lectura e informativo (no bloquea la publicación).
         "sky_claw/local/tools/bodyslide_service.py",
+        # PR-B grass cache: `grass_overlay` lee el perfil con `read_enabled_mods` y recorre los proveedores de
+        # `grass/` de MAYOR a menor prioridad para resolver qué `.cgid` gana cada ruta. Interpreta la prioridad ⇒
+        # Family A; es solo lectura.
+        "sky_claw/local/mo2/grass_overlay.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
@@ -379,9 +383,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/app/orchestrator/watcher_daemon.py",
         "sky_claw/local/discovery/scanner.py",
         "sky_claw/app/core/path_resolver.py",
-        # #661: guard de etapas previas. Usa `read_enabled_mods` (la primitive
-        # canónica) sólo como CONJUNTO de habilitados para buscar el grass cache
-        # (etapa 8); no interpreta prioridad, así que no es Family A.
+        # #661: guard de etapas previas. Nombra el `modlist.txt` del perfil y se lo pasa a
+        # `grass_overlay` (PR-B), que es quien lo lee para la etapa 8; acá no se interpreta
+        # prioridad, así que no es Family A.
         "sky_claw/local/validators/etapas_previas_lods.py",
         # #997: la guía de la etapa 9 usa `read_enabled_mods` sólo como CONJUNTO de capas habilitadas para buscar
         # el DLL de DynDOLOD DLL NG; no interpreta prioridad (mismo caso que el guard de etapas previas). Solo lectura.
@@ -401,6 +405,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # Recibe las líneas del modlist y las mira como CONJUNTO de habilitados para rechazar habilitar Grass Cache
         # Helper NG; no lee el archivo por su cuenta ni interpreta la prioridad.
         "sky_claw/local/mo2/grass_consumo.py",
+        # #1139: `rutas_del_log` del lanzador brokered de BodySlide usa `read_enabled_mods` sólo como CONJUNTO de
+        # mods habilitados para declarar dónde puede caer `Log_BS.txt` bajo USVFS; no interpreta la prioridad. Solo lectura.
+        "sky_claw/local/mo2/brokered_bodyslide.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
