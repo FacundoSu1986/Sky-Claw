@@ -1,0 +1,60 @@
+{
+  "run": "N1-P-1",
+  "main_sha": "127e505d83ef415155de702fc1cfd383b4c8a91f",
+  "arnes": {
+    "archivos": {
+      "harness.py": "22be28c93f8ab56080f304d1cabb4b2e774d6e97675acb2802ee8c019bb66e5c",
+      "orquestador.py": "2d2d7bf46a44e53274b3ce9a594afdb9de84a9d3132a6ff8232c0e5d61fa5ebc"
+    },
+    "hash_global": "2a261d3cb8507ea2d633bae9649cc0a3d092039fd93278c911c72515c70a6cdf",
+    "esperado": "2a261d3cb8507ea2d633bae9649cc0a3d092039fd93278c911c72515c70a6cdf"
+  },
+  "parches_literales": [
+    "bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA = True  # solo en memoria",
+    "bodyslide_journal.identidad_de_maquina = lambda: MAQUINA",
+    "MAQUINA = \"rig-n1-body-slide-2026-12\"",
+    "BodySlideConfig(..., quiet_verified=True, lanzador=BrokeredBodySlideLanzador, timeout_seconds=TIMEOUT_S, almacen_de_journal=AlmacenDeJournal())",
+    "BrokeredBodySlideLanzador(broker, instance_id=instancia_mo2(), profile='N1', data_root=MO2, mods_dir=MO2/'mods', install_root=MO2, virtual_data_dir=SKYRIM/'Data', overwrite_mod=None)",
+    "DestinoDePublicacion(mods_dir=MO2/'mods', modlist=MODLIST, data_root=MO2, almacen=AlmacenDeJournal(), maquina=MAQUINA)",
+    "DistributedLockManager(db_path=SystemPaths.lock_state_dir()/'locks.db', default_ttl=30.0)",
+    "FileSnapshotManager(snapshot_dir=BASE/'cwd'/'.skyclaw_backups'/'snapshots')",
+    "BodySlidePipelineService(..., presets=lector_de_presets(preset_elegido))",
+    "lector_de_presets: funcion sin argumentos -> {GRUPO: preset_elegido}",
+    "EspiaRunBatch: wrapper de solo lectura sobre run_batch; delega con los MISMOS *args/**kwargs",
+    "sin wrapper de inyeccion de manifiesto ni de preset verificado (retirado el de A16)"
+  ],
+  "grep": {
+    "comando": "grep (en Python) sobre harness.py, orquestador.py",
+    "tokens": [
+      "ManifiestoArtefactos",
+      "preset_verified=",
+      "_preparar_catalogo",
+      "evaluar_veredicto"
+    ],
+    "coincidencias": 0,
+    "detalle": {
+      "ManifiestoArtefactos": [],
+      "preset_verified=": [],
+      "_preparar_catalogo": [],
+      "evaluar_veredicto": []
+    },
+    "ok": true
+  },
+  "bodyslide_service": {
+    "ruta": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-n1\\sky_claw\\local\\tools\\bodyslide_service.py",
+    "sha256": "7913e9ba6d5f287db3a83ad22082a89a0ffb72b47eeb28e91d3ca51b78564727",
+    "esperado": "7913e9ba6d5f287db3a83ad22082a89a0ffb72b47eeb28e91d3ca51b78564727"
+  },
+  "git_status_antes": [],
+  "git_status_despues": [],
+  "interprete": {
+    "rc": 0,
+    "sky_claw_file": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-n1\\sky_claw\\__init__.py",
+    "servicio_sha256": "7913e9ba6d5f287db3a83ad22082a89a0ffb72b47eeb28e91d3ca51b78564727",
+    "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+    "sys_executable": "G:\\Tests_Agentes\\lead\\bodyslide_rig_n1\\exe_127e505d\\bvenv\\Scripts\\python.exe",
+    "apunta_al_codigo_correcto": true,
+    "servicio_sha_ok": true
+  },
+  "preregistro_sha256": "275f0e59b2c52e971db3ae0683ae0afc31ec891d9ac9fd576ca2c04219d3712f"
+}

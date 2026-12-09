@@ -1,0 +1,99 @@
+{
+  "run": "N1-F-1",
+  "plan": {
+    "preset_pedido": "SkyClaw N1",
+    "preset_elegido": "SkyClaw N1",
+    "preestado": "F",
+    "sin_mo2": false
+  },
+  "prerrequisitos_ok": true,
+  "estado": "PUBLISHED",
+  "success": true,
+  "message": "",
+  "duracion_s": 387.61,
+  "veredicto": "PASS",
+  "condiciones": [
+    {
+      "condicion": "1. PUBLISHED",
+      "ok": true,
+      "evidencia": {
+        "estado": "PUBLISHED",
+        "success": true
+      }
+    },
+    {
+      "condicion": "2. publicado == nif_rutas, y meshes\\skyclaw_senuelo_f solo si está en nif_rutas",
+      "ok": true,
+      "evidencia": {
+        "nif_rutas_manifiesto": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "publicado": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "senuelo_en_manifiesto": false,
+        "senuelo_publicado": false
+      }
+    }
+  ],
+  "observacion_f": {
+    "estado": "PUBLISHED",
+    "senuelo_entro_a_la_copia": false,
+    "senuelo_mencionado_en_mensaje": false,
+    "mensaje": ""
+  },
+  "cambios_por_capa": {
+    "mod_body_slide": {
+      "agregados": [],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": false
+    },
+    "mod_cbbe": {
+      "agregados": [],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": false
+    },
+    "mod_catalogo": {
+      "agregados": [],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": false
+    },
+    "mod_output": {
+      "agregados": [
+        ".skyclaw/bodyslide_ownership.json",
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif"
+      ],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": true
+    },
+    "scratch": {
+      "agregados": [],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": false
+    },
+    "overwrite": {
+      "agregados": [
+        "CalienteTools/BodySlide/Log_BS.txt"
+      ],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": true
+    },
+    "data": {
+      "agregados": [],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": false
+    }
+  },
+  "manifiesto_presente": true,
+  "procedencia_recalculada": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8"
+}

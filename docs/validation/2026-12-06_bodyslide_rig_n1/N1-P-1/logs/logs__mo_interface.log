@@ -1,0 +1,10 @@
+[2026-12-09 19:59:42.305 D] command line: '"G:\SkyClaw_Rigs\BodySlide_Rig\mo2\ModOrganizer.exe" '
+[2026-12-09 19:59:42.306 I] starting Mod Organizer version 2.5.2 revision 9c130cbf in G:/SkyClaw_Rigs/BodySlide_Rig/mo2, usvfs: 0.5.6.1
+[2026-12-09 19:59:42.306 I] data path: G:/SkyClaw_Rigs/BodySlide_Rig/mo2
+[2026-12-09 19:59:42.306 I] working directory: G:/SkyClaw_Rigs/BodySlide_Rig/mo2
+[2026-12-09 19:59:42.306 D] timing: MOApplication setup() 5 ms
+[2026-12-09 19:59:44.014 I] [plugin.py:50] Sky-Claw VFS Bridge cargado; esperando inicializacion de la UI de MO2
+[2026-12-09 19:59:44.069 I] using game plugin 'Skyrim Special Edition' ('SkyrimSE', variant Steam, steam id '489830') at G:/SkyClaw_Rigs/BodySlide_Rig/skyrim
+[2026-12-09 19:59:46.849 I] [plugin.py:50] Sky-Claw VFS Bridge iniciado tras inicializacion de la UI de MO2
+[2026-12-09 19:59:48.911 I] [plugin.py:298] Sky-Claw VFS Bridge launch timings ts=2026-12-09T19:59:48.910291+00:00 job_id=e94b4e51-0535-40a8-b63e-5720920c13d0 job_object=Local\SkyClawVfs-88d4ed4ed6a1ce6ef36ebe8552cca541 create_job_ms=1.472 startApplication_ms=54.976 assign_ms=0.040 adopt_ms=3.690 adopted=0 total_to_ack_ms=60.206
+[2026-12-09 19:59:54.177 I] [plugin.py:298] Sky-Claw VFS Bridge worker_exit confirmed ts=2026-12-09T19:59:54.177536+00:00 job_id=e94b4e51-0535-40a8-b63e-5720920c13d0 wait_ok=True exit_code=0 wait_ms=5265.811 job_empty=True

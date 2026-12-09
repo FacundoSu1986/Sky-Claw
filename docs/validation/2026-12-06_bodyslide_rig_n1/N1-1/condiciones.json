@@ -1,0 +1,124 @@
+{
+  "condiciones": [
+    {
+      "condicion": "1. PUBLISHED y success=true",
+      "ok": true,
+      "evidencia": {
+        "estado": "PUBLISHED",
+        "success": true,
+        "message": ""
+      }
+    },
+    {
+      "condicion": "2. .nif del mod de salida (lower) == nif_rutas del manifiesto y tamaño == nif_requeridos",
+      "ok": true,
+      "evidencia": {
+        "nif_rutas_manifiesto": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "publicado": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "nif_requeridos": 2,
+        "publicado_n": 2
+      }
+    },
+    {
+      "condicion": "3. procedencia del manifiesto == procedencia recalculada con construir_catalogo",
+      "ok": true,
+      "evidencia": {
+        "manifiesto": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8",
+        "recalculada": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8"
+      }
+    },
+    {
+      "condicion": "4. published_shadowed vacío",
+      "ok": true,
+      "evidencia": {
+        "published_shadowed": []
+      }
+    },
+    {
+      "condicion": "5. Config.xml del mod BodySlide byte a byte igual al de antes",
+      "ok": true,
+      "evidencia": {
+        "antes": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+        "despues": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15"
+      }
+    },
+    {
+      "condicion": "6. listar_publicaciones vacío y ningún journal de config pendiente",
+      "ok": true,
+      "evidencia": {
+        "journals": {
+          "journal_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+          "archivos": [],
+          "publicaciones": []
+        }
+      }
+    },
+    {
+      "condicion": "7. regla común de capas",
+      "ok": true,
+      "evidencia": {
+        "ok": true,
+        "violaciones": [],
+        "cambios_por_capa": {
+          "mod_body_slide": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "mod_cbbe": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "mod_catalogo": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "mod_output": {
+            "agregados": [
+              ".skyclaw/bodyslide_ownership.json",
+              "meshes/actors/character/character assets/femalebody_0.nif",
+              "meshes/actors/character/character assets/femalebody_1.nif"
+            ],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": true
+          },
+          "scratch": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "overwrite": {
+            "agregados": [
+              "CalienteTools/BodySlide/Log_BS.txt"
+            ],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": true
+          },
+          "data": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          }
+        },
+        "lista_blanca_declarada": [
+          "overwrite:CalienteTools/BodySlide/Log_BS.txt"
+        ]
+      }
+    }
+  ]
+}

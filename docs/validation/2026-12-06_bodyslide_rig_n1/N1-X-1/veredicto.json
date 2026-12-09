@@ -1,0 +1,89 @@
+{
+  "run": "N1-X-1",
+  "veredicto": "PASS",
+  "condiciones": [
+    {
+      "condicion": "1. PRECONDITION_FAILED + success=false + mensaje de preset no verificado",
+      "ok": true,
+      "evidencia": {
+        "estado": "PRECONDITION_FAILED",
+        "success": false,
+        "message": "BodySlide no se lanzó: el preset 'SkyClaw-N1-Inexistente' no está verificado para el grupo 'SkyClaw N1' (tiene que existir una sola vez en SliderPresets y declarar el grupo)."
+      }
+    },
+    {
+      "condicion": "2. sin spawn: ni proceso BodySlide/OutfitStudio/SkyClawApp ni Log_BS.txt nuevo",
+      "ok": true,
+      "evidencia": {
+        "procesos_vistos": [],
+        "spawn": {
+          "nombres_vigilados": [
+            "bodyslide.exe",
+            "outfitstudio.exe",
+            "skyclawapp.exe"
+          ],
+          "spawns": [],
+          "sin_spawn": true
+        },
+        "logs_bs_antes": [],
+        "logs_bs_despues": [],
+        "nuevos": []
+      }
+    },
+    {
+      "condicion": "3. sin journals de config/publicación y capas con sus hashes de antes",
+      "ok": true,
+      "evidencia": {
+        "journals": {
+          "journal_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+          "archivos": [],
+          "publicaciones": []
+        },
+        "cambios": {
+          "mod_body_slide": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "mod_cbbe": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "mod_catalogo": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "mod_output": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "scratch": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "overwrite": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          },
+          "data": {
+            "agregados": [],
+            "quitados": [],
+            "modificados": [],
+            "hay_cambios": false
+          }
+        }
+      }
+    }
+  ]
+}

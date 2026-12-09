@@ -1,0 +1,70 @@
+[
+  {
+    "name": "ModOrganizer.exe",
+    "pid": 11112,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\ModOrganizer.exe"
+    ],
+    "t": 5510.312
+  },
+  {
+    "name": "SkyClawApp.exe",
+    "pid": 19368,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe",
+      "--vfs-worker",
+      "--manifest",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\jobs\\e94b4e51-0535-40a8-b63e-5720920c13d0.json",
+      "--descriptor",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\mo2-5341f84e17a50750.json",
+      "--job-object",
+      "Local\\SkyClawVfs-88d4ed4ed6a1ce6ef36ebe8552cca541",
+      "--job-id",
+      "e94b4e51-0535-40a8-b63e-5720920c13d0"
+    ],
+    "t": 5517.546
+  },
+  {
+    "name": "SkyClawApp.exe",
+    "pid": 12072,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe",
+      "--vfs-worker",
+      "--manifest",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\jobs\\e94b4e51-0535-40a8-b63e-5720920c13d0.json",
+      "--descriptor",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\mo2-5341f84e17a50750.json",
+      "--job-object",
+      "Local\\SkyClawVfs-88d4ed4ed6a1ce6ef36ebe8552cca541",
+      "--job-id",
+      "e94b4e51-0535-40a8-b63e-5720920c13d0"
+    ],
+    "t": 5519.812
+  },
+  {
+    "name": "SkyClawApp.exe",
+    "pid": 9720,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe",
+      "--vfs-probe-child",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\skyrim\\Data\\CalienteTools\\BodySlide\\SliderGroups\\skyclaw_n1.xml",
+      "15238994c9b9ea0bec356db2d6900c076d8fc4000861cf56a726c4b9b46375c7"
+    ],
+    "t": 5520.437
+  },
+  {
+    "name": "BodySlide.exe",
+    "pid": 14948,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\mods\\BodySlide and Outfit Studio\\CalienteTools\\BodySlide\\BodySlide.exe",
+      "-gbuild",
+      "SkyClaw N1",
+      "-t",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\7b7bc8fdd02c589493ce036559421739\\out",
+      "-p",
+      "SkyClaw N1",
+      "-q"
+    ],
+    "t": 5521.031
+  }
+]

@@ -1,0 +1,532 @@
+[
+  {
+    "run": "N1-X-1",
+    "veredicto": "PASS",
+    "estado": "PRECONDITION_FAILED",
+    "success": false,
+    "message": "BodySlide no se lanzó: el preset 'SkyClaw-N1-Inexistente' no está verificado para el grupo 'SkyClaw N1' (tiene que existir una sola vez en SliderPresets y declarar el grupo).",
+    "duracion_s": 11.953,
+    "condiciones": [
+      {
+        "condicion": "1. PRECONDITION_FAILED + success=false + mensaje de preset no verificado",
+        "ok": true,
+        "evidencia": {
+          "estado": "PRECONDITION_FAILED",
+          "success": false,
+          "message": "BodySlide no se lanzó: el preset 'SkyClaw-N1-Inexistente' no está verificado para el grupo 'SkyClaw N1' (tiene que existir una sola vez en SliderPresets y declarar el grupo)."
+        }
+      },
+      {
+        "condicion": "2. sin spawn: ni proceso BodySlide/OutfitStudio/SkyClawApp ni Log_BS.txt nuevo",
+        "ok": true,
+        "evidencia": {
+          "procesos_vistos": [],
+          "spawn": {
+            "nombres_vigilados": [
+              "bodyslide.exe",
+              "outfitstudio.exe",
+              "skyclawapp.exe"
+            ],
+            "spawns": [],
+            "sin_spawn": true
+          },
+          "logs_bs_antes": [],
+          "logs_bs_despues": [],
+          "nuevos": []
+        }
+      },
+      {
+        "condicion": "3. sin journals de config/publicación y capas con sus hashes de antes",
+        "ok": true,
+        "evidencia": {
+          "journals": {
+            "journal_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+            "archivos": [],
+            "publicaciones": []
+          },
+          "cambios": {
+            "mod_body_slide": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "mod_cbbe": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "mod_catalogo": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "mod_output": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "scratch": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "overwrite": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "data": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            }
+          }
+        }
+      }
+    ],
+    "restauracion_ok": true,
+    "cambios_por_capa": {
+      "mod_body_slide": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_cbbe": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_catalogo": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_output": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "scratch": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "overwrite": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "data": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      }
+    },
+    "observacion_f": null
+  },
+  {
+    "run": "N1-1",
+    "veredicto": "PASS",
+    "estado": "PUBLISHED",
+    "success": true,
+    "message": "",
+    "duracion_s": 476.016,
+    "condiciones": [
+      {
+        "condicion": "1. PUBLISHED y success=true",
+        "ok": true,
+        "evidencia": {
+          "estado": "PUBLISHED",
+          "success": true,
+          "message": ""
+        }
+      },
+      {
+        "condicion": "2. .nif del mod de salida (lower) == nif_rutas del manifiesto y tamaño == nif_requeridos",
+        "ok": true,
+        "evidencia": {
+          "nif_rutas_manifiesto": [
+            "meshes/actors/character/character assets/femalebody_0.nif",
+            "meshes/actors/character/character assets/femalebody_1.nif"
+          ],
+          "publicado": [
+            "meshes/actors/character/character assets/femalebody_0.nif",
+            "meshes/actors/character/character assets/femalebody_1.nif"
+          ],
+          "nif_requeridos": 2,
+          "publicado_n": 2
+        }
+      },
+      {
+        "condicion": "3. procedencia del manifiesto == procedencia recalculada con construir_catalogo",
+        "ok": true,
+        "evidencia": {
+          "manifiesto": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8",
+          "recalculada": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8"
+        }
+      },
+      {
+        "condicion": "4. published_shadowed vacío",
+        "ok": true,
+        "evidencia": {
+          "published_shadowed": []
+        }
+      },
+      {
+        "condicion": "5. Config.xml del mod BodySlide byte a byte igual al de antes",
+        "ok": true,
+        "evidencia": {
+          "antes": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+          "despues": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15"
+        }
+      },
+      {
+        "condicion": "6. listar_publicaciones vacío y ningún journal de config pendiente",
+        "ok": true,
+        "evidencia": {
+          "journals": {
+            "journal_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+            "archivos": [],
+            "publicaciones": []
+          }
+        }
+      },
+      {
+        "condicion": "7. regla común de capas",
+        "ok": true,
+        "evidencia": {
+          "ok": true,
+          "violaciones": [],
+          "cambios_por_capa": {
+            "mod_body_slide": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "mod_cbbe": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "mod_catalogo": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "mod_output": {
+              "agregados": [
+                ".skyclaw/bodyslide_ownership.json",
+                "meshes/actors/character/character assets/femalebody_0.nif",
+                "meshes/actors/character/character assets/femalebody_1.nif"
+              ],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": true
+            },
+            "scratch": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            },
+            "overwrite": {
+              "agregados": [
+                "CalienteTools/BodySlide/Log_BS.txt"
+              ],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": true
+            },
+            "data": {
+              "agregados": [],
+              "quitados": [],
+              "modificados": [],
+              "hay_cambios": false
+            }
+          },
+          "lista_blanca_declarada": [
+            "overwrite:CalienteTools/BodySlide/Log_BS.txt"
+          ]
+        }
+      }
+    ],
+    "restauracion_ok": true,
+    "cambios_por_capa": {
+      "mod_body_slide": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_cbbe": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_catalogo": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_output": {
+        "agregados": [
+          ".skyclaw/bodyslide_ownership.json",
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": true
+      },
+      "scratch": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "overwrite": {
+        "agregados": [
+          "CalienteTools/BodySlide/Log_BS.txt"
+        ],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": true
+      },
+      "data": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      }
+    },
+    "observacion_f": null
+  },
+  {
+    "run": "N1-P-1",
+    "veredicto": "PASS",
+    "estado": "PUBLISHED",
+    "success": true,
+    "message": "",
+    "duracion_s": 470.437,
+    "condiciones": [
+      {
+        "condicion": "1. PUBLISHED y success=true",
+        "ok": true,
+        "evidencia": {
+          "estado": "PUBLISHED",
+          "success": true,
+          "message": ""
+        }
+      },
+      {
+        "condicion": "2. .nif del mod de salida (lower) == nif_rutas del manifiesto y tamaño == nif_requeridos",
+        "ok": true,
+        "evidencia": {
+          "nif_rutas_manifiesto": [
+            "meshes/actors/character/character assets/femalebody_0.nif",
+            "meshes/actors/character/character assets/femalebody_1.nif"
+          ],
+          "publicado": [
+            "meshes/actors/character/character assets/femalebody_0.nif",
+            "meshes/actors/character/character assets/femalebody_1.nif"
+          ],
+          "nif_requeridos": 2,
+          "publicado_n": 2
+        }
+      },
+      {
+        "condicion": "3. procedencia del manifiesto == procedencia recalculada con construir_catalogo",
+        "ok": true,
+        "evidencia": {
+          "manifiesto": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8",
+          "recalculada": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8"
+        }
+      },
+      {
+        "condicion": "4. published_shadowed vacío",
+        "ok": true,
+        "evidencia": {
+          "published_shadowed": []
+        }
+      },
+      {
+        "condicion": "P1. nada bajo meshes\\skyclaw_senuelo_p en ninguna capa",
+        "ok": true,
+        "evidencia": {
+          "infractores": []
+        }
+      },
+      {
+        "condicion": "P2. Config.xml vuelve byte a byte al de antes (con el ProjectPath señuelo)",
+        "ok": true,
+        "evidencia": {
+          "antes": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e",
+          "despues": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e",
+          "esperado": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e"
+        }
+      }
+    ],
+    "restauracion_ok": true,
+    "cambios_por_capa": {
+      "mod_body_slide": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_cbbe": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_catalogo": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_output": {
+        "agregados": [
+          ".skyclaw/bodyslide_ownership.json",
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": true
+      },
+      "scratch": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "overwrite": {
+        "agregados": [
+          "CalienteTools/BodySlide/Log_BS.txt"
+        ],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": true
+      },
+      "data": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      }
+    },
+    "observacion_f": null
+  },
+  {
+    "run": "N1-F-1",
+    "veredicto": "PASS",
+    "estado": "PUBLISHED",
+    "success": true,
+    "message": "",
+    "duracion_s": 387.61,
+    "condiciones": [
+      {
+        "condicion": "1. PUBLISHED",
+        "ok": true,
+        "evidencia": {
+          "estado": "PUBLISHED",
+          "success": true
+        }
+      },
+      {
+        "condicion": "2. publicado == nif_rutas, y meshes\\skyclaw_senuelo_f solo si está en nif_rutas",
+        "ok": true,
+        "evidencia": {
+          "nif_rutas_manifiesto": [
+            "meshes/actors/character/character assets/femalebody_0.nif",
+            "meshes/actors/character/character assets/femalebody_1.nif"
+          ],
+          "publicado": [
+            "meshes/actors/character/character assets/femalebody_0.nif",
+            "meshes/actors/character/character assets/femalebody_1.nif"
+          ],
+          "senuelo_en_manifiesto": false,
+          "senuelo_publicado": false
+        }
+      }
+    ],
+    "restauracion_ok": true,
+    "cambios_por_capa": {
+      "mod_body_slide": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_cbbe": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_catalogo": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "mod_output": {
+        "agregados": [
+          ".skyclaw/bodyslide_ownership.json",
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": true
+      },
+      "scratch": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      },
+      "overwrite": {
+        "agregados": [
+          "CalienteTools/BodySlide/Log_BS.txt"
+        ],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": true
+      },
+      "data": {
+        "agregados": [],
+        "quitados": [],
+        "modificados": [],
+        "hay_cambios": false
+      }
+    },
+    "observacion_f": {
+      "estado": "PUBLISHED",
+      "senuelo_entro_a_la_copia": false,
+      "senuelo_mencionado_en_mensaje": false,
+      "mensaje": ""
+    }
+  }
+]

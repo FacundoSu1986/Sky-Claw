@@ -1,0 +1,59 @@
+[
+  {
+    "name": "ModOrganizer.exe",
+    "pid": 17752,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\ModOrganizer.exe"
+    ],
+    "t": 4849.093
+  },
+  {
+    "name": "SkyClawApp.exe",
+    "pid": 19264,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe",
+      "--vfs-worker",
+      "--manifest",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\jobs\\94d4de19-af85-409e-8174-c3892f00b195.json",
+      "--descriptor",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\mo2-5341f84e17a50750.json",
+      "--job-object",
+      "Local\\SkyClawVfs-217d4f9df88fba5a8070619e80d61b39",
+      "--job-id",
+      "94d4de19-af85-409e-8174-c3892f00b195"
+    ],
+    "t": 4858.671
+  },
+  {
+    "name": "SkyClawApp.exe",
+    "pid": 11876,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe",
+      "--vfs-worker",
+      "--manifest",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\jobs\\94d4de19-af85-409e-8174-c3892f00b195.json",
+      "--descriptor",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\mo2-5341f84e17a50750.json",
+      "--job-object",
+      "Local\\SkyClawVfs-217d4f9df88fba5a8070619e80d61b39",
+      "--job-id",
+      "94d4de19-af85-409e-8174-c3892f00b195"
+    ],
+    "t": 4860.796
+  },
+  {
+    "name": "BodySlide.exe",
+    "pid": 13316,
+    "cmdline": [
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\mods\\BodySlide and Outfit Studio\\CalienteTools\\BodySlide\\BodySlide.exe",
+      "-gbuild",
+      "SkyClaw N1",
+      "-t",
+      "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\8426e5e9044007602122bd292941dc73\\out",
+      "-p",
+      "SkyClaw N1",
+      "-q"
+    ],
+    "t": 4862.078
+  }
+]
