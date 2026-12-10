@@ -84,6 +84,12 @@ _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 # al controlador del cutover; el panel sólo junta la evidencia del operador en el modal de confirmación.
 _CUTOVER_CALLBACKS: dict[str, Callable] = {}
 
+# P20 (rig MVP 2026-12-10): el chat se repinta en su propio @ui.refreshable. Antes, cada mensaje
+# reconstruía la página entera (``is_loading`` → ``main_page.refresh``) y el scroll volvía arriba.
+# El page (sky_claw_gui) cablea ``leer`` para que cada refresco lea los mensajes FRESCOS: un
+# refreshable re-ejecuta con los argumentos de su último render, que acá estarían viejos.
+_CHAT_FUENTE: dict[str, Callable[[], tuple[list[dict[str, Any]], bool]]] = {}
+
 # Guard en app.storage.client (P1-7): render_forge_dashboard puede re-ejecutarse
 # muchas veces en la vida de una pestaña — main_page es @ui.refreshable y hay
 # ~10 claves del store suscriptas a su refresh (active_section, mods_list, etc).
@@ -447,6 +453,7 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
     _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
+    _CHAT_FUENTE["leer"] = _cb(callbacks, "leer_chat") or (lambda: (chat_messages, is_thinking))
     with ui.element("div").classes("sc-shell").style(root):
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
         # @ui.refreshable containers (never the whole page), so CPU/GPU/RAM pulse
@@ -509,7 +516,7 @@ def render_forge_dashboard(
                         "display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:22px;"
                     ):
                         _orden_carga(mods, callbacks)
-                        _asistente(chat_messages, is_thinking, callbacks)
+                        _asistente_panel(callbacks)
                     _footer_rune()
                 elif active_section == "Mods":
                     _mods_screen(mods, callbacks, search_query)
@@ -2198,6 +2205,19 @@ def _mod_row(idx: int, m: dict[str, Any], on_mod: Callable | None) -> None:
 
 
 # ── ASISTENTE ARCANO ───────────────────────────────────────────────────────────
+@ui.refreshable
+def _asistente_panel(callbacks: dict[str, Callable]) -> None:
+    """Chat con refreshable propio (P20): un mensaje nuevo no reconstruye la página ni mueve su scroll."""
+    leer = _CHAT_FUENTE.get("leer")
+    mensajes, pensando = leer() if leer is not None else ([], False)
+    _asistente(mensajes, pensando, callbacks)
+    # La lista de mensajes se recrea en cada refresco: se la deja mostrando lo último.
+    ui.run_javascript(
+        "requestAnimationFrame(() => { const e = document.getElementById('sc-chat-mensajes');"
+        " if (e) e.scrollTop = e.scrollHeight; });"
+    )
+
+
 def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks: dict[str, Callable]) -> None:
     sec = (
         "position:relative; border-radius:5px; overflow:hidden; display:flex; flex-direction:column;"
@@ -2221,6 +2241,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
         with (
             ui.element("div")
             .classes("sc-scroll")
+            .props('id="sc-chat-mensajes"')
             .style(
                 "position:relative; flex:1; min-height:212px; max-height:420px; overflow-y:auto; padding:16px 18px; display:flex; flex-direction:column; gap:13px;"
             )
