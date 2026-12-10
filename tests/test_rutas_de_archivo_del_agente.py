@@ -99,6 +99,42 @@ async def test_no_se_pide_aprobar_una_instalacion_que_el_instalador_rechaza(tmp_
     assert hitl.pedidos == 0
 
 
+async def test_se_aprueba_e_instala_la_ruta_canonica(tmp_path: pathlib.Path) -> None:
+    # Review CodeRabbit #1150: la ruta validada (resuelta) es la que llega al HITL y al instalador.
+    raiz = tmp_path / "mo2"
+    (raiz / "mods").mkdir(parents=True)
+    vistos: dict[str, object] = {}
+
+    class _Hitl:
+        async def request_approval(self, **kwargs: object) -> Decision:
+            vistos["reason"] = kwargs["reason"]
+            return Decision.APPROVED
+
+    class _Instalador(FomodInstaller):
+        async def install(self, *, archive_path: pathlib.Path, **_kw: object):  # type: ignore[override]
+            vistos["install"] = archive_path
+            raise RuntimeError("corte del test")
+
+    alias = raiz / "downloads" / "alias.zip"
+    canonica = raiz / "downloads" / "real.zip"
+
+    class _ResuelveAlias(PathValidator):
+        # Como un enlace simbólico: validar devuelve el destino real (sin privilegio de symlink en el test).
+        def validate(self, path: object) -> pathlib.Path:  # type: ignore[override]
+            p = pathlib.Path(str(path))
+            return super().validate(canonica if p == alias else p)
+
+    await install_mod_from_archive(
+        SimpleNamespace(mods_dir=raiz / "mods"),
+        _Instalador(_ResuelveAlias(roots=[raiz])),
+        _Hitl(),
+        str(alias),
+        profile="Default",
+    )
+    assert "real.zip" in str(vistos["reason"])
+    assert pathlib.Path(str(vistos["install"])).name == "real.zip"
+
+
 class _HitlAprueba:
     async def request_approval(self, **_kwargs: object) -> Decision:
         return Decision.APPROVED

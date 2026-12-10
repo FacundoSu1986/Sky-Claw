@@ -318,7 +318,11 @@ async def install_mod_from_archive(
         # La frontera de rutas va ANTES del HITL: no se le pide al operador aprobar algo que el
         # instalador va a rechazar después (review Codex #1150, P19).
         try:
-            validar_archivo(pathlib.Path(archive_path))
+            resuelta = validar_archivo(pathlib.Path(archive_path))
+            # Se aprueba e instala la ruta CANÓNICA: un alias redirigido durante el HITL no
+            # cambia qué archivo se instala (review CodeRabbit #1150).
+            if isinstance(resuelta, pathlib.Path):
+                archive_path = str(resuelta)
         except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
             return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=256)})
     request_id = new_hitl_request_id("mod-install")
