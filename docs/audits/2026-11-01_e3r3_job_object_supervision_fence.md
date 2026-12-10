@@ -23,13 +23,16 @@ digest del bundle; las vías COM, WMI y de padre falso (un proceso creado así n
 como límite; y los pendientes de #980.
 
 **Alcance:** la constante tiene un único lector, el resolver de TexGen/DynDOLOD (ancla
-`test_en_produccion_solo_el_resolver_lee_la_barrera_y_nadie_mas_la_toca`). **No habilita Synthesis brokered:** el
-transporte de Synthesis por el broker (#976, `sky_claw/local/mo2/brokered_synthesis.py`) tiene su propia barrera,
-`_CONTENCION_SYNTHESIS_VERIFICADA`, que sigue en `False` y este levantamiento no toca. Su ancla
-(`tests/test_brokered_synthesis.py::test_barrera_hold_synthesis_esta_aislada_y_enumerada_por_ast`) enumera sus usos
-aparte de los de esta. Levantarla exige su propia evidencia (los spikes .NET del
-[ADR 0019](../adr/0019-synthesis-two-phase-usvfs.md): la contención del árbol `Synthesis.Bethesda.CLI.exe` → `dotnet`
-→ patchers), en otro PR.
+`test_en_produccion_solo_el_resolver_lee_la_barrera_y_nadie_mas_la_toca`). **Synthesis brokered**
+(#976, `sky_claw/local/mo2/brokered_synthesis.py`) tiene su propia barrera independiente,
+`_CONTENCION_SYNTHESIS_VERIFICADA`, con ancla propia
+(`tests/test_brokered_synthesis.py::test_barrera_hold_synthesis_esta_aislada_y_enumerada_por_ast`).
+Esa segunda barrera **se levantó aparte el 2026-12-08** en su PR dedicado (`feat/synthesis-hold-lift`,
+C1 `4fd7d48e`), con evidencia preregistrada sobre el binario final `SkyClawApp_hold_44aeb434.exe`
+(`44aeb434…`) en PR #1142 (`docs/validation/2026-12-08_synthesis_hold/final-report.md`: E0, E1 10/10,
+E2 3/3, E3, E4 2/2 + 2/2 nominales, E5, E6 y cierre PASS) y veredicto **`APTO`** del auditor
+independiente con re-corrida propia en rig real (E1, E2 patcher y E5 PASS). Volver su literal a
+`False` reimpone el HOLD de Synthesis de forma independiente al de DynDOLOD.
 
 **Para reimponer el HOLD** se vuelve el literal a `False` en un PR: el guard y sus anclas
 (`tests/test_dyndolod_brokered_hold.py`) siguen vivos y se prueban con la barrera reimpuesta.

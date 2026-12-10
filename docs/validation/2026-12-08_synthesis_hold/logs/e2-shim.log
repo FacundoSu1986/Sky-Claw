@@ -1,0 +1,5 @@
+2026-12-08 18:38:27,003 INFO    hold: INICIO caso=e2 label=shim c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 18:38:30,093 INFO    hold: esperando bridge (ABRIR_MO2_AHORA)
+2026-12-08 18:38:30,165 INFO    hold: bridge conectado
+2026-12-08 18:38:31,119 INFO    hold: CORRIDA e2-shim nonce=7ce123a04133
+2026-12-08 18:39:19,881 INFO    hold: EVIDENCIA e2-shim estado=cancelado

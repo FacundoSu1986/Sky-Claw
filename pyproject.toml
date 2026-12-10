@@ -156,11 +156,22 @@ testpaths = ["tests"]
 # en 2 min en vez de consumir el timeout del job de CI (20 min). method=thread
 # es el único soportado en Windows y funciona con pytest-asyncio.
 addopts = "--basetemp=.pytest-tmp --timeout=120 --timeout-method=thread"
+markers = [
+    "load_order_sin_cutover: el test corre como un usuario nuevo, sin la autoridad durable de load-order provisionada",
+]
 filterwarnings = [
     "error::RuntimeWarning",
     "error::ResourceWarning",
     "error::pytest.PytestUnraisableExceptionWarning",
 ]
+
+# El job `test` de CI combina en Ubuntu la cobertura que los shards midieron en Windows, con rutas absolutas del runner
+# (`D:\a\...\sky_claw\...`). `coverage combine` las traduce a estas rutas relativas: el primer valor de cada lista es el
+# destino y `*/` acepta cualquier prefijo terminado en `/` o en `\`. `sky_claw` va primero a propósito: el primer alias
+# que coincide gana, y `sky_claw/local/xedit/scripts/` no debe confundirse con `scripts/`.
+[tool.coverage.paths]
+sky_claw = ["sky_claw/", "*/sky_claw/"]
+scripts = ["scripts/", "*/scripts/"]
 
 [tool.ruff]
 target-version = "py311"
