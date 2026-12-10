@@ -91,6 +91,36 @@ class MalformedDownloadUrlError(DownloadError):
     pass
 
 
+class ArchivoNoCorrespondeError(HashValidationError):
+    """``md5_search`` de Nexus dice que el archivo bajado no es el mod/archivo pedido.
+
+    No se reintenta (:func:`_should_retry_nexus`): bajar otra vez el mismo archivo da el mismo MD5.
+    """
+
+
+#: Cómo quedó validado un archivo entregado. Es lo que el operador ve en Descargas (rig MVP 2026-12-07, P9).
+VALIDADO_MD5_NEXUS = "md5_nexus"
+VALIDADO_SHA256 = "sha256"
+VALIDADO_MD5_SEARCH = "md5_search"
+SIN_VALIDAR = "sin_validar"
+
+#: Copia numerada que deja el navegador cuando el nombre ya existe: ``Mod (1).zip`` (Chrome/Edge) o ``Mod(1).zip``
+#: (Firefox). El grupo ``base`` es el nombre sin el número (rig MVP 2026-12-07, P9).
+_COPIA_NUMERADA = re.compile(r"^(?P<base>.+?) ?\((?P<n>\d{1,3})\)$")
+
+
+@dataclass(frozen=True, slots=True)
+class DescargaEntregada:
+    """El archivo que quedó en la carpeta de descargas y cómo se validó."""
+
+    ruta: pathlib.Path
+    validacion: str
+
+    @property
+    def validada(self) -> bool:
+        return self.validacion != SIN_VALIDAR
+
+
 @dataclass(frozen=True, slots=True)
 class FileInfo:
     """Metadata for a Nexus file, fetched before the actual download.
@@ -182,7 +212,7 @@ def _should_retry_nexus(exc: BaseException) -> bool:
     con ``429``/``502``/``503``/``timeout`` lo habría hecho parecer
     transitorio (review del PR #445).
     """
-    if isinstance(exc, (DownloadSizeLimitError, MalformedDownloadUrlError)):
+    if isinstance(exc, (DownloadSizeLimitError, MalformedDownloadUrlError, ArchivoNoCorrespondeError)):
         return False
     if isinstance(
         exc,
@@ -243,6 +273,13 @@ class NexusDownloader:
         )
         self._download_retry_wait = (
             download_retry_wait if download_retry_wait is not None else wait_exponential(multiplier=4, min=5, max=120)
+        )
+
+    def pagina_de_archivo(self, file_info: FileInfo) -> str:
+        """Página pública de Nexus donde el operador baja el archivo a mano (cuenta gratuita)."""
+        return (
+            f"https://www.nexusmods.com/{self._game_domain}"
+            f"/mods/{file_info.nexus_id}?tab=files&file_id={file_info.file_id}"
         )
 
     @property
@@ -403,6 +440,16 @@ class NexusDownloader:
         session: aiohttp.ClientSession,
         progress_cb: ProgressCallback = None,
     ) -> pathlib.Path:
+        """La ruta del archivo entregado. Para saber además cómo se validó, :meth:`descargar`."""
+        return (await self.descargar(file_info, session, progress_cb)).ruta
+
+    async def descargar(
+        self,
+        file_info: FileInfo,
+        session: aiohttp.ClientSession,
+        progress_cb: ProgressCallback = None,
+    ) -> DescargaEntregada:
+        """Baja (o espera la descarga manual de) *file_info* y devuelve la ruta real y cómo quedó validada."""
         # Security: validate the filename before touching the filesystem.
         # Callers may construct FileInfo directly (bypassing get_file_info),
         # so this is the authoritative enforcement point.
@@ -413,9 +460,9 @@ class NexusDownloader:
             self._staging_dir.mkdir(parents=True, exist_ok=True)
             dest = safe_join(self._staging_dir, file_info.file_name)
             if file_info.download_url == "FREE_FALLBACK":
-                return await self._handle_manual_fallback(file_info, dest, progress_cb)
+                return await self._handle_manual_fallback(file_info, dest, progress_cb, session=session)
 
-        dest_result: pathlib.Path
+        dest_result: DescargaEntregada
         async for attempt in AsyncRetrying(
             wait=self._download_retry_wait,
             stop=stop_after_attempt(5),
@@ -551,11 +598,10 @@ class NexusDownloader:
                             f"MD5 mismatch for {file_info.file_name!r}: expected={file_info.md5!r} got={actual_md5!r}"
                         )
                     logger.info("MD5 validado OK para %s (%s)", file_info.file_name, actual_md5)
+                    validacion = VALIDADO_MD5_NEXUS
                 else:
-                    logger.warning(
-                        "Sin hash MD5 provisto por Nexus para %s. Omitiendo validación MD5.",
-                        file_info.file_name,
-                    )
+                    # `files/{id}.json` de Nexus no trae md5: se valida abajo con md5_search si no hay sha256.
+                    validacion = SIN_VALIDAR
 
                 # Calcular y registrar SHA256 para integridad local
                 actual_sha256 = sha256_hash.hexdigest()
@@ -576,6 +622,12 @@ class NexusDownloader:
                         )
                     else:
                         logger.info("SHA256 validado OK para %s", file_info.file_name)
+                        if validacion == SIN_VALIDAR:
+                            validacion = VALIDADO_SHA256
+
+                if validacion == SIN_VALIDAR:
+                    # Hermano del fallback manual: la misma primitiva decide si el archivo es el pedido.
+                    validacion = await self._validar_por_md5_search(file_info, md5_hash.hexdigest(), parcial, session)
 
                 try:
                     os.replace(parcial, dest)
@@ -584,24 +636,98 @@ class NexusDownloader:
                     raise DownloadError(
                         f"No se pudo publicar {file_info.file_name!r} en la carpeta de descargas: {exc}"
                     ) from exc
-                dest_result = dest
+                dest_result = DescargaEntregada(dest, validacion)
         return dest_result
 
-    async def _validate_manual_hash(self, file_info: FileInfo, path: pathlib.Path) -> None:
-        """H-7: valida MD5 (y SHA256 si se proveyó) de un archivo obtenido por
-        fallback manual, con la misma política estricta que la ruta premium.
+    async def _md5_coincide_en_nexus(
+        self,
+        file_info: FileInfo,
+        md5_hex: str,
+        session: aiohttp.ClientSession | None,
+    ) -> bool | None:
+        """Consulta ``md5_search`` de Nexus (anda con cuenta gratuita).
 
-        La ruta premium valida hash chunk-a-chunk durante la descarga; el
-        fallback manual copiaba el archivo y retornaba sin validar nada más allá
-        del tamaño, dejando pasar archivos corruptos o manipulados. En mismatch
-        limpia el archivo y lanza HashValidationError.
+        ``True``: Nexus conoce ese MD5 como el archivo *file_id* del mod *nexus_id*. ``False``: no lo conoce
+        (404) o lo conoce como otro archivo. ``None``: no se pudo preguntar (sin sesión, red, 429/5xx, respuesta
+        rara); el que llama decide qué hacer con la duda.
         """
-        # Determinar qué hashes son UTILIZABLES antes de leer el archivo.
-        # Review copilot #257: si file_info.sha256 venía con formato inválido y no
-        # había md5, el guard anterior (not md5 and not sha256) pasaba (sha256
-        # truthy) y ambos bloques de comparación se salteaban → el archivo se
-        # aceptaba SIN validar y SIN avisar. Ahora se avisa explícitamente y sólo
-        # se computa el hash que efectivamente se va a comparar (eficiencia).
+        if session is None:
+            return None
+        url = f"{_NEXUS_API_BASE}/games/{self._game_domain}/mods/md5_search/{md5_hex}.json"
+        headers = {"apikey": self._api_key, "Accept": "application/json"}
+        try:
+            # F5b: egress por el gateway, como el resto de las llamadas a la API.
+            resp = await self._gateway.request(
+                "GET", url, session, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
+            )
+            try:
+                if resp.status == 404:
+                    return False
+                if resp.status != 200:
+                    logger.warning("md5_search respondió %s para %s.", resp.status, file_info.file_name)
+                    return None
+                datos = await resp.json()
+            finally:
+                resp.release()
+        except Exception as exc:
+            logger.warning("No se pudo consultar md5_search para %s: %s", file_info.file_name, exc)
+            return None
+        if not isinstance(datos, list):
+            return None
+        for entrada in datos:
+            if not isinstance(entrada, dict):
+                continue
+            mod = entrada.get("mod")
+            archivo = entrada.get("file_details")
+            if (
+                isinstance(mod, dict)
+                and isinstance(archivo, dict)
+                and mod.get("mod_id") == file_info.nexus_id
+                and archivo.get("file_id") == file_info.file_id
+            ):
+                return True
+        return False
+
+    async def _validar_por_md5_search(
+        self,
+        file_info: FileInfo,
+        md5_hex: str,
+        ruta: pathlib.Path,
+        session: aiohttp.ClientSession | None,
+    ) -> str:
+        """Valida *ruta* con ``md5_search``. Si Nexus dice que no es el archivo pedido, la borra y lanza.
+
+        Si Nexus no responde, el archivo se acepta como ``SIN_VALIDAR`` (lo ve el operador en Descargas).
+        """
+        coincide = await self._md5_coincide_en_nexus(file_info, md5_hex, session)
+        if coincide is True:
+            logger.info("MD5 validado con md5_search de Nexus para %s (%s)", file_info.file_name, md5_hex)
+            return VALIDADO_MD5_SEARCH
+        if coincide is False:
+            await _cleanup(ruta)
+            raise ArchivoNoCorrespondeError(
+                f"El archivo {file_info.file_name!r} (MD5 {md5_hex}) no es el archivo {file_info.file_id} del mod "
+                f"{file_info.nexus_id} según Nexus (md5_search). Se descartó: bajá de nuevo el archivo correcto."
+            )
+        logger.warning(
+            "Nexus no confirmó %s con md5_search: no se puede validar y queda SIN VALIDAR.",
+            file_info.file_name,
+        )
+        return SIN_VALIDAR
+
+    async def _validate_manual_hash(
+        self,
+        file_info: FileInfo,
+        path: pathlib.Path,
+        session: aiohttp.ClientSession | None = None,
+    ) -> str:
+        """H-7: valida un archivo obtenido por fallback manual con la misma política que la ruta premium.
+
+        Con MD5 o SHA256 de Nexus se comparan contra el archivo (mismatch: se limpia y lanza
+        ``HashValidationError``). Sin hashes utilizables, que es lo normal porque ``files/{id}.json`` no trae md5,
+        se consulta ``md5_search`` (rig MVP 2026-12-07, P9). Devuelve cómo quedó validado.
+        """
+        # Review copilot #257: un sha256 con formato inválido no cuenta como hash utilizable.
         has_md5 = bool(file_info.md5)
         sha256_usable = bool(file_info.sha256) and validate_sha256_format(file_info.sha256)
         if file_info.sha256 and not sha256_usable:
@@ -610,27 +736,22 @@ class NexusDownloader:
                 file_info.file_name,
             )
         if not has_md5 and not sha256_usable:
-            logger.warning(
-                "Sin hashes utilizables provistos por Nexus para %s; no se puede validar el fallback manual.",
-                file_info.file_name,
-            )
-            return
+            logger.info("Sin hashes provistos por Nexus para %s; se consulta md5_search.", file_info.file_name)
 
-        md5_hash = hashlib.md5(usedforsecurity=False) if has_md5 else None  # nosec B324 - integridad
+        md5_hash = hashlib.md5(usedforsecurity=False)  # nosec B324 - integridad, no seguridad
         sha256_hash = hashlib.sha256() if sha256_usable else None
 
         def _read_and_hash() -> None:
             with open(path, "rb") as fh:
                 for chunk in iter(lambda: fh.read(self._chunk_size), b""):
-                    if md5_hash is not None:
-                        md5_hash.update(chunk)
+                    md5_hash.update(chunk)
                     if sha256_hash is not None:
                         sha256_hash.update(chunk)
 
         await asyncio.to_thread(_read_and_hash)
+        actual_md5 = md5_hash.hexdigest()
 
-        if md5_hash is not None:
-            actual_md5 = md5_hash.hexdigest()
+        if has_md5:
             if actual_md5.lower() != file_info.md5.lower():
                 await _cleanup(path)
                 raise HashValidationError(
@@ -649,21 +770,62 @@ class NexusDownloader:
                 )
             logger.info("SHA256 validado OK (fallback manual) para %s", file_info.file_name)
 
+        if has_md5:
+            return VALIDADO_MD5_NEXUS
+        if sha256_hash is not None:
+            return VALIDADO_SHA256
+        return await self._validar_por_md5_search(file_info, actual_md5, path, session)
+
+    def _carpetas_del_fallback(self) -> list[pathlib.Path]:
+        """Dónde se espera el archivo bajado a mano: la carpeta de descargas y, por compatibilidad,
+        ``<padre>/downloads`` (el layout viejo con el staging en ``mods``). La segunda no se crea."""
+        carpetas = [self._staging_dir]
+        legacy = self._staging_dir.parent / "downloads"
+        if os.path.normcase(os.path.abspath(legacy)) != os.path.normcase(os.path.abspath(self._staging_dir)):
+            carpetas.append(legacy)
+        return carpetas
+
+    def _archivo_listo(self, ruta: pathlib.Path, file_info: FileInfo) -> bool:
+        """El navegador terminó con *ruta*: tamaño esperado (si se conoce) y sin el lock de escritura."""
+        try:
+            tamano = ruta.stat().st_size
+            if tamano <= 0 or (file_info.size_bytes > 0 and tamano != file_info.size_bytes):
+                return False
+            # En Windows el navegador tiene el archivo bloqueado mientras baja; abrirlo para agregar lo confirma.
+            with open(ruta, "a"):
+                pass
+        except OSError:
+            return False
+        return True
+
+    async def _estable(self, ruta: pathlib.Path, file_info: FileInfo) -> bool:
+        """Sin tamaño publicado, se exige que el tamaño no cambie durante un segundo."""
+        if file_info.size_bytes > 0:
+            return True
+        try:
+            antes = ruta.stat().st_size
+            await asyncio.sleep(1)
+            return ruta.stat().st_size == antes
+        except OSError:
+            return False
+
     async def _handle_manual_fallback(
         self,
         file_info: FileInfo,
         dest: pathlib.Path,
         progress_cb: ProgressCallback,
-    ) -> pathlib.Path:
-        """Fallback for non-premium accounts: open browser and watch staging_dir."""
+        *,
+        session: aiohttp.ClientSession | None = None,
+    ) -> DescargaEntregada:
+        """Fallback para cuentas sin premium: abre la página del archivo y espera que el operador lo baje.
+
+        Acepta el nombre exacto o la copia numerada del navegador (``Mod (1).zip``), que toma el nombre canónico. Si
+        hay más de una candidata no elige: falla y pide dejar una sola (rig MVP 2026-12-07, P9).
+        """
         import shutil
         import webbrowser
 
-        # Generate official download tab URL
-        url = (
-            f"https://www.nexusmods.com/{self._game_domain}"
-            f"/mods/{file_info.nexus_id}?tab=files&file_id={file_info.file_id}"
-        )
+        url = self.pagina_de_archivo(file_info)
 
         logger.info("Premium required. Opening browser for manual download: %s", url)
         try:
@@ -671,78 +833,72 @@ class NexusDownloader:
         except Exception as exc:
             logger.warning("Could not open browser: %s. Please visit %s manually.", exc, url)
 
-        # Assuming the user drops it directly into MO2 downloads folder if they use MO2,
-        # but here we'll watch the mo2 `downloads` folder as well.
-        # Staging dir is `mods`, its parent is the mo2 root.
-        mo2_downloads_dir = self._staging_dir.parent / "downloads"
-        mo2_downloads_dir.mkdir(parents=True, exist_ok=True)
-
-        logger.info("Waiting for %r to appear in %s ...", file_info.file_name, mo2_downloads_dir)
-
-        # Poll the downloads folder
-        target_in_downloads = safe_join(mo2_downloads_dir, file_info.file_name)
+        carpetas = self._carpetas_del_fallback()
+        logger.info(
+            "Esperando %r (o su copia numerada, p. ej. «(1)») en %s ...",
+            file_info.file_name,
+            ", ".join(str(c) for c in carpetas),
+        )
 
         timeout_seconds = 3600  # Wait up to 1 hour
         poll_interval = 2.0
         elapsed = 0.0
 
         while elapsed < timeout_seconds:
-            # Allow user to just put it directly in staging dir
-            if dest.exists():
-                dest_size = dest.stat().st_size
-                if dest_size > 0:
-                    if file_info.size_bytes > 0 and dest_size != file_info.size_bytes:
-                        pass  # Still downloading
+            # Review #1136: el nombre exacto y las copias se cuentan JUNTOS antes de elegir. Si el exacto es un archivo
+            # viejo y el navegador guardó el nuevo como «(1)», preferir el exacto entregaría el viejo.
+            exacto_listo = self._archivo_listo(dest, file_info)
+            listas = [
+                candidata
+                for carpeta in carpetas
+                for candidata in _candidatas_del_navegador(carpeta, file_info.file_name)
+                if candidata != dest and self._archivo_listo(candidata, file_info)
+            ]
+            if len(listas) + (1 if exacto_listo else 0) > 1:
+                todas = ([dest] if exacto_listo else []) + listas
+                raise DownloadError(
+                    f"Hay más de un archivo que puede ser {file_info.file_name!r}: "
+                    f"{', '.join(str(c) for c in todas)}. Dejá uno solo y volvé a pedir la descarga."
+                )
+            if exacto_listo and await self._estable(dest, file_info):
+                try:
+                    validacion = await self._validate_manual_hash(file_info, dest, session)
+                    logger.info("Descarga manual detectada en la carpeta de descargas: %s", dest)
+                    return DescargaEntregada(dest, validacion)
+                except PermissionError:
+                    pass
+
+            if listas and await self._estable(listas[0], file_info):
+                candidata = listas[0]
+                try:
+                    if candidata.parent == dest.parent:
+                        # Copia numerada en la misma carpeta: se valida donde está y toma el nombre canónico.
+                        validacion = await self._validate_manual_hash(file_info, candidata, session)
+                        await asyncio.to_thread(os.replace, candidata, dest)
                     else:
+                        # Hermano del camino premium: el staging puede ser la carpeta que MO2 vigila, así que
+                        # la copia se valida como .part y recién entonces toma su nombre (_SUFIJO_PARCIAL).
+                        parcial = _ruta_parcial(self._staging_dir, file_info.file_name)
+                        await asyncio.to_thread(shutil.copy2, candidata, parcial)
                         try:
-                            # On Windows, browsers lock the file for writing while downloading.
-                            # If we can open it in append mode, the browser has released the lock.
-                            with open(dest, "a"):
-                                pass
-                            logger.info(
-                                "Manual download detected directly in staging dir: %s",
-                                dest,
-                            )
-                            await self._validate_manual_hash(file_info, dest)
-                            return dest
-                        except (PermissionError, OSError):
-                            pass  # Locked/Downloading
-
-            # Poll the MO2 downloads directory
-            if target_in_downloads.exists():
-                target_size = target_in_downloads.stat().st_size
-                if target_size > 0:
-                    # Heuristic 1: If size known, it must match.
-                    is_size_met = (file_info.size_bytes == 0) or (target_size == file_info.size_bytes)
-
-                    if is_size_met:
-                        try:
-                            # Heuristic 2: Verify the OS-level file lock is released.
-                            with open(target_in_downloads, "a"):
-                                pass
-
-                            # Extra validation for unknown size: wait 1s to ensure size stability
-                            if file_info.size_bytes == 0:
-                                await asyncio.sleep(1)
-                                target_size_new = target_in_downloads.stat().st_size
-                                if target_size_new != target_size:
-                                    raise PermissionError("File size changed, still downloading")
-
-                            # Hermano del camino premium: el staging puede ser la carpeta que MO2 vigila, así que
-                            # la copia se valida como .part y recién entonces toma su nombre (_SUFIJO_PARCIAL).
-                            parcial = _ruta_parcial(self._staging_dir, file_info.file_name)
-                            await asyncio.to_thread(shutil.copy2, target_in_downloads, parcial)
-                            await self._validate_manual_hash(file_info, parcial)
-                            await asyncio.to_thread(os.replace, parcial, dest)
-                            logger.info("Manual download detected and copied: %s", dest)
-                            return dest
-                        except (PermissionError, OSError):
-                            pass
+                            validacion = await self._validate_manual_hash(file_info, parcial, session)
+                        except HashValidationError:
+                            # Review #1136: la validación borró el .part; el original rechazado también se va, como
+                            # en las otras ramas. Si no, cada reintento lo volvía a encontrar y fallaba igual.
+                            await _cleanup(candidata)
+                            raise
+                        await asyncio.to_thread(os.replace, parcial, dest)
+                    logger.info("Descarga manual detectada (%s) y publicada como %s", candidata, dest)
+                    return DescargaEntregada(dest, validacion)
+                except PermissionError:
+                    pass
 
             await asyncio.sleep(poll_interval)
             elapsed += poll_interval
 
-        raise DownloadError(f"Manual download for {file_info.file_name} timed out after 1 hour.")
+        raise DownloadError(
+            f"No apareció {file_info.file_name} en {', '.join(str(c) for c in carpetas)} después de 1 hora."
+        )
 
     async def _get_download_url(
         self,
@@ -786,6 +942,30 @@ class NexusDownloader:
         # Prefer the first link (Nexus orders by preference).
         uri: str = links[0]["URI"]
         return uri
+
+
+def _candidatas_del_navegador(carpeta: pathlib.Path, file_name: str) -> list[pathlib.Path]:
+    """El archivo con su nombre exacto o una copia numerada del navegador (``Mod (1).zip``), dentro de *carpeta*.
+
+    Cada candidata pasa por ``safe_join``: un enlace que sale de la carpeta no se toma.
+    """
+    canonico = pathlib.Path(file_name)
+    try:
+        nombres = sorted(hijo.name for hijo in carpeta.iterdir())
+    except OSError:
+        return []
+    candidatas: list[pathlib.Path] = []
+    for nombre in nombres:
+        if nombre != file_name:
+            ruta = pathlib.Path(nombre)
+            numerada = _COPIA_NUMERADA.match(ruta.stem)
+            if ruta.suffix != canonico.suffix or numerada is None or numerada.group("base") != canonico.stem:
+                continue
+        try:
+            candidatas.append(safe_join(carpeta, nombre))
+        except PathViolationError:
+            logger.warning("Se ignora %s: sale de la carpeta de descargas.", carpeta / nombre)
+    return candidatas
 
 
 def _ruta_parcial(staging_dir: pathlib.Path, file_name: str) -> pathlib.Path:

@@ -56,6 +56,7 @@ from sky_claw.app.gui.icons import (
     _icon_dragon_eye,
 )
 from sky_claw.app.gui.state import get_store
+from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.guia_etapa9 import crear_guia_de_la_tarjeta, html_del_paso
@@ -440,6 +441,8 @@ def render_forge_dashboard(
     _ETAPA9_CALLBACKS["estado"] = _cb(callbacks, "on_etapa9_estado")
     # #997: «Revisar de nuevo» de la guía de la etapa 9 (el checklist lo arma el servicio, en segundo plano).
     _ETAPA9_CALLBACKS["revisar"] = _cb(callbacks, "on_etapa9_revisar")
+    # Rig MVP 2026-12-07 (P12): «Liberar cuarentena» del lock huérfano, con la evidencia del operador.
+    _ETAPA9_CALLBACKS["liberar"] = _cb(callbacks, "on_cuarentena_liberar")
     _BODYSLIDE_CALLBACKS["abrir"] = _cb(callbacks, "on_bodyslide_abrir")
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
@@ -837,11 +840,84 @@ def _etapa9_estado_panel() -> None:
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.14em; color:#c8a86a;\">ETAPA 9 EN CURSO</div>{lineas}</div>"
         )
     borde = "rgba(200,100,80,.45)" if estado.cuarentena is not None else "rgba(200,168,106,.3)"
+    liberar = _ETAPA9_CALLBACKS.get("liberar")
     with ui.element("div").style(
         f"margin-bottom:18px; padding:12px 16px; display:flex; flex-direction:column; gap:10px; border-radius:5px;"
         f"background:linear-gradient(168deg, rgba(30,22,14,.9), rgba(14,10,7,.92)); border:1px solid {borde};"
     ):
         ui.html("".join(bloques)).style(_FRAGMENTO)
+        # P12: sólo la cuarentena del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI.
+        if estado.cuarentena is not None and estado.cuarentena.get("liberable") is True and callable(liberar):
+            boton = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("align-self:flex-start; padding:8px 16px; font-size:11.5px; letter-spacing:.08em;")
+            )
+            with boton:
+                ui.html("Liberar cuarentena")
+            boton.on("click", lambda _=None: _open_liberar_cuarentena_dialog(liberar))
+
+
+def _evidencia_para_liberar(valor: object) -> str | None:
+    """El texto del modal, o ``None`` si está vacío: sin evidencia «Liberar» no llama a nada."""
+    texto = valor.strip() if isinstance(valor, str) else ""
+    return texto or None
+
+
+def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
+    """Confirmación de «Liberar cuarentena» (rig MVP 2026-12-07, P12).
+
+    El operador confirma que no queda otro Sky-Claw abierto y escribe qué verificó; sin ese texto no se llama a nada
+    (el controlador y ``AppContext.liberar_cuarentena_vfs`` vuelven a exigirlo).
+    """
+    card = (
+        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
+        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
+    )
+    with ui.dialog() as dialog, ui.element("div").style(card):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún trabajo, pero pudo haber dejado uno "
+            "corriendo.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Antes de confirmar, revisá en el Administrador de tareas que no haya otro Sky-Claw abierto ni nada "
+            f"que haya lanzado: {QUE_PUDO_QUEDAR_VIVO}</strong></div>"
+        )
+        evidencia = (
+            ui.textarea(
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni TexGen ni DynDOLOD»)"
+            )
+            .props("outlined autogrow dense")
+            .style("width:100%; margin-bottom:16px;")
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Liberar")
+
+            def _confirm(_: Any = None) -> None:
+                texto = _evidencia_para_liberar(evidencia.value)
+                if texto is None:
+                    evidencia.props('error error-message="Escribí qué verificaste para poder liberarla."')
+                    return
+                on_liberar(texto)
+                dialog.close()
+
+            ok.on("click", _confirm)
+    dialog.open()
 
 
 def _usar_asistido() -> None:
@@ -2723,7 +2799,15 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             )
 
 
-_STATUS_COLORS = {"ok": GREEN, "success": GREEN, "registered": GREEN, "failed": RED, "error": RED}
+# "unvalidated": descarga entregada que Nexus no pudo confirmar con md5_search (rig MVP 2026-12-07, P9).
+_STATUS_COLORS = {
+    "ok": GREEN,
+    "success": GREEN,
+    "registered": GREEN,
+    "unvalidated": ACCENT,
+    "failed": RED,
+    "error": RED,
+}
 
 # Etiqueta legible de estado en el registro de la Puerta (D6): el color y el rombo
 # son decoración, la etiqueta es la señal. Cubre los estados del mapa de color;
@@ -2732,6 +2816,7 @@ _STATUS_LABELS: dict[str, str] = {
     "ok": "OK",
     "success": "OK",
     "registered": "REGISTRADO",
+    "unvalidated": "SIN VALIDAR",
     "failed": "FALLÓ",
     "error": "ERROR",
 }
@@ -2750,6 +2835,46 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
     pending = downloads.get("pending") or None
     history: list[dict[str, Any]] = downloads.get("history") or []
     on_respond = _cb(callbacks, "on_hitl_respond")
+
+    # ── Pedir por id (PR-10, rig MVP 2026-12-07, P6b) ──
+    # Misma tool que el agente (`download_mod`): la solicitud cae en la Puerta de abajo y hay que aprobarla.
+    on_pedir = _cb(callbacks, "on_descarga_por_id")
+    if on_pedir is not None:
+        with ui.element("section").style(
+            "display:flex; flex-direction:column; gap:8px; max-width:760px; padding:16px 18px; margin-bottom:22px;"
+            " border-radius:5px; background:rgba(62,39,35,.3); border:1px solid rgba(200,168,106,.25);"
+        ):
+            ui.html(
+                "<span style=\"font-family:'Cinzel',serif; font-weight:700; font-size:12px; letter-spacing:.16em;"
+                ' color:#c9b998;">PEDIR UNA DESCARGA DE NEXUS</span>'
+            )
+            with ui.element("div").style("display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap;"):
+                campo_id = (
+                    ui.input(placeholder="Número o enlace del mod (Skyrim SE)")
+                    .props("dense outlined dark")
+                    .style("flex:2; min-width:240px;")
+                )
+                campo_archivo = (
+                    ui.input(placeholder="Número de archivo (opcional)")
+                    .props("dense outlined dark")
+                    .style("flex:1; min-width:160px;")
+                )
+                pedir = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--gold")
+                    .style("padding:9px 18px; font-size:12px; letter-spacing:.06em;")
+                )
+                with pedir:
+                    ui.html("Pedir descarga")
+                pedir.on(
+                    "click",
+                    lambda _=None: on_pedir(str(campo_id.value or ""), str(campo_archivo.value or "")),
+                )
+            ui.html(
+                "<span style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:13px; color:#8a8068;\">"
+                "Sin número de archivo se baja el archivo principal. Antes de bajar nada vas a tener que aprobarlo acá abajo."
+                "</span>"
+            )
 
     # ── Puerta de aprobación ──
     ui.html(

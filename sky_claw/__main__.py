@@ -883,7 +883,9 @@ async def _run_vfs_quarantine(args: argparse.Namespace) -> EstadoDeCuarentena:
             estado.razon,
             "sí" if estado.dueno_vivo else "no",
         )
-        logger.warning("Para liberarla: %s", como_liberar(pathlib.Path(args.mo2_root).resolve()))
+        logger.warning(
+            "Para liberarla: %s", como_liberar(pathlib.Path(args.mo2_root).resolve(), sin_trabajo=estado.sin_trabajo)
+        )
     else:
         logger.info("Instancia %s sin cuarentena persistida", instance_id)
     _avisar_de_otras_instancias_en_cuarentena(

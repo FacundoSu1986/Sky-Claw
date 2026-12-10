@@ -287,6 +287,8 @@ async def test_un_dispatch_concurrente_no_hereda_el_cliente() -> None:
 #: la aprobación quedaría scoped a su pestaña y su ``finally`` no desalojaría una ajena.
 #: ``run_eleccion_bodyslide`` y ``run_construir_bodyslide`` (BodySlide PR 4b2b) leen y guardan la elección de la vista por el
 #: dispatcher; la corrida sale por ``run_ritual``. Sus tools de lectura y guardado van sin gate, pero se las trata igual.
+#: ``run_descarga_por_id`` (PR-10, P6b) pide una descarga de Nexus: egress de red con aprobación OBLIGATORIA, la más
+#: sensible de la familia junto con ``run_ritual_install``.
 LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
     {
         "run_ritual",
@@ -295,6 +297,7 @@ LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
         "run_diagnostico_parallax",
         "run_eleccion_bodyslide",
         "run_construir_bodyslide",
+        "run_descarga_por_id",
     }
 )
 
@@ -417,6 +420,18 @@ async def _invocar_run_construir_bodyslide(store: ReactiveStore, tab_id: str | N
     )
 
 
+async def _invocar_run_descarga_por_id(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
+    """PR-10 (P6b): el espía corre dentro de ``descargar_mod_por_id``, donde ``download_mod`` pide la aprobación."""
+    from sky_claw.app.gui.controllers.ritual_runner import run_descarga_por_id
+
+    class _Ctx:
+        async def descargar_mod_por_id(self, _nexus_id: int, _file_id: int | None) -> dict:
+            await _ejecutar_espia(espia)  # acá corre el gate HITL de download_mod, inline en esta misma task
+            return {"status": "enqueued", "file_name": "a.7z"}
+
+    await run_descarga_por_id("1234", "", app_context=_Ctx(), store=store, tab_id=tab_id)
+
+
 #: Cómo llevar a cada lanzador hasta su punto de aprobación HITL.
 RECETAS_DE_INVOCACION = {
     "run_ritual": _invocar_run_ritual,
@@ -425,6 +440,7 @@ RECETAS_DE_INVOCACION = {
     "run_diagnostico_parallax": _invocar_run_diagnostico_parallax,
     "run_eleccion_bodyslide": _invocar_run_eleccion_bodyslide,
     "run_construir_bodyslide": _invocar_run_construir_bodyslide,
+    "run_descarga_por_id": _invocar_run_descarga_por_id,
 }
 
 
