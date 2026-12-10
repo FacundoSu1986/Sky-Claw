@@ -1,0 +1,5 @@
+2026-12-08 19:08:58,381 INFO    hold: INICIO caso=cierre label=3 c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 19:09:09,090 INFO    hold: esperando bridge (ABRIR_MO2_AHORA)
+2026-12-08 19:09:10,966 INFO    hold: bridge conectado
+2026-12-08 19:09:11,939 INFO    hold: CORRIDA cierre-3 nonce=ebdc647cf779
+2026-12-08 19:09:56,133 INFO    hold: EVIDENCIA cierre-3 estado=exitoso

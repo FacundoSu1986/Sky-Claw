@@ -1,0 +1,5 @@
+2026-12-08 18:39:20,423 INFO    hold: INICIO caso=e2 label=patcher c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 18:39:23,523 INFO    hold: esperando bridge (ABRIR_MO2_AHORA)
+2026-12-08 18:39:23,652 INFO    hold: bridge conectado
+2026-12-08 18:39:24,622 INFO    hold: CORRIDA e2-patcher nonce=f256ca1a62f4
+2026-12-08 18:40:15,984 INFO    hold: EVIDENCIA e2-patcher estado=cancelado

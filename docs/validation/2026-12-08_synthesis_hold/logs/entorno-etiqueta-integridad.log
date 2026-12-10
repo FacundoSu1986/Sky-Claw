@@ -1,0 +1,25 @@
+== antes 2026-12-08T18:02:12-03:00
+                    Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+                                                   Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+== comando: icacls G:\SkyClaw_R0_Rig_G /setintegritylevel (OI)(CI)M  (autorizado por el operador)
+Par爉etro no v爈ido "C:/Program Files/Git/setintegritylevel"
+rc=87
+== despues
+                    Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+                                                   Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+== reintento desde PowerShell (Git Bash convirti贸 /setintegritylevel en ruta; no se cambi贸 nada) 2026-12-08T18:02:25.2210858-03:00
+archivo procesado: G:\SkyClaw_R0_Rig_G
+Se procesaron correctamente 1 archivos; error al procesar 0 archivos
+rc=0
+== despues
+G:\SkyClaw_R0_Rig_G ::                     Mandatory Label\Medium Mandatory Level:(OI)(CI)(NW)
+G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\plugins ::                                                    Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+G:\SkyClaw_R0_Rig_G\synthesis_20261205\home\.sky_claw :: (sin etiqueta expl铆cita/heredada visible)
+== 2026-12-08T18:03:13.3343488-03:00 la ra铆z qued贸 Medium pero NO propag贸: synthesis_20261205 conserva Low heredado (I) y mo2, mo2\plugins tienen Low EXPL脥CITO. Se aplica Medium solo a esas dos carpetas del rig de Synthesis (mismo cambio autorizado, sin tocar otros rigs).
+icacls G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2 /setintegritylevel (OI)(CI)M -> rc=5 :: Se procesaron correctamente 0 archivos; error al procesar 1 archivos
+icacls G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\plugins /setintegritylevel (OI)(CI)M -> rc=5 :: Se procesaron correctamente 0 archivos; error al procesar 1 archivos
+G:\SkyClaw_R0_Rig_G :: Mandatory Label\Medium Mandatory Level:(OI)(CI)(NW)
+G:\SkyClaw_R0_Rig_G\synthesis_20261205 :: Mandatory Label\Low Mandatory Level:(I)(OI)(CI)(NW)
+G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2 :: Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\plugins :: Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)
+G:\SkyClaw_R0_Rig_G\synthesis_20261205\mo2\plugins\skyclaw_bridge :: 
