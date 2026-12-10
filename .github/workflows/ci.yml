@@ -319,15 +319,16 @@ jobs:
           .\.lock-venv\Scripts\python -m pip install --upgrade pip
           .\.lock-venv\Scripts\python -m pip install --require-hashes -r requirements.lock
       - name: Pip-audit (SCA — strict)
-        # Excepción temporal autorizada por el propietario (2026-12-10; revisar antes del 2026-12-24):
+        # Excepción temporal autorizada por el propietario (2026-12-10; vence 2026-12-24):
         # orjson 3.11.9 (dependencia transitiva de nicegui; 0 usos directos en sky_claw/, GUI local)
         # tiene PYSEC-2026-4403/4405/4406 sin versión parcheada en PyPI (verificado hasta 3.13.0).
-        # Retirar estos --ignore-vuln y actualizar uv.lock/requirements.lock apenas salga fix upstream.
-        run: >-
-          pip-audit --strict --skip-editable -r requirements.lock
-          --ignore-vuln PYSEC-2026-4403
-          --ignore-vuln PYSEC-2026-4405
-          --ignore-vuln PYSEC-2026-4406
+        # Retirar estos --ignore-vuln y actualizar uv.lock/requirements*.lock apenas salga fix upstream.
+        run: |
+          if ((Get-Date).ToUniversalTime() -gt [datetime]'2026-12-24T23:59:59Z') {
+            Write-Error "Excepción temporal de orjson (PYSEC-2026-4403/4405/4406) vencida el 2026-12-24: retirar --ignore-vuln y actualizar orjson"
+            exit 1
+          }
+          pip-audit --strict --skip-editable -r requirements.lock --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       # ADR 0014 (decisión 3): el extra opcional native-parallax lleva numpy y Pillow, que
       # requirements.lock NO fija (el runtime base no cambia). Su lock propio se instala con hashes y se
       # audita aparte; tests/test_native_parallax_producto_invariant.py exige que estos dos pasos existan.
@@ -337,7 +338,8 @@ jobs:
           .\.lock-venv-np\Scripts\python -m pip install --upgrade pip
           .\.lock-venv-np\Scripts\python -m pip install --require-hashes -r requirements-native-parallax.lock
       - name: Pip-audit native-parallax extra (SCA — strict)
-        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock
+        # Misma excepción temporal de orjson 3.11.9 (vence 2026-12-24, verificada arriba).
+        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       # PR-LIC-03B (B09): el toolchain de build se fija con hashes y se audita en CI igual que runtime.
       - name: Verify build toolchain lockfile install (hash enforced)
         run: |
