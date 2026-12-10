@@ -1,0 +1,6216 @@
+{
+ "desde": 1796765431.703,
+ "observador_pid": 20432,
+ "matar": null,
+ "al_ver": "patcher",
+ "muestras": [
+  {
+   "ts": 1796765434.854,
+   "job": {
+    "pids": [
+     18924,
+     22632
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ]
+   ]
+  },
+  {
+   "ts": 1796765434.957,
+   "job": {
+    "pids": [
+     18924,
+     22632
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.06,
+   "job": {
+    "pids": [
+     18924,
+     22632
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.161,
+   "job": {
+    "pids": [
+     18924,
+     22632,
+     29176
+    ],
+    "asignados": 3,
+    "total_processes": 3,
+    "active_processes": 3,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     29176,
+     1796765435.0736246
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.265,
+   "job": {
+    "pids": [
+     18924,
+     22632,
+     29176
+    ],
+    "asignados": 3,
+    "total_processes": 3,
+    "active_processes": 3,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     29176,
+     1796765435.0736246
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.365,
+   "job": {
+    "pids": [
+     18924,
+     22632
+    ],
+    "asignados": 2,
+    "total_processes": 3,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.467,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.567,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.671,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.775,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22296,
+     22632,
+     25020,
+     29508
+    ],
+    "asignados": 6,
+    "total_processes": 7,
+    "active_processes": 6,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     29508,
+     1796765435.7382336
+    ],
+    [
+     22296,
+     1796765435.74249
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.878,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22296,
+     22632,
+     25020,
+     29508
+    ],
+    "asignados": 6,
+    "total_processes": 7,
+    "active_processes": 6,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     29508,
+     1796765435.7382336
+    ],
+    [
+     22296,
+     1796765435.74249
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765435.984,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.089,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.19,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.292,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.397,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.498,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.6,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.701,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.801,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765436.902,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.005,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.108,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.209,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.31,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.413,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.519,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.623,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.727,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.83,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765437.931,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.035,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 7,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.141,
+   "job": {
+    "pids": [
+     3040,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 6,
+    "total_processes": 9,
+    "active_processes": 6,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.242,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.342,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.446,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.549,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.652,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.755,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.861,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765438.966,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.066,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.167,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.271,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.373,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.473,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.574,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.678,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.781,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.883,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765439.985,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.086,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.187,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.287,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.388,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.492,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.594,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.697,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.801,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765440.903,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.007,
+   "job": {
+    "pids": [
+     3040,
+     14704,
+     14764,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 10,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     3040,
+     1796765438.0783372
+    ],
+    [
+     14764,
+     1796765438.088595
+    ],
+    [
+     14704,
+     1796765438.211814
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.11,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 6,
+    "total_processes": 12,
+    "active_processes": 6,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.211,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.313,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.413,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.516,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.619,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.719,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.827,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765441.931,
+   "job": {
+    "pids": [
+     10808,
+     15052,
+     18924,
+     22164,
+     22632,
+     23712,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 13,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     15052,
+     1796765441.0602686
+    ],
+    [
+     23712,
+     1796765441.2016132
+    ],
+    [
+     10808,
+     1796765441.0692844
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.032,
+   "job": {
+    "pids": [
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 6,
+    "total_processes": 15,
+    "active_processes": 6,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.134,
+   "job": {
+    "pids": [
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 6,
+    "total_processes": 15,
+    "active_processes": 6,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.237,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.339,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.44,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.542,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.644,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.744,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.848,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765442.952,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.056,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.159,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.264,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.371,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.477,
+   "job": {
+    "pids": [
+     1600,
+     14308,
+     18924,
+     21916,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 7,
+    "total_processes": 16,
+    "active_processes": 7,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ],
+    [
+     14308,
+     1796765441.9675753
+    ],
+    [
+     21916,
+     1796765441.9766853
+    ],
+    [
+     1600,
+     1796765442.1349432
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.581,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 16,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.685,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 16,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.785,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 16,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.888,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632,
+     25020
+    ],
+    "asignados": 4,
+    "total_processes": 16,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ],
+    [
+     22164,
+     1796765435.3889823
+    ],
+    [
+     25020,
+     1796765435.3927107
+    ]
+   ]
+  },
+  {
+   "ts": 1796765443.991,
+   "job": {
+    "pids": [
+     18924,
+     22164,
+     22632
+    ],
+    "asignados": 3,
+    "total_processes": 16,
+    "active_processes": 3,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ],
+    [
+     18924,
+     1796765434.5576117
+    ]
+   ]
+  },
+  {
+   "ts": 1796765444.092,
+   "job": {
+    "pids": [
+     22632
+    ],
+    "asignados": 1,
+    "total_processes": 16,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ]
+   ]
+  },
+  {
+   "ts": 1796765444.193,
+   "job": {
+    "pids": [
+     22632
+    ],
+    "asignados": 1,
+    "total_processes": 16,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ]
+   ]
+  },
+  {
+   "ts": 1796765444.297,
+   "job": {
+    "pids": [
+     22632
+    ],
+    "asignados": 1,
+    "total_processes": 16,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ]
+   ]
+  },
+  {
+   "ts": 1796765444.4,
+   "job": {
+    "pids": [
+     22632
+    ],
+    "asignados": 1,
+    "total_processes": 16,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     22632,
+     1796765432.949921
+    ]
+   ]
+  }
+ ],
+ "invalidas": [],
+ "vistos": {
+  "22632@1796765432.949921": {
+   "pid": 22632,
+   "ppid": 31396,
+   "nombre": "SkyClawApp_hold_44aeb434.exe",
+   "ct": 1796765432.949921,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "--vfs-worker",
+    "--manifest",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\183c648d-c126-4f3f-9bbe-2767afaf4f20.json",
+    "--descriptor",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+    "--job-object",
+    "Local\\SkyClawVfs-766272839e6c82b5faaf14b5a1deaf06",
+    "--job-id",
+    "183c648d-c126-4f3f-9bbe-2767afaf4f20"
+   ],
+   "visto_ts": 1796765434.854
+  },
+  "18924@1796765434.5576117": {
+   "pid": 18924,
+   "ppid": 22632,
+   "nombre": "SkyClawApp_hold_44aeb434.exe",
+   "ct": 1796765434.5576117,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "--vfs-worker",
+    "--manifest",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\183c648d-c126-4f3f-9bbe-2767afaf4f20.json",
+    "--descriptor",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+    "--job-object",
+    "Local\\SkyClawVfs-766272839e6c82b5faaf14b5a1deaf06",
+    "--job-id",
+    "183c648d-c126-4f3f-9bbe-2767afaf4f20"
+   ],
+   "visto_ts": 1796765434.854
+  },
+  "29176@1796765435.0736246": {
+   "pid": 29176,
+   "ppid": 18924,
+   "nombre": "SkyClawApp_hold_44aeb434.exe",
+   "ct": 1796765435.0736246,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "--vfs-probe-child",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data\\canary.txt",
+    "d080ff4dfb3023b438593b097759b9ed14a28c78c4ac8d1b9e678d3d30da8279"
+   ],
+   "visto_ts": 1796765435.161
+  },
+  "22164@1796765435.3889823": {
+   "pid": 22164,
+   "ppid": 18924,
+   "nombre": "Synthesis.Bethesda.CLI.exe",
+   "ct": 1796765435.3889823,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+    "run-pipeline",
+    "--OutputDirectory",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output",
+    "--PipelineSettingsPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-nzfs1qd5.json",
+    "--ProfileIdentifier",
+    "SynthesisRig",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-plugins-dg7mxanl.txt",
+    "--BlockBuildingWithinMo2",
+    "--Shortcircuit"
+   ],
+   "visto_ts": 1796765435.467
+  },
+  "25020@1796765435.3927107": {
+   "pid": 25020,
+   "ppid": 22164,
+   "nombre": "conhost.exe",
+   "ct": 1796765435.3927107,
+   "cmdline": [
+    "\\??\\C:\\WINDOWS\\system32\\conhost.exe",
+    "0x4"
+   ],
+   "visto_ts": 1796765435.467
+  },
+  "29508@1796765435.7382336": {
+   "pid": 29508,
+   "ppid": 22164,
+   "nombre": "dotnet.exe",
+   "ct": 1796765435.7382336,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+    "--info"
+   ],
+   "visto_ts": 1796765435.775
+  },
+  "22296@1796765435.74249": {
+   "pid": 22296,
+   "ppid": 29508,
+   "nombre": "conhost.exe",
+   "ct": 1796765435.74249,
+   "cmdline": [
+    "\\??\\C:\\WINDOWS\\system32\\conhost.exe",
+    "0x4"
+   ],
+   "visto_ts": 1796765435.775
+  },
+  "3040@1796765438.0783372": {
+   "pid": 3040,
+   "ppid": 22164,
+   "nombre": "SkyClawSynthesisShim.exe",
+   "ct": 1796765438.0783372,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wrica8jd\\shims\\00-tofu-commit\\SkyClawSynthesisShim.exe",
+    "run-patcher",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--ExtraDataFolder",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\TofuPatcher",
+    "--FormIDRangeMode",
+    "Auto",
+    "--GameRelease",
+    "SkyrimSE",
+    "--ModKey",
+    "Synthesis.esp",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+    "--LoadOrderIncludesCreationClub",
+    "--OutputPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+    "--PatcherName",
+    "TofuPatcher",
+    "--SourcePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Seed Mod\\Synthesis.esp",
+    "--SplitIfMaxMastersExceeded"
+   ],
+   "visto_ts": 1796765438.141
+  },
+  "14764@1796765438.088595": {
+   "pid": 14764,
+   "ppid": 3040,
+   "nombre": "conhost.exe",
+   "ct": 1796765438.088595,
+   "cmdline": [
+    "\\??\\C:\\WINDOWS\\system32\\conhost.exe",
+    "0x4"
+   ],
+   "visto_ts": 1796765438.141
+  },
+  "14704@1796765438.211814": {
+   "pid": 14704,
+   "ppid": 3040,
+   "nombre": "TofuPatcher.exe",
+   "ct": 1796765438.211814,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\35b8cc74c21a78a5bc10202911473b1c\\salida\\TofuPatcher.exe",
+    "run-patcher",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--ExtraDataFolder",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\TofuPatcher",
+    "--FormIDRangeMode",
+    "Auto",
+    "--GameRelease",
+    "SkyrimSE",
+    "--ModKey",
+    "Synthesis.esp",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+    "--LoadOrderIncludesCreationClub",
+    "--OutputPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+    "--PatcherName",
+    "TofuPatcher",
+    "--SourcePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Seed Mod\\Synthesis.esp",
+    "--SplitIfMaxMastersExceeded"
+   ],
+   "visto_ts": 1796765438.242
+  },
+  "15052@1796765441.0602686": {
+   "pid": 15052,
+   "ppid": 22164,
+   "nombre": "SkyClawSynthesisShim.exe",
+   "ct": 1796765441.0602686,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wrica8jd\\shims\\01-wdd-tag\\SkyClawSynthesisShim.exe",
+    "run-patcher",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--ExtraDataFolder",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\WaterDoesDamage",
+    "--FormIDRangeMode",
+    "Auto",
+    "--GameRelease",
+    "SkyrimSE",
+    "--ModKey",
+    "Synthesis.esp",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+    "--LoadOrderIncludesCreationClub",
+    "--OutputPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+    "--PatcherName",
+    "WaterDoesDamage",
+    "--SourcePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+    "--SplitIfMaxMastersExceeded"
+   ],
+   "visto_ts": 1796765441.11
+  },
+  "10808@1796765441.0692844": {
+   "pid": 10808,
+   "ppid": 15052,
+   "nombre": "conhost.exe",
+   "ct": 1796765441.0692844,
+   "cmdline": [
+    "\\??\\C:\\WINDOWS\\system32\\conhost.exe",
+    "0x4"
+   ],
+   "visto_ts": 1796765441.11
+  },
+  "23712@1796765441.2016132": {
+   "pid": 23712,
+   "ppid": 15052,
+   "nombre": "WaterDoesDamagePatcher.exe",
+   "ct": 1796765441.2016132,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\ea7c1fcbd6871e3b9815c585c9f1e330\\salida\\WaterDoesDamagePatcher.exe",
+    "run-patcher",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--ExtraDataFolder",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\WaterDoesDamage",
+    "--FormIDRangeMode",
+    "Auto",
+    "--GameRelease",
+    "SkyrimSE",
+    "--ModKey",
+    "Synthesis.esp",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+    "--LoadOrderIncludesCreationClub",
+    "--OutputPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+    "--PatcherName",
+    "WaterDoesDamage",
+    "--SourcePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - TofuPatcher\\Synthesis.esp",
+    "--SplitIfMaxMastersExceeded"
+   ],
+   "visto_ts": 1796765441.211
+  },
+  "14308@1796765441.9675753": {
+   "pid": 14308,
+   "ppid": 22164,
+   "nombre": "SkyClawSynthesisShim.exe",
+   "ct": 1796765441.9675753,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-shims-wrica8jd\\shims\\02-minimal-cli\\SkyClawSynthesisShim.exe",
+    "run-patcher",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--ExtraDataFolder",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\MinimalPatcher",
+    "--FormIDRangeMode",
+    "Auto",
+    "--GameRelease",
+    "SkyrimSE",
+    "--ModKey",
+    "Synthesis.esp",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+    "--LoadOrderIncludesCreationClub",
+    "--OutputPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - MinimalPatcher\\Synthesis.esp",
+    "--PatcherName",
+    "MinimalPatcher",
+    "--SourcePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+    "--SplitIfMaxMastersExceeded"
+   ],
+   "visto_ts": 1796765442.032
+  },
+  "21916@1796765441.9766853": {
+   "pid": 21916,
+   "ppid": 14308,
+   "nombre": "conhost.exe",
+   "ct": 1796765441.9766853,
+   "cmdline": [
+    "\\??\\C:\\WINDOWS\\system32\\conhost.exe",
+    "0x4"
+   ],
+   "visto_ts": 1796765442.032
+  },
+  "1600@1796765442.1349432": {
+   "pid": 1600,
+   "ppid": 14308,
+   "nombre": "dotnet.exe",
+   "ct": 1796765442.1349432,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe",
+    "exec",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\work\\minimal\\MinimalPatcher\\bin\\Release\\net9.0\\MinimalPatcher.dll",
+    "run-patcher",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--ExtraDataFolder",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\Data\\SynthesisRig\\MinimalPatcher",
+    "--FormIDRangeMode",
+    "Auto",
+    "--GameRelease",
+    "SkyrimSE",
+    "--ModKey",
+    "Synthesis.esp",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\Plugins.txt",
+    "--LoadOrderIncludesCreationClub",
+    "--OutputPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - MinimalPatcher\\Synthesis.esp",
+    "--PatcherName",
+    "MinimalPatcher",
+    "--SourcePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-tmp-b5gd1ujj\\Synthesis\\rig-synthesis\\Workspace\\Synthesis\\1 - WaterDoesDamage\\Synthesis.esp",
+    "--SplitIfMaxMastersExceeded"
+   ],
+   "visto_ts": 1796765442.134
+  }
+ },
+ "corte": null,
+ "raiz": {
+  "pid": 22632,
+  "ct": 1796765432.949921,
+  "nombre": "SkyClawApp_hold_44aeb434.exe",
+  "job_object": "Local\\SkyClawVfs-766272839e6c82b5faaf14b5a1deaf06",
+  "job_id": "183c648d-c126-4f3f-9bbe-2767afaf4f20"
+ },
+ "fin_job": 1796765444.5066154,
+ "sobrevivientes": [
+  {
+   "etiqueta": "+0s",
+   "ts": 1796765444.507,
+   "vivos": []
+  },
+  {
+   "etiqueta": "+2s",
+   "ts": 1796765446.54,
+   "vivos": []
+  },
+  {
+   "etiqueta": "+10s",
+   "ts": 1796765454.544,
+   "vivos": []
+  },
+  {
+   "etiqueta": "+30s",
+   "ts": 1796765474.516,
+   "vivos": []
+  }
+ ],
+ "tabla_final": [
+  {
+   "pid": 0,
+   "ppid": 0,
+   "nombre": "System Idle Process",
+   "ct": 0.0
+  },
+  {
+   "pid": 4,
+   "ppid": 0,
+   "nombre": "System",
+   "ct": 0.0
+  },
+  {
+   "pid": 88,
+   "ppid": 4,
+   "nombre": "",
+   "ct": 1796724705.5810814
+  },
+  {
+   "pid": 156,
+   "ppid": 4,
+   "nombre": "Registry",
+   "ct": 1796724705.632481
+  },
+  {
+   "pid": 292,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796765074.138498
+  },
+  {
+   "pid": 636,
+   "ppid": 4,
+   "nombre": "smss.exe",
+   "ct": 1796724707.8913674
+  },
+  {
+   "pid": 648,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.36099
+  },
+  {
+   "pid": 700,
+   "ppid": 1012,
+   "nombre": "LsaIso.exe",
+   "ct": 1796724712.4498277
+  },
+  {
+   "pid": 844,
+   "ppid": 1012,
+   "nombre": "services.exe",
+   "ct": 1796724712.4216456
+  },
+  {
+   "pid": 884,
+   "ppid": 1012,
+   "nombre": "lsass.exe",
+   "ct": 1796724712.4510627
+  },
+  {
+   "pid": 912,
+   "ppid": 880,
+   "nombre": "csrss.exe",
+   "ct": 1796724711.1603675
+  },
+  {
+   "pid": 1012,
+   "ppid": 880,
+   "nombre": "wininit.exe",
+   "ct": 1796724712.344264
+  },
+  {
+   "pid": 1020,
+   "ppid": 1004,
+   "nombre": "csrss.exe",
+   "ct": 1796724712.3446622
+  },
+  {
+   "pid": 1048,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.586122
+  },
+  {
+   "pid": 1088,
+   "ppid": 1004,
+   "nombre": "winlogon.exe",
+   "ct": 1796724712.4766307
+  },
+  {
+   "pid": 1096,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.169855
+  },
+  {
+   "pid": 1192,
+   "ppid": 34756,
+   "nombre": "sleep.exe",
+   "ct": 1796765473.9170141
+  },
+  {
+   "pid": 1228,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724712.7260444
+  },
+  {
+   "pid": 1256,
+   "ppid": 1012,
+   "nombre": "fontdrvhost.exe",
+   "ct": 1796724712.7417634
+  },
+  {
+   "pid": 1260,
+   "ppid": 1088,
+   "nombre": "fontdrvhost.exe",
+   "ct": 1796724712.7417648
+  },
+  {
+   "pid": 1352,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.315833
+  },
+  {
+   "pid": 1404,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.3352647
+  },
+  {
+   "pid": 1480,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.4611137
+  },
+  {
+   "pid": 1508,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.46708
+  },
+  {
+   "pid": 1544,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.478936
+  },
+  {
+   "pid": 1552,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.4790978
+  },
+  {
+   "pid": 1612,
+   "ppid": 1088,
+   "nombre": "dwm.exe",
+   "ct": 1796724713.4841363
+  },
+  {
+   "pid": 1668,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.4167364
+  },
+  {
+   "pid": 1684,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.499545
+  },
+  {
+   "pid": 1772,
+   "ppid": 1864,
+   "nombre": "taskhostw.exe",
+   "ct": 1796724903.302448
+  },
+  {
+   "pid": 1788,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.517269
+  },
+  {
+   "pid": 1804,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.4273827
+  },
+  {
+   "pid": 1864,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5398097
+  },
+  {
+   "pid": 1900,
+   "ppid": 844,
+   "nombre": "WUDFHost.exe",
+   "ct": 1796724713.5534167
+  },
+  {
+   "pid": 1924,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5569475
+  },
+  {
+   "pid": 1960,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5638008
+  },
+  {
+   "pid": 2028,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5768874
+  },
+  {
+   "pid": 2036,
+   "ppid": 844,
+   "nombre": "NVDisplay.Container.exe",
+   "ct": 1796724713.5791516
+  },
+  {
+   "pid": 2052,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.3639681
+  },
+  {
+   "pid": 2104,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6129036
+  },
+  {
+   "pid": 2160,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.633986
+  },
+  {
+   "pid": 2228,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6418104
+  },
+  {
+   "pid": 2236,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6423154
+  },
+  {
+   "pid": 2260,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724843.113559
+  },
+  {
+   "pid": 2320,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6595263
+  },
+  {
+   "pid": 2380,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6664236
+  },
+  {
+   "pid": 2404,
+   "ppid": 23920,
+   "nombre": "mcp-for-blender.exe",
+   "ct": 1796762380.1945465
+  },
+  {
+   "pid": 2412,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.676829
+  },
+  {
+   "pid": 2420,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6777155
+  },
+  {
+   "pid": 2460,
+   "ppid": 4656,
+   "nombre": "MicrosoftSecurityApp.exe",
+   "ct": 1796724918.6083093
+  },
+  {
+   "pid": 2512,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.7647727
+  },
+  {
+   "pid": 2576,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7367532
+  },
+  {
+   "pid": 2596,
+   "ppid": 4100,
+   "nombre": "GameInputRedistService.exe",
+   "ct": 1796724903.2078493
+  },
+  {
+   "pid": 2628,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724918.6819236
+  },
+  {
+   "pid": 2640,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7639308
+  },
+  {
+   "pid": 2660,
+   "ppid": 2036,
+   "nombre": "NVDisplay.Container.exe",
+   "ct": 1796724714.1064744
+  },
+  {
+   "pid": 2664,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7755451
+  },
+  {
+   "pid": 2676,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.2843013
+  },
+  {
+   "pid": 2680,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.5679271
+  },
+  {
+   "pid": 2720,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.0299037
+  },
+  {
+   "pid": 2728,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7932556
+  },
+  {
+   "pid": 2860,
+   "ppid": 4656,
+   "nombre": "SecurityHealthSystray.exe",
+   "ct": 1796724917.2522533
+  },
+  {
+   "pid": 2872,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.8886716
+  },
+  {
+   "pid": 2880,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796750903.382094
+  },
+  {
+   "pid": 2928,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.9384253
+  },
+  {
+   "pid": 2992,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.041186
+  },
+  {
+   "pid": 3004,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724844.618758
+  },
+  {
+   "pid": 3008,
+   "ppid": 2052,
+   "nombre": "ctfmon.exe",
+   "ct": 1796724903.3959873
+  },
+  {
+   "pid": 3184,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.405646
+  },
+  {
+   "pid": 3264,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.509936
+  },
+  {
+   "pid": 3340,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.5248287
+  },
+  {
+   "pid": 3344,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.5248296
+  },
+  {
+   "pid": 3356,
+   "ppid": 3740,
+   "nombre": "nvsphelper64.exe",
+   "ct": 1796724904.3123958
+  },
+  {
+   "pid": 3432,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724904.0925944
+  },
+  {
+   "pid": 3516,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.574552
+  },
+  {
+   "pid": 3612,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.695786
+  },
+  {
+   "pid": 3668,
+   "ppid": 1864,
+   "nombre": "Core Temp.exe",
+   "ct": 1796724903.3311489
+  },
+  {
+   "pid": 3700,
+   "ppid": 3516,
+   "nombre": "wlanext.exe",
+   "ct": 1796724714.727156
+  },
+  {
+   "pid": 3708,
+   "ppid": 844,
+   "nombre": "spoolsv.exe",
+   "ct": 1796724714.7282596
+  },
+  {
+   "pid": 3728,
+   "ppid": 3700,
+   "nombre": "conhost.exe",
+   "ct": 1796724714.7341013
+  },
+  {
+   "pid": 3740,
+   "ppid": 844,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724714.8008847
+  },
+  {
+   "pid": 3808,
+   "ppid": 3740,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724903.247022
+  },
+  {
+   "pid": 3828,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7685485
+  },
+  {
+   "pid": 3936,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725119.2353969
+  },
+  {
+   "pid": 3948,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.3225358
+  },
+  {
+   "pid": 3988,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.796114
+  },
+  {
+   "pid": 3992,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7961142
+  },
+  {
+   "pid": 4012,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.796491
+  },
+  {
+   "pid": 4028,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7972975
+  },
+  {
+   "pid": 4036,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7979476
+  },
+  {
+   "pid": 4044,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7981791
+  },
+  {
+   "pid": 4052,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7982044
+  },
+  {
+   "pid": 4060,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7982464
+  },
+  {
+   "pid": 4072,
+   "ppid": 21748,
+   "nombre": "tail.exe",
+   "ct": 1796765028.8939924
+  },
+  {
+   "pid": 4100,
+   "ppid": 844,
+   "nombre": "GameInputRedistService.exe",
+   "ct": 1796724714.8017223
+  },
+  {
+   "pid": 4112,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725125.4468267
+  },
+  {
+   "pid": 4128,
+   "ppid": 844,
+   "nombre": "wslservice.exe",
+   "ct": 1796724714.8035598
+  },
+  {
+   "pid": 4180,
+   "ppid": 5676,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724904.3184571
+  },
+  {
+   "pid": 4188,
+   "ppid": 844,
+   "nombre": "MsMpEng.exe",
+   "ct": 1796724714.806364
+  },
+  {
+   "pid": 4200,
+   "ppid": 844,
+   "nombre": "MpDefenderCoreService.exe",
+   "ct": 1796724714.8085916
+  },
+  {
+   "pid": 4208,
+   "ppid": 844,
+   "nombre": "OfficeClickToRun.exe",
+   "ct": 1796724714.8100939
+  },
+  {
+   "pid": 4316,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726478.375026
+  },
+  {
+   "pid": 4340,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.8395562
+  },
+  {
+   "pid": 4356,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.84227
+  },
+  {
+   "pid": 4368,
+   "ppid": 18876,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726477.0908644
+  },
+  {
+   "pid": 4472,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.8752675
+  },
+  {
+   "pid": 4496,
+   "ppid": 3988,
+   "nombre": "dasHost.exe",
+   "ct": 1796724714.8857267
+  },
+  {
+   "pid": 4520,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.9003181
+  },
+  {
+   "pid": 4584,
+   "ppid": 15344,
+   "nombre": "python.exe",
+   "ct": 1796725134.2707791
+  },
+  {
+   "pid": 4656,
+   "ppid": 2492,
+   "nombre": "explorer.exe",
+   "ct": 1796724903.6496153
+  },
+  {
+   "pid": 4944,
+   "ppid": 1048,
+   "nombre": "sihost.exe",
+   "ct": 1796724903.2508686
+  },
+  {
+   "pid": 5364,
+   "ppid": 3740,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724718.1837099
+  },
+  {
+   "pid": 5572,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796725123.037782
+  },
+  {
+   "pid": 5576,
+   "ppid": 4112,
+   "nombre": "powershell.exe",
+   "ct": 1796762733.1811423
+  },
+  {
+   "pid": 5628,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724715.4254167
+  },
+  {
+   "pid": 5660,
+   "ppid": 4188,
+   "nombre": "DefenderSessionHelper.exe",
+   "ct": 1796724903.2237704
+  },
+  {
+   "pid": 5676,
+   "ppid": 3740,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724903.2294817
+  },
+  {
+   "pid": 5780,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796725120.082924
+  },
+  {
+   "pid": 5844,
+   "ppid": 4656,
+   "nombre": "claude.exe",
+   "ct": 1796725118.3651755
+  },
+  {
+   "pid": 5852,
+   "ppid": 4200,
+   "nombre": "DefenderAiPlatformHost.exe",
+   "ct": 1796724715.5184796
+  },
+  {
+   "pid": 5916,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796724716.3569767
+  },
+  {
+   "pid": 6004,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725246.19187
+  },
+  {
+   "pid": 6260,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725121.603613
+  },
+  {
+   "pid": 6468,
+   "ppid": 844,
+   "nombre": "NisSrv.exe",
+   "ct": 1796724718.9099195
+  },
+  {
+   "pid": 6620,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726477.557852
+  },
+  {
+   "pid": 6668,
+   "ppid": 844,
+   "nombre": "cowork-svc.exe",
+   "ct": 1796724722.9461713
+  },
+  {
+   "pid": 6748,
+   "ppid": 844,
+   "nombre": "SearchIndexer.exe",
+   "ct": 1796724722.9839573
+  },
+  {
+   "pid": 6844,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724723.0397587
+  },
+  {
+   "pid": 6932,
+   "ppid": 844,
+   "nombre": "vmcompute.exe",
+   "ct": 1796724723.145034
+  },
+  {
+   "pid": 7080,
+   "ppid": 3992,
+   "nombre": "AggregatorHost.exe",
+   "ct": 1796724724.165001
+  },
+  {
+   "pid": 7156,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.2740831
+  },
+  {
+   "pid": 7448,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724904.4493303
+  },
+  {
+   "pid": 7556,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725120.383052
+  },
+  {
+   "pid": 7692,
+   "ppid": 1228,
+   "nombre": "StartMenuExperienceHost.exe",
+   "ct": 1796724905.1058085
+  },
+  {
+   "pid": 7736,
+   "ppid": 29140,
+   "nombre": "conhost.exe",
+   "ct": 1796764858.454079
+  },
+  {
+   "pid": 8280,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725124.5906048
+  },
+  {
+   "pid": 8296,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726478.624291
+  },
+  {
+   "pid": 8412,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.7670636
+  },
+  {
+   "pid": 8416,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.2456546
+  },
+  {
+   "pid": 8484,
+   "ppid": 4584,
+   "nombre": "python.exe",
+   "ct": 1796725134.2809532
+  },
+  {
+   "pid": 8528,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.2706587
+  },
+  {
+   "pid": 8688,
+   "ppid": 1228,
+   "nombre": "SearchApp.exe",
+   "ct": 1796724905.6977654
+  },
+  {
+   "pid": 8784,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724905.3840978
+  },
+  {
+   "pid": 8820,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724905.40308
+  },
+  {
+   "pid": 8932,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724905.4529698
+  },
+  {
+   "pid": 8980,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724905.644689
+  },
+  {
+   "pid": 8984,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.4638007
+  },
+  {
+   "pid": 9024,
+   "ppid": 1228,
+   "nombre": "TextInputHost.exe",
+   "ct": 1796724914.863722
+  },
+  {
+   "pid": 9268,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796765352.6042013
+  },
+  {
+   "pid": 9532,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725287.4448125
+  },
+  {
+   "pid": 9724,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.9613347
+  },
+  {
+   "pid": 9888,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.96714
+  },
+  {
+   "pid": 9908,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.9239144
+  },
+  {
+   "pid": 9948,
+   "ppid": 1228,
+   "nombre": "UserOOBEBroker.exe",
+   "ct": 1796724906.041963
+  },
+  {
+   "pid": 10408,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724906.5770743
+  },
+  {
+   "pid": 10504,
+   "ppid": 13456,
+   "nombre": "powershell.exe",
+   "ct": 1796765060.0691905
+  },
+  {
+   "pid": 10628,
+   "ppid": 1228,
+   "nombre": "ShellExperienceHost.exe",
+   "ct": 1796724906.727501
+  },
+  {
+   "pid": 10676,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796725024.8650475
+  },
+  {
+   "pid": 10688,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726486.4845405
+  },
+  {
+   "pid": 10708,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796725023.2929976
+  },
+  {
+   "pid": 10804,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796742400.5312977
+  },
+  {
+   "pid": 10820,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796762106.3517413
+  },
+  {
+   "pid": 11048,
+   "ppid": 14940,
+   "nombre": "conhost.exe",
+   "ct": 1796725133.9822052
+  },
+  {
+   "pid": 11200,
+   "ppid": 1228,
+   "nombre": "LockApp.exe",
+   "ct": 1796724907.005026
+  },
+  {
+   "pid": 11436,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724907.4862263
+  },
+  {
+   "pid": 11480,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724965.1346476
+  },
+  {
+   "pid": 11604,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724907.5930955
+  },
+  {
+   "pid": 12048,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796764794.747991
+  },
+  {
+   "pid": 12064,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725287.4509737
+  },
+  {
+   "pid": 12084,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725119.5931704
+  },
+  {
+   "pid": 12860,
+   "ppid": 12704,
+   "nombre": "git.exe",
+   "ct": 1796764940.8117468
+  },
+  {
+   "pid": 13132,
+   "ppid": 844,
+   "nombre": "SecurityHealthService.exe",
+   "ct": 1796724917.2799764
+  },
+  {
+   "pid": 13480,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796727505.1921606
+  },
+  {
+   "pid": 13580,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726479.0474265
+  },
+  {
+   "pid": 13644,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796726555.5594056
+  },
+  {
+   "pid": 13680,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796765420.4736116
+  },
+  {
+   "pid": 13740,
+   "ppid": 13816,
+   "nombre": "vmware-tray.exe",
+   "ct": 1796724922.8907428
+  },
+  {
+   "pid": 14044,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724921.352014
+  },
+  {
+   "pid": 14156,
+   "ppid": 29604,
+   "nombre": "bash.exe",
+   "ct": 1796765005.6660764
+  },
+  {
+   "pid": 14236,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796726707.080165
+  },
+  {
+   "pid": 14276,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.7635636
+  },
+  {
+   "pid": 14288,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725119.5690825
+  },
+  {
+   "pid": 14812,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796758414.198881
+  },
+  {
+   "pid": 14900,
+   "ppid": 32392,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756549.377391
+  },
+  {
+   "pid": 14940,
+   "ppid": 5844,
+   "nombre": "uv.exe",
+   "ct": 1796725133.921744
+  },
+  {
+   "pid": 15132,
+   "ppid": 1228,
+   "nombre": "CompPkgSrv.exe",
+   "ct": 1796725245.984653
+  },
+  {
+   "pid": 15164,
+   "ppid": 20432,
+   "nombre": "conhost.exe",
+   "ct": 1796765431.7135422
+  },
+  {
+   "pid": 15224,
+   "ppid": 3476,
+   "nombre": "git.exe",
+   "ct": 1796725145.0405264
+  },
+  {
+   "pid": 15248,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.905439
+  },
+  {
+   "pid": 15344,
+   "ppid": 14940,
+   "nombre": "blender-mcp.exe",
+   "ct": 1796725134.2461987
+  },
+  {
+   "pid": 15352,
+   "ppid": 21216,
+   "nombre": "uvx.exe",
+   "ct": 1796762380.1395636
+  },
+  {
+   "pid": 15440,
+   "ppid": 844,
+   "nombre": "SteamService.exe",
+   "ct": 1796726477.3153188
+  },
+  {
+   "pid": 15468,
+   "ppid": 22144,
+   "nombre": "conhost.exe",
+   "ct": 1796744359.1417603
+  },
+  {
+   "pid": 15560,
+   "ppid": 14156,
+   "nombre": "conhost.exe",
+   "ct": 1796765005.6700044
+  },
+  {
+   "pid": 15660,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725246.514994
+  },
+  {
+   "pid": 15696,
+   "ppid": 13500,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.6359556
+  },
+  {
+   "pid": 15760,
+   "ppid": 15796,
+   "nombre": "git.exe",
+   "ct": 1796725150.7691956
+  },
+  {
+   "pid": 15936,
+   "ppid": 24144,
+   "nombre": "python.exe",
+   "ct": 1796765093.6636496
+  },
+  {
+   "pid": 16072,
+   "ppid": 4656,
+   "nombre": "OneDrive.exe",
+   "ct": 1796726558.6084228
+  },
+  {
+   "pid": 16112,
+   "ppid": 15696,
+   "nombre": "crashhelper.exe",
+   "ct": 1796725245.693458
+  },
+  {
+   "pid": 16280,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726689.2646096
+  },
+  {
+   "pid": 16348,
+   "ppid": 27364,
+   "nombre": "conhost.exe",
+   "ct": 1796742399.336933
+  },
+  {
+   "pid": 16548,
+   "ppid": 22636,
+   "nombre": "python.exe",
+   "ct": 1796764873.8127463
+  },
+  {
+   "pid": 16840,
+   "ppid": 1228,
+   "nombre": "smartscreen.exe",
+   "ct": 1796726063.0062366
+  },
+  {
+   "pid": 17016,
+   "ppid": 10504,
+   "nombre": "conhost.exe",
+   "ct": 1796765060.077083
+  },
+  {
+   "pid": 17504,
+   "ppid": 24872,
+   "nombre": "OneDrive.Sync.Service.exe",
+   "ct": 1796757062.013373
+  },
+  {
+   "pid": 17676,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.0361989
+  },
+  {
+   "pid": 17728,
+   "ppid": 18964,
+   "nombre": "python.exe",
+   "ct": 1796762380.2116833
+  },
+  {
+   "pid": 18036,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726478.3990393
+  },
+  {
+   "pid": 18044,
+   "ppid": 19028,
+   "nombre": "python.exe",
+   "ct": 1796765028.8826056
+  },
+  {
+   "pid": 18104,
+   "ppid": 1228,
+   "nombre": "ApplicationFrameHost.exe",
+   "ct": 1796727524.282382
+  },
+  {
+   "pid": 18476,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796728291.0459373
+  },
+  {
+   "pid": 18508,
+   "ppid": 1228,
+   "nombre": "FileCoAuth.exe",
+   "ct": 1796726559.296552
+  },
+  {
+   "pid": 18568,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796765417.0195792
+  },
+  {
+   "pid": 18652,
+   "ppid": 30520,
+   "nombre": "conhost.exe",
+   "ct": 1796742398.9865506
+  },
+  {
+   "pid": 18780,
+   "ppid": 30664,
+   "nombre": "bash.exe",
+   "ct": 1796765375.7978897
+  },
+  {
+   "pid": 18868,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.0361917
+  },
+  {
+   "pid": 18876,
+   "ppid": 4656,
+   "nombre": "steam.exe",
+   "ct": 1796726476.2043169
+  },
+  {
+   "pid": 18964,
+   "ppid": 2404,
+   "nombre": "python.exe",
+   "ct": 1796762380.2028892
+  },
+  {
+   "pid": 19028,
+   "ppid": 14156,
+   "nombre": "bash.exe",
+   "ct": 1796765028.8695037
+  },
+  {
+   "pid": 19368,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.6836672
+  },
+  {
+   "pid": 19500,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.73299
+  },
+  {
+   "pid": 19580,
+   "ppid": 5844,
+   "nombre": "uv.exe",
+   "ct": 1796742290.4459114
+  },
+  {
+   "pid": 19588,
+   "ppid": 4656,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762377.7115157
+  },
+  {
+   "pid": 20184,
+   "ppid": 18780,
+   "nombre": "conhost.exe",
+   "ct": 1796765375.8051066
+  },
+  {
+   "pid": 20432,
+   "ppid": 27896,
+   "nombre": "python.exe",
+   "ct": 1796765431.7091403
+  },
+  {
+   "pid": 20476,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796764802.713627
+  },
+  {
+   "pid": 20556,
+   "ppid": 4656,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.4607868
+  },
+  {
+   "pid": 21152,
+   "ppid": 4112,
+   "nombre": "conhost.exe",
+   "ct": 1796762733.140806
+  },
+  {
+   "pid": 21216,
+   "ppid": 19588,
+   "nombre": "language_server.exe",
+   "ct": 1796762378.089039
+  },
+  {
+   "pid": 21244,
+   "ppid": 33988,
+   "nombre": "git.exe",
+   "ct": 1796744480.6061113
+  },
+  {
+   "pid": 21316,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796727517.5961993
+  },
+  {
+   "pid": 21692,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.049939
+  },
+  {
+   "pid": 22144,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796744359.1336992
+  },
+  {
+   "pid": 22580,
+   "ppid": 1228,
+   "nombre": "WmiPrvSE.exe",
+   "ct": 1796765442.377566
+  },
+  {
+   "pid": 22636,
+   "ppid": 33420,
+   "nombre": "python.exe",
+   "ct": 1796764873.80505
+  },
+  {
+   "pid": 22760,
+   "ppid": 6748,
+   "nombre": "SearchProtocolHost.exe",
+   "ct": 1796763079.2868314
+  },
+  {
+   "pid": 23700,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.4168994
+  },
+  {
+   "pid": 23920,
+   "ppid": 15352,
+   "nombre": "uv.exe",
+   "ct": 1796762380.1478498
+  },
+  {
+   "pid": 23956,
+   "ppid": 14688,
+   "nombre": "git.exe",
+   "ct": 1796743018.3591433
+  },
+  {
+   "pid": 24144,
+   "ppid": 27104,
+   "nombre": "python.exe",
+   "ct": 1796765093.5664823
+  },
+  {
+   "pid": 24380,
+   "ppid": 21216,
+   "nombre": "cmd.exe",
+   "ct": 1796762380.1433747
+  },
+  {
+   "pid": 24520,
+   "ppid": 20068,
+   "nombre": "git.exe",
+   "ct": 1796756406.2145112
+  },
+  {
+   "pid": 24564,
+   "ppid": 10804,
+   "nombre": "bash.exe",
+   "ct": 1796764858.4418392
+  },
+  {
+   "pid": 25076,
+   "ppid": 21216,
+   "nombre": "conhost.exe",
+   "ct": 1796762378.1001096
+  },
+  {
+   "pid": 25840,
+   "ppid": 6748,
+   "nombre": "SearchFilterHost.exe",
+   "ct": 1796765470.8449788
+  },
+  {
+   "pid": 25868,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.7874265
+  },
+  {
+   "pid": 26424,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796764453.7339444
+  },
+  {
+   "pid": 26676,
+   "ppid": 15936,
+   "nombre": "python.exe",
+   "ct": 1796765093.6705513
+  },
+  {
+   "pid": 26924,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796742280.6111257
+  },
+  {
+   "pid": 27100,
+   "ppid": 34548,
+   "nombre": "grep.exe",
+   "ct": 1796765028.8896992
+  },
+  {
+   "pid": 27104,
+   "ppid": 28176,
+   "nombre": "python.exe",
+   "ct": 1796765093.5126095
+  },
+  {
+   "pid": 27120,
+   "ppid": 33044,
+   "nombre": "python.exe",
+   "ct": 1796742290.6512637
+  },
+  {
+   "pid": 27364,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796742399.3326666
+  },
+  {
+   "pid": 27640,
+   "ppid": 24380,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.1665776
+  },
+  {
+   "pid": 27676,
+   "ppid": 29304,
+   "nombre": "git.exe",
+   "ct": 1796756026.3052566
+  },
+  {
+   "pid": 27896,
+   "ppid": 26676,
+   "nombre": "python.exe",
+   "ct": 1796765431.7032893
+  },
+  {
+   "pid": 28580,
+   "ppid": 3184,
+   "nombre": "audiodg.exe",
+   "ct": 1796761351.8443055
+  },
+  {
+   "pid": 29140,
+   "ppid": 24564,
+   "nombre": "bash.exe",
+   "ct": 1796764858.4496555
+  },
+  {
+   "pid": 29528,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796765461.2235808
+  },
+  {
+   "pid": 29604,
+   "ppid": 10804,
+   "nombre": "bash.exe",
+   "ct": 1796765005.6583488
+  },
+  {
+   "pid": 29836,
+   "ppid": 32392,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756405.7908015
+  },
+  {
+   "pid": 29840,
+   "ppid": 27104,
+   "nombre": "conhost.exe",
+   "ct": 1796765093.523631
+  },
+  {
+   "pid": 30272,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796764889.5654893
+  },
+  {
+   "pid": 30520,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796742398.8428006
+  },
+  {
+   "pid": 30664,
+   "ppid": 22144,
+   "nombre": "bash.exe",
+   "ct": 1796765375.7876573
+  },
+  {
+   "pid": 30844,
+   "ppid": 10804,
+   "nombre": "conhost.exe",
+   "ct": 1796742401.1037676
+  },
+  {
+   "pid": 31164,
+   "ppid": 26792,
+   "nombre": "git.exe",
+   "ct": 1796756549.7262757
+  },
+  {
+   "pid": 31396,
+   "ppid": 27644,
+   "nombre": "ModOrganizer.exe",
+   "ct": 1796765350.7583451
+  },
+  {
+   "pid": 31968,
+   "ppid": 27120,
+   "nombre": "python.exe",
+   "ct": 1796742290.6583672
+  },
+  {
+   "pid": 32224,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796763740.4537396
+  },
+  {
+   "pid": 32260,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796765428.3530188
+  },
+  {
+   "pid": 32392,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756043.1679614
+  },
+  {
+   "pid": 32484,
+   "ppid": 31564,
+   "nombre": "tail.exe",
+   "ct": 1796764873.8167887
+  },
+  {
+   "pid": 33044,
+   "ppid": 19580,
+   "nombre": "blender-mcp.exe",
+   "ct": 1796742290.6452804
+  },
+  {
+   "pid": 33420,
+   "ppid": 29140,
+   "nombre": "bash.exe",
+   "ct": 1796764873.7909667
+  },
+  {
+   "pid": 33884,
+   "ppid": 18044,
+   "nombre": "python.exe",
+   "ct": 1796765028.8896365
+  },
+  {
+   "pid": 34508,
+   "ppid": 30568,
+   "nombre": "grep.exe",
+   "ct": 1796764873.8111515
+  },
+  {
+   "pid": 34560,
+   "ppid": 1864,
+   "nombre": "taskhostw.exe",
+   "ct": 1796746320.3042104
+  },
+  {
+   "pid": 34600,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796761260.8764198
+  },
+  {
+   "pid": 34744,
+   "ppid": 19580,
+   "nombre": "conhost.exe",
+   "ct": 1796742290.4506269
+  }
+ ]
+}

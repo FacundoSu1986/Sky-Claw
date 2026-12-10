@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import functools
+import json
 import logging
 import os
 import pathlib
@@ -78,7 +79,7 @@ from sky_claw.local.mo2.brokered_loot import (
     loot_registrado_en_la_instancia_mo2,
 )
 from sky_claw.local.mo2.vfs import MO2Controller
-from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
+from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
@@ -659,6 +660,9 @@ class AppContext:
         #: PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; el bootloader se lo
         #: entrega al supervisor de la GUI. ``None`` hasta que ``start_full`` arma el registry.
         self.bodyslide_cableado: CableadoDeBodySlide | None = None
+        #: PR-10 (rig MVP 2026-12-07, P6b): el registry de tools del agente. La GUI descarga por id a través de
+        #: ``descargar_mod_por_id``, que usa la MISMA tool ``download_mod`` (validación, allowlist y HITL).
+        self.tool_registry: AsyncToolRegistry | None = None
 
         self.hitl: HITLGuard | None = None
         # Registry efímero: request_id → mensaje Telegram exacto. Nunca se
@@ -1067,6 +1071,7 @@ class AppContext:
         self.dyndolod_spawn_strategy = None
         self.synthesis_cableado = None
         self.bodyslide_cableado = None
+        self.tool_registry = None
         self.install_dir = None
         self.mo2_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
@@ -2768,6 +2773,7 @@ class AppContext:
             )
             # PR 4b2a (D-L): la GUI usa los MISMOS resolvedores de BodySlide que este registry.
             self.bodyslide_cableado = tool_registry.bodyslide_cableado
+            self.tool_registry = tool_registry
 
             history_db = str(self._args.db_path).replace(".db", "_history.db")
             mo2_profile_path = mo2.data_root / "profiles" / active_profile
@@ -2880,13 +2886,66 @@ class AppContext:
             if self._cleanup_polling_registrado is polling:
                 self._cleanup_polling_registrado = None
 
+    async def descargar_mod_por_id(self, nexus_id: int, file_id: int | None = None) -> dict[str, Any]:
+        """PR-10 (P6b): pide una descarga de Nexus por la MISMA puerta que el agente LLM.
+
+        Pasa por ``AsyncToolRegistry.execute("download_mod", ...)``: validación estricta de parámetros, allowlist de la
+        sesión y la aprobación HITL obligatoria de ``nexus_tools.download_mod``. Nunca lanza: un registry ausente o un
+        rechazo vuelve como ``{"success": False, "message": ...}`` para que la GUI lo muestre.
+        """
+        registry = self.tool_registry
+        if registry is None:
+            return {
+                "success": False,
+                "message": "El agente todavía no está listo para descargar (falta el registro de herramientas).",
+            }
+        argumentos: dict[str, Any] = {"nexus_id": nexus_id}
+        if file_id is not None:
+            argumentos["file_id"] = file_id
+        try:
+            crudo = await registry.execute("download_mod", argumentos)
+        except Exception as exc:  # noqa: BLE001 — allowlist, validación o fallo de la tool: se informa, no se propaga
+            logger.warning("Descarga por id rechazada: nexus_id=%s file_id=%s: %s", nexus_id, file_id, exc)
+            return {"success": False, "message": str(exc) or type(exc).__name__}
+        try:
+            resultado = json.loads(crudo)
+        except (TypeError, ValueError):
+            return {"success": False, "message": f"Respuesta inesperada de download_mod: {str(crudo)[:200]}"}
+        return resultado if isinstance(resultado, dict) else {"success": False, "message": str(resultado)[:200]}
+
     def estado_de_cuarentena_vfs(self) -> dict[str, Any] | None:
-        """H-4: la cuarentena del broker VFS tal como la ven el agente (``lods_status``) y la GUI (``None`` si no hay)."""
+        """H-4: la cuarentena del broker VFS tal como la ven el agente (``lods_status``) y la GUI (``None`` si no hay).
+
+        ``liberable``: es la del lock huérfano sin trabajos en curso, la única que la GUI deja liberar con el broker
+        vivo (rig MVP 2026-12-07, P12). El resto se libera con ``--mode vfs-quarantine`` y Sky-Claw cerrado.
+        """
         broker = self.vfs_broker
         razon = None if broker is None else broker.quarantine_reason
         if razon is None:
             return None
-        return {"activa": True, "razon": razon, "como_liberar": como_liberar(self.mo2_install_dir)}
+        liberable = getattr(broker, "cuarentena_liberable_por_el_operador", False) is True
+        return {
+            "activa": True,
+            "razon": razon,
+            "liberable": liberable,
+            "como_liberar": como_liberar(self.mo2_install_dir, sin_trabajo=liberable),
+        }
+
+    async def liberar_cuarentena_vfs(self, evidencia: str) -> None:
+        """Libera desde la GUI la cuarentena del lock huérfano (rig MVP 2026-12-07, P12). Fail-closed.
+
+        Hermano de ``--mode vfs-quarantine release``: los dos exigen evidencia no vacía y dejan el registro
+        ``CRITICAL`` (acá lo escribe ``release_quarantine`` del broker vivo, que además limpia su estado en memoria;
+        la CLI no puede, porque corre sin broker). Cualquier cuarentena que no sea la liberable se rechaza.
+        """
+        if not isinstance(evidencia, str) or not evidencia.strip():
+            raise VfsBrokerError("se requiere evidencia explícita (qué verificaste) para levantar la cuarentena")
+        broker = self.vfs_broker
+        if broker is None or broker.quarantine_reason is None:
+            raise VfsBrokerError("la instancia de MO2 no está en cuarentena: no hay nada que liberar")
+        if not broker.cuarentena_liberable_por_el_operador:
+            raise VfsBrokerError(f"esta cuarentena no se libera desde la GUI: {como_liberar(self.mo2_install_dir)}")
+        await broker.release_quarantine(evidence=evidencia.strip())
 
     async def _close_vfs_broker(self, broker: VfsExecutionBroker) -> None:
         """Cierra IPC VFS y retira referencias publicadas por esta generacion."""

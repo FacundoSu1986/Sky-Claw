@@ -632,7 +632,7 @@ class TestDownload:
         dest = await d.download(fi, session)
 
         assert dest.exists()
-        url_enviada = gateway.request.await_args.args[1]
+        url_enviada = gateway.request.await_args_list[0].args[1]  # la 2.ª es md5_search
         assert " " not in url_enviada, url_enviada
         assert "(" not in url_enviada, url_enviada
         assert "%20" in url_enviada
@@ -670,7 +670,7 @@ class TestDownload:
         dest = await d.download(fi, session)
 
         assert dest.exists()
-        url_enviada = gateway.request.await_args.args[1]
+        url_enviada = gateway.request.await_args_list[0].args[1]  # la 2.ª es md5_search
         assert "%25" in url_enviada, f"el % literal debe encodearse: {url_enviada}"
         assert "%28" in url_enviada, f"el ( debe encodearse: {url_enviada}"
         # La query sobrevive byte a byte (igualdad exacta, no fragmentos).
@@ -699,7 +699,7 @@ class TestDownload:
         dest = await d.download(fi, session)
 
         assert dest.exists()
-        url_enviada = gateway.request.await_args.args[1]
+        url_enviada = gateway.request.await_args_list[0].args[1]  # la 2.ª es md5_search
         partes = urlparse(url_enviada)
         assert partes.path == "/cdn/1704/42/Mod%20Con%20Espacios-42-1-0.zip", url_enviada
         assert "%2520" not in url_enviada, f"escape doblado: {url_enviada}"
@@ -971,6 +971,7 @@ class TestDownload:
         d = NexusDownloader(api_key="k", gateway=gw, staging_dir=tmp_path / "s")
         fi = _make_file_info(
             file_name="gw.zip",
+            md5=_md5_of(content),  # con md5 de Nexus no hay md5_search: sólo se autoriza el CDN
             download_url="https://premium-files.nexusmods.com/gw.zip",
         )
         with patch.object(gw, "authorize", wraps=gw.authorize) as mock_auth:
@@ -1297,7 +1298,7 @@ class TestDownloadModApproved:
 
         enqueued: list[Any] = []
 
-        def _fake_enqueue(coro: Any, context: str = "") -> MagicMock:
+        def _fake_enqueue(coro: Any, context: str = "", al_completar: Any = None) -> MagicMock:
             # Este test verifica el enqueue, no la ejecución en background.
             # Cerrar la corutina dentro del mock evita que empiece después de
             # salir del patch de ClientSession y alcance la red real.
@@ -1326,7 +1327,7 @@ class TestDownloadModApproved:
         assert len(enqueued) == 1
 
     @pytest.mark.asyncio
-    async def test_approved_payload_includes_staging_dir(
+    async def test_approved_payload_incluye_el_destino_previsto(
         self,
         adb: AsyncModRegistry,
         mo2: MO2Controller,
@@ -1344,7 +1345,7 @@ class TestDownloadModApproved:
         )
         fi = _make_file_info(nexus_id=1, file_id=1, file_name="f.zip")
 
-        def _discard_enqueue(coro: Any, context: str = "") -> MagicMock:
+        def _discard_enqueue(coro: Any, context: str = "", al_completar: Any = None) -> MagicMock:
             coro.close()
             return MagicMock()
 
@@ -1361,8 +1362,9 @@ class TestDownloadModApproved:
             ):
                 result = json.loads(await registry.execute("download_mod", {"nexus_id": 1, "file_id": 1}))
 
-        assert "staging_dir" in result
-        assert str(downloader.staging_dir) == result["staging_dir"]
+        # Rig MVP 2026-12-07 (P14): la carpeta no es el resultado; va el destino previsto del archivo.
+        assert "staging_dir" not in result
+        assert result["destino_previsto"] == str(downloader.staging_dir / "f.zip")
 
 
 # ---------------------------------------------------------------------------
@@ -1535,7 +1537,7 @@ class TestGatewayRequestRouting:
         d = _make_downloader(tmp_path)
         fi = _make_file_info(
             file_name="r.zip",
-            md5="",
+            md5=_md5_of(b"ok"),  # con md5 de Nexus no hay md5_search: sólo los dos saltos del CDN
             size_bytes=2,
             download_url="https://premium-files.nexusmods.com/r.zip",
         )

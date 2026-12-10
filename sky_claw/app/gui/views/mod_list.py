@@ -82,8 +82,11 @@ def build_mod_list(
         mod_container.clear()
         with mod_container:
             if not mod_list:
+                # P18 (rig MVP 2026-12-10): no se ofrece arrastrar archivos — ningún elemento los
+                # recibe. Ancla: tests/test_mod_list_sin_promesa_de_arrastre.py.
                 ui.label(
-                    "No hay mods instalados todavía. Arrastra un archivo .zip o .7z aquí para instalar uno."
+                    "Sky-Claw no instaló mods todavía. Para instalar uno, pedíselo al Asistente con la ruta "
+                    "del archivo .zip o .7z (por ejemplo, el que bajaste en Descargas)."
                 ).classes("sky-modlist-empty")
                 return
 

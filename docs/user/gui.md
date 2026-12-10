@@ -26,11 +26,24 @@ entorno, inicia servicios y publica el resultado en el store reactivo.
 | Panel | Estado, telemetría, chat y rituales disponibles |
 | Mods | Inventario y selección |
 | Conflictos | Conflictos detectados y resoluciones |
-| Descargas | Historial, acciones y aprobaciones relacionadas |
+| Descargas | Pedir un mod de Nexus por número o enlace, aprobaciones pendientes e historial |
 | Ajustes | Configuración visible de la aplicación |
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
+
+## Pedir una descarga de Nexus
+
+En **Descargas**, escribí el número del mod de Skyrim SE o pegá su enlace de
+Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
+«Pedir descarga» usa la misma herramienta que el agente (`download_mod`):
+
+- La solicitud aparece en «Solicitud pendiente» y hay que aprobarla. Desde acá
+  nunca se aprueba sola, ni siquiera con la descarga automática de Ajustes,
+  que es solo para las herramientas de los rituales.
+- La aprobación es de la pestaña que la pidió.
+- El resultado final, con la ruta validada o el aviso «sin validar», aparece en
+  el «Registro de la Puerta».
 
 ## Flujo de ritual
 

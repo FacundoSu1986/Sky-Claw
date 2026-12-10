@@ -42,6 +42,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "verification",
     "masterlist",
     "masterlist_telemetria",
+    "cutover_requerido",
 )
 
 
@@ -312,6 +313,18 @@ async def install_mod_from_archive(
     """
     if hitl is None:
         return json.dumps({"success": False, "message": "HITL guard is not configured. Installation blocked."})
+    validar_archivo = getattr(fomod_installer, "validar_archivo", None)
+    if callable(validar_archivo):
+        # La frontera de rutas va ANTES del HITL: no se le pide al operador aprobar algo que el
+        # instalador va a rechazar después (review Codex #1150, P19).
+        try:
+            resuelta = validar_archivo(pathlib.Path(archive_path))
+            # Se aprueba e instala la ruta CANÓNICA: un alias redirigido durante el HITL no
+            # cambia qué archivo se instala (review CodeRabbit #1150).
+            if isinstance(resuelta, pathlib.Path):
+                archive_path = str(resuelta)
+        except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+            return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=256)})
     request_id = new_hitl_request_id("mod-install")
     # Decision ya está importado a nivel de módulo (HOTFIX: se eliminó el import dinámico).
     try:
