@@ -1202,12 +1202,21 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_conflict_row:btn": "gold",
     "_open_resolve_dialog:cancel": "ghost",
     "_open_resolve_dialog:ok": "gold",
+    # Rig MVP 2026-12-07 (P12): «Liberar cuarentena» del lock huérfano y su modal de evidencia.
+    "_etapa9_estado_panel:boton": "gold",
+    "_open_liberar_cuarentena_dialog:cancel": "ghost",
+    "_open_liberar_cuarentena_dialog:ok": "gold",
     "_settings_screen:btn": "gold",
     "_downloads_screen:deny": "danger",
     "_downloads_screen:approve": "gold",
+    "_downloads_screen:pedir": "gold",
     "_placeholder:b": "gold",
     "_bodyslide_eleccion_panel:guardar": "ghost",
     "_bodyslide_eleccion_panel:forjar": "gold",
+    # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del resultado de LOOT y su modal de confirmación.
+    "_ritual_loot_result_panel:habilitar": "gold",
+    "_open_habilitar_orden_dialog:cancel": "ghost",
+    "_open_habilitar_orden_dialog:ok": "gold",
 }
 
 #: Botones del shell deliberadamente FUERA de C2, decididos por identidad
@@ -1672,6 +1681,7 @@ def test_rombo_d6_como_glifo_de_estado() -> None:
         "ok": "OK",
         "success": "OK",
         "registered": "REGISTRADO",
+        "unvalidated": "SIN VALIDAR",
         "failed": "FALLÓ",
         "error": "ERROR",
     }

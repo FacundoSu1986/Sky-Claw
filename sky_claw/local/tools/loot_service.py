@@ -41,7 +41,11 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sky_claw.app.db.load_order_coordination import LOAD_ORDER_RESOURCE_ID, LoadOrderCoordination
+from sky_claw.app.db.load_order_coordination import (
+    LOAD_ORDER_RESOURCE_ID,
+    CutoverNoProvisionadoError,
+    LoadOrderCoordination,
+)
 from sky_claw.app.db.locks import (
     DistributedLockManager,
     LockAcquisitionError,
@@ -1238,8 +1242,13 @@ class LootSortingService:
                     after_order=after_order,
                     post_run_validation=post_run_payload,
                 )
+        except CutoverNoProvisionadoError as exc:
+            # P11 (rig MVP 2026-12-07): no es contención. Es un usuario nuevo sin la autoridad durable de load-order,
+            # y el mensaje ya trae la salida. `cutover_requerido` le dice a la GUI que ofrezca habilitarla.
+            logger.info("LOOT: falta habilitar el orden de carga (cutover) para este usuario.")
+            return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc), cutover_requerido=True)
         except LockAcquisitionError as exc:
-            logger.warning("Lock contention on '%s': %s", self.RESOURCE_ID, exc)
+            logger.warning("No se pudo entrar al dominio de load-order '%s': %s", self.RESOURCE_ID, exc)
             detail = f"Could not acquire load-order lock '{self.RESOURCE_ID}': {exc}"
             return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, detail)
         except _ActionManifestError as exc:

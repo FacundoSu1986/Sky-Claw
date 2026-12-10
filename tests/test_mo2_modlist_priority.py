@@ -405,6 +405,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # Recibe las líneas del modlist y las mira como CONJUNTO de habilitados para rechazar habilitar Grass Cache
         # Helper NG; no lee el archivo por su cuenta ni interpreta la prioridad.
         "sky_claw/local/mo2/grass_consumo.py",
+        # #1139: `rutas_del_log` del lanzador brokered de BodySlide usa `read_enabled_mods` sólo como CONJUNTO de
+        # mods habilitados para declarar dónde puede caer `Log_BS.txt` bajo USVFS; no interpreta la prioridad. Solo lectura.
+        "sky_claw/local/mo2/brokered_bodyslide.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
