@@ -1,0 +1,8 @@
+{
+  "caso": "cierre",
+  "etiqueta": "1",
+  "inicio": "2026-12-08T18:53:01.200-03:00",
+  "error": "RuntimeError: LEASE_VIVA: {'resource_id': 'Synthesis.esp', 'agent_id': 'synthesis-service', 'acquired_at': 1796766775.5240016, 'expires_at': 1796767375.5240016, 'vigente': True, 'restante_s': 594.3164730072021}",
+  "traceback": "Traceback (most recent call last):\n  File \"G:\\Tests_Agentes\\Claude\\synthesis-hold\\paquete\\2026-12-08_synthesis_hold\\driver\\hold_driver.py\", line 482, in caso_con_contexto\n    raise RuntimeError(f\"LEASE_VIVA: {lease}\")\nRuntimeError: LEASE_VIVA: {'resource_id': 'Synthesis.esp', 'agent_id': 'synthesis-service', 'acquired_at': 1796766775.5240016, 'expires_at': 1796767375.5240016, 'vigente': True, 'restante_s': 594.3164730072021}\n",
+  "fin": "2026-12-08T18:53:01.208-03:00"
+}
