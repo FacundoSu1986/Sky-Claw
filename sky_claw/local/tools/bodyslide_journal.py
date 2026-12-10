@@ -1062,7 +1062,9 @@ def iniciar_transaccion(
         original = _leer_original(exe_dir / nombre)
         huella_original = AUSENTE if original is None else _sha256(original)
         huella_sembrada = _sha256(siembras[nombre]) if nombre in siembras else None
-        sembrado = huella_sembrada is not None and huella_sembrada != huella_original
+        # Toda siembra registra su huella, también si coincide con el original: sin ella, el camino del
+        # operador adoptaba una edición hecha durante la espera y la recuperación la pisaba (review #1151).
+        sembrado = huella_sembrada is not None
         archivos.append(
             ArchivoDelJournal(
                 nombre=nombre,

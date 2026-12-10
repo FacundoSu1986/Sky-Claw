@@ -263,3 +263,21 @@ def test_sin_siembra_de_seleccion_el_operador_sigue_adoptando_lo_observado(
     (exe_dir / "BuildSelection.xml").write_bytes(SELECCION_CON_RECORDS)
     _registrar(tx, almacen, exe_dir)
     assert _esperados(tx.ruta)["BuildSelection.xml"] == [_sha(SELECCION_CON_RECORDS)]
+
+
+def test_una_siembra_identica_al_original_tambien_detecta_la_edicion_en_la_espera(
+    almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso
+) -> None:
+    """Review Codex #1151: sin la huella sembrada, el operador adoptaba la edición y la recuperación la pisaba."""
+    # Arrange: la selección sembrada coincide byte por byte con la del operador.
+    tx = _iniciar(almacen, exe_dir, seleccion=SELECCION_DEL_OPERADOR, duenio=duenio_muerto)
+    tx.sembrar()
+    tx.marcar_lanzado()
+    editada = b"<BuildSelection><Edicion/></BuildSelection>"
+    (exe_dir / "BuildSelection.xml").write_bytes(editada)
+    # Act
+    _registrar(tx, almacen, exe_dir)
+    informe = _recuperar(almacen, exe_dir)
+    # Assert
+    assert informe.veredicto is Veredicto.CONCURRENT_MODIFICATION
+    assert (exe_dir / "BuildSelection.xml").read_bytes() == editada
