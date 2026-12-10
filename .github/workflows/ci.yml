@@ -312,6 +312,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      # --no-renames: con la detección de renombres, mover un lockfile de la raíz lista solo el destino y el patrón no lo
+      # vería; sin ella aparece también la ruta borrada.
       - name: Decide whether to audit the lockfiles
         id: lockfiles
         shell: bash
@@ -320,7 +322,7 @@ jobs:
         run: |
           if [[ "$EVENTO" != "pull_request" ]]; then
             echo "auditar=true" >> "$GITHUB_OUTPUT"
-          elif ! cambios="$(git diff --name-only HEAD^1 HEAD)"; then
+          elif ! cambios="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
             echo "No se pudo calcular el diff del PR: se audita igual."
             echo "auditar=true" >> "$GITHUB_OUTPUT"
           elif grep -qxE 'requirements[^/]*\.lock|\.github/workflows/ci\.yml' <<< "$cambios"; then
