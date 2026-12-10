@@ -71,6 +71,34 @@ def test_el_schema_rechaza_rutas_relativas_o_con_control(nombre: str, ruta: str)
         _modelos_con_archive_path()[nombre](archive_path=ruta)
 
 
+class _HitlQueAnota:
+    def __init__(self) -> None:
+        self.pedidos = 0
+
+    async def request_approval(self, **_kwargs: object) -> Decision:
+        self.pedidos += 1
+        return Decision.APPROVED
+
+
+async def test_no_se_pide_aprobar_una_instalacion_que_el_instalador_rechaza(tmp_path: pathlib.Path) -> None:
+    # Review Codex #1150: sin la lista fija, la frontera tiene que correr ANTES del HITL.
+    raiz = tmp_path / "mo2"
+    (raiz / "mods").mkdir(parents=True)
+    hitl = _HitlQueAnota()
+    salida = json.loads(
+        await install_mod_from_archive(
+            SimpleNamespace(mods_dir=raiz / "mods"),
+            _instalador(raiz),
+            hitl,
+            str(tmp_path / "otra" / "mod.zip"),
+            profile="Default",
+        )
+    )
+    assert salida["success"] is False
+    assert "outside all sandbox roots" in salida["message"]
+    assert hitl.pedidos == 0
+
+
 class _HitlAprueba:
     async def request_approval(self, **_kwargs: object) -> Decision:
         return Decision.APPROVED
