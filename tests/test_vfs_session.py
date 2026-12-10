@@ -1277,3 +1277,31 @@ async def test_validacion_previa_fallida_de_open_session_prueba_que_no_se_remiti
     finally:
         broker._quarantine_reason = None
         await broker.close()
+
+
+@pytest.mark.parametrize("entrada", ["submit", "open_session"])
+async def test_sin_bridge_conectado_el_job_queda_marcado_como_no_remitido(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, entrada: str
+) -> None:
+    """Rig MVP 10/12 (P23): con MO2 cerrado no hay bridge, no sale ningún launch y no hay worker.
+
+    Las dos entradas del broker (hermanas) marcan el rechazo como «no remitido»: sin esa marca, quien llama lo
+    trataba como terminalidad desconocida, vetaba el rollback y dejaba la reserva de load-order trabada.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    original = broker.wait_until_ready
+
+    async def espera_corta(**_kwargs: object) -> None:
+        await original(timeout=0.01)
+
+    monkeypatch.setattr(broker, "wait_until_ready", espera_corta)
+    try:
+        with pytest.raises(VfsBrokerError, match="no se conectó") as fallo:
+            await getattr(broker, entrada)(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+    finally:
+        await broker.close()
+
+    assert job_no_remitido(fallo.value)
+    assert "MO2 abierto" in str(fallo.value)
+    assert not list((tmp_path / "state" / "jobs").glob("*.json"))

@@ -36,7 +36,8 @@ ancla `tests/test_cli_help_defaults.py`.
 | `--bodyslide-recovery-action` | `status` (default), `release-quarantine` o `confirm-terminal` | Solo `bodyslide-recovery`: ver el estado, liberar la cuarentena del recurso o confirmar que una corrida lanzada terminó |
 | `--bodyslide-evidence` | vacío | Solo `bodyslide-recovery release-quarantine` y `confirm-terminal`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
 | `--bodyslide-exe` | config (`bodyslide_exe`) o vacío | Solo `bodyslide-recovery`: el ejecutable de la instalación de BodySlide |
-| `--cutover-action` | `status` (default) o `provision` | Solo `load-order-cutover`: informar o habilitar el orden de carga de este usuario |
+| `--cutover-action` | `status` (default), `provision`, `reservation-status` o `reservation-release` | Solo `load-order-cutover`: informar o habilitar el orden de carga de este usuario, o ver y recuperar una reserva pendiente |
+| `--reservation-token` | vacío | Solo `load-order-cutover reservation-release`: el token que muestra `reservation-status` |
 | `--cutover-evidence` | vacío | Solo `load-order-cutover provision`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
 | `--db-path` | `mod_registry.db` | Registry principal |
 | `--loot-exe` | config o `loot.exe` | LOOT CLI |
@@ -97,6 +98,17 @@ con `cutover_requerido`. Es la misma primitiva que el botón «Habilitar orden d
 Un estado parcial o raro (`indeterminado`) no se habilita. Tanto `status` como `provision` salen con código `1`,
 el motivo en el log y la remisión al runbook `docs/design/specs/load-order-cutover-laboratorio.md`. Un error de disco o de SQLite a mitad
 de `provision` también sale con código `1` y el motivo, sin traceback; `status` dice si quedó algo a medias. Ancla: `tests/test_load_order_cutover.py`.
+
+Una corrida que no terminó limpia puede dejar la **reserva** del orden de carga pendiente: la reserva no expira y
+«Ordenar Mods» se niega con `reserva_pendiente`. La recuperación es supervisada, con la misma primitiva que el botón
+«Recuperar orden de carga» de la GUI (`recuperar_reserva`):
+
+- `reservation-status` muestra el token, el agente y si un lease sigue vigente, sin escribir.
+- `reservation-release` exige `--reservation-token` y `--cutover-evidence`. Antes, cerrá Sky-Claw, confirmá que no
+  queda LOOT ni `SkyClawApp.exe --vfs-worker` y revisá `plugins.txt`/`loadorder.txt` contra sus snapshots. Se niega,
+  sin tocar nada, con otro token, con un lease vigente o con una operación de load-order en vuelo en el proceso.
+
+Un rechazo sale con código `1` y el motivo. Ancla: `tests/test_recuperar_reserva_load_order.py`.
 
 `bodyslide-recovery` tampoco arranca el daemon: arrancarlo tomaría el recurso `bodyslide-meshes` que el operador
 está liberando. Cerrá Sky-Claw antes. Tres acciones:

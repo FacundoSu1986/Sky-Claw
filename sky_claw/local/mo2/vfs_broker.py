@@ -103,6 +103,9 @@ async def _cancel_and_join(task: asyncio.Future[Any]) -> None:
 #: no «se observó la salida», y sólo lo lee quien sabe distinguirlo.
 JOB_NO_REMITIDO_ATTR = "vfs_job_no_remitido"
 
+#: Qué hacer cuando el bridge no se conectó y no dio motivo: casi siempre, MO2 está cerrado.
+_SIN_BRIDGE_ABRI_MO2 = ": ¿está MO2 abierto? Abrí MO2 (el puente de Sky-Claw se conecta solo) y volvé a intentar."
+
 
 def marcar_job_no_remitido(exc: BaseException | None) -> None:
     """Marca una excepción de apertura levantada antes de remitir el job."""
@@ -883,8 +886,21 @@ class VfsExecutionBroker:
         try:
             await asyncio.wait_for(self._bridge_ready.wait(), timeout=timeout)
         except TimeoutError as exc:
-            motivo = f": {self._bridge_rechazado}" if self._bridge_rechazado else ""
+            # Sin motivo de rechazo, lo habitual es que MO2 esté cerrado (rig MVP 10/12, P23): se dice qué hacer.
+            motivo = f": {self._bridge_rechazado}" if self._bridge_rechazado else _SIN_BRIDGE_ABRI_MO2
             raise VfsBrokerError(f"MO2 bridge no se conectó al broker{motivo}") from exc
+
+    async def _esperar_bridge_sin_remitir(self) -> None:
+        """Espera al bridge; si no llega, el job no se remitió (ni manifiesto ni launch) y la excepción lo dice.
+
+        Las dos entradas (``submit`` y ``open_session``) pasan por acá: sin la marca, quien llama trataba un MO2
+        cerrado como terminalidad desconocida y dejaba la reserva de load-order pendiente (rig MVP 10/12, P23).
+        """
+        try:
+            await self.wait_until_ready()
+        except BaseException as exc:
+            marcar_job_no_remitido(exc)
+            raise
 
     def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> None:
         """Validaciones comunes de ``submit``/``open_session`` (una sola copia)."""
@@ -1049,7 +1065,7 @@ class VfsExecutionBroker:
                 raise VfsInstanceQuarantinedError(
                     f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
                 )
-            await self.wait_until_ready()
+            await self._esperar_bridge_sin_remitir()
             manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
             await self._esperar_sin_renovacion_del_descriptor(manifest_path)
             result_future, exit_future = self._registrar_job(job, challenge)
@@ -1169,7 +1185,7 @@ class VfsExecutionBroker:
                 raise VfsInstanceQuarantinedError(
                     f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
                 )
-            await self.wait_until_ready()
+            await self._esperar_bridge_sin_remitir()
             manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
             await self._esperar_sin_renovacion_del_descriptor(manifest_path)
             result_future, exit_future = self._registrar_job(job, challenge)

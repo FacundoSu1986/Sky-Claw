@@ -34,7 +34,7 @@ from sky_claw.local.mo2.vfs_attestation import (
     build_attestation_challenge,
     read_enabled_plugins,
 )
-from sky_claw.local.mo2.vfs_broker import VfsJobTimeoutError
+from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsJobTimeoutError, job_no_remitido
 from sky_claw.local.mo2.vfs_contracts import JsonValue, VfsJob, VfsJobResult
 
 logger = logging.getLogger(__name__)
@@ -378,6 +378,12 @@ class BrokeredLootRunner:
 
                 mark_unknown_terminality(err, teardown_error=getattr(exc, "teardown_error", None))
             raise err from exc
+        except VfsBrokerError as exc:
+            # P23 (rig MVP 10/12): un job que el broker nunca remitió no tiene worker ni LOOT vivo. Es una
+            # precondición, terminal para LOOTService (restaura y libera la reserva), no un error inesperado.
+            if not job_no_remitido(exc):
+                raise
+            raise LOOTPreconditionError(str(exc)) from exc
         self._last_result.set(result)
         tool = result.tool_result
         # El worker mezcla la evidencia de visibilidad en TODO resultado que pasó

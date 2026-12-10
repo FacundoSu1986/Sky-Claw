@@ -273,6 +273,105 @@ async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None
     return final
 
 
+class ReservaPendienteError(LockAcquisitionError):
+    """Otra operación dejó la reserva de load-order pendiente: hay que recuperarla (``recuperar_reserva``)."""
+
+
+class ReservaNoRecuperableError(RuntimeError):
+    """La reserva pendiente no se puede recuperar: falta una prueba o el estado no es el esperado. No se tocó nada."""
+
+
+@dataclass(frozen=True)
+class EstadoReserva:
+    """Qué reserva de load-order hay (``token``/``agente`` en ``None`` si no hay) y si un lease sigue vigente."""
+
+    token: str | None
+    agente: str | None
+    lease_vigente: bool
+
+
+async def _leer_estado_reserva(conn: aiosqlite.Connection) -> EstadoReserva:
+    async with conn.execute("SELECT token, agent FROM load_order_reservation WHERE slot=1") as cursor:
+        fila = await cursor.fetchone()
+    async with conn.execute(
+        "SELECT 1 FROM resource_locks WHERE resource_id=? AND expires_at>?", (LOAD_ORDER_RESOURCE_ID, time.time())
+    ) as cursor:
+        lease = await cursor.fetchone() is not None
+    if fila is None:
+        return EstadoReserva(None, None, lease)
+    return EstadoReserva(str(fila[0]), str(fila[1]), lease)
+
+
+async def _exigir_autoridad(raiz: pathlib.Path) -> None:
+    diagnostico = await asyncio.to_thread(estado_cutover, raiz)
+    if diagnostico.estado is not EstadoCutover.PROVISIONADO:
+        raise ReservaNoRecuperableError(
+            f"El orden de carga no está habilitado ({diagnostico.estado.value}"
+            f"{': ' + diagnostico.detalle if diagnostico.detalle else ''}); no hay reserva que recuperar."
+        )
+
+
+async def estado_reserva(*, state_root: pathlib.Path | None = None) -> EstadoReserva:
+    """Lee la reserva de load-order y si hay un lease vigente, sin escribir."""
+    raiz = _raiz_de_estado(state_root)
+    await _exigir_autoridad(raiz)
+    async with (
+        LoadOrderCoordination(raiz) as coordinacion,
+        coordinacion._lifecycle.operation(coordinacion.db_path) as conn,
+    ):
+        return await _leer_estado_reserva(conn)
+
+
+async def recuperar_reserva(token: str, evidencia: str, *, state_root: pathlib.Path | None = None) -> EstadoReserva:
+    """Recuperación supervisada de una reserva de load-order pendiente (rig MVP 10/12, P24).
+
+    La reserva no expira: sólo la retira el operador, reconociendo al titular por *token* y con *evidencia* de que
+    ningún proceso puede seguir tocando ``plugins.txt``/``loadorder.txt`` y de cómo quedaron esos archivos (queda en
+    el log como ``CRITICAL``). Se niega, sin tocar nada, si el token no es el de la reserva, si un lease de load-order
+    sigue vigente o si este proceso tiene una operación de load-order en vuelo. El borrado es una sola sentencia en
+    ``BEGIN IMMEDIATE`` que vuelve a exigir token y ausencia de lease: no hay ventana entre comprobar y borrar.
+    """
+    if not evidencia or not evidencia.strip():
+        raise ValueError("Para recuperar la reserva hace falta la evidencia de qué verificaste.")
+    if not token or not token.strip():
+        raise ReservaNoRecuperableError("Falta el token de la reserva (lo muestra el estado).")
+    if any(not tarea.done() for tarea in _EN_VUELO):
+        raise ReservaNoRecuperableError(
+            "Este Sky-Claw tiene una operación de load-order en vuelo: la reserva puede ser suya. Esperá a que termine "
+            "o cerrá Sky-Claw y recuperala desde la línea de comandos."
+        )
+    raiz = _raiz_de_estado(state_root)
+    await _exigir_autoridad(raiz)
+    async with (
+        LoadOrderCoordination(raiz) as coordinacion,
+        coordinacion._lifecycle.transaction(coordinacion.db_path) as conn,
+    ):
+        await conn.execute("BEGIN IMMEDIATE")
+        previo = await _leer_estado_reserva(conn)
+        if previo.token is None:
+            raise ReservaNoRecuperableError("No hay ninguna reserva de load-order pendiente.")
+        if previo.token != token:
+            raise ReservaNoRecuperableError("El token no es el de la reserva pendiente: no se tocó nada.")
+        if previo.lease_vigente:
+            raise ReservaNoRecuperableError(
+                "Hay un lease de load-order vigente: una operación puede seguir viva. Esperá a que venza y reintentá."
+            )
+        async with conn.execute(
+            "DELETE FROM load_order_reservation WHERE slot=1 AND token=? AND NOT EXISTS "
+            "(SELECT 1 FROM resource_locks WHERE resource_id=? AND expires_at>?)",
+            (token, LOAD_ORDER_RESOURCE_ID, time.time()),
+        ) as cursor:
+            if cursor.rowcount != 1:
+                raise ReservaNoRecuperableError("La reserva cambió mientras se recuperaba: no se tocó nada.")
+    logger.critical(
+        "Reserva de load-order recuperada por el operador (token=%s, agente=%s). Evidencia: %s",
+        token,
+        previo.agente,
+        evidencia,
+    )
+    return previo
+
+
 class LoadOrderCoordination:
     """Una reserva no expirable sostiene la exclusión al caducar el lease."""
 
@@ -331,9 +430,11 @@ class LoadOrderCoordination:
                 ) as cursor,
             ):
                 if cursor.rowcount != 1:
-                    raise LockAcquisitionError(
+                    raise ReservaPendienteError(
                         LOAD_ORDER_RESOURCE_ID, agent_id, "Hay una reserva durable de load-order pendiente"
                     )
+        except ReservaPendienteError:
+            raise
         except (OSError, SQLiteError, RuntimeError) as exc:
             raise LockAcquisitionError(LOAD_ORDER_RESOURCE_ID, agent_id, str(exc)) from exc
 

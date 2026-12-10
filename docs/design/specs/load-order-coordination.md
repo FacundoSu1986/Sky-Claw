@@ -53,7 +53,7 @@ La habilitación real requiere la confirmación explícita del operador, con evi
 
 ## Retirada del protocolo y estado indeterminado
 
-La vuelta a una versión anterior exige detener los procesos cooperantes, verificar sus hijos, preservar el directorio durable y comprobar que no hay una reserva ni fences pendientes. Retirar la marca de cutover deshabilita nuevas admisiones del binario nuevo. Una reserva pendiente exige recuperación supervisada con prueba externa de terminalidad y del estado de los recursos. La expiración, reinicio, cambio de cwd y DB inaccesible no autorizan borrar una reserva. Perfiles de laboratorio con HOME alternativo deben estar físicamente aislados de las herramientas y destinos de la cuenta productiva.
+La vuelta a una versión anterior exige detener los procesos cooperantes, verificar sus hijos, preservar el directorio durable y comprobar que no hay una reserva ni fences pendientes. Retirar la marca de cutover deshabilita nuevas admisiones del binario nuevo. Una reserva pendiente exige recuperación supervisada con prueba externa de terminalidad y del estado de los recursos. Esa recuperación es `recuperar_reserva` (botón de la GUI y `--cutover-action reservation-release`): token del titular, evidencia del operador, sin lease vigente ni operación en vuelo en el proceso. La expiración, reinicio, cambio de cwd y DB inaccesible no autorizan borrar una reserva. Perfiles de laboratorio con HOME alternativo deben estar físicamente aislados de las herramientas y destinos de la cuenta productiva.
 
 ## E/S indeterminada y recuperación
 
