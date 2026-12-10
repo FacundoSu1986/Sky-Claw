@@ -411,54 +411,17 @@ def test_la_cantidad_de_shards_es_la_misma_en_la_matriz_la_variable_y_el_verific
     assert len(en_matriz) == TOTAL_DE_SHARDS
 
 
-#: Condición de los pasos que instalan y auditan lockfiles en el job ``security``.
-CONDICION_DE_AUDITORIA = "steps.lockfiles.outputs.auditar == 'true'"
-
-#: El paso que decide si se auditan los lockfiles, congelado línea por línea: fuera de un PR siempre audita, y si el diff
-#: no se puede calcular también (falla cerrado). El patrón cubre todo ``requirements*.lock`` de la raíz, ``pyproject.toml`` y este workflow, y
-#: ``--no-renames`` hace que mover un lockfile de la raíz liste también la ruta borrada (con renombres, solo el destino).
-DECISION_DE_AUDITORIA = [
-    'if [[ "$EVENTO" != "pull_request" ]]; then',
-    'echo "auditar=true" >> "$GITHUB_OUTPUT"',
-    'elif ! cambios="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then',
-    'echo "No se pudo calcular el diff del PR: se audita igual."',
-    'echo "auditar=true" >> "$GITHUB_OUTPUT"',
-    "elif grep -qxE 'requirements[^/]*\\.lock|pyproject\\.toml|\\.github/workflows/ci\\.yml' <<< \"$cambios\"; then",
-    'echo "auditar=true" >> "$GITHUB_OUTPUT"',
-    "else",
-    'echo "El PR no cambia lockfiles ni dependencias: la auditoría completa queda para main y la nocturna."',
-    'echo "auditar=false" >> "$GITHUB_OUTPUT"',
-    "fi",
-]
-
-
-def test_en_un_pr_los_lockfiles_se_auditan_solo_si_cambian_y_bandit_siempre() -> None:
-    """Enumera TODOS los pasos del job ``security`` que nombran un lockfile: cada uno lleva la condición, y ningún otro
-    paso la lleva (Bandit, el test y el ``npm audit`` del gateway corren en todo PR). Los lockfiles nombrados son
-    exactamente los ``requirements*.lock`` de la raíz: uno nuevo sin su paso, o sin la condición, rompe esto."""
-    security = _jobs()["security"]
-    pasos = security["steps"]
-    decision = _paso_por_id(security, "lockfiles")
+def test_los_lockfiles_se_instalan_y_auditan_en_todo_pr() -> None:
+    """Enumera TODOS los pasos del job ``security``: ninguno lleva condición, así que la instalación con hashes y el
+    ``pip-audit`` de cada lockfile corren en todo PR. Saltearlos en un PR que no toca dependencias dejaba en verde un
+    CVE publicado después sobre un lockfile intacto, y solo lo veía main; el ahorro (~1,5 min de runner, nada de espera,
+    porque los shards tardan más) no lo justificaba. Los lockfiles auditados son exactamente los ``requirements*.lock``."""
+    pasos = _jobs()["security"]["steps"]
     lockfiles_del_repo = {ruta.name for ruta in RAIZ.glob("requirements*.lock")}
-
-    assert pasos.index(decision) == 1, "la decisión va justo después del checkout, antes de cualquier paso que la use"
-    assert security["steps"][0]["with"] == {"fetch-depth": 2}, "sin los padres del merge commit no hay diff (y audita)"
-    assert decision["shell"] == "bash"
-    assert decision["env"] == {"EVENTO": "${{ github.event_name }}"}
-    assert _lineas_de_run(decision) == DECISION_DE_AUDITORIA
-
-    condicionados = {str(p["name"]) for p in pasos if p.get("if") == CONDICION_DE_AUDITORIA}
-    que_nombran_un_lockfile = {
-        str(p["name"]) for p in pasos if re.search(r"requirements[^\s/]*\.lock", str(p.get("run", "")))
-    }
     nombrados = set(re.findall(r"requirements[^\s/]*\.lock", "\n".join(str(p.get("run", "")) for p in pasos)))
 
-    assert len(que_nombran_un_lockfile) == 2 * len(lockfiles_del_repo), (
-        "por lockfile: instalación con hashes y pip-audit"
-    )
-    assert condicionados == que_nombran_un_lockfile
+    assert [str(p.get("name", p.get("uses"))) for p in pasos if "if" in p] == []
     assert nombrados == lockfiles_del_repo
-    assert _paso_por_nombre(security, "Bandit (SAST)").get("if") is None
 
 
 def test_toda_accion_de_ci_esta_fijada_por_sha_completo() -> None:
