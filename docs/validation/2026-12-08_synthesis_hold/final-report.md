@@ -1,13 +1,13 @@
 # Informe final — Rig de contención para el levantamiento del HOLD E3-R3 de Synthesis brokered (2026-12-08)
 
-### Semáforo de Cierre: 🟡 AMARILLO — MEDIA
+### Semáforo de Cierre: 🟢 VERDE — BAJA
 - **Estado:** `DONE_WITH_LIMITATIONS`
-- **Recomendación al propietario:** Mergear este paquete de evidencia (solo documentación) y ejecutar la auditoría independiente con evidencia propia en una sesión aparte antes de abrir el PR de levantamiento del HOLD.
+- **Recomendación al propietario:** Mergear este paquete de evidencia (solo documentación, ahora con el informe `APTO` del auditor independiente incluido) y continuar con el PR dedicado de levantamiento del HOLD (#1143).
 - **SHA / Versión verificada:** C1 `4fd7d48ea44ea24a91072211f68a2077591e7aa1` (árbol `887a301693a918551ee1860c28e5b63a5cb49643`, rama `feat/synthesis-hold-lift` sin PR) · exe `SkyClawApp_hold_44aeb434.exe` (SHA-256 `44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c`)
 - **Honestidad de verificación:**
   - *Ejecutado:* E0 (1/1 PASS tras subir etiqueta MIC del rig), E1 (10/10 PASS: `e1-A01..A02` + `nominal-e1-B01..B08`, 16/16 en todas), E2 (3/3 PASS: CLI 9/9, shim 12/12, patcher 12/12), E3 (1/1 PASS: timeout 5 s, 9/9), E4 (2/2 PASS en pleno `dotnet build --no-restore` + 2/2 nominales post-E4 PASS 16/16), E5 (1/1 PASS: `taskkill /F` worker, 10/10, 0,426 s, sin cuarentena), E6 (1/1 PASS: `taskkill /F` host, 12/12, 0,648 s, cuarentena esperada liberada por el operador) y Cierre (`cierre-3` PASS 16/16, `Synthesis.esp` `fe9b7b8a…`); análisis v1 ([veredictos.json](cases/veredictos.json)) y v2 ([veredictos_v2.json](cases/veredictos_v2.json)) re-ejecutados sobre el árbol del paquete.
   - *Leído en código:* [PREREGISTRO.md](PREREGISTRO.md), [DESVIO_D1.md](DESVIO_D1.md), drivers y analizadores en `driver/`, logs crudos y salidas del verificador de cuarentena.
-  - *No verificado:* GUI del `.exe` congelado (host corrió desde fuente de C1), Fase 1 dentro del `.exe`, `HITLGuard` interactivo real (auto-aprobado declarado), otra máquina/MO2/set de patchers ni caché de NuGet fría; **el APTO del auditor independiente con evidencia propia todavía no ocurrió**.
+  - *No verificado:* GUI del `.exe` congelado (host corrió desde fuente de C1), Fase 1 dentro del `.exe`, `HITLGuard` interactivo real (auto-aprobado declarado), otra máquina/MO2/set de patchers ni caché de NuGet fría. El auditor independiente emitió **`APTO`** con re-derivación de 19/19 corridas y re-corrida propia en rig real ([INFORME_AUDITOR_INDEPENDIENTE_E3R3.md](INFORME_AUDITOR_INDEPENDIENTE_E3R3.md), SHA-256 `3125e0cf71de2ce61b0c890b370b6f5673dcc7cd48ee1b17d66cc7138c5e7e38`).
 - **Hallazgos clasificados:**
   - 🔴 Bloqueantes (P0/P1): Ninguno en contención E3-R3 ni en el árbol de procesos .NET.
   - 🟡 Diferidos / Limitaciones (P2): (1) Desvíos de instrumento D-1..D-5 ([DESVIO_D1.md](DESVIO_D1.md)) a evaluar por el auditor; (2) `LoopGuardrailMiddleware` (`max_repeats=3`) bloquea la 3.ª ejecución consecutiva idéntica de `execute_synthesis_pipeline` en el mismo proceso (D-3, no verificado en GUI); (3) `file_permissions.py::_get_current_logon_sid` lanza `UnicodeDecodeError` (`0xe0`) si `PYTHONUTF8=1` está activo en Windows en español al leer `whoami /groups` (observado en `verificar_cuarentena.py`, fuera del flujo del driver); (4) `hold_driver.py::build_context` no cerró `ctx` al levantar `CUARENTENA` antes de retornarlo (`cierre-2`, defecto del script de rig, no del producto); (5) limitaciones declaradas de superficie en [PREREGISTRO.md §8](PREREGISTRO.md).
@@ -16,7 +16,7 @@
 
 ---
 
-> **Operador:** Facundo (dueño del rig) · **Aprobador:** Facundo · **Auditor independiente:** pendiente (sesión nueva aparte con evidencia propia).
+> **Operador:** Facundo (dueño del rig) · **Aprobador:** Facundo · **Auditor independiente:** **`APTO`** ([INFORME_AUDITOR_INDEPENDIENTE_E3R3.md](INFORME_AUDITOR_INDEPENDIENTE_E3R3.md), SHA-256 `3125e0cf71de2ce61b0c890b370b6f5673dcc7cd48ee1b17d66cc7138c5e7e38`, sesión independiente con re-derivación 19/19 y re-corrida propia E1/E2/E5 PASS).
 >
 > **Alcance:** Paquete de evidencia del rig real Windows + MO2/USVFS para las condiciones E3-R3 del levantamiento de `_CONTENCION_SYNTHESIS_VERIFICADA` (`sky_claw/local/mo2/brokered_synthesis.py`). **Este PR no modifica código productivo y no levanta el HOLD en `main`.**
 
@@ -120,4 +120,4 @@ Desde un checkout de esta rama en `docs/validation/2026-12-08_synthesis_hold/`:
 
 - **Operador:** Facundo (MO2 abierto desde Explorador, trazador elevado, autorización de `Subir_Etiqueta_Rig.bat`, autorización de cierre de `cierre-2` y liberación de cuarentena post-E6).
 - **Aprobador:** Facundo.
-- **Auditor independiente:** pendiente (sesión nueva aparte con verificación independiente y evidencia propia en rig).
+- **Auditor independiente:** **`APTO`** — [INFORME_AUDITOR_INDEPENDIENTE_E3R3.md](INFORME_AUDITOR_INDEPENDIENTE_E3R3.md) (SHA-256 `3125e0cf71de2ce61b0c890b370b6f5673dcc7cd48ee1b17d66cc7138c5e7e38`): verificó 9/9 blobs LF del preregistro, 42/42 módulos de `PYZ.pyz` contra C1 `4fd7d48e`, re-derivó 19/19 corridas con worker + E4 sin el bug D-2, y ejecutó re-corrida propia en el rig (`nominal-aud-e1-1` 16/16, `e2-aud-e2-patcher` 12/12 en +0,222 s, `e5-aud-e5-1` 10/10 en +0,548 s, sin cuarentena).
