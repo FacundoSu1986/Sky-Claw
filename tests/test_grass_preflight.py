@@ -303,6 +303,7 @@ def test_bloquea_ngio_ausente(tmp_path: pathlib.Path) -> None:
 
     res = _correr_ok(ctx)
 
+    assert res.ok is False
     assert _codigos(res) == {"ngio_ausente"}
 
 
@@ -582,6 +583,36 @@ def test_seasons_todas_las_estaciones_en_false_no_arma_plan_estacional(tmp_path:
     assert res.seasons_presente is True
     assert res.plan_estacional is False
     assert res.estaciones_plan == ()
+
+
+def test_seasons_seccion_o_clave_ausente_en_ini_existente_no_activa_estacion(tmp_path: pathlib.Path) -> None:
+    """Semántica GCH 1.0.3 / ``seasons_ini``: en un INI existente solo cuentan estaciones con ``Grass == 'true'``."""
+    ctx = _crear_entorno_valido(tmp_path)
+    seasons_dir = ctx.mods_dir / "Seasons" / "SKSE" / "Plugins"
+    seasons_dir.mkdir(parents=True)
+    (seasons_dir / "po3_SeasonsOfSkyrim.dll").write_bytes(b"DLL")
+    (seasons_dir / "po3_SeasonsOfSkyrim.ini").write_text(
+        "[Winter]\nGrass = true\n[Spring]\n# clave Grass ausente\n",
+        encoding="utf-8",
+    )
+    ctx.modlist_txt.write_text(
+        "+Seasons\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True
+    assert res.seasons_presente is True
+    assert res.plan_estacional is True
+    assert res.estaciones_plan == ("WIN",)
+
+    # Un INI existente pero vacío tampoco activa estaciones (paridad con seasons_ini.parsear_seasons_ini).
+    (seasons_dir / "po3_SeasonsOfSkyrim.ini").write_text("[Settings]\nSeason Type = 5\n", encoding="utf-8")
+    res_vacio = _correr_ok(ctx)
+    assert res_vacio.seasons_presente is True
+    assert res_vacio.plan_estacional is False
+    assert res_vacio.estaciones_plan == ()
 
 
 def test_seasons_ini_residual_en_overwrite_sin_dll_no_activa_plan_estacional(tmp_path: pathlib.Path) -> None:

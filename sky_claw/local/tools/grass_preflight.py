@@ -942,9 +942,10 @@ def _chequear_ini_globales(contexto: ContextoPreflightGrass) -> BloqueoDetectado
 def _estaciones_desde_ini_seasons(ruta_ini: pathlib.Path) -> tuple[str, ...]:
     """Lee ``[Winter]/[Spring]/[Summer]/[Autumn]`` del INI de Seasons (F0-E7).
 
-    Si una sección declara la clave de pasto, cuenta solo cuando vale ``"true"``
-    (comparación exacta, contrato de GCH 1.0.3). Si falta una sección/clave,
-    po3 aplica su default ``true``. Ante error de lectura, fail-closed a las 4 estaciones.
+    Semántica alineada con GCH 1.0.3 y ``seasons_ini.parsear_seasons_ini``: una
+    estación solo cuenta cuando su sección declara explícitamente ``Grass == "true"``
+    (comparación exacta en minúsculas); secciones o claves ausentes valen ``False``.
+    Ante error de lectura del archivo, fail-closed a las 4 estaciones.
     """
     try:
         texto = ruta_ini.read_text(encoding="utf-8-sig", errors="strict")
@@ -968,14 +969,9 @@ def _estaciones_desde_ini_seasons(ruta_ini: pathlib.Path) -> tuple[str, ...]:
             valor = valor_bruto.split(";", 1)[0].split("#", 1)[0].strip()
             valores_por_seccion[seccion_actual] = valor
 
-    estaciones: list[str] = []
-    for nombre_seccion, codigo in _SECCIONES_ESTACIONES:
-        if nombre_seccion in valores_por_seccion:
-            if valores_por_seccion[nombre_seccion] == "true":
-                estaciones.append(codigo)
-        else:
-            estaciones.append(codigo)
-    return tuple(estaciones)
+    return tuple(
+        codigo for nombre_seccion, codigo in _SECCIONES_ESTACIONES if valores_por_seccion.get(nombre_seccion) == "true"
+    )
 
 
 def _clasificar_seasons(
