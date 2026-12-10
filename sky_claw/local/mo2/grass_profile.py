@@ -362,6 +362,9 @@ class GrassProfileManager:
             await asyncio.to_thread(self._verify_overwrite_compatibility, staging_dir)
             await self._assert_not_link(raw_mod_dir)
             await asyncio.to_thread(self._promote_staging_sync, staging_dir, mod_dir)
+            # Re-verificar el gate de sombra sobre el mod ya promovido antes de habilitarlo
+            # en ``modlist.txt`` (cierra la ventana TOCTOU si otro proceso mutó ``overwrite``).
+            await asyncio.to_thread(self._verify_overwrite_compatibility, mod_dir)
         finally:
             if staging_dir.exists():
                 with contextlib.suppress(OSError):

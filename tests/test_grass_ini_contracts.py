@@ -941,3 +941,69 @@ def test_validar_destino_en_mod_rechaza_junction_en_ancestro_de_mod_dir(tmp_path
         )
 
     assert not (externo / "ModTest" / "SKSE" / "Plugins" / "GrassControl.ini").exists()
+
+
+def test_leer_grasscontrol_efectivo_resuelve_rutas_sin_distinguir_mayusculas(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ancla QA (M5a / #838): ``_resolver_ruta_ci_sin_enlaces`` resuelve casing distinto vía ``scandir``."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    # Grafía en modlist distinta a la carpeta física y subcarpetas en minúsculas.
+    (perfil / "modlist.txt").write_text("+MI MOD NGIO\n", encoding="utf-8")
+    carpeta_ini = mo2_root / "mods" / "mi mod ngio" / "skse" / "plugins"
+    carpeta_ini.mkdir(parents=True)
+    (carpeta_ini / "grasscontrol.ini").write_text(
+        "[GrassConfig]\r\nExtend-grass-distance=True\r\nDynDOLOD-Grass-Mode=2\r\n",
+        encoding="utf-8",
+    )
+
+    # En Linux el lookup exacto falla de forma natural; en Windows NTFS forzamos el miss exacto
+    # en la primera consulta para ejercitar la rama ``os.scandir`` case-insensitive también en Windows.
+    inspect_real = grass_ini.link_kind_and_identity_or_raise_with_retry
+    nombres_forzados = {"MI MOD NGIO", "SKSE", "Plugins", "GrassControl.ini"}
+
+    def _inspect_case_sensitive(ruta: pathlib.Path) -> tuple[str | None, object | None]:
+        if ruta.name in nombres_forzados and not any(e.name == ruta.name for e in ruta.parent.iterdir()):
+            return None, None
+        return inspect_real(ruta)
+
+    monkeypatch.setattr(grass_ini, "link_kind_and_identity_or_raise_with_retry", _inspect_case_sensitive)
+
+    efectivo = leer_grasscontrol_efectivo(perfil / "modlist.txt", mo2_root / "mods")
+    assert efectivo is not None
+    assert efectivo.extend_grass_distance is True
+    assert efectivo.dyndolod_grass_mode == "2"
+
+
+async def test_build_config_mod_revalida_overwrite_tras_promocion_antes_de_mutar_modlist(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cierra ventana TOCTOU (P2-2): si ``overwrite`` cambia durante la promoción, aborta antes de tocar ``modlist``."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+ModA\r\n")
+    (mo2_root / "mods").mkdir()
+    (mo2_root / "overwrite").mkdir()
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+    modlist_clon = mo2_root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    modlist_antes = modlist_clon.read_bytes()
+
+    promote_real = mgr._promote_staging_sync
+
+    def _promote_con_mutacion_concurrente(staging_dir: pathlib.Path, mod_dir: pathlib.Path) -> None:
+        promote_real(staging_dir, mod_dir)
+        sombra = mo2_root / "overwrite" / GRASSCONTROL_REL
+        sombra.parent.mkdir(parents=True, exist_ok=True)
+        sombra.write_bytes(b"[GrassConfig]\r\nUse-grass-cache=False\r\n")
+
+    monkeypatch.setattr(mgr, "_promote_staging_sync", _promote_con_mutacion_concurrente)
+
+    with pytest.raises(GrassProfileError, match=r"GrassControl\.ini.*overwrite"):
+        await mgr.build_config_mod(["Tamriel"])
+
+    assert modlist_clon.read_bytes() == modlist_antes
