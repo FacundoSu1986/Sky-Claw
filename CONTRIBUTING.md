@@ -108,7 +108,7 @@ mypy sky_claw/ scripts/
 
 ### 3.3 Seguridad (Bandit & pip-audit)
 
-El CI ejecuta `bandit -r sky_claw/ scripts/ -ll`, `pip-audit --strict` y `npm audit`. En un PR, `pip-audit` (y la instalación con hashes de los lockfiles) corre solo si el PR cambia algún `requirements*.lock` o `ci.yml`; la auditoría completa corre en cada push a `main` y en la corrida nocturna. Bandit cubre también los scripts de ingeniería. Evita introducir dependencias con vulnerabilidades conocidas o patrones inseguros (ej. `eval()`, `subprocess` con `shell=True`).
+El CI ejecuta `bandit -r sky_claw/ scripts/ -ll`, `pip-audit --strict` y `npm audit`. En un PR, `pip-audit` (y la instalación con hashes de los lockfiles) corre solo si el PR cambia algún `requirements*.lock`, `pyproject.toml` o `ci.yml`; la auditoría completa corre en cada push a `main` y en la corrida nocturna. Bandit cubre también los scripts de ingeniería. Evita introducir dependencias con vulnerabilidades conocidas o patrones inseguros (ej. `eval()`, `subprocess` con `shell=True`).
 
 ---
 

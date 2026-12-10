@@ -415,7 +415,7 @@ def test_la_cantidad_de_shards_es_la_misma_en_la_matriz_la_variable_y_el_verific
 CONDICION_DE_AUDITORIA = "steps.lockfiles.outputs.auditar == 'true'"
 
 #: El paso que decide si se auditan los lockfiles, congelado línea por línea: fuera de un PR siempre audita, y si el diff
-#: no se puede calcular también (falla cerrado). El patrón cubre todo ``requirements*.lock`` de la raíz y este workflow, y
+#: no se puede calcular también (falla cerrado). El patrón cubre todo ``requirements*.lock`` de la raíz, ``pyproject.toml`` y este workflow, y
 #: ``--no-renames`` hace que mover un lockfile de la raíz liste también la ruta borrada (con renombres, solo el destino).
 DECISION_DE_AUDITORIA = [
     'if [[ "$EVENTO" != "pull_request" ]]; then',
@@ -423,10 +423,10 @@ DECISION_DE_AUDITORIA = [
     'elif ! cambios="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then',
     'echo "No se pudo calcular el diff del PR: se audita igual."',
     'echo "auditar=true" >> "$GITHUB_OUTPUT"',
-    "elif grep -qxE 'requirements[^/]*\\.lock|\\.github/workflows/ci\\.yml' <<< \"$cambios\"; then",
+    "elif grep -qxE 'requirements[^/]*\\.lock|pyproject\\.toml|\\.github/workflows/ci\\.yml' <<< \"$cambios\"; then",
     'echo "auditar=true" >> "$GITHUB_OUTPUT"',
     "else",
-    'echo "El PR no cambia ningún lockfile: la auditoría completa queda para main y la nocturna."',
+    'echo "El PR no cambia lockfiles ni dependencias: la auditoría completa queda para main y la nocturna."',
     'echo "auditar=false" >> "$GITHUB_OUTPUT"',
     "fi",
 ]

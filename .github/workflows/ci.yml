@@ -298,9 +298,10 @@ jobs:
 
   # ── Gate 4: Security ────────────────────────────────────────────
   # En pull_request, la instalación con hashes y el pip-audit de los lockfiles corren solo si el PR cambia un lockfile
-  # (`requirements*.lock` en la raíz) o este workflow: sobre lockfiles intactos repiten el resultado de main, salvo un
-  # CVE publicado después, que no es culpa del PR. Esa auditoría completa corre en cada push a main, en la nocturna y a
-  # pedido, y si falla avisa `alerta-main`. Bandit, el test y el `npm audit` del gateway corren siempre.
+  # (`requirements*.lock` en la raíz), `pyproject.toml` (donde se declaran las dependencias) o este workflow: sobre
+  # lockfiles intactos repiten el resultado de main, salvo un CVE publicado después, que no es culpa del PR. Esa
+  # auditoría completa corre en cada push a main, en la nocturna y a pedido, y si falla avisa `alerta-main`. Bandit, el
+  # test y el `npm audit` del gateway corren siempre.
   # Si no se puede calcular qué cambió, se audita (falla cerrado). Ancla: tests/test_ci_platform_policy.py.
   security:
     name: "🛡️ Security Scan"
@@ -325,10 +326,10 @@ jobs:
           elif ! cambios="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
             echo "No se pudo calcular el diff del PR: se audita igual."
             echo "auditar=true" >> "$GITHUB_OUTPUT"
-          elif grep -qxE 'requirements[^/]*\.lock|\.github/workflows/ci\.yml' <<< "$cambios"; then
+          elif grep -qxE 'requirements[^/]*\.lock|pyproject\.toml|\.github/workflows/ci\.yml' <<< "$cambios"; then
             echo "auditar=true" >> "$GITHUB_OUTPUT"
           else
-            echo "El PR no cambia ningún lockfile: la auditoría completa queda para main y la nocturna."
+            echo "El PR no cambia lockfiles ni dependencias: la auditoría completa queda para main y la nocturna."
             echo "auditar=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
