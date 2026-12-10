@@ -172,8 +172,8 @@ def build_orchestration_composition(
     gateway: NetworkGateway | None = None,
     # PR-2b3 (ADR 0019): backend de Synthesis elegido EXPLÍCITAMENTE por el llamador (nunca por la
     # presencia del broker). Llega igual al servicio base, a la factory por corrida y a la strategy.
-    # ``brokered`` sigue bloqueado en código por ``_CONTENCION_SYNTHESIS_VERIFICADA``; quien lo
-    # alimenta desde la config (``AppContext``) es PR-4.
+    # ``brokered`` pasa por la barrera ``_CONTENCION_SYNTHESIS_VERIFICADA`` (levantada con evidencia de
+    # rig, ADR 0019 §4); quien lo alimenta desde la config (``AppContext``) es PR-4a.
     synthesis_backend: str = "standalone",
     synthesis_vfs_broker: VfsBrokerProtocol | None = None,
     grass_vfs_broker: VfsExecutionBroker | None = None,
