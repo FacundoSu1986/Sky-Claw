@@ -433,8 +433,8 @@ def _aplicar_recuperacion(response: dict[str, Any], recuperacion: _Recuperacion 
 MENSAJE_RESERVA_PENDIENTE = (
     "Una corrida anterior de LOOT quedó sin cerrar y el orden de carga sigue reservado. Antes de recuperarlo, "
     "confirmá en el Administrador de tareas que no queda ningún LOOT ni «SkyClawApp.exe --vfs-worker», y que "
-    "plugins.txt y loadorder.txt del perfil están como los querés (si no, restauralos desde los snapshots de "
-    ".skyclaw_backups). Después usá «Recuperar orden de carga»."
+    "plugins.txt y loadorder.txt del perfil están como los querés (si no, restauralos desde los snapshots que "
+    "guardó Sky-Claw). Después usá «Recuperar orden de carga»."
 )
 
 

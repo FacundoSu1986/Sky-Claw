@@ -242,6 +242,7 @@ async def test_restore_incompleto_deja_la_tx_pendiente_con_critical(
 #: Ramas ``except`` de ``sort_load_order`` (nombres de los tipos capturados), en orden.
 _RAMAS = [
     "CutoverNoProvisionadoError",
+    "ReservaPendienteError",
     "LockAcquisitionError",
     "_ActionManifestError",
     "_LootSortFailedError",
@@ -252,8 +253,9 @@ _RAMAS = [
     "Exception",
 ]
 #: Las ramas sin TX del journal: el lock nunca se adquirió. ``CutoverNoProvisionadoError`` es el rechazo de la
-#: reserva a un usuario nuevo (rig MVP 2026-12-07, P11), antes de abrir nada.
-_RAMAS_SIN_TX = {"CutoverNoProvisionadoError", "LockAcquisitionError"}
+#: reserva a un usuario nuevo (rig MVP 2026-12-07, P11), antes de abrir nada. ``ReservaPendienteError`` es la reserva
+#: que dejó otra corrida (rig MVP 10/12, P24): tampoco se abrió nada.
+_RAMAS_SIN_TX = {"CutoverNoProvisionadoError", "ReservaPendienteError", "LockAcquisitionError"}
 
 
 def _ramas_except() -> list[tuple[str, ast.ExceptHandler]]:
