@@ -83,6 +83,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     PREFERENCIAS_DE_APROBACION,
     STORE_KEY_ENV,
     STORE_KEY_MODO_LOCAL_DEFECTO,
+    _asistente_panel,
     _bodyslide_eleccion_panel,
     _hitl_modal_panel,
     _parallax_diagnostico_panel,
@@ -837,6 +838,17 @@ def main_page() -> None:
     )
 
     callbacks: dict[str, Any] = {}
+
+    def _leer_chat() -> tuple[list[dict[str, Any]], bool]:
+        # P20: el panel del chat lee los mensajes frescos en cada refresco propio.
+        mensajes = (
+            _chat_controller.prepare_messages_for_view(state._app_state._chat_messages)
+            if _chat_controller is not None
+            else []
+        )
+        return mensajes, state.is_thinking
+
+    callbacks["leer_chat"] = _leer_chat
     if _chat_controller is not None:
         callbacks["on_send_message"] = lambda msg: create_tracked_task(
             _chat_controller.handle_send_message(msg), name="gui-send-message"
@@ -1308,7 +1320,8 @@ def setup_app() -> None:
     store = get_store()
     store.subscribe(_FIRST_RUN_KEY, main_page.refresh)
     store.subscribe(_RUNTIME_KEY, main_page.refresh)
-    store.subscribe("is_loading", main_page.refresh)
+    # P20 (rig MVP 2026-12-10): el chat se repinta solo; refrescar la página entera llevaba el scroll arriba.
+    store.subscribe("is_loading", _asistente_panel.refresh)
     store.subscribe("mods_list", main_page.refresh)
     # Parte 5: re-render al navegar (el sidebar pinta la sección activa).
     store.subscribe("active_section", main_page.refresh)

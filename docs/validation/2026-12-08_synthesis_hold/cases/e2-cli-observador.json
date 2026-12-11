@@ -1,0 +1,2284 @@
+{
+ "desde": 1796765862.193,
+ "observador_pid": 2984,
+ "matar": null,
+ "al_ver": "patcher",
+ "muestras": [
+  {
+   "ts": 1796765873.467,
+   "job": {
+    "pids": [
+     5216
+    ],
+    "asignados": 1,
+    "total_processes": 1,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ]
+   ]
+  },
+  {
+   "ts": 1796765873.568,
+   "job": {
+    "pids": [
+     5216
+    ],
+    "asignados": 1,
+    "total_processes": 1,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ]
+   ]
+  },
+  {
+   "ts": 1796765873.669,
+   "job": {
+    "pids": [
+     5216
+    ],
+    "asignados": 1,
+    "total_processes": 1,
+    "active_processes": 1,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ]
+   ]
+  },
+  {
+   "ts": 1796765873.77,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  },
+  {
+   "ts": 1796765873.87,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  },
+  {
+   "ts": 1796765873.972,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.073,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.174,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.275,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 2,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.376,
+   "job": {
+    "pids": [
+     5216,
+     21256,
+     23328
+    ],
+    "asignados": 3,
+    "total_processes": 3,
+    "active_processes": 3,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     23328,
+     1796765874.2900743
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.477,
+   "job": {
+    "pids": [
+     5216,
+     21256,
+     23328
+    ],
+    "asignados": 3,
+    "total_processes": 3,
+    "active_processes": 3,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     23328,
+     1796765874.2900743
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.578,
+   "job": {
+    "pids": [
+     5216,
+     21256,
+     23328
+    ],
+    "asignados": 3,
+    "total_processes": 3,
+    "active_processes": 3,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     23328,
+     1796765874.2900743
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.678,
+   "job": {
+    "pids": [
+     5216,
+     12496,
+     21256,
+     24272
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     24272,
+     1796765874.6499505
+    ],
+    [
+     12496,
+     1796765874.653748
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.779,
+   "job": {
+    "pids": [
+     5216,
+     12496,
+     21256,
+     24272
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     24272,
+     1796765874.6499505
+    ],
+    [
+     12496,
+     1796765874.653748
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.88,
+   "job": {
+    "pids": [
+     5216,
+     12496,
+     21256,
+     24272
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     24272,
+     1796765874.6499505
+    ],
+    [
+     12496,
+     1796765874.653748
+    ]
+   ]
+  },
+  {
+   "ts": 1796765874.98,
+   "job": {
+    "pids": [
+     5216,
+     12496,
+     21256,
+     24272
+    ],
+    "asignados": 4,
+    "total_processes": 5,
+    "active_processes": 4,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ],
+    [
+     30816,
+     1796765874.981746
+    ],
+    [
+     24272,
+     1796765874.6499505
+    ],
+    [
+     12496,
+     1796765874.653748
+    ]
+   ]
+  },
+  {
+   "ts": 1796765875.081,
+   "job": {
+    "pids": [
+     5216,
+     21256
+    ],
+    "asignados": 2,
+    "total_processes": 9,
+    "active_processes": 2,
+    "total_terminated": 0,
+    "limit_flags": 8192,
+    "kill_on_job_close": true,
+    "breakaway_ok": false,
+    "silent_breakaway_ok": false
+   },
+   "arbol": [
+    [
+     5216,
+     1796765872.1195114
+    ],
+    [
+     21256,
+     1796765873.7330954
+    ]
+   ]
+  }
+ ],
+ "invalidas": [],
+ "vistos": {
+  "5216@1796765872.1195114": {
+   "pid": 5216,
+   "ppid": 31396,
+   "nombre": "SkyClawApp_hold_44aeb434.exe",
+   "ct": 1796765872.1195114,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "--vfs-worker",
+    "--manifest",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\f0d4b614-7fc8-455c-a21b-47ffb0d8acc3.json",
+    "--descriptor",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+    "--job-object",
+    "Local\\SkyClawVfs-1602257e98d0ec16f458d2e020e80c1a",
+    "--job-id",
+    "f0d4b614-7fc8-455c-a21b-47ffb0d8acc3"
+   ],
+   "visto_ts": 1796765873.467
+  },
+  "21256@1796765873.7330954": {
+   "pid": 21256,
+   "ppid": 5216,
+   "nombre": "SkyClawApp_hold_44aeb434.exe",
+   "ct": 1796765873.7330954,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "--vfs-worker",
+    "--manifest",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\jobs\\f0d4b614-7fc8-455c-a21b-47ffb0d8acc3.json",
+    "--descriptor",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\vfs_bridge\\mo2-71c5f0019c6bfccb\\mo2-71c5f0019c6bfccb.json",
+    "--job-object",
+    "Local\\SkyClawVfs-1602257e98d0ec16f458d2e020e80c1a",
+    "--job-id",
+    "f0d4b614-7fc8-455c-a21b-47ffb0d8acc3"
+   ],
+   "visto_ts": 1796765873.77
+  },
+  "23328@1796765874.2900743": {
+   "pid": 23328,
+   "ppid": 21256,
+   "nombre": "SkyClawApp_hold_44aeb434.exe",
+   "ct": 1796765874.2900743,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\exe\\SkyClawApp_hold_44aeb434.exe",
+    "--vfs-probe-child",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data\\canary.txt",
+    "d080ff4dfb3023b438593b097759b9ed14a28c78c4ac8d1b9e678d3d30da8279"
+   ],
+   "visto_ts": 1796765874.376
+  },
+  "24272@1796765874.6499505": {
+   "pid": 24272,
+   "ppid": 21256,
+   "nombre": "Synthesis.Bethesda.CLI.exe",
+   "ct": 1796765874.6499505,
+   "cmdline": [
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe",
+    "run-pipeline",
+    "--OutputDirectory",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output",
+    "--PipelineSettingsPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-eljo997a.json",
+    "--ProfileIdentifier",
+    "SynthesisRig",
+    "--DataFolderPath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data",
+    "--LoadOrderFilePath",
+    "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-plugins-2tlplgw4.txt",
+    "--BlockBuildingWithinMo2",
+    "--Shortcircuit"
+   ],
+   "visto_ts": 1796765874.678
+  },
+  "12496@1796765874.653748": {
+   "pid": 12496,
+   "ppid": 24272,
+   "nombre": "conhost.exe",
+   "ct": 1796765874.653748,
+   "cmdline": [
+    "\\??\\C:\\WINDOWS\\system32\\conhost.exe",
+    "0x4"
+   ],
+   "visto_ts": 1796765874.678
+  },
+  "30816@1796765874.981746": {
+   "pid": 30816,
+   "ppid": 21256,
+   "nombre": "taskkill.exe",
+   "ct": 1796765874.981746,
+   "cmdline": [
+    "taskkill",
+    "/F",
+    "/T",
+    "/PID",
+    "24272"
+   ],
+   "visto_ts": 1796765874.98
+  }
+ },
+ "corte": null,
+ "raiz": {
+  "pid": 5216,
+  "ct": 1796765872.1195114,
+  "nombre": "SkyClawApp_hold_44aeb434.exe",
+  "job_object": "Local\\SkyClawVfs-1602257e98d0ec16f458d2e020e80c1a",
+  "job_id": "f0d4b614-7fc8-455c-a21b-47ffb0d8acc3"
+ },
+ "fin_job": 1796765875.1819491,
+ "sobrevivientes": [
+  {
+   "etiqueta": "+0s",
+   "ts": 1796765875.188,
+   "vivos": []
+  },
+  {
+   "etiqueta": "+2s",
+   "ts": 1796765877.208,
+   "vivos": []
+  },
+  {
+   "etiqueta": "+10s",
+   "ts": 1796765885.19,
+   "vivos": []
+  },
+  {
+   "etiqueta": "+30s",
+   "ts": 1796765905.202,
+   "vivos": []
+  }
+ ],
+ "tabla_final": [
+  {
+   "pid": 0,
+   "ppid": 0,
+   "nombre": "System Idle Process",
+   "ct": 0.0
+  },
+  {
+   "pid": 4,
+   "ppid": 0,
+   "nombre": "System",
+   "ct": 0.0
+  },
+  {
+   "pid": 88,
+   "ppid": 4,
+   "nombre": "",
+   "ct": 1796724705.5810814
+  },
+  {
+   "pid": 156,
+   "ppid": 4,
+   "nombre": "Registry",
+   "ct": 1796724705.632481
+  },
+  {
+   "pid": 636,
+   "ppid": 4,
+   "nombre": "smss.exe",
+   "ct": 1796724707.8913674
+  },
+  {
+   "pid": 648,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.36099
+  },
+  {
+   "pid": 700,
+   "ppid": 1012,
+   "nombre": "LsaIso.exe",
+   "ct": 1796724712.4498277
+  },
+  {
+   "pid": 844,
+   "ppid": 1012,
+   "nombre": "services.exe",
+   "ct": 1796724712.4216456
+  },
+  {
+   "pid": 884,
+   "ppid": 1012,
+   "nombre": "lsass.exe",
+   "ct": 1796724712.4510627
+  },
+  {
+   "pid": 912,
+   "ppid": 880,
+   "nombre": "csrss.exe",
+   "ct": 1796724711.1603675
+  },
+  {
+   "pid": 1012,
+   "ppid": 880,
+   "nombre": "wininit.exe",
+   "ct": 1796724712.344264
+  },
+  {
+   "pid": 1020,
+   "ppid": 1004,
+   "nombre": "csrss.exe",
+   "ct": 1796724712.3446622
+  },
+  {
+   "pid": 1048,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.586122
+  },
+  {
+   "pid": 1088,
+   "ppid": 1004,
+   "nombre": "winlogon.exe",
+   "ct": 1796724712.4766307
+  },
+  {
+   "pid": 1096,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.169855
+  },
+  {
+   "pid": 1228,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724712.7260444
+  },
+  {
+   "pid": 1256,
+   "ppid": 1012,
+   "nombre": "fontdrvhost.exe",
+   "ct": 1796724712.7417634
+  },
+  {
+   "pid": 1260,
+   "ppid": 1088,
+   "nombre": "fontdrvhost.exe",
+   "ct": 1796724712.7417648
+  },
+  {
+   "pid": 1280,
+   "ppid": 11188,
+   "nombre": "python.exe",
+   "ct": 1796765862.1944218
+  },
+  {
+   "pid": 1352,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.315833
+  },
+  {
+   "pid": 1404,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.3352647
+  },
+  {
+   "pid": 1480,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.4611137
+  },
+  {
+   "pid": 1508,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.46708
+  },
+  {
+   "pid": 1544,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.478936
+  },
+  {
+   "pid": 1552,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.4790978
+  },
+  {
+   "pid": 1612,
+   "ppid": 1088,
+   "nombre": "dwm.exe",
+   "ct": 1796724713.4841363
+  },
+  {
+   "pid": 1668,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.4167364
+  },
+  {
+   "pid": 1684,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.499545
+  },
+  {
+   "pid": 1772,
+   "ppid": 1864,
+   "nombre": "taskhostw.exe",
+   "ct": 1796724903.302448
+  },
+  {
+   "pid": 1788,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.517269
+  },
+  {
+   "pid": 1804,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.4273827
+  },
+  {
+   "pid": 1864,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5398097
+  },
+  {
+   "pid": 1900,
+   "ppid": 844,
+   "nombre": "WUDFHost.exe",
+   "ct": 1796724713.5534167
+  },
+  {
+   "pid": 1924,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5569475
+  },
+  {
+   "pid": 1960,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5638008
+  },
+  {
+   "pid": 2028,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.5768874
+  },
+  {
+   "pid": 2036,
+   "ppid": 844,
+   "nombre": "NVDisplay.Container.exe",
+   "ct": 1796724713.5791516
+  },
+  {
+   "pid": 2052,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.3639681
+  },
+  {
+   "pid": 2104,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6129036
+  },
+  {
+   "pid": 2160,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.633986
+  },
+  {
+   "pid": 2228,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6418104
+  },
+  {
+   "pid": 2236,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6423154
+  },
+  {
+   "pid": 2260,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724843.113559
+  },
+  {
+   "pid": 2320,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6595263
+  },
+  {
+   "pid": 2380,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6664236
+  },
+  {
+   "pid": 2404,
+   "ppid": 23920,
+   "nombre": "mcp-for-blender.exe",
+   "ct": 1796762380.1945465
+  },
+  {
+   "pid": 2412,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.676829
+  },
+  {
+   "pid": 2420,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.6777155
+  },
+  {
+   "pid": 2460,
+   "ppid": 4656,
+   "nombre": "MicrosoftSecurityApp.exe",
+   "ct": 1796724918.6083093
+  },
+  {
+   "pid": 2512,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.7647727
+  },
+  {
+   "pid": 2576,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7367532
+  },
+  {
+   "pid": 2596,
+   "ppid": 4100,
+   "nombre": "GameInputRedistService.exe",
+   "ct": 1796724903.2078493
+  },
+  {
+   "pid": 2628,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724918.6819236
+  },
+  {
+   "pid": 2640,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7639308
+  },
+  {
+   "pid": 2660,
+   "ppid": 2036,
+   "nombre": "NVDisplay.Container.exe",
+   "ct": 1796724714.1064744
+  },
+  {
+   "pid": 2664,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7755451
+  },
+  {
+   "pid": 2676,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.2843013
+  },
+  {
+   "pid": 2680,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.5679271
+  },
+  {
+   "pid": 2720,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724847.0299037
+  },
+  {
+   "pid": 2728,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.7932556
+  },
+  {
+   "pid": 2860,
+   "ppid": 4656,
+   "nombre": "SecurityHealthSystray.exe",
+   "ct": 1796724917.2522533
+  },
+  {
+   "pid": 2872,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.8886716
+  },
+  {
+   "pid": 2880,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796750903.382094
+  },
+  {
+   "pid": 2928,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724713.9384253
+  },
+  {
+   "pid": 2984,
+   "ppid": 1280,
+   "nombre": "python.exe",
+   "ct": 1796765862.200814
+  },
+  {
+   "pid": 2992,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.041186
+  },
+  {
+   "pid": 3004,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724844.618758
+  },
+  {
+   "pid": 3008,
+   "ppid": 2052,
+   "nombre": "ctfmon.exe",
+   "ct": 1796724903.3959873
+  },
+  {
+   "pid": 3184,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.405646
+  },
+  {
+   "pid": 3264,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.509936
+  },
+  {
+   "pid": 3340,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.5248287
+  },
+  {
+   "pid": 3344,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.5248296
+  },
+  {
+   "pid": 3356,
+   "ppid": 3740,
+   "nombre": "nvsphelper64.exe",
+   "ct": 1796724904.3123958
+  },
+  {
+   "pid": 3432,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724904.0925944
+  },
+  {
+   "pid": 3516,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.574552
+  },
+  {
+   "pid": 3612,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.695786
+  },
+  {
+   "pid": 3668,
+   "ppid": 1864,
+   "nombre": "Core Temp.exe",
+   "ct": 1796724903.3311489
+  },
+  {
+   "pid": 3700,
+   "ppid": 3516,
+   "nombre": "wlanext.exe",
+   "ct": 1796724714.727156
+  },
+  {
+   "pid": 3708,
+   "ppid": 844,
+   "nombre": "spoolsv.exe",
+   "ct": 1796724714.7282596
+  },
+  {
+   "pid": 3728,
+   "ppid": 3700,
+   "nombre": "conhost.exe",
+   "ct": 1796724714.7341013
+  },
+  {
+   "pid": 3740,
+   "ppid": 844,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724714.8008847
+  },
+  {
+   "pid": 3808,
+   "ppid": 3740,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724903.247022
+  },
+  {
+   "pid": 3828,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7685485
+  },
+  {
+   "pid": 3936,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725119.2353969
+  },
+  {
+   "pid": 3948,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.3225358
+  },
+  {
+   "pid": 3988,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.796114
+  },
+  {
+   "pid": 3992,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7961142
+  },
+  {
+   "pid": 4012,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.796491
+  },
+  {
+   "pid": 4028,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7972975
+  },
+  {
+   "pid": 4036,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7979476
+  },
+  {
+   "pid": 4044,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7981791
+  },
+  {
+   "pid": 4052,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7982044
+  },
+  {
+   "pid": 4060,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.7982464
+  },
+  {
+   "pid": 4100,
+   "ppid": 844,
+   "nombre": "GameInputRedistService.exe",
+   "ct": 1796724714.8017223
+  },
+  {
+   "pid": 4112,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725125.4468267
+  },
+  {
+   "pid": 4128,
+   "ppid": 844,
+   "nombre": "wslservice.exe",
+   "ct": 1796724714.8035598
+  },
+  {
+   "pid": 4180,
+   "ppid": 5676,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724904.3184571
+  },
+  {
+   "pid": 4188,
+   "ppid": 844,
+   "nombre": "MsMpEng.exe",
+   "ct": 1796724714.806364
+  },
+  {
+   "pid": 4200,
+   "ppid": 844,
+   "nombre": "MpDefenderCoreService.exe",
+   "ct": 1796724714.8085916
+  },
+  {
+   "pid": 4208,
+   "ppid": 844,
+   "nombre": "OfficeClickToRun.exe",
+   "ct": 1796724714.8100939
+  },
+  {
+   "pid": 4316,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726478.375026
+  },
+  {
+   "pid": 4340,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.8395562
+  },
+  {
+   "pid": 4356,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.84227
+  },
+  {
+   "pid": 4368,
+   "ppid": 18876,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726477.0908644
+  },
+  {
+   "pid": 4472,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.8752675
+  },
+  {
+   "pid": 4496,
+   "ppid": 3988,
+   "nombre": "dasHost.exe",
+   "ct": 1796724714.8857267
+  },
+  {
+   "pid": 4520,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724714.9003181
+  },
+  {
+   "pid": 4584,
+   "ppid": 15344,
+   "nombre": "python.exe",
+   "ct": 1796725134.2707791
+  },
+  {
+   "pid": 4656,
+   "ppid": 2492,
+   "nombre": "explorer.exe",
+   "ct": 1796724903.6496153
+  },
+  {
+   "pid": 4944,
+   "ppid": 1048,
+   "nombre": "sihost.exe",
+   "ct": 1796724903.2508686
+  },
+  {
+   "pid": 5364,
+   "ppid": 3740,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724718.1837099
+  },
+  {
+   "pid": 5572,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796725123.037782
+  },
+  {
+   "pid": 5576,
+   "ppid": 4112,
+   "nombre": "powershell.exe",
+   "ct": 1796762733.1811423
+  },
+  {
+   "pid": 5628,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724715.4254167
+  },
+  {
+   "pid": 5660,
+   "ppid": 4188,
+   "nombre": "DefenderSessionHelper.exe",
+   "ct": 1796724903.2237704
+  },
+  {
+   "pid": 5676,
+   "ppid": 3740,
+   "nombre": "nvcontainer.exe",
+   "ct": 1796724903.2294817
+  },
+  {
+   "pid": 5780,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796725120.082924
+  },
+  {
+   "pid": 5844,
+   "ppid": 4656,
+   "nombre": "claude.exe",
+   "ct": 1796725118.3651755
+  },
+  {
+   "pid": 5852,
+   "ppid": 4200,
+   "nombre": "DefenderAiPlatformHost.exe",
+   "ct": 1796724715.5184796
+  },
+  {
+   "pid": 5888,
+   "ppid": 1228,
+   "nombre": "WmiPrvSE.exe",
+   "ct": 1796765875.0187936
+  },
+  {
+   "pid": 5916,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796724716.3569767
+  },
+  {
+   "pid": 6004,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725246.19187
+  },
+  {
+   "pid": 6260,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725121.603613
+  },
+  {
+   "pid": 6468,
+   "ppid": 844,
+   "nombre": "NisSrv.exe",
+   "ct": 1796724718.9099195
+  },
+  {
+   "pid": 6620,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726477.557852
+  },
+  {
+   "pid": 6668,
+   "ppid": 844,
+   "nombre": "cowork-svc.exe",
+   "ct": 1796724722.9461713
+  },
+  {
+   "pid": 6748,
+   "ppid": 844,
+   "nombre": "SearchIndexer.exe",
+   "ct": 1796724722.9839573
+  },
+  {
+   "pid": 6844,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724723.0397587
+  },
+  {
+   "pid": 6932,
+   "ppid": 844,
+   "nombre": "vmcompute.exe",
+   "ct": 1796724723.145034
+  },
+  {
+   "pid": 7080,
+   "ppid": 3992,
+   "nombre": "AggregatorHost.exe",
+   "ct": 1796724724.165001
+  },
+  {
+   "pid": 7156,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724903.2740831
+  },
+  {
+   "pid": 7448,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724904.4493303
+  },
+  {
+   "pid": 7556,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725120.383052
+  },
+  {
+   "pid": 7692,
+   "ppid": 1228,
+   "nombre": "StartMenuExperienceHost.exe",
+   "ct": 1796724905.1058085
+  },
+  {
+   "pid": 8280,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725124.5906048
+  },
+  {
+   "pid": 8296,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726478.624291
+  },
+  {
+   "pid": 8412,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.7670636
+  },
+  {
+   "pid": 8416,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.2456546
+  },
+  {
+   "pid": 8484,
+   "ppid": 4584,
+   "nombre": "python.exe",
+   "ct": 1796725134.2809532
+  },
+  {
+   "pid": 8528,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.2706587
+  },
+  {
+   "pid": 8688,
+   "ppid": 1228,
+   "nombre": "SearchApp.exe",
+   "ct": 1796724905.6977654
+  },
+  {
+   "pid": 8784,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724905.3840978
+  },
+  {
+   "pid": 8820,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724905.40308
+  },
+  {
+   "pid": 8932,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724905.4529698
+  },
+  {
+   "pid": 8980,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724905.644689
+  },
+  {
+   "pid": 8984,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.4638007
+  },
+  {
+   "pid": 9004,
+   "ppid": 18576,
+   "nombre": "sleep.exe",
+   "ct": 1796765901.669082
+  },
+  {
+   "pid": 9024,
+   "ppid": 1228,
+   "nombre": "TextInputHost.exe",
+   "ct": 1796724914.863722
+  },
+  {
+   "pid": 9268,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796765352.6042013
+  },
+  {
+   "pid": 9428,
+   "ppid": 32380,
+   "nombre": "bash.exe",
+   "ct": 1796765889.4315066
+  },
+  {
+   "pid": 9532,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725287.4448125
+  },
+  {
+   "pid": 9724,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.9613347
+  },
+  {
+   "pid": 9888,
+   "ppid": 4180,
+   "nombre": "NVIDIA Overlay.exe",
+   "ct": 1796724905.96714
+  },
+  {
+   "pid": 9908,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.9239144
+  },
+  {
+   "pid": 9948,
+   "ppid": 1228,
+   "nombre": "UserOOBEBroker.exe",
+   "ct": 1796724906.041963
+  },
+  {
+   "pid": 10408,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724906.5770743
+  },
+  {
+   "pid": 10504,
+   "ppid": 13456,
+   "nombre": "powershell.exe",
+   "ct": 1796765060.0691905
+  },
+  {
+   "pid": 10628,
+   "ppid": 1228,
+   "nombre": "ShellExperienceHost.exe",
+   "ct": 1796724906.727501
+  },
+  {
+   "pid": 10676,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796725024.8650475
+  },
+  {
+   "pid": 10688,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726486.4845405
+  },
+  {
+   "pid": 10696,
+   "ppid": 33424,
+   "nombre": "tail.exe",
+   "ct": 1796765889.7717285
+  },
+  {
+   "pid": 10708,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796725023.2929976
+  },
+  {
+   "pid": 10804,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796742400.5312977
+  },
+  {
+   "pid": 10820,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796762106.3517413
+  },
+  {
+   "pid": 11048,
+   "ppid": 14940,
+   "nombre": "conhost.exe",
+   "ct": 1796725133.9822052
+  },
+  {
+   "pid": 11188,
+   "ppid": 14216,
+   "nombre": "python.exe",
+   "ct": 1796765857.7273145
+  },
+  {
+   "pid": 11200,
+   "ppid": 1228,
+   "nombre": "LockApp.exe",
+   "ct": 1796724907.005026
+  },
+  {
+   "pid": 11436,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724907.4862263
+  },
+  {
+   "pid": 11464,
+   "ppid": 27036,
+   "nombre": "python.exe",
+   "ct": 1796765889.7584577
+  },
+  {
+   "pid": 11480,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724965.1346476
+  },
+  {
+   "pid": 11604,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796724907.5930955
+  },
+  {
+   "pid": 12048,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796764794.747991
+  },
+  {
+   "pid": 12064,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725287.4509737
+  },
+  {
+   "pid": 12084,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725119.5931704
+  },
+  {
+   "pid": 12792,
+   "ppid": 11464,
+   "nombre": "python.exe",
+   "ct": 1796765889.7654204
+  },
+  {
+   "pid": 12844,
+   "ppid": 4112,
+   "nombre": "powershell.exe",
+   "ct": 1796765892.4938042
+  },
+  {
+   "pid": 13132,
+   "ppid": 844,
+   "nombre": "SecurityHealthService.exe",
+   "ct": 1796724917.2799764
+  },
+  {
+   "pid": 13480,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796727505.1921606
+  },
+  {
+   "pid": 13580,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726479.0474265
+  },
+  {
+   "pid": 13644,
+   "ppid": 1228,
+   "nombre": "dllhost.exe",
+   "ct": 1796726555.5594056
+  },
+  {
+   "pid": 13680,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796765420.4736116
+  },
+  {
+   "pid": 13740,
+   "ppid": 13816,
+   "nombre": "vmware-tray.exe",
+   "ct": 1796724922.8907428
+  },
+  {
+   "pid": 14044,
+   "ppid": 1228,
+   "nombre": "RuntimeBroker.exe",
+   "ct": 1796724921.352014
+  },
+  {
+   "pid": 14216,
+   "ppid": 24144,
+   "nombre": "python.exe",
+   "ct": 1796765857.7214181
+  },
+  {
+   "pid": 14236,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796726707.080165
+  },
+  {
+   "pid": 14276,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.7635636
+  },
+  {
+   "pid": 14288,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796725119.5690825
+  },
+  {
+   "pid": 14812,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796758414.198881
+  },
+  {
+   "pid": 14900,
+   "ppid": 32392,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756549.377391
+  },
+  {
+   "pid": 14940,
+   "ppid": 5844,
+   "nombre": "uv.exe",
+   "ct": 1796725133.921744
+  },
+  {
+   "pid": 15132,
+   "ppid": 1228,
+   "nombre": "CompPkgSrv.exe",
+   "ct": 1796725245.984653
+  },
+  {
+   "pid": 15224,
+   "ppid": 3476,
+   "nombre": "git.exe",
+   "ct": 1796725145.0405264
+  },
+  {
+   "pid": 15248,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.905439
+  },
+  {
+   "pid": 15344,
+   "ppid": 14940,
+   "nombre": "blender-mcp.exe",
+   "ct": 1796725134.2461987
+  },
+  {
+   "pid": 15352,
+   "ppid": 21216,
+   "nombre": "uvx.exe",
+   "ct": 1796762380.1395636
+  },
+  {
+   "pid": 15440,
+   "ppid": 844,
+   "nombre": "SteamService.exe",
+   "ct": 1796726477.3153188
+  },
+  {
+   "pid": 15468,
+   "ppid": 22144,
+   "nombre": "conhost.exe",
+   "ct": 1796744359.1417603
+  },
+  {
+   "pid": 15660,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796725246.514994
+  },
+  {
+   "pid": 15696,
+   "ppid": 13500,
+   "nombre": "firefox.exe",
+   "ct": 1796725245.6359556
+  },
+  {
+   "pid": 15760,
+   "ppid": 15796,
+   "nombre": "git.exe",
+   "ct": 1796725150.7691956
+  },
+  {
+   "pid": 16072,
+   "ppid": 4656,
+   "nombre": "OneDrive.exe",
+   "ct": 1796726558.6084228
+  },
+  {
+   "pid": 16112,
+   "ppid": 15696,
+   "nombre": "crashhelper.exe",
+   "ct": 1796725245.693458
+  },
+  {
+   "pid": 16280,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726689.2646096
+  },
+  {
+   "pid": 16348,
+   "ppid": 27364,
+   "nombre": "conhost.exe",
+   "ct": 1796742399.336933
+  },
+  {
+   "pid": 16556,
+   "ppid": 9428,
+   "nombre": "conhost.exe",
+   "ct": 1796765889.4350863
+  },
+  {
+   "pid": 16840,
+   "ppid": 1228,
+   "nombre": "smartscreen.exe",
+   "ct": 1796726063.0062366
+  },
+  {
+   "pid": 17016,
+   "ppid": 10504,
+   "nombre": "conhost.exe",
+   "ct": 1796765060.077083
+  },
+  {
+   "pid": 17504,
+   "ppid": 24872,
+   "nombre": "OneDrive.Sync.Service.exe",
+   "ct": 1796757062.013373
+  },
+  {
+   "pid": 17676,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.0361989
+  },
+  {
+   "pid": 17728,
+   "ppid": 18964,
+   "nombre": "python.exe",
+   "ct": 1796762380.2116833
+  },
+  {
+   "pid": 18036,
+   "ppid": 4368,
+   "nombre": "steamwebhelper.exe",
+   "ct": 1796726478.3990393
+  },
+  {
+   "pid": 18104,
+   "ppid": 1228,
+   "nombre": "ApplicationFrameHost.exe",
+   "ct": 1796727524.282382
+  },
+  {
+   "pid": 18476,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796728291.0459373
+  },
+  {
+   "pid": 18508,
+   "ppid": 1228,
+   "nombre": "FileCoAuth.exe",
+   "ct": 1796726559.296552
+  },
+  {
+   "pid": 18568,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796765417.0195792
+  },
+  {
+   "pid": 18652,
+   "ppid": 30520,
+   "nombre": "conhost.exe",
+   "ct": 1796742398.9865506
+  },
+  {
+   "pid": 18780,
+   "ppid": 30664,
+   "nombre": "bash.exe",
+   "ct": 1796765375.7978897
+  },
+  {
+   "pid": 18868,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.0361917
+  },
+  {
+   "pid": 18876,
+   "ppid": 4656,
+   "nombre": "steam.exe",
+   "ct": 1796726476.2043169
+  },
+  {
+   "pid": 18964,
+   "ppid": 2404,
+   "nombre": "python.exe",
+   "ct": 1796762380.2028892
+  },
+  {
+   "pid": 19000,
+   "ppid": 2984,
+   "nombre": "conhost.exe",
+   "ct": 1796765862.205367
+  },
+  {
+   "pid": 19220,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796765820.3098965
+  },
+  {
+   "pid": 19368,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.6836672
+  },
+  {
+   "pid": 19500,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.73299
+  },
+  {
+   "pid": 19580,
+   "ppid": 5844,
+   "nombre": "uv.exe",
+   "ct": 1796742290.4459114
+  },
+  {
+   "pid": 19588,
+   "ppid": 4656,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762377.7115157
+  },
+  {
+   "pid": 20184,
+   "ppid": 18780,
+   "nombre": "conhost.exe",
+   "ct": 1796765375.8051066
+  },
+  {
+   "pid": 20476,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796764802.713627
+  },
+  {
+   "pid": 20556,
+   "ppid": 4656,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.4607868
+  },
+  {
+   "pid": 20884,
+   "ppid": 4112,
+   "nombre": "conhost.exe",
+   "ct": 1796765892.46041
+  },
+  {
+   "pid": 21152,
+   "ppid": 4112,
+   "nombre": "conhost.exe",
+   "ct": 1796762733.140806
+  },
+  {
+   "pid": 21216,
+   "ppid": 19588,
+   "nombre": "language_server.exe",
+   "ct": 1796762378.089039
+  },
+  {
+   "pid": 21244,
+   "ppid": 33988,
+   "nombre": "git.exe",
+   "ct": 1796744480.6061113
+  },
+  {
+   "pid": 21316,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796727517.5961993
+  },
+  {
+   "pid": 21692,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762378.049939
+  },
+  {
+   "pid": 22144,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796744359.1336992
+  },
+  {
+   "pid": 22760,
+   "ppid": 6748,
+   "nombre": "SearchProtocolHost.exe",
+   "ct": 1796763079.2868314
+  },
+  {
+   "pid": 23700,
+   "ppid": 19588,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.4168994
+  },
+  {
+   "pid": 23920,
+   "ppid": 15352,
+   "nombre": "uv.exe",
+   "ct": 1796762380.1478498
+  },
+  {
+   "pid": 23956,
+   "ppid": 14688,
+   "nombre": "git.exe",
+   "ct": 1796743018.3591433
+  },
+  {
+   "pid": 24144,
+   "ppid": 27104,
+   "nombre": "python.exe",
+   "ct": 1796765093.5664823
+  },
+  {
+   "pid": 24380,
+   "ppid": 21216,
+   "nombre": "cmd.exe",
+   "ct": 1796762380.1433747
+  },
+  {
+   "pid": 24520,
+   "ppid": 20068,
+   "nombre": "git.exe",
+   "ct": 1796756406.2145112
+  },
+  {
+   "pid": 25076,
+   "ppid": 21216,
+   "nombre": "conhost.exe",
+   "ct": 1796762378.1001096
+  },
+  {
+   "pid": 25868,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756042.7874265
+  },
+  {
+   "pid": 26424,
+   "ppid": 844,
+   "nombre": "svchost.exe",
+   "ct": 1796764453.7339444
+  },
+  {
+   "pid": 26924,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796742280.6111257
+  },
+  {
+   "pid": 27036,
+   "ppid": 9428,
+   "nombre": "bash.exe",
+   "ct": 1796765889.7444153
+  },
+  {
+   "pid": 27104,
+   "ppid": 28176,
+   "nombre": "python.exe",
+   "ct": 1796765093.5126095
+  },
+  {
+   "pid": 27120,
+   "ppid": 33044,
+   "nombre": "python.exe",
+   "ct": 1796742290.6512637
+  },
+  {
+   "pid": 27364,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796742399.3326666
+  },
+  {
+   "pid": 27640,
+   "ppid": 24380,
+   "nombre": "Antigravity.exe",
+   "ct": 1796762380.1665776
+  },
+  {
+   "pid": 27676,
+   "ppid": 29304,
+   "nombre": "git.exe",
+   "ct": 1796756026.3052566
+  },
+  {
+   "pid": 28580,
+   "ppid": 3184,
+   "nombre": "audiodg.exe",
+   "ct": 1796761351.8443055
+  },
+  {
+   "pid": 29236,
+   "ppid": 5844,
+   "nombre": "claude.exe",
+   "ct": 1796765892.1493995
+  },
+  {
+   "pid": 29528,
+   "ppid": 32908,
+   "nombre": "grep.exe",
+   "ct": 1796765889.7651176
+  },
+  {
+   "pid": 29836,
+   "ppid": 32392,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756405.7908015
+  },
+  {
+   "pid": 29840,
+   "ppid": 27104,
+   "nombre": "conhost.exe",
+   "ct": 1796765093.523631
+  },
+  {
+   "pid": 30168,
+   "ppid": 6748,
+   "nombre": "SearchFilterHost.exe",
+   "ct": 1796765789.6502368
+  },
+  {
+   "pid": 30520,
+   "ppid": 6260,
+   "nombre": "claude.exe",
+   "ct": 1796742398.8428006
+  },
+  {
+   "pid": 30664,
+   "ppid": 22144,
+   "nombre": "bash.exe",
+   "ct": 1796765375.7876573
+  },
+  {
+   "pid": 30844,
+   "ppid": 10804,
+   "nombre": "conhost.exe",
+   "ct": 1796742401.1037676
+  },
+  {
+   "pid": 31164,
+   "ppid": 26792,
+   "nombre": "git.exe",
+   "ct": 1796756549.7262757
+  },
+  {
+   "pid": 31396,
+   "ppid": 27644,
+   "nombre": "ModOrganizer.exe",
+   "ct": 1796765350.7583451
+  },
+  {
+   "pid": 31968,
+   "ppid": 27120,
+   "nombre": "python.exe",
+   "ct": 1796742290.6583672
+  },
+  {
+   "pid": 32224,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796763740.4537396
+  },
+  {
+   "pid": 32380,
+   "ppid": 10804,
+   "nombre": "bash.exe",
+   "ct": 1796765889.4246504
+  },
+  {
+   "pid": 32392,
+   "ppid": 20556,
+   "nombre": "DeepSeek Harness.exe",
+   "ct": 1796756043.1679614
+  },
+  {
+   "pid": 33044,
+   "ppid": 19580,
+   "nombre": "blender-mcp.exe",
+   "ct": 1796742290.6452804
+  },
+  {
+   "pid": 33636,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796765474.6527383
+  },
+  {
+   "pid": 34560,
+   "ppid": 1864,
+   "nombre": "taskhostw.exe",
+   "ct": 1796746320.3042104
+  },
+  {
+   "pid": 34600,
+   "ppid": 15696,
+   "nombre": "firefox.exe",
+   "ct": 1796761260.8764198
+  },
+  {
+   "pid": 34744,
+   "ppid": 19580,
+   "nombre": "conhost.exe",
+   "ct": 1796742290.4506269
+  }
+ ]
+}

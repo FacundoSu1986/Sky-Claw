@@ -520,8 +520,8 @@ class Config:
             # el arranque: cambiarla se aplica en el PRÓXIMO arranque.
             "dyndolod_backend": "standalone",
             # PR-4a (ADR 0019): backend de Synthesis, misma regla que `dyndolod_backend`.
-            # "brokered" sigue bloqueado en código por `_CONTENCION_SYNTHESIS_VERIFICADA`
-            # (HOLD) y exige la Fase 1: `dotnet.exe` x64 absoluto y `git` absoluto. Sin
+            # "brokered" pasa por la barrera `_CONTENCION_SYNTHESIS_VERIFICADA` (levantada
+            # con evidencia de rig) y exige la Fase 1: `dotnet.exe` x64 absoluto y `git` absoluto. Sin
             # ellos el servicio falla cerrado; nunca cae a standalone. Se lee en el arranque.
             "synthesis_backend": "standalone",
             "synthesis_dotnet_path": "",

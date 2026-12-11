@@ -102,12 +102,14 @@ Synthesis opera dividido en dos fases con responsabilidades y permisos disjuntos
      (`synthesis_backend`: `"standalone"` por defecto o `"brokered"`). Queda **prohibido** inferir
      el backend por la presencia en memoria de un `VfsBroker` (`if vfs_broker is not None:`) o
      aplicar fallback silencioso a `"standalone"` si se solicitó `"brokered"` y falta broker,
-     `instance_id` o raíces MO2 válidas. La ejecución `"brokered"` queda bloqueada en código por el
-     literal de módulo `_CONTENCION_SYNTHESIS_VERIFICADA = False` (`WIRING_SECURITY_HOLD`, no
-     configurable por `config.toml`, env var ni parámetro), que solo podrá levantarse en un PR
-     dedicado con revisión adversarial tras acreditar en rig Windows (Spikes S4/S5) la contención
-     del subárbol completo (`Synthesis.Bethesda.CLI.exe` → `dotnet` → patchers) bajo el Job Object
-     del bridge/worker sobre el binario final.
+     `instance_id` o raíces MO2 válidas. La constante de módulo `_CONTENCION_SYNTHESIS_VERIFICADA`
+     (no configurable por `config.toml`, env var ni parámetro) **se levantó a `True` el 2026-12-08**
+     en su PR dedicado tras acreditar en rig real Windows + MO2/USVFS sobre el binario final
+     (`SkyClawApp_hold_44aeb434.exe`, SHA-256 `44aeb434…`, C1 `4fd7d48e`, evidencia en PR #1142 /
+     `docs/validation/2026-12-08_synthesis_hold/final-report.md`) la contención completa del subárbol
+     (`Synthesis.Bethesda.CLI.exe` → `dotnet` → shims → patchers) bajo el Job Object del worker y
+     obtener el veredicto **`APTO`** del auditor independiente con evidencia propia. Volver el literal
+     a `False` reimpone el HOLD.
    - `VFS_TOOL_EXECUTABLE_NAMES["synthesis"] = frozenset({"synthesis.bethesda.cli.exe"})`.
    - **Límite de aislamiento de red en Fase 2 (`CliPatcherRun.cs:78-88`):** usar `CliPatcherSettings`
      + `--BlockBuildingWithinMo2` elimina `git`, `dotnet restore` y `dotnet build` iniciados por
@@ -325,7 +327,7 @@ x64 instalado):
 | **PR-2b** *(gate previo: Spikes S1–S5)* | Salida administrada `<MO2>/mods/Sky-Claw Synthesis Output` en `output_targets.py`, `DirectoryRollback` + `rollback_reconciler.py`, retiro del clonado de `overwrite` en `execute_synthesis.py`, timeouts configurables (`600s`/`900s`), `pipeline_stage=7`, cableado productivo en `orchestration_composition.py` y `dispatcher_dependencies.py`, y diff en solo-lectura de activación/contigüidad (sin mutar `plugins.txt`). | `test_dyndolod_service.py` (`_SERVICIOS_SIN_COBERTURA`, `_RUNNER_SIN_COBERTURA`), `test_output_targets.py`, `test_rollback_salida.py`, `test_rollback_reconciler.py`, `test_borrado_recursivo.py`, `test_orphan_evidence_producer_contract.py`. |
 | **PR-3** *(gate previo: Spikes S1–S4)* | Motor Fase 1 (`synthesis_prebuild.py`: detector `.NET 10` x64, caché, compilación, shim, traductor V2→`CliPatcherSettings`, staging `ExtraDataFolder`, HITL egress, `SynthesisPreset`) + `ToolsInstaller.install_synthesis_cli`. | `test_tools_installer_lock_scoping.py`, `test_hitl_client_scoping.py`, `test_borrado_recursivo.py`. |
 | **PR-4** | Paridad de superficies: `config.py`, `app_context.py`, `scanner.py`/`registry.py`, Agente LLM (`run_synthesis` en segundo plano + `setup_tools`), GUI (`RITUAL_TOOL_MAP`/`RITUAL_INSTALLER_MAP`), nuevo test enumerativo de paridad. | `test_ritual_dispatch.py`, `test_hitl_client_scoping.py`, `test_local_config_persistencia.py`, `test_path_resolution_service.py`. |
-| **PR-5** *(gate previo: certificación de quiescencia/refresco de MO2 en rig)* | Activación desatendida transaccional de `+Sky-Claw Synthesis Output` y contigüidad de splits en `modlist.txt`/`plugins.txt`. *(El levantamiento de `_CONTENCION_SYNTHESIS_VERIFICADA` va en un PR dedicado separado con evidencia de sandbox Windows y auditoría adversarial, siguiendo E3-R3).* | `test_mo2_modlist_priority.py`. |
+| **PR-5** *(gate previo: certificación de quiescencia/refresco de MO2 en rig)* | Activación desatendida transaccional de `+Sky-Claw Synthesis Output` y contigüidad de splits en `modlist.txt`/`plugins.txt`. *(El levantamiento de `_CONTENCION_SYNTHESIS_VERIFICADA` se cerró el 2026-12-08 en su PR dedicado con evidencia de rig real en PR #1142 y veredicto `APTO` del auditor independiente, siguiendo E3-R3).* | `test_mo2_modlist_priority.py`. |
 
 ## 4. Estado de Implementación y Verificación
 
@@ -820,6 +822,15 @@ x64 instalado):
     (Solution y Git en commit) delante de los dos dinámicos (tag y rama).
     `test_la_validacion_previa_cubre_todo_tipo_que_consume_pins` congela los tipos de patcher y exige
     que solo `git` lea pins.
+- **Levantamiento del HOLD E3-R3 (2026-12-08):** `_CONTENCION_SYNTHESIS_VERIFICADA` pasó a `True`
+  en su PR dedicado (`feat/synthesis-hold-lift`, C1 `4fd7d48e`), con evidencia preregistrada sobre el
+  binario final `SkyClawApp_hold_44aeb434.exe` (`44aeb434…`) en PR #1142
+  (`docs/validation/2026-12-08_synthesis_hold/final-report.md`: E0, E1 10/10, E2 3/3, E3, E4 2/2 + 2/2
+  nominales, E5, E6 y cierre PASS; 16/16 procesos en las 13 nominales, 0 sobrevivientes) y veredicto
+  **`APTO`** del auditor independiente con re-derivación y re-corrida propia en rig real (E1 16/16,
+  E2 patcher 12/12 en +0,222 s, E5 10/10 en +0,548 s, sin cuarentena). Volver el literal a `False`
+  reimpone la barrera; sus anclas siguen vivas con `barrera_reimpuesta`.
 - **No verificado aún:**
-  - **Pendiente para levantar `_CONTENCION_SYNTHESIS_VERIFICADA`:** la verificación E2E de contención
-    del árbol `.NET` sobre el binario final, en su PR dedicado (el hallazgo C2' quedó corregido por F1, arriba).
+  - `PR-5` (activación desatendida de `+Sky-Claw Synthesis Output` en `modlist.txt`/`plugins.txt`),
+    promoción de la persistencia de FormIDs, y las fronteras declaradas en `PREREGISTRO.md §8`
+    (GUI del `.exe` congelado, Fase 1 dentro del `.exe`, `HITLGuard` interactivo real).

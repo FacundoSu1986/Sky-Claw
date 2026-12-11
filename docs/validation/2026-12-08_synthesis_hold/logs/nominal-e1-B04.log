@@ -1,0 +1,5 @@
+2026-12-08 18:48:50,332 INFO    hold: INICIO caso=nominal label=e1-B04 c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 18:48:53,338 INFO    hold: esperando bridge (ABRIR_MO2_AHORA)
+2026-12-08 18:48:53,576 INFO    hold: bridge conectado
+2026-12-08 18:48:54,498 INFO    hold: CORRIDA nominal-e1-B04 nonce=e3725b9b9946
+2026-12-08 18:49:37,067 INFO    hold: EVIDENCIA nominal-e1-B04 estado=exitoso
