@@ -1,0 +1,1009 @@
+"""Tests de contratos INI de Grass Cache (PR-G).
+
+Cubre las tres piezas de contratos INI + refactor de ``GrassProfileManager``:
+- ``sky_claw.local.tools.grass_ini``: lector/escritor semántico de ``GrassControl.ini``
+  (NGIO-NG 2.3.1, F0-E2) y gate de sombra compartido en ``overwrite`` (invariante I-3).
+- ``sky_claw.local.tools.gch_ini``: emulación del parser C++ de ``GrassCacheHelperNG.ini``
+  (sensibilidad a mayúsculas, comentarios ``#`` inline, defaults en código, validación
+  ``std::stoi`` estricta y edición quirúrgica del token de valor).
+- ``sky_claw.local.tools.seasons_ini``: lector y escritor de ``po3_SeasonsOfSkyrim.ini``
+  (``Season Type`` 0..5, mapa de meses de Tamriel, comparación exacta ``Grass == "true"``
+  en minúsculas y lista de worldspaces separada por ``|``).
+- ``sky_claw.local.mo2.grass_profile``: staging limpio sin ``.bak`` residuales y
+  delegación única en el gate de sombra compartido.
+- Anclas AST de invariantes I-3 (escritores INI + gate de sombra) e I-6 (mypy estricto).
+"""
+
+from __future__ import annotations
+
+import ast
+import fnmatch
+import pathlib
+import sys
+import tempfile
+import tomllib
+
+import pytest
+
+from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.mo2.grass_profile import GrassProfileError, GrassProfileManager
+from sky_claw.local.tools import gch_ini, grass_ini, seasons_ini
+from sky_claw.local.tools.gch_ini import (
+    GCH_INI_REL,
+    GchValorEnteroInvalidoError,
+    editar_gch_ini,
+    leer_gch_ini,
+    parsear_gch_ini,
+    validar_entero_stoi,
+)
+from sky_claw.local.tools.grass_ini import (
+    CLAVES_CONSERVADAS_GRASSCONTROL,
+    DEFAULTS_GRASSCONTROL_2_3_1,
+    GRASSCONTROL_REL,
+    SombraEnOverwriteError,
+    construir_valores_grasscontrol,
+    escribir_grasscontrol_ini,
+    leer_grasscontrol_efectivo,
+    leer_grasscontrol_ini,
+    parsear_grasscontrol_ini,
+    verificar_sin_sombra_en_overwrite,
+)
+from sky_claw.local.tools.seasons_ini import (
+    MESES_TAMRIEL,
+    SEASONS_INI_REL,
+    SeasonsIniError,
+    TipoEstacion,
+    escribir_seasons_ini,
+    leer_seasons_ini,
+    parsear_seasons_ini,
+)
+from tests._symlink_guard import crear_junction, junction_guard
+
+RAIZ_REPO = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _puede_crear_symlinks() -> bool:
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            origen = pathlib.Path(td) / "origen.txt"
+            origen.touch()
+            (pathlib.Path(td) / "enlace.txt").symlink_to(origen)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+_symlink_guard = pytest.mark.skipif(
+    sys.platform == "win32" and not _puede_crear_symlinks(),
+    reason="Crear symlinks requiere privilegios elevados en Windows",
+)
+
+
+# ---------------------------------------------------------------------------
+# 1. grass_ini — GrassControl.ini (NGIO-NG 2.3.1, F0-E2)
+# ---------------------------------------------------------------------------
+
+
+def test_grasscontrol_contiene_set_completo_claves_ngio_2_3_1() -> None:
+    """F0-E2: deben escribirse todas las claves conocidas para que NGIO no reescriba el INI."""
+    esperadas = {
+        "Use-grass-cache",
+        "Only-load-from-cache",
+        "Extend-grass-distance",
+        "Extend-grass-count",
+        "Super-dense-grass",
+        "Super-dense-mode",
+        "DynDOLOD-Grass-Mode",
+        "Overwrite-grass-distance",
+        "Overwrite-grass-fade-range",
+        "Overwrite-min-grass-size",
+        "Global-grass-scale",
+        "Ensure-max-grass-types-setting",
+        "Only-pregenerate-world-spaces",
+        "Skip-pregenerate-world-spaces",
+        "Max-failures-per-cell",
+        "Asked-Enable-Raycast-Warning",
+        "Ray-cast-error-message",
+        "Grass-cliffs-min-slope",
+        "Grass-cliffs-max-slope",
+        "Collision-preload-grid",
+        "Overwrite-grass-fade-in-time",
+        "Freeze-check-interval",
+        "Freeze-check-timeout",
+        "Updating-Cache",
+        "Load-from-BSA",
+        "Threaded-grass-placement",
+        "Smooth-grass-placement",
+    }
+    assert esperadas.issubset(DEFAULTS_GRASSCONTROL_2_3_1.keys())
+    # F0-E2 crítico: Asked-Enable-Raycast-Warning=True evita el modal bloqueante en el menú.
+    assert DEFAULTS_GRASSCONTROL_2_3_1["Asked-Enable-Raycast-Warning"] == "True"
+    assert DEFAULTS_GRASSCONTROL_2_3_1["Ray-cast-error-message"] == "False"
+
+
+def test_parsear_grasscontrol_no_distingue_mayusculas_y_extrae_semantica() -> None:
+    """CSimpleIniA ignora mayúsculas en sección/clave y trimea espacios."""
+    texto = (
+        "; comentario inicial\r\n"
+        "[grassconfig]\r\n"
+        "use-grass-cache = true\r\n"
+        "ONLY-LOAD-FROM-CACHE = False\r\n"
+        "extend-grass-distance = 1\r\n"
+        "dyndolod-grass-mode = 2\r\n"
+        "smooth-grass-placement = false\r\n"
+        'only-pregenerate-world-spaces = "Tamriel;DLC2SolstheimWorld"\r\n'
+        'skip-pregenerate-world-spaces = "KatariahWorld;TestWorld"\r\n'
+        "asked-enable-raycast-warning = true\r\n"
+        "ray-cast-error-message = false\r\n"
+    )
+    cfg = parsear_grasscontrol_ini(texto)
+
+    assert cfg.use_grass_cache is True
+    assert cfg.only_load_from_cache is False
+    assert cfg.extend_grass_distance is True
+    assert cfg.dyndolod_grass_mode == "2"
+    assert cfg.smooth_grass_placement is False
+    assert cfg.only_pregenerate_world_spaces == ("Tamriel", "DLC2SolstheimWorld")
+    assert cfg.skip_pregenerate_world_spaces == ("KatariahWorld", "TestWorld")
+    assert cfg.asked_enable_raycast_warning is True
+    assert cfg.ray_cast_error_message is False
+
+
+def test_construir_grasscontrol_conserva_valores_efectivos_salvo_override() -> None:
+    """Al regenerar se conservan Extend, DynDOLOD-Grass-Mode, Smooth y Skip efectivos."""
+    existente = parsear_grasscontrol_ini(
+        "[GrassConfig]\n"
+        "Extend-grass-distance = True\n"
+        "DynDOLOD-Grass-Mode = 2\n"
+        "Smooth-grass-placement = False\n"
+        'Skip-pregenerate-world-spaces = "KatariahWorld"\n'
+    )
+
+    valores = construir_valores_grasscontrol(
+        existente=existente,
+        worldspaces=["Tamriel"],
+        use_grass_cache=True,
+        only_load_from_cache=True,
+    )
+
+    assert CLAVES_CONSERVADAS_GRASSCONTROL == (
+        "Extend-grass-distance",
+        "DynDOLOD-Grass-Mode",
+        "Smooth-grass-placement",
+        "Skip-pregenerate-world-spaces",
+    )
+    assert valores["Extend-grass-distance"] == "True"
+    assert valores["DynDOLOD-Grass-Mode"] == "2"
+    assert valores["Smooth-grass-placement"] == "False"
+    assert valores["Skip-pregenerate-world-spaces"] == '"KatariahWorld"'
+    assert valores["Only-pregenerate-world-spaces"] == '"Tamriel"'
+    assert valores["Asked-Enable-Raycast-Warning"] == "True"
+
+    # Un override explícito (incluso con otras mayúsculas) pisa el valor conservado.
+    con_override = construir_valores_grasscontrol(
+        existente=existente,
+        worldspaces=["Tamriel"],
+        overrides={"dyndolod-grass-mode": "1", "Smooth-grass-placement": "True"},
+    )
+    assert con_override["DynDOLOD-Grass-Mode"] == "1"
+    assert con_override["Smooth-grass-placement"] == "True"
+    assert "dyndolod-grass-mode" not in con_override
+
+
+def test_escribir_grasscontrol_es_atomico_sin_bak_y_roundtrip(tmp_path: pathlib.Path) -> None:
+    destino = tmp_path / "mod" / GRASSCONTROL_REL
+    valores = construir_valores_grasscontrol(worldspaces=["Tamriel", "WhiterunWorld"])
+
+    escribir_grasscontrol_ini(destino, valores)
+    # Segunda escritura sobre el mismo destino tampoco debe dejar .bak ni .tmp.
+    valores["DynDOLOD-Grass-Mode"] = "2"
+    escribir_grasscontrol_ini(destino, valores)
+
+    archivos_en_plugins = sorted(p.name for p in destino.parent.iterdir())
+    assert archivos_en_plugins == ["GrassControl.ini"]
+
+    leido = leer_grasscontrol_ini(destino)
+    assert leido.use_grass_cache is True
+    assert leido.only_load_from_cache is True
+    assert leido.dyndolod_grass_mode == "2"
+    assert leido.asked_enable_raycast_warning is True
+    assert leido.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+    assert leido.claves_faltantes() == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# 2. Gate de sombra compartido en overwrite (invariante I-3)
+# ---------------------------------------------------------------------------
+
+
+def _setup_mo2_sombra(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    data_root = tmp_path / "mo2_data"
+    (data_root / "overwrite").mkdir(parents=True)
+    mod_dir = tmp_path / "mods" / "ModPrueba"
+    (mod_dir / "SKSE" / "Plugins").mkdir(parents=True)
+    return data_root, mod_dir
+
+
+def test_gate_sombra_acepta_overwrite_ausente_y_byte_identico(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    ini_mod = mod_dir / GRASSCONTROL_REL
+    escribir_grasscontrol_ini(ini_mod, construir_valores_grasscontrol(worldspaces=["Tamriel"]))
+
+    # Caso 1: ausente en overwrite → pasa.
+    verificar_sin_sombra_en_overwrite(data_root, mod_dir, (GRASSCONTROL_REL,))
+
+    # Caso 2: byte-idéntico en overwrite → pasa.
+    ini_ow = data_root / "overwrite" / GRASSCONTROL_REL
+    ini_ow.parent.mkdir(parents=True, exist_ok=True)
+    ini_ow.write_bytes(ini_mod.read_bytes())
+    verificar_sin_sombra_en_overwrite(data_root, mod_dir, (GRASSCONTROL_REL,))
+
+
+def test_gate_sombra_rechaza_bytes_distintos_y_tamano_distinto(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    ini_mod = mod_dir / GRASSCONTROL_REL
+    escribir_grasscontrol_ini(ini_mod, construir_valores_grasscontrol(worldspaces=["Tamriel"]))
+    contenido = ini_mod.read_bytes()
+
+    ini_ow = data_root / "overwrite" / GRASSCONTROL_REL
+    ini_ow.parent.mkdir(parents=True, exist_ok=True)
+
+    # Mismo tamaño, bytes distintos.
+    distinto = contenido.replace(b"Use-grass-cache=True", b"Use-grass-cache=Fake", 1)
+    assert len(distinto) == len(contenido)
+    ini_ow.write_bytes(distinto)
+    with pytest.raises(SombraEnOverwriteError, match=r"bytes diferentes"):
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, (GRASSCONTROL_REL,))
+
+    # Tamaño distinto.
+    ini_ow.write_bytes(b"corto")
+    with pytest.raises(SombraEnOverwriteError, match=r"tamaño distinto"):
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, (GRASSCONTROL_REL,))
+
+
+@_symlink_guard
+def test_gate_sombra_rechaza_symlink_en_overwrite(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    ini_mod = mod_dir / GRASSCONTROL_REL
+    escribir_grasscontrol_ini(ini_mod, construir_valores_grasscontrol(worldspaces=["Tamriel"]))
+
+    externo = tmp_path / "externo.ini"
+    externo.write_bytes(ini_mod.read_bytes())
+    ini_ow = data_root / "overwrite" / GRASSCONTROL_REL
+    ini_ow.parent.mkdir(parents=True, exist_ok=True)
+    ini_ow.symlink_to(externo)
+
+    with pytest.raises(SombraEnOverwriteError, match=r"symlink"):
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, (GRASSCONTROL_REL,))
+
+
+@junction_guard
+def test_gate_sombra_rechaza_junction_en_overwrite(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    ini_mod = mod_dir / GRASSCONTROL_REL
+    escribir_grasscontrol_ini(ini_mod, construir_valores_grasscontrol(worldspaces=["Tamriel"]))
+
+    externo = tmp_path / "externo_skse"
+    (externo / "Plugins").mkdir(parents=True)
+    (externo / "Plugins" / "GrassControl.ini").write_bytes(ini_mod.read_bytes())
+    motivo = crear_junction(data_root / "overwrite" / "SKSE", externo)
+    assert motivo is None, motivo
+
+    with pytest.raises(SombraEnOverwriteError, match=r"junction"):
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, (GRASSCONTROL_REL,))
+
+
+def test_escribir_grasscontrol_respeta_gate_de_sombra_sin_pisar_archivo(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    ini_mod = mod_dir / GRASSCONTROL_REL
+    ini_mod.write_bytes(b"original-intacto")
+
+    ini_ow = data_root / "overwrite" / GRASSCONTROL_REL
+    ini_ow.parent.mkdir(parents=True, exist_ok=True)
+    ini_ow.write_bytes(b"sombra-en-overwrite")
+
+    with pytest.raises(SombraEnOverwriteError):
+        escribir_grasscontrol_ini(
+            ini_mod,
+            construir_valores_grasscontrol(worldspaces=["Tamriel"]),
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    # Fail-closed: no pisó el archivo existente al detectar sombra.
+    assert ini_mod.read_bytes() == b"original-intacto"
+
+
+def test_escritores_rechazan_mod_dir_divergente_del_destino(tmp_path: pathlib.Path) -> None:
+    """Los tres escritores validan fail-closed que destino y mod_dir coincidan."""
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    otro_destino = tmp_path / "otro.ini"
+
+    with pytest.raises(ValueError, match="no coincide"):
+        escribir_grasscontrol_ini(
+            otro_destino,
+            construir_valores_grasscontrol(worldspaces=["Tamriel"]),
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    with pytest.raises(ValueError, match="no coincide"):
+        editar_gch_ini(otro_destino, {"UsingGrassLOD": 1}, data_root=data_root, mod_dir=mod_dir)
+    with pytest.raises(ValueError, match="no coincide"):
+        escribir_seasons_ini(otro_destino, TipoEstacion.INVIERNO, data_root=data_root, mod_dir=mod_dir)
+
+
+@junction_guard
+def test_escritores_rechazan_directorio_intermedio_junction_sin_escribir_afuera(tmp_path: pathlib.Path) -> None:
+    """Fail-closed: si ``mod_dir/SKSE`` es un junction hacia afuera, no debe escribir ni un byte en el destino ajeno."""
+    data_root = tmp_path / "mo2_data"
+    (data_root / "overwrite").mkdir(parents=True)
+    mod_dir = tmp_path / "mods" / "ModEnlazado"
+    mod_dir.mkdir(parents=True)
+    externo = tmp_path / "externo_skse"
+    (externo / "Plugins").mkdir(parents=True)
+    motivo = crear_junction(mod_dir / "SKSE", externo)
+    assert motivo is None, motivo
+
+    with pytest.raises((OSError, SombraEnOverwriteError)):
+        escribir_grasscontrol_ini(
+            mod_dir / GRASSCONTROL_REL,
+            construir_valores_grasscontrol(worldspaces=["Tamriel"]),
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    assert not (externo / "Plugins" / "GrassControl.ini").exists()
+
+    with pytest.raises((OSError, SombraEnOverwriteError)):
+        editar_gch_ini(
+            mod_dir / GCH_INI_REL,
+            {"UsingGrassLOD": 1},
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    assert not (externo / "Plugins" / "GrassCacheHelperNG.ini").exists()
+
+    with pytest.raises((OSError, SombraEnOverwriteError)):
+        escribir_seasons_ini(
+            mod_dir / SEASONS_INI_REL,
+            TipoEstacion.INVIERNO,
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+    assert not (externo / "Plugins" / "po3_SeasonsOfSkyrim.ini").exists()
+
+
+# ---------------------------------------------------------------------------
+# 3. gch_ini — GrassCacheHelperNG.ini (emulación C++ GCH 1.0.3, trampas #9/#10)
+# ---------------------------------------------------------------------------
+
+
+def test_gch_defaults_en_codigo_cuando_faltan_claves() -> None:
+    """Sin claves (o archivo vacío), GCH usa defaults en código (todos 0 / vacíos)."""
+    cfg = parsear_gch_ini("")
+
+    assert cfg.set_grass_load_create == 0
+    assert cfg.auto_grass_distance_settings == 0
+    assert cfg.using_grass_lod == 0
+    assert cfg.force_grass_worlds == ()
+    assert cfg.force_no_grass_worlds == ()
+
+
+def test_gch_distingue_mayusculas_en_seccion_y_clave() -> None:
+    """Trampa #9: [settings] o setgrassloadcreate NO matchean en GCH 1.0.3."""
+    texto = (
+        "[settings]\n"
+        "SetGrassLoadCreate = 1\n"
+        "[Settings]\n"
+        "setgrassloadcreate = 1\n"
+        "autograssdistancesettings = 1\n"
+        "usinggrasslod = 1\n"
+        "forcegrassworlds = WhiterunWorld\n"
+    )
+    cfg = parsear_gch_ini(texto)
+
+    # Ninguna clave exacta matcheó → caen todas a los defaults en código.
+    assert cfg.set_grass_load_create == 0
+    assert cfg.auto_grass_distance_settings == 0
+    assert cfg.using_grass_lod == 0
+    assert cfg.force_grass_worlds == ()
+
+
+def test_gch_corta_comentarios_inline_con_numeral() -> None:
+    texto = (
+        "# encabezado\r\n"
+        "[Settings] # seccion principal\r\n"
+        "SetGrassLoadCreate = 1 # activa modo estricto\r\n"
+        "AutoGrassDistanceSettings = 1   # distancia automatica\r\n"
+        "UsingGrassLOD = 0 # sin lod\r\n"
+        "ForceGrassWorlds = WhiterunWorld, Tamriel # mundos con pasto\r\n"
+        "ForceNoGrassWorlds = KatariahWorld # barco\r\n"
+    )
+    cfg = parsear_gch_ini(texto)
+
+    assert cfg.set_grass_load_create == 1
+    assert cfg.auto_grass_distance_settings == 1
+    assert cfg.using_grass_lod == 0
+    assert cfg.force_grass_worlds == ("WhiterunWorld", "Tamriel")
+    assert cfg.force_no_grass_worlds == ("KatariahWorld",)
+
+
+@pytest.mark.parametrize(
+    "valor_invalido",
+    [
+        "",
+        "   ",
+        "true",
+        "True",
+        "false",
+        "abc",
+        "1.5",
+        "1abc",
+        "2147483648",  # overflow int32 positivo
+        "-2147483649",  # underflow int32 negativo
+    ],
+)
+def test_gch_rechaza_valores_no_stoi_en_claves_enteras(valor_invalido: str) -> None:
+    """Trampa #10: un valor no válido para std::stoi crashea GCH al arrancar."""
+    with pytest.raises(GchValorEnteroInvalidoError):
+        validar_entero_stoi("SetGrassLoadCreate", valor_invalido)
+
+    ini = f"[Settings]\nSetGrassLoadCreate = {valor_invalido} # comentario\n"
+    with pytest.raises(GchValorEnteroInvalidoError, match="SetGrassLoadCreate"):
+        parsear_gch_ini(ini)
+
+
+def test_gch_edicion_quirurgica_preserva_comentarios_inline_y_espaciado(tmp_path: pathlib.Path) -> None:
+    """Editar un valor reemplaza SOLO el token, dejando intactos comentarios #, BOM y CRLF."""
+    original = (
+        b"\xef\xbb\xbf# Comentario inicial\r\n"
+        b"[Settings]\r\n"
+        b"SetGrassLoadCreate = 1  # modo carga/creacion\r\n"
+        b"AutoGrassDistanceSettings = 1 # ajuste distancia\r\n"
+        b"UsingGrassLOD = 0   # activar tras DynDOLOD\r\n"
+        b"ForceGrassWorlds = WhiterunWorld # forzar pasto\r\n"
+    )
+    archivo = tmp_path / "GrassCacheHelperNG.ini"
+    archivo.write_bytes(original)
+
+    resultado = editar_gch_ini(archivo, {"SetGrassLoadCreate": 0, "UsingGrassLOD": "1"})
+
+    assert resultado.changed is True
+    esperado = original.replace(
+        b"SetGrassLoadCreate = 1  # modo carga/creacion\r\n",
+        b"SetGrassLoadCreate = 0  # modo carga/creacion\r\n",
+    ).replace(
+        b"UsingGrassLOD = 0   # activar tras DynDOLOD\r\n",
+        b"UsingGrassLOD = 1   # activar tras DynDOLOD\r\n",
+    )
+    assert archivo.read_bytes() == esperado
+    # Sin .bak residuales.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["GrassCacheHelperNG.ini"]
+
+    leido = leer_gch_ini(archivo)
+    assert leido.set_grass_load_create == 0
+    assert leido.using_grass_lod == 1
+    assert leido.auto_grass_distance_settings == 1
+
+
+def test_gch_editar_rechaza_valor_invalido_sin_mutar_archivo(tmp_path: pathlib.Path) -> None:
+    archivo = tmp_path / "GrassCacheHelperNG.ini"
+    original = b"[Settings]\r\nUsingGrassLOD = 0 # ok\r\n"
+    archivo.write_bytes(original)
+
+    with pytest.raises(GchValorEnteroInvalidoError):
+        editar_gch_ini(archivo, {"UsingGrassLOD": "true"})
+
+    assert archivo.read_bytes() == original
+
+
+def test_gch_editar_respeta_gate_de_sombra(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    ini_mod = mod_dir / GCH_INI_REL
+    original = b"[Settings]\r\nUsingGrassLOD = 0 # ok\r\n"
+    ini_mod.write_bytes(original)
+
+    ini_ow = data_root / "overwrite" / GCH_INI_REL
+    ini_ow.parent.mkdir(parents=True, exist_ok=True)
+    ini_ow.write_bytes(b"[Settings]\r\nUsingGrassLOD = 0 # sombra\r\n")
+
+    with pytest.raises(SombraEnOverwriteError):
+        editar_gch_ini(ini_mod, {"UsingGrassLOD": 1}, data_root=data_root, mod_dir=mod_dir)
+    assert ini_mod.read_bytes() == original
+
+
+# ---------------------------------------------------------------------------
+# 4. seasons_ini — po3_SeasonsOfSkyrim.ini (F0-E7 y trampa #30)
+# ---------------------------------------------------------------------------
+
+
+def test_seasons_defaults_sin_claves_y_season_type_0_a_5() -> None:
+    """F0-E7: Season Type por defecto es 5 (por meses) y Grass ausente no es 'true'."""
+    vacio = parsear_seasons_ini("")
+    assert vacio.season_type == TipoEstacion.POR_MESES
+    assert vacio.estaciones_con_pasto_activo() == ()
+    assert set(vacio.meses.keys()) == set(MESES_TAMRIEL)
+
+    for codigo in range(6):
+        cfg = parsear_seasons_ini(f"[Settings]\nSeason Type = {codigo}\n")
+        assert cfg.season_type == TipoEstacion(codigo)
+
+    with pytest.raises(SeasonsIniError):
+        parsear_seasons_ini("[Settings]\nSeason Type = 6\n")
+    with pytest.raises(SeasonsIniError):
+        parsear_seasons_ini("[Settings]\nSeason Type = winter\n")
+
+
+def test_seasons_comparacion_exacta_grass_minusculas() -> None:
+    """Plan y F0-E7: GCH 1.0.3 compara Grass == 'true' exacto; 'True' y '1' dan False."""
+    texto = (
+        "[Settings]\r\n"
+        "Season Type = 5\r\n"
+        "Worldspaces = Tamriel|WhiterunWorld|DLC2SolstheimWorld\r\n"
+        "[Winter]\r\n"
+        "Grass = true\r\n"
+        "[Spring]\r\n"
+        "Grass = True\r\n"
+        "[Summer]\r\n"
+        "Grass = 1\r\n"
+        "[Autumn]\r\n"
+        "Grass = true\r\n"
+    )
+    cfg = parsear_seasons_ini(texto)
+
+    assert cfg.grass_por_estacion == {
+        "WIN": True,
+        "SPR": False,
+        "SUM": False,
+        "AUT": True,
+    }
+    assert cfg.estaciones_con_pasto_activo() == ("WIN", "AUT")
+    assert cfg.worldspaces == ("Tamriel", "WhiterunWorld", "DLC2SolstheimWorld")
+
+
+def test_seasons_mapa_de_meses_tamriel() -> None:
+    """Trampa #30: lee el mapa de meses para el modo Season Type = 5."""
+    texto = (
+        "[Settings]\n"
+        "Season Type = 5\n"
+        "[Months]\n"
+        "Morning Star = 1\n"
+        "Sun's Dawn = 1\n"
+        "First Seed = 2\n"
+        "Midyear = 3\n"
+        "Frostfall = 4\n"
+        "Evening Star = 0\n"
+    )
+    cfg = parsear_seasons_ini(texto)
+
+    assert cfg.estacion_de_mes("Morning Star") == "WIN"
+    assert cfg.estacion_de_mes("First Seed") == "SPR"
+    assert cfg.estacion_de_mes("Midyear") == "SUM"
+    assert cfg.estacion_de_mes("Frostfall") == "AUT"
+    assert cfg.estacion_de_mes("Evening Star") is None
+
+    with pytest.raises(SeasonsIniError):
+        parsear_seasons_ini("[Months]\nMorning Star = 9\n")
+
+
+def test_seasons_escritor_fuerza_season_type_sin_bak_y_con_gate_sombra(tmp_path: pathlib.Path) -> None:
+    data_root, mod_dir = _setup_mo2_sombra(tmp_path)
+    base = tmp_path / "base_po3.ini"
+    base.write_text(
+        "[Settings]\r\n"
+        "Season Type = 5\r\n"
+        "Worldspaces = Tamriel|WhiterunWorld\r\n"
+        "[Winter]\r\n"
+        "Grass = true\r\n"
+        "[Spring]\r\n"
+        "Grass = true\r\n"
+        "[Summer]\r\n"
+        "Grass = false\r\n"
+        "[Autumn]\r\n"
+        "Grass = true\r\n",
+        encoding="utf-8",
+    )
+
+    destino = mod_dir / SEASONS_INI_REL
+    escribir_seasons_ini(destino, TipoEstacion.INVIERNO, base=base, data_root=data_root, mod_dir=mod_dir)
+    escribir_seasons_ini(destino, TipoEstacion.NORMAL, base=base, data_root=data_root, mod_dir=mod_dir)
+
+    assert sorted(p.name for p in destino.parent.iterdir()) == ["po3_SeasonsOfSkyrim.ini"]
+    leido = leer_seasons_ini(destino)
+    assert leido.season_type == TipoEstacion.NORMAL
+    assert leido.estaciones_con_pasto_activo() == ("WIN", "SPR", "AUT")
+    assert leido.worldspaces == ("Tamriel", "WhiterunWorld")
+
+    # Con sombra conflictiva en overwrite debe rechazar sin pisar el destino.
+    bytes_antes = destino.read_bytes()
+    ow = data_root / "overwrite" / SEASONS_INI_REL
+    ow.parent.mkdir(parents=True, exist_ok=True)
+    ow.write_bytes(b"[Settings]\r\nSeason Type = 5\r\n")
+    with pytest.raises(SombraEnOverwriteError):
+        escribir_seasons_ini(destino, TipoEstacion.VERANO, base=base, data_root=data_root, mod_dir=mod_dir)
+    assert destino.read_bytes() == bytes_antes
+
+
+# ---------------------------------------------------------------------------
+# 5. grass_profile — staging limpio sin .bak y GrassControl 2.3.1 completo
+# ---------------------------------------------------------------------------
+
+
+async def test_build_config_mod_sin_bak_y_con_claves_ngio_2_3_1(tmp_path: pathlib.Path) -> None:
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+ModA\r\n")
+    (mo2_root / "mods").mkdir()
+    (mo2_root / "overwrite").mkdir()
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+
+    mod_dir = await mgr.build_config_mod(["Tamriel", "WhiterunWorld"])
+    # Segunda llamada (reconstrucción idempotente) tampoco debe dejar .bak ni carpetas de staging.
+    mod_dir = await mgr.build_config_mod(["Tamriel", "WhiterunWorld"])
+
+    baks = list(mod_dir.rglob("*.bak"))
+    assert baks == [], f"Se encontraron .bak residuales: {baks}"
+    extras_en_mods = [p.name for p in (mo2_root / "mods").iterdir()]
+    assert extras_en_mods == ["SkyClaw - Grass Precache Config"]
+
+    cfg = leer_grasscontrol_ini(mod_dir / GRASSCONTROL_REL)
+    assert cfg.claves_faltantes() == frozenset()
+    assert cfg.asked_enable_raycast_warning is True
+    assert cfg.ray_cast_error_message is False
+    assert cfg.use_grass_cache is True
+    assert cfg.only_load_from_cache is True
+    assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+
+
+# ---------------------------------------------------------------------------
+# 6. Anclas AST — Invariante I-3 (escritores INI + gate de sombra) e I-6 (mypy)
+# ---------------------------------------------------------------------------
+
+_INIS_PROTEGIDOS = (
+    "grasscontrol.ini",
+    "grasscachehelperng.ini",
+    "po3_seasonsofskyrim.ini",
+)
+
+#: Módulos de ``sky_claw/`` que escriben alguno de los 3 INIs protegidos (igualdad literal).
+ESCRITORES_INI_GRASS: frozenset[str] = frozenset(
+    {
+        "sky_claw/local/mo2/grass_profile.py",
+        "sky_claw/local/tools/gch_ini.py",
+        "sky_claw/local/tools/grass_ini.py",
+        "sky_claw/local/tools/seasons_ini.py",
+    }
+)
+
+#: Módulos que nombran alguno de los 3 INIs únicamente para lectura/atestación (no escriben).
+LECTORES_O_ATESTADORES_INI_GRASS: frozenset[str] = frozenset(
+    {
+        "sky_claw/local/tools/grass_cache_runner.py",
+    }
+)
+
+_SIMBOLOS_ESCRITURA_INI = frozenset(
+    {
+        "GRASSCONTROL_REL",
+        "GCH_INI_REL",
+        "SEASONS_INI_REL",
+        "escribir_grasscontrol_ini",
+        "editar_gch_ini",
+        "escribir_seasons_ini",
+    }
+)
+
+
+def _constantes_str_fuera_de_docstrings(arbol: ast.AST) -> set[str]:
+    docstrings: set[int] = set()
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and nodo.body:
+            primero = nodo.body[0]
+            if isinstance(primero, ast.Expr) and isinstance(primero.value, ast.Constant):
+                docstrings.add(id(primero.value))
+    return {
+        nodo.value
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) and id(nodo) not in docstrings
+    }
+
+
+def _referencias_simbolo(arbol: ast.AST) -> set[str]:
+    nombres = {n.id for n in ast.walk(arbol) if isinstance(n, ast.Name)}
+    atributos = {n.attr for n in ast.walk(arbol) if isinstance(n, ast.Attribute)}
+    return nombres | atributos
+
+
+def test_ancla_i3_censo_escritores_ini_y_gate_de_sombra_compartido() -> None:
+    """I-3: todo escritor de los 3 INIs de grass está congelado y usa el gate compartido."""
+    encontrados: set[str] = set()
+    for ruta in sorted((RAIZ_REPO / "sky_claw").rglob("*.py")):
+        rel = ruta.relative_to(RAIZ_REPO).as_posix()
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+        constantes = _constantes_str_fuera_de_docstrings(arbol)
+        nombra_ini = any(ini in s.lower() for s in constantes for ini in _INIS_PROTEGIDOS)
+        usa_simbolo = bool(_referencias_simbolo(arbol) & _SIMBOLOS_ESCRITURA_INI)
+        if nombra_ini or usa_simbolo:
+            encontrados.add(rel)
+
+    assert encontrados == ESCRITORES_INI_GRASS | LECTORES_O_ATESTADORES_INI_GRASS
+
+    # Todo escritor debe invocar el gate de sombra compartido.
+    for rel in sorted(ESCRITORES_INI_GRASS):
+        arbol = ast.parse((RAIZ_REPO / rel).read_text(encoding="utf-8"))
+        llamadas = {
+            (n.func.id if isinstance(n.func, ast.Name) else n.func.attr)
+            for n in ast.walk(arbol)
+            if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))
+        }
+        assert "verificar_sin_sombra_en_overwrite" in llamadas, f"{rel} no invoca el gate de sombra compartido"
+
+    # Una sola definición del gate de sombra compartido en todo sky_claw/, y cero duplicación en grass_profile.
+    definiciones_gate = [
+        ruta.relative_to(RAIZ_REPO).as_posix()
+        for ruta in (RAIZ_REPO / "sky_claw").rglob("*.py")
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8")))
+        if isinstance(nodo, ast.FunctionDef) and nodo.name == "verificar_sin_sombra_en_overwrite"
+    ]
+    assert definiciones_gate == ["sky_claw/local/tools/grass_ini.py"]
+
+    arbol_gp = ast.parse((RAIZ_REPO / "sky_claw/local/mo2/grass_profile.py").read_text(encoding="utf-8"))
+    defs_gp = {n.name for n in ast.walk(arbol_gp) if isinstance(n, ast.FunctionDef)}
+    assert not (
+        defs_gp
+        & {
+            "_reject_link_or_reparse",
+            "_inspect_real_directory_chain",
+            "_revalidate_real_directories",
+            "_read_file_bytes_link_safe",
+            "_read_regular_file_beneath",
+        }
+    ), "grass_profile.py no debe duplicar la lógica del gate de sombra"
+
+    # Verificación de identidad importada de los tres módulos.
+    assert grass_ini.verificar_sin_sombra_en_overwrite is gch_ini.verificar_sin_sombra_en_overwrite
+    assert grass_ini.verificar_sin_sombra_en_overwrite is seasons_ini.verificar_sin_sombra_en_overwrite
+
+
+def test_ancla_i6_modulos_ini_de_grass_en_mypy_estricto() -> None:
+    """I-6: grass_ini, gch_ini y seasons_ini nacen en el override estricto de mypy."""
+    with (RAIZ_REPO / "pyproject.toml").open("rb") as fh:
+        pyproject = tomllib.load(fh)
+    estrictos: set[str] = set()
+    for override in pyproject["tool"]["mypy"]["overrides"]:
+        if override.get("strict") is True and override.get("ignore_errors") is False:
+            estrictos.update(override["module"])
+
+    modulos_nuevos = {
+        "sky_claw.local.tools.grass_ini",
+        "sky_claw.local.tools.gch_ini",
+        "sky_claw.local.tools.seasons_ini",
+    }
+    assert modulos_nuevos.issubset(estrictos)
+
+    # Todos los módulos *grass*.py, *gch_ini*.py y *seasons_ini*.py bajo sky_claw/ cubiertos.
+    patrones = ("*grass*.py", "*gch_ini*.py", "*seasons_ini*.py")
+    descubiertos = {
+        ".".join(py.relative_to(RAIZ_REPO).with_suffix("").parts)
+        for patron in patrones
+        for py in (RAIZ_REPO / "sky_claw").rglob(patron)
+    }
+    fuera = {m for m in descubiertos if not any(fnmatch.fnmatchcase(m, p) for p in estrictos)}
+    assert fuera == set()
+
+
+# ---------------------------------------------------------------------------
+# 7. Regresión P1 de revisión (Codex / Qodo)
+# ---------------------------------------------------------------------------
+
+
+def test_parsear_grasscontrol_recorta_comentarios_inline_fuera_de_comillas() -> None:
+    """Comentarios inline ``;`` y ``#`` se limpian fuera de comillas sin mutilar listas ``"A;B"``."""
+    texto = (
+        "[GrassConfig]\r\n"
+        "Extend-grass-distance = True ; distancia extendida\r\n"
+        "DynDOLOD-Grass-Mode = 2 # modo full\r\n"
+        "Smooth-grass-placement = False ; desactivado\r\n"
+        'Skip-pregenerate-world-spaces = "WorldA;WorldB" ; conservar separador interno\r\n'
+        'Only-pregenerate-world-spaces = "Tamriel;WhiterunWorld" # lista principal\r\n'
+    )
+    cfg = parsear_grasscontrol_ini(texto)
+
+    assert cfg.obtener("Extend-grass-distance") == "True"
+    assert cfg.obtener("DynDOLOD-Grass-Mode") == "2"
+    assert cfg.obtener("Smooth-grass-placement") == "False"
+    assert cfg.obtener("Skip-pregenerate-world-spaces") == '"WorldA;WorldB"'
+    assert cfg.skip_pregenerate_world_spaces == ("WorldA", "WorldB")
+    assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+
+
+def test_gate_sombra_rechaza_rutas_con_backslash(tmp_path: pathlib.Path) -> None:
+    """El gate compartido exige rutas POSIX '/' y rechaza '\\' explícitamente."""
+    data_root = tmp_path / "mo2"
+    mod_dir = data_root / "mods" / "TestMod"
+    mod_dir.mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="POSIX"):
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, ("SKSE\\Plugins\\GrassControl.ini",))
+    with pytest.raises(ValueError, match="POSIX"):
+        verificar_sin_sombra_en_overwrite(
+            data_root, mod_dir, (pathlib.PurePosixPath("SKSE\\Plugins\\GrassControl.ini"),)
+        )
+
+
+def test_seasons_rechaza_float_y_no_enteros_en_season_type(tmp_path: pathlib.Path) -> None:
+    """``Season Type`` no trunca floats como ``1.5`` ni acepta strings o booleanos."""
+    destino = tmp_path / "po3_SeasonsOfSkyrim.ini"
+    for invalido in (1.5, "1", True, False):
+        with pytest.raises(SeasonsIniError):
+            escribir_seasons_ini(destino, invalido)  # type: ignore[arg-type]
+
+
+async def test_build_config_mod_conserva_automaticamente_grasscontrol_efectivo_del_perfil(
+    tmp_path: pathlib.Path,
+) -> None:
+    """En producción ``build_config_mod`` lee el ``GrassControl.ini`` efectivo del perfil sin caller extra."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    # Prioridad MO2: primera línea = MAYOR prioridad. "NGIO Preset" gana sobre "No Grass In Objects".
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+NGIO Preset\r\n+No Grass In Objects\r\n")
+    (mo2_root / "overwrite").mkdir()
+
+    base_mod = mo2_root / "mods" / "No Grass In Objects" / "SKSE" / "Plugins"
+    base_mod.mkdir(parents=True)
+    (base_mod / "GrassControl.ini").write_text(
+        "[GrassConfig]\r\n"
+        "Extend-grass-distance=False\r\n"
+        "DynDOLOD-Grass-Mode=1\r\n"
+        "Smooth-grass-placement=True\r\n"
+        'Skip-pregenerate-world-spaces="LowWorld"\r\n',
+        encoding="utf-8",
+    )
+
+    preset_mod = mo2_root / "mods" / "NGIO Preset" / "SKSE" / "Plugins"
+    preset_mod.mkdir(parents=True)
+    (preset_mod / "GrassControl.ini").write_text(
+        "[GrassConfig]\r\n"
+        "Extend-grass-distance = True ; comentario inline\r\n"
+        "DynDOLOD-Grass-Mode = 2\r\n"
+        "Smooth-grass-placement = False\r\n"
+        'Skip-pregenerate-world-spaces = "ApocryphaWorld;Blackreach"\r\n',
+        encoding="utf-8",
+    )
+
+    # Verifica también la primitiva pública leer_grasscontrol_efectivo con overwrite opcional.
+    efectivo = leer_grasscontrol_efectivo(perfil / "modlist.txt", mo2_root / "mods")
+    assert efectivo is not None
+    assert efectivo.extend_grass_distance is True
+    assert efectivo.dyndolod_grass_mode == "2"
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+
+    # Llamada de producción SIN pasar existing_grasscontrol.
+    mod_dir = await mgr.build_config_mod(["Tamriel", "WhiterunWorld"])
+    cfg = leer_grasscontrol_ini(mod_dir / GRASSCONTROL_REL)
+    assert cfg.extend_grass_distance is True
+    assert cfg.dyndolod_grass_mode == "2"
+    assert cfg.smooth_grass_placement is False
+    assert cfg.skip_pregenerate_world_spaces == ("ApocryphaWorld", "Blackreach")
+    assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+
+    # Override explícito en params sigue ganando sobre lo conservado.
+    mod_dir = await mgr.build_config_mod(["Tamriel"], params={"DynDOLOD-Grass-Mode": "1"})
+    cfg2 = leer_grasscontrol_ini(mod_dir / GRASSCONTROL_REL)
+    assert cfg2.extend_grass_distance is True
+    assert cfg2.dyndolod_grass_mode == "1"
+
+
+@junction_guard
+async def test_build_config_mod_falla_cerrado_si_mod_efectivo_es_junction(tmp_path: pathlib.Path) -> None:
+    """Un junction en un mod habilitado al leer ``GrassControl.ini`` falla cerrado sin mutar el clon."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+ModEnlazado\r\n")
+    (mo2_root / "mods").mkdir()
+    (mo2_root / "overwrite").mkdir()
+
+    afuera = tmp_path / "afuera"
+    (afuera / "SKSE" / "Plugins").mkdir(parents=True)
+    (afuera / "SKSE" / "Plugins" / "GrassControl.ini").write_text("[GrassConfig]\r\n", encoding="utf-8")
+    crear_junction(mo2_root / "mods" / "ModEnlazado", afuera)
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+
+    with pytest.raises(GrassProfileError, match="GrassControl.ini"):
+        await mgr.build_config_mod(["Tamriel"])
+
+
+@junction_guard
+def test_validar_destino_en_mod_rechaza_junction_en_ancestro_de_mod_dir(tmp_path: pathlib.Path) -> None:
+    """Un junction en un ancestro de ``mod_dir`` (p.ej. ``mods/``) se rechaza ANTES de escribir bytes."""
+    data_root = tmp_path / "mo2"
+    (data_root / "overwrite").mkdir(parents=True)
+    externo = tmp_path / "externo"
+    (externo / "ModTest" / "SKSE" / "Plugins").mkdir(parents=True)
+    crear_junction(data_root / "mods", externo)
+
+    mod_dir = data_root / "mods" / "ModTest"
+    destino = mod_dir / GRASSCONTROL_REL
+
+    with pytest.raises(OSError, match="junction"):
+        escribir_grasscontrol_ini(
+            destino,
+            construir_valores_grasscontrol(worldspaces=["Tamriel"]),
+            data_root=data_root,
+            mod_dir=mod_dir,
+        )
+
+    assert not (externo / "ModTest" / "SKSE" / "Plugins" / "GrassControl.ini").exists()
+
+
+def test_leer_grasscontrol_efectivo_resuelve_rutas_sin_distinguir_mayusculas(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ancla QA (M5a / #838): ``_resolver_ruta_ci_sin_enlaces`` resuelve casing distinto vía ``scandir``."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    # Grafía en modlist distinta a la carpeta física y subcarpetas en minúsculas.
+    (perfil / "modlist.txt").write_text("+MI MOD NGIO\n", encoding="utf-8")
+    carpeta_ini = mo2_root / "mods" / "mi mod ngio" / "skse" / "plugins"
+    carpeta_ini.mkdir(parents=True)
+    (carpeta_ini / "grasscontrol.ini").write_text(
+        "[GrassConfig]\r\nExtend-grass-distance=True\r\nDynDOLOD-Grass-Mode=2\r\n",
+        encoding="utf-8",
+    )
+
+    # En Linux el lookup exacto falla de forma natural; en Windows NTFS forzamos el miss exacto
+    # en la primera consulta para ejercitar la rama ``os.scandir`` case-insensitive también en Windows.
+    inspect_real = grass_ini.link_kind_and_identity_or_raise_with_retry
+    nombres_forzados = {"MI MOD NGIO", "SKSE", "Plugins", "GrassControl.ini"}
+
+    def _inspect_case_sensitive(ruta: pathlib.Path) -> tuple[str | None, object | None]:
+        if ruta.name in nombres_forzados and not any(e.name == ruta.name for e in ruta.parent.iterdir()):
+            return None, None
+        return inspect_real(ruta)
+
+    monkeypatch.setattr(grass_ini, "link_kind_and_identity_or_raise_with_retry", _inspect_case_sensitive)
+
+    efectivo = leer_grasscontrol_efectivo(perfil / "modlist.txt", mo2_root / "mods")
+    assert efectivo is not None
+    assert efectivo.extend_grass_distance is True
+    assert efectivo.dyndolod_grass_mode == "2"
+
+
+async def test_build_config_mod_revalida_overwrite_tras_promocion_antes_de_mutar_modlist(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cierra ventana TOCTOU (P2-2): si ``overwrite`` cambia durante la promoción, aborta antes de tocar ``modlist``."""
+    mo2_root = tmp_path / "mo2"
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    (perfil / "modlist.txt").write_bytes(b"\xef\xbb\xbf+ModA\r\n")
+    (mo2_root / "mods").mkdir()
+    (mo2_root / "overwrite").mkdir()
+
+    mgr = GrassProfileManager(mo2_root, PathValidator(roots=[mo2_root]))
+    await mgr.create_clone_profile()
+    modlist_clon = mo2_root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    modlist_antes = modlist_clon.read_bytes()
+
+    promote_real = mgr._promote_staging_sync
+
+    def _promote_con_mutacion_concurrente(staging_dir: pathlib.Path, mod_dir: pathlib.Path) -> None:
+        promote_real(staging_dir, mod_dir)
+        sombra = mo2_root / "overwrite" / GRASSCONTROL_REL
+        sombra.parent.mkdir(parents=True, exist_ok=True)
+        sombra.write_bytes(b"[GrassConfig]\r\nUse-grass-cache=False\r\n")
+
+    monkeypatch.setattr(mgr, "_promote_staging_sync", _promote_con_mutacion_concurrente)
+
+    with pytest.raises(GrassProfileError, match=r"GrassControl\.ini.*overwrite"):
+        await mgr.build_config_mod(["Tamriel"])
+
+    assert modlist_clon.read_bytes() == modlist_antes
