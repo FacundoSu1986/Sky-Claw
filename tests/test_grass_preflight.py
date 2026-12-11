@@ -1000,7 +1000,7 @@ async def test_generate_error_inesperado_en_preflight_cumple_contrato_y_no_llega
     assert fence_llamado is False
 
 
-async def test_generate_pasa_conflicting_mods_al_preflight_y_analyze_no_excluye_nada(tmp_path: pathlib.Path) -> None:
+async def test_generate_y_analyze_pasan_conflicting_mods_al_preflight(tmp_path: pathlib.Path) -> None:
     contextos: list[ContextoPreflightGrass] = []
     bloqueado = ResultadoPreflightGrass(
         bloqueos=(BloqueoDetectado(codigo=BloqueoPreflightGrass.NGIO_AUSENTE, mensaje="NGIO no encontrado."),)
@@ -1020,8 +1020,10 @@ async def test_generate_pasa_conflicting_mods_al_preflight_y_analyze_no_excluye_
         }
     )
     await service.analyze_prerequisites(["Skyrim.esm"])
+    await service.analyze_prerequisites(["Skyrim.esm"], conflicting_mods=["No Grass In Objects"])
 
-    assert [c.mods_excluidos for c in contextos] == [("No Grass In Objects",), ()]
+    # analyze sin conflicting_mods evalúa el perfil de origen; con ellos, el mismo overlay que generate.
+    assert [c.mods_excluidos for c in contextos] == [("No Grass In Objects",), (), ("No Grass In Objects",)]
 
 
 async def test_analyze_prerequisites_conserva_reportes_si_falla_el_preflight(

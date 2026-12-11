@@ -470,8 +470,18 @@ class GrassCacheService:
     # Fase A — diagnóstico read-only (sin lock, sin HITL)
     # ------------------------------------------------------------------
 
-    async def analyze_prerequisites(self, plugins: list[str], *, timeout: int | None = None) -> dict[str, Any]:
-        """Worldspaces con pasto + zero-bounds + preflight (PR-C); ``ready`` resume si se puede seguir."""
+    async def analyze_prerequisites(
+        self,
+        plugins: list[str],
+        *,
+        timeout: int | None = None,
+        conflicting_mods: Sequence[str] = (),
+    ) -> dict[str, Any]:
+        """Worldspaces con pasto + zero-bounds + preflight (PR-C); ``ready`` resume si se puede seguir.
+
+        ``conflicting_mods`` son los mismos que recibirá ``generate``: el preflight evalúa el
+        overlay del clon sin ellos, para que ``ready`` no prometa dependencias que el clon pierde.
+        """
         try:
             if self._xedit_runner_provider is None:
                 raise GrassCacheServiceError(
@@ -490,7 +500,9 @@ class GrassCacheService:
         try:
             self._ensure_runtime_deps()
             if self._profile_manager is not None and self._game_path is not None:
-                preflight = await self._ejecutar_preflight(self._profile_manager, self._game_path)
+                preflight = await self._ejecutar_preflight(
+                    self._profile_manager, self._game_path, mods_excluidos=conflicting_mods
+                )
         except Exception as exc:  # noqa: BLE001 — fail-closed: preflight no disponible con la causa
             logger.warning(
                 "Preflight de grass falló en la Fase A",

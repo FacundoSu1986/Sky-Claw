@@ -404,7 +404,9 @@ def _recolectar_capas(
             nombres_de_mods = read_enabled_mods(contexto.modlist_txt)
         else:
             # Sin modlist.txt legible no se sabe qué monta MO2: nunca equivale a un perfil sin mods.
-            errores.append(f"modlist.txt ({contexto.modlist_txt}): ausente o no es un archivo regular")
+            errores.append(
+                f"modlist.txt ({contexto.modlist_txt}): ausente o no es un archivo regular; no se pueden verificar las capas de mods"
+            )
             nombres_de_mods = ()
     except (VfsAttestationError, OSError) as exc:
         errores.append(f"modlist.txt ({contexto.modlist_txt}): {exc}")
