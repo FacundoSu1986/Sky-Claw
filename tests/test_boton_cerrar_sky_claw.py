@@ -27,6 +27,14 @@ def test_sin_ritual_en_curso_pide_el_apagado_limpio() -> None:
 
     assert llamadas == ["apagar"]
     assert store.get(STORE_KEY_RITUAL_FEEDBACK)["text"] == MENSAJE_CERRANDO
+    # Mientras el apagado drena, ningún ritual de la GUI puede arrancar: el cierre se quedó con el single-flight.
+    assert tomar_single_flight_de_rituales(store, "loot") is False
+
+
+def test_si_el_agente_frena_el_cierre_la_gui_puede_seguir_lanzando_rituales() -> None:
+    store = ReactiveStore()
+    assert pedir_cierre(store=store, apagar=lambda: None, operacion_en_curso=lambda: "algo") is False
+    assert tomar_single_flight_de_rituales(store, "loot") is True
 
 
 def test_con_un_ritual_en_curso_no_apaga_y_dice_por_que() -> None:

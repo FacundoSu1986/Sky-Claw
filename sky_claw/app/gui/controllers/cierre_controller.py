@@ -14,7 +14,12 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK, ritual_en_curso
+from sky_claw.app.gui.controllers.ritual_runner import (
+    STORE_KEY_RITUAL_FEEDBACK,
+    ritual_en_curso,
+    soltar_single_flight_de_rituales,
+    tomar_single_flight_de_rituales,
+)
 
 if TYPE_CHECKING:
     from sky_claw.app.gui.state.reactive_store import ReactiveStore
@@ -44,9 +49,11 @@ def pedir_cierre(
     ``operacion_en_curso`` es la superficie hermana (agente LLM: Telegram, ``/api/chat``): sus corridas no toman el
     single-flight de la GUI, pero sí el lock del broker VFS o una mutación de load-order (``AppContext``).
     """
+    # Sin ``await`` entre comprobar y apagar: en el único loop de la GUI es atómico. Además el cierre TOMA el
+    # single-flight y no lo suelta: ningún ritual de la GUI puede arrancar mientras el apagado drena (review #1158).
     en_curso = ritual_en_curso(store)
-    if en_curso is not None:
-        nombre = en_curso.get("tool_key") or ""
+    if en_curso is not None or not tomar_single_flight_de_rituales(store, "cierre"):
+        nombre = (en_curso or {}).get("tool_key") or ""
         detalle = f" («{nombre}»)" if nombre else ""
         store.set(
             STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CIERRE_CON_RITUAL.format(detalle=detalle), "type": "warning"}
@@ -54,6 +61,7 @@ def pedir_cierre(
         return False
     otra = operacion_en_curso()
     if otra:
+        soltar_single_flight_de_rituales(store)
         store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CIERRE_CON_OPERACION.format(que=otra), "type": "warning"})
         return False
     store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CERRANDO, "type": "positive"})
