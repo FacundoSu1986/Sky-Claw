@@ -764,7 +764,10 @@ def _chequear_plugins_activos(
         info_plugins = _inspeccionar_lstat(contexto.plugins_txt)
         if info_plugins is not None and not stat.S_ISREG(info_plugins.st_mode):
             raise OSError(f"{contexto.plugins_txt} no es un archivo regular")
-        esperados = read_enabled_plugins(contexto.plugins_txt, game_data_dir=capa_data)
+        # Mismo ``game_data_dir`` que el runner aunque Data no exista: ``Skyrim.ccc`` vive en el
+        # game root y sus plugins de Creation Club cuentan como primarios igual.
+        data_del_runner = capa_data if capa_data is not None else contexto.game_path / "Data"
+        esperados = read_enabled_plugins(contexto.plugins_txt, game_data_dir=data_del_runner)
     except (VfsAttestationError, OSError) as exc:
         return BloqueoDetectado(
             codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
@@ -792,8 +795,13 @@ def _chequear_plugins_activos(
                 continue
             try:
                 es_regular = _es_archivo_regular_real(candidato)
-            except OSError:
+            except _EnlaceDetectadoError:
                 es_regular = False
+            except OSError as exc:
+                # La copia que gana no se pudo leer: no es un enlace, pero tampoco se puede dar
+                # por buena ni caer a la de abajo (fail-closed, va al detalle).
+                errores.append(f"{capa.origen}:{capa.etiqueta}:{candidato.name}: {exc}")
+                continue
             if not es_regular:
                 rechazados.append(
                     f"{candidato.name} (la copia que gana está en {capa.origen}:{capa.etiqueta} "
@@ -823,6 +831,11 @@ def _chequear_plugins_activos(
             accion = "Sacá ese mod de conflicting_mods o desactivá el plugin en plugins.txt."
         elif rechazados and not faltantes:
             accion = "Reemplazá el enlace por el archivo real o desactivá el plugin en plugins.txt."
+        elif rechazados:
+            accion = (
+                "Reemplazá los enlaces por archivos reales, habilitá los mods que provean los "
+                "faltantes o desactivá esos plugins en plugins.txt."
+            )
         else:
             accion = "Habilitá el mod que lo provee o desactivá el plugin en plugins.txt."
         mensaje = (

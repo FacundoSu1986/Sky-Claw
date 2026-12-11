@@ -853,6 +853,70 @@ def test_capa_ganadora_que_no_se_puede_listar_falla_cerrado_aunque_el_plugin_est
     assert "acceso denegado (simulado)" in bloqueo.detalle
 
 
+def test_error_de_e_s_en_la_copia_ganadora_no_se_diagnostica_como_enlace(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un permiso denegado no es un enlace: va al detalle y no habilita la copia de abajo."""
+    from sky_claw.local.tools import grass_preflight as gp
+
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / "Data" / "Suelto.esp").write_bytes(b"TES4")
+    (ctx.overwrite_efectivo / "Suelto.esp").write_bytes(b"TES4")
+    ctx.plugins_txt.write_text("*Suelto.esp\n", encoding="utf-8")
+    assert _correr_ok(ctx).ok is True
+
+    original = gp._es_archivo_regular_real
+    ilegible = ctx.overwrite_efectivo / "Suelto.esp"
+
+    def _falso(ruta: pathlib.Path) -> bool:
+        if ruta == ilegible:
+            raise PermissionError(f"acceso denegado (simulado): {ruta}")
+        return original(ruta)
+
+    monkeypatch.setattr(gp, "_es_archivo_regular_real", _falso)
+
+    res = _correr_ok(ctx)
+
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "fail-closed" in bloqueo.mensaje
+    assert "es un enlace" not in bloqueo.mensaje
+    assert "acceso denegado (simulado)" in bloqueo.detalle
+
+
+def test_faltante_y_enlazado_juntos_piden_las_dos_acciones(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / "Data" / "Enlazado.esp").write_bytes(b"TES4")
+    ctx.plugins_txt.write_text("*Enlazado.esp\n*Ausente.esp\n", encoding="utf-8")
+    _simular_enlaces(monkeypatch, "Enlazado.esp")
+
+    res = _correr_ok(ctx)
+
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "ausente.esp" in bloqueo.mensaje.lower()
+    assert "Enlazado.esp" in bloqueo.mensaje
+    assert "Reemplazá" in bloqueo.mensaje
+    assert "habilitá" in bloqueo.mensaje.lower()
+
+
+def test_sin_carpeta_data_cuenta_el_creation_club_igual_que_el_runner(tmp_path: pathlib.Path) -> None:
+    """El runner usa ``game_path / "Data"`` aunque no exista: ``Skyrim.ccc`` del juego suma primarios."""
+    ctx = _crear_entorno_valido(tmp_path)
+    base = ctx.mods_dir / "Base"
+    base.mkdir()
+    for master in (ctx.game_path / "Data").iterdir():
+        master.rename(base / master.name)
+    (ctx.game_path / "Data").rmdir()
+    (ctx.game_path / "Skyrim.ccc").write_text("ccPrueba.esl\n", encoding="utf-8")
+    ctx.modlist_txt.write_text("+Base\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "ccprueba.esl" in bloqueo.mensaje.lower()
+
+
 def test_runner_y_preflight_derivan_los_plugins_esperados_de_la_misma_primitiva() -> None:
     """Ancla de paridad: si el runner deja de usar ``read_enabled_plugins``, el preflight queda desfasado."""
     raiz = pathlib.Path(__file__).resolve().parents[1] / "sky_claw" / "local" / "tools"
