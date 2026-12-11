@@ -93,6 +93,9 @@ async def test_el_contexto_ve_el_lock_del_broker_y_las_mutaciones_de_load_order(
     contexto = AppContext.__new__(AppContext)
     broker = _Broker()
     contexto.vfs_broker = broker
+    contexto.servicio_de_etapa9 = None
+    for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
+        setattr(contexto, atributo, None)
     assert contexto.operacion_externa_en_curso() is None
 
     async with broker._instance_lock:
@@ -163,6 +166,66 @@ def test_si_el_pedido_de_apagado_falla_se_sueltan_los_rituales() -> None:
     with pytest.raises(RuntimeError):
         pedir_cierre(store=store, apagar=_falla)
     assert tomar_single_flight_de_rituales(store, "loot") is True
+
+
+def test_el_cierre_consulta_todos_los_gestores_del_agente() -> None:
+    """Ancla enumerante (review #1158): cada gestor de trabajos en segundo plano del agente frena el cierre.
+
+    Se descubren por AST (toda clase ``GestorDe*`` de ``app/agent/tools``) y cada una debe tener su atributo en
+    ``AppContext`` consultado por ``operacion_externa_en_curso``. Un gestor nuevo rompe el test hasta cablearlo.
+    """
+    herramientas = _RAIZ / "sky_claw" / "app" / "agent" / "tools"
+    gestores = {
+        nodo.name
+        for ruta in sorted(herramientas.glob("*.py"))
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8")))
+        if isinstance(nodo, ast.ClassDef) and nodo.name.startswith("GestorDe")
+    }
+    atributo_por_gestor = {
+        "GestorDeTrabajosDeLods": "lod_jobs",
+        "GestorDeTrabajosDeSynthesis": "synthesis_jobs",
+        "GestorDeTrabajosDeBodySlide": "bodyslide_jobs",
+        "GestorDeAdmisionesNativas": "admisiones_nativas",
+    }
+    assert gestores == set(atributo_por_gestor)
+
+    contexto = ast.parse((_RAIZ / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
+    consulta = ast.unparse(
+        next(n for n in ast.walk(contexto) if isinstance(n, ast.FunctionDef) and n.name == "operacion_externa_en_curso")
+    )
+    for atributo in atributo_por_gestor.values():
+        assert f"self.{atributo}" in consulta, atributo
+
+
+def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
+    from sky_claw.app_context import AppContext
+
+    class _Gestor:
+        def __init__(self, vivo: object) -> None:
+            self._vivo = vivo
+
+        def en_curso(self) -> object:
+            return self._vivo
+
+    contexto = AppContext.__new__(AppContext)
+    contexto.vfs_broker = None
+    contexto.servicio_de_etapa9 = None
+    for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
+        setattr(contexto, atributo, _Gestor(None))
+    assert contexto.operacion_externa_en_curso() is None
+
+    contexto.lod_jobs = _Gestor(True)
+    assert "LODs" in (contexto.operacion_externa_en_curso() or "")
+    contexto.lod_jobs = _Gestor(False)
+    contexto.bodyslide_jobs = _Gestor(object())
+    assert "BodySlide" in (contexto.operacion_externa_en_curso() or "")
+    contexto.bodyslide_jobs = _Gestor(None)
+
+    class _Servicio:
+        _corrida_en_curso = True
+
+    contexto.servicio_de_etapa9 = _Servicio()
+    assert "LODs" in (contexto.operacion_externa_en_curso() or "")
 
 
 def _llamadas_a_shutdown(ruta: pathlib.Path) -> list[str]:

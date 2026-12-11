@@ -713,6 +713,9 @@ class AppContext:
         self.entrada_de_synthesis = None
         #: Gestor de las corridas de Synthesis del agente; `stop()` lo cierra ANTES que al supervisor.
         self.synthesis_jobs = None
+        #: Gestores de BodySlide y de admisiones al xEdit Bridge del agente (los consulta el cierre de la GUI, P21).
+        self.bodyslide_jobs = None
+        self.admisiones_nativas = None
 
         # ARC-02: AsyncExitStack para compensación atómica ante fallos
         self._exit_stack = AsyncExitStack()
@@ -1107,6 +1110,8 @@ class AppContext:
         self.lod_jobs = None
         self.entrada_de_synthesis = None
         self.synthesis_jobs = None
+        self.bodyslide_jobs = None
+        self.admisiones_nativas = None
 
     def publicar_servicio_de_etapa9(self, servicio) -> None:
         """Publica EL servicio de etapa 9 del supervisor para la superficie remota (#661).
@@ -2709,6 +2714,7 @@ class AppContext:
             from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativas
 
             admisiones_nativas = GestorDeAdmisionesNativas(notificar=hitl.notify_operator)
+            self.admisiones_nativas = admisiones_nativas
             self._push_startup_cleanup(admisiones_nativas.cerrar)
 
             # PR 2c-2a (R-8): BodySlide desde el agente corre como trabajo en segundo plano: el
@@ -2718,6 +2724,7 @@ class AppContext:
             from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
 
             bodyslide_jobs = GestorDeTrabajosDeBodySlide(notificar=hitl.notify_operator)
+            self.bodyslide_jobs = bodyslide_jobs
             self._push_startup_cleanup(bodyslide_jobs.cerrar)
 
             # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente corre como trabajo en segundo plano
@@ -2940,6 +2947,21 @@ class AppContext:
         """
         from sky_claw.app.db.load_order_coordination import hay_mutacion_de_load_order_en_vuelo
 
+        # Corridas en segundo plano del agente: no todas pasan por el broker (DynDOLOD standalone es un subproceso
+        # local). Se enumeran TODOS los gestores; el ancla ``test_el_cierre_consulta_todos_los_gestores_del_agente``
+        # rompe si aparece uno nuevo sin consultarse acá.
+        for gestor, que in (
+            (self.lod_jobs, "una generación de LODs (etapa 9) del agente"),
+            (self.synthesis_jobs, "una corrida de Synthesis del agente"),
+            (self.bodyslide_jobs, "una corrida de BodySlide del agente"),
+            (self.admisiones_nativas, "una admisión al xEdit Bridge del agente"),
+        ):
+            consulta = getattr(gestor, "en_curso", None)
+            if callable(consulta) and consulta():
+                return que
+        servicio = self.servicio_de_etapa9
+        if servicio is not None and getattr(servicio, "_corrida_en_curso", False) is True:
+            return "una generación de LODs (etapa 9)"
         broker = self.vfs_broker
         if broker is not None and broker.trabajo_en_curso:
             return "una herramienta corriendo dentro de MO2"
