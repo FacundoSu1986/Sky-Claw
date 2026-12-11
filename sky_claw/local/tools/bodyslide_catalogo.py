@@ -65,6 +65,7 @@ __all__ = [
     "TOPE_DE_BYTES_POR_DEFECTO",
     "Catalogo",
     "CatalogoError",
+    "ConflictoDeClave",
     "ConflictoInterno",
     "PresetDeclarado",
     "SalidasDeGrupo",
@@ -161,6 +162,19 @@ class SliderSetDeclarado:
     #: ``<DataFolder>`` del set (``<SetFolder>`` en v0), con ``/``; vacío si el set no declara la suya. Sin
     #: ella ``GetInputFileName`` lee ``<SourceFile>`` de la raíz de ``ShapeData`` (review CodeRabbit #1097).
     carpeta_propia: str = ""
+    #: ``OutputPath`` tal como lo declara el set, con separadores de Windows y sin normalizar (PR 4c-1b):
+    #: es la mitad de la clave con la que upstream agrupa salidas y busca la ``OutputChoice``.
+    output_path_de_upstream: str = ""
+
+    @property
+    def clave_de_salida(self) -> str:
+        """La clave de upstream: ``ToOSSlashes(OutputPath) + "\\" + OutputFile`` (``GetSetOutputFilePath``).
+
+        Upstream @ 99103c3b, ``SliderSet.cpp:1260-1276``. *NO_VERIFICADO:* si ``ElementText`` recorta
+        espacios; acá se toma el texto recortado. Si la grafía no coincide, la marca «applied saved
+        BuildSelection» falta y el veredicto falla cerrado (brief 4c, D-N6).
+        """
+        return f"{self.output_path_de_upstream}\\{self.output_file}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +194,19 @@ class ConflictoInterno:
 
 
 @dataclass(frozen=True, slots=True)
+class ConflictoDeClave:
+    """Dos o más outfits del grupo con la misma clave de salida de upstream, sin distinguir mayúsculas.
+
+    BodySlide construye uno solo; una ``OutputChoice`` lo elige. ``grafias`` son las grafías distintas
+    de la clave, en el orden en que aparecen los outfits: upstream retiene una que depende del orden de
+    carga, así que la selección se escribe para todas (brief 4c, D-N2).
+    """
+
+    grafias: tuple[str, ...]
+    outfits: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SalidasDeGrupo:
     """Lo que un build por ``-g <grupo>`` tiene que escribir, relativo a ``-t``.
 
@@ -195,6 +222,13 @@ class SalidasDeGrupo:
     #: Malla (clave ``lower()``) → outfits del grupo que la escriben. Para nombrarlos en un
     #: ``CONFLICT_BETWEEN_GROUPS`` (PR 3c, D-E).
     autores: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    #: PR 4c-1b: choques que una ``OutputChoice`` resuelve (misma clave de upstream).
+    conflictos_de_clave: tuple[ConflictoDeClave, ...] = ()
+    #: PR 4c-1b: choques de malla entre outfits SIN una clave común: BodySlide los construye a los dos y
+    #: ninguna elección saca al perdedor. No tienen salida (fail-closed).
+    choques_sin_clave_comun: tuple[ConflictoInterno, ...] = ()
+    #: PR 4c-1b: las mallas de cada outfit, para esperar solo las del ganador de cada choque de clave.
+    mallas_por_outfit: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 class Catalogo:
@@ -245,6 +279,9 @@ class Catalogo:
         # El choque se mide sobre la malla EXPANDIDA (con su sufijo de peso), no sobre la salida declarada:
         # «body» con pesos y «body_0» sin pesos escriben el mismo body_0.nif.
         por_malla: dict[str, tuple[str, list[str]]] = {}
+        por_clave: dict[str, tuple[list[str], list[str]]] = {}
+        mallas_por_outfit: dict[str, tuple[str, ...]] = {}
+        clave_de: dict[str, str] = {}
         for outfit in outfits:
             if outfit.es_addon:
                 raise CatalogoError(
@@ -258,20 +295,35 @@ class Catalogo:
                 )
             salida = f"{outfit.output_path}/{outfit.output_file}"
             mallas = [f"{salida}_0.nif", f"{salida}_1.nif"] if outfit.gen_weights else [f"{salida}.nif"]
+            mallas_por_outfit[outfit.nombre] = tuple(mallas)
+            clave = outfit.clave_de_salida
+            clave_de[outfit.nombre] = clave.lower()
+            grafias, autores_de_clave = por_clave.setdefault(clave.lower(), ([], []))
+            if clave not in grafias:
+                grafias.append(clave)
+            autores_de_clave.append(outfit.nombre)
             for malla in mallas:
                 declarantes = por_malla.setdefault(malla.lower(), (malla, []))[1]
                 if outfit.nombre not in declarantes:
                     declarantes.append(outfit.nombre)
+        conflictos = tuple(
+            ConflictoInterno(salida=malla, outfits=tuple(declarantes))
+            for malla, declarantes in por_malla.values()
+            if len(declarantes) > 1
+        )
         return SalidasDeGrupo(
             grupo=grupo,
             outfits=tuple(o.nombre for o in outfits),
             nif=tuple(malla for malla, _ in por_malla.values()),
-            conflictos=tuple(
-                ConflictoInterno(salida=malla, outfits=tuple(declarantes))
-                for malla, declarantes in por_malla.values()
-                if len(declarantes) > 1
-            ),
+            conflictos=conflictos,
             autores={clave: tuple(declarantes) for clave, (_, declarantes) in por_malla.items()},
+            conflictos_de_clave=tuple(
+                ConflictoDeClave(grafias=tuple(grafias), outfits=tuple(autores_de_clave))
+                for grafias, autores_de_clave in por_clave.values()
+                if len(autores_de_clave) > 1
+            ),
+            choques_sin_clave_comun=tuple(c for c in conflictos if len({clave_de[outfit] for outfit in c.outfits}) > 1),
+            mallas_por_outfit=mallas_por_outfit,
         )
 
     def carpetas_de_datos(self, grupo: str) -> tuple[str, ...]:
@@ -547,6 +599,7 @@ def _sets(raices: Iterable[tuple[GanadorDeRuta, ET.Element]]) -> tuple[SliderSet
                     ruta_virtual=ganador.ruta_virtual,
                     output_path=_exigir_ruta_relativa(path, ganador.ruta_virtual, nombre) if path else "",
                     output_file=_exigir_nombre_de_archivo(archivo, ganador.ruta_virtual, nombre) if archivo else "",
+                    output_path_de_upstream=path.replace("/", "\\"),
                     gen_weights=_booleano(salida, "GenWeights", True, ganador.ruta_virtual),
                     prevent_morph_file=_booleano(salida, "PreventMorphFile", False, ganador.ruta_virtual),
                     # <SliderSetAddOn> es el add-on de upstream. Un <SliderSet> con <BaseProject> hereda de

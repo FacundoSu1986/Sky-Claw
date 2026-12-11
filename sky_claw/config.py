@@ -497,6 +497,8 @@ class Config:
             # Se escribe SOLO por `bodyslide_presets.guardar_preset_de_grupo`, que relee el disco bajo el
             # lock y cambia una entrada: reasignar el mapa desde un objeto viejo borraría otros grupos.
             "bodyslide_presets": {},
+            # BodySlide PR 4c-1 (D-N3): {grupo: {clave: outfit}}; mismo dueño y receta que los presets.
+            "bodyslide_ganadores": {},
             "wrye_bash_exe": "",
             "skyrim_path": "",
             # ADR 0011 §2.1 — raíz de trabajo externa del pipeline DynDOLOD/TexGen.
