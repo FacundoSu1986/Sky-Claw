@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.local.xedit.conflict_analyzer import parse_summary_line
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 #: Prefijos de línea emitidos por los scripts (anclados por el sync test).
 WSGRASS_PREFIX = "WSGRASS|"
+WSNOGRASS_PREFIX = "WSNOGRASS|"
 ZEROBOUND_PREFIX = "ZEROBOUND|"
 
 #: Nombres de los scripts bundleados (en ``sky_claw/local/xedit/scripts/``).
@@ -63,6 +64,7 @@ class GrassWorldspaceReport:
 
     worldspaces: list[GrassWorldspace]
     summary: dict[str, int]
+    no_grass_worldspaces: list[GrassWorldspace] = field(default_factory=list)
 
     @property
     def editor_ids(self) -> list[str]:
@@ -76,13 +78,35 @@ class GrassWorldspaceReport:
                 resultado.append(ws.editor_id)
         return resultado
 
+    @property
+    def no_grass_editor_ids(self) -> list[str]:
+        """EditorIDs de worldspaces cuyo WRLD ganador tiene el flag ``No Grass``."""
+        vistos: set[str] = set()
+        resultado: list[str] = []
+        for ws in self.no_grass_worldspaces:
+            if ws.editor_id and ws.editor_id not in vistos:
+                vistos.add(ws.editor_id)
+                resultado.append(ws.editor_id)
+        return resultado
+
+    @property
+    def alcance_w(self) -> tuple[str, ...]:
+        """Conjunto efectivo W: worldspaces con pasto excluyendo ``No Grass`` (case-insensitive)."""
+        excluidos = {eid.lower() for eid in self.no_grass_editor_ids}
+        return tuple(eid for eid in self.editor_ids if eid.lower() not in excluidos)
+
     def to_dict(self) -> dict[str, Any]:
         """Serialización para GUI/LLM (JSON-safe)."""
         return {
             "worldspaces": [
                 {"form_id": ws.form_id, "editor_id": ws.editor_id, "plugin": ws.plugin} for ws in self.worldspaces
             ],
+            "no_grass_worldspaces": [
+                {"form_id": ws.form_id, "editor_id": ws.editor_id, "plugin": ws.plugin}
+                for ws in self.no_grass_worldspaces
+            ],
             "editor_ids": self.editor_ids,
+            "alcance_w": list(self.alcance_w),
             "summary": dict(self.summary),
         }
 
@@ -138,6 +162,25 @@ def _clean_lines(stdout: str) -> list[str]:
     return [_TIMESTAMP_PREFIX_RE.sub("", line.strip()) for line in stdout.splitlines()]
 
 
+def _parse_four_field_worldspace_lines(stdout: str, prefix: str) -> list[GrassWorldspace]:
+    """Parsea líneas de 4 campos exactos ``<PREFIX>FormID|EditorID|Plugin``."""
+    etiqueta = prefix.rstrip("|")
+    resultado: list[GrassWorldspace] = []
+    for line in _clean_lines(stdout):
+        if not line.startswith(prefix):
+            continue
+        partes = line.split("|")
+        if len(partes) != 4:
+            logger.warning("Línea %s malformada (%d campos, esperados 4): %r", etiqueta, len(partes), line)
+            continue
+        _, form_id, editor_id, plugin = partes
+        if not _FORMID_RE.match(form_id):
+            logger.warning("Línea %s con FormID inválido: %r", etiqueta, line)
+            continue
+        resultado.append(GrassWorldspace(form_id=form_id, editor_id=editor_id, plugin=plugin))
+    return resultado
+
+
 def parse_worldspace_lines(stdout: str) -> list[GrassWorldspace]:
     """Parsea las líneas ``WSGRASS|FormID|EditorID|Plugin`` del script.
 
@@ -146,20 +189,12 @@ def parse_worldspace_lines(stdout: str) -> list[GrassWorldspace]:
     también. ``'|'`` es inválido en filenames de Windows, así que el split es
     seguro para plugins y EditorIDs.
     """
-    resultado: list[GrassWorldspace] = []
-    for line in _clean_lines(stdout):
-        if not line.startswith(WSGRASS_PREFIX):
-            continue
-        partes = line.split("|")
-        if len(partes) != 4:
-            logger.warning("Línea WSGRASS malformada (%d campos, esperados 4): %r", len(partes), line)
-            continue
-        _, form_id, editor_id, plugin = partes
-        if not _FORMID_RE.match(form_id):
-            logger.warning("Línea WSGRASS con FormID inválido: %r", line)
-            continue
-        resultado.append(GrassWorldspace(form_id=form_id, editor_id=editor_id, plugin=plugin))
-    return resultado
+    return _parse_four_field_worldspace_lines(stdout, WSGRASS_PREFIX)
+
+
+def parse_no_grass_worldspace_lines(stdout: str) -> list[GrassWorldspace]:
+    """Parsea las líneas ``WSNOGRASS|FormID|EditorID|Plugin`` del script (4 campos exactos)."""
+    return _parse_four_field_worldspace_lines(stdout, WSNOGRASS_PREFIX)
 
 
 def parse_zero_bound_lines(stdout: str) -> list[ZeroBoundGrass]:
@@ -228,18 +263,29 @@ class GrassAnalyzer:
         """
         result = await self._run(SCRIPT_WORLDSPACES, plugins, xedit_runner, timeout)
         worldspaces = parse_worldspace_lines(result.raw_stdout)
+        no_grass_worldspaces = parse_no_grass_worldspace_lines(result.raw_stdout)
         summary = self._require_consistent_summary(
             result.raw_stdout,
             key="grass_worldspaces",
             parsed_count=len(worldspaces),
             script=SCRIPT_WORLDSPACES,
         )
+        if "no_grass_worldspaces" in summary and summary["no_grass_worldspaces"] != len(no_grass_worldspaces):
+            raise RuntimeError(
+                f"Salida de {SCRIPT_WORLDSPACES} inconsistente: SUMMARY declara "
+                f"no_grass_worldspaces={summary['no_grass_worldspaces']}, pero se parsearon "
+                f"{len(no_grass_worldspaces)} líneas WSNOGRASS."
+            )
         if summary.get("land_scanned", 0) == 0:
             raise RuntimeError(
                 f"Salida de {SCRIPT_WORLDSPACES} sospechosa: land_scanned=0 con un load order "
                 "cargado indica que el scan de LAND no corrió (script roto), no que no haya pasto."
             )
-        return GrassWorldspaceReport(worldspaces=worldspaces, summary=summary)
+        return GrassWorldspaceReport(
+            worldspaces=worldspaces,
+            summary=summary,
+            no_grass_worldspaces=no_grass_worldspaces,
+        )
 
     async def detect_zero_bound_grass(
         self,
