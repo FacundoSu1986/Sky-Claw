@@ -152,6 +152,19 @@ def test_todo_job_y_sesion_del_broker_toman_el_lock_de_instancia() -> None:
     assert "self._instance_lock" in metodos["open_session"]
 
 
+def test_si_el_pedido_de_apagado_falla_se_sueltan_los_rituales() -> None:
+    import pytest
+
+    store = ReactiveStore()
+
+    def _falla() -> None:
+        raise RuntimeError("sin server")
+
+    with pytest.raises(RuntimeError):
+        pedir_cierre(store=store, apagar=_falla)
+    assert tomar_single_flight_de_rituales(store, "loot") is True
+
+
 def _llamadas_a_shutdown(ruta: pathlib.Path) -> list[str]:
     """Función más interna que referencia ``app.shutdown`` en un módulo de la GUI."""
     encontradas: list[str] = []

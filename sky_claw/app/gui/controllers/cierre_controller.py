@@ -70,5 +70,10 @@ def pedir_cierre(
         return False
     store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CERRANDO, "type": "positive"})
     logger.info("Cierre pedido por el operador desde la GUI", extra={"event": "gui_cierre_operador"})
-    apagar()
+    try:
+        apagar()
+    except BaseException:
+        # Si el pedido de apagado falla, la app sigue viva: devolverle los rituales.
+        soltar_single_flight_de_rituales(store)
+        raise
     return True
