@@ -307,10 +307,11 @@ def test_esquema_v1_cerrado_rechaza_version_desconocida_claves_extra_y_traversal
 def test_cobertura_w_y_extraccion_de_worldspaces_desde_artefactos() -> None:
     artefactos = (
         EntradaArtefactoGrass(ruta_relativa="tamrielx0000y0000.cgid", sha256="a" * 64, bytes=10),
-        EntradaArtefactoGrass(ruta_relativa="tamrielx-0001y0002.win.cgid", sha256="b" * 64, bytes=10),
+        EntradaArtefactoGrass(ruta_relativa="tamrielx-001y-002.win.cgid", sha256="b" * 64, bytes=10),
+        EntradaArtefactoGrass(ruta_relativa="blackreachx-005y0003.cgid", sha256="c" * 64, bytes=10),
     )
     extraidos = extraer_worldspaces_de_artefactos(artefactos)
-    assert extraidos == ("tamriel",)
+    assert extraidos == ("tamriel", "blackreach")
 
     cobertura = calcular_cobertura_w(("Tamriel", "DLC2SolstheimWorld"), extraidos)
     assert cobertura.esperados == ("Tamriel", "DLC2SolstheimWorld")

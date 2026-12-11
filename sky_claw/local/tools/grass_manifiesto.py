@@ -50,7 +50,7 @@ NOMBRE_MANIFIESTO_GRASS: Final[str] = "skyclaw_grass_manifest.json"
 
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 _CGID_WORLDSPACE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?P<ws>.+?)x-?\d{4}y-?\d{4}(?:\.(?:win|spr|sum|aut))?\.cgid$",
+    r"^(?P<ws>.+?)x-?\d+y-?\d+(?:\.(?:win|spr|sum|aut))?\.cgid$",
     re.IGNORECASE,
 )
 

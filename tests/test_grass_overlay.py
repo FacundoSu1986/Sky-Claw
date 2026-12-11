@@ -433,6 +433,8 @@ CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
     "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", "Grass", "grass"}),
     "sky_claw/local/tools/grass_cache_runner.py": frozenset({"*.cgid", ".cgid", ".dgid", ".fail"}),
     "sky_claw/local/tools/grass_cache_safety.py": frozenset({".cgid", ".dgid", ".fail"}),
+    # PR-H: inventaría y verifica los .cgid del directorio de salida contra el manifiesto v1.
+    "sky_claw/local/tools/grass_manifiesto.py": frozenset({".cgid"}),
     "sky_claw/local/tools/seasons_ini.py": frozenset({"Grass"}),
 }
 

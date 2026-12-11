@@ -390,3 +390,14 @@ async def test_conteo_inconsistente_de_no_grass_en_summary_lanza_fail_closed() -
 
     with pytest.raises(RuntimeError, match="no_grass_worldspaces"):
         await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))
+
+
+async def test_wsnograss_sin_clave_en_summary_lanza_fail_closed() -> None:
+    salida = (
+        "WSGRASS|0000003C|Tamriel|Skyrim.esm\n"
+        "WSNOGRASS|000243DE|Blackreach|Skyrim.esm\n"
+        "SUMMARY|grass_worldspaces=1|land_scanned=500|ltex_grass=9\n"
+    )
+
+    with pytest.raises(RuntimeError, match="no_grass_worldspaces"):
+        await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))

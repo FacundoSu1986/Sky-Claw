@@ -270,11 +270,17 @@ class GrassAnalyzer:
             parsed_count=len(worldspaces),
             script=SCRIPT_WORLDSPACES,
         )
-        if "no_grass_worldspaces" in summary and summary["no_grass_worldspaces"] != len(no_grass_worldspaces):
+        if "no_grass_worldspaces" in summary:
+            if summary["no_grass_worldspaces"] != len(no_grass_worldspaces):
+                raise RuntimeError(
+                    f"Salida de {SCRIPT_WORLDSPACES} inconsistente: SUMMARY declara "
+                    f"no_grass_worldspaces={summary['no_grass_worldspaces']}, pero se parsearon "
+                    f"{len(no_grass_worldspaces)} líneas WSNOGRASS."
+                )
+        elif no_grass_worldspaces:
             raise RuntimeError(
-                f"Salida de {SCRIPT_WORLDSPACES} inconsistente: SUMMARY declara "
-                f"no_grass_worldspaces={summary['no_grass_worldspaces']}, pero se parsearon "
-                f"{len(no_grass_worldspaces)} líneas WSNOGRASS."
+                f"Salida de {SCRIPT_WORLDSPACES} inconsistente: se parsearon "
+                f"{len(no_grass_worldspaces)} líneas WSNOGRASS pero falta 'no_grass_worldspaces' en SUMMARY."
             )
         if summary.get("land_scanned", 0) == 0:
             raise RuntimeError(
