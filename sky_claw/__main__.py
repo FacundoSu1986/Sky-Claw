@@ -574,12 +574,18 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--cutover-action",
-        choices=["status", "provision"],
+        choices=["status", "provision", "reservation-status", "reservation-release"],
         default="status",
         help=(
             "load-order-cutover: report whether this user's load-order authority is enabled, or enable it; "
-            "provision needs --cutover-evidence (default: %(default)s)"
+            "provision needs --cutover-evidence. reservation-status shows a pending load-order reservation; "
+            "reservation-release recovers it and needs --reservation-token and --cutover-evidence (default: %(default)s)"
         ),
+    )
+    parser.add_argument(
+        "--reservation-token",
+        default=None,
+        help="load-order-cutover reservation-release: the token that reservation-status shows",
     )
     parser.add_argument(
         "--cutover-evidence",
@@ -894,6 +900,29 @@ async def _run_vfs_quarantine(args: argparse.Namespace) -> EstadoDeCuarentena:
     return estado
 
 
+async def _run_reserva_load_order(args: argparse.Namespace) -> None:
+    """P24 (rig MVP 10/12): muestra o recupera una reserva de load-order pendiente, con la primitiva de la GUI."""
+    from sky_claw.app.db.load_order_coordination import estado_reserva, recuperar_reserva
+
+    if args.cutover_action == "reservation-release":
+        previo = await recuperar_reserva(args.reservation_token or "", args.cutover_evidence or "")
+        logger.info("Reserva de load-order %s recuperada: «Ordenar Mods» ya puede volver a correr LOOT.", previo.token)
+        return
+    estado = await estado_reserva()
+    if estado.token is None:
+        logger.info("No hay ninguna reserva de load-order pendiente.")
+        return
+    logger.warning(
+        "Reserva de load-order pendiente: token=%s, agente=%s, lease vigente=%s. Para recuperarla, con Sky-Claw "
+        "cerrado, sin LOOT ni workers vivos y con plugins.txt/loadorder.txt revisados contra sus snapshots: "
+        '--mode load-order-cutover --cutover-action reservation-release --reservation-token %s --cutover-evidence "<qué verificaste>"',
+        estado.token,
+        estado.agente,
+        "sí" if estado.lease_vigente else "no",
+        estado.token,
+    )
+
+
 async def _run_load_order_cutover(args: argparse.Namespace) -> DiagnosticoCutover:
     """P11 (rig MVP 2026-12-07): informa o habilita la autoridad durable de load-order, sin arrancar el daemon.
 
@@ -908,6 +937,9 @@ async def _run_load_order_cutover(args: argparse.Namespace) -> DiagnosticoCutove
         provisionar_cutover,
     )
 
+    if args.cutover_action in ("reservation-status", "reservation-release"):
+        await _run_reserva_load_order(args)
+        return await asyncio.to_thread(estado_cutover)
     if args.cutover_action == "provision":
         diagnostico = await provisionar_cutover(args.cutover_evidence or "")
         logger.info("Orden de carga habilitado: «Ordenar Mods» ya puede correr LOOT.")
@@ -989,14 +1021,14 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             sys.exit(1)
         return
     if args.mode == "load-order-cutover":
-        from sky_claw.app.db.load_order_coordination import CutoverIndeterminadoError
+        from sky_claw.app.db.load_order_coordination import CutoverIndeterminadoError, ReservaNoRecuperableError
 
         try:
             await _run_load_order_cutover(args)
-        except (ValueError, CutoverIndeterminadoError) as exc:
-            # Rechazo ESPERADO (sin evidencia o estado previo a revisar): no se habilitó nada y el operador necesita
-            # el motivo, no un traceback.
-            logger.error("No se habilitó el orden de carga: %s", exc)
+        except (ValueError, CutoverIndeterminadoError, ReservaNoRecuperableError) as exc:
+            # Rechazo ESPERADO (sin evidencia, estado previo a revisar o reserva que no se puede recuperar): no se
+            # tocó nada y el operador necesita el motivo, no un traceback.
+            logger.error("No se completó la acción sobre el orden de carga: %s", exc)
             sys.exit(1)
         except (OSError, sqlite3.Error) as exc:
             # Review #1133: el disco o SQLite fallaron a mitad de camino. Como en ``vfs-quarantine``, es un rechazo

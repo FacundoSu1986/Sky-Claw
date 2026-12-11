@@ -145,6 +145,27 @@ Si se detecta `VfsInstanceQuarantinedError`:
      (Si el broker continúa en ejecución, borrar únicamente el archivo en disco no desactiva la cuarentena
      en memoria del proceso activo; debe usarse la API).
 
+## Reserva de load-order pendiente (rig MVP 10/12, P24)
+
+Si una corrida de LOOT o Grass no pudo acreditar su cierre, la reserva durable del orden de carga queda tomada y
+ninguna corrida nueva entra. La reserva no expira: ni el tiempo ni un reinicio la borran. La recuperación es del
+operador, por la GUI («Recuperar orden de carga» en el resultado de LOOT) o por
+`--mode load-order-cutover --cutover-action reservation-status|reservation-release` (ver `docs/api/cli_ref.md`):
+
+1. Cerrá Sky-Claw (o esperá a que no haya ritual en curso) y confirmá en el Administrador de tareas que no queda
+   ningún proceso que coopere con el orden de carga: otro Sky-Claw (cualquier versión), LOOT ni
+   `SkyClawApp.exe --vfs-worker`. La primitiva sólo ve las operaciones de su propio proceso; un lease perdido o vencido
+   no prueba que la operación terminó, así que esto lo confirmás vos antes de tocar archivos o la reserva.
+2. Revisá cada archivo que nombran los snapshots del resultado (`plugins.txt` y `loadorder.txt` del perfil y, si
+   figuran, sus copias de `%LOCALAPPDATA%`); los que no estén como los querés, restauralos desde esos snapshots
+   (`.skyclaw_backups/snapshots/...`).
+3. Recuperá la reserva con lo que verificaste como evidencia. Queda en el log como `CRITICAL`.
+
+La primitiva se niega con otro token, con un lease vigente o con una operación en vuelo en el proceso.
+
+Desde este cambio, un LOOT que nunca llegó a lanzarse (MO2 cerrado: el puente no se conectó) ya no deja la reserva
+pendiente: el broker marca el job como no remitido y LOOT lo informa como precondición («abrí MO2»).
+
 ## Cierre de incidente
 
 Una recuperación termina sólo cuando el perfil, el artefacto, el journal, el

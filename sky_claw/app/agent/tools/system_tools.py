@@ -43,6 +43,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "masterlist",
     "masterlist_telemetria",
     "cutover_requerido",
+    "reserva_pendiente",
 )
 
 

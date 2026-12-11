@@ -45,6 +45,7 @@ from sky_claw.app.db.load_order_coordination import (
     LOAD_ORDER_RESOURCE_ID,
     CutoverNoProvisionadoError,
     LoadOrderCoordination,
+    ReservaPendienteError,
 )
 from sky_claw.app.db.locks import (
     DistributedLockManager,
@@ -426,6 +427,15 @@ def _aplicar_recuperacion(response: dict[str, Any], recuperacion: _Recuperacion 
     for clave in ("message", "outcome_detail", "logs"):
         previo = response.get(clave)
         response[clave] = f"{previo} {aviso}" if previo else aviso
+
+
+#: Qué decirle al operador cuando una corrida anterior dejó la reserva de load-order pendiente (rig MVP 10/12, P24).
+MENSAJE_RESERVA_PENDIENTE = (
+    "Una corrida anterior de LOOT quedó sin cerrar y el orden de carga sigue reservado. Antes de recuperarlo, "
+    "confirmá en el Administrador de tareas que no queda ningún LOOT ni «SkyClawApp.exe --vfs-worker», y que "
+    "plugins.txt y loadorder.txt del perfil están como los querés (si no, restauralos desde los snapshots que "
+    "guardó Sky-Claw). Después usá «Recuperar orden de carga»."
+)
 
 
 def _respuesta_de_fallo(
@@ -1247,6 +1257,15 @@ class LootSortingService:
             # y el mensaje ya trae la salida. `cutover_requerido` le dice a la GUI que ofrezca habilitarla.
             logger.info("LOOT: falta habilitar el orden de carga (cutover) para este usuario.")
             return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc), cutover_requerido=True)
+        except ReservaPendienteError as exc:
+            # P24 (rig MVP 10/12): una corrida anterior dejó la reserva pendiente. `reserva_pendiente` le dice a la GUI
+            # que ofrezca la recuperación supervisada; el mensaje dice qué revisar antes.
+            logger.warning("LOOT: hay una reserva de load-order pendiente de recuperación: %s", exc)
+            return _respuesta_de_fallo(
+                LootSortFailureReason.PRECONDITION_FAILED,
+                MENSAJE_RESERVA_PENDIENTE,
+                reserva_pendiente=True,
+            )
         except LockAcquisitionError as exc:
             logger.warning("No se pudo entrar al dominio de load-order '%s': %s", self.RESOURCE_ID, exc)
             detail = f"Could not acquire load-order lock '{self.RESOURCE_ID}': {exc}"

@@ -119,6 +119,7 @@ def test_claves_del_servicio_congeladas_por_igualdad_literal() -> None:
         "masterlist",
         "masterlist_telemetria",
         "cutover_requerido",
+        "reserva_pendiente",
     )
 
 
