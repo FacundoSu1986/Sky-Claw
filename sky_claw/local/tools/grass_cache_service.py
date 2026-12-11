@@ -101,7 +101,7 @@ from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
 if TYPE_CHECKING:
     import pathlib
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from sky_claw.app.core.event_bus import CoreEventBus
     from sky_claw.app.db.journal import OperationJournal
@@ -445,10 +445,14 @@ class GrassCacheService:
         self,
         pm: GrassProfileManager,
         game_path: pathlib.Path,
+        *,
+        mods_excluidos: Sequence[str] = (),
     ) -> ResultadoPreflightGrass:
         """Ejecuta el preflight read-only (PR-C) fuera del event loop.
 
         Es la única entrada compartida por ``generate`` y ``analyze_prerequisites``.
+        ``mods_excluidos`` son los ``conflicting_mods`` que el ritual deshabilita en el
+        clon: el preflight evalúa el overlay que se va a lanzar, no el del perfil fuente.
         """
         overwrite_dir = self._overwrite_grass_dir.parent if self._overwrite_grass_dir is not None else None
         contexto = ContextoPreflightGrass(
@@ -458,6 +462,7 @@ class GrassCacheService:
             mods_dir=pm.mods_dir,
             profile_name=pm.source_profile,
             overwrite_dir=overwrite_dir,
+            mods_excluidos=tuple(mods_excluidos),
         )
         return await asyncio.to_thread(self._preflight_runner, contexto)
 
@@ -476,19 +481,33 @@ class GrassCacheService:
             xedit_runner = self._xedit_runner_provider()
             ws = await self._analyzer.list_grass_worldspaces(plugins, xedit_runner, timeout=timeout)
             zb = await self._analyzer.detect_zero_bound_grass(plugins, xedit_runner, timeout=timeout)
-            self._ensure_runtime_deps()
-            preflight: ResultadoPreflightGrass | None = None
-            if self._profile_manager is not None and self._game_path is not None:
-                preflight = await self._ejecutar_preflight(self._profile_manager, self._game_path)
         except Exception as exc:  # noqa: BLE001 — el contrato exige dict, no excepción
             logger.warning("Fase A de grass falló", exc_info=True)
             return {"success": False, "message": str(exc)}
+        # El preflight falla aparte: sus errores no descartan los reportes de xEdit ya completos.
+        preflight: ResultadoPreflightGrass | None = None
+        causa_preflight: str | None = None
+        try:
+            self._ensure_runtime_deps()
+            if self._profile_manager is not None and self._game_path is not None:
+                preflight = await self._ejecutar_preflight(self._profile_manager, self._game_path)
+        except Exception as exc:  # noqa: BLE001 — fail-closed: preflight no disponible con la causa
+            logger.warning(
+                "Preflight de grass falló en la Fase A",
+                exc_info=True,
+                extra={"pipeline_stage": 8, "tx_id": None},
+            )
+            causa_preflight = str(exc)
         if preflight is not None:
             preflight_dict: dict[str, Any] = preflight.to_dict()
             bloqueos = list(preflight.codigos_de_bloqueo)
             preflight_ok = preflight.ok
         else:
-            mensaje_sin_deps = "No se pudo ejecutar el preflight: faltan dependencias de MO2 o game_path."
+            mensaje_sin_deps = (
+                f"No se pudo ejecutar el preflight: {causa_preflight}"
+                if causa_preflight is not None
+                else "No se pudo ejecutar el preflight: faltan dependencias de MO2 o game_path."
+            )
             preflight_dict = {
                 "ok": False,
                 "disponible": False,
@@ -570,7 +589,7 @@ class GrassCacheService:
 
         # PR-C: el preflight corre ANTES del fence y de cualquier lock o mutación.
         try:
-            preflight = await self._ejecutar_preflight(pm, config.game_path)
+            preflight = await self._ejecutar_preflight(pm, config.game_path, mods_excluidos=params.conflicting_mods)
         except Exception as exc:  # noqa: BLE001 — fail-closed al contrato ante fallo del preflight
             logger.warning(
                 "Preflight de grass falló de forma inesperada",

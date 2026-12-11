@@ -196,6 +196,9 @@ class ContextoPreflightGrass:
     mods_dir: pathlib.Path
     profile_name: str
     overwrite_dir: pathlib.Path | None = None
+    #: Mods que el ritual deshabilita SOLO en el clon (``conflicting_mods``): no se montan en la
+    #: generación, así que no cuentan como capas. Identidad sin mayúsculas con ``lower()`` (#838).
+    mods_excluidos: tuple[str, ...] = ()
 
     @property
     def profile_dir(self) -> pathlib.Path:
@@ -414,7 +417,10 @@ def _recolectar_capas(
             errores.append(f"mods_dir ({contexto.mods_dir}): {exc}")
             mods_dir_ok = False
         if mods_dir_ok:
+            excluidos = {nombre.lower() for nombre in contexto.mods_excluidos}
             for nombre_mod in nombres_de_mods:
+                if nombre_mod.lower() in excluidos:
+                    continue
                 try:
                     carpeta_mod = resolver_carpeta_de_mod(contexto.mods_dir, nombre_mod)
                     if carpeta_mod is not None and _es_carpeta_real(carpeta_mod):
@@ -840,8 +846,9 @@ def _chequear_ini_globales(contexto: ContextoPreflightGrass) -> BloqueoDetectado
     claves_perfil = frozenset({"localsettings", "local_game_settings"})
     secciones_perfil = frozenset({"general", "settings"})
 
-    # 1. settings.ini / settings.txt dentro del perfil (si declara LocalSettings, manda).
-    for nombre_cfg in ("settings.ini", "settings.txt"):
+    # 1. settings.ini dentro del perfil (si declara LocalSettings, manda).
+    # MO2 lee LocalSettings sólo de settings.ini: un settings.txt sobrante no decide.
+    for nombre_cfg in ("settings.ini",):
         try:
             archivo_cfg = _buscar_entrada_sin_mayusculas(contexto.profile_dir, nombre_cfg, es_dir=False)
         except OSError as exc:

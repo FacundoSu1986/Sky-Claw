@@ -22,6 +22,7 @@ Cubre:
 from __future__ import annotations
 
 import ast
+import dataclasses
 import logging
 import os
 import pathlib
@@ -299,6 +300,24 @@ def test_modlist_vacio_y_legible_sigue_siendo_valido(tmp_path: pathlib.Path) -> 
     assert _correr_ok(ctx).ok is True
 
 
+def test_mods_excluidos_del_clon_no_cuentan_como_proveedores(tmp_path: pathlib.Path) -> None:
+    """El preflight evalúa el overlay que se va a lanzar: un mod que el ritual deshabilita en el clon no provee NGIO."""
+    ctx = _crear_entorno_valido(tmp_path)
+
+    excluye_ngio = dataclasses.replace(ctx, mods_excluidos=("no grass in objects",))
+    assert _codigos(_correr_ok(excluye_ngio)) == {"ngio_ausente"}
+
+    excluye_otro = dataclasses.replace(ctx, mods_excluidos=("ENB Helper",))
+    assert _correr_ok(excluye_otro).ok is True
+
+    # Otro proveedor válido que sigue habilitado alcanza.
+    respaldo = ctx.mods_dir / "NGIO Respaldo" / "SKSE" / "Plugins"
+    respaldo.mkdir(parents=True)
+    (respaldo / "NGIO-NG.dll").write_bytes(b"NGIO_DLL")
+    ctx.modlist_txt.write_text("+NGIO Respaldo\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    assert _correr_ok(excluye_ngio).ok is True
+
+
 # ---------------------------------------------------------------------------
 # 3. flag_alternativo_presente
 # ---------------------------------------------------------------------------
@@ -474,6 +493,19 @@ def test_bloquea_ini_globales_si_settings_ini_tiene_valor_invalido(tmp_path: pat
     res = _correr_ok(ctx)
 
     assert _codigos(res) == {"ini_globales"}
+
+
+def test_settings_txt_del_perfil_no_decide_local_settings(tmp_path: pathlib.Path) -> None:
+    """MO2 lee LocalSettings de ``settings.ini``; un ``settings.txt`` sobrante no tapa a ModOrganizer.ini."""
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.profile_dir / "settings.ini").write_text("[General]\n", encoding="utf-8")
+    (ctx.profile_dir / "settings.txt").write_text("[General]\nLocalSettings=true\n", encoding="utf-8")
+    (ctx.install_root / "ModOrganizer.ini").write_text(
+        "[General]\ngameName=Skyrim Special Edition\n\n[Settings]\nprofile_local_inis=false\n",
+        encoding="utf-8",
+    )
+
+    assert _codigos(_correr_ok(ctx)) == {"ini_globales"}
 
 
 # ---------------------------------------------------------------------------
@@ -922,6 +954,79 @@ async def test_generate_error_inesperado_en_preflight_cumple_contrato_y_no_llega
     assert "fallo inesperado de lectura" in res["message"]
     assert normalize_tool_result(res)["message"] != "error desconocido"
     assert fence_llamado is False
+
+
+async def test_generate_pasa_conflicting_mods_al_preflight_y_analyze_no_excluye_nada(tmp_path: pathlib.Path) -> None:
+    contextos: list[ContextoPreflightGrass] = []
+    bloqueado = ResultadoPreflightGrass(
+        bloqueos=(BloqueoDetectado(codigo=BloqueoPreflightGrass.NGIO_AUSENTE, mensaje="NGIO no encontrado."),)
+    )
+
+    def _capturar(ctx: ContextoPreflightGrass) -> ResultadoPreflightGrass:
+        contextos.append(ctx)
+        return bloqueado
+
+    service, _ = _servicio_con_preflight(tmp_path, preflight_runner=_capturar)
+
+    await service.generate(
+        {
+            "worldspaces": ["Tamriel"],
+            "ack_usvfs_no_verificado": True,
+            "conflicting_mods": ["No Grass In Objects"],
+        }
+    )
+    await service.analyze_prerequisites(["Skyrim.esm"])
+
+    assert [c.mods_excluidos for c in contextos] == [("No Grass In Objects",), ()]
+
+
+async def test_analyze_prerequisites_conserva_reportes_si_falla_el_preflight(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Un fallo del preflight no descarta los reportes de xEdit ya completos: ready=False con la causa."""
+
+    def _preflight_explosivo(_ctx: ContextoPreflightGrass) -> ResultadoPreflightGrass:
+        raise RuntimeError("mods_dir no disponible")
+
+    service, _ = _servicio_con_preflight(tmp_path, preflight_runner=_preflight_explosivo)
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        res = await service.analyze_prerequisites(["Skyrim.esm"])
+
+    assert res["success"] is True
+    assert res["editor_ids"] == ["Tamriel"]
+    assert res["ready"] is False
+    assert res["preflight"]["disponible"] is False
+    assert "mods_dir no disponible" in res["preflight"]["mensaje"]
+    registros = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 8]
+    assert len(registros) == 1
+    assert registros[0].tx_id is None
+
+
+async def test_analyze_prerequisites_conserva_reportes_si_falla_el_provider_de_deps(tmp_path: pathlib.Path) -> None:
+    analyzer = AsyncMock()
+    analyzer.list_grass_worldspaces.return_value = GrassWorldspaceReport(
+        worldspaces=[GrassWorldspace(form_id="0000003C", editor_id="Tamriel", plugin="Skyrim.esm")],
+        summary={"grass_worldspaces": 1},
+    )
+    analyzer.detect_zero_bound_grass.return_value = ZeroBoundReport(findings=[], summary={"zero_bounds": 0})
+
+    def _provider() -> Any:
+        raise RuntimeError("carpeta de mods declarada no existe")
+
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        analyzer=analyzer,
+        xedit_runner_provider=lambda: MagicMock(),
+        runtime_deps_provider=_provider,
+    )
+
+    res = await service.analyze_prerequisites(["Skyrim.esm"])
+
+    assert res["success"] is True
+    assert res["editor_ids"] == ["Tamriel"]
+    assert res["ready"] is False
+    assert "carpeta de mods declarada no existe" in res["preflight"]["mensaje"]
 
 
 # ---------------------------------------------------------------------------
