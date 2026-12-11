@@ -471,9 +471,9 @@ def _chequear_grass_cache_fixes(
             detalle=str(exc),
         )
 
-    # 2. Revisar archivos físicos en Data / mods habilitados / overwrite.
+    # 2. Revisar archivos físicos de MAYOR a menor prioridad: se nombra la capa que gana en MO2.
     errores_locales: list[str] = list(errores_capas)
-    for capa in capas:
+    for capa in reversed(capas):
         try:
             with os.scandir(capa.ruta) as entradas:
                 for entrada in entradas:
@@ -967,11 +967,13 @@ def _clasificar_seasons(
     """Detecta Seasons of Skyrim en el overlay y arma el plan estacional (F0-E7)."""
     dll_presente = False
     ini_ganador: pathlib.Path | None = None
+    # Un INI ilegible en una capa tapa a los de abajo: no se cae a una capa inferior.
+    ini_ilegible = False
 
     # Prioridad decreciente (overwrite → mods altos → mods bajos → Data): primer INI encontrado es el ganador.
     for capa in reversed(capas):
-        try:
-            if not dll_presente:
+        if not dll_presente:
+            try:
                 dll = _resolver_subruta_real(
                     capa.ruta,
                     ("SKSE", "Plugins", "po3_SeasonsOfSkyrim.dll"),
@@ -979,7 +981,10 @@ def _clasificar_seasons(
                 )
                 if dll is not None:
                     dll_presente = True
-            if ini_ganador is None:
+            except OSError as exc:
+                advertencias.append(f"No se pudo inspeccionar Seasons en {capa.origen}:{capa.etiqueta}: {exc}")
+        if ini_ganador is None and not ini_ilegible:
+            try:
                 ini = _resolver_subruta_real(
                     capa.ruta,
                     ("SKSE", "Plugins", "po3_SeasonsOfSkyrim.ini"),
@@ -987,8 +992,12 @@ def _clasificar_seasons(
                 )
                 if ini is not None:
                     ini_ganador = ini
-        except OSError as exc:
-            advertencias.append(f"No se pudo inspeccionar Seasons en {capa.origen}:{capa.etiqueta}: {exc}")
+            except OSError as exc:
+                ini_ilegible = True
+                advertencias.append(
+                    f"No se pudo inspeccionar po3_SeasonsOfSkyrim.ini en {capa.origen}:{capa.etiqueta}: {exc}. "
+                    "Se planifican las 4 estaciones (fail-closed)."
+                )
 
     if not dll_presente:
         if ini_ganador is not None:
@@ -998,6 +1007,8 @@ def _clasificar_seasons(
             )
         return False, False, ()
 
+    if ini_ilegible:
+        return True, True, ESTACIONES_POR_DEFECTO
     estaciones = _estaciones_desde_ini_seasons(ini_ganador) if ini_ganador is not None else ESTACIONES_POR_DEFECTO
     return True, bool(estaciones), estaciones
 

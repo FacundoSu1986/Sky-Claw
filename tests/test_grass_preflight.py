@@ -247,6 +247,18 @@ def test_bloquea_grass_cache_fixes_en_overlay_o_data(tmp_path: pathlib.Path, ubi
     assert "grass_cache_fixes_presente" in _codigos(res)
 
 
+def test_grass_cache_fixes_reporta_la_capa_de_mayor_prioridad(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / "Data" / "Grass Cache Fixes.esp").write_bytes(b"X")
+    (ctx.overwrite_efectivo / "Grass Cache Fixes.esp").write_bytes(b"X")
+
+    res = _correr_ok(ctx)
+
+    (bloqueo,) = res.bloqueos
+    assert bloqueo.codigo is BloqueoPreflightGrass.GRASS_CACHE_FIXES_PRESENTE
+    assert "overwrite:" in bloqueo.mensaje
+
+
 def test_plugins_txt_corrupto_falla_cerrado_en_grass_cache_fixes(tmp_path: pathlib.Path) -> None:
     ctx = _crear_entorno_valido(tmp_path)
     ctx.plugins_txt.write_bytes(b"*NoEsUnPlugin.txt\n")
@@ -727,6 +739,38 @@ def test_seasons_ini_residual_en_overwrite_sin_dll_no_activa_plan_estacional(tmp
     assert res.plan_estacional is False
     assert res.estaciones_plan == ()
     assert any("po3_SeasonsOfSkyrim" in adv for adv in res.advertencias)
+
+
+def test_seasons_ini_ilegible_en_capa_ganadora_no_cae_a_capas_inferiores(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un INI de Seasons ilegible arriba no se reemplaza por el de una capa inferior: fail-closed a 4 estaciones."""
+    from sky_claw.local.tools import grass_preflight as gp
+
+    ctx = _crear_entorno_valido(tmp_path)
+    ow_plugins = ctx.overwrite_efectivo / "SKSE" / "Plugins"
+    ow_plugins.mkdir(parents=True)
+    (ow_plugins / "po3_SeasonsOfSkyrim.dll").write_bytes(b"DLL")
+    (ow_plugins / "po3_SeasonsOfSkyrim.ini").write_text("[Winter]\nGrass = true\n", encoding="utf-8")
+    bajo = ctx.mods_dir / "Seasons Bajo" / "SKSE" / "Plugins"
+    bajo.mkdir(parents=True)
+    (bajo / "po3_SeasonsOfSkyrim.ini").write_text("[Summer]\nGrass = true\n", encoding="utf-8")
+    ctx.modlist_txt.write_text("+Seasons Bajo\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+
+    original = gp._resolver_subruta_real
+
+    def _ini_ilegible_en_overwrite(raiz: pathlib.Path, partes: tuple[str, ...], **kwargs: Any) -> Any:
+        if raiz == ctx.overwrite_efectivo and partes[-1] == "po3_SeasonsOfSkyrim.ini":
+            raise PermissionError("acceso denegado")
+        return original(raiz, partes, **kwargs)
+
+    monkeypatch.setattr(gp, "_resolver_subruta_real", _ini_ilegible_en_overwrite)
+
+    res = _correr_ok(ctx)
+
+    assert res.seasons_presente is True
+    assert res.estaciones_plan == ESTACIONES_POR_DEFECTO
+    assert any("acceso denegado" in adv for adv in res.advertencias)
 
 
 def test_ini_globales_consulta_modorganizer_ini_en_install_root_si_difiere_de_data_root(
