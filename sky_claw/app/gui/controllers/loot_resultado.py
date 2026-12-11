@@ -39,6 +39,7 @@ CLAVES_ESTRUCTURADAS_LOOT: frozenset[str] = frozenset(
         "masterlist",
         "masterlist_telemetria",
         "cutover_requerido",
+        "reserva_pendiente",
     }
 )
 
@@ -88,6 +89,8 @@ class ResumenResultadoLoot:
     sin_verificar_crc: int = 0
     #: Usuario nuevo sin la autoridad de load-order: el panel ofrece «Habilitar orden de carga» (rig MVP, P11).
     cutover_requerido: bool = False
+    #: Una corrida anterior dejó la reserva de load-order pendiente: el panel ofrece recuperarla (rig MVP 10/12, P24).
+    reserva_pendiente: bool = False
 
 
 def _extraer_snapshots(raw: object) -> tuple[tuple[str, str], ...]:
@@ -253,11 +256,13 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
         tono = "negative"
 
     cutover_requerido = resultado.get("cutover_requerido") is True
-    titulo = (
-        "LOOT: falta habilitar el orden de carga"
-        if cutover_requerido
-        else _TITULOS_POR_OUTCOME.get(outcome, "LOOT: resultado del ordenamiento")
-    )
+    reserva_pendiente = resultado.get("reserva_pendiente") is True
+    if cutover_requerido:
+        titulo = "LOOT: falta habilitar el orden de carga"
+    elif reserva_pendiente:
+        titulo = "LOOT: el orden de carga quedó reservado por una corrida anterior"
+    else:
+        titulo = _TITULOS_POR_OUTCOME.get(outcome, "LOOT: resultado del ordenamiento")
     return ResumenResultadoLoot(
         tono=tono,
         titulo=titulo,
@@ -281,6 +286,7 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
         sin_verificar_crc=sin_crc,
         # Sólo un ``True`` explícito: cualquier otro valor no ofrece habilitar (fail-closed).
         cutover_requerido=cutover_requerido,
+        reserva_pendiente=reserva_pendiente,
     )
 
 

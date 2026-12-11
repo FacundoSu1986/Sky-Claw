@@ -39,7 +39,11 @@ from sky_claw.app.gui.controllers import (
     NavigationController,
 )
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
-from sky_claw.app.gui.controllers.cutover_controller import habilitar_orden_de_carga
+from sky_claw.app.gui.controllers.cutover_controller import (
+    habilitar_orden_de_carga,
+    leer_reserva_pendiente,
+    recuperar_orden_de_carga,
+)
 from sky_claw.app.gui.controllers.etapa9_estado import (
     STORE_KEY_CHECKLIST_ETAPA9,
     leer_estado_de_la_etapa9,
@@ -1011,6 +1015,13 @@ def main_page() -> None:
     callbacks["on_cutover_habilitar"] = lambda evidencia: create_tracked_task(
         habilitar_orden_de_carga(evidencia, store=get_store(), tab_id=current_tab_id()),
         name="gui-cutover-habilitar",
+    )
+    # P24 (rig MVP 10/12): «Recuperar orden de carga» del panel de LOOT. Misma primitiva que
+    # ``--cutover-action reservation-release``; sin evidencia no recupera nada.
+    callbacks["on_reserva_leer"] = lambda: leer_reserva_pendiente(store=get_store(), tab_id=current_tab_id())
+    callbacks["on_reserva_recuperar"] = lambda evidencia, token: create_tracked_task(
+        recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
+        name="gui-reserva-recuperar",
     )
 
     def _on_hitl_respond(request_id: str, approved: bool) -> None:

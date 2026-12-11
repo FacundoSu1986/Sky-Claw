@@ -1217,6 +1217,10 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_ritual_loot_result_panel:habilitar": "gold",
     "_open_habilitar_orden_dialog:cancel": "ghost",
     "_open_habilitar_orden_dialog:ok": "gold",
+    # P24 (rig MVP 10/12): «Recuperar orden de carga» del resultado de LOOT y su modal de confirmación.
+    "_ritual_loot_result_panel:recuperar": "gold",
+    "_open_recuperar_orden_dialog:cancel": "ghost",
+    "_open_recuperar_orden_dialog:ok": "gold",
 }
 
 #: Botones del shell deliberadamente FUERA de C2, decididos por identidad

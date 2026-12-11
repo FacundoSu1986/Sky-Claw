@@ -84,6 +84,21 @@ _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 # al controlador del cutover; el panel sólo junta la evidencia del operador en el modal de confirmación.
 _CUTOVER_CALLBACKS: dict[str, Callable] = {}
 
+
+def _dialogo_fuera_de_paneles() -> ui.dialog:
+    """Modal creado en el layout del cliente, fuera de todo ``@ui.refreshable`` (rig MVP 10/12, P22).
+
+    Un ``ui.dialog()`` nace dentro del contenedor del contexto actual. Abierto desde un panel que el timer refresca
+    cada 2,5 s (``_etapa9_estado_panel``), el refresco lo borraba y el modal se cerraba antes de poder escribir. En el
+    layout del cliente ningún refresco lo alcanza; al cerrarse se borra para no acumular modales.
+    Ancla: ``tests/test_dialogos_fuera_de_paneles.py`` (todo modal de la GUI nace acá).
+    """
+    with ui.context.client.layout:
+        dialog = ui.dialog()
+    dialog.on("hide", lambda _=None: dialog.delete())
+    return dialog
+
+
 # P20 (rig MVP 2026-12-10): el chat se repinta en su propio @ui.refreshable. Antes, cada mensaje
 # reconstruía la página entera (``is_loading`` → ``main_page.refresh``) y el scroll volvía arriba.
 # El page (sky_claw_gui) cablea ``leer`` para que cada refresco lea los mensajes FRESCOS: un
@@ -453,6 +468,8 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
     _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
+    _CUTOVER_CALLBACKS["recuperar"] = _cb(callbacks, "on_reserva_recuperar")
+    _CUTOVER_CALLBACKS["leer_reserva"] = _cb(callbacks, "on_reserva_leer")
     _CHAT_FUENTE["leer"] = _cb(callbacks, "leer_chat") or (lambda: (chat_messages, is_thinking))
     with ui.element("div").classes("sc-shell").style(root):
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
@@ -881,7 +898,7 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
         "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
         "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
     )
-    with ui.dialog() as dialog, ui.element("div").style(card):
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -1420,6 +1437,7 @@ def _ritual_loot_result_panel() -> None:
             f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Verificación: {' · '.join(partes_verif)}</div>"
         )
     on_habilitar = _CUTOVER_CALLBACKS.get("habilitar") if resumen.cutover_requerido else None
+    on_recuperar = _CUTOVER_CALLBACKS.get("recuperar") if resumen.reserva_pendiente else None
     with ui.element("div").style(wrap):
         with ui.element("div").style("flex:1; min-width:0;"):
             ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>')
@@ -1433,6 +1451,17 @@ def _ritual_loot_result_panel() -> None:
                 with habilitar:
                     ui.html("Habilitar orden de carga")
                 habilitar.on("click", lambda _=None, cb=on_habilitar: _open_habilitar_orden_dialog(cb))
+            if on_recuperar is not None:
+                # P24 (rig MVP 10/12): una corrida anterior dejó la reserva pendiente. El botón abre la confirmación
+                # con evidencia; la primitiva vuelve a exigir token, ausencia de lease y nada en vuelo.
+                recuperar = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--gold")
+                    .style("margin-top:10px; padding:8px 16px; font-size:12px; letter-spacing:.08em;")
+                )
+                with recuperar:
+                    ui.html("Recuperar orden de carga")
+                recuperar.on("click", lambda _=None, cb=on_recuperar: _abrir_recuperacion(cb))
         x = ui.element("button").props('aria-label="Cerrar resumen de LOOT"').classes("sc-dismiss")
         x.on(
             "click",
@@ -2523,7 +2552,7 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
         "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
         "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
     )
-    with ui.dialog() as dialog, ui.element("div").style(card):
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">HABILITAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2568,6 +2597,69 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
     dialog.open()
 
 
+async def _abrir_recuperacion(on_recuperar: Callable) -> None:
+    """Lee el token de la reserva AL ABRIR y lo fija en el modal (review #1152). Sin reserva, no abre nada."""
+    leer = _CUTOVER_CALLBACKS.get("leer_reserva")
+    token = await leer() if leer is not None else None
+    if token:
+        _open_recuperar_orden_dialog(on_recuperar, token)
+
+
+def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
+    """Confirmación de «Recuperar orden de carga» (rig MVP 10/12, P24).
+
+    Una corrida anterior de LOOT quedó sin cerrar y la reserva del orden de carga sigue tomada. El operador confirma
+    que no queda nada vivo y cómo quedaron los archivos; sin ese texto no se llama a nada.
+    """
+    card = (
+        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
+        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
+    )
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RECUPERAR ORDEN DE CARGA</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "Una corrida anterior de LOOT quedó sin cerrar y Sky-Claw no la da por terminada sola.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Antes de confirmar:</strong> en el Administrador de tareas no tiene que quedar ningún LOOT ni "
+            "«SkyClawApp.exe --vfs-worker», y plugins.txt / loadorder.txt del perfil tienen que estar como los querés.</div>"
+        )
+        evidencia = (
+            ui.textarea(
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «no hay LOOT ni worker; plugins.txt igual que antes»)"
+            )
+            .props("outlined autogrow dense")
+            .style("width:100%; margin-bottom:16px;")
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Recuperar")
+
+            def _confirm(_: Any = None) -> None:
+                texto = _evidencia_para_habilitar(evidencia.value)
+                if texto is None:
+                    evidencia.props('error error-message="Escribí qué verificaste para poder recuperarlo."')
+                    return
+                on_recuperar(texto, token)
+                dialog.close()
+
+            ok.on("click", _confirm)
+    dialog.open()
+
+
 def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
     """Modal para anotar CÓMO se resolvió la disputa antes de confirmar (F3).
 
@@ -2579,7 +2671,7 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
         "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
         "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
     )
-    with ui.dialog() as dialog, ui.element("div").style(card):
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RESOLVER DISPUTA</div>"
             f"<div style=\"font-family:'EB Garamond',serif; font-size:13px; color:#c9c0aa; margin-bottom:14px;\">{_e(c.get('mod_a', '?'))}"
