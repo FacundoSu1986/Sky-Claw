@@ -2,7 +2,7 @@
 
 Cubre:
 - Vocabulario cerrado de bloqueos (:class:`BloqueoPreflightGrass`) congelado por igualdad literal.
-- Cada uno de los 8 bloqueos: caso positivo (bloquea), caso limpio (OK) y borde fail-closed
+- Cada uno de los 9 bloqueos: caso positivo (bloquea), caso limpio (OK) y borde fail-closed
   (enlaces/junctions, archivos corruptos o errores de I/O).
 - Clasificación de Seasons of Skyrim (``seasons_presente ⇒ plan_estacional``) por DLL e INI
   ganador del overlay (prioridad MO2).
@@ -37,6 +37,7 @@ from sky_claw.app.gui.views.sections.preflight_panel import build_preflight_view
 from sky_claw.app.orchestrator.tool_strategies.analyze_grass_prerequisites import (
     AnalyzeGrassPrerequisitesStrategy,
 )
+from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
 from sky_claw.local.tools import grass_cache_service as gcs
 from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG_ALTERNATIVO
 from sky_claw.local.tools.grass_cache_service import GrassCacheService
@@ -67,6 +68,7 @@ VOCABULARIO_ESPERADO: frozenset[str] = frozenset(
         "juego_en_ejecucion",
         "ini_globales",
         "runtime_no_soportado",
+        "plugin_activo_sin_proveedor",
     }
 )
 
@@ -85,6 +87,9 @@ def _crear_entorno_valido(
     """Arma un árbol sintético completo y sano que pasa todos los chequeos de preflight."""
     game = tmp_path / "SkyrimSE"
     (game / "Data").mkdir(parents=True)
+    # Masters oficiales en Data: el worker los exige siempre en el Data virtual (primary plugins).
+    for master in OFFICIAL_MASTERS:
+        (game / "Data" / master).write_bytes(b"TES4")
     (game / "SkyrimSE.exe").write_bytes(b"MZ_FAKE_PE")
     (game / "skse64_loader.exe").write_bytes(b"MZ_SKSE")
     (game / skse_dll).write_bytes(b"MZ_SKSE_DLL")
@@ -193,11 +198,15 @@ def test_entorno_valido_pasa_preflight_sin_bloqueos(tmp_path: pathlib.Path) -> N
 def test_bloquea_grass_cache_fixes_en_plugins_txt_sin_importar_mayusculas(tmp_path: pathlib.Path) -> None:
     ctx = _crear_entorno_valido(tmp_path)
     ctx.plugins_txt.write_text("*Skyrim.esm\n*GRASS CACHE FIXES.ESP\n", encoding="utf-8")
+    # El plugin activo existe en Data: el bloqueo es por Grass Cache Fixes, no por falta de proveedor.
+    (ctx.game_path / "Data" / "Grass Cache Fixes.esp").write_bytes(b"TES4")
 
     res = _correr_ok(ctx)
 
     assert not res.ok
     assert _codigos(res) == {"grass_cache_fixes_presente"}
+    # Lo detecta plugins.txt (paso 1), no el escaneo de archivos que también lo vería en Data.
+    assert res.bloqueos[0].detalle == str(ctx.plugins_txt)
 
 
 def test_no_bloquea_grass_cache_fixes_si_esta_deshabilitado_en_plugins_y_modlist(tmp_path: pathlib.Path) -> None:
@@ -543,6 +552,128 @@ def test_bloquea_skyrim_vr(tmp_path: pathlib.Path) -> None:
     assert "runtime_no_soportado" in _codigos(res)
     bloqueo_rt = next(b for b in res.bloqueos if b.codigo is BloqueoPreflightGrass.RUNTIME_NO_SOPORTADO)
     assert "vr" in bloqueo_rt.mensaje.lower()
+
+
+# ---------------------------------------------------------------------------
+# 7b. plugin_activo_sin_proveedor (#1154)
+# ---------------------------------------------------------------------------
+
+
+def _agregar_mod_con_plugin(ctx: ContextoPreflightGrass, nombre_mod: str, plugin: str) -> None:
+    carpeta = ctx.mods_dir / nombre_mod
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / plugin).write_bytes(b"TES4")
+
+
+def _bloqueo(res: ResultadoPreflightGrass, codigo: BloqueoPreflightGrass) -> BloqueoDetectado:
+    encontrados = [b for b in res.bloqueos if b.codigo is codigo]
+    assert len(encontrados) == 1, res.codigos_de_bloqueo
+    return encontrados[0]
+
+
+def test_plugin_activo_provisto_solo_por_mod_excluido_bloquea(tmp_path: pathlib.Path) -> None:
+    """El caso del issue: el clon pierde al único proveedor y el worker rechazaría el load order."""
+    ctx = _crear_entorno_valido(tmp_path)
+    _agregar_mod_con_plugin(ctx, "ENB Helper", "EnbHelper.esp")
+    ctx.modlist_txt.write_text("+ENB Helper\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*EnbHelper.esp\n", encoding="utf-8")
+    assert _correr_ok(ctx).ok is True
+
+    res = _correr_ok(dataclasses.replace(ctx, mods_excluidos=("enb helper",)))
+
+    assert _codigos(res) == {"plugin_activo_sin_proveedor"}
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "enbhelper.esp" in bloqueo.mensaje.lower()
+    # El mensaje nombra al mod excluido, que es lo accionable para el usuario.
+    assert "ENB Helper" in bloqueo.mensaje
+    assert res.to_dict()["blocks_mutations"] is True
+
+
+def test_plugin_activo_con_otro_proveedor_no_excluido_no_bloquea(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    _agregar_mod_con_plugin(ctx, "ENB Helper", "EnbHelper.esp")
+    _agregar_mod_con_plugin(ctx, "ENB Helper Respaldo", "ENBHELPER.ESP")
+    ctx.modlist_txt.write_text(
+        "+ENB Helper Respaldo\n+ENB Helper\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+    ctx.plugins_txt.write_text("*EnbHelper.esp\n", encoding="utf-8")
+
+    assert _correr_ok(dataclasses.replace(ctx, mods_excluidos=("ENB Helper",))).ok is True
+
+
+@pytest.mark.parametrize("ubicacion", ["data", "overwrite"])
+def test_plugin_activo_en_data_u_overwrite_no_necesita_mod(tmp_path: pathlib.Path, ubicacion: str) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    destino = ctx.game_path / "Data" if ubicacion == "data" else ctx.overwrite_efectivo
+    (destino / "Suelto.esp").write_bytes(b"TES4")
+    ctx.plugins_txt.write_text("*Suelto.esp\n", encoding="utf-8")
+
+    assert _correr_ok(ctx).ok is True
+
+
+def test_plugin_activo_sin_ningun_proveedor_bloquea(tmp_path: pathlib.Path) -> None:
+    """Mod deshabilitado en modlist.txt con su plugin activo: tampoco hay quien lo monte."""
+    ctx = _crear_entorno_valido(tmp_path)
+    _agregar_mod_con_plugin(ctx, "Mod Apagado", "Apagado.esp")
+    ctx.modlist_txt.write_text("-Mod Apagado\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*Apagado.esp\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"plugin_activo_sin_proveedor"}
+    assert "apagado.esp" in _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR).mensaje.lower()
+
+
+def test_plugin_listado_sin_asterisco_no_se_exige(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    ctx.plugins_txt.write_text("*Skyrim.esm\nInactivo.esp\n", encoding="utf-8")
+
+    assert _correr_ok(ctx).ok is True
+
+
+def test_master_oficial_ausente_de_data_bloquea(tmp_path: pathlib.Path) -> None:
+    """Los masters oficiales son activos aunque plugins.txt no los nombre: el worker los exige igual."""
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / "Data" / "Dawnguard.esm").unlink()
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == {"plugin_activo_sin_proveedor"}
+    assert "dawnguard.esm" in _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR).mensaje.lower()
+
+
+def test_plugins_txt_ausente_solo_exige_los_masters_oficiales(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    ctx.plugins_txt.unlink()
+
+    assert _correr_ok(ctx).ok is True
+
+
+def test_plugins_txt_corrupto_falla_cerrado_en_plugins_activos(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    ctx.plugins_txt.write_bytes(b"*NoEsUnPlugin.txt\n")
+
+    res = _correr_ok(ctx)
+
+    assert "plugin_activo_sin_proveedor" in _codigos(res)
+    assert "fail-closed" in _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR).mensaje
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks de archivo requieren privilegios en Windows")
+def test_plugin_activo_enlazado_en_su_unica_capa_falla_cerrado(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    real = tmp_path / "afuera.esp"
+    real.write_bytes(b"TES4")
+    carpeta = ctx.mods_dir / "Mod Enlazado"
+    carpeta.mkdir()
+    (carpeta / "Enlazado.esp").symlink_to(real)
+    ctx.modlist_txt.write_text("+Mod Enlazado\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*Enlazado.esp\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    assert "plugin_activo_sin_proveedor" in _codigos(res)
 
 
 # ---------------------------------------------------------------------------
@@ -1295,3 +1426,22 @@ async def test_logs_de_bloqueo_y_error_de_preflight_incluyen_pipeline_stage_y_tx
     registros = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 8]
     assert registros
     assert all(hasattr(r, "tx_id") and r.tx_id is None for r in registros)
+
+
+async def test_analyze_prerequisites_no_promete_ready_si_el_clon_pierde_el_unico_proveedor(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#1154: con el preflight real, ``analyze`` deja de decir "listo" cuando ``generate`` fallaría."""
+    service, col = _servicio_con_preflight(tmp_path, preflight_runner=lambda ctx: _correr_ok(ctx))
+    ctx: ContextoPreflightGrass = col["ctx"]
+    _agregar_mod_con_plugin(ctx, "ENB Helper", "EnbHelper.esp")
+    ctx.modlist_txt.write_text("+ENB Helper\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*EnbHelper.esp\n", encoding="utf-8")
+
+    sin_excluir = await service.analyze_prerequisites(["Skyrim.esm"])
+    excluyendo = await service.analyze_prerequisites(["Skyrim.esm"], conflicting_mods=["ENB Helper"])
+
+    assert sin_excluir["ready"] is True
+    assert excluyendo["success"] is True
+    assert excluyendo["ready"] is False
+    assert excluyendo["bloqueos"] == ["plugin_activo_sin_proveedor"]

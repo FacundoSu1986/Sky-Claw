@@ -22,6 +22,10 @@ Vocabulario cerrado de bloqueos (:class:`BloqueoPreflightGrass`):
    en el perfil o perfil sin INIs locales propios (MO2 usaría My Games).
 8. ``runtime_no_soportado``: ejecutable ausente, VR o runtime no listado en
    ``skse_catalog.SKSE_RELEASES`` (familia 64-bit SE/AE).
+9. ``plugin_activo_sin_proveedor`` (#1154): un plugin activo (``read_enabled_plugins``,
+   el mismo conjunto que el worker exige en el Data virtual) no está en ``Data`` ni
+   en un mod habilitado y no excluido ni en ``overwrite``. Caso típico: su único
+   proveedor está en ``conflicting_mods`` y el clon lo pierde.
 
 Además clasifica Seasons of Skyrim (``seasons_presente ⇒ plan_estacional``) y
 reporta informativamente la caché física en ``Data/Grass`` (reutilizando
@@ -142,6 +146,7 @@ class BloqueoPreflightGrass(enum.Enum):
     JUEGO_EN_EJECUCION = "juego_en_ejecucion"
     INI_GLOBALES = "ini_globales"
     RUNTIME_NO_SOPORTADO = "runtime_no_soportado"
+    PLUGIN_ACTIVO_SIN_PROVEEDOR = "plugin_activo_sin_proveedor"
 
 
 @dataclass(frozen=True, slots=True)
@@ -697,6 +702,102 @@ def _chequear_ngio(capas: Sequence[_CapaInspeccion]) -> BloqueoDetectado | None:
     )
 
 
+def _mods_excluidos_que_proveen(
+    contexto: ContextoPreflightGrass,
+    plugins: Iterable[str],
+) -> dict[str, list[str]]:
+    """Por plugin faltante, los mods excluidos que lo traen. Solo enriquece el mensaje del bloqueo.
+
+    Un ``OSError`` acá no cambia el veredicto (el plugin ya falta en el overlay lanzado), así
+    que se descarta el mod que no se pudo leer en lugar de propagar el error.
+    """
+    buscados = {plugin.lower() for plugin in plugins}
+    proveedores: dict[str, list[str]] = {}
+    for nombre_mod in contexto.mods_excluidos:
+        try:
+            carpeta_mod = resolver_carpeta_de_mod(contexto.mods_dir, nombre_mod)
+            if carpeta_mod is None or not _es_carpeta_real(carpeta_mod):
+                continue
+            for nombre, _ruta in _listar_hijos_reales(carpeta_mod):
+                if nombre.lower() in buscados:
+                    # El nombre real de la carpeta (el que muestra MO2), no la grafía pedida.
+                    proveedores.setdefault(nombre.lower(), []).append(carpeta_mod.name)
+        except OSError:
+            continue
+    return proveedores
+
+
+def _chequear_plugins_activos(
+    contexto: ContextoPreflightGrass,
+    capas: Sequence[_CapaInspeccion],
+    capa_data: pathlib.Path | None,
+    errores_capas: Sequence[str],
+) -> BloqueoDetectado | None:
+    """Cada plugin activo tiene al menos un proveedor en el overlay que se va a lanzar (#1154).
+
+    El conjunto esperado sale de ``read_enabled_plugins``, la misma primitiva con la que el
+    runner arma ``expected_plugins`` y el worker rechaza el load order si falta alguno en el
+    Data virtual. Sin este chequeo, ``analyze`` prometía ``ready`` en un escenario que la
+    generación después rechaza. Un enlace o un error de lectura nunca cuentan como proveedor.
+    """
+    try:
+        info_plugins = _inspeccionar_lstat(contexto.plugins_txt)
+        if info_plugins is not None and not stat.S_ISREG(info_plugins.st_mode):
+            raise OSError(f"{contexto.plugins_txt} no es un archivo regular")
+        esperados = read_enabled_plugins(contexto.plugins_txt, game_data_dir=capa_data)
+    except (VfsAttestationError, OSError) as exc:
+        return BloqueoDetectado(
+            codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
+            mensaje=(
+                "No se pudo leer plugins.txt para verificar que cada plugin activo tenga quien lo "
+                "provea (fail-closed). Revisá el archivo del perfil antes de generar."
+            ),
+            detalle=str(exc),
+        )
+
+    pendientes: dict[str, str] = {plugin.lower(): plugin for plugin in esperados}
+    errores: list[str] = list(errores_capas)
+    for capa in capas:
+        if not pendientes:
+            break
+        try:
+            with os.scandir(capa.ruta) as entradas:
+                for entrada in entradas:
+                    clave = entrada.name.lower()
+                    if clave in pendientes and _es_archivo_regular_real(pathlib.Path(entrada.path)):
+                        del pendientes[clave]
+        except OSError as exc:
+            errores.append(f"{capa.origen}:{capa.etiqueta}: {exc}")
+
+    if not pendientes:
+        return None
+
+    faltantes = sorted(pendientes.values(), key=str.lower)
+    excluidos = _mods_excluidos_que_proveen(contexto, faltantes)
+    descripciones: list[str] = []
+    for plugin in faltantes:
+        mods = excluidos.get(plugin.lower())
+        if mods:
+            descripciones.append(f"{plugin} (solo lo provee el mod excluido {', '.join(repr(m) for m in mods)})")
+        else:
+            descripciones.append(plugin)
+    accion = (
+        "Sacá ese mod de conflicting_mods o desactivá el plugin en plugins.txt."
+        if excluidos
+        else "Habilitá el mod que lo provee o desactivá el plugin en plugins.txt."
+    )
+    return BloqueoDetectado(
+        codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
+        mensaje=(
+            "Plugin(s) activo(s) sin proveedor en el overlay que se va a lanzar: "
+            + "; ".join(descripciones)
+            + ". La generación fallaría al verificar el load order. "
+            + accion
+        ),
+        detalle="; ".join([str(contexto.plugins_txt), *errores]),
+    )
+
+
 def _es_binario_address_library(nombre: str, *, runtime_version: str | None = None) -> bool:
     """Valida el nombre del binario de Address Library y, si se conoce el runtime, exige coincidencia."""
     bajo = nombre.lower()
@@ -1129,6 +1230,10 @@ def ejecutar_preflight_grass(
     bloqueo_al = _chequear_address_library(capas, runtime_version=runtime_version)
     if bloqueo_al is not None:
         bloqueos.append(bloqueo_al)
+
+    bloqueo_plugins = _chequear_plugins_activos(contexto, capas, capa_data, errores_capas)
+    if bloqueo_plugins is not None:
+        bloqueos.append(bloqueo_plugins)
 
     bloqueo_juego = _chequear_juego_en_ejecucion(
         process_lister if process_lister is not None else _listar_procesos_psutil
