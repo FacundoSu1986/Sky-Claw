@@ -22,6 +22,10 @@ Vocabulario cerrado de bloqueos (:class:`BloqueoPreflightGrass`):
    en el perfil o perfil sin INIs locales propios (MO2 usaría My Games).
 8. ``runtime_no_soportado``: ejecutable ausente, VR o runtime no listado en
    ``skse_catalog.SKSE_RELEASES`` (familia 64-bit SE/AE).
+9. ``plugin_activo_sin_proveedor`` (#1154): un plugin activo (``read_enabled_plugins``,
+   el mismo conjunto que el worker exige en el Data virtual) no está en ``Data`` ni
+   en un mod habilitado y no excluido ni en ``overwrite``. Caso típico: su único
+   proveedor está en ``conflicting_mods`` y el clon lo pierde.
 
 Además clasifica Seasons of Skyrim (``seasons_presente ⇒ plan_estacional``) y
 reporta informativamente la caché física en ``Data/Grass`` (reutilizando
@@ -142,6 +146,7 @@ class BloqueoPreflightGrass(enum.Enum):
     JUEGO_EN_EJECUCION = "juego_en_ejecucion"
     INI_GLOBALES = "ini_globales"
     RUNTIME_NO_SOPORTADO = "runtime_no_soportado"
+    PLUGIN_ACTIVO_SIN_PROVEEDOR = "plugin_activo_sin_proveedor"
 
 
 @dataclass(frozen=True, slots=True)
@@ -697,6 +702,154 @@ def _chequear_ngio(capas: Sequence[_CapaInspeccion]) -> BloqueoDetectado | None:
     )
 
 
+def _mods_excluidos_que_proveen(
+    contexto: ContextoPreflightGrass,
+    plugins: Iterable[str],
+) -> dict[str, list[str]]:
+    """Por plugin faltante, los mods excluidos que lo traen. Solo enriquece el mensaje del bloqueo.
+
+    Un ``OSError`` acá no cambia el veredicto (el plugin ya falta en el overlay lanzado), así
+    que se descarta el mod que no se pudo leer en lugar de propagar el error.
+    """
+    buscados = {plugin.lower() for plugin in plugins}
+    proveedores: dict[str, list[str]] = {}
+    # En un disco que no distingue mayúsculas (Windows) ``resolver_carpeta_de_mod`` devuelve la
+    # grafía pedida; el mensaje usa la que figura en disco, que es la que muestra MO2.
+    try:
+        with os.scandir(contexto.mods_dir) as entradas:
+            nombres_en_disco = {e.name.lower(): e.name for e in entradas}
+    except OSError:
+        nombres_en_disco = {}
+    for nombre_mod in contexto.mods_excluidos:
+        try:
+            carpeta_mod = resolver_carpeta_de_mod(contexto.mods_dir, nombre_mod)
+            if carpeta_mod is None or not _es_carpeta_real(carpeta_mod):
+                continue
+            with os.scandir(carpeta_mod) as entradas:
+                candidatos = [pathlib.Path(e.path) for e in entradas if e.name.lower() in buscados]
+        except OSError:
+            continue
+        # Se inspecciona solo cada candidato: un enlace ajeno en la carpeta no borra al proveedor.
+        for candidato in candidatos:
+            try:
+                if not _es_archivo_regular_real(candidato):
+                    continue
+            except OSError:
+                continue
+            nombre_en_disco = nombres_en_disco.get(carpeta_mod.name.lower(), carpeta_mod.name)
+            proveedores.setdefault(candidato.name.lower(), []).append(nombre_en_disco)
+    return proveedores
+
+
+def _chequear_plugins_activos(
+    contexto: ContextoPreflightGrass,
+    capas: Sequence[_CapaInspeccion],
+    capa_data: pathlib.Path | None,
+    errores_capas: Sequence[str],
+) -> BloqueoDetectado | None:
+    """Cada plugin activo tiene al menos un proveedor en el overlay que se va a lanzar (#1154).
+
+    El conjunto esperado sale de ``read_enabled_plugins``, la misma primitiva con la que el
+    runner arma ``expected_plugins`` y el worker rechaza el load order si falta alguno en el
+    Data virtual. Sin este chequeo, ``analyze`` prometía ``ready`` en un escenario que la
+    generación después rechaza.
+
+    Cada plugin se decide por su copia GANADORA: las capas se recorren de mayor a menor
+    prioridad y la primera aparición manda, como en el overlay de MO2. Si esa copia es un
+    enlace o no es un archivo regular, el plugin no cuenta como provisto aunque haya una
+    copia sana debajo (el worker descarta los enlaces del Data virtual). Una capa que no se
+    pudo inspeccionar también bloquea: podría tapar a la copia que sí se vio (fail-closed).
+    """
+    try:
+        info_plugins = _inspeccionar_lstat(contexto.plugins_txt)
+        if info_plugins is not None and not stat.S_ISREG(info_plugins.st_mode):
+            raise OSError(f"{contexto.plugins_txt} no es un archivo regular")
+        # Mismo ``game_data_dir`` que el runner aunque Data no exista: ``Skyrim.ccc`` vive en el
+        # game root y sus plugins de Creation Club cuentan como primarios igual.
+        data_del_runner = capa_data if capa_data is not None else contexto.game_path / "Data"
+        esperados = read_enabled_plugins(contexto.plugins_txt, game_data_dir=data_del_runner)
+    except (VfsAttestationError, OSError) as exc:
+        return BloqueoDetectado(
+            codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
+            mensaje=(
+                "No se pudo leer plugins.txt para verificar que cada plugin activo tenga quien lo "
+                "provea (fail-closed). Revisá el archivo del perfil antes de generar."
+            ),
+            detalle=str(exc),
+        )
+
+    pendientes: dict[str, str] = {plugin.lower(): plugin for plugin in esperados}
+    rechazados: list[str] = []
+    errores: list[str] = list(errores_capas)
+    for capa in reversed(capas):
+        if not pendientes:
+            break
+        try:
+            with os.scandir(capa.ruta) as entradas:
+                candidatos = [pathlib.Path(e.path) for e in entradas if e.name.lower() in pendientes]
+        except OSError as exc:
+            errores.append(f"{capa.origen}:{capa.etiqueta}: {exc}")
+            continue
+        for candidato in sorted(candidatos, key=lambda ruta: ruta.name):
+            if pendientes.pop(candidato.name.lower(), None) is None:
+                continue
+            try:
+                es_regular = _es_archivo_regular_real(candidato)
+            except _EnlaceDetectadoError:
+                es_regular = False
+            except OSError as exc:
+                # La copia que gana no se pudo leer: no es un enlace, pero tampoco se puede dar
+                # por buena ni caer a la de abajo (fail-closed, va al detalle).
+                errores.append(f"{capa.origen}:{capa.etiqueta}:{candidato.name}: {exc}")
+                continue
+            if not es_regular:
+                rechazados.append(
+                    f"{candidato.name} (la copia que gana está en {capa.origen}:{capa.etiqueta} "
+                    "y es un enlace o no es un archivo regular)"
+                )
+
+    if not pendientes and not rechazados and not errores:
+        return None
+
+    faltantes = sorted(pendientes.values(), key=str.lower)
+    excluidos = _mods_excluidos_que_proveen(contexto, faltantes)
+    descripciones: list[str] = []
+    for plugin in faltantes:
+        mods = excluidos.get(plugin.lower())
+        if mods:
+            descripciones.append(f"{plugin} (solo lo provee el mod excluido {', '.join(repr(m) for m in mods)})")
+        else:
+            descripciones.append(plugin)
+    descripciones.extend(rechazados)
+    if not descripciones:
+        mensaje = (
+            "No se pudieron inspeccionar todas las capas del perfil para verificar que cada plugin "
+            "activo tenga quien lo provea (fail-closed). Revisá enlaces, permisos o modlist.txt."
+        )
+    else:
+        # Una acción por cada causa presente, para que ninguna quede sin indicación.
+        partes: list[str] = []
+        if excluidos:
+            partes.append("sacá ese mod de conflicting_mods")
+        if any(plugin.lower() not in excluidos for plugin in faltantes):
+            partes.append("habilitá el mod que lo provee")
+        if rechazados:
+            partes.append("reemplazá el enlace por el archivo real")
+        acciones = ", ".join(partes)
+        accion = acciones[0].upper() + acciones[1:] + " o desactivá el plugin en plugins.txt."
+        mensaje = (
+            "Plugin(s) activo(s) sin proveedor en el overlay que se va a lanzar: "
+            + "; ".join(descripciones)
+            + ". La generación fallaría al verificar el load order. "
+            + accion
+        )
+    return BloqueoDetectado(
+        codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
+        mensaje=mensaje,
+        detalle="; ".join([str(contexto.plugins_txt), *errores]),
+    )
+
+
 def _es_binario_address_library(nombre: str, *, runtime_version: str | None = None) -> bool:
     """Valida el nombre del binario de Address Library y, si se conoce el runtime, exige coincidencia."""
     bajo = nombre.lower()
@@ -1129,6 +1282,10 @@ def ejecutar_preflight_grass(
     bloqueo_al = _chequear_address_library(capas, runtime_version=runtime_version)
     if bloqueo_al is not None:
         bloqueos.append(bloqueo_al)
+
+    bloqueo_plugins = _chequear_plugins_activos(contexto, capas, capa_data, errores_capas)
+    if bloqueo_plugins is not None:
+        bloqueos.append(bloqueo_plugins)
 
     bloqueo_juego = _chequear_juego_en_ejecucion(
         process_lister if process_lister is not None else _listar_procesos_psutil
