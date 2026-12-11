@@ -896,8 +896,26 @@ def test_faltante_y_enlazado_juntos_piden_las_dos_acciones(
     bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
     assert "ausente.esp" in bloqueo.mensaje.lower()
     assert "Enlazado.esp" in bloqueo.mensaje
-    assert "Reemplazá" in bloqueo.mensaje
-    assert "habilitá" in bloqueo.mensaje.lower()
+    assert "reemplazá el enlace" in bloqueo.mensaje.lower()
+    assert "habilitá el mod" in bloqueo.mensaje.lower()
+
+
+def test_mod_excluido_y_enlazado_juntos_piden_las_dos_acciones(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    _agregar_mod_con_plugin(ctx, "ENB Helper", "EnbHelper.esp")
+    (ctx.game_path / "Data" / "Enlazado.esp").write_bytes(b"TES4")
+    ctx.modlist_txt.write_text("+ENB Helper\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*EnbHelper.esp\n*Enlazado.esp\n", encoding="utf-8")
+    _simular_enlaces(monkeypatch, "Enlazado.esp")
+
+    res = _correr_ok(dataclasses.replace(ctx, mods_excluidos=("ENB Helper",)))
+
+    mensaje = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR).mensaje
+    assert "conflicting_mods" in mensaje
+    assert "reemplazá el enlace" in mensaje.lower()
+    assert "habilitá" not in mensaje.lower()
 
 
 def test_sin_carpeta_data_cuenta_el_creation_club_igual_que_el_runner(tmp_path: pathlib.Path) -> None:
@@ -925,6 +943,8 @@ def test_runner_y_preflight_derivan_los_plugins_esperados_de_la_misma_primitiva(
         llamadas = {
             nodo.func.id for nodo in ast.walk(arbol) if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
         } | {nodo.id for nodo in ast.walk(arbol) if isinstance(nodo, ast.Name) and isinstance(nodo.ctx, ast.Load)}
+        # También ``modulo.read_enabled_plugins(...)``: importar el módulo no rompe el ancla.
+        llamadas |= {nodo.attr for nodo in ast.walk(arbol) if isinstance(nodo, ast.Attribute)}
         assert "read_enabled_plugins" in llamadas, nombre
 
 

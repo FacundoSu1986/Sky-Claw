@@ -827,17 +827,16 @@ def _chequear_plugins_activos(
             "activo tenga quien lo provea (fail-closed). Revisá enlaces, permisos o modlist.txt."
         )
     else:
+        # Una acción por cada causa presente, para que ninguna quede sin indicación.
+        partes: list[str] = []
         if excluidos:
-            accion = "Sacá ese mod de conflicting_mods o desactivá el plugin en plugins.txt."
-        elif rechazados and not faltantes:
-            accion = "Reemplazá el enlace por el archivo real o desactivá el plugin en plugins.txt."
-        elif rechazados:
-            accion = (
-                "Reemplazá los enlaces por archivos reales, habilitá los mods que provean los "
-                "faltantes o desactivá esos plugins en plugins.txt."
-            )
-        else:
-            accion = "Habilitá el mod que lo provee o desactivá el plugin en plugins.txt."
+            partes.append("sacá ese mod de conflicting_mods")
+        if any(plugin.lower() not in excluidos for plugin in faltantes):
+            partes.append("habilitá el mod que lo provee")
+        if rechazados:
+            partes.append("reemplazá el enlace por el archivo real")
+        acciones = ", ".join(partes)
+        accion = acciones[0].upper() + acciones[1:] + " o desactivá el plugin en plugins.txt."
         mensaje = (
             "Plugin(s) activo(s) sin proveedor en el overlay que se va a lanzar: "
             + "; ".join(descripciones)
