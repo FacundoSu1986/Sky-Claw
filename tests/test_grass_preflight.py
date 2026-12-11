@@ -569,6 +569,23 @@ def test_un_junction_en_mod_habilitado_falla_cerrado(tmp_path: pathlib.Path) -> 
     assert "grass_cache_fixes_presente" in _codigos(res)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="en Windows lo cubre el test del junction")
+def test_un_symlink_en_mod_habilitado_falla_cerrado(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    afuera = tmp_path / "afuera"
+    afuera.mkdir()
+    (ctx.mods_dir / "ModEnlazado").symlink_to(afuera, target_is_directory=True)
+    ctx.modlist_txt.write_text(
+        "+ModEnlazado\n+No Grass In Objects\n+Address Library\n",
+        encoding="utf-8",
+    )
+
+    res = _correr_ok(ctx)
+
+    assert not res.ok
+    assert "grass_cache_fixes_presente" in _codigos(res)
+
+
 # ---------------------------------------------------------------------------
 # 9. Clasificación de Seasons (seasons_presente ⇒ plan_estacional)
 # ---------------------------------------------------------------------------
