@@ -713,6 +713,13 @@ def _mods_excluidos_que_proveen(
     """
     buscados = {plugin.lower() for plugin in plugins}
     proveedores: dict[str, list[str]] = {}
+    # En un disco que no distingue mayúsculas (Windows) ``resolver_carpeta_de_mod`` devuelve la
+    # grafía pedida; el mensaje usa la que figura en disco, que es la que muestra MO2.
+    try:
+        with os.scandir(contexto.mods_dir) as entradas:
+            nombres_en_disco = {e.name.lower(): e.name for e in entradas}
+    except OSError:
+        nombres_en_disco = {}
     for nombre_mod in contexto.mods_excluidos:
         try:
             carpeta_mod = resolver_carpeta_de_mod(contexto.mods_dir, nombre_mod)
@@ -729,8 +736,8 @@ def _mods_excluidos_que_proveen(
                     continue
             except OSError:
                 continue
-            # El nombre real de la carpeta (el que muestra MO2), no la grafía pedida.
-            proveedores.setdefault(candidato.name.lower(), []).append(carpeta_mod.name)
+            nombre_en_disco = nombres_en_disco.get(carpeta_mod.name.lower(), carpeta_mod.name)
+            proveedores.setdefault(candidato.name.lower(), []).append(nombre_en_disco)
     return proveedores
 
 
