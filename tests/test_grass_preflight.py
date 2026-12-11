@@ -676,6 +676,80 @@ def test_plugin_activo_enlazado_en_su_unica_capa_falla_cerrado(tmp_path: pathlib
     assert "plugin_activo_sin_proveedor" in _codigos(res)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="crear symlinks en Windows requiere privilegios")
+def test_plugin_activo_con_copia_ganadora_enlazada_bloquea_aunque_data_tenga_una_real(
+    tmp_path: pathlib.Path,
+) -> None:
+    """La copia de mayor prioridad tapa a la de Data en el overlay; si es un enlace, el worker no la ve."""
+    ctx = _crear_entorno_valido(tmp_path)
+    (ctx.game_path / "Data" / "Sombra.esp").write_bytes(b"TES4")
+    real = tmp_path / "afuera.esp"
+    real.write_bytes(b"TES4")
+    carpeta = ctx.mods_dir / "Mod Sombra"
+    carpeta.mkdir()
+    (carpeta / "Sombra.esp").symlink_to(real)
+    ctx.modlist_txt.write_text("+Mod Sombra\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*Sombra.esp\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "Sombra.esp" in bloqueo.mensaje
+    assert "Mod Sombra" in bloqueo.mensaje
+    assert "enlace" in bloqueo.mensaje
+
+
+@pytest.mark.skipif(os.name == "nt", reason="crear symlinks en Windows requiere privilegios")
+def test_un_plugin_enlazado_no_corta_la_busqueda_de_los_demas_en_la_misma_capa(
+    tmp_path: pathlib.Path,
+) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    real = tmp_path / "afuera.esp"
+    real.write_bytes(b"TES4")
+    carpeta = ctx.mods_dir / "Mod Mixto"
+    carpeta.mkdir()
+    (carpeta / "Alfa.esp").symlink_to(real)
+    (carpeta / "Beta.esp").write_bytes(b"TES4")
+    ctx.modlist_txt.write_text("+Mod Mixto\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*Alfa.esp\n*Beta.esp\n", encoding="utf-8")
+
+    res = _correr_ok(ctx)
+
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "Alfa.esp" in bloqueo.mensaje
+    # Beta.esp tiene una copia real en la misma capa: no debe figurar como faltante.
+    assert "Beta.esp" not in bloqueo.mensaje
+
+
+@pytest.mark.skipif(os.name == "nt", reason="crear symlinks en Windows requiere privilegios")
+def test_diagnostico_del_mod_excluido_sobrevive_a_un_enlace_ajeno_en_su_carpeta(
+    tmp_path: pathlib.Path,
+) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    _agregar_mod_con_plugin(ctx, "ENB Helper", "EnbHelper.esp")
+    real = tmp_path / "leeme.txt"
+    real.write_text("x", encoding="utf-8")
+    (ctx.mods_dir / "ENB Helper" / "leeme.txt").symlink_to(real)
+    ctx.modlist_txt.write_text("+ENB Helper\n+No Grass In Objects\n+Address Library\n", encoding="utf-8")
+    ctx.plugins_txt.write_text("*EnbHelper.esp\n", encoding="utf-8")
+
+    res = _correr_ok(dataclasses.replace(ctx, mods_excluidos=("ENB Helper",)))
+
+    bloqueo = _bloqueo(res, BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR)
+    assert "solo lo provee el mod excluido 'ENB Helper'" in bloqueo.mensaje
+
+
+def test_runner_y_preflight_derivan_los_plugins_esperados_de_la_misma_primitiva() -> None:
+    """Ancla de paridad: si el runner deja de usar ``read_enabled_plugins``, el preflight queda desfasado."""
+    raiz = pathlib.Path(__file__).resolve().parents[1] / "sky_claw" / "local" / "tools"
+    for nombre in ("grass_cache_runner.py", "grass_preflight.py"):
+        arbol = ast.parse((raiz / nombre).read_text(encoding="utf-8"))
+        llamadas = {
+            nodo.func.id for nodo in ast.walk(arbol) if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
+        } | {nodo.id for nodo in ast.walk(arbol) if isinstance(nodo, ast.Name) and isinstance(nodo.ctx, ast.Load)}
+        assert "read_enabled_plugins" in llamadas, nombre
+
+
 # ---------------------------------------------------------------------------
 # 8. Fail-closed ante enlaces / junctions
 # ---------------------------------------------------------------------------

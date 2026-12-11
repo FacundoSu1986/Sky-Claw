@@ -718,12 +718,19 @@ def _mods_excluidos_que_proveen(
             carpeta_mod = resolver_carpeta_de_mod(contexto.mods_dir, nombre_mod)
             if carpeta_mod is None or not _es_carpeta_real(carpeta_mod):
                 continue
-            for nombre, _ruta in _listar_hijos_reales(carpeta_mod):
-                if nombre.lower() in buscados:
-                    # El nombre real de la carpeta (el que muestra MO2), no la grafía pedida.
-                    proveedores.setdefault(nombre.lower(), []).append(carpeta_mod.name)
+            with os.scandir(carpeta_mod) as entradas:
+                candidatos = [pathlib.Path(e.path) for e in entradas if e.name.lower() in buscados]
         except OSError:
             continue
+        # Se inspecciona solo cada candidato: un enlace ajeno en la carpeta no borra al proveedor.
+        for candidato in candidatos:
+            try:
+                if not _es_archivo_regular_real(candidato):
+                    continue
+            except OSError:
+                continue
+            # El nombre real de la carpeta (el que muestra MO2), no la grafía pedida.
+            proveedores.setdefault(candidato.name.lower(), []).append(carpeta_mod.name)
     return proveedores
 
 
@@ -738,7 +745,13 @@ def _chequear_plugins_activos(
     El conjunto esperado sale de ``read_enabled_plugins``, la misma primitiva con la que el
     runner arma ``expected_plugins`` y el worker rechaza el load order si falta alguno en el
     Data virtual. Sin este chequeo, ``analyze`` prometía ``ready`` en un escenario que la
-    generación después rechaza. Un enlace o un error de lectura nunca cuentan como proveedor.
+    generación después rechaza.
+
+    Cada plugin se decide por su copia GANADORA: las capas se recorren de mayor a menor
+    prioridad y la primera aparición manda, como en el overlay de MO2. Si esa copia es un
+    enlace o no es un archivo regular, el plugin no cuenta como provisto aunque haya una
+    copia sana debajo (el worker descarta los enlaces del Data virtual). Una capa que no se
+    pudo inspeccionar también bloquea: podría tapar a la copia que sí se vio (fail-closed).
     """
     try:
         info_plugins = _inspeccionar_lstat(contexto.plugins_txt)
@@ -756,20 +769,31 @@ def _chequear_plugins_activos(
         )
 
     pendientes: dict[str, str] = {plugin.lower(): plugin for plugin in esperados}
+    rechazados: list[str] = []
     errores: list[str] = list(errores_capas)
-    for capa in capas:
+    for capa in reversed(capas):
         if not pendientes:
             break
         try:
             with os.scandir(capa.ruta) as entradas:
-                for entrada in entradas:
-                    clave = entrada.name.lower()
-                    if clave in pendientes and _es_archivo_regular_real(pathlib.Path(entrada.path)):
-                        del pendientes[clave]
+                candidatos = [pathlib.Path(e.path) for e in entradas if e.name.lower() in pendientes]
         except OSError as exc:
             errores.append(f"{capa.origen}:{capa.etiqueta}: {exc}")
+            continue
+        for candidato in sorted(candidatos, key=lambda ruta: ruta.name):
+            if pendientes.pop(candidato.name.lower(), None) is None:
+                continue
+            try:
+                es_regular = _es_archivo_regular_real(candidato)
+            except OSError:
+                es_regular = False
+            if not es_regular:
+                rechazados.append(
+                    f"{candidato.name} (la copia que gana está en {capa.origen}:{capa.etiqueta} "
+                    "y es un enlace o no es un archivo regular)"
+                )
 
-    if not pendientes:
+    if not pendientes and not rechazados and not errores:
         return None
 
     faltantes = sorted(pendientes.values(), key=str.lower)
@@ -781,19 +805,28 @@ def _chequear_plugins_activos(
             descripciones.append(f"{plugin} (solo lo provee el mod excluido {', '.join(repr(m) for m in mods)})")
         else:
             descripciones.append(plugin)
-    accion = (
-        "Sacá ese mod de conflicting_mods o desactivá el plugin en plugins.txt."
-        if excluidos
-        else "Habilitá el mod que lo provee o desactivá el plugin en plugins.txt."
-    )
-    return BloqueoDetectado(
-        codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
-        mensaje=(
+    descripciones.extend(rechazados)
+    if not descripciones:
+        mensaje = (
+            "No se pudieron inspeccionar todas las capas del perfil para verificar que cada plugin "
+            "activo tenga quien lo provea (fail-closed). Revisá enlaces, permisos o modlist.txt."
+        )
+    else:
+        if excluidos:
+            accion = "Sacá ese mod de conflicting_mods o desactivá el plugin en plugins.txt."
+        elif rechazados and not faltantes:
+            accion = "Reemplazá el enlace por el archivo real o desactivá el plugin en plugins.txt."
+        else:
+            accion = "Habilitá el mod que lo provee o desactivá el plugin en plugins.txt."
+        mensaje = (
             "Plugin(s) activo(s) sin proveedor en el overlay que se va a lanzar: "
             + "; ".join(descripciones)
             + ". La generación fallaría al verificar el load order. "
             + accion
-        ),
+        )
+    return BloqueoDetectado(
+        codigo=BloqueoPreflightGrass.PLUGIN_ACTIVO_SIN_PROVEEDOR,
+        mensaje=mensaje,
         detalle="; ".join([str(contexto.plugins_txt), *errores]),
     )
 
