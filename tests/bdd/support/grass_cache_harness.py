@@ -181,6 +181,8 @@ def construir_servicio_grass(
         "entradas_lock": entradas_lock,
         "locks_creados": locks_creados,
     }
+    from sky_claw.local.tools.grass_preflight import ResultadoPreflightGrass
+
     service = GrassCacheService(
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
@@ -192,6 +194,7 @@ def construir_servicio_grass(
         overwrite_grass_dir=rutas["mo2_root"] / "overwrite" / "Grass",
         runner_factory=runner_factory,
         lock_factory=_fabrica_lock,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
     )
     return service, colaboradores
 

@@ -376,6 +376,7 @@ module = [
     "sky_claw.local.tools.grass_cache_safety",  # P0 SAFE CACHE (F-01): módulo nuevo, nace estricto
     "sky_claw.local.tools.grass_cache_verdict",
     "sky_claw.local.tools.grass_cache_fence",  # P1: política única de veredicto, nace estricta
+    "sky_claw.local.tools.grass_preflight",  # PR-C grass cache: preflight read-only, nace estricto
     "sky_claw.local.tools.grass_cache_service",  # PR-5 grass cache: módulo nuevo, nace estricto
     "sky_claw.local.tools.grass_ini",  # PR-G grass cache: contrato GrassControl.ini + gate de sombra, nace estricto
     "sky_claw.local.tools.gch_ini",  # PR-G grass cache: emulación parser C++ de GrassCacheHelperNG.ini, nace estricto

@@ -680,6 +680,8 @@ ESCRITORES_INI_GRASS: frozenset[str] = frozenset(
 LECTORES_O_ATESTADORES_INI_GRASS: frozenset[str] = frozenset(
     {
         "sky_claw/local/tools/grass_cache_runner.py",
+        # PR-C grass cache: lee po3_SeasonsOfSkyrim.ini en solo lectura para armar el plan estacional.
+        "sky_claw/local/tools/grass_preflight.py",
     }
 )
 
