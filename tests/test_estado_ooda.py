@@ -157,6 +157,8 @@ _ITEMS = frozenset(
         # PR-A del plan de Grass Cache: el embudo del modlist rechaza habilitar Grass Cache Helper NG sin
         # caché (deja Skyrim sin pasto y sin error). El resto del plan (PR B–N) queda declarado en la fila.
         "Grass Cache Helper NG: nuevas activaciones sin caché bloqueadas (PR-A grass cache)",
+        # PR-H del plan de Grass Cache: manifiesto v1 cerrado, flag No Grass en xEdit (WSNOGRASS) y cobertura W.
+        "Grass Cache: Manifiesto v1 cerrado y cobertura W (PR-H grass cache)",
     }
 )
 
