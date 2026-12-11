@@ -56,6 +56,7 @@ from sky_claw.app.gui.icons import (
     _icon_dragon_eye,
 )
 from sky_claw.app.gui.state import get_store
+from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.guia_etapa9 import crear_guia_de_la_tarjeta, html_del_paso
@@ -78,6 +79,16 @@ _ETAPA9_CALLBACKS: dict[str, Callable] = {}
 # BodySlide PR 4b2b: abrir la elección, elegir grupo y confirmar el preset. Los cablea el page (sky_claw_gui) a los
 # lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador.
 _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
+
+# P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de resultado de LOOT. Lo cablea el page (sky_claw_gui)
+# al controlador del cutover; el panel sólo junta la evidencia del operador en el modal de confirmación.
+_CUTOVER_CALLBACKS: dict[str, Callable] = {}
+
+# P20 (rig MVP 2026-12-10): el chat se repinta en su propio @ui.refreshable. Antes, cada mensaje
+# reconstruía la página entera (``is_loading`` → ``main_page.refresh``) y el scroll volvía arriba.
+# El page (sky_claw_gui) cablea ``leer`` para que cada refresco lea los mensajes FRESCOS: un
+# refreshable re-ejecuta con los argumentos de su último render, que acá estarían viejos.
+_CHAT_FUENTE: dict[str, Callable[[], tuple[list[dict[str, Any]], bool]]] = {}
 
 # Guard en app.storage.client (P1-7): render_forge_dashboard puede re-ejecutarse
 # muchas veces en la vida de una pestaña — main_page es @ui.refreshable y hay
@@ -436,9 +447,13 @@ def render_forge_dashboard(
     _ETAPA9_CALLBACKS["estado"] = _cb(callbacks, "on_etapa9_estado")
     # #997: «Revisar de nuevo» de la guía de la etapa 9 (el checklist lo arma el servicio, en segundo plano).
     _ETAPA9_CALLBACKS["revisar"] = _cb(callbacks, "on_etapa9_revisar")
+    # Rig MVP 2026-12-07 (P12): «Liberar cuarentena» del lock huérfano, con la evidencia del operador.
+    _ETAPA9_CALLBACKS["liberar"] = _cb(callbacks, "on_cuarentena_liberar")
     _BODYSLIDE_CALLBACKS["abrir"] = _cb(callbacks, "on_bodyslide_abrir")
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
+    _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
+    _CHAT_FUENTE["leer"] = _cb(callbacks, "leer_chat") or (lambda: (chat_messages, is_thinking))
     with ui.element("div").classes("sc-shell").style(root):
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
         # @ui.refreshable containers (never the whole page), so CPU/GPU/RAM pulse
@@ -501,7 +516,7 @@ def render_forge_dashboard(
                         "display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:22px;"
                     ):
                         _orden_carga(mods, callbacks)
-                        _asistente(chat_messages, is_thinking, callbacks)
+                        _asistente_panel(callbacks)
                     _footer_rune()
                 elif active_section == "Mods":
                     _mods_screen(mods, callbacks, search_query)
@@ -832,11 +847,84 @@ def _etapa9_estado_panel() -> None:
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.14em; color:#c8a86a;\">ETAPA 9 EN CURSO</div>{lineas}</div>"
         )
     borde = "rgba(200,100,80,.45)" if estado.cuarentena is not None else "rgba(200,168,106,.3)"
+    liberar = _ETAPA9_CALLBACKS.get("liberar")
     with ui.element("div").style(
         f"margin-bottom:18px; padding:12px 16px; display:flex; flex-direction:column; gap:10px; border-radius:5px;"
         f"background:linear-gradient(168deg, rgba(30,22,14,.9), rgba(14,10,7,.92)); border:1px solid {borde};"
     ):
         ui.html("".join(bloques)).style(_FRAGMENTO)
+        # P12: sólo la cuarentena del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI.
+        if estado.cuarentena is not None and estado.cuarentena.get("liberable") is True and callable(liberar):
+            boton = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("align-self:flex-start; padding:8px 16px; font-size:11.5px; letter-spacing:.08em;")
+            )
+            with boton:
+                ui.html("Liberar cuarentena")
+            boton.on("click", lambda _=None: _open_liberar_cuarentena_dialog(liberar))
+
+
+def _evidencia_para_liberar(valor: object) -> str | None:
+    """El texto del modal, o ``None`` si está vacío: sin evidencia «Liberar» no llama a nada."""
+    texto = valor.strip() if isinstance(valor, str) else ""
+    return texto or None
+
+
+def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
+    """Confirmación de «Liberar cuarentena» (rig MVP 2026-12-07, P12).
+
+    El operador confirma que no queda otro Sky-Claw abierto y escribe qué verificó; sin ese texto no se llama a nada
+    (el controlador y ``AppContext.liberar_cuarentena_vfs`` vuelven a exigirlo).
+    """
+    card = (
+        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
+        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
+    )
+    with ui.dialog() as dialog, ui.element("div").style(card):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún trabajo, pero pudo haber dejado uno "
+            "corriendo.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Antes de confirmar, revisá en el Administrador de tareas que no haya otro Sky-Claw abierto ni nada "
+            f"que haya lanzado: {QUE_PUDO_QUEDAR_VIVO}</strong></div>"
+        )
+        evidencia = (
+            ui.textarea(
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni TexGen ni DynDOLOD»)"
+            )
+            .props("outlined autogrow dense")
+            .style("width:100%; margin-bottom:16px;")
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Liberar")
+
+            def _confirm(_: Any = None) -> None:
+                texto = _evidencia_para_liberar(evidencia.value)
+                if texto is None:
+                    evidencia.props('error error-message="Escribí qué verificaste para poder liberarla."')
+                    return
+                on_liberar(texto)
+                dialog.close()
+
+            ok.on("click", _confirm)
+    dialog.open()
 
 
 def _usar_asistido() -> None:
@@ -1331,8 +1419,20 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Verificación: {' · '.join(partes_verif)}</div>"
         )
+    on_habilitar = _CUTOVER_CALLBACKS.get("habilitar") if resumen.cutover_requerido else None
     with ui.element("div").style(wrap):
-        ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>').style("flex:1; min-width:0;")
+        with ui.element("div").style("flex:1; min-width:0;"):
+            ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>')
+            if on_habilitar is not None:
+                # P11: usuario nuevo sin la autoridad de load-order. El botón abre la confirmación; no habilita solo.
+                habilitar = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--gold")
+                    .style("margin-top:10px; padding:8px 16px; font-size:12px; letter-spacing:.08em;")
+                )
+                with habilitar:
+                    ui.html("Habilitar orden de carga")
+                habilitar.on("click", lambda _=None, cb=on_habilitar: _open_habilitar_orden_dialog(cb))
         x = ui.element("button").props('aria-label="Cerrar resumen de LOOT"').classes("sc-dismiss")
         x.on(
             "click",
@@ -2056,6 +2156,12 @@ def _orden_carga(mods: list[dict[str, Any]], callbacks: dict[str, Callable]) -> 
             .style("max-height:392px; overflow-y:auto; overflow-x:hidden; padding:6px 10px;")
         ):
             on_mod = _cb(callbacks, "on_mod_click")
+            if not mods:
+                # Rig MVP 2026-12-07 (P15a): sin datos no se inventan mods; se dice que todavía no hay.
+                ui.html(
+                    "<div style=\"padding:18px 10px; font-family:'EB Garamond',serif; font-size:14px; color:#a99f88;\">"
+                    "Todavía no hay mods registrados. Aparecen cuando Sky-Claw lee la instancia de MO2.</div>"
+                ).style(_FRAGMENTO)
             for idx, m in enumerate(mods[:30], 1):
                 _mod_row(idx, m, on_mod)
 
@@ -2099,6 +2205,19 @@ def _mod_row(idx: int, m: dict[str, Any], on_mod: Callable | None) -> None:
 
 
 # ── ASISTENTE ARCANO ───────────────────────────────────────────────────────────
+@ui.refreshable
+def _asistente_panel(callbacks: dict[str, Callable]) -> None:
+    """Chat con refreshable propio (P20): un mensaje nuevo no reconstruye la página ni mueve su scroll."""
+    leer = _CHAT_FUENTE.get("leer")
+    mensajes, pensando = leer() if leer is not None else ([], False)
+    _asistente(mensajes, pensando, callbacks)
+    # La lista de mensajes se recrea en cada refresco: se la deja mostrando lo último.
+    ui.run_javascript(
+        "requestAnimationFrame(() => { const e = document.getElementById('sc-chat-mensajes');"
+        " if (e) e.scrollTop = e.scrollHeight; });"
+    )
+
+
 def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks: dict[str, Callable]) -> None:
     sec = (
         "position:relative; border-radius:5px; overflow:hidden; display:flex; flex-direction:column;"
@@ -2122,6 +2241,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
         with (
             ui.element("div")
             .classes("sc-scroll")
+            .props('id="sc-chat-mensajes"')
             .style(
                 "position:relative; flex:1; min-height:212px; max-height:420px; overflow-y:auto; padding:16px 18px; display:flex; flex-direction:column; gap:13px;"
             )
@@ -2386,6 +2506,68 @@ def _conflict_row(c: dict[str, Any], on_resolve: Callable | None) -> None:
             btn.on("click", lambda _=None, cc=c: _open_resolve_dialog(cc, on_resolve))
 
 
+def _evidencia_para_habilitar(valor: object) -> str | None:
+    """La evidencia del modal de «Habilitar orden de carga», o ``None`` si está vacía (no se llama al callback)."""
+    texto = str(valor or "").strip()
+    return texto or None
+
+
+def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
+    """Confirmación de «Habilitar orden de carga» (rig MVP 2026-12-07, P11).
+
+    Es un paso único por usuario: crea el registro que coordina quién puede tocar el orden de carga. El operador
+    cierra antes cualquier otra versión de Sky-Claw y escribe qué verificó; sin ese texto «Habilitar» no llama a
+    nada (el controlador vuelve a exigirlo).
+    """
+    card = (
+        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
+        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
+    )
+    with ui.dialog() as dialog, ui.element("div").style(card):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">HABILITAR ORDEN DE CARGA</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "Es un paso único para este usuario de Windows: Sky-Claw crea el registro que coordina quién puede ordenar los mods.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Antes de confirmar, cerrá cualquier otra versión de Sky-Claw</strong> (otra ventana, un ejecutable viejo "
+            "o una copia de prueba). Si queda una abierta, las dos podrían tocar el orden de carga a la vez.</div>"
+        )
+        evidencia = (
+            ui.textarea(
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «cerré el Sky-Claw viejo; el Administrador de tareas no muestra otro»)"
+            )
+            .props("outlined autogrow dense")
+            .style("width:100%; margin-bottom:16px;")
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Habilitar")
+
+            def _confirm(_: Any = None) -> None:
+                texto = _evidencia_para_habilitar(evidencia.value)
+                if texto is None:
+                    evidencia.props('error error-message="Escribí qué verificaste para poder habilitarlo."')
+                    return
+                on_habilitar(texto)
+                dialog.close()
+
+            ok.on("click", _confirm)
+    dialog.open()
+
+
 def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
     """Modal para anotar CÓMO se resolvió la disputa antes de confirmar (F3).
 
@@ -2638,7 +2820,15 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             )
 
 
-_STATUS_COLORS = {"ok": GREEN, "success": GREEN, "registered": GREEN, "failed": RED, "error": RED}
+# "unvalidated": descarga entregada que Nexus no pudo confirmar con md5_search (rig MVP 2026-12-07, P9).
+_STATUS_COLORS = {
+    "ok": GREEN,
+    "success": GREEN,
+    "registered": GREEN,
+    "unvalidated": ACCENT,
+    "failed": RED,
+    "error": RED,
+}
 
 # Etiqueta legible de estado en el registro de la Puerta (D6): el color y el rombo
 # son decoración, la etiqueta es la señal. Cubre los estados del mapa de color;
@@ -2647,6 +2837,7 @@ _STATUS_LABELS: dict[str, str] = {
     "ok": "OK",
     "success": "OK",
     "registered": "REGISTRADO",
+    "unvalidated": "SIN VALIDAR",
     "failed": "FALLÓ",
     "error": "ERROR",
 }
@@ -2665,6 +2856,46 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
     pending = downloads.get("pending") or None
     history: list[dict[str, Any]] = downloads.get("history") or []
     on_respond = _cb(callbacks, "on_hitl_respond")
+
+    # ── Pedir por id (PR-10, rig MVP 2026-12-07, P6b) ──
+    # Misma tool que el agente (`download_mod`): la solicitud cae en la Puerta de abajo y hay que aprobarla.
+    on_pedir = _cb(callbacks, "on_descarga_por_id")
+    if on_pedir is not None:
+        with ui.element("section").style(
+            "display:flex; flex-direction:column; gap:8px; max-width:760px; padding:16px 18px; margin-bottom:22px;"
+            " border-radius:5px; background:rgba(62,39,35,.3); border:1px solid rgba(200,168,106,.25);"
+        ):
+            ui.html(
+                "<span style=\"font-family:'Cinzel',serif; font-weight:700; font-size:12px; letter-spacing:.16em;"
+                ' color:#c9b998;">PEDIR UNA DESCARGA DE NEXUS</span>'
+            )
+            with ui.element("div").style("display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap;"):
+                campo_id = (
+                    ui.input(placeholder="Número o enlace del mod (Skyrim SE)")
+                    .props("dense outlined dark")
+                    .style("flex:2; min-width:240px;")
+                )
+                campo_archivo = (
+                    ui.input(placeholder="Número de archivo (opcional)")
+                    .props("dense outlined dark")
+                    .style("flex:1; min-width:160px;")
+                )
+                pedir = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--gold")
+                    .style("padding:9px 18px; font-size:12px; letter-spacing:.06em;")
+                )
+                with pedir:
+                    ui.html("Pedir descarga")
+                pedir.on(
+                    "click",
+                    lambda _=None: on_pedir(str(campo_id.value or ""), str(campo_archivo.value or "")),
+                )
+            ui.html(
+                "<span style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:13px; color:#8a8068;\">"
+                "Sin número de archivo se baja el archivo principal. Antes de bajar nada vas a tener que aprobarlo acá abajo."
+                "</span>"
+            )
 
     # ── Puerta de aprobación ──
     ui.html(

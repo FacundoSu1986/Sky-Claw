@@ -1,0 +1,5 @@
+2026-12-08 18:45:23,259 INFO    hold: INICIO caso=e5 label=1 c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 18:45:26,209 INFO    hold: esperando bridge (ABRIR_MO2_AHORA)
+2026-12-08 18:45:26,451 INFO    hold: bridge conectado
+2026-12-08 18:45:27,395 INFO    hold: CORRIDA e5-1 nonce=616aa9d384b2
+2026-12-08 18:46:04,756 INFO    hold: EVIDENCIA e5-1 estado=fallido

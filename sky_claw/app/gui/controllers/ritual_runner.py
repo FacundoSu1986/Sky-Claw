@@ -17,6 +17,7 @@ import contextvars
 import logging
 import os
 import pathlib
+import re
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -632,6 +633,23 @@ def _liberar_en_curso(store: ReactiveStore) -> None:
     """Suelta el single-flight y su detalle (siempre los dos: ancla AST en test_ritual_en_curso.py)."""
     store.set(STORE_KEY_RITUAL_IN_FLIGHT, False)
     store.set(STORE_KEY_RITUAL_EN_CURSO, None)
+
+
+def tomar_single_flight_de_rituales(store: ReactiveStore, tool_key: str) -> bool:
+    """Toma el single-flight de los rituales para una operación que no es un ritual (p. ej. habilitar el cutover).
+
+    Sin ``await`` entre la comprobación y la toma: en el único event loop de la GUI es atómico. Devuelve ``False`` si
+    ya hay algo corriendo; quien lo tomó lo suelta con :func:`soltar_single_flight_de_rituales` en un ``finally``.
+    """
+    if store.get(STORE_KEY_RITUAL_IN_FLIGHT):
+        return False
+    _marcar_en_curso(store, tool_key, FASE_EJECUTANDO)
+    return True
+
+
+def soltar_single_flight_de_rituales(store: ReactiveStore) -> None:
+    """Contraparte de :func:`tomar_single_flight_de_rituales`."""
+    _liberar_en_curso(store)
 
 
 def ritual_en_curso(store: ReactiveStore) -> dict[str, str] | None:
@@ -1967,3 +1985,125 @@ def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
         "puede_confirmar": marcado is not None,
         "construccion_habilitada": construccion_bodyslide_habilitada(),
     }
+
+
+# ── PR-10 (rig MVP 2026-12-07, P6b): pedir una descarga de Nexus por id ────────────────────────────────────────────────
+
+#: Single-flight propio: una descarga pedida a la vez desde la GUI. No usa ``STORE_KEY_RITUAL_IN_FLIGHT`` porque pedir
+#: una descarga (aprobación + encolado) no debe esperar a que termine un ritual largo como LOOT o DynDOLOD.
+STORE_KEY_DESCARGA_POR_ID_EN_CURSO = "descarga_por_id_en_curso"
+
+#: Solo Skyrim SE: un enlace de otro juego con el mismo número NO es este mod (mismo criterio que ``search_nexus``).
+#: Review #1141: se compara contra la RUTA de la URL ya separada del host, nunca por búsqueda en el texto entero.
+_RUTA_DE_MOD_SE = re.compile(r"^/skyrimspecialedition/mods/(\d+)(?:/|$)", re.IGNORECASE)
+_HOSTS_DE_NEXUS = frozenset({"nexusmods.com", "www.nexusmods.com"})
+
+
+def _entero_positivo(texto: str) -> int | None:
+    limpio = texto.strip()
+    if not limpio.isdigit():
+        return None
+    valor = int(limpio)
+    return valor if valor > 0 else None
+
+
+def leer_id_de_nexus(texto: str) -> int | None:
+    """Id de mod de Skyrim SE desde un número o un enlace de Nexus; ``None`` si no es válido."""
+    directo = _entero_positivo(texto)
+    if directo is not None:
+        return directo
+    limpio = texto.strip()
+    if "://" not in limpio:
+        limpio = f"https://{limpio}"
+    try:
+        partes = urlsplit(limpio)
+    except ValueError:
+        return None
+    if partes.scheme.lower() not in ("http", "https") or (partes.hostname or "").lower() not in _HOSTS_DE_NEXUS:
+        return None
+    coincidencia = _RUTA_DE_MOD_SE.match(partes.path)
+    return _entero_positivo(coincidencia.group(1)) if coincidencia else None
+
+
+def _feedback_de_descarga(resultado: dict[str, Any]) -> dict[str, str]:
+    archivo = str(resultado.get("file_name") or "el archivo")
+    estado = resultado.get("status")
+    if estado == "enqueued":
+        return {
+            "text": f"Descarga aprobada: {archivo} quedó en curso. El resultado aparece en el Registro de la Puerta.",
+            "type": "positive",
+        }
+    if estado == "denied":
+        return {
+            "text": f"Descarga de {archivo} no aprobada ({resultado.get('decision') or 'denegada'}).",
+            "type": "warning",
+        }
+    # Review #1141: el motivo sale del normalizador único (claves legacy incluidas), no de una lectura propia.
+    motivo = normalize_tool_result({**resultado, "success": False})["message"]
+    return {"text": f"No se pudo pedir la descarga: {motivo}", "type": "negative"}
+
+
+async def run_descarga_por_id(
+    texto_id: str,
+    texto_archivo: str,
+    *,
+    app_context: Any,
+    store: ReactiveStore,
+    tab_id: str | None = None,
+) -> None:
+    """Pide la descarga de un mod de Nexus por id (o enlace) con la MISMA tool que el agente.
+
+    Llama a ``app_context.descargar_mod_por_id``, que pasa por ``AsyncToolRegistry.execute("download_mod", ...)``: la
+    aprobación HITL es obligatoria y nunca se auto-aprueba desde acá (no arma ``_ritual_auto_approve_descargas``).
+
+    P1-7: arma ``_ritual_tab_id`` como sus hermanos, así la aprobación queda a nombre de la pestaña que la pidió, y el
+    ``finally`` limpia solo la propia. Nunca lanza: todo termina en ``ritual_feedback``.
+    """
+    nexus_id = leer_id_de_nexus(texto_id or "")
+    archivo_txt = (texto_archivo or "").strip()
+    file_id = _entero_positivo(archivo_txt) if archivo_txt else None
+    if nexus_id is None or (archivo_txt and file_id is None):
+        store.set(
+            STORE_KEY_RITUAL_FEEDBACK,
+            {
+                "text": (
+                    "Escribí el número del mod de Skyrim SE o su enlace de Nexus; el número de archivo es opcional "
+                    "y también tiene que ser un número."
+                ),
+                "type": "negative",
+            },
+        )
+        return
+    descargar = getattr(app_context, "descargar_mod_por_id", None) if app_context is not None else None
+    if descargar is None:
+        store.set(
+            STORE_KEY_RITUAL_FEEDBACK,
+            {"text": "Sky-Claw todavía no terminó de arrancar; probá de nuevo en un momento.", "type": "negative"},
+        )
+        return
+    if store.get(STORE_KEY_DESCARGA_POR_ID_EN_CURSO):
+        store.set(
+            STORE_KEY_RITUAL_FEEDBACK,
+            {"text": "Ya hay una descarga esperando aprobación; respondela primero.", "type": "warning"},
+        )
+        return
+    store.set(STORE_KEY_DESCARGA_POR_ID_EN_CURSO, True)
+    tab_token = _ritual_tab_id.set(tab_id)
+    pending_token = _gui_pending_request_id.set(None)
+    try:
+        try:
+            resultado = await descargar(nexus_id, file_id)
+        except Exception as exc:  # noqa: BLE001 — fire-and-forget task must not crash the loop
+            logger.exception("Descarga por id %s/%s falló", nexus_id, file_id)
+            resultado = {"success": False, "message": str(exc) or type(exc).__name__}
+        if not isinstance(resultado, dict):
+            resultado = {"success": False, "message": str(resultado)[:200]}
+        store.set(STORE_KEY_RITUAL_FEEDBACK, _feedback_de_descarga(resultado))
+    finally:
+        pending_request_id = _gui_pending_request_id.get()
+        _gui_pending_request_id.reset(pending_token)
+        _ritual_tab_id.reset(tab_token)
+        store.set(STORE_KEY_DESCARGA_POR_ID_EN_CURSO, False)
+        # Sin identidad exacta no hay cleanup: nunca inferir ownership por unicidad.
+        if pending_request_id is not None:
+            clear_owned_hitl(store, tab_id, request_id=pending_request_id)

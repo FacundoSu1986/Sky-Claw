@@ -762,8 +762,76 @@ async def test_synthesis_service_respeta_rollback_veto_ante_timeout_y_teardown_e
     )
 
 
+@pytest.fixture
+def barrera_reimpuesta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reimpone el HOLD (``False``) sólo en este test: el mecanismo tiene que seguir funcionando levantado."""
+    monkeypatch.setattr(brokered_synthesis, "_CONTENCION_SYNTHESIS_VERIFICADA", False)
+
+
+def test_la_barrera_de_synthesis_esta_levantada() -> None:
+    """Igualdad literal con el valor de producción.
+
+    Volver a ``False`` (reimponer el HOLD) rompe ESTE test a propósito: quien lo haga deja escrito por
+    qué en el ADR 0019 §4 y en el paquete de evidencia del rig que lo motive.
+    """
+    assert brokered_synthesis._CONTENCION_SYNTHESIS_VERIFICADA is True
+
+
+async def test_en_produccion_los_dos_lectores_de_la_barrera_dejan_pasar_al_runner_real(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Sin ``monkeypatch``: el resolver y el servicio leen la barrera, y los dos dejan pasar.
+
+    Regla del hermano: la barrera tiene DOS lectores (``resolve_synthesis_backend_runner`` y el
+    ``hold_activo`` de ``SynthesisPipelineService._ensure_synthesis_runner``). Con el valor de
+    producción, pedir ``brokered`` construye el runner real y un runner virtual inyectado ya no se
+    reemplaza por el guard.
+    """
+    # Arrange
+    rutas = _escenario_mo2(tmp_path)
+    preparador = _PreparadorFalso(rutas["mo2"] / "fase1")
+    svc = _servicio_brokered(rutas, MagicMock(submit=AsyncMock()), preparador)
+    cfg = SynthesisConfig(
+        game_path=rutas["game"],
+        mo2_path=rutas["mo2"],
+        output_path=rutas["output"],
+        synthesis_exe=rutas["exe"],
+        profile="Default",
+        pipeline_settings_path=rutas["settings"],
+        data_folder_path=rutas["data_fisico"],
+        load_order_file_path=rutas["plugins"],
+        block_building_within_mo2=True,
+        require_patcher_receipts=True,
+    )
+    proxy = BrokeredSynthesisRunner(
+        config=cfg,
+        broker=MagicMock(submit=AsyncMock()),
+        instance_id="portable-main",
+        data_root=rutas["mo2"],
+        mods_dir=rutas["mods"],
+    )
+    svc_inyectado = SynthesisPipelineService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        journal=AsyncMock(),
+        path_resolver=_resolver_para_servicio(rutas),
+        event_bus=MagicMock(),
+        synthesis_settings_path=rutas["settings"],
+        synthesis_runner=proxy,
+    )
+
+    # Act
+    runner = svc._ensure_synthesis_runner()
+    inyectado = svc_inyectado._ensure_synthesis_runner()
+
+    # Assert
+    assert isinstance(runner, BrokeredSynthesisRunner)
+    assert inyectado is proxy
+
+
+@pytest.mark.usefixtures("barrera_reimpuesta")
 async def test_e3r3_backend_explicito_y_wiring_security_hold(tmp_path: pathlib.Path) -> None:
-    """P0 #3: E3-R3 exige selector explícito synthesis_backend + WIRING_SECURITY_HOLD activo por defecto."""
+    """P0 #3: E3-R3 exige selector explícito synthesis_backend; con el HOLD reimpuesto, el guard manda."""
     assert brokered_synthesis._CONTENCION_SYNTHESIS_VERIFICADA is False
 
     rutas = _escenario_mo2(tmp_path)
@@ -990,7 +1058,8 @@ def test_barrera_hold_synthesis_esta_aislada_y_enumerada_por_ast() -> None:
     archivos_tests = sorted({archivo for archivo, _tipo in _scan(repo / "tests")})
     assert archivos_tests == ["tests/test_brokered_synthesis.py"]
 
-    # Ancla E3-R3: la barrera debe ser un literal booleano ``False``, nunca derivada de env/config.
+    # Ancla E3-R3: la barrera es UN literal booleano, nunca derivada de env/config. Hoy ``True``:
+    # levantada con la evidencia de contención del rig sobre el binario final (ADR 0019 §4).
     mod_path = repo / "sky_claw" / "local" / "mo2" / "brokered_synthesis.py"
     mod_tree = ast.parse(mod_path.read_text(encoding="utf-8"), filename=str(mod_path))
     asignaciones = [
@@ -999,7 +1068,7 @@ def test_barrera_hold_synthesis_esta_aislada_y_enumerada_por_ast() -> None:
         if isinstance(nodo, ast.Assign) and any(isinstance(t, ast.Name) and t.id == barrera for t in nodo.targets)
     ]
     assert len(asignaciones) == 1
-    assert isinstance(asignaciones[0], ast.Constant) and asignaciones[0].value is False
+    assert isinstance(asignaciones[0], ast.Constant) and asignaciones[0].value is True
 
     # Ancla E3-R3: congelar la cadena de constructores de BrokeredSynthesisRunner y su resolver
     # incluyendo llamadas a nivel de módulo o cuerpo de clase (no solo dentro de funciones).
@@ -1046,8 +1115,9 @@ def test_barrera_hold_synthesis_esta_aislada_y_enumerada_por_ast() -> None:
     ]
 
 
+@pytest.mark.usefixtures("barrera_reimpuesta")
 async def test_hold_bloquea_incluso_runner_virtual_inyectado_directamente(tmp_path: pathlib.Path) -> None:
-    """P1-1(c): inyectar BrokeredSynthesisRunner por parámetro NO saltea WIRING_SECURITY_HOLD."""
+    """P1-1(c): con el HOLD reimpuesto, inyectar BrokeredSynthesisRunner NO saltea WIRING_SECURITY_HOLD."""
     assert brokered_synthesis._CONTENCION_SYNTHESIS_VERIFICADA is False
     rutas = _escenario_mo2(tmp_path)
     broker_mock = MagicMock()

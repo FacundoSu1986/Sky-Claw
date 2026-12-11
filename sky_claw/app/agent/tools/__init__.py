@@ -560,7 +560,11 @@ class AsyncToolRegistry:
         # Nexus
         self._tools["download_mod"] = ToolDescriptor(
             name="download_mod",
-            description="Download a file from Nexus Mods with HITL approval.",
+            description=(
+                "Download a file from Nexus Mods with HITL approval. Returns status 'enqueued': the download runs "
+                "in the background and is NOT finished or installed yet. The real path and whether Nexus validated "
+                "the file appear later in the Downloads screen; tell the operator that, never claim it is done."
+            ),
             params_model=DownloadModParams,
             fn=lambda nexus_id, file_id=None: download_mod(
                 self._downloader,

@@ -24,7 +24,7 @@ from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGa
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 
 if TYPE_CHECKING:
-    from sky_claw.app.scraper.nexus_downloader import NexusDownloader
+    from sky_claw.app.scraper.nexus_downloader import DescargaEntregada, NexusDownloader
 
 from sky_claw.app.core.contracts import DownloadQueue
 
@@ -128,12 +128,15 @@ async def download_mod(
         # HITL detail/reason.
         safe_file_name = sanitize_for_prompt(file_info.file_name or "", max_length=256)
         size_mb = file_info.size_bytes / (1024 * 1024) if file_info.size_bytes else 0
-        detail = (
-            f"File: {safe_file_name}  |  "
-            f"Size: {size_mb:.1f} MB  |  "
-            f"MD5: {file_info.md5 or 'n/a'}  |  "
-            f"URL: {file_info.download_url}"
+        manual = file_info.download_url == "FREE_FALLBACK"
+        # Rig MVP 2026-12-07 (P9): con cuenta gratuita no hay URL; el operador tiene que saber qué bajar y a dónde.
+        origen = (
+            f"Descarga manual (cuenta gratuita): bajá {safe_file_name} desde la página de Nexus "
+            f"a {downloader.staging_dir}"
+            if manual
+            else f"URL: {file_info.download_url}"
         )
+        detail = f"File: {safe_file_name}  |  Size: {size_mb:.1f} MB  |  MD5: {file_info.md5 or 'n/a'}  |  {origen}"
         request_id = new_hitl_request_id("nexus-download")
         decision = await hitl.request_approval(
             request_id=request_id,
@@ -141,7 +144,8 @@ async def download_mod(
                 f"Operator approval required to download mod {nexus_id} / file {file_id} "
                 f"({safe_file_name}, {size_mb:.1f} MB)"
             ),
-            url=file_info.download_url,
+            # Review #1136: con cuenta gratuita no hay URL de descarga; se muestra la página de Nexus, no el centinela.
+            url=downloader.pagina_de_archivo(file_info) if manual else file_info.download_url,
             detail=detail,
             category="download",
         )
@@ -171,24 +175,25 @@ async def download_mod(
         _file_id = file_id
         _gateway = gateway
 
-        async def _do_download() -> None:
+        async def _do_download() -> DescargaEntregada:
             # TASK-013 P1: Defense-in-depth — _gateway must be set; the early
             # return above guarantees this when session=None, but an explicit
             # check guards against future callers that supply a pre-built session
             # while omitting the gateway.
             if _gateway is None:
-                logger.error("_do_download: no gateway available — aborting enqueued download")
-                return
+                # Review #1136: lanzar (no devolver None) para que la cola lo deje en Descargas como «failed».
+                raise RuntimeError("no hay NetworkGateway: se abortó la descarga encolada (Zero-Trust)")
             dl_session = aiohttp.ClientSession(
                 connector=GatewayTCPConnector(_gateway, limit=10),
             )
             async with dl_session:
                 fresh_info = await _downloader.get_file_info(_nexus_id, _file_id, dl_session)
-                await _downloader.download(fresh_info, dl_session)
+                return await _downloader.descargar(fresh_info, dl_session)
 
         sync_engine.enqueue_download(
             _do_download(),
             context=f"nexus_id={nexus_id} file_id={file_id}",
+            al_completar=fila_de_descarga_entregada,
         )
         logger.info(
             "Download enqueued: mod=%d file=%d name=%s",
@@ -200,17 +205,41 @@ async def download_mod(
         if own_session and session and not session.closed:
             await session.close()
 
+    # Rig MVP 2026-12-07 (P14): "enqueued" no es "descargado". La ruta real (y si se validó) la registra
+    # `fila_de_descarga_entregada` en Descargas cuando termina; acá sólo va el destino previsto.
+    en_curso = (
+        f"Descarga manual en curso: bajá {safe_file_name} desde Nexus a {downloader.staging_dir}. "
+        if manual
+        else "Descarga en curso. "
+    ) + "El resultado (ruta y validación) aparece en Descargas; todavía no está instalado."
     return json.dumps(
         {
+            "success": True,
+            "message": "",
             "status": "enqueued",
             "nexus_id": nexus_id,
             "file_id": file_id,
             # PR #141 review: sanitizado tambien en el path "enqueued".
             "file_name": safe_file_name,
             "size_bytes": file_info.size_bytes,
-            "staging_dir": str(downloader.staging_dir),
-        }
+            "destino_previsto": str(downloader.staging_dir / file_info.file_name),
+            "descarga_manual": manual,
+            "estado": en_curso,
+        },
+        ensure_ascii=False,
     )
+
+
+def fila_de_descarga_entregada(resultado: object) -> tuple[str, str] | None:
+    """La fila de ``task_log`` de una descarga terminada: dónde quedó y cómo se validó (rig MVP 2026-12-07, P9)."""
+    # Por forma y no por isinstance: la capa del agente no importa el scraper en runtime (sólo para tipos).
+    ruta = getattr(resultado, "ruta", None)
+    validada = getattr(resultado, "validada", None)
+    if ruta is None or not isinstance(validada, bool):
+        return None
+    if validada:
+        return ("success", f"Descargado y validado ({getattr(resultado, 'validacion', '')}): {ruta}")
+    return ("unvalidated", f"Descargado SIN VALIDAR (Nexus no pudo confirmar el archivo): {ruta}")
 
 
 # ---------------------------------------------------------------------------

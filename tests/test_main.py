@@ -36,6 +36,7 @@ _MODOS_Y_SU_POSICIONAL: dict[str, bool] = {
     "vfs-health": False,
     "vfs-quarantine": False,
     "bodyslide-recovery": False,
+    "load-order-cutover": False,
 }
 
 # ------------------------------------------------------------------
@@ -109,6 +110,7 @@ class TestParseArgs:
             "vfs-health",
             "vfs-quarantine",
             "bodyslide-recovery",
+            "load-order-cutover",
         ],
     )
     def test_rechaza_modo_pasado_como_argumento_posicional_sin_flag_mode(self, modo_posicional: str) -> None:
@@ -672,6 +674,7 @@ _MODOS_Y_SI_SU_FALLO_ABRE_EL_DIALOGO: dict[str, bool] = {
     "vfs-health": False,
     "vfs-quarantine": False,
     "bodyslide-recovery": False,
+    "load-order-cutover": False,
 }
 
 

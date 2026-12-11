@@ -588,6 +588,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
     # #997: la guía de la etapa 9 lista las capas de Data donde buscar el DLL de DynDOLOD DLL NG.
     "sky_claw/local/tools/dyndolod_guia.py": 1,
+    # PR-G grass cache: lee el GrassControl.ini efectivo ganador en orden de prioridad descendente.
+    "sky_claw/local/tools/grass_ini.py": 1,
     # PR-C grass cache: el preflight enumera capas habilitadas para dependencias, conflictos y Seasons.
     "sky_claw/local/tools/grass_preflight.py": 1,
     # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis, solo lectura.
@@ -618,6 +620,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/native_parallax/diagnostico_perfil.py": "delega_a_indexar_ganadores",
     # #997: enumera capas (Data, overwrite, mods habilitados) para buscar un archivo; no resuelve identidad de mods.
     "sky_claw/local/tools/dyndolod_guia.py": "enumera_capas",
+    # PR-G grass cache: enumera capas (overwrite opcional + mods habilitados) para leer el GrassControl.ini ganador.
+    "sky_claw/local/tools/grass_ini.py": "enumera_capas",
     # PR-C grass cache: enumera capas (Data, mods habilitados, overwrite) para preflight y Seasons; no resuelve identidad.
     "sky_claw/local/tools/grass_preflight.py": "enumera_capas",
     "sky_claw/local/tools/output_targets.py": "enumera_capas",

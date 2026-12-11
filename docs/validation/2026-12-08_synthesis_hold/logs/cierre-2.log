@@ -1,0 +1,2 @@
+2026-12-08 19:05:08,546 INFO    hold: INICIO caso=cierre label=2 c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 19:05:12,867 ERROR   hold: ERROR RuntimeError: CUARENTENA: broker VFS en cuarentena (el driver no la libera): reclamación de lock huérfano tras salida no limpia de broker previo

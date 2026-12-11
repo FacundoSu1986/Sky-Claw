@@ -615,6 +615,24 @@ def test_seasons_seccion_o_clave_ausente_en_ini_existente_no_activa_estacion(tmp
     assert res_vacio.estaciones_plan == ()
 
 
+def test_paridad_semantica_seasons_entre_preflight_y_seasons_ini(tmp_path: pathlib.Path) -> None:
+    """Ancla puente PR-C ↔ PR-G: ambos lectores de ``po3_SeasonsOfSkyrim.ini`` acuerdan exactamente."""
+    from sky_claw.local.tools.grass_preflight import _estaciones_desde_ini_seasons
+    from sky_claw.local.tools.seasons_ini import parsear_seasons_ini
+
+    casos = (
+        "[Settings]\nSeason Type = 5\n",
+        "[Winter]\nGrass = true\n[Spring]\n# clave ausente\n",
+        "[Winter]\nGrass = True\n[Summer]\nGrass = true\n[Autumn]\nGrass = false\n",
+        "[Winter]\nGrass = true\n[Spring]\nGrass = true\n[Summer]\nGrass = true\n[Autumn]\nGrass = true\n",
+        "[Winter]\nGrass = false\n[Spring]\nGrass = false\n[Summer]\nGrass = false\n[Autumn]\nGrass = false\n",
+    )
+    ini_path = tmp_path / "po3_SeasonsOfSkyrim.ini"
+    for texto in casos:
+        ini_path.write_text(texto, encoding="utf-8")
+        assert _estaciones_desde_ini_seasons(ini_path) == parsear_seasons_ini(texto).estaciones_con_pasto_activo()
+
+
 def test_seasons_ini_residual_en_overwrite_sin_dll_no_activa_plan_estacional(tmp_path: pathlib.Path) -> None:
     """F0-E7: al deshabilitar Seasons queda po3_SeasonsOfSkyrim.ini en overwrite sin la DLL; no debe activar Seasons."""
     ctx = _crear_entorno_valido(tmp_path)

@@ -30,18 +30,17 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import contextlib
 import logging
 import os
 import pathlib
 import shutil
-import stat
+import uuid
 from typing import TYPE_CHECKING
 
 from sky_claw.app.security.links import (
     link_kind_and_identity_or_raise_with_retry,
     link_kind_or_raise_with_retry,
-    reject_unclassified_reparse_point,
-    same_file_identity,
 )
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.local.mo2.ini_editor import IniEditor
@@ -50,6 +49,19 @@ from sky_claw.local.mo2.profile_sandbox import (
     SandboxSymlinkError,
 )
 from sky_claw.local.mo2.vfs import MO2Controller, _rmtree_force
+from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+from sky_claw.local.tools.grass_ini import (
+    GRASSCONTROL_REL,
+    GrassControlConfig,
+    GrassIniError,
+    SombraEnOverwriteError,
+    _read_file_bytes_link_safe,
+    construir_valores_grasscontrol,
+    escribir_archivo_atomico,
+    escribir_grasscontrol_ini,
+    leer_grasscontrol_efectivo,
+    verificar_sin_sombra_en_overwrite,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -58,38 +70,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Referencias originales a los hooks del gate de sombra para conservar los seams
+#: de monkeypatch de ``tests/test_grass_profile.py`` sin duplicar lógica.
+_ORIGINAL_READ_BYTES = _read_file_bytes_link_safe
+_ORIGINAL_INSPECT_LINK = link_kind_and_identity_or_raise_with_retry
+
 #: Perfil MO2 dedicado para el ritual (visible/lanzable, en ``profiles/``).
 _DEFAULT_CLONE_PROFILE = "SkyClaw-GrassCache"
 #: Mod de configuración creado en ``mods/``.
 _DEFAULT_CONFIG_MOD = "SkyClaw - Grass Precache Config"
 
 #: Ruta del ``GrassControl.ini`` de NGIO-NG dentro del árbol de un mod MO2.
-#: El plugin lee exactamente ``Data/SKSE/Plugins/GrassControl.ini`` (verificado
-#: en el source oficial: ``include/GrassControl/Config.h``,
-#: ``iniPath = "Data/SKSE/Plugins/GrassControl.ini"``). El ``GrassControl.toml``
-#: del repo es material de referencia; el runtime lee el ``.ini``.
-_GRASSCONTROL_REL = pathlib.PurePosixPath("SKSE/Plugins/GrassControl.ini")
-#: Sección que NGIO-NG exige para las claves de grass. El plugin parsea con
-#: ``CSimpleIniA`` y lee ``ReadBoolSetting(ini, "GrassConfig", <clave>, ...)``
-#: (``src/Config.cpp``): sin este header las claves caen en la sección vacía y
-#: el plugin las IGNORA (usaría sus defaults → escanearía TODOS los worldspaces).
-_GRASSCONTROL_SECTION = "GrassConfig"
+_GRASSCONTROL_REL = GRASSCONTROL_REL
 #: Ruta del ``SSEDisplayTweaks.ini`` dentro del árbol de un mod MO2.
 _SSEDISPLAYTWEAKS_REL = pathlib.PurePosixPath("SKSE/Plugins/SSEDisplayTweaks.ini")
-
-#: Claves de ``[GrassConfig]`` (ver ``_GRASSCONTROL_SECTION``) para la fase de
-#: GENERACIÓN. El README de NGIO-NG documenta arrancar el precache con
-#: ``Use-grass-cache = true`` **y** ``Only-load-from-cache = true`` (este último
-#: es también el estado de uso normal posterior: cargar solo del cache generado).
-_DEFAULT_GRASSCONTROL: dict[str, str] = {
-    "Use-grass-cache": "True",
-    "Only-load-from-cache": "True",
-}
-
-#: Clave de ``[GrassConfig]`` que limita el precache a una lista de worldspaces
-#: (los que la Fase A detectó con pasto). Con guiones y semicolon-delimited entre
-#: comillas (``"WorldA;WorldB"``) — la sintaxis exacta que parsea NGIO-NG.
-_WORLDSPACES_KEY = "Only-pregenerate-world-spaces"
 
 #: ``SSEDisplayTweaks.ini`` (con secciones): ventana marginal para acelerar los
 #: micro-lanzamientos entre CTDs y bajar la presión de VRAM durante el precache.
@@ -106,135 +100,6 @@ _DEFAULT_SSEDISPLAYTWEAKS: dict[str, dict[str, str]] = {
 
 class GrassProfileError(Exception):
     """Error de la gestión del perfil/mod de grass (precondición o colisión)."""
-
-
-def _reject_link_or_reparse(
-    path: pathlib.Path,
-    link_kind: str | None,
-    info: os.stat_result,
-) -> None:
-    """Rechaza enlaces conocidos y cualquier reparse tag no clasificado."""
-    if link_kind is not None:
-        raise OSError(f"el componente '{path}' es un {link_kind}")
-    reject_unclassified_reparse_point(path, info)
-
-
-def _inspect_real_directory_chain(root: pathlib.Path) -> list[tuple[pathlib.Path, os.stat_result]]:
-    """Captura cada directorio de *root* con lstat, sin cruzar enlaces/reparse points."""
-    if not root.is_absolute() or ".." in root.parts:
-        raise OSError(f"la raíz '{root}' no es una ruta absoluta segura")
-
-    current = pathlib.Path(root.anchor)
-    captured: list[tuple[pathlib.Path, os.stat_result]] = []
-    for component in ("", *root.parts[1:]):
-        if component:
-            current = current / component
-        link_kind, info = link_kind_and_identity_or_raise_with_retry(current)
-        if info is None:
-            raise FileNotFoundError(f"el directorio '{current}' no existe")
-        _reject_link_or_reparse(current, link_kind, info)
-        if not stat.S_ISDIR(info.st_mode):
-            raise OSError(f"el componente '{current}' no es un directorio")
-        captured.append((current, info))
-    return captured
-
-
-def _revalidate_real_directories(captured: list[tuple[pathlib.Path, os.stat_result]]) -> None:
-    """Confirma que los directorios capturados siguen siendo los mismos y reales."""
-    for path, before in reversed(captured):
-        link_kind, after = link_kind_and_identity_or_raise_with_retry(path)
-        if after is None:
-            raise OSError(f"el directorio '{path}' desapareció durante la inspección")
-        _reject_link_or_reparse(path, link_kind, after)
-        if not stat.S_ISDIR(after.st_mode) or not same_file_identity(before, after):
-            raise OSError(f"la identidad del directorio '{path}' cambió durante la inspección")
-
-
-def _read_file_bytes_link_safe(path: pathlib.Path, expected: os.stat_result) -> bytes:
-    """Lee un archivo regular y confirma la identidad del handle frente a lstat."""
-    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(path, flags)
-    try:
-        opened = os.fstat(descriptor)
-        if not stat.S_ISREG(opened.st_mode) or not same_file_identity(expected, opened):
-            raise OSError(f"el archivo '{path}' cambió entre lstat y open")
-
-        content = bytearray()
-        while chunk := os.read(descriptor, 64 * 1024):
-            content.extend(chunk)
-
-        after_read = os.fstat(descriptor)
-        if (
-            not same_file_identity(opened, after_read)
-            or opened.st_size != after_read.st_size
-            or opened.st_mtime_ns != after_read.st_mtime_ns
-            or opened.st_ctime_ns != after_read.st_ctime_ns
-        ):
-            # El metadata sólo detecta una mutación concurrente durante la
-            # lectura; la identidad de contenido siempre se decide por bytes.
-            raise OSError(f"el contenido del archivo '{path}' cambió durante la lectura")
-        return bytes(content)
-    finally:
-        os.close(descriptor)
-
-
-def _read_regular_file_beneath(
-    root: pathlib.Path,
-    relative_path: pathlib.PurePosixPath,
-    *,
-    allow_missing: bool,
-    expected_size: int | None = None,
-) -> bytes | None:
-    """Lee un archivo bajo *root* tras inspeccionar y revalidar toda la cadena física.
-
-    ``None`` significa exclusivamente que falta algún componente del path. Errores
-    de permisos, I/O, enlaces, reparse points y tipos inesperados se propagan. Si
-    se pasa ``expected_size``, un tamaño distinto se rechaza antes de leer; un
-    tamaño igual nunca sustituye la comparación byte-exact del caller.
-    """
-    if relative_path.is_absolute() or not relative_path.parts or ".." in relative_path.parts:
-        raise OSError(f"ruta relativa insegura: {relative_path}")
-
-    captured_dirs = _inspect_real_directory_chain(root)
-    current = root
-    for index, component in enumerate(relative_path.parts):
-        path = current / component
-        link_kind, info = link_kind_and_identity_or_raise_with_retry(path)
-        if info is None:
-            if not allow_missing:
-                raise FileNotFoundError(f"falta el archivo generado '{path}'")
-            _revalidate_real_directories(captured_dirs)
-            # Re-chequea ausencia: un error transitorio de I/O no se convierte en
-            # "no existe", y la segunda lectura detecta creación durante el gate.
-            _link_kind, appeared = link_kind_and_identity_or_raise_with_retry(path)
-            if appeared is not None:
-                raise OSError(f"el path '{path}' apareció durante la inspección")
-            _revalidate_real_directories(captured_dirs)
-            return None
-
-        _reject_link_or_reparse(path, link_kind, info)
-        is_file = index == len(relative_path.parts) - 1
-        if is_file:
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError(f"el archivo esperado '{path}' no es un archivo regular")
-            if expected_size is not None and info.st_size != expected_size:
-                raise OSError(f"tamaño distinto al generado: overwrite={info.st_size}, configuración={expected_size}")
-            content = _read_file_bytes_link_safe(path, info)
-            final_kind, final_info = link_kind_and_identity_or_raise_with_retry(path)
-            if final_info is None:
-                raise OSError(f"el archivo '{path}' desapareció durante la lectura")
-            _reject_link_or_reparse(path, final_kind, final_info)
-            if not stat.S_ISREG(final_info.st_mode) or not same_file_identity(info, final_info):
-                raise OSError(f"la identidad del archivo '{path}' cambió durante la lectura")
-            _revalidate_real_directories(captured_dirs)
-            return content
-
-        if not stat.S_ISDIR(info.st_mode):
-            raise OSError(f"el componente intermedio '{path}' no es un directorio")
-        captured_dirs.append((path, info))
-        current = path
-
-    raise OSError(f"la ruta relativa '{relative_path}' no identifica un archivo")
 
 
 class GrassProfileManager:
@@ -424,35 +289,34 @@ class GrassProfileManager:
         worldspaces: Sequence[str],
         *,
         params: Mapping[str, str] | None = None,
+        existing_grasscontrol: GrassControlConfig | None = None,
     ) -> pathlib.Path:
-        """Crea el mod de config y lo habilita con máxima prioridad entre mods regulares.
+        """Crea el mod de config en staging limpio (sin ``.bak``) y lo habilita en el clon.
 
-        Escribe ``SKSE/Plugins/GrassControl.ini`` (flags de generación +
-        ``Only-pregenerate-world-spaces`` con los worldspaces de Fase A entre
-        comillas dobles, separados por ``;``), ``SKSE/Plugins/SSEDisplayTweaks.ini``
-        (resolución marginal) y ``meta.ini``. Antes de tocar ``modlist.txt``, verifica
-        que ``overwrite`` no contenga versiones diferentes de ninguno de los dos
-        archivos: en MO2, ``overwrite`` está por encima de todos los mods regulares.
-        Ausencia o igualdad byte-exacta se acepta; conflictos, paths ilegibles o
-        enlaces/reparse points bloquean fail-closed. Solo entonces inserta el mod
-        como primera entrada física (máxima prioridad ENTRE mods regulares).
-
-        Si el gate falla, el directorio generado puede quedar como staging local,
-        pero el modlist del clon no se modifica.
+        Escribe ``SKSE/Plugins/GrassControl.ini`` (catálogo completo NGIO-NG 2.3.1 +
+        ``Only-pregenerate-world-spaces`` con los worldspaces de Fase A entre comillas
+        dobles, separados por ``;``), ``SKSE/Plugins/SSEDisplayTweaks.ini`` (resolución
+        marginal) y ``meta.ini`` dentro de un directorio de staging temporal. Antes de
+        promover el staging y de tocar ``modlist.txt``, valida vía el gate de sombra
+        compartido (:func:`verificar_sin_sombra_en_overwrite`) que ``overwrite`` no
+        contenga bytes diferentes ni enlaces/reparse points. Solo entonces promueve el
+        staging al destino y habilita el mod con máxima prioridad entre mods regulares.
 
         Args:
             worldspaces: EditorIDs de los worldspaces con pasto (Fase A).
-            params: Overrides/extras planos de ``GrassControl.ini`` (pisan los
-                defaults, agregan claves nuevas).
+            params: Overrides/extras de ``GrassControl.ini`` (pisan defaults y valores
+                conservados, y agregan claves nuevas).
+            existing_grasscontrol: Configuración efectiva previa para conservar
+                ``Extend-grass-distance``, ``DynDOLOD-Grass-Mode``,
+                ``Smooth-grass-placement`` y ``Skip-pregenerate-world-spaces``.
 
         Returns:
             Ruta del directorio del mod creado.
 
         Raises:
-            GrassProfileError: Si el clon todavía no existe, overwrite contiene
-                bytes distintos o no se puede inspeccionar con seguridad. Ante un
-                fallo del gate, la carpeta del mod puede quedar staged localmente,
-                pero nunca se agrega ni reordena en ``modlist.txt``.
+            GrassProfileError: Si el clon todavía no existe, ``overwrite`` contiene
+                bytes distintos o no se puede inspeccionar con seguridad, o el destino
+                es un enlace/junction.
         """
         clon = self._data_root / "profiles" / self._clone_profile
         if not clon.is_dir():
@@ -460,14 +324,61 @@ class GrassProfileManager:
                 f"El perfil clon '{self._clone_profile}' no existe: llamá create_clone_profile() primero."
             )
         # Fail-closed si el destino ya existe como symlink/junction: validate()
-        # resuelve el enlace y _rmtree_force borraría su TARGET (otro mod o
-        # perfil del árbol MO2), no el enlace. Se chequea el path CRUDO — el
-        # resuelto nunca reporta is_symlink (review Codex #284). ``link_kind`` y
-        # no ``is_symlink()``: éste es ciego a los junctions de Windows
-        # (``os.path.islink()`` da False para un ``IO_REPARSE_TAG_MOUNT_POINT``),
-        # el mismo agujero que ``profile_sandbox`` y ``_dir_rollback`` tenían
-        # antes de consolidar en ``links.py`` — quedaba sin el fix acá.
+        # resuelve el enlace y borraría/reemplazaría el TARGET ajeno.
         raw_mod_dir = self.config_mod_path
+        await self._assert_not_link(raw_mod_dir)
+        mod_dir = self._validator.validate(raw_mod_dir, strict_symlink=False)
+
+        efectivo = existing_grasscontrol
+        if efectivo is None:
+            modlist_clon = clon / "modlist.txt"
+            if modlist_clon.is_file():
+                try:
+                    efectivo = await asyncio.to_thread(
+                        leer_grasscontrol_efectivo,
+                        modlist_clon,
+                        self._mods_dir,
+                        excluir_mods=(self._config_mod_name,),
+                    )
+                except (GrassIniError, OSError, VfsAttestationError) as exc:
+                    raise GrassProfileError(
+                        f"No se pudo leer el GrassControl.ini efectivo del perfil clon '{self._clone_profile}': {exc}"
+                    ) from exc
+
+        grass_values = construir_valores_grasscontrol(
+            existente=efectivo,
+            worldspaces=worldspaces,
+            use_grass_cache=True,
+            only_load_from_cache=True,
+            overrides=params,
+        )
+
+        staging_dir = mod_dir.parent / f".{mod_dir.name}.{uuid.uuid4().hex}.staging"
+        try:
+            await asyncio.to_thread(self._build_staging_sync, staging_dir, grass_values)
+            # ``overwrite`` está por encima de los mods regulares. Validar ambos
+            # outputs desde el staging antes de promover el mod y antes de tocar
+            # ``modlist.txt``.
+            await asyncio.to_thread(self._verify_overwrite_compatibility, staging_dir)
+            await self._assert_not_link(raw_mod_dir)
+            await asyncio.to_thread(self._promote_staging_sync, staging_dir, mod_dir)
+            # Re-verificar el gate de sombra sobre el mod ya promovido antes de habilitarlo
+            # en ``modlist.txt`` (cierra la ventana TOCTOU si otro proceso mutó ``overwrite``).
+            await asyncio.to_thread(self._verify_overwrite_compatibility, mod_dir)
+        finally:
+            if staging_dir.exists():
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(_rmtree_force, staging_dir)
+
+        await self._controller.add_mod_to_modlist(
+            self._config_mod_name,
+            profile=self._clone_profile,
+            highest_priority=True,
+        )
+        logger.info("Mod de config '%s' creado en %s y habilitado en el clon", self._config_mod_name, mod_dir)
+        return mod_dir
+
+    async def _assert_not_link(self, raw_mod_dir: pathlib.Path) -> None:
         try:
             tipo_de_enlace = await asyncio.to_thread(link_kind_or_raise_with_retry, raw_mod_dir)
         except OSError as exc:
@@ -477,36 +388,30 @@ class GrassProfileManager:
                 f"El mod de config '{self._config_mod_name}' ya existe como enlace "
                 f"({tipo_de_enlace}, {raw_mod_dir}): fail-closed para no borrar el árbol al que apunta."
             )
-        mod_dir = self._validator.validate(raw_mod_dir, strict_symlink=False)
 
-        grass_values = {**_DEFAULT_GRASSCONTROL, _WORLDSPACES_KEY: _format_worldspaces(worldspaces)}
-        if params:
-            grass_values.update(params)
+    def _build_staging_sync(self, staging_dir: pathlib.Path, grass_values: Mapping[str, str]) -> None:
+        """Arma el mod de config en un directorio de staging limpio, sin ``.bak``."""
+        (staging_dir / "SKSE" / "Plugins").mkdir(parents=True)
+        self._write_meta_ini(staging_dir)
+        escribir_grasscontrol_ini(staging_dir / _GRASSCONTROL_REL, grass_values)
+        self._write_ssedisplaytweaks_sync(staging_dir)
 
-        await asyncio.to_thread(self._scaffold_mod_sync, mod_dir)
-        await self._write_grasscontrol(mod_dir, grass_values)
-        await self._write_ssedisplaytweaks(mod_dir)
-        # ``overwrite`` está por encima de los mods regulares. Validar ambos
-        # outputs antes del writer: un conflicto nunca debe dejar el config mod
-        # agregado o reordenado en ``modlist.txt``.
-        await asyncio.to_thread(self._verify_overwrite_compatibility, mod_dir)
-        # Registrar y habilitar el mod de configuración con máxima prioridad
-        # ENTRE mods regulares. No es una garantía absoluta del overlay: el gate
-        # previo demuestra que ``overwrite`` está ausente o entrega bytes iguales.
-        await self._controller.add_mod_to_modlist(
-            self._config_mod_name,
-            profile=self._clone_profile,
-            highest_priority=True,
-        )
-        logger.info("Mod de config '%s' creado en %s y habilitado en el clon", self._config_mod_name, mod_dir)
-        return mod_dir
-
-    def _scaffold_mod_sync(self, mod_dir: pathlib.Path) -> None:
-        """Directorio del mod limpio + ``meta.ini`` (idempotente: recrea si existía)."""
+    def _promote_staging_sync(self, staging_dir: pathlib.Path, mod_dir: pathlib.Path) -> None:
+        """Promueve *staging_dir* a *mod_dir* en el mismo volumen (idempotente y seguro en Windows)."""
+        respaldo_previo: pathlib.Path | None = None
         if mod_dir.exists():
-            _rmtree_force(mod_dir)
-        (mod_dir / "SKSE" / "Plugins").mkdir(parents=True)
-        self._write_meta_ini(mod_dir)
+            respaldo_previo = mod_dir.parent / f".{mod_dir.name}.{uuid.uuid4().hex}.old"
+            os.rename(mod_dir, respaldo_previo)
+        try:
+            os.rename(staging_dir, mod_dir)
+        except OSError:
+            if respaldo_previo is not None and respaldo_previo.exists() and not mod_dir.exists():
+                with contextlib.suppress(OSError):
+                    os.rename(respaldo_previo, mod_dir)
+            raise
+        if respaldo_previo is not None and respaldo_previo.exists():
+            with contextlib.suppress(OSError):
+                _rmtree_force(respaldo_previo)
 
     def _write_meta_ini(self, mod_dir: pathlib.Path) -> None:
         config = configparser.ConfigParser()
@@ -519,55 +424,33 @@ class GrassProfileManager:
         with (mod_dir / "meta.ini").open("w", encoding="utf-8") as fh:
             config.write(fh)
 
-    async def _write_grasscontrol(self, mod_dir: pathlib.Path, values: Mapping[str, str]) -> None:
-        path = mod_dir / _GRASSCONTROL_REL
-        # NGIO-NG lee las claves bajo [GrassConfig] (CSimpleIniA, src/Config.cpp):
-        # deben escribirse EN esa sección, no planas, o el plugin las ignora.
-        for key, value in values.items():
-            await self._ini.set(path, key, value, section=_GRASSCONTROL_SECTION)
-
-    async def _write_ssedisplaytweaks(self, mod_dir: pathlib.Path) -> None:
-        path = mod_dir / _SSEDISPLAYTWEAKS_REL
+    def _write_ssedisplaytweaks_sync(self, mod_dir: pathlib.Path) -> None:
+        lineas: list[str] = []
         for section, entries in _DEFAULT_SSEDISPLAYTWEAKS.items():
+            lineas.append(f"[{section}]")
             for key, value in entries.items():
-                await self._ini.set(path, key, value, section=section)
+                lineas.append(f"{key}={value}")
+        datos = ("\r\n".join(lineas) + "\r\n").encode("utf-8")
+        escribir_archivo_atomico(mod_dir / _SSEDISPLAYTWEAKS_REL, datos)
 
     def _verify_overwrite_compatibility(self, mod_dir: pathlib.Path) -> None:
-        """Exige que overwrite esté ausente o byte-idéntico para cada output generado."""
-        for relative_path in (_GRASSCONTROL_REL, _SSEDISPLAYTWEAKS_REL):
-            relative_name = relative_path.as_posix()
-            generated_path = mod_dir.joinpath(*relative_path.parts)
-            try:
-                generated_bytes = _read_regular_file_beneath(mod_dir, relative_path, allow_missing=False)
-            except (OSError, ValueError) as exc:
-                raise GrassProfileError(
-                    f"No se pudo inspeccionar el archivo generado {relative_name} en {generated_path}: {exc}"
-                ) from exc
-            if generated_bytes is None:
-                raise GrassProfileError(
-                    f"No se pudo inspeccionar el archivo generado {relative_name} en {generated_path}: falta el archivo."
-                )
-
-            overwrite_relative = pathlib.PurePosixPath("overwrite").joinpath(relative_path)
-            overwrite_path = self._data_root.joinpath(*overwrite_relative.parts)
-            try:
-                overwrite_bytes = _read_regular_file_beneath(
-                    self._data_root,
-                    overwrite_relative,
-                    allow_missing=True,
-                    expected_size=len(generated_bytes),
-                )
-            except (OSError, ValueError) as exc:
-                raise GrassProfileError(
-                    f"No se pudo demostrar que el archivo generado {relative_name} será efectivo: "
-                    f"no se pudo inspeccionar overwrite en {overwrite_path}: {exc}"
-                ) from exc
-
-            if overwrite_bytes is not None and overwrite_bytes != generated_bytes:
-                raise GrassProfileError(
-                    f"El archivo generado {relative_name} no será efectivo: "
-                    f"overwrite contiene bytes diferentes en {overwrite_path}."
-                )
+        """Delega en el gate de sombra compartido (invariante I-3)."""
+        read_hook = None if _read_file_bytes_link_safe is _ORIGINAL_READ_BYTES else _read_file_bytes_link_safe
+        inspect_hook = (
+            None
+            if link_kind_and_identity_or_raise_with_retry is _ORIGINAL_INSPECT_LINK
+            else link_kind_and_identity_or_raise_with_retry
+        )
+        try:
+            verificar_sin_sombra_en_overwrite(
+                self._data_root,
+                mod_dir,
+                (_GRASSCONTROL_REL, _SSEDISPLAYTWEAKS_REL),
+                _read_file_bytes=read_hook,
+                _inspect_link=inspect_hook,
+            )
+        except SombraEnOverwriteError as exc:
+            raise GrassProfileError(str(exc)) from exc
 
     # ------------------------------------------------------------------
     # disable_conflicting_mods
@@ -647,15 +530,6 @@ class GrassProfileManager:
                 self._config_mod_name,
             )
         return fallidos
-
-
-def _format_worldspaces(worldspaces: Sequence[str]) -> str:
-    """``Only-pregenerate-world-spaces`` de NGIO-NG: nombres entre comillas, separados por ``;``.
-
-    El separador es semicolon (no espacio): así lo define y ejemplifica el
-    ``GrassControl.toml`` oficial de NGIO-NG (``"WorldA;WorldB;WorldC"``).
-    """
-    return '"' + ";".join(worldspaces) + '"'
 
 
 def _reject_symlinks(root: pathlib.Path) -> None:

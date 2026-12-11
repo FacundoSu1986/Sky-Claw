@@ -1,0 +1,5 @@
+2026-12-08 18:37:38,110 INFO    hold: INICIO caso=e2 label=cli c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 18:37:41,091 INFO    hold: esperando bridge (ABRIR_MO2_AHORA)
+2026-12-08 18:37:41,254 INFO    hold: bridge conectado
+2026-12-08 18:37:42,198 INFO    hold: CORRIDA e2-cli nonce=75994b8f0790
+2026-12-08 18:38:26,389 INFO    hold: EVIDENCIA e2-cli estado=cancelado

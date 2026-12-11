@@ -24,7 +24,7 @@ ancla `tests/test_cli_help_defaults.py`.
 
 | Opción | Valores o default | Uso |
 |---|---|---|
-| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery` | Selecciona el modo |
+| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover` | Selecciona el modo |
 | `--provider` | `anthropic`, `deepseek`, `openai`, `ollama`; default: config o `deepseek` | Proveedor LLM |
 | `--mo2-root` | config o `C:\MO2Portable` | Instancia portable |
 | `--skyrim-path` | config o vacío | Instalación; obligatoria para `vfs-health` |
@@ -36,6 +36,8 @@ ancla `tests/test_cli_help_defaults.py`.
 | `--bodyslide-recovery-action` | `status` (default), `release-quarantine` o `confirm-terminal` | Solo `bodyslide-recovery`: ver el estado, liberar la cuarentena del recurso o confirmar que una corrida lanzada terminó |
 | `--bodyslide-evidence` | vacío | Solo `bodyslide-recovery release-quarantine` y `confirm-terminal`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
 | `--bodyslide-exe` | config (`bodyslide_exe`) o vacío | Solo `bodyslide-recovery`: el ejecutable de la instalación de BodySlide |
+| `--cutover-action` | `status` (default) o `provision` | Solo `load-order-cutover`: informar o habilitar el orden de carga de este usuario |
+| `--cutover-evidence` | vacío | Solo `load-order-cutover provision`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
 | `--db-path` | `mod_registry.db` | Registry principal |
 | `--loot-exe` | config o `loot.exe` | LOOT CLI |
 | `--webhook-host` | `127.0.0.1` | Parámetro conservado para modo Telegram |
@@ -60,6 +62,14 @@ requiere reiniciar Sky-Claw con otro `--profile` (o con otro `MO2_PROFILE`). Un
 nombre con separadores de ruta o metacaracteres aborta el arranque antes de tocar el
 filesystem.
 
+## GUI sin navegador (rigs y agentes)
+
+Con `SKY_CLAW_GUI_NO_BROWSER=1` (sólo `1`, ignorando espacios alrededor), `--mode gui` no abre el navegador **ni** arma el watchdog
+de cierre: el operador abre `http://localhost:8080` a mano y el proceso lo cierra quien lo lanzó. Van juntos a
+propósito: sin navegador propio, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque
+sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8). Sin la variable, el `.exe` sigue cerrándose al
+cerrar la pestaña (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`, `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
+
 ## Precondiciones especiales
 
 `install-vfs-bridge` falla fuera de Windows. En producción exige un ejecutable
@@ -74,6 +84,19 @@ instancias en cuarentena que encuentre bajo `vfs_bridge`. `release` exige `--vfs
 broker vivo dueño del lock (hay que cerrar Sky-Claw antes) y limpia las tres formas persistidas de la
 cuarentena —marcador, lock envenenado y lock huérfano—, porque borrar solo el marcador haría que el próximo
 arranque reclame el lock huérfano y vuelva a aislar la instancia. Un rechazo (sin evidencia, dueño vivo o error de disco) no es un fallo del proceso: sale con código `1` y el motivo en el log, sin traceback, y la instancia sigue aislada. Ancla: `tests/test_vfs_quarantine.py`.
+
+`load-order-cutover` tampoco arranca el daemon. Habilita la autoridad durable del orden de carga
+(`locks.db` y la marca `cutover-v1` bajo el estado de runtime del usuario), sin la cual «Ordenar Mods» se niega
+con `cutover_requerido`. Es la misma primitiva que el botón «Habilitar orden de carga» de la GUI
+(`provisionar_cutover`):
+
+- `status` informa `no_provisionado`, `provisionado` o `indeterminado` (con el motivo), sin escribir nada.
+- `provision` exige `--cutover-evidence` y sólo habilita un usuario nuevo: sin rastros de una autoridad previa ni
+  fences de Grass. Antes, cerrá cualquier otra versión de Sky-Claw. Sobre una autoridad ya habilitada no toca nada.
+
+Un estado parcial o raro (`indeterminado`) no se habilita. Tanto `status` como `provision` salen con código `1`,
+el motivo en el log y la remisión al runbook `docs/design/specs/load-order-cutover-laboratorio.md`. Un error de disco o de SQLite a mitad
+de `provision` también sale con código `1` y el motivo, sin traceback; `status` dice si quedó algo a medias. Ancla: `tests/test_load_order_cutover.py`.
 
 `bodyslide-recovery` tampoco arranca el daemon: arrancarlo tomaría el recurso `bodyslide-meshes` que el operador
 está liberando. Cerrá Sky-Claw antes. Tres acciones:

@@ -14,6 +14,28 @@ La autoridad vive en `SystemPaths.runtime_state_dir()/load_order/locks.db`, inde
 4. La confirmación de cierre pertenece al llamador que puede probar terminalidad y cleanup. Se elimina la reserva por su token y sólo si el lease correspondiente sigue vigente en la transacción de cierre. El rollback del contexto corre antes de liberar la reserva. No se mantiene una transacción de escritura SQLite durante procesos externos o filesystem en vuelo.
 5. Orden en Grass: `grass-cache` → reserva `load-order` → lease `load-order`. Los demás participantes sólo toman reserva → lease. La adquisición fallida o la cancelación no pueden borrar una reserva ajena. Si se pierde una prueba de propiedad, se conserva el bloqueo para recuperación fuera de una ejecución activa.
 
+## Habilitación en un usuario nuevo
+
+Un usuario sin `locks.db` ni `cutover-v1` no puede ordenar: el gate rechaza la admisión con
+`CutoverNoProvisionadoError` (subclase de `LockAcquisitionError`), y LOOT lo devuelve como `precondition_failed`
+con `cutover_requerido: true` y la salida escrita, no como contención (rig MVP 2026-12-07, P11).
+
+`provisionar_cutover(evidencia)` (`sky_claw/app/db/load_order_coordination.py`) es la única pieza del producto que
+crea la autoridad. Sigue los pasos 5 y 6 del runbook de laboratorio: `initialize()` del gestor de locks, el DDL de
+reservas por el lifecycle, `quick_check`, `journal_mode=wal` y tablas vacías, y recién entonces la marca con
+`O_CREAT|O_EXCL`, fsync y verificación de bytes. Dos superficies la llaman, y ninguna escribe la marca por fuera:
+
+- GUI: el panel de resultado de LOOT muestra «Habilitar orden de carga». El modal pide cerrar cualquier otra versión
+  de Sky-Claw y exige la evidencia.
+- CLI: `--mode load-order-cutover --cutover-action provision --cutover-evidence "…"`.
+
+`estado_cutover()` decide qué se puede habilitar. Sólo el usuario nuevo de verdad (`NO_PROVISIONADO`: el dominio
+vacío y sin fences de Grass). Cualquier rastro previo, enlace o archivo suelto es `INDETERMINADO`: no se escribe
+nada y se remite al runbook. Si dos habilitaciones compiten, la marca no se reemplaza y la segunda adopta la de la
+primera tras pasar el gate. Un fallo entre la DB y la marca deja un estado `INDETERMINADO` que se inspecciona a
+mano. Anclas en `tests/test_load_order_cutover.py`: los estados parciales, la carrera, el resultado de LOOT, el
+único módulo que nombra la marca y los dos únicos llamadores de la primitiva.
+
 ## Censo de superficies
 
 - LOOT GUI y agente convergen en `LootSortingService.sort_load_order`. El fallback directo de agente carece de autoridad y debe quedar cerrado. Los runners directo y broker se ejecutan por el mismo servicio. El worker recibe la ejecución del broker como descendiente de esa admisión. Un timeout sin reap se propaga como terminalidad desconocida y veta el rollback y el cierre.
@@ -26,7 +48,7 @@ La autoridad vive en `SystemPaths.runtime_state_dir()/load_order/locks.db`, inde
 
 Implementar la autoridad en `sky_claw/app/db/load_order_coordination.py`, cablear sólo los puntos reales de admisión/cierre y sus composition roots, y adaptar tests directamente relacionados. Los fixtures viven en temporales. Conservar un censo de los callers productivos antes de recomendar cierre. Probar con procesos independientes y SQLite real la exclusión por cwd, el reinicio tras expiración, la retirada con un contender concurrente, el rechazo de token ajeno, la cancelación y la salida positiva.
 
-La habilitación real requiere autorización específica de cutover. Las pruebas crean su propia habilitación en temporales. El diseño no borra, mueve ni combina datos legacy. Ante reserva pendiente o estado corrupto, se conserva la exclusión y se escala.
+La habilitación real requiere la confirmación explícita del operador, con evidencia, por una de las dos superficies de arriba. Las pruebas crean su propia habilitación en temporales. El diseño no borra, mueve ni combina datos legacy. Ante reserva pendiente o estado corrupto, se conserva la exclusión y se escala.
 
 
 ## Retirada del protocolo y estado indeterminado
