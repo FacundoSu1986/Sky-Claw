@@ -122,6 +122,36 @@ def test_el_broker_expone_el_lock_de_instancia_como_trabajo_en_curso() -> None:
     assert "self._instance_lock.locked()" in fuente
 
 
+def test_un_segundo_clic_mientras_cierra_no_habla_de_un_ritual() -> None:
+    store = ReactiveStore()
+    llamadas: list[str] = []
+    assert pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar")) is True
+    assert pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar")) is False
+    assert llamadas == ["apagar"]
+    assert "ya se está cerrando" in store.get(STORE_KEY_RITUAL_FEEDBACK)["text"]
+
+
+def test_todo_job_y_sesion_del_broker_toman_el_lock_de_instancia() -> None:
+    """Lo que ve ``trabajo_en_curso`` vale para cualquier superficie: las dos entradas del broker toman el lock.
+
+    El agente LLM y la GUI llegan a MO2 sólo por ``submit``/``open_session``; si una dejara de tomar el lock, el
+    cierre no vería sus corridas.
+    """
+    import inspect
+
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+
+    arbol = ast.parse(pathlib.Path(inspect.getfile(VfsExecutionBroker)).read_text(encoding="utf-8"))
+    metodos = {
+        n.name: ast.unparse(n)
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name in {"submit", "open_session"}
+    }
+    assert set(metodos) == {"submit", "open_session"}
+    assert "self._instance_lock" in metodos["submit"]
+    assert "self._instance_lock" in metodos["open_session"]
+
+
 def _llamadas_a_shutdown(ruta: pathlib.Path) -> list[str]:
     """Función más interna que referencia ``app.shutdown`` en un módulo de la GUI."""
     encontradas: list[str] = []

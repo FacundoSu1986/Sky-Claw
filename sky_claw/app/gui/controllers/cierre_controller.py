@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 MENSAJE_CIERRE_CON_RITUAL = (
     "No se cerró Sky-Claw: hay un ritual en curso{detalle}. Esperá a que termine y volvé a tocar «Cerrar Sky-Claw»."
 )
+MENSAJE_CIERRE_YA_EN_CURSO = "Sky-Claw ya se está cerrando. Esperá unos segundos."
 MENSAJE_CERRANDO = "Cerrando Sky-Claw… Podés cerrar esta pestaña."
 
 
@@ -52,6 +53,9 @@ def pedir_cierre(
     # Sin ``await`` entre comprobar y apagar: en el único loop de la GUI es atómico. Además el cierre TOMA el
     # single-flight y no lo suelta: ningún ritual de la GUI puede arrancar mientras el apagado drena (review #1158).
     en_curso = ritual_en_curso(store)
+    if en_curso is not None and en_curso.get("tool_key") == "cierre":
+        store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CIERRE_YA_EN_CURSO, "type": "warning"})
+        return False
     if en_curso is not None or not tomar_single_flight_de_rituales(store, "cierre"):
         nombre = (en_curso or {}).get("tool_key") or ""
         detalle = f" («{nombre}»)" if nombre else ""
