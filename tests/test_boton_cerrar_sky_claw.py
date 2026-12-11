@@ -1,0 +1,104 @@
+"""Botón «Cerrar Sky-Claw» (rig MVP 11/12, P21): cierre limpio desde la GUI, nunca a mitad de un ritual."""
+
+from __future__ import annotations
+
+import ast
+import pathlib
+
+from sky_claw.app.gui.controllers.cierre_controller import (
+    MENSAJE_CERRANDO,
+    pedir_cierre,
+)
+from sky_claw.app.gui.controllers.ritual_runner import (
+    STORE_KEY_RITUAL_FEEDBACK,
+    soltar_single_flight_de_rituales,
+    tomar_single_flight_de_rituales,
+)
+from sky_claw.app.gui.state.reactive_store import ReactiveStore
+
+_RAIZ = pathlib.Path(__file__).resolve().parents[1]
+
+
+def test_sin_ritual_en_curso_pide_el_apagado_limpio() -> None:
+    store = ReactiveStore()
+    llamadas: list[str] = []
+
+    assert pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar")) is True
+
+    assert llamadas == ["apagar"]
+    assert store.get(STORE_KEY_RITUAL_FEEDBACK)["text"] == MENSAJE_CERRANDO
+
+
+def test_con_un_ritual_en_curso_no_apaga_y_dice_por_que() -> None:
+    store = ReactiveStore()
+    assert tomar_single_flight_de_rituales(store, "loot")
+    llamadas: list[str] = []
+
+    assert pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar")) is False
+
+    assert llamadas == []
+    feedback = store.get(STORE_KEY_RITUAL_FEEDBACK)
+    assert "ritual en curso" in feedback["text"]
+    assert "loot" in feedback["text"]
+    assert feedback["type"] == "warning"
+
+    # Al terminar el ritual, el mismo botón ya cierra.
+    soltar_single_flight_de_rituales(store)
+    assert pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar")) is True
+    assert llamadas == ["apagar"]
+
+
+def _llamadas_a_shutdown(ruta: pathlib.Path) -> list[str]:
+    """Función más interna que referencia ``app.shutdown`` en un módulo de la GUI."""
+    encontradas: list[str] = []
+
+    class _Visitante(ast.NodeVisitor):
+        def __init__(self) -> None:
+            self.pila: list[str] = ["<modulo>"]
+
+        def _funcion(self, nodo: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+            self.pila.append(nodo.name)
+            self.generic_visit(nodo)
+            self.pila.pop()
+
+        def visit_FunctionDef(self, nodo: ast.FunctionDef) -> None:  # noqa: N802 - API de ast.NodeVisitor
+            self._funcion(nodo)
+
+        def visit_AsyncFunctionDef(self, nodo: ast.AsyncFunctionDef) -> None:  # noqa: N802 - API de ast.NodeVisitor
+            self._funcion(nodo)
+
+        def visit_Attribute(self, nodo: ast.Attribute) -> None:
+            if nodo.attr == "shutdown" and isinstance(nodo.value, ast.Name) and nodo.value.id == "app":
+                encontradas.append(self.pila[-1])
+            self.generic_visit(nodo)
+
+    _Visitante().visit(ast.parse(ruta.read_text(encoding="utf-8")))
+    return encontradas
+
+
+def test_solo_el_watchdog_y_el_boton_piden_el_apagado_de_la_gui() -> None:
+    """Ancla enumerante: todo pedido de ``app.shutdown`` en la GUI es uno de estos dos.
+
+    Un tercer camino tendría que decidir qué hace con un ritual en curso; el botón lo resuelve con
+    ``pedir_cierre`` y el watchdog sólo apaga sin clientes. Si aparece otro, decidí su receta y sumalo acá.
+    """
+    gui = _RAIZ / "sky_claw" / "app" / "gui"
+    usos = {
+        f"{ruta.relative_to(_RAIZ).as_posix()}:{nombre}"
+        for ruta in sorted(gui.rglob("*.py"))
+        for nombre in _llamadas_a_shutdown(ruta)
+    }
+    assert usos == {
+        "sky_claw/app/gui/_bootloader.py:run_nicegui",
+        "sky_claw/app/gui/sky_claw_gui.py:_cerrar_sky_claw",
+    }
+
+
+def test_el_boton_del_sidebar_abre_la_confirmacion_y_llama_al_callback() -> None:
+    fuente = (_RAIZ / "sky_claw" / "app" / "gui" / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
+    arbol = ast.parse(fuente)
+    funciones = {n.name: ast.unparse(n) for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)}
+    assert "Cerrar Sky-Claw" in funciones["_sidebar"]
+    assert "_open_cerrar_dialog" in funciones["_sidebar"]
+    assert "on_cerrar" in funciones["_sidebar"]
+    assert "_dialogo_fuera_de_paneles" in funciones["_open_cerrar_dialog"]

@@ -621,8 +621,58 @@ def _sidebar(
             on_nav = _cb(callbacks, "on_navigate")
             for item in _NAV:
                 _nav_item(item, item["key"] == section, counts.get(item["key"]), on_nav)
+        # Cierre limpio (rig MVP 11/12, P21): sin navegador no había otra forma de cerrar el .exe que matarlo.
+        on_cerrar = _cb(callbacks, "on_cerrar")
+        if on_cerrar is not None:
+            cerrar = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("margin:4px 18px 10px; padding:8px 12px; font-size:11px; letter-spacing:.12em;")
+                .props('aria-label="Cerrar Sky-Claw"')
+            )
+            with cerrar:
+                ui.html("Cerrar Sky-Claw")
+            cerrar.on("click", lambda _=None: _open_cerrar_dialog(on_cerrar))
         # Vitality
         _vitals()
+
+
+def _open_cerrar_dialog(on_cerrar: Callable) -> None:
+    """Confirmación de «Cerrar Sky-Claw» (P21): apaga limpio, salvo con un ritual en curso."""
+    card = (
+        "min-width:400px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
+        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
+    )
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">CERRAR SKY-CLAW</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:14px;\">"
+            "Sky-Claw se cierra de forma ordenada: termina lo pendiente, libera MO2 y suelta sus archivos. "
+            "Si hay un ritual corriendo no se cierra: esperá a que termine.</div>"
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--danger")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Cerrar")
+
+            def _confirm(_: Any = None) -> None:
+                dialog.close()
+                on_cerrar()
+
+            ok.on("click", _confirm)
+    dialog.open()
 
 
 def _perfil_mo2_html(perfil: str | None) -> str:

@@ -38,6 +38,7 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
+from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
 from sky_claw.app.gui.controllers.cutover_controller import (
     habilitar_orden_de_carga,
@@ -1023,6 +1024,13 @@ def main_page() -> None:
         recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
         name="gui-reserva-recuperar",
     )
+
+    # P21 (rig MVP 11/12): «Cerrar Sky-Claw» del sidebar. Pide el MISMO apagado que el ExitWatchdog, pero nunca a
+    # mitad de un ritual (``pedir_cierre`` se niega y dice por qué).
+    def _cerrar_sky_claw() -> None:
+        pedir_cierre(store=get_store(), apagar=app.shutdown)
+
+    callbacks["on_cerrar"] = _cerrar_sky_claw
 
     def _on_hitl_respond(request_id: str, approved: bool) -> None:
         _dispatch_hitl_response(
