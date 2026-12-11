@@ -69,6 +69,34 @@ _CLAVES_HUELLA_V1: Final[frozenset[str]] = frozenset(
     }
 )
 _CLAVES_ARTEFACTO_V1: Final[frozenset[str]] = frozenset({"ruta_relativa", "sha256", "bytes"})
+_CLAVES_GRASSCONTROL_RESUMEN_V1: Final[frozenset[str]] = frozenset(
+    {
+        "extend_grass_distance",
+        "dyndolod_grass_mode",
+        "smooth_grass_placement",
+        "only_pregenerate_world_spaces",
+        "skip_pregenerate_world_spaces",
+        "valores",
+    }
+)
+_CLAVES_GCH_RESUMEN_V1: Final[frozenset[str]] = frozenset(
+    {
+        "set_grass_load_create",
+        "auto_grass_distance_settings",
+        "using_grass_lod",
+        "force_grass_worlds",
+        "force_no_grass_worlds",
+    }
+)
+_CLAVES_SEASONS_RESUMEN_V1: Final[frozenset[str]] = frozenset(
+    {
+        "season_type",
+        "meses",
+        "grass_por_estacion",
+        "estaciones_con_pasto_activo",
+        "worldspaces",
+    }
+)
 
 
 class ManifiestoGrassError(ValueError):
@@ -221,6 +249,11 @@ def _normalizar_lista_ordenada_ci(items: Sequence[str]) -> tuple[str, ...]:
     return tuple(resultado)
 
 
+def _normalizar_conjunto_ci_canonico(items: Sequence[str]) -> tuple[str, ...]:
+    """Normaliza a minúsculas, sin duplicados y orden determinístico para la huella."""
+    return tuple(sorted({item.strip().lower() for item in items if item.strip()}))
+
+
 def _inspeccionar_sin_enlaces(path: pathlib.Path) -> os.stat_result:
     """Inspecciona *path* rechazando enlaces, junctions y reparse points no clasificados."""
     try:
@@ -238,9 +271,24 @@ def _inspeccionar_sin_enlaces(path: pathlib.Path) -> os.stat_result:
     return info
 
 
-def _sha256_archivo_seguro(path: pathlib.Path) -> tuple[str, int]:
+def _validar_ancestros_y_ruta_sin_enlaces(path: pathlib.Path) -> os.stat_result:
+    """Valida toda la cadena de ancestros (sin seguir enlaces) antes de inspeccionar *path*."""
+    ruta_abs = pathlib.Path(os.path.abspath(os.fspath(path)))
+    ancestros: list[pathlib.Path] = []
+    actual = ruta_abs.parent
+    while actual != actual.parent:
+        ancestros.append(actual)
+        actual = actual.parent
+    for ancestro in reversed(ancestros):
+        info_anc = _inspeccionar_sin_enlaces(ancestro)
+        if not stat.S_ISDIR(info_anc.st_mode):
+            raise ManifiestoGrassError(f"El ancestro no es un directorio regular: {ancestro}.")
+    return _inspeccionar_sin_enlaces(ruta_abs)
+
+
+def _sha256_archivo_seguro(path: pathlib.Path, *, validar_ancestros: bool = True) -> tuple[str, int]:
     """Calcula SHA-256 y tamaño de un archivo regular rechazando symlinks/reparse points."""
-    info = _inspeccionar_sin_enlaces(path)
+    info = _validar_ancestros_y_ruta_sin_enlaces(path) if validar_ancestros else _inspeccionar_sin_enlaces(path)
     if not stat.S_ISREG(info.st_mode):
         raise ManifiestoGrassError(f"La ruta no es un archivo regular: {path}.")
 
@@ -323,8 +371,8 @@ def calcular_huella_grass(
     gc_resumen = _resumir_grasscontrol(grasscontrol_efectivo)
     gch_resumen = None if gch_efectivo is None else _resumir_gch(gch_efectivo)
     seasons_resumen = None if seasons_efectivo is None else _resumir_seasons(seasons_efectivo)
-    w_norm = _normalizar_lista_ordenada_ci(alcance_w)
-    no_grass_norm = _normalizar_lista_ordenada_ci(excluidos_no_grass)
+    w_norm = _normalizar_conjunto_ci_canonico(alcance_w)
+    no_grass_norm = _normalizar_conjunto_ci_canonico(excluidos_no_grass)
 
     payload_base: dict[str, Any] = {
         "plugins_y_orden": list(plugins),
@@ -387,8 +435,8 @@ def calcular_huella_desde_archivos(
 
 
 def inventariar_cgid(directorio_grass: pathlib.Path) -> tuple[EntradaArtefactoGrass, ...]:
-    """Inventaria todos los ``.cgid`` bajo *directorio_grass* sin seguir enlaces."""
-    info_root = _inspeccionar_sin_enlaces(directorio_grass)
+    """Inventaria todos los ``.cgid`` bajo *directorio_grass* sin seguir enlaces ni ancestros enlazados."""
+    info_root = _validar_ancestros_y_ruta_sin_enlaces(directorio_grass)
     if not stat.S_ISDIR(info_root.st_mode):
         raise ManifiestoGrassError(f"El directorio de grass no es un directorio regular: {directorio_grass}")
 
@@ -416,7 +464,7 @@ def inventariar_cgid(directorio_grass: pathlib.Path) -> tuple[EntradaArtefactoGr
             rel_norm = _validar_ruta_relativa_cgid(rel)
             if rel_norm in por_clave:
                 raise ManifiestoGrassError(f"Colisión case-insensitive de artefacto .cgid: {rel_norm!r}.")
-            digest, tam = _sha256_archivo_seguro(ruta)
+            digest, tam = _sha256_archivo_seguro(ruta, validar_ancestros=False)
             if tam <= 0:
                 raise ManifiestoGrassError(f"Artefacto .cgid inválido de 0 bytes: {rel_norm!r}.")
             por_clave.add(rel_norm)
@@ -491,6 +539,70 @@ def _validar_mapa_str(valor: Any, *, campo: str) -> dict[str, str]:
     return dict(valor)
 
 
+def _validar_entero_estricto(valor: object, *, campo: str) -> int:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ManifiestoGrassError(f"El campo {campo!r} debe ser un entero.")
+    return valor
+
+
+def _validar_bool_estricto(valor: object, *, campo: str) -> bool:
+    if not isinstance(valor, bool):
+        raise ManifiestoGrassError(f"El campo {campo!r} debe ser un booleano.")
+    return valor
+
+
+def _validar_grasscontrol_resumen_v1(obj: Any) -> dict[str, Any]:
+    res = _validar_claves_cerradas(
+        obj, esperadas=_CLAVES_GRASSCONTROL_RESUMEN_V1, contexto="huella.grasscontrol_resumen"
+    )
+    _validar_bool_estricto(res["extend_grass_distance"], campo="huella.grasscontrol_resumen.extend_grass_distance")
+    if not isinstance(res["dyndolod_grass_mode"], str):
+        raise ManifiestoGrassError("El campo 'huella.grasscontrol_resumen.dyndolod_grass_mode' debe ser una cadena.")
+    _validar_bool_estricto(res["smooth_grass_placement"], campo="huella.grasscontrol_resumen.smooth_grass_placement")
+    _validar_lista_str(
+        res["only_pregenerate_world_spaces"], campo="huella.grasscontrol_resumen.only_pregenerate_world_spaces"
+    )
+    _validar_lista_str(
+        res["skip_pregenerate_world_spaces"], campo="huella.grasscontrol_resumen.skip_pregenerate_world_spaces"
+    )
+    _validar_mapa_str(res["valores"], campo="huella.grasscontrol_resumen.valores")
+    return res
+
+
+def _validar_gch_resumen_v1(obj: Any) -> dict[str, Any] | None:
+    if obj is None:
+        return None
+    res = _validar_claves_cerradas(obj, esperadas=_CLAVES_GCH_RESUMEN_V1, contexto="huella.gch_resumen")
+    _validar_entero_estricto(res["set_grass_load_create"], campo="huella.gch_resumen.set_grass_load_create")
+    _validar_entero_estricto(
+        res["auto_grass_distance_settings"], campo="huella.gch_resumen.auto_grass_distance_settings"
+    )
+    _validar_entero_estricto(res["using_grass_lod"], campo="huella.gch_resumen.using_grass_lod")
+    _validar_lista_str(res["force_grass_worlds"], campo="huella.gch_resumen.force_grass_worlds")
+    _validar_lista_str(res["force_no_grass_worlds"], campo="huella.gch_resumen.force_no_grass_worlds")
+    return res
+
+
+def _validar_seasons_resumen_v1(obj: Any) -> dict[str, Any] | None:
+    if obj is None:
+        return None
+    res = _validar_claves_cerradas(obj, esperadas=_CLAVES_SEASONS_RESUMEN_V1, contexto="huella.seasons_resumen")
+    _validar_entero_estricto(res["season_type"], campo="huella.seasons_resumen.season_type")
+    meses = res["meses"]
+    if not isinstance(meses, dict) or not all(
+        isinstance(k, str) and not isinstance(v, bool) and isinstance(v, int) for k, v in meses.items()
+    ):
+        raise ManifiestoGrassError("El campo 'huella.seasons_resumen.meses' debe ser un objeto str->int.")
+    grass_por_estacion = res["grass_por_estacion"]
+    if not isinstance(grass_por_estacion, dict) or not all(
+        isinstance(k, str) and isinstance(v, bool) for k, v in grass_por_estacion.items()
+    ):
+        raise ManifiestoGrassError("El campo 'huella.seasons_resumen.grass_por_estacion' debe ser un objeto str->bool.")
+    _validar_lista_str(res["estaciones_con_pasto_activo"], campo="huella.seasons_resumen.estaciones_con_pasto_activo")
+    _validar_lista_str(res["worldspaces"], campo="huella.seasons_resumen.worldspaces")
+    return res
+
+
 def deserializar_manifiesto_grass(texto: str) -> ManifiestoGrass:
     """Parsea y valida fail-closed un manifiesto JSON contra el esquema v1 cerrado."""
     try:
@@ -511,12 +623,9 @@ def deserializar_manifiesto_grass(texto: str) -> ManifiestoGrass:
     ini_grass = _validar_mapa_str(h_raw["ini_grass_efectivo"], campo="huella.ini_grass_efectivo")
     dll_hashes_raw = _validar_mapa_str(h_raw["dll_hashes"], campo="huella.dll_hashes")
     dll_hashes = {k: _validar_sha256(v, campo=f"huella.dll_hashes[{k!r}]") for k, v in dll_hashes_raw.items()}
-    if not isinstance(h_raw["grasscontrol_resumen"], dict):
-        raise ManifiestoGrassError("El campo 'huella.grasscontrol_resumen' debe ser un objeto JSON.")
-    if h_raw["gch_resumen"] is not None and not isinstance(h_raw["gch_resumen"], dict):
-        raise ManifiestoGrassError("El campo 'huella.gch_resumen' debe ser un objeto JSON o null.")
-    if h_raw["seasons_resumen"] is not None and not isinstance(h_raw["seasons_resumen"], dict):
-        raise ManifiestoGrassError("El campo 'huella.seasons_resumen' debe ser un objeto JSON o null.")
+    grasscontrol_resumen = _validar_grasscontrol_resumen_v1(h_raw["grasscontrol_resumen"])
+    gch_resumen = _validar_gch_resumen_v1(h_raw["gch_resumen"])
+    seasons_resumen = _validar_seasons_resumen_v1(h_raw["seasons_resumen"])
     alcance_w = _validar_lista_str(h_raw["alcance_w"], campo="huella.alcance_w")
     excluidos = _validar_lista_str(h_raw["excluidos_no_grass"], campo="huella.excluidos_no_grass")
 
@@ -524,9 +633,9 @@ def deserializar_manifiesto_grass(texto: str) -> ManifiestoGrass:
         "plugins_y_orden": list(plugins),
         "ini_grass_efectivo": ini_grass,
         "dll_hashes": dll_hashes,
-        "grasscontrol_resumen": h_raw["grasscontrol_resumen"],
-        "gch_resumen": h_raw["gch_resumen"],
-        "seasons_resumen": h_raw["seasons_resumen"],
+        "grasscontrol_resumen": grasscontrol_resumen,
+        "gch_resumen": gch_resumen,
+        "seasons_resumen": seasons_resumen,
         "alcance_w": list(alcance_w),
         "excluidos_no_grass": list(excluidos),
     }
@@ -562,8 +671,8 @@ def deserializar_manifiesto_grass(texto: str) -> ManifiestoGrass:
 
 
 def cargar_manifiesto_grass(ruta: pathlib.Path) -> ManifiestoGrass:
-    """Lee y valida un manifiesto v1 desde disco sin seguir enlaces."""
-    info = _inspeccionar_sin_enlaces(ruta)
+    """Lee y valida un manifiesto v1 desde disco sin seguir enlaces ni ancestros enlazados."""
+    info = _validar_ancestros_y_ruta_sin_enlaces(ruta)
     if not stat.S_ISREG(info.st_mode):
         raise ManifiestoGrassError(f"El manifiesto no es un archivo regular: {ruta}.")
     try:

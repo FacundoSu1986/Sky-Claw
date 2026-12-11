@@ -91,9 +91,17 @@ class GrassWorldspaceReport:
 
     @property
     def alcance_w(self) -> tuple[str, ...]:
-        """Conjunto efectivo W: worldspaces con pasto excluyendo ``No Grass`` (case-insensitive)."""
-        excluidos = {eid.lower() for eid in self.no_grass_editor_ids}
-        return tuple(eid for eid in self.editor_ids if eid.lower() not in excluidos)
+        """Conjunto efectivo W: worldspaces con pasto excluyendo ``No Grass`` por FormID."""
+        excluidos_form_ids = {ws.form_id.upper() for ws in self.no_grass_worldspaces}
+        vistos: set[str] = set()
+        resultado: list[str] = []
+        for ws in self.worldspaces:
+            if ws.form_id.upper() in excluidos_form_ids:
+                continue
+            if ws.editor_id and ws.editor_id not in vistos:
+                vistos.add(ws.editor_id)
+                resultado.append(ws.editor_id)
+        return tuple(resultado)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialización para GUI/LLM (JSON-safe)."""

@@ -368,17 +368,22 @@ async def test_list_grass_worldspaces_separa_no_grass_y_calcula_alcance_w() -> N
         "WSGRASS|0001A26F|DLC2SolstheimWorld|Dragonborn.esm\n"
         "WSNOGRASS|000243DE|Blackreach|Skyrim.esm\n"
         "WSNOGRASS|0001A26F|dlc2solstheimworld|Override.esp\n"
-        "SUMMARY|grass_worldspaces=2|land_scanned=500|ltex_grass=9|no_grass_worldspaces=2\n"
+        "WSNOGRASS|0501B00F|Tamriel|NoGrassClone.esp\n"
+        "SUMMARY|grass_worldspaces=2|land_scanned=500|ltex_grass=9|no_grass_worldspaces=3\n"
     )
     reporte = await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))
 
-    assert [ws.editor_id for ws in reporte.no_grass_worldspaces] == ["Blackreach", "dlc2solstheimworld"]
-    assert reporte.no_grass_editor_ids == ["Blackreach", "dlc2solstheimworld"]
-    # Defensa en profundidad: alcance_w excluye cualquier EditorID presente en no_grass (case-insensitive).
+    assert [ws.editor_id for ws in reporte.no_grass_worldspaces] == [
+        "Blackreach",
+        "dlc2solstheimworld",
+        "Tamriel",
+    ]
+    assert reporte.no_grass_editor_ids == ["Blackreach", "dlc2solstheimworld", "Tamriel"]
+    # Excluye por FormID (0001A26F), preservando Tamriel (0000003C) aunque otro FormID (0501B00F) tenga No Grass.
     assert reporte.alcance_w == ("Tamriel",)
     datos = reporte.to_dict()
     assert datos["alcance_w"] == ["Tamriel"]
-    assert len(datos["no_grass_worldspaces"]) == 2
+    assert len(datos["no_grass_worldspaces"]) == 3
 
 
 async def test_conteo_inconsistente_de_no_grass_en_summary_lanza_fail_closed() -> None:

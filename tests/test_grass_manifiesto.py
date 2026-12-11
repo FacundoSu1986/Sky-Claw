@@ -321,6 +321,91 @@ def test_cobertura_w_y_extraccion_de_worldspaces_desde_artefactos() -> None:
     assert cobertura.completa is False
 
 
+def test_huella_es_invariante_al_casing_y_orden_de_alcance_w() -> None:
+    h1 = _huella_base()
+    h2 = calcular_huella_grass(
+        plugins_y_orden=h1.plugins_y_orden,
+        ini_grass_efectivo=h1.ini_grass_efectivo,
+        dll_hashes=h1.dll_hashes,
+        grasscontrol_efectivo=_grasscontrol_base(),
+        gch_efectivo=_gch_base(),
+        seasons_efectivo=_seasons_base(),
+        alcance_w=("dlc2solstheimworld", "TAMRIEL"),
+        excluidos_no_grass=("BLACKREACH",),
+    )
+    assert h1.sha256 == h2.sha256
+    assert h1.alcance_w == ("dlc2solstheimworld", "tamriel")
+
+
+def test_esquema_v1_rechaza_campos_extra_o_tipos_invalidos_en_resumenes() -> None:
+    from sky_claw.local.tools.grass_manifiesto import _calcular_sha_huella
+
+    manifiesto = construir_manifiesto_grass(
+        huella=_huella_base(),
+        artefactos=(EntradaArtefactoGrass(ruta_relativa="tamrielx0000y0000.cgid", sha256="d" * 64, bytes=12),),
+    )
+    payload = json.loads(serializar_manifiesto_grass(manifiesto))
+    payload["huella"]["gch_resumen"]["campo_intruso"] = 1
+    sin_sha = {k: v for k, v in payload["huella"].items() if k != "sha256"}
+    payload["huella"]["sha256"] = _calcular_sha_huella(sin_sha)
+
+    with pytest.raises(ManifiestoGrassError, match="no permitidas"):
+        deserializar_manifiesto_grass(json.dumps(payload))
+
+
+def test_rechaza_ancestro_enlazado_en_inventariar_cargar_y_huella(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.tools import grass_manifiesto as gm
+
+    alias = tmp_path / "alias"
+    grass_dir = alias / "Grass"
+    grass_dir.mkdir(parents=True)
+    cgid = grass_dir / "Tamrielx0000y0000.cgid"
+    cgid.write_bytes(b"datos")
+
+    manifiesto_path = alias / "skyclaw_grass_manifest.json"
+    guardar_manifiesto_grass(
+        manifiesto_path,
+        construir_manifiesto_grass(huella=_huella_base(), artefactos=()),
+    )
+
+    real_inspect = gm.link_kind_and_identity_or_raise_with_retry
+
+    def _falso_ancestro_junction(path: pathlib.Path):
+        if pathlib.Path(path) == alias:
+            return ("junction", alias.lstat())
+        return real_inspect(path)
+
+    monkeypatch.setattr(gm, "link_kind_and_identity_or_raise_with_retry", _falso_ancestro_junction)
+
+    with pytest.raises(ManifiestoGrassError, match="junction"):
+        inventariar_cgid(grass_dir)
+
+    with pytest.raises(ManifiestoGrassError, match="junction"):
+        cargar_manifiesto_grass(manifiesto_path)
+
+    gc_path = tmp_path / "GrassControl.ini"
+    gc_path.write_bytes(renderizar_grasscontrol_ini(DEFAULTS_GRASSCONTROL_2_3_1))
+    with pytest.raises(ManifiestoGrassError, match="junction"):
+        calcular_huella_desde_archivos(
+            plugins_y_orden=("Skyrim.esm",),
+            ini_grass_efectivo={},
+            dll_paths={"ngio": cgid},
+            grasscontrol_path=gc_path,
+        )
+
+
+def test_calcular_huella_desde_archivos_propaga_errores_como_manifiesto_error(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(ManifiestoGrassError, match="Error leyendo configuración INI"):
+        calcular_huella_desde_archivos(
+            plugins_y_orden=("Skyrim.esm",),
+            ini_grass_efectivo={},
+            dll_paths={},
+            grasscontrol_path=tmp_path / "inexistente.ini",
+        )
+
+
 # ---------------------------------------------------------------------------
 # Anclas AST e I-6
 # ---------------------------------------------------------------------------
