@@ -265,6 +265,40 @@ def test_modlist_malformado_falla_cerrado(tmp_path: pathlib.Path) -> None:
     assert "grass_cache_fixes_presente" in _codigos(res)
 
 
+def test_modlist_ausente_o_no_archivo_falla_cerrado(tmp_path: pathlib.Path) -> None:
+    """Sin ``modlist.txt`` legible no se sabe qué monta MO2: nunca equivale a un perfil sin mods."""
+    ctx_ausente = _crear_entorno_valido(tmp_path / "ausente")
+    # NGIO y Address Library también en Data: sin el fail-closed, el preflight daría ok=True.
+    for origen in ("No Grass In Objects", "Address Library"):
+        for archivo in (ctx_ausente.mods_dir / origen / "SKSE" / "Plugins").iterdir():
+            destino = ctx_ausente.game_path / "Data" / "SKSE" / "Plugins"
+            destino.mkdir(parents=True, exist_ok=True)
+            (destino / archivo.name).write_bytes(archivo.read_bytes())
+    ctx_ausente.modlist_txt.unlink()
+
+    res_ausente = _correr_ok(ctx_ausente)
+    assert not res_ausente.ok
+    assert "grass_cache_fixes_presente" in _codigos(res_ausente)
+
+    ctx_dir = _crear_entorno_valido(tmp_path / "dir")
+    ctx_dir.modlist_txt.unlink()
+    ctx_dir.modlist_txt.mkdir()
+    res_dir = _correr_ok(ctx_dir)
+    assert not res_dir.ok
+    assert "grass_cache_fixes_presente" in _codigos(res_dir)
+
+
+def test_modlist_vacio_y_legible_sigue_siendo_valido(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    plugins_data = ctx.game_path / "Data" / "SKSE" / "Plugins"
+    plugins_data.mkdir(parents=True)
+    (plugins_data / "NGIO-NG.dll").write_bytes(b"NGIO_DLL")
+    (plugins_data / "versionlib-1-6-1170-0.bin").write_bytes(b"AL_BIN")
+    ctx.modlist_txt.write_text("", encoding="utf-8")
+
+    assert _correr_ok(ctx).ok is True
+
+
 # ---------------------------------------------------------------------------
 # 3. flag_alternativo_presente
 # ---------------------------------------------------------------------------
@@ -339,6 +373,15 @@ def test_bloquea_skse_sin_loader_o_sin_dll_o_dll_incompatible(tmp_path: pathlib.
     # DLL de otro build (1.5.97 en juego 1.6.1170)
     ctx3 = _crear_entorno_valido(tmp_path / "c3", skse_dll="skse64_1_5_97.dll")
     assert _codigos(_correr_ok(ctx3, version="1.6.1170.0")) == {"skse_ausente"}
+
+
+def test_skse_exige_el_nombre_exacto_de_la_dll_del_release(tmp_path: pathlib.Path) -> None:
+    """Un backup con la misma versión al final del nombre no es la DLL que carga el loader."""
+    ctx_backup = _crear_entorno_valido(tmp_path / "backup", skse_dll="skse64_old_1_6_1170.dll")
+    assert _codigos(_correr_ok(ctx_backup, version="1.6.1170.0")) == {"skse_ausente"}
+
+    ctx_mayus = _crear_entorno_valido(tmp_path / "mayus", skse_dll="SKSE64_1_6_1170.DLL")
+    assert _correr_ok(ctx_mayus, version="1.6.1170.0").ok is True
 
 
 def test_bloquea_address_library_ausente_y_acepta_se_y_ae(tmp_path: pathlib.Path) -> None:
@@ -626,6 +669,8 @@ def test_paridad_semantica_seasons_entre_preflight_y_seasons_ini(tmp_path: pathl
         "[Winter]\nGrass = True\n[Summer]\nGrass = true\n[Autumn]\nGrass = false\n",
         "[Winter]\nGrass = true\n[Spring]\nGrass = true\n[Summer]\nGrass = true\n[Autumn]\nGrass = true\n",
         "[Winter]\nGrass = false\n[Spring]\nGrass = false\n[Summer]\nGrass = false\n[Autumn]\nGrass = false\n",
+        "[Winter]\nGrass = true ; nota\n[Summer]\nGrass = true\n",
+        "[Winter]\ngrass = true\n[Autumn]\nGRASS = true\n",
     )
     ini_path = tmp_path / "po3_SeasonsOfSkyrim.ini"
     for texto in casos:
@@ -951,6 +996,22 @@ def test_address_library_exige_binario_compatible_con_runtime_version(tmp_path: 
 
     assert _codigos(_correr_ok(ctx, version="1.6.1170.0")) == {"address_library_ausente"}
     assert _correr_ok(ctx, version="1.5.97.0").ok is True
+
+
+@pytest.mark.parametrize("binario", ["versionlib-1-6-1170-old.bin", "versionlib-1-6-1170-0-backup.bin"])
+def test_address_library_exige_nombre_exacto_del_runtime(tmp_path: pathlib.Path, binario: str) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    al_dir = ctx.mods_dir / "Address Library" / "SKSE" / "Plugins"
+    (al_dir / "versionlib-1-6-1170-0.bin").unlink()
+    (al_dir / binario).write_bytes(b"AL_BACKUP")
+
+    assert _codigos(_correr_ok(ctx, version="1.6.1170.0")) == {"address_library_ausente"}
+
+
+def test_address_library_con_runtime_de_tres_segmentos_usa_build_cero(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+
+    assert _correr_ok(ctx, version="1.6.1170").ok is True
 
 
 @pytest.mark.skipif(os.name != "nt", reason="CreateJunction requiere NTFS en Windows")

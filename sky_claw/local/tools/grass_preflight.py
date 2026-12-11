@@ -63,6 +63,7 @@ from sky_claw.local.tools.grass_cache_safety import (
     PRECACHE_FLAG_ALTERNATIVO,
     ruta_del_flag_alternativo,
 )
+from sky_claw.local.tools.seasons_ini import SeasonsIniError, parsear_seasons_ini
 from sky_claw.local.tools.skse_catalog import SkseRelease, resolve_skse_release
 
 __all__ = [
@@ -77,16 +78,6 @@ __all__ = [
 
 #: Las cuatro estaciones canónicas de GCH 1.0.3 / Seasons of Skyrim (F0-E7).
 ESTACIONES_POR_DEFECTO: Final[tuple[str, ...]] = ("WIN", "SPR", "SUM", "AUT")
-
-_SECCIONES_ESTACIONES: Final[tuple[tuple[str, str], ...]] = (
-    ("winter", "WIN"),
-    ("spring", "SPR"),
-    ("summer", "SUM"),
-    ("autumn", "AUT"),
-)
-
-#: Expresión regular para la clave ``Grass = <valor>`` dentro de ``po3_SeasonsOfSkyrim.ini``.
-_RE_CLAVE_SEASONS_PASTO: Final[re.Pattern[str]] = re.compile(r"^Grass\s*=\s*(.*)$")
 
 #: Nombres de archivos que delatan a Grass Cache Fixes (conflicto duro).
 _GRASS_CACHE_FIXES_PLUGIN: Final[str] = "grass cache fixes.esp"
@@ -409,6 +400,8 @@ def _recolectar_capas(
         if _es_archivo_regular_real(contexto.modlist_txt):
             nombres_de_mods = read_enabled_mods(contexto.modlist_txt)
         else:
+            # Sin modlist.txt legible no se sabe qué monta MO2: nunca equivale a un perfil sin mods.
+            errores.append(f"modlist.txt ({contexto.modlist_txt}): ausente o no es un archivo regular")
             nombres_de_mods = ()
     except (VfsAttestationError, OSError) as exc:
         errores.append(f"modlist.txt ({contexto.modlist_txt}): {exc}")
@@ -647,8 +640,12 @@ def _chequear_skse(
         )
 
     if runtime_version and release_esperado is not None:
+        # El loader carga la DLL por su nombre exacto: un backup (`skse64_old_1_6_1170.dll`) con la
+        # misma versión al final del nombre no cuenta.
+        dll_esperada = release_esperado.dll_name.lower()
         compatible = any(
-            skyrim_version_matches(runtime_version, skse_dll_game_version(dll.lower())) for dll in dlls_runtime
+            dll.lower() == dll_esperada and skyrim_version_matches(runtime_version, skse_dll_game_version(dll.lower()))
+            for dll in dlls_runtime
         )
         if not compatible:
             return BloqueoDetectado(
@@ -698,11 +695,13 @@ def _es_binario_address_library(nombre: str, *, runtime_version: str | None = No
     if runtime_version:
         segmentos = [s for s in runtime_version.strip().split(".") if s.isdigit()]
         if len(segmentos) >= 3:
-            mayor, menor, parche = int(segmentos[0]), int(segmentos[1]), segmentos[2]
-            prefijo_ver = f"{mayor}-{menor}-{parche}"
-            if (mayor, menor) >= (1, 6):
-                return bajo.startswith(f"versionlib-{prefijo_ver}-") and bajo.endswith(".bin")
-            return bajo.startswith(f"version-{prefijo_ver}-") and bajo.endswith(".bin")
+            mayor, menor = int(segmentos[0]), int(segmentos[1])
+            # CommonLibSSE arma el nombre con los 4 campos de la versión; un runtime de 3 segmentos
+            # equivale a build 0. Se exige el nombre exacto: `versionlib-1-6-1170-old.bin` no cuenta.
+            campos = [*segmentos[:4], *(["0"] * (4 - len(segmentos[:4])))]
+            version_ver = "-".join(str(int(c)) for c in campos)
+            prefijo = "versionlib" if (mayor, menor) >= (1, 6) else "version"
+            return bajo == f"{prefijo}-{version_ver}.bin"
     if bajo.startswith("versionlib-") and bajo.endswith(".bin") and len(bajo) > len("versionlib-.bin"):
         return True
     return bool(_RE_ADDRESS_LIBRARY_SE.match(bajo))
@@ -940,38 +939,18 @@ def _chequear_ini_globales(contexto: ContextoPreflightGrass) -> BloqueoDetectado
 
 
 def _estaciones_desde_ini_seasons(ruta_ini: pathlib.Path) -> tuple[str, ...]:
-    """Lee ``[Winter]/[Spring]/[Summer]/[Autumn]`` del INI de Seasons (F0-E7).
+    """Estaciones con pasto activo según ``po3_SeasonsOfSkyrim.ini`` (F0-E7).
 
-    Semántica alineada con GCH 1.0.3 y ``seasons_ini.parsear_seasons_ini``: una
-    estación solo cuenta cuando su sección declara explícitamente ``Grass == "true"``
-    (comparación exacta en minúsculas); secciones o claves ausentes valen ``False``.
-    Ante error de lectura del archivo, fail-closed a las 4 estaciones.
+    Delega en la primitiva canónica ``seasons_ini.parsear_seasons_ini`` (GCH 1.0.3:
+    ``Grass == "true"`` exacto) para que el preflight y la escritura del INI no
+    diverjan. Ante error de lectura o un INI que la primitiva rechaza, fail-closed
+    a las 4 estaciones.
     """
     try:
         texto = ruta_ini.read_text(encoding="utf-8-sig", errors="strict")
-    except (OSError, UnicodeError):
+        return parsear_seasons_ini(texto).estaciones_con_pasto_activo()
+    except (OSError, UnicodeError, SeasonsIniError):
         return ESTACIONES_POR_DEFECTO
-
-    valores_por_seccion: dict[str, str] = {}
-    seccion_actual: str | None = None
-    for linea_bruta in texto.splitlines():
-        linea = linea_bruta.strip()
-        if not linea or linea.startswith((";", "#")):
-            continue
-        if linea.startswith("[") and linea.endswith("]"):
-            seccion_actual = linea[1:-1].strip().lower()
-            continue
-        if seccion_actual is None:
-            continue
-        coincidencia = _RE_CLAVE_SEASONS_PASTO.match(linea)
-        if coincidencia is not None:
-            valor_bruto = coincidencia.group(1)
-            valor = valor_bruto.split(";", 1)[0].split("#", 1)[0].strip()
-            valores_por_seccion[seccion_actual] = valor
-
-    return tuple(
-        codigo for nombre_seccion, codigo in _SECCIONES_ESTACIONES if valores_por_seccion.get(nombre_seccion) == "true"
-    )
 
 
 def _clasificar_seasons(
