@@ -218,7 +218,9 @@ async def test_la_gui_recupera_y_limpia_el_resultado(tmp_path: pathlib.Path) -> 
     }
     publicar_resultado_de_ritual(store, tool_key="loot", resultado=resultado, tab_id="tab-A")
 
-    previo = await recuperar_orden_de_carga("no hay LOOT vivo", store=store, tab_id="tab-A", state_root=tmp_path)
+    previo = await recuperar_orden_de_carga(
+        "no hay LOOT vivo", "tok-viejo", store=store, tab_id="tab-A", state_root=tmp_path
+    )
 
     assert previo is not None and previo.token == "tok-viejo"
     assert (await estado_reserva(state_root=tmp_path)).token is None
@@ -233,7 +235,10 @@ async def test_la_gui_sin_evidencia_no_recupera(tmp_path: pathlib.Path, evidenci
 
     await _autoridad_con_reserva(tmp_path)
 
-    assert await recuperar_orden_de_carga(evidencia, store=ReactiveStore(), tab_id="t", state_root=tmp_path) is None
+    assert (
+        await recuperar_orden_de_carga(evidencia, "tok-viejo", store=ReactiveStore(), tab_id="t", state_root=tmp_path)
+        is None
+    )
     assert (await estado_reserva(state_root=tmp_path)).token == "tok-viejo"
 
 
@@ -246,7 +251,9 @@ async def test_la_gui_con_lease_vigente_no_recupera_y_lo_dice(tmp_path: pathlib.
     await _lease_vigente(tmp_path)
     store = ReactiveStore()
 
-    assert await recuperar_orden_de_carga("verifiqué", store=store, tab_id="t", state_root=tmp_path) is None
+    assert (
+        await recuperar_orden_de_carga("verifiqué", "tok-viejo", store=store, tab_id="t", state_root=tmp_path) is None
+    )
     assert store.get(STORE_KEY_RITUAL_FEEDBACK)["type"] == "negative"
     assert (await estado_reserva(state_root=tmp_path)).token == "tok-viejo"
 
@@ -284,3 +291,64 @@ async def test_el_cli_informa_y_recupera(tmp_path: pathlib.Path, monkeypatch: py
     )
     await principal._run_load_order_cutover(args)
     assert (await estado_reserva(state_root=tmp_path)).token is None
+
+
+async def test_una_mutacion_local_que_todavia_drena_bloquea_la_recuperacion(tmp_path: pathlib.Path) -> None:
+    """Review #1152: el guard veía sólo tareas que ya habían vencido su plazo de drenaje.
+
+    Una mutación que ``drenar_mutacion`` todavía espera (lease vencido o no) puede seguir escribiendo plugins.txt: la
+    recuperación se niega desde que la tarea nace hasta que termina.
+    """
+    await _autoridad_con_reserva(tmp_path)
+    liberar = asyncio.Event()
+
+    async def escritura_lenta() -> None:
+        await liberar.wait()
+
+    async with LoadOrderCoordination(tmp_path) as coordinacion:
+        transaccion = coordinacion.transaccion(agent_id="loot-service", snapshot_manager=None)  # type: ignore[arg-type]
+        drenaje = asyncio.ensure_future(transaccion.drenar_mutacion(escritura_lenta(), plazo=30))
+        await asyncio.sleep(0)
+        try:
+            with pytest.raises(ReservaNoRecuperableError, match="en vuelo"):
+                await recuperar_reserva("tok-viejo", "verifiqué todo", state_root=tmp_path)
+        finally:
+            liberar.set()
+            await drenaje
+
+    assert (await estado_reserva(state_root=tmp_path)).token == "tok-viejo"
+    await recuperar_reserva("tok-viejo", "la mutación terminó", state_root=tmp_path)
+
+
+async def test_la_gui_recupera_solo_el_token_que_vio_al_abrir(tmp_path: pathlib.Path) -> None:
+    """Review #1152: si la reserva que el operador revisó cambió por otra, no se recupera la nueva."""
+    from sky_claw.app.gui.controllers.cutover_controller import recuperar_orden_de_carga
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+
+    await _autoridad_con_reserva(tmp_path, token="tok-B")
+
+    assert (
+        await recuperar_orden_de_carga("revisé A", "tok-A", store=ReactiveStore(), tab_id="t", state_root=tmp_path)
+    ) is None
+    assert (await estado_reserva(state_root=tmp_path)).token == "tok-B"
+
+
+async def test_la_gui_sin_reserva_al_abrir_lo_dice_y_limpia_el_resultado(tmp_path: pathlib.Path) -> None:
+    from sky_claw.app.gui.controllers.cutover_controller import MENSAJE_SIN_RESERVA, leer_reserva_pendiente
+    from sky_claw.app.gui.controllers.loot_resultado import resolve_loot_resultado
+    from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK, publicar_resultado_de_ritual
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+
+    await provisionar_cutover("test: autoridad nueva", state_root=tmp_path)
+    store = ReactiveStore()
+    resultado = {
+        "success": False,
+        "outcome": "fail",
+        "failure_reason": "precondition_failed",
+        "reserva_pendiente": True,
+    }
+    publicar_resultado_de_ritual(store, tool_key="loot", resultado=resultado, tab_id="tab-A")
+
+    assert await leer_reserva_pendiente(store=store, tab_id="tab-A", state_root=tmp_path) is None
+    assert store.get(STORE_KEY_RITUAL_FEEDBACK) == {"text": MENSAJE_SIN_RESERVA, "type": "positive"}
+    assert resolve_loot_resultado(store, "tab-A") is None

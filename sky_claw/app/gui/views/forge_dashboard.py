@@ -469,6 +469,7 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
     _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
     _CUTOVER_CALLBACKS["recuperar"] = _cb(callbacks, "on_reserva_recuperar")
+    _CUTOVER_CALLBACKS["leer_reserva"] = _cb(callbacks, "on_reserva_leer")
     _CHAT_FUENTE["leer"] = _cb(callbacks, "leer_chat") or (lambda: (chat_messages, is_thinking))
     with ui.element("div").classes("sc-shell").style(root):
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
@@ -1460,7 +1461,7 @@ def _ritual_loot_result_panel() -> None:
                 )
                 with recuperar:
                     ui.html("Recuperar orden de carga")
-                recuperar.on("click", lambda _=None, cb=on_recuperar: _open_recuperar_orden_dialog(cb))
+                recuperar.on("click", lambda _=None, cb=on_recuperar: _abrir_recuperacion(cb))
         x = ui.element("button").props('aria-label="Cerrar resumen de LOOT"').classes("sc-dismiss")
         x.on(
             "click",
@@ -2596,7 +2597,15 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
     dialog.open()
 
 
-def _open_recuperar_orden_dialog(on_recuperar: Callable) -> None:
+async def _abrir_recuperacion(on_recuperar: Callable) -> None:
+    """Lee el token de la reserva AL ABRIR y lo fija en el modal (review #1152). Sin reserva, no abre nada."""
+    leer = _CUTOVER_CALLBACKS.get("leer_reserva")
+    token = await leer() if leer is not None else None
+    if token:
+        _open_recuperar_orden_dialog(on_recuperar, token)
+
+
+def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
     """Confirmación de «Recuperar orden de carga» (rig MVP 10/12, P24).
 
     Una corrida anterior de LOOT quedó sin cerrar y la reserva del orden de carga sigue tomada. El operador confirma
@@ -2644,7 +2653,7 @@ def _open_recuperar_orden_dialog(on_recuperar: Callable) -> None:
                 if texto is None:
                     evidencia.props('error error-message="Escribí qué verificaste para poder recuperarlo."')
                     return
-                on_recuperar(texto)
+                on_recuperar(texto, token)
                 dialog.close()
 
             ok.on("click", _confirm)

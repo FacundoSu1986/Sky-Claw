@@ -43,6 +43,9 @@ _PLAZO_MUTACION_S = 120.0
 _PLAZO_ENTRADA_S = 30.0
 _PLAZO_CANCELACION_S = 15.0
 _EN_VUELO: set[asyncio.Task[Any]] = set()
+#: Toda mutación de load-order de ESTE proceso, desde que ``drenar_mutacion`` la crea hasta que termina (venza o no su
+#: plazo). La recuperación de la reserva se niega mientras haya una (review #1152).
+_MUTACIONES_LOCALES: set[asyncio.Task[Any]] = set()
 _T = TypeVar("_T")
 _CORTE_HABILITADO = b"load-order-v1\n"
 _RESERVAS_SQL = """
@@ -311,6 +314,14 @@ async def _exigir_autoridad(raiz: pathlib.Path) -> None:
         )
 
 
+def _exigir_sin_mutaciones_locales() -> None:
+    if any(not tarea.done() for tarea in (*_EN_VUELO, *_MUTACIONES_LOCALES)):
+        raise ReservaNoRecuperableError(
+            "Este Sky-Claw tiene una operación de load-order en vuelo: la reserva puede ser suya. Esperá a que termine "
+            "o cerrá Sky-Claw y recuperala desde la línea de comandos."
+        )
+
+
 async def estado_reserva(*, state_root: pathlib.Path | None = None) -> EstadoReserva:
     """Lee la reserva de load-order y si hay un lease vigente, sin escribir."""
     raiz = _raiz_de_estado(state_root)
@@ -335,11 +346,7 @@ async def recuperar_reserva(token: str, evidencia: str, *, state_root: pathlib.P
         raise ValueError("Para recuperar la reserva hace falta la evidencia de qué verificaste.")
     if not token or not token.strip():
         raise ReservaNoRecuperableError("Falta el token de la reserva (lo muestra el estado).")
-    if any(not tarea.done() for tarea in _EN_VUELO):
-        raise ReservaNoRecuperableError(
-            "Este Sky-Claw tiene una operación de load-order en vuelo: la reserva puede ser suya. Esperá a que termine "
-            "o cerrá Sky-Claw y recuperala desde la línea de comandos."
-        )
+    _exigir_sin_mutaciones_locales()
     raiz = _raiz_de_estado(state_root)
     await _exigir_autoridad(raiz)
     async with (
@@ -352,6 +359,8 @@ async def recuperar_reserva(token: str, evidencia: str, *, state_root: pathlib.P
             raise ReservaNoRecuperableError("No hay ninguna reserva de load-order pendiente.")
         if previo.token != token:
             raise ReservaNoRecuperableError("El token no es el de la reserva pendiente: no se tocó nada.")
+        # Se vuelve a mirar tras los ``await`` de arriba: una mutación que nació mientras tanto también frena.
+        _exigir_sin_mutaciones_locales()
         if previo.lease_vigente:
             raise ReservaNoRecuperableError(
                 "Hay un lease de load-order vigente: una operación puede seguir viva. Esperá a que venza y reintentá."
@@ -601,6 +610,8 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         reloj = asyncio.get_running_loop().time
         limite = reloj() + (_PLAZO_MUTACION_S if plazo is None else plazo)
         operacion = asyncio.create_task(trabajo)
+        _MUTACIONES_LOCALES.add(operacion)
+        operacion.add_done_callback(_MUTACIONES_LOCALES.discard)
         cancelacion: asyncio.CancelledError | None = None
         while not operacion.done():
             try:
