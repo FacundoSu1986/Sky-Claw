@@ -2931,6 +2931,22 @@ class AppContext:
             "como_liberar": como_liberar(self.mo2_install_dir, sin_trabajo=liberable),
         }
 
+    def operacion_externa_en_curso(self) -> str | None:
+        """Qué operación de esta instancia no puede cortarse al cerrar, o ``None`` (rig MVP P21).
+
+        Cubre las dos superficies (GUI y agente LLM) porque mira los recursos, no quién los pidió: el lock de
+        instancia del broker VFS (todo job y sesión, también los que el agente deja en segundo plano) y las mutaciones
+        de load-order en vuelo.
+        """
+        from sky_claw.app.db.load_order_coordination import hay_mutacion_de_load_order_en_vuelo
+
+        broker = self.vfs_broker
+        if broker is not None and broker.trabajo_en_curso:
+            return "una herramienta corriendo dentro de MO2"
+        if hay_mutacion_de_load_order_en_vuelo():
+            return "una escritura del orden de carga"
+        return None
+
     async def liberar_cuarentena_vfs(self, evidencia: str) -> None:
         """Libera desde la GUI la cuarentena del lock huérfano (rig MVP 2026-12-07, P12). Fail-closed.
 

@@ -27,8 +27,23 @@ MENSAJE_CIERRE_CON_RITUAL = (
 MENSAJE_CERRANDO = "Cerrando Sky-Claw… Podés cerrar esta pestaña."
 
 
-def pedir_cierre(*, store: ReactiveStore, apagar: Callable[[], None]) -> bool:
-    """Pide el apagado limpio, salvo que haya un ritual en curso. Devuelve si lo pidió."""
+MENSAJE_CIERRE_CON_OPERACION = (
+    "No se cerró Sky-Claw: hay {que} en curso (pedida desde la GUI o desde el agente). Esperá a que termine y volvé a "
+    "tocar «Cerrar Sky-Claw»."
+)
+
+
+def pedir_cierre(
+    *,
+    store: ReactiveStore,
+    apagar: Callable[[], None],
+    operacion_en_curso: Callable[[], str | None] = lambda: None,
+) -> bool:
+    """Pide el apagado limpio, salvo con un ritual de la GUI u otra operación en curso. Devuelve si lo pidió.
+
+    ``operacion_en_curso`` es la superficie hermana (agente LLM: Telegram, ``/api/chat``): sus corridas no toman el
+    single-flight de la GUI, pero sí el lock del broker VFS o una mutación de load-order (``AppContext``).
+    """
     en_curso = ritual_en_curso(store)
     if en_curso is not None:
         nombre = en_curso.get("tool_key") or ""
@@ -36,6 +51,10 @@ def pedir_cierre(*, store: ReactiveStore, apagar: Callable[[], None]) -> bool:
         store.set(
             STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CIERRE_CON_RITUAL.format(detalle=detalle), "type": "warning"}
         )
+        return False
+    otra = operacion_en_curso()
+    if otra:
+        store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CIERRE_CON_OPERACION.format(que=otra), "type": "warning"})
         return False
     store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": MENSAJE_CERRANDO, "type": "positive"})
     logger.info("Cierre pedido por el operador desde la GUI", extra={"event": "gui_cierre_operador"})

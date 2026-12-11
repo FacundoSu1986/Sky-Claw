@@ -48,6 +48,72 @@ def test_con_un_ritual_en_curso_no_apaga_y_dice_por_que() -> None:
     assert llamadas == ["apagar"]
 
 
+def test_una_operacion_del_agente_en_curso_tambien_frena_el_cierre() -> None:
+    """Superficie hermana: lo que lanzó el agente LLM no toma el single-flight de la GUI, pero igual frena."""
+    store = ReactiveStore()
+    llamadas: list[str] = []
+    en_curso: list[str | None] = ["una herramienta corriendo dentro de MO2"]
+
+    assert (
+        pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar"), operacion_en_curso=lambda: en_curso[0])
+        is False
+    )
+    assert llamadas == []
+    assert "herramienta corriendo dentro de MO2" in store.get(STORE_KEY_RITUAL_FEEDBACK)["text"]
+
+    en_curso[0] = None
+    assert (
+        pedir_cierre(store=store, apagar=lambda: llamadas.append("apagar"), operacion_en_curso=lambda: en_curso[0])
+        is True
+    )
+    assert llamadas == ["apagar"]
+
+
+async def test_el_contexto_ve_el_lock_del_broker_y_las_mutaciones_de_load_order(monkeypatch) -> None:
+    """``AppContext.operacion_externa_en_curso`` mira recursos, no superficies: un job del broker (de quien sea)."""
+    import asyncio
+
+    from sky_claw.app.db import load_order_coordination as coordinacion
+    from sky_claw.app_context import AppContext
+
+    class _Broker:
+        def __init__(self) -> None:
+            self._instance_lock = asyncio.Lock()
+
+        trabajo_en_curso = property(lambda self: self._instance_lock.locked())
+
+    contexto = AppContext.__new__(AppContext)
+    broker = _Broker()
+    contexto.vfs_broker = broker
+    assert contexto.operacion_externa_en_curso() is None
+
+    async with broker._instance_lock:
+        assert contexto.operacion_externa_en_curso() == "una herramienta corriendo dentro de MO2"
+
+    bloqueo = asyncio.Event()
+    tarea = asyncio.create_task(bloqueo.wait())
+    monkeypatch.setattr(coordinacion, "_MUTACIONES_LOCALES", {tarea})
+    assert contexto.operacion_externa_en_curso() == "una escritura del orden de carga"
+    bloqueo.set()
+    await tarea
+    assert contexto.operacion_externa_en_curso() is None
+
+
+def test_el_broker_expone_el_lock_de_instancia_como_trabajo_en_curso() -> None:
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+
+    fuente = ast.unparse(
+        next(
+            n
+            for n in ast.walk(
+                ast.parse(pathlib.Path(__import__("inspect").getfile(VfsExecutionBroker)).read_text(encoding="utf-8"))
+            )
+            if isinstance(n, ast.FunctionDef) and n.name == "trabajo_en_curso"
+        )
+    )
+    assert "self._instance_lock.locked()" in fuente
+
+
 def _llamadas_a_shutdown(ruta: pathlib.Path) -> list[str]:
     """Función más interna que referencia ``app.shutdown`` en un módulo de la GUI."""
     encontradas: list[str] = []

@@ -1028,7 +1028,13 @@ def main_page() -> None:
     # P21 (rig MVP 11/12): «Cerrar Sky-Claw» del sidebar. Pide el MISMO apagado que el ExitWatchdog, pero nunca a
     # mitad de un ritual (``pedir_cierre`` se niega y dice por qué).
     def _cerrar_sky_claw() -> None:
-        pedir_cierre(store=get_store(), apagar=app.shutdown)
+        contexto = runtime.app_context
+        consulta = getattr(contexto, "operacion_externa_en_curso", None)
+        pedir_cierre(
+            store=get_store(),
+            apagar=app.shutdown,
+            operacion_en_curso=consulta if callable(consulta) else (lambda: None),
+        )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 
