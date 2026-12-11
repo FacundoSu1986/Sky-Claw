@@ -2960,7 +2960,7 @@ class AppContext:
             if callable(consulta) and consulta():
                 return que
         servicio = self.servicio_de_etapa9
-        if servicio is not None and getattr(servicio, "_corrida_en_curso", False) is True:
+        if servicio is not None and getattr(servicio, "corrida_en_curso", False) is True:
             return "una generación de LODs (etapa 9)"
         broker = self.vfs_broker
         if broker is not None and broker.trabajo_en_curso:

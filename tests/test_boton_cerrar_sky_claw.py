@@ -222,10 +222,21 @@ def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
     contexto.bodyslide_jobs = _Gestor(None)
 
     class _Servicio:
-        _corrida_en_curso = True
+        corrida_en_curso = True
 
     contexto.servicio_de_etapa9 = _Servicio()
     assert "LODs" in (contexto.operacion_externa_en_curso() or "")
+
+
+def test_el_servicio_de_etapa9_expone_su_corrida_en_curso() -> None:
+    """El cierre lee una property pública: si el servicio la renombra, este test rompe en vez de apagar a ciegas."""
+    from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
+
+    servicio = DynDOLODPipelineService.__new__(DynDOLODPipelineService)
+    servicio._corrida_en_curso = True
+    assert servicio.corrida_en_curso is True
+    servicio._corrida_en_curso = False
+    assert servicio.corrida_en_curso is False
 
 
 def _llamadas_a_shutdown(ruta: pathlib.Path) -> list[str]:
