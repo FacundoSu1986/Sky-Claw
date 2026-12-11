@@ -352,3 +352,38 @@ async def test_la_gui_sin_reserva_al_abrir_lo_dice_y_limpia_el_resultado(tmp_pat
     assert await leer_reserva_pendiente(store=store, tab_id="tab-A", state_root=tmp_path) is None
     assert store.get(STORE_KEY_RITUAL_FEEDBACK) == {"text": MENSAJE_SIN_RESERVA, "type": "positive"}
     assert resolve_loot_resultado(store, "tab-A") is None
+
+
+async def test_durante_la_recuperacion_no_arranca_ninguna_mutacion_local(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #1152: entre la última comprobación y el commit del DELETE hay ``await``s.
+
+    Una mutación que intentara nacer en esa ventana se niega: la recuperación levanta una barrera que
+    ``drenar_mutacion`` mira al crear la tarea, y la baja recién después del commit.
+    """
+    from sky_claw.app.db.load_order_coordination import DrenajeLoadOrderIndeterminadoError
+
+    await _autoridad_con_reserva(tmp_path)
+    intentos: list[BaseException | None] = []
+    leer_original = modulo._leer_estado_reserva
+
+    async def leer_e_intentar_mutar(conn):  # type: ignore[no-untyped-def]
+        estado = await leer_original(conn)
+        async with LoadOrderCoordination(tmp_path) as otra:
+            transaccion = otra.transaccion(agent_id="loot-service", snapshot_manager=None)  # type: ignore[arg-type]
+
+            async def escribir() -> None:
+                intentos.append(None)
+
+            try:
+                await transaccion.drenar_mutacion(escribir(), plazo=1)
+            except DrenajeLoadOrderIndeterminadoError as exc:
+                intentos.append(exc)
+        return estado
+
+    monkeypatch.setattr(modulo, "_leer_estado_reserva", leer_e_intentar_mutar)
+    await recuperar_reserva("tok-viejo", "verifiqué todo", state_root=tmp_path)
+
+    assert len(intentos) == 1 and isinstance(intentos[0], DrenajeLoadOrderIndeterminadoError)
+    assert not modulo._RECUPERACION_EN_CURSO

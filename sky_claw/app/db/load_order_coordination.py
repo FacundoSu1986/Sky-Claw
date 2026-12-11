@@ -46,6 +46,9 @@ _EN_VUELO: set[asyncio.Task[Any]] = set()
 #: Toda mutación de load-order de ESTE proceso, desde que ``drenar_mutacion`` la crea hasta que termina (venza o no su
 #: plazo). La recuperación de la reserva se niega mientras haya una (review #1152).
 _MUTACIONES_LOCALES: set[asyncio.Task[Any]] = set()
+#: Barrera de la recuperación (review #1152): mientras una recuperación de este proceso va de su primera comprobación
+#: al commit del DELETE, ``drenar_mutacion`` no crea mutaciones nuevas.
+_RECUPERACION_EN_CURSO: set[object] = set()
 _T = TypeVar("_T")
 _CORTE_HABILITADO = b"load-order-v1\n"
 _RESERVAS_SQL = """
@@ -347,31 +350,37 @@ async def recuperar_reserva(token: str, evidencia: str, *, state_root: pathlib.P
     if not token or not token.strip():
         raise ReservaNoRecuperableError("Falta el token de la reserva (lo muestra el estado).")
     _exigir_sin_mutaciones_locales()
-    raiz = _raiz_de_estado(state_root)
-    await _exigir_autoridad(raiz)
-    async with (
-        LoadOrderCoordination(raiz) as coordinacion,
-        coordinacion._lifecycle.transaction(coordinacion.db_path) as conn,
-    ):
-        await conn.execute("BEGIN IMMEDIATE")
-        previo = await _leer_estado_reserva(conn)
-        if previo.token is None:
-            raise ReservaNoRecuperableError("No hay ninguna reserva de load-order pendiente.")
-        if previo.token != token:
-            raise ReservaNoRecuperableError("El token no es el de la reserva pendiente: no se tocó nada.")
-        # Se vuelve a mirar tras los ``await`` de arriba: una mutación que nació mientras tanto también frena.
-        _exigir_sin_mutaciones_locales()
-        if previo.lease_vigente:
-            raise ReservaNoRecuperableError(
-                "Hay un lease de load-order vigente: una operación puede seguir viva. Esperá a que venza y reintentá."
-            )
-        async with conn.execute(
-            "DELETE FROM load_order_reservation WHERE slot=1 AND token=? AND NOT EXISTS "
-            "(SELECT 1 FROM resource_locks WHERE resource_id=? AND expires_at>?)",
-            (token, LOAD_ORDER_RESOURCE_ID, time.time()),
-        ) as cursor:
-            if cursor.rowcount != 1:
-                raise ReservaNoRecuperableError("La reserva cambió mientras se recuperaba: no se tocó nada.")
+    # Barrera en el mismo tick que la comprobación: ninguna mutación nueva nace hasta después del commit.
+    marca = object()
+    _RECUPERACION_EN_CURSO.add(marca)
+    try:
+        raiz = _raiz_de_estado(state_root)
+        await _exigir_autoridad(raiz)
+        async with (
+            LoadOrderCoordination(raiz) as coordinacion,
+            coordinacion._lifecycle.transaction(coordinacion.db_path) as conn,
+        ):
+            await conn.execute("BEGIN IMMEDIATE")
+            previo = await _leer_estado_reserva(conn)
+            if previo.token is None:
+                raise ReservaNoRecuperableError("No hay ninguna reserva de load-order pendiente.")
+            if previo.token != token:
+                raise ReservaNoRecuperableError("El token no es el de la reserva pendiente: no se tocó nada.")
+            # Se vuelve a mirar tras los ``await`` de arriba: una mutación que nació mientras tanto también frena.
+            _exigir_sin_mutaciones_locales()
+            if previo.lease_vigente:
+                raise ReservaNoRecuperableError(
+                    "Hay un lease de load-order vigente: una operación puede seguir viva. Esperá a que venza y reintentá."
+                )
+            async with conn.execute(
+                "DELETE FROM load_order_reservation WHERE slot=1 AND token=? AND NOT EXISTS "
+                "(SELECT 1 FROM resource_locks WHERE resource_id=? AND expires_at>?)",
+                (token, LOAD_ORDER_RESOURCE_ID, time.time()),
+            ) as cursor:
+                if cursor.rowcount != 1:
+                    raise ReservaNoRecuperableError("La reserva cambió mientras se recuperaba: no se tocó nada.")
+    finally:
+        _RECUPERACION_EN_CURSO.discard(marca)
     logger.critical(
         "Reserva de load-order recuperada por el operador (token=%s, agente=%s). Evidencia: %s",
         token,
@@ -607,6 +616,9 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         if self.io_indeterminada:
             trabajo.close()
             raise DrenajeLoadOrderIndeterminadoError("La reserva tiene una operación indeterminada")
+        if _RECUPERACION_EN_CURSO:
+            trabajo.close()
+            raise DrenajeLoadOrderIndeterminadoError("Se está recuperando la reserva de load-order; no se muta")
         reloj = asyncio.get_running_loop().time
         limite = reloj() + (_PLAZO_MUTACION_S if plazo is None else plazo)
         operacion = asyncio.create_task(trabajo)

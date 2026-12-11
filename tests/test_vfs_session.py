@@ -1305,3 +1305,29 @@ async def test_sin_bridge_conectado_el_job_queda_marcado_como_no_remitido(
     assert job_no_remitido(fallo.value)
     assert "MO2 abierto" in str(fallo.value)
     assert not list((tmp_path / "state" / "jobs").glob("*.json"))
+
+
+@pytest.mark.parametrize("entrada", ["submit", "open_session"])
+async def test_cancelar_mientras_se_espera_al_bridge_tambien_es_no_remitido(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, entrada: str
+) -> None:
+    """Review #1152: cancelar antes del manifiesto y del launch deja el job sin remitir, como cancelar esperando el lock.
+
+    La marca dice «no se remitió» (no hay worker cuya terminalidad probar), no «MO2 está cerrado»; y un
+    ``CancelledError`` no pasa por la traducción a precondición de LOOT, que sólo mira ``VfsBrokerError``.
+    """
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+
+    async def espera_cancelada(**_kwargs: object) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(broker, "wait_until_ready", espera_cancelada)
+    try:
+        with pytest.raises(asyncio.CancelledError) as fallo:
+            await getattr(broker, entrada)(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+    finally:
+        await broker.close()
+
+    assert job_no_remitido(fallo.value)
+    assert not list((tmp_path / "state" / "jobs").glob("*.json"))
