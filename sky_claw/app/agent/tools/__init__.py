@@ -850,6 +850,7 @@ class AsyncToolRegistry:
                 path_resolver=self._path_resolver,
                 profile=self._mo2_profile,
                 fase=fase,
+                journal=self._journal,
             ),
         )
         # #661: etapa 9 desde la superficie remota. Lanza un TRABAJO en segundo

@@ -353,9 +353,18 @@ def _parametros_de(funcion: Any) -> tuple[str, ...]:
 
 
 def _servicio(**kwargs: Any) -> WryeBashPipelineService:
-    return WryeBashPipelineService(
-        **kwargs,
-    )
+    """Servicio de prueba con el pre-requisito LOOT satisfecho salvo override explícito."""
+    if "journal" not in kwargs:
+        journal = AsyncMock()
+        journal.get_last_operation.return_value = MagicMock(
+            metadata={"kind": "flight_report", "transaction_status": "committed"}
+        )
+        kwargs["journal"] = journal
+    if "path_resolver" not in kwargs:
+        resolver = MagicMock()
+        resolver.get_mo2_instance_data_root.return_value = pathlib.Path("/tmp/mo2-instance")
+        kwargs["path_resolver"] = resolver
+    return WryeBashPipelineService(**kwargs)
 
 
 @pytest.mark.asyncio
@@ -551,6 +560,14 @@ def _resolver(game: pathlib.Path, mo2: pathlib.Path) -> MagicMock:
     return resolver
 
 
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = MagicMock(
+        metadata={"kind": "flight_report", "transaction_status": "committed"}
+    )
+    return journal
+
+
 @pytest.fixture()
 def sin_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     """Aísla los sensores de preflight (tienen su propia suite): acá se mide el cableado."""
@@ -563,12 +580,17 @@ def _registry(tmp_path: pathlib.Path, *, perfil: str = "Requiem", parche: bytes 
         artefacto = game / "Data" / BASHED_PATCH_NAME
         artefacto.parent.mkdir(parents=True, exist_ok=True)
         artefacto.write_bytes(parche)
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = MagicMock(
+        metadata={"kind": "flight_report", "transaction_status": "committed"}
+    )
     return AsyncToolRegistry(
         registry=None,
         mo2=None,
         sync_engine=None,
         mo2_profile=perfil,
         path_resolver=_resolver(game, tmp_path),
+        journal=journal,
     )
 
 
@@ -613,13 +635,13 @@ async def test_la_tool_del_agente_verifica_sin_testigo_y_declara_frescura_no_pro
 
 @pytest.mark.asyncio
 async def test_la_tool_del_agente_falla_cerrado_sin_resolver(tmp_path: pathlib.Path) -> None:
-    """Sin resolver inyectado no se inventa un verde: ``SinRutasResolubles``."""
+    """Sin resolver no puede acotarse LOOT al perfil activo: el guard falla cerrado."""
     registry = AsyncToolRegistry(registry=None, mo2=None, sync_engine=None, mo2_profile="Requiem")
 
     salida = json.loads(await registry.execute("generate_bashed_patch", {}))
 
     assert salida["success"] is False
-    assert salida["reason"] == "SinRutasResolubles"
+    assert salida["reason"] == "EtapaPreviaFaltante"
 
 
 @pytest.mark.asyncio
@@ -632,7 +654,12 @@ async def test_sin_perfil_la_tool_falla_cerrado_en_vez_de_adivinar_un_default(tm
     """
     game, _ = _perfil(tmp_path, perfil="Requiem")
 
-    salida = json.loads(await generate_bashed_patch(path_resolver=_resolver(game, tmp_path)))
+    salida = json.loads(
+        await generate_bashed_patch(
+            path_resolver=_resolver(game, tmp_path),
+            journal=_journal_loot_committed(),
+        )
+    )
 
     assert salida["success"] is False
     assert salida["reason"] == "PerfilInvalido"
@@ -661,6 +688,7 @@ async def test_las_rutas_que_ve_el_llm_estan_saneadas(tmp_path: pathlib.Path, si
         await generate_bashed_patch(
             path_resolver=_resolver(game, tmp_path),
             profile=perfil_con_veneno,
+            journal=_journal_loot_committed(),
         )
     )
 
@@ -717,11 +745,11 @@ def test_el_preflight_adjunto_se_sanea_en_la_copia_que_ve_el_llm() -> None:
 
 
 def test_el_schema_de_la_tool_solo_expone_fase(tmp_path: pathlib.Path) -> None:
-    """El LLM elige la fase —las dos son de sólo lectura— y nada más.
+    """El LLM solo elige la fase; el perfil/testigo y los bypasses no se exponen.
 
-    ``profile`` lo fija el registry por sesión (spec de #454) y ``testigo_previo`` no se
-    expone: un hash que el modelo podría inventar convertiría la prueba de frescura en
-    una afirmación sin evidencia.
+    ``profile`` lo fija el registry por sesión y ``testigo_previo`` no se expone: un hash
+    inventado convertiría la prueba de frescura en una afirmación sin evidencia. Tampoco
+    existe un parámetro para saltarse el guard de etapa.
     """
     # `tmp_path` y no una ruta fija: `_registry` crea `profiles/<perfil>/` bajo esa raíz,
     # y en Windows una ruta con raíz absoluta sin unidad (`/tmp/...`) no es escribible.
@@ -790,6 +818,7 @@ async def test_dispatcher_ejecuta_preparar_y_verificar_sin_hitl_guard(
     servicio = WryeBashPipelineService(
         path_resolver=_resolver(game, tmp_path),
         testigo_store=AlmacenEnMemoria(),
+        journal=_journal_loot_committed(),
     )
     sm = ToolStateMachine()
     dispatcher = build_orchestration_dispatcher(
@@ -853,6 +882,7 @@ async def test_ritual_gui_preparar_y_verificar_con_modo_local_apagado_no_abre_mo
     servicio = WryeBashPipelineService(
         path_resolver=_resolver(game, tmp_path),
         testigo_store=AlmacenEnMemoria(),
+        journal=_journal_loot_committed(),
     )
 
     store = ReactiveStore()

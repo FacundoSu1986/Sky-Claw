@@ -10,9 +10,11 @@ retiró el camino headless entero (``execute_pipeline`` y sus helpers de caja ne
 después del PR B no quedaba **ningún** caller de producción.
 
 Lo que queda es lo que el servicio hace hoy, y **no muta el artefacto, el perfil ni el
-load order**: no toma locks, no abre TX ni emite caja negra. Ojo con leer eso como "no
-escribe un solo byte": hay exactamente **dos** escrituras, ninguna sobre el parche ni
-sobre el perfil:
+load order**: no toma locks, no abre TX ni emite caja negra. **Lee** el journal (sin
+escribir en él) para el guard Stage 5→6: exige que LOOT haya commiteado un sort antes
+de preparar/verificar, porque el merge consume el load order estabilizado (SOP §1).
+Ojo con leer eso como "no escribe un solo byte": hay exactamente **dos** escrituras,
+ninguna sobre el parche ni sobre el perfil:
 
 - el sensor de **permisos** del preflight es un write-probe real —crea
   ``.skyclaw_probe_<uuid>.tmp`` en el destino (``overwrite`` en USVFS) y lo borra—, y si
@@ -56,6 +58,9 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.app.db.journal import OperationJournal, OperationStatus
+from sky_claw.app.db.journal_contracts import is_flight_report_committed
+from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools.etapa6_testigos import AlmacenDeTestigos, ClaveDeTestigo, TestigoDurable, clave_de_testigo
 from sky_claw.local.tools.output_targets import ArtefactoEnOverlay, bashed_patch_en_overlay, bashed_patch_target
@@ -435,15 +440,17 @@ class WryeBashPipelineService:
 
     Dependencias inyectadas (DI): ``path_resolver`` para ubicar el artefacto, el perfil y
     el ``plugins.txt``; ``preflight`` para los sensores (inyectado = el llamador ya eligió
-    el dominio); ``plugin_limit_guard`` (guard M-04 compartido) opcional; y
+    el dominio); ``plugin_limit_guard`` (guard M-04 compartido) opcional;
     ``testigo_store`` (PR D de ADR 0016 §7) para que el testigo de la fase 1 sobreviva al
-    cierre de la GUI y a las llamadas sin estado del agente LLM.
+    cierre de la GUI y a las llamadas sin estado del agente LLM; y ``journal`` para
+    comprobar la arista LOOT (etapa 5) → Wrye Bash (etapa 6).
 
-    **Sin locks, sin snapshot manager y sin journal, a propósito.** Las dos fases no mutan
-    el artefacto ni el estado del juego, así que no hay nada que serializar ni transacción
-    que abrir; el PR C retiró esas dependencias junto con ``execute_pipeline``. Las dos
-    únicas escrituras son ajenas al parche (el write-probe del sensor de permisos y el
-    registro JSON del testigo durable): ver el docstring del módulo.
+    **Sin locks ni snapshot manager, a propósito.** Las dos fases no mutan el artefacto
+    ni el estado del juego, así que no hay nada que serializar ni transacción que abrir;
+    el PR C retiró esas dependencias junto con ``execute_pipeline``. El journal se lee
+    únicamente para el guard fail-closed, sin abrir una TX. Las escrituras siguen siendo
+    ajenas al parche (write-probe y registro JSON del testigo durable): ver el docstring
+    del módulo.
     """
 
     def __init__(
@@ -454,6 +461,7 @@ class WryeBashPipelineService:
         preflight: PreflightService | None = None,
         default_domain: str = DOMINIO_FISICO,
         testigo_store: AlmacenDeTestigos | None = None,
+        journal: Any | None = None,
     ) -> None:
         self._path_resolver = path_resolver
         self._plugin_limit_guard = plugin_limit_guard
@@ -477,6 +485,7 @@ class WryeBashPipelineService:
         # NO es una dependencia del camino headless: no toma locks, no snapshotea y no
         # abre TX — persiste la observación previa (ausencia o SHA-256) en un archivo propio.
         self._testigo_store = testigo_store
+        self._journal = journal
 
     def _ensure_preflight(self, *, dominio: str | None = None, profile: str | None = None) -> PreflightService | None:
         """Construye perezosamente el preflight de Wrye Bash (T-16c, PR B, FASE 6).
@@ -763,12 +772,88 @@ class WryeBashPipelineService:
                 "reason": "FaseInvalida",
                 "message": (f"Fase asistida desconocida: {fase!r}. Las fases válidas son {sorted(FASES_ASISTIDAS)}."),
             }
+        if not _perfil_es_usable(profile):
+            return {
+                "success": False,
+                "reason": "PerfilInvalido",
+                "message": (
+                    f"Nombre de perfil no usable para ubicar plugins.txt: {profile!r}. "
+                    "No puede estar vacío ni contener separadores de ruta."
+                ),
+            }
+        guard = await self._stage_guard(profile=profile)
+        if guard is not None:
+            return {
+                "success": False,
+                "reason": "EtapaPreviaFaltante",
+                "message": guard,
+                "etapa": _ETAPA_WRYE_BASH,
+            }
         if fase == FASE_VERIFICAR:
             resultado = await self.verificar_etapa_asistida(profile=profile, testigo_previo=testigo_previo)
         else:
             resultado = await self.preparar_etapa_asistida(profile=profile, validate_limit=validate_limit)
         _registrar_resultado_asistido(fase, resultado)
         return resultado
+
+    async def _stage_guard(self, *, profile: str) -> str | None:
+        """Guard Stage 5→6: exige FlightReport de LOOT commiteado para este perfil.
+
+        Cuando no se inyectó un journal (tests/callers ad-hoc), consulta la base
+        canónica del runtime. La ruta se resuelve en cada llamada porque
+        ``runtime_state_dir`` puede ser redirigido por fixtures. Si el archivo
+        SQLite no existe, se falla sin construir ni abrir ``OperationJournal``:
+        ``OperationJournal.open()`` inicializa schema y crearía archivos.
+        """
+        if self._path_resolver is None:
+            return "Guard Stage 5→6: no se pudo resolver el perfil activo de MO2 para comprobar el sort de LOOT."
+        try:
+            data_root = self._path_resolver.get_mo2_instance_data_root()
+        except Exception as exc:  # noqa: BLE001 — fail-closed ante error del resolver
+            logger.warning("No se pudo resolver la raíz MO2 para el guard Stage 5→6: %s", exc)
+            data_root = None
+        if not isinstance(data_root, pathlib.Path):
+            return "Guard Stage 5→6: no se pudo resolver la raíz de datos de MO2 para comprobar el perfil activo."
+
+        journal = self._journal
+        journal_abierto_aqui = False
+        if journal is None:
+            try:
+                # Mismo archivo que crea AppContext mediante SystemPaths.lock_state_dir().
+                db_path = SystemPaths.runtime_state_dir() / "locks" / "journal.db"
+                if not db_path.is_file():
+                    return "Guard Stage 5→6: no existe el journal canónico; LOOT no consta como completado para este perfil."
+                journal = OperationJournal(db_path)
+                await journal.open()
+                journal_abierto_aqui = True
+            except Exception as exc:  # noqa: BLE001 — resolver/abrir no puede liberar la etapa
+                logger.warning("No se pudo abrir el journal canónico para Stage 5→6: %s", exc)
+                return "Guard Stage 5→6: no se pudo consultar el journal canónico; no hay evidencia de LOOT para este perfil."
+
+        perfil = data_root / "profiles" / profile
+        try:
+            entry = await journal.get_last_operation(
+                "loot-sorting-service", statuses=[OperationStatus.COMPLETED], bajo_raiz=perfil
+            )
+        except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
+            logger.warning("No se pudo consultar el journal para el guard Stage 5→6: %s", exc)
+            entry = None
+        finally:
+            if journal_abierto_aqui:
+                try:
+                    await journal.close()
+                except Exception:  # noqa: BLE001 — cierre de recurso best-effort, decisión sigue fail-closed
+                    logger.warning("No se pudo cerrar el journal canónico después del guard Stage 5→6", exc_info=True)
+
+        if entry is None:
+            return f"Stage 5 (LOOT) no consta como completado para el perfil {profile!r}: corré execute_loot_sorting antes de Wrye Bash."
+        if not is_flight_report_committed(entry.metadata):
+            return (
+                f"Stage 5 (LOOT) no consta como completado Y commiteado para el perfil {profile!r}: "
+                "la última operación journalizada no es el FlightReport de un sort exitoso. "
+                "Corré execute_loot_sorting hasta el éxito."
+            )
+        return None
 
     async def preparar_etapa_asistida(self, *, profile: str, validate_limit: bool = True) -> dict[str, Any]:
         """Fase 1 de la etapa 6: instrucciones para el operador + testigo previo.
