@@ -1,0 +1,47 @@
+{
+  "caso": "cierre",
+  "etiqueta": "A01",
+  "run_id": "cierre-A01",
+  "nonce": "69130bdd2f2e",
+  "inicio": "2026-12-12T13:27:28-0300",
+  "host_pid": 12980,
+  "host_ct": 1797092845.2899776,
+  "matar": null,
+  "canario": {
+    "pids": [
+      15380,
+      12640,
+      3860,
+      19444,
+      14816,
+      14076,
+      18088,
+      10744,
+      21396,
+      11180
+    ],
+    "desde": 1797092848.0287795,
+    "hasta": 1797092848.1867468
+  },
+  "desde": 1797092848.1867468,
+  "observador_json": "cierre-A01-observador.json",
+  "observador_pid": 16828,
+  "resultado": {
+    "profile": "R0_Descartable",
+    "success": false,
+    "message": "Una corrida anterior de LOOT quedó sin cerrar y el orden de carga sigue reservado. Antes de recuperarlo, confirmá en el Administrador de tareas que no queda ningún LOOT ni «SkyClawApp.exe --vfs-worker», y que plugins.txt y loadorder.txt del perfil están como los querés (si no, restauralos desde los snapshots que guardó Sky-Claw). Después usá «Recuperar orden de carga».",
+    "return_code": -1,
+    "sorted_plugins": [],
+    "warnings": [],
+    "errors": [],
+    "outcome": "fail",
+    "outcome_detail": "Una corrida anterior de LOOT quedó sin cerrar y el orden de carga sigue reservado. Antes de recuperarlo, confirmá en el Administrador de tareas que no queda ningún LOOT ni «SkyClawApp.exe --vfs-worker», y que plugins.txt y loadorder.txt del perfil están como los querés (si no, restauralos desde los snapshots que guardó Sky-Claw). Después usá «Recuperar orden de carga».",
+    "failure_reason": "precondition_failed",
+    "reserva_pendiente": true,
+    "error": "Una corrida anterior de LOOT quedó sin cerrar y el orden de carga sigue reservado. Antes de recuperarlo, confirmá en el Administrador de tareas que no queda ningún LOOT ni «SkyClawApp.exe --vfs-worker», y que plugins.txt y loadorder.txt del perfil están como los querés (si no, restauralos desde los snapshots que guardó Sky-Claw). Después usá «Recuperar orden de carga»."
+  },
+  "fin_tarea_ts": 1797092851.0947254,
+  "observador_rc": "timeout",
+  "cuarentena": null,
+  "fin": "2026-12-12T13:32:31-0300"
+}

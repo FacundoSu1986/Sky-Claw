@@ -1,0 +1,47 @@
+{
+  "caso": "l1",
+  "etiqueta": "A01-02",
+  "run_id": "l1-A01-02",
+  "nonce": "70b306444149",
+  "inicio": "2026-12-12T12:14:54-0300",
+  "host_pid": 21448,
+  "host_ct": 1797088191.489009,
+  "matar": null,
+  "canario": {
+    "pids": [
+      6732,
+      15976,
+      21120,
+      18900,
+      19976,
+      8736,
+      21240,
+      17772,
+      6380,
+      3772
+    ],
+    "desde": 1797088494.840016,
+    "hasta": 1797088495.0255673
+  },
+  "desde": 1797088495.0255673,
+  "observador_json": "l1-A01-02-observador.json",
+  "observador_pid": 19572,
+  "resultado": {
+    "profile": "R0_Descartable",
+    "success": false,
+    "message": "Falta habilitar el orden de carga en este usuario. Cerrá cualquier otra versión de Sky-Claw y usá «Habilitar orden de carga» en el resultado de «Ordenar Mods» de la GUI, o `--mode load-order-cutover --cutover-action provision --cutover-evidence \"<qué verificaste>\"`.",
+    "return_code": -1,
+    "sorted_plugins": [],
+    "warnings": [],
+    "errors": [],
+    "outcome": "fail",
+    "outcome_detail": "Falta habilitar el orden de carga en este usuario. Cerrá cualquier otra versión de Sky-Claw y usá «Habilitar orden de carga» en el resultado de «Ordenar Mods» de la GUI, o `--mode load-order-cutover --cutover-action provision --cutover-evidence \"<qué verificaste>\"`.",
+    "failure_reason": "precondition_failed",
+    "cutover_requerido": true,
+    "error": "Falta habilitar el orden de carga en este usuario. Cerrá cualquier otra versión de Sky-Claw y usá «Habilitar orden de carga» en el resultado de «Ordenar Mods» de la GUI, o `--mode load-order-cutover --cutover-action provision --cutover-evidence \"<qué verificaste>\"`."
+  },
+  "fin_tarea_ts": 1797088495.0460865,
+  "observador_rc": "timeout",
+  "cuarentena": null,
+  "fin": "2026-12-12T12:19:55-0300"
+}
