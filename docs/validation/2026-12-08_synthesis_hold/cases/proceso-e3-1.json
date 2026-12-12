@@ -1,0 +1,14 @@
+{
+  "caso": "e3",
+  "etiqueta": "1",
+  "inicio": "2026-12-08T18:40:16.940-03:00",
+  "timeout_inyectado": {
+    "previo": 900,
+    "nuevo": 5,
+    "servicios_vivos": [
+      5
+    ]
+  },
+  "corrida": "e3-1",
+  "fin": "2026-12-08T18:40:57.246-03:00"
+}

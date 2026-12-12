@@ -196,3 +196,57 @@ async def test_previews_concurrentes_quedan_ligados_a_su_propia_ejecucion(
 
     assert fingerprints[False] == first.profile_fingerprint
     assert fingerprints[True] == second.profile_fingerprint
+
+
+def _runner_con_broker_que_falla(tmp_path: pathlib.Path, error: BaseException) -> BrokeredLootRunner:
+    mo2, data, loot, target, loot_data = _entorno(tmp_path)
+
+    class _BrokerSinBridge(_Broker):
+        async def submit(self, job, **kwargs):
+            raise error
+
+    return BrokeredLootRunner(
+        broker=_BrokerSinBridge(),
+        instance_id="portable-main",
+        mo2_root=mo2,
+        profile="Default",
+        game_data_dir=data,
+        loot_exe=loot,
+        timeout=120,
+        mutation_targets=lambda: (target,),
+        loot_data_path=loot_data,
+    )
+
+
+async def test_job_no_remitido_es_una_precondicion_y_no_un_error_inesperado(tmp_path: pathlib.Path) -> None:
+    """Rig MVP 10/12 (P23): con MO2 cerrado el job nunca salió; LOOT no corrió y no hay nada vivo.
+
+    El runner lo traduce a ``LOOTPreconditionError``, que ``LOOTService`` trata como terminal: acredita el cierre,
+    restaura y libera la reserva. Antes llegaba como error inesperado, se vetaba el rollback y la reserva quedaba
+    pendiente para siempre.
+    """
+    from sky_claw.local.loot.cli import LOOTPreconditionError
+    from sky_claw.local.mo2.vfs_broker import VfsBrokerError, marcar_job_no_remitido
+
+    error = VfsBrokerError("MO2 bridge no se conectó al broker")
+    marcar_job_no_remitido(error)
+    runner = _runner_con_broker_que_falla(tmp_path, error)
+    await runner.prepare_attestation()
+
+    with pytest.raises(LOOTPreconditionError) as fallo:
+        await runner.sort(update_masterlist=False)
+
+    assert fallo.value.__cause__ is error
+
+
+async def test_error_del_broker_tras_remitir_sigue_sin_ser_precondicion(tmp_path: pathlib.Path) -> None:
+    """Control: si el job pudo haber salido, no se lo disfraza de precondición (el veto sigue decidiendo)."""
+    from sky_claw.local.loot.cli import LOOTPreconditionError
+    from sky_claw.local.mo2.vfs_broker import VfsBrokerError
+
+    runner = _runner_con_broker_que_falla(tmp_path, VfsBrokerError("se cayó a mitad"))
+    await runner.prepare_attestation()
+
+    with pytest.raises(VfsBrokerError) as fallo:
+        await runner.sort(update_masterlist=False)
+    assert not isinstance(fallo.value, LOOTPreconditionError)

@@ -427,11 +427,15 @@ _LITERALES_DE_CACHE = frozenset({".cgid", "*.cgid", ".dgid", ".fail", "Grass", "
 #:    NGIO (``overwrite/Grass``, que reciben ya resuelto) para el veredicto y el respaldo, no
 #:    contestan «¿hay caché visible?». Migrarlos queda fuera de PR-B.
 #:  - ``asset_scanner``: ``"grass"`` es una categoría de assets, no la caché.
+#:  - ``seasons_ini``: ``"Grass"`` es el nombre de clave INI en ``po3_SeasonsOfSkyrim.ini``, no la caché.
 CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
     "sky_claw/local/assets/asset_scanner.py": frozenset({"grass"}),
     "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", "Grass", "grass"}),
     "sky_claw/local/tools/grass_cache_runner.py": frozenset({"*.cgid", ".cgid", ".dgid", ".fail"}),
     "sky_claw/local/tools/grass_cache_safety.py": frozenset({".cgid", ".dgid", ".fail"}),
+    # PR-H: inventaría y verifica los .cgid del directorio de salida contra el manifiesto v1.
+    "sky_claw/local/tools/grass_manifiesto.py": frozenset({".cgid"}),
+    "sky_claw/local/tools/seasons_ini.py": frozenset({"Grass"}),
 }
 
 

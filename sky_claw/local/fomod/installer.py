@@ -245,6 +245,15 @@ class FomodInstaller:
         self._validator = path_validator
         self.file_state_provider = file_state_provider
 
+    def validar_archivo(self, archive_path: pathlib.Path) -> pathlib.Path:
+        """Valida ``archive_path`` contra el sandbox real de la sesión, sin tocar el archivo.
+
+        Es la misma frontera que aplican ``preview``/``install``/``read_fomod_xml``. La usa
+        ``install_mod_from_archive`` ANTES del HITL: no se pide aprobar una instalación que
+        el instalador va a rechazar igual (review Codex #1150). Lanza ``PathViolationError``.
+        """
+        return self._validator.validate(archive_path)
+
     async def preview(self, archive_path: pathlib.Path) -> FomodPreview:
         """Preview FOMOD installation options without full extraction.
 

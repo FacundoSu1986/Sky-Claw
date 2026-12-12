@@ -68,6 +68,10 @@ jobs:
         run: ruff format --check sky_claw/ scripts/ tests/
 
   # ── Gate 2: Type Safety ───────────────────────────────────────
+  # Las versiones siguen la MISMA expresión que la suite (`test-shard`): en pull_request solo py3.11, el intérprete con
+  # el que se congela el ejecutable; py3.12 se chequea en cada push a main, en la nocturna y a pedido. Un error de tipos
+  # que solo aparezca en 3.12 se ve después del merge y lo avisa `alerta-main`, igual que una regresión de la suite.
+  # Ancla: tests/test_ci_platform_policy.py.
   typecheck:
     name: "🏷️ Type Check (Mypy) / py${{ matrix.python-version }}"
     runs-on: windows-latest
@@ -75,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -202,11 +206,15 @@ jobs:
   # un shard rojo de py3.12 deja rojos ambos veredictos, y ninguno arranca hasta que terminan los 12 shards. No cambia
   # que el merge quede bloqueado; el log del shard que fallo dice cual fue y de que version.
   # La matriz de versiones es la MISMA expresion que la de `test-shard` (hermanos: el ancla exige igualdad textual).
+  # Corre en Ubuntu: no ejecuta tests, solo verifica los manifiestos y combina la cobertura, y nada de eso depende de la
+  # plataforma. `matrix.os` sigue siendo `windows-latest` porque nombra la plataforma que se CERTIFICA (la de los shards),
+  # no la del runner: así el check conserva su nombre y el artefacto `coverage-report-windows-latest-*` el suyo. Las
+  # rutas de Windows de los datos de cobertura se traducen con `[tool.coverage.paths]` de pyproject.toml.
   test:
     name: "🧪 Tests / ${{ matrix.os }} / py${{ matrix.python-version }}"
     needs: [test-shard]
     if: ${{ !cancelled() }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -311,7 +319,16 @@ jobs:
           .\.lock-venv\Scripts\python -m pip install --upgrade pip
           .\.lock-venv\Scripts\python -m pip install --require-hashes -r requirements.lock
       - name: Pip-audit (SCA — strict)
-        run: pip-audit --strict --skip-editable -r requirements.lock
+        # Excepción temporal autorizada por el propietario (2026-12-10; vence 2026-12-24):
+        # orjson 3.11.9 (dependencia transitiva de nicegui; 0 usos directos en sky_claw/, GUI local)
+        # tiene PYSEC-2026-4403/4405/4406 sin versión parcheada en PyPI (verificado hasta 3.13.0).
+        # Retirar estos --ignore-vuln y actualizar uv.lock/requirements*.lock apenas salga fix upstream.
+        run: |
+          if ((Get-Date).ToUniversalTime() -gt [datetime]'2026-12-24T23:59:59Z') {
+            Write-Error "Excepción temporal de orjson (PYSEC-2026-4403/4405/4406) vencida el 2026-12-24: retirar --ignore-vuln y actualizar orjson"
+            exit 1
+          }
+          pip-audit --strict --skip-editable -r requirements.lock --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       # ADR 0014 (decisión 3): el extra opcional native-parallax lleva numpy y Pillow, que
       # requirements.lock NO fija (el runtime base no cambia). Su lock propio se instala con hashes y se
       # audita aparte; tests/test_native_parallax_producto_invariant.py exige que estos dos pasos existan.
@@ -321,7 +338,8 @@ jobs:
           .\.lock-venv-np\Scripts\python -m pip install --upgrade pip
           .\.lock-venv-np\Scripts\python -m pip install --require-hashes -r requirements-native-parallax.lock
       - name: Pip-audit native-parallax extra (SCA — strict)
-        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock
+        # Misma excepción temporal de orjson 3.11.9 (vence 2026-12-24, verificada arriba).
+        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       # PR-LIC-03B (B09): el toolchain de build se fija con hashes y se audita en CI igual que runtime.
       - name: Verify build toolchain lockfile install (hash enforced)
         run: |
@@ -389,9 +407,12 @@ jobs:
           fi
 
   # ── Gate 5: Build ──────────────────────────────────────────────
+  # Sin `needs`: arranca junto con los demás gates en vez de esperarlos. No publica nada (la subida del .exe está
+  # suspendida) ni es un check obligatorio de main, así que esperar a los gates solo le sumaba ~3 min al final de cada
+  # corrida. Sigue detectando un empaquetado roto, y fuera de un PR su rojo lo avisa `alerta-main`, que depende de él.
+  # Ancla: tests/test_ci_platform_policy.py.
   build:
     name: "📦 Build"
-    needs: [lint-summary, typecheck-summary, test-summary, security]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

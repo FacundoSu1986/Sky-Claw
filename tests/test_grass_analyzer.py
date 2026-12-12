@@ -28,8 +28,10 @@ from sky_claw.local.xedit.grass_analyzer import (
     SCRIPT_WORLDSPACES,
     SCRIPT_ZERO_BOUNDS,
     WSGRASS_PREFIX,
+    WSNOGRASS_PREFIX,
     ZEROBOUND_PREFIX,
     GrassAnalyzer,
+    parse_no_grass_worldspace_lines,
     parse_worldspace_lines,
     parse_zero_bound_lines,
 )
@@ -338,6 +340,69 @@ async def test_timeout_por_llamada_se_propaga_al_runner() -> None:
 def test_constantes_de_prefijo_y_script() -> None:
     # Ancladas también por tests/test_grass_scripts_sync.py contra los .pas.
     assert WSGRASS_PREFIX == "WSGRASS|"
+    assert WSNOGRASS_PREFIX == "WSNOGRASS|"
     assert ZEROBOUND_PREFIX == "ZEROBOUND|"
     assert SCRIPT_WORLDSPACES == "list_grass_worldspaces.pas"
     assert SCRIPT_ZERO_BOUNDS == "list_zero_bound_grass.pas"
+
+
+def test_parsea_worldspaces_no_grass_con_cuatro_campos_estrictos() -> None:
+    salida = (
+        "WSNOGRASS|000243DE|Blackreach|Skyrim.esm\n"
+        "WSNOGRASS|000243DE|Malformado|Skyrim.esm|extra\n"
+        "WSNOGRASS|NOHEX123|Invalido|Skyrim.esm\n"
+        "WSGRASS|0000003C|Tamriel|Skyrim.esm\n"
+    )
+
+    resultado = parse_no_grass_worldspace_lines(salida)
+
+    assert len(resultado) == 1
+    assert resultado[0].form_id == "000243DE"
+    assert resultado[0].editor_id == "Blackreach"
+    assert resultado[0].plugin == "Skyrim.esm"
+
+
+async def test_list_grass_worldspaces_separa_no_grass_y_calcula_alcance_w() -> None:
+    salida = (
+        "WSGRASS|0000003C|Tamriel|Skyrim.esm\n"
+        "WSGRASS|0001A26F|DLC2SolstheimWorld|Dragonborn.esm\n"
+        "WSNOGRASS|000243DE|Blackreach|Skyrim.esm\n"
+        "WSNOGRASS|0001A26F|dlc2solstheimworld|Override.esp\n"
+        "WSNOGRASS|0501B00F|Tamriel|NoGrassClone.esp\n"
+        "SUMMARY|grass_worldspaces=2|land_scanned=500|ltex_grass=9|no_grass_worldspaces=3\n"
+    )
+    reporte = await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))
+
+    assert [ws.editor_id for ws in reporte.no_grass_worldspaces] == [
+        "Blackreach",
+        "dlc2solstheimworld",
+        "Tamriel",
+    ]
+    assert reporte.no_grass_editor_ids == ["Blackreach", "dlc2solstheimworld", "Tamriel"]
+    # Excluye por FormID (0001A26F), preservando Tamriel (0000003C) aunque otro FormID (0501B00F) tenga No Grass.
+    assert reporte.alcance_w == ("Tamriel",)
+    datos = reporte.to_dict()
+    assert datos["alcance_w"] == ["Tamriel"]
+    assert len(datos["no_grass_worldspaces"]) == 3
+
+
+async def test_conteo_inconsistente_de_no_grass_en_summary_lanza_fail_closed() -> None:
+    salida = (
+        "WSGRASS|0000003C|Tamriel|Skyrim.esm\n"
+        "WSNOGRASS|000243DE|Blackreach|Skyrim.esm\n"
+        "SUMMARY|grass_worldspaces=1|land_scanned=500|ltex_grass=9|no_grass_worldspaces=3\n"
+    )
+
+    with pytest.raises(RuntimeError, match="no_grass_worldspaces"):
+        await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))
+
+
+async def test_wsnograss_sin_clave_en_summary_lanza_fail_closed() -> None:
+    salida = (
+        "WSGRASS|0000003C|Tamriel|Skyrim.esm\n"
+        "WSNOGRASS|000243DE|Blackreach|Skyrim.esm\n"
+        "SUMMARY|grass_worldspaces=1|land_scanned=500|ltex_grass=9\n"
+    )
+
+    with pytest.raises(RuntimeError, match="no_grass_worldspaces"):
+        await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))

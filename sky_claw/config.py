@@ -497,6 +497,8 @@ class Config:
             # Se escribe SOLO por `bodyslide_presets.guardar_preset_de_grupo`, que relee el disco bajo el
             # lock y cambia una entrada: reasignar el mapa desde un objeto viejo borraría otros grupos.
             "bodyslide_presets": {},
+            # BodySlide PR 4c-1 (D-N3): {grupo: {clave: outfit}}; mismo dueño y receta que los presets.
+            "bodyslide_ganadores": {},
             "wrye_bash_exe": "",
             "skyrim_path": "",
             # ADR 0011 §2.1 — raíz de trabajo externa del pipeline DynDOLOD/TexGen.
@@ -518,8 +520,8 @@ class Config:
             # el arranque: cambiarla se aplica en el PRÓXIMO arranque.
             "dyndolod_backend": "standalone",
             # PR-4a (ADR 0019): backend de Synthesis, misma regla que `dyndolod_backend`.
-            # "brokered" sigue bloqueado en código por `_CONTENCION_SYNTHESIS_VERIFICADA`
-            # (HOLD) y exige la Fase 1: `dotnet.exe` x64 absoluto y `git` absoluto. Sin
+            # "brokered" pasa por la barrera `_CONTENCION_SYNTHESIS_VERIFICADA` (levantada
+            # con evidencia de rig) y exige la Fase 1: `dotnet.exe` x64 absoluto y `git` absoluto. Sin
             # ellos el servicio falla cerrado; nunca cae a standalone. Se lee en el arranque.
             "synthesis_backend": "standalone",
             "synthesis_dotnet_path": "",
@@ -980,5 +982,17 @@ GUI_EXIT_WATCHDOG_GRACE_SECONDS: float = _umbral_env("SKY_CLAW_GUI_EXIT_GRACE_SE
 # Plazo para la PRIMERA conexión: cubre el arranque en frío del .exe + el
 # escaneo del antivirus + el lanzamiento del navegador, así que es generoso.
 GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS: float = _umbral_env("SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS", 90.0)
+
+
+def gui_sin_navegador() -> bool:
+    """``SKY_CLAW_GUI_NO_BROWSER=1``: la GUI no abre el navegador ni arma el watchdog de cierre (rig MVP, P7 y P8).
+
+    Para rigs y agentes: el operador abre ``http://localhost:8080`` a mano y el proceso lo cierra quien lo lanzó. Sin
+    navegador propio, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque sólo cuenta
+    sockets de NiceGUI. Se lee en cada llamada (no al importar) y sólo ``1`` lo activa (se ignoran espacios alrededor).
+    """
+    return os.getenv("SKY_CLAW_GUI_NO_BROWSER", "").strip() == "1"
+
+
 # Capacidad efímera del FIFO HITL de la GUI: no evicta entradas activas.
 GUI_MAX_PENDING_HITL: int = _umbral_entero_env("SKY_CLAW_GUI_MAX_PENDING_HITL", 32)

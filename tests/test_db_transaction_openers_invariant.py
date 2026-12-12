@@ -100,6 +100,9 @@ ABRIDORES_ESPERADOS: Counter[tuple[str, str, str]] = Counter(
         # conjunta de token y lease vigente antes de borrar slot=1 en una única
         # transacción de escritura inmediata).
         ("sky_claw/app/db/load_order_coordination.py", "_cerrar_reserva", "BEGIN IMMEDIATE"): 1,
+        # P24 (rig MVP 10/12): recuperación supervisada de una reserva pendiente. Lee el estado y borra por token
+        # y sin lease vigente en la MISMA escritura inmediata: no hay ventana entre comprobar y borrar.
+        ("sky_claw/app/db/load_order_coordination.py", "recuperar_reserva", "BEGIN IMMEDIATE"): 1,
     }
 )
 

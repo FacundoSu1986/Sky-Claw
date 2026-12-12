@@ -20,6 +20,7 @@ from sky_claw.local.xedit.grass_analyzer import (
     SCRIPT_WORLDSPACES,
     SCRIPT_ZERO_BOUNDS,
     WSGRASS_PREFIX,
+    WSNOGRASS_PREFIX,
     ZEROBOUND_PREFIX,
 )
 
@@ -55,7 +56,11 @@ def test_prefijos_y_summary_sincronizados_con_worldspaces() -> None:
     script = _script(SCRIPT_WORLDSPACES)
 
     assert f"'{WSGRASS_PREFIX}'" in script, "El script no emite líneas con el prefijo WSGRASS|"
-    for clave in ("grass_worldspaces=", "land_scanned=", "ltex_grass="):
+    assert f"'{WSNOGRASS_PREFIX}'" in script, "El script no emite líneas con el prefijo WSNOGRASS|"
+    assert "'DATA - Flags\\No Grass'" in script or "'No Grass'" in script, (
+        "El script no consulta el flag 'No Grass' del WRLD ganador"
+    )
+    for clave in ("grass_worldspaces=", "land_scanned=", "ltex_grass=", "no_grass_worldspaces="):
         assert clave in script, f"Falta la clave de SUMMARY '{clave}' en {SCRIPT_WORLDSPACES}"
 
 

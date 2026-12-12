@@ -38,6 +38,7 @@ _PATRON_DEFAULT_DECLARADO = re.compile(r"\(default: ([^)]*)\)")
 DESTS_CON_DEFAULT_DECLARADO = frozenset(
     {
         "bodyslide_recovery_action",
+        "cutover_action",
         "mode",
         "provider",
         "vfs_profile",

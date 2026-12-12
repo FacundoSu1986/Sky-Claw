@@ -151,13 +151,91 @@ def resolver_preset(guardados: Mapping[str, str], grupo: str, pedido: str | None
     return PresetResuelto(preset=guardado)
 
 
+# ---------------------------------------------------------------------------
+# PR 4c-1 (D-N3): ganador de cada choque de salida, por (grupo, clave)
+# ---------------------------------------------------------------------------
+
+#: Campo ``{grupo: {clave: outfit}}``. La clave es la de upstream en minúsculas (D-N2).
+CAMPO_DE_GANADORES = "bodyslide_ganadores"
+
+
+class GanadoresIlegiblesError(ValueError):
+    """El valor guardado no es un mapa ``{texto: {texto: texto}}``: no se interpreta ni se sobrescribe."""
+
+
+class GanadorNoGuardableError(ValueError):
+    """Grupo, clave u outfit vacíos o con caracteres de control: no se guardan."""
+
+
+def ganadores_de(config: Any) -> dict[str, dict[str, str]]:
+    """Devuelve ``{grupo: {clave: outfit}}`` de ``config`` (vacío si no hay ganadores guardados).
+
+    Raises:
+        GanadoresIlegiblesError: el campo existe pero no tiene la forma esperada.
+    """
+    valor = getattr(config, CAMPO_DE_GANADORES, None)
+    if valor is None:
+        return {}
+    if not isinstance(valor, Mapping) or not all(
+        isinstance(grupo, str)
+        and isinstance(por_clave, Mapping)
+        and all(isinstance(c, str) and isinstance(o, str) for c, o in por_clave.items())
+        for grupo, por_clave in valor.items()
+    ):
+        raise GanadoresIlegiblesError(f"'{CAMPO_DE_GANADORES}' en la config no es un mapa de grupo a ganadores")
+    return {grupo: dict(por_clave) for grupo, por_clave in valor.items()}
+
+
+def leer_ganadores(path: pathlib.Path) -> dict[str, dict[str, str]]:
+    """Lee el mapa desde el disco. Bloqueante (I/O). Un archivo ilegible propaga el error (fail-closed)."""
+    return ganadores_de(abrir_config_para_persistir(path))
+
+
+def _validar_ganador(grupo: str, clave: str, outfit: str) -> None:
+    for nombre, valor in (("grupo", grupo), ("clave", clave), ("outfit", outfit)):
+        if not valor or any(ord(c) < 32 for c in valor):
+            raise GanadorNoGuardableError(f"{nombre} vacío o con caracteres de control: {valor!r}")
+
+
+def guardar_ganador_de_clave(path: pathlib.Path, grupo: str, clave: str, outfit: str) -> None:
+    """Guarda ``outfit`` como ganador de ``clave`` en ``grupo``, sin tocar otras entradas.
+
+    Relee el mapa del disco, cambia solo ``[grupo][clave.lower()]`` y reasigna el campo entero.
+    Bloqueante: desde código async, usar :func:`guardar_ganador_de_clave_bloqueante`.
+
+    Raises:
+        GanadorNoGuardableError: algún valor vacío o con caracteres de control.
+        GanadoresIlegiblesError: el mapa guardado no se puede interpretar; no se sobrescribe.
+    """
+    _validar_ganador(grupo, clave, outfit)
+    config = abrir_config_para_persistir(path)
+    mapa = ganadores_de(config)
+    mapa[grupo] = {**mapa.get(grupo, {}), clave.lower(): outfit}
+    escribir_campo(config, CAMPO_DE_GANADORES, mapa)
+    guardar_config(config, path)
+
+
+async def guardar_ganador_de_clave_bloqueante(path: pathlib.Path, grupo: str, clave: str, outfit: str) -> None:
+    """Envoltorio async bajo el lock de escritura compartido (misma receta que los presets)."""
+    _validar_ganador(grupo, clave, outfit)
+    async with _obtener_lock_de_escritura():
+        await hilo_hasta_terminar(guardar_ganador_de_clave, path, grupo, clave, outfit)
+
+
 __all__ = [
+    "CAMPO_DE_GANADORES",
     "CAMPO_DE_PRESETS",
+    "GanadorNoGuardableError",
+    "GanadoresIlegiblesError",
     "PresetNoGuardableError",
     "PresetResuelto",
     "PresetsIlegiblesError",
+    "ganadores_de",
+    "guardar_ganador_de_clave",
+    "guardar_ganador_de_clave_bloqueante",
     "guardar_preset_de_grupo",
     "guardar_preset_de_grupo_bloqueante",
+    "leer_ganadores",
     "leer_presets",
     "presets_de",
     "resolver_preset",

@@ -1,0 +1,534 @@
+{
+  "caso": "e4",
+  "etiqueta": "1",
+  "run_id": "e4-1",
+  "nonce": "839cc71d11b1",
+  "inicio": "2026-12-08T18:41:10.022-03:00",
+  "host_pid": 10828,
+  "host_ct": 1796766057.4069614,
+  "corte_tipo": "build",
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "cache_antes": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0
+  },
+  "lease_antes": null,
+  "canario": {
+    "pids": [
+      27528,
+      30656,
+      9884,
+      22820,
+      21904,
+      28188,
+      11164,
+      11644,
+      13904,
+      12728
+    ],
+    "desde": 1796766070.0269527,
+    "hasta": 1796766070.193854
+  },
+  "desde": 1796766070.193854,
+  "inicio_job": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261208-214110-5892e9",
+    "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+  },
+  "disparo": {
+    "tipo": "build",
+    "pid": 14416,
+    "ct": 1796766090.5674968,
+    "nombre": "dotnet.exe",
+    "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\dotnet10\\dotnet.exe build G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\.trabajo-a1fddcdfd02d4dd0879aee127242519a\\fuentes\\TofuPatcher\\TofuPatcher.csproj --no-restore --no-incremental --disable-build-servers -c Release -p:UseSharedCompilation=false -p:CETCompat=false -o G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\home\\.sky_claw\\state\\synthesis_cache\\builds\\.trabajo-a1fddcdfd02d4dd0879aee127242519a\\publicar\\salida",
+    "visto_ts": 1796766090.9154303
+  },
+  "corte": {
+    "via": "GestorDeTrabajosDeSynthesis.cerrar()",
+    "t_c": 1796766091.905566,
+    "duracion_s": 0.095
+  },
+  "sobrevivientes_driver": [
+    {
+      "etiqueta": "+0s",
+      "ts": 1796766092.0008113,
+      "host_desc": [],
+      "relevantes": [
+        {
+          "pid": 22212,
+          "ppid": 18832,
+          "nombre": "conhost.exe",
+          "ct": 1796766091.5286987,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 25920,
+          "ppid": 30228,
+          "nombre": "git.exe",
+          "ct": 1796766091.7361553,
+          "cmdline": "git send-pack --stateless-rpc --helper-status --thin --no-progress https://github.com/FacundoSu1986/Sky-Claw.git/ --stdin"
+        },
+        {
+          "pid": 28436,
+          "ppid": 26420,
+          "nombre": "git.exe",
+          "ct": 1796766089.9039252,
+          "cmdline": "C:\\Program Files\\Git\\mingw64\\bin\\git.exe push origin 57ce051da1c80c4ef7ab91ad6657619d12a96b9e:refs/heads/docs/synthesis-hold-evidencia"
+        },
+        {
+          "pid": 30228,
+          "ppid": 33724,
+          "nombre": "git-remote-https.exe",
+          "ct": 1796766089.935694,
+          "cmdline": "git-remote-https origin https://github.com/FacundoSu1986/Sky-Claw.git"
+        },
+        {
+          "pid": 33724,
+          "ppid": 28436,
+          "nombre": "git.exe",
+          "ct": 1796766089.9245832,
+          "cmdline": "git remote-https origin https://github.com/FacundoSu1986/Sky-Claw.git"
+        },
+        {
+          "pid": 33768,
+          "ppid": 34108,
+          "nombre": "conhost.exe",
+          "ct": 1796766088.5112827,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        }
+      ]
+    },
+    {
+      "etiqueta": "+2s",
+      "ts": 1796766094.0454774,
+      "host_desc": [],
+      "relevantes": [
+        {
+          "pid": 5564,
+          "ppid": 24676,
+          "nombre": "conhost.exe",
+          "ct": 1796766094.0164592,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 22212,
+          "ppid": 18832,
+          "nombre": "conhost.exe",
+          "ct": 1796766091.5286987,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 22340,
+          "ppid": 24676,
+          "nombre": "git.exe",
+          "ct": 1796766094.0312717,
+          "cmdline": "git.exe -c core.hooksPath=\\\\.\\NUL -c safe.directory=* -c core.fsmonitor= -c core.unsetenvvars=PERL5LIB -c branch.autoSetupMerge=false -c gc.auto=0 -c maintenance.auto=false -c submodule.recurse=false -c merge.verifySignatures=false -c core.useReplaceRefs=false -c worktree.useRelativePaths=false -c safe.bareRepository=explicit -c diff.ignoreSubmodules=dirty -c diff.submodule=short -c status.submoduleSummary=false -c submodule.recurse=false -c core.logAllRefUpdates=false -c fetch.writeCommitGraph=false -c fetch.prune=false -c remote.origin.prune=false -c fetch.pruneTags=false -c remote.origin.pruneTags=false -c remote.origin.mirror=false -c remote.origin.followRemoteHEAD=never fetch --no-recurse-submodules --no-tags --refmap= --porcelain --verbose --no-write-fetch-head origin +refs/heads/main:refs/remotes/origin/main"
+        },
+        {
+          "pid": 24504,
+          "ppid": 32944,
+          "nombre": "git-remote-https.exe",
+          "ct": 1796766092.2572324,
+          "cmdline": "git-remote-https origin https://github.com/FacundoSu1986/Sky-Claw.git"
+        },
+        {
+          "pid": 24676,
+          "ppid": 5844,
+          "nombre": "git.exe",
+          "ct": 1796766094.01464,
+          "cmdline": "C:\\Program Files\\Git\\cmd\\git.exe -c core.hooksPath=\\\\.\\NUL -c safe.directory=* -c core.fsmonitor= -c core.unsetenvvars=PERL5LIB -c branch.autoSetupMerge=false -c gc.auto=0 -c maintenance.auto=false -c submodule.recurse=false -c merge.verifySignatures=false -c core.useReplaceRefs=false -c worktree.useRelativePaths=false -c safe.bareRepository=explicit -c diff.ignoreSubmodules=dirty -c diff.submodule=short -c status.submoduleSummary=false -c submodule.recurse=false -c core.logAllRefUpdates=false -c fetch.writeCommitGraph=false -c fetch.prune=false -c remote.origin.prune=false -c fetch.pruneTags=false -c remote.origin.pruneTags=false -c remote.origin.mirror=false -c remote.origin.followRemoteHEAD=never fetch --no-recurse-submodules --no-tags --refmap= --porcelain --verbose --no-write-fetch-head origin +refs/heads/main:refs/remotes/origin/main"
+        },
+        {
+          "pid": 25620,
+          "ppid": 15936,
+          "nombre": "git.exe",
+          "ct": 1796766092.2148068,
+          "cmdline": "C:\\Program Files\\Git\\mingw64\\bin\\git.exe push -q -u origin fix/gui-sin-navegador"
+        },
+        {
+          "pid": 29816,
+          "ppid": 22340,
+          "nombre": "git.exe",
+          "ct": 1796766094.0478745,
+          "cmdline": "git remote-https origin https://github.com/FacundoSu1986/Sky-Claw.git"
+        },
+        {
+          "pid": 32944,
+          "ppid": 25620,
+          "nombre": "git.exe",
+          "ct": 1796766092.2457273,
+          "cmdline": "git remote-https origin https://github.com/FacundoSu1986/Sky-Claw.git"
+        }
+      ]
+    },
+    {
+      "etiqueta": "+10s",
+      "ts": 1796766102.0187702,
+      "host_desc": [],
+      "relevantes": [
+        {
+          "pid": 14392,
+          "ppid": 16576,
+          "nombre": "git.exe",
+          "ct": 1796766095.7069433,
+          "cmdline": "git.exe --no-optional-locks status --porcelain=v2 --branch --untracked-files=all --ignore-submodules=dirty -z"
+        },
+        {
+          "pid": 16576,
+          "ppid": 21216,
+          "nombre": "git.exe",
+          "ct": 1796766095.7015183,
+          "cmdline": "C:\\Program Files\\Git\\cmd\\git.exe --no-optional-locks status --porcelain=v2 --branch --untracked-files=all --ignore-submodules=dirty -z"
+        },
+        {
+          "pid": 22980,
+          "ppid": 28088,
+          "nombre": "conhost.exe",
+          "ct": 1796766100.9930165,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        }
+      ]
+    },
+    {
+      "etiqueta": "+30s",
+      "ts": 1796766122.0036535,
+      "host_desc": [],
+      "relevantes": [
+        {
+          "pid": 12596,
+          "ppid": 21216,
+          "nombre": "git.exe",
+          "ct": 1796766120.9878335,
+          "cmdline": "C:\\Program Files\\Git\\cmd\\git.exe --no-optional-locks status --porcelain=v2 --branch --untracked-files=all --ignore-submodules=dirty -z"
+        },
+        {
+          "pid": 14932,
+          "ppid": 12596,
+          "nombre": "git.exe",
+          "ct": 1796766120.9930284,
+          "cmdline": "git.exe --no-optional-locks status --porcelain=v2 --branch --untracked-files=all --ignore-submodules=dirty -z"
+        },
+        {
+          "pid": 16000,
+          "ppid": 21220,
+          "nombre": "git.exe",
+          "ct": 1796766120.6355965,
+          "cmdline": "C:\\Program Files\\Git\\mingw64\\bin\\git.exe checkout -q -b fix/gui-datos-reales origin/main"
+        },
+        {
+          "pid": 28948,
+          "ppid": 30652,
+          "nombre": "conhost.exe",
+          "ct": 1796766120.5793183,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 31988,
+          "ppid": 13008,
+          "nombre": "git.exe",
+          "ct": 1796766106.9810803,
+          "cmdline": "git.exe --no-optional-locks status --porcelain=v2 --branch --untracked-files=all --ignore-submodules=dirty -z"
+        }
+      ]
+    }
+  ],
+  "estado_job": {
+    "estado": "cancelado",
+    "status": {
+      "success": true,
+      "message": "",
+      "trabajo": {
+        "trabajo_id": "synthesis-20261208-214110-5892e9",
+        "tipo": "corrida",
+        "estado": "cancelado",
+        "parametros": {
+          "create_snapshot": true
+        },
+        "iniciado_en": 1796766070.193854,
+        "duracion_segundos": 21.8
+      }
+    }
+  },
+  "post_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "post_rollbacks": [],
+  "overwrite": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0
+  },
+  "cache_despues": {
+    "existe": true,
+    "archivos": 2729,
+    "bytes": 467162253
+  },
+  "lease_despues": null,
+  "journal": [
+    {
+      "tx": 29,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:09:33",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 596,
+      "entries": [
+        [
+          46,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 30,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:13:51",
+      "committed_at": "2026-12-07 19:14:04",
+      "rolled_back_at": null,
+      "owner_pid": 2572,
+      "entries": [
+        [
+          47,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          48,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 31,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:14:49",
+      "committed_at": "2026-12-07 19:15:00",
+      "rolled_back_at": null,
+      "owner_pid": 4288,
+      "entries": [
+        [
+          49,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          50,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 32,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:15:45",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 12264,
+      "entries": [
+        [
+          51,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 33,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:23:18",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 19:23:18",
+      "owner_pid": 14904,
+      "entries": [
+        [
+          52,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 34,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 10:36:14",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 21:25:17",
+      "owner_pid": 2184,
+      "entries": [
+        [
+          53,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 35,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:29:26",
+      "committed_at": "2026-12-08 21:30:00",
+      "rolled_back_at": null,
+      "owner_pid": 26676,
+      "entries": [
+        [
+          54,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          55,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 36,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:30:32",
+      "committed_at": "2026-12-08 21:30:44",
+      "rolled_back_at": null,
+      "owner_pid": 26676,
+      "entries": [
+        [
+          56,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          57,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 37,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:37:51",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 11188,
+      "entries": [
+        [
+          58,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 38,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:38:40",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 20044,
+      "entries": [
+        [
+          59,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 39,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:39:37",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 13968,
+      "entries": [
+        [
+          60,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 40,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:40:21",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 21:40:27",
+      "owner_pid": 12688,
+      "entries": [
+        [
+          61,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          62,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    }
+  ],
+  "hitl_auto": [
+    {
+      "category": "download",
+      "reason": "Descargar los paquetes NuGet del patcher TofuPatcher?",
+      "ts": 1796766073.1504672
+    }
+  ],
+  "fin": "2026-12-08T18:42:02.574-03:00"
+}

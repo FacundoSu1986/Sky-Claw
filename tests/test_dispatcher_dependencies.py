@@ -68,6 +68,8 @@ _TOOLS = [
     "listar_grupos_bodyslide",
     "leer_eleccion_bodyslide",
     "guardar_preset_bodyslide",
+    # PR 4c-2 (D-N7): guardar el outfit ganador de una clave en conflicto, sin gate (el clic confirma).
+    "guardar_ganador_bodyslide",
     "run_bodyslide",
 ]
 
@@ -95,7 +97,7 @@ def test_modulos_de_la_frontera_no_conocen_supervisor_y_exponen_la_firma_nueva()
     ]
 
 
-def test_builder_registra_exactamente_las_diecinueve_tools() -> None:
+def test_builder_registra_exactamente_las_veinte_tools() -> None:
     dispatcher = build_orchestration_dispatcher(crear_dependencias_dispatcher())
     assert dispatcher.registered_tools() == _TOOLS
 

@@ -13,8 +13,8 @@ Reglas (paridad E3-R3 con ``_resolver_estrategia_de_dyndolod``):
   ``HITLGuard``, el cableado queda sin preparador (el servicio falla cerrado sin Fase 1). Un selector
   inválido se conserva como texto y el guard del servicio lo rechaza: nunca se convierte en
   ``standalone``.
-- La ejecución brokered sigue bloqueada por ``_CONTENCION_SYNTHESIS_VERIFICADA`` (HOLD). Este módulo no
-  lo mira ni lo levanta.
+- La ejecución brokered pasa por la barrera ``_CONTENCION_SYNTHESIS_VERIFICADA`` (ADR 0019 §4). Este
+  módulo no la mira ni la cambia.
 """
 
 from __future__ import annotations

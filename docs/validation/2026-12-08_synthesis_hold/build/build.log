@@ -1,0 +1,2 @@
+build_controlado: profile=base build_mode=controlled_certifiable technical_build_valid=True certifiable=True spdx_official=not_executed exe_sha256=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c legal_blockers=0
+rc=0

@@ -1,0 +1,48 @@
+{
+  "caso": "serie",
+  "etiqueta": "A",
+  "inicio": "2026-12-08T18:24:54.062-03:00",
+  "corridas": [
+    {
+      "run_id": "e1-A01",
+      "estado": "exitoso"
+    },
+    {
+      "run_id": "e1-A02",
+      "estado": "exitoso"
+    },
+    {
+      "run_id": "e1-A03",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A04",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A05",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A06",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A07",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A08",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A09",
+      "estado": "fallido"
+    },
+    {
+      "run_id": "e1-A10",
+      "estado": "fallido"
+    }
+  ],
+  "fin": "2026-12-08T18:37:37.493-03:00"
+}

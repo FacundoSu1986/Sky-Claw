@@ -821,6 +821,25 @@ def test_abortar_sin_mutar_cierra_el_journal(almacen: AlmacenDeJournal, exe_dir:
     assert (exe_dir / "Config.xml").read_bytes() == ORIGINAL
 
 
+@pytest.mark.parametrize("camino", ["abortar", "sembrar_rechaza"])
+def test_una_transaccion_que_nunca_escribio_se_cierra_sin_tocar_la_edicion_ajena(
+    almacen: AlmacenDeJournal, exe_dir: pathlib.Path, camino: str
+) -> None:
+    # Review CodeRabbit #1161: un cambio de terceros entre el snapshot y la siembra no puede dejar
+    # el journal en PREPARADO (bloquearía la próxima corrida sin nada que restaurar).
+    tx = _iniciar(almacen, exe_dir)
+    (exe_dir / "Config.xml").write_bytes(b"<Config>ajeno</Config>")
+    if camino == "abortar":
+        informe = tx.abortar_sin_mutar()
+    else:
+        with pytest.raises(ModificacionConcurrenteError):
+            tx.sembrar()
+        informe = tx.restaurar()
+    assert informe.veredicto is Veredicto.SIN_CAMBIOS
+    assert not tx.ruta.exists()
+    assert (exe_dir / "Config.xml").read_bytes() == b"<Config>ajeno</Config>"
+
+
 # ---------------------------------------------------------------------------
 # Crash en un proceso REAL: el disco que queda decide
 # ---------------------------------------------------------------------------

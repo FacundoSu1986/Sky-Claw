@@ -34,6 +34,7 @@ from sky_claw.local.tools.grass_cache_service import (
     GrassCacheService,
     GrassRuntimeDeps,
 )
+from sky_claw.local.tools.grass_preflight import ResultadoPreflightGrass
 from sky_claw.local.tools.tool_result import normalize_tool_result
 from sky_claw.local.xedit.grass_analyzer import (
     GrassWorldspace,
@@ -165,6 +166,7 @@ def _servicio(
         overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
         runner_factory=runner_factory,
         lock_factory=_fabrica_lock,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
     )
     return service, colaboradores
 
@@ -880,6 +882,7 @@ async def test_generate_resuelve_deps_por_provider_lazy(tmp_path: pathlib.Path) 
         runner_factory=MagicMock(return_value=runner),
         lock_factory=lambda **_kw: _lock_tx_fake(),
         runtime_deps_provider=_provider,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
     )
 
     resultado = await service.generate(_PAYLOAD)

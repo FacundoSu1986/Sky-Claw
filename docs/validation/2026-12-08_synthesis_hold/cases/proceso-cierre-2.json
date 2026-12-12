@@ -1,0 +1,8 @@
+{
+  "caso": "cierre",
+  "etiqueta": "2",
+  "inicio": "2026-12-08T19:05:08.546-03:00",
+  "error": "RuntimeError: CUARENTENA: broker VFS en cuarentena (el driver no la libera): reclamación de lock huérfano tras salida no limpia de broker previo",
+  "traceback": "Traceback (most recent call last):\n  File \"G:\\Tests_Agentes\\Claude\\synthesis-hold\\paquete\\2026-12-08_synthesis_hold\\driver\\hold_driver.py\", line 483, in caso_con_contexto\n    ctx, _sup, task = await build_context(logger, bridge=True)\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"G:\\Tests_Agentes\\Claude\\synthesis-hold\\paquete\\2026-12-08_synthesis_hold\\driver\\hold_driver.py\", line 297, in build_context\n    raise RuntimeError(f\"CUARENTENA: broker VFS en cuarentena (el driver no la libera): {reason}\")\nRuntimeError: CUARENTENA: broker VFS en cuarentena (el driver no la libera): reclamación de lock huérfano tras salida no limpia de broker previo\n",
+  "fin": "2026-12-08T19:05:12.867-03:00"
+}

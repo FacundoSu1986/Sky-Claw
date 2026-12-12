@@ -144,6 +144,7 @@ class TestDownloadModFreshUrl:
             )
         )
         downloader.download = AsyncMock()
+        downloader.descargar = AsyncMock()
         downloader.staging_dir = pathlib.Path("/tmp/downloads")
         return downloader
 
@@ -197,8 +198,8 @@ class TestDownloadModFreshUrl:
         # Verify fresh URL was fetched (get_file_info called twice: once for HITL, once in closure)
         assert mock_downloader.get_file_info.call_count >= 2
 
-        # Verify download was called with fresh info
-        mock_downloader.download.assert_called_once()
+        # Verify download was called with fresh info (``descargar``: devuelve también cómo se validó)
+        mock_downloader.descargar.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_p0_2_rejects_denied_download(

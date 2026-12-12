@@ -1,0 +1,2961 @@
+[
+  {
+    "run_id": "cierre-3",
+    "caso": "cierre",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.08475947380065918,
+      "max": 1.6867318153381348
+    },
+    "arbol": [
+      {
+        "pid": 31816,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796767755.5998511,
+        "stop": 1796767766.6957638,
+        "exit": 0
+      },
+      {
+        "pid": 20492,
+        "ppid": 31816,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796767755.5998514,
+        "stop": 1796767765.686181,
+        "exit": 0
+      },
+      {
+        "pid": 26104,
+        "ppid": 20492,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796767757.6227844,
+        "stop": 1796767765.6861806,
+        "exit": 0
+      },
+      {
+        "pid": 20324,
+        "ppid": 26104,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796767764.6801362,
+        "stop": 1796767765.6861787,
+        "exit": 0
+      },
+      {
+        "pid": 12460,
+        "ppid": 20324,
+        "imagen": "conhost.exe",
+        "start": 1796767764.6801362,
+        "stop": 1796767765.6861792,
+        "exit": 0
+      },
+      {
+        "pid": 25924,
+        "ppid": 20324,
+        "imagen": "dotnet.exe",
+        "start": 1796767764.6801362,
+        "stop": 1796767765.6861787,
+        "exit": 0
+      },
+      {
+        "pid": 17196,
+        "ppid": 26104,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796767763.668632,
+        "stop": 1796767764.680136,
+        "exit": 0
+      },
+      {
+        "pid": 25656,
+        "ppid": 17196,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796767763.6686323,
+        "stop": 1796767764.680136,
+        "exit": 0
+      },
+      {
+        "pid": 32636,
+        "ppid": 17196,
+        "imagen": "conhost.exe",
+        "start": 1796767763.668632,
+        "stop": 1796767764.680136,
+        "exit": 0
+      },
+      {
+        "pid": 25064,
+        "ppid": 26104,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796767760.6379676,
+        "stop": 1796767763.6686113,
+        "exit": 0
+      },
+      {
+        "pid": 29496,
+        "ppid": 25064,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796767760.6379678,
+        "stop": 1796767763.6683695,
+        "exit": 0
+      },
+      {
+        "pid": 33548,
+        "ppid": 25064,
+        "imagen": "conhost.exe",
+        "start": 1796767760.6379678,
+        "stop": 1796767763.668632,
+        "exit": 0
+      },
+      {
+        "pid": 13604,
+        "ppid": 26104,
+        "imagen": "dotnet.exe",
+        "start": 1796767757.6227846,
+        "stop": 1796767757.622786,
+        "exit": 0
+      },
+      {
+        "pid": 14760,
+        "ppid": 13604,
+        "imagen": "conhost.exe",
+        "start": 1796767757.6227846,
+        "stop": 1796767757.6227863,
+        "exit": 0
+      },
+      {
+        "pid": 13460,
+        "ppid": 26104,
+        "imagen": "conhost.exe",
+        "start": 1796767757.6227844,
+        "stop": 1796767765.6861808,
+        "exit": 0
+      },
+      {
+        "pid": 13352,
+        "ppid": 20492,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796767756.6070755,
+        "stop": 1796767757.6227844,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 103,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796767763.638
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e1-A01",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.6397414207458496,
+      "max": 2.2472891807556152
+    },
+    "arbol": [
+      {
+        "pid": 31828,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765367.6754994,
+        "stop": 1796765401.832499,
+        "exit": 0
+      },
+      {
+        "pid": 18916,
+        "ppid": 31828,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765369.6069667,
+        "stop": 1796765401.8324988,
+        "exit": 0
+      },
+      {
+        "pid": 27560,
+        "ppid": 18916,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765371.6213326,
+        "stop": 1796765401.8324983,
+        "exit": 0
+      },
+      {
+        "pid": 33448,
+        "ppid": 27560,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765397.8109055,
+        "stop": 1796765400.826147,
+        "exit": 0
+      },
+      {
+        "pid": 6732,
+        "ppid": 33448,
+        "imagen": "dotnet.exe",
+        "start": 1796765397.810906,
+        "stop": 1796765400.8261468,
+        "exit": 0
+      },
+      {
+        "pid": 33648,
+        "ppid": 33448,
+        "imagen": "conhost.exe",
+        "start": 1796765397.8109057,
+        "stop": 1796765400.826147,
+        "exit": 0
+      },
+      {
+        "pid": 29524,
+        "ppid": 27560,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765395.798283,
+        "stop": 1796765397.8109052,
+        "exit": 0
+      },
+      {
+        "pid": 15436,
+        "ppid": 29524,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796765396.8108926,
+        "stop": 1796765397.8109052,
+        "exit": 0
+      },
+      {
+        "pid": 10700,
+        "ppid": 29524,
+        "imagen": "conhost.exe",
+        "start": 1796765395.7982833,
+        "stop": 1796765397.8109055,
+        "exit": 0
+      },
+      {
+        "pid": 2780,
+        "ppid": 27560,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765388.7489111,
+        "stop": 1796765395.798283,
+        "exit": 0
+      },
+      {
+        "pid": 19032,
+        "ppid": 2780,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796765389.753358,
+        "stop": 1796765395.7982829,
+        "exit": 0
+      },
+      {
+        "pid": 5876,
+        "ppid": 2780,
+        "imagen": "conhost.exe",
+        "start": 1796765388.7489116,
+        "stop": 1796765395.798283,
+        "exit": 0
+      },
+      {
+        "pid": 6028,
+        "ppid": 27560,
+        "imagen": "dotnet.exe",
+        "start": 1796765375.638683,
+        "stop": 1796765378.669122,
+        "exit": 0
+      },
+      {
+        "pid": 31172,
+        "ppid": 6028,
+        "imagen": "conhost.exe",
+        "start": 1796765375.638683,
+        "stop": 1796765378.6691222,
+        "exit": 0
+      },
+      {
+        "pid": 6540,
+        "ppid": 27560,
+        "imagen": "conhost.exe",
+        "start": 1796765371.621333,
+        "stop": 1796765401.8324983,
+        "exit": 0
+      },
+      {
+        "pid": 24600,
+        "ppid": 18916,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765370.620972,
+        "stop": 1796765371.6213326,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 314,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796765397.249
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e1-A02",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.33824634552001953,
+      "max": 1.5231242179870605
+    },
+    "arbol": [
+      {
+        "pid": 22632,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765434.0799663,
+        "stop": 1796765445.1346207,
+        "exit": 0
+      },
+      {
+        "pid": 18924,
+        "ppid": 22632,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765436.080736,
+        "stop": 1796765445.1346207,
+        "exit": 0
+      },
+      {
+        "pid": 22164,
+        "ppid": 18924,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765436.0807362,
+        "stop": 1796765445.1346204,
+        "exit": 0
+      },
+      {
+        "pid": 14308,
+        "ppid": 22164,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765443.1249619,
+        "stop": 1796765444.1263268,
+        "exit": 0
+      },
+      {
+        "pid": 1600,
+        "ppid": 14308,
+        "imagen": "dotnet.exe",
+        "start": 1796765443.1249623,
+        "stop": 1796765444.1263268,
+        "exit": 0
+      },
+      {
+        "pid": 21916,
+        "ppid": 14308,
+        "imagen": "conhost.exe",
+        "start": 1796765443.124962,
+        "stop": 1796765444.126327,
+        "exit": 0
+      },
+      {
+        "pid": 15052,
+        "ppid": 22164,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765442.1226652,
+        "stop": 1796765443.1249619,
+        "exit": 0
+      },
+      {
+        "pid": 23712,
+        "ppid": 15052,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796765442.1226654,
+        "stop": 1796765443.1249616,
+        "exit": 0
+      },
+      {
+        "pid": 10808,
+        "ppid": 15052,
+        "imagen": "conhost.exe",
+        "start": 1796765442.1226652,
+        "stop": 1796765443.1249619,
+        "exit": 0
+      },
+      {
+        "pid": 3040,
+        "ppid": 22164,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765439.098166,
+        "stop": 1796765442.122665,
+        "exit": 0
+      },
+      {
+        "pid": 14704,
+        "ppid": 3040,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796765439.0981662,
+        "stop": 1796765442.1226647,
+        "exit": 0
+      },
+      {
+        "pid": 14764,
+        "ppid": 3040,
+        "imagen": "conhost.exe",
+        "start": 1796765439.098166,
+        "stop": 1796765442.1226652,
+        "exit": 0
+      },
+      {
+        "pid": 29508,
+        "ppid": 22164,
+        "imagen": "dotnet.exe",
+        "start": 1796765436.0807364,
+        "stop": 1796765437.0846639,
+        "exit": 0
+      },
+      {
+        "pid": 22296,
+        "ppid": 29508,
+        "imagen": "conhost.exe",
+        "start": 1796765436.0807364,
+        "stop": 1796765437.084664,
+        "exit": 0
+      },
+      {
+        "pid": 25020,
+        "ppid": 22164,
+        "imagen": "conhost.exe",
+        "start": 1796765436.0807364,
+        "stop": 1796765445.1346207,
+        "exit": 0
+      },
+      {
+        "pid": 29176,
+        "ppid": 18924,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765436.080736,
+        "stop": 1796765436.080736,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 94,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796765442.237
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e1-A03",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A04",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A05",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A06",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A07",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A08",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A09",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e1-A10",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "rechazada por el cortacircuitos anti-bucle del dispatcher (D-3); no cuenta"
+    ],
+    "veredicto": "NO_EJECUTADA"
+  },
+  {
+    "run_id": "e2-cli",
+    "caso": "e2",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "cancelado",
+    "t_c": 1796765874.9775,
+    "retraso_traza": {
+      "n": 6,
+      "min": 0.09282445907592773,
+      "max": 1.3414745330810547
+    },
+    "arbol": [
+      {
+        "pid": 5216,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765873.0752783,
+        "stop": 1796765876.0845132,
+        "exit": 1
+      },
+      {
+        "pid": 21256,
+        "ppid": 5216,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765875.07457,
+        "stop": 1796765876.084513,
+        "exit": 2
+      },
+      {
+        "pid": 30816,
+        "ppid": 21256,
+        "imagen": "taskkill.exe",
+        "start": 1796765875.0745704,
+        "stop": 1796765876.0845127,
+        "exit": 0
+      },
+      {
+        "pid": 24624,
+        "ppid": 30816,
+        "imagen": "conhost.exe",
+        "start": 1796765875.0745704,
+        "stop": 1796765876.0845127,
+        "exit": 0
+      },
+      {
+        "pid": 24272,
+        "ppid": 21256,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765875.0745702,
+        "stop": 1796765876.0845127,
+        "exit": 1
+      },
+      {
+        "pid": 33224,
+        "ppid": 24272,
+        "imagen": "dotnet.exe",
+        "start": 1796765875.0745707,
+        "stop": 1796765876.0845125,
+        "exit": 1
+      },
+      {
+        "pid": 33136,
+        "ppid": 33224,
+        "imagen": "conhost.exe",
+        "start": 1796765875.0745707,
+        "stop": 1796765876.0845122,
+        "exit": 1
+      },
+      {
+        "pid": 12496,
+        "ppid": 24272,
+        "imagen": "conhost.exe",
+        "start": 1796765875.0745704,
+        "stop": 1796765876.0845122,
+        "exit": 1
+      },
+      {
+        "pid": 23328,
+        "ppid": 21256,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765875.07457,
+        "stop": 1796765875.07457,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 17,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 9,
+        "arbol_traza": 9,
+        "ts": 1796765875.081
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e2-patcher",
+    "caso": "e2",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "cancelado",
+    "t_c": 1796765984.5730028,
+    "retraso_traza": {
+      "n": 10,
+      "min": 0.21700572967529297,
+      "max": 1.501969575881958
+    },
+    "arbol": [
+      {
+        "pid": 25216,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765979.802016,
+        "stop": 1796765985.843932,
+        "exit": 1
+      },
+      {
+        "pid": 16180,
+        "ppid": 25216,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765981.8087692,
+        "stop": 1796765985.843932,
+        "exit": 2
+      },
+      {
+        "pid": 27572,
+        "ppid": 16180,
+        "imagen": "taskkill.exe",
+        "start": 1796765984.8334558,
+        "stop": 1796765984.8334563,
+        "exit": 0
+      },
+      {
+        "pid": 26144,
+        "ppid": 27572,
+        "imagen": "conhost.exe",
+        "start": 1796765984.8334558,
+        "stop": 1796765985.843932,
+        "exit": 0
+      },
+      {
+        "pid": 23228,
+        "ppid": 16180,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765981.8087716,
+        "stop": 1796765984.8334563,
+        "exit": 1
+      },
+      {
+        "pid": 15472,
+        "ppid": 23228,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765984.833452,
+        "stop": 1796765984.8334563,
+        "exit": 1
+      },
+      {
+        "pid": 25012,
+        "ppid": 15472,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796765984.833452,
+        "stop": 1796765984.833456,
+        "exit": 1
+      },
+      {
+        "pid": 26788,
+        "ppid": 15472,
+        "imagen": "conhost.exe",
+        "start": 1796765984.833452,
+        "stop": 1796765984.8334558,
+        "exit": 1
+      },
+      {
+        "pid": 25432,
+        "ppid": 23228,
+        "imagen": "dotnet.exe",
+        "start": 1796765981.8087718,
+        "stop": 1796765982.822793,
+        "exit": 0
+      },
+      {
+        "pid": 30384,
+        "ppid": 25432,
+        "imagen": "conhost.exe",
+        "start": 1796765981.8087718,
+        "stop": 1796765982.822793,
+        "exit": 0
+      },
+      {
+        "pid": 28488,
+        "ppid": 23228,
+        "imagen": "conhost.exe",
+        "start": 1796765981.8087718,
+        "stop": 1796765984.8334558,
+        "exit": 1
+      },
+      {
+        "pid": 19440,
+        "ppid": 16180,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765981.8087704,
+        "stop": 1796765981.8087716,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 45,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 12,
+        "arbol_traza": 12,
+        "ts": 1796765984.629
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e2-shim",
+    "caso": "e2",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "cancelado",
+    "t_c": 1796765928.3928142,
+    "retraso_traza": {
+      "n": 12,
+      "min": 0.0691685676574707,
+      "max": 1.4968225955963135
+    },
+    "arbol": [
+      {
+        "pid": 26348,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765923.4544187,
+        "stop": 1796765930.4791114,
+        "exit": 1
+      },
+      {
+        "pid": 24328,
+        "ppid": 26348,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765925.4470315,
+        "stop": 1796765930.4791114,
+        "exit": 2
+      },
+      {
+        "pid": 12728,
+        "ppid": 24328,
+        "imagen": "taskkill.exe",
+        "start": 1796765928.468688,
+        "stop": 1796765930.4791112,
+        "exit": 0
+      },
+      {
+        "pid": 32608,
+        "ppid": 12728,
+        "imagen": "conhost.exe",
+        "start": 1796765928.4686882,
+        "stop": 1796765930.4791114,
+        "exit": 0
+      },
+      {
+        "pid": 25220,
+        "ppid": 24328,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765925.447032,
+        "stop": 1796765929.4700983,
+        "exit": 1
+      },
+      {
+        "pid": 25348,
+        "ppid": 25220,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765928.4656696,
+        "stop": 1796765929.469865,
+        "exit": 1
+      },
+      {
+        "pid": 26520,
+        "ppid": 25348,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796765928.4656696,
+        "stop": 1796765929.469865,
+        "exit": 1
+      },
+      {
+        "pid": 30904,
+        "ppid": 25348,
+        "imagen": "conhost.exe",
+        "start": 1796765928.4656696,
+        "stop": 1796765929.4698648,
+        "exit": 1
+      },
+      {
+        "pid": 11652,
+        "ppid": 25220,
+        "imagen": "dotnet.exe",
+        "start": 1796765925.4480796,
+        "stop": 1796765926.4478242,
+        "exit": 0
+      },
+      {
+        "pid": 19152,
+        "ppid": 11652,
+        "imagen": "conhost.exe",
+        "start": 1796765925.4480796,
+        "stop": 1796765927.4541984,
+        "exit": 0
+      },
+      {
+        "pid": 16564,
+        "ppid": 25220,
+        "imagen": "conhost.exe",
+        "start": 1796765925.4470322,
+        "stop": 1796765929.469865,
+        "exit": 1
+      },
+      {
+        "pid": 2020,
+        "ppid": 24328,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765925.4470317,
+        "stop": 1796765925.447032,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 49,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 12,
+        "arbol_traza": 12,
+        "ts": 1796765928.446
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e3-1",
+    "caso": "e3",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "fallido",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 8,
+      "min": 0.15050005912780762,
+      "max": 1.5874488353729248
+    },
+    "arbol": [
+      {
+        "pid": 26780,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766023.154496,
+        "stop": 1796766028.1706855,
+        "exit": 1
+      },
+      {
+        "pid": 14932,
+        "ppid": 26780,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766024.1544282,
+        "stop": 1796766028.1706855,
+        "exit": 2
+      },
+      {
+        "pid": 6876,
+        "ppid": 14932,
+        "imagen": "taskkill.exe",
+        "start": 1796766027.1622317,
+        "stop": 1796766028.170685,
+        "exit": 0
+      },
+      {
+        "pid": 27992,
+        "ppid": 6876,
+        "imagen": "conhost.exe",
+        "start": 1796766027.162232,
+        "stop": 1796766028.1706853,
+        "exit": 0
+      },
+      {
+        "pid": 21220,
+        "ppid": 14932,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766026.1596143,
+        "stop": 1796766027.162232,
+        "exit": 1
+      },
+      {
+        "pid": 10704,
+        "ppid": 21220,
+        "imagen": "dotnet.exe",
+        "start": 1796766027.1622276,
+        "stop": 1796766027.1622279,
+        "exit": 0
+      },
+      {
+        "pid": 17612,
+        "ppid": 10704,
+        "imagen": "conhost.exe",
+        "start": 1796766027.1622279,
+        "stop": 1796766027.1622279,
+        "exit": 0
+      },
+      {
+        "pid": 21460,
+        "ppid": 21220,
+        "imagen": "conhost.exe",
+        "start": 1796766026.1596143,
+        "stop": 1796766027.162232,
+        "exit": 1
+      },
+      {
+        "pid": 30568,
+        "ppid": 14932,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766025.1548288,
+        "stop": 1796766026.1596143,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 31,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 9,
+        "arbol_traza": 9,
+        "ts": 1796766027.071
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e4-1",
+    "caso": "e4",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "cancelado",
+    "t_c": 1796766091.905566,
+    "e4_build_vivo_al_corte": 1,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e4-2",
+    "caso": "e4",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "cancelado",
+    "t_c": 1796766222.6247702,
+    "e4_build_vivo_al_corte": 2,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e5-1",
+    "caso": "e5",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "fallido",
+    "t_c": 1796766334.255,
+    "retraso_traza": {
+      "n": 10,
+      "min": 0.36650609970092773,
+      "max": 1.6786062717437744
+    },
+    "arbol": [
+      {
+        "pid": 21544,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766330.2003336,
+        "stop": 1796766335.229573,
+        "exit": 1
+      },
+      {
+        "pid": 31304,
+        "ppid": 21544,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766330.2003372,
+        "stop": 1796766335.2295723,
+        "exit": 1
+      },
+      {
+        "pid": 32912,
+        "ppid": 31304,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766332.217118,
+        "stop": 1796766335.229573,
+        "exit": 0
+      },
+      {
+        "pid": 10856,
+        "ppid": 32912,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766335.2295718,
+        "stop": 1796766335.2295723,
+        "exit": 0
+      },
+      {
+        "pid": 28780,
+        "ppid": 10856,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766335.2295718,
+        "stop": 1796766335.2295728,
+        "exit": 0
+      },
+      {
+        "pid": 29248,
+        "ppid": 10856,
+        "imagen": "conhost.exe",
+        "start": 1796766335.2295718,
+        "stop": 1796766335.2295725,
+        "exit": 0
+      },
+      {
+        "pid": 22684,
+        "ppid": 32912,
+        "imagen": "conhost.exe",
+        "start": 1796766332.217118,
+        "stop": 1796766335.2295728,
+        "exit": 0
+      },
+      {
+        "pid": 29680,
+        "ppid": 32912,
+        "imagen": "dotnet.exe",
+        "start": 1796766332.217118,
+        "stop": 1796766334.2295659,
+        "exit": 0
+      },
+      {
+        "pid": 24584,
+        "ppid": 29680,
+        "imagen": "conhost.exe",
+        "start": 1796766332.217118,
+        "stop": 1796766334.2295659,
+        "exit": 0
+      },
+      {
+        "pid": 24976,
+        "ppid": 31304,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766332.2171175,
+        "stop": 1796766332.2171178,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 46,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 10,
+        "arbol_traza": 10,
+        "ts": 1796766334.169
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "e6-1",
+    "caso": "e6",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": null,
+    "t_c": 1796766780.716,
+    "retraso_traza": {
+      "n": 11,
+      "min": 0.06889033317565918,
+      "max": 1.070136308670044
+    },
+    "arbol": [
+      {
+        "pid": 23096,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766776.4787798,
+        "stop": 1796766782.5095906,
+        "exit": 70
+      },
+      {
+        "pid": 4532,
+        "ppid": 23096,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766777.4493144,
+        "stop": 1796766781.5003858,
+        "exit": 70
+      },
+      {
+        "pid": 29072,
+        "ppid": 4532,
+        "imagen": "taskkill.exe",
+        "start": 1796766781.500384,
+        "stop": 1796766781.5003853,
+        "exit": 0
+      },
+      {
+        "pid": 21968,
+        "ppid": 29072,
+        "imagen": "conhost.exe",
+        "start": 1796766781.5003843,
+        "stop": 1796766781.5003855,
+        "exit": 0
+      },
+      {
+        "pid": 29420,
+        "ppid": 4532,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766781.500385,
+        "exit": 1
+      },
+      {
+        "pid": 10836,
+        "ppid": 29420,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766780.4864283,
+        "stop": 1796766781.500385,
+        "exit": 1
+      },
+      {
+        "pid": 20316,
+        "ppid": 10836,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766781.5003836,
+        "stop": 1796766781.500385,
+        "exit": 1
+      },
+      {
+        "pid": 25320,
+        "ppid": 10836,
+        "imagen": "conhost.exe",
+        "start": 1796766781.5003836,
+        "stop": 1796766781.5003848,
+        "exit": 1
+      },
+      {
+        "pid": 19596,
+        "ppid": 29420,
+        "imagen": "dotnet.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766779.4718976,
+        "exit": 0
+      },
+      {
+        "pid": 19848,
+        "ppid": 19596,
+        "imagen": "conhost.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766779.4718976,
+        "exit": 0
+      },
+      {
+        "pid": 11372,
+        "ppid": 29420,
+        "imagen": "conhost.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766781.5003848,
+        "exit": 1
+      },
+      {
+        "pid": 9748,
+        "ppid": 4532,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766778.4608843,
+        "stop": 1796766778.4608846,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 41,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 12,
+        "arbol_traza": 12,
+        "ts": 1796766780.758
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B01",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.11096024513244629,
+      "max": 1.9738383293151855
+    },
+    "arbol": [
+      {
+        "pid": 5976,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766391.6400795,
+        "stop": 1796766401.7250924,
+        "exit": 0
+      },
+      {
+        "pid": 18648,
+        "ppid": 5976,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766391.6400795,
+        "stop": 1796766401.7250924,
+        "exit": 0
+      },
+      {
+        "pid": 12024,
+        "ppid": 18648,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766392.650832,
+        "stop": 1796766401.7250924,
+        "exit": 0
+      },
+      {
+        "pid": 29252,
+        "ppid": 12024,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766399.7111068,
+        "stop": 1796766400.7130911,
+        "exit": 0
+      },
+      {
+        "pid": 31892,
+        "ppid": 29252,
+        "imagen": "dotnet.exe",
+        "start": 1796766400.713091,
+        "stop": 1796766400.7130911,
+        "exit": 0
+      },
+      {
+        "pid": 32704,
+        "ppid": 29252,
+        "imagen": "conhost.exe",
+        "start": 1796766399.711107,
+        "stop": 1796766401.7250922,
+        "exit": 0
+      },
+      {
+        "pid": 23924,
+        "ppid": 12024,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766398.696676,
+        "stop": 1796766399.7111068,
+        "exit": 0
+      },
+      {
+        "pid": 29248,
+        "ppid": 23924,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766398.6966796,
+        "stop": 1796766399.7111065,
+        "exit": 0
+      },
+      {
+        "pid": 30792,
+        "ppid": 23924,
+        "imagen": "conhost.exe",
+        "start": 1796766398.6966763,
+        "stop": 1796766399.7111068,
+        "exit": 0
+      },
+      {
+        "pid": 5500,
+        "ppid": 12024,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766395.6716015,
+        "stop": 1796766398.696676,
+        "exit": 0
+      },
+      {
+        "pid": 11428,
+        "ppid": 5500,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766395.671602,
+        "stop": 1796766398.696676,
+        "exit": 0
+      },
+      {
+        "pid": 1100,
+        "ppid": 5500,
+        "imagen": "conhost.exe",
+        "start": 1796766395.6716018,
+        "stop": 1796766398.696676,
+        "exit": 0
+      },
+      {
+        "pid": 27052,
+        "ppid": 12024,
+        "imagen": "dotnet.exe",
+        "start": 1796766392.6508324,
+        "stop": 1796766392.6508324,
+        "exit": 0
+      },
+      {
+        "pid": 20208,
+        "ppid": 27052,
+        "imagen": "conhost.exe",
+        "start": 1796766392.6508324,
+        "stop": 1796766392.6508324,
+        "exit": 0
+      },
+      {
+        "pid": 30732,
+        "ppid": 12024,
+        "imagen": "conhost.exe",
+        "start": 1796766392.6508322,
+        "stop": 1796766401.7250924,
+        "exit": 0
+      },
+      {
+        "pid": 26996,
+        "ppid": 18648,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766391.6400797,
+        "stop": 1796766392.650832,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 96,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766398.916
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B02",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.4077601432800293,
+      "max": 1.9721415042877197
+    },
+    "arbol": [
+      {
+        "pid": 13912,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766438.988109,
+        "stop": 1796766450.0825849,
+        "exit": 0
+      },
+      {
+        "pid": 17772,
+        "ppid": 13912,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766438.988109,
+        "stop": 1796766449.0741024,
+        "exit": 0
+      },
+      {
+        "pid": 3020,
+        "ppid": 17772,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766439.992286,
+        "stop": 1796766449.074102,
+        "exit": 0
+      },
+      {
+        "pid": 25028,
+        "ppid": 3020,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766447.0543582,
+        "stop": 1796766448.0622091,
+        "exit": 0
+      },
+      {
+        "pid": 27800,
+        "ppid": 25028,
+        "imagen": "dotnet.exe",
+        "start": 1796766447.0543582,
+        "stop": 1796766448.0622087,
+        "exit": 0
+      },
+      {
+        "pid": 15072,
+        "ppid": 25028,
+        "imagen": "conhost.exe",
+        "start": 1796766447.0543582,
+        "stop": 1796766448.0622091,
+        "exit": 0
+      },
+      {
+        "pid": 28820,
+        "ppid": 3020,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766446.0419865,
+        "stop": 1796766447.054358,
+        "exit": 0
+      },
+      {
+        "pid": 17252,
+        "ppid": 28820,
+        "imagen": "conhost.exe",
+        "start": 1796766446.0419867,
+        "stop": 1796766447.054358,
+        "exit": 0
+      },
+      {
+        "pid": 33896,
+        "ppid": 28820,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766446.0419867,
+        "stop": 1796766447.054358,
+        "exit": 0
+      },
+      {
+        "pid": 11816,
+        "ppid": 3020,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766443.0192711,
+        "stop": 1796766446.0419862,
+        "exit": 0
+      },
+      {
+        "pid": 7152,
+        "ppid": 11816,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766443.0192714,
+        "stop": 1796766445.0324268,
+        "exit": 0
+      },
+      {
+        "pid": 34452,
+        "ppid": 11816,
+        "imagen": "conhost.exe",
+        "start": 1796766443.0192711,
+        "stop": 1796766446.0419862,
+        "exit": 0
+      },
+      {
+        "pid": 22480,
+        "ppid": 3020,
+        "imagen": "dotnet.exe",
+        "start": 1796766439.992286,
+        "stop": 1796766441.0026135,
+        "exit": 0
+      },
+      {
+        "pid": 29780,
+        "ppid": 22480,
+        "imagen": "conhost.exe",
+        "start": 1796766439.9922862,
+        "stop": 1796766441.0026135,
+        "exit": 0
+      },
+      {
+        "pid": 8288,
+        "ppid": 3020,
+        "imagen": "conhost.exe",
+        "start": 1796766439.992286,
+        "stop": 1796766449.0741022,
+        "exit": 0
+      },
+      {
+        "pid": 20464,
+        "ppid": 17772,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766439.9922855,
+        "stop": 1796766439.9922857,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 98,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766445.964
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B03",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.40601086616516113,
+      "max": 1.9968135356903076
+    },
+    "arbol": [
+      {
+        "pid": 29228,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766490.318257,
+        "stop": 1796766501.3956952,
+        "exit": 0
+      },
+      {
+        "pid": 20200,
+        "ppid": 29228,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766490.318257,
+        "stop": 1796766501.3956952,
+        "exit": 0
+      },
+      {
+        "pid": 17784,
+        "ppid": 20200,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766491.3205476,
+        "stop": 1796766491.3205476,
+        "exit": 0
+      },
+      {
+        "pid": 4292,
+        "ppid": 20200,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766491.3205476,
+        "stop": 1796766500.381868,
+        "exit": 0
+      },
+      {
+        "pid": 17912,
+        "ppid": 4292,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766498.3774624,
+        "stop": 1796766499.381832,
+        "exit": 0
+      },
+      {
+        "pid": 30264,
+        "ppid": 17912,
+        "imagen": "dotnet.exe",
+        "start": 1796766499.3818312,
+        "stop": 1796766499.3818312,
+        "exit": 0
+      },
+      {
+        "pid": 31548,
+        "ppid": 17912,
+        "imagen": "conhost.exe",
+        "start": 1796766498.3774624,
+        "stop": 1796766499.381832,
+        "exit": 0
+      },
+      {
+        "pid": 27260,
+        "ppid": 4292,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766497.3659427,
+        "stop": 1796766498.377462,
+        "exit": 0
+      },
+      {
+        "pid": 26672,
+        "ppid": 27260,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766497.3659432,
+        "stop": 1796766498.377462,
+        "exit": 0
+      },
+      {
+        "pid": 31944,
+        "ppid": 27260,
+        "imagen": "conhost.exe",
+        "start": 1796766497.365943,
+        "stop": 1796766498.3774621,
+        "exit": 0
+      },
+      {
+        "pid": 19976,
+        "ppid": 4292,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766494.3443162,
+        "stop": 1796766497.3659427,
+        "exit": 0
+      },
+      {
+        "pid": 34076,
+        "ppid": 19976,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766495.3572164,
+        "stop": 1796766497.3659425,
+        "exit": 0
+      },
+      {
+        "pid": 9452,
+        "ppid": 19976,
+        "imagen": "conhost.exe",
+        "start": 1796766494.3443165,
+        "stop": 1796766497.3659427,
+        "exit": 0
+      },
+      {
+        "pid": 28288,
+        "ppid": 4292,
+        "imagen": "dotnet.exe",
+        "start": 1796766491.3205478,
+        "stop": 1796766491.3205478,
+        "exit": 0
+      },
+      {
+        "pid": 28436,
+        "ppid": 28288,
+        "imagen": "conhost.exe",
+        "start": 1796766491.3205478,
+        "stop": 1796766491.320548,
+        "exit": 0
+      },
+      {
+        "pid": 21092,
+        "ppid": 4292,
+        "imagen": "conhost.exe",
+        "start": 1796766491.3205478,
+        "stop": 1796766500.381868,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 96,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766497.474
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B04",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.6907496452331543,
+      "max": 2.0690722465515137
+    },
+    "arbol": [
+      {
+        "pid": 33052,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766536.6719959,
+        "stop": 1796766547.7291858,
+        "exit": 0
+      },
+      {
+        "pid": 34608,
+        "ppid": 33052,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766537.6584995,
+        "stop": 1796766547.7291858,
+        "exit": 0
+      },
+      {
+        "pid": 32148,
+        "ppid": 34608,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766538.6585956,
+        "stop": 1796766547.7291856,
+        "exit": 0
+      },
+      {
+        "pid": 18096,
+        "ppid": 32148,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766545.7278793,
+        "stop": 1796766546.729076,
+        "exit": 0
+      },
+      {
+        "pid": 23464,
+        "ppid": 18096,
+        "imagen": "dotnet.exe",
+        "start": 1796766546.7290754,
+        "stop": 1796766546.7290757,
+        "exit": 0
+      },
+      {
+        "pid": 5420,
+        "ppid": 18096,
+        "imagen": "conhost.exe",
+        "start": 1796766545.7278795,
+        "stop": 1796766546.729076,
+        "exit": 0
+      },
+      {
+        "pid": 4904,
+        "ppid": 32148,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766544.7128456,
+        "stop": 1796766545.727879,
+        "exit": 0
+      },
+      {
+        "pid": 32324,
+        "ppid": 4904,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766544.7128458,
+        "stop": 1796766545.727879,
+        "exit": 0
+      },
+      {
+        "pid": 16248,
+        "ppid": 4904,
+        "imagen": "conhost.exe",
+        "start": 1796766544.7128456,
+        "stop": 1796766545.727879,
+        "exit": 0
+      },
+      {
+        "pid": 26636,
+        "ppid": 32148,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766541.6838,
+        "stop": 1796766544.7128453,
+        "exit": 0
+      },
+      {
+        "pid": 27508,
+        "ppid": 26636,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766541.6838002,
+        "stop": 1796766544.712845,
+        "exit": 0
+      },
+      {
+        "pid": 15020,
+        "ppid": 26636,
+        "imagen": "conhost.exe",
+        "start": 1796766541.6838002,
+        "stop": 1796766544.7128456,
+        "exit": 0
+      },
+      {
+        "pid": 13904,
+        "ppid": 32148,
+        "imagen": "dotnet.exe",
+        "start": 1796766539.6725101,
+        "stop": 1796766539.6725104,
+        "exit": 0
+      },
+      {
+        "pid": 26848,
+        "ppid": 13904,
+        "imagen": "conhost.exe",
+        "start": 1796766539.6725104,
+        "stop": 1796766539.6725104,
+        "exit": 0
+      },
+      {
+        "pid": 8120,
+        "ppid": 32148,
+        "imagen": "conhost.exe",
+        "start": 1796766538.6585956,
+        "stop": 1796766547.7291856,
+        "exit": 0
+      },
+      {
+        "pid": 3920,
+        "ppid": 34608,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766538.6585953,
+        "stop": 1796766538.6585956,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 98,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766544.702
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B05",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.4165792465209961,
+      "max": 1.9042589664459229
+    },
+    "arbol": [
+      {
+        "pid": 15056,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766584.0078514,
+        "stop": 1796766595.0941546,
+        "exit": 0
+      },
+      {
+        "pid": 22968,
+        "ppid": 15056,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766585.013713,
+        "stop": 1796766595.0941544,
+        "exit": 0
+      },
+      {
+        "pid": 15476,
+        "ppid": 22968,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766586.0146992,
+        "stop": 1796766595.0941544,
+        "exit": 0
+      },
+      {
+        "pid": 25064,
+        "ppid": 15476,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766593.0782516,
+        "stop": 1796766594.086569,
+        "exit": 0
+      },
+      {
+        "pid": 10220,
+        "ppid": 25064,
+        "imagen": "dotnet.exe",
+        "start": 1796766594.0865662,
+        "stop": 1796766594.0865679,
+        "exit": 0
+      },
+      {
+        "pid": 17944,
+        "ppid": 25064,
+        "imagen": "conhost.exe",
+        "start": 1796766593.0782516,
+        "stop": 1796766594.086569,
+        "exit": 0
+      },
+      {
+        "pid": 22128,
+        "ppid": 15476,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766592.0698607,
+        "stop": 1796766593.0782514,
+        "exit": 0
+      },
+      {
+        "pid": 25636,
+        "ppid": 22128,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766592.0698612,
+        "stop": 1796766593.0782511,
+        "exit": 0
+      },
+      {
+        "pid": 23676,
+        "ppid": 22128,
+        "imagen": "conhost.exe",
+        "start": 1796766592.069861,
+        "stop": 1796766593.0782516,
+        "exit": 0
+      },
+      {
+        "pid": 34680,
+        "ppid": 15476,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766589.0535812,
+        "stop": 1796766592.0698607,
+        "exit": 0
+      },
+      {
+        "pid": 19644,
+        "ppid": 34680,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766589.0535812,
+        "stop": 1796766592.0698605,
+        "exit": 0
+      },
+      {
+        "pid": 9240,
+        "ppid": 34680,
+        "imagen": "conhost.exe",
+        "start": 1796766589.0535812,
+        "stop": 1796766592.0698607,
+        "exit": 0
+      },
+      {
+        "pid": 27508,
+        "ppid": 15476,
+        "imagen": "dotnet.exe",
+        "start": 1796766586.018689,
+        "stop": 1796766587.0278385,
+        "exit": 0
+      },
+      {
+        "pid": 21384,
+        "ppid": 27508,
+        "imagen": "conhost.exe",
+        "start": 1796766586.0186892,
+        "stop": 1796766588.041917,
+        "exit": 0
+      },
+      {
+        "pid": 19324,
+        "ppid": 15476,
+        "imagen": "conhost.exe",
+        "start": 1796766586.0146992,
+        "stop": 1796766595.0941544,
+        "exit": 0
+      },
+      {
+        "pid": 25640,
+        "ppid": 22968,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766586.0146985,
+        "stop": 1796766586.0146987,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 97,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766592.276
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B06",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.1799027919769287,
+      "max": 1.9380338191986084
+    },
+    "arbol": [
+      {
+        "pid": 24736,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766631.3585515,
+        "stop": 1796766643.4160883,
+        "exit": 0
+      },
+      {
+        "pid": 24968,
+        "ppid": 24736,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766633.3597775,
+        "stop": 1796766643.4160883,
+        "exit": 0
+      },
+      {
+        "pid": 32124,
+        "ppid": 24968,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766633.359778,
+        "stop": 1796766642.4084234,
+        "exit": 0
+      },
+      {
+        "pid": 20232,
+        "ppid": 32124,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766640.4006615,
+        "stop": 1796766641.4082644,
+        "exit": 0
+      },
+      {
+        "pid": 22348,
+        "ppid": 20232,
+        "imagen": "dotnet.exe",
+        "start": 1796766640.4006615,
+        "stop": 1796766641.4082644,
+        "exit": 0
+      },
+      {
+        "pid": 13784,
+        "ppid": 20232,
+        "imagen": "conhost.exe",
+        "start": 1796766640.4006615,
+        "stop": 1796766641.4082644,
+        "exit": 0
+      },
+      {
+        "pid": 22268,
+        "ppid": 32124,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766638.3883443,
+        "stop": 1796766640.4006612,
+        "exit": 0
+      },
+      {
+        "pid": 27184,
+        "ppid": 22268,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766639.396197,
+        "stop": 1796766640.4006612,
+        "exit": 0
+      },
+      {
+        "pid": 20640,
+        "ppid": 22268,
+        "imagen": "conhost.exe",
+        "start": 1796766638.3883443,
+        "stop": 1796766640.4006612,
+        "exit": 0
+      },
+      {
+        "pid": 12952,
+        "ppid": 32124,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766636.375978,
+        "stop": 1796766638.388344,
+        "exit": 0
+      },
+      {
+        "pid": 34288,
+        "ppid": 12952,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766637.376197,
+        "stop": 1796766638.3883438,
+        "exit": 0
+      },
+      {
+        "pid": 24300,
+        "ppid": 12952,
+        "imagen": "conhost.exe",
+        "start": 1796766636.3759782,
+        "stop": 1796766638.3883443,
+        "exit": 0
+      },
+      {
+        "pid": 30700,
+        "ppid": 32124,
+        "imagen": "dotnet.exe",
+        "start": 1796766633.359778,
+        "stop": 1796766634.3719826,
+        "exit": 0
+      },
+      {
+        "pid": 12404,
+        "ppid": 30700,
+        "imagen": "conhost.exe",
+        "start": 1796766633.3597782,
+        "stop": 1796766634.3719828,
+        "exit": 0
+      },
+      {
+        "pid": 33180,
+        "ppid": 32124,
+        "imagen": "conhost.exe",
+        "start": 1796766633.359778,
+        "stop": 1796766643.4160883,
+        "exit": 0
+      },
+      {
+        "pid": 14348,
+        "ppid": 24968,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766633.3597775,
+        "stop": 1796766633.3597777,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 95,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766639.596
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B07",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.4298744201660156,
+      "max": 1.7209572792053223
+    },
+    "arbol": [
+      {
+        "pid": 30444,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766679.6865768,
+        "stop": 1796766691.7680423,
+        "exit": 0
+      },
+      {
+        "pid": 18480,
+        "ppid": 30444,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766681.6929781,
+        "stop": 1796766691.7680411,
+        "exit": 0
+      },
+      {
+        "pid": 26276,
+        "ppid": 18480,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766682.70576,
+        "stop": 1796766691.7680404,
+        "exit": 0
+      },
+      {
+        "pid": 20272,
+        "ppid": 26276,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766688.7495484,
+        "stop": 1796766690.7625122,
+        "exit": 0
+      },
+      {
+        "pid": 5396,
+        "ppid": 20272,
+        "imagen": "dotnet.exe",
+        "start": 1796766689.761536,
+        "stop": 1796766690.7625122,
+        "exit": 0
+      },
+      {
+        "pid": 31384,
+        "ppid": 20272,
+        "imagen": "conhost.exe",
+        "start": 1796766688.7495484,
+        "stop": 1796766690.7625124,
+        "exit": 0
+      },
+      {
+        "pid": 29268,
+        "ppid": 26276,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766687.7426832,
+        "stop": 1796766688.7495484,
+        "exit": 0
+      },
+      {
+        "pid": 27948,
+        "ppid": 29268,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766687.7426832,
+        "stop": 1796766688.7495482,
+        "exit": 0
+      },
+      {
+        "pid": 25504,
+        "ppid": 29268,
+        "imagen": "conhost.exe",
+        "start": 1796766687.7426832,
+        "stop": 1796766688.7495484,
+        "exit": 0
+      },
+      {
+        "pid": 23340,
+        "ppid": 26276,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766684.720275,
+        "stop": 1796766687.7426827,
+        "exit": 0
+      },
+      {
+        "pid": 23008,
+        "ppid": 23340,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766684.7202752,
+        "stop": 1796766687.7426827,
+        "exit": 0
+      },
+      {
+        "pid": 19916,
+        "ppid": 23340,
+        "imagen": "conhost.exe",
+        "start": 1796766684.7202752,
+        "stop": 1796766687.742683,
+        "exit": 0
+      },
+      {
+        "pid": 25444,
+        "ppid": 26276,
+        "imagen": "dotnet.exe",
+        "start": 1796766682.70576,
+        "stop": 1796766683.7145052,
+        "exit": 0
+      },
+      {
+        "pid": 27016,
+        "ppid": 25444,
+        "imagen": "conhost.exe",
+        "start": 1796766682.70576,
+        "stop": 1796766683.7145052,
+        "exit": 0
+      },
+      {
+        "pid": 3040,
+        "ppid": 26276,
+        "imagen": "conhost.exe",
+        "start": 1796766682.70576,
+        "stop": 1796766691.7680407,
+        "exit": 0
+      },
+      {
+        "pid": 16520,
+        "ppid": 18480,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766682.7057595,
+        "stop": 1796766682.7057598,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 109,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766688.38
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-e1-B08",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.3209867477416992,
+      "max": 1.9914839267730713
+    },
+    "arbol": [
+      {
+        "pid": 12704,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766728.0048451,
+        "stop": 1796766741.0857735,
+        "exit": 0
+      },
+      {
+        "pid": 33192,
+        "ppid": 12704,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766731.0149863,
+        "stop": 1796766740.071238,
+        "exit": 0
+      },
+      {
+        "pid": 26872,
+        "ppid": 33192,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766731.014987,
+        "stop": 1796766740.0712366,
+        "exit": 0
+      },
+      {
+        "pid": 24132,
+        "ppid": 26872,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766738.061393,
+        "stop": 1796766740.0712337,
+        "exit": 0
+      },
+      {
+        "pid": 10656,
+        "ppid": 24132,
+        "imagen": "dotnet.exe",
+        "start": 1796766738.0613935,
+        "stop": 1796766739.062721,
+        "exit": 0
+      },
+      {
+        "pid": 19848,
+        "ppid": 24132,
+        "imagen": "conhost.exe",
+        "start": 1796766738.061393,
+        "stop": 1796766740.071234,
+        "exit": 0
+      },
+      {
+        "pid": 30896,
+        "ppid": 26872,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766738.0613923,
+        "stop": 1796766738.0613928,
+        "exit": 0
+      },
+      {
+        "pid": 32788,
+        "ppid": 30896,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766738.0613925,
+        "stop": 1796766738.0613928,
+        "exit": 0
+      },
+      {
+        "pid": 12480,
+        "ppid": 30896,
+        "imagen": "conhost.exe",
+        "start": 1796766738.0613923,
+        "stop": 1796766738.0613928,
+        "exit": 0
+      },
+      {
+        "pid": 32304,
+        "ppid": 26872,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766734.0382824,
+        "stop": 1796766737.0571172,
+        "exit": 0
+      },
+      {
+        "pid": 17872,
+        "ppid": 32304,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766734.0382826,
+        "stop": 1796766737.057117,
+        "exit": 0
+      },
+      {
+        "pid": 17568,
+        "ppid": 32304,
+        "imagen": "conhost.exe",
+        "start": 1796766734.0382824,
+        "stop": 1796766738.0613923,
+        "exit": 0
+      },
+      {
+        "pid": 8912,
+        "ppid": 26872,
+        "imagen": "dotnet.exe",
+        "start": 1796766731.0149872,
+        "stop": 1796766732.0162685,
+        "exit": 0
+      },
+      {
+        "pid": 25788,
+        "ppid": 8912,
+        "imagen": "conhost.exe",
+        "start": 1796766731.0149875,
+        "stop": 1796766732.0162687,
+        "exit": 0
+      },
+      {
+        "pid": 13960,
+        "ppid": 26872,
+        "imagen": "conhost.exe",
+        "start": 1796766731.0149872,
+        "stop": 1796766740.0712366,
+        "exit": 0
+      },
+      {
+        "pid": 6556,
+        "ppid": 33192,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766731.0149865,
+        "stop": 1796766731.0149868,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 115,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766737.437
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-post-e4-1",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 0.6985466480255127,
+      "max": 1.8070428371429443
+    },
+    "arbol": [
+      {
+        "pid": 17128,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766162.047396,
+        "stop": 1796766176.1622648,
+        "exit": 0
+      },
+      {
+        "pid": 18436,
+        "ppid": 17128,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766163.0519066,
+        "stop": 1796766174.1461835,
+        "exit": 0
+      },
+      {
+        "pid": 16520,
+        "ppid": 18436,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766165.070798,
+        "stop": 1796766174.1461835,
+        "exit": 0
+      },
+      {
+        "pid": 30384,
+        "ppid": 16520,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766173.1353106,
+        "stop": 1796766174.146183,
+        "exit": 0
+      },
+      {
+        "pid": 8440,
+        "ppid": 30384,
+        "imagen": "dotnet.exe",
+        "start": 1796766173.1353106,
+        "stop": 1796766174.146183,
+        "exit": 0
+      },
+      {
+        "pid": 8960,
+        "ppid": 30384,
+        "imagen": "conhost.exe",
+        "start": 1796766173.1353106,
+        "stop": 1796766174.1461833,
+        "exit": 0
+      },
+      {
+        "pid": 32556,
+        "ppid": 16520,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766172.1249812,
+        "stop": 1796766173.1353104,
+        "exit": 0
+      },
+      {
+        "pid": 22000,
+        "ppid": 32556,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766172.1249814,
+        "stop": 1796766173.1353104,
+        "exit": 0
+      },
+      {
+        "pid": 24904,
+        "ppid": 32556,
+        "imagen": "conhost.exe",
+        "start": 1796766172.1249814,
+        "stop": 1796766173.1353104,
+        "exit": 0
+      },
+      {
+        "pid": 27556,
+        "ppid": 16520,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766168.0899847,
+        "stop": 1796766172.1249812,
+        "exit": 0
+      },
+      {
+        "pid": 18248,
+        "ppid": 27556,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766168.0899847,
+        "stop": 1796766172.124981,
+        "exit": 0
+      },
+      {
+        "pid": 19644,
+        "ppid": 27556,
+        "imagen": "conhost.exe",
+        "start": 1796766168.0899847,
+        "stop": 1796766172.1249812,
+        "exit": 0
+      },
+      {
+        "pid": 13372,
+        "ppid": 16520,
+        "imagen": "dotnet.exe",
+        "start": 1796766165.070798,
+        "stop": 1796766165.0707984,
+        "exit": 0
+      },
+      {
+        "pid": 28560,
+        "ppid": 13372,
+        "imagen": "conhost.exe",
+        "start": 1796766165.0707982,
+        "stop": 1796766165.0707984,
+        "exit": 0
+      },
+      {
+        "pid": 30780,
+        "ppid": 16520,
+        "imagen": "conhost.exe",
+        "start": 1796766165.070798,
+        "stop": 1796766174.1461835,
+        "exit": 0
+      },
+      {
+        "pid": 26060,
+        "ppid": 18436,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766164.0606904,
+        "stop": 1796766165.0707977,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 117,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766171.507
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "nominal-post-e4-2",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [],
+    "estado": "exitoso",
+    "t_c": null,
+    "retraso_traza": {
+      "n": 16,
+      "min": 1.1410870552062988,
+      "max": 1.8418920040130615
+    },
+    "arbol": [
+      {
+        "pid": 32276,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766280.8403947,
+        "stop": 1796766292.921278,
+        "exit": 0
+      },
+      {
+        "pid": 32952,
+        "ppid": 32276,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766281.8405032,
+        "stop": 1796766292.921278,
+        "exit": 0
+      },
+      {
+        "pid": 33724,
+        "ppid": 32952,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766283.8549635,
+        "stop": 1796766292.921278,
+        "exit": 0
+      },
+      {
+        "pid": 26096,
+        "ppid": 33724,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766291.9191859,
+        "stop": 1796766292.9212773,
+        "exit": 0
+      },
+      {
+        "pid": 27864,
+        "ppid": 26096,
+        "imagen": "dotnet.exe",
+        "start": 1796766291.919186,
+        "stop": 1796766292.921277,
+        "exit": 0
+      },
+      {
+        "pid": 22824,
+        "ppid": 26096,
+        "imagen": "conhost.exe",
+        "start": 1796766291.9191859,
+        "stop": 1796766292.9212775,
+        "exit": 0
+      },
+      {
+        "pid": 31556,
+        "ppid": 33724,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766290.9059646,
+        "stop": 1796766291.9191856,
+        "exit": 0
+      },
+      {
+        "pid": 19544,
+        "ppid": 31556,
+        "imagen": "conhost.exe",
+        "start": 1796766290.9059646,
+        "stop": 1796766291.9191859,
+        "exit": 0
+      },
+      {
+        "pid": 27056,
+        "ppid": 31556,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766290.9059646,
+        "stop": 1796766291.9191854,
+        "exit": 0
+      },
+      {
+        "pid": 32444,
+        "ppid": 33724,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766286.8778632,
+        "stop": 1796766290.9059644,
+        "exit": 0
+      },
+      {
+        "pid": 23400,
+        "ppid": 32444,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766286.8778634,
+        "stop": 1796766290.9059644,
+        "exit": 0
+      },
+      {
+        "pid": 26112,
+        "ppid": 32444,
+        "imagen": "conhost.exe",
+        "start": 1796766286.8778632,
+        "stop": 1796766290.9059646,
+        "exit": 0
+      },
+      {
+        "pid": 30392,
+        "ppid": 33724,
+        "imagen": "dotnet.exe",
+        "start": 1796766283.8549635,
+        "stop": 1796766284.855369,
+        "exit": 0
+      },
+      {
+        "pid": 8248,
+        "ppid": 30392,
+        "imagen": "conhost.exe",
+        "start": 1796766283.8554788,
+        "stop": 1796766284.855369,
+        "exit": 0
+      },
+      {
+        "pid": 14120,
+        "ppid": 33724,
+        "imagen": "conhost.exe",
+        "start": 1796766283.8549635,
+        "stop": 1796766292.921278,
+        "exit": 0
+      },
+      {
+        "pid": 1428,
+        "ppid": 32952,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766283.854963,
+        "stop": 1796766283.8549633,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 117,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766290.344
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "PASS"
+  }
+]

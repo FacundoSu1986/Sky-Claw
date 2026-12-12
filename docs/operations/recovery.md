@@ -120,7 +120,18 @@ Si se detecta `VfsInstanceQuarantinedError`:
    tardío `worker_exit` para ese `job_id` coincidente ejecuta una reconciliación interna de cuarentena
    (`_liberar_cuarentena_por_worker_exit`), removiendo el marcador y saneando el lock en disco.
    Eventos `worker_exit` de jobs ajenos no alteran la cuarentena.
-3. **Recuperación manual del operador:**
+3. **Lock huérfano sin trabajos (GUI):**
+   Si un Sky-Claw anterior se cerró sin limpiar, el arranque siguiente reclama su lock y deja la instancia
+   en cuarentena **sin job registrado** (razón «reclamación de lock huérfano…»). Si el broker nuevo no tiene
+   trabajos propios en curso, el panel de la etapa 9 muestra «Liberar cuarentena». «Sin job registrado» no
+   prueba que no quede trabajo: el Sky-Claw anterior pudo morir a mitad de uno sin escribir el marcador. Por
+   eso el botón pide escribir qué se verificó: que no queda otro Sky-Claw abierto ni nada que haya lanzado
+   (el worker `SkyClawApp.exe --vfs-worker`, TexGen, DynDOLOD, LODGen…). Después llama a
+   `AppContext.liberar_cuarentena_vfs`, que vuelve a comprobar
+   que la cuarentena es liberable y usa `release_quarantine` del broker vivo (registro `CRITICAL` con la
+   evidencia). Cualquier otra cuarentena (con job, marcador ilegible, lock envenenado) no ofrece el botón
+   y sigue por los pasos de abajo (rig MVP 2026-12-07, P12).
+4. **Recuperación manual del operador:**
    Si se confirma documental y operativamente que el árbol de procesos está 100% muerto
    (por ejemplo, tras terminación forzada y verificación de handles liberados):
    - **Broker en ejecución:** Usar la operación autorizada de API:
@@ -133,6 +144,27 @@ Si se detecta `VfsInstanceQuarantinedError`:
      archivo `.<instance_id>.lock` no contenga `"quarantined": true` antes de reiniciar el broker.
      (Si el broker continúa en ejecución, borrar únicamente el archivo en disco no desactiva la cuarentena
      en memoria del proceso activo; debe usarse la API).
+
+## Reserva de load-order pendiente (rig MVP 10/12, P24)
+
+Si una corrida de LOOT o Grass no pudo acreditar su cierre, la reserva durable del orden de carga queda tomada y
+ninguna corrida nueva entra. La reserva no expira: ni el tiempo ni un reinicio la borran. La recuperación es del
+operador, por la GUI («Recuperar orden de carga» en el resultado de LOOT) o por
+`--mode load-order-cutover --cutover-action reservation-status|reservation-release` (ver `docs/api/cli_ref.md`):
+
+1. Cerrá Sky-Claw (o esperá a que no haya ritual en curso) y confirmá en el Administrador de tareas que no queda
+   ningún proceso que coopere con el orden de carga: otro Sky-Claw (cualquier versión), LOOT ni
+   `SkyClawApp.exe --vfs-worker`. La primitiva sólo ve las operaciones de su propio proceso; un lease perdido o vencido
+   no prueba que la operación terminó, así que esto lo confirmás vos antes de tocar archivos o la reserva.
+2. Revisá cada archivo que nombran los snapshots del resultado (`plugins.txt` y `loadorder.txt` del perfil y, si
+   figuran, sus copias de `%LOCALAPPDATA%`); los que no estén como los querés, restauralos desde esos snapshots
+   (`.skyclaw_backups/snapshots/...`).
+3. Recuperá la reserva con lo que verificaste como evidencia. Queda en el log como `CRITICAL`.
+
+La primitiva se niega con otro token, con un lease vigente o con una operación en vuelo en el proceso.
+
+Desde este cambio, un LOOT que nunca llegó a lanzarse (MO2 cerrado: el puente no se conectó) ya no deja la reserva
+pendiente: el broker marca el job como no remitido y LOOT lo informa como precondición («abrí MO2»).
 
 ## Cierre de incidente
 

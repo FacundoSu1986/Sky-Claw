@@ -29,6 +29,7 @@ from typing import Any
 
 from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.local.mo2.vfs_broker import (
+    RAZON_LOCK_HUERFANO_RECLAMADO,
     VfsBrokerError,
     lock_de_instancia_tiene_dueno_vivo,
 )
@@ -38,6 +39,18 @@ logger = logging.getLogger(__name__)
 _PASOS_PREVIOS_A_LIBERAR = (
     "Cerrá Sky-Claw, confirmá en el Administrador de tareas que no queda vivo ningún proceso del job (el worker "
     "SkyClawApp.exe --vfs-worker ni la herramienta que lanzó: TexGen, DynDOLOD, LODGen…) y corré "
+)
+#: Sin job registrado (lock huérfano reclamado; rig MVP 2026-12-07, P12). Review #1137: que no haya job registrado NO
+#: prueba que no haya trabajo: el Sky-Claw anterior pudo morir a mitad de uno sin llegar a escribir el marcador, y el
+#: worker o la herramienta pueden seguir vivos. Por eso el operador verifica las dos cosas.
+#: Lo que un Sky-Claw anterior pudo dejar corriendo. UNA sola lista para la CLI, el panel y el modal de la GUI
+#: (review #1137: el panel la había copiado sin el worker).
+QUE_PUDO_QUEDAR_VIVO = "el worker SkyClawApp.exe --vfs-worker, TexGen, DynDOLOD, LODGen…"
+
+_PASOS_PREVIOS_A_LIBERAR_SIN_TRABAJO = (
+    "Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún trabajo, pero pudo haber dejado uno "
+    "corriendo. Cerrá Sky-Claw, confirmá en el Administrador de tareas que no queda otro Sky-Claw ni nada que haya "
+    f"lanzado ({QUE_PUDO_QUEDAR_VIVO}) y corré "
 )
 
 
@@ -50,7 +63,7 @@ def _lanzador() -> str:
     return "SkyClawApp.exe" if getattr(sys, "frozen", False) else "python -m sky_claw"
 
 
-def como_liberar(mo2_root: pathlib.Path | None = None) -> str:
+def como_liberar(mo2_root: pathlib.Path | None = None, *, sin_trabajo: bool = False) -> str:
     """El procedimiento para el operador, en UN solo lugar: lo muestran ``--mode vfs-quarantine`` y ``lods_status``.
 
     La instancia sale de ``--mo2-root``: con la raíz de la sesión que quedó en cuarentena el comando apunta a ESA
@@ -58,10 +71,12 @@ def como_liberar(mo2_root: pathlib.Path | None = None) -> str:
     mientras la instancia real sigue aislada). ``None`` solo cuando quien muestra el texto no conoce la raíz.
 
     El comando lleva su ejecutable: sin él (``corré --mode …``) el operador no puede correrlo tal como está escrito.
+    *sin_trabajo*: la cuarentena no tiene job (lock huérfano reclamado); los pasos no nombran herramientas.
     """
     raiz = "" if mo2_root is None else f' --mo2-root "{mo2_root}"'
+    pasos = _PASOS_PREVIOS_A_LIBERAR_SIN_TRABAJO if sin_trabajo else _PASOS_PREVIOS_A_LIBERAR
     return (
-        f"{_PASOS_PREVIOS_A_LIBERAR}{_lanzador()} --mode vfs-quarantine{raiz} "
+        f"{pasos}{_lanzador()} --mode vfs-quarantine{raiz} "
         '--vfs-quarantine-action release --vfs-evidence "<qué verificaste>"'
     )
 
@@ -113,6 +128,19 @@ class EstadoDeCuarentena:
     @property
     def en_cuarentena(self) -> bool:
         return self.origen is not None
+
+    @property
+    def sin_trabajo(self) -> bool:
+        """Cuarentena del lock huérfano: todavía como lock, o persistida como marcador CON la razón de la reclamación.
+
+        Review #1137: un marcador sin ``job_id`` pero con otra razón (terminalidad desconocida, marcador viejo) no es
+        este caso y conserva los pasos generales.
+        """
+        if self.job_id is not None:
+            return False
+        if self.origen is OrigenDeCuarentena.LOCK_HUERFANO:
+            return True
+        return self.origen is OrigenDeCuarentena.MARCADOR and self.razon == RAZON_LOCK_HUERFANO_RECLAMADO
 
 
 @dataclass(frozen=True, slots=True)

@@ -18,17 +18,10 @@ from typing import Any, Literal
 import pydantic
 from pydantic import field_validator
 
-from sky_claw.config import SystemPaths
 from sky_claw.local.tools.bodyslide_headless import validar_nombre_de_grupo
 from sky_claw.local.tools.xedit_bridge_client import PATRON_PLUGIN
 
 from .xedit_policy import XEditAgentScriptName
-
-# HOTFIX: Sandbox directories for path validation
-ALLOWED_SANDBOX_DIRS = [
-    SystemPaths.modding_root().resolve(),
-    pathlib.Path.home() / "Modding",
-]
 
 # ---------------------------------------------------------------------------
 # Schema sanitization for LLM tool-use APIs
@@ -68,24 +61,20 @@ def _clean_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_sandbox_path(v: str) -> str:
-    """Validate that path is within allowed sandbox directories.
+    """Valida solo la FORMA de la ruta de un archivo de mod: absoluta y sin caracteres de control.
 
-    SECURITY: Prevents path traversal attacks by ensuring the resolved
-    path starts with an allowed base directory.
+    La pertenencia al sandbox NO se decide acá: la decide el ``PathValidator`` del
+    ``FomodInstaller`` (``preview``, ``install`` y ``read_fomod_xml`` validan antes de
+    tocar el archivo), con las raíces reales de la sesión (instancia MO2, juego, estado).
+    Una segunda lista fija acá divergía de esa y bloqueaba toda instalación (P19 del
+    rig MVP, 10/12/2026). Ancla: ``tests/test_rutas_de_archivo_del_agente.py``.
     """
-    try:
-        resolved = pathlib.Path(v).resolve()
-    except Exception as exc:
-        raise ValueError(f"Invalid path format: {exc}") from exc
-
-    for allowed_dir in ALLOWED_SANDBOX_DIRS:
-        try:
-            resolved.relative_to(allowed_dir)
-            return str(resolved)  # Return canonical path
-        except ValueError:
-            continue
-
-    raise ValueError(f"Path traversal blocked: '{v}' is outside allowed sandbox directories")
+    if any(ord(c) < 0x20 for c in v):
+        raise ValueError("La ruta del archivo tiene caracteres de control.")
+    ruta = pathlib.PureWindowsPath(v) if "\\" in v or ":" in v else pathlib.PurePath(v)
+    if not ruta.is_absolute():
+        raise ValueError(f"La ruta del archivo tiene que ser absoluta: '{v}'")
+    return v
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +492,37 @@ class BodySlideBatchParams(pydantic.BaseModel):
         # servicio rechazaba dentro del lock lo que el schema había aceptado.
         # ``HeadlessContractError`` es un ``ValueError``: pydantic lo reporta.
         return validar_nombre_de_grupo(v)
+
+
+class BodySlideGanadorParams(pydantic.BaseModel):
+    """Parameters for the ``save_bodyslide_winner`` tool (BodySlide PR 4c-2, D-N7).
+
+    La clave es la grafía de la salida en conflicto (``OutputPath\\\\OutputFile`` en
+    minúsculas, D-N2) y el outfit, el candidato que el operador eligió. Ninguno de
+    los dos pasa por ``_SAFE_NAME_PATTERN``: las claves son rutas con separadores
+    y los outfits admiten espacios y paréntesis. La validación fina vive en
+    :func:`guardar_ganador_de_clave` (vacío o caracteres de control no se guardan)
+    y el handler la corre ANTES de pedir aprobación, igual que el preset.
+    """
+
+    model_config = pydantic.ConfigDict(strict=True)
+
+    group: str = pydantic.Field(
+        min_length=1,
+        max_length=128,
+        pattern=_SAFE_NAME_PATTERN,
+        description="BodySlide preset group the conflict belongs to.",
+    )
+    # ``key`` y ``outfit`` sin tope de largo: los declara el catálogo y la única validación canónica
+    # es ``_validar_ganador`` (no vacío, sin control); un tope acá rechazaría lo que la GUI acepta.
+    key: str = pydantic.Field(
+        min_length=1,
+        description="Conflicting output key the operator resolved (lowercase OutputPath\\\\OutputFile).",
+    )
+    outfit: str = pydantic.Field(
+        min_length=1,
+        description="Exact name of the outfit the operator chose as winner for that key.",
+    )
 
 
 class BodySlidePresetParams(pydantic.BaseModel):

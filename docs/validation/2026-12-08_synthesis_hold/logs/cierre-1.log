@@ -1,0 +1,2 @@
+2026-12-08 18:53:01,199 INFO    hold: INICIO caso=cierre label=1 c1=4fd7d48ea44ea24a91072211f68a2077591e7aa1 exe=44aeb434adba39cd4684c16bfa923bb4b3b0255e1d6260eba8806dc8f10a936c
+2026-12-08 18:53:01,208 ERROR   hold: ERROR RuntimeError: LEASE_VIVA: {'resource_id': 'Synthesis.esp', 'agent_id': 'synthesis-service', 'acquired_at': 1796766775.5240016, 'expires_at': 1796767375.5240016, 'vigente': True, 'restante_s': 594.3164730072021}

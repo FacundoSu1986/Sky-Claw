@@ -2,7 +2,8 @@
 
 Antes solo lo veía el agente (``lods_status``). La GUI lee la MISMA fuente (``servicio.progreso_actual`` y la consulta de
 cuarentena del contexto) y arma los hechos con la MISMA función (``progreso_en_hechos``). Es solo lectura: liberar la
-cuarentena sigue siendo ``--mode vfs-quarantine`` con Sky-Claw cerrado, y acá solo se muestra el procedimiento.
+cuarentena es ``--mode vfs-quarantine`` con Sky-Claw cerrado, salvo la del lock huérfano sin trabajos, que el panel
+libera con ``cuarentena_controller`` (rig MVP 2026-12-07, P12).
 
 Son HECHOS: ningún texto de este módulo emite un veredicto «colgado».
 """
@@ -14,6 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 from sky_claw.local.tools.dyndolod_guia import FaseEnCurso, checklist_temprano
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
 
@@ -151,7 +153,18 @@ def lineas_de_progreso(hechos: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def texto_de_cuarentena(cuarentena: Mapping[str, Any]) -> str:
-    """Qué le pasa a la instancia, por qué y cómo se libera (el procedimiento lo redacta ``vfs_quarantine``)."""
+    """Qué le pasa a la instancia, por qué y cómo se libera (el procedimiento lo redacta ``vfs_quarantine``).
+
+    Con ``liberable`` (lock huérfano, sin trabajos) el panel ofrece «Liberar cuarentena»: el texto no remite al comando
+    ni nombra herramientas que no hay (rig MVP 2026-12-07, P12).
+    """
+    if cuarentena.get("liberable") is True:
+        return (
+            "La instancia de MO2 está en cuarentena: Sky-Claw no lanza nada en ella hasta que la liberes. "
+            f"Motivo: {cuarentena['razon']}. Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún "
+            f"trabajo. Si no hay otro Sky-Claw abierto ni nada que haya lanzado ({QUE_PUDO_QUEDAR_VIVO}), liberala "
+            "con «Liberar cuarentena»."
+        )
     return (
         "La instancia de MO2 está en cuarentena: Sky-Claw no lanza nada en ella hasta que la liberes. "
         f"Motivo: {cuarentena['razon']}. {cuarentena['como_liberar']}"

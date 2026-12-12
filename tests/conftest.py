@@ -227,6 +227,7 @@ def _esquema_load_order() -> bytes:
 
 @pytest.fixture(autouse=True)
 def _aislar_estado_durable_de_runtime(
+    request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path_factory: pytest.TempPathFactory,
     _esquema_load_order: bytes,
@@ -246,10 +247,13 @@ def _aislar_estado_durable_de_runtime(
     que nada falle.
     """
     raiz = tmp_path_factory.mktemp("estado_durable_aislado")
-    dominio = raiz / "load_order"
-    dominio.mkdir()
-    (dominio / "locks.db").write_bytes(_esquema_load_order)
-    (dominio / "cutover-v1").write_bytes(b"load-order-v1\n")
+    # `load_order_sin_cutover`: el test ve lo que ve un usuario nuevo, sin la autoridad durable de load-order. Sin el
+    # marker todos los tests corrían con el cutover ya provisionado, y ninguno podía ver el fallo del rig MVP (P11).
+    if request.node.get_closest_marker("load_order_sin_cutover") is None:
+        dominio = raiz / "load_order"
+        dominio.mkdir()
+        (dominio / "locks.db").write_bytes(_esquema_load_order)
+        (dominio / "cutover-v1").write_bytes(b"load-order-v1\n")
     monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: raiz))
 
 

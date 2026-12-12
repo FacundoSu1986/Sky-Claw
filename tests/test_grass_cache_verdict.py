@@ -445,3 +445,45 @@ def test_b4_fail_ilegible_no_cuenta_como_borrado() -> None:
     assert v.exito_operacional is False, "sin avance real no hay éxito operacional"
     assert v.verdict == "completed_unverified"
     assert "sin_evidencia_de_esta_corrida" in v.razones
+
+
+# ---------------------------------------------------------------------------
+# PR-H: cobertura W como métrica de calidad (F0-E4)
+# ---------------------------------------------------------------------------
+
+
+def test_pr_h_cobertura_w_completa_reporta_completitud_y_porcentaje_100() -> None:
+    ev = _ev(
+        alcance_w=("Tamriel", "DLC2SolstheimWorld"),
+        worldspaces_solicitados=("Tamriel", "DLC2SolstheimWorld"),
+        worldspaces_con_artefactos=("tamriel", "dlc2solstheimworld"),
+    )
+
+    v = evaluar_veredicto(ev)
+
+    assert v.certificado is True
+    assert v.completitud_global == "completa_w"
+    assert v.cobertura_w is not None
+    assert v.cobertura_w.completa is True
+    assert v.cobertura_w.porcentaje == 100.0
+    assert v.cobertura_w.faltantes == ()
+    assert v.a_dict()["cobertura_w"]["porcentaje"] == 100.0
+
+
+def test_pr_h_cobertura_w_parcial_informa_calidad_sin_bloquear_modo_tolerante_f0_e4() -> None:
+    """F0-E4: la cobertura W es métrica de calidad, no bloqueo cuando lo solicitado se generó."""
+    ev = _ev(
+        alcance_w=("Tamriel", "DLC2SolstheimWorld"),
+        worldspaces_solicitados=("Tamriel",),
+        worldspaces_con_artefactos=("Tamriel",),
+    )
+
+    v = evaluar_veredicto(ev)
+
+    assert v.verdict == "completed_verified"
+    assert v.certificado is True
+    assert v.completitud_global == "parcial_w"
+    assert v.cobertura_w is not None
+    assert v.cobertura_w.completa is False
+    assert v.cobertura_w.faltantes == ("DLC2SolstheimWorld",)
+    assert v.cobertura_w.porcentaje == 50.0

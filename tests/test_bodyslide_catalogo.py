@@ -35,6 +35,7 @@ from sky_claw.local.tools.bodyslide_catalogo import (
     PREFIJO_DE_PROCEDENCIA,
     RAIZ_VIRTUAL_DE_BODYSLIDE,
     CatalogoError,
+    ConflictoDeClave,
     ConflictoInterno,
     construir_catalogo,
 )
@@ -660,3 +661,68 @@ def test_un_sourcefile_vacio_sin_carpeta_propia_se_acepta(instancia: Instancia) 
     instancia.archivo("A", f"{_SETS}/a.osp", _osp(_set("S", extra=extra)))
     instancia.archivo("A", f"{_GRUPOS}/g.xml", _grupos(("G", ("S",))))
     assert construir_catalogo(instancia.indice()).carpetas_de_datos("G") == ("CBBE",)
+
+
+# ── 4c-1b: clave de salida de upstream (brief 4c, D-N2) ──────────────────────────
+#
+# Upstream agrupa los outfits por ``OutputPath`` (separadores del SO) + ``\`` + ``OutputFile`` SIN
+# distinguir mayúsculas (``outFileCount``, ``case_insensitive_compare``) y busca la ``OutputChoice`` con
+# la grafía exacta que retuvo. Un choque de mallas que no comparte esa clave no se resuelve eligiendo.
+
+
+def test_la_clave_de_upstream_usa_barras_invertidas_y_conserva_la_grafia(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "Meshes/Armor/X", "Body")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A",))))
+    catalogo = construir_catalogo(instancia.indice())
+    assert catalogo.sets[0].clave_de_salida == "Meshes\\Armor\\X\\Body"
+
+
+def test_un_choque_por_clave_se_reporta_con_todas_sus_grafias(instancia: Instancia) -> None:
+    instancia.archivo(
+        "Ropa",
+        f"{_SETS}/s.osp",
+        _osp(_set("A", "meshes\\armor\\x", "x"), _set("B", "Meshes/Armor/X", "X"), _set("C", "meshes/c", "c")),
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B", "C"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert salidas.conflictos_de_clave == (
+        ConflictoDeClave(grafias=("meshes\\armor\\x\\x", "Meshes\\Armor\\X\\X"), outfits=("A", "B")),
+    )
+    assert salidas.choques_sin_clave_comun == ()
+
+
+def test_la_misma_clave_con_pesos_distintos_es_un_choque_para_upstream(instancia: Instancia) -> None:
+    """No comparten malla, pero BodySlide los agrupa por clave y construye uno solo: se elige ganador."""
+    instancia.archivo(
+        "Ropa",
+        f"{_SETS}/s.osp",
+        _osp(_set("A", "meshes/x", "body"), _set("B", "meshes/x", "body", ' GenWeights="false"')),
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert salidas.conflictos_de_clave == (ConflictoDeClave(grafias=("meshes\\x\\body",), outfits=("A", "B")),)
+    assert salidas.mallas_por_outfit == {
+        "A": ("meshes/x/body_0.nif", "meshes/x/body_1.nif"),
+        "B": ("meshes/x/body.nif",),
+    }
+
+
+def test_un_choque_de_mallas_sin_clave_comun_no_tiene_eleccion(instancia: Instancia) -> None:
+    # «body» con pesos escribe body_0.nif; «body_0» sin pesos también, pero sus claves difieren.
+    instancia.archivo(
+        "Ropa",
+        f"{_SETS}/s.osp",
+        _osp(_set("A", "meshes/x", "body"), _set("B", "meshes/x", "Body_0", ' GenWeights="false"')),
+    )
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert salidas.choques_sin_clave_comun == (ConflictoInterno(salida="meshes/x/body_0.nif", outfits=("A", "B")),)
+    assert salidas.conflictos_de_clave == ()
+
+
+def test_sin_choques_no_hay_conflictos_de_clave(instancia: Instancia) -> None:
+    instancia.archivo("Ropa", f"{_SETS}/s.osp", _osp(_set("A", "meshes/a", "a"), _set("B", "meshes/b", "b")))
+    instancia.archivo("Ropa", f"{_GRUPOS}/g.xml", _grupos(("G", ("A", "B"))))
+    salidas = construir_catalogo(instancia.indice()).salidas_de_grupo("G")
+    assert salidas.conflictos_de_clave == ()
+    assert salidas.choques_sin_clave_comun == ()

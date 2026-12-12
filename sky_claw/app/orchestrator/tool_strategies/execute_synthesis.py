@@ -16,8 +16,9 @@ raíz administrada ``<mods>/Sky-Claw Synthesis Output``, protegida por el move-a
 servicio (PR-2b2). Ahí el clon del overwrite no protege nada, así que la strategy corre el
 servicio SIN clon y contra el journal real, y adjunta el diff de activación en solo lectura
 (``synthesis_activacion``). La decisión sale de ``dominio_de_visibilidad_del_backend``, la misma
-función que usa el servicio. La ejecución brokered sigue bloqueada por el HOLD
-(``_CONTENCION_SYNTHESIS_VERIFICADA``): el servicio falla cerrado sin fallback.
+función que usa el servicio. La ejecución brokered pasa por la barrera
+``_CONTENCION_SYNTHESIS_VERIFICADA`` (levantada con evidencia de rig, ADR 0019 §4); si se reimpone,
+el servicio falla cerrado sin fallback.
 """
 
 from __future__ import annotations

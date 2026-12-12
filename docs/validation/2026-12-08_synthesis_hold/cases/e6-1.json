@@ -1,0 +1,40 @@
+{
+  "caso": "e6",
+  "etiqueta": "1",
+  "run_id": "e6-1",
+  "nonce": "a81637964caa",
+  "inicio": "2026-12-08T18:52:53.652-03:00",
+  "host_pid": 9840,
+  "host_ct": 1796766770.1156704,
+  "corte_tipo": null,
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "cache_antes": {
+    "existe": true,
+    "archivos": 6211,
+    "bytes": 906026930
+  },
+  "lease_antes": null,
+  "canario": {
+    "pids": [
+      33228,
+      3940,
+      25796,
+      12620,
+      11188,
+      27852,
+      24396,
+      2692,
+      31844,
+      30212
+    ],
+    "desde": 1796766774.3873782,
+    "hasta": 1796766774.547595
+  },
+  "desde": 1796766774.547595,
+  "observador_json": "e6-1-observador.json",
+  "observador_pid": 15168,
+  "nota": "estado previo a la muerte del host (E6)"
+}

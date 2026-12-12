@@ -82,8 +82,12 @@ NOMBRE_DEL_DIRECTORIO: Final[str] = "bodyslide_journal"
 
 #: Los mismos tres archivos que el runner snapshotea (``bodyslide_runner._ARCHIVOS_DE_CONFIGURACION``).
 ARCHIVOS_JOURNALEADOS: Final[tuple[str, ...]] = ("Config.xml", "BodySlide.xml", "BuildSelection.xml")
-#: El único que Sky-Claw escribe antes del spawn.
+#: El que Sky-Claw escribe antes de TODO spawn.
 ARCHIVO_SEMBRADO: Final[str] = "Config.xml"
+#: Todos los que Sky-Claw puede escribir antes del spawn (PR 4c-1a, brief 4c D-N5): ``BuildSelection.xml``
+#: solo cuando el plan declaró ganadores. Congelado por igualdad literal en
+#: ``tests/test_bodyslide_journal_build_selection.py``.
+ARCHIVOS_SEMBRABLES: Final[tuple[str, ...]] = (ARCHIVO_SEMBRADO, "BuildSelection.xml")
 #: Huella de "el archivo no existe": original ausente o borrado por la corrida.
 AUSENTE: Final[str] = "ausente"
 #: Son XML de configuración chicos; uno más grande no es de BodySlide y no se journalea.
@@ -610,6 +614,11 @@ def _leer_original(destino: pathlib.Path) -> bytes | None:
     return blob
 
 
+def leer_config_original(destino: pathlib.Path) -> bytes | None:
+    """Lee una config de BodySlide con las mismas reglas que el snapshot (sin enlaces, con tope)."""
+    return _leer_original(destino)
+
+
 def _retirar_temporales_huerfanos(exe_dir: pathlib.Path) -> None:
     """Retira sólo temporales con el patrón propio que sean archivos regulares (C1 paso 2)."""
     try:
@@ -791,7 +800,12 @@ def _archivos_con_lo_observado(
     """
     archivos = []
     for archivo in documento.archivos:
-        if conservar_sembrado and archivo.nombre == ARCHIVO_SEMBRADO:
+        # Review Codex #1147: todo archivo que Sky-Claw sembró conserva el hash de la siembra, no solo
+        # ``Config.xml``. ``BuildSelection.xml`` sembrado se reconoce por tener esperado antes de TERMINAL
+        # (solo la siembra lo registra); sin siembra sigue siendo estado propio de BodySlide.
+        if conservar_sembrado and (
+            archivo.nombre == ARCHIVO_SEMBRADO or (archivo.nombre in ARCHIVOS_SEMBRABLES and archivo.esperados_sha256)
+        ):
             archivos.append(archivo)
             continue
         # Review CodeRabbit #1021: el proceso YA terminó; un archivo que no se puede
@@ -923,12 +937,18 @@ class TransaccionDeConfig:
         documento: DocumentoDeJournal,
         exe_dir: pathlib.Path,
         bytes_sembrados: bytes,
+        build_selection: bytes | None = None,
     ) -> None:
         self._almacen = almacen
         self._ruta = ruta
         self._documento = documento
         self._exe_dir = exe_dir
-        self._bytes_sembrados = bytes_sembrados
+        self._siembras: dict[str, bytes] = {ARCHIVO_SEMBRADO: bytes_sembrados}
+        if build_selection is not None:
+            self._siembras[ARCHIVOS_SEMBRABLES[1]] = build_selection
+        #: ``True`` desde justo antes de la primera escritura sobre una config. ``PREPARADO`` solo no
+        #: prueba que no se escribió: ``sembrar`` publica los archivos antes de registrar SEMBRADO.
+        self._escritura_iniciada = False
 
     @property
     def ruta(self) -> pathlib.Path:
@@ -969,19 +989,27 @@ class TransaccionDeConfig:
             raise JournalError(f"el journal '{self._ruta.name}' fue reemplazado por otra generación")
 
     def sembrar(self) -> None:
-        """Escribe la siembra registrada en PREPARADO y deja SEMBRADO durable."""
+        """Escribe las siembras registradas en PREPARADO y deja SEMBRADO durable.
+
+        Se verifican TODOS los originales antes de escribir el primero: un archivo ajeno no deja
+        una siembra a medias. Un crash entre dos escrituras lo cubre la recuperación: cada archivo
+        sembrado tiene su hash como esperado desde PREPARADO.
+        """
         self._exigir(_E.SEMBRADO)
         self._verificar_journal()
-        destino = self._exe_dir / ARCHIVO_SEMBRADO
-        archivo = self._archivo(ARCHIVO_SEMBRADO)
-        if _huella_actual(destino) != archivo.huella_original:
-            raise ModificacionConcurrenteError(f"'{destino}' cambió desde que se registró el original")
-        temporal = _crear_temporal(destino, self._bytes_sembrados)
-        self._tras_escribir_temporal()
-        _publicar_temporal(temporal, destino)
-        self._tras_reemplazar()
-        if _huella_actual(destino) != _sha256(self._bytes_sembrados):
-            raise ModificacionConcurrenteError(f"'{destino}' no quedó con la siembra registrada")
+        for nombre in self._siembras:
+            destino = self._exe_dir / nombre
+            if _huella_actual(destino) != self._archivo(nombre).huella_original:
+                raise ModificacionConcurrenteError(f"'{destino}' cambió desde que se registró el original")
+        for nombre, contenido in self._siembras.items():
+            destino = self._exe_dir / nombre
+            self._escritura_iniciada = True
+            temporal = _crear_temporal(destino, contenido)
+            self._tras_escribir_temporal()
+            _publicar_temporal(temporal, destino)
+            self._tras_reemplazar()
+            if _huella_actual(destino) != _sha256(contenido):
+                raise ModificacionConcurrenteError(f"'{destino}' no quedó con la siembra registrada")
         self._documento = _transicionar(self._almacen, self._ruta, self._documento, _E.SEMBRADO)
 
     def marcar_lanzado(self) -> None:
@@ -1004,6 +1032,12 @@ class TransaccionDeConfig:
         if self.estado not in _RESTAURABLES_EN_VIVO:
             raise TransicionNoAutorizadaError(f"no se restaura en vivo desde {self.estado.value}")
         self._verificar_journal()
+        if self.estado is _E.PREPARADO and not self._escritura_iniciada:
+            # Nada nuestro que deshacer: lo que haya cambiado es de terceros y queda como está. Sin
+            # este cierre el journal seguía PREPARADO y bloqueaba la próxima corrida (review #1161).
+            self._documento = _transicionar(self._almacen, self._ruta, self._documento, _E.RESTAURADO)
+            _cerrar(self._ruta, self._exe_dir)
+            return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, self._ruta)
         informe, self._documento = _restaurar(self._almacen, self._ruta, self._documento, self._exe_dir)
         return informe
 
@@ -1020,6 +1054,7 @@ def iniciar_transaccion(
     identidad: IdentidadDeEjecucion,
     exe_dir: pathlib.Path,
     bytes_sembrados: bytes,
+    build_selection: bytes | None = None,
     duenio: IdentidadDeProceso | None = None,
 ) -> TransaccionDeConfig:
     """Snapshotea los originales y deja PREPARADO durable ANTES de cualquier mutación.
@@ -1032,20 +1067,25 @@ def iniciar_transaccion(
     absoluto, volumen, indice = _identidad_fisica(exe_dir)
     if identidad.instancia != identidad_de_instancia(exe_dir):
         raise PrecondicionDelJournalError("la identidad de instancia no corresponde a la carpeta de BodySlide")
-    if len(bytes_sembrados) > MAX_BYTES_POR_ARCHIVO:
+    siembras = {ARCHIVO_SEMBRADO: bytes_sembrados}
+    if build_selection is not None:
+        siembras[ARCHIVOS_SEMBRABLES[1]] = build_selection
+    if any(len(contenido) > MAX_BYTES_POR_ARCHIVO for contenido in siembras.values()):
         raise PrecondicionDelJournalError("la siembra excede el tamaño de una config de BodySlide")
-    huella_sembrada = _sha256(bytes_sembrados)
     archivos = []
     for nombre in ARCHIVOS_JOURNALEADOS:
         original = _leer_original(exe_dir / nombre)
         huella_original = AUSENTE if original is None else _sha256(original)
-        sembrado = nombre == ARCHIVO_SEMBRADO and huella_sembrada != huella_original
+        huella_sembrada = _sha256(siembras[nombre]) if nombre in siembras else None
+        # Toda siembra registra su huella, también si coincide con el original: sin ella, el camino del
+        # operador adoptaba una edición hecha durante la espera y la recuperación la pisaba (review #1151).
+        sembrado = huella_sembrada is not None
         archivos.append(
             ArchivoDelJournal(
                 nombre=nombre,
                 original=original,
                 original_sha256=None if original is None else huella_original,
-                esperados_sha256=(huella_sembrada,) if sembrado else (),
+                esperados_sha256=(huella_sembrada,) if sembrado and huella_sembrada else (),
             )
         )
     propietario = duenio if duenio is not None else IdentidadDeProceso.actual()
@@ -1071,7 +1111,12 @@ def iniciar_transaccion(
         raise JournalOcupadoError(f"ya hay un journal pendiente para esta instancia: '{ruta}'") from exc
     _verificar_durable(almacen, ruta, documento)
     return TransaccionDeConfig(
-        almacen=almacen, ruta=ruta, documento=documento, exe_dir=exe_dir, bytes_sembrados=bytes_sembrados
+        almacen=almacen,
+        ruta=ruta,
+        documento=documento,
+        exe_dir=exe_dir,
+        bytes_sembrados=bytes_sembrados,
+        build_selection=build_selection,
     )
 
 

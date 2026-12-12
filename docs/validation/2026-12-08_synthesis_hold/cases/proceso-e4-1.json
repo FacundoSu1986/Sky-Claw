@@ -1,0 +1,19 @@
+{
+  "caso": "e4",
+  "etiqueta": "1",
+  "inicio": "2026-12-08T18:41:04.020-03:00",
+  "cache_borrada": {
+    "antes": {
+      "existe": true,
+      "archivos": 6211,
+      "bytes": 906026930
+    },
+    "despues": {
+      "existe": true,
+      "archivos": 0,
+      "bytes": 0
+    }
+  },
+  "corrida": "e4-1",
+  "fin": "2026-12-08T18:42:02.618-03:00"
+}

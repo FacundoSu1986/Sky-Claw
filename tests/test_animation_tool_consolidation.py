@@ -188,6 +188,8 @@ TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     "run_xedit_script",
     # PR 4a (BodySlide D-I): guardar el preset que el operador eligió para un grupo, con su aprobación.
     "save_bodyslide_preset",
+    # PR 4c-2 (BodySlide D-N7): guardar el outfit ganador de una clave en conflicto, con su aprobación.
+    "save_bodyslide_winner",
     "search_mod",
     "search_nexus",
     "setup_tools",

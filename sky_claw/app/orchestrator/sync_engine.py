@@ -60,7 +60,7 @@ from sky_claw.config import SystemPaths
 _tracer = _get_tracer("sky_claw.sync_engine")
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine
 
     from sky_claw.app.db.async_registry import AsyncModRegistry
     from sky_claw.app.db.journal import OperationType
@@ -973,11 +973,37 @@ class SyncEngine:
         )
         return result
 
-    def enqueue_download(self, coro: Coroutine[Any, Any, Any], context: str = "unknown") -> asyncio.Task[Any]:
+    def enqueue_download(
+        self,
+        coro: Coroutine[Any, Any, Any],
+        context: str = "unknown",
+        al_completar: Callable[[Any], tuple[str, str] | None] | None = None,
+    ) -> asyncio.Task[Any]:
+        """Corre *coro* en segundo plano. Un fallo queda en ``task_log`` como ``failed``.
+
+        Con *al_completar*, el resultado de *coro* se traduce a ``(status, detalle)`` y también queda en ``task_log``:
+        así Descargas muestra dónde quedó el archivo y si se validó (rig MVP 2026-12-07, P9).
+        """
+
         async def _download_wrapper() -> None:
             async with self._download_semaphore:
                 try:
-                    await coro
+                    resultado = await coro
+                    fila: tuple[str, str] | None = None
+                    if al_completar is not None:
+                        try:
+                            fila = al_completar(resultado)
+                        except Exception as cb_exc:
+                            # Review #1136: la descarga ya terminó bien; un fallo al describirla no la vuelve fallida.
+                            logger.error("No se pudo describir la descarga completada (%s): %s", context, cb_exc)
+                            fila = ("success", f"{context}: descargada (sin detalle: {cb_exc})")
+                    if fila is not None:
+                        estado, detalle = fila
+                        try:
+                            await self._registry.log_tasks_batch([(None, "download_mod", estado, detalle)])
+                        except Exception as log_exc:
+                            # El archivo ya está entregado: un fallo del registro no lo convierte en fallo de descarga.
+                            logger.error("No se pudo registrar la descarga completada (%s): %s", detalle, log_exc)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:

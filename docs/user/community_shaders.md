@@ -168,12 +168,19 @@ escribir. En todos los casos los mods ya están en disco y, si la activación fa
 
 - Se verifica el hash cuando el origen lo publica; un desajuste aborta y borra el archivo
   descargado.
-- En la descarga por streaming (GitHub y Nexus con cuenta premium), si el origen no
-  publica digest la descarga se acepta y el hash completo se registra en el log. Es
-  confianza en el primer uso, no verificación.
-- En el **fallback manual de Nexus**, si Nexus no publica ningún hash utilizable el
-  archivo se acepta **sin validar y sin registrar hash**: sólo queda un aviso en el log
-  de que no se pudo validar. Ese camino no ofrece ninguna evidencia de integridad.
+- En la descarga por streaming de GitHub, si el origen no publica digest la descarga se
+  acepta y el hash completo se registra en el log. Es confianza en el primer uso, no
+  verificación.
+- En Nexus (premium y fallback manual), la metadata del archivo no trae MD5. Sin un hash
+  publicado ni fijado, Sky-Claw calcula el MD5 y pregunta a `md5_search` de Nexus, que
+  funciona con cuenta gratuita:
+  - si Nexus lo reconoce como el mismo archivo del mismo mod, queda **validado**;
+  - si no lo reconoce, o lo reconoce como otro archivo, se **borra** y no se reintenta;
+  - si Nexus no responde, el archivo se acepta **sin validar** y la pantalla Descargas lo
+    muestra como `SIN VALIDAR`.
+- En el fallback manual se acepta el nombre exacto o la copia numerada que deja el
+  navegador (`Mod (1).zip`, `Mod(1).zip`), que toma el nombre canónico. Si hay más de una
+  copia posible no se elige ninguna: hay que dejar una sola.
 - Hay un techo de bytes durante el streaming. Excederlo aborta y **no** se reintenta: un
   techo superado no se arregla repitiendo.
 - Si el directorio del mod no existía, Sky-Claw extrae y verifica en un staging propio y
@@ -200,8 +207,8 @@ evidencia antes de repetir cualquier operación.
 - **Sin validación en un rig real.** Lo documentado proviene de código y tests con la red
   simulada; ninguna prueba descarga de Nexus o GitHub reales.
 - **Descarga desde Nexus sin cuenta premium:** la API sólo genera enlaces directos para
-  cuentas premium, así que esa vía cae al fallback manual, donde un file sin hash
-  utilizable se acepta sin validar. El recorrido completo no se comprobó de extremo a
+  cuentas premium, así que esa vía cae al fallback manual. Si `md5_search` no responde,
+  el archivo se acepta sin validar. El recorrido completo no se comprobó de extremo a
   extremo.
 - **Sin hashes fijados.** La verificación depende de lo que publique cada origen.
 - El preloader de Engine Fixes se identifica por un nombre de archivo conocido. Si el

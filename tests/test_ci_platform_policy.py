@@ -11,6 +11,7 @@ import ast
 import json
 import re
 import shlex
+import tomllib
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,6 +19,7 @@ import yaml
 
 RAIZ = Path(__file__).resolve().parents[1]
 WORKFLOW_CI = RAIZ / ".github" / "workflows" / "ci.yml"
+PYPROJECT = RAIZ / "pyproject.toml"
 
 OBJETIVOS_POSIX = [
     "tests/test_path_validator.py",
@@ -134,7 +136,6 @@ def test_la_suite_completa_solo_certifica_windows() -> None:
     assert veredicto["needs"] == ["test-shard"]
     assert jobs["test-summary"]["name"] == "🧪 Tests (Pytest)"
     assert jobs["test-summary"]["needs"] == ["test"]
-    assert "test-summary" in jobs["build"]["needs"]
 
 
 def test_el_espejo_de_versiones_coincide_con_el_texto_de_la_expresion() -> None:
@@ -196,12 +197,57 @@ def test_lint_corre_una_vez_en_ubuntu_y_mypy_sigue_en_windows() -> None:
     assert "strategy" not in jobs["lint"]
     assert jobs["lint-summary"]["needs"] == ["lint"]
     assert jobs["typecheck"]["runs-on"] == "windows-latest"
-    assert jobs["typecheck"]["strategy"]["matrix"] == {"python-version": ["3.11", "3.12"]}
+    # Hermano de la suite: la MISMA expresión de versiones (en PR solo 3.11, fuera de un PR las dos). Si divergieran,
+    # mypy de 3.12 volvería a ocupar un runner Windows en cada PR, o dejaría de chequearse en main.
+    assert jobs["typecheck"]["strategy"]["matrix"] == {"python-version": EXPRESION_DE_VERSIONES}
 
 
 def test_el_veredicto_por_version_conserva_el_nombre_que_la_proteccion_de_rama_pudo_exigir() -> None:
     """El check por versión sigue llamándose igual: partir la suite no puede dejar un check requerido «esperando»."""
     assert _jobs()["test"]["name"] == "🧪 Tests / ${{ matrix.os }} / py${{ matrix.python-version }}"
+
+
+def test_el_veredicto_corre_en_ubuntu_pero_certifica_windows() -> None:
+    """El veredicto no ejecuta tests: verifica manifiestos y combina cobertura, y eso no depende de la plataforma. Corre en
+    Ubuntu, pero ``matrix.os`` sigue nombrando la plataforma que certifica (la de los shards): así ni el nombre del check
+    ni el del artefacto de cobertura cambian. Un ``runs-on: ${{ matrix.os }}`` lo devolvería a Windows."""
+    jobs = _jobs()
+
+    assert jobs["test"]["runs-on"] == "ubuntu-latest"
+    assert (
+        jobs["test"]["strategy"]["matrix"]["os"] == jobs["test-shard"]["strategy"]["matrix"]["os"] == ["windows-latest"]
+    )
+
+
+def _paquetes_medidos_por_los_shards() -> list[str]:
+    """Los ``--cov=X`` REALES del paso de los shards, en orden (no una lista escrita a mano)."""
+    paso = _paso_por_nombre(_jobs()["test-shard"], "Run test shard")
+    tokens = [t for linea in _lineas_de_run(paso) for t in shlex.split(linea)]
+    return [t.removeprefix("--cov=") for t in tokens if t.startswith("--cov=")]
+
+
+def test_la_cobertura_de_windows_se_traduce_para_combinarla_en_ubuntu() -> None:
+    """Los shards guardan rutas absolutas de Windows; el veredicto combina en Ubuntu. Sin un alias de ``[tool.coverage.paths]``
+    para CADA paquete medido, ``coverage report`` buscaría archivos de un paquete en rutas que no existen en Linux.
+
+    El orden importa: el primer alias que coincide gana y ``sky_claw/local/xedit/scripts/`` también termina en
+    ``scripts/``. ``sky_claw`` va antes que ``scripts``.
+    """
+    medidos = _paquetes_medidos_por_los_shards()
+    alias = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["coverage"]["paths"]
+
+    assert medidos == ["sky_claw", "scripts"]
+    assert list(alias) == medidos
+    assert alias == {paquete: [f"{paquete}/", f"*/{paquete}/"] for paquete in medidos}
+
+
+def test_el_build_no_espera_a_los_gates_y_su_rojo_sigue_avisando() -> None:
+    """El build no publica nada (la subida del .exe está suspendida) ni es un check obligatorio de main: esperar a los gates
+    solo le sumaba su duración al final de cada corrida. Corre en paralelo, y fuera de un PR la alerta sigue colgando de él."""
+    jobs = _jobs()
+
+    assert "needs" not in jobs["build"]
+    assert "build" in jobs[ALERTA]["needs"]
 
 
 #: Piso del ``timeout-minutes`` del job ``test-shard`` (el que ahora corre la suite). Se mantiene en el valor que la suite
@@ -363,6 +409,19 @@ def test_la_cantidad_de_shards_es_la_misma_en_la_matriz_la_variable_y_el_verific
     assert en_matriz == list(range(1, len(en_matriz) + 1))
     assert re.search(rf"--total {len(en_matriz)}(?:\s|$)", verificador), verificador
     assert len(en_matriz) == TOTAL_DE_SHARDS
+
+
+def test_los_lockfiles_se_instalan_y_auditan_en_todo_pr() -> None:
+    """Enumera TODOS los pasos del job ``security``: ninguno lleva condición, así que la instalación con hashes y el
+    ``pip-audit`` de cada lockfile corren en todo PR. Saltearlos en un PR que no toca dependencias dejaba en verde un
+    CVE publicado después sobre un lockfile intacto, y solo lo veía main; el ahorro (~1,5 min de runner, nada de espera,
+    porque los shards tardan más) no lo justificaba. Los lockfiles auditados son exactamente los ``requirements*.lock``."""
+    pasos = _jobs()["security"]["steps"]
+    lockfiles_del_repo = {ruta.name for ruta in RAIZ.glob("requirements*.lock")}
+    nombrados = set(re.findall(r"requirements[^\s/]*\.lock", "\n".join(str(p.get("run", "")) for p in pasos)))
+
+    assert [str(p.get("name", p.get("uses"))) for p in pasos if "if" in p] == []
+    assert nombrados == lockfiles_del_repo
 
 
 def test_toda_accion_de_ci_esta_fijada_por_sha_completo() -> None:

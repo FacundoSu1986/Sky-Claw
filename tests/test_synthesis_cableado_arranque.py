@@ -160,8 +160,15 @@ def test_un_selector_invalido_nunca_se_convierte_en_standalone(tmp_path: pathlib
     assert dominio_de_visibilidad_del_backend(cableado.backend) == "virtual_usvfs"
 
 
+@pytest.fixture
+def barrera_reimpuesta(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reimpone el HOLD (``False``) sólo en este test, por string: el censo AST de la barrera no lo cuenta."""
+    monkeypatch.setattr("sky_claw.local.mo2.brokered_synthesis._CONTENCION_SYNTHESIS_VERIFICADA", False)
+
+
+@pytest.mark.usefixtures("barrera_reimpuesta")
 async def test_brokered_cableado_sigue_bloqueado_por_el_hold(tmp_path: pathlib.Path) -> None:
-    """Con el cableado completo, el servicio real falla cerrado antes del journal (HOLD intacto)."""
+    """Con el cableado completo y el HOLD reimpuesto, el servicio real falla cerrado antes del journal."""
     from sky_claw.local.tools.synthesis_service import SynthesisPipelineService
 
     cableado = _resolver(tmp_path)

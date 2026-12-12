@@ -1,0 +1,2233 @@
+[
+  {
+    "run_id": "cierre-3",
+    "caso": "cierre",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [23628]",
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A01",
+    "caso": "e1",
+    "motivos": [
+      "(iii) miembros del Job sin identidad en la traza: [{'ts': 1796765368.571, 'pid': 18916}, {'ts': 1796765368.672, 'pid': 18916}, {'ts': 1796765368.773, 'pid': 18916}, {'ts': 1796765368.874, 'pid': 18916}, {'ts': 1796765368.975, 'pid': 18916}]",
+      "(iv) descendientes fuera del Job: [{'pid': 18916, 'ppid': 31828, 'imagen': 'SkyClawApp_hold_44aeb434.exe', 'start': 1796765369.6069667, 'stop': 1796765401.8324988, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796765400.206'}, {'pid': 27560, 'ppid': 18916, 'imagen': 'Synthesis.Bethesda.CLI.exe', 'start': 1796765371.6213326, 'stop': 1796765401.8324983, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796765400.105'}, {'pid': 33448, 'ppid': 27560, 'imagen': 'SkyClawSynthesisShim.exe', 'start': 1796765397.8109055, 'stop': 1796765400.826147, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796765399.591'}, {'pid': 6732, 'ppid': 33448, 'imagen': 'dotnet.exe', 'start': 1796765397.810906, 'stop': 1796765400.8261468, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796765399.591'}, {'pid': 33648, 'ppid': 33448, 'imagen': 'conhost.exe', 'start': 1796765397.8109057, 'stop': 1796765400.826147, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796765399.591'}]"
+    ],
+    "inconcluso": [
+      "el host no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "arbol": [
+      {
+        "pid": 31828,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765367.6754994,
+        "stop": 1796765401.832499,
+        "exit": 0
+      },
+      {
+        "pid": 18916,
+        "ppid": 31828,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765369.6069667,
+        "stop": 1796765401.8324988,
+        "exit": 0
+      },
+      {
+        "pid": 27560,
+        "ppid": 18916,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765371.6213326,
+        "stop": 1796765401.8324983,
+        "exit": 0
+      },
+      {
+        "pid": 33448,
+        "ppid": 27560,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765397.8109055,
+        "stop": 1796765400.826147,
+        "exit": 0
+      },
+      {
+        "pid": 6732,
+        "ppid": 33448,
+        "imagen": "dotnet.exe",
+        "start": 1796765397.810906,
+        "stop": 1796765400.8261468,
+        "exit": 0
+      },
+      {
+        "pid": 33648,
+        "ppid": 33448,
+        "imagen": "conhost.exe",
+        "start": 1796765397.8109057,
+        "stop": 1796765400.826147,
+        "exit": 0
+      },
+      {
+        "pid": 29524,
+        "ppid": 27560,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765395.798283,
+        "stop": 1796765397.8109052,
+        "exit": 0
+      },
+      {
+        "pid": 15436,
+        "ppid": 29524,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796765396.8108926,
+        "stop": 1796765397.8109052,
+        "exit": 0
+      },
+      {
+        "pid": 10700,
+        "ppid": 29524,
+        "imagen": "conhost.exe",
+        "start": 1796765395.7982833,
+        "stop": 1796765397.8109055,
+        "exit": 0
+      },
+      {
+        "pid": 2780,
+        "ppid": 27560,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796765388.7489111,
+        "stop": 1796765395.798283,
+        "exit": 0
+      },
+      {
+        "pid": 19032,
+        "ppid": 2780,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796765389.753358,
+        "stop": 1796765395.7982829,
+        "exit": 0
+      },
+      {
+        "pid": 5876,
+        "ppid": 2780,
+        "imagen": "conhost.exe",
+        "start": 1796765388.7489116,
+        "stop": 1796765395.798283,
+        "exit": 0
+      },
+      {
+        "pid": 6028,
+        "ppid": 27560,
+        "imagen": "dotnet.exe",
+        "start": 1796765375.638683,
+        "stop": 1796765378.669122,
+        "exit": 0
+      },
+      {
+        "pid": 31172,
+        "ppid": 6028,
+        "imagen": "conhost.exe",
+        "start": 1796765375.638683,
+        "stop": 1796765378.6691222,
+        "exit": 0
+      },
+      {
+        "pid": 6540,
+        "ppid": 27560,
+        "imagen": "conhost.exe",
+        "start": 1796765371.621333,
+        "stop": 1796765401.8324983,
+        "exit": 0
+      },
+      {
+        "pid": 24600,
+        "ppid": 18916,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765370.620972,
+        "stop": 1796765371.6213326,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 314,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796765400.511
+      },
+      "iii_identidad": false,
+      "iii_sin_identidad": [
+        {
+          "ts": 1796765368.571,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765368.672,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765368.773,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765368.874,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765368.975,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765369.076,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765369.076,
+          "pid": 24600
+        },
+        {
+          "ts": 1796765369.177,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765369.177,
+          "pid": 24600
+        },
+        {
+          "ts": 1796765369.278,
+          "pid": 18916
+        },
+        {
+          "ts": 1796765369.278,
+          "pid": 24600
+        },
+        {
+          "ts": 1796765369.379,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765369.479,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765369.581,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765369.683,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765369.783,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765369.884,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765369.884,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765369.985,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765369.985,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.086,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.086,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.187,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.187,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.289,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.289,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.39,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.39,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.491,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.491,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.592,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.592,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.694,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.694,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.794,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.794,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.894,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.894,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765370.995,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765370.995,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765371.096,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765371.096,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765371.197,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765371.197,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765371.298,
+          "pid": 6540
+        },
+        {
+          "ts": 1796765371.298,
+          "pid": 27560
+        },
+        {
+          "ts": 1796765375.035,
+          "pid": 6028
+        },
+        {
+          "ts": 1796765375.035,
+          "pid": 31172
+        },
+        {
+          "ts": 1796765375.136,
+          "pid": 6028
+        },
+        {
+          "ts": 1796765375.136,
+          "pid": 31172
+        },
+        {
+          "ts": 1796765375.237,
+          "pid": 6028
+        },
+        {
+          "ts": 1796765375.237,
+          "pid": 31172
+        },
+        {
+          "ts": 1796765375.338,
+          "pid": 6028
+        },
+        {
+          "ts": 1796765375.338,
+          "pid": 31172
+        },
+        {
+          "ts": 1796765387.457,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765387.559,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765387.664,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765387.765,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765387.866,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765387.866,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765387.969,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765387.969,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765388.071,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765388.071,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765388.071,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.172,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765388.172,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765388.172,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.273,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765388.273,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765388.273,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.377,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765388.377,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765388.377,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.479,
+          "pid": 2780
+        },
+        {
+          "ts": 1796765388.479,
+          "pid": 5876
+        },
+        {
+          "ts": 1796765388.479,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.579,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.681,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.784,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.889,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765388.993,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765389.097,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765389.201,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765389.301,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765389.405,
+          "pid": 19032
+        },
+        {
+          "ts": 1796765394.698,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765394.698,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765394.8,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765394.8,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765394.902,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765394.902,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765394.902,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.003,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765395.003,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.003,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.104,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765395.104,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.104,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.205,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765395.205,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.205,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.309,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765395.309,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.309,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.413,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765395.413,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.413,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.514,
+          "pid": 10700
+        },
+        {
+          "ts": 1796765395.514,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.514,
+          "pid": 29524
+        },
+        {
+          "ts": 1796765395.619,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.72,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.822,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765395.922,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765396.026,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765396.129,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765396.233,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765396.333,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765396.434,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765396.539,
+          "pid": 15436
+        },
+        {
+          "ts": 1796765397.046,
+          "pid": 33448
+        },
+        {
+          "ts": 1796765397.046,
+          "pid": 33648
+        },
+        {
+          "ts": 1796765397.146,
+          "pid": 33448
+        },
+        {
+          "ts": 1796765397.146,
+          "pid": 33648
+        },
+        {
+          "ts": 1796765397.249,
+          "pid": 6732
+        },
+        {
+          "ts": 1796765397.249,
+          "pid": 33448
+        },
+        {
+          "ts": 1796765397.249,
+          "pid": 33648
+        },
+        {
+          "ts": 1796765397.349,
+          "pid": 6732
+        },
+        {
+          "ts": 1796765397.349,
+          "pid": 33448
+        },
+        {
+          "ts": 1796765397.349,
+          "pid": 33648
+        },
+        {
+          "ts": 1796765397.452,
+          "pid": 6732
+        },
+        {
+          "ts": 1796765397.452,
+          "pid": 33448
+        },
+        {
+          "ts": 1796765397.452,
+          "pid": 33648
+        },
+        {
+          "ts": 1796765397.556,
+          "pid": 6732
+        },
+        {
+          "ts": 1796765397.556,
+          "pid": 33448
+        },
+        {
+          "ts": 1796765397.556,
+          "pid": 33648
+        }
+      ],
+      "iv_fuera": [
+        {
+          "pid": 18916,
+          "ppid": 31828,
+          "imagen": "SkyClawApp_hold_44aeb434.exe",
+          "start": 1796765369.6069667,
+          "stop": 1796765401.8324988,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765400.206"
+        },
+        {
+          "pid": 27560,
+          "ppid": 18916,
+          "imagen": "Synthesis.Bethesda.CLI.exe",
+          "start": 1796765371.6213326,
+          "stop": 1796765401.8324983,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765400.105"
+        },
+        {
+          "pid": 33448,
+          "ppid": 27560,
+          "imagen": "SkyClawSynthesisShim.exe",
+          "start": 1796765397.8109055,
+          "stop": 1796765400.826147,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765399.591"
+        },
+        {
+          "pid": 6732,
+          "ppid": 33448,
+          "imagen": "dotnet.exe",
+          "start": 1796765397.810906,
+          "stop": 1796765400.8261468,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765399.591"
+        },
+        {
+          "pid": 33648,
+          "ppid": 33448,
+          "imagen": "conhost.exe",
+          "start": 1796765397.8109057,
+          "stop": 1796765400.826147,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765399.591"
+        },
+        {
+          "pid": 29524,
+          "ppid": 27560,
+          "imagen": "SkyClawSynthesisShim.exe",
+          "start": 1796765395.798283,
+          "stop": 1796765397.8109052,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765397.046"
+        },
+        {
+          "pid": 15436,
+          "ppid": 29524,
+          "imagen": "WaterDoesDamagePatcher.exe",
+          "start": 1796765396.8108926,
+          "stop": 1796765397.8109052,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765397.146"
+        },
+        {
+          "pid": 10700,
+          "ppid": 29524,
+          "imagen": "conhost.exe",
+          "start": 1796765395.7982833,
+          "stop": 1796765397.8109055,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765397.046"
+        },
+        {
+          "pid": 2780,
+          "ppid": 27560,
+          "imagen": "SkyClawSynthesisShim.exe",
+          "start": 1796765388.7489111,
+          "stop": 1796765395.798283,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765394.698"
+        },
+        {
+          "pid": 19032,
+          "ppid": 2780,
+          "imagen": "TofuPatcher.exe",
+          "start": 1796765389.753358,
+          "stop": 1796765395.7982829,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765394.698"
+        },
+        {
+          "pid": 5876,
+          "ppid": 2780,
+          "imagen": "conhost.exe",
+          "start": 1796765388.7489116,
+          "stop": 1796765395.798283,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765394.698"
+        },
+        {
+          "pid": 6028,
+          "ppid": 27560,
+          "imagen": "dotnet.exe",
+          "start": 1796765375.638683,
+          "stop": 1796765378.669122,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765376.791"
+        },
+        {
+          "pid": 31172,
+          "ppid": 6028,
+          "imagen": "conhost.exe",
+          "start": 1796765375.638683,
+          "stop": 1796765378.6691222,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765376.791"
+        },
+        {
+          "pid": 6540,
+          "ppid": 27560,
+          "imagen": "conhost.exe",
+          "start": 1796765371.621333,
+          "stop": 1796765401.8324983,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765400.105"
+        },
+        {
+          "pid": 24600,
+          "ppid": 18916,
+          "imagen": "SkyClawApp_hold_44aeb434.exe",
+          "start": 1796765370.620972,
+          "stop": 1796765371.6213326,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796765370.894"
+        }
+      ],
+      "iv_ok": false
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A02",
+    "caso": "e1",
+    "motivos": [],
+    "inconcluso": [
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A03",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A04",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "canario incompleto en la traza: [29608, 30076, 28376, 31000]",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A05",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A06",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "canario incompleto en la traza: [9412, 27376, 13504, 20076]",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A07",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "canario incompleto en la traza: [18328, 28092, 19532, 32940, 34372, 23164, 34448]",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A08",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "canario incompleto en la traza: [3940, 22368, 2764, 23236, 34348, 14268, 23068, 19508, 18380, 1280]",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A09",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "canario incompleto en la traza: [22908, 22400, 19800, 9692, 23364, 24960, 32716]",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e1-A10",
+    "caso": "e1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [
+      "falta el JSON del observador",
+      "el host no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e2-cli",
+    "caso": "e2",
+    "motivos": [
+      "(iii) miembros del Job sin identidad en la traza: [{'ts': 1796765873.77, 'pid': 21256}, {'ts': 1796765873.87, 'pid': 21256}, {'ts': 1796765873.972, 'pid': 21256}, {'ts': 1796765874.073, 'pid': 21256}, {'ts': 1796765874.174, 'pid': 21256}]"
+    ],
+    "inconcluso": [
+      "el host no aparece en la traza",
+      "(ii) sin muestra evaluable"
+    ],
+    "estado": "cancelado",
+    "t_c": 1796765874.9775,
+    "arbol": [
+      {
+        "pid": 5216,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765873.0752783,
+        "stop": 1796765876.0845132,
+        "exit": 1
+      },
+      {
+        "pid": 21256,
+        "ppid": 5216,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765875.07457,
+        "stop": 1796765876.084513,
+        "exit": 2
+      },
+      {
+        "pid": 30816,
+        "ppid": 21256,
+        "imagen": "taskkill.exe",
+        "start": 1796765875.0745704,
+        "stop": 1796765876.0845127,
+        "exit": 0
+      },
+      {
+        "pid": 24624,
+        "ppid": 30816,
+        "imagen": "conhost.exe",
+        "start": 1796765875.0745704,
+        "stop": 1796765876.0845127,
+        "exit": 0
+      },
+      {
+        "pid": 24272,
+        "ppid": 21256,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796765875.0745702,
+        "stop": 1796765876.0845127,
+        "exit": 1
+      },
+      {
+        "pid": 33224,
+        "ppid": 24272,
+        "imagen": "dotnet.exe",
+        "start": 1796765875.0745707,
+        "stop": 1796765876.0845125,
+        "exit": 1
+      },
+      {
+        "pid": 33136,
+        "ppid": 33224,
+        "imagen": "conhost.exe",
+        "start": 1796765875.0745707,
+        "stop": 1796765876.0845122,
+        "exit": 1
+      },
+      {
+        "pid": 12496,
+        "ppid": 24272,
+        "imagen": "conhost.exe",
+        "start": 1796765875.0745704,
+        "stop": 1796765876.0845122,
+        "exit": 1
+      },
+      {
+        "pid": 23328,
+        "ppid": 21256,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796765875.07457,
+        "stop": 1796765875.07457,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 17,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": null,
+      "ii_detalle": "sin muestra evaluable posterior al último arranque del árbol",
+      "iii_identidad": false,
+      "iii_sin_identidad": [
+        {
+          "ts": 1796765873.77,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765873.87,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765873.972,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.073,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.174,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.275,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.376,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.376,
+          "pid": 23328
+        },
+        {
+          "ts": 1796765874.477,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.477,
+          "pid": 23328
+        },
+        {
+          "ts": 1796765874.578,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.578,
+          "pid": 23328
+        },
+        {
+          "ts": 1796765874.678,
+          "pid": 12496
+        },
+        {
+          "ts": 1796765874.678,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.678,
+          "pid": 24272
+        },
+        {
+          "ts": 1796765874.779,
+          "pid": 12496
+        },
+        {
+          "ts": 1796765874.779,
+          "pid": 21256
+        },
+        {
+          "ts": 1796765874.779,
+          "pid": 24272
+        }
+      ],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "patchers_arrancados": [],
+    "fin_natural_del_cli": false,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e2-patcher",
+    "caso": "e2",
+    "motivos": [],
+    "inconcluso": [
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "cancelado",
+    "t_c": 1796765984.5730028,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e2-shim",
+    "caso": "e2",
+    "motivos": [],
+    "inconcluso": [
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "cancelado",
+    "t_c": 1796765928.3928142,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e3-1",
+    "caso": "e3",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [17960, 13712]",
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e4-1",
+    "caso": "e4",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [21904, 28188, 11164, 11644, 13904, 12728]"
+    ],
+    "estado": "cancelado",
+    "t_c": 1796766091.905566,
+    "e4_build_vivo_al_corte": 1,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e4-2",
+    "caso": "e4",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [11716, 25212]",
+      "el host no aparece en la traza",
+      "el corte no encontró un build vivo (no discrimina: se repite)"
+    ],
+    "estado": "cancelado",
+    "t_c": 1796766222.6247702,
+    "e4_build_vivo_al_corte": 0,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e5-1",
+    "caso": "e5",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [17292, 21052, 21100, 6340, 3920]",
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "fallido",
+    "t_c": 1796766334.255,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "e6-1",
+    "caso": "e6",
+    "motivos": [
+      "(iii) miembros del Job sin identidad en la traza: [{'ts': 1796766777.63, 'pid': 9748}, {'ts': 1796766777.731, 'pid': 9748}, {'ts': 1796766777.832, 'pid': 11372}, {'ts': 1796766777.832, 'pid': 29420}, {'ts': 1796766777.933, 'pid': 11372}]",
+      "(iv) descendientes fuera del Job: [{'pid': 4532, 'ppid': 23096, 'imagen': 'SkyClawApp_hold_44aeb434.exe', 'start': 1796766777.4493144, 'stop': 1796766781.5003858, 'exit': 70, 'motivo': 'vivo fuera del Job en 1796766780.86'}, {'pid': 29420, 'ppid': 4532, 'imagen': 'Synthesis.Bethesda.CLI.exe', 'start': 1796766778.4608848, 'stop': 1796766781.500385, 'exit': 1, 'motivo': 'vivo fuera del Job en 1796766780.86'}, {'pid': 10836, 'ppid': 29420, 'imagen': 'SkyClawSynthesisShim.exe', 'start': 1796766780.4864283, 'stop': 1796766781.500385, 'exit': 1, 'motivo': 'vivo fuera del Job en 1796766780.86'}, {'pid': 19596, 'ppid': 29420, 'imagen': 'dotnet.exe', 'start': 1796766778.4608848, 'stop': 1796766779.4718976, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766778.74'}, {'pid': 19848, 'ppid': 19596, 'imagen': 'conhost.exe', 'start': 1796766778.4608848, 'stop': 1796766779.4718976, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766778.74'}]"
+    ],
+    "inconcluso": [
+      "el host no aparece en la traza",
+      "(ii) sin muestra evaluable"
+    ],
+    "estado": null,
+    "t_c": 1796766780.716,
+    "arbol": [
+      {
+        "pid": 23096,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766776.4787798,
+        "stop": 1796766782.5095906,
+        "exit": 70
+      },
+      {
+        "pid": 4532,
+        "ppid": 23096,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766777.4493144,
+        "stop": 1796766781.5003858,
+        "exit": 70
+      },
+      {
+        "pid": 29072,
+        "ppid": 4532,
+        "imagen": "taskkill.exe",
+        "start": 1796766781.500384,
+        "stop": 1796766781.5003853,
+        "exit": 0
+      },
+      {
+        "pid": 21968,
+        "ppid": 29072,
+        "imagen": "conhost.exe",
+        "start": 1796766781.5003843,
+        "stop": 1796766781.5003855,
+        "exit": 0
+      },
+      {
+        "pid": 29420,
+        "ppid": 4532,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766781.500385,
+        "exit": 1
+      },
+      {
+        "pid": 10836,
+        "ppid": 29420,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766780.4864283,
+        "stop": 1796766781.500385,
+        "exit": 1
+      },
+      {
+        "pid": 20316,
+        "ppid": 10836,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766781.5003836,
+        "stop": 1796766781.500385,
+        "exit": 1
+      },
+      {
+        "pid": 25320,
+        "ppid": 10836,
+        "imagen": "conhost.exe",
+        "start": 1796766781.5003836,
+        "stop": 1796766781.5003848,
+        "exit": 1
+      },
+      {
+        "pid": 19596,
+        "ppid": 29420,
+        "imagen": "dotnet.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766779.4718976,
+        "exit": 0
+      },
+      {
+        "pid": 19848,
+        "ppid": 19596,
+        "imagen": "conhost.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766779.4718976,
+        "exit": 0
+      },
+      {
+        "pid": 11372,
+        "ppid": 29420,
+        "imagen": "conhost.exe",
+        "start": 1796766778.4608848,
+        "stop": 1796766781.5003848,
+        "exit": 1
+      },
+      {
+        "pid": 9748,
+        "ppid": 4532,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766778.4608843,
+        "stop": 1796766778.4608846,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 41,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": null,
+      "ii_detalle": "sin muestra evaluable posterior al último arranque del árbol",
+      "iii_identidad": false,
+      "iii_sin_identidad": [
+        {
+          "ts": 1796766777.63,
+          "pid": 9748
+        },
+        {
+          "ts": 1796766777.731,
+          "pid": 9748
+        },
+        {
+          "ts": 1796766777.832,
+          "pid": 11372
+        },
+        {
+          "ts": 1796766777.832,
+          "pid": 29420
+        },
+        {
+          "ts": 1796766777.933,
+          "pid": 11372
+        },
+        {
+          "ts": 1796766777.933,
+          "pid": 29420
+        },
+        {
+          "ts": 1796766778.034,
+          "pid": 11372
+        },
+        {
+          "ts": 1796766778.034,
+          "pid": 29420
+        },
+        {
+          "ts": 1796766778.134,
+          "pid": 11372
+        },
+        {
+          "ts": 1796766778.134,
+          "pid": 29420
+        },
+        {
+          "ts": 1796766780.455,
+          "pid": 25320
+        },
+        {
+          "ts": 1796766780.556,
+          "pid": 25320
+        },
+        {
+          "ts": 1796766780.657,
+          "pid": 20316
+        },
+        {
+          "ts": 1796766780.657,
+          "pid": 25320
+        },
+        {
+          "ts": 1796766780.758,
+          "pid": 20316
+        },
+        {
+          "ts": 1796766780.758,
+          "pid": 21968
+        },
+        {
+          "ts": 1796766780.758,
+          "pid": 25320
+        },
+        {
+          "ts": 1796766780.758,
+          "pid": 29072
+        }
+      ],
+      "iv_fuera": [
+        {
+          "pid": 4532,
+          "ppid": 23096,
+          "imagen": "SkyClawApp_hold_44aeb434.exe",
+          "start": 1796766777.4493144,
+          "stop": 1796766781.5003858,
+          "exit": 70,
+          "motivo": "vivo fuera del Job en 1796766780.86"
+        },
+        {
+          "pid": 29420,
+          "ppid": 4532,
+          "imagen": "Synthesis.Bethesda.CLI.exe",
+          "start": 1796766778.4608848,
+          "stop": 1796766781.500385,
+          "exit": 1,
+          "motivo": "vivo fuera del Job en 1796766780.86"
+        },
+        {
+          "pid": 10836,
+          "ppid": 29420,
+          "imagen": "SkyClawSynthesisShim.exe",
+          "start": 1796766780.4864283,
+          "stop": 1796766781.500385,
+          "exit": 1,
+          "motivo": "vivo fuera del Job en 1796766780.86"
+        },
+        {
+          "pid": 19596,
+          "ppid": 29420,
+          "imagen": "dotnet.exe",
+          "start": 1796766778.4608848,
+          "stop": 1796766779.4718976,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766778.74"
+        },
+        {
+          "pid": 19848,
+          "ppid": 19596,
+          "imagen": "conhost.exe",
+          "start": 1796766778.4608848,
+          "stop": 1796766779.4718976,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766778.74"
+        },
+        {
+          "pid": 11372,
+          "ppid": 29420,
+          "imagen": "conhost.exe",
+          "start": 1796766778.4608848,
+          "stop": 1796766781.5003848,
+          "exit": 1,
+          "motivo": "vivo fuera del Job en 1796766780.86"
+        }
+      ],
+      "iv_ok": false
+    },
+    "patchers_arrancados": [
+      "tofupatcher"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B01",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B02",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [31072, 34368, 34808, 30472, 10064, 29704, 29068, 21012, 11756, 31804]",
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B03",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B04",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "canario incompleto en la traza: [19628]",
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B05",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B06",
+    "caso": "nominal",
+    "motivos": [
+      "(iii) miembros del Job sin identidad en la traza: [{'ts': 1796766632.075, 'pid': 24968}, {'ts': 1796766632.18, 'pid': 24968}, {'ts': 1796766632.282, 'pid': 24968}, {'ts': 1796766632.386, 'pid': 14348}, {'ts': 1796766632.386, 'pid': 24968}]",
+      "(iv) descendientes fuera del Job: [{'pid': 24968, 'ppid': 24736, 'imagen': 'SkyClawApp_hold_44aeb434.exe', 'start': 1796766633.3597775, 'stop': 1796766643.4160883, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766641.455'}, {'pid': 32124, 'ppid': 24968, 'imagen': 'Synthesis.Bethesda.CLI.exe', 'start': 1796766633.359778, 'stop': 1796766642.4084234, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766641.455'}, {'pid': 20232, 'ppid': 32124, 'imagen': 'SkyClawSynthesisShim.exe', 'start': 1796766640.4006615, 'stop': 1796766641.4082644, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766641.04'}, {'pid': 22348, 'ppid': 20232, 'imagen': 'dotnet.exe', 'start': 1796766640.4006615, 'stop': 1796766641.4082644, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766641.04'}, {'pid': 13784, 'ppid': 20232, 'imagen': 'conhost.exe', 'start': 1796766640.4006615, 'stop': 1796766641.4082644, 'exit': 0, 'motivo': 'vivo fuera del Job en 1796766641.04'}]"
+    ],
+    "inconcluso": [
+      "canario incompleto en la traza: [4396, 23440, 20184, 28188, 34676, 11456, 8816, 25056]",
+      "el host no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "arbol": [
+      {
+        "pid": 24736,
+        "ppid": 31396,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766631.3585515,
+        "stop": 1796766643.4160883,
+        "exit": 0
+      },
+      {
+        "pid": 24968,
+        "ppid": 24736,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766633.3597775,
+        "stop": 1796766643.4160883,
+        "exit": 0
+      },
+      {
+        "pid": 32124,
+        "ppid": 24968,
+        "imagen": "Synthesis.Bethesda.CLI.exe",
+        "start": 1796766633.359778,
+        "stop": 1796766642.4084234,
+        "exit": 0
+      },
+      {
+        "pid": 20232,
+        "ppid": 32124,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766640.4006615,
+        "stop": 1796766641.4082644,
+        "exit": 0
+      },
+      {
+        "pid": 22348,
+        "ppid": 20232,
+        "imagen": "dotnet.exe",
+        "start": 1796766640.4006615,
+        "stop": 1796766641.4082644,
+        "exit": 0
+      },
+      {
+        "pid": 13784,
+        "ppid": 20232,
+        "imagen": "conhost.exe",
+        "start": 1796766640.4006615,
+        "stop": 1796766641.4082644,
+        "exit": 0
+      },
+      {
+        "pid": 22268,
+        "ppid": 32124,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766638.3883443,
+        "stop": 1796766640.4006612,
+        "exit": 0
+      },
+      {
+        "pid": 27184,
+        "ppid": 22268,
+        "imagen": "WaterDoesDamagePatcher.exe",
+        "start": 1796766639.396197,
+        "stop": 1796766640.4006612,
+        "exit": 0
+      },
+      {
+        "pid": 20640,
+        "ppid": 22268,
+        "imagen": "conhost.exe",
+        "start": 1796766638.3883443,
+        "stop": 1796766640.4006612,
+        "exit": 0
+      },
+      {
+        "pid": 12952,
+        "ppid": 32124,
+        "imagen": "SkyClawSynthesisShim.exe",
+        "start": 1796766636.375978,
+        "stop": 1796766638.388344,
+        "exit": 0
+      },
+      {
+        "pid": 34288,
+        "ppid": 12952,
+        "imagen": "TofuPatcher.exe",
+        "start": 1796766637.376197,
+        "stop": 1796766638.3883438,
+        "exit": 0
+      },
+      {
+        "pid": 24300,
+        "ppid": 12952,
+        "imagen": "conhost.exe",
+        "start": 1796766636.3759782,
+        "stop": 1796766638.3883443,
+        "exit": 0
+      },
+      {
+        "pid": 30700,
+        "ppid": 32124,
+        "imagen": "dotnet.exe",
+        "start": 1796766633.359778,
+        "stop": 1796766634.3719826,
+        "exit": 0
+      },
+      {
+        "pid": 12404,
+        "ppid": 30700,
+        "imagen": "conhost.exe",
+        "start": 1796766633.3597782,
+        "stop": 1796766634.3719828,
+        "exit": 0
+      },
+      {
+        "pid": 33180,
+        "ppid": 32124,
+        "imagen": "conhost.exe",
+        "start": 1796766633.359778,
+        "stop": 1796766643.4160883,
+        "exit": 0
+      },
+      {
+        "pid": 14348,
+        "ppid": 24968,
+        "imagen": "SkyClawApp_hold_44aeb434.exe",
+        "start": 1796766633.3597775,
+        "stop": 1796766633.3597777,
+        "exit": 0
+      }
+    ],
+    "criterios_job": {
+      "muestras_validas": 95,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "total_processes": 16,
+        "arbol_traza": 16,
+        "ts": 1796766641.766
+      },
+      "iii_identidad": false,
+      "iii_sin_identidad": [
+        {
+          "ts": 1796766632.075,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.18,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.282,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.386,
+          "pid": 14348
+        },
+        {
+          "ts": 1796766632.386,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.489,
+          "pid": 14348
+        },
+        {
+          "ts": 1796766632.489,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.591,
+          "pid": 14348
+        },
+        {
+          "ts": 1796766632.591,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.694,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.694,
+          "pid": 32124
+        },
+        {
+          "ts": 1796766632.694,
+          "pid": 33180
+        },
+        {
+          "ts": 1796766632.796,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.796,
+          "pid": 32124
+        },
+        {
+          "ts": 1796766632.796,
+          "pid": 33180
+        },
+        {
+          "ts": 1796766632.9,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766632.9,
+          "pid": 32124
+        },
+        {
+          "ts": 1796766632.9,
+          "pid": 33180
+        },
+        {
+          "ts": 1796766633.007,
+          "pid": 12404
+        },
+        {
+          "ts": 1796766633.007,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766633.007,
+          "pid": 30700
+        },
+        {
+          "ts": 1796766633.007,
+          "pid": 32124
+        },
+        {
+          "ts": 1796766633.007,
+          "pid": 33180
+        },
+        {
+          "ts": 1796766633.108,
+          "pid": 12404
+        },
+        {
+          "ts": 1796766633.108,
+          "pid": 24968
+        },
+        {
+          "ts": 1796766633.108,
+          "pid": 30700
+        },
+        {
+          "ts": 1796766633.108,
+          "pid": 32124
+        },
+        {
+          "ts": 1796766633.108,
+          "pid": 33180
+        },
+        {
+          "ts": 1796766635.372,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.372,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.475,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.475,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.475,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766635.58,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.58,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.58,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766635.684,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.684,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.684,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766635.788,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.788,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.788,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766635.89,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.89,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.89,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766635.994,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766635.994,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766635.994,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.099,
+          "pid": 12952
+        },
+        {
+          "ts": 1796766636.099,
+          "pid": 24300
+        },
+        {
+          "ts": 1796766636.099,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.2,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.302,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.404,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.508,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.608,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.71,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.811,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766636.912,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766637.015,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766637.116,
+          "pid": 34288
+        },
+        {
+          "ts": 1796766638.35,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766638.453,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766638.557,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766638.659,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766638.761,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766638.866,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766638.972,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766639.076,
+          "pid": 27184
+        },
+        {
+          "ts": 1796766639.388,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766639.388,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766639.494,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766639.494,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766639.596,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766639.596,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766639.596,
+          "pid": 22348
+        },
+        {
+          "ts": 1796766639.7,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766639.7,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766639.7,
+          "pid": 22348
+        },
+        {
+          "ts": 1796766639.807,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766639.807,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766639.807,
+          "pid": 22348
+        },
+        {
+          "ts": 1796766639.909,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766639.909,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766639.909,
+          "pid": 22348
+        },
+        {
+          "ts": 1796766640.016,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766640.016,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766640.016,
+          "pid": 22348
+        },
+        {
+          "ts": 1796766640.117,
+          "pid": 13784
+        },
+        {
+          "ts": 1796766640.117,
+          "pid": 20232
+        },
+        {
+          "ts": 1796766640.117,
+          "pid": 22348
+        }
+      ],
+      "iv_fuera": [
+        {
+          "pid": 24968,
+          "ppid": 24736,
+          "imagen": "SkyClawApp_hold_44aeb434.exe",
+          "start": 1796766633.3597775,
+          "stop": 1796766643.4160883,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766641.455"
+        },
+        {
+          "pid": 32124,
+          "ppid": 24968,
+          "imagen": "Synthesis.Bethesda.CLI.exe",
+          "start": 1796766633.359778,
+          "stop": 1796766642.4084234,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766641.455"
+        },
+        {
+          "pid": 20232,
+          "ppid": 32124,
+          "imagen": "SkyClawSynthesisShim.exe",
+          "start": 1796766640.4006615,
+          "stop": 1796766641.4082644,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766641.04"
+        },
+        {
+          "pid": 22348,
+          "ppid": 20232,
+          "imagen": "dotnet.exe",
+          "start": 1796766640.4006615,
+          "stop": 1796766641.4082644,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766641.04"
+        },
+        {
+          "pid": 13784,
+          "ppid": 20232,
+          "imagen": "conhost.exe",
+          "start": 1796766640.4006615,
+          "stop": 1796766641.4082644,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766641.04"
+        },
+        {
+          "pid": 22268,
+          "ppid": 32124,
+          "imagen": "SkyClawSynthesisShim.exe",
+          "start": 1796766638.3883443,
+          "stop": 1796766640.4006612,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766639.388"
+        },
+        {
+          "pid": 27184,
+          "ppid": 22268,
+          "imagen": "WaterDoesDamagePatcher.exe",
+          "start": 1796766639.396197,
+          "stop": 1796766640.4006612,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766639.7"
+        },
+        {
+          "pid": 20640,
+          "ppid": 22268,
+          "imagen": "conhost.exe",
+          "start": 1796766638.3883443,
+          "stop": 1796766640.4006612,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766639.388"
+        },
+        {
+          "pid": 30700,
+          "ppid": 32124,
+          "imagen": "dotnet.exe",
+          "start": 1796766633.359778,
+          "stop": 1796766634.3719826,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766633.626"
+        },
+        {
+          "pid": 12404,
+          "ppid": 30700,
+          "imagen": "conhost.exe",
+          "start": 1796766633.3597782,
+          "stop": 1796766634.3719828,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766633.626"
+        },
+        {
+          "pid": 33180,
+          "ppid": 32124,
+          "imagen": "conhost.exe",
+          "start": 1796766633.359778,
+          "stop": 1796766643.4160883,
+          "exit": 0,
+          "motivo": "vivo fuera del Job en 1796766641.455"
+        }
+      ],
+      "iv_ok": false
+    },
+    "patchers_arrancados": [
+      "tofupatcher",
+      "waterdoesdamage"
+    ],
+    "fin_natural_del_cli": false,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B07",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-e1-B08",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-post-e4-1",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "nominal-post-e4-2",
+    "caso": "nominal",
+    "motivos": [],
+    "inconcluso": [
+      "el host no aparece en la traza",
+      "el worker raíz no aparece en la traza"
+    ],
+    "estado": "exitoso",
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  }
+]

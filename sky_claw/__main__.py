@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import signal
+import sqlite3
 import sys
 from typing import TYPE_CHECKING, NoReturn
 
@@ -453,6 +454,7 @@ from sky_claw.logging_config import (  # noqa: E402
 
 if TYPE_CHECKING:
     # Solo para la anotación: importarlo acá cargaría el broker VFS antes del despacho de los workers.
+    from sky_claw.app.db.load_order_coordination import DiagnosticoCutover
     from sky_claw.local.mo2.vfs_quarantine import EstadoDeCuarentena
     from sky_claw.local.tools.bodyslide_operador import InformeDelOperador
 
@@ -512,6 +514,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "vfs-health",
             "vfs-quarantine",
             "bodyslide-recovery",
+            "load-order-cutover",
         ],
         default=modo_por_defecto,
         help="Operation mode (default: %(default)s)",
@@ -568,6 +571,26 @@ def _build_parser() -> argparse.ArgumentParser:
         "--vfs-evidence",
         default=None,
         help="vfs-quarantine release: what you verified (e.g. no job process is left alive); it is logged as CRITICAL",
+    )
+    parser.add_argument(
+        "--cutover-action",
+        choices=["status", "provision", "reservation-status", "reservation-release"],
+        default="status",
+        help=(
+            "load-order-cutover: report whether this user's load-order authority is enabled, or enable it; "
+            "provision needs --cutover-evidence. reservation-status shows a pending load-order reservation; "
+            "reservation-release recovers it and needs --reservation-token and --cutover-evidence (default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
+        "--reservation-token",
+        default=None,
+        help="load-order-cutover reservation-release: the token that reservation-status shows",
+    )
+    parser.add_argument(
+        "--cutover-evidence",
+        default=None,
+        help="load-order-cutover provision: what you verified (e.g. no other Sky-Claw version is open); logged as CRITICAL",
     )
     parser.add_argument(
         "--bodyslide-recovery-action",
@@ -866,13 +889,76 @@ async def _run_vfs_quarantine(args: argparse.Namespace) -> EstadoDeCuarentena:
             estado.razon,
             "sí" if estado.dueno_vivo else "no",
         )
-        logger.warning("Para liberarla: %s", como_liberar(pathlib.Path(args.mo2_root).resolve()))
+        logger.warning(
+            "Para liberarla: %s", como_liberar(pathlib.Path(args.mo2_root).resolve(), sin_trabajo=estado.sin_trabajo)
+        )
     else:
         logger.info("Instancia %s sin cuarentena persistida", instance_id)
     _avisar_de_otras_instancias_en_cuarentena(
         await asyncio.to_thread(listar_instancias_con_cuarentena, base), instance_id
     )
     return estado
+
+
+async def _run_reserva_load_order(args: argparse.Namespace) -> None:
+    """P24 (rig MVP 10/12): muestra o recupera una reserva de load-order pendiente, con la primitiva de la GUI."""
+    from sky_claw.app.db.load_order_coordination import estado_reserva, recuperar_reserva
+
+    if args.cutover_action == "reservation-release":
+        previo = await recuperar_reserva(args.reservation_token or "", args.cutover_evidence or "")
+        logger.info("Reserva de load-order %s recuperada: «Ordenar Mods» ya puede volver a correr LOOT.", previo.token)
+        return
+    estado = await estado_reserva()
+    if estado.token is None:
+        logger.info("No hay ninguna reserva de load-order pendiente.")
+        return
+    logger.warning(
+        "Reserva de load-order pendiente: token=%s, agente=%s, lease vigente=%s. Para recuperarla, con Sky-Claw "
+        "cerrado, sin LOOT ni workers vivos y con plugins.txt/loadorder.txt revisados contra sus snapshots: "
+        '--mode load-order-cutover --cutover-action reservation-release --reservation-token %s --cutover-evidence "<qué verificaste>"',
+        estado.token,
+        estado.agente,
+        "sí" if estado.lease_vigente else "no",
+        estado.token,
+    )
+
+
+async def _run_load_order_cutover(args: argparse.Namespace) -> DiagnosticoCutover:
+    """P11 (rig MVP 2026-12-07): informa o habilita la autoridad durable de load-order, sin arrancar el daemon.
+
+    Despachado ANTES de ``AppContext``, como ``vfs-quarantine``. Habilitar pasa por ``provisionar_cutover``, la misma
+    primitiva que el botón de la GUI; un estado parcial se rechaza y remite al runbook.
+    """
+    from sky_claw.app.db.load_order_coordination import (
+        RUNBOOK_CUTOVER,
+        CutoverIndeterminadoError,
+        EstadoCutover,
+        estado_cutover,
+        provisionar_cutover,
+    )
+
+    if args.cutover_action in ("reservation-status", "reservation-release"):
+        await _run_reserva_load_order(args)
+        return await asyncio.to_thread(estado_cutover)
+    if args.cutover_action == "provision":
+        diagnostico = await provisionar_cutover(args.cutover_evidence or "")
+        logger.info("Orden de carga habilitado: «Ordenar Mods» ya puede correr LOOT.")
+        return diagnostico
+    diagnostico = await asyncio.to_thread(estado_cutover)
+    if diagnostico.estado is EstadoCutover.PROVISIONADO:
+        logger.info("Orden de carga habilitado para este usuario.")
+    elif diagnostico.estado is EstadoCutover.NO_PROVISIONADO:
+        logger.warning(
+            "Orden de carga sin habilitar. Para habilitarlo, con las otras versiones de Sky-Claw cerradas: "
+            '--mode load-order-cutover --cutover-action provision --cutover-evidence "<qué verificaste>"'
+        )
+    else:
+        # Review Codex #1133: un script que consulta el estado tiene que ver el código 1, como en ``provision``.
+        raise CutoverIndeterminadoError(
+            f"Estado del orden de carga indeterminado ({diagnostico.detalle}). Revisalo a mano con el runbook "
+            f"{RUNBOOK_CUTOVER}."
+        )
+    return diagnostico
 
 
 def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
@@ -932,6 +1018,24 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             # Rechazo ESPERADO (sin evidencia, dueño vivo, disco que falla): la instancia sigue aislada y el operador
             # necesita el motivo, no un traceback bajo «Fallo no manejado en el proceso principal».
             logger.error("No se liberó la cuarentena: %s", exc)
+            sys.exit(1)
+        return
+    if args.mode == "load-order-cutover":
+        from sky_claw.app.db.load_order_coordination import CutoverIndeterminadoError, ReservaNoRecuperableError
+
+        try:
+            await _run_load_order_cutover(args)
+        except (ValueError, CutoverIndeterminadoError, ReservaNoRecuperableError) as exc:
+            # Rechazo ESPERADO (sin evidencia, estado previo a revisar o reserva que no se puede recuperar): no se
+            # tocó nada y el operador necesita el motivo, no un traceback.
+            logger.error("No se completó la acción sobre el orden de carga: %s", exc)
+            sys.exit(1)
+        except (OSError, sqlite3.Error) as exc:
+            # Review #1133: el disco o SQLite fallaron a mitad de camino. Como en ``vfs-quarantine``, es un rechazo
+            # con motivo; ``status`` dice si quedó algo a medias (``indeterminado``, que se revisa con el runbook).
+            logger.error(
+                "No se pudo habilitar el orden de carga: %s. Revisá el estado con --cutover-action status.", exc
+            )
             sys.exit(1)
         return
     if args.mode == "bodyslide-recovery":

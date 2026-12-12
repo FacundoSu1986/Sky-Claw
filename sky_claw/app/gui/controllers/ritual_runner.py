@@ -17,6 +17,7 @@ import contextvars
 import logging
 import os
 import pathlib
+import re
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -634,6 +635,23 @@ def _liberar_en_curso(store: ReactiveStore) -> None:
     store.set(STORE_KEY_RITUAL_EN_CURSO, None)
 
 
+def tomar_single_flight_de_rituales(store: ReactiveStore, tool_key: str) -> bool:
+    """Toma el single-flight de los rituales para una operación que no es un ritual (p. ej. habilitar el cutover).
+
+    Sin ``await`` entre la comprobación y la toma: en el único event loop de la GUI es atómico. Devuelve ``False`` si
+    ya hay algo corriendo; quien lo tomó lo suelta con :func:`soltar_single_flight_de_rituales` en un ``finally``.
+    """
+    if store.get(STORE_KEY_RITUAL_IN_FLIGHT):
+        return False
+    _marcar_en_curso(store, tool_key, FASE_EJECUTANDO)
+    return True
+
+
+def soltar_single_flight_de_rituales(store: ReactiveStore) -> None:
+    """Contraparte de :func:`tomar_single_flight_de_rituales`."""
+    _liberar_en_curso(store)
+
+
 def ritual_en_curso(store: ReactiveStore) -> dict[str, str] | None:
     """Qué tiene tomado el single-flight, o ``None`` si no hay nada corriendo.
 
@@ -935,8 +953,10 @@ async def run_ritual(
     auto_approve: bool = False,
     tab_id: str | None = None,
     payload: dict[str, Any] | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     """Dispatch a Ritual's tool and publish a feedback message to the store.
+
+    Returns the dispatched tool's result, or ``None`` when nothing was dispatched or it raised.
 
     ``auto_approve`` is the launching client's "Modo local" preference, read in
     the click handler (the only place with client context). It is armed in a
@@ -970,13 +990,13 @@ async def run_ritual(
             STORE_KEY_RITUAL_FEEDBACK,
             {"text": f"El ritual «{tool_key}» aún no está cableado.", "type": "info"},
         )
-        return
+        return None
     if supervisor is None:
         store.set(
             STORE_KEY_RITUAL_FEEDBACK,
             {"text": "El daemon todavía no está listo. Probá de nuevo en un momento.", "type": "negative"},
         )
-        return
+        return None
     # Single-flight: refuse a second launch while one is dispatching or awaiting
     # approval. Otherwise a second request would overwrite the single pending_hitl
     # entry and orphan the first prompt until its fail-closed timeout (Codex #211).
@@ -985,7 +1005,7 @@ async def run_ritual(
             STORE_KEY_RITUAL_FEEDBACK,
             {"text": "Ya hay un ritual en curso o esperando aprobación. Esperá a que termine.", "type": "warning"},
         )
-        return
+        return None
     # F-001/PATCH 0010: una generación nueva sustituye el resultado accionable
     # ANTERIOR de la MISMA pestaña — y sólo el propio. El clear global que vivía
     # acá desalojaba la acción de Resume pendiente de OTRA pestaña al arrancar
@@ -1023,7 +1043,7 @@ async def run_ritual(
         # limpia el resultado accionable de otra pestaña — el ``store.set(KEY,
         # None)`` global que vivía acá era la segunda pata del
         # CROSS_TAB_RITUAL_RESULT_EVICTION.
-        return
+        return None
     finally:
         pending_request_id = _gui_pending_request_id.get()
         _gui_pending_request_id.reset(pending_token)
@@ -1044,6 +1064,7 @@ async def run_ritual(
     # panel refrescable lo renderiza con create_preflight_panel (T-16b). Rojo = el
     # gate de loot_service ya frenó el sort; el panel lo hace visible al operador.
     store.set(STORE_KEY_RITUAL_PREFLIGHT, preflight_from_result(resultado))
+    return resultado
 
 
 async def run_ritual_resume(
@@ -1722,6 +1743,10 @@ STORE_KEY_BODYSLIDE_ELECCION = "bodyslide_eleccion"
 NOMBRE_TOOL_GRUPOS_BODYSLIDE = "listar_grupos_bodyslide"
 NOMBRE_TOOL_ELECCION_BODYSLIDE = "leer_eleccion_bodyslide"
 NOMBRE_TOOL_GUARDAR_PRESET_BODYSLIDE = "guardar_preset_bodyslide"
+NOMBRE_TOOL_GUARDAR_GANADOR_BODYSLIDE = "guardar_ganador_bodyslide"
+
+#: Estados de una corrida que puede haber frenado por un choque sin ganador válido (D-N7).
+_ESTADOS_QUE_PUEDEN_SER_UN_CHOQUE = frozenset({"CONFLICT_IN_GROUP", "PRECONDITION_FAILED"})
 
 _ELECCION_POR_PESTANA = "por_pestana"
 
@@ -1922,7 +1947,7 @@ async def run_construir_bodyslide(
     if not construir:
         _aviso(store, f"Guardado: el grupo «{group}» se construye con el preset «{preset}».", "positive")
         return
-    await run_ritual(
+    resultado = await run_ritual(
         "bodyslide",
         supervisor=supervisor,
         store=store,
@@ -1930,6 +1955,112 @@ async def run_construir_bodyslide(
         tab_id=tab_id,
         payload={"group": group, "preset": preset},
     )
+    if resultado is not None and resultado.get("estado_contrato") in _ESTADOS_QUE_PUEDEN_SER_UN_CHOQUE:
+        await _reabrir_si_hay_choques(supervisor, store, tab_id, group)
+
+
+async def _reabrir_si_hay_choques(supervisor: Any, store: ReactiveStore, tab_id: str, group: str) -> None:
+    """D-N7: tras una corrida que frenó, reabre la elección SOLO si queda algún choque sin resolver.
+
+    No interpreta el mensaje de la corrida: relee el grupo y mira el estado de sus choques. No pisa
+    una elección que el operador haya vuelto a abrir mientras corría.
+    """
+    lista = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_GRUPOS_BODYSLIDE, {})
+    eleccion = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_ELECCION_BODYSLIDE, {"group": group})
+    grupos, ganadores = lista.get("grupos"), eleccion.get("ganadores")
+    if not eleccion["success"] or not isinstance(ganadores, dict) or not isinstance(grupos, list):
+        return
+    sin_resolver = ganadores.get("sin_clave_comun") or any(
+        c.get("estado") != "elegido" for c in ganadores.get("choques") or []
+    )
+    if not sin_resolver or eleccion_bodyslide_de(store, tab_id) is not None:
+        return
+    entrada = {"grupos": list(grupos), "grupo": group, "pedido": group, "eleccion": eleccion, "error": None}
+    _guardar_eleccion(store, tab_id, entrada)
+
+
+async def run_guardar_ganador_bodyslide(
+    group: Any,
+    key: Any,
+    outfit: Any,
+    *,
+    supervisor: Any,
+    store: ReactiveStore,
+    tab_id: str | None = None,
+) -> None:
+    """Guarda el outfit ganador que el operador eligió para una clave en conflicto (D-N7). Nunca levanta.
+
+    Solo acepta una clave y un outfit que esta pestaña mostró para ``group``; quien valida contra el
+    catálogo vigente es la strategy. Mientras guarda no acepta otro clic, y al terminar (bien o mal)
+    relee el grupo: la vista muestra lo que quedó en disco.
+    """
+    if not _precondiciones_de_lanzamiento(supervisor, store, tab_id) or tab_id is None:
+        return
+    abierta = eleccion_bodyslide_de(store, tab_id)
+    eleccion = abierta.get("eleccion") if abierta else None
+    ganadores = eleccion.get("ganadores") if isinstance(eleccion, dict) else None
+    ofrecido = isinstance(ganadores, dict) and any(
+        c.get("clave") == key and outfit in (c.get("candidatos") or []) for c in ganadores.get("choques") or []
+    )
+    if (
+        abierta is None
+        or not ofrecido
+        or not isinstance(group, str)
+        or abierta.get("grupo") != group
+        or abierta.get("pedido", group) != group
+    ):
+        _aviso(store, "Elegí un outfit de la lista del choque.", "warning")
+        return
+    if store.get(STORE_KEY_RITUAL_IN_FLIGHT):
+        _aviso(store, "Ya hay un ritual en curso o esperando aprobación. Esperá a que termine.", "warning")
+        return
+    if abierta.get("guardando"):
+        _aviso(store, "Se está guardando tu elección anterior. Esperá un momento.", "warning")
+        return
+    _guardar_eleccion(store, tab_id, {**abierta, "guardando": True})
+    guardado = await _despachar_bodyslide(
+        supervisor,
+        store,
+        tab_id,
+        NOMBRE_TOOL_GUARDAR_GANADOR_BODYSLIDE,
+        {"group": group, "key": key, "outfit": outfit},
+    )
+    if guardado["success"]:
+        _aviso(store, f"Guardado: en «{group}» gana «{outfit}» para «{key}».", "positive")
+    else:
+        _aviso(store, guardado["message"] or "El ganador no se guardó.", "negative")
+    actual = eleccion_bodyslide_de(store, tab_id)
+    # Si el operador cerró el panel o pidió otro grupo, esa lectura manda y no se reabre nada.
+    if actual is not None and actual.get("pedido", group) == group:
+        await run_eleccion_bodyslide(supervisor=supervisor, store=store, tab_id=tab_id, group=group)
+
+
+def _vista_de_choques(ganadores: dict[str, Any]) -> dict[str, Any]:
+    """La parte de los choques de la vista. Solo se marca un ganador guardado y vigente: no hay sugerencia (D-N1)."""
+    choques = []
+    for choque in ganadores.get("choques") or []:
+        guardado, estado = choque.get("guardado"), choque.get("estado")
+        aviso = ""
+        if estado == "pendiente":
+            aviso = "Falta elegir qué outfit gana."
+        elif estado == "invalido":
+            aviso = f"El ganador guardado («{guardado}») ya no escribe esta salida: elegí de nuevo."
+        choques.append(
+            {
+                "clave": choque.get("clave"),
+                "candidatos": list(choque.get("candidatos") or []),
+                "marcado": guardado if estado == "elegido" else None,
+                "aviso": aviso,
+            }
+        )
+    return {
+        "choques": choques,
+        "sin_clave_comun": [
+            f"{c.get('salida')}: la escriben {', '.join(c.get('outfits') or [])}"
+            for c in ganadores.get("sin_clave_comun") or []
+        ],
+        "error_de_choques": ganadores.get("error"),
+    }
 
 
 def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
@@ -1957,7 +2088,10 @@ def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
             nota = "Elegí el preset con el que se construye este grupo."
         else:
             nota = _NOTA_POR_ORIGEN.get(str(sugerencia.get("origen")), "Sugerencia: confirmala antes de guardar.")
+    ganadores = eleccion.get("ganadores") if eleccion is not None else None
     return {
+        **_vista_de_choques(ganadores if isinstance(ganadores, dict) else {}),
+        "guardando": bool(entrada.get("guardando")),
         "grupos": grupos,
         "grupo": grupo,
         "opciones": opciones,
@@ -1967,3 +2101,125 @@ def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
         "puede_confirmar": marcado is not None,
         "construccion_habilitada": construccion_bodyslide_habilitada(),
     }
+
+
+# ── PR-10 (rig MVP 2026-12-07, P6b): pedir una descarga de Nexus por id ────────────────────────────────────────────────
+
+#: Single-flight propio: una descarga pedida a la vez desde la GUI. No usa ``STORE_KEY_RITUAL_IN_FLIGHT`` porque pedir
+#: una descarga (aprobación + encolado) no debe esperar a que termine un ritual largo como LOOT o DynDOLOD.
+STORE_KEY_DESCARGA_POR_ID_EN_CURSO = "descarga_por_id_en_curso"
+
+#: Solo Skyrim SE: un enlace de otro juego con el mismo número NO es este mod (mismo criterio que ``search_nexus``).
+#: Review #1141: se compara contra la RUTA de la URL ya separada del host, nunca por búsqueda en el texto entero.
+_RUTA_DE_MOD_SE = re.compile(r"^/skyrimspecialedition/mods/(\d+)(?:/|$)", re.IGNORECASE)
+_HOSTS_DE_NEXUS = frozenset({"nexusmods.com", "www.nexusmods.com"})
+
+
+def _entero_positivo(texto: str) -> int | None:
+    limpio = texto.strip()
+    if not limpio.isdigit():
+        return None
+    valor = int(limpio)
+    return valor if valor > 0 else None
+
+
+def leer_id_de_nexus(texto: str) -> int | None:
+    """Id de mod de Skyrim SE desde un número o un enlace de Nexus; ``None`` si no es válido."""
+    directo = _entero_positivo(texto)
+    if directo is not None:
+        return directo
+    limpio = texto.strip()
+    if "://" not in limpio:
+        limpio = f"https://{limpio}"
+    try:
+        partes = urlsplit(limpio)
+    except ValueError:
+        return None
+    if partes.scheme.lower() not in ("http", "https") or (partes.hostname or "").lower() not in _HOSTS_DE_NEXUS:
+        return None
+    coincidencia = _RUTA_DE_MOD_SE.match(partes.path)
+    return _entero_positivo(coincidencia.group(1)) if coincidencia else None
+
+
+def _feedback_de_descarga(resultado: dict[str, Any]) -> dict[str, str]:
+    archivo = str(resultado.get("file_name") or "el archivo")
+    estado = resultado.get("status")
+    if estado == "enqueued":
+        return {
+            "text": f"Descarga aprobada: {archivo} quedó en curso. El resultado aparece en el Registro de la Puerta.",
+            "type": "positive",
+        }
+    if estado == "denied":
+        return {
+            "text": f"Descarga de {archivo} no aprobada ({resultado.get('decision') or 'denegada'}).",
+            "type": "warning",
+        }
+    # Review #1141: el motivo sale del normalizador único (claves legacy incluidas), no de una lectura propia.
+    motivo = normalize_tool_result({**resultado, "success": False})["message"]
+    return {"text": f"No se pudo pedir la descarga: {motivo}", "type": "negative"}
+
+
+async def run_descarga_por_id(
+    texto_id: str,
+    texto_archivo: str,
+    *,
+    app_context: Any,
+    store: ReactiveStore,
+    tab_id: str | None = None,
+) -> None:
+    """Pide la descarga de un mod de Nexus por id (o enlace) con la MISMA tool que el agente.
+
+    Llama a ``app_context.descargar_mod_por_id``, que pasa por ``AsyncToolRegistry.execute("download_mod", ...)``: la
+    aprobación HITL es obligatoria y nunca se auto-aprueba desde acá (no arma ``_ritual_auto_approve_descargas``).
+
+    P1-7: arma ``_ritual_tab_id`` como sus hermanos, así la aprobación queda a nombre de la pestaña que la pidió, y el
+    ``finally`` limpia solo la propia. Nunca lanza: todo termina en ``ritual_feedback``.
+    """
+    nexus_id = leer_id_de_nexus(texto_id or "")
+    archivo_txt = (texto_archivo or "").strip()
+    file_id = _entero_positivo(archivo_txt) if archivo_txt else None
+    if nexus_id is None or (archivo_txt and file_id is None):
+        store.set(
+            STORE_KEY_RITUAL_FEEDBACK,
+            {
+                "text": (
+                    "Escribí el número del mod de Skyrim SE o su enlace de Nexus; el número de archivo es opcional "
+                    "y también tiene que ser un número."
+                ),
+                "type": "negative",
+            },
+        )
+        return
+    descargar = getattr(app_context, "descargar_mod_por_id", None) if app_context is not None else None
+    if descargar is None:
+        store.set(
+            STORE_KEY_RITUAL_FEEDBACK,
+            {"text": "Sky-Claw todavía no terminó de arrancar; probá de nuevo en un momento.", "type": "negative"},
+        )
+        return
+    if store.get(STORE_KEY_DESCARGA_POR_ID_EN_CURSO):
+        store.set(
+            STORE_KEY_RITUAL_FEEDBACK,
+            {"text": "Ya hay una descarga esperando aprobación; respondela primero.", "type": "warning"},
+        )
+        return
+    store.set(STORE_KEY_DESCARGA_POR_ID_EN_CURSO, True)
+    tab_token = _ritual_tab_id.set(tab_id)
+    pending_token = _gui_pending_request_id.set(None)
+    try:
+        try:
+            resultado = await descargar(nexus_id, file_id)
+        except Exception as exc:  # noqa: BLE001 — fire-and-forget task must not crash the loop
+            logger.exception("Descarga por id %s/%s falló", nexus_id, file_id)
+            resultado = {"success": False, "message": str(exc) or type(exc).__name__}
+        if not isinstance(resultado, dict):
+            resultado = {"success": False, "message": str(resultado)[:200]}
+        store.set(STORE_KEY_RITUAL_FEEDBACK, _feedback_de_descarga(resultado))
+    finally:
+        pending_request_id = _gui_pending_request_id.get()
+        _gui_pending_request_id.reset(pending_token)
+        _ritual_tab_id.reset(tab_token)
+        store.set(STORE_KEY_DESCARGA_POR_ID_EN_CURSO, False)
+        # Sin identidad exacta no hay cleanup: nunca inferir ownership por unicidad.
+        if pending_request_id is not None:
+            clear_owned_hitl(store, tab_id, request_id=pending_request_id)

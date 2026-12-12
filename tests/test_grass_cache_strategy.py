@@ -102,7 +102,20 @@ async def test_analyze_execute_delega_al_servicio() -> None:
     resultado = await strategy.execute({"plugins": ["Skyrim.esm"], "timeout": 1800})
 
     assert resultado["ready"] is True
-    service.analyze_prerequisites.assert_awaited_once_with(["Skyrim.esm"], timeout=1800)
+    service.analyze_prerequisites.assert_awaited_once_with(["Skyrim.esm"], timeout=1800, conflicting_mods=[])
+
+
+async def test_analyze_execute_reenvia_conflicting_mods() -> None:
+    """``ready`` de la Fase A debe evaluar el mismo overlay que lanzará ``generate`` (clon sin esos mods)."""
+    service = AsyncMock()
+    service.analyze_prerequisites.return_value = {"success": True, "message": "", "ready": False}
+    strategy = AnalyzeGrassPrerequisitesStrategy(service=service)
+
+    await strategy.execute({"plugins": ["Skyrim.esm"], "conflicting_mods": ["No Grass In Objects"]})
+
+    service.analyze_prerequisites.assert_awaited_once_with(
+        ["Skyrim.esm"], timeout=None, conflicting_mods=["No Grass In Objects"]
+    )
 
 
 async def test_analyze_execute_payload_invalido_lanza() -> None:

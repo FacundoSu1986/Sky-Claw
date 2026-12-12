@@ -15,6 +15,7 @@ entonces tamaño/antigüedad quedan en ``None``; el tiempo transcurrido siempre 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import pathlib
@@ -51,6 +52,27 @@ class _ProcesoLento:
 
     async def wait(self) -> int:
         await asyncio.sleep(self._duracion)
+        self.returncode = 0
+        return 0
+
+
+class _ProcesoHastaLaSenal(_ProcesoLento):
+    """Vivo hasta que el test da la señal, con una cota generosa: el presupuesto del latido no depende del runner.
+
+    ``_ProcesoLento`` fija la vida del proceso en tiempo de reloj. Con una exigencia de varios latidos y plazos de
+    milisegundos, un runner de Windows cargado (reloj de ~15,6 ms en py3.11) puede quedarse sin presupuesto aunque el
+    latido esté sano. Acá el proceso termina apenas el test vio lo que exige y, si nunca lo ve, al vencer la cota: un
+    latido muerto sigue fallando, solo que con 5 s de margen en lugar de 0,4 s.
+    """
+
+    def __init__(self, senal: asyncio.Event, *, cota_s: float = 5.0) -> None:
+        super().__init__(cota_s)
+        self._senal = senal
+
+    async def wait(self) -> int:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self._duracion):
+                await self._senal.wait()
         self.returncode = 0
         return 0
 
@@ -208,18 +230,27 @@ async def test_un_callback_que_cuelga_una_vez_no_apaga_los_latidos_siguientes(
     """Review CodeRabbit #905: un observador pendiente frenaba el latido para siempre (en una corrida de horas, sin logs)."""
     monkeypatch.setattr(ddl, "_PLAZO_DEL_AVISO_DE_PROGRESO_S", 0.03)
     llamadas: list[float] = []
+    tres_avisos = asyncio.Event()
 
     async def cuelga_la_primera_vez(progreso: ProgresoDeHerramienta) -> None:
         llamadas.append(progreso.elapsed_seconds)
+        if len(llamadas) >= 3:
+            tres_avisos.set()
         if len(llamadas) == 1:
             await asyncio.sleep(3600)
 
     runner = _runner(tmp_path, on_progress=cuelga_la_primera_vez)
 
-    _stdout, _stderr, codigo, _duracion = await asyncio.wait_for(_correr(runner, _ProcesoLento(0.4)), timeout=10)
+    # El proceso vive hasta el tercer aviso (cota 5 s), no 0,4 s fijos: en el shard 1/6 py3.11 de Windows del CI de main
+    # (684f88d, dos intentos) el latido no llegó al segundo aviso dentro de 0,4 s; en Linux y en py3.12 sí.
+    _stdout, _stderr, codigo, _duracion = await asyncio.wait_for(
+        _correr(runner, _ProcesoHastaLaSenal(tres_avisos)), timeout=10
+    )
 
     assert codigo == 0
-    assert len(llamadas) >= 3, "tras el plazo del primer aviso el latido sigue con los intervalos siguientes"
+    assert len(llamadas) >= 3, (
+        f"tras el plazo del primer aviso el latido sigue con los intervalos siguientes (avisos a los {llamadas} s)"
+    )
 
 
 async def test_la_cancelacion_externa_atraviesa_el_plazo_del_aviso(

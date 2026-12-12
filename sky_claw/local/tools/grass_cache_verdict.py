@@ -33,6 +33,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+from sky_claw.local.tools.grass_manifiesto import CoberturaWorldspaces, calcular_cobertura_w
+
 #: Cómo terminó el ritual. Vive acá (y el runner lo re-exporta) para que la política no dependa
 #: del supervisor. Los diez códigos son los del contrato vigente: no se agrega ni se quita ninguno.
 GrassCacheOutcome = Literal[
@@ -73,6 +75,7 @@ EstadoLanzamiento = Literal["no_intentado", "rechazado", "solicitado_sin_atribuc
 
 TrabajoDeLaCorrida = Literal["demostrado", "no_demostrado"]
 IntegridadObservable = Literal["sin_fallos_conocidos", "con_fallos_conocidos", "no_evaluada"]
+CompletitudGlobal = Literal["no_verificada", "completa_w", "parcial_w"]
 
 #: Vocabulario CERRADO de razones. Una razón nueva rompe `test_vocabulario_de_razones_congelado`
 #: hasta que se declare acá y en el test (convención del repo para no dejar prosa suelta).
@@ -175,6 +178,8 @@ class EvidenciaVeredicto:
     fallos_no_evaluables: int = 0
     #: Estado del lanzamiento del intento que se está evaluando (H2/H5).
     lanzamiento: EstadoLanzamiento = "no_intentado"
+    #: Conjunto W de worldspaces esperados con pasto (PR-H, métrica de calidad F0-E4).
+    alcance_w: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,7 +193,8 @@ class VeredictoCache:
     alcance_certificado: AlcanceCertificado
     trabajo_de_la_corrida: TrabajoDeLaCorrida
     integridad_observable: IntegridadObservable
-    completitud_global: Literal["no_verificada"] = "no_verificada"
+    completitud_global: CompletitudGlobal = "no_verificada"
+    cobertura_w: CoberturaWorldspaces | None = None
 
     def a_dict(self) -> dict[str, Any]:
         """Resumen serializable para resultado, journal y eventos."""
@@ -201,6 +207,7 @@ class VeredictoCache:
             "trabajo_de_la_corrida": self.trabajo_de_la_corrida,
             "integridad_observable": self.integridad_observable,
             "completitud_global": self.completitud_global,
+            "cobertura_w": None if self.cobertura_w is None else self.cobertura_w.a_dict(),
         }
 
 
@@ -262,6 +269,8 @@ def evaluar_veredicto(ev: EvidenciaVeredicto) -> VeredictoCache:
         alcance: AlcanceCertificado = "ninguno",
         trabajo: TrabajoDeLaCorrida = "no_demostrado",
         integridad: IntegridadObservable = "no_evaluada",
+        completitud: CompletitudGlobal = "no_verificada",
+        cobertura: CoberturaWorldspaces | None = None,
     ) -> VeredictoCache:
         return VeredictoCache(
             verdict=verdict,
@@ -271,6 +280,8 @@ def evaluar_veredicto(ev: EvidenciaVeredicto) -> VeredictoCache:
             alcance_certificado=alcance,
             trabajo_de_la_corrida=trabajo,
             integridad_observable=integridad,
+            completitud_global=completitud,
+            cobertura_w=cobertura,
         )
 
     # 0. Sin baseline verificable no hay procedencia demostrable (H4): no se certifica nada.
@@ -332,6 +343,13 @@ def evaluar_veredicto(ev: EvidenciaVeredicto) -> VeredictoCache:
         if faltantes:
             razones.append("worldspaces_sin_artefactos")
 
+        cobertura: CoberturaWorldspaces | None = (
+            calcular_cobertura_w(ev.alcance_w, ev.worldspaces_con_artefactos) if ev.alcance_w else None
+        )
+        completitud: CompletitudGlobal = (
+            "no_verificada" if cobertura is None else ("completa_w" if cobertura.completa else "parcial_w")
+        )
+
         certificado = exito and not atribuibles and not historicos and not no_evaluables and not faltantes
         if certificado:
             alcance: AlcanceCertificado = "trabajo_de_la_corrida" if ev.modo == "resume" else "corrida_completa"
@@ -343,6 +361,8 @@ def evaluar_veredicto(ev: EvidenciaVeredicto) -> VeredictoCache:
                 alcance=alcance,
                 trabajo=trabajo,
                 integridad=integridad,
+                completitud=completitud,
+                cobertura=cobertura,
             )
         if not razones:  # defensa: certificado False siempre deja al menos una razón
             razones.append("sin_certificacion")
@@ -353,6 +373,8 @@ def evaluar_veredicto(ev: EvidenciaVeredicto) -> VeredictoCache:
             alcance="ninguno",
             trabajo=trabajo,
             integridad=integridad,
+            completitud=completitud,
+            cobertura=cobertura,
         )
 
     if ev.outcome == "cancelled":
@@ -409,6 +431,8 @@ __all__ = [
     "CODIGOS_DE_RAZON",
     "AlcanceCertificado",
     "CacheObservado",
+    "CoberturaWorldspaces",
+    "CompletitudGlobal",
     "EvidenciaVeredicto",
     "GrassCacheOutcome",
     "GrassCacheVerdict",

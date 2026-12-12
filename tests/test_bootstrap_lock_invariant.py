@@ -152,6 +152,9 @@ SITIOS_ESPERADOS: set[tuple[str, str, str]] = {
     # 2. bootstrap delegado (crea schema, no abre)
     ("sky_claw/app/core/database.py", "DatabaseAgent._init_db_con_lock", "delegada"),
     ("sky_claw/app/core/dlq_manager.py", "DLQManager._ensure_schema", "delegada"),
+    # P11 (rig MVP 2026-12-07): habilitar el orden de carga crea la tabla de reservas sobre la DB del gestor, en
+    # ``transactional_bootstrap``.
+    ("sky_claw/app/db/load_order_coordination.py", "LoadOrderCoordination._crear_autoridad", "delegada"),
     # 3. inicializador del lifecycle: abre, pasa a WAL y publica. Tiene ventana
     #    propia; se clasifica por CONDUCTA (``convertir_a_wal``), no por el
     #    prefijo del nombre — su nombre no dice "recover".

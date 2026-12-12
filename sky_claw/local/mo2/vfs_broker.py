@@ -48,6 +48,10 @@ from sky_claw.local.mo2.vfs_session import VfsProcessSession
 
 logger = logging.getLogger(__name__)
 
+#: Razón de la cuarentena que deja reclamar el lock de un broker que murió sin cerrar. Es la única sin job: la GUI
+#: la deja liberar (:attr:`VfsExecutionBroker.cuarentena_liberable_por_el_operador`).
+RAZON_LOCK_HUERFANO_RECLAMADO = "reclamación de lock huérfano tras salida no limpia de broker previo"
+
 _BRIDGE_CONNECT_TIMEOUT = 10.0
 _DESCRIPTOR_TTL_SECONDS = 24 * 60 * 60
 # El broker vive toda la sesión de la app y el bridge y el worker rechazan un descriptor vencido: se renueva cada hora
@@ -98,6 +102,9 @@ async def _cancel_and_join(task: asyncio.Future[Any]) -> None:
 #: marca de terminalidad confirmada de ``rollback_veto``: dice «no se remitió»,
 #: no «se observó la salida», y sólo lo lee quien sabe distinguirlo.
 JOB_NO_REMITIDO_ATTR = "vfs_job_no_remitido"
+
+#: Qué hacer cuando el bridge no se conectó y no dio motivo: casi siempre, MO2 está cerrado.
+_SIN_BRIDGE_ABRI_MO2 = ": ¿está MO2 abierto? Abrí MO2 (el puente de Sky-Claw se conecta solo) y volvé a intentar."
 
 
 def marcar_job_no_remitido(exc: BaseException | None) -> None:
@@ -375,9 +382,32 @@ class VfsExecutionBroker:
         return self._descriptor_path
 
     @property
+    def trabajo_en_curso(self) -> bool:
+        """Si un job o una sesión de esta instancia tiene tomado el lock (cualquier superficie: GUI o agente LLM).
+
+        El lock de instancia se retiene durante todo el job y toda la sesión (ADR 0007), así que también cubre las
+        corridas que el agente deja en segundo plano. Lo usa el cierre de la GUI (rig MVP P21) para no cortarlas.
+        """
+        return self._instance_lock.locked()
+
+    @property
     def quarantine_reason(self) -> str | None:
         """Razón de la cuarentena activa si la instancia está aislada por terminalidad desconocida."""
         return self._quarantine_reason
+
+    @property
+    def cuarentena_liberable_por_el_operador(self) -> bool:
+        """La cuarentena es la del lock huérfano reclamado, sin job y sin trabajos en curso (rig MVP 2026-12-07, P12).
+
+        Es el único caso que la GUI deja liberar con el broker vivo: no hay un job cuya terminalidad dudar, sólo un
+        Sky-Claw anterior que se cerró sin limpiar. Cualquier otra cuarentena (con job, marcador ilegible, lock
+        envenenado) sigue siendo ``--mode vfs-quarantine`` con Sky-Claw cerrado.
+        """
+        return (
+            self._quarantine_reason == RAZON_LOCK_HUERFANO_RECLAMADO
+            and self._quarantined_job_id is None
+            and not any(not salida.done() for salida in self._worker_exit.values())
+        )
 
     def _load_quarantine(self) -> None:
         if self._quarantine_path.exists():
@@ -403,7 +433,7 @@ class VfsExecutionBroker:
                 pass
 
         if getattr(self, "_reclaimed_orphan_lock", False):
-            reason = "reclamación de lock huérfano tras salida no limpia de broker previo"
+            reason = RAZON_LOCK_HUERFANO_RECLAMADO
             self._quarantine_reason = reason
             self._quarantined_job_id = None
             payload = {
@@ -865,8 +895,21 @@ class VfsExecutionBroker:
         try:
             await asyncio.wait_for(self._bridge_ready.wait(), timeout=timeout)
         except TimeoutError as exc:
-            motivo = f": {self._bridge_rechazado}" if self._bridge_rechazado else ""
+            # Sin motivo de rechazo, lo habitual es que MO2 esté cerrado (rig MVP 10/12, P23): se dice qué hacer.
+            motivo = f": {self._bridge_rechazado}" if self._bridge_rechazado else _SIN_BRIDGE_ABRI_MO2
             raise VfsBrokerError(f"MO2 bridge no se conectó al broker{motivo}") from exc
+
+    async def _esperar_bridge_sin_remitir(self) -> None:
+        """Espera al bridge; si no llega, el job no se remitió (ni manifiesto ni launch) y la excepción lo dice.
+
+        Las dos entradas (``submit`` y ``open_session``) pasan por acá: sin la marca, quien llama trataba un MO2
+        cerrado como terminalidad desconocida y dejaba la reserva de load-order pendiente (rig MVP 10/12, P23).
+        """
+        try:
+            await self.wait_until_ready()
+        except BaseException as exc:
+            marcar_job_no_remitido(exc)
+            raise
 
     def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> None:
         """Validaciones comunes de ``submit``/``open_session`` (una sola copia)."""
@@ -1031,7 +1074,7 @@ class VfsExecutionBroker:
                 raise VfsInstanceQuarantinedError(
                     f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
                 )
-            await self.wait_until_ready()
+            await self._esperar_bridge_sin_remitir()
             manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
             await self._esperar_sin_renovacion_del_descriptor(manifest_path)
             result_future, exit_future = self._registrar_job(job, challenge)
@@ -1151,7 +1194,7 @@ class VfsExecutionBroker:
                 raise VfsInstanceQuarantinedError(
                     f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
                 )
-            await self.wait_until_ready()
+            await self._esperar_bridge_sin_remitir()
             manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
             await self._esperar_sin_renovacion_del_descriptor(manifest_path)
             result_future, exit_future = self._registrar_job(job, challenge)

@@ -1,0 +1,65 @@
+{
+  "caso": "l4",
+  "etiqueta": "A01",
+  "run_id": "l4-A01",
+  "nonce": "46d240e58ed9",
+  "inicio": "2026-12-12T13:24:22-0300",
+  "host_pid": 16832,
+  "host_ct": 1797092659.0913732,
+  "matar": "mo2",
+  "canario": {
+    "pids": [
+      21188,
+      13752,
+      4420,
+      18336,
+      15032,
+      18112,
+      15960,
+      21472,
+      3756,
+      20696
+    ],
+    "desde": 1797092662.7328513,
+    "hasta": 1797092662.90937
+  },
+  "desde": 1797092662.90937,
+  "observador_json": "l4-A01-observador.json",
+  "observador_pid": 15924,
+  "resultado": {
+    "profile": "R0_Descartable",
+    "success": false,
+    "message": "LOOT timed out after 120s El rollback automático se VETÓ: LOOT o su worker USVFS pudieron seguir vivos (terminalidad desconocida) y restaurar pisaría su escritura. La transacción del journal queda PENDIENTE. Verificá que no queden procesos de LOOT/usvfs, liberá la cuarentena de la instancia (`--mode vfs-quarantine`, docs/operations/recovery.md) y restaurá plugins.txt/loadorder.txt desde los snapshots indicados.",
+    "return_code": -1,
+    "sorted_plugins": [],
+    "warnings": [],
+    "errors": [],
+    "outcome": "fail",
+    "outcome_detail": "LOOT no terminó dentro de 120s y fue detenido. La evidencia disponible no distingue la causa: un diálogo modal (fallo de sort main_window.cpp:1585, load order ambiguo main_window.cpp:1655/2357, error al actualizar masterlist/prelude main_window.cpp:1291-1292), mensajes de error (p. ej. de plugins) que cancelan el auto-sort o el auto-cierre (main_window.cpp:2835-2845/2878-2880) o un sort más lento que el timeout. El log de LOOT de esta corrida registra: [error]: Failed to find the style sheet for the \"default-light-fusion-windows\" theme in the filesystem or built-in resources. El rollback automático se VETÓ: LOOT o su worker USVFS pudieron seguir vivos (terminalidad desconocida) y restaurar pisaría su escritura. La transacción del journal queda PENDIENTE. Verificá que no queden procesos de LOOT/usvfs, liberá la cuarentena de la instancia (`--mode vfs-quarantine`, docs/operations/recovery.md) y restaurá plugins.txt/loadorder.txt desde los snapshots indicados.",
+    "failure_reason": "timeout",
+    "rolled_back": false,
+    "rollback_vetoed": true,
+    "snapshots": [
+      {
+        "original_path": "G:\\Tests_Agentes\\Claude\\loot_contencion\\mo2\\profiles\\R0_Descartable\\plugins.txt",
+        "snapshot_path": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-loot-contencion\\docs\\validation\\2026-12-12_loot_contencion\\.skyclaw_backups\\snapshots\\2026-12-12\\590dd0e9af3d2708_plugins.txt"
+      },
+      {
+        "original_path": "G:\\Tests_Agentes\\Claude\\loot_contencion\\mo2\\profiles\\R0_Descartable\\loadorder.txt",
+        "snapshot_path": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-loot-contencion\\docs\\validation\\2026-12-12_loot_contencion\\.skyclaw_backups\\snapshots\\2026-12-12\\96f4e26fd7e8de09_loadorder.txt"
+      }
+    ],
+    "loot_log": {
+      "errores": [
+        "[error]: Failed to find the style sheet for the \"default-light-fusion-windows\" theme in the filesystem or built-in resources."
+      ],
+      "fatales": [],
+      "truncado": false
+    },
+    "error": "LOOT timed out after 120s El rollback automático se VETÓ: LOOT o su worker USVFS pudieron seguir vivos (terminalidad desconocida) y restaurar pisaría su escritura. La transacción del journal queda PENDIENTE. Verificá que no queden procesos de LOOT/usvfs, liberá la cuarentena de la instancia (`--mode vfs-quarantine`, docs/operations/recovery.md) y restaurá plugins.txt/loadorder.txt desde los snapshots indicados."
+  },
+  "fin_tarea_ts": 1797092816.842219,
+  "observador_rc": 0,
+  "cuarentena": "teardown sin confirmación de worker_exit: el bridge MO2 no reconectó en 30.0s y nadie confirmó que el Job del worker quedó vacío",
+  "fin": "2026-12-12T13:26:56-0300"
+}

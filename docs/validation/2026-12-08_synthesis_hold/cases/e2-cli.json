@@ -1,0 +1,544 @@
+{
+  "caso": "e2",
+  "etiqueta": "cli",
+  "run_id": "e2-cli",
+  "nonce": "75994b8f0790",
+  "inicio": "2026-12-08T18:37:41.281-03:00",
+  "host_pid": 11188,
+  "host_ct": 1796765857.7273145,
+  "corte_tipo": "cli",
+  "pre_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "pre_rollbacks": [],
+  "cache_antes": {
+    "existe": true,
+    "archivos": 6211,
+    "bytes": 906026930
+  },
+  "lease_antes": null,
+  "canario": {
+    "pids": [
+      30744,
+      13212,
+      22368,
+      2764,
+      23236,
+      34348,
+      14268,
+      23068,
+      19508,
+      15012
+    ],
+    "desde": 1796765862.020127,
+    "hasta": 1796765862.1925278
+  },
+  "desde": 1796765862.1925278,
+  "observador_json": "e2-cli-observador.json",
+  "observador_pid": 1280,
+  "inicio_job": {
+    "success": true,
+    "message": "",
+    "estado": "en_curso",
+    "trabajo_id": "synthesis-20261208-213742-b6ba24",
+    "instrucciones": "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se descarta. No vuelvas a lanzarlo mientras tanto."
+  },
+  "disparo": {
+    "tipo": "cli",
+    "pid": 24272,
+    "ct": 1796765874.6499505,
+    "nombre": "Synthesis.Bethesda.CLI.exe",
+    "cmdline": "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\tools\\Synthesis\\Synthesis.Bethesda.CLI.exe run-pipeline --OutputDirectory G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output --PipelineSettingsPath G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-eljo997a.json --ProfileIdentifier SynthesisRig --DataFolderPath G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\game\\Data --LoadOrderFilePath G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\tmp\\skyclaw-synthesis-plugins-2tlplgw4.txt --BlockBuildingWithinMo2 --Shortcircuit",
+    "visto_ts": 1796765874.9775
+  },
+  "corte": {
+    "via": "GestorDeTrabajosDeSynthesis.cerrar()",
+    "t_c": 1796765874.9775,
+    "duracion_s": 0.256
+  },
+  "sobrevivientes_driver": [
+    {
+      "etiqueta": "+0s",
+      "ts": 1796765875.2335246,
+      "host_desc": [
+        {
+          "pid": 1280,
+          "ppid": 11188,
+          "nombre": "python.exe",
+          "ct": 1796765862.1944218
+        },
+        {
+          "pid": 2984,
+          "ppid": 1280,
+          "nombre": "python.exe",
+          "ct": 1796765862.200814
+        },
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367
+        }
+      ],
+      "relevantes": [
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 20956,
+          "ppid": 17196,
+          "nombre": "conhost.exe",
+          "ct": 1796765871.8149188,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 31580,
+          "ppid": 23188,
+          "nombre": "conhost.exe",
+          "ct": 1796765867.7649643,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        }
+      ]
+    },
+    {
+      "etiqueta": "+2s",
+      "ts": 1796765877.252288,
+      "host_desc": [
+        {
+          "pid": 1280,
+          "ppid": 11188,
+          "nombre": "python.exe",
+          "ct": 1796765862.1944218
+        },
+        {
+          "pid": 2984,
+          "ppid": 1280,
+          "nombre": "python.exe",
+          "ct": 1796765862.200814
+        },
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367
+        }
+      ],
+      "relevantes": [
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 20956,
+          "ppid": 17196,
+          "nombre": "conhost.exe",
+          "ct": 1796765871.8149188,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 31580,
+          "ppid": 23188,
+          "nombre": "conhost.exe",
+          "ct": 1796765867.7649643,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        }
+      ]
+    },
+    {
+      "etiqueta": "+10s",
+      "ts": 1796765885.2738068,
+      "host_desc": [
+        {
+          "pid": 1280,
+          "ppid": 11188,
+          "nombre": "python.exe",
+          "ct": 1796765862.1944218
+        },
+        {
+          "pid": 2984,
+          "ppid": 1280,
+          "nombre": "python.exe",
+          "ct": 1796765862.200814
+        },
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367
+        }
+      ],
+      "relevantes": [
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 20956,
+          "ppid": 17196,
+          "nombre": "conhost.exe",
+          "ct": 1796765871.8149188,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 31580,
+          "ppid": 23188,
+          "nombre": "conhost.exe",
+          "ct": 1796765867.7649643,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        }
+      ]
+    },
+    {
+      "etiqueta": "+30s",
+      "ts": 1796765905.236555,
+      "host_desc": [
+        {
+          "pid": 1280,
+          "ppid": 11188,
+          "nombre": "python.exe",
+          "ct": 1796765862.1944218
+        },
+        {
+          "pid": 2984,
+          "ppid": 1280,
+          "nombre": "python.exe",
+          "ct": 1796765862.200814
+        },
+        {
+          "pid": 19000,
+          "ppid": 2984,
+          "nombre": "conhost.exe",
+          "ct": 1796765862.205367
+        }
+      ],
+      "relevantes": [
+        {
+          "pid": 16556,
+          "ppid": 9428,
+          "nombre": "conhost.exe",
+          "ct": 1796765889.4350863,
+          "cmdline": "\\??\\C:\\WINDOWS\\system32\\conhost.exe 0x4"
+        },
+        {
+          "pid": 20884,
+          "ppid": 4112,
+          "nombre": "conhost.exe",
+          "ct": 1796765892.46041,
+          "cmdline": "\\\\?\\C:\\WINDOWS\\system32\\conhost.exe --headless --width 80 --height 24 --signal 0x804 --server 0x598"
+        }
+      ]
+    }
+  ],
+  "estado_job": {
+    "estado": "cancelado",
+    "status": {
+      "success": true,
+      "message": "",
+      "trabajo": {
+        "trabajo_id": "synthesis-20261208-213742-b6ba24",
+        "tipo": "corrida",
+        "estado": "cancelado",
+        "parametros": {
+          "create_snapshot": true
+        },
+        "iniciado_en": 1796765862.1980703,
+        "duracion_segundos": 13.0
+      }
+    }
+  },
+  "post_output": {
+    "Synthesis.esp": "fe9b7b8a9ef8d25eaae625abb161f7772d1d1b8461fdb27f307280ffb0625275"
+  },
+  "post_rollbacks": [],
+  "overwrite": {
+    "existe": true,
+    "archivos": 0,
+    "bytes": 0
+  },
+  "cache_despues": {
+    "existe": true,
+    "archivos": 6211,
+    "bytes": 906026930
+  },
+  "lease_despues": null,
+  "journal": [
+    {
+      "tx": 26,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:06:12",
+      "committed_at": "2026-12-07 19:06:26",
+      "rolled_back_at": null,
+      "owner_pid": 18492,
+      "entries": [
+        [
+          40,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          41,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 27,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:07:39",
+      "committed_at": "2026-12-07 19:07:54",
+      "rolled_back_at": null,
+      "owner_pid": 13672,
+      "entries": [
+        [
+          42,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          43,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 28,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:08:50",
+      "committed_at": "2026-12-07 19:09:04",
+      "rolled_back_at": null,
+      "owner_pid": 15780,
+      "entries": [
+        [
+          44,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          45,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 29,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:09:33",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 596,
+      "entries": [
+        [
+          46,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 30,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:13:51",
+      "committed_at": "2026-12-07 19:14:04",
+      "rolled_back_at": null,
+      "owner_pid": 2572,
+      "entries": [
+        [
+          47,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          48,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 31,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:14:49",
+      "committed_at": "2026-12-07 19:15:00",
+      "rolled_back_at": null,
+      "owner_pid": 4288,
+      "entries": [
+        [
+          49,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          50,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 32,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:15:45",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 10:30:48",
+      "owner_pid": 12264,
+      "entries": [
+        [
+          51,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 33,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-07 19:23:18",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-07 19:23:18",
+      "owner_pid": 14904,
+      "entries": [
+        [
+          52,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 34,
+      "status": "rolled_back",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 10:36:14",
+      "committed_at": null,
+      "rolled_back_at": "2026-12-08 21:25:17",
+      "owner_pid": 2184,
+      "entries": [
+        [
+          53,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 35,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:29:26",
+      "committed_at": "2026-12-08 21:30:00",
+      "rolled_back_at": null,
+      "owner_pid": 26676,
+      "entries": [
+        [
+          54,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          55,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 36,
+      "status": "committed",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:30:32",
+      "committed_at": "2026-12-08 21:30:44",
+      "rolled_back_at": null,
+      "owner_pid": 26676,
+      "entries": [
+        [
+          56,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ],
+        [
+          57,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    },
+    {
+      "tx": 37,
+      "status": "pending",
+      "description": "synthesis_pipeline",
+      "created_at": "2026-12-08 21:37:51",
+      "committed_at": null,
+      "rolled_back_at": null,
+      "owner_pid": 11188,
+      "entries": [
+        [
+          58,
+          "completed",
+          "file_modify",
+          "G:\\SkyClaw_R0_Rig_G\\synthesis_20261205\\mo2\\mods\\Sky-Claw Synthesis Output\\Synthesis.esp",
+          0
+        ]
+      ]
+    }
+  ],
+  "observador_rc": 0,
+  "hitl_auto": [],
+  "fin": "2026-12-08T18:38:26.384-03:00"
+}

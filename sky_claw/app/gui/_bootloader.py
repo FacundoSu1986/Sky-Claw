@@ -353,29 +353,8 @@ async def _gui_mod_update_loop(ctx: AppContext) -> None:
 
 
 def contar_clientes_con_socket_vivo(instances: Mapping[str, Any]) -> int:
-    """Cuenta clientes NiceGUI con al menos un socket realmente vivo.
-
-    NO alcanza con ``Client.has_socket_connection``: en NiceGUI 3.12.1 es
-    literalmente ``tab_id is not None``, y ``Client.handle_disconnect`` hace
-    ``self.tab_id = None`` INCONDICIONALMENTE. En un reconnect solapado —el
-    socket de reemplazo completa el handshake antes de que se procese la
-    desconexión del viejo— ``_num_connections`` sigue positivo (hay socket
-    vivo) pero ``tab_id`` ya quedó en None, y ``handle_handshake`` nunca lo
-    restaura. Contar por esa propiedad daría CERO y el watchdog apagaría la app
-    con el usuario conectado.
-
-    ``_num_connections`` es privado, así que se degrada a la propiedad pública
-    si una versión futura de NiceGUI lo saca.
-    """
-    total = 0
-    for cliente in instances.values():
-        conexiones = getattr(cliente, "_num_connections", None)
-        if conexiones is not None:
-            if any(n > 0 for n in conexiones.values()):
-                total += 1
-        elif getattr(cliente, "has_socket_connection", False):
-            total += 1
-    return total
+    """Cuenta clientes NiceGUI con al menos un socket realmente vivo (ver :func:`sky_claw_gui.cliente_con_socket_vivo`)."""
+    return sum(1 for cliente in instances.values() if sky_claw_gui.cliente_con_socket_vivo(cliente))
 
 
 class ExitWatchdog:
