@@ -287,6 +287,7 @@ async def test_un_dispatch_concurrente_no_hereda_el_cliente() -> None:
 #: la aprobación quedaría scoped a su pestaña y su ``finally`` no desalojaría una ajena.
 #: ``run_eleccion_bodyslide`` y ``run_construir_bodyslide`` (BodySlide PR 4b2b) leen y guardan la elección de la vista por el
 #: dispatcher; la corrida sale por ``run_ritual``. Sus tools de lectura y guardado van sin gate, pero se las trata igual.
+#: ``run_guardar_ganador_bodyslide`` (BodySlide D-N7) guarda el ganador de un choque por el dispatcher; mismo trato.
 #: ``run_descarga_por_id`` (PR-10, P6b) pide una descarga de Nexus: egress de red con aprobación OBLIGATORIA, la más
 #: sensible de la familia junto con ``run_ritual_install``.
 LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
@@ -297,6 +298,7 @@ LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
         "run_diagnostico_parallax",
         "run_eleccion_bodyslide",
         "run_construir_bodyslide",
+        "run_guardar_ganador_bodyslide",
         "run_descarga_por_id",
     }
 )
@@ -420,6 +422,31 @@ async def _invocar_run_construir_bodyslide(store: ReactiveStore, tab_id: str | N
     )
 
 
+async def _invocar_run_guardar_ganador_bodyslide(
+    store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]
+) -> None:
+    """El espía corre en el guardado del ganador, el dispatch propio de este lanzador (la relectura posterior es
+    ``run_eleccion_bodyslide``, que tiene su propia receta)."""
+    from sky_claw.app.gui.controllers import ritual_runner
+
+    if tab_id is not None:
+        choque = {"clave": "meshes\\body", "candidatos": ["A"], "guardado": None, "estado": "pendiente"}
+        ritual_runner._escribir_elecciones(
+            store,
+            {tab_id: {"grupos": ["CBBE"], "grupo": "CBBE", "eleccion": {"ganadores": {"choques": [choque]}}}},
+        )
+
+    class _Supervisor:
+        async def dispatch_tool(self, nombre: str, _args: dict) -> dict:
+            if nombre == ritual_runner.NOMBRE_TOOL_GUARDAR_GANADOR_BODYSLIDE:
+                await _ejecutar_espia(espia)
+            return {"success": True, "message": ""}
+
+    await ritual_runner.run_guardar_ganador_bodyslide(
+        "CBBE", "meshes\\body", "A", supervisor=_Supervisor(), store=store, tab_id=tab_id
+    )
+
+
 async def _invocar_run_descarga_por_id(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
     """PR-10 (P6b): el espía corre dentro de ``descargar_mod_por_id``, donde ``download_mod`` pide la aprobación."""
     from sky_claw.app.gui.controllers.ritual_runner import run_descarga_por_id
@@ -440,6 +467,7 @@ RECETAS_DE_INVOCACION = {
     "run_diagnostico_parallax": _invocar_run_diagnostico_parallax,
     "run_eleccion_bodyslide": _invocar_run_eleccion_bodyslide,
     "run_construir_bodyslide": _invocar_run_construir_bodyslide,
+    "run_guardar_ganador_bodyslide": _invocar_run_guardar_ganador_bodyslide,
     "run_descarga_por_id": _invocar_run_descarga_por_id,
 }
 
