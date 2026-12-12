@@ -604,6 +604,26 @@ POSIX la misma evidencia se clasificaba `DIFIERE` —una discrepancia fabricada 
 el host que corre los tests—. No se agregó ningún lector de presets ni escritura
 en UIA.
 
+## Rig MVP asistido de descarga — pendientes
+
+La repetición del MVP pasó de punta a punta
+([informe](validation/2026-12-11_repeticion_mvp_descarga_asistida.md); la evidencia está fuera del repo). Quedan
+estos pendientes, cada uno con su motivo:
+
+1. **P6 — Ollama local.** Bloqueado por la allow-list de red y `SafeResolver`, que no admiten un modelo en
+   `localhost` como proveedor. Abrirlo es una decisión de seguridad aparte.
+2. **P16 — aviso del puente en cada reintento.** El puente de MO2 repite el aviso de conexión en cada intento.
+   Cambiarlo modifica el bundle del puente y su digest, así que va con la próxima versión del puente.
+3. **P17 — LOOT lanzado a mano fuera de MO2.** Lee el `plugins.txt` de `%LOCALAPPDATA%` y no el del perfil. Es
+   diseño de LOOT; la SOP del pipeline lo advierte. Sky-Claw siempre lo lanza dentro del VFS.
+4. **P18 — arrastrar archivos a Sky-Claw.** No está implementado; #1150 sacó el texto que lo prometía. Instalar se
+   hace desde el chat o desde Descargas.
+5. **Marca «job no remitido» en Synthesis, BodySlide y DynDOLOD.** Solo LOOT traduce un job que nunca se remitió
+   (MO2 cerrado) a una precondición sin rollback vetado (#1152). Los otros runners con VFS no leen la marca todavía.
+6. **Resultado de Grass sin botón de recuperación.** Si Grass deja una operación pendiente, la GUI no ofrece la
+   salida guiada que sí tiene LOOT; hoy se recupera por la línea de comandos.
+7. **«Cerrar Sky-Claw» sin probar en el rig.** #1158 se probó con tests; falta usarlo con el exe recompilado.
+
 ## 2.3 Zero-Trust — 2 ítems residuales
 
 Persisten dos trabajos no urgentes heredados del inventario Zero-Trust:
