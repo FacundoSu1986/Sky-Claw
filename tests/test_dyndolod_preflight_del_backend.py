@@ -822,6 +822,8 @@ _ASK_FUERA_DE_LA_ETAPA_9 = {
     ("sky_claw/app/agent/tools/nexus_tools.py", "download_mod"),
     # BodySlide PR 4a: confirmar el preset elegido para un grupo escribe la config; no lanza ningún proceso.
     ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
+    # BodySlide PR 4c-2: confirmar el ganador de una clave escribe la config; no lanza ningún proceso.
+    ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_ganador_bodyslide"),
     ("sky_claw/app/agent/tools/system_tools.py", "install_mod_from_archive"),
     ("sky_claw/app/agent/tools/xedit_bridge_tools.py", "_pedir_aprobacion_de_admision"),
     ("sky_claw/app/orchestrator/sync_engine.py", "SyncEngine._check_and_update_mod"),

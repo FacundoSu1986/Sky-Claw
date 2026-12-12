@@ -377,16 +377,18 @@ async def guardar_ganador_bodyslide(
     group: str,
     key: str,
     outfit: str,
+    destino: Callable[[], Any] | None = None,
 ) -> str:
     """Tool ``save_bodyslide_winner``: guarda el outfit ganador de ``key`` en ``group`` (PR 4c-2).
 
     La salida de un ``CONFLICT_IN_GROUP`` nombra la clave y sus candidatos; el operador elige
     uno. Los argumentos del agente NO cuentan como confirmación: el agente podría pasar una
-    clave o un outfit que el operador no eligió. Por eso la tool valida el triple y pide
-    aprobación explícita mostrándolo exacto. Sin canal de aprobación, rechazada o vencida,
-    no escribe nada. Guarda por la misma función que usará la GUI, que relee el disco y
-    cambia solo la entrada de la clave.
+    clave o un outfit que el operador no eligió. Por eso la tool valida el triple contra la
+    copia vigente del catálogo y pide aprobación explícita mostrándolo exacto. Sin canal de
+    aprobación, rechazada o vencida, no escribe nada. Guarda por la misma función que usará la
+    GUI, que relee el disco y cambia solo la entrada de la clave.
     """
+    from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
     from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_grupo
     from sky_claw.local.tools.bodyslide_presets import (
         GanadoresIlegiblesError,
@@ -394,6 +396,9 @@ async def guardar_ganador_bodyslide(
         _validar_ganador,
         guardar_ganador_de_clave_bloqueante,
     )
+    from sky_claw.local.tools.bodyslide_seleccion import validar_candidato_de_choque
+    from sky_claw.local.tools.bodyslide_service import salidas_vigentes_de_grupo
+    from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
 
     def _fallo(mensaje: str) -> str:
         return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje)})
@@ -407,6 +412,16 @@ async def guardar_ganador_bodyslide(
     try:
         _validar_ganador(group, key, outfit)
     except GanadorNoGuardableError as exc:
+        return _fallo(f"El ganador no se guardó: {exc}")
+    if destino is None:
+        return _fallo("El ganador no se guardó: sin destino no se puede validar contra el catálogo vigente.")
+    try:
+
+        def _candidatos() -> Any:
+            return salidas_vigentes_de_grupo(destino(), group).conflictos_de_clave
+
+        validar_candidato_de_choque(await asyncio.to_thread(_candidatos), key, outfit)
+    except (HeadlessContractError, CatalogoError, PresetsNoLegiblesError, OSError, ValueError) as exc:
         return _fallo(f"El ganador no se guardó: {exc}")
     if hitl is None:
         return _fallo("El ganador no se guardó: no hay canal para pedir la aprobación del operador.")

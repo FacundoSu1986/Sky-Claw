@@ -1109,7 +1109,8 @@ class TestDownloadModSchema:
         # PR-4b1 (ADR 0019 §2.6): run_synthesis + synthesis_status (Synthesis desde el agente): 27 -> 29.
         # PR-4b3 (ADR 0019 §2.6): fijar_preset_synthesis (SynthesisPreset del perfil activo): 29 -> 30.
         # BodySlide PR 4a: save_bodyslide_preset (preset elegido por el operador, con HITL): 30 -> 31.
-        assert len(tool_registry.tools) == 31
+        # BodySlide PR 4c-2: save_bodyslide_winner (ganador de un choque, con HITL): 31 -> 32.
+        assert len(tool_registry.tools) == 32
 
 
 # ---------------------------------------------------------------------------

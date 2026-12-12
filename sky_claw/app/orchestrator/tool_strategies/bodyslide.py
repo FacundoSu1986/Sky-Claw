@@ -200,6 +200,9 @@ class GuardarGanadorBodySlideStrategy:
             return _fallo(MOTIVO_SIN_CABLEADO)
         if self._cableado.config_path is None:
             return _fallo("No hay archivo de configuración donde guardar el ganador de BodySlide.")
+        if self._cableado.destino is None:
+            return _fallo("El ganador no se guardó: sin destino no se puede validar contra el catálogo vigente.")
+        from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
         from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_grupo
         from sky_claw.local.tools.bodyslide_presets import (
             GanadoresIlegiblesError,
@@ -207,6 +210,9 @@ class GuardarGanadorBodySlideStrategy:
             _validar_ganador,
             guardar_ganador_de_clave_bloqueante,
         )
+        from sky_claw.local.tools.bodyslide_seleccion import validar_candidato_de_choque
+        from sky_claw.local.tools.bodyslide_service import salidas_vigentes_de_grupo
+        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
 
         try:
             validar_nombre_de_grupo(grupo)
@@ -215,6 +221,16 @@ class GuardarGanadorBodySlideStrategy:
         try:
             _validar_ganador(grupo, clave, outfit)
         except GanadorNoGuardableError as exc:
+            return _fallo(f"El ganador no se guardó: {exc}")
+        try:
+            destino = self._cableado.destino
+
+            def _candidatos() -> Any:
+                assert destino is not None
+                return salidas_vigentes_de_grupo(destino(), grupo).conflictos_de_clave
+
+            validar_candidato_de_choque(await asyncio.to_thread(_candidatos), clave, outfit)
+        except (HeadlessContractError, CatalogoError, PresetsNoLegiblesError, OSError, ValueError) as exc:
             return _fallo(f"El ganador no se guardó: {exc}")
         try:
             await guardar_ganador_de_clave_bloqueante(self._cableado.config_path, grupo, clave, outfit)

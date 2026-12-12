@@ -518,9 +518,10 @@ class BodySlideGanadorParams(pydantic.BaseModel):
         max_length=512,
         description="Conflicting output key the operator resolved (lowercase OutputPath\\\\OutputFile).",
     )
+    # Sin tope de largo: los candidatos los declara el catálogo y la única validación canónica es
+    # ``_validar_ganador`` (no vacío, sin control); un tope acá rechazaría outfits que la GUI acepta.
     outfit: str = pydantic.Field(
         min_length=1,
-        max_length=128,
         description="Exact name of the outfit the operator chose as winner for that key.",
     )
 
