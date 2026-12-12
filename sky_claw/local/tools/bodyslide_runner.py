@@ -30,11 +30,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import os
 import pathlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from sky_claw.app.db.rollback_veto import mark_unknown_terminality
@@ -71,6 +72,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     cuarentena_activa,
     identidad_actual,
     iniciar_transaccion,
+    leer_config_original,
 )
 from sky_claw.local.tools.bodyslide_lanzador import (
     NOMBRE_DEL_LOG,
@@ -78,6 +80,11 @@ from sky_claw.local.tools.bodyslide_lanzador import (
     PedidoDeLanzamiento,
     SalidaDelLanzamiento,
     TerminalidadDesconocidaError,
+)
+from sky_claw.local.tools.bodyslide_seleccion import (
+    BuildSelectionIlegibleError,
+    PlanDeSeleccion,
+    componer_build_selection,
 )
 from sky_claw.local.tools.output_targets import bodyslide_output_root, bodyslide_output_target
 
@@ -256,6 +263,11 @@ def _conjunto_de_archivos_previos(destino: pathlib.Path) -> set[str]:
         except ValueError:
             continue
     return previos
+
+
+def _componer_seleccion(exe_dir: pathlib.Path, plan: PlanDeSeleccion) -> bytes:
+    """BuildSelection.xml a sembrar: el del operador (leído como lo snapshotea el journal) + el plan."""
+    return componer_build_selection(plan, leer_config_original(exe_dir / ARCHIVOS_JOURNALEADOS[2]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -580,6 +592,7 @@ class BodySlideRunner:
         manifest: ManifiestoArtefactos | None = None,
         staging: StagingDeCorrida | None = None,
         project_path: pathlib.Path | None = None,
+        seleccion: PlanDeSeleccion | None = None,
     ) -> BodySlideResult:
         """Execute BodySlide in batch mode for a specific group.
 
@@ -590,6 +603,11 @@ class BodySlideRunner:
         del argv y el ``OutputDataPath`` sembrado son EXACTAMENTE ``staging.salida``, y el pedido
         lleva su ``run_id`` para que el worker VFS derive la misma ruta. Dormido: solo lo pide el
         servicio con la barrera alta.
+
+        ``seleccion`` (4c-1c, D-N5): plan con los ganadores de las claves en conflicto. Si declara
+        ``OutputChoice``, se compone ``BuildSelection.xml`` (el del operador + los ganadores), se
+        journalea como siembra y el manifiesto evaluado lleva su sha256. Se recompone tras el
+        snapshot del journal, igual que ``Config.xml``: un cambio en esa ventana no se siembra.
 
         ``project_path`` (PR 3b-2a): la copia fija del catálogo que armó el servicio. Se siembra como
         ``ProjectPath`` en las DOS cuentas de la siembra (antes y después del snapshot del journal):
@@ -748,6 +766,19 @@ class BodySlideRunner:
             message = str(exc)
             logger.error("BodySlide aborted before spawn: %s", message)
             return resultado_de_fallo("CONFIG_PRECONDITION_FAILED", message)
+        build_selection: bytes | None = None
+        if seleccion is not None and seleccion.output_choices:
+            if manifest is None or dict(manifest.ganadores) != {k.lower(): v for k, v in seleccion.ganadores.items()}:
+                message = "El manifiesto no declara los mismos ganadores que el plan de selección; no se siembra."
+                logger.error("BodySlide aborted before spawn: %s", message)
+                return resultado_de_fallo("PRECONDITION_FAILED", message)
+            try:
+                build_selection = await asyncio.to_thread(_componer_seleccion, exe_dir, seleccion)
+            except (BuildSelectionIlegibleError, JournalError, OSError) as exc:
+                message = f"BuildSelection.xml del operador no se puede usar para sembrar los ganadores: {exc}"
+                logger.error("BodySlide aborted before spawn: %s", message)
+                return resultado_de_fallo("PRECONDITION_FAILED", message)
+            manifest = replace(manifest, build_selection_sha256=hashlib.sha256(build_selection).hexdigest())
         identidad = await asyncio.to_thread(identidad_actual, exe_dir)
         if identidad is None:
             message = (
@@ -760,7 +791,11 @@ class BodySlideRunner:
 
         def _abrir() -> TransaccionDeConfig:
             transaccion = iniciar_transaccion(
-                almacen=almacen, identidad=identidad, exe_dir=exe_dir, bytes_sembrados=bytes_sembrados
+                almacen=almacen,
+                identidad=identidad,
+                exe_dir=exe_dir,
+                bytes_sembrados=bytes_sembrados,
+                build_selection=build_selection,
             )
             abiertas.append(transaccion)
             return transaccion
@@ -802,6 +837,17 @@ class BodySlideRunner:
             )
         except BodySlideConfigPreconditionError:
             recalculada = None
+        if build_selection is not None and seleccion is not None:
+            try:
+                seleccion_recalculada: bytes | None = await asyncio.to_thread(_componer_seleccion, exe_dir, seleccion)
+            except (BuildSelectionIlegibleError, JournalError, OSError):
+                seleccion_recalculada = None
+            if seleccion_recalculada != build_selection:
+                with contextlib.suppress(JournalError, OSError):
+                    await mutar_hasta_terminal(tx.abortar_sin_mutar)
+                message = "BuildSelection.xml cambió entre la composición y el snapshot del journal; no se siembra."
+                logger.error("BodySlide aborted before spawn: %s", message)
+                return resultado_de_fallo("CONCURRENT_MODIFICATION", message)
         if recalculada != bytes_sembrados:
             with contextlib.suppress(JournalError, OSError):
                 await mutar_hasta_terminal(tx.abortar_sin_mutar)

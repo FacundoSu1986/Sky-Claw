@@ -26,7 +26,7 @@ from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
 from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
-from sky_claw.local.tools.bodyslide_presets import leer_presets
+from sky_claw.local.tools.bodyslide_presets import leer_ganadores, leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
 
@@ -412,6 +412,13 @@ class AsyncToolRegistry:
             return None
         return functools.partial(leer_presets, self._config_path)
 
+    def _lector_de_ganadores_bodyslide(self) -> Callable[[], dict[str, dict[str, str]]] | None:
+        """Lector de los ganadores guardados por clave (4c-1c, D-N4), con la misma regla que los presets:
+        lee el ``config_path`` en cada llamada; sin ruta no hay lector."""
+        if self._config_path is None:
+            return None
+        return functools.partial(leer_ganadores, self._config_path)
+
     @property
     def bodyslide_cableado(self) -> CableadoDeBodySlide:
         """Los resolvedores de BodySlide de este registry, para el agente y para la GUI (PR 4b2a, D-L).
@@ -425,6 +432,7 @@ class AsyncToolRegistry:
             destino=self._resolve_bodyslide_destino,
             presets=self._lector_de_presets_bodyslide(),
             config_path=self._config_path,
+            ganadores=self._lector_de_ganadores_bodyslide(),
         )
 
     async def _iniciar_run_bodyslide(
@@ -447,6 +455,7 @@ class AsyncToolRegistry:
                 snapshot_manager=self._snapshot_manager,
                 destino=cableado.destino,
                 presets=cableado.presets,
+                ganadores=cableado.ganadores,
             )
             if sin_construir is not None:
                 return sin_construir
@@ -462,6 +471,8 @@ class AsyncToolRegistry:
             destino=cableado.destino,
             # PR 4a (D-I): el servicio resuelve el preset con lo que eligió el operador.
             presets=cableado.presets,
+            # 4c-1c (D-N4): y los choques del grupo con los ganadores que guardó.
+            ganadores=cableado.ganadores,
         )
 
     def _resolve_bodyslide_destino(self) -> Any:

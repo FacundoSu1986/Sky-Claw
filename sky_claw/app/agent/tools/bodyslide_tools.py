@@ -285,6 +285,7 @@ async def iniciar_run_bodyslide(
     snapshot_manager: Any | None,
     destino: Callable[[], Any] | None = None,
     presets: Callable[[], Mapping[str, str]] | None = None,
+    ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None,
 ) -> str:
     """Tool ``run_bodyslide``: lanza la corrida como trabajo y responde con su ``trabajo_id``.
 
@@ -311,6 +312,7 @@ async def iniciar_run_bodyslide(
             snapshot_manager=snapshot_manager,
             publicacion=publicacion,
             presets=presets,
+            ganadores=ganadores,
         )
 
     parametros = {"group": group, "preset": preset, "build_morphs": build_morphs}

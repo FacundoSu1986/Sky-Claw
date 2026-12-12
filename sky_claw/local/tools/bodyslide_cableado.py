@@ -30,12 +30,15 @@ class CableadoDeBodySlide:
       identidad de la máquina): se llama en un hilo.
     - ``presets``: lee los presets que eligió el operador desde ``config_path``, o ``None`` sin ruta.
     - ``config_path``: dónde se guarda la elección; ``None`` = no hay dónde guardar.
+    - ``ganadores``: lee los ganadores guardados por clave, ``{grupo: {clave: outfit}}`` (4c-1c), o
+      ``None`` sin ruta. Sin lector, un choque del grupo sigue siendo ``CONFLICT_IN_GROUP``.
     """
 
     runner: Callable[[], Any]
     destino: Callable[[], Any]
     presets: Callable[[], Mapping[str, str]] | None
     config_path: pathlib.Path | None
+    ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None
 
 
 __all__ = ["CableadoDeBodySlide"]
