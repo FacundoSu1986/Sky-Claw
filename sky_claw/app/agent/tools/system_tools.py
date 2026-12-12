@@ -882,6 +882,7 @@ async def respuesta_sin_construir_bodyslide(
     snapshot_manager: Any | None = None,
     destino: Callable[[], Any] | None = None,
     presets: Callable[[], Mapping[str, str]] | None = None,
+    ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None,
 ) -> str | None:
     """El gate de ``run_bodyslide`` del agente, igual que la GUI. ``None`` = se puede construir.
 
@@ -901,6 +902,7 @@ async def respuesta_sin_construir_bodyslide(
             snapshot_manager=snapshot_manager,
             publicacion=publicacion,
             presets=presets,
+            ganadores=ganadores,
         )
     if not construccion_con_preset_habilitada():
         return json.dumps(
@@ -918,6 +920,7 @@ async def preguntar_preset_bodyslide(
     snapshot_manager: Any | None = None,
     publicacion: Any | None = None,
     presets: Callable[[], Mapping[str, str]] | None = None,
+    ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None,
 ) -> str:
     """``run_bodyslide`` sin preset: no lanza nada y devuelve lo necesario para preguntarle al operador.
 
@@ -937,6 +940,7 @@ async def preguntar_preset_bodyslide(
         snapshot_manager=snapshot_manager,
         publicacion=publicacion,
         presets=presets,
+        ganadores=ganadores,
     )
     try:
         eleccion = await servicio.eleccion_de_preset(group)
@@ -987,6 +991,7 @@ async def run_bodyslide_batch(
     snapshot_manager: Any | None = None,
     publicacion: Any | None = None,
     presets: Callable[[], Mapping[str, str]] | None = None,
+    ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None,
 ) -> str:
     """Execute BodySlide in batch mode via the shared ``BodySlidePipelineService``.
 
@@ -1019,6 +1024,7 @@ async def run_bodyslide_batch(
         publicacion=publicacion,
         # PR 4a: el lector de los presets guardados; solo se usa con la barrera alta.
         presets=presets,
+        ganadores=ganadores,
     )
     resultado = await servicio.ejecutar(group=group, preset=preset, build_morphs=build_morphs)
     # PR 3c (D-F): el veredicto del contrato viaja en su propio campo, separado de ``success``/``message``
