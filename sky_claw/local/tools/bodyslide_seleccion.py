@@ -109,6 +109,41 @@ def resolver_plan_de_seleccion(
     )
 
 
+def choques_para_elegir(
+    salidas: SalidasDeGrupo,
+    ganadores_del_grupo: Mapping[str, str],
+    plan: PlanDeSeleccion | RechazoDeSeleccion,
+) -> dict[str, list[dict[str, object]]]:
+    """D-N7: cada choque del grupo, con lo guardado y su estado, para que el operador elija.
+
+    El estado sale de ``plan``, lo que :func:`resolver_plan_de_seleccion` decide para la corrida con las
+    mismas salidas y ganadores (lo calcula el servicio, el único que resuelve, D-N4): ``elegido``,
+    ``pendiente`` (nada guardado) o ``invalido`` (lo guardado ya no escribe la salida).
+    Con algún choque sin clave común no se ofrece ninguna elección: no destrabaría la corrida (D-N2).
+    """
+    rechazo = plan if isinstance(plan, RechazoDeSeleccion) else None
+    if rechazo is not None and not rechazo.seleccionable:
+        return {
+            "choques": [],
+            "sin_clave_comun": [
+                {"salida": salida, "outfits": list(outfits)} for salida, outfits in rechazo.sin_clave_comun
+            ],
+        }
+    guardados = {clave.lower(): outfit for clave, outfit in ganadores_del_grupo.items()}
+    choques: list[dict[str, object]] = []
+    for conflicto in salidas.conflictos_de_clave:
+        clave = conflicto.grafias[0].lower()
+        guardado = guardados.get(clave)
+        if guardado is None:
+            estado = "pendiente"
+        elif rechazo is not None and clave in rechazo.invalidos:
+            estado = "invalido"
+        else:
+            estado = "elegido"
+        choques.append({"clave": clave, "candidatos": list(conflicto.outfits), "guardado": guardado, "estado": estado})
+    return {"choques": choques, "sin_clave_comun": []}
+
+
 def validar_candidato_de_choque(conflictos: tuple[ConflictoDeClave, ...], clave: str, outfit: str) -> None:
     """D-N7: la clave tiene que chocar en el grupo y el outfit ser candidato de ese choque.
 

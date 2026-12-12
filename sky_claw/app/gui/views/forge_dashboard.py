@@ -474,6 +474,7 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["abrir"] = _cb(callbacks, "on_bodyslide_abrir")
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
+    _BODYSLIDE_CALLBACKS["ganador"] = _cb(callbacks, "on_bodyslide_ganador")
     _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
     _CUTOVER_CALLBACKS["recuperar"] = _cb(callbacks, "on_reserva_recuperar")
     _CUTOVER_CALLBACKS["leer_reserva"] = _cb(callbacks, "on_reserva_leer")
@@ -1630,6 +1631,51 @@ def _parallax_diagnostico_panel() -> None:
             ui.html("&times;")
 
 
+def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
+    """D-N7: por cada clave en conflicto, un botón por outfit candidato; el clic guarda ese ganador.
+
+    Son botones y no un radio para que lo marcado salga SIEMPRE de lo guardado: un guardado fallido no
+    deja la vista mostrando una elección que no existe. Los nombres son de terceros: van como texto.
+    """
+    if vista["error_de_choques"]:
+        ui.label(vista["error_de_choques"]).style(texto + " color:#e08a7a;")
+    if vista["sin_clave_comun"]:
+        ui.label(
+            "Estos outfits escriben la misma malla sin una clave común: elegir un ganador no alcanza. "
+            "Desactivá uno de los mods."
+        ).style(texto + " color:#e08a7a;")
+        for linea in vista["sin_clave_comun"]:
+            ui.label(linea).style(texto)
+    if not vista["choques"]:
+        return
+    ui.label("Outfits que escriben la misma malla: elegí cuál gana en cada una.").style(texto)
+    if not vista["construccion_habilitada"]:
+        ui.label("La elección se guarda y se va a usar cuando BodySlide se active.").style(
+            texto + " font-size:11.5px; color:#8a8270;"
+        )
+    on_ganador = _BODYSLIDE_CALLBACKS.get("ganador")
+    grupo = vista["grupo"]
+    for choque in vista["choques"]:
+        clave = choque["clave"]
+        ui.label(clave).style(texto + " font-weight:700;")
+        if choque["aviso"]:
+            ui.label(choque["aviso"]).style(texto + " color:#e0b26a;")
+        with ui.element("div").style("display:flex; gap:6px; flex-wrap:wrap;"):
+            for outfit in choque["candidatos"]:
+                elegido = outfit == choque["marcado"]
+                boton = ui.button(
+                    f"✓ {outfit}" if elegido else outfit,
+                    on_click=lambda _=None, clave=clave, outfit=outfit: (
+                        on_ganador(grupo, clave, outfit) if on_ganador is not None else None
+                    ),
+                    color=None,
+                ).props("no-caps flat")
+                boton.classes("sc-btn " + ("sc-btn--gold" if elegido else "sc-btn--ghost"))
+                boton.style("padding:6px 10px; font-size:11px;")
+                if vista["guardando"]:
+                    boton.disable()
+
+
 @ui.refreshable
 def _bodyslide_eleccion_panel() -> None:
     """BodySlide PR 4b2b: la elección de grupo y preset de esta pestaña, como panel descartable.
@@ -1701,6 +1747,7 @@ def _bodyslide_eleccion_panel() -> None:
                         ui.label("Forjar desde Sky-Claw se habilita con la activación de BodySlide.").style(
                             texto + " font-size:11.5px; color:#8a8270;"
                         )
+            _bodyslide_choques(vista, texto)
         x = ui.element("button").props('aria-label="Cerrar la elección de BodySlide"').classes("sc-dismiss")
         x.on(
             "click",
