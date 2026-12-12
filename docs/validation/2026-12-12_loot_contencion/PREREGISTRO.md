@@ -157,7 +157,9 @@ INCONCLUSA y se repite.
 - La superficie de la GUI (`SupervisorAgent` → dispatcher) no se corre. La contención que se mide vive en lo que las
   dos superficies comparten: el `BrokeredLootRunner` que construye `AppContext` (`ctx.vfs_loot_runner`, el mismo que
   recibe el `SupervisorAgent`), el broker, el worker y el Job. El cierre del 🟡 vale para esa cadena común. Que la
-  GUI use ese mismo runner lo fijan las anclas de cableado del repo, no esta prueba.
+  GUI use ese mismo runner hoy surge del cableado (`sky_claw/app/gui/_bootloader.py`, `loot_runner=ctx.vfs_loot_runner`),
+  pero **ningún test lo congela**. Ese ancla queda como 🟡 aparte (fuera de este paquete, que no toca código) y el
+  informe final lo tiene que nombrar como límite.
 - Otra versión de MO2 o de LOOT, ni otra máquina.
 - Escapes por vías COM, WMI o padre falso (siguen como 🟡 aparte en F8).
 - El efecto del muestreo: abrir el Job cada ~100 ms podría demorar microsegundos el cierre del último handle.

@@ -275,7 +275,8 @@ def main() -> int:
                             datos["error"] = "host a matar ausente o con otra identidad"
                             guardar()
                             return 2
-                    r = subprocess.run(["taskkill", "/F", "/PID", str(objetivo)], capture_output=True, text=True)
+                    r = subprocess.run(["taskkill", "/F", "/PID", str(objetivo)], capture_output=True, text=True,
+                                       timeout=30)
                     datos["corte"] = {"ts": round(time.time(), 3), "objetivo": objetivo, "tipo": args.matar,
                                       "disparo": p, "taskkill_rc": r.returncode,
                                       "taskkill": (r.stdout or "") + (r.stderr or "")}
