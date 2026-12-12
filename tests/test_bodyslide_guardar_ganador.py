@@ -258,18 +258,31 @@ async def test_catalogo_ilegible_no_escribe_ni_pregunta(config_path: pathlib.Pat
     assert config_path.read_bytes() == antes
 
 
-async def test_un_outfit_largo_candidato_se_guarda(config_path: pathlib.Path) -> None:
-    """Regresión: el largo del outfit no lo decide el schema sino el catálogo."""
-    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+@pytest.mark.parametrize(
+    "clave,outfit",
+    [(_CLAVE, "O" * 129), ("meshes\\" + "k" * 600, "CBBE Body")],
+    ids=["outfit-largo", "clave-larga"],
+)
+async def test_lo_que_el_catalogo_declara_entra_por_el_schema(
+    config_path: pathlib.Path, clave: str, outfit: str
+) -> None:
+    """Regresión: el largo de clave y outfit no lo decide el schema sino el catálogo."""
+    from sky_claw.app.agent.tools import AsyncToolRegistry
 
-    largo = "O" * 129
-    hitl = _hitl(Decision.APPROVED)
-    with _catalogo(_conflicto(candidatos=("CBBE Body", largo))):
+    reg = AsyncToolRegistry(
+        registry=MagicMock(),
+        mo2=MagicMock(),
+        sync_engine=MagicMock(),
+        loot_exe=None,
+        hitl=_hitl(Decision.APPROVED),
+        config_path=config_path,
+    )
+    with _catalogo(_conflicto(clave=clave, candidatos=(outfit, "Otro Body"))):
         respuesta = json.loads(
-            await guardar_ganador_bodyslide(hitl, config_path, group="CBBE", key=_CLAVE, outfit=largo, destino=_destino)
+            await reg.execute("save_bodyslide_winner", {"group": "CBBE", "key": clave, "outfit": outfit})
         )
     assert respuesta["success"] is True
-    assert leer_ganadores(config_path) == {"CBBE": {_CLAVE: largo}}
+    assert leer_ganadores(config_path) == {"CBBE": {clave: outfit}}
 
 
 def test_el_registry_expone_la_tool_de_ganador_con_su_schema() -> None:

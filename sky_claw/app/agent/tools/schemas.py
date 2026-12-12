@@ -513,13 +513,12 @@ class BodySlideGanadorParams(pydantic.BaseModel):
         pattern=_SAFE_NAME_PATTERN,
         description="BodySlide preset group the conflict belongs to.",
     )
+    # ``key`` y ``outfit`` sin tope de largo: los declara el catálogo y la única validación canónica
+    # es ``_validar_ganador`` (no vacío, sin control); un tope acá rechazaría lo que la GUI acepta.
     key: str = pydantic.Field(
         min_length=1,
-        max_length=512,
         description="Conflicting output key the operator resolved (lowercase OutputPath\\\\OutputFile).",
     )
-    # Sin tope de largo: los candidatos los declara el catálogo y la única validación canónica es
-    # ``_validar_ganador`` (no vacío, sin control); un tope acá rechazaría outfits que la GUI acepta.
     outfit: str = pydantic.Field(
         min_length=1,
         description="Exact name of the outfit the operator chose as winner for that key.",
