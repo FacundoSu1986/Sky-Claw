@@ -28,6 +28,7 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
     ToolStrategy,
 )
 from sky_claw.app.orchestrator.tool_strategies.bodyslide import (
+    GuardarGanadorBodySlideStrategy,
     GuardarPresetBodySlideStrategy,
     LeerEleccionBodySlideStrategy,
     ListarGruposBodySlideStrategy,
@@ -477,6 +478,13 @@ def build_orchestration_dispatcher(
         middleware=[
             ErrorWrappingMiddleware("BodySlidePresetSaveFailed"),
             DictResultGuardMiddleware("InvalidBodySlidePresetSaveResult"),
+        ],
+    )
+    dispatcher.register(
+        GuardarGanadorBodySlideStrategy(cableado=dependencies.bodyslide_cableado),
+        middleware=[
+            ErrorWrappingMiddleware("BodySlideGanadorSaveFailed"),
+            DictResultGuardMiddleware("InvalidBodySlideGanadorSaveResult"),
         ],
     )
     dispatcher.register(

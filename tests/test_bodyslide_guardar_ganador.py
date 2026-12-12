@@ -1,0 +1,173 @@
+"""BodySlide PR 4c-2 (D-N7) — guardar el ganador de un choque de salida.
+
+El veredicto ``CONFLICT_IN_GROUP`` nombra la clave y sus outfits candidatos; el
+operador elige uno y esa elección se guarda por ``(grupo, clave)`` con la misma
+receta que los presets: una sola función relee el disco bajo el lock de
+escritura y cambia una entrada. Las dos superficies (tool del agente y strategy
+de la GUI) guardan por esa MISMA función; este archivo las enumera a las dos.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from sky_claw.app.security.hitl import Decision
+from sky_claw.local.tools.bodyslide_presets import leer_ganadores
+
+_CLAVE = "meshes\\actors\\character\\character assets\\femalebody_0"
+
+
+@pytest.fixture
+def config_path(tmp_path: pathlib.Path) -> pathlib.Path:
+    ruta = tmp_path / "config.toml"
+    ruta.write_text('mo2_root = "D:/Modding/MO2"\n', encoding="utf-8")
+    return ruta
+
+
+def _hitl(decision: Decision) -> MagicMock:
+    hitl = MagicMock()
+    hitl.request_approval = AsyncMock(return_value=decision)
+    return hitl
+
+
+# ---------------------------------------------------------------------------
+# Tool del agente: guardar exige la aprobación del operador sobre el triple
+# ---------------------------------------------------------------------------
+
+
+async def test_con_aprobacion_guarda_el_triple_exacto_que_se_mostro(config_path: pathlib.Path) -> None:
+    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+
+    hitl = _hitl(Decision.APPROVED)
+    respuesta = json.loads(
+        await guardar_ganador_bodyslide(hitl, config_path, group="CBBE", key=_CLAVE, outfit="CBBE Body")
+    )
+    assert respuesta["success"] is True
+    assert respuesta["message"] == ""
+    assert leer_ganadores(config_path) == {"CBBE": {_CLAVE: "CBBE Body"}}
+    hitl.request_approval.assert_awaited_once()
+    kwargs = hitl.request_approval.await_args.kwargs
+    assert "'CBBE'" in kwargs["reason"]
+    assert "CBBE Body" in kwargs["reason"]
+    assert kwargs["category"] == "tool_execution"
+
+
+@pytest.mark.parametrize("decision", [Decision.DENIED, Decision.TIMEOUT])
+async def test_sin_aprobacion_no_escribe_nada(config_path: pathlib.Path, decision: Decision) -> None:
+    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+
+    antes = config_path.read_bytes()
+    respuesta = json.loads(
+        await guardar_ganador_bodyslide(_hitl(decision), config_path, group="CBBE", key=_CLAVE, outfit="CBBE Body")
+    )
+    assert respuesta["success"] is False
+    assert decision.value in respuesta["message"]
+    assert config_path.read_bytes() == antes
+
+
+async def test_sin_canal_de_aprobacion_no_escribe_nada(config_path: pathlib.Path) -> None:
+    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+
+    antes = config_path.read_bytes()
+    respuesta = json.loads(
+        await guardar_ganador_bodyslide(None, config_path, group="CBBE", key=_CLAVE, outfit="CBBE Body")
+    )
+    assert respuesta["success"] is False
+    assert respuesta["message"]
+    assert config_path.read_bytes() == antes
+
+
+async def test_sin_ruta_de_config_no_pide_aprobacion() -> None:
+    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+
+    hitl = _hitl(Decision.APPROVED)
+    respuesta = json.loads(await guardar_ganador_bodyslide(hitl, None, group="CBBE", key=_CLAVE, outfit="CBBE Body"))
+    assert respuesta["success"] is False
+    hitl.request_approval.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "grupo,clave,outfit", [("", _CLAVE, "CBBE Body"), ("CBBE", "", "CBBE Body"), ("CBBE", _CLAVE, "")]
+)
+async def test_un_triple_invalido_no_llega_a_pedir_aprobacion(
+    config_path: pathlib.Path, grupo: str, clave: str, outfit: str
+) -> None:
+    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+
+    hitl = _hitl(Decision.APPROVED)
+    antes = config_path.read_bytes()
+    respuesta = json.loads(await guardar_ganador_bodyslide(hitl, config_path, group=grupo, key=clave, outfit=outfit))
+    assert respuesta["success"] is False
+    hitl.request_approval.assert_not_awaited()
+    assert config_path.read_bytes() == antes
+
+
+def test_el_registry_expone_la_tool_de_ganador_con_su_schema() -> None:
+    from sky_claw.app.agent.tools import AsyncToolRegistry
+
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None)
+    herramienta = reg.tools["save_bodyslide_winner"]
+    assert set(herramienta.input_schema["properties"]) == {"group", "key", "outfit"}
+    assert "operator" in herramienta.description
+
+
+async def test_el_registry_guarda_con_su_hitl_y_su_ruta(tmp_path: pathlib.Path) -> None:
+    from sky_claw.app.agent.tools import AsyncToolRegistry
+
+    ruta = tmp_path / "config.toml"
+    ruta.write_text('mo2_root = "D:/Modding/MO2"\n', encoding="utf-8")
+    hitl = _hitl(Decision.APPROVED)
+    reg = AsyncToolRegistry(
+        registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None, hitl=hitl, config_path=ruta
+    )
+    respuesta = json.loads(
+        await reg.execute("save_bodyslide_winner", {"group": "CBBE", "key": _CLAVE, "outfit": "CBBE Body"})
+    )
+    assert respuesta["success"] is True
+    assert leer_ganadores(ruta) == {"CBBE": {_CLAVE: "CBBE Body"}}
+
+
+# ---------------------------------------------------------------------------
+# Strategy de la GUI: el clic del operador es la confirmación (igual que preset)
+# ---------------------------------------------------------------------------
+
+
+def _cableado_con_ruta(ruta: pathlib.Path):
+    from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
+
+    return CableadoDeBodySlide(
+        runner=lambda: None, destino=lambda: None, presets=None, config_path=ruta, ganadores=None
+    )
+
+
+async def test_la_gui_guarda_el_triple_por_la_misma_funcion(config_path: pathlib.Path) -> None:
+    from sky_claw.app.orchestrator.tool_strategies.bodyslide import GuardarGanadorBodySlideStrategy
+
+    respuesta = await GuardarGanadorBodySlideStrategy(cableado=_cableado_con_ruta(config_path)).execute(
+        {"group": "CBBE", "key": _CLAVE, "outfit": "CBBE Body"}
+    )
+    assert respuesta == {"success": True, "message": "", "group": "CBBE", "key": _CLAVE, "outfit": "CBBE Body"}
+    assert leer_ganadores(config_path) == {"CBBE": {_CLAVE: "CBBE Body"}}
+
+
+async def test_la_gui_rechaza_payload_incompleto_o_sobrante(config_path: pathlib.Path) -> None:
+    from sky_claw.app.orchestrator.tool_strategies.bodyslide import GuardarGanadorBodySlideStrategy
+
+    estrategia = GuardarGanadorBodySlideStrategy(cableado=_cableado_con_ruta(config_path))
+    assert (await estrategia.execute({"group": "CBBE", "key": _CLAVE}))["success"] is False
+    assert (await estrategia.execute({"group": "CBBE", "key": _CLAVE, "outfit": "X", "extra": 1}))["success"] is False
+    assert leer_ganadores(config_path) == {}
+
+
+async def test_la_gui_sin_cableado_falla_cerrado() -> None:
+    from sky_claw.app.orchestrator.tool_strategies.bodyslide import GuardarGanadorBodySlideStrategy
+
+    respuesta = await GuardarGanadorBodySlideStrategy(cableado=None).execute(
+        {"group": "CBBE", "key": _CLAVE, "outfit": "CBBE Body"}
+    )
+    assert respuesta["success"] is False
+    assert respuesta["message"]

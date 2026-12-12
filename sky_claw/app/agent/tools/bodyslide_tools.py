@@ -370,11 +370,65 @@ async def guardar_preset_bodyslide(
     return json.dumps({"success": True, "message": "", "group": group, "preset": preset})
 
 
+async def guardar_ganador_bodyslide(
+    hitl: Any | None,
+    config_path: pathlib.Path | None,
+    *,
+    group: str,
+    key: str,
+    outfit: str,
+) -> str:
+    """Tool ``save_bodyslide_winner``: guarda el outfit ganador de ``key`` en ``group`` (PR 4c-2).
+
+    La salida de un ``CONFLICT_IN_GROUP`` nombra la clave y sus candidatos; el operador elige
+    uno. Los argumentos del agente NO cuentan como confirmación: el agente podría pasar una
+    clave o un outfit que el operador no eligió. Por eso la tool valida el triple y pide
+    aprobación explícita mostrándolo exacto. Sin canal de aprobación, rechazada o vencida,
+    no escribe nada. Guarda por la misma función que usará la GUI, que relee el disco y
+    cambia solo la entrada de la clave.
+    """
+    from sky_claw.local.tools.bodyslide_presets import (
+        GanadoresIlegiblesError,
+        GanadorNoGuardableError,
+        _validar_ganador,
+        guardar_ganador_de_clave_bloqueante,
+    )
+
+    def _fallo(mensaje: str) -> str:
+        return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje)})
+
+    if config_path is None:
+        return _fallo("No hay archivo de configuración donde guardar el ganador de BodySlide.")
+    try:
+        _validar_ganador(group, key, outfit)
+    except GanadorNoGuardableError as exc:
+        return _fallo(f"El ganador no se guardó: {exc}")
+    if hitl is None:
+        return _fallo("El ganador no se guardó: no hay canal para pedir la aprobación del operador.")
+    decision = await hitl.request_approval(
+        request_id=new_hitl_request_id("bodyslide-ganador"),
+        reason=f"Guardar el outfit {outfit!r} como ganador de {key!r} en el grupo {group!r}",
+        detail=(
+            f"Grupo: {group!r}  |  Clave: {key!r}  |  Outfit: {outfit!r}  |  Se aplica en la próxima "
+            "corrida al resolver los choques del grupo; hasta entonces BodySlide conserva su propio estado."
+        ),
+        category="tool_execution",
+    )
+    if decision is not Decision.APPROVED:
+        return _fallo(f"El ganador no se guardó: el operador no lo aprobó ({decision.value}).")
+    try:
+        await guardar_ganador_de_clave_bloqueante(config_path, group, key, outfit)
+    except (GanadorNoGuardableError, GanadoresIlegiblesError, OSError, ValueError) as exc:
+        return _fallo(f"El ganador no se guardó: {exc}")
+    return json.dumps({"success": True, "message": "", "group": group, "key": key, "outfit": outfit})
+
+
 __all__ = [
     "MOTIVO_SIN_GESTOR",
     "GestorDeTrabajosDeBodySlide",
     "TrabajoDeBodySlide",
     "bodyslide_status",
+    "guardar_ganador_bodyslide",
     "guardar_preset_bodyslide",
     "iniciar_run_bodyslide",
 ]
