@@ -16,7 +16,7 @@ from typing import Final
 
 import defusedxml.ElementTree as DefusedElementTree
 
-from sky_claw.local.tools.bodyslide_catalogo import SalidasDeGrupo
+from sky_claw.local.tools.bodyslide_catalogo import ConflictoDeClave, SalidasDeGrupo
 from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, serializar_build_selection
 
 #: Algún choque no tiene ganador guardado, o no tiene clave común: ``CONFLICT_IN_GROUP``.
@@ -107,6 +107,29 @@ def resolver_plan_de_seleccion(
         output_choices=tuple(choices),
         nif=tuple(malla for malla in salidas.nif if malla.lower() in construidas),
     )
+
+
+def validar_candidato_de_choque(conflictos: tuple[ConflictoDeClave, ...], clave: str, outfit: str) -> None:
+    """D-N7: la clave tiene que chocar en el grupo y el outfit ser candidato de ese choque.
+
+    Es la misma comparación que hace :func:`resolver_plan_de_seleccion` (clave canónica =
+    primera grafía en minúsculas): un ganador que el resolver ignoraría o marcaría inválido
+    se rechaza acá, antes de pedir aprobación o escribir.
+
+    Raises:
+        HeadlessContractError: la clave no está en conflicto o el outfit no es candidato.
+    """
+    for conflicto in conflictos:
+        if not isinstance(conflicto, ConflictoDeClave) or not conflicto.grafias:
+            continue
+        if clave.lower() != conflicto.grafias[0].lower():
+            continue
+        if outfit in conflicto.outfits:
+            return
+        raise HeadlessContractError(
+            f"el outfit {outfit!r} no escribe la salida en conflicto {clave!r}: candidatos {list(conflicto.outfits)!r}"
+        )
+    raise HeadlessContractError(f"la clave {clave!r} no está en conflicto en este grupo")
 
 
 def _zaps_del_operador(original: bytes) -> dict[tuple[str, str], bool]:

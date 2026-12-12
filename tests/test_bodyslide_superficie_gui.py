@@ -449,7 +449,12 @@ def _cadena(dispatcher: Any, nombre: str) -> list[Any]:
 
 @pytest.mark.parametrize(
     ("nombre", "con_gate"),
-    [("leer_eleccion_bodyslide", False), ("guardar_preset_bodyslide", False), ("run_bodyslide", True)],
+    [
+        ("leer_eleccion_bodyslide", False),
+        ("guardar_preset_bodyslide", False),
+        ("guardar_ganador_bodyslide", False),
+        ("run_bodyslide", True),
+    ],
 )
 def test_solo_la_corrida_pasa_por_el_gate_hitl(nombre: str, con_gate: bool) -> None:
     dispatcher = build_orchestration_dispatcher(crear_dependencias_dispatcher())
@@ -462,7 +467,7 @@ def test_el_dispatcher_entrega_el_cableado_de_las_dependencias() -> None:
     cableado, _ = _cableado_espia()
     deps = dataclasses.replace(crear_dependencias_dispatcher(), bodyslide_cableado=cableado)
     dispatcher = build_orchestration_dispatcher(deps)
-    for nombre in ("leer_eleccion_bodyslide", "guardar_preset_bodyslide", "run_bodyslide"):
+    for nombre in ("leer_eleccion_bodyslide", "guardar_preset_bodyslide", "guardar_ganador_bodyslide", "run_bodyslide"):
         assert dispatcher._strategies[nombre]._cableado is cableado
 
 
