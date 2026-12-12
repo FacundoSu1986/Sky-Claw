@@ -768,14 +768,17 @@ class WryeBashPipelineService:
         formada no cuesta I/O ni bloquea al operador con un semáforo que no aplica.
         """
         # `isinstance` primero: `[] in frozenset` lanza TypeError (no hashable) en vez de caer acá.
+        # Todo retorno temprano deja UN registro estructurado (mismo punto de enrutado).
         if not isinstance(fase, str) or fase not in FASES_ASISTIDAS:
-            return {
+            resultado = {
                 "success": False,
                 "reason": "FaseInvalida",
                 "message": (f"Fase asistida desconocida: {fase!r}. Las fases válidas son {sorted(FASES_ASISTIDAS)}."),
             }
+            _registrar_resultado_asistido(fase if isinstance(fase, str) else repr(fase), resultado)
+            return resultado
         if not _perfil_es_usable(profile):
-            return {
+            resultado = {
                 "success": False,
                 "reason": "PerfilInvalido",
                 "message": (
@@ -783,14 +786,18 @@ class WryeBashPipelineService:
                     "No puede estar vacío ni contener separadores de ruta."
                 ),
             }
+            _registrar_resultado_asistido(fase, resultado)
+            return resultado
         guard = await self._stage_guard(profile=profile)
         if guard is not None:
-            return {
+            resultado = {
                 "success": False,
                 "reason": "EtapaPreviaFaltante",
                 "message": guard,
                 "etapa": _ETAPA_WRYE_BASH,
             }
+            _registrar_resultado_asistido(fase, resultado)
+            return resultado
         if fase == FASE_VERIFICAR:
             resultado = await self.verificar_etapa_asistida(profile=profile, testigo_previo=testigo_previo)
         else:

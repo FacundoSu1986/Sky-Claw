@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import logging
 import os
 import pathlib
 import subprocess
@@ -464,3 +465,19 @@ async def test_guard_cierra_el_journal_canonico_que_abre(
     assert resultado["reason"] == "EtapaPreviaFaltante"
     journal.open.assert_awaited_once()
     journal.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_rechazo_del_guard_deja_registro_estructurado(
+    tmp_path: pathlib.Path, sin_preflight: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """El rechazo por falta de LOOT deja UN registro con ``pipeline_stage`` y
+    ``reason`` (las consultas por etapa no lo pierden)."""
+    servicio = _servicio(tmp_path, _journal_sin_loot())
+    with caplog.at_level(logging.INFO, logger="sky_claw.local.tools.wrye_bash_service"):
+        resultado = await servicio.ejecutar_fase_asistida(profile="P")
+
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+    registros = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 6]
+    assert len(registros) == 1
+    assert registros[0].resultado_asistido["reason"] == "EtapaPreviaFaltante"

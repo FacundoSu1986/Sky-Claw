@@ -30,6 +30,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import logging
 import pathlib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -1006,3 +1007,18 @@ async def test_el_enrutado_registra_el_resultado_de_cada_fase_sin_rutas(
         assert excluida not in campos, f"{excluida!r} puede llevar rutas y no va al log"
     assert _RUTA_SENSIBLE not in caplog.text
     assert "operador" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_retornos_tempranos_por_forma_dejan_registro_estructurado(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Fase/perfil inválidos (hermanos del rechazo del guard) dejan UN registro
+    estructurado cada uno, con ``pipeline_stage`` y ``reason``."""
+    servicio = _servicio()
+    with caplog.at_level(logging.INFO, logger="sky_claw.local.tools.wrye_bash_service"):
+        await servicio.ejecutar_fase_asistida(profile="P", fase="nada")
+        await servicio.ejecutar_fase_asistida(profile="", fase="preparar")
+
+    registros = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 6]
+    assert [r.resultado_asistido["reason"] for r in registros] == ["FaseInvalida", "PerfilInvalido"]
