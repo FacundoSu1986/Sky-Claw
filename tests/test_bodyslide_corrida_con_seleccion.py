@@ -15,7 +15,7 @@ import pathlib
 from unittest.mock import AsyncMock, patch
 
 from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
-from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_instancia
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.bodyslide_seleccion import PlanDeSeleccion, componer_build_selection
 
@@ -153,3 +153,35 @@ async def test_build_selection_cambiado_antes_del_snapshot_no_siembra(tmp_path: 
     assert run_capture.await_count == 0
     # El operador tocó un zap (que la composición copia): su edición sobrevive y no se siembra.
     assert b'choice="0"' in (exe_dir / "BuildSelection.xml").read_bytes()
+
+
+async def test_cancelar_la_recomposicion_cierra_el_journal_sin_mutar(tmp_path: pathlib.Path) -> None:
+    # Review CodeRabbit #1161: una cancelación tras el snapshot no deja el journal PREPARADO.
+    import asyncio
+
+    import pytest
+
+    from sky_claw.local.tools import bodyslide_runner as mod
+
+    runner = _runner(tmp_path)
+    real = mod._componer_seleccion
+    llamadas = [0]
+
+    def _cancela_la_segunda(exe_dir, plan):  # type: ignore[no-untyped-def]
+        llamadas[0] += 1
+        if llamadas[0] == 2:
+            raise asyncio.CancelledError
+        return real(exe_dir, plan)
+
+    run_capture = AsyncMock()
+    with (
+        patch.object(mod, "_componer_seleccion", _cancela_la_segunda),
+        patch.object(mod, "run_capture", run_capture),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await runner.run_batch("CBBE", str(_destino(tmp_path)), manifest=_MANIFIESTO, seleccion=_PLAN)
+    assert run_capture.await_count == 0
+    assert (runner.config.bodyslide_exe.parent / "BuildSelection.xml").read_bytes() == _ORIGINAL
+    almacen = runner.config.almacen_de_journal
+    assert almacen is not None
+    assert not almacen.ruta_de(identidad_de_instancia(runner.config.bodyslide_exe.parent)).exists()

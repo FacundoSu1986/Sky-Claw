@@ -55,6 +55,7 @@ from sky_claw.local.tools.bodyslide_headless import (
     exigir_destino_canonico,
     exigir_identidad_de_grupo_unica,
     marcadores_de_corrida,
+    marcas_de_seleccion_de,
     selecciones_aplicadas_de,
 )
 from sky_claw.local.tools.bodyslide_journal import (
@@ -281,6 +282,8 @@ class _ColaDeLog:
     conflicto_verificable: bool
     #: Marcas «applied saved BuildSelection» de ESTA corrida (4c-1c, D-N6); vacío si no atribuible.
     selecciones_aplicadas: tuple[tuple[str, str], ...] = ()
+    #: Líneas con la marca, legibles o no (review CodeRabbit #1161).
+    marcas_de_seleccion: int = 0
 
 
 def _leer_log(exe: pathlib.Path, *, log: pathlib.Path | None = None) -> _ColaDeLog:
@@ -335,6 +338,7 @@ def _leer_log(exe: pathlib.Path, *, log: pathlib.Path | None = None) -> _ColaDeL
         conflicto_sin_ganador,
         conflicto_verificable,
         selecciones_aplicadas_de(corrida),
+        marcas_de_seleccion_de(corrida),
     )
 
 
@@ -826,28 +830,36 @@ class BodySlideRunner:
         #     journal. Si Config.xml cambió en esa ventana, el journal registró el nuevo
         #     original con el hash de una siembra vieja. Se recalcula sobre lo que hay
         #     ahora (= el original registrado); si difiere, se cierra sin mutar.
+        #     Una cancelación en esta ventana cierra el journal sin mutar antes de propagarse (review
+        #     CodeRabbit #1161): nada se sembró todavía y un PREPARADO huérfano bloquearía la próxima corrida.
+        seleccion_recalculada: bytes | None = None
         try:
-            recalculada = await asyncio.to_thread(
-                calcular_config_sembrada,
-                exe_dir=exe_dir,
-                game_path=self.config.game_path,
-                output_root=raiz_de_salida,
-                expected_target_game=self.config.expected_target_game,
-                project_path=project_path,
-            )
-        except BodySlideConfigPreconditionError:
-            recalculada = None
-        if build_selection is not None and seleccion is not None:
             try:
-                seleccion_recalculada: bytes | None = await asyncio.to_thread(_componer_seleccion, exe_dir, seleccion)
-            except (BuildSelectionIlegibleError, JournalError, OSError):
-                seleccion_recalculada = None
-            if seleccion_recalculada != build_selection:
-                with contextlib.suppress(JournalError, OSError):
-                    await mutar_hasta_terminal(tx.abortar_sin_mutar)
-                message = "BuildSelection.xml cambió entre la composición y el snapshot del journal; no se siembra."
-                logger.error("BodySlide aborted before spawn: %s", message)
-                return resultado_de_fallo("CONCURRENT_MODIFICATION", message)
+                recalculada = await asyncio.to_thread(
+                    calcular_config_sembrada,
+                    exe_dir=exe_dir,
+                    game_path=self.config.game_path,
+                    output_root=raiz_de_salida,
+                    expected_target_game=self.config.expected_target_game,
+                    project_path=project_path,
+                )
+            except BodySlideConfigPreconditionError:
+                recalculada = None
+            if build_selection is not None and seleccion is not None:
+                try:
+                    seleccion_recalculada = await asyncio.to_thread(_componer_seleccion, exe_dir, seleccion)
+                except (BuildSelectionIlegibleError, JournalError, OSError):
+                    seleccion_recalculada = None
+        except asyncio.CancelledError:
+            with contextlib.suppress(JournalError, OSError):
+                await mutar_hasta_terminal(tx.abortar_sin_mutar)
+            raise
+        if build_selection is not None and seleccion_recalculada != build_selection:
+            with contextlib.suppress(JournalError, OSError):
+                await mutar_hasta_terminal(tx.abortar_sin_mutar)
+            message = "BuildSelection.xml cambió entre la composición y el snapshot del journal; no se siembra."
+            logger.error("BodySlide aborted before spawn: %s", message)
+            return resultado_de_fallo("CONCURRENT_MODIFICATION", message)
         if recalculada != bytes_sembrados:
             with contextlib.suppress(JournalError, OSError):
                 await mutar_hasta_terminal(tx.abortar_sin_mutar)
@@ -961,6 +973,7 @@ class BodySlideRunner:
                 log_contiene_conflicto_sin_ganador=log.conflicto_sin_ganador,
                 log_contiene_conflicto_verificable=log.conflicto_verificable,
                 selecciones_aplicadas=log.selecciones_aplicadas,
+                marcas_de_seleccion_en_log=log.marcas_de_seleccion,
                 destino_propio=destino_propio,
                 artefactos_nif=nuevos_nif,
                 artefactos_tri=nuevos_tri,

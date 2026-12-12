@@ -683,6 +683,9 @@ class EvidenciaDeBuild:
     #: Marcas «applied saved BuildSelection» parseadas, ``(clave_de_salida, outfit_elegido)`` en
     #: orden de log (4c-1c, D-N6). Se contrastan con ``ManifiestoArtefactos.ganadores``.
     selecciones_aplicadas: tuple[tuple[str, str], ...] = ()
+    #: Líneas del log con la marca, se hayan podido parsear o no. Más líneas que selecciones ⇒ alguna
+    #: marca es ilegible y no se sabe qué eligió BodySlide ahí (review CodeRabbit #1161).
+    marcas_de_seleccion_en_log: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -979,7 +982,8 @@ def _veredicto_de_selecciones(
             "EVIDENCE_INCOMPLETE",
             "selección guardada aplicada a salida(s) sin ganador del plan: " + ", ".join(no_declaradas[:10]),
         )
-    if evidencia.log_contiene_conflicto_verificable and not evidencia.selecciones_aplicadas:
+    ilegibles = evidencia.marcas_de_seleccion_en_log > len(evidencia.selecciones_aplicadas)
+    if ilegibles or (evidencia.log_contiene_conflicto_verificable and not evidencia.selecciones_aplicadas):
         return VeredictoContrato(
             "EVIDENCE_INCOMPLETE",
             "marca de selección guardada en el log que no se pudo interpretar",
@@ -990,6 +994,13 @@ def _veredicto_de_selecciones(
 _RE_SELECCION_APLICADA = re.compile(
     r"applied saved BuildSelection for output '(.*)': selected '(.*)', skipped \d+ conflicting"
 )
+
+
+def marcas_de_seleccion_de(texto_de_corrida: str) -> int:
+    """Cuántas líneas llevan la marca «applied saved BuildSelection», parseables o no."""
+    if not isinstance(texto_de_corrida, str):
+        return 0
+    return sum(_MARCA_DE_CONFLICTO_VERIFICABLE in linea for linea in texto_de_corrida.splitlines())
 
 
 def selecciones_aplicadas_de(texto_de_corrida: str) -> tuple[tuple[str, str], ...]:

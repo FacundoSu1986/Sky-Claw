@@ -120,6 +120,8 @@ def _zaps_del_operador(original: bytes) -> dict[tuple[str, str], bool]:
             raise BuildSelectionIlegibleError(f"elemento desconocido en BuildSelection.xml: {hijo.tag!r}")
         if hijo.tag != "ZapChoice":
             continue
+        if len(hijo):
+            raise BuildSelectionIlegibleError("ZapChoice con elementos hijos en BuildSelection.xml")
         project, zap, choice = hijo.get("project"), hijo.get("zap"), hijo.get("choice")
         if not project or not zap or choice is None or choice.strip().lower() not in _BOOLEANOS:
             raise BuildSelectionIlegibleError(f"ZapChoice incompleta o ambigua en BuildSelection.xml: {hijo.attrib!r}")

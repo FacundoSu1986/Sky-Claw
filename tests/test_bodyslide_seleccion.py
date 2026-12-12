@@ -204,6 +204,8 @@ def test_la_composicion_es_determinista() -> None:
         b'<BuildSelection><ZapChoice project="A" choice="1"/></BuildSelection>',
         b'<BuildSelection><ZapChoice project="A" zap="z" choice="quizas"/></BuildSelection>',
         b'<!DOCTYPE x [<!ENTITY a "b">]><BuildSelection/>',
+        # Review CodeRabbit #1161: un ZapChoice con hijos está fuera del schema conocido.
+        b'<BuildSelection><ZapChoice project="A" zap="z" choice="1"><Desconocido/></ZapChoice></BuildSelection>',
     ],
 )
 def test_un_archivo_del_operador_fuera_del_schema_no_se_interpreta(original: bytes) -> None:

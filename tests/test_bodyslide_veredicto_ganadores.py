@@ -190,3 +190,34 @@ def test_el_log_atribuible_entrega_las_selecciones_aplicadas(tmp_path) -> None: 
     assert cola.atribuible
     assert cola.conflicto_verificable
     assert cola.selecciones_aplicadas == ((_CLAVE, "CBBE Body"),)
+
+
+def test_una_marca_ilegible_junto_a_otra_legible_es_evidence_incomplete() -> None:
+    # Review CodeRabbit #1161: la marca legible satisface la clave declarada, pero hay otra que no se
+    # pudo interpretar; no se sabe qué eligió BodySlide ahí ⇒ nunca SUCCESS.
+    evidencia = EvidenciaDeBuild(
+        return_code=0,
+        log_atribuible=True,
+        artefactos_nif=1,
+        rutas_nif=frozenset({_A}),
+        preset_efectivo_verificado=True,
+        log_contiene_conflicto_verificable=True,
+        selecciones_aplicadas=((_CLAVE, "CBBE Body"),),
+        marcas_de_seleccion_en_log=2,
+    )
+    veredicto = evaluar_veredicto(evidencia, _manifiesto(((_CLAVE.lower(), "CBBE Body"),)))
+    assert veredicto.estado == "EVIDENCE_INCOMPLETE"
+
+
+def test_la_cola_cuenta_las_marcas_aunque_no_se_puedan_parsear(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from sky_claw.local.tools import bodyslide_runner as mod
+
+    exe = tmp_path / "BodySlide x64.exe"
+    exe.write_bytes(b"")
+    texto = "\n".join([mod._FIRMA_DE_CORRIDA, _linea(_CLAVE, "CBBE Body"), "applied saved BuildSelection ???"])
+    (tmp_path / mod._NOMBRE_DEL_LOG).write_text(texto, encoding="utf-8")
+
+    cola = mod._leer_log(exe)
+
+    assert cola.selecciones_aplicadas == ((_CLAVE, "CBBE Body"),)
+    assert cola.marcas_de_seleccion == 2
