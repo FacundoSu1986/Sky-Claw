@@ -106,6 +106,22 @@ async def test_un_triple_invalido_no_llega_a_pedir_aprobacion(
     assert config_path.read_bytes() == antes
 
 
+@pytest.mark.parametrize("grupo", ["CBBE ", "CON", "CBBE."])
+async def test_un_grupo_fuera_del_contrato_del_runner_no_se_guarda(config_path: pathlib.Path, grupo: str) -> None:
+    """El grupo pasa el patrón del schema pero el runner nunca lo aceptaría: no se guarda ni se pregunta."""
+    from sky_claw.app.agent.tools.bodyslide_tools import guardar_ganador_bodyslide
+
+    hitl = _hitl(Decision.APPROVED)
+    antes = config_path.read_bytes()
+    respuesta = json.loads(
+        await guardar_ganador_bodyslide(hitl, config_path, group=grupo, key=_CLAVE, outfit="CBBE Body")
+    )
+    assert respuesta["success"] is False
+    hitl.request_approval.assert_not_awaited()
+    assert config_path.read_bytes() == antes
+    assert leer_ganadores(config_path) == {}
+
+
 def test_el_registry_expone_la_tool_de_ganador_con_su_schema() -> None:
     from sky_claw.app.agent.tools import AsyncToolRegistry
 
@@ -160,6 +176,17 @@ async def test_la_gui_rechaza_payload_incompleto_o_sobrante(config_path: pathlib
     estrategia = GuardarGanadorBodySlideStrategy(cableado=_cableado_con_ruta(config_path))
     assert (await estrategia.execute({"group": "CBBE", "key": _CLAVE}))["success"] is False
     assert (await estrategia.execute({"group": "CBBE", "key": _CLAVE, "outfit": "X", "extra": 1}))["success"] is False
+    assert leer_ganadores(config_path) == {}
+
+
+@pytest.mark.parametrize("grupo", ["CBBE ", "CON", "CBBE."])
+async def test_la_gui_tampoco_guarda_un_grupo_fuera_del_contrato(config_path: pathlib.Path, grupo: str) -> None:
+    from sky_claw.app.orchestrator.tool_strategies.bodyslide import GuardarGanadorBodySlideStrategy
+
+    respuesta = await GuardarGanadorBodySlideStrategy(cableado=_cableado_con_ruta(config_path)).execute(
+        {"group": grupo, "key": _CLAVE, "outfit": "CBBE Body"}
+    )
+    assert respuesta["success"] is False
     assert leer_ganadores(config_path) == {}
 
 

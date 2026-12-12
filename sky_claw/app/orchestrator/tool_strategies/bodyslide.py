@@ -200,6 +200,7 @@ class GuardarGanadorBodySlideStrategy:
             return _fallo(MOTIVO_SIN_CABLEADO)
         if self._cableado.config_path is None:
             return _fallo("No hay archivo de configuración donde guardar el ganador de BodySlide.")
+        from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_grupo
         from sky_claw.local.tools.bodyslide_presets import (
             GanadoresIlegiblesError,
             GanadorNoGuardableError,
@@ -207,6 +208,10 @@ class GuardarGanadorBodySlideStrategy:
             guardar_ganador_de_clave_bloqueante,
         )
 
+        try:
+            validar_nombre_de_grupo(grupo)
+        except HeadlessContractError as exc:
+            return _fallo(f"El ganador no se guardó: el grupo no cumple el contrato de nombres ({exc})")
         try:
             _validar_ganador(grupo, clave, outfit)
         except GanadorNoGuardableError as exc:

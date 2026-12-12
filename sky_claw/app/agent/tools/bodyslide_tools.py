@@ -387,6 +387,7 @@ async def guardar_ganador_bodyslide(
     no escribe nada. Guarda por la misma función que usará la GUI, que relee el disco y
     cambia solo la entrada de la clave.
     """
+    from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, validar_nombre_de_grupo
     from sky_claw.local.tools.bodyslide_presets import (
         GanadoresIlegiblesError,
         GanadorNoGuardableError,
@@ -399,6 +400,10 @@ async def guardar_ganador_bodyslide(
 
     if config_path is None:
         return _fallo("No hay archivo de configuración donde guardar el ganador de BodySlide.")
+    try:
+        validar_nombre_de_grupo(group)
+    except HeadlessContractError as exc:
+        return _fallo(f"El ganador no se guardó: el grupo no cumple el contrato de nombres ({exc})")
     try:
         _validar_ganador(group, key, outfit)
     except GanadorNoGuardableError as exc:
