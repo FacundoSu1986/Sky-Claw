@@ -652,7 +652,9 @@ def test_toda_llamada_productiva_con_runner_reenvia_los_presets() -> None:
             primero = llamada.args[0] if llamada.args else None
             if isinstance(primero, ast.Constant) and primero.value is None:
                 continue
-            sitios.append((archivo.relative_to(raiz).as_posix(), any(k.arg == "presets" for k in llamada.keywords)))
+            nombres = {k.arg for k in llamada.keywords}
+            sitios.append((archivo.relative_to(raiz).as_posix(), "presets" in nombres and "ganadores" in nombres))
+    # 4c-1c: también los ganadores guardados; sin ellos un choque nunca se destraba desde el agente.
     assert sitios == [("sky_claw/app/agent/tools/bodyslide_tools.py", True)]
 
 

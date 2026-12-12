@@ -44,7 +44,7 @@ _TOML_DE_USUARIO = 'mo2_root = "D:/Modding/MO2"\nbodyslide_exe = "D:/Tools/BodyS
 
 #: Los argumentos con los que TODA superficie construye el servicio. Un argumento nuevo en una sola
 #: superficie (o uno que falte) es exactamente el hermano que este test existe para atajar.
-ARGUMENTOS_DEL_SERVICIO = {"runner", "lock_manager", "snapshot_manager", "publicacion", "presets"}
+ARGUMENTOS_DEL_SERVICIO = {"runner", "lock_manager", "snapshot_manager", "publicacion", "presets", "ganadores"}
 
 #: Quién corre BodySlide de verdad: la tool del agente y la strategy de la GUI. Nadie más.
 LLAMADORES_DE_EJECUTAR = {
@@ -176,11 +176,13 @@ def test_el_cableado_publicado_envuelve_los_resolvedores_del_registry(tmp_path: 
     assert cableado.destino == reg._resolve_bodyslide_destino
     assert cableado.config_path == ruta
     assert cableado.presets is not None
+    assert cableado.ganadores is not None
 
 
 def test_sin_ruta_de_config_el_cableado_no_tiene_lector_ni_donde_guardar() -> None:
     cableado = _registry(None).bodyslide_cableado
     assert cableado.presets is None
+    assert cableado.ganadores is None
     assert cableado.config_path is None
 
 
@@ -201,6 +203,8 @@ async def test_run_bodyslide_del_agente_consume_el_cableado_que_publica(tmp_path
     assert args[1] is runner
     assert kwargs["destino"] == reg._resolve_bodyslide_destino
     assert kwargs["presets"] is not None
+    # 4c-1c: los ganadores guardados salen del MISMO cableado.
+    assert kwargs["ganadores"] is not None
 
 
 def test_app_context_y_el_bootloader_entregan_el_cableado_del_registry() -> None:
@@ -236,6 +240,16 @@ async def test_lo_que_guarda_la_gui_lo_lee_el_agente(config_path: pathlib.Path) 
     assert leer_presets(config_path) == {"CBBE": "Curvas"}
     # El resto del TOML del usuario sobrevive.
     assert 'mo2_root = "D:/Modding/MO2"' in config_path.read_text(encoding="utf-8")
+
+
+def test_los_ganadores_guardados_los_lee_el_cableado_del_registry(config_path: pathlib.Path) -> None:
+    # 4c-1c: el lector de ganadores del cableado (el que reciben la GUI y el agente) ve lo guardado.
+    from sky_claw.local.tools.bodyslide_presets import guardar_ganador_de_clave
+
+    reg = _registry(config_path)
+    guardar_ganador_de_clave(config_path, "CBBE", "Meshes\\Body", "CBBE-1")
+    assert reg.bodyslide_cableado.ganadores is not None
+    assert reg.bodyslide_cableado.ganadores() == {"CBBE": {"meshes\\body": "CBBE-1"}}
 
 
 async def test_lo_que_guarda_el_agente_lo_ve_la_vista_de_la_gui(tmp_path: pathlib.Path) -> None:
@@ -395,7 +409,10 @@ async def test_la_corrida_llama_a_ejecutar_con_el_payload_y_resuelve_fuera_del_l
         hilos["destino"] = threading.get_ident()
         return "destino"
 
-    cableado = CableadoDeBodySlide(runner=runner, destino=destino, presets=lector, config_path=None)
+    ganadores = MagicMock()
+    cableado = CableadoDeBodySlide(
+        runner=runner, destino=destino, presets=lector, config_path=None, ganadores=ganadores
+    )
     servicio = MagicMock()
     servicio.ejecutar = AsyncMock(
         return_value=ResultadoDelServicio(estado=EstadoBodySlide.SUCCESS, payload={"success": True, "message": ""})
@@ -407,7 +424,12 @@ async def test_la_corrida_llama_a_ejecutar_con_el_payload_y_resuelve_fuera_del_l
         )
     # Assert
     clase.assert_called_once_with(
-        runner="runner", lock_manager="lm", snapshot_manager="sm", publicacion="destino", presets=lector
+        runner="runner",
+        lock_manager="lm",
+        snapshot_manager="sm",
+        publicacion="destino",
+        presets=lector,
+        ganadores=ganadores,
     )
     servicio.ejecutar.assert_awaited_once_with(group="CBBE", preset="Curvas", build_morphs=False)
     assert hilos["runner"] != hilo_del_loop

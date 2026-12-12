@@ -614,6 +614,11 @@ def _leer_original(destino: pathlib.Path) -> bytes | None:
     return blob
 
 
+def leer_config_original(destino: pathlib.Path) -> bytes | None:
+    """Lee una config de BodySlide con las mismas reglas que el snapshot (sin enlaces, con tope)."""
+    return _leer_original(destino)
+
+
 def _retirar_temporales_huerfanos(exe_dir: pathlib.Path) -> None:
     """Retira sólo temporales con el patrón propio que sean archivos regulares (C1 paso 2)."""
     try:
@@ -941,6 +946,9 @@ class TransaccionDeConfig:
         self._siembras: dict[str, bytes] = {ARCHIVO_SEMBRADO: bytes_sembrados}
         if build_selection is not None:
             self._siembras[ARCHIVOS_SEMBRABLES[1]] = build_selection
+        #: ``True`` desde justo antes de la primera escritura sobre una config. ``PREPARADO`` solo no
+        #: prueba que no se escribió: ``sembrar`` publica los archivos antes de registrar SEMBRADO.
+        self._escritura_iniciada = False
 
     @property
     def ruta(self) -> pathlib.Path:
@@ -995,6 +1003,7 @@ class TransaccionDeConfig:
                 raise ModificacionConcurrenteError(f"'{destino}' cambió desde que se registró el original")
         for nombre, contenido in self._siembras.items():
             destino = self._exe_dir / nombre
+            self._escritura_iniciada = True
             temporal = _crear_temporal(destino, contenido)
             self._tras_escribir_temporal()
             _publicar_temporal(temporal, destino)
@@ -1023,6 +1032,12 @@ class TransaccionDeConfig:
         if self.estado not in _RESTAURABLES_EN_VIVO:
             raise TransicionNoAutorizadaError(f"no se restaura en vivo desde {self.estado.value}")
         self._verificar_journal()
+        if self.estado is _E.PREPARADO and not self._escritura_iniciada:
+            # Nada nuestro que deshacer: lo que haya cambiado es de terceros y queda como está. Sin
+            # este cierre el journal seguía PREPARADO y bloqueaba la próxima corrida (review #1161).
+            self._documento = _transicionar(self._almacen, self._ruta, self._documento, _E.RESTAURADO)
+            _cerrar(self._ruta, self._exe_dir)
+            return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, self._ruta)
         informe, self._documento = _restaurar(self._almacen, self._ruta, self._documento, self._exe_dir)
         return informe
 
