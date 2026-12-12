@@ -1,0 +1,21 @@
+{
+  "caso": "l0",
+  "rc": 0,
+  "stdout": "2026-12-12 12:09:07,494 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.\n2026-12-12 12:09:07,495 [INFO] [] sky_claw: Sky-Claw starting in install-vfs-bridge mode\n2026-12-12 12:09:07,931 [INFO] [] sky_claw: Bridge MO2/USVFS instalado en G:\\Tests_Agentes\\Claude\\loot_contencion\\mo2\\plugins\\skyclaw_bridge\n",
+  "stderr": "",
+  "bridge_config": {
+    "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+    "descriptor_path": "G:\\Tests_Agentes\\Claude\\loot_contencion\\home\\.sky_claw\\vfs_bridge\\mo2-eb5afefb2be01eaa\\mo2-eb5afefb2be01eaa.json",
+    "instance_id": "mo2-eb5afefb2be01eaa",
+    "protocol_version": 1,
+    "worker_executable": "G:\\Tests_Agentes\\Claude\\loot_contencion\\exe\\SkyClawApp.exe",
+    "worker_prefix": [
+      "--vfs-worker"
+    ]
+  },
+  "digest_fuente": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+  "digest_instalado": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+  "error": null,
+  "pass": true,
+  "fin": "2026-12-12T12:09:08-0300"
+}

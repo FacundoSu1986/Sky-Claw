@@ -1,6 +1,6 @@
 # PREREGISTRO — Contención de LOOT brokered en el Job Object del worker (rig 2026-12)
 
-**Estado: BORRADOR, sin sellar.** Se sella **antes** de L0 y antes de abrir MO2: se completan los campos
+**Estado: SELLADO el 2026-12-12, antes de L0 y antes de abrir MO2.** Al sellar se completaron los campos
 `<pendiente>` de §2 y se escribe `PREREGISTRO.md.sha256` (SHA-256 de este archivo). Cambiar un criterio, un caso,
 un N o un script después del sello invalida la medición. Los desvíos se registran en `final-report.md`; este archivo
 no se reescribe.
@@ -32,23 +32,23 @@ LOOT queda bloqueado hasta corregirlo.
 
 | Pieza | Valor |
 |---|---|
-| Commit medido (`origin/main`) | `<pendiente>` |
-| Exe candidato | `<pendiente>`: nombre, SHA-256 y bytes |
+| Commit medido (`origin/main`) | `f1cdf04c` (squash de #1164) |
+| Exe candidato | `SkyClawApp.exe`, SHA-256 `478cea8a2597610bcd3a63817168b380066f4b9ae14c3a53de4ef975fcceacfe`, 56590123 bytes; build `uv run --with pyinstaller pyinstaller sky_claw.spec --clean --noconfirm` (receta de r0_loot_2b) en `.worktrees/rig-loot-contencion` limpio, BUILD_RC=0; smoke rc=0 |
 | Build | `scripts/build_controlado.py --profile base` (o la receta de r0_loot_2b) desde un worktree limpio; smoke `scripts/smoke_frozen_executable.py` rc=0 |
 | Host | fuente del worktree en el commit medido (`.venv` de ese worktree; `sky_claw.__file__` debe salir de él) |
 | Worker | el exe candidato, lanzado por MO2 a través del bridge instalado **desde ese exe** (L0) |
 | Lab | copia nueva del lab r0_loot_2b en `G:\Tests_Agentes\Claude\loot_contencion` (`LOOT_RIG_LAB`): MO2 2.5.2 portable, perfil `R0_Descartable`, juego `G:\SkyClaw_R0_Rig_G\skyrim` en solo lectura, LOOT 0.29.2 en `G:\Tools\LOOT\LOOT.exe` |
 | Aislamiento | `SKYCLAW_ISOLATED=1`; HOME/USERPROFILE/APPDATA/LOCALAPPDATA/TEMP del lab; sin `PYTHONUTF8` (H-07); esqueleto de perfil Windows creado (H-12); `steamQuery` persistido en `ModOrganizer.ini` (H-13) |
 
-Scripts. Se completa al sellar con el SHA-256 de cada uno:
+Scripts. SHA-256 de cada uno tal como se ejecuta, desde el checkout de `f1cdf04c` en `.worktrees/rig-loot-contencion` (fin de línea LF); el blob de git identifica el contenido sin depender del fin de línea:
 
 | Script | Origen | SHA-256 |
 |---|---|---|
-| `driver/loot_driver.py` | nuevo | `<pendiente>` |
-| `driver/loot_observador.py` | `2026-12-08_synthesis_hold/driver/hold_observador.py`, con el disparo `loot.exe` y el corte `--matar mo2` | `<pendiente>` |
-| `driver/loot_analisis.py` | `2026-12-08_synthesis_hold/driver/hold_analisis_v2.py`: funciones de traza y criterios (i)–(iv) sin cambios; `analizar` nuevo | `<pendiente>` |
-| `driver/traza_procesos.ps1` | sin cambios salvo el comentario | `<pendiente>` |
-| `driver/Iniciar_Trazador.bat` | sin cambios | `<pendiente>` |
+| `driver/loot_driver.py` | nuevo | `703cb9a9274fd44a260c4398fcf973089407e9020647e3199045801f056672b4` (blob git `d8d7c50b`) |
+| `driver/loot_observador.py` | `2026-12-08_synthesis_hold/driver/hold_observador.py`, con el disparo `loot.exe` y el corte `--matar mo2` | `d87c2b4de14f937112198d63fe76aae88f438d9dffbb524eea83aed4741f5476` (blob git `5c7cc9ca`) |
+| `driver/loot_analisis.py` | `2026-12-08_synthesis_hold/driver/hold_analisis_v2.py`: funciones de traza y criterios (i)–(iv) sin cambios; `analizar` nuevo | `13f79dafa62076f4102a3151aaa8d35b43e1d39a1fa3da133b5a66cec0e99bf0` (blob git `f0937f54`) |
+| `driver/traza_procesos.ps1` | sin cambios salvo el comentario | `3d182981a8afa5d3b7c68b5af4138a41b5e910a3ff1979d5c25dbd086b3544da` (blob git `c10ab427`) |
+| `driver/Iniciar_Trazador.bat` | sin cambios | `1e81809c5cf268de6bec0ee792c506f71df3048757afc3539484f8678168e312` (blob git `72c12285`) |
 
 ## 3. Instrumentos
 

@@ -1,0 +1,146 @@
+{
+  "caso": "l1",
+  "etiqueta": "A03-09",
+  "run_id": "l1-A03-09",
+  "nonce": "4c80744e73c7",
+  "inicio": "2026-12-12T13:19:43-0300",
+  "host_pid": 20672,
+  "host_ct": 1797092078.0017548,
+  "matar": null,
+  "canario": {
+    "pids": [
+      9836,
+      18952,
+      20512,
+      10724,
+      7328,
+      12152,
+      9844,
+      14224,
+      5496,
+      11996
+    ],
+    "desde": 1797092383.6398578,
+    "hasta": 1797092383.8428583
+  },
+  "desde": 1797092383.8428583,
+  "observador_json": "l1-A03-09-observador.json",
+  "observador_pid": 16656,
+  "resultado": {
+    "profile": "R0_Descartable",
+    "success": true,
+    "message": "",
+    "return_code": 0,
+    "sorted_plugins": [],
+    "warnings": [],
+    "errors": [],
+    "outcome": "no_change",
+    "outcome_detail": "LOOT se ejecutó (testigo fresco), salió con código 0 y el load order observado quedó semánticamente idéntico: ya estaba ordenado, sin cambios que aplicar.",
+    "rolled_back": false,
+    "rollback_vetoed": false,
+    "loot_log": {
+      "errores": [
+        "[error]: Failed to find the style sheet for the \"default-light-fusion-windows\" theme in the filesystem or built-in resources."
+      ],
+      "fatales": [],
+      "truncado": false
+    },
+    "verification": {
+      "execution_witness": "fresh",
+      "load_order_rewritten": false,
+      "active_plugins_preserved": true
+    },
+    "masterlist": {
+      "acciones": {
+        "prelude": "vigente",
+        "masterlist": "vigente"
+      },
+      "avisos": []
+    },
+    "masterlist_telemetria": {
+      "plugins_analizados": 5,
+      "sucios": [
+        {
+          "plugin": "Dawnguard.esm",
+          "crc": "0xD399544A",
+          "itm": 842,
+          "udr": 82,
+          "nav": 59,
+          "util": "[SSEEdit v4.1.5d](https://www.nexusmods.com/skyrimspecialedition/mods/164)"
+        },
+        {
+          "plugin": "Dragonborn.esm",
+          "crc": "0x1120165C",
+          "itm": 88,
+          "udr": 8,
+          "nav": 1,
+          "util": "[SSEEdit v4.1.5d](https://www.nexusmods.com/skyrimspecialedition/mods/164)"
+        },
+        {
+          "plugin": "HearthFires.esm",
+          "crc": "0xA1EC149B",
+          "itm": 221,
+          "udr": 11,
+          "nav": 5,
+          "util": "[SSEEdit v4.1.5d](https://www.nexusmods.com/skyrimspecialedition/mods/164)"
+        },
+        {
+          "plugin": "Update.esm",
+          "crc": "0xE6BA88BB",
+          "itm": 386,
+          "udr": 93,
+          "nav": 3,
+          "util": "[SSEEdit v4.1.5d](https://www.nexusmods.com/skyrimspecialedition/mods/164)"
+        }
+      ],
+      "bash_tags": [
+        {
+          "plugin": "Dawnguard.esm",
+          "tags": [
+            "C.Location",
+            "C.Regions",
+            "Delev",
+            "Invent.Add",
+            "Invent.Remove",
+            "Relev"
+          ]
+        },
+        {
+          "plugin": "Dragonborn.esm",
+          "tags": [
+            "C.Location",
+            "Invent.Add",
+            "Invent.Remove",
+            "Text"
+          ]
+        },
+        {
+          "plugin": "HearthFires.esm",
+          "tags": [
+            "C.Location",
+            "Invent.Add"
+          ]
+        },
+        {
+          "plugin": "Update.esm",
+          "tags": [
+            "C.Location",
+            "C.Regions",
+            "C.Water",
+            "Delev",
+            "Invent.Add",
+            "Invent.Change",
+            "Keywords"
+          ]
+        }
+      ],
+      "tags_condicionales_omitidos": 0,
+      "sin_verificar_crc": 0,
+      "avisos": []
+    }
+  },
+  "fin_tarea_ts": 1797092390.3834789,
+  "observador_rc": 0,
+  "cuarentena": null,
+  "fin": "2026-12-12T13:20:20-0300"
+}

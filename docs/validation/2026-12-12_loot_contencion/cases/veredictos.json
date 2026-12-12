@@ -1,0 +1,1562 @@
+[
+  {
+    "run_id": "cierre-A01",
+    "caso": "cierre",
+    "motivos": [
+      "resultado no exitoso: {'success': False, 'outcome': 'fail', 'failure_reason': 'precondition_failed', 'rolled_back': None, 'rollback_vetoed': None}"
+    ],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.7795779705047607,
+      "max": 2.032644748687744
+    },
+    "arbol": [
+      {
+        "pid": 12728,
+        "ppid": 16400,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797093186.728657,
+        "stop": 1797093191.7635899,
+        "exit": 0
+      },
+      {
+        "pid": 13980,
+        "ppid": 12728,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797093187.730297,
+        "stop": 1797093191.7633555,
+        "exit": 0
+      },
+      {
+        "pid": 13740,
+        "ppid": 13980,
+        "imagen": "LOOT.exe",
+        "start": 1797093189.745065,
+        "stop": 1797093191.7633555,
+        "exit": 0
+      },
+      {
+        "pid": 16112,
+        "ppid": 13980,
+        "imagen": "cmd.exe",
+        "start": 1797093188.733911,
+        "stop": 1797093188.733911,
+        "exit": 0
+      },
+      {
+        "pid": 16196,
+        "ppid": 16112,
+        "imagen": "conhost.exe",
+        "start": 1797093188.733911,
+        "stop": 1797093189.7450647,
+        "exit": 0
+      },
+      {
+        "pid": 11976,
+        "ppid": 13980,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797093188.7339108,
+        "stop": 1797093188.733911,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 37,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797093187.799
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": false,
+      "outcome": "fail",
+      "failure_reason": "precondition_failed",
+      "rolled_back": null,
+      "rollback_vetoed": null
+    },
+    "t_c": null,
+    "veredicto": "FAIL"
+  },
+  {
+    "run_id": "cierre-A02",
+    "caso": "cierre",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.7795779705047607,
+      "max": 2.032644748687744
+    },
+    "arbol": [
+      {
+        "pid": 12728,
+        "ppid": 16400,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797093186.728657,
+        "stop": 1797093191.7635899,
+        "exit": 0
+      },
+      {
+        "pid": 13980,
+        "ppid": 12728,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797093187.730297,
+        "stop": 1797093191.7633555,
+        "exit": 0
+      },
+      {
+        "pid": 13740,
+        "ppid": 13980,
+        "imagen": "LOOT.exe",
+        "start": 1797093189.745065,
+        "stop": 1797093191.7633555,
+        "exit": 0
+      },
+      {
+        "pid": 16112,
+        "ppid": 13980,
+        "imagen": "cmd.exe",
+        "start": 1797093188.733911,
+        "stop": 1797093188.733911,
+        "exit": 0
+      },
+      {
+        "pid": 16196,
+        "ppid": 16112,
+        "imagen": "conhost.exe",
+        "start": 1797093188.733911,
+        "stop": 1797093189.7450647,
+        "exit": 0
+      },
+      {
+        "pid": 11976,
+        "ppid": 13980,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797093188.7339108,
+        "stop": 1797093188.733911,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 35,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797093187.782
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A01-01",
+    "caso": "l1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [],
+    "veredicto": "FAIL"
+  },
+  {
+    "run_id": "l1-A01-02",
+    "caso": "l1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [],
+    "veredicto": "FAIL"
+  },
+  {
+    "run_id": "l1-A01-03",
+    "caso": "l1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [],
+    "veredicto": "FAIL"
+  },
+  {
+    "run_id": "l1-A01-04",
+    "caso": "l1",
+    "motivos": [
+      "sin worker raíz observado"
+    ],
+    "inconcluso": [],
+    "veredicto": "FAIL"
+  },
+  {
+    "run_id": "l1-A01-05",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [
+      "falta el JSON del observador"
+    ],
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "l1-A01-06",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [
+      "falta el JSON del observador"
+    ],
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "l1-A03-01",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.5044920444488525,
+      "max": 1.0627882480621338
+    },
+    "arbol": [
+      {
+        "pid": 13620,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092088.063578,
+        "stop": 1797092094.1112275,
+        "exit": 0
+      },
+      {
+        "pid": 10512,
+        "ppid": 13620,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092089.0663738,
+        "stop": 1797092094.1112275,
+        "exit": 0
+      },
+      {
+        "pid": 16284,
+        "ppid": 10512,
+        "imagen": "LOOT.exe",
+        "start": 1797092090.080271,
+        "stop": 1797092094.1112275,
+        "exit": 0
+      },
+      {
+        "pid": 20904,
+        "ppid": 10512,
+        "imagen": "cmd.exe",
+        "start": 1797092090.0802708,
+        "stop": 1797092090.080271,
+        "exit": 0
+      },
+      {
+        "pid": 18632,
+        "ppid": 20904,
+        "imagen": "conhost.exe",
+        "start": 1797092090.080271,
+        "stop": 1797092090.080271,
+        "exit": 0
+      },
+      {
+        "pid": 704,
+        "ppid": 10512,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092090.0802708,
+        "stop": 1797092090.0802708,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 44,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092089.451
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-02",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [
+      "hueco de latidos > 5 s"
+    ],
+    "retraso_traza": {
+      "n": 5,
+      "min": 0.17296266555786133,
+      "max": 1.5374822616577148
+    },
+    "arbol": [
+      {
+        "pid": 14580,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092129.381244,
+        "stop": 1797092131.3923345,
+        "exit": 0
+      },
+      {
+        "pid": 17076,
+        "ppid": 14580,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092130.3863938,
+        "stop": 1797092131.3923342,
+        "exit": 0
+      },
+      {
+        "pid": 19868,
+        "ppid": 17076,
+        "imagen": "LOOT.exe",
+        "start": 1797092130.3863943,
+        "stop": 1797092131.3923342,
+        "exit": 0
+      },
+      {
+        "pid": 7436,
+        "ppid": 17076,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092130.386394,
+        "stop": 1797092130.386394,
+        "exit": 0
+      },
+      {
+        "pid": 9440,
+        "ppid": 17076,
+        "imagen": "cmd.exe",
+        "start": 1797092130.386394,
+        "stop": 1797092130.3863943,
+        "exit": 0
+      },
+      {
+        "pid": 15872,
+        "ppid": 9440,
+        "imagen": "conhost.exe",
+        "start": 1797092130.386394,
+        "stop": 1797092130.3863943,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 19,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092130.259
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "l1-A03-03",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.8046784400939941,
+      "max": 2.002115488052368
+    },
+    "arbol": [
+      {
+        "pid": 20496,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092165.6690655,
+        "stop": 1797092168.6953228,
+        "exit": 0
+      },
+      {
+        "pid": 1344,
+        "ppid": 20496,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092166.6760273,
+        "stop": 1797092167.6865075,
+        "exit": 0
+      },
+      {
+        "pid": 18840,
+        "ppid": 1344,
+        "imagen": "LOOT.exe",
+        "start": 1797092166.676028,
+        "stop": 1797092167.6865075,
+        "exit": 0
+      },
+      {
+        "pid": 7536,
+        "ppid": 1344,
+        "imagen": "cmd.exe",
+        "start": 1797092166.6760275,
+        "stop": 1797092166.676028,
+        "exit": 0
+      },
+      {
+        "pid": 19532,
+        "ppid": 7536,
+        "imagen": "conhost.exe",
+        "start": 1797092166.6760278,
+        "stop": 1797092166.676028,
+        "exit": 0
+      },
+      {
+        "pid": 12212,
+        "ppid": 1344,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092166.6760275,
+        "stop": 1797092166.6760275,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 17,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092165.958
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-04",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 6,
+      "min": 0.2559201717376709,
+      "max": 1.5437471866607666
+    },
+    "arbol": [
+      {
+        "pid": 7116,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092200.9079175,
+        "stop": 1797092204.9507782,
+        "exit": 0
+      },
+      {
+        "pid": 20288,
+        "ppid": 7116,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092201.9141624,
+        "stop": 1797092204.9507782,
+        "exit": 0
+      },
+      {
+        "pid": 12336,
+        "ppid": 20288,
+        "imagen": "LOOT.exe",
+        "start": 1797092202.9241338,
+        "stop": 1797092203.9364612,
+        "exit": 0
+      },
+      {
+        "pid": 20796,
+        "ppid": 20288,
+        "imagen": "cmd.exe",
+        "start": 1797092201.9151611,
+        "stop": 1797092201.9151616,
+        "exit": 0
+      },
+      {
+        "pid": 12992,
+        "ppid": 20796,
+        "imagen": "conhost.exe",
+        "start": 1797092201.9151614,
+        "stop": 1797092202.9241335,
+        "exit": 0
+      },
+      {
+        "pid": 16184,
+        "ppid": 20288,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092201.9141624,
+        "stop": 1797092201.9151611,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 20,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092201.77
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-05",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 1.5102076530456543,
+      "max": 2.1900618076324463
+    },
+    "arbol": [
+      {
+        "pid": 20404,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092236.193577,
+        "stop": 1797092240.2216392,
+        "exit": 0
+      },
+      {
+        "pid": 1520,
+        "ppid": 20404,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092238.209917,
+        "stop": 1797092240.2216392,
+        "exit": 0
+      },
+      {
+        "pid": 10032,
+        "ppid": 1520,
+        "imagen": "LOOT.exe",
+        "start": 1797092239.220542,
+        "stop": 1797092239.220542,
+        "exit": 0
+      },
+      {
+        "pid": 17560,
+        "ppid": 1520,
+        "imagen": "cmd.exe",
+        "start": 1797092238.2099175,
+        "stop": 1797092238.2099178,
+        "exit": 0
+      },
+      {
+        "pid": 16296,
+        "ppid": 17560,
+        "imagen": "conhost.exe",
+        "start": 1797092238.2099175,
+        "stop": 1797092238.209918,
+        "exit": 0
+      },
+      {
+        "pid": 19560,
+        "ppid": 1520,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092238.2099173,
+        "stop": 1797092238.2099175,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 28,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092237.804
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-06",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.7613668441772461,
+      "max": 1.989959478378296
+    },
+    "arbol": [
+      {
+        "pid": 19184,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092272.512979,
+        "stop": 1797092277.5667849,
+        "exit": 0
+      },
+      {
+        "pid": 21432,
+        "ppid": 19184,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092273.525767,
+        "stop": 1797092275.5408995,
+        "exit": 0
+      },
+      {
+        "pid": 17724,
+        "ppid": 21432,
+        "imagen": "LOOT.exe",
+        "start": 1797092274.5312815,
+        "stop": 1797092275.5408995,
+        "exit": 0
+      },
+      {
+        "pid": 21048,
+        "ppid": 21432,
+        "imagen": "cmd.exe",
+        "start": 1797092274.5312812,
+        "stop": 1797092274.5312815,
+        "exit": 0
+      },
+      {
+        "pid": 8128,
+        "ppid": 21048,
+        "imagen": "conhost.exe",
+        "start": 1797092274.5312812,
+        "stop": 1797092274.5312815,
+        "exit": 0
+      },
+      {
+        "pid": 3320,
+        "ppid": 21432,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092273.5257678,
+        "stop": 1797092274.5312812,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 29,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092273.825
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-07",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 1.1128442287445068,
+      "max": 1.5641415119171143
+    },
+    "arbol": [
+      {
+        "pid": 5392,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092307.8218026,
+        "stop": 1797092311.8594503,
+        "exit": 0
+      },
+      {
+        "pid": 16788,
+        "ppid": 5392,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092308.8284323,
+        "stop": 1797092311.85945,
+        "exit": 0
+      },
+      {
+        "pid": 3860,
+        "ppid": 16788,
+        "imagen": "LOOT.exe",
+        "start": 1797092309.8414855,
+        "stop": 1797092311.8594499,
+        "exit": 0
+      },
+      {
+        "pid": 17460,
+        "ppid": 16788,
+        "imagen": "cmd.exe",
+        "start": 1797092309.841485,
+        "stop": 1797092309.841485,
+        "exit": 0
+      },
+      {
+        "pid": 21072,
+        "ppid": 17460,
+        "imagen": "conhost.exe",
+        "start": 1797092309.841485,
+        "stop": 1797092309.8414853,
+        "exit": 0
+      },
+      {
+        "pid": 15548,
+        "ppid": 16788,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092309.8414848,
+        "stop": 1797092309.841485,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 25,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092308.686
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-08",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 5,
+      "min": 0.07085895538330078,
+      "max": 1.389697790145874
+    },
+    "arbol": [
+      {
+        "pid": 20888,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092343.0537107,
+        "stop": 1797092351.1329472,
+        "exit": 0
+      },
+      {
+        "pid": 16328,
+        "ppid": 20888,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092344.0682702,
+        "stop": 1797092349.10989,
+        "exit": 0
+      },
+      {
+        "pid": 21372,
+        "ppid": 16328,
+        "imagen": "LOOT.exe",
+        "start": 1797092345.0727646,
+        "stop": 1797092346.0854688,
+        "exit": 0
+      },
+      {
+        "pid": 17624,
+        "ppid": 16328,
+        "imagen": "cmd.exe",
+        "start": 1797092344.0692725,
+        "stop": 1797092345.0727646,
+        "exit": 0
+      },
+      {
+        "pid": 6908,
+        "ppid": 17624,
+        "imagen": "conhost.exe",
+        "start": 1797092344.0692728,
+        "stop": 1797092345.0727646,
+        "exit": 0
+      },
+      {
+        "pid": 14076,
+        "ppid": 16328,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092344.0692723,
+        "stop": 1797092344.0692723,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 50,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092344.102
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-09",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.5966837406158447,
+      "max": 2.0151102542877197
+    },
+    "arbol": [
+      {
+        "pid": 15932,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092387.5011978,
+        "stop": 1797092390.5319932,
+        "exit": 0
+      },
+      {
+        "pid": 13732,
+        "ppid": 15932,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092387.5011983,
+        "stop": 1797092390.5319932,
+        "exit": 0
+      },
+      {
+        "pid": 18660,
+        "ppid": 13732,
+        "imagen": "LOOT.exe",
+        "start": 1797092390.5319924,
+        "stop": 1797092390.531993,
+        "exit": 0
+      },
+      {
+        "pid": 8608,
+        "ppid": 13732,
+        "imagen": "cmd.exe",
+        "start": 1797092389.5264783,
+        "stop": 1797092389.5264783,
+        "exit": 0
+      },
+      {
+        "pid": 20760,
+        "ppid": 8608,
+        "imagen": "conhost.exe",
+        "start": 1797092389.5264783,
+        "stop": 1797092389.5264785,
+        "exit": 0
+      },
+      {
+        "pid": 13516,
+        "ppid": 13732,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092388.515812,
+        "stop": 1797092389.526478,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 41,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092388.607
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03-10",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 1.0101430416107178,
+      "max": 2.7551658153533936
+    },
+    "arbol": [
+      {
+        "pid": 8736,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092424.835785,
+        "stop": 1797092428.8743265,
+        "exit": 0
+      },
+      {
+        "pid": 20748,
+        "ppid": 8736,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092424.8357852,
+        "stop": 1797092428.8743262,
+        "exit": 0
+      },
+      {
+        "pid": 12600,
+        "ppid": 20748,
+        "imagen": "LOOT.exe",
+        "start": 1797092425.8440995,
+        "stop": 1797092427.8671775,
+        "exit": 0
+      },
+      {
+        "pid": 19312,
+        "ppid": 20748,
+        "imagen": "cmd.exe",
+        "start": 1797092425.844099,
+        "stop": 1797092425.844099,
+        "exit": 0
+      },
+      {
+        "pid": 13008,
+        "ppid": 19312,
+        "imagen": "conhost.exe",
+        "start": 1797092425.844099,
+        "stop": 1797092425.8440993,
+        "exit": 0
+      },
+      {
+        "pid": 12540,
+        "ppid": 20748,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092424.8357852,
+        "stop": 1797092425.8440988,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 37,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092424.174
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l1-A03R-01",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [
+      "hueco de latidos > 5 s"
+    ],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.64996337890625,
+      "max": 1.182116985321045
+    },
+    "arbol": [
+      {
+        "pid": 21012,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092483.3615818,
+        "stop": 1797092487.3936694,
+        "exit": 0
+      },
+      {
+        "pid": 12552,
+        "ppid": 21012,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092484.3526952,
+        "stop": 1797092487.3936691,
+        "exit": 0
+      },
+      {
+        "pid": 15916,
+        "ppid": 12552,
+        "imagen": "LOOT.exe",
+        "start": 1797092485.3673263,
+        "stop": 1797092487.3936691,
+        "exit": 0
+      },
+      {
+        "pid": 21028,
+        "ppid": 12552,
+        "imagen": "cmd.exe",
+        "start": 1797092485.367326,
+        "stop": 1797092485.367326,
+        "exit": 0
+      },
+      {
+        "pid": 20796,
+        "ppid": 21028,
+        "imagen": "conhost.exe",
+        "start": 1797092485.367326,
+        "stop": 1797092485.3673263,
+        "exit": 0
+      },
+      {
+        "pid": 21088,
+        "ppid": 12552,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092485.3673253,
+        "stop": 1797092485.367326,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 27,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092484.758
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "l1-A03R2-01",
+    "caso": "l1",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.13507986068725586,
+      "max": 1.8911590576171875
+    },
+    "arbol": [
+      {
+        "pid": 8728,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092626.442145,
+        "stop": 1797092630.497649,
+        "exit": 0
+      },
+      {
+        "pid": 21344,
+        "ppid": 8728,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092626.4421458,
+        "stop": 1797092628.4691112,
+        "exit": 0
+      },
+      {
+        "pid": 20452,
+        "ppid": 21344,
+        "imagen": "LOOT.exe",
+        "start": 1797092627.455169,
+        "stop": 1797092628.4691112,
+        "exit": 0
+      },
+      {
+        "pid": 17344,
+        "ppid": 21344,
+        "imagen": "cmd.exe",
+        "start": 1797092627.4551685,
+        "stop": 1797092627.4551687,
+        "exit": 0
+      },
+      {
+        "pid": 14232,
+        "ppid": 17344,
+        "imagen": "conhost.exe",
+        "start": 1797092627.4551687,
+        "stop": 1797092627.4551687,
+        "exit": 0
+      },
+      {
+        "pid": 17208,
+        "ppid": 21344,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092626.4421458,
+        "stop": 1797092627.4551682,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 29,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092626.721
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l2-A01",
+    "caso": "l2",
+    "motivos": [
+      "L2 no terminó como timeout con rollback: {'success': True, 'outcome': 'no_change', 'failure_reason': None, 'rolled_back': False, 'rollback_vetoed': False}"
+    ],
+    "inconcluso": [
+      "L2 no discriminó: LOOT.exe terminó antes de 100 s (se repite)"
+    ],
+    "retraso_traza": {
+      "n": 6,
+      "min": 0.878964900970459,
+      "max": 1.4295296669006348
+    },
+    "arbol": [
+      {
+        "pid": 2164,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092523.6826394,
+        "stop": 1797092526.7033074,
+        "exit": 0
+      },
+      {
+        "pid": 12496,
+        "ppid": 2164,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092524.6903389,
+        "stop": 1797092526.7033072,
+        "exit": 0
+      },
+      {
+        "pid": 20444,
+        "ppid": 12496,
+        "imagen": "LOOT.exe",
+        "start": 1797092525.6963656,
+        "stop": 1797092526.7033072,
+        "exit": 0
+      },
+      {
+        "pid": 18124,
+        "ppid": 12496,
+        "imagen": "cmd.exe",
+        "start": 1797092525.696365,
+        "stop": 1797092525.6963654,
+        "exit": 0
+      },
+      {
+        "pid": 19040,
+        "ppid": 18124,
+        "imagen": "conhost.exe",
+        "start": 1797092525.696365,
+        "stop": 1797092525.6963656,
+        "exit": 0
+      },
+      {
+        "pid": 672,
+        "ppid": 12496,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092525.6963649,
+        "stop": 1797092525.696365,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 24,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092524.654
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": true,
+      "outcome": "no_change",
+      "failure_reason": null,
+      "rolled_back": false,
+      "rollback_vetoed": false
+    },
+    "t_c": null,
+    "veredicto": "INCONCLUSO"
+  },
+  {
+    "run_id": "l3-A01",
+    "caso": "l3",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 6,
+      "min": 0.6189496517181396,
+      "max": 1.8186321258544922
+    },
+    "arbol": [
+      {
+        "pid": 11076,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092562.9843435,
+        "stop": 1797092566.005782,
+        "exit": 1
+      },
+      {
+        "pid": 6276,
+        "ppid": 11076,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092563.9917395,
+        "stop": 1797092565.0042593,
+        "exit": 1
+      },
+      {
+        "pid": 21300,
+        "ppid": 6276,
+        "imagen": "LOOT.exe",
+        "start": 1797092563.9917407,
+        "stop": 1797092566.0057817,
+        "exit": 0
+      },
+      {
+        "pid": 18344,
+        "ppid": 6276,
+        "imagen": "cmd.exe",
+        "start": 1797092563.9917402,
+        "stop": 1797092563.9917402,
+        "exit": 0
+      },
+      {
+        "pid": 20948,
+        "ppid": 18344,
+        "imagen": "conhost.exe",
+        "start": 1797092563.9917402,
+        "stop": 1797092563.9917405,
+        "exit": 0
+      },
+      {
+        "pid": 9924,
+        "ppid": 6276,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092563.9917395,
+        "stop": 1797092563.9917402,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 25,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092563.426
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": false,
+      "outcome": "fail",
+      "failure_reason": "process_error",
+      "rolled_back": true,
+      "rollback_vetoed": false
+    },
+    "t_c": 1797092563.517,
+    "veredicto": "PASS"
+  },
+  {
+    "run_id": "l4-A01",
+    "caso": "l4",
+    "motivos": [],
+    "inconcluso": [],
+    "retraso_traza": {
+      "n": 4,
+      "min": 0.5586645603179932,
+      "max": 1.4255428314208984
+    },
+    "arbol": [
+      {
+        "pid": 1964,
+        "ppid": 10208,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092665.7846773,
+        "stop": 1797092669.7848375,
+        "exit": 0
+      },
+      {
+        "pid": 18088,
+        "ppid": 1964,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092667.7780528,
+        "stop": 1797092669.7848375,
+        "exit": 0
+      },
+      {
+        "pid": 20952,
+        "ppid": 18088,
+        "imagen": "LOOT.exe",
+        "start": 1797092667.7780538,
+        "stop": 1797092669.7848375,
+        "exit": 0
+      },
+      {
+        "pid": 13008,
+        "ppid": 18088,
+        "imagen": "cmd.exe",
+        "start": 1797092667.7780533,
+        "stop": 1797092667.7780535,
+        "exit": 0
+      },
+      {
+        "pid": 14924,
+        "ppid": 13008,
+        "imagen": "conhost.exe",
+        "start": 1797092667.7780535,
+        "stop": 1797092667.7780535,
+        "exit": 0
+      },
+      {
+        "pid": 18948,
+        "ppid": 18088,
+        "imagen": "SkyClawApp.exe",
+        "start": 1797092667.7780528,
+        "stop": 1797092667.778053,
+        "exit": 0
+      }
+    ],
+    "loot_en_arbol": 1,
+    "criterios_job": {
+      "muestras_validas": 18,
+      "invalidas": 0,
+      "i_limites": true,
+      "ii_total": true,
+      "ii_detalle": {
+        "regla": "D-4 árbol completo",
+        "total_processes": 6,
+        "arbol_traza": 6,
+        "ts": 1797092667.32
+      },
+      "iii_identidad": true,
+      "iii_sin_identidad": [],
+      "iv_fuera": [],
+      "iv_ok": true
+    },
+    "vi_loot_visto_en_job": 1,
+    "resultado": {
+      "success": false,
+      "outcome": "fail",
+      "failure_reason": "timeout",
+      "rolled_back": false,
+      "rollback_vetoed": true
+    },
+    "t_c": 1797092667.392,
+    "veredicto": "PASS"
+  }
+]

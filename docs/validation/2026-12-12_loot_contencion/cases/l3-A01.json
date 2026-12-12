@@ -1,0 +1,55 @@
+{
+  "caso": "l3",
+  "etiqueta": "A01",
+  "run_id": "l3-A01",
+  "nonce": "69e161c39cdf",
+  "inicio": "2026-12-12T13:22:39-0300",
+  "host_pid": 21452,
+  "host_ct": 1797092555.891973,
+  "matar": "worker",
+  "canario": {
+    "pids": [
+      15092,
+      14460,
+      12496,
+      2668,
+      14028,
+      14852,
+      15524,
+      244,
+      15936,
+      10852
+    ],
+    "desde": 1797092559.486945,
+    "hasta": 1797092559.6509433
+  },
+  "desde": 1797092559.6509433,
+  "observador_json": "l3-A01-observador.json",
+  "observador_pid": 17360,
+  "resultado": {
+    "profile": "R0_Descartable",
+    "success": false,
+    "message": "Error inesperado durante el sort: worker ce7d2b03-dc33-482b-8050-e778f43d879e termino sin resultado (exit_code=1)",
+    "return_code": -1,
+    "sorted_plugins": [],
+    "warnings": [],
+    "errors": [],
+    "outcome": "fail",
+    "outcome_detail": "Error inesperado durante el sort: worker ce7d2b03-dc33-482b-8050-e778f43d879e termino sin resultado (exit_code=1)",
+    "failure_reason": "process_error",
+    "rolled_back": true,
+    "rollback_vetoed": false,
+    "loot_log": {
+      "errores": [
+        "[error]: Failed to find the style sheet for the \"default-light-fusion-windows\" theme in the filesystem or built-in resources."
+      ],
+      "fatales": [],
+      "truncado": false
+    },
+    "error": "worker ce7d2b03-dc33-482b-8050-e778f43d879e termino sin resultado (exit_code=1)"
+  },
+  "fin_tarea_ts": 1797092565.0052586,
+  "observador_rc": 0,
+  "cuarentena": null,
+  "fin": "2026-12-12T13:23:15-0300"
+}
