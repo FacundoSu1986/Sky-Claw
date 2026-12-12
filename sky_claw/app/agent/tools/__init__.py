@@ -795,7 +795,12 @@ class AsyncToolRegistry:
             ),
             params_model=BodySlideGanadorParams,
             fn=lambda group, key, outfit: guardar_ganador_bodyslide(
-                self._hitl, self._config_path, group=group, key=key, outfit=outfit
+                self._hitl,
+                self._config_path,
+                group=group,
+                key=key,
+                outfit=outfit,
+                destino=self._resolve_bodyslide_destino,
             ),
         )
         # Review Codex #1024: el aviso de fin viaja por notify_operator, que sin Telegram no entrega
