@@ -88,5 +88,5 @@ Las rutas con el nombre de la cuenta Windows se anonimizaron como `C:\Users\<usu
 - 🟡 L2 sin medir (D-05); GUI sin ancla; README desactualizado (D-04, D-07: se corrige en este PR).
 - 🟢 Huecos del trazador (D-06): salud del instrumento, cubierta por la regla de repetición.
 
-Estado final: **`DONE_WITH_LIMITATIONS`**. Recomendación al propietario: no cerrar el 🟡 hasta decidir si L2 se
-rehace o si se acepta la contención probada en L1/L3/L4 sin el camino del timeout.
+Estado final: **`DONE_WITH_LIMITATIONS`**. **Decisión del propietario (2026-12-12): se cierra el 🟡** aceptando la contención probada en L1/L3/L4, con el
+timeout del broker sin medir como límite declarado.
