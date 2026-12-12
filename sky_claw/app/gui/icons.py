@@ -2,13 +2,11 @@
 
 Convención: las constantes ``_ICON_*`` son SVG inline completos, listos para
 meter dentro de ``ui.html(f'... {_ICON_X} ...')``. Los del shell Forge heredan
-el color con ``stroke="currentColor"`` (el wrapper decide); los de marca (ojo de
-dragón) llevan sus colores horneados.
+el color con ``stroke="currentColor"`` (el wrapper decide).
 
-Exceptuadas de esa convención, las constantes ``*_TEMPLATE`` contienen
-marcadores de formato y NO se emiten directo: se renderizan pasando por su
-fábrica, que sustituye los marcadores y devuelve el SVG final
-(``_ICON_DRAGON_EYE_TEMPLATE`` → ``_icon_dragon_eye(iris_id=...)``).
+Exceptuada de esa convención, ``_ICON_EMBLEMA_SRC`` es la ruta del emblema de la
+marca (una imagen del paquete) y no se emite directo: se renderiza con su fábrica
+``_icon_emblema(tamano=...)``.
 
 El registro legacy del wizard (~12 constantes: layers/mod/pending/conflict/
 storage/chat/settings/search/server/chart/anvil/cart) se eliminó: ninguna
@@ -45,27 +43,19 @@ _ICON_UNLOCK = """<svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
     <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>
 </svg>"""
 
-# Marca de la Forja: el ojo del dragón (D4 del roadmap GUI). Un solo recurso
-# compartido por el sidebar del shell y el asistente de primer arranque —
-# ninguna copia divergente.
-#
-# Invariante obligatoria: el SVG referencia su gradiente por id
-# (``url(#<iris_id>)`` ↔ ``<radialGradient id="...">``) porque ambos clientes se
-# montan en el MISMO documento (wizard = overlay sobre el dashboard) y dos
-# instancias con el mismo id harían ambiguo el recurso. Por eso la constante es
-# una PLANTILLA y se renderiza vía ``_icon_dragon_eye(iris_id=...)`` con un id
-# determinista por consumidor — nunca UUID, para que los tests sigan siendo
-# deterministas. La propiedad `url(↔id) dentro de la misma instancia` la ancla
-# ``tests/test_gui_theme_contracts.py`` y rompe rojo si alguien pega una copia
-# literal del SVG con el mismo id.
-_ICON_DRAGON_EYE_TEMPLATE = """<svg width="30" height="30" viewBox="0 0 48 48" fill="none" aria-hidden="true">
-    <path d="M5 24C13 14 35 14 43 24C35 34 13 34 5 24Z" fill="#0a0705" stroke="#c8a86a" stroke-width="1.5"/>
-    <ellipse cx="24" cy="24" rx="9" ry="9" fill="url(#{iris_id})"/>
-    <path d="M24 15C26.6 18.2 26.6 29.8 24 33C21.4 29.8 21.4 18.2 24 15Z" fill="#120a06"/>
-    <defs><radialGradient id="{iris_id}" cx="50%" cy="42%" r="60%"><stop offset="0%" stop-color="#ffd071"/><stop offset="55%" stop-color="#d49a36"/><stop offset="100%" stop-color="#7a531f"/></radialGradient></defs>
-</svg>"""
+# Emblema de la marca (D4): el dragón alado sobre la espada, generado con IA por el
+# propietario (origen declarado en THIRD_PARTY_NOTICES.md y en el inventario del .exe).
+# Es una imagen del paquete (``assets/`` se empaqueta entero en ``sky_claw.spec``) y no
+# un SVG: ningún dibujo a mano alcanzaba el original. Es decorativa: el nombre
+# «SKY·CLAW» va al lado como texto, así que ``alt=""`` + ``aria-hidden``. Sin ``id``: el
+# wizard es overlay sobre el dashboard y las dos instancias conviven en el mismo DOM.
+# Ancla: ``tests/test_gui_theme_contracts.py`` (consumidores congelados por AST).
+_ICON_EMBLEMA_SRC = "/assets/emblema_draconato.webp"
 
 
-def _icon_dragon_eye(*, iris_id: str) -> str:
-    """Renderiza el emblema del ojo con un ``id`` de gradiente único por cliente."""
-    return _ICON_DRAGON_EYE_TEMPLATE.format(iris_id=iris_id)
+def _icon_emblema(*, tamano: int) -> str:
+    """Emblema de la marca como ``<img>`` decorativa de ``tamano`` px de lado."""
+    return (
+        f'<img src="{_ICON_EMBLEMA_SRC}" width="{tamano}" height="{tamano}" alt="" aria-hidden="true"'
+        f' draggable="false" style="display:block; width:{tamano}px; height:{tamano}px;">'
+    )
