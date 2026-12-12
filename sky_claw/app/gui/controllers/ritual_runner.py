@@ -953,8 +953,10 @@ async def run_ritual(
     auto_approve: bool = False,
     tab_id: str | None = None,
     payload: dict[str, Any] | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     """Dispatch a Ritual's tool and publish a feedback message to the store.
+
+    Returns the dispatched tool's result, or ``None`` when nothing was dispatched or it raised.
 
     ``auto_approve`` is the launching client's "Modo local" preference, read in
     the click handler (the only place with client context). It is armed in a
@@ -988,13 +990,13 @@ async def run_ritual(
             STORE_KEY_RITUAL_FEEDBACK,
             {"text": f"El ritual «{tool_key}» aún no está cableado.", "type": "info"},
         )
-        return
+        return None
     if supervisor is None:
         store.set(
             STORE_KEY_RITUAL_FEEDBACK,
             {"text": "El daemon todavía no está listo. Probá de nuevo en un momento.", "type": "negative"},
         )
-        return
+        return None
     # Single-flight: refuse a second launch while one is dispatching or awaiting
     # approval. Otherwise a second request would overwrite the single pending_hitl
     # entry and orphan the first prompt until its fail-closed timeout (Codex #211).
@@ -1003,7 +1005,7 @@ async def run_ritual(
             STORE_KEY_RITUAL_FEEDBACK,
             {"text": "Ya hay un ritual en curso o esperando aprobación. Esperá a que termine.", "type": "warning"},
         )
-        return
+        return None
     # F-001/PATCH 0010: una generación nueva sustituye el resultado accionable
     # ANTERIOR de la MISMA pestaña — y sólo el propio. El clear global que vivía
     # acá desalojaba la acción de Resume pendiente de OTRA pestaña al arrancar
@@ -1041,7 +1043,7 @@ async def run_ritual(
         # limpia el resultado accionable de otra pestaña — el ``store.set(KEY,
         # None)`` global que vivía acá era la segunda pata del
         # CROSS_TAB_RITUAL_RESULT_EVICTION.
-        return
+        return None
     finally:
         pending_request_id = _gui_pending_request_id.get()
         _gui_pending_request_id.reset(pending_token)
@@ -1062,6 +1064,7 @@ async def run_ritual(
     # panel refrescable lo renderiza con create_preflight_panel (T-16b). Rojo = el
     # gate de loot_service ya frenó el sort; el panel lo hace visible al operador.
     store.set(STORE_KEY_RITUAL_PREFLIGHT, preflight_from_result(resultado))
+    return resultado
 
 
 async def run_ritual_resume(
@@ -1740,6 +1743,10 @@ STORE_KEY_BODYSLIDE_ELECCION = "bodyslide_eleccion"
 NOMBRE_TOOL_GRUPOS_BODYSLIDE = "listar_grupos_bodyslide"
 NOMBRE_TOOL_ELECCION_BODYSLIDE = "leer_eleccion_bodyslide"
 NOMBRE_TOOL_GUARDAR_PRESET_BODYSLIDE = "guardar_preset_bodyslide"
+NOMBRE_TOOL_GUARDAR_GANADOR_BODYSLIDE = "guardar_ganador_bodyslide"
+
+#: Estados de una corrida que puede haber frenado por un choque sin ganador válido (D-N7).
+_ESTADOS_QUE_PUEDEN_SER_UN_CHOQUE = frozenset({"CONFLICT_IN_GROUP", "PRECONDITION_FAILED"})
 
 _ELECCION_POR_PESTANA = "por_pestana"
 
@@ -1940,7 +1947,7 @@ async def run_construir_bodyslide(
     if not construir:
         _aviso(store, f"Guardado: el grupo «{group}» se construye con el preset «{preset}».", "positive")
         return
-    await run_ritual(
+    resultado = await run_ritual(
         "bodyslide",
         supervisor=supervisor,
         store=store,
@@ -1948,6 +1955,112 @@ async def run_construir_bodyslide(
         tab_id=tab_id,
         payload={"group": group, "preset": preset},
     )
+    if resultado is not None and resultado.get("estado_contrato") in _ESTADOS_QUE_PUEDEN_SER_UN_CHOQUE:
+        await _reabrir_si_hay_choques(supervisor, store, tab_id, group)
+
+
+async def _reabrir_si_hay_choques(supervisor: Any, store: ReactiveStore, tab_id: str, group: str) -> None:
+    """D-N7: tras una corrida que frenó, reabre la elección SOLO si queda algún choque sin resolver.
+
+    No interpreta el mensaje de la corrida: relee el grupo y mira el estado de sus choques. No pisa
+    una elección que el operador haya vuelto a abrir mientras corría.
+    """
+    lista = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_GRUPOS_BODYSLIDE, {})
+    eleccion = await _despachar_bodyslide(supervisor, store, tab_id, NOMBRE_TOOL_ELECCION_BODYSLIDE, {"group": group})
+    grupos, ganadores = lista.get("grupos"), eleccion.get("ganadores")
+    if not eleccion["success"] or not isinstance(ganadores, dict) or not isinstance(grupos, list):
+        return
+    sin_resolver = ganadores.get("sin_clave_comun") or any(
+        c.get("estado") != "elegido" for c in ganadores.get("choques") or []
+    )
+    if not sin_resolver or eleccion_bodyslide_de(store, tab_id) is not None:
+        return
+    entrada = {"grupos": list(grupos), "grupo": group, "pedido": group, "eleccion": eleccion, "error": None}
+    _guardar_eleccion(store, tab_id, entrada)
+
+
+async def run_guardar_ganador_bodyslide(
+    group: Any,
+    key: Any,
+    outfit: Any,
+    *,
+    supervisor: Any,
+    store: ReactiveStore,
+    tab_id: str | None = None,
+) -> None:
+    """Guarda el outfit ganador que el operador eligió para una clave en conflicto (D-N7). Nunca levanta.
+
+    Solo acepta una clave y un outfit que esta pestaña mostró para ``group``; quien valida contra el
+    catálogo vigente es la strategy. Mientras guarda no acepta otro clic, y al terminar (bien o mal)
+    relee el grupo: la vista muestra lo que quedó en disco.
+    """
+    if not _precondiciones_de_lanzamiento(supervisor, store, tab_id) or tab_id is None:
+        return
+    abierta = eleccion_bodyslide_de(store, tab_id)
+    eleccion = abierta.get("eleccion") if abierta else None
+    ganadores = eleccion.get("ganadores") if isinstance(eleccion, dict) else None
+    ofrecido = isinstance(ganadores, dict) and any(
+        c.get("clave") == key and outfit in (c.get("candidatos") or []) for c in ganadores.get("choques") or []
+    )
+    if (
+        abierta is None
+        or not ofrecido
+        or not isinstance(group, str)
+        or abierta.get("grupo") != group
+        or abierta.get("pedido", group) != group
+    ):
+        _aviso(store, "Elegí un outfit de la lista del choque.", "warning")
+        return
+    if store.get(STORE_KEY_RITUAL_IN_FLIGHT):
+        _aviso(store, "Ya hay un ritual en curso o esperando aprobación. Esperá a que termine.", "warning")
+        return
+    if abierta.get("guardando"):
+        _aviso(store, "Se está guardando tu elección anterior. Esperá un momento.", "warning")
+        return
+    _guardar_eleccion(store, tab_id, {**abierta, "guardando": True})
+    guardado = await _despachar_bodyslide(
+        supervisor,
+        store,
+        tab_id,
+        NOMBRE_TOOL_GUARDAR_GANADOR_BODYSLIDE,
+        {"group": group, "key": key, "outfit": outfit},
+    )
+    if guardado["success"]:
+        _aviso(store, f"Guardado: en «{group}» gana «{outfit}» para «{key}».", "positive")
+    else:
+        _aviso(store, guardado["message"] or "El ganador no se guardó.", "negative")
+    actual = eleccion_bodyslide_de(store, tab_id)
+    # Si el operador cerró el panel o pidió otro grupo, esa lectura manda y no se reabre nada.
+    if actual is not None and actual.get("pedido", group) == group:
+        await run_eleccion_bodyslide(supervisor=supervisor, store=store, tab_id=tab_id, group=group)
+
+
+def _vista_de_choques(ganadores: dict[str, Any]) -> dict[str, Any]:
+    """La parte de los choques de la vista. Solo se marca un ganador guardado y vigente: no hay sugerencia (D-N1)."""
+    choques = []
+    for choque in ganadores.get("choques") or []:
+        guardado, estado = choque.get("guardado"), choque.get("estado")
+        aviso = ""
+        if estado == "pendiente":
+            aviso = "Falta elegir qué outfit gana."
+        elif estado == "invalido":
+            aviso = f"El ganador guardado («{guardado}») ya no escribe esta salida: elegí de nuevo."
+        choques.append(
+            {
+                "clave": choque.get("clave"),
+                "candidatos": list(choque.get("candidatos") or []),
+                "marcado": guardado if estado == "elegido" else None,
+                "aviso": aviso,
+            }
+        )
+    return {
+        "choques": choques,
+        "sin_clave_comun": [
+            f"{c.get('salida')}: la escriben {', '.join(c.get('outfits') or [])}"
+            for c in ganadores.get("sin_clave_comun") or []
+        ],
+        "error_de_choques": ganadores.get("error"),
+    }
 
 
 def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
@@ -1975,7 +2088,10 @@ def vista_de_eleccion_bodyslide(entrada: Any) -> dict[str, Any] | None:
             nota = "Elegí el preset con el que se construye este grupo."
         else:
             nota = _NOTA_POR_ORIGEN.get(str(sugerencia.get("origen")), "Sugerencia: confirmala antes de guardar.")
+    ganadores = eleccion.get("ganadores") if eleccion is not None else None
     return {
+        **_vista_de_choques(ganadores if isinstance(ganadores, dict) else {}),
+        "guardando": bool(entrada.get("guardando")),
         "grupos": grupos,
         "grupo": grupo,
         "opciones": opciones,
