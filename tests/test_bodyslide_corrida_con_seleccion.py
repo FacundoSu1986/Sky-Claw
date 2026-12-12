@@ -14,6 +14,8 @@ import hashlib
 import pathlib
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_instancia
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
@@ -95,11 +97,12 @@ async def test_la_corrida_siembra_los_ganadores_y_restaura_el_original(tmp_path:
         patch.object(mod, "run_capture", AsyncMock(side_effect=_efecto)),
         patch.object(mod, "evaluar_veredicto", _espiar),
     ):
-        await runner.run_batch(
+        resultado = await runner.run_batch(
             "CBBE", str(destino), manifest=_MANIFIESTO, preset="Zeroed", preset_verified=True, seleccion=_PLAN
         )
 
     # Assert
+    assert resultado.success, resultado.message
     assert visto["build_selection"] == esperado
     assert (exe_dir / "BuildSelection.xml").read_bytes() == _ORIGINAL
     assert evaluado and evaluado[0] is not None
@@ -159,8 +162,6 @@ async def test_cancelar_la_recomposicion_cierra_el_journal_sin_mutar(tmp_path: p
     # Review CodeRabbit #1161: una cancelación tras el snapshot no deja el journal PREPARADO.
     import asyncio
 
-    import pytest
-
     from sky_claw.local.tools import bodyslide_runner as mod
 
     runner = _runner(tmp_path)
@@ -185,3 +186,37 @@ async def test_cancelar_la_recomposicion_cierra_el_journal_sin_mutar(tmp_path: p
     almacen = runner.config.almacen_de_journal
     assert almacen is not None
     assert not almacen.ruta_de(identidad_de_instancia(runner.config.bodyslide_exe.parent)).exists()
+
+
+@pytest.mark.parametrize("archivo", ["BuildSelection.xml", "Config.xml"])
+async def test_un_cambio_tras_el_snapshot_no_bloquea_la_proxima_corrida(tmp_path: pathlib.Path, archivo: str) -> None:
+    # Review CodeRabbit #1161: se aborta sin sembrar, la edición ajena queda y el journal se cierra.
+    from sky_claw.local.tools import bodyslide_runner as mod
+
+    runner = _runner(tmp_path)
+    exe_dir = runner.config.bodyslide_exe.parent
+    ajeno = (
+        _ORIGINAL.replace(b'choice="1"', b'choice="0"')
+        if archivo == "BuildSelection.xml"
+        else _CONFIG.replace("</Config>", "  <Ajeno>1</Ajeno>\n</Config>").encode()
+    )
+    real = mod.iniciar_transaccion
+
+    def _editar_tras_el_snapshot(**kwargs):  # type: ignore[no-untyped-def]
+        tx = real(**kwargs)
+        (exe_dir / archivo).write_bytes(ajeno)
+        return tx
+
+    run_capture = AsyncMock()
+    with (
+        patch.object(mod, "iniciar_transaccion", _editar_tras_el_snapshot),
+        patch.object(mod, "run_capture", run_capture),
+    ):
+        resultado = await runner.run_batch("CBBE", str(_destino(tmp_path)), manifest=_MANIFIESTO, seleccion=_PLAN)
+
+    assert resultado.estado == "CONCURRENT_MODIFICATION"
+    assert run_capture.await_count == 0
+    assert (exe_dir / archivo).read_bytes() == ajeno
+    almacen = runner.config.almacen_de_journal
+    assert almacen is not None
+    assert not almacen.ruta_de(identidad_de_instancia(exe_dir)).exists()
