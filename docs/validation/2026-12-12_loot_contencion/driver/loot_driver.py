@@ -173,14 +173,22 @@ def run_l0(exe: pathlib.Path) -> int:
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     r = subprocess.run([str(exe), "--mode", "install-vfs-bridge", "--mo2-root", str(MO2)],
                        capture_output=True, text=True, env=env, timeout=300)
-    cfg = json.loads((MO2 / "plugins" / "skyclaw_bridge" / "bridge_config.json").read_text(encoding="utf-8"))
+    # Un instalador que falla deja un FAIL con evidencia, no una traza sin JSON.
+    cfg: dict = {}
+    instalado = None
+    error = None
+    try:
+        cfg = json.loads((MO2 / "plugins" / "skyclaw_bridge" / "bridge_config.json").read_text(encoding="utf-8"))
+        instalado = bundle_digest(MO2 / "plugins" / "skyclaw_bridge")
+    except (OSError, ValueError) as exc:
+        error = f"{type(exc).__name__}: {exc}"
     esperado = bundle_digest(RUTA_DEL_BUNDLE)
-    instalado = bundle_digest(MO2 / "plugins" / "skyclaw_bridge")
-    ok = bool(r.returncode == 0 and cfg.get("bundle_digest") == esperado == instalado
-              and pathlib.Path(cfg["worker_executable"]).resolve() == exe.resolve())
+    worker = cfg.get("worker_executable")
+    ok = bool(error is None and r.returncode == 0 and cfg.get("bundle_digest") == esperado == instalado
+              and worker and pathlib.Path(worker).resolve() == exe.resolve())
     escribir_json(CASES / "l0.json", {"caso": "l0", "rc": r.returncode, "stdout": r.stdout[-4000:],
                                       "stderr": r.stderr[-4000:], "bridge_config": cfg, "digest_fuente": esperado,
-                                      "digest_instalado": instalado, "pass": ok, "fin": ahora()})
+                                      "digest_instalado": instalado, "error": error, "pass": ok, "fin": ahora()})
     print(f"L0 pass={ok}", flush=True)
     return 0 if ok else 1
 

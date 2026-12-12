@@ -120,6 +120,10 @@ Cada comando corre en su propio proceso. La secuencia se detiene en el primer rc
 - **L4:** (i)–(iv) y (vi), más (v) sin el `worker_exit`. Mismos plazos que L3, con `success = false` y
   `rollback_vetoed = true` (contrato R8). La cuarentena es esperada.
 
+**Plazos y reloj.** Las horas de fin vienen de la traza, que WMI entrega hasta 3 s tarde (D-1). Un plazo «≤ T_c + X»
+falla solo cuando el fin es seguro posterior: hora de la traza − 3 s > T_c + X. En horas de la traza, el margen efectivo
+es T_c + X + 3 s. Exigir la hora de la traza ≤ T_c + X daría FAIL falsos por el retraso de entrega.
+
 **Discriminación de los cortes.** En L3 y L4, si `LOOT.exe` ya había terminado al momento del corte, la corrida es
 INCONCLUSA y se repite.
 
@@ -150,6 +154,10 @@ INCONCLUSA y se repite.
 ## 8. Qué NO certifica
 
 - La GUI del exe: el host corre desde fuente y el exe se ejerce solo como worker y como instalador del bridge.
+- La superficie de la GUI (`SupervisorAgent` → dispatcher) no se corre. La contención que se mide vive en lo que las
+  dos superficies comparten: el `BrokeredLootRunner` que construye `AppContext` (`ctx.vfs_loot_runner`, el mismo que
+  recibe el `SupervisorAgent`), el broker, el worker y el Job. El cierre del 🟡 vale para esa cadena común. Que la
+  GUI use ese mismo runner lo fijan las anclas de cableado del repo, no esta prueba.
 - Otra versión de MO2 o de LOOT, ni otra máquina.
 - Escapes por vías COM, WMI o padre falso (siguen como 🟡 aparte en F8).
 - El efecto del muestreo: abrir el Job cada ~100 ms podría demorar microsegundos el cierre del último handle.
