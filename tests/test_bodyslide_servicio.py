@@ -265,6 +265,9 @@ SUPERFICIES_QUE_CONSTRUYEN_EL_SERVICIO: set[str] = {
     "sky_claw/app/orchestrator/tool_strategies/bodyslide.py",
 }
 MODULOS_QUE_IMPORTAN_EL_SERVICIO: set[str] = {
+    # PR 4c-2: ``save_bodyslide_winner`` lee ``salidas_vigentes_de_grupo`` para validar el ganador
+    # contra el catálogo vigente. No construye el servicio: el censo de constructores no cambia.
+    "sky_claw/app/agent/tools/bodyslide_tools.py",
     "sky_claw/app/agent/tools/system_tools.py",
     "sky_claw/app/orchestrator/tool_strategies/bodyslide.py",
     # PR 2c-2b: el resolvedor del lanzador brokered lee la barrera
