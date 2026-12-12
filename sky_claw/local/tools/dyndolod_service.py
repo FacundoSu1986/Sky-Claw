@@ -3410,6 +3410,11 @@ class DynDOLODPipelineService:
         """
         return self._progreso_actual
 
+    @property
+    def corrida_en_curso(self) -> bool:
+        """Si hay una corrida de etapa 9 de este servicio en curso (lo consulta el cierre de la GUI, rig MVP P21)."""
+        return bool(getattr(self, "_corrida_en_curso", False))
+
     def rechazo_si_hay_corrida_en_curso(self, *, interaction_mode: object) -> dict[str, Any] | None:
         """El resultado con que se rechaza una etapa 9 mientras otra corre, o ``None`` si el turno está libre.
 
