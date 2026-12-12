@@ -243,3 +243,36 @@ def test_solo_el_modulo_de_seleccion_serializa_build_selection() -> None:
 def test_resolver_conflictos_no_tiene_llamadores_de_produccion() -> None:
     """El plan de 4c reemplaza a ``resolver_conflictos`` (PR 1): no hay dos resolvedores de ganadores."""
     assert _llamadores("resolver_conflictos") == set()
+
+
+def test_el_rechazo_distingue_el_ganador_obsoleto_del_que_falta() -> None:
+    # Arrange: dos choques; uno con ganador obsoleto y otro nunca elegido.
+    otra = _CLAVE.replace("femalebody", "femalehands")
+    salidas = _salidas(
+        mallas_por_outfit={"A": _CUERPO, "B": _CUERPO, "C": _MANOS, "D": _MANOS},
+        conflictos_de_clave=(
+            ConflictoDeClave(grafias=(_CLAVE,), outfits=("A", "B")),
+            ConflictoDeClave(grafias=(otra,), outfits=("C", "D")),
+        ),
+    )
+    # Act
+    rechazo = resolver_plan_de_seleccion(salidas, {_CLAVE: "Borrado"})
+    # Assert
+    assert isinstance(rechazo, RechazoDeSeleccion)
+    assert rechazo.motivo == MOTIVO_GANADOR_INVALIDO
+    assert rechazo.invalidos == (_CLAVE,)
+    assert [clave for clave, _ in rechazo.pendientes] == [_CLAVE, otra]
+
+
+@pytest.mark.parametrize("encoding", ["bogus", "shift_jis"])
+def test_una_codificacion_que_el_parser_no_soporta_no_se_interpreta(encoding: str) -> None:
+    # expat lanza LookupError / ValueError, no ParseError: tiene que fallar igual de controlado.
+    original = f'<?xml version="1.0" encoding="{encoding}"?><BuildSelection/>'.encode("ascii")
+    with pytest.raises(BuildSelectionIlegibleError):
+        componer_build_selection(_plan(), original)
+
+
+def test_solo_el_servicio_resuelve_y_solo_el_runner_compone_la_seleccion() -> None:
+    """Brief 4c D-N4: la resolución vive solo en el servicio; la composición, solo en el runner."""
+    assert _llamadores("resolver_plan_de_seleccion") == {"sky_claw/local/tools/bodyslide_service.py"}
+    assert _llamadores("componer_build_selection") == {"sky_claw/local/tools/bodyslide_runner.py"}

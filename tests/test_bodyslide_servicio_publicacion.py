@@ -2028,3 +2028,31 @@ async def test_sin_conflictos_el_plan_no_siembra_seleccion(
     kwargs = runner.run_batch.await_args.kwargs
     assert kwargs["seleccion"].output_choices == ()
     assert kwargs["manifest"].ganadores == ()
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_sin_ganador_el_mensaje_nombra_la_clave_a_elegir(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Brief 4c D-N4: el operador elige por clave, así que el mensaje enumera clave y outfits.
+    instancia.declarar_grupo("CBBE", [MALLA, MALLA])
+    runner = _runner(tmp_path)
+    resultado = await _ejecutar_con_ganadores(runner, lock_manager, snapshot_manager, instancia, lambda: {})
+    assert resultado.estado is EstadoBodySlide.CONFLICT_IN_GROUP
+    assert f"'{_CLAVE_DE_MALLA}' la escriben CBBE-0, CBBE-1" in resultado.message
+    runner.run_batch.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_ganador_invalido_nombra_la_clave_y_los_candidatos_actuales(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Brief 4c D-N4: GANADOR_INVALIDO nombra grupo, clave y candidatos actuales.
+    instancia.declarar_grupo("CBBE", [MALLA, MALLA])
+    runner = _runner(tmp_path)
+    resultado = await _ejecutar_con_ganadores(
+        runner, lock_manager, snapshot_manager, instancia, lambda: {"CBBE": {_CLAVE_DE_MALLA: "Borrado"}}
+    )
+    assert "GANADOR_INVALIDO" in resultado.message
+    assert "'CBBE'" in resultado.message
+    assert f"'{_CLAVE_DE_MALLA}' la escriben CBBE-0, CBBE-1" in resultado.message

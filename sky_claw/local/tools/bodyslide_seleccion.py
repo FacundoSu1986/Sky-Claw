@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from typing import Final
 
 import defusedxml.ElementTree as DefusedElementTree
-from defusedxml import DefusedXmlException
 
 from sky_claw.local.tools.bodyslide_catalogo import SalidasDeGrupo
 from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, serializar_build_selection
@@ -56,6 +55,8 @@ class RechazoDeSeleccion:
     pendientes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     #: ``(malla, outfits)`` de cada choque sin clave común; ninguna elección lo resuelve.
     sin_clave_comun: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
+    #: Claves de ``pendientes`` cuyo ganador guardado ya no escribe la salida (el resto no tiene ninguno).
+    invalidos: tuple[str, ...] = ()
 
     @property
     def seleccionable(self) -> bool:
@@ -80,20 +81,21 @@ def resolver_plan_de_seleccion(
     choices: list[tuple[str, str]] = []
     perdedores: set[str] = set()
     pendientes: list[tuple[str, tuple[str, ...]]] = []
-    hay_invalido = False
+    invalidos: list[str] = []
     for conflicto in salidas.conflictos_de_clave:
         clave = conflicto.grafias[0].lower()
         ganador = guardados.get(clave)
         if ganador is None or ganador not in conflicto.outfits:
-            hay_invalido = hay_invalido or ganador is not None
+            if ganador is not None:
+                invalidos.append(clave)
             pendientes.append((clave, conflicto.outfits))
             continue
         ganadores[clave] = ganador
         choices.extend((grafia, ganador) for grafia in conflicto.grafias)
         perdedores.update(o for o in conflicto.outfits if o != ganador)
     if pendientes:
-        motivo = MOTIVO_GANADOR_INVALIDO if hay_invalido else MOTIVO_CONFLICTO
-        return RechazoDeSeleccion(motivo=motivo, pendientes=tuple(pendientes))
+        motivo = MOTIVO_GANADOR_INVALIDO if invalidos else MOTIVO_CONFLICTO
+        return RechazoDeSeleccion(motivo=motivo, pendientes=tuple(pendientes), invalidos=tuple(invalidos))
     construidas = {
         malla.lower()
         for outfit, mallas in salidas.mallas_por_outfit.items()
@@ -110,7 +112,9 @@ def resolver_plan_de_seleccion(
 def _zaps_del_operador(original: bytes) -> dict[tuple[str, str], bool]:
     try:
         raiz = DefusedElementTree.fromstring(original)
-    except (DefusedElementTree.ParseError, DefusedXmlException) as exc:
+    # expat no envuelve una codificación que no soporta: sale como LookupError o ValueError
+    # (``DefusedXmlException`` también es un ValueError).
+    except (DefusedElementTree.ParseError, LookupError, ValueError) as exc:
         raise BuildSelectionIlegibleError(f"BuildSelection.xml del operador no es XML válido: {exc}") from exc
     if raiz.tag != "BuildSelection":
         raise BuildSelectionIlegibleError(f"raíz inesperada en BuildSelection.xml: {raiz.tag!r}")

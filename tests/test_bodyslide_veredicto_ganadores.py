@@ -221,3 +221,11 @@ def test_la_cola_cuenta_las_marcas_aunque_no_se_puedan_parsear(tmp_path) -> None
 
     assert cola.selecciones_aplicadas == ((_CLAVE, "CBBE Body"),)
     assert cola.marcas_de_seleccion == 2
+
+
+def test_clave_declarada_satisfecha_mas_marca_no_declarada_es_evidence_incomplete() -> None:
+    veredicto = evaluar_veredicto(
+        _evidencia(marcas=((_CLAVE, "CBBE Body"), ("otra\\clave", "X"))),
+        _manifiesto(((_CLAVE.lower(), "CBBE Body"),)),
+    )
+    assert veredicto.estado == "EVIDENCE_INCOMPLETE", veredicto.razon

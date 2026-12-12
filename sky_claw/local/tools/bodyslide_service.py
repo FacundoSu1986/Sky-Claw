@@ -594,19 +594,28 @@ def _preparar_catalogo(
         )
     plan = resolver_plan_de_seleccion(salidas, ganadores_del_grupo or {})
     if isinstance(plan, RechazoDeSeleccion):
+        # D-N4: el operador elige por CLAVE, así que cada mensaje la nombra junto a sus candidatos.
         if plan.motivo == MOTIVO_GANADOR_INVALIDO:
-            claves = ", ".join(f"'{clave}'" for clave, _ in plan.pendientes[:10])
+            detalle = "; ".join(
+                f"'{clave}' la escriben {', '.join(outfits)}"
+                for clave, outfits in [p for p in plan.pendientes if p[0] in plan.invalidos][:10]
+            )
             return _fallo(
                 EstadoBodySlide.PRECONDITION_FAILED,
                 sanitize_for_prompt(
-                    f"BodySlide no se lanzó ({MOTIVO_GANADOR_INVALIDO}): el ganador guardado del grupo "
-                    f"'{grupo}' ya no escribe {claves}; hay que volver a elegirlo."
+                    f"BodySlide no se lanzó ({MOTIVO_GANADOR_INVALIDO}): en el grupo '{grupo}' el ganador "
+                    f"guardado ya no escribe la salida; hay que volver a elegirlo: {detalle}."
                 ),
             )
-        detalle = "; ".join(f"'{c.salida}' la escriben {', '.join(c.outfits)}" for c in salidas.conflictos[:10])
+        detalle = "; ".join(
+            f"'{salida}' la escriben {', '.join(outfits)}"
+            for salida, outfits in (plan.sin_clave_comun or plan.pendientes)[:10]
+        )
         return _fallo(
             EstadoBodySlide.CONFLICT_IN_GROUP,
-            sanitize_for_prompt(f"BodySlide no se lanzó: outfits del grupo '{grupo}' chocan: {detalle}"),
+            sanitize_for_prompt(
+                f"BodySlide no se lanzó: outfits del grupo '{grupo}' escriben la misma malla: {detalle}"
+            ),
         )
     try:
         esperado = ManifiestoArtefactos(
