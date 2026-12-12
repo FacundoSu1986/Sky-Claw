@@ -1,6 +1,6 @@
 # Informe final — Contención de LOOT brokered en el Job Object del worker (rig 2026-12-12)
 
-**Estado: `DONE_WITH_LIMITATIONS`. Pendiente del auditor independiente.**
+**Estado: `DONE_WITH_LIMITATIONS`. Auditor independiente: `APTO_CON_LIMITACIONES`, sin 🔴 ([informe](INFORME_AUDITOR_INDEPENDIENTE.md)).**
 
 `LOOT.exe` corrió dentro del Job de la corrida y murió con él en todos los casos que se pudieron medir: corrida
 normal (L1, 10/10), worker matado con LOOT vivo (L3) y MO2 matado con LOOT vivo (L4). El caso del timeout del broker
@@ -47,14 +47,16 @@ Corridas que **no** son medición y el análisis igual lista (ver §3): `l1-A01-
 En la traza, `LOOT.exe` termina en el mismo instante que el último proceso del Job, en los dos cortes. Lo registra
 con `exit_status 0`. **No verificado** qué código deja Windows al terminar un proceso por `KILL_ON_JOB_CLOSE`;
 el auditor debe tomar como evidencia la simultaneidad con el fin del Job y el observador (Job vacío, sin vivos), no
-el código de salida. En L1 LOOT vive unos 4 s; en L3 murió antes de ese plazo, junto con el worker.
+el código de salida. La discriminación de L3 la prueba el observador: la última muestra con LOOT dentro del Job es de
+T_c + 1,12 s. La de L4 es más delgada: una sola muestra con LOOT, 0,07 s antes del corte, y su vida (2,57 s) cae
+dentro del rango nominal (1,2–4,7 s); la respalda que el Job entero quedó vacío 0,03 s después de matar a MO2.
 
 ## 3. Desvíos (`DESVIOS.md`)
 
 - **D-01** `preparar_lab.ps1` copió el bridge viejo (el `/XD` de robocopy no matchea rutas relativas). Se apartó sin
   borrar antes de L0; L0 reinstala y verifica digest y exe.
 - **D-02** el trazador no crea `trace\`: primer arranque sin archivo. Se creó la carpeta; ningún script cambió.
-- **D-03** el HOME nuevo del lab no tenía habilitado el orden de carga (cutover): serie `A01` inválida, LOOT nunca
+- **D-03** (12:09:54) el HOME nuevo del lab no tenía habilitado el orden de carga (cutover): serie `A01` inválida, LOOT nunca
   lanzado. Se provisionó con el exe candidato y se repitió como `A03`.
 - **D-04** cortar el host de `A01` dejó un lock huérfano y cuarentena (fail-closed correcto); `A02` no corrió. Se
   liberó con evidencia.
@@ -65,6 +67,9 @@ el código de salida. En L1 LOOT vive unos 4 s; en L3 murió antes de ese plazo,
   repeticiones que permite §6; la segunda dio PASS.
 - **D-07** después de L4 hay que liberar también la reserva de load-order (`reservation-release`) antes del cierre;
   el README no lo decía. `plugins.txt` y `loadorder.txt` quedaron idénticos byte a byte al origen.
+
+- **D-08–D-10** (del auditor): los FAIL de A01 y `cierre-A01` son INCONCLUSO según §5 (vi); la serie A01 no respetó
+  la regla de parada de §4; los SHA-256 de `.ps1`/`.bat` son del archivo CRLF. Ninguno cambia la medición.
 
 Las rutas con el nombre de la cuenta Windows se anonimizaron como `C:\Users\<usuario>` en dos logs.
 
