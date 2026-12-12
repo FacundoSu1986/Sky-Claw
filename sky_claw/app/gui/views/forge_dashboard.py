@@ -1663,17 +1663,27 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
         with ui.element("div").style("display:flex; gap:6px; flex-wrap:wrap;"):
             for outfit in choque["candidatos"]:
                 elegido = outfit == choque["marcado"]
-                boton = ui.button(
-                    f"✓ {outfit}" if elegido else outfit,
-                    on_click=lambda _=None, clave=clave, outfit=outfit: (
+                # Dos construcciones con clases literales: el contrato de tema (C2) las lee por AST.
+                if elegido:
+                    ganador = (
+                        ui.element("button").classes("sc-btn sc-btn--gold").style("padding:6px 10px; font-size:11px;")
+                    )
+                    boton, rotulo = ganador, f"✓ {outfit}"
+                else:
+                    candidato = (
+                        ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:6px 10px; font-size:11px;")
+                    )
+                    boton, rotulo = candidato, outfit
+                with boton:
+                    ui.label(rotulo)
+                boton.on(
+                    "click",
+                    lambda _=None, clave=clave, outfit=outfit: (
                         on_ganador(grupo, clave, outfit) if on_ganador is not None else None
                     ),
-                    color=None,
-                ).props("no-caps flat")
-                boton.classes("sc-btn " + ("sc-btn--gold" if elegido else "sc-btn--ghost"))
-                boton.style("padding:6px 10px; font-size:11px;")
+                )
                 if vista["guardando"]:
-                    boton.disable()
+                    boton.props("disabled")
 
 
 @ui.refreshable
