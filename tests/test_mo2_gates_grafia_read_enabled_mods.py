@@ -601,6 +601,8 @@ CENSO_DE_LECTORES = {
     # preset, también vía ``indexar_ganadores``; ante un perfil ambiguo no hay sugerencia.
     "sky_claw/local/tools/bodyslide_service.py": 3,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
+    # P0-B: el guard usa el orden de mods del perfil para verificar el Bashed Patch ganador.
+    "sky_claw/local/tools/stage_readiness.py": 1,
 }
 
 #: Cómo contesta cada consumidor "¿dónde está este mod?". Incluye los INDIRECTOS
@@ -630,6 +632,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     # BodySlide 2d-2c-2b: qué mod gana cada malla publicada lo contesta ``indexar_ganadores``.
     "sky_claw/local/tools/bodyslide_service.py": "delega_a_indexar_ganadores",
     "sky_claw/local/tools/wrye_bash_service.py": "delega_a_bashed_patch_en_overlay",
+    # P0-B: la resolución del ganador respeta el overlay y su prioridad, sin mutar el perfil.
+    "sky_claw/local/tools/stage_readiness.py": "delega_a_bashed_patch_en_overlay",
 }
 
 MECANISMO_POR_CLASE = {
