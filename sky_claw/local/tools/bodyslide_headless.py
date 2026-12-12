@@ -611,7 +611,7 @@ def serializar_build_selection(
     selecciones_ordenadas.sort(key=lambda p: p[0])
 
     zaps_ordenados: list[tuple[tuple[str, str], bool]] = []
-    for (project, zap), choice in zap_selecciones.items():
+    for (project, zap), zap_choice in zap_selecciones.items():
         if not isinstance(project, str) or not project.strip():
             raise HeadlessContractError("project de zap inválido")
         if not isinstance(zap, str) or not zap.strip():
@@ -619,9 +619,9 @@ def serializar_build_selection(
         for campo, valor in (("project", project), ("zap", zap)):
             if "\x00" in valor:
                 raise HeadlessContractError(f"{campo} de zap contiene NUL byte")
-        if not isinstance(choice, bool):
+        if not isinstance(zap_choice, bool):
             raise HeadlessContractError("zap choice debe ser bool")
-        zaps_ordenados.append(((project, zap), choice))
+        zaps_ordenados.append(((project, zap), zap_choice))
 
     zaps_ordenados.sort(key=lambda p: (p[0][0], p[0][1]))
 
@@ -632,11 +632,11 @@ def serializar_build_selection(
         elem = ET.SubElement(raiz, "OutputChoice")
         elem.set("path", path)
         elem.set("choice", choice)
-    for (project, zap), choice in zaps_ordenados:
+    for (project, zap), zap_choice in zaps_ordenados:
         elem = ET.SubElement(raiz, "ZapChoice")
         elem.set("project", project)
         elem.set("zap", zap)
-        elem.set("choice", "1" if choice else "0")
+        elem.set("choice", "1" if zap_choice else "0")
 
     texto_declarable = ET.tostring(raiz, encoding="unicode")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + texto_declarable
