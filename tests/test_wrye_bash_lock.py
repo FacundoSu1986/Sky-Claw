@@ -192,16 +192,22 @@ async def test_el_handler_no_emite_caja_negra(
 
     Era el defecto que el PR A documentó y el PR B cierra: cada invocación del agente
     dejaba una TX ``rolled_back`` por un ritual que nunca iba a mutar. El journal ahora
-    viaja como lector del guard, pero no debe abrir TX; se envenena la clase para probarlo.
+    viaja como lector del guard, pero no debe abrir TX: se envenena la clase para la
+    rama canónica y se afirma sobre el mock inyectado (el veneno de clase no lo ve).
     """
+    journal = _journal_loot_committed()
     with patch.object(
         OperationJournal,
         "begin_transaction",
         AsyncMock(side_effect=AssertionError("la etapa asistida no abre transacciones")),
     ):
-        out = await _handler(path_resolver=_resolver(tmp_path), profile="Requiem")
+        out = await _handler(path_resolver=_resolver(tmp_path), profile="Requiem", journal=journal)
 
     assert out["pendiente"] is True
+    journal.begin_transaction.assert_not_awaited()
+    journal.commit_transaction.assert_not_awaited()
+    journal.persist_action_manifest.assert_not_awaited()
+    journal.persist_flight_report.assert_not_awaited()
     # Se puede inyectar journal para compartir la conexión de AppContext; solo se consulta.
     parametros = set(inspect.signature(generate_bashed_patch).parameters)
     assert parametros == {"path_resolver", "profile", "fase", "testigo_previo", "journal"}, parametros

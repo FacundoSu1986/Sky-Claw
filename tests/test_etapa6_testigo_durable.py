@@ -42,6 +42,7 @@ import json
 import os
 import pathlib
 import sys
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -695,10 +696,19 @@ def _preflight_verde() -> MagicMock:
     return preflight
 
 
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = MagicMock(
+        metadata={"kind": "flight_report", "transaction_status": "committed"}
+    )
+    return journal
+
+
 def _escenario(
     tmp_path: pathlib.Path,
     *,
     con_almacen: bool = True,
+    journal: Any | None = None,
 ) -> tuple[WryeBashPipelineService, pathlib.Path, pathlib.Path, pathlib.Path, AlmacenEnMemoria | None]:
     game = tmp_path / "Skyrim"
     (game / "Data").mkdir(parents=True)
@@ -713,6 +723,7 @@ def _escenario(
         path_resolver=_resolver_real(game, tmp_path),
         preflight=_preflight_verde(),
         testigo_store=almacen,
+        journal=journal,
     )
     return servicio, game, perfil, overwrite, almacen
 
@@ -851,6 +862,7 @@ async def test_reapertura_en_frio_de_la_gui_conserva_el_testigo_y_verifica_fresc
         path_resolver=_resolver_real(game, tmp_path),
         preflight=_preflight_verde(),
         testigo_store=AlmacenJSON(ruta_store),
+        journal=_journal_loot_committed(),
     )
     segunda_prep = await svc_2.preparar_etapa_asistida(profile="Default")
     assert segunda_prep["testigo_durable"] == "conservado_por_build"
@@ -1021,6 +1033,7 @@ async def test_payload_sin_generacion_jamas_consume_el_testigo_durable_de_otra_p
         path_resolver=_resolver_real(game, tmp_path),
         preflight=_preflight_verde(),
         testigo_store=AlmacenJSON(ruta_store),
+        journal=_journal_loot_committed(),
     )
 
     # 1. Preparación A con almacén ilegible: emite testigo en memoria SIN ``generacion``.
@@ -1086,7 +1099,7 @@ async def test_multi_pestana_gui_cta_obsoleto_no_borra_preparacion_posterior(
     """Superficie GUI real (PATCH 0010): la pestaña 1 conserva en RAM el CTA derivado de A
     por ``resume_action_from_result``; si B ya preparó otro ciclo, accionar el CTA viejo de la
     pestaña 1 no borra el testigo durable de B."""
-    servicio, game, perfil, overwrite, almacen = _escenario(tmp_path)
+    servicio, game, perfil, overwrite, almacen = _escenario(tmp_path, journal=_journal_loot_committed())
     assert almacen is not None
     clave = clave_de_testigo(
         plugins_txt=perfil / "plugins.txt",
@@ -1745,7 +1758,12 @@ async def test_la_tool_del_agente_prueba_frescura_entre_dos_instancias_del_regis
     resolver = _resolver_real(game, tmp_path)
 
     reg_sesion_1 = AsyncToolRegistry(
-        registry=None, mo2=None, sync_engine=None, mo2_profile="Requiem", path_resolver=resolver
+        registry=None,
+        mo2=None,
+        sync_engine=None,
+        mo2_profile="Requiem",
+        path_resolver=resolver,
+        journal=_journal_loot_committed(),
     )
     prep = json.loads(await reg_sesion_1.execute("generate_bashed_patch", {"fase": "preparar"}))
     assert prep["pendiente"] is True
@@ -1754,7 +1772,12 @@ async def test_la_tool_del_agente_prueba_frescura_entre_dos_instancias_del_regis
     (overwrite / BASHED_PATCH_NAME).write_bytes(b"TES4" + b"\x06" * 60)
 
     reg_sesion_2 = AsyncToolRegistry(
-        registry=None, mo2=None, sync_engine=None, mo2_profile="Requiem", path_resolver=resolver
+        registry=None,
+        mo2=None,
+        sync_engine=None,
+        mo2_profile="Requiem",
+        path_resolver=resolver,
+        journal=_journal_loot_committed(),
     )
     veredicto = json.loads(await reg_sesion_2.execute("generate_bashed_patch", {"fase": "verificar"}))
     assert veredicto["success"] is True

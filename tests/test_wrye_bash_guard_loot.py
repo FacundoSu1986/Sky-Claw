@@ -22,7 +22,9 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import os
 import pathlib
+import subprocess
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -373,3 +375,92 @@ async def test_la_tool_del_agente_aplica_el_guard(tmp_path: pathlib.Path, sin_pr
     resultado = json.loads(salida)
     assert resultado["success"] is False
     assert resultado["reason"] == "EtapaPreviaFaltante"
+
+
+def _enlazar_directorio(origen: pathlib.Path, enlace: pathlib.Path) -> None:
+    """Crea un enlace a directorio (junction en Windows, symlink en POSIX).
+
+    Salta con motivo explícito si el entorno no permite crearlos. Si el
+    enlace no diverge ``resolve()``, también salta: si no, el test pasaría
+    en verde sin probar nada.
+    """
+    if os.name == "nt":
+        rc = subprocess.run(f'mklink /J "{enlace}" "{origen}"', shell=True, capture_output=True).returncode
+        if rc != 0:
+            pytest.skip("mklink /J no disponible en este entorno Windows")
+    else:
+        try:
+            os.symlink(origen, enlace, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"symlink a directorio no disponible: {exc}")
+    if enlace.resolve() == enlace:
+        pytest.skip("el enlace no diverge resolve(): el entorno lo neutraliza")
+
+
+@pytest.mark.asyncio
+async def test_guard_acepta_informe_con_perfil_bajo_enlace(tmp_path: pathlib.Path, sin_preflight: None) -> None:
+    """LOOT brokered journaliza targets RESUELTOS (``mutation_targets``); si la
+    instancia MO2 vive bajo un junction/symlink, el guard debe resolver su raíz
+    igual o rechaza un sort válido (falso rojo persistente)."""
+    fisico = tmp_path / "fisico"
+    plugins = fisico / "profiles" / "P" / "plugins.txt"
+    plugins.parent.mkdir(parents=True)
+    plugins.write_text("*Skyrim.esm\n", encoding="utf-8")
+    logico = tmp_path / "logico"
+    _enlazar_directorio(fisico, logico)
+
+    db_path = tmp_path / "journal.db"
+    await _emitir_flight_report_real_loot(db_path, plugins.resolve())
+
+    journal = OperationJournal(db_path)
+    await journal.open()
+    try:
+        servicio = WryeBashPipelineService(
+            path_resolver=_resolver(tmp_path / "Skyrim", logico),
+            journal=journal,
+        )
+        resultado = await servicio.ejecutar_fase_asistida(profile="P")
+    finally:
+        await journal.close()
+
+    assert resultado.get("reason") != "EtapaPreviaFaltante"
+
+
+@pytest.mark.asyncio
+async def test_guard_no_cierra_el_journal_inyectado(tmp_path: pathlib.Path, sin_preflight: None) -> None:
+    """El journal inyectado es la conexión compartida de AppContext: el guard
+    la consulta y no la cierra ni la abre (solo gestiona la que abre él)."""
+    journal = _journal_con_flight_commiteado()
+    servicio = _servicio(tmp_path, journal)
+
+    resultado = await servicio.ejecutar_fase_asistida(profile="P")
+
+    assert resultado.get("reason") != "EtapaPreviaFaltante"
+    journal.open.assert_not_awaited()
+    journal.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_guard_cierra_el_journal_canonico_que_abre(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, sin_preflight: None
+) -> None:
+    """Rama canónica: el journal que el guard abre él sí se cierra (sin fugas
+    de conexiones/handles en Windows)."""
+    state_root = tmp_path / "runtime-state"
+    db_path = state_root / "locks" / "journal.db"
+    db_path.parent.mkdir(parents=True)
+    db_path.write_bytes(b"")
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: state_root))
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = None
+    monkeypatch.setattr(
+        "sky_claw.local.tools.wrye_bash_service.OperationJournal",
+        MagicMock(return_value=journal),
+    )
+    servicio = _servicio(tmp_path, None)
+
+    resultado = await servicio.ejecutar_fase_asistida(profile="P")
+
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+    journal.open.assert_awaited_once()
+    journal.close.assert_awaited_once()

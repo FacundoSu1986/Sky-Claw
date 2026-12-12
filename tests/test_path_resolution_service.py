@@ -2245,13 +2245,15 @@ class TestAnclaSemanticaDeRaicesMo2:
     - pandora_service: overwrite + perfil.
     - synthesis_service (3): output target, preflight y la sombra del ``overwrite`` sobre la salida
       administrada (PR-2b, ADR 0019 §2.3: el ``overwrite`` cuelga de los DATOS de la instancia).
-    - wrye_bash_service (4): preflight (overwrite + profile sources), la etapa 6
+    - wrye_bash_service (5): preflight (overwrite + profile sources), la etapa 6
       asistida (``profiles/<perfil>/plugins.txt``, ADR 0016: verificar que el
       Bashed Patch esté ACTIVO en el perfil), ``_artefacto_asistido`` —que resuelve
       el artefacto en la SUPERPOSICIÓN del perfil (``overwrite`` + mods + ``Data``),
-      porque el ejecutor de esa etapa es el operador dentro de MO2— y
-      ``_permission_targets(dominio='usvfs')``, que sondea el ``overwrite``: la VFS
-      redirige la escritura y NO hereda los permisos del ``Data`` físico.
+      porque el ejecutor de esa etapa es el operador dentro de MO2—, el guard
+      Stage 5→6 (``_stage_guard``: acota la evidencia LOOT a ``profiles/<perfil>``,
+      read-only) y ``_permission_targets(dominio='usvfs')``, que sondea el
+      ``overwrite``: la VFS redirige la escritura y NO hereda los permisos del
+      ``Data`` físico.
 
     INSTANCE_DATA_ROOT_ESTRICTO (``get_mo2_instance_data_root_estricto``):
 
@@ -2307,7 +2309,7 @@ class TestAnclaSemanticaDeRaicesMo2:
         "sky_claw/local/tools/loot_service.py": 3,
         "sky_claw/local/tools/pandora_service.py": 1,
         "sky_claw/local/tools/synthesis_service.py": 3,
-        "sky_claw/local/tools/wrye_bash_service.py": 4,
+        "sky_claw/local/tools/wrye_bash_service.py": 5,
     }
 
     #: Módulo → n.º de llamadas a ``get_mo2_instance_data_root_estricto()``.

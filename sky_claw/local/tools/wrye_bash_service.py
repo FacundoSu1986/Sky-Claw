@@ -10,11 +10,13 @@ retiró el camino headless entero (``execute_pipeline`` y sus helpers de caja ne
 después del PR B no quedaba **ningún** caller de producción.
 
 Lo que queda es lo que el servicio hace hoy, y **no muta el artefacto, el perfil ni el
-load order**: no toma locks, no abre TX ni emite caja negra. **Lee** el journal (sin
-escribir en él) para el guard Stage 5→6: exige que LOOT haya commiteado un sort antes
-de preparar/verificar, porque el merge consume el load order estabilizado (SOP §1).
-Ojo con leer eso como "no escribe un solo byte": hay exactamente **dos** escrituras,
-ninguna sobre el parche ni sobre el perfil:
+load order**: no toma locks, no abre TX ni emite caja negra. El guard Stage 5→6 **lee**
+el journal (solo consultas; abrir la base canónica puede ejecutar el mantenimiento
+benigno de ``OperationJournal.open`` —schema/WAL/sweep—) y exige que LOOT haya
+commiteado un sort antes de preparar/verificar, porque el merge consume el load order
+estabilizado (SOP §1).
+Ojo con leer eso como "no escribe un solo byte": hay exactamente **dos** escrituras
+propias, ninguna sobre el parche ni sobre el perfil:
 
 - el sensor de **permisos** del preflight es un write-probe real —crea
   ``.skyclaw_probe_<uuid>.tmp`` en el destino (``overwrite`` en USVFS) y lo borra—, y si
@@ -830,7 +832,10 @@ class WryeBashPipelineService:
                 logger.warning("No se pudo abrir el journal canónico para Stage 5→6: %s", exc)
                 return "Guard Stage 5→6: no se pudo consultar el journal canónico; no hay evidencia de LOOT para este perfil."
 
-        perfil = data_root / "profiles" / profile
+        # Resolver igual que LOOT brokered (``mutation_targets`` journaliza resueltos):
+        # si la instancia vive bajo un junction/symlink, comparar la grafía lógica
+        # contra la física rechazaría un sort válido (falso rojo persistente).
+        perfil = (data_root / "profiles" / profile).resolve()
         try:
             entry = await journal.get_last_operation(
                 "loot-sorting-service", statuses=[OperationStatus.COMPLETED], bajo_raiz=perfil
