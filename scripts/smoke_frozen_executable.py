@@ -180,8 +180,10 @@ def _taskkill_arbol(pid: int) -> str | None:
             return "taskkill excedió su límite y no se pudo recolectar a tiempo"
         return "taskkill excedió su límite; se forzó el cierre de taskkill"
 
-    if taskkill_process.returncode != 0:
+    if taskkill_process.returncode not in (0, 128):
         return f"taskkill terminó con código {taskkill_process.returncode}"
+    # 128 = ERROR_WAIT_NO_CHILDREN / no running instance: el PID ya no existe.
+    # Es un éxito para la intención de cleanup (el proceso no está vivo).
     return None
 
 
