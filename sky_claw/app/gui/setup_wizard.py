@@ -15,7 +15,7 @@ from nicegui import ui
 from sky_claw.aislamiento import mensaje_de_claves_con_perfil_aislado, perfil_aislado
 
 from .gui_helpers import _FRAGMENTO, _load_css
-from .icons import _ICON_ROCKET, _icon_dragon_eye
+from .icons import _ICON_ROCKET, _icon_emblema
 from .state import get_store
 
 if TYPE_CHECKING:
@@ -192,16 +192,13 @@ class SetupWizardModal:
                 # Header
                 with ui.row().classes("items-center justify-between w-full mb-4"):
                     with ui.row().classes("items-center gap-3"):
-                        # El emblema del ojo de dragón (mismo recurso que el
-                        # sidebar del shell) en el medallón de la marca — antes
-                        # era un engranaje genérico que no decía nada.
+                        # El emblema de la marca (mismo recurso que el sidebar del shell): el dragón
+                        # alado del Draconato. Trae su propio anillo, así que el contenedor ya no
+                        # dibuja el círculo con borde; sólo le da el halo dorado.
                         ui.html(f"""
-                            <div style="width:46px;height:46px;border-radius:50%;display:flex;
-                                        align-items:center;justify-content:center;flex-shrink:0;
-                                        background:radial-gradient(circle at 50% 38%, #2a1d12, #0c0805);
-                                        border:1.5px solid #c8a86a;
-                                        box-shadow:0 0 18px rgba(200,168,106,.45), inset 0 0 12px rgba(0,0,0,.7);">
-                                {_icon_dragon_eye(iris_id="scIris-wizard")}
+                            <div style="width:46px;height:46px;flex-shrink:0;
+                                        filter:drop-shadow(0 0 8px rgba(200,168,106,.45));">
+                                {_icon_emblema(tamano=46)}
                             </div>
                         """)
                         ui.label("ASISTENTE DE CONFIGURACIÓN").classes("sky-wizard-title")

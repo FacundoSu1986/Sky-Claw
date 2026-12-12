@@ -79,6 +79,7 @@ PREFIJOS_DATAS_ESPERADOS_SPEC: tuple[str, ...] = (
 _ACTIVOS_IA_DECLARADOS_PROPIETARIO = frozenset(
     {
         "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
+        "sky_claw/app/gui/assets/emblema_draconato.webp",
     }
 )
 #: Módulos adaptados de upstream GPL-3.0-only con atribución explícita (PR-LIC-05).
