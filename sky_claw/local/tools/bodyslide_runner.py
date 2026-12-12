@@ -54,6 +54,7 @@ from sky_claw.local.tools.bodyslide_headless import (
     exigir_destino_canonico,
     exigir_identidad_de_grupo_unica,
     marcadores_de_corrida,
+    selecciones_aplicadas_de,
 )
 from sky_claw.local.tools.bodyslide_journal import (
     ARCHIVOS_JOURNALEADOS,
@@ -266,6 +267,8 @@ class _ColaDeLog:
     fallo_parcial: bool
     conflicto_sin_ganador: bool
     conflicto_verificable: bool
+    #: Marcas «applied saved BuildSelection» de ESTA corrida (4c-1c, D-N6); vacío si no atribuible.
+    selecciones_aplicadas: tuple[tuple[str, str], ...] = ()
 
 
 def _leer_log(exe: pathlib.Path, *, log: pathlib.Path | None = None) -> _ColaDeLog:
@@ -319,6 +322,7 @@ def _leer_log(exe: pathlib.Path, *, log: pathlib.Path | None = None) -> _ColaDeL
         fallo_parcial,
         conflicto_sin_ganador,
         conflicto_verificable,
+        selecciones_aplicadas_de(corrida),
     )
 
 
@@ -910,6 +914,7 @@ class BodySlideRunner:
                 log_contiene_fallo_parcial=log.fallo_parcial,
                 log_contiene_conflicto_sin_ganador=log.conflicto_sin_ganador,
                 log_contiene_conflicto_verificable=log.conflicto_verificable,
+                selecciones_aplicadas=log.selecciones_aplicadas,
                 destino_propio=destino_propio,
                 artefactos_nif=nuevos_nif,
                 artefactos_tri=nuevos_tri,
