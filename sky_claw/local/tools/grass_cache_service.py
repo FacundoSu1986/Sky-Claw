@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import pathlib
 import time
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -65,6 +66,9 @@ from sky_claw.app.db.locks import (
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.security.links import path_present
 from sky_claw.config import SystemPaths
+from sky_claw.local.mo2.brokered_xedit_grass import BrokeredXEditGrassRunner
+from sky_claw.local.mo2.grass_overlay import carpeta_grass
+from sky_claw.local.mo2.vfs_broker import vfs_instance_id
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
     FenceAdquisicionError,
@@ -100,7 +104,6 @@ from sky_claw.local.tools.grass_preflight import (
 from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
 if TYPE_CHECKING:
-    import pathlib
     from collections.abc import Callable, Sequence
 
     from sky_claw.app.core.event_bus import CoreEventBus
@@ -467,7 +470,7 @@ class GrassCacheService:
         return await asyncio.to_thread(self._preflight_runner, contexto)
 
     # ------------------------------------------------------------------
-    # Fase A — diagnóstico read-only (sin lock, sin HITL)
+    # Fase A — diagnóstico bajo VFS Broker sobre el clon autorizado (PR-I)
     # ------------------------------------------------------------------
 
     async def analyze_prerequisites(
@@ -477,32 +480,83 @@ class GrassCacheService:
         timeout: int | None = None,
         conflicting_mods: Sequence[str] = (),
     ) -> dict[str, Any]:
-        """Worldspaces con pasto + zero-bounds + preflight (PR-C); ``ready`` resume si se puede seguir.
+        """Worldspaces con pasto + zero-bounds (bajo VFS Broker sobre el clon) + preflight (PR-C).
 
-        ``conflicting_mods`` son los mismos que recibirá ``generate``: el preflight evalúa el
-        overlay del clon sin ellos, para que ``ready`` no prometa dependencias que el clon pierde.
+        Reconcilia el ciclo de vida con Fase B (:class:`GrassProfileManager`): adquiere
+        los locks ``grass-cache`` → ``load-order``, crea el clon autorizado, aplica
+        ``conflicting_mods`` solo en el clon, prepara el modlist brokered, ejecuta
+        xEdit Fase A vía :class:`BrokeredXEditGrassRunner` y garantiza ``teardown()``
+        en ``finally`` (incluso ante error, timeout o ``CancelledError``).
+        Falla cerrado si el VFS Broker no está disponible.
         """
-        try:
-            if self._xedit_runner_provider is None:
-                raise GrassCacheServiceError(
+        if self._vfs_broker is None:
+            return {
+                "success": False,
+                "message": (
+                    "La Fase A de Grass Cache requiere el VFS Broker activo para observar "
+                    "el overlay real de MO2/USVFS sobre el perfil clonado (fail-closed)."
+                ),
+            }
+        if self._xedit_runner_provider is None:
+            return {
+                "success": False,
+                "message": (
                     "El runner de xEdit no está configurado (XEDIT_PATH/SKYRIM_PATH): "
                     "la Fase A necesita xEdit para el scan de worldspaces."
+                ),
+            }
+
+        try:
+            self._ensure_runtime_deps()
+            pm = self._require(self._profile_manager, "profile_manager (GrassProfileManager)")
+            mo2 = self._require(self._mo2, "mo2 (MO2Controller)")
+            game_path = self._require(self._game_path, "game_path (dir de SkyrimSE.exe — SKYRIM_PATH)")
+            base_runner = self._xedit_runner_provider()
+            xedit_exe = getattr(base_runner, "xedit_path", None) or getattr(base_runner, "_xedit_path", None)
+            if not isinstance(xedit_exe, pathlib.Path):
+                raise GrassCacheServiceError(
+                    "El runner de xEdit no expone una ruta válida al ejecutable para Fase A brokered."
                 )
-            xedit_runner = self._xedit_runner_provider()
-            ws = await self._analyzer.list_grass_worldspaces(plugins, xedit_runner, timeout=timeout)
-            zb = await self._analyzer.detect_zero_bound_grass(plugins, xedit_runner, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001 — el contrato exige dict, no excepción
-            logger.warning("Fase A de grass falló", exc_info=True)
-            return {"success": False, "message": str(exc)}
-        # El preflight falla aparte: sus errores no descartan los reportes de xEdit ya completos.
+        except Exception as exc:  # noqa: BLE001 — contrato exige dict, no excepción
+            logger.warning("Fase A de grass falló al resolver dependencias", exc_info=True)
+            mensaje_deps = str(exc)
+            return {
+                "success": False,
+                "message": mensaje_deps,
+                "ready": False,
+                "preflight": {
+                    "ok": False,
+                    "disponible": False,
+                    "status": "red",
+                    "blocks_mutations": True,
+                    "checks": [
+                        {
+                            "name": "preflight_no_disponible",
+                            "status": "red",
+                            "summary": mensaje_deps,
+                            "details": [],
+                        }
+                    ],
+                    "bloqueos": [],
+                    "codigos_bloqueo": [],
+                    "seasons_presente": False,
+                    "plan_estacional": False,
+                    "estaciones_plan": [],
+                    "runtime_version": None,
+                    "skse_dll_esperado": None,
+                    "cache_fisico_data": CacheFisicoDataInfo(presente=False).to_dict(),
+                    "bsas_detectados": [],
+                    "advertencias": [],
+                    "mensaje": mensaje_deps,
+                },
+                "bloqueos": [],
+            }
+
+        # Preflight read-only (PR-C) antes de tomar locks.
         preflight: ResultadoPreflightGrass | None = None
         causa_preflight: str | None = None
         try:
-            self._ensure_runtime_deps()
-            if self._profile_manager is not None and self._game_path is not None:
-                preflight = await self._ejecutar_preflight(
-                    self._profile_manager, self._game_path, mods_excluidos=conflicting_mods
-                )
+            preflight = await self._ejecutar_preflight(pm, game_path, mods_excluidos=conflicting_mods)
         except Exception as exc:  # noqa: BLE001 — fail-closed: preflight no disponible con la causa
             logger.warning(
                 "Preflight de grass falló en la Fase A",
@@ -510,6 +564,81 @@ class GrassCacheService:
                 extra={"pipeline_stage": 8, "tx_id": None},
             )
             causa_preflight = str(exc)
+
+        # Verificar que no haya un fence activo de una corrida previa sucia antes de tocar el clon.
+        estado = self._raiz_de_estado()
+        try:
+            overwrite_grass = self._overwrite_grass_dir or carpeta_grass(pm.data_root / "overwrite")
+            scope = FenceScope.desde_config(
+                game_path=game_path,
+                overwrite_grass_dir=overwrite_grass,
+                rutas_mo2=(pm.install_root, pm.data_root, pm.data_root / "profiles", pm.mods_dir),
+            )
+            bloqueo_fence = await asyncio.to_thread(bloqueo_por_fence_scope, estado, scope)
+        except (OSError, RuntimeError, TypeError, AttributeError) as exc:
+            return {"success": False, "message": f"No se pudo verificar el fence de grass antes de Fase A: {exc}"}
+        if bloqueo_fence is not None:
+            return {"success": False, "message": bloqueo_fence}
+
+        tx = self._lock_factory(
+            lock_manager=self._lock_manager,
+            snapshot_manager=self._snapshot_manager,
+            resource_id=self.RESOURCE_ID,
+            agent_id=self.AGENT_ID,
+            metadata={"source": "grass_cache_phase_a", "plugins": len(plugins)},
+        )
+        autoridad = LoadOrderCoordination()
+        lo_tx = autoridad.transaccion(
+            snapshot_manager=self._snapshot_manager,
+            agent_id=self.AGENT_ID,
+            metadata={"source": "grass_cache_phase_a"},
+        )
+
+        teardown_failures: list[str] = []
+        clone_creado = False
+        try:
+            async with tx, autoridad, lo_tx:
+                lo_tx.acreditar_cierre()
+                await tx.assert_owned(verify_db=True)
+                await lo_tx.assert_owned(verify_db=True)
+                try:
+                    await pm.create_clone_profile()
+                    clone_creado = True
+                    if conflicting_mods:
+                        await pm.disable_conflicting_mods(conflicting_mods)
+                    await mo2.preparar_modlist_brokered(pm.clone_profile)
+
+                    brokered_runner = BrokeredXEditGrassRunner(
+                        broker=self._vfs_broker,
+                        instance_id=vfs_instance_id(pm.install_root),
+                        data_root=pm.data_root,
+                        mods_dir=pm.mods_dir,
+                        install_root=pm.install_root,
+                        profile=pm.clone_profile,
+                        source_profile=pm.source_profile,
+                        game_data_dir=game_path / "Data",
+                        xedit_exe=xedit_exe,
+                        refresh_profile=True,
+                    )
+                    ws = await self._analyzer.list_grass_worldspaces(plugins, brokered_runner, timeout=timeout)
+                    zb = await self._analyzer.detect_zero_bound_grass(plugins, brokered_runner, timeout=timeout)
+                finally:
+                    if clone_creado:
+                        teardown_failures = await esperar_terminar(
+                            self._teardown_best_effort(),
+                            descripcion="teardown_fase_a_grass",
+                        )
+        except LockAcquisitionError as exc:
+            return {"success": False, "message": f"No se pudo tomar el lock para Fase A de grass: {exc}"}
+        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as exc:  # noqa: BLE001 — el contrato exige dict, no excepción
+            logger.warning("Fase A de grass bajo VFS Broker falló", exc_info=True)
+            respuesta_error: dict[str, Any] = {"success": False, "message": str(exc)}
+            if teardown_failures:
+                respuesta_error["teardown_failures"] = teardown_failures
+            return respuesta_error
+
         if preflight is not None:
             preflight_dict: dict[str, Any] = preflight.to_dict()
             bloqueos = list(preflight.codigos_de_bloqueo)
@@ -547,8 +676,9 @@ class GrassCacheService:
             }
             bloqueos = []
             preflight_ok = False
-        ready = bool(ws.editor_ids) and not zb.has_findings and preflight_ok
-        return {
+
+        ready = bool(ws.editor_ids) and not zb.has_findings and preflight_ok and not teardown_failures
+        respuesta: dict[str, Any] = {
             "success": True,
             "message": "",
             "worldspaces": ws.to_dict(),
@@ -558,6 +688,9 @@ class GrassCacheService:
             "bloqueos": bloqueos,
             "ready": ready,
         }
+        if teardown_failures:
+            respuesta["teardown_failures"] = teardown_failures
+        return respuesta
 
     # ------------------------------------------------------------------
     # Fases B→D — el ritual mutante (lock + journal + HITL vía strategy)

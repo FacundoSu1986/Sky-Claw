@@ -159,6 +159,8 @@ _ITEMS = frozenset(
         "Grass Cache Helper NG: nuevas activaciones sin caché bloqueadas (PR-A grass cache)",
         # PR-H del plan de Grass Cache: manifiesto v1 cerrado, flag No Grass en xEdit (WSNOGRASS) y cobertura W.
         "Grass Cache: Manifiesto v1 cerrado y cobertura W (PR-H grass cache)",
+        # PR-I del plan de Grass Cache: Fase A xEdit bajo VFS Broker sobre el clon autorizado (rig real pendiente).
+        "Grass Cache: Fase A bajo VFS Broker sobre el clon (PR-I grass cache)",
     }
 )
 

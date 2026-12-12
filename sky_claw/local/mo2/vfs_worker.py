@@ -12,9 +12,11 @@ import json
 import logging
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypeAlias
@@ -43,6 +45,8 @@ from sky_claw.local.mo2.vfs_contracts import (
     SYNTHESIS_CLI_EXECUTABLE_NAMES,
     VFS_PROTOCOL_VERSION,
     VFS_TOOL_EXECUTABLE_NAMES,
+    XEDIT_GRASS_ALLOWED_SCRIPTS,
+    XEDIT_GRASS_EXECUTABLE_NAMES,
     JsonValue,
     VfsJobResult,
     VfsSessionEvent,
@@ -58,7 +62,7 @@ from sky_claw.local.mo2.vfs_job_identity import (
     verificar_identidad_del_job,
 )
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, read_worker_manifest
-from sky_claw.local.tools._process import kill_and_reap
+from sky_claw.local.tools._process import kill_and_reap, run_capture
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
@@ -1479,12 +1483,240 @@ async def run_brokered_process(
         _liberar_pipes_del_hijo(proc)
 
 
+#: Payload CERRADO de ``tool_id="xedit_grass"`` (PR-I Fase A solo lectura bajo USVFS).
+XEDIT_GRASS_PAYLOAD_KEYS: frozenset[str] = frozenset({"xedit_exe", "script_name", "plugins", "expected_plugins"})
+
+#: Desenlaces tipados del handler ``xedit_grass`` en el worker.
+XEDIT_GRASS_FAILURE_KINDS: frozenset[str] = frozenset({"timeout", "missing_log", "execution_error"})
+
+#: Patrones de error silencioso en el log ``-R:`` de xEdit (incluso con ``exit_code == 0``).
+_XEDIT_LOG_TIMESTAMP_RE = re.compile(r"^\[\d{1,2}:\d{2}(?::\d{2})?\]\s+")
+_XEDIT_SILENT_ERROR_RE = re.compile(
+    r"(?:Exception\s+in\s+unit\b|Access\s+violation\b|Background\s+Loader:\s*Fatal\b|(?:^|\s)(?:Fatal|Error)\s*:\s*\S)",
+    re.IGNORECASE,
+)
+
+
+def _xedit_grass_failure_execution(
+    *,
+    kind: str,
+    message: str,
+    exit_code: int | None = None,
+    stderr: str = "",
+    log_present: bool = False,
+    profile: str = "",
+) -> VfsToolExecution:
+    if kind not in XEDIT_GRASS_FAILURE_KINDS:
+        raise ValueError(f"xedit_failure_kind no permitido: {kind!r}")
+    return VfsToolExecution(
+        success=False,
+        message=message,
+        exit_code=exit_code,
+        stdout="",
+        stderr=stderr or message,
+        outputs=(),
+        tool_result={
+            "xedit_failure_kind": kind,
+            "log_present": log_present,
+            "profile": profile,
+            "errors": [message],
+        },
+    )
+
+
+def _detectar_errores_log_xedit(log_text: str) -> list[str]:
+    """Detecta excepciones Pascal y errores fatales en el log ``-R:`` de xEdit."""
+    encontrados: list[str] = []
+    for raw_line in log_text.splitlines():
+        limpia = _XEDIT_LOG_TIMESTAMP_RE.sub("", raw_line.strip())
+        if not limpia:
+            continue
+        if _XEDIT_SILENT_ERROR_RE.search(limpia) and limpia not in encontrados:
+            encontrados.append(limpia)
+    return encontrados
+
+
+async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
+    """Ejecuta xEdit Fase A (solo lectura) sobre el perfil clonado dentro de USVFS (PR-I)."""
+    from sky_claw.local.xedit.output_parser import XEditOutputParser
+    from sky_claw.local.xedit.runner import XEditRunner
+    from sky_claw.local.xedit.script_staging import BUNDLED_SCRIPTS_DIR
+
+    if manifest.job.tool_id != "xedit_grass":
+        raise ValueError("handler xedit_grass recibió otro tool_id")
+    if manifest.job.mutation_targets:
+        raise ValueError("xedit_grass es solo lectura y no admite mutation_targets")
+
+    payload = manifest.job.payload
+    if set(payload) != XEDIT_GRASS_PAYLOAD_KEYS:
+        faltan = sorted(XEDIT_GRASS_PAYLOAD_KEYS - set(payload))
+        sobran = sorted(set(payload) - XEDIT_GRASS_PAYLOAD_KEYS)
+        raise ValueError(f"payload de xedit_grass fuera de contrato (faltan {faltan}, sobran {sobran})")
+
+    xedit_exe = _validar_ruta_worker_sin_enlaces(
+        pathlib.Path(_payload_string(payload, "xedit_exe")),
+        field="payload.xedit_exe",
+    )
+    if xedit_exe.name.casefold() not in XEDIT_GRASS_EXECUTABLE_NAMES:
+        raise ValueError(f"ejecutable incompatible con xedit_grass: {xedit_exe.name}")
+    if link_kind(xedit_exe) is not None or not xedit_exe.is_file():
+        raise ValueError("payload.xedit_exe debe ser un archivo regular real y no un enlace")
+
+    script_name = _payload_string(payload, "script_name")
+    if script_name not in XEDIT_GRASS_ALLOWED_SCRIPTS:
+        raise ValueError(f"script no permitido en xedit_grass: {script_name!r}")
+
+    # Verificar integridad SHA-256 del script stageado contra el bundle canónico.
+    canonical_script = (BUNDLED_SCRIPTS_DIR / script_name).resolve()
+    if not canonical_script.is_file():
+        raise ValueError(f"script canónico ausente en bundle: {script_name!r}")
+    staged_script = _validar_ruta_worker_sin_enlaces(
+        xedit_exe.parent / "Edit Scripts" / script_name,
+        field="staged_script",
+    )
+    if link_kind(staged_script) is not None or not staged_script.is_file():
+        raise ValueError(f"script stageado ausente o inválido en Edit Scripts: {staged_script}")
+    sha_canonico = hashlib.sha256(canonical_script.read_bytes()).hexdigest()
+    sha_stageado = hashlib.sha256(staged_script.read_bytes()).hexdigest()
+    if sha_stageado != sha_canonico:
+        raise ValueError(
+            f"integridad SHA-256 inválida para {script_name}: esperado {sha_canonico[:12]}, observado {sha_stageado[:12]}"
+        )
+
+    raw_plugins = payload["plugins"]
+    if not isinstance(raw_plugins, list) or not raw_plugins:
+        raise ValueError("payload.plugins debe ser una lista no vacía de plugins")
+    plugins: list[str] = []
+    for item in raw_plugins:
+        if not isinstance(item, str) or not item:
+            raise ValueError("payload.plugins contiene un nombre inválido")
+        safe_plugin = assert_safe_component(item, field="payload.plugins[]")
+        if not safe_plugin.lower().endswith(_SYNTHESIS_PLUGIN_SUFFIXES):
+            raise ValueError(f"payload.plugins contiene un archivo no-plugin: {safe_plugin!r}")
+        plugins.append(safe_plugin)
+
+    virtual_data_dir = _validar_ruta_worker_sin_enlaces(manifest.virtual_data_dir, field="virtual_data_dir")
+    if not virtual_data_dir.is_dir():
+        raise ValueError("virtual_data_dir no es un directorio accesible")
+
+    visible_keys = {
+        entry.name.lower() for entry in virtual_data_dir.iterdir() if link_kind(entry) is None and entry.is_file()
+    }
+    faltantes = [p for p in plugins if p.lower() not in visible_keys]
+    if faltantes:
+        faltantes_json: list[JsonValue] = list(faltantes)
+        return VfsToolExecution(
+            success=False,
+            message="plugins solicitados ausentes del Data virtual bajo USVFS: " + ", ".join(faltantes),
+            exit_code=None,
+            stdout="",
+            stderr="",
+            outputs=(),
+            tool_result={
+                "missing_plugins": faltantes_json,
+                "log_present": False,
+                "profile": manifest.job.profile,
+            },
+        )
+
+    clone_profile_dir = _validar_ruta_worker_sin_enlaces(
+        manifest.data_root / "profiles" / manifest.job.profile,
+        field="profile_dir",
+    )
+    clone_plugins_txt = _validar_ruta_worker_sin_enlaces(
+        clone_profile_dir / "plugins.txt",
+        field="plugins.txt",
+    )
+    if not clone_plugins_txt.is_file():
+        raise ValueError(f"el perfil clonado '{manifest.job.profile}' no tiene plugins.txt legible")
+
+    timeout_s = max(1, int(manifest.job.timeout_seconds))
+    with tempfile.TemporaryDirectory(prefix="skyclaw_xedit_grass_") as tmp_dir:
+        log_path = pathlib.Path(tmp_dir) / f"xedit_grass_{uuid.uuid4().hex}.log"
+        args = [
+            str(xedit_exe),
+            "-SSE",
+            "-autoload",
+            "-autoexit",
+            f"-script:{script_name}",
+            f"-D:{virtual_data_dir}",
+            f"-P:{clone_plugins_txt}",
+            f"-R:{log_path}",
+            *plugins,
+        ]
+        try:
+            stdout_b, stderr_b, return_code = await run_capture(
+                args,
+                timeout=timeout_s,
+                cwd=str(xedit_exe.parent),
+            )
+        except TimeoutError:
+            return _xedit_grass_failure_execution(
+                kind="timeout",
+                message=f"xEdit Fase A excedió el timeout de {timeout_s}s bajo USVFS",
+                profile=manifest.job.profile,
+            )
+        except OSError as exc:
+            return _xedit_grass_failure_execution(
+                kind="execution_error",
+                message=f"Error lanzando xEdit Fase A bajo USVFS: {exc}",
+                profile=manifest.job.profile,
+            )
+
+        stdout_text = stdout_b.decode("utf-8", errors="replace")
+        stderr_text = stderr_b.decode("utf-8", errors="replace")
+        log_present = link_kind(log_path) is None and log_path.is_file()
+        if not log_present:
+            return _xedit_grass_failure_execution(
+                kind="missing_log",
+                message="xEdit Fase A terminó sin generar el archivo de log -R: de esta corrida (fail-closed).",
+                exit_code=return_code,
+                stderr=stderr_text,
+                log_present=False,
+                profile=manifest.job.profile,
+            )
+
+        log_text = await asyncio.to_thread(XEditRunner._read_log, log_path)
+
+    merged_output = XEditRunner._merge_protocol_output(stdout_text, log_text)
+    parsed = XEditOutputParser.parse(stdout=merged_output, stderr=stderr_text, return_code=return_code)
+    errores: list[str] = list(parsed.errors)
+    for err in _detectar_errores_log_xedit(log_text):
+        if err not in errores:
+            errores.append(err)
+
+    if not log_text.strip():
+        errores.append("xEdit Fase A generó un archivo de log -R: vacío (sin evidencia de ejecución).")
+
+    ok = return_code == 0 and not errores
+    mensaje = (
+        "" if ok else ("; ".join(errores) or stderr_text.strip() or f"xEdit Fase A falló (exit code {return_code})")
+    )
+    errores_json: list[JsonValue] = list(errores)
+    processed_json: list[JsonValue] = list(parsed.processed_plugins)
+    return VfsToolExecution(
+        success=ok,
+        message=mensaje,
+        exit_code=return_code,
+        stdout=merged_output,
+        stderr=stderr_text,
+        outputs=(),
+        tool_result={
+            "log_present": True,
+            "profile": manifest.job.profile,
+            "processed_plugins": processed_json,
+            "errors": errores_json,
+        },
+    )
+
+
 def _default_handlers() -> dict[str, VfsToolHandler]:
     return {
         "health": _health_handler,
         "loot_sort": _loot_handler,
         "synthesis": _synthesis_handler,
         "bodyslide": _bodyslide_handler,
+        "xedit_grass": _xedit_grass_handler,
     }
 
 

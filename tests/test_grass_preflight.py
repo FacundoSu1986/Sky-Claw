@@ -1282,6 +1282,13 @@ def _servicio_con_preflight(
     )
     analyzer.detect_zero_bound_grass.return_value = ZeroBoundReport(findings=[], summary={"zero_bounds": 0})
 
+    def _lock_fake(**_kw: Any) -> MagicMock:
+        tx = MagicMock()
+        tx.__aenter__ = AsyncMock(return_value=tx)
+        tx.__aexit__ = AsyncMock(return_value=False)
+        tx.assert_owned = AsyncMock(return_value=None)
+        return tx
+
     runner_factory = MagicMock()
     service = GrassCacheService(
         lock_manager=MagicMock(),
@@ -1289,11 +1296,13 @@ def _servicio_con_preflight(
         journal=_journal_loot_ok(),
         profile_manager=pm,
         analyzer=analyzer,
-        xedit_runner_provider=lambda: MagicMock(),
-        mo2=MagicMock(),
+        xedit_runner_provider=lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe"),
+        mo2=AsyncMock(),
         game_path=ctx.game_path,
         overwrite_grass_dir=ctx.overwrite_efectivo / "Grass",
         runner_factory=runner_factory,
+        lock_factory=_lock_fake,
+        vfs_broker=AsyncMock(),
         preflight_runner=preflight_runner,
     )
     return service, {"pm": pm, "runner_factory": runner_factory, "ctx": ctx}
@@ -1385,12 +1394,13 @@ async def test_analyze_prerequisites_sin_deps_mo2_falla_cerrado_en_ready(tmp_pat
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
         analyzer=analyzer,
-        xedit_runner_provider=lambda: MagicMock(),
+        xedit_runner_provider=lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe"),
+        vfs_broker=AsyncMock(),
     )
 
     res = await service.analyze_prerequisites(["Skyrim.esm"])
 
-    assert res["success"] is True
+    assert res["success"] is False
     assert res["ready"] is False
     assert res["preflight"]["ok"] is False
     assert res["preflight"]["disponible"] is False
@@ -1483,14 +1493,14 @@ async def test_analyze_prerequisites_conserva_reportes_si_falla_el_provider_de_d
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
         analyzer=analyzer,
-        xedit_runner_provider=lambda: MagicMock(),
+        xedit_runner_provider=lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe"),
         runtime_deps_provider=_provider,
+        vfs_broker=AsyncMock(),
     )
 
     res = await service.analyze_prerequisites(["Skyrim.esm"])
 
-    assert res["success"] is True
-    assert res["editor_ids"] == ["Tamriel"]
+    assert res["success"] is False
     assert res["ready"] is False
     assert "carpeta de mods declarada no existe" in res["preflight"]["mensaje"]
 
@@ -1670,7 +1680,8 @@ async def test_contrato_preflight_compatible_con_panel_gui(tmp_path: pathlib.Pat
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
         analyzer=analyzer,
-        xedit_runner_provider=lambda: MagicMock(),
+        xedit_runner_provider=lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe"),
+        vfs_broker=AsyncMock(),
     )
     res_sin_mo2 = await service_sin_mo2.analyze_prerequisites(["Skyrim.esm"])
     vm_sin_mo2 = build_preflight_view_model(res_sin_mo2["preflight"])

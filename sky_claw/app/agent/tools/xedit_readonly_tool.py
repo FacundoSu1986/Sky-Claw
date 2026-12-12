@@ -118,10 +118,21 @@ async def _ejecutar_dump(xedit_runner: Any, plugins: list[str]) -> dict[str, Any
     }
 
 
+def _exigir_dominio_virtual_grass(xedit_runner: Any, script: str) -> None:
+    """PR-I: los scripts de Fase A de Grass jamás corren contra el Data físico standalone."""
+    dominio = getattr(xedit_runner, "data_visibility_domain", None)
+    if dominio == "physical_data":
+        raise RuntimeError(
+            f"El script de Grass Cache {script!r} requiere ejecutarse bajo el VFS Broker "
+            "sobre el perfil clonado (USVFS) y no puede correr con xEdit standalone contra el Data físico."
+        )
+
+
 async def _ejecutar_worldspaces(xedit_runner: Any, plugins: list[str]) -> dict[str, Any]:
     """Delega al analyzer canónico con checks de SUMMARY y ``land_scanned``."""
     from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
+    _exigir_dominio_virtual_grass(xedit_runner, "list_grass_worldspaces.pas")
     report = await GrassAnalyzer().list_grass_worldspaces(plugins, xedit_runner)
     return {
         "success": True,
@@ -135,6 +146,7 @@ async def _ejecutar_zero_bounds(xedit_runner: Any, plugins: list[str]) -> dict[s
     """Delega al analyzer canónico con validación de SUMMARY y conteo."""
     from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
+    _exigir_dominio_virtual_grass(xedit_runner, "list_zero_bound_grass.pas")
     report = await GrassAnalyzer().detect_zero_bound_grass(plugins, xedit_runner)
     return {
         "success": True,

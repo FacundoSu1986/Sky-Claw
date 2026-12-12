@@ -1,0 +1,685 @@
+"""Tests TDD de PR-I — Fase A de Grass Cache bajo VFS Broker sobre el clon autorizado.
+
+Verifica:
+- Allowlist cerrada (`tool_id="xedit_grass"`), solo lectura (`mutation_targets == ()`),
+  ejecutables y scripts estrictamente acotados.
+- Handler `_xedit_grass_handler` en `vfs_worker.py`: argv reconstruido sin IPC crudo,
+  `-D:` virtual, `-P:` del clon, `-R:` en directorio born-empty, integridad del script
+  canónico, detección de fallos silenciosos (`exit_code == 0` sin log o con errores/
+  excepciones en log) y visibilidad de plugins en el overlay.
+- Adaptador `BrokeredXEditGrassRunner`: perfil clonado obligatorio (`profile != source_profile`),
+  verificación estricta de atestación (perfil, fingerprint, canary y grandchild_sha256)
+  y dominio `virtual_usvfs`.
+- Reconciliación del ciclo de vida en `GrassCacheService.analyze_prerequisites`:
+  fail-closed sin broker, locks `grass-cache` → `load-order`, creación del clon,
+  `conflicting_mods` solo en el clon, `preparar_modlist_brokered`, y `teardown()`
+  garantizado en `finally` (éxito, error, timeout y `CancelledError`).
+- Paridad de superficie hermana (`xedit_readonly_tool.run_xedit_script`): rechaza
+  `XEditRunner` standalone para scripts de grass y acepta dominio `virtual_usvfs`.
+- Anclas AST y mypy estricto (invariante I-6).
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import hashlib
+import json
+import pathlib
+import tomllib
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from sky_claw.app.agent.tools.xedit_readonly_tool import run_xedit_script
+from sky_claw.local.mo2.brokered_xedit_grass import BrokeredXEditGrassRunner
+from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
+from sky_claw.local.mo2.vfs_broker import VfsJobTimeoutError
+from sky_claw.local.mo2.vfs_contracts import (
+    ALLOWED_VFS_TOOL_IDS,
+    VFS_PROTOCOL_VERSION,
+    XEDIT_GRASS_ALLOWED_SCRIPTS,
+    XEDIT_GRASS_EXECUTABLE_NAMES,
+    VfsJob,
+    VfsJobResult,
+    VfsProtocolError,
+)
+from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest
+from sky_claw.local.mo2.vfs_worker import _default_handlers, _xedit_grass_handler, execute_worker_manifest
+from sky_claw.local.tools.grass_cache_service import GrassCacheService
+from sky_claw.local.tools.grass_preflight import ResultadoPreflightGrass
+from sky_claw.local.xedit.grass_analyzer import (
+    SCRIPT_WORLDSPACES,
+    SCRIPT_ZERO_BOUNDS,
+)
+from sky_claw.local.xedit.runner import XEditRunner, XEditTimeoutError
+from sky_claw.local.xedit.script_staging import stage_scripts
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+# ---------------------------------------------------------------------------
+# Helpers de fixtures
+# ---------------------------------------------------------------------------
+
+
+def _crear_entorno_mo2(
+    tmp_path: pathlib.Path,
+    *,
+    mod_plugin: str = "WorldMod.esp",
+    materializar_mod_en_virtual: bool = True,
+) -> dict[str, pathlib.Path]:
+    """Crea una instalación MO2 + Skyrim + xEdit sintética con un mod exclusivo del overlay."""
+    mo2_root = tmp_path / "MO2"
+    profile_orig = mo2_root / "profiles" / "Default"
+    profile_clone = mo2_root / "profiles" / "SkyClaw-GrassCache"
+    mods_dir = mo2_root / "mods"
+    mod_dir = mods_dir / "WorldspaceMod"
+    overwrite_dir = mo2_root / "overwrite"
+    game_dir = tmp_path / "Skyrim"
+    physical_data = game_dir / "Data"
+    virtual_data = tmp_path / "VirtualSkyrim" / "Data"
+    xedit_dir = tmp_path / "SSEEdit"
+    xedit_exe = xedit_dir / "SSEEdit.exe"
+
+    for d in (profile_orig, profile_clone, mod_dir, overwrite_dir, physical_data, virtual_data, xedit_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    (game_dir / "SkyrimSE.exe").write_bytes(b"MZ")
+    xedit_exe.write_bytes(b"MZ-XEDIT")
+    stage_scripts(xedit_dir / "Edit Scripts", [SCRIPT_WORLDSPACES, SCRIPT_ZERO_BOUNDS])
+
+    # Archivo base en Data físico (vanilla) y en virtual_data.
+    (physical_data / "Skyrim.esm").write_bytes(b"TES4-BASE")
+    (virtual_data / "Skyrim.esm").write_bytes(b"TES4-BASE")
+
+    # Plugin y canary EXCLUSIVOS del mod habilitado (NO existen en Data físico).
+    (mod_dir / mod_plugin).write_bytes(b"TES4-MOD-WORLDSPACE")
+    (mod_dir / "SKSE" / "Plugins").mkdir(parents=True, exist_ok=True)
+    canary_bytes = b"canary-worldspace-mod-v1"
+    (mod_dir / "SKSE" / "Plugins" / "skyclaw-canary.txt").write_bytes(canary_bytes)
+
+    if materializar_mod_en_virtual:
+        (virtual_data / mod_plugin).write_bytes(b"TES4-MOD-WORLDSPACE")
+        (virtual_data / "SKSE" / "Plugins").mkdir(parents=True, exist_ok=True)
+        (virtual_data / "SKSE" / "Plugins" / "skyclaw-canary.txt").write_bytes(canary_bytes)
+
+    modlist_content = "+WorldspaceMod\n"
+    plugins_content = f"*Skyrim.esm\n*{mod_plugin}\n"
+    for prof in (profile_orig, profile_clone):
+        (prof / "modlist.txt").write_text(modlist_content, encoding="utf-8")
+        (prof / "plugins.txt").write_text(plugins_content, encoding="utf-8")
+
+    return {
+        "mo2_root": mo2_root,
+        "profile_orig": profile_orig,
+        "profile_clone": profile_clone,
+        "mods_dir": mods_dir,
+        "game_dir": game_dir,
+        "physical_data": physical_data,
+        "virtual_data": virtual_data,
+        "xedit_exe": xedit_exe,
+    }
+
+
+def _manifest_xedit(
+    entorno: dict[str, pathlib.Path],
+    *,
+    script_name: str = SCRIPT_WORLDSPACES,
+    plugins: list[str] | None = None,
+    expected_plugins: list[str] | None = None,
+    profile: str = "SkyClaw-GrassCache",
+) -> VfsWorkerManifest:
+    challenge = build_attestation_challenge(
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        profile=profile,
+        physical_data_dir=entorno["physical_data"],
+    )
+    lista_plugins = plugins if plugins is not None else ["Skyrim.esm", "WorldMod.esp"]
+    esperados = expected_plugins if expected_plugins is not None else list(lista_plugins)
+    job = VfsJob.create(
+        instance_id="mo2-test",
+        profile=profile,
+        tool_id="xedit_grass",
+        payload={
+            "xedit_exe": str(entorno["xedit_exe"]),
+            "script_name": script_name,
+            "plugins": lista_plugins,
+            "expected_plugins": esperados,
+        },
+        timeout_seconds=60.0,
+        expected_fingerprint=challenge.profile_fingerprint,
+        mutation_targets=(),
+    )
+    return VfsWorkerManifest(
+        protocol_version=2,
+        job=job,
+        challenge=challenge,
+        descriptor_path=entorno["mo2_root"] / "descriptor.json",
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        install_root=entorno["mo2_root"],
+        virtual_data_dir=entorno["virtual_data"],
+    )
+
+
+async def _return_sha(sha: str) -> str:
+    return sha
+
+
+# ---------------------------------------------------------------------------
+# 1. Contratos y allowlist cerrada (vfs_contracts.py)
+# ---------------------------------------------------------------------------
+
+
+def test_allowlist_incluye_xedit_grass_sin_permisos_ajenos() -> None:
+    esperados = frozenset(
+        {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "xedit_grass"}
+    )
+    assert esperados == ALLOWED_VFS_TOOL_IDS
+    assert _default_handlers()["xedit_grass"] is _xedit_grass_handler
+    assert frozenset({SCRIPT_WORLDSPACES, SCRIPT_ZERO_BOUNDS}) == XEDIT_GRASS_ALLOWED_SCRIPTS
+    assert "sseedit.exe" in XEDIT_GRASS_EXECUTABLE_NAMES
+
+
+def test_vfs_job_xedit_grass_rechaza_mutation_targets(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(VfsProtocolError, match="mutation_targets"):
+        VfsJob.create(
+            instance_id="mo2-test",
+            profile="SkyClaw-GrassCache",
+            tool_id="xedit_grass",
+            payload={
+                "xedit_exe": str(tmp_path / "SSEEdit.exe"),
+                "script_name": SCRIPT_WORLDSPACES,
+                "plugins": ["Skyrim.esm"],
+                "expected_plugins": ["Skyrim.esm"],
+            },
+            timeout_seconds=60.0,
+            expected_fingerprint="a" * 64,
+            mutation_targets=(tmp_path / "salida.esp",),
+        )
+
+
+def test_vfs_job_xedit_grass_rechaza_ejecutable_y_script_no_permitidos(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(VfsProtocolError, match="xedit_exe"):
+        VfsJob.create(
+            instance_id="mo2-test",
+            profile="SkyClaw-GrassCache",
+            tool_id="xedit_grass",
+            payload={
+                "xedit_exe": str(tmp_path / "powershell.exe"),
+                "script_name": SCRIPT_WORLDSPACES,
+                "plugins": ["Skyrim.esm"],
+                "expected_plugins": ["Skyrim.esm"],
+            },
+            timeout_seconds=60.0,
+            expected_fingerprint="a" * 64,
+            mutation_targets=(),
+        )
+
+    with pytest.raises(VfsProtocolError, match="script_name"):
+        VfsJob.create(
+            instance_id="mo2-test",
+            profile="SkyClaw-GrassCache",
+            tool_id="xedit_grass",
+            payload={
+                "xedit_exe": str(tmp_path / "SSEEdit.exe"),
+                "script_name": "apply_leveled_list_merge.pas",
+                "plugins": ["Skyrim.esm"],
+                "expected_plugins": ["Skyrim.esm"],
+            },
+            timeout_seconds=60.0,
+            expected_fingerprint="a" * 64,
+            mutation_targets=(),
+        )
+
+
+def test_vfs_job_xedit_grass_rechaza_claves_extra_y_sin_expected_plugins(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(VfsProtocolError):
+        VfsJob.create(
+            instance_id="mo2-test",
+            profile="SkyClaw-GrassCache",
+            tool_id="xedit_grass",
+            payload={
+                "xedit_exe": str(tmp_path / "SSEEdit.exe"),
+                "script_name": SCRIPT_WORLDSPACES,
+                "plugins": ["Skyrim.esm"],
+                "expected_plugins": ["Skyrim.esm"],
+                "argv": ["-IKnowWhatImDoing"],
+            },
+            timeout_seconds=60.0,
+            expected_fingerprint="a" * 64,
+            mutation_targets=(),
+        )
+
+    with pytest.raises(VfsProtocolError, match="expected_plugins"):
+        VfsJob.create(
+            instance_id="mo2-test",
+            profile="SkyClaw-GrassCache",
+            tool_id="xedit_grass",
+            payload={
+                "xedit_exe": str(tmp_path / "SSEEdit.exe"),
+                "script_name": SCRIPT_WORLDSPACES,
+                "plugins": ["Skyrim.esm"],
+            },
+            timeout_seconds=60.0,
+            expected_fingerprint="a" * 64,
+            mutation_targets=(),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 2. Worker handler (_xedit_grass_handler) — overlay, argv, errores silenciosos
+# ---------------------------------------------------------------------------
+
+
+async def test_worker_xedit_grass_ejecuta_sobre_clon_y_lee_overlay_virtual(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entorno = _crear_entorno_mo2(tmp_path, mod_plugin="WorldMod.esp", materializar_mod_en_virtual=True)
+    manifest = _manifest_xedit(entorno)
+    capturado: dict[str, Any] = {}
+
+    async def _fake_run_capture(args: list[str], *, timeout: int, cwd: str | None = None) -> tuple[bytes, bytes, int]:
+        capturado["args"] = list(args)
+        capturado["cwd"] = cwd
+        log_arg = next(a for a in args if a.startswith("-R:"))
+        log_path = pathlib.Path(log_arg[3:])
+        assert not log_path.exists(), "el archivo -R: debe nacer vacío/inexistente (anti-stale)"
+        log_path.write_text(
+            "[00:01] Processing: WorldMod.esp\n"
+            "[00:02] WSGRASS|01000D62|ModWorld|WorldMod.esp\n"
+            "[00:02] SUMMARY|grass_worldspaces=1|land_scanned=10|ltex_grass=2|no_grass_worldspaces=0\n",
+            encoding="utf-8",
+        )
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker.run_capture", _fake_run_capture)
+
+    resultado = await execute_worker_manifest(
+        manifest,
+        grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+    )
+
+    assert resultado.success is True
+    assert resultado.exit_code == 0
+    assert "WSGRASS|01000D62|ModWorld|WorldMod.esp" in resultado.stdout
+    assert resultado.tool_result["log_present"] is True
+    assert resultado.tool_result["profile"] == "SkyClaw-GrassCache"
+    assert capturado["cwd"] == str(entorno["xedit_exe"].parent.resolve())
+    args = capturado["args"]
+    assert f"-D:{entorno['virtual_data'].resolve()}" in args
+    assert f"-P:{(entorno['profile_clone'] / 'plugins.txt').resolve()}" in args
+    assert "-IKnowWhatImDoing" not in args
+    assert "-quickautoclean" not in args
+    # El log temporal -R: debe limpiarse al salir.
+    log_path = pathlib.Path(next(a[3:] for a in args if a.startswith("-R:")))
+    assert not log_path.exists()
+
+
+async def test_worker_xedit_grass_falla_cerrado_si_plugin_no_visible_en_overlay(tmp_path: pathlib.Path) -> None:
+    entorno = _crear_entorno_mo2(tmp_path, mod_plugin="WorldMod.esp", materializar_mod_en_virtual=True)
+    # Solicitamos un plugin adicional que NO existe en el overlay virtual (solo en el pedido/expected).
+    manifest = _manifest_xedit(
+        entorno,
+        plugins=["Skyrim.esm", "WorldMod.esp", "MissingWorld.esp"],
+        expected_plugins=["Skyrim.esm", "WorldMod.esp", "MissingWorld.esp"],
+    )
+    resultado = await execute_worker_manifest(
+        manifest,
+        grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+    )
+
+    assert resultado.success is False
+    assert "MissingWorld.esp" in resultado.message
+    assert resultado.tool_result.get("missing_plugins") == ["MissingWorld.esp"]
+
+
+async def test_worker_xedit_grass_falla_cerrado_si_script_adulterado(tmp_path: pathlib.Path) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    script_en_disco = entorno["xedit_exe"].parent / "Edit Scripts" / SCRIPT_WORLDSPACES
+    script_en_disco.write_text("// script adulterado", encoding="utf-8")
+
+    manifest = _manifest_xedit(entorno)
+    resultado = await execute_worker_manifest(
+        manifest,
+        grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+    )
+
+    assert resultado.success is False
+    assert "integridad" in resultado.message.lower() or "sha-256" in resultado.message.lower()
+
+
+async def test_worker_xedit_grass_falla_cerrado_en_exit_cero_sin_log(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    manifest = _manifest_xedit(entorno)
+
+    async def _fake_sin_log(
+        args: list[str], *, timeout: int, cwd: pathlib.Path | None = None
+    ) -> tuple[bytes, bytes, int]:
+        del args, timeout, cwd
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker.run_capture", _fake_sin_log)
+
+    resultado = await execute_worker_manifest(
+        manifest,
+        grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+    )
+
+    assert resultado.success is False
+    assert resultado.tool_result.get("log_present") is False
+    assert "log" in resultado.message.lower()
+
+
+async def test_worker_xedit_grass_falla_cerrado_en_exit_cero_con_excepcion_pascal_en_log(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    manifest = _manifest_xedit(entorno)
+
+    async def _fake_error_pascal(
+        args: list[str], *, timeout: int, cwd: pathlib.Path | None = None
+    ) -> tuple[bytes, bytes, int]:
+        del timeout, cwd
+        log_path = pathlib.Path(next(a[3:] for a in args if a.startswith("-R:")))
+        log_path.write_text(
+            "[00:01] Background Loader: finished\n"
+            "[00:02] Exception in unit list_grass_worldspaces line 42: Access violation at address 0000\n",
+            encoding="utf-8",
+        )
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker.run_capture", _fake_error_pascal)
+
+    resultado = await execute_worker_manifest(
+        manifest,
+        grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+    )
+
+    assert resultado.success is False
+    assert "exception" in resultado.message.lower() or "error" in resultado.message.lower()
+
+
+# ---------------------------------------------------------------------------
+# 3. Adaptador BrokeredXEditGrassRunner
+# ---------------------------------------------------------------------------
+
+
+def test_brokered_runner_rechaza_perfil_original_igual_al_clon(tmp_path: pathlib.Path) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    with pytest.raises(ValueError, match="clon"):
+        BrokeredXEditGrassRunner(
+            broker=AsyncMock(),
+            instance_id="mo2-test",
+            data_root=entorno["mo2_root"],
+            mods_dir=entorno["mods_dir"],
+            install_root=entorno["mo2_root"],
+            profile="Default",
+            source_profile="Default",
+            game_data_dir=entorno["physical_data"],
+            xedit_exe=entorno["xedit_exe"],
+        )
+
+
+async def test_brokered_runner_falla_cerrado_con_atestacion_invalida_o_perfil_incorrecto(
+    tmp_path: pathlib.Path,
+) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    broker = AsyncMock()
+    broker.wait_until_ready = AsyncMock(return_value=None)
+
+    def _submit_perfil_equivocado(job: VfsJob, *, challenge: Any, **kwargs: Any) -> VfsJobResult:
+        del kwargs
+        return VfsJobResult(
+            protocol_version=VFS_PROTOCOL_VERSION,
+            job_id=job.job_id,
+            success=True,
+            message="",
+            exit_code=0,
+            stdout="WSGRASS|0000003C|Tamriel|Skyrim.esm\nSUMMARY|grass_worldspaces=1|land_scanned=1|ltex_grass=1\n",
+            stderr="",
+            outputs=(),
+            rollback_state="not_required",
+            attestation={
+                "profile": "Default",  # ¡Perfil incorrecto! Debía ser SkyClaw-GrassCache
+                "profile_fingerprint": challenge.profile_fingerprint,
+                "relative_path": challenge.relative_path.as_posix(),
+                "visible_sha256": challenge.sha256,
+                "grandchild_sha256": challenge.sha256,
+            },
+            tool_result={"log_present": True, "errors": []},
+        )
+
+    broker.submit = AsyncMock(side_effect=_submit_perfil_equivocado)
+    runner = BrokeredXEditGrassRunner(
+        broker=broker,
+        instance_id="mo2-test",
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        install_root=entorno["mo2_root"],
+        profile="SkyClaw-GrassCache",
+        source_profile="Default",
+        game_data_dir=entorno["physical_data"],
+        xedit_exe=entorno["xedit_exe"],
+    )
+
+    assert runner.data_visibility_domain == "virtual_usvfs"
+    with pytest.raises(RuntimeError, match="perfil"):
+        await runner.run_script(SCRIPT_WORLDSPACES, ["Skyrim.esm", "WorldMod.esp"])
+
+
+async def test_brokered_runner_traduce_timeout_a_xedit_timeout(tmp_path: pathlib.Path) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    broker = AsyncMock()
+    broker.wait_until_ready = AsyncMock(return_value=None)
+    broker.submit = AsyncMock(side_effect=VfsJobTimeoutError("timeout del broker"))
+
+    runner = BrokeredXEditGrassRunner(
+        broker=broker,
+        instance_id="mo2-test",
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        install_root=entorno["mo2_root"],
+        profile="SkyClaw-GrassCache",
+        source_profile="Default",
+        game_data_dir=entorno["physical_data"],
+        xedit_exe=entorno["xedit_exe"],
+    )
+
+    with pytest.raises(XEditTimeoutError):
+        await runner.run_script(SCRIPT_WORLDSPACES, ["Skyrim.esm"], timeout=30)
+
+
+# ---------------------------------------------------------------------------
+# 4. GrassCacheService.analyze_prerequisites — ciclo de vida, locks, teardown
+# ---------------------------------------------------------------------------
+
+
+def _lock_fake() -> MagicMock:
+    tx = MagicMock()
+    tx.__aenter__ = AsyncMock(return_value=tx)
+    tx.__aexit__ = AsyncMock(return_value=False)
+    tx.assert_owned = AsyncMock(return_value=None)
+    return tx
+
+
+async def test_analyze_prerequisites_sin_broker_falla_cerrado(tmp_path: pathlib.Path) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    pm = AsyncMock()
+    pm.install_root = entorno["mo2_root"]
+    pm.data_root = entorno["mo2_root"]
+    pm.mods_dir = entorno["mods_dir"]
+    pm.source_profile = "Default"
+    pm.clone_profile = "SkyClaw-GrassCache"
+    pm.teardown.return_value = []
+
+    xedit_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        profile_manager=pm,
+        mo2=AsyncMock(),
+        game_path=entorno["game_dir"],
+        overwrite_grass_dir=entorno["mo2_root"] / "overwrite" / "Grass",
+        xedit_runner_provider=lambda: xedit_runner,
+        vfs_broker=None,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+        lock_factory=lambda **kw: _lock_fake(),
+    )
+
+    resultado = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
+
+    assert resultado["success"] is False
+    assert "broker" in resultado["message"].lower()
+    pm.create_clone_profile.assert_not_awaited()
+
+
+async def test_analyze_prerequisites_clona_ejecuta_en_broker_y_hace_teardown_en_exito_y_cancelacion(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    # Quitamos el clon preexistente para que create_clone_profile sea el dueño real.
+    import shutil
+
+    shutil.rmtree(entorno["profile_clone"])
+    orig_modlist_sha = hashlib.sha256((entorno["profile_orig"] / "modlist.txt").read_bytes()).hexdigest()
+
+    pm = AsyncMock()
+    pm.install_root = entorno["mo2_root"]
+    pm.data_root = entorno["mo2_root"]
+    pm.mods_dir = entorno["mods_dir"]
+    pm.source_profile = "Default"
+    pm.clone_profile = "SkyClaw-GrassCache"
+    pm.teardown = AsyncMock(return_value=[])
+
+    async def _crear_clon() -> pathlib.Path:
+        shutil.copytree(entorno["profile_orig"], entorno["profile_clone"])
+        return entorno["profile_clone"]
+
+    pm.create_clone_profile = AsyncMock(side_effect=_crear_clon)
+    pm.disable_conflicting_mods = AsyncMock()
+
+    mo2 = AsyncMock()
+    mo2.preparar_modlist_brokered = AsyncMock()
+
+    broker = AsyncMock()
+    broker.wait_until_ready = AsyncMock(return_value=None)
+    jobs_recibidos: list[tuple[VfsJob, bool]] = []
+
+    async def _submit_ok(job: VfsJob, *, challenge: Any, refresh_profile: bool = False, **kwargs: Any) -> VfsJobResult:
+        del kwargs
+        jobs_recibidos.append((job, refresh_profile))
+        script = job.payload["script_name"]
+        stdout = (
+            "WSGRASS|01000D62|ModWorld|WorldMod.esp\n"
+            "SUMMARY|grass_worldspaces=1|land_scanned=10|ltex_grass=2|no_grass_worldspaces=0\n"
+            if script == SCRIPT_WORLDSPACES
+            else "SUMMARY|total_gras=5|zero_bounds=0\n"
+        )
+        return VfsJobResult(
+            protocol_version=VFS_PROTOCOL_VERSION,
+            job_id=job.job_id,
+            success=True,
+            message="",
+            exit_code=0,
+            stdout=stdout,
+            stderr="",
+            outputs=(),
+            rollback_state="not_required",
+            attestation={
+                "profile": job.profile,
+                "profile_fingerprint": challenge.profile_fingerprint,
+                "relative_path": challenge.relative_path.as_posix(),
+                "visible_sha256": challenge.sha256,
+                "grandchild_sha256": challenge.sha256,
+            },
+            tool_result={"log_present": True, "errors": [], "missing_plugins": []},
+        )
+
+    broker.submit = AsyncMock(side_effect=_submit_ok)
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado_grass"))
+
+    xedit_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        profile_manager=pm,
+        mo2=mo2,
+        game_path=entorno["game_dir"],
+        overwrite_grass_dir=entorno["mo2_root"] / "overwrite" / "Grass",
+        xedit_runner_provider=lambda: xedit_runner,
+        vfs_broker=broker,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+        lock_factory=lambda **kw: _lock_fake(),
+    )
+
+    resultado = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"], conflicting_mods=["ENB Helper"])
+
+    assert resultado["success"] is True
+    assert resultado["editor_ids"] == ["ModWorld"]
+    assert resultado["ready"] is True
+    assert len(jobs_recibidos) == 2
+    assert all(j.profile == "SkyClaw-GrassCache" and refresh for j, refresh in jobs_recibidos)
+    pm.disable_conflicting_mods.assert_awaited_once_with(["ENB Helper"])
+    mo2.preparar_modlist_brokered.assert_awaited_once_with("SkyClaw-GrassCache")
+    pm.teardown.assert_awaited_once()
+    # Perfil original intacto byte a byte.
+    assert hashlib.sha256((entorno["profile_orig"] / "modlist.txt").read_bytes()).hexdigest() == orig_modlist_sha
+
+    # Ahora probar cancelación (CancelledError) en mitad del broker → teardown debe correr igual.
+    pm.teardown.reset_mock()
+    shutil.rmtree(entorno["profile_clone"], ignore_errors=True)
+    broker.submit = AsyncMock(side_effect=asyncio.CancelledError())
+
+    with pytest.raises(asyncio.CancelledError):
+        await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
+
+    pm.teardown.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# 5. Paridad de superficies hermanas y anclas AST / mypy
+# ---------------------------------------------------------------------------
+
+
+async def test_superficie_hermana_agente_rechaza_xedit_standalone_para_scripts_grass(tmp_path: pathlib.Path) -> None:
+    entorno = _crear_entorno_mo2(tmp_path)
+    standalone_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+
+    for script in (SCRIPT_WORLDSPACES, SCRIPT_ZERO_BOUNDS):
+        respuesta = json.loads(await run_xedit_script(standalone_runner, script, ["Skyrim.esm"]))
+        assert respuesta["success"] is False
+        assert "broker" in respuesta["message"].lower() or "usvfs" in respuesta["message"].lower()
+
+
+def test_ancla_mypy_estricto_cubre_brokered_xedit_grass() -> None:
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    modulos_estrictos: set[str] = set()
+    for override in pyproject["tool"]["mypy"]["overrides"]:
+        if override.get("ignore_errors") is False:
+            modulos_estrictos.update(override.get("module", []))
+    assert "sky_claw.local.mo2.brokered_xedit_grass" in modulos_estrictos
+
+
+def test_ancla_ast_analyze_prerequisites_usa_brokered_xedit_grass() -> None:
+    ruta = REPO_ROOT / "sky_claw" / "local" / "tools" / "grass_cache_service.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    clase = next(n for n in arbol.body if isinstance(n, ast.ClassDef) and n.name == "GrassCacheService")
+    metodo = next(n for n in clase.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "analyze_prerequisites")
+    llamadas = {
+        n.func.id if isinstance(n.func, ast.Name) else n.func.attr
+        for n in ast.walk(metodo)
+        if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))
+    }
+    assert "BrokeredXEditGrassRunner" in llamadas
+    assert "create_clone_profile" in llamadas
+    assert "_teardown_best_effort" in llamadas
