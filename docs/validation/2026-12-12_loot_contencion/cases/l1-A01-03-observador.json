@@ -1,0 +1,12 @@
+{
+ "desde": 1797088795.301,
+ "observador_pid": 12028,
+ "matar": null,
+ "al_ver": "loot.exe",
+ "muestras": [],
+ "invalidas": [],
+ "vistos": {},
+ "corte": null,
+ "raiz": null,
+ "error": "no apareció el worker raíz con --job-object"
+}
