@@ -23,7 +23,8 @@ decisión están en [PREREGISTRO.md](PREREGISTRO.md), sellado el 2026-12-12. Res
 2. **Sellar.** Completar los SHA-256 de los scripts en §2 y escribir `PREREGISTRO.md.sha256`. Desde acá no se
    cambia nada.
 3. **Lab.** Correr `driver\preparar_lab.ps1` y copiar el exe al lab. Verificar que no quedó
-   `mo2\plugins\skyclaw_bridge` (D-01) y habilitar el orden de carga del HOME nuevo con
+   `mo2\plugins\skyclaw_bridge` (D-01) y habilitar el orden de carga del HOME nuevo, **con el entorno del lab cargado en la misma terminal**
+   (`. .\driver\entorno_lab.ps1`; si no, el cutover cae en el perfil real del operador), con
    `SkyClawApp.exe --mode load-order-cutover --cutover-action provision --cutover-evidence "…"` (D-03). Si la superficie del agente pide la clave del
    LLM, el operador la pega a mano en `home\.sky_claw\config.toml` del lab.
 4. **Trazador.** Crear antes `trace\`, `cases\` y `logs\` en el paquete (el trazador no crea la carpeta: D-02 del

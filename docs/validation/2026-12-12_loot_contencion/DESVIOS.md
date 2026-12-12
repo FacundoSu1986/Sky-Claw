@@ -34,3 +34,8 @@
 - D-10 (señalado por el auditor): §2 dice que los SHA-256 son del checkout LF; los de `traza_procesos.ps1` e
   `Iniciar_Trazador.bat` corresponden al archivo con CRLF (como lo deja git en Windows). Los blobs de git coinciden
   en los cinco scripts. El preregistro no se reescribe.
+- D-11 (señalado en la revisión del PR): en `cierre-A01` LOOT no llegó a lanzarse, así que su observador siguió
+  esperando un worker raíz y terminó enganchando el de la corrida **siguiente**: `cierre-A01-observador.json` tiene el
+  mismo worker raíz (pid 12728) y el mismo `job_id` (`e4f831de…`) que `cierre-A02-observador.json`. Por eso
+  `veredictos.json` asigna a `cierre-A01` el árbol de A02. Se conserva la captura cruda; `cierre-A01` queda
+  INCONCLUSO (D-08) y **no** aporta evidencia propia. La de A02 sale de su propio observador.

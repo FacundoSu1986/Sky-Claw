@@ -68,6 +68,8 @@ dentro del rango nominal (1,2–4,7 s); la respalda que el Job entero quedó vac
 - **D-07** después de L4 hay que liberar también la reserva de load-order (`reservation-release`) antes del cierre;
   el README no lo decía. `plugins.txt` y `loadorder.txt` quedaron idénticos byte a byte al origen.
 
+- **D-11** el observador de `cierre-A01` capturó el árbol de `cierre-A02` (mismo `job_id`): `cierre-A01` no aporta
+  evidencia propia.
 - **D-08–D-10** (del auditor): los FAIL de A01 y `cierre-A01` son INCONCLUSO según §5 (vi); la serie A01 no respetó
   la regla de parada de §4; los SHA-256 de `.ps1`/`.bat` son del archivo CRLF. Ninguno cambia la medición.
 
