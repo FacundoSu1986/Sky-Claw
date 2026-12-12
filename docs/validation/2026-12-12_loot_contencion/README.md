@@ -2,7 +2,7 @@
 
 Este paquete mide si `LOOT.exe` corre dentro del Job Object del worker y muere con él. Es lo único que R0–R8 no
 midió para cerrar el 🟡 «LOOT brokered sin barrera» de la fila F8 USVFS. Qué se mide, los criterios y las reglas de
-decisión están en [PREREGISTRO.md](PREREGISTRO.md), que todavía es un **borrador sin sellar**.
+decisión están en [PREREGISTRO.md](PREREGISTRO.md), sellado el 2026-12-12.
 
 ## Qué hay
 
