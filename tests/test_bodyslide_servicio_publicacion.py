@@ -830,7 +830,7 @@ async def test_cancelar_durante_la_copia_espera_al_hilo_antes_de_descartar_el_st
 
     empezo = threading.Event()
 
-    def _copia_lenta(destino: Any, grupo: str, corrida: pathlib.Path, preset: str | None) -> Any:
+    def _copia_lenta(destino: Any, grupo: str, corrida: pathlib.Path, preset: str | None, _ganadores: Any) -> Any:
         empezo.set()
         time.sleep(0.3)
         (corrida / "proyecto").mkdir(parents=True, exist_ok=True)
@@ -1947,3 +1947,84 @@ def test_la_resolucion_del_preset_vive_solo_en_el_servicio() -> None:
                 if nombre == "resolver_preset":
                     llamadores.add(archivo.relative_to(raiz).as_posix())
     assert llamadores == {"sky_claw/local/tools/bodyslide_service.py"}
+
+
+# ── 4c-1c (2/2): ganadores guardados por clave ───────────────────────────────────
+
+_CLAVE_DE_MALLA = "meshes\\actors\\character\\body"
+
+
+async def _ejecutar_con_ganadores(
+    runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, ganadores: Callable[[], Any]
+) -> ResultadoDelServicio:
+    servicio = BodySlidePipelineService(
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino(),
+        presets=_elegidos(CBBE=preset_base("CBBE")),
+        ganadores=ganadores,
+    )
+    return await servicio.ejecutar(group="CBBE", preset=None, build_morphs=True)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_conflicto_con_ganador_guardado_lanza_con_el_plan_y_el_manifiesto_declarado(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    # Arrange: dos outfits escriben la misma clave y el operador eligió CBBE-1.
+    instancia.declarar_grupo("CBBE", [MALLA, MALLA])
+    runner = _runner(tmp_path)
+    # Act
+    await _ejecutar_con_ganadores(
+        runner, lock_manager, snapshot_manager, instancia, lambda: {"CBBE": {_CLAVE_DE_MALLA: "CBBE-1"}}
+    )
+    # Assert: se lanzó con el plan y el manifiesto lleva el mismo ganador (D-N6).
+    runner.run_batch.assert_awaited_once()
+    kwargs = runner.run_batch.await_args.kwargs
+    assert dict(kwargs["seleccion"].ganadores) == {_CLAVE_DE_MALLA: "CBBE-1"}
+    assert kwargs["manifest"].ganadores == ((_CLAVE_DE_MALLA, "CBBE-1"),)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_un_ganador_que_ya_no_escribe_la_clave_falla_sin_lanzar(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    instancia.declarar_grupo("CBBE", [MALLA, MALLA])
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path)
+    resultado = await _ejecutar_con_ganadores(
+        runner, lock_manager, snapshot_manager, instancia, lambda: {"CBBE": {_CLAVE_DE_MALLA: "Borrado"}}
+    )
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "GANADOR_INVALIDO" in resultado.message
+    runner.run_batch.assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
+    assert instancia.corridas_en_staging() == []
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_ganadores_ilegibles_fallan_cerrado_sin_lanzar(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    instancia.declarar_grupo("CBBE", [MALLA, MALLA])
+    runner = _runner(tmp_path)
+
+    def _roto() -> Any:
+        raise ValueError("bodyslide_ganadores corrupto")
+
+    resultado = await _ejecutar_con_ganadores(runner, lock_manager, snapshot_manager, instancia, _roto)
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "ganadores" in resultado.message
+    runner.run_batch.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_sin_conflictos_el_plan_no_siembra_seleccion(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    runner = _runner(tmp_path)
+    await _ejecutar_con_ganadores(runner, lock_manager, snapshot_manager, instancia, lambda: {})
+    kwargs = runner.run_batch.await_args.kwargs
+    assert kwargs["seleccion"].output_choices == ()
+    assert kwargs["manifest"].ganadores == ()

@@ -75,6 +75,7 @@ async def _servicio(cableado: CableadoDeBodySlide, *, lock_manager: Any, snapsho
         snapshot_manager=snapshot_manager,
         publicacion=publicacion,
         presets=cableado.presets,
+        ganadores=cableado.ganadores,
     )
 
 

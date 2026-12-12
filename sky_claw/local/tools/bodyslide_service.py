@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
     from sky_claw.local.tools.bodyslide_salida import ManifiestoDePropiedad
+    from sky_claw.local.tools.bodyslide_seleccion import PlanDeSeleccion
     from sky_claw.local.tools.bodyslide_sugerencia import EleccionDePreset, ModDeCuerpo
 
 logger = logging.getLogger("SkyClaw.BodySlideService")
@@ -217,6 +218,7 @@ class RunnerDeBodySlide(Protocol):
         staging: Any = ...,
         manifest: Any = ...,
         project_path: pathlib.Path | None = ...,
+        seleccion: Any = ...,
     ) -> Any: ...
 
 
@@ -526,8 +528,12 @@ def _leer_mods_de_cuerpo(destino: DestinoDePublicacion) -> frozenset[ModDeCuerpo
 
 
 def _preparar_catalogo(
-    destino: DestinoDePublicacion, grupo: str, corrida: pathlib.Path, preset: str | None
-) -> tuple[ManifiestoArtefactos, CopiaFija, bool] | ResultadoDelServicio:
+    destino: DestinoDePublicacion,
+    grupo: str,
+    corrida: pathlib.Path,
+    preset: str | None,
+    ganadores_del_grupo: Mapping[str, str] | None = None,
+) -> tuple[ManifiestoArtefactos, CopiaFija, bool, PlanDeSeleccion] | ResultadoDelServicio:
     """Copia fija del catálogo y lo que ``-g grupo`` tiene que escribir según ESA copia (PR 3b-2a).
 
     BodySlide leerá la copia como ``ProjectPath`` (D-D): el catálogo, las rutas del manifiesto y la
@@ -540,12 +546,22 @@ def _preparar_catalogo(
     ``preset_verified=True`` (D-G, censo en ``tests/test_bodyslide_certificacion_censo.py``). El
     manifiesto queda certificado con la procedencia de la copia, y el tercer elemento dice si hay
     un preset verificado para pasar con ``-p``.
+
+    4c-1c (D-N4/D-N6): los choques del grupo se resuelven con ``ganadores_del_grupo`` (lo que el
+    operador guardó, ``{clave.lower(): outfit}``). Sin ganador ⇒ ``CONFLICT_IN_GROUP``; con un
+    ganador que ya no escribe esa clave ⇒ ``PRECONDITION_FAILED``. Las mallas del manifiesto son
+    las del plan (solo outfits que no perdieron) y el manifiesto declara los mismos ganadores.
     """
     from sky_claw.local.mo2.ganadores import GanadoresError
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
     from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
     from sky_claw.local.tools.bodyslide_copia import CopiaError, tomar_copia_fija
     from sky_claw.local.tools.bodyslide_headless import HeadlessContractError, ManifiestoArtefactos
+    from sky_claw.local.tools.bodyslide_seleccion import (
+        MOTIVO_GANADOR_INVALIDO,
+        RechazoDeSeleccion,
+        resolver_plan_de_seleccion,
+    )
 
     try:
         copia = tomar_copia_fija(_indexar_catalogo(destino), corrida / _NOMBRE_DE_LA_COPIA, grupo)
@@ -576,7 +592,17 @@ def _preparar_catalogo(
                 "(tiene que existir una sola vez en SliderPresets y declarar el grupo)."
             ),
         )
-    if salidas.conflictos:
+    plan = resolver_plan_de_seleccion(salidas, ganadores_del_grupo or {})
+    if isinstance(plan, RechazoDeSeleccion):
+        if plan.motivo == MOTIVO_GANADOR_INVALIDO:
+            claves = ", ".join(f"'{clave}'" for clave, _ in plan.pendientes[:10])
+            return _fallo(
+                EstadoBodySlide.PRECONDITION_FAILED,
+                sanitize_for_prompt(
+                    f"BodySlide no se lanzó ({MOTIVO_GANADOR_INVALIDO}): el ganador guardado del grupo "
+                    f"'{grupo}' ya no escribe {claves}; hay que volver a elegirlo."
+                ),
+            )
         detalle = "; ".join(f"'{c.salida}' la escriben {', '.join(c.outfits)}" for c in salidas.conflictos[:10])
         return _fallo(
             EstadoBodySlide.CONFLICT_IN_GROUP,
@@ -584,17 +610,18 @@ def _preparar_catalogo(
         )
     try:
         esperado = ManifiestoArtefactos(
-            nif_requeridos=len(salidas.nif),
-            nif_rutas=frozenset(salidas.nif),
+            nif_requeridos=len(plan.nif),
+            nif_rutas=frozenset(plan.nif),
             verificado=True,
             procedencia=copia.catalogo.procedencia,
+            ganadores=tuple(sorted(plan.ganadores.items())),
         )
     except HeadlessContractError as exc:
         return _fallo(
             EstadoBodySlide.PRECONDITION_FAILED,
             sanitize_for_prompt(f"BodySlide no se lanzó: el catálogo declara una salida inválida: {exc}"),
         )
-    return esperado, copia, preset_verified
+    return esperado, copia, preset_verified, plan
 
 
 # El mensaje viaja dos veces (``message`` y ``error``) y el router corta todo tool result en 4000
@@ -715,6 +742,8 @@ class BodySlidePipelineService:
         presets: lector BLOQUEANTE de los presets que eligió el operador, ``{grupo: preset}`` (PR 4a,
             D-H/D-I). Se llama en cada corrida, en un hilo, para ver lo que otra superficie haya
             guardado. Solo se usa con la barrera alta; sin lector, falla cerrada.
+        ganadores: lector BLOQUEANTE de los ganadores guardados, ``{grupo: {clave: outfit}}``
+            (4c-1c, D-N4). Sin lector no hay ganadores: un choque sigue siendo ``CONFLICT_IN_GROUP``.
     """
 
     def __init__(
@@ -725,12 +754,14 @@ class BodySlidePipelineService:
         snapshot_manager: Any | None,
         publicacion: DestinoDePublicacion | None = None,
         presets: Callable[[], Mapping[str, str]] | None = None,
+        ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None,
     ) -> None:
         self._runner = runner
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._publicacion = publicacion
         self._presets = presets
+        self._ganadores = ganadores
 
     async def ejecutar(self, *, group: str, preset: str | None, build_morphs: bool) -> ResultadoDelServicio:
         """Corre BodySlide para ``group`` bajo el lock ``bodyslide-meshes``.
@@ -1077,10 +1108,23 @@ class BodySlidePipelineService:
             # cuando la copia terminó; si no, la recrearía después (review Codex #1092).
             from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 
-            preparado = await mutar_hasta_terminal(_preparar_catalogo, destino, group, staging.corrida, preset)
+            ganadores_del_grupo: Mapping[str, str] = {}
+            if self._ganadores is not None:
+                try:
+                    ganadores_del_grupo = (await asyncio.to_thread(self._ganadores)).get(group, {})
+                except (OSError, ValueError) as exc:
+                    return _fallo(
+                        EstadoBodySlide.PRECONDITION_FAILED,
+                        sanitize_for_prompt(
+                            f"BodySlide no se lanzó: no se pudieron leer los ganadores guardados: {exc}"
+                        ),
+                    )
+            preparado = await mutar_hasta_terminal(
+                _preparar_catalogo, destino, group, staging.corrida, preset, ganadores_del_grupo
+            )
             if isinstance(preparado, ResultadoDelServicio):
                 return preparado
-            esperado, copia, preset_verified = preparado
+            esperado, copia, preset_verified, plan = preparado
             # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
             # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
             conservar_staging = True
@@ -1095,6 +1139,7 @@ class BodySlidePipelineService:
                         staging=staging,
                         manifest=esperado,
                         project_path=copia.raiz,
+                        seleccion=plan,
                     )
                     terminalidad_desconocida = (
                         getattr(result, "estado", None) == EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN

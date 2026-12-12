@@ -614,6 +614,11 @@ def _leer_original(destino: pathlib.Path) -> bytes | None:
     return blob
 
 
+def leer_config_original(destino: pathlib.Path) -> bytes | None:
+    """Lee una config de BodySlide con las mismas reglas que el snapshot (sin enlaces, con tope)."""
+    return _leer_original(destino)
+
+
 def _retirar_temporales_huerfanos(exe_dir: pathlib.Path) -> None:
     """Retira sólo temporales con el patrón propio que sean archivos regulares (C1 paso 2)."""
     try:
