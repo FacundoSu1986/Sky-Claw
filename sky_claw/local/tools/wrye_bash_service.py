@@ -388,14 +388,26 @@ def _verificar_con_almacen(
         and generacion_para_consumir is not None
         and almacen is not None
         and clave is not None
+        and veredicto.estado_plugins.value == "HABILITADO"
+        and veredicto.huella.sha256 is not None
+        and registro_gobernante is not None
+        and registro_gobernante.huella_contexto is not None
     ):
         try:
-            almacen.olvidar_si_coincide(
+            from sky_claw.local.tools.stage_readiness import capturar_perfil, huella_de_captura
+
+            captura = capturar_perfil(plugins_txt.parent)
+            if huella_de_captura(captura, outputs_plugins=()) != registro_gobernante.huella_contexto:
+                raise ValueError("el contexto del perfil cambió antes de emitir el recibo")
+            almacen.consumir_y_emitir_recibo(
                 clave,
                 testigo=testigo,
                 generacion=generacion_para_consumir,
+                huella_contexto=registro_gobernante.huella_contexto,
+                sha256_salida=veredicto.huella.sha256,
+                captura=captura,
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             logger.warning(
                 "[FASE-6-asistida] El parche es válido y fresco, pero no se pudo limpiar el testigo durable (%s).",
                 exc,

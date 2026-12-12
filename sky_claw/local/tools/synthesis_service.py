@@ -49,7 +49,7 @@ from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.security.links import link_kind_or_raise_with_retry
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
-from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME, synthesis_output_target
+from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME, SYNTHESIS_MOD_NAME, synthesis_output_target
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
@@ -878,6 +878,58 @@ class SynthesisPipelineService:
                 logger.critical("No se pudo retirar la salida parcial de Synthesis %s: %s", output, exc)
         return completed
 
+    def _readiness_etapa6(self, outputs_plugins: tuple[str, ...], grupos: tuple[str, ...], perfil_esperado: str) -> str:
+        """Consulta la evidencia durable del perfil real, incluso en el sandbox."""
+        from sky_claw.local.loot.outcome import parse_load_order_bytes
+        from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
+        from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil, evaluar_etapa6
+        from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
+
+        try:
+            nombre = assert_safe_component(self._path_resolver.get_active_profile(), field="active MO2 profile")
+            if nombre != perfil_esperado:
+                return StageReadinessState.STALE.value
+            mo2 = self._path_resolver.get_mo2_instance_data_root()
+            game = self._path_resolver.get_skyrim_path()
+            mods = self._path_resolver.get_mo2_mods_path_best_effort()
+            if not isinstance(mo2, pathlib.Path) or not isinstance(game, pathlib.Path):
+                return StageReadinessState.MISSING.value
+            perfil = mo2 / "profiles" / nombre
+            almacen = almacen_por_defecto()
+            clave = clave_de_testigo(plugins_txt=perfil / "plugins.txt", destino_data=game / "Data" / BASHED_PATCH_NAME)
+            recibo = almacen.leer_recibo(clave)
+            if recibo is None or recibo.captura is None:
+                return StageReadinessState.MISSING.value
+            # Los grupos vienen de los settings inspeccionados; no se busca ningún JSON desde cwd.
+            # Se enumeran nombres concretos tanto del perfil actual como de la captura del recibo,
+            # para que la retirada de un split anterior no se interprete como cambio de entrada.
+            outputs = set(outputs_plugins)
+            for captura in (recibo.captura, capturar_perfil(perfil)):
+                for archivo in ("plugins.txt", "loadorder.txt"):
+                    contenido = captura[archivo]
+                    if contenido is None:
+                        continue
+                    for entrada, _ in parse_load_order_bytes(contenido.removeprefix(b"\xef\xbb\xbf")):
+                        candidato = entrada.strip().decode("utf-8")
+                        if any(es_output_de_grupo(candidato, grupo) for grupo in grupos):
+                            outputs.add(candidato)
+            return evaluar_etapa6(
+                perfil=perfil,
+                game=game,
+                mo2=mo2,
+                mods_dir=mods if isinstance(mods, pathlib.Path) else None,
+                outputs_plugins=tuple(outputs),
+                outputs_mods=(
+                    (SYNTHESIS_MANAGED_MOD_NAME,)
+                    if self._salida_administrada
+                    else ((SYNTHESIS_MOD_NAME,) if not (mo2 / "overwrite").exists() else ())
+                ),
+                almacen=almacen,
+                recibo=recibo,
+            ).value
+        except (OSError, ValueError, TypeError, RuntimeError, PathViolationError):
+            return StageReadinessState.STALE.value
+
     # ------------------------------------------------------------------
     # Pipeline execution
     # ------------------------------------------------------------------
@@ -1114,6 +1166,17 @@ class SynthesisPipelineService:
                     raise SynthesisExecutionError(
                         "Managed Synthesis outputs changed while waiting for the transaction lock; refusing to mutate"
                     )
+
+                # La evidencia del perfil se observa sólo después de adquirir el lock.
+                outputs_etapa7 = tuple(dict.fromkeys(path.name for path in (*output_base_paths, *output_files_before)))
+                estado_etapa6 = await asyncio.to_thread(
+                    self._readiness_etapa6,
+                    outputs_etapa7,
+                    tuple(settings_profile.group_names),
+                    runner._config.mo2_profile or runner._config.profile,
+                )
+                if estado_etapa6 != "COMMITTED_FRESH":
+                    raise SynthesisExecutionError(f"Stage 6 readiness: {estado_etapa6}")
 
                 # Begin journal transaction AFTER lock+snapshot acquired
                 tx_id = await self._journal.begin_transaction(

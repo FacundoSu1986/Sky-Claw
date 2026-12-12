@@ -597,56 +597,13 @@ def _bytes_o_ausente(ruta: pathlib.Path) -> bytes | None:
 
 
 def huella_de_contexto(plugins_txt: pathlib.Path) -> str | None:
-    """SHA-256 del contexto de entrada del perfil de la etapa 6, o ``None`` si no es observable.
+    """Huella compartida de entradas de etapa 6; sin perfil legible no hay evidencia."""
+    from sky_claw.local.tools.stage_readiness import huella_perfil
 
-    **Qué es.** El load order en el que se tomó (o se va a comparar) un testigo: los
-    ``plugins.txt`` (orden y activación de cada plugin) y ``modlist.txt`` (prioridad de los
-    mods) del perfil. Si cambia entre la fase 1 y la fase 2 —LOOT reordenó, el operador
-    agregó un mod—, un parche construido *antes* del cambio deja de ser evidencia de la
-    corrida actual. La vigencia es función de este contexto, nunca del reloj: el operador
-    puede tardar horas en Wrye Bash sin que eso invalide nada.
-
-    **Por qué excluye la entrada del Bashed Patch.** Al construirlo y tildarlo (paso 5 de
-    :data:`PASOS_ASISTIDOS`) ``plugins.txt`` incorpora la entrada del propio artefacto (``*`` + ``BASHED_PATCH_NAME``). Con esa
-    línea en el digest, el build legítimo invalidaría su propio testigo y la frescura
-    quedaría indemostrable justo en el caso feliz. Se compara sin distinguir mayúsculas
-    (misma regla que :func:`estado_en_plugins_txt`).
-
-    **Tres estados, no dos.** Un archivo ausente es una observación (``plugins.txt`` aún no
-    escrito, perfil sin ``modlist.txt``) y entra al digest con su propio marcador, distinto
-    de uno vacío. Un archivo que existe y no se puede leer devuelve ``None``: "no sé" nunca
-    colapsa en "el contexto no cambió".
-
-    Límite conocido: crear un mod desde ``overwrite`` agrega una línea a ``modlist.txt`` y
-    cambia la huella. La dirección del error es la segura (frescura no probada, se vuelve a
-    preparar), nunca un falso verde.
-    """
     try:
-        plugins = _bytes_o_ausente(plugins_txt)
-        modlist = _bytes_o_ausente(plugins_txt.parent / NOMBRE_MODLIST)
+        return huella_perfil(plugins_txt.parent, outputs_plugins=())
     except OSError:
         return None
-
-    digest = hashlib.sha256()
-    digest.update(b"skyclaw/etapa6/contexto/v1\n")
-    if plugins is None:
-        digest.update(b"plugins:ausente\n")
-    else:
-        digest.update(b"plugins:presente\n")
-        objetivo = BASHED_PATCH_NAME.casefold()
-        for entrada, activo in parse_load_order_bytes(plugins):
-            nombre = entrada.strip()
-            if nombre.decode("utf-8", errors="replace").casefold() == objetivo:
-                continue
-            digest.update(b"+" if activo else b"-")
-            digest.update(nombre)
-            digest.update(b"\n")
-    if modlist is None:
-        digest.update(b"modlist:ausente\n")
-    else:
-        digest.update(b"modlist:presente\n")
-        digest.update(modlist)
-    return digest.hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

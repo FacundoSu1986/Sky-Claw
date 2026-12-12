@@ -93,7 +93,28 @@ def mock_path_resolver(tmp_path: pathlib.Path) -> MagicMock:
     profile_dir = mo2_path / "profiles" / "Default"
     profile_dir.mkdir(parents=True)
     (profile_dir / "loadorder.txt").write_text("Skyrim.esm\n", encoding="utf-8")
-    (profile_dir / "plugins.txt").write_text("*Skyrim.esm\n", encoding="utf-8")
+    (profile_dir / "plugins.txt").write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n", encoding="utf-8")
+    (profile_dir / "modlist.txt").write_text("", encoding="utf-8")
+    patch_path = data_dir / "Bashed Patch, 0.esp"
+    patch_path.write_bytes(b"TES4" + bytes(64))
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
+    from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
+    from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
+
+    almacen = almacen_por_defecto()
+    clave = clave_de_testigo(plugins_txt=profile_dir / "plugins.txt", destino_data=patch_path)
+    almacen.guardar(
+        clave,
+        TestigoPrevio(existia=False, sha256=None),
+        huella_contexto=huella_de_contexto(profile_dir / "plugins.txt"),
+    )
+    _verificar_con_almacen(
+        artefacto=patch_path,
+        plugins_txt=profile_dir / "plugins.txt",
+        destino_data=patch_path,
+        testigo_previo=None,
+        almacen=almacen,
+    )
     synthesis_exe = tmp_path / "Synthesis.exe"
     synthesis_exe.touch()
     patchers = [
@@ -988,7 +1009,7 @@ async def test_run_sandboxeado_no_toca_el_overwrite_real(
     mo2 = tmp_path / "MO2"
     profile = mo2 / "profiles" / "Default"
     profile.mkdir(parents=True, exist_ok=True)
-    (profile / "plugins.txt").write_bytes(b"\xef\xbb\xbf*Skyrim.esm\r\n")
+    (profile / "plugins.txt").write_bytes(b"\xef\xbb\xbf*Skyrim.esm\r\n*Bashed Patch, 0.esp\r\n")
 
     sandbox = ProfileSandbox(mo2_root=mo2, sandbox_root=tmp_path / "sandbox")
     clone = await sandbox.clone()
@@ -1050,7 +1071,7 @@ async def test_fallo_sandboxeado_preserva_la_evidencia(
     mo2 = tmp_path / "MO2"
     profile = mo2 / "profiles" / "Default"
     profile.mkdir(parents=True, exist_ok=True)
-    (profile / "plugins.txt").write_bytes(b"\xef\xbb\xbf*Skyrim.esm\r\n")
+    (profile / "plugins.txt").write_bytes(b"\xef\xbb\xbf*Skyrim.esm\r\n*Bashed Patch, 0.esp\r\n")
     # Un Synthesis.esp previo en el overwrite real → se clona al sandbox y el
     # servicio lo snapshotearia (create_snapshot=True default) si no fuera
     # por el bypass sandboxeado.
@@ -1740,3 +1761,288 @@ async def test_service_standalone_rechaza_patcher_omitido_con_exit_0_y_esp_valid
     mock_journal.commit_transaction.assert_not_awaited()
     mock_journal.mark_transaction_rolled_back.assert_awaited_once_with(1)
     assert esp.read_bytes() == original
+
+
+async def test_guard_etapa6_sin_recibo_no_inicia_transaccion(
+    synthesis_service: SynthesisPipelineService,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    """La ausencia de recibo no puede abrir la TX ni lanzar el ejecutor."""
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
+
+    almacen_por_defecto().ruta.unlink()
+    output = tmp_path / "MO2" / "overwrite" / "Synthesis.esp"
+    output.touch()
+    resultado = _make_success_result(output)
+    with (
+        patch.object(SynthesisRunner, "run_pipeline", new_callable=AsyncMock, return_value=resultado) as ejecutar,
+        patch.object(SynthesisRunner, "validate_synthesis_esp", new_callable=AsyncMock, return_value=True),
+        patch.dict(
+            "os.environ",
+            {
+                "SKYRIM_PATH": str(tmp_path / "Skyrim"),
+                "MO2_PATH": str(tmp_path / "MO2"),
+                "SYNTHESIS_EXE": str(tmp_path / "Synthesis.exe"),
+            },
+        ),
+    ):
+        salida = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a", "patcher_b"])
+    assert not salida["success"]
+    mock_journal.begin_transaction.assert_not_awaited()
+    ejecutar.assert_not_awaited()
+
+
+async def test_guard_etapa6_con_recibo_y_parche_ganador_permite_transaccion(
+    synthesis_service: SynthesisPipelineService,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    """El camino verde usa evidencia durable real, no un bypass de prueba."""
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
+    from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
+    from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
+
+    perfil = tmp_path / "MO2" / "profiles" / "Default"
+    plugins = perfil / "plugins.txt"
+    plugins.write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n", encoding="utf-8")
+    (perfil / "modlist.txt").write_text("", encoding="utf-8")
+    parche = tmp_path / "MO2" / "overwrite" / "Bashed Patch, 0.esp"
+    parche.write_bytes(b"TES4" + bytes(64))
+    destino = tmp_path / "Skyrim" / "Data" / parche.name
+    destino.write_bytes(parche.read_bytes())
+    almacen = almacen_por_defecto()
+    clave = clave_de_testigo(plugins_txt=plugins, destino_data=destino)
+    almacen.guardar(clave, TestigoPrevio(existia=False, sha256=None), huella_contexto=huella_de_contexto(plugins))
+    _verificar_con_almacen(
+        artefacto=parche, plugins_txt=plugins, destino_data=destino, testigo_previo=None, almacen=almacen
+    )
+    output = tmp_path / "MO2" / "overwrite" / "Synthesis.esp"
+    output.touch()
+    with (
+        patch.object(
+            SynthesisRunner, "run_pipeline", new_callable=AsyncMock, return_value=_make_success_result(output)
+        ) as ejecutar,
+        patch.object(SynthesisRunner, "validate_synthesis_esp", new_callable=AsyncMock, return_value=True),
+        patch.dict(
+            "os.environ",
+            {
+                "SKYRIM_PATH": str(tmp_path / "Skyrim"),
+                "MO2_PATH": str(tmp_path / "MO2"),
+                "SYNTHESIS_EXE": str(tmp_path / "Synthesis.exe"),
+            },
+        ),
+    ):
+        salida = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a", "patcher_b"])
+    assert salida["success"]
+    mock_journal.begin_transaction.assert_awaited_once()
+    ejecutar.assert_awaited_once()
+
+
+def test_guard_filtra_splits_historicos_a_partir_del_grupo_explicito(
+    synthesis_service: SynthesisPipelineService, tmp_path: pathlib.Path
+) -> None:
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
+    from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
+    from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
+
+    perfil = tmp_path / "MO2" / "profiles" / "Default"
+    plugins = perfil / "plugins.txt"
+    plugins.write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n*Synthesis_2.esp\n", encoding="utf-8")
+    parche = tmp_path / "Skyrim" / "Data" / "Bashed Patch, 0.esp"
+    almacen = almacen_por_defecto()
+    clave = clave_de_testigo(plugins_txt=plugins, destino_data=parche)
+    almacen.guardar(clave, TestigoPrevio(existia=False, sha256=None), huella_contexto=huella_de_contexto(plugins))
+    _verificar_con_almacen(
+        artefacto=parche, plugins_txt=plugins, destino_data=parche, testigo_previo=None, almacen=almacen
+    )
+    plugins.write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n*Synthesis.esp\n", encoding="utf-8")
+    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"
+
+
+async def test_mutacion_de_modlist_al_esperar_lock_bloquea_antes_de_tx(
+    synthesis_service: SynthesisPipelineService, mock_journal: AsyncMock, tmp_path: pathlib.Path
+) -> None:
+    """La evaluación ocurre bajo el lock, no antes de esperar por él."""
+    modlist = tmp_path / "MO2" / "profiles" / "Default" / "modlist.txt"
+
+    class LockQueMuta:
+        snapshots: list[object] = []
+        rollback_completed = False
+
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self):
+            modlist.write_text("+Otro mod\n", encoding="utf-8")
+            return self
+
+        async def __aexit__(self, *args: object) -> bool:
+            return False
+
+    ejecutar = AsyncMock(return_value=_make_failure_result())
+    with (
+        patch("sky_claw.local.tools.synthesis_service.SnapshotTransactionLock", LockQueMuta),
+        patch.object(SynthesisRunner, "run_pipeline", ejecutar),
+    ):
+        salida = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
+    assert not salida["success"]
+    assert "STALE" in salida["message"]
+    mock_journal.begin_transaction.assert_not_awaited()
+    ejecutar.assert_not_awaited()
+
+
+async def test_sandbox_consulta_recibo_canonico_no_staging(
+    synthesis_service: SynthesisPipelineService, mock_journal: AsyncMock, tmp_path: pathlib.Path
+) -> None:
+    """El journal diferido no es fuente de evidencia previa a la corrida."""
+    from sky_claw.app.db.journal import StagingJournal
+
+    copia = tmp_path / "sandbox" / "overwrite"
+    copia.mkdir(parents=True)
+    salida = copia / "Synthesis.esp"
+    salida.touch()
+    staging = StagingJournal(mock_journal)
+    synthesis_service._journal = staging
+    synthesis_service._output_path = copia
+    with (
+        patch.object(StagingJournal, "get_last_operation", side_effect=AssertionError("no consultar staging")),
+        patch.object(
+            SynthesisRunner, "run_pipeline", new_callable=AsyncMock, return_value=_make_success_result(salida)
+        ),
+        patch.object(SynthesisRunner, "validate_synthesis_esp", new_callable=AsyncMock, return_value=True),
+    ):
+        resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
+    assert resultado["success"]
+    mock_journal.begin_transaction.assert_awaited_once()
+
+
+async def test_guard_observa_mutacion_durante_contencion_real_del_lock(
+    synthesis_service: SynthesisPipelineService,
+    lock_manager: DistributedLockManager,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Una contención SQLite real fuerza la mutación antes de adquirir el lock."""
+    import sky_claw.app.db.locks as locks_module
+
+    lock_manager._max_retries = 10
+    lock_manager._backoff_base = 0.3
+    rival = await lock_manager.acquire_lock(SynthesisPipelineService.RESOURCE_ID, "rival")
+    esperando = asyncio.Event()
+
+    def observar_log(mensaje: str, *args: object, **kwargs: object) -> None:
+        if mensaje.startswith("Lock busy, retrying"):
+            esperando.set()
+
+    ejecutar = AsyncMock(return_value=_make_failure_result())
+    rival_liberado = False
+    with (
+        patch.object(locks_module.logger, "debug", side_effect=observar_log),
+        patch.object(SynthesisRunner, "run_pipeline", ejecutar),
+    ):
+        tarea = asyncio.create_task(synthesis_service.execute_pipeline(patcher_ids=["patcher_a"]))
+        try:
+            await asyncio.wait_for(esperando.wait(), timeout=10)
+            modlist = tmp_path / "MO2" / "profiles" / "Default" / "modlist.txt"
+            modlist.write_text("+Otro mod\n", encoding="utf-8")
+            rival_liberado = await lock_manager.release_lock(
+                rival.resource_id, rival.agent_id, acquired_at=rival.acquired_at
+            )
+            assert rival_liberado
+            salida = await asyncio.wait_for(tarea, timeout=10)
+        finally:
+            if not rival_liberado:
+                await lock_manager.release_lock(rival.resource_id, rival.agent_id, acquired_at=rival.acquired_at)
+            if not tarea.done():
+                tarea.cancel()
+                await asyncio.gather(tarea, return_exceptions=True)
+    assert not salida["success"]
+    assert "STALE" in salida["message"]
+    mock_journal.begin_transaction.assert_not_awaited()
+    ejecutar.assert_not_awaited()
+
+
+@pytest.mark.parametrize("estado_existente", [False, True], ids=["directorio-ausente", "directorio-vacio"])
+async def test_guard_sin_almacen_no_modifica_arbol_runtime(
+    synthesis_service: SynthesisPipelineService,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    estado_existente: bool,
+) -> None:
+    """Una denegación no crea ni directorios, ni el JSON, ni lockfiles."""
+    from sky_claw.config import SystemPaths
+
+    raiz = tmp_path / "runtime_nuevo"
+    if estado_existente:
+        raiz.mkdir()
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: raiz))
+    antes = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("runtime_nuevo/**"))
+    ejecutar = AsyncMock(return_value=_make_failure_result())
+    with patch.object(SynthesisRunner, "run_pipeline", ejecutar):
+        resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
+    despues = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("runtime_nuevo/**"))
+    assert not resultado["success"]
+    assert "MISSING" in resultado["message"]
+    assert raiz.exists() == estado_existente
+    assert despues == antes
+    mock_journal.begin_transaction.assert_not_awaited()
+    ejecutar.assert_not_awaited()
+
+
+def test_guard_ignora_mod_salida_y_lee_recibo_una_vez(
+    synthesis_service: SynthesisPipelineService, tmp_path: pathlib.Path
+) -> None:
+    from sky_claw.local.tools.etapa6_testigos import AlmacenJSON
+    from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
+
+    synthesis_service._data_visibility_domain = "virtual_usvfs"
+    mods = tmp_path / "MO2" / "mods"
+    (mods / SYNTHESIS_MANAGED_MOD_NAME).mkdir(parents=True)
+    synthesis_service._path_resolver.get_mo2_mods_path_best_effort.return_value = mods
+    modlist = tmp_path / "MO2" / "profiles" / "Default" / "modlist.txt"
+    modlist.write_text(f"+{SYNTHESIS_MANAGED_MOD_NAME}\n", encoding="utf-8")
+    leer = AlmacenJSON.leer_recibo
+    with patch.object(AlmacenJSON, "leer_recibo", autospec=True, side_effect=leer) as lecturas:
+        assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"
+        assert lecturas.call_count == 1
+    modlist.write_text(f"+{SYNTHESIS_MANAGED_MOD_NAME}\n+Otro\n", encoding="utf-8")
+    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+
+
+async def test_sandbox_sin_recibo_no_inicia_transaccion(
+    synthesis_service: SynthesisPipelineService, mock_journal: AsyncMock, tmp_path: pathlib.Path
+) -> None:
+    from sky_claw.app.db.journal import StagingJournal
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
+
+    almacen_por_defecto().ruta.unlink()
+    copia = tmp_path / "sandbox" / "overwrite"
+    copia.mkdir(parents=True)
+    synthesis_service._journal = StagingJournal(mock_journal)
+    synthesis_service._output_path = copia
+    ejecutar = AsyncMock(return_value=_make_failure_result())
+    with patch.object(SynthesisRunner, "run_pipeline", ejecutar):
+        resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
+    assert not resultado["success"]
+    assert "MISSING" in resultado["message"]
+    mock_journal.begin_transaction.assert_not_awaited()
+    ejecutar.assert_not_awaited()
+
+
+def test_guard_salida_clasica_solo_cuando_es_destino(
+    synthesis_service: SynthesisPipelineService, tmp_path: pathlib.Path
+) -> None:
+    from sky_claw.local.tools.output_targets import SYNTHESIS_MOD_NAME
+
+    mo2 = tmp_path / "MO2"
+    mods = mo2 / "mods"
+    (mods / SYNTHESIS_MOD_NAME).mkdir(parents=True)
+    synthesis_service._path_resolver.get_mo2_mods_path_best_effort.return_value = mods
+    modlist = mo2 / "profiles" / "Default" / "modlist.txt"
+    modlist.write_text(f"+{SYNTHESIS_MOD_NAME}\n", encoding="utf-8")
+    # No se ignora un mod del usuario si el destino real sigue siendo overwrite.
+    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+    (mo2 / "overwrite").rmdir()
+    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"

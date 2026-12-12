@@ -1612,12 +1612,15 @@ async def test_un_fallo_al_consumir_el_testigo_no_tumba_un_veredicto_valido(
     import logging
 
     class _AlmacenQueFallaAlOlvidar(AlmacenEnMemoria):
-        def olvidar_si_coincide(
+        def consumir_y_emitir_recibo(
             self,
             clave: ClaveDeTestigo,
             *,
             testigo: TestigoPrevio,
             generacion: str,
+            huella_contexto: str,
+            sha256_salida: str,
+            captura: dict[str, bytes | None] | None = None,
         ) -> bool:
             raise OSError("disco lleno justo al limpiar")
 
@@ -1644,7 +1647,7 @@ def test_produccion_solo_muta_el_almacen_con_operaciones_atomicas_y_condicionale
     """Ancla AST (sin acoplamiento a números de línea): ningún caller de producción fuera de
     ``etapa6_testigos.py`` puede invocar ``.guardar(`` ni ``.olvidar(`` incondicional sobre el
     almacén; ``wrye_bash_service.py`` sólo muta por ``sincronizar_preparacion`` y
-    ``olvidar_si_coincide``."""
+    ``consumir_y_emitir_recibo``."""
     almacen_rel = "sky_claw/local/tools/etapa6_testigos.py"
     servicio_rel = "sky_claw/local/tools/wrye_bash_service.py"
     prohibidas: list[str] = []
@@ -1668,6 +1671,7 @@ def test_produccion_solo_muta_el_almacen_con_operaciones_atomicas_y_condicionale
                 if rel == servicio_rel and metodo in {
                     "sincronizar_preparacion",
                     "olvidar_si_coincide",
+                    "consumir_y_emitir_recibo",
                     "guardar",
                     "olvidar",
                 }:
@@ -1678,7 +1682,7 @@ def test_produccion_solo_muta_el_almacen_con_operaciones_atomicas_y_condicionale
     )
     assert mutaciones_en_servicio == {
         "_preparar_con_almacen": {"sincronizar_preparacion"},
-        "_verificar_con_almacen": {"olvidar_si_coincide"},
+        "_verificar_con_almacen": {"consumir_y_emitir_recibo"},
     }
 
 
