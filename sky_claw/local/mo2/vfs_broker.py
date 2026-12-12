@@ -382,6 +382,15 @@ class VfsExecutionBroker:
         return self._descriptor_path
 
     @property
+    def trabajo_en_curso(self) -> bool:
+        """Si un job o una sesión de esta instancia tiene tomado el lock (cualquier superficie: GUI o agente LLM).
+
+        El lock de instancia se retiene durante todo el job y toda la sesión (ADR 0007), así que también cubre las
+        corridas que el agente deja en segundo plano. Lo usa el cierre de la GUI (rig MVP P21) para no cortarlas.
+        """
+        return self._instance_lock.locked()
+
+    @property
     def quarantine_reason(self) -> str | None:
         """Razón de la cuarentena activa si la instancia está aislada por terminalidad desconocida."""
         return self._quarantine_reason

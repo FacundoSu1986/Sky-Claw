@@ -317,8 +317,13 @@ async def _exigir_autoridad(raiz: pathlib.Path) -> None:
         )
 
 
+def hay_mutacion_de_load_order_en_vuelo() -> bool:
+    """Si este proceso tiene una mutación de load-order sin terminar (la consulta el cierre de la GUI, P21)."""
+    return any(not tarea.done() for tarea in (*_EN_VUELO, *_MUTACIONES_LOCALES))
+
+
 def _exigir_sin_mutaciones_locales() -> None:
-    if any(not tarea.done() for tarea in (*_EN_VUELO, *_MUTACIONES_LOCALES)):
+    if hay_mutacion_de_load_order_en_vuelo():
         raise ReservaNoRecuperableError(
             "Este Sky-Claw tiene una operación de load-order en vuelo: la reserva puede ser suya. Esperá a que termine "
             "o cerrá Sky-Claw y recuperala desde la línea de comandos."

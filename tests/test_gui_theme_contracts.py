@@ -1221,6 +1221,9 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_ritual_loot_result_panel:recuperar": "gold",
     "_open_recuperar_orden_dialog:cancel": "ghost",
     "_open_recuperar_orden_dialog:ok": "gold",
+    "_sidebar:cerrar": "ghost",
+    "_open_cerrar_dialog:cancel": "ghost",
+    "_open_cerrar_dialog:ok": "danger",
 }
 
 #: Botones del shell deliberadamente FUERA de C2, decididos por identidad
