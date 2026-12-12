@@ -680,6 +680,12 @@ class EvidenciaDeBuild:
     #: Rutas ``.nif`` NUEVAS del destino, relativas a ``-t`` y con ``/`` (PR 3b-1, D-B). Se
     #: contrastan con ``ManifiestoArtefactos.nif_rutas`` por la clave ``lower()``.
     rutas_nif: frozenset[str] = frozenset()
+    #: Marcas «applied saved BuildSelection» parseadas, ``(clave_de_salida, outfit_elegido)`` en
+    #: orden de log (4c-1c, D-N6). Se contrastan con ``ManifiestoArtefactos.ganadores``.
+    selecciones_aplicadas: tuple[tuple[str, str], ...] = ()
+    #: Líneas del log con la marca, se hayan podido parsear o no. Más líneas que selecciones ⇒ alguna
+    #: marca es ilegible y no se sabe qué eligió BodySlide ahí (review CodeRabbit #1161).
+    marcas_de_seleccion_en_log: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -736,6 +742,22 @@ def _validar_rutas_nif(rutas: object) -> None:
         claves.add(ruta.lower())
 
 
+def _validar_ganadores(ganadores: object) -> None:
+    """Ganadores: tupla de pares ``(clave.lower(), outfit)`` no vacíos, sin claves repetidas."""
+    if not isinstance(ganadores, tuple):
+        raise HeadlessContractError("ganadores debe ser una tupla de pares (clave, outfit)")
+    claves: set[str] = set()
+    for par in ganadores:
+        if not (isinstance(par, tuple) and len(par) == 2 and all(isinstance(x, str) and x for x in par)):
+            raise HeadlessContractError(f"ganadores contiene un par inválido: {par!r}")
+        clave = par[0]
+        if clave != clave.lower() or "\x00" in clave or "\x00" in par[1]:
+            raise HeadlessContractError(f"ganadores: clave no normalizada: {clave!r}")
+        if clave in claves:
+            raise HeadlessContractError(f"ganadores: clave repetida: {clave!r}")
+        claves.add(clave)
+
+
 @dataclass(frozen=True, slots=True)
 class ManifiestoArtefactos:
     """Manifiesto de artefactos esperados (derivado del proyecto/catálogo cuando
@@ -775,6 +797,11 @@ class ManifiestoArtefactos:
     #: Rutas ``.nif`` EXACTAS que el build tiene que escribir, relativas a ``-t`` (PR 3b-1, D-B).
     #: Con rutas, ``nif_requeridos`` es su cantidad; un manifiesto verificado las exige.
     nif_rutas: frozenset[str] = frozenset()
+    #: Ganadores del plan, ``(clave_de_salida.lower(), outfit)`` (4c-1c, D-N6): cada clave
+    #: declarada exige exactamente una marca de selección aplicada con ese outfit.
+    ganadores: tuple[tuple[str, str], ...] = ()
+    #: sha256 (hex minúscula) del BuildSelection.xml sembrado para la corrida, si hubo siembra.
+    build_selection_sha256: str | None = None
 
     def __post_init__(self) -> None:
         for campo, valor in (
@@ -786,6 +813,12 @@ class ManifiestoArtefactos:
             if valor < 0:
                 raise HeadlessContractError(f"{campo} no puede ser negativo ({valor})")
         _validar_rutas_nif(self.nif_rutas)
+        _validar_ganadores(self.ganadores)
+        huella = self.build_selection_sha256
+        if huella is not None and (
+            not isinstance(huella, str) or len(huella) != 64 or any(c not in "0123456789abcdef" for c in huella)
+        ):
+            raise HeadlessContractError(f"build_selection_sha256 inválido: {huella!r}")
         if self.nif_rutas and self.nif_requeridos != len(self.nif_rutas):
             raise HeadlessContractError(
                 f"nif_requeridos ({self.nif_requeridos}) no coincide con las {len(self.nif_rutas)} rutas declaradas"
@@ -833,10 +866,10 @@ def evaluar_veredicto(
     3. Fallo parcial en log ⇒ FAILURE.
     4. Conflicto SIN ganador explícito ⇒ FAILURE (la herramienta eligió por
        cuenta — fail-closed).
-    5. Conflicto resuelto por selección guardada ⇒ EVIDENCE_INCOMPLETE — la
-       elección existe pero no es el ganador certificado del plan (distinción
-       explícita de P1-7).
-    6. Log ausente/no atribuible ⇒ EVIDENCE_INCOMPLETE (jamás SUCCESS).
+    5. Log ausente/no atribuible ⇒ EVIDENCE_INCOMPLETE (jamás SUCCESS).
+    6. Selección guardada contra los ganadores del plan (D-N6): clave declarada sin
+       exactamente una marca, o con otro outfit ⇒ FAILURE; marca para una clave no
+       declarada, o marca detectada pero ilegible ⇒ EVIDENCE_INCOMPLETE.
     7. Destino enlazado/no propio ⇒ FAILURE (fail-closed).
     8. Destino no vacío antes del spawn ⇒ FAILURE ("preexisting file" ⇒ PROHIBITED).
     9. Cero artefactos nuevos ⇒ FAILURE.
@@ -863,16 +896,14 @@ def evaluar_veredicto(
             "FAILURE",
             "la herramienta eligió por cuenta un conflicto sin ganador explícito del plan",
         )
-    if evidencia.log_contiene_conflicto_verificable:
-        return VeredictoContrato(
-            "EVIDENCE_INCOMPLETE",
-            "conflicto resuelto por selección guardada — no es el ganador certificado del plan",
-        )
     if not evidencia.log_atribuible:
         return VeredictoContrato(
             "EVIDENCE_INCOMPLETE",
             "log ausente, vacío o no atribuible a esta corrida",
         )
+    seleccion = _veredicto_de_selecciones(evidencia, manifiesto)
+    if seleccion is not None:
+        return seleccion
     if not evidencia.destino_propio:
         return VeredictoContrato("FAILURE", "el destino de staging es un enlace, no un directorio propio")
     if evidencia.preexistentes > 0:
@@ -923,6 +954,65 @@ def evaluar_veredicto(
             "SelectedPreset guardado por la GUI, que el plan no certificó",
         )
     return VeredictoContrato("SUCCESS", "")
+
+
+def _veredicto_de_selecciones(
+    evidencia: EvidenciaDeBuild, manifiesto: ManifiestoArtefactos | None
+) -> VeredictoContrato | None:
+    """Tabla D-N6. ``None`` = las selecciones no objetan; sigue el resto del contrato."""
+    declarados = dict(manifiesto.ganadores) if manifiesto is not None else {}
+    marcas: dict[str, list[str]] = {}
+    for clave, elegido in evidencia.selecciones_aplicadas:
+        marcas.setdefault(clave.lower(), []).append(elegido)
+    for clave, ganador in declarados.items():
+        elegidos = marcas.get(clave, [])
+        if len(elegidos) != 1:
+            return VeredictoContrato(
+                "FAILURE",
+                f"la salida {clave!r} tiene {len(elegidos)} marca(s) de selección aplicada (se exige una)",
+            )
+        if elegidos[0] != ganador:
+            return VeredictoContrato(
+                "FAILURE",
+                f"la salida {clave!r} se construyó con {elegidos[0]!r}, no con el ganador {ganador!r}",
+            )
+    no_declaradas = sorted(set(marcas) - set(declarados))
+    if no_declaradas:
+        return VeredictoContrato(
+            "EVIDENCE_INCOMPLETE",
+            "selección guardada aplicada a salida(s) sin ganador del plan: " + ", ".join(no_declaradas[:10]),
+        )
+    ilegibles = evidencia.marcas_de_seleccion_en_log > len(evidencia.selecciones_aplicadas)
+    if ilegibles or (evidencia.log_contiene_conflicto_verificable and not evidencia.selecciones_aplicadas):
+        return VeredictoContrato(
+            "EVIDENCE_INCOMPLETE",
+            "marca de selección guardada en el log que no se pudo interpretar",
+        )
+    return None
+
+
+_RE_SELECCION_APLICADA = re.compile(
+    r"applied saved BuildSelection for output '(.*)': selected '(.*)', skipped \d+ conflicting"
+)
+
+
+def marcas_de_seleccion_de(texto_de_corrida: str) -> int:
+    """Cuántas líneas llevan la marca «applied saved BuildSelection», parseables o no."""
+    if not isinstance(texto_de_corrida, str):
+        return 0
+    return sum(_MARCA_DE_CONFLICTO_VERIFICABLE in linea for linea in texto_de_corrida.splitlines())
+
+
+def selecciones_aplicadas_de(texto_de_corrida: str) -> tuple[tuple[str, str], ...]:
+    """Pares ``(clave, outfit)`` de cada línea «applied saved BuildSelection» (línea 1477 upstream)."""
+    if not isinstance(texto_de_corrida, str):
+        return ()
+    pares: list[tuple[str, str]] = []
+    for linea in texto_de_corrida.splitlines():
+        coincidencia = _RE_SELECCION_APLICADA.search(linea)
+        if coincidencia is not None:
+            pares.append((coincidencia.group(1), coincidencia.group(2)))
+    return tuple(pares)
 
 
 def marcadores_de_corrida(texto_de_corrida: str) -> tuple[bool, bool, bool]:
