@@ -30,7 +30,12 @@ from sky_claw.local.tools.bodyslide_presets import leer_ganadores, leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
 
-from .bodyslide_tools import bodyslide_status, guardar_preset_bodyslide, iniciar_run_bodyslide
+from .bodyslide_tools import (
+    bodyslide_status,
+    guardar_ganador_bodyslide,
+    guardar_preset_bodyslide,
+    iniciar_run_bodyslide,
+)
 from .db_tools import install_mod, search_mod
 from .descriptor import ToolDescriptor
 from .external_tools import setup_tools
@@ -42,6 +47,7 @@ from .schemas import (
     AnalyzeConflictsParams,
     AuditarPluginNativoParams,
     BodySlideBatchParams,
+    BodySlideGanadorParams,
     BodySlidePresetParams,
     DiagnosticarParallaxParams,
     DownloadModParams,
@@ -776,6 +782,27 @@ class AsyncToolRegistry:
                 self._hitl, self._config_path, group=group, preset=preset
             ),
         )
+        # PR 4c-2 (D-N7): el ganador de un choque de salida lo elige el operador. Esta tool lo
+        # guarda solo con su aprobación explícita del triple exacto (los argumentos del LLM no
+        # cuentan como confirmación), por la misma función de guardado que usará la GUI.
+        self._tools["save_bodyslide_winner"] = ToolDescriptor(
+            name="save_bodyslide_winner",
+            description=(
+                "Save the outfit the operator chose as winner for a conflicting BodySlide output key. "
+                "The next run resolves the group conflict with it. Use only the group, key and outfit "
+                "the operator named; Sky-Claw asks the operator to approve the exact triple before "
+                "writing anything."
+            ),
+            params_model=BodySlideGanadorParams,
+            fn=lambda group, key, outfit: guardar_ganador_bodyslide(
+                self._hitl,
+                self._config_path,
+                group=group,
+                key=key,
+                outfit=outfit,
+                destino=self._resolve_bodyslide_destino,
+            ),
+        )
         # Review Codex #1024: el aviso de fin viaja por notify_operator, que sin Telegram no entrega
         # nada; el resultado tiene que poder consultarse (mismo cierre que lods_status).
         self._tools["bodyslide_status"] = ToolDescriptor(
@@ -970,6 +997,7 @@ __all__ = [
     "AsyncToolRegistry",
     "AuditarPluginNativoParams",
     "BodySlideBatchParams",
+    "BodySlideGanadorParams",
     "BodySlidePresetParams",
     "DiagnosticarParallaxParams",
     "DownloadModParams",

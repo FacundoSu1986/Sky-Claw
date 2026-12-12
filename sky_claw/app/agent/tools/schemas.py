@@ -494,6 +494,37 @@ class BodySlideBatchParams(pydantic.BaseModel):
         return validar_nombre_de_grupo(v)
 
 
+class BodySlideGanadorParams(pydantic.BaseModel):
+    """Parameters for the ``save_bodyslide_winner`` tool (BodySlide PR 4c-2, D-N7).
+
+    La clave es la grafía de la salida en conflicto (``OutputPath\\\\OutputFile`` en
+    minúsculas, D-N2) y el outfit, el candidato que el operador eligió. Ninguno de
+    los dos pasa por ``_SAFE_NAME_PATTERN``: las claves son rutas con separadores
+    y los outfits admiten espacios y paréntesis. La validación fina vive en
+    :func:`guardar_ganador_de_clave` (vacío o caracteres de control no se guardan)
+    y el handler la corre ANTES de pedir aprobación, igual que el preset.
+    """
+
+    model_config = pydantic.ConfigDict(strict=True)
+
+    group: str = pydantic.Field(
+        min_length=1,
+        max_length=128,
+        pattern=_SAFE_NAME_PATTERN,
+        description="BodySlide preset group the conflict belongs to.",
+    )
+    # ``key`` y ``outfit`` sin tope de largo: los declara el catálogo y la única validación canónica
+    # es ``_validar_ganador`` (no vacío, sin control); un tope acá rechazaría lo que la GUI acepta.
+    key: str = pydantic.Field(
+        min_length=1,
+        description="Conflicting output key the operator resolved (lowercase OutputPath\\\\OutputFile).",
+    )
+    outfit: str = pydantic.Field(
+        min_length=1,
+        description="Exact name of the outfit the operator chose as winner for that key.",
+    )
+
+
 class BodySlidePresetParams(pydantic.BaseModel):
     """Parameters for the ``save_bodyslide_preset`` tool (BodySlide PR 4a, D-I)."""
 
