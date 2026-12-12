@@ -755,9 +755,11 @@ def _fuentes_gui() -> dict[str, str]:
     }
 
 
-#: Nombre de la fábrica y del módulo que la define: el censo los resuelve
-#: también por alias (import renombrado, llamada por atributo, alias por asignación).
-_FABRICA_DRAGON_EYE = "_icon_dragon_eye"
+#: Nombre de la fábrica del emblema de la marca y del módulo que la define: el censo los
+#: resuelve también por alias (import renombrado, llamada por atributo, alias por asignación).
+#: El emblema era el ojo del dragón en SVG; desde la Forja del Draconato es la imagen
+#: ``assets/emblema_draconato.webp`` (origen declarado en THIRD_PARTY_NOTICES.md).
+_FABRICA_DRAGON_EYE = "_icon_emblema"
 _MODULO_ICONOS = "sky_claw.app.gui.icons"
 
 
@@ -772,10 +774,10 @@ def _referencias_a_la_fabrica(arbol: ast.Module) -> tuple[set[str], set[str]]:
     """Nombres locales que pueden llamar a la fábrica, con sus alias resueltos.
 
     Devuelve ``(directos, modulos)``: ``directos`` son locales ligados a la
-    FUNCIÓN (``from ...icons import _icon_dragon_eye [as X]``) y ``modulos`` los
+    FUNCIÓN (``from ...icons import _icon_emblema [as X]``) y ``modulos`` los
     ligados al MÓDULO ``icons`` (``import ...icons [as X]`` / ``from ... import
-    icons``) para las llamadas por atributo (``X._icon_dragon_eye(...)``). Las
-    asignaciones simples (``f = _icon_dragon_eye``) se propagan a punto fijo:
+    icons``) para las llamadas por atributo (``X._icon_emblema(...)``). Las
+    asignaciones simples (``f = _icon_emblema``) se propagan a punto fijo:
     un consumidor no puede esquivar el censo renombrando la fábrica — la misma
     trampa de alias de los barridos AST por nombre exacto.
     """
@@ -822,11 +824,11 @@ def _referencias_a_la_fabrica(arbol: ast.Module) -> tuple[set[str], set[str]]:
 
 
 def _llamadas_a_la_fabrica(src: str) -> list[str]:
-    """Ids ``iris_id`` de TODAS las llamadas a la fábrica del emblema.
+    """Tamaños (``tamano``) de TODAS las llamadas a la fábrica del emblema, como texto.
 
     Reconoce nombre directo, alias de import, llamada por atributo al módulo
-    (``icons._icon_dragon_eye``) y alias por asignación. Una llamada sin
-    ``iris_id`` o con un valor no literal también se lista (centinela) para que
+    (``icons._icon_emblema``) y alias por asignación. Una llamada sin
+    ``tamano`` o con un valor no literal también se lista (centinela) para que
     el censo falle en vez de ignorarla.
     """
     arbol = ast.parse(src)
@@ -845,17 +847,17 @@ def _llamadas_a_la_fabrica(src: str) -> list[str]:
             es_fabrica = False
         if not es_fabrica:
             continue
-        encontro_iris = False
+        encontro_tamano = False
         for kw in node.keywords:
-            if kw.arg != "iris_id":
+            if kw.arg != "tamano":
                 continue
-            encontro_iris = True
-            if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                ids.append(kw.value.value)
+            encontro_tamano = True
+            if isinstance(kw.value, ast.Constant) and type(kw.value.value) is int:
+                ids.append(str(kw.value.value))
             else:
-                ids.append("<iris_id no constante>")
-        if not encontro_iris:
-            ids.append("<sin iris_id>")
+                ids.append("<tamano no constante>")
+        if not encontro_tamano:
+            ids.append("<sin tamano>")
     return ids
 
 
@@ -864,36 +866,35 @@ def _llamadas_a_la_fabrica(src: str) -> list[str]:
 #: queda fuera de ``_CONSUMIDORES_DRAGON_EYE`` y, por lo tanto, de la
 #: comprobación de colisiones: import aliaseado, atributo de módulo, alias
 #: normal, alias anotado y las llamadas que el censo no puede congelar
-#: (``iris_id`` no constante o ausente) viajan como centinelas fail-closed.
+#: (``tamano`` no constante o ausente) viajan como centinelas fail-closed.
 _CASOS_DEL_CENSO_DE_LLAMADAS: dict[str, tuple[str, list[str]]] = {
     "nombre_directo": (
-        'from sky_claw.app.gui.icons import _icon_dragon_eye\n_icon_dragon_eye(iris_id="scX")\n',
-        ["scX"],
+        "from sky_claw.app.gui.icons import _icon_emblema\n_icon_emblema(tamano=46)\n",
+        ["46"],
     ),
     "import_aliaseado": (
-        'from sky_claw.app.gui.icons import _icon_dragon_eye as eye\neye(iris_id="scX")\n',
-        ["scX"],
+        "from sky_claw.app.gui.icons import _icon_emblema as emb\nemb(tamano=46)\n",
+        ["46"],
     ),
     "atributo_de_modulo": (
-        'from sky_claw.app.gui import icons as ic\nic._icon_dragon_eye(iris_id="scX")\n',
-        ["scX"],
+        "from sky_claw.app.gui import icons as ic\nic._icon_emblema(tamano=46)\n",
+        ["46"],
     ),
     "alias_por_asignacion": (
-        'from sky_claw.app.gui.icons import _icon_dragon_eye\neye = _icon_dragon_eye\neye(iris_id="scX")\n',
-        ["scX"],
+        "from sky_claw.app.gui.icons import _icon_emblema\nemb = _icon_emblema\nemb(tamano=46)\n",
+        ["46"],
     ),
     "alias_anotado": (
-        "from sky_claw.app.gui.icons import _icon_dragon_eye\n"
-        'eye: Callable[..., str] = _icon_dragon_eye\neye(iris_id="scX")\n',
-        ["scX"],
+        "from sky_claw.app.gui.icons import _icon_emblema\nemb: Callable[..., str] = _icon_emblema\nemb(tamano=46)\n",
+        ["46"],
     ),
-    "iris_id_no_constante": (
-        'from sky_claw.app.gui.icons import _icon_dragon_eye\nnombre = "scX"\n_icon_dragon_eye(iris_id=nombre)\n',
-        ["<iris_id no constante>"],
+    "tamano_no_constante": (
+        "from sky_claw.app.gui.icons import _icon_emblema\nlado = 46\n_icon_emblema(tamano=lado)\n",
+        ["<tamano no constante>"],
     ),
-    "sin_iris_id": (
-        "from sky_claw.app.gui.icons import _icon_dragon_eye\n_icon_dragon_eye()\n",
-        ["<sin iris_id>"],
+    "sin_tamano": (
+        "from sky_claw.app.gui.icons import _icon_emblema\n_icon_emblema()\n",
+        ["<sin tamano>"],
     ),
 }
 
@@ -911,89 +912,63 @@ def test_censo_del_emblema_reconoce_todas_las_formas_de_llamada() -> None:
 
 
 #: Única fuente de verdad de test para la familia de consumidores del emblema
-#: D4: ``ruta relativa a app/gui`` → id de gradiente. El censo AST congela que
-#: los call sites reales sean exactamente este mapa (una llamada por archivo), y
-#: el test de instancias renderiza TODAS las entradas de acá — no una lista
-#: paralela que podría divergir. Un consumidor nuevo, o un id reutilizado, entra
-#: a la comprobación de colisiones agregándolo una sola vez a este mapa.
+#: D4: ``ruta relativa a app/gui`` → tamaño en px. El censo AST congela que los
+#: call sites reales sean exactamente este mapa (una llamada por archivo). Un
+#: consumidor nuevo entra agregándolo una sola vez acá.
 _CONSUMIDORES_DRAGON_EYE: dict[str, str] = {
-    "views/forge_dashboard.py": "scIris-sidebar",
-    "setup_wizard.py": "scIris-wizard",
+    "views/forge_dashboard.py": "100",
+    "setup_wizard.py": "46",
 }
+
+_RUTA_EMBLEMA = "/assets/emblema_draconato.webp"
 
 
 def test_emblema_dragon_unico_y_compartido() -> None:
-    """D4: el ojo del dragón es UNA plantilla (``_ICON_DRAGON_EYE_TEMPLATE`` en
-    icons.py) renderizada vía ``_icon_dragon_eye(iris_id=...)`` en los dos lugares
-    donde aparece la marca: el sidebar del shell y la cabecera del wizard.
+    """D4: la marca es UN recurso (``_icon_emblema`` en icons.py) en los dos
+    lugares donde aparece: el sidebar del shell y la cabecera del wizard.
 
     Verificación por introspección AST, no por texto (revisiones #579): los
     imports huérfanos no cuentan — se enumeran las LLAMADAS reales a la fábrica
     en CUALQUIER forma (nombre, alias de import, atributo, alias por asignación)
-    y sus ids congelados contra ``_CONSUMIDORES_DRAGON_EYE``, la MISMA fuente
-    que renderiza ``test_emblema_ids_unicos_por_instancia``. Como el
-    wizard es overlay sobre el dashboard, ambas instancias coexisten en el mismo
-    DOM; los ids de gradiente deben ser únicos, y la relación url(#id)↔id se
-    prueba renderizando TODOS los consumidores declarados, no una muestra fija.
+    y sus tamaños congelados contra ``_CONSUMIDORES_DRAGON_EYE``. La ruta del
+    emblema vive en un solo lugar del árbol: una copia pegada en otro archivo
+    sería una segunda marca que nadie actualizaría.
     """
     fuentes = _fuentes_gui()
-    path_ojo = "M5 24C13 14 35 14 43 24C35 34 13 34 5 24Z"
 
-    # (1) El path del emblema vive exactamente una vez en TODO el árbol gui —
-    # una copia pegada en cualquier otro archivo rompe el censo.
-    total = sum(src.count(path_ojo) for src in fuentes.values())
-    assert total == 1, f"copias del path del emblema fuera del registro: {total}"
+    # (1) La ruta del emblema vive exactamente una vez en TODO el árbol gui.
+    total = sum(src.count(_RUTA_EMBLEMA) for src in fuentes.values())
+    assert total == 1, f"copias de la ruta del emblema fuera del registro: {total}"
 
-    # (2) Consumidores REALES de la fábrica: llamadas con sus ids congelados.
-    # El matcher resuelve alias de import y llamadas por atributo (CodeRabbit
-    # #582): ninguna forma sintáctica de llamar a la fábrica queda fuera del censo.
+    # (2) Consumidores REALES de la fábrica con sus tamaños congelados.
     llamadas: dict[str, list[str]] = {}
     for rel, src in fuentes.items():
-        ids_del_archivo = _llamadas_a_la_fabrica(src)
-        if ids_del_archivo:
-            llamadas[rel] = ids_del_archivo
-    # Listas de un elemento, no strings: dos llamadas en el mismo archivo también
-    # rompen el contrato (una sola instancia del emblema por superficie).
-    esperado = {rel: [iris_id] for rel, iris_id in _CONSUMIDORES_DRAGON_EYE.items()}
-    assert llamadas == esperado, f"consumidores/ids del emblema cambiaron: {llamadas}"
+        tamanos = _llamadas_a_la_fabrica(src)
+        if tamanos:
+            llamadas[rel] = tamanos
+    esperado = {rel: [tamano] for rel, tamano in _CONSUMIDORES_DRAGON_EYE.items()}
+    assert llamadas == esperado, f"consumidores/tamaños del emblema cambiaron: {llamadas}"
 
 
-def test_emblema_ids_unicos_por_instancia() -> None:
-    """RED→verde (revisión adversarial #579, P1): el wizard es overlay sobre el
-    dashboard, así que dos instancias del emblema conviven en el mismo DOM y un
-    ``id="scIris"`` compartido haría ambigua la referencia ``url(#scIris)``.
+def test_emblema_es_decorativo_empaquetado_y_sin_ids() -> None:
+    """Cada instancia del emblema es una imagen decorativa del paquete.
 
-    Renderiza TODAS las instancias declaradas en ``_CONSUMIDORES_DRAGON_EYE``
-    —la misma fuente que congela el censo AST, no una lista paralela: un
-    consumidor nuevo entra a esta comprobación con una sola edición— y congela
-    el contrato D4 por IGUALDAD EXACTA DE LISTAS, no de sets: cada instancia
-    tiene exactamente una definición ``id="..."`` y exactamente una referencia
-    ``url(#...)`` (dos ocurrencias idénticas que un set colapsaría también
-    incumplen el «exactamente una»), y los ids de instancias distintas son
-    disjuntos. Un SVG que perdiera a la vez sus ``id="..."`` y sus ``url(#...)``
-    (p. ej. el gradiente reemplazado por un color plano) dejaba los dos conjuntos
-    vacíos y el test original pasaba sin probar nada.
+    El nombre «SKY·CLAW» sigue siendo texto HTML: la imagen va con ``alt=""`` y
+    ``aria-hidden`` para que el lector de pantalla no la anuncie dos veces. Sin
+    ``id``: el wizard es overlay sobre el dashboard y dos instancias conviven en
+    el mismo DOM. El archivo existe en ``assets/`` (que PyInstaller empaqueta
+    entero), así que el .exe congelado no muestra una imagen rota.
     """
-    from sky_claw.app.gui.icons import _icon_dragon_eye
+    from sky_claw.app.gui.icons import _icon_emblema
 
-    ids_por_consumidor: dict[str, set[str]] = {}
-    for consumidor, iris_id in _CONSUMIDORES_DRAGON_EYE.items():
-        svg = _icon_dragon_eye(iris_id=iris_id)
-        ids_lista = re.findall(r'id="([^"]+)"', svg)
-        refs_lista = re.findall(r"url\(#([^)]+)\)", svg)
-        # Listas antes que sets: la cantidad importa, un set colapsaría la
-        # definición o la referencia duplicada.
-        assert ids_lista == [iris_id], f"{consumidor}: definiciones de id inesperadas: {ids_lista}"
-        assert refs_lista == [iris_id], f"{consumidor}: referencias url(#...) inesperadas: {refs_lista}"
-        assert set(refs_lista) <= set(ids_lista), f"{consumidor}: url(#{iris_id}) sin definición en la misma instancia"
-        ids_por_consumidor[consumidor] = set(ids_lista)
-
-    # Disjunción PAR A PAR sobre toda la familia renderizada: un tercer
-    # consumidor que reutilice un id cae acá sin tocar este test.
-    consumidores = list(ids_por_consumidor.items())
-    for i, (nombre_a, ids_a) in enumerate(consumidores):
-        for nombre_b, ids_b in consumidores[i + 1 :]:
-            assert ids_a.isdisjoint(ids_b), f"ids SVG compartidos entre {nombre_a} y {nombre_b}: {ids_a & ids_b}"
+    assert (_GUI_DIR / "assets" / _RUTA_EMBLEMA.removeprefix("/assets/")).is_file()
+    for consumidor, tamano in _CONSUMIDORES_DRAGON_EYE.items():
+        html = _icon_emblema(tamano=int(tamano))
+        assert re.fullmatch(r"<img [^<>]*>", html), f"{consumidor}: el emblema no es una sola <img>: {html}"
+        assert f'src="{_RUTA_EMBLEMA}"' in html
+        assert 'alt=""' in html and 'aria-hidden="true"' in html
+        assert f'width="{tamano}"' in html and f'height="{tamano}"' in html
+        assert "id=" not in html
 
 
 #: Registro vivo de iconos, congelado por igualdad literal (censo por AST sobre
@@ -1007,7 +982,7 @@ _REGISTRO_ICONOS_VIVO = frozenset(
         "_ICON_SWORDS",
         "_ICON_LOCK",
         "_ICON_UNLOCK",
-        "_ICON_DRAGON_EYE_TEMPLATE",
+        "_ICON_EMBLEMA_SRC",
     }
 )
 
@@ -1015,8 +990,8 @@ _REGISTRO_ICONOS_VIVO = frozenset(
 def test_registro_iconos_congelado_y_sin_muertos() -> None:
     """icons.py define EXACTAMENTE el registro vivo. Cada constante definida se
     puede consumir de dos maneras: desde un archivo distinto (rocket y los cuatro
-    del shell) o desde la fábrica del propio archivo (la plantilla del emblema la
-    carga ``_icon_dragon_eye``). Por eso se cuentan las cargas en TODO el árbol,
+    del shell) o desde la fábrica del propio archivo (la ruta del emblema la
+    carga ``_icon_emblema``). Por eso se cuentan las cargas en TODO el árbol,
     icons.py incluido; una constante sin ninguna carga sigue fallando."""
     fuentes = _fuentes_gui()
     tree_icons = ast.parse(fuentes["icons.py"])

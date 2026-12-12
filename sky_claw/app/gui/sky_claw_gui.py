@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import sys
 import time
 from dataclasses import dataclass
@@ -122,6 +123,20 @@ def _gui_dir() -> Path:
 
 _CSS_PATH = _gui_dir() / "styles.css"
 _ASSETS_PATH = _gui_dir() / "assets"
+
+# Tipos que la tabla estricta de mimetypes no trae en Python 3.11. Sin esto, Starlette
+# sirve el emblema y las fuentes como application/octet-stream donde el sistema no los
+# registra (registro de Windows del .exe congelado, contenedores sin /etc/mime.types).
+_MIME_DE_ASSETS: dict[str, str] = {
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+}
+
+
+def _registrar_mime_de_assets() -> None:
+    """Registra en la tabla estricta los tipos de los archivos que sirve /assets."""
+    for extension, tipo in _MIME_DE_ASSETS.items():
+        mimetypes.add_type(tipo, extension, strict=True)
 
 
 # ── Runtime context ───────────────────────────────────────────────────────────
@@ -1313,6 +1328,7 @@ def setup_app() -> None:
     # referenciaba desde el cliente. El CSS se inyecta inline vía _load_css()
     # (ui.add_css) y los fonts se sirven desde "/assets"; "/static" era pura
     # superficie de exposición.
+    _registrar_mime_de_assets()
     app.add_static_files("/assets", str(_ASSETS_PATH))
 
     async def _init_db() -> None:

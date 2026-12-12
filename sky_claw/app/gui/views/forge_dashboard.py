@@ -53,8 +53,9 @@ from sky_claw.app.gui.icons import (
     _ICON_SHIELD_CHECK,
     _ICON_SWORDS,
     _ICON_UNLOCK,
-    _icon_dragon_eye,
+    _icon_emblema,
 )
+from sky_claw.app.gui.ornaments import divisor_linea_html, filo_de_boton, medallon_html
 from sky_claw.app.gui.state import get_store
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
@@ -97,6 +98,12 @@ def _dialogo_fuera_de_paneles() -> ui.dialog:
         dialog = ui.dialog()
     dialog.on("hide", lambda _=None: dialog.delete())
     return dialog
+
+
+#: Tarjeta de TODO modal del shell (las confirmaciones de ``_dialogo_fuera_de_paneles`` y el overlay
+#: HITL): la placa biselada de la Forja (styles.css §16) pone fondo, filo, marco interior y sombra. El
+#: inline de cada modal sólo dimensiona. Ancla: ``tests/test_gui_ornamentos.py`` (censo por AST).
+_TARJETA_MODAL = "sc-placa sc-placa--modal"
 
 
 # P20 (rig MVP 2026-12-10): el chat se repinta en su propio @ui.refreshable. Antes, cada mensaje
@@ -576,16 +583,14 @@ def _sidebar(
             '<div style="position:absolute; top:0; right:0; bottom:0; width:1px;'
             ' background:linear-gradient(180deg,transparent,#c8a86a,transparent); opacity:.55;"></div>'
         )
-        # Brand
+        # Marca: el emblema del Draconato apilado sobre el nombre (el nombre sigue siendo texto).
         ui.html(
-            '<div style="padding:22px 20px 18px; border-bottom:1px solid rgba(200,168,106,.16); display:flex; align-items:center; gap:13px;">'
-            '<div style="position:relative; width:46px; height:46px; flex-shrink:0; border-radius:50%; display:flex; align-items:center; justify-content:center;'
-            " background:radial-gradient(circle at 50% 38%, #2a1d12, #0c0805); border:1.5px solid #c8a86a;"
-            ' box-shadow:0 0 18px rgba(200,168,106,.45), inset 0 0 12px rgba(0,0,0,.7);">'
-            f"{_icon_dragon_eye(iris_id='scIris-sidebar')}</div>"
+            '<div style="padding:22px 20px 16px; border-bottom:1px solid rgba(200,168,106,.16); display:flex; flex-direction:column; align-items:center; gap:9px; text-align:center;">'
+            '<div style="filter:drop-shadow(0 0 14px rgba(200,168,106,.4)) drop-shadow(0 4px 8px rgba(0,0,0,.7));">'
+            f"{_icon_emblema(tamano=100)}</div>"
             '<div style="min-width:0;">'
-            '<div style="font-family:\'Cinzel\',serif; font-weight:800; font-size:19px; letter-spacing:.16em; color:#f1e6cf; line-height:1;">SKY<span style="color:#c8a86a;">·</span>CLAW</div>'
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#9a7f4f; margin-top:3px;\">Forja del Dovahkiin</div>"
+            '<div style="font-family:\'Cinzel\',serif; font-weight:800; font-size:20px; letter-spacing:.16em; color:#f1e6cf; line-height:1;">SKY<span style="color:#c8a86a;">·</span>CLAW</div>'
+            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#9a7f4f; margin-top:4px;\">Forja del Dovahkiin</div>"
             "</div></div>"
         )
         # Connection — driven by the real websocket state (Codex review on #208);
@@ -624,26 +629,27 @@ def _sidebar(
         # Cierre limpio (rig MVP 11/12, P21): sin navegador no había otra forma de cerrar el .exe que matarlo.
         on_cerrar = _cb(callbacks, "on_cerrar")
         if on_cerrar is not None:
-            cerrar = (
-                ui.element("button")
-                .classes("sc-btn sc-btn--ghost")
-                .style("margin:4px 18px 10px; padding:8px 12px; font-size:11px; letter-spacing:.12em;")
-                .props('aria-label="Cerrar Sky-Claw"')
-            )
-            with cerrar:
-                ui.html("Cerrar Sky-Claw")
-            cerrar.on("click", lambda _=None: _open_cerrar_dialog(on_cerrar))
+            # Pie del sidebar (styles.css §16): divisor con rombo y el ghost biselado, que se
+            # tiñe de carmesí sólo en hover/foco: es una salida, no una acción de todos los días.
+            with ui.element("div").classes("sc-sidebar-pie"):
+                ui.html(divisor_linea_html("rgba(200,168,106,.4)"))
+                cerrar = (
+                    ui.element("button")
+                    .classes("sc-btn sc-btn--ghost")
+                    .style("width:100%; padding:8px 12px; font-size:11px; letter-spacing:.12em;")
+                    .props('aria-label="Cerrar Sky-Claw"')
+                )
+                with cerrar:
+                    ui.html("Cerrar Sky-Claw")
+                cerrar.on("click", lambda _=None: _open_cerrar_dialog(on_cerrar))
         # Vitality
         _vitals()
 
 
 def _open_cerrar_dialog(on_cerrar: Callable) -> None:
     """Confirmación de «Cerrar Sky-Claw» (P21): apaga limpio, salvo con un ritual en curso."""
-    card = (
-        "min-width:400px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
-        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
-    )
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+    card = "min-width:400px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">CERRAR SKY-CLAW</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:14px;\">"
@@ -944,11 +950,8 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
     El operador confirma que no queda otro Sky-Claw abierto y escribe qué verificó; sin ese texto no se llama a nada
     (el controlador y ``AppContext.liberar_cuarentena_vfs`` vuelven a exigirlo).
     """
-    card = (
-        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
-        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
-    )
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -1250,12 +1253,8 @@ def _hitl_modal_panel() -> None:
         "position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center;"
         "background:rgba(7,9,12,.72); backdrop-filter:blur(3px);"
     )
-    card = (
-        "position:relative; overflow:hidden; max-width:520px; width:90%; padding:26px 26px 22px; border-radius:6px; color:#e8e2d4;"
-        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
-        "box-shadow:0 30px 70px -20px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.05);"
-    )
-    with ui.element("div").style(overlay), ui.element("div").style(card):
+    card = "max-width:520px; width:90%; padding:26px 26px 22px; color:#e8e2d4;"
+    with ui.element("div").style(overlay), ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             '<div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">'
             f'<span style="color:#ecd9a8; display:inline-flex;" aria-hidden="true">{_ICON_SHIELD_CHECK}</span>'
@@ -1908,24 +1907,24 @@ def _hero(active: int, conflicts: int, callbacks: dict[str, Callable]) -> None:
             with ui.element("div").style("display:flex; flex-wrap:wrap; align-items:center; gap:18px;"):
                 ui.html(_integridad_html(conflicts)).style(_FRAGMENTO)
                 prepare = _cb(callbacks, "on_cta_primary")
-                btn = (
-                    ui.element("button")
-                    .classes("sc-btn sc-btn--gold")
-                    .style(
-                        "display:flex; align-items:center; gap:11px; padding:15px 26px;"
-                        "font-size:15px; letter-spacing:.12em;"
-                        "box-shadow:0 0 24px rgba(200,168,106,.45), inset 0 1px 0 rgba(255,255,255,.5);"
-                        # La transición inline extiende la de .sc-btn: sin "filter" acá,
-                        # el brightness del hover cambiaba sin transición.
-                        "transition:filter .2s ease, transform .2s, box-shadow .2s;"
+                # La silueta de hoja, el filo y el halo los pone el contenedor .sc-cta-forja
+                # (styles.css §16): un clip-path recorta el box-shadow del propio botón.
+                with ui.element("div").classes("sc-cta-forja"):
+                    btn = (
+                        ui.element("button")
+                        .classes("sc-btn sc-btn--gold")
+                        .style(
+                            "display:flex; align-items:center; gap:11px; padding:15px 44px;"
+                            "font-size:15px; letter-spacing:.12em;"
+                            # La transición inline extiende la de .sc-btn: sin "filter" acá,
+                            # el brightness del hover cambiaba sin transición.
+                            "transition:filter .2s ease, transform .2s;"
+                        )
                     )
-                )
-                if prepare:
-                    btn.on("click", lambda _=None: prepare())
-                with btn:
-                    ui.html(
-                        '<span style="font-family:\'Noto Sans Runic\',serif; font-size:18px;" aria-hidden="true">ᚦ</span> PREPARAR JUEGO'
-                    )
+                    if prepare:
+                        btn.on("click", lambda _=None: prepare())
+                    with btn:
+                        ui.html('<span class="sc-cta-runa" aria-hidden="true">ᚦ</span> PREPARAR JUEGO')
 
 
 # ── STAT PLAQUES ───────────────────────────────────────────────────────────────
@@ -1942,13 +1941,13 @@ def _stats(active: int, pending: int, conflicts: int, storage: float) -> None:
     cards = ""
     for rune, tone, label, value, unit, sub in defs:
         cards += (
-            '<div style="position:relative; overflow:hidden; padding:20px; border-radius:4px;'
-            " background:linear-gradient(162deg, rgba(26,32,40,.82), rgba(11,14,19,.9)); border:1px solid rgba(200,168,106,.2);"
-            ' box-shadow:0 16px 34px -18px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.04);">'
-            f'<span style="position:absolute; left:16px; right:16px; top:0; height:1px; background:linear-gradient(90deg,transparent,{tone},transparent); opacity:.55;" aria-hidden="true"></span>'
-            f'<div style="position:absolute; right:-14px; top:-18px; font-family:\'Noto Sans Runic\',serif; font-size:78px; color:{tone}; opacity:.08;" aria-hidden="true">{rune}</div>'
+            # Placa biselada (styles.css §16); la runa grande de fondo va en su propio recorte biselado.
+            '<div class="sc-placa sc-placa--kpi" style="padding:20px;">'
+            f'<span style="position:absolute; left:18px; right:18px; top:0; height:1px; background:linear-gradient(90deg,transparent,{tone},transparent); opacity:.6;" aria-hidden="true"></span>'
+            '<div class="sc-placa-recorte" aria-hidden="true">'
+            f"<div style=\"position:absolute; right:-14px; top:-18px; font-family:'Noto Sans Runic',serif; font-size:78px; color:{tone}; opacity:.08;\">{rune}</div></div>"
             '<div style="display:flex; align-items:center; gap:11px; margin-bottom:16px;">'
-            f'<div style="width:42px; height:42px; flex-shrink:0; display:flex; align-items:center; justify-content:center; border-radius:7px; background:linear-gradient(140deg,#3a2c1c,#221913); border:1px solid {tone}; box-shadow:0 0 12px {tone}55;">'
+            f'<div class="sc-kpi-insignia" style="--sc-tono:{tone};">'
             f'<span style="font-family:\'Noto Sans Runic\',serif; font-size:20px; color:{tone}; text-shadow:0 0 8px {tone}88;" aria-hidden="true">{rune}</span></div>'
             f"<span style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.05em; line-height:1.2; color:#a39a85;\">{_e(label)}</span></div>"
             '<div style="display:flex; align-items:flex-end; gap:6px;">'
@@ -1998,7 +1997,7 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     ui.html(
         '<div style="display:flex; align-items:center; gap:16px; margin-bottom:6px;">'
         "<h2 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:17px; letter-spacing:.2em; color:#e7d6ad;\">RITUALES DE LA FORJA</h2>"
-        '<span style="flex:1; height:1px; background:linear-gradient(90deg,rgba(200,168,106,.4),transparent);"></span></div>'
+        f"{divisor_linea_html('rgba(200,168,106,.4)')}</div>"
         # El conteo sale de `_RITUALS` y no de un literal: la copia decía "cinco" y se
         # quedó desactualizada apenas la grilla creció.
         f"<p style=\"margin:0 0 18px; font-family:'EB Garamond',serif; font-style:italic; font-size:14px; color:#8a8068;\">El Motor Invisible — {len(_RITUALS)} herramientas legendarias, un solo gesto.</p>"
@@ -2098,16 +2097,13 @@ def _ritual_card(
         # El botón queda como indicador, no como acción: sin esto el cursor prometía
         # un click que no lleva a ninguna parte.
         btn_style += " cursor:default;"
-    card = (
-        f"position:relative; display:flex; flex-direction:column; gap:9px; padding:18px 18px 16px; border-radius:5px;"
-        f"background:linear-gradient(168deg, rgba(30,22,14,.9), rgba(14,10,7,.92)); border:1px solid {card_border};"
-        "box-shadow:0 14px 30px -16px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.04);"
-    )
-    with ui.element("div").classes("sc-card").style(card):
+    # Placa biselada (styles.css §16): el filo del estado viaja como custom property, así el
+    # hover lo ilumina sin pisar un borde inline y _RITUAL_STATE_STYLE no cambia.
+    card = f"display:flex; flex-direction:column; gap:9px; padding:18px 18px 16px; --sc-filo:{card_border};"
+    with ui.element("div").classes("sc-card sc-placa").style(card):
         ui.html(
             '<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">'
-            f'<div style="display:flex; align-items:center; justify-content:center; width:48px; height:48px; flex-shrink:0; border-radius:50%; background:radial-gradient(circle at 50% 38%, #2c1f13, #0d0805); border:1.5px solid {tone}; box-shadow:inset 0 0 10px rgba(0,0,0,.7), 0 0 12px {tone}55; opacity:{deco_opacity};">'
-            f'<span style="font-family:\'Noto Sans Runic\',serif; font-size:23px; color:{tone}; text-shadow:0 0 9px {tone}88;" aria-hidden="true">{r["rune"]}</span></div>'
+            f"{medallon_html(r['rune'], tone, deco_opacity)}"
             f"<span style=\"margin-top:4px; padding:2px 8px; font-family:'Spline Sans Mono',monospace; font-size:10px; letter-spacing:.02em; color:#a89c80;"
             f' border:1px solid rgba(200,168,106,.2); border-radius:99px; background:rgba(0,0,0,.25); white-space:nowrap;">{_e(r["tech"])}</span></div>'
             f"<div style=\"margin-top:3px; font-family:'Cinzel',serif; font-weight:600; font-size:14.5px; letter-spacing:.03em; color:#ecdfc2; line-height:1.2;\">{_e(r['label'])}</div>"
@@ -2158,6 +2154,7 @@ def _ritual_card(
             .style(
                 f"margin-top:2px; padding:8px 10px; cursor:pointer; font-family:'Cinzel',serif; font-size:11.5px; font-weight:600;"
                 f"letter-spacing:.1em; background:rgba(0,0,0,.3); border:1px solid; border-radius:4px; {btn_style}"
+                f"{filo_de_boton(btn_style)}"
             )
         )
         if bloqueada or frenada_por_la_guia:
@@ -2479,7 +2476,7 @@ def _conflicts_screen(
         ui.html(
             "<h2 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:17px; letter-spacing:.2em; color:#e7d6ad;\">SIN RESOLVER</h2>"
             f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:12px; color:{RED_SOFT};\">◆ {len(conflicts)}</span>"
-            '<span style="flex:1; height:1px; background:linear-gradient(90deg,rgba(200,168,106,.4),transparent);"></span>'
+            + divisor_linea_html("rgba(200,168,106,.4)")
         ).style(_FRAGMENTO)
         on_scan = _cb(callbacks, "on_conflict_scan")
         if on_scan is not None:
@@ -2529,7 +2526,7 @@ def _resolved_section(resolved: list[dict[str, Any]]) -> None:
         ui.html(
             "<h3 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:14px; letter-spacing:.18em; color:#8fae86;\">RESUELTAS</h3>"
             f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:{GREEN};\">◆ {len(resolved)}</span>"
-            '<span style="flex:1; height:1px; background:linear-gradient(90deg,rgba(95,156,107,.35),transparent);"></span>'
+            + divisor_linea_html("rgba(95,156,107,.35)")
         ).style(_FRAGMENTO)
     with ui.element("div").style("display:flex; flex-direction:column; gap:7px;"):
         for c in resolved:
@@ -2598,11 +2595,8 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
     cierra antes cualquier otra versión de Sky-Claw y escribe qué verificó; sin ese texto «Habilitar» no llama a
     nada (el controlador vuelve a exigirlo).
     """
-    card = (
-        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
-        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
-    )
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">HABILITAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2661,11 +2655,8 @@ def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
     Una corrida anterior de LOOT quedó sin cerrar y la reserva del orden de carga sigue tomada. El operador confirma
     que no queda nada vivo y cómo quedaron los archivos; sin ese texto no se llama a nada.
     """
-    card = (
-        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
-        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
-    )
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RECUPERAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2717,11 +2708,8 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
     y se persiste vía ``on_conflict_resolve(id, resolution)``.
     """
     cid = c.get("id")
-    card = (
-        "min-width:420px; max-width:92vw; padding:22px 24px; border-radius:6px; color:#e8e2d4;"
-        "background:linear-gradient(168deg, rgba(26,32,40,.98), rgba(11,14,19,.99)); border:1px solid rgba(200,168,106,.4);"
-    )
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").style(card):
+    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RESOLVER DISPUTA</div>"
             f"<div style=\"font-family:'EB Garamond',serif; font-size:13px; color:#c9c0aa; margin-bottom:14px;\">{_e(c.get('mod_a', '?'))}"
@@ -3043,7 +3031,7 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
     ui.html(
         '<div style="display:flex; align-items:center; gap:16px; margin-bottom:14px;">'
         "<h2 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:17px; letter-spacing:.2em; color:#e7d6ad;\">SOLICITUD PENDIENTE</h2>"
-        '<span style="flex:1; height:1px; background:linear-gradient(90deg,rgba(200,168,106,.4),transparent);"></span></div>'
+        f"{divisor_linea_html('rgba(200,168,106,.4)')}</div>"
     )
     if pending:
         card = (
@@ -3085,7 +3073,7 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
         '<div style="display:flex; align-items:center; gap:16px; margin:8px 0 14px;">'
         "<h3 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:14px; letter-spacing:.18em; color:#c9b998;\">REGISTRO DE LA PUERTA</h3>"
         f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#857c69;\">{len(history)}</span>"
-        '<span style="flex:1; height:1px; background:linear-gradient(90deg,rgba(200,168,106,.25),transparent);"></span></div>'
+        f"{divisor_linea_html('rgba(200,168,106,.25)')}</div>"
     )
     if not history:
         ui.html(

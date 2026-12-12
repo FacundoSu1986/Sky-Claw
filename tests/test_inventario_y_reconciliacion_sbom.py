@@ -2088,3 +2088,64 @@ def test_lic06_sbom_emite_gpl3_or_later_y_gpl3_only_en_binario_combinado(tmp_pat
     assert rep_amb["ambiguous_attributions"]
     pkg_exe_amb = next(p for p in sbom_amb["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClawApp-Exe")
     assert pkg_exe_amb["licenseConcluded"] == "NOASSERTION"
+
+
+def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp_path: Path) -> None:
+    """El emblema de la marca (generado con IA por el propietario) entra al .exe con la misma receta que el hero."""
+    # Arrange
+    exe = _construir_carchive_exe(
+        tmp_path / "SkyClawApp_emblema.exe",
+        [
+            ("struct", b"boot-struct", "m", True),
+            ("pyimod01_archive", b"boot-archive", "m", True),
+            ("sky_claw/__main__", b"entry-script", "s", True),
+            ("PYZ-00.pyz", _construir_pyz_bytes({"sky_claw": (1, b"pyc-skyclaw")}), "z", False),
+            ("base_library.zip", _construir_zip_bytes([("encodings/__init__.pyc", b"stdlib-enc")]), "x", False),
+            ("python311.dll", _construir_dll_python_con_pe_version(3, 11, 9), "b", True),
+            ("sky_claw/app/gui/styles.css", b"body{}", "x", True),
+            ("sky_claw/app/gui/assets/emblema_draconato.webp", b"RIFF-emblema-WEBP", "x", False),
+            ("sky_claw/app/security/security_policy.yaml", b"domains: []", "x", True),
+        ],
+    )
+    inventario = inv.inventariar_ejecutable(exe)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
+
+    # Act
+    _sbom, reporte, codigo = rec.reconciliar(
+        inventario,
+        _entorno_limpio(),
+        build_python_version="3.11.9",
+        creado_en="2026-12-12T18:00:00Z",
+    )
+
+    # Assert
+    entradas_por_nombre = {e["name"]: e for e in inventario["entries"]}
+    assert entradas_por_nombre["sky_claw/app/gui/assets/emblema_draconato.webp"]["redistribution_rights_status"] == (
+        "OWNER_DECLARED_AI_ORIGIN"
+    )
+    assert not any("emblema_draconato" in b for b in reporte["blockers"]), reporte["blockers"]
+
+
+def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
+    """La declaración de origen sólo protege la redistribución si TODOS los activos gráficos participan.
+
+    Enumera el directorio real (no una lista a mano): una imagen nueva en ``gui/assets`` sin su entrada en
+    ``_ACTIVOS_IA_DECLARADOS_PROPIETARIO`` y en THIRD_PARTY_NOTICES.md rompe acá, antes que en el gate del .exe.
+    Las fuentes OFL viven en ``assets/fonts`` con su propia receta y quedan fuera.
+    """
+    # Arrange
+    raiz = Path(__file__).resolve().parent.parent
+    assets_dir = raiz / "sky_claw" / "app" / "gui" / "assets"
+    avisos = (raiz / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+
+    # Act
+    graficos = {f"sky_claw/app/gui/assets/{p.name}" for p in assets_dir.iterdir() if p.is_file()}
+
+    # Assert
+    assert graficos == {
+        "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
+        "sky_claw/app/gui/assets/emblema_draconato.webp",
+    }
+    assert graficos == set(inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO)
+    for ruta in graficos:
+        assert f"`{ruta}`" in avisos, f"{ruta} sin su decisión registrada en THIRD_PARTY_NOTICES.md"
