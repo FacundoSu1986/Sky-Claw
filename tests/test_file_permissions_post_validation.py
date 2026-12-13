@@ -484,6 +484,13 @@ _VEREDICTO_CON_ETIQUETA: dict[str, Callable[[str, str], bool]] = {
     "_salida_declara_etiqueta_integridad": lambda salida, _p: (
         fp_mod._salida_declara_etiqueta_integridad(salida) is True
     ),
+    # Guarda de legibilidad (U+FFFD en un principal): con una etiqueta localizada
+    # pero legible NO lanza; si lanzara, bloquearía toda DACL con etiqueta.
+    "_exigir_aces_legibles": lambda salida, _p: fp_mod._exigir_aces_legibles(Path("C:/rig/.sky_claw"), salida) is None,
+    # Principal completo de la línea de la ruta: con etiqueta sigue siendo el dueño.
+    "_principal_de_la_linea_de_ruta": lambda salida, _p: (
+        fp_mod._principal_de_la_linea_de_ruta(Path("C:/rig/.sky_claw"), salida) == _PRINCIPAL_DUENO
+    ),
 }
 
 
@@ -503,6 +510,8 @@ def test_la_familia_de_parsers_de_icacls_esta_congelada():
             "_parse_aces_with_perms",
             "_dacl_owner_has_inherited_full_control",
             "_salida_declara_etiqueta_integridad",
+            "_exigir_aces_legibles",
+            "_principal_de_la_linea_de_ruta",
         }
     )
 

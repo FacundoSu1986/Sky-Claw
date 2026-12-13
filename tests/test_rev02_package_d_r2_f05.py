@@ -43,16 +43,16 @@ _CLAVE = b"clave-de-prueba-rev02-f05"
 def _acl_neutralizado(monkeypatch: pytest.MonkeyPatch) -> None:
     """Neutraliza el endurecimiento de ACL: NO es parte del contrato de F05.
 
-    ``restrict_to_owner`` falla en este host con un error PREEXISTENTE de
-    ``file_permissions._get_current_logon_sid`` (``re.search`` sobre
-    ``result.stdout is None``). No lo introduce F05 y no se corrige acá —está
-    fuera del Write-Set autorizado—, pero contaminaría los seis tests y haría
-    imposible saber si miden lo que dicen medir.
+    Cuando se escribió F05, ``restrict_to_owner`` fallaba en el host del
+    paquete con un error PREEXISTENTE de ``file_permissions._get_current_logon_sid``
+    (``re.search`` sobre ``result.stdout is None``: ``whoami /groups`` en cp850
+    decodificado como UTF-8 estricto bajo ``PYTHONUTF8=1``). Ese defecto ya está
+    corregido y anclado en ``tests/test_file_permissions_decodificacion_consola.py``.
 
-    La evidencia de que el fallo es preexistente e independiente de mis cambios
-    está en ``logs/72_baseline_acl.txt``: 5 tests de ``file_permissions``
-    fallan igual sin que este paquete toque ese módulo. El control de ACL sin
-    privilegios queda BLOCKED según el mandato §9.
+    La neutralización se conserva por su motivo de fondo: el ACL no es parte del
+    contrato de F05, y un fallo de ACL contaminaría los seis tests y haría
+    imposible saber si miden lo que dicen medir. La cobertura del ACL vive en las
+    suites de ``file_permissions``.
     """
     from sky_claw.app.security import file_permissions
 
