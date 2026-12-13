@@ -217,3 +217,48 @@ def test_paridad_ast_gui_supervisor_agente_comparten_dispatcher() -> None:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "ExecuteSynthesisPipelineStrategy"
     ]
     assert len(registro) == 1
+
+
+def test_modlist_ausente_con_ganador_en_data_es_fresco(tmp_path: Path) -> None:
+    mo2 = tmp_path / "MO2"
+    perfil = mo2 / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    plugins = perfil / "plugins.txt"
+    plugins.write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n", encoding="utf-8")
+    game = tmp_path / "game"
+    parche = game / "Data" / "Bashed Patch, 0.esp"
+    parche.parent.mkdir(parents=True)
+    parche.write_bytes(b"parche")
+    almacen = AlmacenJSON(tmp_path / "estado" / "etapa6_testigos.json")
+    clave = clave_de_testigo(plugins_txt=plugins, destino_data=parche)
+    almacen.guardar(clave, TestigoPrevio(existia=False, sha256=None), huella_contexto=huella_de_contexto(plugins))
+    _verificar_con_almacen(
+        artefacto=parche, plugins_txt=plugins, destino_data=parche, testigo_previo=None, almacen=almacen
+    )
+    assert (
+        evaluar_etapa6(perfil=perfil, game=game, mo2=mo2, mods_dir=None, outputs_plugins=(), almacen=almacen)
+        is StageReadinessState.COMMITTED_FRESH
+    )
+
+
+def test_error_de_enlace_al_evaluar_deja_warning_con_ruta(escenario, monkeypatch, caplog) -> None:
+    from sky_claw.local.tools import stage_readiness
+
+    def fallar(_perfil):
+        raise OSError("enlace inseguro: /ruta/perfil")
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", fallar)
+    assert _estado(escenario) is StageReadinessState.STALE
+    assert "/ruta/perfil" in caplog.text and "enlace inseguro" in caplog.text
+
+
+def test_enlace_en_ancestro_del_ganador_deja_warning_con_ruta(escenario, monkeypatch, caplog) -> None:
+    from sky_claw.local.tools import stage_readiness
+
+    enlace = escenario[3].parent
+    detectar = stage_readiness.link_kind_or_raise
+    monkeypatch.setattr(
+        stage_readiness, "link_kind_or_raise", lambda ruta: "junction" if ruta == enlace else detectar(ruta)
+    )
+    assert _estado(escenario) is StageReadinessState.STALE
+    assert str(enlace) in caplog.text and "enlace" in caplog.text

@@ -2046,3 +2046,56 @@ def test_guard_salida_clasica_solo_cuando_es_destino(
     assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
     (mo2 / "overwrite").rmdir()
     assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"
+
+
+def test_guard_sandbox_no_excluye_mod_clasico_ajeno(
+    synthesis_service: SynthesisPipelineService, tmp_path: pathlib.Path
+) -> None:
+    mo2 = tmp_path / "MO2"
+    (mo2 / "overwrite").rmdir()
+    mods = mo2 / "mods"
+    (mods / "Synthesis Output").mkdir(parents=True)
+    synthesis_service._path_resolver.get_mo2_mods_path_best_effort.return_value = mods
+    synthesis_service._output_path = tmp_path / "sandbox" / "overwrite"
+    (mo2 / "profiles" / "Default" / "modlist.txt").write_text("+Synthesis Output\n", encoding="utf-8")
+    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+
+
+async def test_guard_denegado_no_crea_ni_restaura_snapshots(
+    synthesis_service: SynthesisPipelineService,
+    snapshot_manager: FileSnapshotManager,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
+
+    almacen_por_defecto().ruta.unlink()
+    salida = tmp_path / "MO2" / "overwrite" / "Synthesis.esp"
+    salida.write_bytes(b"original")
+    antes = set((tmp_path / "snapshots").rglob("*"))
+    with (
+        patch.object(snapshot_manager, "create_snapshot", wraps=snapshot_manager.create_snapshot) as crear,
+        patch.object(snapshot_manager, "restore_snapshot", wraps=snapshot_manager.restore_snapshot) as restaurar,
+        patch.object(SynthesisRunner, "run_pipeline", new_callable=AsyncMock) as ejecutar,
+    ):
+        resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"], create_snapshot=True)
+    assert not resultado["success"] and "MISSING" in resultado["message"]
+    crear.assert_not_awaited()
+    restaurar.assert_not_awaited()
+    ejecutar.assert_not_awaited()
+    mock_journal.begin_transaction.assert_not_awaited()
+    assert salida.read_bytes() == b"original"
+    assert set((tmp_path / "snapshots").rglob("*")) == antes
+
+
+def test_error_de_enlace_en_readiness_deja_warning_con_ruta(
+    synthesis_service: SynthesisPipelineService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from sky_claw.local.tools import stage_readiness
+
+    def fallar(_perfil):
+        raise OSError("enlace inseguro: /ruta/perfil")
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", fallar)
+    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+    assert "/ruta/perfil" in caplog.text and "enlace inseguro" in caplog.text

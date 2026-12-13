@@ -49,7 +49,7 @@ from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.security.links import link_kind_or_raise_with_retry
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
-from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME, SYNTHESIS_MOD_NAME, synthesis_output_target
+from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME, synthesis_output_target
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
@@ -913,21 +913,34 @@ class SynthesisPipelineService:
                         candidato = entrada.strip().decode("utf-8")
                         if any(es_output_de_grupo(candidato, grupo) for grupo in grupos):
                             outputs.add(candidato)
+            mods_resueltos = mods if isinstance(mods, pathlib.Path) else None
+            destino = synthesis_output_target(
+                mo2=mo2, override=self._output_path, mods_dir=mods_resueltos, administrada=self._salida_administrada
+            )
+            destino_administrado = synthesis_output_target(
+                mo2=mo2, override=None, mods_dir=mods_resueltos, administrada=True
+            )
+            mods_salida = (
+                (destino.name,)
+                if destino is not None
+                and destino_administrado is not None
+                and destino.parent == destino_administrado.parent
+                else ()
+            )
             return evaluar_etapa6(
                 perfil=perfil,
                 game=game,
                 mo2=mo2,
                 mods_dir=mods if isinstance(mods, pathlib.Path) else None,
                 outputs_plugins=tuple(outputs),
-                outputs_mods=(
-                    (SYNTHESIS_MANAGED_MOD_NAME,)
-                    if self._salida_administrada
-                    else ((SYNTHESIS_MOD_NAME,) if not (mo2 / "overwrite").exists() else ())
-                ),
+                outputs_mods=mods_salida,
                 almacen=almacen,
                 recibo=recibo,
             ).value
-        except (OSError, ValueError, TypeError, RuntimeError, PathViolationError):
+        except OSError as exc:
+            logger.warning("Etapa 6 STALE: no se pudo inspeccionar el perfil o el recibo: %s", exc)
+            return StageReadinessState.STALE.value
+        except (ValueError, TypeError, RuntimeError, PathViolationError):
             return StageReadinessState.STALE.value
 
     # ------------------------------------------------------------------
@@ -1120,7 +1133,7 @@ class SynthesisPipelineService:
         )
 
         # --- Transactional execution ---
-        # Order: lock → snapshot → begin_transaction → execute → commit/abort.
+        # Order: lock → readiness → snapshot → begin_transaction → execute → commit/abort.
         # El runner puede generar un conjunto split (base + _2 + _3 …), así que
         # el snapshot cubre todos los outputs existentes de los grupos elegidos.
         target_files = list(output_files_before) if create_snapshot and not promocion_administrada else []
@@ -1150,7 +1163,7 @@ class SynthesisPipelineService:
                 snapshot_manager=self._snapshot_manager,
                 resource_id=self.RESOURCE_ID,
                 agent_id=self.AGENT_ID,
-                target_files=target_files,
+                target_files=[],
                 metadata={"source": "synthesis_pipeline", "patchers": patcher_ids},
             ) as tx_lock:
                 if await asyncio.to_thread(runner.settings_fingerprint) != settings_fingerprint:
@@ -1177,6 +1190,18 @@ class SynthesisPipelineService:
                 )
                 if estado_etapa6 != "COMMITTED_FRESH":
                     raise SynthesisExecutionError(f"Stage 6 readiness: {estado_etapa6}")
+
+                # Sólo después del guard: una denegación nunca copia ni restaura salidas.
+                # Se publican los snapshots al lock sólo cuando todos fueron creados;
+                # un fallo de preparación aún no puede haber mutado los outputs.
+                snapshots = []
+                for file_path in target_files:
+                    if file_path.exists() and file_path.is_file():
+                        snapshot = await self._snapshot_manager.create_snapshot(
+                            file_path, metadata={"source": "synthesis_pipeline", "patchers": patcher_ids}
+                        )
+                        snapshots.append(snapshot)
+                tx_lock.snapshots.extend(snapshots)
 
                 # Begin journal transaction AFTER lock+snapshot acquired
                 tx_id = await self._journal.begin_transaction(

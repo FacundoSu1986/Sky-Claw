@@ -399,7 +399,7 @@ def _verificar_con_almacen(
             captura = capturar_perfil(plugins_txt.parent)
             if huella_de_captura(captura, outputs_plugins=()) != registro_gobernante.huella_contexto:
                 raise ValueError("el contexto del perfil cambió antes de emitir el recibo")
-            almacen.consumir_y_emitir_recibo(
+            emitido = almacen.consumir_y_emitir_recibo(
                 clave,
                 testigo=testigo,
                 generacion=generacion_para_consumir,
@@ -407,9 +407,14 @@ def _verificar_con_almacen(
                 sha256_salida=veredicto.huella.sha256,
                 captura=captura,
             )
+            if not emitido:
+                logger.warning(
+                    "[FASE-6-asistida] Veredicto fresco, pero el recibo durable no se emitió (CAS perdido).",
+                    extra={"pipeline_stage": _ETAPA_WRYE_BASH, "tx_id": None},
+                )
         except (OSError, ValueError) as exc:
             logger.warning(
-                "[FASE-6-asistida] El parche es válido y fresco, pero no se pudo limpiar el testigo durable (%s).",
+                "[FASE-6-asistida] El parche es válido y fresco, pero no se pudo limpiar el testigo durable ni emitir el recibo durable (%s).",
                 exc,
                 extra={"pipeline_stage": _ETAPA_WRYE_BASH, "tx_id": None},
             )

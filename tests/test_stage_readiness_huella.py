@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from sky_claw.local.tools.stage_readiness import StageReadinessState, huella_perfil
+from tests._symlink_guard import symlink_guard
 
 
 def _perfil(ruta: Path) -> None:
@@ -44,6 +45,7 @@ def test_plugins_ausente_falla_cerrado(tmp_path: Path) -> None:
         huella_perfil(tmp_path, outputs_plugins=())
 
 
+@symlink_guard
 @pytest.mark.parametrize("nombre", ["plugins.txt", "loadorder.txt", "modlist.txt"])
 def test_enlaces_fallan_cerrado(tmp_path: Path, nombre: str) -> None:
     _perfil(tmp_path)
@@ -121,3 +123,26 @@ def test_mod_de_salida_no_invalida_al_agregar_fin_de_linea(tmp_path: Path) -> No
     inicial = huella_perfil(tmp_path, **opciones)
     modlist.write_text("+Base\n+Synthesis Output\n", encoding="utf-8")
     assert huella_perfil(tmp_path, **opciones) == inicial
+
+
+def test_fallo_fdopen_cierra_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from sky_claw.local.tools import stage_readiness
+
+    _perfil(tmp_path)
+    cerrar_real = os.close
+    cerrados = []
+
+    def cerrar(fd):
+        cerrados.append(fd)
+        cerrar_real(fd)
+
+    def fallar(*args, **kwargs):
+        raise OSError("fdopen falló")
+
+    monkeypatch.setattr(stage_readiness.os, "close", cerrar)
+    monkeypatch.setattr(stage_readiness.os, "fdopen", fallar)
+    with pytest.raises(OSError, match="fdopen falló"):
+        stage_readiness.capturar_perfil(tmp_path)
+    assert len(cerrados) == 1

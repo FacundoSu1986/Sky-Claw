@@ -311,3 +311,24 @@ def test_leer_recibo_ausente_no_crea_directorio_ni_lock(tmp_path: Path) -> None:
     ruta.write_text(json.dumps({}), encoding="utf-8")
     assert almacen.leer_recibo(clave) is None
     assert sorted(p.name for p in ruta.parent.iterdir()) == ["testigos.json"]
+
+
+def test_cas_perdido_deja_rastro_sin_cambiar_el_veredicto(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from sky_claw.local.tools.wrye_bash_asistida import huella_de_contexto
+    from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
+
+    plugins = tmp_path / "plugins.txt"
+    plugins.write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n", encoding="utf-8")
+    parche = tmp_path / "Bashed Patch, 0.esp"
+    parche.write_bytes(b"parche")
+    almacen = AlmacenJSON(tmp_path / "testigos.json")
+    destino = tmp_path / "Data" / parche.name
+    clave = clave_de_testigo(plugins_txt=plugins, destino_data=destino)
+    almacen.guardar(clave, TestigoPrevio(existia=False, sha256=None), huella_contexto=huella_de_contexto(plugins))
+    with patch.object(almacen, "consumir_y_emitir_recibo", return_value=False):
+        veredicto, _, _ = _verificar_con_almacen(
+            artefacto=parche, plugins_txt=plugins, destino_data=destino, testigo_previo=None, almacen=almacen
+        )
+    assert veredicto.frescura_probada
+    assert almacen.leer_recibo(clave) is None
+    assert "recibo durable" in caplog.text and "CAS" in caplog.text

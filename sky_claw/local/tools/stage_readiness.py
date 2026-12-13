@@ -5,8 +5,10 @@ La huella por sí sola no acredita que una etapa haya sido completada.
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import hashlib
+import logging
 import os
 import pathlib
 import stat
@@ -19,6 +21,8 @@ if TYPE_CHECKING:
 from sky_claw.app.security.links import link_kind_or_raise
 from sky_claw.local.loot.outcome import parse_load_order_bytes
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
+
+logger = logging.getLogger(__name__)
 
 
 class StageReadinessState(enum.StrEnum):
@@ -44,7 +48,13 @@ def _leer_archivo(ruta: pathlib.Path, *, obligatorio: bool) -> bytes | None:
     fd = os.open(
         ruta, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
     )
-    with os.fdopen(fd, "rb") as archivo:
+    try:
+        archivo = os.fdopen(fd, "rb")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+    with archivo:
         abierto = os.fstat(archivo.fileno())
         if not stat.S_ISREG(abierto.st_mode) or (abierto.st_dev, abierto.st_ino) != (info.st_dev, info.st_ino):
             raise OSError(f"El archivo cambió al abrirlo: {ruta}")
@@ -150,12 +160,13 @@ def evaluar_etapa6(
             for entrada, activo in parse_load_order_bytes(plugins.removeprefix(b"\xef\xbb\xbf"))
         ):
             return StageReadinessState.STALE
-        mods = None if actual["modlist.txt"] is None else read_enabled_mods(perfil / "modlist.txt")
+        mods = () if actual["modlist.txt"] is None else read_enabled_mods(perfil / "modlist.txt")
         ganador = bashed_patch_en_overlay(game=game, mo2=mo2, mods_dir=mods_dir, mods_habilitados=mods)
         if ganador is None or not ganador.cobertura_completa:
             return StageReadinessState.STALE
         for componente in (ganador.ruta.parent, *ganador.ruta.parent.parents):
             if link_kind_or_raise(componente) is not None:
+                logger.warning("Etapa 6 STALE: la ruta del parche ganador contiene un enlace: %s", componente)
                 return StageReadinessState.STALE
         contenido = _leer_archivo(ganador.ruta, obligatorio=True)
         if contenido is None or not contenido or hashlib.sha256(contenido).hexdigest() != recibo.sha256_salida:
@@ -163,5 +174,8 @@ def evaluar_etapa6(
         if capturar_perfil(perfil) != actual:
             return StageReadinessState.STALE
         return StageReadinessState.COMMITTED_FRESH
-    except (OSError, ValueError, UnicodeError, VfsAttestationError):
+    except OSError as exc:
+        logger.warning("Etapa 6 STALE: no se pudo inspeccionar el perfil o el parche: %s", exc)
+        return StageReadinessState.STALE
+    except (ValueError, UnicodeError, VfsAttestationError):
         return StageReadinessState.STALE
