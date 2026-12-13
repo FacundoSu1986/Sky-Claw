@@ -689,8 +689,8 @@ async def test_analyze_prerequisites_cancelacion_durante_copia_drena_hilo_y_limp
 
     teardown_original = pm.teardown
 
-    async def _teardown_rastreado() -> list[pathlib.Path]:
-        res = await teardown_original()
+    async def _teardown_rastreado(*, incluir_config_mod: bool = True) -> list[pathlib.Path]:
+        res = await teardown_original(incluir_config_mod=incluir_config_mod)
         eventos.append("teardown_done")
         return res
 
@@ -803,6 +803,171 @@ async def test_analyze_prerequisites_fallo_parcial_en_copia_limpia_clon_y_preser
     res_preexistente = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
     assert res_preexistente["success"] is False
     assert centinela.read_text(encoding="utf-8") == "no-borrar"
+
+
+async def test_analyze_prerequisites_teardown_preserva_config_mod_preexistente(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fase A jamás borra `config_mod_path` preexistente al limpiar su perfil clonado."""
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.grass_profile import GrassProfileManager
+    from sky_claw.local.mo2.vfs import MO2Controller
+
+    entorno = _crear_entorno_mo2(tmp_path)
+    shutil.rmtree(entorno["profile_clone"])
+    validator = PathValidator(roots=[entorno["mo2_root"], entorno["game_dir"], entorno["xedit_exe"].parent])
+    mo2 = MO2Controller(entorno["mo2_root"], validator)
+    pm = GrassProfileManager(
+        install_root=entorno["mo2_root"],
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        path_validator=validator,
+        source_profile="Default",
+        controller=mo2,
+    )
+    pm.config_mod_path.mkdir(parents=True, exist_ok=True)
+    marcador = pm.config_mod_path / "preservar.ini"
+    marcador.write_text("intacto=1", encoding="utf-8")
+
+    broker = AsyncMock()
+    broker.wait_until_ready = AsyncMock(return_value=None)
+    broker.submit = AsyncMock(side_effect=RuntimeError("fallo simulado en broker"))
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado_grass"))
+
+    xedit_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        profile_manager=pm,
+        mo2=mo2,
+        game_path=entorno["game_dir"],
+        overwrite_grass_dir=entorno["mo2_root"] / "overwrite" / "Grass",
+        xedit_runner_provider=lambda: xedit_runner,
+        vfs_broker=broker,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+        lock_factory=lambda **_kw: _lock_fake(),
+    )
+
+    res = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
+    assert res["success"] is False
+    assert not entorno["profile_clone"].exists(), "el perfil clonado debe limpiarse"
+    assert marcador.read_text(encoding="utf-8") == "intacto=1", "config_mod_path preexistente debe conservarse"
+
+
+async def test_analyze_prerequisites_omite_teardown_si_timeout_tiene_terminalidad_desconocida(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ante timeout del broker con terminalidad no confirmada, Fase A veta el teardown del clon."""
+    from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.grass_profile import GrassProfileManager
+    from sky_claw.local.mo2.vfs import MO2Controller
+
+    entorno = _crear_entorno_mo2(tmp_path)
+    shutil.rmtree(entorno["profile_clone"])
+    validator = PathValidator(roots=[entorno["mo2_root"], entorno["game_dir"], entorno["xedit_exe"].parent])
+    mo2 = MO2Controller(entorno["mo2_root"], validator)
+    pm = GrassProfileManager(
+        install_root=entorno["mo2_root"],
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        path_validator=validator,
+        source_profile="Default",
+        controller=mo2,
+    )
+
+    timeout_sin_confirmar = VfsJobTimeoutError("timeout con worker sin confirmar")
+    mark_unknown_terminality(timeout_sin_confirmar)
+    broker = AsyncMock()
+    broker.wait_until_ready = AsyncMock(return_value=None)
+    broker.submit = AsyncMock(side_effect=timeout_sin_confirmar)
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado_grass"))
+
+    xedit_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        profile_manager=pm,
+        mo2=mo2,
+        game_path=entorno["game_dir"],
+        overwrite_grass_dir=entorno["mo2_root"] / "overwrite" / "Grass",
+        xedit_runner_provider=lambda: xedit_runner,
+        vfs_broker=broker,
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+        lock_factory=lambda **_kw: _lock_fake(),
+    )
+
+    res = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
+    assert res["success"] is False
+    assert entorno["profile_clone"].exists(), "el clon debe conservarse mientras el worker pueda seguir vivo"
+    assert any("OMITIDO" in item for item in res.get("teardown_failures", []))
+
+
+async def test_brokered_runner_rechaza_staging_si_edit_scripts_es_enlace(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ensure_scripts_staged` falla cerrado si `Edit Scripts` es symlink/junction."""
+    from sky_claw.local.xedit.runner import XEditValidationError
+
+    entorno = _crear_entorno_mo2(tmp_path)
+    edit_scripts = entorno["xedit_exe"].parent / "Edit Scripts"
+
+    def _fake_link_kind(path: pathlib.Path) -> str | None:
+        if path == edit_scripts:
+            return "junction"
+        return None
+
+    monkeypatch.setattr("sky_claw.local.mo2.brokered_xedit_grass.link_kind_or_raise_with_retry", _fake_link_kind)
+    runner = BrokeredXEditGrassRunner(
+        broker=AsyncMock(),
+        instance_id="mo2-test",
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        install_root=entorno["mo2_root"],
+        profile="SkyClaw-GrassCache",
+        source_profile="Default",
+        game_data_dir=entorno["physical_data"],
+        xedit_exe=entorno["xedit_exe"],
+    )
+
+    with pytest.raises(XEditValidationError, match="enlace"):
+        await runner.ensure_scripts_staged([SCRIPT_WORLDSPACES])
+
+
+async def test_worker_xedit_grass_preserva_missing_plugins_del_handler_en_merge(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """El merge de `execute_worker_manifest` no debe pisar `missing_plugins` reportado por el handler."""
+    entorno = _crear_entorno_mo2(tmp_path, mod_plugin="WorldMod.esp", materializar_mod_en_virtual=True)
+    # expected_plugins pasa el gate genérico (solo Skyrim.esm), pero plugins pide WorldMod.esp que borramos tras gate.
+    manifest = _manifest_xedit(
+        entorno,
+        plugins=["Skyrim.esm", "WorldMod.esp"],
+        expected_plugins=["Skyrim.esm"],
+    )
+    # Simulamos que WorldMod.esp desaparece antes del handler pero después del gate genérico.
+    original_expected_vis = __import__(
+        "sky_claw.local.mo2.vfs_worker", fromlist=["_expected_plugins_visibility"]
+    )._expected_plugins_visibility
+
+    def _vis_con_desaparicion(m: VfsWorkerManifest) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        res = original_expected_vis(m)
+        (entorno["virtual_data"] / "WorldMod.esp").unlink(missing_ok=True)
+        return res
+
+    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker._expected_plugins_visibility", _vis_con_desaparicion)
+
+    resultado = await execute_worker_manifest(
+        manifest,
+        grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+    )
+
+    assert resultado.success is False
+    assert resultado.tool_result.get("missing_plugins") == ["WorldMod.esp"]
 
 
 # ---------------------------------------------------------------------------

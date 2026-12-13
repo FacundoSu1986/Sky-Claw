@@ -92,7 +92,11 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
         mo2_root=mo2_root,
     )
 
+    clone_dir_expected = mo2_root / "profiles" / pm.clone_profile
+    clon_preexistente = clone_dir_expected.exists()
+    clone_iniciado = False
     clone_creado = False
+    error_ejecucion: str | None = None
     evidencia: dict[str, Any] = {
         "instance_id": instance_id,
         "source_profile": args.profile,
@@ -103,6 +107,7 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
     await broker.start()
     try:
+        clone_iniciado = True
         clone_dir = await pm.create_clone_profile()
         clone_creado = True
         evidencia["clone_exists_during_run"] = clone_dir.is_dir()
@@ -132,11 +137,15 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidencia["zero_bounds"] = zb_report.to_dict()
         evidencia["expected_worldspace_detected"] = args.expected_worldspace in ws_report.editor_ids
         evidencia["attestation"] = vfs_result.attestation if vfs_result is not None else None
+    except Exception as exc:
+        error_ejecucion = str(exc)
+        evidencia["error"] = error_ejecucion
     finally:
-        if clone_creado:
-            teardown_failures = await pm.teardown()
+        debe_limpiar = clone_creado or (clone_iniciado and not clon_preexistente and clone_dir_expected.exists())
+        if debe_limpiar:
+            teardown_failures = await pm.teardown(incluir_config_mod=False)
             evidencia["teardown_failures"] = [str(p) for p in teardown_failures]
-            evidencia["clone_cleaned"] = not (mo2_root / "profiles" / pm.clone_profile).exists()
+            evidencia["clone_cleaned"] = not clone_dir_expected.exists()
         await broker.close()
 
     snap_profile_despues = _snapshot_tree_sha256(source_profile_dir)
@@ -144,7 +153,8 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
     evidencia["source_profile_unchanged"] = snap_profile_antes == snap_profile_despues
     evidencia["physical_data_unchanged"] = snap_data_antes == snap_data_despues
     evidencia["pass"] = bool(
-        evidencia.get("clone_exists_during_run")
+        error_ejecucion is None
+        and evidencia.get("clone_exists_during_run")
         and evidencia.get("expected_worldspace_detected")
         and evidencia.get("source_profile_unchanged")
         and evidencia.get("physical_data_unchanged")

@@ -435,7 +435,7 @@ async def execute_worker_manifest(
         outputs=tuple(path.resolve() for path in execution.outputs),
         rollback_state="not_required" if execution.success else "pending",
         attestation=attestation,
-        tool_result={**execution.tool_result, **visibility_evidence},
+        tool_result={**visibility_evidence, **execution.tool_result},
     )
 
 

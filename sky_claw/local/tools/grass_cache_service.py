@@ -63,6 +63,7 @@ from sky_claw.app.db.locks import (
     liberar_lease_definitiva,
     sostener_lease,
 )
+from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.security.links import path_present
 from sky_claw.config import SystemPaths
@@ -518,7 +519,11 @@ class GrassCacheService:
                     "El runner de xEdit no expone una ruta válida al ejecutable para Fase A brokered."
                 )
         except Exception as exc:  # noqa: BLE001 — contrato exige dict, no excepción
-            logger.warning("Fase A de grass falló al resolver dependencias", exc_info=True)
+            logger.warning(
+                "Fase A de grass falló al resolver dependencias",
+                exc_info=True,
+                extra={"pipeline_stage": 8, "tx_id": None},
+            )
             mensaje_deps = str(exc)
             return {
                 "success": False,
@@ -604,6 +609,7 @@ class GrassCacheService:
                 clon_preexistente = await asyncio.to_thread(path_present, clone_dir)
                 clone_iniciado = False
                 clone_creado = False
+                terminalidad_no_confirmada = False
 
                 async def _crear_clon() -> None:
                     nonlocal clone_creado
@@ -637,36 +643,57 @@ class GrassCacheService:
                     )
                     ws = await self._analyzer.list_grass_worldspaces(plugins, brokered_runner, timeout=timeout)
                     zb = await self._analyzer.detect_zero_bound_grass(plugins, brokered_runner, timeout=timeout)
+                except BaseException as exc:
+                    if exception_forbids_rollback(exc):
+                        terminalidad_no_confirmada = True
+                    raise
                 finally:
-                    debe_limpiar_clon = clone_creado
-                    if not debe_limpiar_clon and clone_iniciado and not clon_preexistente:
-                        # Si copytree falló a mitad dejando un destino parcial propio (no existía
-                        # antes de esta corrida bajo el lock), se limpia antes de soltar locks.
-                        try:
-                            debe_limpiar_clon = await esperar_terminar(
-                                asyncio.to_thread(path_present, clone_dir),
-                                descripcion="verificar_clon_parcial_fase_a_grass",
-                            )
-                        except OSError as exc:
-                            teardown_failures.append(
-                                f"No se pudo verificar si quedó clon parcial en {clone_dir}: {exc}"
-                            )
-                    if debe_limpiar_clon:
-                        teardown_failures = [
-                            *teardown_failures,
-                            *(
-                                await esperar_terminar(
-                                    self._teardown_best_effort(),
+                    cancelado_en_limpieza = False
+                    if terminalidad_no_confirmada:
+                        teardown_failures.append(
+                            "teardown del clon OMITIDO: terminalidad del worker VFS no demostrada; "
+                            "se conserva el perfil temporal"
+                        )
+                    else:
+                        debe_limpiar_clon = clone_creado
+                        if not debe_limpiar_clon and clone_iniciado and not clon_preexistente:
+                            # Si copytree falló a mitad dejando un destino parcial propio (no existía
+                            # antes de esta corrida bajo el lock), se limpia antes de soltar locks.
+                            try:
+                                debe_limpiar_clon = await esperar_terminar(
+                                    asyncio.to_thread(path_present, clone_dir),
+                                    descripcion="verificar_clon_parcial_fase_a_grass",
+                                )
+                            except asyncio.CancelledError:
+                                # Ante cancelación durante el probe, limpiar de forma conservadora el
+                                # clon propio y propagar CancelledError recién después del teardown.
+                                cancelado_en_limpieza = True
+                                debe_limpiar_clon = True
+                            except OSError as exc:
+                                teardown_failures.append(
+                                    f"No se pudo verificar si quedó clon parcial en {clone_dir}: {exc}"
+                                )
+                        if debe_limpiar_clon:
+                            try:
+                                fallos_td = await esperar_terminar(
+                                    self._teardown_best_effort(incluir_config_mod=False),
                                     descripcion="teardown_fase_a_grass",
                                 )
-                            ),
-                        ]
+                                teardown_failures = [*teardown_failures, *fallos_td]
+                            except asyncio.CancelledError:
+                                cancelado_en_limpieza = True
+                    if cancelado_en_limpieza:
+                        raise asyncio.CancelledError
         except LockAcquisitionError as exc:
             return {"success": False, "message": f"No se pudo tomar el lock para Fase A de grass: {exc}"}
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             raise
         except Exception as exc:  # noqa: BLE001 — el contrato exige dict, no excepción
-            logger.warning("Fase A de grass bajo VFS Broker falló", exc_info=True)
+            logger.warning(
+                "Fase A de grass bajo VFS Broker falló",
+                exc_info=True,
+                extra={"pipeline_stage": 8, "tx_id": None},
+            )
             respuesta_error: dict[str, Any] = {"success": False, "message": str(exc)}
             if teardown_failures:
                 respuesta_error["teardown_failures"] = teardown_failures
@@ -1191,8 +1218,8 @@ class GrassCacheService:
 
         return _publicar
 
-    async def _teardown_best_effort(self) -> list[str]:
-        """Teardown de Fase D; devuelve los paths que no se pudieron limpiar.
+    async def _teardown_best_effort(self, *, incluir_config_mod: bool = True) -> list[str]:
+        """Teardown de Fase D (o solo del clon en Fase A); devuelve los paths que no se pudieron limpiar.
 
         Nunca lanza (el teardown jamás enmascara el resultado del ritual), pero
         tampoco traga en silencio: la lista de fallos vuelve al caller para
@@ -1201,7 +1228,10 @@ class GrassCacheService:
         if self._profile_manager is None:
             return []
         try:
-            fallidos = await self._profile_manager.teardown()
+            if incluir_config_mod:
+                fallidos = await self._profile_manager.teardown()
+            else:
+                fallidos = await self._profile_manager.teardown(incluir_config_mod=False)
         except Exception:  # noqa: BLE001 — el teardown jamás enmascara el resultado
             logger.warning("El teardown del ritual de grass lanzó (limpiar a mano el clon/mod)", exc_info=True)
             return ["<el teardown lanzó una excepción inesperada — revisar logs>"]

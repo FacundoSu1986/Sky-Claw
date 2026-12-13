@@ -27,6 +27,8 @@ import pathlib
 from collections.abc import Awaitable, Mapping, Sequence
 from typing import Literal, Protocol
 
+from sky_claw.app.db.rollback_veto import exception_forbids_rollback, mark_unknown_terminality
+from sky_claw.app.security.links import link_kind_or_raise_with_retry
 from sky_claw.app.security.path_validator import PathValidator, assert_safe_component
 from sky_claw.local.mo2.vfs_attestation import (
     VfsAttestationChallenge,
@@ -147,11 +149,34 @@ class BrokeredXEditGrassRunner:
                 )
         if self._validator is not None:
             self._validator.validate(self._xedit_exe)
+        edit_scripts_dir = self._xedit_exe.parent / "Edit Scripts"
+        await asyncio.to_thread(self._verificar_destino_staging_sin_enlaces, edit_scripts_dir, script_names)
         return await asyncio.to_thread(
             stage_scripts,
-            self._xedit_exe.parent / "Edit Scripts",
+            edit_scripts_dir,
             script_names,
         )
+
+    def _verificar_destino_staging_sin_enlaces(
+        self,
+        edit_scripts_dir: pathlib.Path,
+        script_names: Sequence[str],
+    ) -> None:
+        """Rechaza fail-closed symlinks/junctions en ``Edit Scripts`` o en los scripts destino."""
+        objetivos: list[pathlib.Path] = [self._xedit_exe.parent, edit_scripts_dir]
+        objetivos.extend(edit_scripts_dir / name for name in script_names)
+        for ruta in objetivos:
+            try:
+                tipo = link_kind_or_raise_with_retry(ruta)
+            except OSError as exc:
+                raise XEditValidationError(
+                    f"No se pudo inspeccionar el destino de staging '{ruta}' para enlaces: {exc}"
+                ) from exc
+            if tipo is not None:
+                raise XEditValidationError(
+                    f"El destino de staging '{ruta}' es un enlace ({tipo}): "
+                    "se bloquea el staging de scripts para evitar escritura fuera de xEdit."
+                )
 
     async def run_script(
         self,
@@ -218,7 +243,10 @@ class BrokeredXEditGrassRunner:
                 refresh_profile=self._refresh_profile,
             )
         except VfsJobTimeoutError as exc:
-            raise XEditTimeoutError(f"xEdit Fase A bajo VFS Broker excedió el timeout de {effective_timeout}s") from exc
+            err = XEditTimeoutError(f"xEdit Fase A bajo VFS Broker excedió el timeout de {effective_timeout}s")
+            if getattr(exc, "terminality_unknown", False) or exception_forbids_rollback(exc):
+                mark_unknown_terminality(err, teardown_error=getattr(exc, "teardown_error", None))
+            raise err from exc
         except VfsBrokerError as exc:
             raise RuntimeError(f"Ejecución brokered de xEdit Fase A falló: {exc}") from exc
 
