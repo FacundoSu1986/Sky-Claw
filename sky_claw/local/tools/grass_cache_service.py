@@ -951,8 +951,24 @@ class GrassCacheService:
                 "Guard Stage 5→8: sin journal no puede verificarse que LOOT (Stage 5) haya "
                 "completado. Configurá el journal o pasá force_stage_guard=True (visible en HITL)."
             )
+        try:
+            # Resolver igual que LOOT brokered (``mutation_targets`` journaliza
+            # resueltos): paridad con el guard gemelo 5→6 (C-10 del PR #1169).
+            perfil = perfil.resolve()
+        except Exception:  # noqa: BLE001 — sin raíz confiable no hay evidencia que valga
+            return "Guard Stage 5→8: no se pudo resolver el perfil activo para comprobar el sort de LOOT."
+        # TODA la actividad LOOT del perfil, no solo COMPLETED: un manifiesto
+        # STARTED (sort en curso) o ROLLED_BACK posterior al último informe
+        # invalida la evidencia anterior (paridad con el guard gemelo 5→6).
         entry = await self._journal.get_last_operation(
-            self.LOOT_AGENT_ID, statuses=[OperationStatus.COMPLETED], bajo_raiz=perfil
+            self.LOOT_AGENT_ID,
+            statuses=[
+                OperationStatus.STARTED,
+                OperationStatus.COMPLETED,
+                OperationStatus.FAILED,
+                OperationStatus.ROLLED_BACK,
+            ],
+            bajo_raiz=perfil,
         )
         if entry is None:
             return (

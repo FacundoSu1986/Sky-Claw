@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
+from sky_claw.app.db.journal import OperationStatus
 from sky_claw.app.db.load_order_coordination import (
     LOAD_ORDER_RESOURCE_ID,
     CutoverNoProvisionadoError,
@@ -1517,6 +1518,52 @@ class LootSortingService:
             logger.error("El validador post-run falló (best-effort)", exc_info=True)
             return None
 
+    async def _informe_fue_superado(self, journal_tx_id: int) -> bool:
+        """¿Otro ritual LOOT manifestó después que esta TX? Solo el ritual más
+        nuevo publica evidencia.
+
+        El informe se compone/persiste post-lock (diseño deliberado, Codex
+        #249), así que un informe tardío puede aterrizar DESPUÉS del manifiesto
+        de un sort posterior y prevalecer como último COMPLETED con ese sort
+        pendiente — liberando los guards 5→6/5→8 sobre un orden no estabilizado.
+        La comparación es por id de op (reloj monótono append-only), acotada a
+        las raíces de ESTE manifiesto: un ritual de otro perfil no suprime.
+        """
+        assert self._journal is not None  # cableado verificado por el caller
+        propias = await self._journal.get_operations_by_transaction(journal_tx_id)
+        manifiestos = [
+            op for op in propias if not (isinstance(op.metadata, dict) and op.metadata.get("kind") == "flight_report")
+        ]
+        if not manifiestos:
+            return False  # degradado sin manifiesto: componer igual (inocuo para guards)
+        manifiesto = min(manifiestos, key=lambda op: op.id)
+        metadata = manifiesto.metadata if isinstance(manifiesto.metadata, dict) else {}
+        tocadas = [t for t in metadata.get("files_touched", []) if isinstance(t, str)]
+        tocadas.append(manifiesto.target_path)
+        raices = {p.parent for t in tocadas if (p := pathlib.Path(t)).is_absolute()}
+        if not raices:
+            return False  # sin raíces absolutas no se puede acotar: componer igual
+        for raiz in raices:
+            ultima = await self._journal.get_last_operation(
+                self.AGENT_ID,
+                statuses=[
+                    OperationStatus.STARTED,
+                    OperationStatus.COMPLETED,
+                    OperationStatus.FAILED,
+                    OperationStatus.ROLLED_BACK,
+                ],
+                bajo_raiz=raiz,
+            )
+            if ultima is not None and ultima.id != manifiesto.id:
+                logger.warning(
+                    "Informe LOOT suprimido por tardío: ritual loot-sort-%s superado (última op %s bajo %s)",
+                    journal_tx_id,
+                    ultima.id,
+                    raiz,
+                )
+                return True
+        return False
+
     async def _emit_flight_report(
         self,
         journal_tx_id: int,
@@ -1548,6 +1595,8 @@ class LootSortingService:
 
         assert self._journal is not None  # cableado verificado por el caller
         try:
+            if await self._informe_fue_superado(journal_tx_id):
+                return None
             report = await compose_flight_report_from_journal(self._journal, transaction_id=journal_tx_id)
             # Adjuntar el diff real solo si hay orden antes/después y cambió;
             # from_orders solo genera moves para plugins presentes en ambos, así

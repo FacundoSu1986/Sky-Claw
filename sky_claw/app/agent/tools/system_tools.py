@@ -659,6 +659,7 @@ async def generate_bashed_patch(
     profile: str = "",
     fase: str = FASE_PREPARAR,
     testigo_previo: dict[str, object] | None = None,
+    journal: Any | None = None,
 ) -> str:
     """Etapa 6 ASISTIDA desde la superficie del agente LLM (ADR 0016).
 
@@ -702,9 +703,10 @@ async def generate_bashed_patch(
     from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
     from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 
-    # PR C + PR D (ADR 0016 §7): sin lock/snapshot/journal/runner (retirados con el camino
-    # headless), pero CON el almacén por usuario de testigos para que ``fase="verificar"``
-    # demuestre frescura desde disco sin aceptar un digest del modelo (A-4).
+    # PR C + PR D (ADR 0016 §7): sin lock/snapshot/TX/runner (retirados con el camino
+    # headless); el journal se lee solo para el guard LOOT→Wrye Bash. CON el almacén por
+    # usuario de testigos, ``fase="verificar"`` demuestra frescura desde disco sin aceptar
+    # un digest del modelo (A-4).
     #
     # M-04 (#866, H-2): el MISMO guard que cablean la GUI (``dispatcher_dependencies``) y el
     # ``SupervisorAgent``. Antes esta superficie pasaba ``validate_limit=False`` con el
@@ -714,6 +716,7 @@ async def generate_bashed_patch(
         path_resolver=path_resolver,
         plugin_limit_guard=None if path_resolver is None else PluginLimitGuard(path_resolver=path_resolver).run,
         testigo_store=almacen_por_defecto(),
+        journal=journal,
     )
     resultado = await service.ejecutar_fase_asistida(
         profile=profile,
