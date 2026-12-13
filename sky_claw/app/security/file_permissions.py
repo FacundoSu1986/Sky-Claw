@@ -107,7 +107,9 @@ class EtiquetaIntegridadInseguraError(PermissionError):
 # garantiza que ningún byte deje ``stdout`` en ``None``; a cambio, un byte sin
 # carácter ANSI (cp850 ü/ì/Å/É/Ø) se vuelve U+FFFD, y dos nombres distintos
 # podrían colisionar. Por eso un identificador con U+FFFD nunca se compara:
-# :func:`_exigir_aces_legibles` lanza sin destruir. Ancla:
+# :func:`_exigir_aces_legibles` lanza sin destruir. El mojibake sin U+FFFD también
+# colisiona al pasar a minúsculas (cp850 ``JÜ``/``Jè`` → ``jš``), así que el
+# verificador degradado, que compara consola contra consola, exige ASCII. Ancla:
 # ``tests/test_file_permissions_decodificacion_consola.py``.
 _DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "errors": "replace"}
 _CARACTER_REEMPLAZADO = "\ufffd"
@@ -720,16 +722,54 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
         raise EtiquetaIntegridadInseguraError(path, estado=estado, detalle=resultado.detail, raiz_etiquetada=raiz)
 
 
-def _exigir_aces_legibles(path: Path, icacls_output: str) -> None:
-    """Lanza :class:`SalidaIcaclsIlegibleError` si algún principal trae U+FFFD.
+def _principal_de_la_linea_de_ruta(path: Path, icacls_output: str) -> str | None:
+    """Principal COMPLETO de la línea de la ruta: el texto entre la ruta y el primer ``:(``.
+
+    :func:`_iterar_aces_icacls` se queda con el último token (``PC\\JOSÉ Smith`` →
+    ``Smith``); la guarda necesita el principal entero. Con una página de un byte la
+    ruta leída tiene el mismo largo que la real aunque traiga mojibake o U+FFFD, así
+    que se recorta por largo. Si no se puede ubicar la ruta, devuelve el segmento
+    entero: la guarda queda del lado conservador (lanza sin destruir).
+    """
+    for line in icacls_output.splitlines():
+        if ":(" not in line or not line or line[0].isspace():
+            continue
+        segmento = line.split(":(", 1)[0]
+        ruta = str(path)
+        if segmento.startswith(ruta + " "):
+            return segmento[len(ruta) + 1 :]
+        if len(segmento) > len(ruta) and segmento[len(ruta)] == " ":
+            return segmento[len(ruta) + 1 :]
+        return segmento
+    return None
+
+
+def _exigir_aces_legibles(path: Path, icacls_output: str, *, solo_ascii: bool = False) -> None:
+    """Lanza :class:`SalidaIcaclsIlegibleError` si algún principal no se puede comparar.
 
     La corren los DOS verificadores de DACL (:func:`_verify_dacl` y
     :func:`_effective_dacl_grants_inherited_owner_only`) antes de comparar. Solo
-    mira identificadores: un resumen localizado ilegible no afecta el veredicto.
+    mira principales (incluido el de la línea de la ruta COMPLETO): un resumen
+    localizado o una ruta ilegibles no afectan el veredicto.
+
+    ``solo_ascii``: el verificador degradado compara un nombre leído de la consola
+    contra otro leído de la consola. Si la página real es OEM y se lee como ANSI,
+    dos cuentas distintas pueden quedar iguales SIN U+FFFD (cp850 ``JÜ``/``Jè`` →
+    ``Jš``/``JŠ`` → ``jš`` en minúsculas). Ahí un principal no ASCII no es
+    comparable y también lanza sin destruir.
     """
+
+    def _ilegible(identificador: str) -> bool:
+        return _CARACTER_REEMPLAZADO in identificador or (solo_ascii and not identificador.isascii())
+
     ilegibles = [
-        ace.identificador for ace in _iterar_aces_icacls(icacls_output) if _CARACTER_REEMPLAZADO in ace.identificador
+        ace.identificador
+        for ace in _iterar_aces_icacls(icacls_output)
+        if not ace.es_etiqueta_integridad and _ilegible(ace.identificador)
     ]
+    principal_ruta = _principal_de_la_linea_de_ruta(path, icacls_output)
+    if principal_ruta is not None and _ilegible(principal_ruta) and principal_ruta not in ilegibles:
+        ilegibles.append(principal_ruta)
     if ilegibles:
         logger.error("icacls mostró principales ilegibles en %s: %r", path, ilegibles)
         raise SalidaIcaclsIlegibleError(path, ilegibles)
@@ -861,7 +901,7 @@ def _effective_dacl_grants_inherited_owner_only(
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return False
-    _exigir_aces_legibles(path, result.stdout)
+    _exigir_aces_legibles(path, result.stdout, solo_ascii=True)
     if not _dacl_owner_has_inherited_full_control(
         result.stdout,
         allowed_identifiers,

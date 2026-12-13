@@ -230,6 +230,49 @@ def test_colision_por_reemplazo_en_verify_dacl_lanza_sin_destruir(
     assert archivo.read_bytes() == b"sal"
 
 
+def test_colision_por_minusculas_no_acepta_una_ace_ajena_en_el_camino_degradado(
+    windows_espanol: Callable[[str, str], None], tmp_path: pathlib.Path
+) -> None:
+    """``PC\\JÜ`` (dueño) y ``PC\\Jè`` (otra cuenta) se leen ``PC\\Jš``/``PC\\JŠ``: sin U+FFFD.
+
+    Al pasar a minúsculas ambos son ``pc\\jš``. El verificador degradado compara el
+    nombre de la consola contra la consola: sin la guarda aceptaba la ACE ajena con
+    Control Total (fail-open). Debe lanzar sin destruir.
+    """
+    archivo = tmp_path / "secreto.db"
+    archivo.write_bytes(b"sal")
+    salida = "C:\\datos\\secreto.db PC\\JÜ:(F)\r\n                    PC\\Jè:(F)\r\n"
+    windows_espanol("PC\\JÜ", salida)
+    permitidos = [a for a in (fp_mod._get_current_user_name(), _USER_SID) if a]
+    with pytest.raises(fp_mod.SalidaIcaclsIlegibleError):
+        fp_mod._effective_dacl_grants_inherited_owner_only(archivo, permitidos, require_inheritance=False)
+    assert archivo.read_bytes() == b"sal"
+
+
+def test_dueno_con_espacios_e_ilegible_en_la_linea_de_la_ruta_lanza_sin_destruir(
+    windows_espanol: Callable[[str, str], None], tmp_path: pathlib.Path
+) -> None:
+    """El parser se queda con el último token de la línea de la ruta: ``PC\\JOSÉ Smith`` → ``Smith``.
+
+    La guarda debe mirar el principal COMPLETO (entre la ruta y ``:(``), si no
+    ``_verify_dacl`` rechaza al dueño y ``_fail_closed`` borra el artefacto.
+    """
+    archivo = tmp_path / "secreto.db"
+    archivo.write_bytes(b"sal")
+    windows_espanol("PC\\User", f"{archivo} PC\\JOSÉ Smith:(F)\r\n")
+    with pytest.raises(fp_mod.SalidaIcaclsIlegibleError):
+        fp_mod._verify_dacl(archivo, ["PC\\User"])
+    assert archivo.read_bytes() == b"sal"
+
+
+def test_ruta_ilegible_con_dueno_legible_no_bloquea() -> None:
+    """Un U+FFFD en la RUTA (no en el principal) no es un principal ilegible."""
+    ruta = pathlib.Path("C:/datos/JOSÉ/secreto.db")
+    ruta_leida = str(ruta).encode("cp850").decode("cp1252", errors="replace")
+    assert "\ufffd" in ruta_leida  # la ruta sí llegó ilegible
+    fp_mod._exigir_aces_legibles(ruta, f"{ruta_leida} PC\\User:(F)\r\n")  # no lanza
+
+
 def test_resumen_localizado_ilegible_no_bloquea_la_verificacion(
     windows_espanol: Callable[[str, str], None], tmp_path: pathlib.Path
 ) -> None:
@@ -344,6 +387,22 @@ def test_todo_verificador_de_dacl_corre_la_guarda_de_legibilidad() -> None:
             con_guarda.add(funcion.name)
     assert lectores == {"_verify_dacl", "_effective_dacl_grants_inherited_owner_only"}
     assert lectores <= con_guarda
+
+
+def test_el_verificador_degradado_exige_principales_ascii() -> None:
+    """Solo el degradado compara consola contra consola: su guarda va con ``solo_ascii=True``.
+
+    Congelado por igualdad: quién pide ASCII y quién no.
+    """
+    arbol = ast.parse(_MODULO.read_text(encoding="utf-8"))
+    modo: dict[str, bool] = {}
+    for funcion in (n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)):
+        for n in ast.walk(funcion):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_exigir_aces_legibles":
+                kw = {k.arg: k.value for k in n.keywords}
+                valor = kw.get("solo_ascii")
+                modo[funcion.name] = isinstance(valor, ast.Constant) and valor.value is True
+    assert modo == {"_verify_dacl": False, "_effective_dacl_grants_inherited_owner_only": True}
 
 
 # ---------------------------------------------------------------------------
