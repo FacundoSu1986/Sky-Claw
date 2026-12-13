@@ -66,6 +66,12 @@ Evidencia cruda completa exportada en [serie.json](serie.json).
   `BodySlide no se lanzó (GANADOR_INVALIDO): en el grupo 'CBBE' el ganador guardado ya no escribe la salida; hay que volver a elegirlo: 'meshes\actors\character\character assets\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics.`
 - **Invariantes:** todas las capas sin cambios; XMLs intactos byte a byte; `0` journals pendientes; `PR2` intacto.
 
+### 3.4 Desvío de ruta de staging respecto de `PREREGISTRO.md` §4.3 (`serie.json:216, 538`)
+
+- **Observación:** en `4C-1`, el argumento `-t` recibido por `BodySlide.exe` fue `G:\SkyClaw_Rigs\BodySlide_Rig\mo2\.skyclaw\bodyslide\3b7ed2f102da18d293d583d2f8e18320\out`, fuera de las dos raíces listadas de manera genérica para el arnés en `PREREGISTRO.md` §4.3 (`G:\Tests_Agentes\claude\bodyslide-rig-4c` o `BodySlide_Rig\home`).
+- **Causa en el código bajo prueba:** la ruta `mo2\.skyclaw\bodyslide\<run_id>\out` no la fija el arnés, sino el propio contrato productivo de `bodyslide_staging.crear_staging(destino.mods_dir, run_id)` (`sky_claw/local/tools/bodyslide_staging.py` y `bodyslide_service.py`), que exige ubicar el staging en `<padre de mods_dir>/.skyclaw/bodyslide/<run_id>/out` (mismo volumen que `mods/`, hermano de `mods/` para permitir rename atómico O(1), validado también por el worker VFS).
+- **Efecto sobre el veredicto:** ninguno. El destino permaneció en la unidad `G:` (`0` bytes en `C:`), se eliminó al terminar la corrida (`mo2\.skyclaw` ausente en el cierre §9), `PREREGISTRO.md` no se editó (`7e2d64ef...`) y el desvío confirma que `4C-1` ejercitó el staging real de producción sin parches.
+
 ## 4. Comprobación manual del selector en la GUI (D5)
 
 Ejecutada al cierre de la serie con el binario compilado (`exe_a1b904ca\SkyClawApp.exe --mode gui --mo2-root G:\SkyClaw_Rigs\BodySlide_Rig\mo2 --profile 4C`), `SKYCLAW_ISOLATED=1` y un `HOME` aislado (`G:\Tests_Agentes\claude\bodyslide-rig-4c\gui_check_home`), manteniendo `_CONTENCION_BODYSLIDE_VERIFICADA = False`:
