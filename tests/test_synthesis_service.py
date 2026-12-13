@@ -1857,7 +1857,12 @@ def test_guard_filtra_splits_historicos_a_partir_del_grupo_explicito(
         artefacto=parche, plugins_txt=plugins, destino_data=parche, testigo_previo=None, almacen=almacen
     )
     plugins.write_text("*Skyrim.esm\n*Bashed Patch, 0.esp\n*Synthesis.esp\n", encoding="utf-8")
-    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "COMMITTED_FRESH"
+    )
 
 
 async def test_mutacion_de_modlist_al_esperar_lock_bloquea_antes_de_tx(
@@ -1978,11 +1983,11 @@ async def test_guard_sin_almacen_no_modifica_arbol_runtime(
     if estado_existente:
         raiz.mkdir()
     monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: raiz))
-    antes = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("runtime_nuevo/**"))
+    antes = sorted(str(p.relative_to(raiz)) for p in raiz.rglob("*")) if raiz.exists() else []
     ejecutar = AsyncMock(return_value=_make_failure_result())
     with patch.object(SynthesisRunner, "run_pipeline", ejecutar):
         resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
-    despues = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("runtime_nuevo/**"))
+    despues = sorted(str(p.relative_to(raiz)) for p in raiz.rglob("*")) if raiz.exists() else []
     assert not resultado["success"]
     assert "MISSING" in resultado["message"]
     assert raiz.exists() == estado_existente
@@ -2005,10 +2010,20 @@ def test_guard_ignora_mod_salida_y_lee_recibo_una_vez(
     modlist.write_text(f"+{SYNTHESIS_MANAGED_MOD_NAME}\n", encoding="utf-8")
     leer = AlmacenJSON.leer_recibo
     with patch.object(AlmacenJSON, "leer_recibo", autospec=True, side_effect=leer) as lecturas:
-        assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"
+        assert (
+            synthesis_service._readiness_etapa6(
+                ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+            )
+            == "COMMITTED_FRESH"
+        )
         assert lecturas.call_count == 1
     modlist.write_text(f"+{SYNTHESIS_MANAGED_MOD_NAME}\n+Otro\n", encoding="utf-8")
-    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "STALE"
+    )
 
 
 async def test_sandbox_sin_recibo_no_inicia_transaccion(
@@ -2043,9 +2058,19 @@ def test_guard_salida_clasica_solo_cuando_es_destino(
     modlist = mo2 / "profiles" / "Default" / "modlist.txt"
     modlist.write_text(f"+{SYNTHESIS_MOD_NAME}\n", encoding="utf-8")
     # No se ignora un mod del usuario si el destino real sigue siendo overwrite.
-    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "STALE"
+    )
     (mo2 / "overwrite").rmdir()
-    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "COMMITTED_FRESH"
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "COMMITTED_FRESH"
+    )
 
 
 def test_guard_sandbox_no_excluye_mod_clasico_ajeno(
@@ -2058,7 +2083,12 @@ def test_guard_sandbox_no_excluye_mod_clasico_ajeno(
     synthesis_service._path_resolver.get_mo2_mods_path_best_effort.return_value = mods
     synthesis_service._output_path = tmp_path / "sandbox" / "overwrite"
     (mo2 / "profiles" / "Default" / "modlist.txt").write_text("+Synthesis Output\n", encoding="utf-8")
-    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "STALE"
+    )
 
 
 async def test_guard_denegado_no_crea_ni_restaura_snapshots(
@@ -2089,7 +2119,10 @@ async def test_guard_denegado_no_crea_ni_restaura_snapshots(
 
 
 def test_error_de_enlace_en_readiness_deja_warning_con_ruta(
-    synthesis_service: SynthesisPipelineService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    synthesis_service: SynthesisPipelineService,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from sky_claw.local.tools import stage_readiness
 
@@ -2097,5 +2130,90 @@ def test_error_de_enlace_en_readiness_deja_warning_con_ruta(
         raise OSError("enlace inseguro: /ruta/perfil")
 
     monkeypatch.setattr(stage_readiness, "capturar_perfil", fallar)
-    assert synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default") == "STALE"
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "STALE"
+    )
     assert "/ruta/perfil" in caplog.text and "enlace inseguro" in caplog.text
+
+
+@pytest.mark.parametrize("raiz_cambiada", ["mo2", "game"])
+def test_guard_rechaza_raices_distintas_del_runner(
+    synthesis_service: SynthesisPipelineService, tmp_path: pathlib.Path, raiz_cambiada: str
+) -> None:
+    mo2_esperado, game_esperado = tmp_path / "MO2", tmp_path / "Skyrim"
+    otro = tmp_path / "otra_instancia"
+    otro.mkdir()
+    if raiz_cambiada == "mo2":
+        synthesis_service._path_resolver.get_mo2_instance_data_root.return_value = otro
+    else:
+        synthesis_service._path_resolver.get_skyrim_path.return_value = otro
+    assert (
+        synthesis_service._readiness_etapa6(("Synthesis.esp",), ("Synthesis",), "Default", mo2_esperado, game_esperado)
+        == "STALE"
+    )
+
+
+def test_error_de_programacion_en_readiness_se_registra(
+    synthesis_service: SynthesisPipelineService,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from sky_claw.local.tools import stage_readiness
+
+    def fallar(_perfil):
+        raise ValueError("fallo interno de prueba")
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", fallar)
+    assert (
+        synthesis_service._readiness_etapa6(
+            ("Synthesis.esp",), ("Synthesis",), "Default", tmp_path / "MO2", tmp_path / "Skyrim"
+        )
+        == "STALE"
+    )
+    assert "fallo interno de prueba" in caplog.text
+
+
+@pytest.mark.parametrize("raiz_cambiada", ["mo2", "game"])
+async def test_cambio_de_instancia_al_esperar_lock_bloquea_antes_de_tx(
+    synthesis_service: SynthesisPipelineService,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+    raiz_cambiada: str,
+) -> None:
+    import shutil
+
+    origen = tmp_path / ("MO2" if raiz_cambiada == "mo2" else "Skyrim")
+    otra = tmp_path / "otra_instancia"
+    shutil.copytree(origen, otra)
+    resolver = synthesis_service._path_resolver
+
+    class LockQueCambiaRaiz:
+        snapshots: list[object] = []
+        rollback_completed = False
+
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self):
+            if raiz_cambiada == "mo2":
+                resolver.get_mo2_instance_data_root.return_value = otra
+            else:
+                resolver.get_skyrim_path.return_value = otra
+            return self
+
+        async def __aexit__(self, *_args: object) -> bool:
+            return False
+
+    ejecutar = AsyncMock(return_value=_make_failure_result())
+    with (
+        patch("sky_claw.local.tools.synthesis_service.SnapshotTransactionLock", LockQueCambiaRaiz),
+        patch.object(SynthesisRunner, "run_pipeline", ejecutar),
+    ):
+        resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
+    assert not resultado["success"] and "STALE" in resultado["message"]
+    mock_journal.begin_transaction.assert_not_awaited()
+    ejecutar.assert_not_awaited()

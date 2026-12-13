@@ -130,7 +130,7 @@ def evaluar_etapa6(
     recibo: ReciboEtapa6 | None = None,
 ) -> StageReadinessState:
     """Evalúa el recibo y el parche ganador; no convierte E/S incierta en éxito."""
-    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes
     from sky_claw.local.tools.etapa6_testigos import AlmacenDeTestigos, clave_de_testigo
     from sky_claw.local.tools.output_targets import bashed_patch_en_overlay
 
@@ -160,7 +160,7 @@ def evaluar_etapa6(
             for entrada, activo in parse_load_order_bytes(plugins.removeprefix(b"\xef\xbb\xbf"))
         ):
             return StageReadinessState.STALE
-        mods = () if actual["modlist.txt"] is None else read_enabled_mods(perfil / "modlist.txt")
+        mods = () if actual["modlist.txt"] is None else parsear_modlist_bytes(actual["modlist.txt"])
         ganador = bashed_patch_en_overlay(game=game, mo2=mo2, mods_dir=mods_dir, mods_habilitados=mods)
         if ganador is None or not ganador.cobertura_completa:
             return StageReadinessState.STALE
@@ -177,5 +177,9 @@ def evaluar_etapa6(
     except OSError as exc:
         logger.warning("Etapa 6 STALE: no se pudo inspeccionar el perfil o el parche: %s", exc)
         return StageReadinessState.STALE
-    except (ValueError, UnicodeError, VfsAttestationError):
+    except VfsAttestationError as exc:
+        logger.warning("Etapa 6 STALE: modlist inválida: %s", exc)
+        return StageReadinessState.STALE
+    except (ValueError, TypeError, RuntimeError) as exc:
+        logger.warning("Etapa 6 STALE: error interno al evaluar frescura: %s", exc)
         return StageReadinessState.STALE

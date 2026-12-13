@@ -262,3 +262,42 @@ def test_enlace_en_ancestro_del_ganador_deja_warning_con_ruta(escenario, monkeyp
     )
     assert _estado(escenario) is StageReadinessState.STALE
     assert str(enlace) in caplog.text and "enlace" in caplog.text
+
+
+def test_el_guard_usa_modlist_capturada_sin_lector_de_disco(escenario, monkeypatch) -> None:
+    from sky_claw.local.mo2 import vfs_attestation
+
+    def prohibir_lectura(_ruta):
+        raise AssertionError("el guard no debe releer modlist desde disco")
+
+    monkeypatch.setattr(vfs_attestation, "read_enabled_mods", prohibir_lectura)
+    assert _estado(escenario) is StageReadinessState.COMMITTED_FRESH
+
+
+def test_error_de_programacion_en_evaluacion_se_registra(escenario, monkeypatch, caplog) -> None:
+    from sky_claw.local.tools import stage_readiness
+
+    def fallar(_perfil):
+        raise ValueError("fallo interno de prueba")
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", fallar)
+    assert _estado(escenario) is StageReadinessState.STALE
+    assert "fallo interno de prueba" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "contenido",
+    [b"\xef\xbb\xbf+Mayor\r\n# comentario\r\n+Menor\n-Desactivado\n", b"+x\n+X\n", b"sin-prefijo\n", b"+\xff\n"],
+)
+def test_parser_de_captura_conserva_la_semantica_del_lector(tmp_path: Path, contenido: bytes) -> None:
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
+
+    modlist = tmp_path / "modlist.txt"
+    modlist.write_bytes(contenido)
+    try:
+        esperado = read_enabled_mods(modlist)
+    except VfsAttestationError:
+        with pytest.raises(VfsAttestationError):
+            parsear_modlist_bytes(contenido)
+    else:
+        assert parsear_modlist_bytes(contenido) == esperado

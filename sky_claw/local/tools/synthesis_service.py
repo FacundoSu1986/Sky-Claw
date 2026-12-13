@@ -878,7 +878,14 @@ class SynthesisPipelineService:
                 logger.critical("No se pudo retirar la salida parcial de Synthesis %s: %s", output, exc)
         return completed
 
-    def _readiness_etapa6(self, outputs_plugins: tuple[str, ...], grupos: tuple[str, ...], perfil_esperado: str) -> str:
+    def _readiness_etapa6(
+        self,
+        outputs_plugins: tuple[str, ...],
+        grupos: tuple[str, ...],
+        perfil_esperado: str,
+        mo2_esperado: pathlib.Path,
+        game_esperado: pathlib.Path,
+    ) -> str:
         """Consulta la evidencia durable del perfil real, incluso en el sandbox."""
         from sky_claw.local.loot.outcome import parse_load_order_bytes
         from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
@@ -894,6 +901,8 @@ class SynthesisPipelineService:
             mods = self._path_resolver.get_mo2_mods_path_best_effort()
             if not isinstance(mo2, pathlib.Path) or not isinstance(game, pathlib.Path):
                 return StageReadinessState.MISSING.value
+            if mo2.resolve() != mo2_esperado.resolve() or game.resolve() != game_esperado.resolve():
+                return StageReadinessState.STALE.value
             perfil = mo2 / "profiles" / nombre
             almacen = almacen_por_defecto()
             clave = clave_de_testigo(plugins_txt=perfil / "plugins.txt", destino_data=game / "Data" / BASHED_PATCH_NAME)
@@ -940,7 +949,8 @@ class SynthesisPipelineService:
         except OSError as exc:
             logger.warning("Etapa 6 STALE: no se pudo inspeccionar el perfil o el recibo: %s", exc)
             return StageReadinessState.STALE.value
-        except (ValueError, TypeError, RuntimeError, PathViolationError):
+        except (ValueError, TypeError, RuntimeError, PathViolationError) as exc:
+            logger.warning("Etapa 6 STALE: error al resolver frescura: %s", exc)
             return StageReadinessState.STALE.value
 
     # ------------------------------------------------------------------
@@ -1187,6 +1197,8 @@ class SynthesisPipelineService:
                     outputs_etapa7,
                     tuple(settings_profile.group_names),
                     runner._config.mo2_profile or runner._config.profile,
+                    runner._config.mo2_path,
+                    runner._config.game_path,
                 )
                 if estado_etapa6 != "COMMITTED_FRESH":
                     raise SynthesisExecutionError(f"Stage 6 readiness: {estado_etapa6}")
