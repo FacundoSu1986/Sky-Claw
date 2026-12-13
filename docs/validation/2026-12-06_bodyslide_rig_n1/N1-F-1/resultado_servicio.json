@@ -1,0 +1,18 @@
+{
+  "grupo": "SkyClaw N1",
+  "preset_pedido": "SkyClaw N1",
+  "preset_elegido_por_el_lector": "SkyClaw N1",
+  "estado": "PUBLISHED",
+  "success": true,
+  "message": "",
+  "duracion_s": 9.594,
+  "payload": {
+    "success": true,
+    "message": "",
+    "return_code": 0,
+    "stdout": "",
+    "stderr": "",
+    "duration_seconds": 6.546999999999571,
+    "published_shadowed": []
+  }
+}

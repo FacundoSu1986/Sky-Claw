@@ -1,0 +1,90 @@
+{
+  "run": "N1-1",
+  "restauracion": {
+    "journals": {
+      "config": {
+        "omitido_por_lock": false,
+        "informes": []
+      },
+      "publicacion": {
+        "omitido_por_lock": false,
+        "informes": []
+      }
+    },
+    "senuelo_f_quitado": [],
+    "senuelo_p_quitado": false,
+    "metadatos_mo2": {
+      "perfil_archivos": {
+        "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+        "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+        "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+        "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+        "modlist.txt": "bf3c94e37bb54f3ed0a2af84816bca11012c1651b57d14c82ba9bcf4674b3842",
+        "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+        "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+        "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+        "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+        "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+      },
+      "modorganizer_ini_sha256": "8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a",
+      "copias": {
+        "copias": {
+          "ModOrganizer.ini": "8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a",
+          "profiles/N1/archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+          "profiles/N1/initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "profiles/N1/loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+          "profiles/N1/lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "profiles/N1/modlist.txt": "bf3c94e37bb54f3ed0a2af84816bca11012c1651b57d14c82ba9bcf4674b3842",
+          "profiles/N1/plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+          "profiles/N1/settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "profiles/N1/skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+          "profiles/N1/skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+          "profiles/N1/skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+        },
+        "perfil_archivos": {
+          "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+          "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "modlist.txt": "bf3c94e37bb54f3ed0a2af84816bca11012c1651b57d14c82ba9bcf4674b3842",
+          "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+          "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+          "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+        },
+        "modorganizer_ini_sha256": "8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a"
+      },
+      "coincide_con_copias": true
+    },
+    "procesos_vivos": [],
+    "verificacion": {
+      "ok": true,
+      "errores": [],
+      "capas_ok": {
+        "mod_body_slide": true,
+        "mod_cbbe": true,
+        "mod_catalogo": true,
+        "mod_output": true,
+        "scratch": true,
+        "overwrite": true,
+        "data": true
+      }
+    }
+  },
+  "verificacion": {
+    "ok": true,
+    "errores": [],
+    "capas_ok": {
+      "mod_body_slide": true,
+      "mod_cbbe": true,
+      "mod_catalogo": true,
+      "mod_output": true,
+      "scratch": true,
+      "overwrite": true,
+      "data": true
+    }
+  },
+  "extra": {},
+  "ok": true
+}

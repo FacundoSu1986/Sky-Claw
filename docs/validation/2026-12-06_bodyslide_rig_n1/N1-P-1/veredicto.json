@@ -1,0 +1,62 @@
+{
+  "run": "N1-P-1",
+  "veredicto": "PASS",
+  "condiciones": [
+    {
+      "condicion": "1. PUBLISHED y success=true",
+      "ok": true,
+      "evidencia": {
+        "estado": "PUBLISHED",
+        "success": true,
+        "message": ""
+      }
+    },
+    {
+      "condicion": "2. .nif del mod de salida (lower) == nif_rutas del manifiesto y tamaño == nif_requeridos",
+      "ok": true,
+      "evidencia": {
+        "nif_rutas_manifiesto": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "publicado": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "nif_requeridos": 2,
+        "publicado_n": 2
+      }
+    },
+    {
+      "condicion": "3. procedencia del manifiesto == procedencia recalculada con construir_catalogo",
+      "ok": true,
+      "evidencia": {
+        "manifiesto": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8",
+        "recalculada": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8"
+      }
+    },
+    {
+      "condicion": "4. published_shadowed vacío",
+      "ok": true,
+      "evidencia": {
+        "published_shadowed": []
+      }
+    },
+    {
+      "condicion": "P1. nada bajo meshes\\skyclaw_senuelo_p en ninguna capa",
+      "ok": true,
+      "evidencia": {
+        "infractores": []
+      }
+    },
+    {
+      "condicion": "P2. Config.xml vuelve byte a byte al de antes (con el ProjectPath señuelo)",
+      "ok": true,
+      "evidencia": {
+        "antes": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e",
+        "despues": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e",
+        "esperado": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e"
+      }
+    }
+  ]
+}

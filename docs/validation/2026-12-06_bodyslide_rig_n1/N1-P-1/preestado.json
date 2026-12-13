@@ -1,0 +1,14 @@
+{
+  "config_xml_con_senuelo_sha256": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e",
+  "config_xml_base_sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+  "project_path_sembrado": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\senuelo_proyecto\\",
+  "senuelo_sha256": {
+    "SliderSets/senuelo.osp": "73755a333eac5ba9052fc5577287f847d83daa36066f6670fe02893a784629ce",
+    "SliderGroups/senuelo.xml": "d9f04fb13bc9d1c9e99d02939f5c096316f45a5870cd16c297b60a38ac8387d7"
+  },
+  "esperado_config_xml": "d4d976327bd0806659f50e1552d4b16d44260776078fd0baae6340c9db33d96e",
+  "checks": {
+    "config_xml_con_senuelo": true,
+    "senuelo_proyecto": true
+  }
+}
