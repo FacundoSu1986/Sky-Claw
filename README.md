@@ -30,7 +30,7 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Descargar mods con aprobación humana (HITL) | ✅ CI | [`test_nexus_downloader.py`](tests/test_nexus_downloader.py), [`test_hitl_wiring.py`](tests/test_hitl_wiring.py) |
 | Instalar FOMOD | ✅ CI | [`test_fomod_installer.py`](tests/test_fomod_installer.py), [`test_fomod.py`](tests/test_fomod.py) |
 | Leer y ordenar el `modlist.txt` de MO2 | ✅ CI | [`test_mo2_modlist_priority.py`](tests/test_mo2_modlist_priority.py) |
-| Ordenar plugins con LOOT (lock, journal, rollback) | ✅ CI · ⏳ rig real | [`test_loot_service.py`](tests/test_loot_service.py); el smoke en rig real está [preparado pero **no ejecutado**](docs/operations/loot_smoke_rig.md) |
+| Ordenar plugins con LOOT (lock, journal, rollback) | ✅ CI · 🟡 rig real | [`test_loot_service.py`](tests/test_loot_service.py); [smoke R0–R8](docs/operations/loot_smoke_rig.md) en PASS en rig real ([r0_loot_2](docs/audits/2026-12-04_loot_smoke_r0_loot_2.md), [r0_loot_2b](docs/audits/2026-12-05_loot_smoke_r0_loot_2b.md)) y [rig de contención](docs/validation/2026-12-12_loot_contencion/final-report.md), con límites declarados (timeout del broker sin medir) |
 | xEdit desde el agente, solo lectura (`run_xedit_script`) | ✅ CI | [`test_xedit_agent_readonly_policy.py`](tests/test_xedit_agent_readonly_policy.py) |
 | Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
 | Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
@@ -40,11 +40,13 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Ejecutable `.exe` | 🟡 | Último publicado: [`v0.2.4`](https://github.com/FacundoSu1986/Sky-Claw/releases/tag/v0.2.4) (2026-06-24), **anterior** a buena parte de `main`. Firma, cold boot y smokes reales no verificados para esa versión |
 
 **Leyenda:** ✅ CI = cubierto por tests automáticos · 🟡 = probado en parte o con
-limitaciones documentadas · ⏳ = procedimiento escrito, todavía sin ejecutar.
+limitaciones documentadas.
 
-**Lo que todavía no tiene evidencia:** un flujo completo *buscar → instalar → LOOT*
-corrido de punta a punta en un MO2 real, comprobando que el perfil queda sano.
-Mientras no exista, usá Sky-Claw sobre un **perfil descartable** de MO2 con backup.
+**Flujo completo en un MO2 real:** *descargar → instalar → LOOT → jugar* pasó una vez de
+punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
+([repetición del MVP, 2026-12-11](docs/validation/2026-12-11_repeticion_mvp_descarga_asistida.md),
+`DONE_WITH_LIMITATIONS`). Es una corrida, no una garantía: usá Sky-Claw sobre un
+**perfil descartable** de MO2 con backup.
 
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
