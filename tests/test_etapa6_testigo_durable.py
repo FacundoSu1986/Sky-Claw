@@ -264,15 +264,20 @@ def test_dos_procesos_concurrentes_serializan_escrituras_sobre_el_mismo_archivo(
     import sys
 
     ruta = tmp_path / NOMBRE_DEL_ARCHIVO
+    # Mismo criterio que el test del slot compartido: se verifica la exclusión, no la latencia;
+    # se ensancha SOLO el plazo del lock en los hijos (el almacén falla cerrado, no corrompe).
     script = (
         "import pathlib, sys, time; "
+        "import sky_claw.local.tools.etapa6_testigos as _mod; "
+        "_mod._TIMEOUT_LOCK_SEGUNDOS = 120.0; "
         "from sky_claw.local.tools.etapa6_testigos import AlmacenJSON, clave_de_testigo; "
         "from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio; "
         "ruta = pathlib.Path(sys.argv[1]); perfil = sys.argv[2]; letra = sys.argv[3]; "
         "otro = sys.argv[4]; "
         "(ruta.parent / f'.ready_{perfil}').write_text('ok'); "
-        "deadline = time.monotonic() + 5.0; "
+        "deadline = time.monotonic() + 30.0; "
         "exec('while not (ruta.parent / f\".ready_{otro}\").exists() and time.monotonic() < deadline: time.sleep(0.002)'); "
+        "(sys.exit(3) if not (ruta.parent / f'.ready_{otro}').exists() else None); "
         "almacen = AlmacenJSON(ruta); "
         "[almacen.guardar("
         "clave_de_testigo(plugins_txt=ruta.parent / f'{perfil}_{i}' / 'plugins.txt', destino_data=ruta.parent / 'Data' / 'p.esp'), "
@@ -281,8 +286,8 @@ def test_dos_procesos_concurrentes_serializan_escrituras_sobre_el_mismo_archivo(
     )
     p1 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "GUI", "a", "LLM"], cwd=RAIZ)
     p2 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "LLM", "b", "GUI"], cwd=RAIZ)
-    assert p1.wait(timeout=15) == 0
-    assert p2.wait(timeout=15) == 0
+    assert p1.wait(timeout=120) == 0
+    assert p2.wait(timeout=120) == 0
 
     lector = AlmacenJSON(ruta)
     for i in range(25):
@@ -1533,16 +1538,25 @@ def test_dos_procesos_concurrentes_en_el_mismo_slot_no_corrompen_el_almacen(tmp_
     import sys
 
     ruta = tmp_path / NOMBRE_DEL_ARCHIVO
+    # Estabilidad bajo carga: cada proceso encadena 25 operaciones con ``fsync`` y el lock del SO
+    # se sondea sin equidad, así que en un disco lento (o con la suite larga) un proceso puede
+    # esperar más que el ``_TIMEOUT_LOCK_SEGUNDOS`` de producción (5 s) sin que haya fallo de
+    # exclusión: el almacén falla cerrado con ``AlmacenDeTestigosIlegibleError`` y no corrompe.
+    # El test verifica la exclusión, no la latencia: ensancha SOLO el plazo del lock en los hijos.
+    # Si el par no llega al handshake, el hijo sale con 3: sin concurrencia real el test NO puede pasar.
     script = (
         "import pathlib, sys, time; "
+        "import sky_claw.local.tools.etapa6_testigos as _mod; "
+        "_mod._TIMEOUT_LOCK_SEGUNDOS = 120.0; "
         "from sky_claw.local.tools.etapa6_testigos import AlmacenJSON, clave_de_testigo; "
         "from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio; "
         "ruta = pathlib.Path(sys.argv[1]); rol = sys.argv[2]; otro = sys.argv[3]; "
         "clave = clave_de_testigo(plugins_txt=ruta.parent / 'Default' / 'plugins.txt', "
         "destino_data=ruta.parent / 'Data' / 'p.esp'); "
         "(ruta.parent / f'.ready_slot_{rol}').write_text('ok'); "
-        "deadline = time.monotonic() + 5.0; "
+        "deadline = time.monotonic() + 30.0; "
         "exec('while not (ruta.parent / f\".ready_slot_{otro}\").exists() and time.monotonic() < deadline: time.sleep(0.002)'); "
+        "(sys.exit(3) if not (ruta.parent / f'.ready_slot_{otro}').exists() else None); "
         "almacen = AlmacenJSON(ruta); "
         "exec("
         "'for i in range(25):\\n"
@@ -1554,8 +1568,8 @@ def test_dos_procesos_concurrentes_en_el_mismo_slot_no_corrompen_el_almacen(tmp_
     p1 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "PRODUCTOR", "CONSUMIDOR"], cwd=RAIZ)
     p2 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "CONSUMIDOR", "PRODUCTOR"], cwd=RAIZ)
     try:
-        rc1 = p1.wait(timeout=15)
-        rc2 = p2.wait(timeout=15)
+        rc1 = p1.wait(timeout=120)
+        rc2 = p2.wait(timeout=120)
     finally:
         for proc in (p1, p2):
             if proc.poll() is None:
