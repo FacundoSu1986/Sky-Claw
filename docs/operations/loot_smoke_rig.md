@@ -2,8 +2,10 @@
 
 > **Audiencia:** operador del rig (Windows + MO2 + LOOT) y revisor del cierre de LOOT.
 >
-> **Estado:** preparado, **no ejecutado**. Ninguna afirmación de esta guía está
-> verificada en un rig real. Los tests automatizados la acompañan; **no** la sustituyen.
+> **Estado:** **ejecutado** en rig real. R0–R8 en PASS entre
+> [r0_loot_2](../audits/2026-12-04_loot_smoke_r0_loot_2.md) (2026-12-04) y
+> [r0_loot_2b](../audits/2026-12-05_loot_smoke_r0_loot_2b.md) (2026-12-05, que cerró R5 y H-05).
+> La evidencia cruda queda fuera del repositorio. Los tests automatizados la acompañan; **no** la sustituyen.
 >
 > **Fuentes canónicas:**
 > - `sky_claw/local/tools/loot_service.py`: veredicto, lock, journal y rollback.
@@ -123,6 +125,7 @@ Por cada corrida, registrar:
 - Toda fila sin evidencia queda como «no ejecutada». No se infiere de otra fila ni de los tests.
 - Lo esperado se deriva del código y de la evidencia upstream citada en los módulos. Una discrepancia
   en el rig es un hallazgo: se registra con su evidencia y **no** se corrige el contrato a ojo.
-- La evidencia del rig vive fuera del repositorio (informe del operador). El inventario
+- La evidencia cruda del rig vive fuera del repositorio (informe del operador); los informes de
+  cada corrida están en [`docs/audits/`](../audits/). El inventario
   ([`pending_ooda_status.md`](../pending_ooda_status.md), fila «Contrato de veredicto de éxito»)
   remite a esta guía.
