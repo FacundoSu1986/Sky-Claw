@@ -1,6 +1,6 @@
 # Preregistro — Rig real de ganadores de BodySlide (4c) bajo MO2/USVFS
 
-**Estado:** BORRADOR — sin sellar (`COMPLETAR AL SELLAR` antes de correr la serie)  
+**Estado:** SELLADO (`PREREGISTRO.md.sha256` calculado tras seco limpio; código base `origin/main` `a1b904ca22b3e26ce3b92e20e52146277535f1af`)  
 **Fecha de redacción:** 2026-12-12  
 **Rama / Worktree de documentación:** `docs/bodyslide-rig-4c` (`.worktrees/bodyslide-rig-4c`)  
 **Brief de referencia:** `docs/design/specs/2026-12-09-bodyslide-pr4c-brief.md` (D-N1 a D-N7 y §5)  
@@ -25,7 +25,7 @@ Elecciones experimentales cerradas para que ningún PASS ocurra por casualidad:
 
 Hipótesis a confirmar o refutar:
 1. **Sin ganadores guardados (`4C-X-1`):** `BodySlidePipelineService.ejecutar` detecta el choque de `femalebody` antes del spawn y devuelve `EstadoBodySlide.CONFLICT_IN_GROUP` sin invocar `BodySlideRunner.run_batch` ni lanzar procesos.
-2. **Con ganador elegido no por defecto (`4C-1`):** `BodySlidePipelineService` construye `PlanDeSeleccion` y `ManifiestoArtefactos`, `BodySlideRunner` siembra `BuildSelection.xml` con `choice="CBBE NeverNude"`, BodySlide 6.2.0 bajo MO2/USVFS aplica esa selección escribiendo las 14 `.nif` (con `femalebody_0.nif` y `femalebody_1.nif` portando las formas propias `Bra`/`Panty` de `CBBE NeverNude` que `CBBE Body` no tiene) y registrando en `Log_BS.txt` la marca `"applied saved BuildSelection"` con `'CBBE NeverNude'` (`skipped 6 conflicting choice(s)`), el servicio publica y devuelve `EstadoBodySlide.PUBLISHED`.
+2. **Con ganador elegido no por defecto (`4C-1`):** `BodySlidePipelineService` construye `PlanDeSeleccion` y `ManifiestoArtefactos`, `BodySlideRunner` siembra `BuildSelection.xml` con `choice="CBBE NeverNude"`, BodySlide 6.2.0 bajo MO2/USVFS aplica esa selección escribiendo las 14 `.nif` en `Sky-Claw BodySlide Output\meshes\actors\character\character assets\` (con `.skyclaw\bodyslide_ownership.json`) —portando `femalebody_0.nif` y `femalebody_1.nif` exactamente las formas `CBBE`, `Bra` y `Panty` (`BSTriShape`) que `CBBE Body` no tiene— y registrando en `Log_BS.txt` la marca `"applied saved BuildSelection"` con `'CBBE NeverNude'` (`skipped 6 conflicting choice(s)`), el servicio publica y devuelve `EstadoBodySlide.PUBLISHED`.
 3. **Con ganador guardado que ya no escribe esa salida (`4C-I-1`):** `BodySlidePipelineService.ejecutar` frena antes del spawn con `EstadoBodySlide.PRECONDITION_FAILED` (`GANADOR_INVALIDO`), 0 spawns.
 4. **Integridad transversal:** En las tres corridas, `Config.xml` y `BuildSelection.xml` regresan byte a byte a su SHA-256 original tras terminar (sin journals pendientes), y todas las capas de MO2 y archivos base permanecen intactos.
 
@@ -59,22 +59,25 @@ Decisiones fijadas antes de iniciar seco y sello:
 
 ---
 
-## 3. Base fija (`COMPLETAR AL SELLAR`)
+## 3. Base fija (sellada)
 
-| Pieza | Valor base observado / pendiente de sello |
+| Pieza | Valor base fijado al sellar |
 |---|---|
-| `origin/main` (código bajo prueba) | `a1b904ca22b3e26ce3b92e20e52146277535f1af` *(COMPLETAR/VERIFICAR AL SELLAR)* |
-| Rama / commit del preregistro al sellar | `docs/bodyslide-rig-4c` / *COMPLETAR AL SELLAR* |
-| Ejecutable congelado (`SkyClawApp.exe`) | *COMPLETAR AL SELLAR (ruta en `G:\SkyClaw_Rigs\BodySlide_Rig\exe_<sha8>\SkyClawApp.exe` + SHA-256 + evidencia CI build)* |
-| Instancia MO2 / puente (`bridge_config.json`) | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2` / *COMPLETAR AL SELLAR (digest y descriptor tras `install-vfs-bridge`)* |
-| Perfil MO2 activo de la serie y GUI | `4C` (clon de `PR2`; `PR2` sin tocar) — *COMPLETAR inventario/SHA al sellar* |
+| `origin/main` (código bajo prueba) | `a1b904ca22b3e26ce3b92e20e52146277535f1af` (`bodyslide_service.py` SHA-256 `aa5229766ee4f5b2ecb739ced8f2fd860b2567d03154b3e58e395a2c17757fbb`, `_CONTENCION_BODYSLIDE_VERIFICADA = False`) |
+| Rama del preregistro | `docs/bodyslide-rig-4c` |
+| Ejecutable congelado (`SkyClawApp.exe`) | `G:\SkyClaw_Rigs\BodySlide_Rig\exe_a1b904ca\SkyClawApp.exe` (`56,651,691` B, SHA-256 `602d1919d9dbbfb46d74232b2625c21e2be2768c871ae65e55df9f88857e76ff`; evidencia en `G:\Tests_Agentes\claude\bodyslide-rig-4c\build-evidence\build_manifest.json`, `certifiable=True`) |
+| Instancia MO2 / puente durante serie (`bridge_config.json`) | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2` / SHA-256 `215bcf97896adf662adb7184bdfa7291e9e8fab3d1b2b688f131ea1dbdb73eda` (`bundle_digest` `40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb`, `worker_executable` `exe_a1b904ca\SkyClawApp.exe`) |
+| Puente base previo (objetivo de reversión §9) | `G:\SkyClaw_Rigs\BodySlide_Rig\exe_127e505d\SkyClawApp.exe` / `bridge_config.json` SHA-256 `43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17` |
+| Perfil MO2 activo de la serie y GUI (`4C`, clon de `PR2`) | `4C` (`modlist.txt` `d61730ca6bff468a24f19f1694fe57e8f6ea0162f4a2b3950c5733d84ac82d44`; `runtime_4c\ModOrganizer.ini` `65705025714b495cb40d2cfa17508f0a7c6361c687fb16946685f9bf1402f0ac`) |
+| Perfil `PR2` (intacto sin tocar) | `modlist.txt` `8d31cfe2ae172f7bf6c54aeac19b1c02f6bcc1e595e4249843aa91957448930f` (10 archivos base verificados antes y después) |
+| `ModOrganizer.ini` original (`N1`, objetivo de restauración §9) | `8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a` |
 | `BodySlide.exe` (BodySlide 6.2.0) | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2\mods\BodySlide and Outfit Studio\CalienteTools\BodySlide\BodySlide.exe` (`30,325,760` B, SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a`) |
 | `Config.xml` base | `6,029` B, SHA-256 `decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15` |
 | `BuildSelection.xml` base | `179` B, SHA-256 `83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0` (`choice="CBBE Body"`) |
 | `BodySlide.xml` base | `726` B, SHA-256 `882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b` (`<SelectedPreset></SelectedPreset>`) |
-| `CBBE` (mod CBBE 2.0.3) | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2\mods\CBBE` (`CBBE.osp` + `SliderGroups\CBBE.xml` + `SliderPresets\CBBE.xml` — *COMPLETAR SHA-256 conjunto al sellar*) |
-| Arnés de medición 4c | `G:\Tests_Agentes\claude\bodyslide-rig-4c\harness\` — *COMPLETAR SHA-256 al sellar* |
-| Respaldo metadatos MO2 | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2_metadatos_4c\` — *COMPLETAR inventario al sellar* |
+| `CBBE` (mod CBBE 2.0.3) | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2\mods\CBBE` (`83` archivos, árbol `20bceb07dc4d75faf41f1e84e9f22aa89bc40adafcff7de5abca68cd40171c88`; `CBBE.osp` `80573ccbc04f99d7afa2e441f02857cdb9248f1f9445cab538bdb4f781ec9ba2`; `SliderGroups\CBBE.xml` `1636854aaecbc0d7ba80a687807e6095021b8bd2eac39c4cb2d31befd04613c4`; `SliderPresets\CBBE.xml` `4b6015cd19d349a462bc5dc820f7c642d9ca8b4745328ddd35201cf4a5e7f937`) |
+| Arnés de medición 4c (`harness/`) | Global `959d7e84fa16995d1cf37722fc976e8a92b3ae331f7d5cfac21f4d72e29e700a` (`harness.py` `7792231431a78e6ff52317ef147d8f5b9a6e5f15300b482dd0935b97350c91e7`; `seco_4c.py` `453e4abfbe84de94578e373ba06522e6280c33490b1aaffb5f53aaf408153de4`) |
+| Respaldo metadatos MO2 (`mo2_metadatos_4c`) | `G:\SkyClaw_Rigs\BodySlide_Rig\mo2_metadatos_4c\` (`53` archivos incluyendo `ModOrganizer.ini` original `N1`, `profiles/`, `runtime_4c/` y `bridge_config_exe_127e505d.json`; `mo2_metadatos_4_6` intacto) |
 
 ---
 
@@ -82,9 +85,10 @@ Decisiones fijadas antes de iniciar seco y sello:
 
 Reglas de ejecución válidas para seco y serie:
 1. **`SKYCLAW_ISOLATED=1` siempre** en todo subproceso Python o ejecutable lanzado por el arnés.
-2. **Nada en `C:`:** `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, staging, journals, logs y outputs de corrida apuntan dentro de `G:\Tests_Agentes\claude\bodyslide-rig-4c` o `G:\SkyClaw_Rigs\BodySlide_Rig\home`.
-3. **Respaldo de metadatos MO2 (§4.6 de N1 ADDENDUM):** antes del primer arranque de MO2 bajo el arnés, copiar `mo2\ModOrganizer.ini` y `mo2\profiles\` íntegros a `G:\SkyClaw_Rigs\BodySlide_Rig\mo2_metadatos_4c\`.
-4. **Precondición de cada corrida (`4C-X-1`, `4C-1`, `4C-I-1`):**
+2. **`PYTHONUTF8` sin definir (`sys.flags.utf8_mode == 0`) siempre:** si `PYTHONUTF8` está definido en el entorno padre, **la corrida es INVALIDA** (§8.11). *Antecedente del primer seco:* con `PYTHONUTF8=1` heredado del shell en Windows en español (`chcp 850`), `_get_current_logon_sid()` (`sky_claw/app/security/file_permissions.py:261-273`, bug preexistente fuera del alcance de 4c documentado en `tests/test_rev02_package_d_r2_f05.py`) ejecuta `whoami /groups` con `text=True`, falla con `UnicodeDecodeError` (`0xe0`), deja `result.stdout = None` y rompe en `EXECUTION_ERROR` antes de evaluar conflictos. La evidencia de ese fallo queda conservada en `G:\Tests_Agentes\claude\bodyslide-rig-4c\seco_con_pythonutf8_1` y se detalla en `SECO.md`.
+3. **Nada en `C:`:** `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, staging, journals, logs y outputs de corrida apuntan dentro de `G:\Tests_Agentes\claude\bodyslide-rig-4c` o `G:\SkyClaw_Rigs\BodySlide_Rig\home`.
+4. **Respaldo de metadatos MO2 (§4.6 de N1 ADDENDUM):** copia de `ModOrganizer.ini` original (`N1`), `profiles/` (`4C`, `N1`, `PR2`), `runtime_4c/` estabilizado y `bridge_config_exe_127e505d.json` en `G:\SkyClaw_Rigs\BodySlide_Rig\mo2_metadatos_4c\`.
+5. **Precondición de cada corrida (`4C-X-1`, `4C-1`, `4C-I-1`):**
    - No hay instancias activas de `ModOrganizer.exe`, `BodySlide.exe` ni `SkyClawApp.exe --vfs-worker` propias de corridas anteriores; nunca cerrar procesos ajenos al rig.
    - `mods\Sky-Claw BodySlide Output`, `mods\Sky-Claw BodySlide Scratch` y `mo2\overwrite` están vacíos (0 archivos).
    - `Config.xml`, `BuildSelection.xml` y `BodySlide.xml` tienen sus SHA-256 base (`decc27d4...`, `83be048a...`, `882f4cc...`).
@@ -98,7 +102,7 @@ Reglas de ejecución válidas para seco y serie:
 | ID | Entrada al servicio (`group`, `preset`, `build_morphs`, `ganadores`) | Criterios obligatorios de **PASS** | Cualquier condición de **FAIL** |
 |---|---|---|---|
 | **`4C-X-1`** *(sin ganadores)* | `group="CBBE"`, `preset="CBBE Curvy"`, `build_morphs=False`, `ganadores=lambda: {}` | 1. `resultado.estado == EstadoBodySlide.CONFLICT_IN_GROUP` y `payload["success"] is False`.<br>2. `payload["message"]` nombra la clave/salida en conflicto y sus candidatos.<br>3. `EspiaRunBatch.llamadas == 0` (0 lanzamientos de `BodySlide.exe` ni `--vfs-worker`).<br>4. 0 archivos creados en `Sky-Claw BodySlide Output`, `Scratch`, `overwrite` ni `Log_BS.txt`.<br>5. `Config.xml`, `BuildSelection.xml` y `BodySlide.xml` con SHA-256 idéntico byte a byte; 0 journals pendientes; capas MO2 intactas. | Otro `EstadoBodySlide`; `llamadas > 0`; aparición de procesos o archivos; mutación de `Config.xml`, `BuildSelection.xml`, `BodySlide.xml` o capas; journal pendiente. |
-| **`4C-1`** *(ganador elegido)* | `group="CBBE"`, `preset="CBBE Curvy"`, `build_morphs=False`, `ganadores=lambda: {"CBBE": {"meshes\\actors\\character\\character assets\\femalebody": "CBBE NeverNude"}}` | 1. `resultado.estado == EstadoBodySlide.PUBLISHED` y `payload["success"] is True`.<br>2. `EspiaRunBatch.llamadas == 1`; `PlanDeSeleccion.ganadores == {"meshes\\actors\\character\\character assets\\femalebody": "CBBE NeverNude"}`; `manifiesto.ganadores == (("meshes\\actors\\character\\character assets\\femalebody", "CBBE NeverNude"),)`.<br>3. `manifiesto.build_selection_sha256` coincide con el SHA-256 de `componer_build_selection(...)` sembrando `choice="CBBE NeverNude"` y difiere de `83be048a...` (`choice="CBBE Body"`).<br>4. `Log_BS.txt` capturado antes de limpieza contiene la línea atribuible exacta `Command-line build applied saved BuildSelection for output 'meshes\actors\character\character assets\femalebody': selected 'CBBE NeverNude', skipped 6 conflicting choice(s).` (y `selecciones_aplicadas_de(...)` entrega esa tupla única con `veredicto.estado == "SUCCESS"`).<br>5. Las **14 `.nif` esperadas** de `CBBE` existen y no están vacías en `Sky-Claw BodySlide Output\CBBE\meshes\actors\character\character assets\`, y el lector `nif_materiales.leer_materiales_de_archivo` confirma en **`femalebody_0.nif` y `femalebody_1.nif`** las formas propias de `CBBE NeverNude` (`Bra` y/o `Panty`, confirmando en el seco cuáles aparecen y fijando aquí la lista exacta antes del sello) que `CBBE Body` no posee.<br>6. Tras finalizar la corrida, `Config.xml` (`decc27d4...`), `BuildSelection.xml` (`83be048a...`) y `BodySlide.xml` (`882f4cc...`) vuelven **byte a byte** a su hash inicial; 0 journals pendientes; `Scratch` vacío; `CBBE` y `BodySlide and Outfit Studio` sin archivos ajenos o huérfanos tras captura/limpieza; 0 procesos vivos del rig. | Cualquier estado distinto de `PUBLISHED`; `Log_BS.txt` ausente, no atribuible o eligiendo `CBBE Body` u otro outfit; faltante o exceso de `.nif` en `Output`; `femalebody_0.nif` o `femalebody_1.nif` sin las formas propias esperadas de `CBBE NeverNude`; fallo en veredicto; `Config.xml` o `BuildSelection.xml` distinto byte a byte tras el retorno; journal pendiente; contaminación fuera del mod de salida. |
+| **`4C-1`** *(ganador elegido)* | `group="CBBE"`, `preset="CBBE Curvy"`, `build_morphs=False`, `ganadores=lambda: {"CBBE": {"meshes\\actors\\character\\character assets\\femalebody": "CBBE NeverNude"}}` | 1. `resultado.estado == EstadoBodySlide.PUBLISHED` y `payload["success"] is True`.<br>2. `EspiaRunBatch.llamadas == 1`; `PlanDeSeleccion.ganadores == {"meshes\\actors\\character\\character assets\\femalebody": "CBBE NeverNude"}`; `manifiesto.ganadores == (("meshes\\actors\\character\\character assets\\femalebody", "CBBE NeverNude"),)`.<br>3. `manifiesto.build_selection_sha256` coincide con el SHA-256 de `componer_build_selection(...)` sembrando `choice="CBBE NeverNude"` (`d9d041982af1126739ad1b4fd0b30c2bceef7ecd55bc258f60d9a70dc06c1595`) y difiere de `83be048a...` (`choice="CBBE Body"`).<br>4. `Log_BS.txt` capturado antes de limpieza contiene la línea atribuible exacta `Command-line build applied saved BuildSelection for output 'meshes\actors\character\character assets\femalebody': selected 'CBBE NeverNude', skipped 6 conflicting choice(s).` (y `selecciones_aplicadas_de(...)` entrega esa tupla única con `veredicto.estado == "SUCCESS"`).<br>5. Las **14 `.nif` esperadas** de `CBBE` existen y no están vacías en **`Sky-Claw BodySlide Output\meshes\actors\character\character assets\`** junto con **`.skyclaw\bodyslide_ownership.json`**, y `nif_materiales.leer_materiales_de_archivo` confirma que **`femalebody_0.nif` y `femalebody_1.nif`** contienen exactamente las formas **`CBBE`**, **`Bra`** y **`Panty`** (`BSTriShape`, confirmadas en el seco; `CBBE Body` solo posee `CBBE`).<br>6. Tras finalizar la corrida, `Config.xml` (`decc27d4...`), `BuildSelection.xml` (`83be048a...`) y `BodySlide.xml` (`882f4cc...`) vuelven **byte a byte** a su hash inicial; 0 journals pendientes; `Scratch` vacío; `CBBE` y `BodySlide and Outfit Studio` sin archivos ajenos o huérfanos tras captura/limpieza; `PR2` intacto; 0 procesos vivos del rig. | Cualquier estado distinto de `PUBLISHED`; `Log_BS.txt` ausente, no atribuible o eligiendo `CBBE Body` u otro outfit; faltante o exceso de `.nif` o ausencia de `.skyclaw\bodyslide_ownership.json` en `Sky-Claw BodySlide Output`; `femalebody_0.nif` o `femalebody_1.nif` sin las tres formas `CBBE`, `Bra`, `Panty`; fallo en veredicto; `Config.xml` o `BuildSelection.xml` distinto byte a byte tras el retorno; journal pendiente; contaminación fuera del mod de salida. |
 | **`4C-I-1`** *(ganador obsoleto)* | `group="CBBE"`, `preset="CBBE Curvy"`, `build_morphs=False`, `ganadores=lambda: {"CBBE": {"meshes\\actors\\character\\character assets\\femalebody": "CBBE Feet"}}` | 1. `resultado.estado == EstadoBodySlide.PRECONDITION_FAILED` y `payload["success"] is False`.<br>2. `"GANADOR_INVALIDO"` presente en `payload["message"]`, nombrando la clave afectada.<br>3. `EspiaRunBatch.llamadas == 0` (0 lanzamientos de `BodySlide.exe` ni `--vfs-worker`).<br>4. 0 archivos creados en `Sky-Claw BodySlide Output`, `Scratch` ni `overwrite`.<br>5. `Config.xml`, `BuildSelection.xml` y `BodySlide.xml` idénticos byte a byte; 0 journals pendientes; capas MO2 intactas. | Otro estado; lanzamiento efectivo de BodySlide; mutación de XMLs o mods; journal pendiente. |
 
 **Regla global del resultado:**
@@ -144,6 +148,7 @@ Una corrida se declara **INVALIDA** (no PASS ni FAIL silencioso; requiere diagn�
 8. El archivo `PREREGISTRO.md` cambió después de calcular `PREREGISTRO.md.sha256`.
 9. El `.exe` ejecutado por el bridge no coincide por SHA-256 con el compilado y declarado en §3.
 10. El log `Log_BS.txt` no es atribuible inequívocamente a la corrida en curso.
+11. **`PYTHONUTF8` está definido en el entorno o `sys.flags.utf8_mode != 0`.**
 
 ---
 
@@ -155,8 +160,9 @@ Checklist obligatorio al terminar la serie (y entre seco y serie):
 - [ ] `BodySlide.xml` SHA-256 == `882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b` (`726` B).
 - [ ] `Sky-Claw BodySlide Output`, `Sky-Claw BodySlide Scratch` y `mo2\overwrite` vacíos (`0` archivos).
 - [ ] `mo2\mods\CBBE` y `mo2\mods\BodySlide and Outfit Studio` sin archivos nuevos ni huérfanos (p. ej. sin `Log_BS.txt` residual).
-- [ ] `mo2\ModOrganizer.ini` y `mo2\profiles\` restaurados desde `mo2_metadatos_4c` (`mo2_metadatos_4_6` y perfil `PR2` intactos byte a byte).
-- [ ] Al cierre final tras la serie y GUI: `mo2\plugins\skyclaw_bridge\bridge_config.json` (y su descriptor) revertido a `G:\SkyClaw_Rigs\BodySlide_Rig\exe_127e505d\SkyClawApp.exe` y verificado, conservando la carpeta del nuevo `exe_<sha8>`.
+- [ ] `mo2\ModOrganizer.ini` vuelve exactamente a su estado original (`8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a`, perfil **`N1`**).
+- [ ] El perfil **`4C`** se conserva y **`PR2`** queda intacto byte a byte (10 archivos verificados), al igual que `mo2_metadatos_4_6`.
+- [ ] `mo2\plugins\skyclaw_bridge\bridge_config.json` vuelve a `G:\SkyClaw_Rigs\BodySlide_Rig\exe_127e505d\SkyClawApp.exe` (SHA-256 `43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17`) y se verifica, conservando la carpeta `G:\SkyClaw_Rigs\BodySlide_Rig\exe_a1b904ca\`.
 - [ ] Almacén de journals vacío (`0` pendientes).
 - [ ] Ningún proceso `BodySlide.exe` ni `SkyClawApp.exe --vfs-worker` activo.
 - [ ] Ningún archivo creado bajo `C:`.
@@ -177,11 +183,10 @@ De ahí se exportará a `docs/validation/2026-12-12_bodyslide_rig_4c/` (`SECO.md
 
 ## 11. Sello
 
-Se calcula **después** de la aprobación del propietario y del seco limpio (`SECO.md`), fijando todos los campos `COMPLETAR AL SELLAR` en este archivo y registrando:
+Sellado tras la aprobación del propietario y verificación del seco limpio (`SECO.md`). El SHA-256 canónico vive en `docs/validation/2026-12-12_bodyslide_rig_4c/PREREGISTRO.md.sha256`:
 ```powershell
 (Get-FileHash docs/validation/2026-12-12_bodyslide_rig_4c/PREREGISTRO.md -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
-en `docs/validation/2026-12-12_bodyslide_rig_4c/PREREGISTRO.md.sha256` antes de lanzar la serie sellada.
 
 ---
 
