@@ -21,7 +21,9 @@ VFS_MANIFEST_PROTOCOL_VERSION = 2
 # Identificadores de herramienta cerrados. Añadir otro exige un handler
 # específico, una familia de ejecutable y pruebas adversariales: el broker no
 # es una puerta para ejecutar procesos arbitrarios.
-ALLOWED_VFS_TOOL_IDS = frozenset({"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio"})
+ALLOWED_VFS_TOOL_IDS = frozenset(
+    {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "xedit_grass"}
+)
 ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod", "ngio"})
 VFS_TOOL_EXECUTABLE_NAMES = {
     "texgen": "texgenx64.exe",
@@ -33,6 +35,10 @@ SYNTHESIS_CLI_EXECUTABLE_NAMES: frozenset[str] = frozenset({"synthesis.bethesda.
 #: de BodySlide and Outfit Studio trae ``BodySlide x64.exe`` y builds viejos ``BodySlide.exe``.
 #: Outfit Studio no: su build headless no es el contrato.
 BODYSLIDE_EXECUTABLE_NAMES: frozenset[str] = frozenset({"bodyslide x64.exe", "bodyslide.exe"})
+#: Ejecutables admitidos para ``tool_id="xedit_grass"`` (PR-I Fase A solo lectura bajo USVFS).
+XEDIT_GRASS_EXECUTABLE_NAMES: frozenset[str] = frozenset({"sseedit.exe", "sseedit64.exe", "xedit.exe", "xedit64.exe"})
+#: Scripts Pascal solo lectura permitidos para ``tool_id="xedit_grass"`` (PR-I).
+XEDIT_GRASS_ALLOWED_SCRIPTS: frozenset[str] = frozenset({"list_grass_worldspaces.pas", "list_zero_bound_grass.pas"})
 ALLOWED_ROLLBACK_STATES = frozenset({"not_started", "not_required", "pending", "completed", "failed"})
 
 JsonScalar: TypeAlias = str | int | float | bool | None
@@ -112,6 +118,39 @@ def _validate_expected_plugins(expected_plugins: object) -> None:
         if key in seen_plugins:
             raise VfsProtocolError(f"payload.expected_plugins repite el plugin {plugin!r}")
         seen_plugins.add(key)
+
+
+def _validate_xedit_grass_payload(payload: dict[str, JsonValue]) -> None:
+    """Valida el contrato cerrado de ``tool_id="xedit_grass"`` (PR-I Fase A solo lectura)."""
+    required = {"xedit_exe", "script_name", "plugins", "expected_plugins"}
+    if set(payload) != required:
+        faltan = sorted(required - set(payload))
+        sobran = sorted(set(payload) - required)
+        raise VfsProtocolError(f"payload de xedit_grass fuera de contrato (faltan={faltan}, sobran={sobran})")
+    xedit_exe = payload["xedit_exe"]
+    if not isinstance(xedit_exe, str) or not xedit_exe:
+        raise VfsProtocolError("payload.xedit_exe debe ser un string no vacío")
+    exe_path = pathlib.Path(xedit_exe)
+    if not exe_path.is_absolute():
+        raise VfsProtocolError("payload.xedit_exe debe ser una ruta absoluta")
+    if exe_path.name.casefold() not in XEDIT_GRASS_EXECUTABLE_NAMES:
+        raise VfsProtocolError(
+            f"payload.xedit_exe no corresponde a xedit_grass: {exe_path.name!r} "
+            f"(permitidos: {sorted(XEDIT_GRASS_EXECUTABLE_NAMES)})"
+        )
+    script_name = payload["script_name"]
+    if not isinstance(script_name, str) or script_name not in XEDIT_GRASS_ALLOWED_SCRIPTS:
+        raise VfsProtocolError(
+            f"payload.script_name no permitido para xedit_grass: {script_name!r} "
+            f"(permitidos: {sorted(XEDIT_GRASS_ALLOWED_SCRIPTS)})"
+        )
+    plugins = payload["plugins"]
+    if not isinstance(plugins, list) or not plugins:
+        raise VfsProtocolError("payload.plugins debe ser una lista no vacía de nombres de plugin")
+    _validate_expected_plugins(plugins)
+    if payload["expected_plugins"] is None:
+        raise VfsProtocolError("payload.expected_plugins es obligatorio para xedit_grass")
+    _validate_expected_plugins(payload["expected_plugins"])
 
 
 def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) -> None:
@@ -260,10 +299,15 @@ class VfsJob:
         if not math.isfinite(timeout) or timeout <= 0 or timeout > 86_400:
             raise VfsProtocolError("timeout_seconds debe estar entre 0 y 86400")
         parsed_payload = _mapping(payload, field="payload")
-        _validate_session_tool_payload(tool, parsed_payload)
+        if tool == "xedit_grass":
+            _validate_xedit_grass_payload(parsed_payload)
+        else:
+            _validate_session_tool_payload(tool, parsed_payload)
         targets = _absolute_paths(mutation_targets, field="mutation_targets")
         if tool == "ngio" and targets:
             raise VfsProtocolError("la sesión de arranque NGIO no admite mutation_targets")
+        if tool == "xedit_grass" and targets:
+            raise VfsProtocolError("el análisis xEdit Fase A es solo lectura y no admite mutation_targets")
         return cls(
             protocol_version=version,
             job_id=job,

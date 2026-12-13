@@ -22,7 +22,7 @@ import re
 import tempfile
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sky_claw.local.tools._process import run_capture, spawn_detached
 from sky_claw.local.xedit.output_parser import XEditOutputParser, XEditResult
@@ -723,8 +723,16 @@ class XEditRunner:
         # Ensure output directory exists
         self._output_dir.mkdir(parents=True, exist_ok=True)
 
-    #: mteFunctions.pas no viene con xEdit; los scripts de Sky-Claw lo requieren.
+    #: MTE functions URL
     MTE_FUNCTIONS_URL = "https://github.com/matortheeternal/TES5EditScripts"
+
+    #: Dominio de visibilidad del runner standalone (lee ``Data`` físico, nunca USVFS).
+    data_visibility_domain: Literal["physical_data"] = "physical_data"
+
+    @property
+    def xedit_path(self) -> pathlib.Path:
+        """Ruta configurada del ejecutable xEdit."""
+        return self._xedit_path
 
     @property
     def script_generator(self) -> ScriptGenerator:
