@@ -272,6 +272,22 @@ class AgentGuardrail:
         return text
 
 
+def construir_guardrail_del_agente() -> AgentGuardrail:
+    """Guardrail del ``LLMRouter`` de producción (agente LLM de Sky-Claw).
+
+    Todos los detectores quedan prendidos salvo el de rutas absolutas en la salida:
+    las respuestas normales del agente nombran rutas de Mod Organizer 2
+    (``C:\\Modding\\MO2\\mods\\...``) y ese detector bloquearía la respuesta entera.
+    Lo que sí corre: truncado, prompt injection y PII sobre el mensaje del usuario,
+    ``sanitize_for_prompt`` y la validación de esquema cuando el llamador la pide.
+
+    Devuelve una instancia nueva por llamada; el guardrail no tiene estado mutable.
+    Ancla: ``tests/test_agent_guardrail_cableado.py`` (config congelada por igualdad
+    y censo AST de todo ``LLMRouter(...)`` productivo).
+    """
+    return AgentGuardrail(AgentGuardrailConfig(detect_paths=False))
+
+
 # ---------------------------------------------------------------------------
 # Secure orchestrator
 # ---------------------------------------------------------------------------
