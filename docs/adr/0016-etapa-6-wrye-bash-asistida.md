@@ -475,10 +475,15 @@ cerraron aparte (una rama + un PR por cambio). Decisiones, con su ancla:
    `S0` y declaraban `frescura_probada=True` sobre un parche anterior a `LO2`. La vigencia es una
    **función determinista del contexto de entrada del perfil**, no del reloj (no se introduce un
    TTL sobre `observado_en`: el operador puede tardar horas en Wrye Bash sin invalidar nada).
-   - `huella_de_contexto(plugins_txt)` (`wrye_bash_asistida.py`) es el SHA-256 canónico de
-     `plugins.txt` **excluyendo la entrada propia de `BASHED_PATCH_NAME`** más `modlist.txt`
-     hermano (orden, activación y prioridad). Ausente es una observación (marcador propio);
-     ilegible es `None` ("no sé"), nunca "no cambió".
+   - Desde P0-B, `huella_de_contexto(plugins_txt)` (`wrye_bash_asistida.py`) delega en la huella
+     SHA-256 compartida `skyclaw/dag/perfil/v1`: incluye `plugins.txt`, `loadorder.txt` y
+     `modlist.txt`, excluyendo la entrada propia de `BASHED_PATCH_NAME`. `plugins.txt` ausente
+     o cualquier archivo ilegible produce `None`; la ausencia de los otros dos archivos tiene
+     marcador propio. En el guard, los outputs de etapas posteriores se excluyen por nombres
+     explícitos sobre la captura autenticada del recibo.
+   - Las huellas persistidas con el namespace anterior no coinciden con la nueva; se clasifican
+     como `cambio` y requieren volver a preparar. El formato previo no permite distinguir esa
+     migración de un cambio real de perfil: no se afirma frescura ni se reinterpreta el testigo.
    - **Invariante de dominio:** al construir y tildar el parche (paso 5 de `PASOS_ASISTIDOS`)
      `plugins.txt` gana `*<BASHED_PATCH_NAME>`. Si esa línea entrara al digest, el build legítimo
      invalidaría su propio testigo. Anclado: `test_la_huella_excluye_la_entrada_propia_del_bashed_patch`

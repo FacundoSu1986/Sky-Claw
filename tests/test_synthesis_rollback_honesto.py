@@ -67,6 +67,10 @@ def mock_path_resolver(tmp_path: pathlib.Path) -> MagicMock:
     profile_dir.mkdir(parents=True)
     (profile_dir / "loadorder.txt").write_text("Skyrim.esm\n", encoding="utf-8")
     (profile_dir / "plugins.txt").write_text("*Skyrim.esm\n", encoding="utf-8")
+    from tests._recibo_etapa6 import sembrar_recibo
+
+    (profile_dir / "modlist.txt").write_text("", encoding="utf-8")
+    sembrar_recibo(perfil=profile_dir, game=game_path, parche=data_dir / "Bashed Patch, 0.esp")
     synthesis_exe = tmp_path / "Synthesis.exe"
     synthesis_exe.touch()
     (tmp_path / "PipelineSettings.json").write_text(

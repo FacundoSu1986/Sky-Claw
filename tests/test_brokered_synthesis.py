@@ -151,6 +151,14 @@ def _escenario_mo2(
     }
 
 
+def _sembrar_etapa6_synthesis(rutas: dict[str, pathlib.Path]) -> None:
+    from tests._recibo_etapa6 import sembrar_recibo
+
+    parche = rutas["data_fisico"] / "Bashed Patch, 0.esp"
+    sembrar_recibo(perfil=rutas["plugins"].parent, game=rutas["game"], parche=parche)
+    (rutas["data_virtual"] / parche.name).write_bytes(parche.read_bytes())
+
+
 async def _probe_ok(_path: pathlib.Path, sha: str, _timeout: float) -> str:
     return sha
 
@@ -661,9 +669,10 @@ async def test_rerun_brokered_excluye_outputs_propios_de_expected_plugins_sin_de
             synthesis_backend="brokered",
             preparador_fase1=_PreparadorFalso(rutas["mo2"] / "fase1"),
         )
+        _sembrar_etapa6_synthesis(rutas)
         out = await svc.execute_pipeline(patcher_ids=["PatcherA"])
         assert out["success"] is True, out
-        assert captured_jobs[0].payload["expected_plugins"] == ["Skyrim.esm", "MiModVirtual.esp"]
+        assert captured_jobs[0].payload["expected_plugins"] == ["Skyrim.esm", "MiModVirtual.esp", "Bashed Patch, 0.esp"]
         # PR-3h: el mapa de la Fase 1 viajó y el worker lo aceptó (la corrida terminó bien con el shim).
         assert set(captured_jobs[0].payload["cli_executables"]) == {"id-patcher-a"}
         # PR-3j: corrida terminada bien → se libera exactamente el mapa que viajó.
@@ -729,6 +738,7 @@ async def test_synthesis_service_respeta_rollback_veto_ante_timeout_y_teardown_e
                 synthesis_backend="brokered",
                 preparador_fase1=_PreparadorFalso(rutas["mo2"] / "fase1"),
             )
+            _sembrar_etapa6_synthesis(rutas)
             out = await svc.execute_pipeline(patcher_ids=["PatcherA"])
             await event_bus.stop()
 
@@ -1212,6 +1222,7 @@ async def test_synthesis_service_hace_rollback_normal_ante_timeout_limpio_sin_ve
             synthesis_backend="brokered",
             preparador_fase1=_PreparadorFalso(rutas["mo2"] / "fase1"),
         )
+        _sembrar_etapa6_synthesis(rutas)
         out = await svc.execute_pipeline(patcher_ids=["PatcherA"])
         await event_bus.stop()
 
@@ -1901,6 +1912,7 @@ async def test_un_fallo_al_liberar_no_cambia_un_run_exitoso(
             journal=journal,
             event_bus=event_bus,
         )
+        _sembrar_etapa6_synthesis(rutas)
         out = await svc.execute_pipeline(patcher_ids=["PatcherA"])
     finally:
         await event_bus.stop()

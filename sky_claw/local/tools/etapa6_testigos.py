@@ -37,6 +37,8 @@ y :meth:`AlmacenJSON.olvidar` tampoco pisan un archivo ilegible —levantan
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import errno
 import json
@@ -309,6 +311,59 @@ class TestigoDurable:
 
 
 @dataclass(frozen=True, slots=True)
+class ReciboEtapa6:
+    """Evidencia durable; la captura permite excluir salidas explícitas posteriormente."""
+
+    huella_contexto: str
+    sha256_salida: str
+    generacion: str
+    captura: dict[str, bytes | None] | None = None
+
+    def __post_init__(self) -> None:
+        if not es_huella_valida(self.huella_contexto) or not es_huella_valida(self.sha256_salida):
+            raise ValueError("el recibo requiere dos huellas SHA-256 válidas")
+        _validar_generacion_explicita(self.generacion)
+        if self.captura is not None:
+            from sky_claw.local.tools.stage_readiness import huella_de_captura
+
+            if huella_de_captura(self.captura, outputs_plugins=()) != self.huella_contexto:
+                raise ValueError("la captura no coincide con la huella del recibo")
+
+    def como_dict(self) -> dict[str, object]:
+        captura = (
+            None
+            if self.captura is None
+            else {k: None if v is None else base64.b64encode(v).decode("ascii") for k, v in self.captura.items()}
+        )
+        return {
+            "huella_contexto": self.huella_contexto,
+            "sha256_salida": self.sha256_salida,
+            "generacion": self.generacion,
+            "captura": captura,
+        }
+
+    @classmethod
+    def desde_dict(cls, crudo: object) -> ReciboEtapa6 | None:
+        if not isinstance(crudo, dict) or set(crudo) != {"huella_contexto", "sha256_salida", "generacion", "captura"}:
+            return None
+        try:
+            codificada = crudo["captura"]
+            if codificada is None:
+                captura = None
+            elif isinstance(codificada, dict):
+                captura = {k: None if v is None else base64.b64decode(v, validate=True) for k, v in codificada.items()}
+            else:
+                return None
+            return cls(crudo["huella_contexto"], crudo["sha256_salida"], crudo["generacion"], captura)
+        except (TypeError, ValueError, binascii.Error):
+            return None
+
+
+def _clave_recibo(clave: ClaveDeTestigo) -> str:
+    return "recibo:" + clave.como_texto()
+
+
+@dataclass(frozen=True, slots=True)
 class ResultadoDePreparacionDurable:
     """Resultado atómico de observar + decidir + persistir bajo la exclusión del almacén."""
 
@@ -391,12 +446,26 @@ class AlmacenDeTestigos(Protocol):
         generacion: str,
     ) -> bool: ...
 
+    def leer_recibo(self, clave: ClaveDeTestigo) -> ReciboEtapa6 | None: ...
+
+    def consumir_y_emitir_recibo(
+        self,
+        clave: ClaveDeTestigo,
+        *,
+        testigo: TestigoPrevio,
+        generacion: str,
+        huella_contexto: str,
+        sha256_salida: str,
+        captura: dict[str, bytes | None] | None = None,
+    ) -> bool: ...
+
 
 class AlmacenEnMemoria:
     """Almacén de proceso para pruebas unitarias sin tocar el filesystem."""
 
     def __init__(self) -> None:
         self._datos: dict[str, TestigoDurable] = {}
+        self._recibos: dict[str, ReciboEtapa6] = {}
         self._lock = threading.RLock()
 
     def leer(self, clave: ClaveDeTestigo) -> TestigoDurable | None:
@@ -455,6 +524,31 @@ class AlmacenEnMemoria:
             if actual is None or not actual.coincide_con(testigo=testigo, generacion=generacion):
                 return False
             del self._datos[clave.como_texto()]
+            return True
+
+    def leer_recibo(self, clave: ClaveDeTestigo) -> ReciboEtapa6 | None:
+        with self._lock:
+            return self._recibos.get(clave.como_texto())
+
+    def consumir_y_emitir_recibo(
+        self,
+        clave: ClaveDeTestigo,
+        *,
+        testigo: TestigoPrevio,
+        generacion: str,
+        huella_contexto: str,
+        sha256_salida: str,
+        captura: dict[str, bytes | None] | None = None,
+    ) -> bool:
+        recibo = ReciboEtapa6(huella_contexto, sha256_salida, generacion, captura)
+        with self._lock:
+            actual = self._datos.get(clave.como_texto())
+            if actual is None or not actual.coincide_con(testigo=testigo, generacion=generacion):
+                return False
+            if actual.huella_contexto != huella_contexto:
+                return False
+            del self._datos[clave.como_texto()]
+            self._recibos[clave.como_texto()] = recibo
             return True
 
 
@@ -591,6 +685,46 @@ class AlmacenJSON:
             if actual is None or not actual.coincide_con(testigo=testigo, generacion=generacion):
                 return False
             datos.pop(clave.como_texto(), None)
+            self._escribir_atomico(ruta, datos)
+            return True
+
+    def leer_recibo(self, clave: ClaveDeTestigo) -> ReciboEtapa6 | None:
+        ruta = self.ruta
+        try:
+            self._rechazar_enlaces(ruta)
+            self._rechazar_rutas_irregulares(ruta)
+            try:
+                ruta.lstat()
+            except FileNotFoundError:
+                return None
+            # os.replace publica un JSON completo: leer el descriptor no crea un
+            # lockfile y observa una versión íntegra aun si hay un escritor activo.
+            datos = self._cargar_objeto(ruta)
+            return ReciboEtapa6.desde_dict(datos.get(_clave_recibo(clave)))
+        except OSError:
+            return None
+
+    def consumir_y_emitir_recibo(
+        self,
+        clave: ClaveDeTestigo,
+        *,
+        testigo: TestigoPrevio,
+        generacion: str,
+        huella_contexto: str,
+        sha256_salida: str,
+        captura: dict[str, bytes | None] | None = None,
+    ) -> bool:
+        recibo = ReciboEtapa6(huella_contexto, sha256_salida, generacion, captura)
+        ruta = self.ruta
+        with self._seccion_critica(ruta, escritura=True):
+            datos = self._cargar_objeto(ruta)
+            actual = self._interpretar_entrada(ruta, clave, datos)
+            if actual is None or not actual.coincide_con(testigo=testigo, generacion=generacion):
+                return False
+            if actual.huella_contexto != huella_contexto:
+                return False
+            del datos[clave.como_texto()]
+            datos[_clave_recibo(clave)] = recibo.como_dict()
             self._escribir_atomico(ruta, datos)
             return True
 
@@ -763,7 +897,12 @@ class AlmacenJSON:
             if isinstance(exc, OSError) and not isinstance(exc, AlmacenDeTestigosIlegibleError):
                 raise AlmacenDeTestigosIlegibleError(f"no se pudo escribir '{ruta}': {exc}") from exc
             raise
-        _fsync_directorio_padre(ruta.parent)
+        try:
+            _fsync_directorio_padre(ruta.parent)
+        except OSError as exc:
+            raise AlmacenDeTestigosIlegibleError(
+                f"no se pudo sincronizar el directorio de '{ruta}' tras reemplazar; estado durable incierto: {exc}"
+            ) from exc
 
     @staticmethod
     def _barrer_temporales_huerfanos(ruta: pathlib.Path) -> None:
@@ -826,20 +965,25 @@ def _reemplazar_con_reintento(origen: str, destino: pathlib.Path) -> None:
 
 
 def _fsync_directorio_padre(directorio: pathlib.Path) -> None:
-    """Hace durable la entrada de directorio tras ``os.replace`` en POSIX (best-effort)."""
+    """Sincroniza el directorio; sólo tolera errores de operación no soportada."""
     if sys.platform == "win32":
         return
+    no_soportado = {errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP}
     banderas = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd_dir = os.open(directorio, banderas)
-    except OSError:
-        return
+    except OSError as exc:
+        if exc.errno in no_soportado:
+            return
+        raise
     try:
-        with contextlib.suppress(OSError):
+        try:
             os.fsync(fd_dir)
+        except OSError as exc:
+            if exc.errno not in no_soportado:
+                raise
     finally:
-        with contextlib.suppress(OSError):
-            os.close(fd_dir)
+        os.close(fd_dir)
 
 
 def almacen_por_defecto() -> AlmacenJSON:

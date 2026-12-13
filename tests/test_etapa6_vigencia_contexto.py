@@ -144,8 +144,8 @@ def test_la_huella_es_none_si_el_plugins_txt_no_se_puede_leer(tmp_path: pathlib.
 
 
 def test_la_huella_distingue_ausente_de_ilegible(tmp_path: pathlib.Path) -> None:
-    """Un perfil recién creado sin ``plugins.txt`` es una observación válida, no un fallo."""
-    assert huella_de_contexto(tmp_path / "plugins.txt") is not None
+    """Un perfil sin ``plugins.txt`` no puede probar frescura."""
+    assert huella_de_contexto(tmp_path / "plugins.txt") is None
 
 
 # =============================================================================
