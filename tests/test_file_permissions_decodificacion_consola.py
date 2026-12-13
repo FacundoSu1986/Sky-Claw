@@ -176,6 +176,8 @@ def windows_espanol(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], Non
 
         def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
             crudo = nombre_propio.encode("cp850") if cmd[0] == "powershell" else salidas[cmd[0]]
+            if "encoding" not in kwargs:  # llamada en bytes (endurecimiento): sin decodificar
+                return subprocess.CompletedProcess(cmd, 0, stdout=crudo, stderr=b"")
             return subprocess.CompletedProcess(cmd, 0, stdout=crudo.decode(**_kwargs_dec(kwargs)), stderr="")
 
         monkeypatch.setattr(fp_mod.subprocess, "run", fake_run)
@@ -342,3 +344,43 @@ def test_todo_verificador_de_dacl_corre_la_guarda_de_legibilidad() -> None:
             con_guarda.add(funcion.name)
     assert lectores == {"_verify_dacl", "_effective_dacl_grants_inherited_owner_only"}
     assert lectores <= con_guarda
+
+
+# ---------------------------------------------------------------------------
+# Ningún llamador destruye ante un principal ilegible
+# ---------------------------------------------------------------------------
+
+
+def test_la_excepcion_de_salida_ilegible_no_es_un_oserror() -> None:
+    """Propiedad de la clase, no de cada llamador.
+
+    Varios llamadores de ``restrict_to_owner`` capturan ``PermissionError``/``OSError``
+    y destruyen o regeneran por su cuenta (``governance`` borra la clave HMAC). Si la
+    excepción heredara de ``OSError``, todos esos caminos la tratarían como una fuga
+    probada. Fuera de esa jerarquía recorre los mismos caminos que el ``TypeError``
+    de antes del fix: falla cerrado sin una ruta de borrado nueva.
+    """
+    assert not issubclass(fp_mod.SalidaIcaclsIlegibleError, OSError)
+
+
+def test_governance_conserva_la_clave_hmac_ante_un_principal_ilegible(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Gemelo de la etiqueta Low: la clave existente se conserva y el error se propaga."""
+    from sky_claw.app.security.governance import GovernanceManager
+
+    GovernanceManager._instance = None
+    gov = GovernanceManager(base_path=str(tmp_path))
+    clave = b"k" * 32
+    gov._hmac_key_path.write_bytes(clave)
+
+    def _principal_ilegible(path: pathlib.Path) -> None:
+        raise fp_mod.SalidaIcaclsIlegibleError(path, ["pc\\jos�"])
+
+    monkeypatch.setattr("sky_claw.app.security.governance.restrict_to_owner", _principal_ilegible)
+
+    with pytest.raises(fp_mod.SalidaIcaclsIlegibleError):
+        gov._get_or_create_hmac_key()
+
+    assert gov._hmac_key_path.read_bytes() == clave
+    assert not gov._hmac_key_path.with_suffix(".tmp").exists()

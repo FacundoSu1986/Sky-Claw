@@ -113,14 +113,18 @@ _DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "er
 _CARACTER_REEMPLAZADO = "\ufffd"
 
 
-class SalidaIcaclsIlegibleError(PermissionError):
+class SalidaIcaclsIlegibleError(RuntimeError):
     """``icacls`` mostró un principal con caracteres que no se pudieron decodificar.
 
     Un identificador con U+FFFD no se puede comparar: dos cuentas distintas
     (``JOSÉ``/``JOSÅ`` en cp850 leídos como cp1252) colapsan al mismo texto, y
     aceptarlo sería un fail-open. Tampoco prueba una fuga, así que NO se destruye
-    el artefacto: se lanza y el llamador decide (mismo criterio que
-    :class:`EtiquetaIntegridadInseguraError`).
+    el artefacto: se lanza y el llamador decide.
+
+    NO hereda de ``OSError``/``PermissionError`` a propósito: varios llamadores de
+    ``restrict_to_owner`` capturan esa jerarquía y destruyen o regeneran por su
+    cuenta (``governance`` borra la clave HMAC). Así recorre los mismos caminos que
+    el ``TypeError`` de antes del fix y no abre ninguna ruta de borrado nueva.
     """
 
     def __init__(self, ruta: Path, identificadores: list[str]) -> None:
@@ -162,6 +166,9 @@ def restrict_to_owner(path: Path) -> None:
             DACL quedó owner-only pero la etiqueta de integridad de Windows es
             Low o no se pudo verificar. NO se destruye nada; el mensaje dice
             qué carpeta corregir.
+        SalidaIcaclsIlegibleError: (NO es ``PermissionError``) icacls mostró un
+            principal ilegible (U+FFFD) y la DACL no se pudo verificar. NO se
+            destruye nada.
     """
     # T1-04 (review): is_symlink ANTES de exists. lstat() no sigue el link,
     # asi que detecta dangling symlinks tambien (para esos exists()==False
