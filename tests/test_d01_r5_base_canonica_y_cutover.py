@@ -1001,6 +1001,8 @@ _CONSTRUCTORES_DE_COORDINACION: dict[str, tuple[int, str]] = {
     "sky_claw/app/db/load_order_coordination.py": (1, "runtime_state_dir/load_order"),
     "sky_claw/local/native_parallax/output_writer.py": (1, "runtime_state_dir/salida"),
     "sky_claw/local/tools/dyndolod_workspace.py": (1, "runtime_state_dir/etapa9"),
+    # Guard Stage 5→6: fallback de solo-lectura al journal canónico cuando no se inyecta.
+    "sky_claw/local/tools/wrye_bash_service.py": (1, "lock_state_dir"),
 }
 _CLASES_DE_COORDINACION = {"DistributedLockManager", "OperationJournal", "create_rollback_components"}
 
@@ -1296,6 +1298,10 @@ def test_r7_cada_constructor_de_coordinacion_usa_la_base_durable() -> None:
         "sky_claw/app/db/load_order_coordination.py": ("self.db_path", None),
         "sky_claw/local/native_parallax/output_writer.py": ("directorio", "ruta_de_estado_de_salida(base)"),
         "sky_claw/local/tools/dyndolod_workspace.py": ("directorio", "ruta_de_estado_de_etapa9(base)"),
+        "sky_claw/local/tools/wrye_bash_service.py": (
+            "db_path",
+            "SystemPaths.runtime_state_dir() / 'locks' / 'journal.db'",
+        ),
     }
     assert set(esperado) == set(_CONSTRUCTORES_DE_COORDINACION), "el censo y esta receta deben cubrir lo mismo"
     for modulo, (nombre, origen) in esperado.items():

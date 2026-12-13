@@ -28,7 +28,7 @@ import ast
 import inspect
 import pathlib
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -361,7 +361,17 @@ def test_el_wiring_de_la_gui_no_hardcodea_el_payload() -> None:
 # ==============================================================================
 
 
-def _servicio(tmp_path: pathlib.Path) -> tuple[WryeBashPipelineService, pathlib.Path, pathlib.Path]:
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = MagicMock(
+        metadata={"kind": "flight_report", "transaction_status": "committed"}
+    )
+    return journal
+
+
+def _servicio(
+    tmp_path: pathlib.Path, journal: Any | None = None
+) -> tuple[WryeBashPipelineService, pathlib.Path, pathlib.Path]:
     """Servicio real con perfil en disco; preflight aislado (tiene su propia suite)."""
     plugins = tmp_path / "profiles" / "Requiem" / "plugins.txt"
     plugins.parent.mkdir(parents=True, exist_ok=True)
@@ -379,6 +389,7 @@ def _servicio(tmp_path: pathlib.Path) -> tuple[WryeBashPipelineService, pathlib.
     servicio = WryeBashPipelineService(
         path_resolver=resolver,
         preflight=MagicMock(),
+        journal=journal,
     )
     servicio._ensure_preflight = lambda **kwargs: None  # type: ignore[method-assign]
     return servicio, parche, plugins
@@ -392,7 +403,7 @@ async def test_el_testigo_del_boton_prueba_frescura_de_punta_a_punta(tmp_path: p
     frescura era llamar la API a mano. Acá se simula el ciclo completo del operador:
     preparar (fase 1), reconstruir el parche, y pulsar el botón que la GUI deriva.
     """
-    servicio, parche, _ = _servicio(tmp_path)
+    servicio, parche, _ = _servicio(tmp_path, journal=_journal_loot_committed())
     estrategia = GenerateBashedPatchStrategy(
         wrye_bash_pipeline=build_wrye_bash_pipeline(service=servicio, default_profile="Requiem")
     )
@@ -419,7 +430,7 @@ async def test_el_testigo_del_boton_prueba_frescura_de_punta_a_punta(tmp_path: p
 @pytest.mark.asyncio
 async def test_sin_reconstruir_el_boton_reporta_sin_cambio(tmp_path: pathlib.Path) -> None:
     """Control negativo del end-to-end: si el operador no reconstruyó, el botón lo dice."""
-    servicio, _parche, _ = _servicio(tmp_path)
+    servicio, _parche, _ = _servicio(tmp_path, journal=_journal_loot_committed())
     estrategia = GenerateBashedPatchStrategy(
         wrye_bash_pipeline=build_wrye_bash_pipeline(service=servicio, default_profile="Requiem")
     )
