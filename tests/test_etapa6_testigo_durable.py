@@ -277,6 +277,7 @@ def test_dos_procesos_concurrentes_serializan_escrituras_sobre_el_mismo_archivo(
         "(ruta.parent / f'.ready_{perfil}').write_text('ok'); "
         "deadline = time.monotonic() + 30.0; "
         "exec('while not (ruta.parent / f\".ready_{otro}\").exists() and time.monotonic() < deadline: time.sleep(0.002)'); "
+        "(sys.exit(3) if not (ruta.parent / f'.ready_{otro}').exists() else None); "
         "almacen = AlmacenJSON(ruta); "
         "[almacen.guardar("
         "clave_de_testigo(plugins_txt=ruta.parent / f'{perfil}_{i}' / 'plugins.txt', destino_data=ruta.parent / 'Data' / 'p.esp'), "
@@ -1542,6 +1543,7 @@ def test_dos_procesos_concurrentes_en_el_mismo_slot_no_corrompen_el_almacen(tmp_
     # esperar más que el ``_TIMEOUT_LOCK_SEGUNDOS`` de producción (5 s) sin que haya fallo de
     # exclusión: el almacén falla cerrado con ``AlmacenDeTestigosIlegibleError`` y no corrompe.
     # El test verifica la exclusión, no la latencia: ensancha SOLO el plazo del lock en los hijos.
+    # Si el par no llega al handshake, el hijo sale con 3: sin concurrencia real el test NO puede pasar.
     script = (
         "import pathlib, sys, time; "
         "import sky_claw.local.tools.etapa6_testigos as _mod; "
@@ -1554,6 +1556,7 @@ def test_dos_procesos_concurrentes_en_el_mismo_slot_no_corrompen_el_almacen(tmp_
         "(ruta.parent / f'.ready_slot_{rol}').write_text('ok'); "
         "deadline = time.monotonic() + 30.0; "
         "exec('while not (ruta.parent / f\".ready_slot_{otro}\").exists() and time.monotonic() < deadline: time.sleep(0.002)'); "
+        "(sys.exit(3) if not (ruta.parent / f'.ready_slot_{otro}').exists() else None); "
         "almacen = AlmacenJSON(ruta); "
         "exec("
         "'for i in range(25):\\n"
