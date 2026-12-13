@@ -67,6 +67,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     run_descarga_por_id,
     run_diagnostico_parallax,
     run_eleccion_bodyslide,
+    run_guardar_ganador_bodyslide,
     run_ritual,
     run_ritual_install,
     run_ritual_resume,
@@ -998,6 +999,17 @@ def main_page() -> None:
     callbacks["on_bodyslide_grupo"] = lambda grupo: create_tracked_task(
         run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id(), group=grupo),
         name="gui-bodyslide-grupo",
+    )
+    callbacks["on_bodyslide_ganador"] = lambda grupo, clave, outfit: create_tracked_task(
+        run_guardar_ganador_bodyslide(
+            grupo,
+            clave,
+            outfit,
+            supervisor=runtime.supervisor,
+            store=get_store(),
+            tab_id=current_tab_id(),
+        ),
+        name="gui-bodyslide-ganador",
     )
     callbacks["on_bodyslide_confirmar"] = lambda grupo, preset, construir: create_tracked_task(
         run_construir_bodyslide(

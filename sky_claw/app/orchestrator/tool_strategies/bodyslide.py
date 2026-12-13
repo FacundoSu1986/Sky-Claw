@@ -10,7 +10,7 @@ argumentos que la tool del agente (``tests/test_bodyslide_superficie_gui.py`` lo
 - ``listar_grupos_bodyslide`` — solo lectura, sin gate (PR 4b2b): los grupos del catálogo que el runner
   acepta, para que la vista ofrezca una lista en vez de un campo de texto.
 - ``leer_eleccion_bodyslide`` — solo lectura, sin gate: la lista verificada del grupo (D-J), el preset
-  guardado y la sugerencia (D-J2, D-K). Nunca escribe ni elige.
+  guardado, la sugerencia (D-J2, D-K) y los choques de salida con su ganador (D-N7). Nunca escribe ni elige.
 - ``guardar_preset_bodyslide`` — sin gate HITL: al dispatcher solo llega la GUI (``ritual_runner``) y la
   confirmación es el clic del operador en la vista (D-I). Guarda con la MISMA función que la tool
   ``save_bodyslide_preset`` del agente, que relee el disco y cambia solo la entrada del grupo.
@@ -139,7 +139,26 @@ class LeerEleccionBodySlideStrategy:
         except PresetsNoLegiblesError as exc:
             # Sin lista verificada no se ofrece una inventada: la vista muestra el motivo.
             return _fallo(f"No se pudo leer la lista de presets del grupo: {exc}", group=grupo)
-        return {"success": True, "message": "", **eleccion_como_dict(eleccion)}
+        return {
+            "success": True,
+            "message": "",
+            **eleccion_como_dict(eleccion),
+            "ganadores": await self._choques(servicio, grupo),
+        }
+
+    @staticmethod
+    async def _choques(servicio: Any, grupo: str) -> dict[str, Any]:
+        """D-N7: los choques del grupo para el selector. Si no se pueden leer, la lista de presets sigue."""
+        from sky_claw.local.tools.bodyslide_catalogo import CatalogoError
+        from sky_claw.local.tools.bodyslide_sugerencia import PresetsNoLegiblesError
+
+        try:
+            choques = await servicio.eleccion_de_ganadores(grupo)
+        except (CatalogoError, PresetsNoLegiblesError, OSError, ValueError) as exc:
+            logger.warning("No se pudieron leer los choques de BodySlide del grupo %s: %s", grupo, exc)
+            motivo = f"No se pudieron leer los choques del grupo: {exc}"
+            return {"choques": [], "sin_clave_comun": [], "error": motivo}
+        return {**choques, "error": None}
 
 
 class GuardarPresetBodySlideStrategy:
