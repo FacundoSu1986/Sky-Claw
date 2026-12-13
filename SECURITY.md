@@ -73,8 +73,10 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   DACLs restrictivas (`.sky_claw/`) donde el control está cableado.
 - Sandboxing de rutas con `PathValidator`
   (`sky_claw/app/security/path_validator.py`) relativo a `SystemPaths`.
-- Guardrails del agente LLM: sanitización de historial, detección de prompt injection y
-  de PII.
+- Defensas del agente LLM: sanitización del mensaje, del historial y de los resultados de
+  tools (`sanitize_for_prompt`) y detección de patrones de prompt injection (`TextInspector`).
+  `AgentGuardrail` (incluida su detección de PII) existe pero **no** está cableado en el
+  `LLMRouter` de producción: hoy no corre.
 
 Los límites implementados y parciales se detallan en
 [security_boundaries.md](docs/architecture/security_boundaries.md). El estado

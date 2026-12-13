@@ -3,7 +3,8 @@
 When the agent encounters an action that falls outside its autonomous
 scope (e.g. a mod hosted on GitHub or a request to run an unknown
 patcher), :class:`HITLGuard` pauses the task queue and requests
-operator authorisation via Telegram.
+operator authorisation through the wired approval surfaces (the GUI
+modal and, when configured, Telegram).
 """
 
 from __future__ import annotations
