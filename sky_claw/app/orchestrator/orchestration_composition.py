@@ -335,13 +335,14 @@ def build_orchestration_composition(
     )
 
     # Etapa 6 ASISTIDA (ADR 0016). El servicio prepara y verifica sin mutar el parche ni
-    # el perfil, así que NO recibe lock, snapshot manager ni journal (retirados en el PR C).
-    # El guard M-04 compartido y el almacén por usuario del testigo previo (PR D: permite
-    # demostrar frescura aunque la GUI se cierre entre las dos fases) sí se inyectan acá.
+    # el perfil, así que NO recibe lock ni snapshot manager. El journal se lee únicamente
+    # para el guard fail-closed LOOT→Wrye Bash; no se abre ninguna TX. El guard M-04
+    # compartido y el almacén por usuario del testigo previo también se inyectan acá.
     wrye_bash_service = WryeBashPipelineService(
         path_resolver=path_resolver,
         plugin_limit_guard=plugin_limit_guard,
         testigo_store=almacen_por_defecto(),
+        journal=journal,
     )
 
     # ------------------------------------------------------------------

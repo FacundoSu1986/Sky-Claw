@@ -20,13 +20,30 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sky_claw.local.xedit.conflict_analyzer import parse_summary_line
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from sky_claw.local.xedit.output_parser import XEditResult
-    from sky_claw.local.xedit.runner import XEditRunner
+    from sky_claw.local.xedit.script_staging import StagedScript
+
+
+class GrassXEditRunnerProtocol(Protocol):
+    """Interfaz mínima que consume :class:`GrassAnalyzer` (brokered o doble de test)."""
+
+    async def ensure_scripts_staged(self, script_names: Sequence[str]) -> list[StagedScript]: ...
+
+    async def run_script(
+        self,
+        script_name: str,
+        plugins: list[str],
+        *,
+        timeout: int | None = None,
+    ) -> XEditResult: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -245,7 +262,7 @@ class GrassAnalyzer:
     async def list_grass_worldspaces(
         self,
         plugins: list[str],
-        xedit_runner: XEditRunner,
+        xedit_runner: GrassXEditRunnerProtocol,
         *,
         timeout: int | None = None,
     ) -> GrassWorldspaceReport:
@@ -304,7 +321,7 @@ class GrassAnalyzer:
     async def detect_zero_bound_grass(
         self,
         plugins: list[str],
-        xedit_runner: XEditRunner,
+        xedit_runner: GrassXEditRunnerProtocol,
         *,
         timeout: int | None = None,
     ) -> ZeroBoundReport:
@@ -333,7 +350,7 @@ class GrassAnalyzer:
     async def _run(
         script: str,
         plugins: list[str],
-        xedit_runner: XEditRunner,
+        xedit_runner: GrassXEditRunnerProtocol,
         timeout: int | None,
     ) -> XEditResult:
         """Stagea el script, lo corre y aplica el guard fail-closed de #226."""

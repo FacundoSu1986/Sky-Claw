@@ -630,6 +630,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     # BodySlide 2d-2c-2b: qué mod gana cada malla publicada lo contesta ``indexar_ganadores``.
     "sky_claw/local/tools/bodyslide_service.py": "delega_a_indexar_ganadores",
     "sky_claw/local/tools/wrye_bash_service.py": "delega_a_bashed_patch_en_overlay",
+    # P0-B: la resolución del ganador respeta el overlay y su prioridad, sin mutar el perfil.
+    "sky_claw/local/tools/stage_readiness.py": "delega_a_bashed_patch_en_overlay",
 }
 
 MECANISMO_POR_CLASE = {
@@ -960,3 +962,12 @@ def test_el_fixture_libera_el_censo_ast_al_cerrar_el_modulo() -> None:
         isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "collect"
         for nodo in ast.walk(fixture)
     ), "el fixture no debe invocar gc.collect()"
+
+
+def test_censo_del_parser_canonico_de_capturas() -> None:
+    """Un lector de bytes nuevo requiere clasificación deliberada."""
+    censo = {modulo: n for modulo, arbol in _arboles() if (n := _referencias(arbol, "parsear_modlist_bytes"))}
+    assert censo == {"sky_claw/local/mo2/vfs_attestation.py": 1, "sky_claw/local/tools/stage_readiness.py": 1}
+    assert (
+        CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"
+    )

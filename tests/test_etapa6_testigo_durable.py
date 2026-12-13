@@ -42,6 +42,7 @@ import json
 import os
 import pathlib
 import sys
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -69,6 +70,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
 )
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 from tests._symlink_guard import symlink_guard
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -262,15 +264,20 @@ def test_dos_procesos_concurrentes_serializan_escrituras_sobre_el_mismo_archivo(
     import sys
 
     ruta = tmp_path / NOMBRE_DEL_ARCHIVO
+    # Mismo criterio que el test del slot compartido: se verifica la exclusión, no la latencia;
+    # se ensancha SOLO el plazo del lock en los hijos (el almacén falla cerrado, no corrompe).
     script = (
         "import pathlib, sys, time; "
+        "import sky_claw.local.tools.etapa6_testigos as _mod; "
+        "_mod._TIMEOUT_LOCK_SEGUNDOS = 120.0; "
         "from sky_claw.local.tools.etapa6_testigos import AlmacenJSON, clave_de_testigo; "
         "from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio; "
         "ruta = pathlib.Path(sys.argv[1]); perfil = sys.argv[2]; letra = sys.argv[3]; "
         "otro = sys.argv[4]; "
         "(ruta.parent / f'.ready_{perfil}').write_text('ok'); "
-        "deadline = time.monotonic() + 5.0; "
+        "deadline = time.monotonic() + 30.0; "
         "exec('while not (ruta.parent / f\".ready_{otro}\").exists() and time.monotonic() < deadline: time.sleep(0.002)'); "
+        "(sys.exit(3) if not (ruta.parent / f'.ready_{otro}').exists() else None); "
         "almacen = AlmacenJSON(ruta); "
         "[almacen.guardar("
         "clave_de_testigo(plugins_txt=ruta.parent / f'{perfil}_{i}' / 'plugins.txt', destino_data=ruta.parent / 'Data' / 'p.esp'), "
@@ -279,8 +286,8 @@ def test_dos_procesos_concurrentes_serializan_escrituras_sobre_el_mismo_archivo(
     )
     p1 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "GUI", "a", "LLM"], cwd=RAIZ)
     p2 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "LLM", "b", "GUI"], cwd=RAIZ)
-    assert p1.wait(timeout=15) == 0
-    assert p2.wait(timeout=15) == 0
+    assert p1.wait(timeout=120) == 0
+    assert p2.wait(timeout=120) == 0
 
     lector = AlmacenJSON(ruta)
     for i in range(25):
@@ -695,10 +702,17 @@ def _preflight_verde() -> MagicMock:
     return preflight
 
 
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    simular_loot_vigente(journal)
+    return journal
+
+
 def _escenario(
     tmp_path: pathlib.Path,
     *,
     con_almacen: bool = True,
+    journal: Any | None = None,
 ) -> tuple[WryeBashPipelineService, pathlib.Path, pathlib.Path, pathlib.Path, AlmacenEnMemoria | None]:
     game = tmp_path / "Skyrim"
     (game / "Data").mkdir(parents=True)
@@ -713,6 +727,7 @@ def _escenario(
         path_resolver=_resolver_real(game, tmp_path),
         preflight=_preflight_verde(),
         testigo_store=almacen,
+        journal=journal,
     )
     return servicio, game, perfil, overwrite, almacen
 
@@ -851,6 +866,7 @@ async def test_reapertura_en_frio_de_la_gui_conserva_el_testigo_y_verifica_fresc
         path_resolver=_resolver_real(game, tmp_path),
         preflight=_preflight_verde(),
         testigo_store=AlmacenJSON(ruta_store),
+        journal=_journal_loot_committed(),
     )
     segunda_prep = await svc_2.preparar_etapa_asistida(profile="Default")
     assert segunda_prep["testigo_durable"] == "conservado_por_build"
@@ -1021,6 +1037,7 @@ async def test_payload_sin_generacion_jamas_consume_el_testigo_durable_de_otra_p
         path_resolver=_resolver_real(game, tmp_path),
         preflight=_preflight_verde(),
         testigo_store=AlmacenJSON(ruta_store),
+        journal=_journal_loot_committed(),
     )
 
     # 1. Preparación A con almacén ilegible: emite testigo en memoria SIN ``generacion``.
@@ -1086,7 +1103,7 @@ async def test_multi_pestana_gui_cta_obsoleto_no_borra_preparacion_posterior(
     """Superficie GUI real (PATCH 0010): la pestaña 1 conserva en RAM el CTA derivado de A
     por ``resume_action_from_result``; si B ya preparó otro ciclo, accionar el CTA viejo de la
     pestaña 1 no borra el testigo durable de B."""
-    servicio, game, perfil, overwrite, almacen = _escenario(tmp_path)
+    servicio, game, perfil, overwrite, almacen = _escenario(tmp_path, journal=_journal_loot_committed())
     assert almacen is not None
     clave = clave_de_testigo(
         plugins_txt=perfil / "plugins.txt",
@@ -1521,16 +1538,25 @@ def test_dos_procesos_concurrentes_en_el_mismo_slot_no_corrompen_el_almacen(tmp_
     import sys
 
     ruta = tmp_path / NOMBRE_DEL_ARCHIVO
+    # Estabilidad bajo carga: cada proceso encadena 25 operaciones con ``fsync`` y el lock del SO
+    # se sondea sin equidad, así que en un disco lento (o con la suite larga) un proceso puede
+    # esperar más que el ``_TIMEOUT_LOCK_SEGUNDOS`` de producción (5 s) sin que haya fallo de
+    # exclusión: el almacén falla cerrado con ``AlmacenDeTestigosIlegibleError`` y no corrompe.
+    # El test verifica la exclusión, no la latencia: ensancha SOLO el plazo del lock en los hijos.
+    # Si el par no llega al handshake, el hijo sale con 3: sin concurrencia real el test NO puede pasar.
     script = (
         "import pathlib, sys, time; "
+        "import sky_claw.local.tools.etapa6_testigos as _mod; "
+        "_mod._TIMEOUT_LOCK_SEGUNDOS = 120.0; "
         "from sky_claw.local.tools.etapa6_testigos import AlmacenJSON, clave_de_testigo; "
         "from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio; "
         "ruta = pathlib.Path(sys.argv[1]); rol = sys.argv[2]; otro = sys.argv[3]; "
         "clave = clave_de_testigo(plugins_txt=ruta.parent / 'Default' / 'plugins.txt', "
         "destino_data=ruta.parent / 'Data' / 'p.esp'); "
         "(ruta.parent / f'.ready_slot_{rol}').write_text('ok'); "
-        "deadline = time.monotonic() + 5.0; "
+        "deadline = time.monotonic() + 30.0; "
         "exec('while not (ruta.parent / f\".ready_slot_{otro}\").exists() and time.monotonic() < deadline: time.sleep(0.002)'); "
+        "(sys.exit(3) if not (ruta.parent / f'.ready_slot_{otro}').exists() else None); "
         "almacen = AlmacenJSON(ruta); "
         "exec("
         "'for i in range(25):\\n"
@@ -1542,8 +1568,8 @@ def test_dos_procesos_concurrentes_en_el_mismo_slot_no_corrompen_el_almacen(tmp_
     p1 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "PRODUCTOR", "CONSUMIDOR"], cwd=RAIZ)
     p2 = subprocess.Popen([sys.executable, "-c", script, str(ruta), "CONSUMIDOR", "PRODUCTOR"], cwd=RAIZ)
     try:
-        rc1 = p1.wait(timeout=15)
-        rc2 = p2.wait(timeout=15)
+        rc1 = p1.wait(timeout=120)
+        rc2 = p2.wait(timeout=120)
     finally:
         for proc in (p1, p2):
             if proc.poll() is None:
@@ -1612,12 +1638,15 @@ async def test_un_fallo_al_consumir_el_testigo_no_tumba_un_veredicto_valido(
     import logging
 
     class _AlmacenQueFallaAlOlvidar(AlmacenEnMemoria):
-        def olvidar_si_coincide(
+        def consumir_y_emitir_recibo(
             self,
             clave: ClaveDeTestigo,
             *,
             testigo: TestigoPrevio,
             generacion: str,
+            huella_contexto: str,
+            sha256_salida: str,
+            captura: dict[str, bytes | None] | None = None,
         ) -> bool:
             raise OSError("disco lleno justo al limpiar")
 
@@ -1644,7 +1673,7 @@ def test_produccion_solo_muta_el_almacen_con_operaciones_atomicas_y_condicionale
     """Ancla AST (sin acoplamiento a números de línea): ningún caller de producción fuera de
     ``etapa6_testigos.py`` puede invocar ``.guardar(`` ni ``.olvidar(`` incondicional sobre el
     almacén; ``wrye_bash_service.py`` sólo muta por ``sincronizar_preparacion`` y
-    ``olvidar_si_coincide``."""
+    ``consumir_y_emitir_recibo``."""
     almacen_rel = "sky_claw/local/tools/etapa6_testigos.py"
     servicio_rel = "sky_claw/local/tools/wrye_bash_service.py"
     prohibidas: list[str] = []
@@ -1668,6 +1697,7 @@ def test_produccion_solo_muta_el_almacen_con_operaciones_atomicas_y_condicionale
                 if rel == servicio_rel and metodo in {
                     "sincronizar_preparacion",
                     "olvidar_si_coincide",
+                    "consumir_y_emitir_recibo",
                     "guardar",
                     "olvidar",
                 }:
@@ -1678,7 +1708,7 @@ def test_produccion_solo_muta_el_almacen_con_operaciones_atomicas_y_condicionale
     )
     assert mutaciones_en_servicio == {
         "_preparar_con_almacen": {"sincronizar_preparacion"},
-        "_verificar_con_almacen": {"olvidar_si_coincide"},
+        "_verificar_con_almacen": {"consumir_y_emitir_recibo"},
     }
 
 
@@ -1745,7 +1775,12 @@ async def test_la_tool_del_agente_prueba_frescura_entre_dos_instancias_del_regis
     resolver = _resolver_real(game, tmp_path)
 
     reg_sesion_1 = AsyncToolRegistry(
-        registry=None, mo2=None, sync_engine=None, mo2_profile="Requiem", path_resolver=resolver
+        registry=None,
+        mo2=None,
+        sync_engine=None,
+        mo2_profile="Requiem",
+        path_resolver=resolver,
+        journal=_journal_loot_committed(),
     )
     prep = json.loads(await reg_sesion_1.execute("generate_bashed_patch", {"fase": "preparar"}))
     assert prep["pendiente"] is True
@@ -1754,7 +1789,12 @@ async def test_la_tool_del_agente_prueba_frescura_entre_dos_instancias_del_regis
     (overwrite / BASHED_PATCH_NAME).write_bytes(b"TES4" + b"\x06" * 60)
 
     reg_sesion_2 = AsyncToolRegistry(
-        registry=None, mo2=None, sync_engine=None, mo2_profile="Requiem", path_resolver=resolver
+        registry=None,
+        mo2=None,
+        sync_engine=None,
+        mo2_profile="Requiem",
+        path_resolver=resolver,
+        journal=_journal_loot_committed(),
     )
     veredicto = json.loads(await reg_sesion_2.execute("generate_bashed_patch", {"fase": "verificar"}))
     assert veredicto["success"] is True

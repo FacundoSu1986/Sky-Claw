@@ -9,6 +9,7 @@ same load order). Mirrors the fixture style of ``test_synthesis_service.py``.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,6 +18,7 @@ import pytest
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.db.locks import DistributedLockManager, LockAcquisitionError
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.app.orchestrator.preview.action_manifest import build_action_manifest
 from sky_claw.app.orchestrator.preview.chain_preview_service import ChainPreviewService
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.loot.cli import LOOTTimeoutError
@@ -1082,3 +1084,83 @@ async def test_before_order_se_lee_dentro_del_lock_del_load_order(
     assert secuencia[0] == "lock"  # ninguna lectura antes de adquirir
     assert secuencia.count("lock") == 1
     assert secuencia.count("read") == 2  # antes + después, ambas dentro
+
+
+# =============================================================================
+# Supresión de informe tardío: solo el ritual más nuevo publica evidencia
+# =============================================================================
+
+
+async def _tx_con_manifiesto_loot(journal, target: pathlib.Path) -> int:  # noqa: ANN001, ANN202
+    """Manifiesto de un sort (un ritual) staged directo en el journal real."""
+    tx = await journal.begin_transaction(description="loot_sort", agent_id=LootSortingService.AGENT_ID)
+    manifest = build_action_manifest(
+        ritual_id=f"loot-sort-{tx}",
+        tool="LOOT",
+        tool_version="test",
+        target_files=[str(target)],
+        snapshots=[],
+        summary="Ordenar orden de carga con LOOT.",
+    )
+    await journal.persist_action_manifest(manifest, agent_id=LootSortingService.AGENT_ID, transaction_id=tx)
+    return tx
+
+
+async def _kinds_de_tx(journal, tx: int) -> list[str]:  # noqa: ANN001
+    """Kinds de metadata de las ops de una TX (manifiesto no trae kind)."""
+    ops = await journal.get_operations_by_transaction(tx)
+    return [op.metadata["kind"] for op in ops if op.metadata and op.metadata.get("kind")]
+
+
+@pytest.mark.asyncio
+async def test_informe_tardio_no_prevalece_sobre_manifiesto_posterior(
+    journal,  # noqa: ANN001
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Si B manifestó después de A, el informe tardío de A se suprime: si no,
+    prevalecería como último COMPLETED con B pendiente y liberaría el guard."""
+    target = tmp_path / "profiles" / "P" / "plugins.txt"
+    svc = LootSortingService(snapshot_manager=MagicMock(), journal=journal)
+    tx_a = await _tx_con_manifiesto_loot(journal, target)
+    await _tx_con_manifiesto_loot(journal, target)
+    await journal.commit_transaction(tx_a)
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.loot_service"):
+        await svc._emit_flight_report(tx_a)
+
+    assert "flight_report" not in await _kinds_de_tx(journal, tx_a)
+    assert "suprimido por tardío" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_informe_normal_se_emite_sin_ritual_posterior(
+    journal,  # noqa: ANN001
+    tmp_path: pathlib.Path,
+) -> None:
+    """Control: sin manifiesto posterior, el informe se emite como siempre."""
+    target = tmp_path / "profiles" / "P" / "plugins.txt"
+    svc = LootSortingService(snapshot_manager=MagicMock(), journal=journal)
+    tx_a = await _tx_con_manifiesto_loot(journal, target)
+    await journal.commit_transaction(tx_a)
+
+    await svc._emit_flight_report(tx_a)
+
+    assert "flight_report" in await _kinds_de_tx(journal, tx_a)
+
+
+@pytest.mark.asyncio
+async def test_manifiesto_de_otro_perfil_no_suprime_el_informe(
+    journal,  # noqa: ANN001
+    tmp_path: pathlib.Path,
+) -> None:
+    """La supresión acota por raíz: un ritual posterior de OTRO perfil no
+    suprime el informe de este perfil."""
+    svc = LootSortingService(snapshot_manager=MagicMock(), journal=journal)
+    tx_a = await _tx_con_manifiesto_loot(journal, tmp_path / "profiles" / "P-A" / "plugins.txt")
+    await _tx_con_manifiesto_loot(journal, tmp_path / "profiles" / "P-B" / "plugins.txt")
+    await journal.commit_transaction(tx_a)
+
+    await svc._emit_flight_report(tx_a)
+
+    assert "flight_report" in await _kinds_de_tx(journal, tx_a)

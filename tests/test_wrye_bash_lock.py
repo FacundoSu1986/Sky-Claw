@@ -42,6 +42,7 @@ from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
 from sky_claw.local.tools.wrye_bash_asistida import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.xedit.patch_orchestrator import DelegateToBashedPatch
+from tests._loot_evidencia import simular_loot_vigente
 
 if TYPE_CHECKING:
     import pathlib
@@ -81,7 +82,15 @@ def sin_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(WryeBashPipelineService, "_ensure_preflight", lambda self, **kwargs: None)
 
 
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    simular_loot_vigente(journal)
+    return journal
+
+
 async def _handler(**kwargs: Any) -> dict[str, Any]:
+    if kwargs.get("path_resolver") is not None and "journal" not in kwargs:
+        kwargs["journal"] = _journal_loot_committed()
     return json.loads(await generate_bashed_patch(**kwargs))
 
 
@@ -143,11 +152,12 @@ async def test_sin_runner_la_etapa_sigue_su_curso(tmp_path: pathlib.Path, sin_pr
 
 
 async def test_sin_resolver_falla_cerrado(tmp_path: pathlib.Path) -> None:
-    """Sin ``path_resolver`` no se inventa un verde: ``SinRutasResolubles``."""
+    """Sin resolver no puede limitar el journal al perfil activo: el guard falla cerrado."""
     out = await _handler(profile="Requiem")
 
     assert out["success"] is False
-    assert out["reason"] == "SinRutasResolubles"
+    assert out["reason"] == "EtapaPreviaFaltante"
+    assert "no se pudo resolver el perfil activo" in out["message"]
 
 
 # ==============================================================================
@@ -181,20 +191,26 @@ async def test_el_handler_no_emite_caja_negra(
     """Una etapa que sólo lee y describe no abre TX: no hay nada que revertir.
 
     Era el defecto que el PR A documentó y el PR B cierra: cada invocación del agente
-    dejaba una TX ``rolled_back`` por un ritual que nunca iba a mutar. El journal ya no
-    viaja al handler, así que se envenena la clase: cualquier apertura de TX explota.
+    dejaba una TX ``rolled_back`` por un ritual que nunca iba a mutar. El journal ahora
+    viaja como lector del guard, pero no debe abrir TX: se envenena la clase para la
+    rama canónica y se afirma sobre el mock inyectado (el veneno de clase no lo ve).
     """
+    journal = _journal_loot_committed()
     with patch.object(
         OperationJournal,
         "begin_transaction",
         AsyncMock(side_effect=AssertionError("la etapa asistida no abre transacciones")),
     ):
-        out = await _handler(path_resolver=_resolver(tmp_path), profile="Requiem")
+        out = await _handler(path_resolver=_resolver(tmp_path), profile="Requiem", journal=journal)
 
     assert out["pendiente"] is True
-    # Ni siquiera se le puede inyectar un journal: la firma no lo admite.
+    journal.begin_transaction.assert_not_awaited()
+    journal.commit_transaction.assert_not_awaited()
+    journal.persist_action_manifest.assert_not_awaited()
+    journal.persist_flight_report.assert_not_awaited()
+    # Se puede inyectar journal para compartir la conexión de AppContext; solo se consulta.
     parametros = set(inspect.signature(generate_bashed_patch).parameters)
-    assert parametros == {"path_resolver", "profile", "fase", "testigo_previo"}, parametros
+    assert parametros == {"path_resolver", "profile", "fase", "testigo_previo", "journal"}, parametros
 
 
 async def test_un_lock_ajeno_ya_no_bloquea_la_etapa(
