@@ -6,7 +6,7 @@
 > **Audiencia:** desarrolladores, operadores y agentes.
 >
 > **Fuentes canónicas:** ADR 0001–0014 en este directorio (el 0014 está en estado `Aceptada`, desde 2026-10-19).
-> El índice incorpora además el ADR 0016, aceptado el 2026-10-30.
+> El índice incorpora además el ADR 0016, aceptado el 2026-10-30, y el ADR 0018, aceptado el 2026-12-13.
 >
 > **Última verificación:** 2026-10-10; ADR 0012 (Frozen Runtime) **enmendado en P0.4 y
 > con el diseño de P4 congelado (P4-D0)**. **El estado vigente es §45**; el índice de
