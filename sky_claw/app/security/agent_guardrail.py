@@ -259,40 +259,43 @@ class AgentGuardrail:
 
         Processing order:
 
-        1. Truncate to ``max_output_length``.
-        2. Absolute path leakage detection (Windows, Unix sensitive dirs, UNC).
-        3. Optional schema validation via ``model_validate_json`` (Pydantic v2).
+        1. Absolute path leakage detection (Windows, Unix sensitive dirs, UNC).
+        2. Optional schema validation via ``model_validate_json`` (Pydantic v2).
+        3. Truncate the returned text to ``max_output_length``.
+
+        Las dos comprobaciones corren sobre la salida completa: lo que se le muestra al
+        usuario sale del texto crudo entero (sin razonamiento y recién después
+        recortado), así que inspeccionar solo un prefijo dejaría pasar lo que viene
+        después del corte, y un JSON válido recortado dejaría de serlo.
 
         Raises:
             SecurityViolationError: when an absolute path is detected.
             AgentOrchestrationError: when output fails schema validation.
 
         Returns:
-            *model_output* recortado a ``max_output_length``. Es la salida cruda que se
-            inspeccionó: para mostrarla, el llamador quita el razonamiento del texto
-            original y recorta lo visible con :meth:`limitar_salida` (recortar el crudo
-            puede cortar dentro de un bloque de razonamiento y perder la respuesta).
+            *model_output* recortado a ``max_output_length``. ``LLMRouter`` no usa este
+            valor: para mostrar la respuesta quita el razonamiento del texto original y
+            recorta lo visible con :meth:`limitar_salida` (recortar el crudo puede cortar
+            dentro de un bloque de razonamiento y perder la respuesta).
         """
         cfg = self._config
 
-        # 1 — truncate
-        text = self.limitar_salida(model_output)
-
-        # 2 — path leakage detection
+        # 1 — path leakage detection, sobre la salida completa
         if cfg.detect_paths:
-            _check_paths(text)
+            _check_paths(model_output)
 
-        # 3 — schema validation (single Pydantic v2 optimized call)
+        # 2 — schema validation (single Pydantic v2 optimized call), sobre la salida completa
         if expected_schema is not None:
             try:
-                expected_schema.model_validate_json(text)
+                expected_schema.model_validate_json(model_output)
             except pydantic.ValidationError as exc:
                 logger.error("Guardrail: schema violation in model output — %s", exc)
                 raise AgentOrchestrationError(
                     f"Model output does not conform to {expected_schema.__name__}: {exc}"
                 ) from exc
 
-        return text
+        # 3 — truncate: solo el valor devuelto
+        return self.limitar_salida(model_output)
 
     def limitar_salida(self, texto: str) -> str:
         """Recorta *texto* a ``max_output_length``: el límite de lo que se le muestra al usuario."""

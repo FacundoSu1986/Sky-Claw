@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
+from pydantic import BaseModel
 
 from sky_claw.app.agent.providers import AnthropicProvider
 from sky_claw.app.agent.router import LLMRouter
@@ -275,6 +276,27 @@ def herramientas(registro: AsyncModRegistry, tmp_path: pathlib.Path) -> AsyncToo
     return AsyncToolRegistry(registry=registro, mo2=mo2, sync_engine=engine)
 
 
+class _Resultado(BaseModel):
+    texto: str
+
+
+class TestLaSalidaSeInspeccionaEntera:
+    """``after_model_callback`` inspecciona la salida completa; el recorte solo toca lo que devuelve."""
+
+    async def test_una_ruta_despues_del_limite_se_detecta(self) -> None:
+        guardrail = AgentGuardrail(AgentGuardrailConfig(detect_paths=True, max_output_length=10))
+        with pytest.raises(SecurityViolationError):
+            await guardrail.after_model_callback("0123456789 y está en /etc/passwd")
+
+    async def test_un_json_valido_mas_largo_que_el_limite_pasa_el_esquema(self) -> None:
+        guardrail = AgentGuardrail(AgentGuardrailConfig(detect_paths=False, max_output_length=10))
+        salida = '{"texto": "' + "a" * 40 + '"}'
+
+        devuelto = await guardrail.after_model_callback(salida, _Resultado)
+
+        assert devuelto == salida[:10]
+
+
 async def _router(herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, *, xml: bool) -> LLMRouter:
     r = LLMRouter(
         provider=AnthropicProvider("test-key"),
@@ -353,6 +375,27 @@ class TestElRouterConElGuardrail:
             await router.close()
 
         assert respuesta == "Instalá SkyUI."
+
+    async def test_una_ruta_despues_del_limite_se_detecta(
+        self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool
+    ) -> None:
+        # Con el detector activo, la inspección mira la salida entera: lo que se muestra
+        # sale del texto crudo completo (sin razonamiento y recién después recortado),
+        # así que inspeccionar solo el crudo recortado dejaría pasar esta ruta.
+        router = await _router(herramientas, tmp_path, xml=xml)
+        router._guardrail = AgentGuardrail(AgentGuardrailConfig(detect_paths=True, max_output_length=20))
+        router._provider.chat = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "<think>" + "a" * 50 + "</think>\nMirá /etc/passwd"}],
+            }
+        )
+        try:
+            respuesta = await router.chat("Hola", MagicMock(spec=aiohttp.ClientSession), chat_id=f"ruta-{xml}")
+        finally:
+            await router.close()
+
+        assert "bloqueada por una pol\u00edtica de seguridad" in respuesta
 
     async def test_un_prompt_injection_no_llega_al_modelo(
         self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool

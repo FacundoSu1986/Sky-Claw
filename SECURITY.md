@@ -85,8 +85,8 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   de rutas absolutas de la salida está **apagado** a propósito, porque las respuestas normales
   nombran rutas de MO2: la salida del modelo no tiene un filtro de contenido propio. Sí se
   recorta a `max_output_length` (16 384 caracteres) en las dos rutas de salida, la nativa y la
-  de tool calling XML: la puerta de salida inspecciona el texto crudo y el recorte se aplica al
-  texto visible, después de quitar el razonamiento. El historial guarda la salida original del
+  de tool calling XML: la puerta de salida inspecciona el texto crudo completo y el recorte se
+  aplica al texto visible, después de quitar el razonamiento. El historial guarda la salida original del
   modelo, porque esos bloques
   hacen falta en los turnos con tools y el tamaño del contexto ya lo acota el presupuesto de
   tokens. El seam
