@@ -26,7 +26,7 @@ import os
 import pathlib
 import stat
 import sys
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -57,6 +57,14 @@ LO2 = ("*Skyrim.esm", "*ModB.esp", "*ModA.esp", "*ModC.esp")
 
 def _escribir(ruta: pathlib.Path, lineas: tuple[str, ...]) -> None:
     ruta.write_text("".join(f"{linea}\n" for linea in lineas), encoding="utf-8")
+
+
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = MagicMock(
+        metadata={"kind": "flight_report", "transaction_status": "committed"}
+    )
+    return journal
 
 
 # =============================================================================
@@ -497,7 +505,12 @@ async def test_m4_la_tool_del_llm_aborta_por_m04_con_mas_de_254_plugins(tmp_path
 
     with patch.object(WryeBashPipelineService, "_ensure_preflight", return_value=None):
         registro = AsyncToolRegistry(
-            registry=None, mo2=None, sync_engine=None, mo2_profile="Default", path_resolver=resolver
+            registry=None,
+            mo2=None,
+            sync_engine=None,
+            mo2_profile="Default",
+            path_resolver=resolver,
+            journal=_journal_loot_committed(),
         )
         resultado = json.loads(await registro.execute("generate_bashed_patch", {"fase": "preparar"}))
 

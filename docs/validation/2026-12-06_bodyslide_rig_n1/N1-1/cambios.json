@@ -1,0 +1,50 @@
+{
+  "mod_body_slide": {
+    "agregados": [],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": false
+  },
+  "mod_cbbe": {
+    "agregados": [],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": false
+  },
+  "mod_catalogo": {
+    "agregados": [],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": false
+  },
+  "mod_output": {
+    "agregados": [
+      ".skyclaw/bodyslide_ownership.json",
+      "meshes/actors/character/character assets/femalebody_0.nif",
+      "meshes/actors/character/character assets/femalebody_1.nif"
+    ],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": true
+  },
+  "scratch": {
+    "agregados": [],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": false
+  },
+  "overwrite": {
+    "agregados": [
+      "CalienteTools/BodySlide/Log_BS.txt"
+    ],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": true
+  },
+  "data": {
+    "agregados": [],
+    "quitados": [],
+    "modificados": [],
+    "hay_cambios": false
+  }
+}

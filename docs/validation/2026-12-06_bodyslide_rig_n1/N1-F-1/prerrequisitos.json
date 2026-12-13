@@ -1,0 +1,111 @@
+{
+  "run": "N1-F-1",
+  "fecha": "2026-12-09T17:08:38-0300",
+  "checks": [
+    {
+      "chequeo": "sha256sum -c PREREGISTRO.md.sha256",
+      "ok": true,
+      "detalle": {
+        "esperado": "275f0e59b2c52e971db3ae0683ae0afc31ec891d9ac9fd576ca2c04219d3712f",
+        "real": "275f0e59b2c52e971db3ae0683ae0afc31ec891d9ac9fd576ca2c04219d3712f",
+        "archivo": "PREREGISTRO.md"
+      }
+    },
+    {
+      "chequeo": "PREREGISTRO.md sin cambios respecto del commit de sello",
+      "ok": true,
+      "detalle": {
+        "git_diff": ""
+      }
+    },
+    {
+      "chequeo": "hash global del arnés",
+      "ok": true,
+      "detalle": {
+        "esperado": "2a261d3cb8507ea2d633bae9649cc0a3d092039fd93278c911c72515c70a6cdf",
+        "real": "2a261d3cb8507ea2d633bae9649cc0a3d092039fd93278c911c72515c70a6cdf",
+        "archivos": {
+          "harness.py": "22be28c93f8ab56080f304d1cabb4b2e774d6e97675acb2802ee8c019bb66e5c",
+          "orquestador.py": "2d2d7bf46a44e53274b3ce9a594afdb9de84a9d3132a6ff8232c0e5d61fa5ebc"
+        }
+      }
+    },
+    {
+      "chequeo": "exe instalado",
+      "ok": true,
+      "detalle": {
+        "sha256": "ce6fc1f2c40ee5c6559d7290ab53f5d3ed9d522daa7f59f6fc36a644dcf26b55",
+        "bytes": 56432264
+      }
+    },
+    {
+      "chequeo": "bridge_config + bundle_digest + worker",
+      "ok": true,
+      "detalle": {
+        "bridge_config_sha256": "43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17",
+        "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb",
+        "worker_executable": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe"
+      }
+    },
+    {
+      "chequeo": "barrera en archivo False",
+      "ok": true,
+      "detalle": {
+        "servicio_sha256": "7913e9ba6d5f287db3a83ad22082a89a0ffb72b47eeb28e91d3ca51b78564727",
+        "esperado_sha": "7913e9ba6d5f287db3a83ad22082a89a0ffb72b47eeb28e91d3ca51b78564727"
+      }
+    },
+    {
+      "chequeo": "código bajo prueba 127e505d",
+      "ok": true,
+      "detalle": {
+        "head": "8a61edb42557f1c5527c70218685c8283c434a85",
+        "diff_127e505d_head_codigo": "",
+        "git_status_codigo": "",
+        "interprete": {
+          "rc": 0,
+          "sky_claw_file": "E:\\Skyclaw_Main_Sync\\.worktrees\\rig-n1\\sky_claw\\__init__.py",
+          "servicio_sha256": "7913e9ba6d5f287db3a83ad22082a89a0ffb72b47eeb28e91d3ca51b78564727",
+          "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+          "sys_executable": "G:\\Tests_Agentes\\lead\\bodyslide_rig_n1\\exe_127e505d\\bvenv\\Scripts\\python.exe",
+          "apunta_al_codigo_correcto": true,
+          "servicio_sha_ok": true
+        }
+      }
+    },
+    {
+      "chequeo": "0 procesos MO2/BodySlide/OutfitStudio/SkyClawApp",
+      "ok": true,
+      "detalle": {
+        "procesos": []
+      }
+    },
+    {
+      "chequeo": "ESTADO_INICIAL.json sha256",
+      "ok": true,
+      "detalle": {
+        "esperado": "e1d08da41c4fbaac9dd0fa337a8ff197f9b06140aaf19e6cace76aa04805264f",
+        "real": "e1d08da41c4fbaac9dd0fa337a8ff197f9b06140aaf19e6cace76aa04805264f"
+      }
+    },
+    {
+      "chequeo": "rig = ESTADO_INICIAL (7 capas + 11 metadatos)",
+      "ok": true,
+      "detalle": {
+        "ok": true,
+        "errores": [],
+        "capas_ok": {
+          "mod_body_slide": true,
+          "mod_cbbe": true,
+          "mod_catalogo": true,
+          "mod_output": true,
+          "scratch": true,
+          "overwrite": true,
+          "data": true
+        }
+      }
+    }
+  ],
+  "git_status_worktree": [],
+  "todo_ok": true
+}

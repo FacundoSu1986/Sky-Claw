@@ -47,7 +47,7 @@ from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from sky_claw.local.tools.bodyslide_catalogo import Catalogo
+    from sky_claw.local.tools.bodyslide_catalogo import Catalogo, SalidasDeGrupo
     from sky_claw.local.tools.bodyslide_copia import CopiaFija
     from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
     from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
@@ -467,6 +467,20 @@ def _catalogo_para_leer(destino: DestinoDePublicacion) -> Catalogo:
         ) from exc
     except (GanadoresError, VfsAttestationError, OSError) as exc:
         raise PresetsNoLegiblesError(sanitize_for_prompt(f"no se pudo leer la vista del perfil de MO2: {exc}")) from exc
+
+
+def salidas_vigentes_de_grupo(destino: DestinoDePublicacion, grupo: str) -> SalidasDeGrupo:
+    """D-N7: las salidas del grupo sobre la vista vigente del perfil (la "copia actual" del brief).
+
+    Mismo índice que la corrida (``_indexar_catalogo``). Bloqueante: quien la llama en async lo
+    hace en un hilo. Falla cerrado: sin catálogo legible o sin grupo no hay membresía que afirmar
+    y el guardado del ganador se rechaza.
+
+    Raises:
+        PresetsNoLegiblesError: no se pudo leer la vista del perfil.
+        CatalogoError: el grupo no existe o no tiene outfits.
+    """
+    return _catalogo_para_leer(destino).salidas_de_grupo(grupo)
 
 
 def _leer_grupos(destino: DestinoDePublicacion) -> tuple[str, ...]:
@@ -976,6 +990,23 @@ class BodySlidePipelineService:
         if self._publicacion is None:
             return frozenset()
         return await asyncio.to_thread(_leer_mods_de_cuerpo, self._publicacion)
+
+    async def eleccion_de_ganadores(self, grupo: str) -> dict[str, list[dict[str, object]]]:
+        """D-N7: los choques de *grupo* para el selector de la GUI. Solo lectura.
+
+        Raises:
+            PresetsNoLegiblesError: grupo inválido, sin perfil configurado o vista ilegible.
+            CatalogoError: el grupo no existe o sus salidas no se pueden afirmar.
+            OSError, ValueError: no se pudieron leer los ganadores guardados.
+        """
+        from sky_claw.local.tools.bodyslide_seleccion import choques_para_elegir, resolver_plan_de_seleccion
+
+        destino = self._destino_para_leer(grupo)
+        salidas = await asyncio.to_thread(salidas_vigentes_de_grupo, destino, grupo)
+        guardados: Mapping[str, str] = {}
+        if self._ganadores is not None:
+            guardados = (await asyncio.to_thread(self._ganadores)).get(grupo, {})
+        return choques_para_elegir(salidas, guardados, resolver_plan_de_seleccion(salidas, guardados))
 
     async def eleccion_de_preset(self, grupo: str) -> EleccionDePreset:
         """Lo que la vista de elección necesita para *grupo*: la lista, lo guardado y la sugerencia.
