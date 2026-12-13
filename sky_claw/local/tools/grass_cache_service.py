@@ -598,6 +598,11 @@ class GrassCacheService:
             perfil=pm.data_root / "profiles" / pm.source_profile,
         )
         if guard is not None:
+            # Un único registro, donde se decide, para TODA rama de rechazo del guard
+            # (paridad con el gemelo 5→6, que registra ``pipeline_stage=6``).
+            logger.warning(
+                "Guard Stage 5→8 rechazó el precache de grass: %s", guard, extra={"pipeline_stage": 8, "tx_id": None}
+            )
             return self._error(guard, inicio)
 
         # PR-C: el preflight corre ANTES del fence y de cualquier lock o mutación.

@@ -18,6 +18,7 @@ Anclas del contrato:
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import pathlib
 import subprocess
@@ -271,6 +272,33 @@ async def test_generate_sin_loot_completado_rechaza_sin_mutar(tmp_path: pathlib.
     _assert_error_de_contrato(resultado, "LOOT")
     colab["profile_manager"].create_clone_profile.assert_not_awaited()
     colab["runner_factory"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ultima",
+    [
+        None,  # LOOT jamás corrió
+        MagicMock(metadata={"ritual_id": "loot-sort-9", "tool": "LOOT"}),  # manifiesto sin informe
+    ],
+)
+async def test_rechazo_del_guard_deja_un_registro_estructurado(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, ultima: Any
+) -> None:
+    """El rechazo del guard 5→8 deja UN registro con ``pipeline_stage=8`` y ``tx_id=None``
+    (paridad con el gemelo 5→6): las consultas por etapa no lo pierden."""
+    journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None
+    journal.get_last_operation.return_value = ultima
+    service, _ = _servicio(tmp_path, journal=journal)
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is False
+    registros = [r for r in caplog.records if "Guard Stage 5→8 rechazó" in r.getMessage()]
+    assert len(registros) == 1
+    assert getattr(registros[0], "pipeline_stage", None) == 8
+    assert getattr(registros[0], "tx_id", "ausente") is None
 
 
 async def test_generate_sin_journal_es_fail_closed(tmp_path: pathlib.Path) -> None:
