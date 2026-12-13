@@ -1,0 +1,11 @@
+{
+  "SliderSets/skyclaw_senuelo_f.osp": "1e3e92edd7c7ba00f4adb695fc9b32453c9afd4d189253db5b08f8eb75ee0cac",
+  "SliderGroups/skyclaw_senuelo_f.xml": "128fe61db14041fb6c65e8d638b1fbdc634f6d88204e78d5ad894e71439c36d8",
+  "esperado": {
+    "CalienteTools/BodySlide/SliderSets/skyclaw_senuelo_f.osp": "1e3e92edd7c7ba00f4adb695fc9b32453c9afd4d189253db5b08f8eb75ee0cac",
+    "CalienteTools/BodySlide/SliderGroups/skyclaw_senuelo_f.xml": "128fe61db14041fb6c65e8d638b1fbdc634f6d88204e78d5ad894e71439c36d8"
+  },
+  "checks": {
+    "data_senuelo": true
+  }
+}

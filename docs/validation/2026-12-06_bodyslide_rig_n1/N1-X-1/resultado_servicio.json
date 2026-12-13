@@ -1,0 +1,14 @@
+{
+  "grupo": "SkyClaw N1",
+  "preset_pedido": "SkyClaw-N1-Inexistente",
+  "preset_elegido_por_el_lector": "SkyClaw-N1-Inexistente",
+  "estado": "PRECONDITION_FAILED",
+  "success": false,
+  "message": "BodySlide no se lanzó: el preset 'SkyClaw-N1-Inexistente' no está verificado para el grupo 'SkyClaw N1' (tiene que existir una sola vez en SliderPresets y declarar el grupo).",
+  "duracion_s": 1.485,
+  "payload": {
+    "success": false,
+    "message": "BodySlide no se lanzó: el preset 'SkyClaw-N1-Inexistente' no está verificado para el grupo 'SkyClaw N1' (tiene que existir una sola vez en SliderPresets y declarar el grupo).",
+    "error": "BodySlide no se lanzó: el preset 'SkyClaw-N1-Inexistente' no está verificado para el grupo 'SkyClaw N1' (tiene que existir una sola vez en SliderPresets y declarar el grupo)."
+  }
+}
