@@ -200,11 +200,12 @@ class TestAnclaDeRetornosDeChat:
     """
 
     #: Únicas expresiones no literales que ``chat()`` devuelve. Las dos primeras son el texto del modelo, ya
-    #: filtrado (ruta nativa y ruta XML); ``loop_response`` es la respuesta fija del corte de bucle de herramientas.
+    #: filtrado (ruta nativa y ruta XML) por ``_texto_para_mostrar``, que quita el razonamiento y después
+    #: recorta; ``loop_response`` es la respuesta fija del corte de bucle de herramientas.
     EXPRESIONES_CONGELADAS = frozenset(
         {
-            "ocultar_razonamiento(final_text)",
-            "ocultar_razonamiento(full_text)",
+            "self._texto_para_mostrar(final_text)",
+            "self._texto_para_mostrar(full_text)",
             "loop_response",
         }
     )
@@ -229,6 +230,13 @@ class TestAnclaDeRetornosDeChat:
         filtrados = sorted(
             ast.unparse(n.value)
             for n in self._retornos_de_chat()
-            if ast.unparse(n.value).startswith("ocultar_razonamiento(")
+            if ast.unparse(n.value).startswith("self._texto_para_mostrar(")
         )
-        assert filtrados == ["ocultar_razonamiento(final_text)", "ocultar_razonamiento(full_text)"]
+        assert filtrados == ["self._texto_para_mostrar(final_text)", "self._texto_para_mostrar(full_text)"]
+
+    def test_el_texto_para_mostrar_pasa_por_el_filtro(self) -> None:
+        arbol = ast.parse(pathlib.Path(router_mod.__file__).read_text(encoding="utf-8"))
+        clase = next(n for n in arbol.body if isinstance(n, ast.ClassDef) and n.name == "LLMRouter")
+        metodo = next(n for n in clase.body if isinstance(n, ast.FunctionDef) and n.name == "_texto_para_mostrar")
+        llamadas = [ast.unparse(n.func) for n in ast.walk(metodo) if isinstance(n, ast.Call)]
+        assert "ocultar_razonamiento" in llamadas

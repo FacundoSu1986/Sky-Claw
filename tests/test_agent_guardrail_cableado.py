@@ -228,23 +228,22 @@ class TestCensoDeRouters:
             "before_model_callback",
         ]
 
-    def test_chat_usa_lo_que_devuelve_la_puerta_de_salida(self) -> None:
-        # ``after_model_callback`` devuelve la salida recortada a ``max_output_length``.
-        # Un ``await`` suelto descarta ese recorte y devuelve la respuesta entera: cada
-        # llamada tiene que ser el valor de una asignación.
-        sueltas = [
-            sub.lineno
-            for nodo in _clase_llmrouter().body
-            if isinstance(nodo, ast.AsyncFunctionDef) and nodo.name == "chat"
-            for sub in ast.walk(nodo)
-            if isinstance(sub, ast.Expr)
-            and isinstance(sub.value, ast.Await)
-            and isinstance(sub.value.value, ast.Call)
-            and isinstance(sub.value.value.func, ast.Attribute)
-            and sub.value.value.func.attr == "after_model_callback"
+    def test_el_texto_visible_se_recorta_despues_de_quitar_el_razonamiento(self) -> None:
+        # ``after_model_callback`` inspecciona la salida cruda (el razonamiento no se le
+        # puede esconder a la puerta de seguridad); el recorte a ``max_output_length``
+        # va sobre el texto visible, en ``_texto_para_mostrar``, que es por donde salen
+        # las dos rutas (lo congela ``test_router_oculta_razonamiento``). Si se recortara
+        # el crudo, un razonamiento largo se comería la respuesta.
+        metodo = next(
+            n for n in _clase_llmrouter().body if isinstance(n, ast.FunctionDef) and n.name == "_texto_para_mostrar"
+        )
+        orden = [
+            sub.func.attr if isinstance(sub.func, ast.Attribute) else ast.unparse(sub.func)
+            for sub in ast.walk(metodo)
+            if isinstance(sub, ast.Call)
         ]
 
-        assert sueltas == []
+        assert orden == ["ocultar_razonamiento", "limitar_salida"]
 
     def test_los_exentos_no_usan_el_guardrail(self) -> None:
         exentos = [m for m, estado in _LLAMADAS_AL_PROVIDER.items() if estado.startswith("exento")]
@@ -336,6 +335,24 @@ class TestElRouterConElGuardrail:
         # El historial guarda la salida original del modelo (decisión documentada en
         # SECURITY.md): esos bloques hacen falta para los turnos con tools.
         assert "0123456789ABCDEF" in str(historial[-1]["content"])
+
+    async def test_un_razonamiento_largo_no_se_come_la_respuesta(
+        self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool
+    ) -> None:
+        router = await _router(herramientas, tmp_path, xml=xml)
+        router._guardrail = AgentGuardrail(AgentGuardrailConfig(detect_paths=False, max_output_length=20))
+        router._provider.chat = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "<think>" + "a" * 50 + "</think>\nInstalá SkyUI."}],
+            }
+        )
+        try:
+            respuesta = await router.chat("Hola", MagicMock(spec=aiohttp.ClientSession), chat_id=f"razon-{xml}")
+        finally:
+            await router.close()
+
+        assert respuesta == "Instalá SkyUI."
 
     async def test_un_prompt_injection_no_llega_al_modelo(
         self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool

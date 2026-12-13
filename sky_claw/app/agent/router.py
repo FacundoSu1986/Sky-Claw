@@ -836,30 +836,33 @@ class LLMRouter:
                         xml_tool_parse_error_count = 0
                         xml_tool_exec_error_count = 0
                         # Puerta de salida: aplicar el mismo guardrail que en la ruta nativa.
-                        # Se usa lo que devuelve (recortado a ``max_output_length``); el
-                        # historial ya guardó la salida original del modelo.
+                        # Inspecciona el texto crudo; el recorte va sobre el texto visible
+                        # (ver la ruta nativa). El historial ya guardó la salida original.
                         if self._guardrail:
                             try:
-                                full_text = await self._guardrail.after_model_callback(full_text)
+                                await self._guardrail.after_model_callback(full_text)
                             except SecurityViolationError as exc:
                                 logger.warning("Guardrail blocked XML tool-calling output: %s", exc)
                                 return "\u26a0\ufe0f La respuesta fue bloqueada por una pol\u00edtica de seguridad."
                             except AgentOrchestrationError as exc:
                                 logger.error("Schema violation in XML tool-calling output: %s", exc)
                                 return "\u26a0\ufe0f La respuesta del modelo no cumple el esquema esperado."
-                        return ocultar_razonamiento(full_text)
+                        return self._texto_para_mostrar(full_text)
                 # ── end XML tool-calling branch ─────────────────────────────────────
 
                 if stop_reason != "tool_use":
                     text_parts = [block.get("text", "") for block in content_blocks if block.get("type") == "text"]
                     final_text = "\n".join(text_parts)
 
-                    # Output gate — guardrail (Titan v7.0). Se usa lo que devuelve
-                    # (recortado a ``max_output_length``); el historial ya guardó la
-                    # salida original del modelo.
+                    # Output gate — guardrail (Titan v7.0). Inspecciona el texto crudo:
+                    # el razonamiento no se le puede esconder a la puerta de seguridad.
+                    # El recorte a ``max_output_length`` va sobre el texto visible, ya sin
+                    # razonamiento; recortar el crudo dejaría un bloque abierto y un
+                    # razonamiento largo se comería la respuesta. El historial ya guardó
+                    # la salida original del modelo.
                     if self._guardrail:
                         try:
-                            final_text = await self._guardrail.after_model_callback(final_text)
+                            await self._guardrail.after_model_callback(final_text)
                         except SecurityViolationError as exc:
                             logger.warning("Guardrail blocked output: %s", exc)
                             return "\u26a0\ufe0f La respuesta fue bloqueada por una pol\u00edtica de seguridad."
@@ -867,7 +870,7 @@ class LLMRouter:
                             logger.error("Schema violation in output: %s", exc)
                             return "\u26a0\ufe0f La respuesta del modelo no cumple el esquema esperado."
 
-                    return ocultar_razonamiento(final_text)
+                    return self._texto_para_mostrar(final_text)
 
                 # Execute requested tools con integración LCEL.
                 tool_results: list[dict[str, Any]] = []
@@ -981,6 +984,17 @@ class LLMRouter:
     # ------------------------------------------------------------------
     # History persistence
     # ------------------------------------------------------------------
+
+    def _texto_para_mostrar(self, texto_crudo: str) -> str:
+        """Lo que ``chat`` le devuelve al usuario a partir de la salida del modelo.
+
+        Primero quita el razonamiento y después recorta a ``max_output_length``: en el
+        orden inverso, un razonamiento más largo que el límite dejaría un bloque abierto
+        y ``ocultar_razonamiento`` se comería la respuesta. La inspección de seguridad
+        (``after_model_callback``) ya corrió sobre el texto crudo.
+        """
+        visible = ocultar_razonamiento(texto_crudo)
+        return self._guardrail.limitar_salida(visible) if self._guardrail else visible
 
     async def _save_message(self, chat_id: str, role: str, content: str) -> None:
         """Persist a message to the history database immediately."""

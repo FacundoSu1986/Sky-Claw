@@ -268,13 +268,15 @@ class AgentGuardrail:
             AgentOrchestrationError: when output fails schema validation.
 
         Returns:
-            *model_output* recortado a ``max_output_length``. El llamador tiene que
-            usar este valor y no el original, o el recorte no se aplica.
+            *model_output* recortado a ``max_output_length``. Es la salida cruda que se
+            inspeccionó: para mostrarla, el llamador quita el razonamiento del texto
+            original y recorta lo visible con :meth:`limitar_salida` (recortar el crudo
+            puede cortar dentro de un bloque de razonamiento y perder la respuesta).
         """
         cfg = self._config
 
         # 1 — truncate
-        text = model_output[: cfg.max_output_length]
+        text = self.limitar_salida(model_output)
 
         # 2 — path leakage detection
         if cfg.detect_paths:
@@ -291,6 +293,10 @@ class AgentGuardrail:
                 ) from exc
 
         return text
+
+    def limitar_salida(self, texto: str) -> str:
+        """Recorta *texto* a ``max_output_length``: el límite de lo que se le muestra al usuario."""
+        return texto[: self._config.max_output_length]
 
 
 def construir_guardrail_del_agente() -> AgentGuardrail:
