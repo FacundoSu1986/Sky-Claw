@@ -18,13 +18,16 @@ Anclas del contrato:
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 import pathlib
+import subprocess
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from sky_claw.app.db.journal import OperationStatus, TransactionStatus
+from sky_claw.app.db.journal import OperationJournal, OperationStatus, OperationType, TransactionStatus
 from sky_claw.app.db.journal_contracts import GRASS_VERDICT_KIND, is_teardown_incomplete
 from sky_claw.app.db.locks import LockAcquisitionError
 from sky_claw.local.mo2.grass_profile import GrassProfileError
@@ -42,6 +45,7 @@ from sky_claw.local.xedit.grass_analyzer import (
     ZeroBoundGrass,
     ZeroBoundReport,
 )
+from tests._loot_evidencia import sembrar_sort_loot_commiteado, simular_loot_vigente
 
 
 def _assert_error_de_contrato(result: dict[str, Any], fragmento: str) -> None:
@@ -74,10 +78,7 @@ def _journal_con_loot_completado() -> AsyncMock:
     COMPLETED pelada NO alcanza.
     """
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        status=OperationStatus.COMPLETED,
-        metadata={"kind": "flight_report", "transaction_status": "committed"},
-    )
+    simular_loot_vigente(journal)
     journal.begin_transaction.return_value = 77
     journal.begin_operation.return_value = 5
     return journal
@@ -267,6 +268,7 @@ async def test_analyze_sin_runner_configurado_cumple_contrato(tmp_path: pathlib.
 
 async def test_generate_sin_loot_completado_rechaza_sin_mutar(tmp_path: pathlib.Path) -> None:
     journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None  # el override de abajo manda
     journal.get_last_operation.return_value = None  # LOOT jamás corrió
     service, colab = _servicio(tmp_path, journal=journal)
 
@@ -275,6 +277,33 @@ async def test_generate_sin_loot_completado_rechaza_sin_mutar(tmp_path: pathlib.
     _assert_error_de_contrato(resultado, "LOOT")
     colab["profile_manager"].create_clone_profile.assert_not_awaited()
     colab["runner_factory"].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ultima",
+    [
+        None,  # LOOT jamás corrió
+        MagicMock(metadata={"ritual_id": "loot-sort-9", "tool": "LOOT"}),  # manifiesto sin informe
+    ],
+)
+async def test_rechazo_del_guard_deja_un_registro_estructurado(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, ultima: Any
+) -> None:
+    """El rechazo del guard 5→8 deja UN registro con ``pipeline_stage=8`` y ``tx_id=None``
+    (paridad con el gemelo 5→6): las consultas por etapa no lo pierden."""
+    journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None
+    journal.get_last_operation.return_value = ultima
+    service, _ = _servicio(tmp_path, journal=journal)
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is False
+    registros = [r for r in caplog.records if "Guard Stage 5→8 rechazó" in r.getMessage()]
+    assert len(registros) == 1
+    assert getattr(registros[0], "pipeline_stage", None) == 8
+    assert getattr(registros[0], "tx_id", "ausente") is None
 
 
 async def test_generate_sin_journal_es_fail_closed(tmp_path: pathlib.Path) -> None:
@@ -300,6 +329,7 @@ async def test_generate_guard_rechaza_manifiesto_sin_flight_report(tmp_path: pat
     aceptarlo como prueba de Stage 5 — exige el FlightReport post-éxito
     (review Codex #291)."""
     journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None  # el override de abajo manda
     journal.get_last_operation.return_value = MagicMock(
         status=OperationStatus.COMPLETED,
         metadata={"ritual_id": "loot-sort-99", "tool": "LOOT"},  # manifiesto, sin kind
@@ -316,6 +346,7 @@ async def test_generate_guard_rechaza_flight_report_no_commiteado(tmp_path: path
     """Un FlightReport con transaction_status != committed (commit best-effort
     fallido) no alcanza: fail-closed, re-correr LOOT es barato."""
     journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None  # el override de abajo manda
     journal.get_last_operation.return_value = MagicMock(
         status=OperationStatus.COMPLETED,
         metadata={"kind": "flight_report", "transaction_status": "pending"},
@@ -326,6 +357,99 @@ async def test_generate_guard_rechaza_flight_report_no_commiteado(tmp_path: path
 
     _assert_error_de_contrato(resultado, "LOOT")
     colab["profile_manager"].create_clone_profile.assert_not_awaited()
+
+
+def _enlazar_directorio(origen: pathlib.Path, enlace: pathlib.Path) -> None:
+    """Crea un enlace a directorio (junction en Windows, symlink en POSIX).
+
+    Salta con motivo explícito si el entorno no permite crearlos. Si el
+    enlace no diverge ``resolve()``, también salta: si no, el test pasaría
+    en verde sin probar nada.
+    """
+    if os.name == "nt":
+        rc = subprocess.run(f'mklink /J "{enlace}" "{origen}"', shell=True, capture_output=True).returncode
+        if rc != 0:
+            pytest.skip("mklink /J no disponible en este entorno Windows")
+    else:
+        try:
+            os.symlink(origen, enlace, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"symlink a directorio no disponible: {exc}")
+    if enlace.resolve() == enlace:
+        pytest.skip("el enlace no diverge resolve(): el entorno lo neutraliza")
+
+
+async def _journal_con_informe_commiteado(db_path: pathlib.Path, target: pathlib.Path) -> OperationJournal:
+    """Journal real con manifiesto + FlightReport commiteado de LOOT bajo ``target``."""
+    journal = OperationJournal(db_path)
+    await journal.open()
+    await sembrar_sort_loot_commiteado(journal, target, agent_id=GrassCacheService.LOOT_AGENT_ID)
+    return journal
+
+
+async def test_guard_rechaza_manifiesto_started_posterior_al_informe(tmp_path: pathlib.Path) -> None:
+    """5→8: un sort posterior en curso (manifiesto STARTED sin completar)
+    invalida el informe anterior — el guard mira TODA la actividad LOOT del
+    perfil, no solo COMPLETED (paridad con el guard 5→6)."""
+    perfil = tmp_path / "mo2" / "profiles" / "Default"
+    target = perfil / "plugins.txt"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"*Skyrim.esm\n")
+    journal = await _journal_con_informe_commiteado(tmp_path / "journal.db", target)
+    try:
+        tx_nueva = await journal.begin_transaction(description="loot_sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
+        await journal.begin_operation(
+            GrassCacheService.LOOT_AGENT_ID,
+            OperationType.FILE_MODIFY,
+            str(target),
+            transaction_id=tx_nueva,
+            metadata={"kind": "action_manifest", "ritual_id": f"loot-sort-{tx_nueva}"},
+        )
+        # Sin complete_operation: el manifiesto queda STARTED (sort en curso).
+        service, _ = _servicio(tmp_path, journal=journal)
+        veredicto = await service._stage_guard(force=False, perfil=perfil)
+    finally:
+        await journal.close()
+
+    assert veredicto is not None
+
+
+async def test_guard_acepta_informe_con_perfil_bajo_enlace(tmp_path: pathlib.Path) -> None:
+    """5→8: LOOT journaliza targets RESUELTOS (``mutation_targets``); si la
+    instancia MO2 vive bajo un junction/symlink, el guard resuelve su raíz
+    igual o rechaza un sort válido (falso rojo persistente, paridad C-10)."""
+    fisico = tmp_path / "fisico"
+    plugins = fisico / "profiles" / "Default" / "plugins.txt"
+    plugins.parent.mkdir(parents=True)
+    plugins.write_bytes(b"*Skyrim.esm\n")
+    logico = tmp_path / "logico"
+    _enlazar_directorio(fisico, logico)
+    journal = await _journal_con_informe_commiteado(tmp_path / "journal.db", plugins.resolve())
+    try:
+        service, _ = _servicio(tmp_path, journal=journal)
+        veredicto = await service._stage_guard(force=False, perfil=logico / "profiles" / "Default")
+    finally:
+        await journal.close()
+
+    assert veredicto is None
+
+
+async def test_guard_con_resolve_roto_falla_cerrado(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """5→8: si la resolución del perfil falla, el guard devuelve mensaje (no
+    propaga la excepción): la resolución vive en boundary fail-closed."""
+    resolve_orig = pathlib.Path.resolve
+
+    def _resolve_quirurgico(self: pathlib.Path, strict: bool = False) -> pathlib.Path:
+        if "profiles" in self.parts:
+            raise OSError("resolve simulado roto")
+        return resolve_orig(self, strict=strict)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", _resolve_quirurgico)
+    service, _ = _servicio(tmp_path, journal=_journal_con_loot_completado())
+
+    veredicto = await service._stage_guard(force=False, perfil=tmp_path / "mo2" / "profiles" / "Default")
+
+    assert veredicto is not None
 
 
 # ---------------------------------------------------------------------------
@@ -757,22 +881,17 @@ async def test_teardown_incompleto_se_registra_aunque_el_ritual_falle(tmp_path: 
 
 async def test_teardown_incompleto_queda_en_el_journal_real_pendiente(tmp_path: pathlib.Path) -> None:
     """La reserva y el residuo se conservan aunque la ejecución falle antes del runner."""
-    from sky_claw.app.db.journal import OperationJournal, OperationType
+    from sky_claw.app.db.journal import OperationJournal
 
     journal = OperationJournal(tmp_path / "grass_journal.db")
     await journal.open()
     try:
-        # Sembrar el Stage 5 (LOOT) que el guard exige, con FlightReport commiteado.
-        loot_tx = await journal.begin_transaction("LOOT sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
-        loot_op = await journal.begin_operation(
+        # Sembrar el Stage 5 (LOOT) que el guard exige: manifiesto + FlightReport commiteado.
+        await sembrar_sort_loot_commiteado(
+            journal,
+            tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt",
             agent_id=GrassCacheService.LOOT_AGENT_ID,
-            operation_type=OperationType.FILE_MODIFY,
-            target_path=str(tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt"),
-            transaction_id=loot_tx,
-            metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
         )
-        await journal.complete_operation(loot_op)
-        await journal.commit_transaction(loot_tx)
 
         service, colab = _servicio(tmp_path, journal=journal)
         colab["profile_manager"].build_config_mod.side_effect = GrassProfileError("el clon ya existe")

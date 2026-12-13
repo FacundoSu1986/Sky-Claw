@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import locale
 import logging
 import os
 import re
@@ -94,6 +95,49 @@ class EtiquetaIntegridadInseguraError(PermissionError):
         )
 
 
+# Decodificación de TODA salida de consola de este módulo (whoami, powershell,
+# icacls). ``text=True`` a secas usa la codificación "preferida", que con
+# ``PYTHONUTF8=1`` pasa a ser UTF-8 estricto: en Windows en español (cp850) un
+# byte como ``0xE0`` mata el hilo lector de ``subprocess`` y deja ``stdout`` en
+# ``None``. ``locale.getencoding()`` es la página ANSI del sistema SIN importar el
+# modo UTF-8: es la misma que ``text=True`` usaba fuera de ese modo, así que la
+# lectura queda IGUAL que antes. Ojo: estas herramientas probablemente escriben en
+# la página OEM (cp850), no en la ANSI (cp1252); un nombre no ASCII se lee con
+# mojibake igual que antes (NO_VERIFICADO en Windows real). ``errors="replace"``
+# garantiza que ningún byte deje ``stdout`` en ``None``; a cambio, un byte sin
+# carácter ANSI (cp850 ü/ì/Å/É/Ø) se vuelve U+FFFD, y dos nombres distintos
+# podrían colisionar. Por eso un identificador con U+FFFD nunca se compara:
+# :func:`_exigir_aces_legibles` lanza sin destruir. El mojibake sin U+FFFD también
+# colisiona al pasar a minúsculas (cp850 ``JÜ``/``Jè`` → ``jš``), así que el
+# verificador degradado, que compara consola contra consola, exige ASCII. Ancla:
+# ``tests/test_file_permissions_decodificacion_consola.py``.
+_DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "errors": "replace"}
+_CARACTER_REEMPLAZADO = "\ufffd"
+
+
+class SalidaIcaclsIlegibleError(RuntimeError):
+    """``icacls`` mostró un principal con caracteres que no se pudieron decodificar.
+
+    Un identificador con U+FFFD no se puede comparar: dos cuentas distintas
+    (``JOSÉ``/``JOSÅ`` en cp850 leídos como cp1252) colapsan al mismo texto, y
+    aceptarlo sería un fail-open. Tampoco prueba una fuga, así que NO se destruye
+    el artefacto: se lanza y el llamador decide.
+
+    NO hereda de ``OSError``/``PermissionError`` a propósito: varios llamadores de
+    ``restrict_to_owner`` capturan esa jerarquía y destruyen o regeneran por su
+    cuenta (``governance`` borra la clave HMAC). Así recorre los mismos caminos que
+    el ``TypeError`` de antes del fix y no abre ninguna ruta de borrado nueva.
+    """
+
+    def __init__(self, ruta: Path, identificadores: list[str]) -> None:
+        self.ruta = ruta
+        self.identificadores = identificadores
+        super().__init__(
+            f"No se pudo verificar la DACL de {ruta}: icacls mostró principales ilegibles "
+            f"{identificadores!r} (página de códigos de la consola distinta de la del sistema)."
+        )
+
+
 def restrict_to_owner(path: Path) -> None:
     """Restrict *path* so only the current user can read/write it.
 
@@ -124,6 +168,9 @@ def restrict_to_owner(path: Path) -> None:
             DACL quedó owner-only pero la etiqueta de integridad de Windows es
             Low o no se pudo verificar. NO se destruye nada; el mensaje dice
             qué carpeta corregir.
+        SalidaIcaclsIlegibleError: (NO es ``PermissionError``) icacls mostró un
+            principal ilegible (U+FFFD) y la DACL no se pudo verificar. NO se
+            destruye nada.
     """
     # T1-04 (review): is_symlink ANTES de exists. lstat() no sigue el link,
     # asi que detecta dangling symlinks tambien (para esos exists()==False
@@ -208,7 +255,7 @@ def _get_current_user_sid() -> str | None:
                 "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
             ],
             capture_output=True,
-            text=True,
+            **_DECODIFICACION_CONSOLA,
             timeout=10,
             check=True,
             creationflags=creationflags_sin_consola(),
@@ -237,12 +284,17 @@ def _get_current_user_name() -> str | None:
                 "[System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
             ],
             capture_output=True,
-            text=True,
+            **_DECODIFICACION_CONSOLA,
             timeout=10,
             check=True,
             creationflags=creationflags_sin_consola(),
         )
         name = result.stdout.strip()
+        if _CARACTER_REEMPLAZADO in name:
+            # Nombre ilegible: no sirve para un match EXACTO (podría colisionar con
+            # otra cuenta). El verificador degradado sigue con el SID solo.
+            logger.warning("Current user name is not decodable in the system code page; using SID only")
+            return None
         return name or None
     except Exception as exc:
         logger.warning("Could not resolve current user name: %s", exc)
@@ -261,7 +313,7 @@ def _get_current_logon_sid() -> str | None:
         result = subprocess.run(
             ["whoami", "/groups"],
             capture_output=True,
-            text=True,
+            **_DECODIFICACION_CONSOLA,
             timeout=10,
             check=True,
             creationflags=creationflags_sin_consola(),
@@ -670,16 +722,72 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
         raise EtiquetaIntegridadInseguraError(path, estado=estado, detalle=resultado.detail, raiz_etiquetada=raiz)
 
 
+def _principal_de_la_linea_de_ruta(path: Path, icacls_output: str) -> str | None:
+    """Principal COMPLETO de la línea de la ruta: el texto entre la ruta y el primer ``:(``.
+
+    :func:`_iterar_aces_icacls` se queda con el último token (``PC\\JOSÉ Smith`` →
+    ``Smith``); la guarda necesita el principal entero. Con una página de un byte la
+    ruta leída tiene el mismo largo que la real aunque traiga mojibake o U+FFFD, así
+    que se recorta por largo. Si no se puede ubicar la ruta, devuelve el segmento
+    entero: la guarda queda del lado conservador (lanza sin destruir).
+    """
+    for line in icacls_output.splitlines():
+        if ":(" not in line or not line or line[0].isspace():
+            continue
+        segmento = line.split(":(", 1)[0]
+        ruta = str(path)
+        if segmento.startswith(ruta + " "):
+            return segmento[len(ruta) + 1 :]
+        if len(segmento) > len(ruta) and segmento[len(ruta)] == " ":
+            return segmento[len(ruta) + 1 :]
+        return segmento
+    return None
+
+
+def _exigir_aces_legibles(path: Path, icacls_output: str, *, solo_ascii: bool = False) -> None:
+    """Lanza :class:`SalidaIcaclsIlegibleError` si algún principal no se puede comparar.
+
+    La corren los DOS verificadores de DACL (:func:`_verify_dacl` y
+    :func:`_effective_dacl_grants_inherited_owner_only`) antes de comparar. Solo
+    mira principales (incluido el de la línea de la ruta COMPLETO): un resumen
+    localizado o una ruta ilegibles no afectan el veredicto.
+
+    ``solo_ascii``: el verificador degradado compara un nombre leído de la consola
+    contra otro leído de la consola. Si la página real es OEM y se lee como ANSI,
+    dos cuentas distintas pueden quedar iguales SIN U+FFFD (cp850 ``JÜ``/``Jè`` →
+    ``Jš``/``JŠ`` → ``jš`` en minúsculas). Ahí un principal no ASCII no es
+    comparable y también lanza sin destruir.
+    """
+
+    def _ilegible(identificador: str) -> bool:
+        return _CARACTER_REEMPLAZADO in identificador or (solo_ascii and not identificador.isascii())
+
+    ilegibles = [
+        ace.identificador
+        for ace in _iterar_aces_icacls(icacls_output)
+        if not ace.es_etiqueta_integridad and _ilegible(ace.identificador)
+    ]
+    principal_ruta = _principal_de_la_linea_de_ruta(path, icacls_output)
+    if principal_ruta is not None and _ilegible(principal_ruta) and principal_ruta not in ilegibles:
+        ilegibles.append(principal_ruta)
+    if ilegibles:
+        logger.error("icacls mostró principales ilegibles en %s: %r", path, ilegibles)
+        raise SalidaIcaclsIlegibleError(path, ilegibles)
+
+
 def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
     """Run ``icacls <path>`` and assert the effective DACL is owner-only.
 
     Calls ``_fail_closed`` (which raises) if the verification call itself
     fails or the parsed DACL contains any non-allowed ACE.
 
-    Decoding uses the platform default (Windows ANSI code page) so that
-    non-ASCII account names — e.g. CJK or Cyrillic usernames — are read
-    losslessly.  Hard-coding UTF-8 + errors=replace would corrupt such names
-    and cause false-fail / spurious file deletion for valid owner-only ACLs.
+    Decoding uses the system code page (``_DECODIFICACION_CONSOLA``:
+    ``locale.getencoding()``, independiente de ``PYTHONUTF8``) so that
+    non-ASCII account names — e.g. CJK or Cyrillic usernames — are read as
+    before.  Hard-coding UTF-8 would corrupt such names and cause false-fail /
+    spurious file deletion for valid owner-only ACLs; ``errors="replace"`` only
+    guarantees ``stdout`` is never ``None``. A principal with a replaced char
+    raises :class:`SalidaIcaclsIlegibleError` without destroying the artifact.
     The ``LANGUAGE=en_US`` override is best-effort for the summary line;
     the structured ``IDENTIFIER:(PERMS)`` tokens are locale-independent.
     """
@@ -689,13 +797,14 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
             capture_output=True,
             check=True,
             timeout=10,
-            text=True,  # system ANSI code page — handles non-ASCII account names
+            **_DECODIFICACION_CONSOLA,  # página del sistema, también con PYTHONUTF8=1
             env={**os.environ, "LANGUAGE": "en_US"},
             creationflags=creationflags_sin_consola(),
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired) as exc:
         _fail_closed(path, f"icacls verification failed: {exc}")
 
+    _exigir_aces_legibles(path, result.stdout)
     if not _dacl_is_owner_only(result.stdout, allowed_identifiers, current_logon_sid=_get_current_logon_sid()):
         _fail_closed(
             path,
@@ -786,12 +895,13 @@ def _effective_dacl_grants_inherited_owner_only(
             capture_output=True,
             check=True,
             timeout=10,
-            text=True,  # system ANSI code page — handles non-ASCII account names
+            **_DECODIFICACION_CONSOLA,  # página del sistema, también con PYTHONUTF8=1
             env={**os.environ, "LANGUAGE": "en_US"},
             creationflags=creationflags_sin_consola(),
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return False
+    _exigir_aces_legibles(path, result.stdout, solo_ascii=True)
     if not _dacl_owner_has_inherited_full_control(
         result.stdout,
         allowed_identifiers,

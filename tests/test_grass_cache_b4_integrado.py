@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from sky_claw.app.db.journal import OperationJournal, OperationType, TransactionStatus
+from sky_claw.app.db.journal import OperationJournal, TransactionStatus
 from sky_claw.app.db.journal_contracts import GRASS_VERDICT_KIND
 from sky_claw.app.db.load_order_coordination import LOAD_ORDER_RESOURCE_ID
 from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
@@ -29,6 +29,7 @@ from sky_claw.local.tools import grass_cache_runner as gcr
 from sky_claw.local.tools.grass_cache_fence import exigir_fence_propio
 from sky_claw.local.tools.grass_cache_service import GrassCacheService, reconcile_orphan_precache_flag
 from sky_claw.local.tools.loot_service import LootSortingService
+from tests._loot_evidencia import sembrar_sort_loot_commiteado
 from tests.test_grass_cache_runner import _MundoProcesos
 from tests.test_grass_cache_service import _PAYLOAD, _servicio
 from tests.test_loot_service import _make_service, _preparar_load_order, _runner_exitoso_atribuible
@@ -159,16 +160,11 @@ async def grass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterato
     try:
         await locks.initialize()
         await snapshots.initialize()
-        loot_tx = await journal.begin_transaction("LOOT previo", agent_id=GrassCacheService.LOOT_AGENT_ID)
-        loot_op = await journal.begin_operation(
+        await sembrar_sort_loot_commiteado(
+            journal,
+            tmp_path / "mo2" / "profiles" / "Default" / "plugins.txt",
             agent_id=GrassCacheService.LOOT_AGENT_ID,
-            operation_type=OperationType.FILE_MODIFY,
-            target_path=str(tmp_path / "mo2" / "profiles" / "Default" / "plugins.txt"),
-            transaction_id=loot_tx,
-            metadata={"kind": "flight_report", "transaction_status": "committed"},
         )
-        await journal.complete_operation(loot_op)
-        await journal.commit_transaction(loot_tx)
         servicio, colaboradores = _servicio(tmp_path, journal=journal)
         mundo = _MundoProcesos()
         mundo.game_dir = tmp_path / "game"

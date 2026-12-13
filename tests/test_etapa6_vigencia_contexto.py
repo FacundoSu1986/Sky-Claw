@@ -26,7 +26,7 @@ import os
 import pathlib
 import stat
 import sys
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -46,6 +46,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
 )
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 from tests.test_etapa6_testigo_durable import _escenario, _preflight_verde, _resolver_real
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -57,6 +58,12 @@ LO2 = ("*Skyrim.esm", "*ModB.esp", "*ModA.esp", "*ModC.esp")
 
 def _escribir(ruta: pathlib.Path, lineas: tuple[str, ...]) -> None:
     ruta.write_text("".join(f"{linea}\n" for linea in lineas), encoding="utf-8")
+
+
+def _journal_loot_committed() -> AsyncMock:
+    journal = AsyncMock()
+    simular_loot_vigente(journal)
+    return journal
 
 
 # =============================================================================
@@ -497,7 +504,12 @@ async def test_m4_la_tool_del_llm_aborta_por_m04_con_mas_de_254_plugins(tmp_path
 
     with patch.object(WryeBashPipelineService, "_ensure_preflight", return_value=None):
         registro = AsyncToolRegistry(
-            registry=None, mo2=None, sync_engine=None, mo2_profile="Default", path_resolver=resolver
+            registry=None,
+            mo2=None,
+            sync_engine=None,
+            mo2_profile="Default",
+            path_resolver=resolver,
+            journal=_journal_loot_committed(),
         )
         resultado = json.loads(await registro.execute("generate_bashed_patch", {"fase": "preparar"}))
 
