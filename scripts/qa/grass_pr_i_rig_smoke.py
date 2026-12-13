@@ -34,6 +34,7 @@ import sys
 from typing import Any
 
 from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.config import Config
 from sky_claw.local.mo2.brokered_xedit_grass import BrokeredXEditGrassRunner
 from sky_claw.local.mo2.grass_profile import GrassProfileManager
 from sky_claw.local.mo2.vfs import MO2Controller
@@ -49,6 +50,19 @@ def _snapshot_tree_sha256(root: pathlib.Path) -> dict[str, str]:
             rel = archivo.relative_to(root).as_posix()
             resultado[rel] = hashlib.sha256(archivo.read_bytes()).hexdigest()
     return resultado
+
+
+def _resolver_vfs_state_dir(instance_id: str, vfs_state_dir: pathlib.Path | None) -> pathlib.Path:
+    """Resuelve el directorio de estado del VFS broker.
+
+    Si ``vfs_state_dir`` se provee explícitamente por CLI, lo normaliza y devuelve tal cual.
+    Si se omite, devuelve el directorio canónico del bridge instalado por
+    ``--mode install-vfs-bridge`` (``Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id``),
+    idéntico a ``sky_claw/__main__.py`` y ``sky_claw/app_context.py``.
+    """
+    if vfs_state_dir is not None:
+        return vfs_state_dir.resolve()
+    return (Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id).resolve()
 
 
 async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
@@ -86,9 +100,10 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
     )
 
     instance_id = vfs_instance_id(mo2_root)
+    vfs_state_dir = _resolver_vfs_state_dir(instance_id, getattr(args, "vfs_state_dir", None))
     broker = VfsExecutionBroker(
         instance_id=instance_id,
-        state_dir=evidence_dir / "vfs_state",
+        state_dir=vfs_state_dir,
         mo2_root=mo2_root,
     )
 
@@ -99,6 +114,7 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
     error_ejecucion: str | None = None
     evidencia: dict[str, Any] = {
         "instance_id": instance_id,
+        "vfs_state_dir": str(vfs_state_dir),
         "source_profile": args.profile,
         "clone_profile": pm.clone_profile,
         "overlay_plugin": args.overlay_plugin,
@@ -167,7 +183,7 @@ async def _ejecutar_smoke(args: argparse.Namespace) -> dict[str, Any]:
     return evidencia
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Smoke reproducible en rig Windows/MO2/USVFS para PR-I.")
     parser.add_argument("--mo2-root", required=True)
     parser.add_argument("--game-path", required=True)
@@ -177,7 +193,22 @@ def main() -> int:
     parser.add_argument("--expected-worldspace", required=True)
     parser.add_argument("--evidence-dir", required=True)
     parser.add_argument("--timeout", type=int, default=300)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--vfs-state-dir",
+        type=pathlib.Path,
+        default=None,
+        help=(
+            "Directorio de estado del VFS broker. Cuando se omite, usa el directorio "
+            "canónico del bridge (<config_dir>/vfs_bridge/<instance_id>, idéntico a "
+            "sky_claw/__main__.py y sky_claw/app_context.py)."
+        ),
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
 
     evidencia = asyncio.run(_ejecutar_smoke(args))
     sys.stdout.write(json.dumps(evidencia, indent=2, ensure_ascii=False) + "\n")
