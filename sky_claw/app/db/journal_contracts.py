@@ -14,10 +14,15 @@ referenciar estas constantes.
 
 from __future__ import annotations
 
+import enum
+import pathlib
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sky_claw.app.db.journal import TransactionStatus
+from sky_claw.app.db.journal import OperationStatus, TransactionStatus
+
+if TYPE_CHECKING:
+    from sky_claw.app.db.journal import JournalEntry, OperationJournal
 
 #: Discriminador del ``FlightReport`` dentro de ``metadata`` (lo distingue del
 #: ActionManifest, que viaja como metadata de otra operación en la misma TX).
@@ -69,6 +74,76 @@ def is_flight_report_committed(metadata: Mapping[str, Any] | None) -> bool:
     return metadata.get("kind") == FLIGHT_REPORT_KIND and metadata.get("transaction_status") == TX_STATUS_COMMITTED
 
 
+#: Toda la actividad LOOT que cuenta como «último ritual» bajo un perfil: un
+#: manifiesto STARTED (sort en curso) o ROLLED_BACK también invalida evidencia
+#: anterior. La comparten la supresión de informes tardíos y los guards 5→6/5→8.
+ESTADOS_ACTIVIDAD_LOOT: tuple[OperationStatus, ...] = (
+    OperationStatus.STARTED,
+    OperationStatus.COMPLETED,
+    OperationStatus.FAILED,
+    OperationStatus.ROLLED_BACK,
+)
+
+
+class EvidenciaLoot(enum.Enum):
+    """Veredicto sobre la evidencia de LOOT bajo un perfil (ver ``evaluar_evidencia_loot``)."""
+
+    VIGENTE = "vigente"
+    SIN_ACTIVIDAD = "sin_actividad"
+    SIN_INFORME_COMMITEADO = "sin_informe_commiteado"
+    INFORME_DE_OTRA_TRANSACCION = "informe_de_otra_transaccion"
+
+
+def _ritual_id(metadata: Mapping[str, Any] | None) -> str | None:
+    if not isinstance(metadata, Mapping):
+        return None
+    ritual = metadata.get("ritual_id")
+    return ritual if isinstance(ritual, str) and ritual else None
+
+
+async def ultimo_manifiesto_loot(
+    journal: OperationJournal, *, agent_id: str, raiz: pathlib.Path
+) -> JournalEntry | None:
+    """Última operación LOOT bajo *raiz* que NO es un informe de vuelo.
+
+    Es el manifiesto del ritual más nuevo que tocó la raíz, en cualquier estado
+    de ``ESTADOS_ACTIVIDAD_LOOT``. Escritor (supresión de informes tardíos) y
+    lectores (guards) eligen el «ritual vigente» con esta MISMA primitiva.
+    """
+    return await journal.get_last_operation(
+        agent_id,
+        statuses=list(ESTADOS_ACTIVIDAD_LOOT),
+        bajo_raiz=raiz,
+        excluir_kind=FLIGHT_REPORT_KIND,
+    )
+
+
+async def evaluar_evidencia_loot(journal: OperationJournal, *, agent_id: str, raiz: pathlib.Path) -> EvidenciaLoot:
+    """¿Prueba el journal que LOOT ordenó *raiz* y que nada lo está reordenando?
+
+    Propiedad: *un FlightReport commiteado sólo libera la etapa si el último
+    manifiesto LOOT bajo la raíz pertenece a la MISMA transacción que el informe*.
+
+    El informe se persiste post-lock (Codex #249): entre la supresión de tardíos
+    y ``persist_flight_report`` otro sort —la otra superficie, GUI vs agente LLM—
+    puede journalizar su manifiesto STARTED, y el informe viejo queda con id
+    MAYOR como «última op». Mirar sólo esa op liberaría la etapa con el sort
+    nuevo corriendo. La identidad de la transacción es el ``ritual_id``
+    (``loot-sort-<tx>``) que manifiesto e informe copian del mismo origen; un
+    informe sin ``ritual_id`` o sin manifiesto bajo la raíz falla cerrado.
+    """
+    ultima = await journal.get_last_operation(agent_id, statuses=list(ESTADOS_ACTIVIDAD_LOOT), bajo_raiz=raiz)
+    if ultima is None:
+        return EvidenciaLoot.SIN_ACTIVIDAD
+    if not is_flight_report_committed(ultima.metadata):
+        return EvidenciaLoot.SIN_INFORME_COMMITEADO
+    manifiesto = await ultimo_manifiesto_loot(journal, agent_id=agent_id, raiz=raiz)
+    ritual_informe = _ritual_id(ultima.metadata)
+    if manifiesto is None or ritual_informe is None or _ritual_id(manifiesto.metadata) != ritual_informe:
+        return EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION
+    return EvidenciaLoot.VIGENTE
+
+
 def is_teardown_incomplete(metadata: Mapping[str, Any] | None) -> bool:
     """True si *metadata* marca un teardown que dejó residuos en disco (U-09).
 
@@ -83,9 +158,13 @@ def is_teardown_incomplete(metadata: Mapping[str, Any] | None) -> bool:
 
 
 __all__ = [
+    "ESTADOS_ACTIVIDAD_LOOT",
     "FLIGHT_REPORT_KIND",
     "TEARDOWN_INCOMPLETE_KIND",
     "TX_STATUS_COMMITTED",
+    "EvidenciaLoot",
+    "evaluar_evidencia_loot",
     "is_flight_report_committed",
     "is_teardown_incomplete",
+    "ultimo_manifiesto_loot",
 ]

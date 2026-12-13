@@ -1,0 +1,42 @@
+{
+  "args_tipos": [
+    "str",
+    "str"
+  ],
+  "args_ids": [
+    2636616096944,
+    2636718054768
+  ],
+  "kwargs_claves": [
+    "build_morphs",
+    "manifest",
+    "preset",
+    "preset_verified",
+    "project_path",
+    "staging"
+  ],
+  "kwargs_ids": {
+    "preset": 2636616096944,
+    "preset_verified": 140722784574376,
+    "build_morphs": 140722784574408,
+    "staging": 2636638749184,
+    "manifest": 2636574878320,
+    "project_path": 2636633419168
+  },
+  "grupo": "SkyClaw N1",
+  "target": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\a035a740ec02efd4187fb9ace093977c\\out",
+  "preset": "SkyClaw N1",
+  "preset_verified_kwarg": true,
+  "project_path": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\a035a740ec02efd4187fb9ace093977c\\proyecto",
+  "staging_corrida": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\a035a740ec02efd4187fb9ace093977c",
+  "manifiesto": {
+    "nif_rutas": [
+      "meshes/actors/character/character assets/femalebody_0.nif",
+      "meshes/actors/character/character assets/femalebody_1.nif"
+    ],
+    "nif_requeridos": 2,
+    "tri_requeridos": 0,
+    "procedencia": "catalogo:v1:73f23d8f0e2d039f5f5144b22de8a537fd082b4fedd691560b7c540e4c6371c8",
+    "verificado": true
+  }
+}

@@ -38,6 +38,7 @@ from sky_claw.app.orchestrator.preview.action_manifest import build_action_manif
 from sky_claw.config import SystemPaths
 from sky_claw.local.tools.loot_service import LootSortingService
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 _PAQUETE = _RAIZ / "sky_claw"
@@ -85,10 +86,7 @@ def _journal_con_flight_no_commiteado() -> AsyncMock:
 def _journal_con_flight_commiteado() -> AsyncMock:
     """Journal fake donde Stage 5 (LOOT) consta como completado Y commiteado."""
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        status=OperationStatus.COMPLETED,
-        metadata={"kind": "flight_report", "transaction_status": "committed"},
-    )
+    simular_loot_vigente(journal)
     return journal
 
 

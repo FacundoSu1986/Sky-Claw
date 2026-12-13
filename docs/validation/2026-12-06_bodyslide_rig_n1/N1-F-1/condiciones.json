@@ -1,0 +1,28 @@
+{
+  "condiciones": [
+    {
+      "condicion": "1. PUBLISHED",
+      "ok": true,
+      "evidencia": {
+        "estado": "PUBLISHED",
+        "success": true
+      }
+    },
+    {
+      "condicion": "2. publicado == nif_rutas, y meshes\\skyclaw_senuelo_f solo si está en nif_rutas",
+      "ok": true,
+      "evidencia": {
+        "nif_rutas_manifiesto": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "publicado": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif"
+        ],
+        "senuelo_en_manifiesto": false,
+        "senuelo_publicado": false
+      }
+    }
+  ]
+}
