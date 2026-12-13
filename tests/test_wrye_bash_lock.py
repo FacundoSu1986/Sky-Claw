@@ -158,6 +158,7 @@ async def test_sin_resolver_falla_cerrado(tmp_path: pathlib.Path) -> None:
 
     assert out["success"] is False
     assert out["reason"] == "EtapaPreviaFaltante"
+    assert "no se pudo resolver el perfil activo" in out["message"]
 
 
 # ==============================================================================

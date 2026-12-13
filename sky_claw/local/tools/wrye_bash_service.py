@@ -839,13 +839,27 @@ class WryeBashPipelineService:
                 logger.warning("No se pudo abrir el journal canónico para Stage 5→6: %s", exc)
                 return "Guard Stage 5→6: no se pudo consultar el journal canónico; no hay evidencia de LOOT para este perfil."
 
-        # Resolver igual que LOOT brokered (``mutation_targets`` journaliza resueltos):
-        # si la instancia vive bajo un junction/symlink, comparar la grafía lógica
-        # contra la física rechazaría un sort válido (falso rojo persistente).
-        perfil = (data_root / "profiles" / profile).resolve()
         try:
+            # Resolver igual que LOOT brokered (``mutation_targets`` journaliza resueltos):
+            # si la instancia vive bajo un junction/symlink, comparar la grafía lógica
+            # contra la física rechazaría un sort válido (falso rojo persistente).
+            # Dentro del try: si el resolve falla, el journal canónico igual se
+            # cierra y la etapa falla cerrada (la excepción no se propaga).
+            perfil = (data_root / "profiles" / profile).resolve()
+            # TODA la actividad LOOT del perfil, no solo COMPLETED: un manifiesto
+            # STARTED (sort en curso) o ROLLED_BACK posterior al último informe
+            # invalida la evidencia anterior (misma lista que la supresión de
+            # informes tardíos en ``loot_service._informe_fue_superado`` y que el
+            # guard gemelo 5→8 en ``grass_cache_service``).
             entry = await journal.get_last_operation(
-                "loot-sorting-service", statuses=[OperationStatus.COMPLETED], bajo_raiz=perfil
+                "loot-sorting-service",
+                statuses=[
+                    OperationStatus.STARTED,
+                    OperationStatus.COMPLETED,
+                    OperationStatus.FAILED,
+                    OperationStatus.ROLLED_BACK,
+                ],
+                bajo_raiz=perfil,
             )
         except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
             logger.warning("No se pudo consultar el journal para el guard Stage 5→6: %s", exc)

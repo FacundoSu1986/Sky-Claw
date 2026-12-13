@@ -33,7 +33,7 @@ import pytest
 
 from sky_claw.app.agent.tools.schemas import GenerateBashedPatchParams
 from sky_claw.app.agent.tools.system_tools import generate_bashed_patch
-from sky_claw.app.db.journal import OperationJournal, OperationStatus
+from sky_claw.app.db.journal import OperationJournal, OperationStatus, OperationType
 from sky_claw.app.orchestrator.preview.action_manifest import build_action_manifest
 from sky_claw.config import SystemPaths
 from sky_claw.local.tools.loot_service import LootSortingService
@@ -105,35 +105,37 @@ async def _emitir_flight_report_real_loot(db_path: pathlib.Path, target: pathlib
     db_path.parent.mkdir(parents=True, exist_ok=True)
     journal = OperationJournal(db_path)
     await journal.open()
-    tx_id = await journal.begin_transaction(description="loot_sort", agent_id=LootSortingService.AGENT_ID)
-    manifest = build_action_manifest(
-        ritual_id=f"loot-sort-{tx_id}",
-        tool="LOOT",
-        tool_version="test",
-        target_files=[str(target)],
-        snapshots=[],
-        summary="Ordenar orden de carga con LOOT.",
-    )
-    await journal.persist_action_manifest(
-        manifest,
-        agent_id=LootSortingService.AGENT_ID,
-        transaction_id=tx_id,
-    )
-    await journal.commit_transaction(tx_id)
-    service = LootSortingService(snapshot_manager=MagicMock(), journal=journal)
-    await service._emit_flight_report(tx_id)
-    entry = await journal.get_last_operation(
-        LootSortingService.AGENT_ID,
-        statuses=[OperationStatus.COMPLETED],
-        bajo_raiz=target.parent,
-    )
-    assert entry is not None
-    metadata = entry.metadata
-    assert metadata["kind"] == "flight_report"
-    assert metadata["transaction_status"] == "committed"
-    assert metadata["files_touched"] == [str(target)]
-    assert entry.target_path == str(target)
-    await journal.close()
+    try:
+        tx_id = await journal.begin_transaction(description="loot_sort", agent_id=LootSortingService.AGENT_ID)
+        manifest = build_action_manifest(
+            ritual_id=f"loot-sort-{tx_id}",
+            tool="LOOT",
+            tool_version="test",
+            target_files=[str(target)],
+            snapshots=[],
+            summary="Ordenar orden de carga con LOOT.",
+        )
+        await journal.persist_action_manifest(
+            manifest,
+            agent_id=LootSortingService.AGENT_ID,
+            transaction_id=tx_id,
+        )
+        await journal.commit_transaction(tx_id)
+        service = LootSortingService(snapshot_manager=MagicMock(), journal=journal)
+        await service._emit_flight_report(tx_id)
+        entry = await journal.get_last_operation(
+            LootSortingService.AGENT_ID,
+            statuses=[OperationStatus.COMPLETED],
+            bajo_raiz=target.parent,
+        )
+        assert entry is not None
+        metadata = entry.metadata
+        assert metadata["kind"] == "flight_report"
+        assert metadata["transaction_status"] == "committed"
+        assert metadata["files_touched"] == [str(target)]
+        assert entry.target_path == str(target)
+    finally:
+        await journal.close()
     return entry.target_path, metadata
 
 
@@ -425,6 +427,135 @@ async def test_guard_acepta_informe_con_perfil_bajo_enlace(tmp_path: pathlib.Pat
         await journal.close()
 
     assert resultado.get("reason") != "EtapaPreviaFaltante"
+
+
+def _romper_resolve_del_perfil(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hace que ``Path.resolve`` falle SOLO para rutas bajo ``profiles/``.
+
+    Quirúrgico: el resto del mundo (tmp, runtime-state, stdlib) resuelve
+    normal, así el test solo mide el boundary del guard.
+    """
+    resolve_orig = pathlib.Path.resolve
+
+    def _resolve_quirurgico(self: pathlib.Path, strict: bool = False) -> pathlib.Path:
+        if "profiles" in self.parts:
+            raise OSError("resolve simulado roto")
+        return resolve_orig(self, strict=strict)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", _resolve_quirurgico)
+
+
+@pytest.mark.asyncio
+async def test_manifiesto_started_posterior_al_informe_rechaza(tmp_path: pathlib.Path, sin_preflight: None) -> None:
+    """Un sort posterior en curso (manifiesto STARTED sin completar) invalida el
+    informe anterior: el guard consulta TODA la actividad LOOT, no solo COMPLETED."""
+    instance_root = tmp_path / "mo2"
+    target = instance_root / "profiles" / "P" / "plugins.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("*Skyrim.esm\n", encoding="utf-8")
+    db_path = tmp_path / "journal.db"
+    await _emitir_flight_report_real_loot(db_path, target)
+    journal = OperationJournal(db_path)
+    await journal.open()
+    try:
+        tx_nueva = await journal.begin_transaction(description="loot_sort", agent_id=LootSortingService.AGENT_ID)
+        await journal.begin_operation(
+            LootSortingService.AGENT_ID,
+            OperationType.FILE_MODIFY,
+            str(target),
+            transaction_id=tx_nueva,
+            metadata={"kind": "action_manifest", "ritual_id": f"loot-sort-{tx_nueva}"},
+        )
+        # Sin complete_operation: el manifiesto queda STARTED (sort en curso).
+        servicio = WryeBashPipelineService(
+            path_resolver=_resolver(tmp_path / "Skyrim", instance_root),
+            journal=journal,
+        )
+        resultado = await servicio.ejecutar_fase_asistida(profile="P")
+    finally:
+        await journal.close()
+
+    assert resultado["success"] is False
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+
+
+@pytest.mark.asyncio
+async def test_manifiesto_revertido_posterior_al_informe_rechaza(tmp_path: pathlib.Path, sin_preflight: None) -> None:
+    """Un manifiesto posterior marcado ROLLED_BACK también invalida el informe
+    anterior: la última actividad LOOT bajo el perfil no fue un éxito."""
+    instance_root = tmp_path / "mo2"
+    target = instance_root / "profiles" / "P" / "plugins.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("*Skyrim.esm\n", encoding="utf-8")
+    db_path = tmp_path / "journal.db"
+    await _emitir_flight_report_real_loot(db_path, target)
+    journal = OperationJournal(db_path)
+    await journal.open()
+    try:
+        tx_fallida = await journal.begin_transaction(description="loot_sort", agent_id=LootSortingService.AGENT_ID)
+        op_id = await journal.begin_operation(
+            LootSortingService.AGENT_ID,
+            OperationType.FILE_MODIFY,
+            str(target),
+            transaction_id=tx_fallida,
+            metadata={"kind": "action_manifest", "ritual_id": f"loot-sort-{tx_fallida}"},
+        )
+        await journal.mark_rolled_back(op_id)
+        servicio = WryeBashPipelineService(
+            path_resolver=_resolver(tmp_path / "Skyrim", instance_root),
+            journal=journal,
+        )
+        resultado = await servicio.ejecutar_fase_asistida(profile="P")
+    finally:
+        await journal.close()
+
+    assert resultado["success"] is False
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+
+
+@pytest.mark.asyncio
+async def test_resolve_del_perfil_que_falla_no_propaga_y_falla_cerrado(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, sin_preflight: None
+) -> None:
+    """Si ``Path.resolve()`` falla, el guard falla cerrado con dict (no propaga
+    la excepción al caller): la resolución vive dentro del boundary try/finally."""
+    _romper_resolve_del_perfil(monkeypatch)
+    journal = _journal_con_flight_commiteado()
+    servicio = _servicio(tmp_path, journal)
+
+    resultado = await servicio.ejecutar_fase_asistida(profile="P")
+
+    assert resultado["success"] is False
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+    journal.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_resolve_que_falla_cierra_el_journal_canonico(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, sin_preflight: None
+) -> None:
+    """Rama canónica: si la resolución falla DESPUÉS de abrir, el journal que el
+    guard abrió igual se cierra (el resolve vive dentro del try/finally)."""
+    _romper_resolve_del_perfil(monkeypatch)
+    state_root = tmp_path / "runtime-state"
+    db_path = state_root / "locks" / "journal.db"
+    db_path.parent.mkdir(parents=True)
+    db_path.write_bytes(b"")
+    monkeypatch.setattr(SystemPaths, "runtime_state_dir", classmethod(lambda cls: state_root))
+    journal = AsyncMock()
+    journal.get_last_operation.return_value = None
+    monkeypatch.setattr(
+        "sky_claw.local.tools.wrye_bash_service.OperationJournal",
+        MagicMock(return_value=journal),
+    )
+    servicio = _servicio(tmp_path, None)
+
+    resultado = await servicio.ejecutar_fase_asistida(profile="P")
+
+    assert resultado["success"] is False
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+    journal.open.assert_awaited_once()
+    journal.close.assert_awaited_once()
 
 
 @pytest.mark.asyncio

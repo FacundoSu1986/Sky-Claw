@@ -18,13 +18,15 @@ Anclas del contrato:
 from __future__ import annotations
 
 import asyncio
+import os
 import pathlib
+import subprocess
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from sky_claw.app.db.journal import OperationStatus, TransactionStatus
+from sky_claw.app.db.journal import OperationJournal, OperationStatus, OperationType, TransactionStatus
 from sky_claw.app.db.journal_contracts import GRASS_VERDICT_KIND, is_teardown_incomplete
 from sky_claw.app.db.locks import LockAcquisitionError
 from sky_claw.local.mo2.grass_profile import GrassProfileError
@@ -321,6 +323,112 @@ async def test_generate_guard_rechaza_flight_report_no_commiteado(tmp_path: path
 
     _assert_error_de_contrato(resultado, "LOOT")
     colab["profile_manager"].create_clone_profile.assert_not_awaited()
+
+
+def _enlazar_directorio(origen: pathlib.Path, enlace: pathlib.Path) -> None:
+    """Crea un enlace a directorio (junction en Windows, symlink en POSIX).
+
+    Salta con motivo explícito si el entorno no permite crearlos. Si el
+    enlace no diverge ``resolve()``, también salta: si no, el test pasaría
+    en verde sin probar nada.
+    """
+    if os.name == "nt":
+        rc = subprocess.run(f'mklink /J "{enlace}" "{origen}"', shell=True, capture_output=True).returncode
+        if rc != 0:
+            pytest.skip("mklink /J no disponible en este entorno Windows")
+    else:
+        try:
+            os.symlink(origen, enlace, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"symlink a directorio no disponible: {exc}")
+    if enlace.resolve() == enlace:
+        pytest.skip("el enlace no diverge resolve(): el entorno lo neutraliza")
+
+
+async def _journal_con_informe_commiteado(db_path: pathlib.Path, target: pathlib.Path) -> OperationJournal:
+    """Journal real con un FlightReport commiteado de LOOT bajo ``target``."""
+    journal = OperationJournal(db_path)
+    await journal.open()
+    tx_id = await journal.begin_transaction(description="loot_sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
+    op_id = await journal.begin_operation(
+        GrassCacheService.LOOT_AGENT_ID,
+        OperationType.FILE_MODIFY,
+        str(target),
+        transaction_id=tx_id,
+        metadata={
+            "kind": "flight_report",
+            "transaction_status": "committed",
+            "files_touched": [str(target)],
+        },
+    )
+    await journal.complete_operation(op_id)
+    await journal.commit_transaction(tx_id)
+    return journal
+
+
+async def test_guard_rechaza_manifiesto_started_posterior_al_informe(tmp_path: pathlib.Path) -> None:
+    """5→8: un sort posterior en curso (manifiesto STARTED sin completar)
+    invalida el informe anterior — el guard mira TODA la actividad LOOT del
+    perfil, no solo COMPLETED (paridad con el guard 5→6)."""
+    perfil = tmp_path / "mo2" / "profiles" / "Default"
+    target = perfil / "plugins.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("*Skyrim.esm\n", encoding="utf-8")
+    journal = await _journal_con_informe_commiteado(tmp_path / "journal.db", target)
+    try:
+        tx_nueva = await journal.begin_transaction(description="loot_sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
+        await journal.begin_operation(
+            GrassCacheService.LOOT_AGENT_ID,
+            OperationType.FILE_MODIFY,
+            str(target),
+            transaction_id=tx_nueva,
+            metadata={"kind": "action_manifest", "ritual_id": f"loot-sort-{tx_nueva}"},
+        )
+        # Sin complete_operation: el manifiesto queda STARTED (sort en curso).
+        service, _ = _servicio(tmp_path, journal=journal)
+        veredicto = await service._stage_guard(force=False, perfil=perfil)
+    finally:
+        await journal.close()
+
+    assert veredicto is not None
+
+
+async def test_guard_acepta_informe_con_perfil_bajo_enlace(tmp_path: pathlib.Path) -> None:
+    """5→8: LOOT journaliza targets RESUELTOS (``mutation_targets``); si la
+    instancia MO2 vive bajo un junction/symlink, el guard resuelve su raíz
+    igual o rechaza un sort válido (falso rojo persistente, paridad C-10)."""
+    fisico = tmp_path / "fisico"
+    plugins = fisico / "profiles" / "Default" / "plugins.txt"
+    plugins.parent.mkdir(parents=True)
+    plugins.write_text("*Skyrim.esm\n", encoding="utf-8")
+    logico = tmp_path / "logico"
+    _enlazar_directorio(fisico, logico)
+    journal = await _journal_con_informe_commiteado(tmp_path / "journal.db", plugins.resolve())
+    try:
+        service, _ = _servicio(tmp_path, journal=journal)
+        veredicto = await service._stage_guard(force=False, perfil=logico / "profiles" / "Default")
+    finally:
+        await journal.close()
+
+    assert veredicto is None
+
+
+async def test_guard_con_resolve_roto_falla_cerrado(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """5→8: si la resolución del perfil falla, el guard devuelve mensaje (no
+    propaga la excepción): la resolución vive en boundary fail-closed."""
+    resolve_orig = pathlib.Path.resolve
+
+    def _resolve_quirurgico(self: pathlib.Path, strict: bool = False) -> pathlib.Path:
+        if "profiles" in self.parts:
+            raise OSError("resolve simulado roto")
+        return resolve_orig(self, strict=strict)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", _resolve_quirurgico)
+    service, _ = _servicio(tmp_path, journal=_journal_con_loot_completado())
+
+    veredicto = await service._stage_guard(force=False, perfil=tmp_path / "mo2" / "profiles" / "Default")
+
+    assert veredicto is not None
 
 
 # ---------------------------------------------------------------------------
