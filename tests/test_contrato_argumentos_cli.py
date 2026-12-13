@@ -169,10 +169,12 @@ LANZADORES_ESPERADOS = {
     "sky_claw/app/agent/executor.py": 1,
     "sky_claw/app/core/vfs_orchestrator.py": 1,
     "sky_claw/app/security/file_permissions.py": 7,
-    # PR-586A + NGIO brokered: `run_grandchild_probe`, `run_brokered_process` y
-    # `_ngio_session_handler` (lanza `skse64_loader.exe` sin flags CLI propios).
-    # Infra, no lanzador de terceros con flags a verificar.
-    "sky_claw/local/mo2/vfs_worker.py": 3,
+    # PR-586A + NGIO brokered + PR-I xEdit Fase A: `run_grandchild_probe`,
+    # `run_brokered_process`, `_ngio_session_handler` (lanza `skse64_loader.exe`
+    # sin flags CLI propios) y `_xedit_grass_handler` (reutiliza los mismos
+    # switches xEdit solo lectura ya verificados en `sky_claw/local/xedit/runner.py`:
+    # `-SSE`, `-autoload`, `-autoexit`, `-script:`, `-D:`, `-P:`, `-R:` — `xeInit.pas`).
+    "sky_claw/local/mo2/vfs_worker.py": 4,
     "sky_claw/local/tools/_process.py": 3,
     # T5-v2.1: el ejecutor del gate UIA lanza el HELPER de observación (mismo
     # intérprete, módulo propio) para poder matar y reapear una llamada COM

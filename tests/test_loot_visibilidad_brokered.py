@@ -315,6 +315,8 @@ _CONSTRUCTORES = {
     # NGIO brokered: sonda health de sincronización + lanzamiento ngio con expected_plugins.
     ("local/tools/grass_cache_runner.py", "_lanzar_ngio_brokered", "health"),
     ("local/tools/grass_cache_runner.py", "_lanzar_ngio_brokered", "ngio"),
+    # PR-I grass cache: Fase A xEdit solo lectura bajo broker con expected_plugins.
+    ("local/mo2/brokered_xedit_grass.py", "run_script", "xedit_grass"),
 }
 _SIN_EVIDENCIA_DE_VISIBILIDAD = frozenset({"health"})
 
