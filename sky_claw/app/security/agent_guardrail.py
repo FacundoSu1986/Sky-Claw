@@ -172,6 +172,11 @@ class AgentGuardrail:
         Detection runs *before* sanitization so that attackers cannot bypass
         detection by embedding patterns inside sanitizable delimiters.
 
+        La detección corre *otra vez* sobre el texto saneado si el saneo lo
+        cambió: NFKC y el borrado de invisibles y delimitadores pueden
+        reconstruir un patrón que el texto crudo escondía (``pass<|word=...``),
+        y ese texto reconstruido es el que llega al modelo y al historial.
+
         Raises:
             SecurityViolationError: on injection or PII detection.
 
@@ -183,7 +188,28 @@ class AgentGuardrail:
         # 1 — truncate
         text = user_input[: cfg.max_input_length]
 
-        # 2 — injection detection (on raw text, before sanitization)
+        # 2-3 — detección sobre el texto crudo
+        self._detect_input_violations(text)
+
+        # 4 — saneo; si cambió el texto, se vuelve a detectar (el saneo puede
+        #     reconstruir lo que el texto crudo escondía).
+        if cfg.sanitize_input:
+            sanitized = sanitize_for_prompt(text, max_length=cfg.max_input_length)
+            if sanitized != text:
+                self._detect_input_violations(sanitized)
+            text = sanitized
+
+        return text
+
+    def _detect_input_violations(self, text: str) -> None:
+        """Detección de injection (TextInspector + regex del guardrail) y PII en *text*.
+
+        Raises:
+            SecurityViolationError: on injection or PII detection.
+        """
+        cfg = self._config
+
+        # 2 — detección de prompt injection
         if cfg.detect_injection:
             # 2a — TextInspector: OWASP LLM01 phrase patterns (CRITICAL/HIGH only)
             findings = self._inspector.inspect(text)
@@ -201,12 +227,6 @@ class AgentGuardrail:
         # 3 — PII detection
         if cfg.detect_pii:
             _check_pii(text)
-
-        # 4 — sanitize for safe embedding
-        if cfg.sanitize_input:
-            text = sanitize_for_prompt(text, max_length=cfg.max_input_length)
-
-        return text
 
     async def validate_messages_integrity(
         self,

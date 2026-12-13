@@ -79,7 +79,9 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   `AgentGuardrail` está cableado en el `LLMRouter` de producción
   (`construir_guardrail_del_agente`): sobre el mensaje del usuario en vivo corre la detección
   de prompt injection (`TextInspector` más patrones propios) y de PII (SSN, tarjetas, API keys,
-  contraseñas) antes de que llegue al modelo, y un mensaje bloqueado no se envía. El detector
+  contraseñas) antes de que llegue al modelo, y un mensaje bloqueado no se envía. La detección
+  corre sobre el texto crudo y otra vez sobre el saneado, porque el saneo (NFKC, invisibles,
+  delimitadores) puede reconstruir un patrón camuflado. El detector
   de rutas absolutas de la salida está **apagado** a propósito, porque las respuestas normales
   nombran rutas de MO2: la salida del modelo no tiene un filtro de contenido propio. El seam
   `complete_simple` del advisor de parches no pasa por el guardrail (su prompt no es texto del
