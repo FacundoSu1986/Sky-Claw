@@ -456,6 +456,48 @@ class TestPreferenciaYCallSiteAgente:
         assert "no configurado" not in masters.summary.lower()
         assert masters.status is PreflightStatus.RED
 
+    async def test_call_site_agente_usa_el_perfil_de_la_corrida(self, tmp_path: pathlib.Path) -> None:
+        """A3 (#1176 / §R7.5.15): con perfil de corrida ≠ ``Default``, el
+        resolver lee ``profiles/<perfil>/`` y NO cae a ``Default``.
+
+        Los dos perfiles están sembrados con plugins de distinta salud para
+        que la elección sea observable: si el resolver cayera a ``Default``
+        (sano), el preflight sería VERDE y los archivos resueltos no serían
+        los de ``Requiem``. La evidencia del sort tiene que quedar bajo el
+        perfil que el guard de grass exige, o el guard bloquea fail-closed.
+        """
+        from sky_claw.local.validators.preflight import PreflightStatus
+
+        mo2 = tmp_path / "MO2"
+        # Default sano: solo un master sin faltantes.
+        default = mo2 / "profiles" / "Default"
+        default.mkdir(parents=True)
+        (default / "plugins.txt").write_bytes(b"\xef\xbb\xbf*Skyrim.esm\r\n")
+        # Requiem (la corrida): plugin con master faltante → rojo.
+        requiem = mo2 / "profiles" / "Requiem"
+        requiem.mkdir(parents=True)
+        (requiem / "plugins.txt").write_bytes(b"\xef\xbb\xbf*MiMod.esp\r\n")
+        mod = mo2 / "mods" / "MiMod"
+        mod.mkdir(parents=True)
+        self._tes4(mod / "MiMod.esp", ["NoInstalado.esm"])
+
+        svc = LootSortingService(
+            lock_manager=MagicMock(),
+            snapshot_manager=MagicMock(),
+            loot_runner=MagicMock(),
+            mo2_root=mo2,
+            profile="Requiem",
+        )
+
+        archivos = svc._ensure_load_order_resolver().resolve().files
+        assert any(a.parent == requiem.resolve() for a in archivos), "el resolver no leyó profiles/Requiem"
+        assert not any(a.parent == default.resolve() for a in archivos), "el resolver cayó a profiles/Default"
+
+        reporte = await svc._ensure_preflight().run()
+        masters = next(c for c in reporte.checks if c.name == "masters")
+        assert "no configurado" not in masters.summary.lower()
+        assert masters.status is PreflightStatus.RED
+
 
 class TestFreshnessYOverwrite:
     """Hallazgos nuevos del review Codex #252: re-resolución por run y overwrite."""

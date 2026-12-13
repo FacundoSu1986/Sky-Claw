@@ -123,15 +123,31 @@ async def run_loot_sort(
 
     from sky_claw.local.tools.loot_service import LootSortingService
 
+    # Raíz de DATOS de la instancia (profiles/, overwrite/, mods/): ``root`` es
+    # el alias legacy de install_root y sólo coincide en modo portable, así que
+    # manda ``data_root`` —la misma raíz que el path_resolver aporta vía
+    # get_mo2_instance_data_root (ancla TestAnclaSemanticaDeRaicesMo2).
+    # isinstance defiende de un ``data_root`` mockeado (no-Path): en un
+    # MagicMock el atributo auto-creado sería truthy y robaría el hint.
+    raiz_datos = getattr(mo2, "data_root", None)
+    if not isinstance(raiz_datos, pathlib.Path):
+        raiz_datos = getattr(mo2, "root", None)
+
     service = LootSortingService(
         lock_manager=lock_manager,
         snapshot_manager=snapshot_manager,
         loot_runner=loot_runner,
-        # Sin path_resolver en este path: loot_exe + mo2.root alimentan el
-        # preflight perezoso — sin esto el guard era un no-op en el camino
-        # del agente (review Codex PR #240 P1).
+        # Sin path_resolver en este path: loot_exe + la raíz de DATOS de la
+        # instancia MO2 alimentan el preflight perezoso — sin esto el guard
+        # era un no-op en el camino del agente (review Codex PR #240 P1).
         loot_exe=loot_exe,
-        mo2_root=getattr(mo2, "root", None),
+        mo2_root=raiz_datos,
+        # A3 (#1176 / §R7.5.15): el perfil de LA CORRIDA —el mismo que viaja
+        # en LootExecutionParams.profile_name— para que el resolver de load
+        # order lea profiles/<perfil>/ en vez de caer a "Default"; la
+        # evidencia del sort tenía que quedar bajo el perfil que el guard de
+        # grass exige.
+        profile=profile,
         # T-26 (follow-up de #243): la caja negra de vuelo también en el
         # path del agente. None = comportamiento previo intacto.
         journal=journal,

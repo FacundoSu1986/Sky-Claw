@@ -274,6 +274,60 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
         assert payload["profile"] == PERFIL
 
 
+async def test_run_loot_sort_cablea_el_perfil_de_sesion_al_servicio(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    """El path del agente construye ``LootSortingService`` con el perfil de la
+    sesión (A3, #1176 / §R7.5.15).
+
+    Sin este cable, el resolver de load order del servicio caía a
+    ``"Default"`` aunque la corrida fuera en otro perfil: la evidencia del sort
+    quedaba bajo un perfil distinto del que el guard de grass exige y el guard
+    bloqueaba fail-closed. El oráculo observa la CONSTRUCCIÓN del servicio (no
+    el wiring textual): si el lambda dejara de pasar ``profile``, o lo pasara
+    con otro valor, se ve acá.
+    """
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.tools import loot_service
+
+    capturado: dict[str, Any] = {}
+    original = loot_service.LootSortingService
+
+    def _espia(*args: Any, **kwargs: Any) -> Any:
+        capturado.update(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(loot_service, "LootSortingService", _espia)
+
+    mo2 = _FakeMO2()
+    # Instalación y datos separados (MO2 2.4+, TestAnclaSemanticaDeRaicesMo2):
+    # el hint de raíz del call site tiene que ser la raíz de DATOS (donde
+    # viven profiles/ y overwrite/), no el alias install_root.
+    datos = tmp_path / "datos_instancia"
+    mo2.data_root = datos
+    registry = _registry(
+        registry=_FakeRegistry(),
+        mo2=mo2,
+        hitl=_FakeHITL(),
+        fomod_installer=_FakeFomodInstaller(),
+        loot_runner=_FakeLootRunner(),
+        xedit_runner=_FakeXEditRunner(),
+        snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+        mo2_profile=PERFIL,
+    )
+    await registry.execute("run_loot_sort", RECETAS["run_loot_sort"])
+
+    assert capturado, "run_loot_sort no construyó LootSortingService (el test no midió nada)"
+    assert capturado.get("profile") == PERFIL, (
+        f"el servicio se construyó con profile={capturado.get('profile')!r}; "
+        f"el path del agente debe pasar el perfil de la sesión ({PERFIL!r})"
+    )
+    assert capturado.get("mo2_root") == datos, (
+        f"el hint de raíz fue {capturado.get('mo2_root')!r}; debe ser la raíz de DATOS ({datos}), no install_root"
+    )
+
+
 # ---------------------------------------------------------------------------
 # 3. Call sites: ningún literal de perfil en el wiring
 # ---------------------------------------------------------------------------
