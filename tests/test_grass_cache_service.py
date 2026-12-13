@@ -156,13 +156,14 @@ def _servicio(
         "event_bus": event_bus,
         "llamadas_lock": llamadas_lock,
     }
+    mo2 = AsyncMock()
     service = GrassCacheService(
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
         journal=journal,
         event_bus=event_bus,
         profile_manager=profile_manager,
-        mo2=MagicMock(),
+        mo2=mo2,
         game_path=game,
         overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
         runner_factory=runner_factory,
@@ -197,7 +198,8 @@ async def test_analyze_reporta_worldspaces_y_bounds(tmp_path: pathlib.Path) -> N
         findings=[], summary={"total_gras": 10, "zero_bounds": 0}
     )
     service._analyzer = analyzer
-    service._xedit_runner_provider = lambda: MagicMock()
+    service._vfs_broker = AsyncMock()
+    service._xedit_runner_provider = lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe")
 
     resultado = await service.analyze_prerequisites(["Skyrim.esm"])
 
@@ -227,7 +229,8 @@ async def test_analyze_con_zero_bounds_no_esta_ready(tmp_path: pathlib.Path) -> 
         summary={"total_gras": 10, "zero_bounds": 1},
     )
     service._analyzer = analyzer
-    service._xedit_runner_provider = lambda: MagicMock()
+    service._vfs_broker = AsyncMock()
+    service._xedit_runner_provider = lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe")
 
     resultado = await service.analyze_prerequisites(["Broken.esp"])
 
@@ -241,7 +244,8 @@ async def test_analyze_fallo_de_xedit_cumple_contrato(tmp_path: pathlib.Path) ->
     analyzer = AsyncMock()
     analyzer.list_grass_worldspaces.side_effect = RuntimeError("El análisis de xEdit falló (exit code 1).")
     service._analyzer = analyzer
-    service._xedit_runner_provider = lambda: MagicMock()
+    service._vfs_broker = AsyncMock()
+    service._xedit_runner_provider = lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe")
 
     resultado = await service.analyze_prerequisites(["Skyrim.esm"])
 
@@ -250,6 +254,7 @@ async def test_analyze_fallo_de_xedit_cumple_contrato(tmp_path: pathlib.Path) ->
 
 async def test_analyze_sin_runner_configurado_cumple_contrato(tmp_path: pathlib.Path) -> None:
     service, _ = _servicio(tmp_path)  # sin _xedit_runner_provider
+    service._vfs_broker = AsyncMock()
 
     resultado = await service.analyze_prerequisites(["Skyrim.esm"])
 

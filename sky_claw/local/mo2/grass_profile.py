@@ -473,12 +473,15 @@ class GrassProfileManager:
     # teardown
     # ------------------------------------------------------------------
 
-    async def teardown(self) -> list[pathlib.Path]:
-        """Borra el perfil clon y el mod de config (idempotente).
+    async def teardown(self, *, incluir_config_mod: bool = True) -> list[pathlib.Path]:
+        """Borra el perfil clon y (opcionalmente) el mod de config (idempotente).
 
         Es el rollback de la Fase B: como el ritual jamás tocó el perfil real,
         deshacer todo es simplemente eliminar el clon y el mod. No falla si
         alguno (o ambos) no existen.
+
+        ``incluir_config_mod=False`` se usa en Fase A (PR-I), que solo crea el
+        perfil clonado y jamás debe borrar un mod de configuración preexistente.
 
         ``_rmtree_force`` LANZA si un borrado no completa (p.ej. un SkyrimSE
         huérfano mantiene un handle abierto en Windows), así que cada objetivo
@@ -497,10 +500,9 @@ class GrassProfileManager:
         Returns:
             Lista de rutas que NO se pudieron eliminar (vacía en éxito total).
         """
-        objetivos = [
-            self._data_root / "profiles" / self._clone_profile,
-            self.config_mod_path,
-        ]
+        objetivos = [self._data_root / "profiles" / self._clone_profile]
+        if incluir_config_mod:
+            objetivos.append(self.config_mod_path)
         fallidos: list[pathlib.Path] = []
         for objetivo in objetivos:
             try:
