@@ -61,8 +61,9 @@ _HELPERS_DEL_CAMINO_MUERTO = frozenset(
     }
 )
 
-#: Dependencias que sólo existían para ese camino.
-_DEPENDENCIAS_DEL_CAMINO_MUERTO = frozenset({"lock_manager", "snapshot_manager", "journal", "wrye_bash_runner"})
+#: Dependencias mutantes que sólo existían para ese camino. ``journal`` permanece como
+#: lector del guard Stage 5→6, no como dependencia de TX.
+_DEPENDENCIAS_DEL_CAMINO_MUERTO = frozenset({"lock_manager", "snapshot_manager", "wrye_bash_runner"})
 
 
 @functools.lru_cache(maxsize=1)
@@ -96,6 +97,7 @@ _METODOS_DEL_SERVICIO_ASISTIDO = frozenset(
         "_artefacto_asistido",
         "_plugins_txt_path",
         "ejecutar_fase_asistida",
+        "_stage_guard",
         "preparar_etapa_asistida",
         "verificar_etapa_asistida",
     }
@@ -140,10 +142,9 @@ def test_la_superficie_publica_del_servicio_esta_congelada() -> None:
 
 
 def test_la_firma_no_pide_las_dependencias_del_camino_muerto() -> None:
-    """Un constructor que acepta `lock_manager`/`journal` invita a reconstruir el camino.
+    """El journal queda como lector opcional del guard, nunca como dependencia de TX.
 
-    La firma es el contrato de DI del servicio: si el retiro deja los parámetros vivos, el
-    siguiente que cablee el servicio va a creer que hay locks que tomar y TX que cerrar.
+    La firma sigue excluyendo locks, snapshots y runner del camino headless retirado.
     """
     parametros = set(inspect.signature(WryeBashPipelineService.__init__).parameters) - {"self"}
     dep_muertas = parametros & _DEPENDENCIAS_DEL_CAMINO_MUERTO
@@ -151,11 +152,18 @@ def test_la_firma_no_pide_las_dependencias_del_camino_muerto() -> None:
     assert dep_muertas == set(), f"la firma todavía pide dependencias del camino headless: {sorted(dep_muertas)}"
     # ``testigo_store`` entró en el PR D (ADR 0016 §6/§7): persiste el testigo previo de
     # la fase 1 (ausencia o SHA-256) en el estado por usuario; no toma locks ni abre TX.
-    assert parametros == {"path_resolver", "plugin_limit_guard", "preflight", "default_domain", "testigo_store"}
+    assert parametros == {
+        "path_resolver",
+        "plugin_limit_guard",
+        "preflight",
+        "default_domain",
+        "testigo_store",
+        "journal",
+    }
 
 
 def test_ningun_modulo_de_produccion_construye_el_servicio_con_dependencias_muertas() -> None:
-    """Enumera TODO `sky_claw/`: el servicio se construye sin lock/snapshot/journal/runner."""
+    """Enumera TODO `sky_claw/`: el servicio no se construye con locks/snapshots/runner headless."""
     ofensores: list[str] = []
     for py, arbol in _arboles_del_paquete().items():
         for nodo in ast.walk(arbol):
