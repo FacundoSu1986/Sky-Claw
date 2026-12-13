@@ -76,6 +76,11 @@ class _BrokerConCli:
 async def _correr(
     tmp_path: pathlib.Path, rutas: dict[str, pathlib.Path], broker: Any
 ) -> tuple[dict[str, Any], AsyncMock, SynthesisPipelineService]:
+    from tests._recibo_etapa6 import sembrar_recibo
+
+    parche = rutas["data_fisico"] / "Bashed Patch, 0.esp"
+    sembrar_recibo(perfil=rutas["plugins"].parent, game=rutas["game"], parche=parche)
+    (rutas["data_virtual"] / parche.name).write_bytes(parche.read_bytes())
     lock_mgr = DistributedLockManager(tmp_path / "locks.db", default_ttl=5.0, max_retries=1)
     await lock_mgr.initialize()
     snaps = tmp_path / "snapshots"

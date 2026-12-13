@@ -341,7 +341,7 @@ def test_h1_f_false_red_adversarial(tmp_path: pathlib.Path) -> None:
 # --- P1-C: Ancla Estructural de Familias y Censo Exhaustivo por AST ---
 
 KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
-    # Family A: Priority Readers (deben importar o definir read_enabled_mods)
+    # Family A: Priority Readers (lector canónico o parser canónico de captura)
     "FAMILY_A_PRIORITY_READERS": {
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/assets/asset_scanner.py",
@@ -354,6 +354,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # `output_targets.bashed_patch_en_overlay` recorre esas capas de MAYOR a MENOR prioridad para resolver
         # qué copia del `Bashed Patch, 0.esp` carga el juego. Interpreta la prioridad ⇒ Family A; es solo lectura.
         "sky_claw/local/tools/wrye_bash_service.py",
+        # P0-B: `evaluar_etapa6` parsea la captura con `parsear_modlist_bytes` y delega en
+        # `bashed_patch_en_overlay` para verificar el parche ganador. Solo lectura, sensible a prioridad.
+        "sky_claw/local/tools/stage_readiness.py",
         # BodySlide 2d-2c-2b: `published_shadowed` lee el perfil con `read_enabled_mods` y `indexar_ganadores`
         # resuelve qué mod de MAYOR prioridad tapa cada malla publicada. Interpreta la prioridad ⇒ Family A;
         # es solo lectura e informativo (no bloquea la publicación).
@@ -493,7 +496,7 @@ def test_h1_g_structural_family_and_census_anchor() -> None:
     """TEST H1-G (rediseñado P1-C): ancla estructural de familias y censo exhaustivo por AST.
 
     Garantiza que:
-    1. Todo consumidor de prioridad (Family A) importa o define la primitive canónica `read_enabled_mods`.
+    1. Todo consumidor de prioridad (Family A) usa `read_enabled_mods` o el parser canónico de bytes.
     2. Todo archivo en sky_claw/ que referencie `modlist.txt` está clasificado en una de las 4 familias.
     3. Si aparece un nuevo módulo productivo que interactúe con modlist.txt, el test falla exigiendo
        clasificación deliberada.
@@ -517,7 +520,9 @@ def test_h1_g_structural_family_and_census_anchor() -> None:
             if isinstance(node, ast.FunctionDef) and node.name == "read_enabled_mods":
                 has_primitive = True
                 break
-            if isinstance(node, ast.ImportFrom) and any(alias.name == "read_enabled_mods" for alias in node.names):
+            if isinstance(node, ast.ImportFrom) and any(
+                alias.name in {"read_enabled_mods", "parsear_modlist_bytes"} for alias in node.names
+            ):
                 has_primitive = True
                 break
             if isinstance(node, ast.Name) and node.id == "read_enabled_mods":

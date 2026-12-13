@@ -2243,8 +2243,9 @@ class TestAnclaSemanticaDeRaicesMo2:
     - loot_service (2): preflight (sources/overwrite, + señal antes de
       detect) y ``LoadOrderFileResolver`` (profiles/<perfil>/).
     - pandora_service: overwrite + perfil.
-    - synthesis_service (3): output target, preflight y la sombra del ``overwrite`` sobre la salida
-      administrada (PR-2b, ADR 0019 §2.3: el ``overwrite`` cuelga de los DATOS de la instancia).
+    - synthesis_service (4): output target, preflight, sombra del ``overwrite`` sobre la salida
+      administrada (ADR 0019 §2.3: ``overwrite`` cuelga de los DATOS de la instancia) y guard
+      Stage 6→7 (``_readiness_etapa6``, perfil y overlay reales de la instancia).
     - wrye_bash_service (5): preflight (overwrite + profile sources), la etapa 6
       asistida (``profiles/<perfil>/plugins.txt``, ADR 0016: verificar que el
       Bashed Patch esté ACTIVO en el perfil), ``_artefacto_asistido`` —que resuelve
@@ -2308,7 +2309,8 @@ class TestAnclaSemanticaDeRaicesMo2:
         "sky_claw/local/tools/dyndolod_service.py": 1,
         "sky_claw/local/tools/loot_service.py": 3,
         "sky_claw/local/tools/pandora_service.py": 1,
-        "sky_claw/local/tools/synthesis_service.py": 3,
+        # P0-B: el cuarto uso resuelve el perfil y overlay reales en el guard Stage 6→7.
+        "sky_claw/local/tools/synthesis_service.py": 4,
         "sky_claw/local/tools/wrye_bash_service.py": 5,
     }
 
@@ -2340,10 +2342,11 @@ class TestAnclaSemanticaDeRaicesMo2:
         "sky_claw/local/tools/dyndolod_service.py": 1,
         "sky_claw/local/tools/loot_service.py": 2,
         "sky_claw/local/tools/pandora_service.py": 1,
-        # #841: los tres usos alimentan sensores read-only (sensor VFS, gate de
-        # visibilidad y cota de fan-in). No son destinos de escritura; si el
-        # MODS_DIR es irresoluble el veredicto es RED, nunca verde.
-        "sky_claw/local/tools/synthesis_service.py": 3,
+        # #841: tres usos alimentan sensores read-only (VFS, visibilidad y fan-in).
+        # P0-B: el cuarto alimenta el guard Stage 6→7 (`_readiness_etapa6`); el overlay
+        # falla cerrado ante cobertura incompleta, salvo un ganador concluyente en overwrite.
+        # Ninguno es destino de escritura.
+        "sky_claw/local/tools/synthesis_service.py": 4,
         # ADR 0016 (etapa 6 asistida): ``_ensure_preflight`` (sensor VFS del preflight) y
         # ``_artefacto_asistido`` (capas del overlay). Ambos son read-only.
         "sky_claw/local/tools/wrye_bash_service.py": 2,

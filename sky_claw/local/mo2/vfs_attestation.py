@@ -437,8 +437,17 @@ def read_enabled_mods(modlist_path: pathlib.Path) -> tuple[str, ...]:
             perfil" jamás colapsa en "perfil vacío".
     """
     try:
-        lines = modlist_path.read_text(encoding="utf-8-sig", errors="strict").splitlines()
-    except (OSError, UnicodeError) as exc:
+        datos = modlist_path.read_bytes()
+    except OSError as exc:
+        raise VfsAttestationError(f"no se pudo leer el modlist del perfil: {exc}") from exc
+    return parsear_modlist_bytes(datos)
+
+
+def parsear_modlist_bytes(datos: bytes) -> tuple[str, ...]:
+    """Interpreta una captura de modlist con las reglas canónicas de prioridad MO2."""
+    try:
+        lines = datos.decode("utf-8-sig", errors="strict").splitlines()
+    except UnicodeError as exc:
         raise VfsAttestationError(f"no se pudo leer el modlist del perfil: {exc}") from exc
     enabled: list[str] = []
     for raw in lines:
