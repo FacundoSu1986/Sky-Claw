@@ -39,10 +39,15 @@ async def test_el_guard_loot_grass_lee_la_ultima_operacion_aunque_comparta_segun
                 await journal.complete_operation(entrada)
                 return entrada
 
-            manifiesto = {"tool": "LOOT"}
+            # Manifiesto e informe comparten ``ritual_id``: la evidencia sólo vale si el
+            # último manifiesto es de la misma TX que el informe (``evaluar_evidencia_loot``).
+            manifiesto = {"tool": "LOOT", "ritual_id": f"loot-sort-{anterior}"}
             if ultimo_sort_exitoso:
                 primero = await registrar(anterior, manifiesto)
-            informe = await registrar(anterior, {"kind": "flight_report", "transaction_status": "committed"})
+            informe = await registrar(
+                anterior,
+                {"kind": "flight_report", "transaction_status": "committed", "ritual_id": f"loot-sort-{anterior}"},
+            )
             await journal.commit_transaction(anterior)
             esperado = informe
             if not ultimo_sort_exitoso:

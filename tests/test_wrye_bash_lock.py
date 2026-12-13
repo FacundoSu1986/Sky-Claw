@@ -42,6 +42,7 @@ from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
 from sky_claw.local.tools.wrye_bash_asistida import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.xedit.patch_orchestrator import DelegateToBashedPatch
+from tests._loot_evidencia import simular_loot_vigente
 
 if TYPE_CHECKING:
     import pathlib
@@ -83,9 +84,7 @@ def sin_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _journal_loot_committed() -> AsyncMock:
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        metadata={"kind": "flight_report", "transaction_status": "committed"}
-    )
+    simular_loot_vigente(journal)
     return journal
 
 
