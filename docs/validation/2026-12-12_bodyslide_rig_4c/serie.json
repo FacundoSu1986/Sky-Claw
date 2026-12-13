@@ -1,0 +1,804 @@
+{
+  "fecha": "2026-12-12T22:04:00-0300",
+  "origin_main": "a1b904ca22b3e26ce3b92e20e52146277535f1af",
+  "preregistro_sha256": "7e2d64ef525cf81d99b34b1074379d54c104c60d5981a855ec41feb27ca793fb",
+  "serie_script_sha256": "7ffbfedb3a5df5fc056eaf2e6e943ae7b537f01b13a99bc003f58bb96046f6b2",
+  "harness_global_sha256": "959d7e84fa16995d1cf37722fc976e8a92b3ae331f7d5cfac21f4d72e29e700a",
+  "exe_sha256": "602d1919d9dbbfb46d74232b2625c21e2be2768c871ae65e55df9f88857e76ff",
+  "exe_bytes": 56651691,
+  "evaluacion": {
+    "4C-X-1": {
+      "pass": true,
+      "checks": {
+        "estado_CONFLICT_IN_GROUP": true,
+        "nombra_clave_y_candidatos": true,
+        "espia_llamadas_cero": true,
+        "cero_spawns": true,
+        "capas_sin_cambios": true,
+        "xml_intactos": true,
+        "journals_cero": true,
+        "pr2_intacto": true
+      }
+    },
+    "4C-1": {
+      "pass": true,
+      "checks": {
+        "estado_PUBLISHED": true,
+        "espia_llamadas_1": true,
+        "plan_ganador_CBBE_NeverNude": true,
+        "manifiesto_ganadores": true,
+        "build_selection_compuesto_sha": true,
+        "log_bs_applied_exacto": true,
+        "selecciones_aplicadas_de_exacto": true,
+        "runner_success": true,
+        "salida_14_nif_exactas": true,
+        "ownership_json_presente": true,
+        "femalebody_0_formas_exactas": true,
+        "femalebody_1_formas_exactas": true,
+        "xml_restaurados_por_runner": true,
+        "fuera_output_sin_contaminacion": true,
+        "journals_cero": true,
+        "pr2_intacto": true
+      }
+    },
+    "4C-I-1": {
+      "pass": true,
+      "checks": {
+        "estado_PRECONDITION_FAILED": true,
+        "ganador_invalido_en_mensaje": true,
+        "espia_llamadas_cero": true,
+        "cero_spawns": true,
+        "capas_sin_cambios": true,
+        "xml_intactos": true,
+        "journals_cero": true,
+        "pr2_intacto": true
+      }
+    },
+    "CIERRE_9": {
+      "pass": true,
+      "checks": {
+        "modorganizer_ini_n1": true,
+        "perfil_4c_conservado": true,
+        "pr2_intacto": true,
+        "bridge_revertido_exe_127e505d": true,
+        "exe_a1b904ca_conservado": true,
+        "mo2_metadatos_4_6_intacto": true,
+        "xml_y_capas_finales_limpios": true
+      }
+    },
+    "SERIE_PASS": true
+  },
+  "4C-X-1": {
+    "run_id": "4C-X-1",
+    "prerrequisitos_ok": true,
+    "resultado": {
+      "grupo": "CBBE",
+      "preset_pedido": "CBBE Curvy",
+      "preset_elegido": "CBBE Curvy",
+      "ganadores_configurados": {},
+      "estado": "CONFLICT_IN_GROUP",
+      "success": false,
+      "message": "BodySlide no se lanzó: outfits del grupo 'CBBE' escriben la misma malla: 'meshes\\actors\\character\\character assets\\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics",
+      "duracion_s": 1.594,
+      "payload": {
+        "success": false,
+        "message": "BodySlide no se lanzó: outfits del grupo 'CBBE' escriben la misma malla: 'meshes\\actors\\character\\character assets\\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics",
+        "error": "BodySlide no se lanzó: outfits del grupo 'CBBE' escriben la misma malla: 'meshes\\actors\\character\\character assets\\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics"
+      },
+      "espia_llamadas": 0
+    },
+    "procesos_durante": [],
+    "xml_despues": {
+      "Config.xml": {
+        "bytes": 6029,
+        "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+        "coincide_base": true
+      },
+      "BodySlide.xml": {
+        "bytes": 726,
+        "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+        "coincide_base": true
+      },
+      "BuildSelection.xml": {
+        "bytes": 179,
+        "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+        "coincide_base": true
+      }
+    },
+    "cambios": {
+      "mod_body_slide": false,
+      "mod_cbbe": false,
+      "mod_output": false,
+      "scratch": false,
+      "overwrite": false,
+      "data": false
+    },
+    "pr2_intacto": true,
+    "journals_cero": true,
+    "restauracion": {
+      "reconciler_config": 0,
+      "reconciler_pub": 0,
+      "xml_base": {
+        "Config.xml": {
+          "bytes": 6029,
+          "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+          "coincide_base": true
+        },
+        "BodySlide.xml": {
+          "bytes": 726,
+          "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+          "coincide_base": true
+        },
+        "BuildSelection.xml": {
+          "bytes": 179,
+          "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+          "coincide_base": true
+        }
+      },
+      "journals": {
+        "custom_dir": "G:\\Tests_Agentes\\claude\\bodyslide-rig-4c\\state\\j",
+        "custom_pendientes": [],
+        "default_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+        "default_pendientes": [],
+        "cero_pendientes": true
+      },
+      "metadatos_runtime_4c": {
+        "perfil_archivos": {
+          "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+          "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "modlist.txt": "d61730ca6bff468a24f19f1694fe57e8f6ea0162f4a2b3950c5733d84ac82d44",
+          "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+          "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+          "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+        },
+        "modorganizer_ini_sha256": "65705025714b495cb40d2cfa17508f0a7c6361c687fb16946685f9bf1402f0ac"
+      },
+      "pr2": {
+        "intacto": true,
+        "faltan": [],
+        "sobran": [],
+        "distintos": []
+      },
+      "procesos_vivos": [],
+      "capas_vacias": {
+        "Sky-Claw BodySlide Output": true,
+        "Sky-Claw BodySlide Scratch": true,
+        "overwrite": true
+      }
+    }
+  },
+  "4C-1": {
+    "run_id": "4C-1",
+    "prerrequisitos_ok": true,
+    "resultado": {
+      "grupo": "CBBE",
+      "preset_pedido": "CBBE Curvy",
+      "preset_elegido": "CBBE Curvy",
+      "ganadores_configurados": {
+        "CBBE": {
+          "meshes\\actors\\character\\character assets\\femalebody": "CBBE NeverNude"
+        }
+      },
+      "estado": "PUBLISHED",
+      "success": true,
+      "message": "",
+      "duracion_s": 8.86,
+      "payload": {
+        "success": true,
+        "message": "",
+        "return_code": 0,
+        "stdout": "",
+        "stderr": "",
+        "duration_seconds": 6.359999999998763,
+        "published_shadowed": []
+      },
+      "espia_llamadas": 1
+    },
+    "manifiesto": {
+      "args_tipos": [
+        "str",
+        "str"
+      ],
+      "kwargs_claves": [
+        "build_morphs",
+        "manifest",
+        "preset",
+        "preset_verified",
+        "project_path",
+        "seleccion",
+        "staging"
+      ],
+      "grupo": "CBBE",
+      "target": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\3b7ed2f102da18d293d583d2f8e18320\\out",
+      "preset": "CBBE Curvy",
+      "preset_verified_kwarg": true,
+      "build_morphs": false,
+      "xml_antes": {
+        "Config.xml": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+        "BuildSelection.xml": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0"
+      },
+      "build_selection_compuesto_esperado_sha256": "d9d041982af1126739ad1b4fd0b30c2bceef7ecd55bc258f60d9a70dc06c1595",
+      "seleccion": {
+        "ganadores": {
+          "meshes\\actors\\character\\character assets\\femalebody": "CBBE NeverNude"
+        },
+        "output_choices": [
+          [
+            "meshes\\actors\\character\\character assets\\femalebody",
+            "CBBE NeverNude"
+          ]
+        ],
+        "nif": [
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif",
+          "meshes/actors/character/character assets/femalefeet_0.nif",
+          "meshes/actors/character/character assets/femalefeet_1.nif",
+          "meshes/actors/character/character assets/femalehands_0.nif",
+          "meshes/actors/character/character assets/femalehands_1.nif",
+          "meshes/actors/character/character assets/femalehandsargonian_0.nif",
+          "meshes/actors/character/character assets/femalehandsargonian_1.nif",
+          "meshes/actors/character/character assets/1stpersonfemalebody_0.nif",
+          "meshes/actors/character/character assets/1stpersonfemalebody_1.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehands_0.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehands_1.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehandsargonian_0.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehandsargonian_1.nif"
+        ]
+      },
+      "manifiesto_entrada": {
+        "nif_rutas": [
+          "meshes/actors/character/character assets/1stpersonfemalebody_0.nif",
+          "meshes/actors/character/character assets/1stpersonfemalebody_1.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehands_0.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehands_1.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehandsargonian_0.nif",
+          "meshes/actors/character/character assets/1stpersonfemalehandsargonian_1.nif",
+          "meshes/actors/character/character assets/femalebody_0.nif",
+          "meshes/actors/character/character assets/femalebody_1.nif",
+          "meshes/actors/character/character assets/femalefeet_0.nif",
+          "meshes/actors/character/character assets/femalefeet_1.nif",
+          "meshes/actors/character/character assets/femalehands_0.nif",
+          "meshes/actors/character/character assets/femalehands_1.nif",
+          "meshes/actors/character/character assets/femalehandsargonian_0.nif",
+          "meshes/actors/character/character assets/femalehandsargonian_1.nif"
+        ],
+        "nif_requeridos": 14,
+        "procedencia": "catalogo:v1:68ec19c5bed9c6b05402fcce63ed98f056ff38f0174073e9442169465ce27cca",
+        "verificado": true,
+        "ganadores": [
+          [
+            "meshes\\actors\\character\\character assets\\femalebody",
+            "CBBE NeverNude"
+          ]
+        ],
+        "build_selection_sha256": null
+      },
+      "xml_despues_runner": {
+        "Config.xml": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+        "BuildSelection.xml": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+        "config_vuelve_byte_a_byte": true,
+        "build_selection_vuelve_byte_a_byte": true
+      },
+      "runner_resultado": {
+        "success": true,
+        "return_code": 0,
+        "estado": "SUCCESS",
+        "artifacts_built": 14,
+        "message": "",
+        "duration_seconds": 6.359999999998763
+      }
+    },
+    "mallas": {
+      "total_nif": 14,
+      "ownership_json_existe": true,
+      "rutas": [
+        "meshes/actors/character/character assets/1stpersonfemalebody_0.nif",
+        "meshes/actors/character/character assets/1stpersonfemalebody_1.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehands_0.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehands_1.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehandsargonian_0.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehandsargonian_1.nif",
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+        "meshes/actors/character/character assets/femalefeet_0.nif",
+        "meshes/actors/character/character assets/femalefeet_1.nif",
+        "meshes/actors/character/character assets/femalehands_0.nif",
+        "meshes/actors/character/character assets/femalehands_1.nif",
+        "meshes/actors/character/character assets/femalehandsargonian_0.nif",
+        "meshes/actors/character/character assets/femalehandsargonian_1.nif"
+      ],
+      "detalle": {
+        "meshes/actors/character/character assets/1stpersonfemalebody_0.nif": {
+          "bytes": 179864,
+          "sha256": "18c555dce6bd1adb374b55f1de1497e3f25426e384d2499cd64c1349be37daf1"
+        },
+        "meshes/actors/character/character assets/1stpersonfemalebody_1.nif": {
+          "bytes": 179864,
+          "sha256": "ce36a6b47578f653a824d5db65851943b85c83efcf4de8a88e70482bbdebc20f"
+        },
+        "meshes/actors/character/character assets/1stpersonfemalehands_0.nif": {
+          "bytes": 582596,
+          "sha256": "33b428b440ae27373d61536ffbe2608492f16cba920c2abd530fcd9c0c420e28"
+        },
+        "meshes/actors/character/character assets/1stpersonfemalehands_1.nif": {
+          "bytes": 582596,
+          "sha256": "10beb23cd291dcc7cfd905d7ce5b8c8b416dd911d38f2e1d30dd29617bebbf00"
+        },
+        "meshes/actors/character/character assets/1stpersonfemalehandsargonian_0.nif": {
+          "bytes": 582638,
+          "sha256": "0edac0f2b78f8c4f671921f02c58f631ac21760b97ac852f6838db3a814b4393"
+        },
+        "meshes/actors/character/character assets/1stpersonfemalehandsargonian_1.nif": {
+          "bytes": 582638,
+          "sha256": "9c792d05841af37055a0d2c008b94771aead42b30fe577711ace70d21c091d59"
+        },
+        "meshes/actors/character/character assets/femalebody_0.nif": {
+          "bytes": 1393935,
+          "sha256": "2a1d166f309fcfd766547777d116640904e6fe250d7df483eef824b36c9cb21d",
+          "version_bs": 100,
+          "formas": [
+            {
+              "tipo": "BSTriShape",
+              "nombre": "CBBE"
+            },
+            {
+              "tipo": "BSTriShape",
+              "nombre": "Bra"
+            },
+            {
+              "tipo": "BSTriShape",
+              "nombre": "Panty"
+            }
+          ],
+          "nombres_de_formas": [
+            "CBBE",
+            "Bra",
+            "Panty"
+          ],
+          "formas_no_soportadas": []
+        },
+        "meshes/actors/character/character assets/femalebody_1.nif": {
+          "bytes": 1393935,
+          "sha256": "512965a6a24980aabdd271d7e72810df2e156afac67a8ae4f7a944aa8d6cdea6",
+          "version_bs": 100,
+          "formas": [
+            {
+              "tipo": "BSTriShape",
+              "nombre": "CBBE"
+            },
+            {
+              "tipo": "BSTriShape",
+              "nombre": "Bra"
+            },
+            {
+              "tipo": "BSTriShape",
+              "nombre": "Panty"
+            }
+          ],
+          "nombres_de_formas": [
+            "CBBE",
+            "Bra",
+            "Panty"
+          ],
+          "formas_no_soportadas": []
+        },
+        "meshes/actors/character/character assets/femalefeet_0.nif": {
+          "bytes": 786403,
+          "sha256": "239f3499e605a55681af4b6bae5527cf53501fb7394555ab9a3f7b0b5c557c15"
+        },
+        "meshes/actors/character/character assets/femalefeet_1.nif": {
+          "bytes": 786403,
+          "sha256": "e490c48d38d6ae45ae9b7356285779877cfb2fd0aaa81510948884a8748ccacc"
+        },
+        "meshes/actors/character/character assets/femalehands_0.nif": {
+          "bytes": 582596,
+          "sha256": "9a9772b5d82eaca26efb1c9dc8dca23e3bead946e1ced452d9a15fa9beca3baa"
+        },
+        "meshes/actors/character/character assets/femalehands_1.nif": {
+          "bytes": 582596,
+          "sha256": "28f1ab6a8bde53b73357041419add071fab1d11e13bf99c356eff3b65b68d685"
+        },
+        "meshes/actors/character/character assets/femalehandsargonian_0.nif": {
+          "bytes": 582638,
+          "sha256": "edb191835860472b44aa7c9af72ff6b5ee6f018febe1e9d9d4f090a3502763c5"
+        },
+        "meshes/actors/character/character assets/femalehandsargonian_1.nif": {
+          "bytes": 582638,
+          "sha256": "5c23f31949be4d9e91a813fb0ebc42eafc934ef06ef150465077563d72aa21d6"
+        }
+      }
+    },
+    "log_bs_encontrado": "overwrite__Log_BS.txt",
+    "lineas_applied_saved_buildselection": [
+      "[21:54:29][3]\tBodySlideAppBuild.cpp(1477): Command-line build applied saved BuildSelection for output 'meshes\\actors\\character\\character assets\\femalebody': selected 'CBBE NeverNude', skipped 6 conflicting choice(s)."
+    ],
+    "selecciones_aplicadas_de": [
+      [
+        "meshes\\actors\\character\\character assets\\femalebody",
+        "CBBE NeverNude"
+      ]
+    ],
+    "xml_despues_antes_de_restaurar": {
+      "Config.xml": {
+        "bytes": 6029,
+        "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+        "coincide_base": true
+      },
+      "BodySlide.xml": {
+        "bytes": 726,
+        "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+        "coincide_base": true
+      },
+      "BuildSelection.xml": {
+        "bytes": 179,
+        "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+        "coincide_base": true
+      }
+    },
+    "cambios": {
+      "mod_body_slide": false,
+      "mod_cbbe": false,
+      "mod_output": true,
+      "scratch": false,
+      "overwrite": true,
+      "data": false
+    },
+    "cambios_detalle_output": {
+      "agregados": [
+        ".skyclaw/bodyslide_ownership.json",
+        "meshes/actors/character/character assets/1stpersonfemalebody_0.nif",
+        "meshes/actors/character/character assets/1stpersonfemalebody_1.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehands_0.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehands_1.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehandsargonian_0.nif",
+        "meshes/actors/character/character assets/1stpersonfemalehandsargonian_1.nif",
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+        "meshes/actors/character/character assets/femalefeet_0.nif",
+        "meshes/actors/character/character assets/femalefeet_1.nif",
+        "meshes/actors/character/character assets/femalehands_0.nif",
+        "meshes/actors/character/character assets/femalehands_1.nif",
+        "meshes/actors/character/character assets/femalehandsargonian_0.nif",
+        "meshes/actors/character/character assets/femalehandsargonian_1.nif"
+      ],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": true
+    },
+    "cambios_detalle_overwrite": {
+      "agregados": [
+        "CalienteTools/BodySlide/Log_BS.txt"
+      ],
+      "quitados": [],
+      "modificados": [],
+      "hay_cambios": true
+    },
+    "procesos_durante": [
+      {
+        "name": "ModOrganizer.exe",
+        "pid": 9804,
+        "cmdline": [
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\ModOrganizer.exe"
+        ]
+      },
+      {
+        "name": "SkyClawApp.exe",
+        "pid": 16848,
+        "cmdline": [
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_a1b904ca\\SkyClawApp.exe",
+          "--vfs-worker",
+          "--manifest",
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\jobs\\134e4d3a-8f5a-4bc5-a590-f6748aac3747.json",
+          "--descriptor",
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\mo2-5341f84e17a50750.json",
+          "--job-object",
+          "Local\\SkyClawVfs-f3829560c5cc2ca10ad46888068af560",
+          "--job-id",
+          "134e4d3a-8f5a-4bc5-a590-f6748aac3747"
+        ]
+      },
+      {
+        "name": "SkyClawApp.exe",
+        "pid": 4144,
+        "cmdline": [
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_a1b904ca\\SkyClawApp.exe",
+          "--vfs-worker",
+          "--manifest",
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\jobs\\134e4d3a-8f5a-4bc5-a590-f6748aac3747.json",
+          "--descriptor",
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\vfs_bridge\\mo2-5341f84e17a50750\\mo2-5341f84e17a50750.json",
+          "--job-object",
+          "Local\\SkyClawVfs-f3829560c5cc2ca10ad46888068af560",
+          "--job-id",
+          "134e4d3a-8f5a-4bc5-a590-f6748aac3747"
+        ]
+      },
+      {
+        "name": "SkyClawApp.exe",
+        "pid": 21344,
+        "cmdline": [
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_a1b904ca\\SkyClawApp.exe",
+          "--vfs-probe-child",
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\skyrim\\Data\\CalienteTools\\BodySlide\\BodySlide.exe",
+          "356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a"
+        ]
+      },
+      {
+        "name": "BodySlide.exe",
+        "pid": 12784,
+        "cmdline": [
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\mods\\BodySlide and Outfit Studio\\CalienteTools\\BodySlide\\BodySlide.exe",
+          "-gbuild",
+          "CBBE",
+          "-t",
+          "G:\\SkyClaw_Rigs\\BodySlide_Rig\\mo2\\.skyclaw\\bodyslide\\3b7ed2f102da18d293d583d2f8e18320\\out",
+          "-p",
+          "CBBE Curvy",
+          "-q"
+        ]
+      }
+    ],
+    "pr2_intacto": true,
+    "journals_cero": true,
+    "restauracion": {
+      "reconciler_config": 0,
+      "reconciler_pub": 0,
+      "xml_base": {
+        "Config.xml": {
+          "bytes": 6029,
+          "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+          "coincide_base": true
+        },
+        "BodySlide.xml": {
+          "bytes": 726,
+          "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+          "coincide_base": true
+        },
+        "BuildSelection.xml": {
+          "bytes": 179,
+          "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+          "coincide_base": true
+        }
+      },
+      "journals": {
+        "custom_dir": "G:\\Tests_Agentes\\claude\\bodyslide-rig-4c\\state\\j",
+        "custom_pendientes": [],
+        "default_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+        "default_pendientes": [],
+        "cero_pendientes": true
+      },
+      "metadatos_runtime_4c": {
+        "perfil_archivos": {
+          "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+          "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "modlist.txt": "d61730ca6bff468a24f19f1694fe57e8f6ea0162f4a2b3950c5733d84ac82d44",
+          "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+          "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+          "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+        },
+        "modorganizer_ini_sha256": "65705025714b495cb40d2cfa17508f0a7c6361c687fb16946685f9bf1402f0ac"
+      },
+      "pr2": {
+        "intacto": true,
+        "faltan": [],
+        "sobran": [],
+        "distintos": []
+      },
+      "procesos_vivos": [],
+      "capas_vacias": {
+        "Sky-Claw BodySlide Output": true,
+        "Sky-Claw BodySlide Scratch": true,
+        "overwrite": true
+      }
+    }
+  },
+  "4C-I-1": {
+    "run_id": "4C-I-1",
+    "prerrequisitos_ok": true,
+    "resultado": {
+      "grupo": "CBBE",
+      "preset_pedido": "CBBE Curvy",
+      "preset_elegido": "CBBE Curvy",
+      "ganadores_configurados": {
+        "CBBE": {
+          "meshes\\actors\\character\\character assets\\femalebody": "CBBE Feet"
+        }
+      },
+      "estado": "PRECONDITION_FAILED",
+      "success": false,
+      "message": "BodySlide no se lanzó (GANADOR_INVALIDO): en el grupo 'CBBE' el ganador guardado ya no escribe la salida; hay que volver a elegirlo: 'meshes\\actors\\character\\character assets\\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics.",
+      "duracion_s": 1.109,
+      "payload": {
+        "success": false,
+        "message": "BodySlide no se lanzó (GANADOR_INVALIDO): en el grupo 'CBBE' el ganador guardado ya no escribe la salida; hay que volver a elegirlo: 'meshes\\actors\\character\\character assets\\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics.",
+        "error": "BodySlide no se lanzó (GANADOR_INVALIDO): en el grupo 'CBBE' el ganador guardado ya no escribe la salida; hay que volver a elegirlo: 'meshes\\actors\\character\\character assets\\femalebody' la escriben CBBE Body, CBBE Body Physics, CBBE Body Special, CBBE NeverNude, CBBE NeverNude Physics, CBBE Underwear, CBBE Underwear Physics."
+      },
+      "espia_llamadas": 0
+    },
+    "procesos_durante": [],
+    "xml_despues": {
+      "Config.xml": {
+        "bytes": 6029,
+        "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+        "coincide_base": true
+      },
+      "BodySlide.xml": {
+        "bytes": 726,
+        "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+        "coincide_base": true
+      },
+      "BuildSelection.xml": {
+        "bytes": 179,
+        "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+        "coincide_base": true
+      }
+    },
+    "cambios": {
+      "mod_body_slide": false,
+      "mod_cbbe": false,
+      "mod_output": false,
+      "scratch": false,
+      "overwrite": false,
+      "data": false
+    },
+    "pr2_intacto": true,
+    "journals_cero": true,
+    "restauracion": {
+      "reconciler_config": 0,
+      "reconciler_pub": 0,
+      "xml_base": {
+        "Config.xml": {
+          "bytes": 6029,
+          "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+          "coincide_base": true
+        },
+        "BodySlide.xml": {
+          "bytes": 726,
+          "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+          "coincide_base": true
+        },
+        "BuildSelection.xml": {
+          "bytes": 179,
+          "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+          "coincide_base": true
+        }
+      },
+      "journals": {
+        "custom_dir": "G:\\Tests_Agentes\\claude\\bodyslide-rig-4c\\state\\j",
+        "custom_pendientes": [],
+        "default_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+        "default_pendientes": [],
+        "cero_pendientes": true
+      },
+      "metadatos_runtime_4c": {
+        "perfil_archivos": {
+          "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+          "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "modlist.txt": "d61730ca6bff468a24f19f1694fe57e8f6ea0162f4a2b3950c5733d84ac82d44",
+          "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+          "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+          "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+        },
+        "modorganizer_ini_sha256": "65705025714b495cb40d2cfa17508f0a7c6361c687fb16946685f9bf1402f0ac"
+      },
+      "pr2": {
+        "intacto": true,
+        "faltan": [],
+        "sobran": [],
+        "distintos": []
+      },
+      "procesos_vivos": [],
+      "capas_vacias": {
+        "Sky-Claw BodySlide Output": true,
+        "Sky-Claw BodySlide Scratch": true,
+        "overwrite": true
+      }
+    }
+  },
+  "cierre_final": {
+    "entre_corridas": {
+      "reconciler_config": 0,
+      "reconciler_pub": 0,
+      "xml_base": {
+        "Config.xml": {
+          "bytes": 6029,
+          "sha256": "decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15",
+          "coincide_base": true
+        },
+        "BodySlide.xml": {
+          "bytes": 726,
+          "sha256": "882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b",
+          "coincide_base": true
+        },
+        "BuildSelection.xml": {
+          "bytes": 179,
+          "sha256": "83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0",
+          "coincide_base": true
+        }
+      },
+      "journals": {
+        "custom_dir": "G:\\Tests_Agentes\\claude\\bodyslide-rig-4c\\state\\j",
+        "custom_pendientes": [],
+        "default_dir": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\home\\.sky_claw\\state\\bodyslide_journal",
+        "default_pendientes": [],
+        "cero_pendientes": true
+      },
+      "metadatos_runtime_4c": {
+        "perfil_archivos": {
+          "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+          "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "modlist.txt": "d61730ca6bff468a24f19f1694fe57e8f6ea0162f4a2b3950c5733d84ac82d44",
+          "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+          "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+          "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+        },
+        "modorganizer_ini_sha256": "65705025714b495cb40d2cfa17508f0a7c6361c687fb16946685f9bf1402f0ac"
+      },
+      "pr2": {
+        "intacto": true,
+        "faltan": [],
+        "sobran": [],
+        "distintos": []
+      },
+      "procesos_vivos": [],
+      "capas_vacias": {
+        "Sky-Claw BodySlide Output": true,
+        "Sky-Claw BodySlide Scratch": true,
+        "overwrite": true
+      }
+    },
+    "modorganizer_ini_restaurado": {
+      "sha256": "8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a",
+      "esperado_n1_sha256": "8eee6294ee0801d457d82d87e98a7f5f33d3247dff5f80201eac9e6d1da73f0a",
+      "coincide": true,
+      "selected_profile": "N1"
+    },
+    "perfil_4c_conservado": {
+      "archives.txt": "30297693f4e08bdcc1536a0b78d19f78f86f29437087a3da6a957f4dc273c1c9",
+      "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+      "loadorder.txt": "e95b8fae0db24571c127d908db8d2bb9469f74c03961a37c46a39dc8c8244ba1",
+      "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+      "modlist.txt": "d61730ca6bff468a24f19f1694fe57e8f6ea0162f4a2b3950c5733d84ac82d44",
+      "plugins.txt": "3ba21e174d224909d407ab08f42c643213cdfa9ebc2a940899d7e94eb41086c6",
+      "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+      "skyrim.ini": "c093c6de43cf678657903432ea3033e8ccaf80a14f53a5f92a59cf2117b11e84",
+      "skyrimcustom.ini": "e60c8beb7b74eb808adc103e7b0f0c7119d760927e47292c7ffdc52da4d4004a",
+      "skyrimprefs.ini": "38e93bea5cc5482dcfe4d06f06d41b0d870a0e8743d39c9a817e90f0cd54f912"
+    },
+    "pr2": {
+      "intacto": true,
+      "faltan": [],
+      "sobran": [],
+      "distintos": []
+    },
+    "bridge_revertido": {
+      "install_rc": 0,
+      "sha256": "43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17",
+      "esperado_sha256": "43c589f948658f406504f7b3798e5d6a5df83456d235e2cbd70921ef6e702e17",
+      "coincide": true,
+      "worker_executable": "G:\\SkyClaw_Rigs\\BodySlide_Rig\\exe_127e505d\\SkyClawApp.exe",
+      "bundle_digest": "40023718f8b95b62a4d224f68399422c52c50dc3ffb822dbccefbc92b1b742eb"
+    },
+    "exe_a1b904ca_conservado": {
+      "existe": true,
+      "sha256": "602d1919d9dbbfb46d74232b2625c21e2be2768c871ae65e55df9f88857e76ff"
+    },
+    "mo2_metadatos_4_6_existe": true
+  }
+}
