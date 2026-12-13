@@ -53,6 +53,7 @@ from sky_claw.app.orchestrator.tool_strategies.middleware import IdempotencyMidd
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.wrye_bash_asistida import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PAQUETE = RAIZ / "sky_claw"
@@ -357,9 +358,7 @@ def _servicio(**kwargs: Any) -> WryeBashPipelineService:
     """Servicio de prueba con el pre-requisito LOOT satisfecho salvo override explícito."""
     if "journal" not in kwargs:
         journal = AsyncMock()
-        journal.get_last_operation.return_value = MagicMock(
-            metadata={"kind": "flight_report", "transaction_status": "committed"}
-        )
+        simular_loot_vigente(journal)
         kwargs["journal"] = journal
     if "path_resolver" not in kwargs:
         resolver = MagicMock()
@@ -563,9 +562,7 @@ def _resolver(game: pathlib.Path, mo2: pathlib.Path) -> MagicMock:
 
 def _journal_loot_committed() -> AsyncMock:
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        metadata={"kind": "flight_report", "transaction_status": "committed"}
-    )
+    simular_loot_vigente(journal)
     return journal
 
 
@@ -582,9 +579,7 @@ def _registry(tmp_path: pathlib.Path, *, perfil: str = "Requiem", parche: bytes 
         artefacto.parent.mkdir(parents=True, exist_ok=True)
         artefacto.write_bytes(parche)
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        metadata={"kind": "flight_report", "transaction_status": "committed"}
-    )
+    simular_loot_vigente(journal)
     return AsyncToolRegistry(
         registry=None,
         mo2=None,

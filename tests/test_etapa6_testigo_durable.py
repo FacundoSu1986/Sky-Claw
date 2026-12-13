@@ -70,6 +70,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
 )
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 from tests._symlink_guard import symlink_guard
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -698,9 +699,7 @@ def _preflight_verde() -> MagicMock:
 
 def _journal_loot_committed() -> AsyncMock:
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        metadata={"kind": "flight_report", "transaction_status": "committed"}
-    )
+    simular_loot_vigente(journal)
     return journal
 
 

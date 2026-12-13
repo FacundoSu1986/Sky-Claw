@@ -3614,6 +3614,7 @@ class OperationJournal:
         statuses: list[OperationStatus] | None = None,
         *,
         bajo_raiz: pathlib.Path | None = None,
+        excluir_kind: str | None = None,
     ) -> JournalEntry | None:
         """
         Obtener la última operación de un agente.
@@ -3626,6 +3627,9 @@ class OperationJournal:
                 D-01: el journal es compartido entre instalaciones y los
                 ``agent_id`` son constantes; sin acotar, «la última del agente»
                 puede ser de otra instalación.
+            excluir_kind: Si se pasa, se saltean las operaciones cuyo
+                ``metadata["kind"]`` sea ese valor (p. ej. ``"flight_report"``
+                para obtener el último MANIFIESTO de un ritual y no su informe).
 
         Returns:
             La última entrada encontrada o None.
@@ -3644,18 +3648,25 @@ class OperationJournal:
             "FROM journal_entries "
             f"WHERE agent_id = ? AND status IN ({placeholders}) "  # nosec
             # El timestamp de SQLite tiene precisión de segundos. El id desempata por inserción.
-            "ORDER BY timestamp DESC, id DESC" + ("" if bajo_raiz is not None else " LIMIT 1")
+            "ORDER BY timestamp DESC, id DESC"
+            # Con filtros en Python no hay tope: el LIMIT 1 descartaría la fila que sí cumple.
+            + ("" if bajo_raiz is not None or excluir_kind is not None else " LIMIT 1")
         )
         if self._lifecycle is not None:
             async with (
                 self._lifecycle.operation(self._db_path) as conn,
                 conn.execute(query, (agent_id, *status_values)) as cursor,
             ):
-                return await self._primera_bajo(cursor, bajo_raiz)
+                return await self._primera_bajo(cursor, bajo_raiz, excluir_kind)
         async with self._lock, db.execute(query, (agent_id, *status_values)) as cursor:
-            return await self._primera_bajo(cursor, bajo_raiz)
+            return await self._primera_bajo(cursor, bajo_raiz, excluir_kind)
 
-    async def _primera_bajo(self, cursor: aiosqlite.Cursor, bajo_raiz: pathlib.Path | None) -> JournalEntry | None:
+    async def _primera_bajo(
+        self,
+        cursor: aiosqlite.Cursor,
+        bajo_raiz: pathlib.Path | None,
+        excluir_kind: str | None = None,
+    ) -> JournalEntry | None:
         """Primera fila (más reciente) que cumple el acotamiento; corta sin leer el resto.
 
         Sin tope fijo: un ``LIMIT N`` perdería en silencio la fila propia más
@@ -3663,6 +3674,9 @@ class OperationJournal:
         """
         async for row in cursor:
             entry = self._row_to_entry(row)
+            metadata = entry.metadata
+            if excluir_kind is not None and isinstance(metadata, dict) and metadata.get("kind") == excluir_kind:
+                continue
             if bajo_raiz is None or _toco_algo_bajo(entry, bajo_raiz):
                 return entry
         return None

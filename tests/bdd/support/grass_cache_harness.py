@@ -9,7 +9,9 @@ import pathlib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-from sky_claw.app.db.journal import OperationJournal, OperationType, TransactionStatus
+from tests._loot_evidencia import sembrar_sort_loot_commiteado
+
+from sky_claw.app.db.journal import OperationJournal
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.orchestrator.dispatcher_dependencies import (
     OrchestrationDispatcherDependencies,
@@ -266,18 +268,11 @@ async def abrir_journal_real(db_path: pathlib.Path) -> OperationJournal:
 
 
 async def sembrar_loot_completado(journal: OperationJournal, perfil: pathlib.Path) -> None:
-    """Registra el FlightReport commiteado que satisface el guard Stage 5→8.
+    """Registra manifiesto + FlightReport commiteado que satisfacen el guard Stage 5→8.
 
     ``perfil`` es el directorio del perfil de MO2 que el sort tocó: desde D-01
     el guard sólo cuenta operaciones de LOOT sobre el perfil de SU instalación.
+    El informe sólo vale si el último manifiesto es de su misma transacción
+    (``evaluar_evidencia_loot``), así que se siembran los dos.
     """
-    loot_tx = await journal.begin_transaction("LOOT sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
-    loot_op = await journal.begin_operation(
-        agent_id=GrassCacheService.LOOT_AGENT_ID,
-        operation_type=OperationType.FILE_MODIFY,
-        target_path=str(perfil / "loadorder.txt"),
-        transaction_id=loot_tx,
-        metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
-    )
-    await journal.complete_operation(loot_op)
-    await journal.commit_transaction(loot_tx)
+    await sembrar_sort_loot_commiteado(journal, perfil / "loadorder.txt", agent_id=GrassCacheService.LOOT_AGENT_ID)

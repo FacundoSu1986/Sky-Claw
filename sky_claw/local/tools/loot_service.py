@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sky_claw.app.db.journal import OperationStatus
+from sky_claw.app.db.journal_contracts import ultimo_manifiesto_loot
 from sky_claw.app.db.load_order_coordination import (
     LOAD_ORDER_RESOURCE_ID,
     CutoverNoProvisionadoError,
@@ -1544,16 +1544,9 @@ class LootSortingService:
         if not raices:
             return False  # sin raíces absolutas no se puede acotar: componer igual
         for raiz in raices:
-            ultima = await self._journal.get_last_operation(
-                self.AGENT_ID,
-                statuses=[
-                    OperationStatus.STARTED,
-                    OperationStatus.COMPLETED,
-                    OperationStatus.FAILED,
-                    OperationStatus.ROLLED_BACK,
-                ],
-                bajo_raiz=raiz,
-            )
+            # Misma primitiva que los guards 5→6/5→8 (``evaluar_evidencia_loot``):
+            # el ritual vigente es el del último MANIFIESTO bajo la raíz.
+            ultima = await ultimo_manifiesto_loot(self._journal, agent_id=self.AGENT_ID, raiz=raiz)
             if ultima is not None and ultima.id != manifiesto.id:
                 logger.warning(
                     "Informe LOOT suprimido por tardío: ritual loot-sort-%s superado (última op %s bajo %s)",

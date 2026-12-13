@@ -46,11 +46,12 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from sky_claw.app.db.journal import OperationStatus, OperationType, TransactionStatus
+from sky_claw.app.db.journal import OperationType, TransactionStatus
 from sky_claw.app.db.journal_contracts import (
     GRASS_VERDICT_KIND,
     TEARDOWN_INCOMPLETE_KIND,
-    is_flight_report_committed,
+    EvidenciaLoot,
+    evaluar_evidencia_loot,
 )
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.db.locks import (
@@ -957,38 +958,37 @@ class GrassCacheService:
             perfil = perfil.resolve()
         except Exception:  # noqa: BLE001 — sin raíz confiable no hay evidencia que valga
             return "Guard Stage 5→8: no se pudo resolver el perfil activo para comprobar el sort de LOOT."
-        # TODA la actividad LOOT del perfil, no solo COMPLETED: un manifiesto
-        # STARTED (sort en curso) o ROLLED_BACK posterior al último informe
-        # invalida la evidencia anterior (paridad con el guard gemelo 5→6).
-        entry = await self._journal.get_last_operation(
-            self.LOOT_AGENT_ID,
-            statuses=[
-                OperationStatus.STARTED,
-                OperationStatus.COMPLETED,
-                OperationStatus.FAILED,
-                OperationStatus.ROLLED_BACK,
-            ],
-            bajo_raiz=perfil,
-        )
-        if entry is None:
+        # Regla compartida con el guard gemelo 5→6 y con la supresión de informes
+        # tardíos: TODA la actividad LOOT del perfil cuenta, y el informe sólo vale
+        # si el último manifiesto es de SU transacción (ventana TOCTOU del informe
+        # post-lock, Codex #249).
+        evidencia = await evaluar_evidencia_loot(self._journal, agent_id=self.LOOT_AGENT_ID, raiz=perfil)
+        if evidencia is EvidenciaLoot.VIGENTE:
+            return None
+        if evidencia is EvidenciaLoot.SIN_ACTIVIDAD:
             return (
                 "Stage 5 (LOOT) no consta como completado en el journal: corré "
                 "execute_loot_sorting antes del precache de grass (orden del SOP), "
                 "o pasá force_stage_guard=True si sabés lo que hacés."
+            )
+        if evidencia is EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION:
+            return (
+                "Stage 5 (LOOT) no está estabilizado: el último informe commiteado no "
+                "pertenece al sort LOOT más reciente del perfil (otro sort está en curso "
+                "o no terminó). Esperá a que termine o corré execute_loot_sorting hasta "
+                "el éxito, o pasá force_stage_guard=True."
             )
         # Una operación COMPLETED pelada NO prueba un sort exitoso: LOOT
         # persiste el ActionManifest (COMPLETED) ANTES de runner.sort(), y si
         # el sort falla solo la TRANSACCIÓN se marca rolled-back — la operación
         # queda. El marcador confiable es el FlightReport commiteado; el contrato
         # LOOT↔grass vive en journal_contracts (review Codex #291 + §2.2).
-        if not is_flight_report_committed(entry.metadata):
-            return (
-                "Stage 5 (LOOT) no consta como completado Y commiteado: la última "
-                "operación journalizada de LOOT no es el informe de vuelo de un sort "
-                "exitoso (un manifiesto pre-sort queda COMPLETED aunque el sort falle). "
-                "Corré execute_loot_sorting hasta el éxito, o pasá force_stage_guard=True."
-            )
-        return None
+        return (
+            "Stage 5 (LOOT) no consta como completado Y commiteado: la última "
+            "operación journalizada de LOOT no es el informe de vuelo de un sort "
+            "exitoso (un manifiesto pre-sort queda COMPLETED aunque el sort falle). "
+            "Corré execute_loot_sorting hasta el éxito, o pasá force_stage_guard=True."
+        )
 
     def _build_runner_config(self, params: GenerateGrassCacheParams, pm: GrassProfileManager) -> GrassCacheConfig:
         game_path = self._require(self._game_path, "game_path (dir de SkyrimSE.exe — SKYRIM_PATH)")

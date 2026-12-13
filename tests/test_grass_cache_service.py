@@ -44,6 +44,7 @@ from sky_claw.local.xedit.grass_analyzer import (
     ZeroBoundGrass,
     ZeroBoundReport,
 )
+from tests._loot_evidencia import sembrar_sort_loot_commiteado, simular_loot_vigente
 
 
 def _assert_error_de_contrato(result: dict[str, Any], fragmento: str) -> None:
@@ -76,10 +77,7 @@ def _journal_con_loot_completado() -> AsyncMock:
     COMPLETED pelada NO alcanza.
     """
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        status=OperationStatus.COMPLETED,
-        metadata={"kind": "flight_report", "transaction_status": "committed"},
-    )
+    simular_loot_vigente(journal)
     journal.begin_transaction.return_value = 77
     journal.begin_operation.return_value = 5
     return journal
@@ -264,6 +262,7 @@ async def test_analyze_sin_runner_configurado_cumple_contrato(tmp_path: pathlib.
 
 async def test_generate_sin_loot_completado_rechaza_sin_mutar(tmp_path: pathlib.Path) -> None:
     journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None  # el override de abajo manda
     journal.get_last_operation.return_value = None  # LOOT jamás corrió
     service, colab = _servicio(tmp_path, journal=journal)
 
@@ -297,6 +296,7 @@ async def test_generate_guard_rechaza_manifiesto_sin_flight_report(tmp_path: pat
     aceptarlo como prueba de Stage 5 — exige el FlightReport post-éxito
     (review Codex #291)."""
     journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None  # el override de abajo manda
     journal.get_last_operation.return_value = MagicMock(
         status=OperationStatus.COMPLETED,
         metadata={"ritual_id": "loot-sort-99", "tool": "LOOT"},  # manifiesto, sin kind
@@ -313,6 +313,7 @@ async def test_generate_guard_rechaza_flight_report_no_commiteado(tmp_path: path
     """Un FlightReport con transaction_status != committed (commit best-effort
     fallido) no alcanza: fail-closed, re-correr LOOT es barato."""
     journal = _journal_con_loot_completado()
+    journal.get_last_operation.side_effect = None  # el override de abajo manda
     journal.get_last_operation.return_value = MagicMock(
         status=OperationStatus.COMPLETED,
         metadata={"kind": "flight_report", "transaction_status": "pending"},
@@ -346,23 +347,10 @@ def _enlazar_directorio(origen: pathlib.Path, enlace: pathlib.Path) -> None:
 
 
 async def _journal_con_informe_commiteado(db_path: pathlib.Path, target: pathlib.Path) -> OperationJournal:
-    """Journal real con un FlightReport commiteado de LOOT bajo ``target``."""
+    """Journal real con manifiesto + FlightReport commiteado de LOOT bajo ``target``."""
     journal = OperationJournal(db_path)
     await journal.open()
-    tx_id = await journal.begin_transaction(description="loot_sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
-    op_id = await journal.begin_operation(
-        GrassCacheService.LOOT_AGENT_ID,
-        OperationType.FILE_MODIFY,
-        str(target),
-        transaction_id=tx_id,
-        metadata={
-            "kind": "flight_report",
-            "transaction_status": "committed",
-            "files_touched": [str(target)],
-        },
-    )
-    await journal.complete_operation(op_id)
-    await journal.commit_transaction(tx_id)
+    await sembrar_sort_loot_commiteado(journal, target, agent_id=GrassCacheService.LOOT_AGENT_ID)
     return journal
 
 
@@ -860,22 +848,17 @@ async def test_teardown_incompleto_se_registra_aunque_el_ritual_falle(tmp_path: 
 
 async def test_teardown_incompleto_queda_en_el_journal_real_pendiente(tmp_path: pathlib.Path) -> None:
     """La reserva y el residuo se conservan aunque la ejecución falle antes del runner."""
-    from sky_claw.app.db.journal import OperationJournal, OperationType
+    from sky_claw.app.db.journal import OperationJournal
 
     journal = OperationJournal(tmp_path / "grass_journal.db")
     await journal.open()
     try:
-        # Sembrar el Stage 5 (LOOT) que el guard exige, con FlightReport commiteado.
-        loot_tx = await journal.begin_transaction("LOOT sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
-        loot_op = await journal.begin_operation(
+        # Sembrar el Stage 5 (LOOT) que el guard exige: manifiesto + FlightReport commiteado.
+        await sembrar_sort_loot_commiteado(
+            journal,
+            tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt",
             agent_id=GrassCacheService.LOOT_AGENT_ID,
-            operation_type=OperationType.FILE_MODIFY,
-            target_path=str(tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt"),
-            transaction_id=loot_tx,
-            metadata={"kind": "flight_report", "transaction_status": TransactionStatus.COMMITTED.value},
         )
-        await journal.complete_operation(loot_op)
-        await journal.commit_transaction(loot_tx)
 
         service, colab = _servicio(tmp_path, journal=journal)
         colab["profile_manager"].build_config_mod.side_effect = GrassProfileError("el clon ya existe")
