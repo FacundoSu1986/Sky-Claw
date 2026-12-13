@@ -126,10 +126,17 @@ def test_sid_de_usuario_decodifica_con_el_contrato(consola_cp850: list[dict[str,
     _contrato_de_decodificacion(consola_cp850)
 
 
-def test_nombre_de_usuario_no_ascii_no_se_pierde_en_modo_utf8(consola_cp850: list[dict[str, Any]]) -> None:
-    """Antes: ``stdout=None`` → ``.strip()`` → ``None`` silencioso (se perdía el nombre)."""
+def test_nombre_de_usuario_no_ascii_no_rompe_en_modo_utf8(consola_cp850: list[dict[str, Any]]) -> None:
+    """Antes: ``stdout=None`` → ``AttributeError`` tragado. Ahora no lanza y respeta el contrato.
+
+    El valor depende de la página del host: legible → el nombre; con U+FFFD →
+    ``None`` (un nombre ilegible no sirve para un match exacto). Los casos con
+    página fija están en la sección "Windows en español (cp1252 sobre cp850)".
+    """
     nombre = fp_mod._get_current_user_name()
-    assert nombre == _NOMBRE_CP850.decode(locale.getencoding(), errors="replace").strip()
+    decodificado = _NOMBRE_CP850.decode(locale.getencoding(), errors="replace").strip()
+    esperado = None if "\ufffd" in decodificado else decodificado
+    assert nombre == esperado
     _contrato_de_decodificacion(consola_cp850)
 
 
@@ -148,6 +155,86 @@ def test_verificador_degradado_con_resumen_localizado_cp850(
         tmp_path / "secreto.db", ["PC\\User"], require_inheritance=False
     )
     _contrato_de_decodificacion(consola_cp850)
+
+
+# ---------------------------------------------------------------------------
+# Windows en español: la consola escribe cp850 y el contrato lee cp1252 (ANSI)
+# ---------------------------------------------------------------------------
+
+_ICACLS_PLANTILLA = (
+    "C:\\datos\\secreto.db {dueno}:(F)\r\n                    {otro}:(R)\r\n\r\nSe procesó correctamente 1 archivos\r\n"
+)
+
+
+@pytest.fixture
+def windows_espanol(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
+    """Fija la página ANSI de un Windows en español y monta whoami/powershell/icacls en cp850."""
+    monkeypatch.setattr(fp_mod, "_DECODIFICACION_CONSOLA", {"encoding": "cp1252", "errors": "replace"})
+
+    def montar(nombre_propio: str, icacls: str) -> None:
+        salidas = {"whoami": _WHOAMI_CP850, "icacls": icacls.encode("cp850")}
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+            crudo = nombre_propio.encode("cp850") if cmd[0] == "powershell" else salidas[cmd[0]]
+            return subprocess.CompletedProcess(cmd, 0, stdout=crudo.decode(**_kwargs_dec(kwargs)), stderr="")
+
+        monkeypatch.setattr(fp_mod.subprocess, "run", fake_run)
+
+    return montar
+
+
+def _kwargs_dec(kwargs: dict[str, Any]) -> dict[str, str]:
+    return {"encoding": kwargs["encoding"], "errors": kwargs["errors"]}
+
+
+def test_nombre_con_caracter_sin_ansi_devuelve_none(windows_espanol: Callable[[str, str], None]) -> None:
+    """cp850 ``É`` (0x90) no existe en cp1252 → U+FFFD → el nombre no se usa para comparar."""
+    windows_espanol("PC\\JOSÉ", "")
+    assert fp_mod._get_current_user_name() is None
+
+
+def test_nombre_con_caracter_con_ansi_se_conserva(windows_espanol: Callable[[str, str], None]) -> None:
+    """cp850 ``é`` (0x82) es ``‚`` en cp1252: mojibake, pero el mismo que icacls (match consistente)."""
+    windows_espanol("PC\\José", "")
+    assert fp_mod._get_current_user_name() == "PC\\José".encode("cp850").decode("cp1252")
+
+
+def test_colision_por_reemplazo_no_acepta_una_ace_ajena_en_el_camino_degradado(
+    windows_espanol: Callable[[str, str], None], tmp_path: pathlib.Path
+) -> None:
+    """``PC\\JOSÉ`` (dueño) y ``PC\\JOSÅ`` (otra cuenta) colapsan a ``PC\\JOS\ufffd``.
+
+    Sin la guarda, el verificador degradado comparaba texto reemplazado contra texto
+    reemplazado y aceptaba la ACE ajena (fail-open). Debe lanzar sin destruir.
+    """
+    archivo = tmp_path / "secreto.db"
+    archivo.write_bytes(b"sal")
+    windows_espanol("PC\\JOSÉ", _ICACLS_PLANTILLA.format(dueno="PC\\JOSÉ", otro="PC\\JOSÅ"))
+    permitidos = [a for a in (fp_mod._get_current_user_name(), _USER_SID) if a]
+    with pytest.raises(fp_mod.SalidaIcaclsIlegibleError):
+        fp_mod._effective_dacl_grants_inherited_owner_only(archivo, permitidos, require_inheritance=False)
+    assert archivo.read_bytes() == b"sal"
+
+
+def test_colision_por_reemplazo_en_verify_dacl_lanza_sin_destruir(
+    windows_espanol: Callable[[str, str], None], tmp_path: pathlib.Path
+) -> None:
+    """Hermano de ``_verify_dacl``: aun con una lista de permitidos que contenga U+FFFD, no acepta ni borra."""
+    archivo = tmp_path / "secreto.db"
+    archivo.write_bytes(b"sal")
+    windows_espanol("PC\\JOSÉ", _ICACLS_PLANTILLA.format(dueno="PC\\JOSÉ", otro="PC\\JOSÅ"))
+    with pytest.raises(fp_mod.SalidaIcaclsIlegibleError):
+        fp_mod._verify_dacl(archivo, ["PC\\JOS\ufffd"])
+    assert archivo.read_bytes() == b"sal"
+
+
+def test_resumen_localizado_ilegible_no_bloquea_la_verificacion(
+    windows_espanol: Callable[[str, str], None], tmp_path: pathlib.Path
+) -> None:
+    """La guarda mira solo principales: un U+FFFD en el resumen no cambia el veredicto."""
+    salida = "C:\\datos\\secreto.db PC\\User:(F)\r\n\r\nÉxito: 1 archivos\r\n"
+    windows_espanol("PC\\User", salida)
+    fp_mod._verify_dacl(tmp_path / "secreto.db", ["PC\\User"])  # no lanza
 
 
 # ---------------------------------------------------------------------------
@@ -227,3 +314,31 @@ def test_censo_de_subprocesos_en_texto_sin_errors_en_el_paquete() -> None:
         "sky_claw/local/native_parallax/research/run_exp_m4.py:213",
         "sky_claw/local/native_parallax/research/run_exp_m5.py:209",
     }
+
+
+def test_todo_verificador_de_dacl_corre_la_guarda_de_legibilidad() -> None:
+    """Las funciones que leen ``icacls <ruta>`` (sin ``/grant``) llaman a ``_exigir_aces_legibles``.
+
+    El conjunto se detecta por AST y se congela por igualdad: un tercer lector de
+    icacls sin la guarda rompe el ancla.
+    """
+    arbol = ast.parse(_MODULO.read_text(encoding="utf-8"))
+    lectores: set[str] = set()
+    con_guarda: set[str] = set()
+    for funcion in (n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)):
+        for llamada in _llamadas_subprocess(funcion):
+            primer = llamada.args[0] if llamada.args else None
+            if (
+                isinstance(primer, ast.List)
+                and isinstance(primer.elts[0], ast.Constant)
+                and primer.elts[0].value == "icacls"
+                and isinstance(_claves(llamada).get(None), ast.Name)
+            ):
+                lectores.add(funcion.name)
+        if any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_exigir_aces_legibles"
+            for n in ast.walk(funcion)
+        ):
+            con_guarda.add(funcion.name)
+    assert lectores == {"_verify_dacl", "_effective_dacl_grants_inherited_owner_only"}
+    assert lectores <= con_guarda

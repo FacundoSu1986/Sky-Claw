@@ -99,12 +99,37 @@ class EtiquetaIntegridadInseguraError(PermissionError):
 # icacls). ``text=True`` a secas usa la codificación "preferida", que con
 # ``PYTHONUTF8=1`` pasa a ser UTF-8 estricto: en Windows en español (cp850) un
 # byte como ``0xE0`` mata el hilo lector de ``subprocess`` y deja ``stdout`` en
-# ``None``. ``locale.getencoding()`` es la página de códigos del sistema SIN
-# importar el modo UTF-8 (la misma que ``text=True`` usaba fuera de ese modo, así
-# que no cambia la lectura de nombres de cuenta no ASCII), y ``errors="replace"``
-# garantiza que ningún byte deje ``stdout`` en ``None``. Ancla:
+# ``None``. ``locale.getencoding()`` es la página ANSI del sistema SIN importar el
+# modo UTF-8: es la misma que ``text=True`` usaba fuera de ese modo, así que la
+# lectura queda IGUAL que antes. Ojo: estas herramientas probablemente escriben en
+# la página OEM (cp850), no en la ANSI (cp1252); un nombre no ASCII se lee con
+# mojibake igual que antes (NO_VERIFICADO en Windows real). ``errors="replace"``
+# garantiza que ningún byte deje ``stdout`` en ``None``; a cambio, un byte sin
+# carácter ANSI (cp850 ü/ì/Å/É/Ø) se vuelve U+FFFD, y dos nombres distintos
+# podrían colisionar. Por eso un identificador con U+FFFD nunca se compara:
+# :func:`_exigir_aces_legibles` lanza sin destruir. Ancla:
 # ``tests/test_file_permissions_decodificacion_consola.py``.
 _DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "errors": "replace"}
+_CARACTER_REEMPLAZADO = "\ufffd"
+
+
+class SalidaIcaclsIlegibleError(PermissionError):
+    """``icacls`` mostró un principal con caracteres que no se pudieron decodificar.
+
+    Un identificador con U+FFFD no se puede comparar: dos cuentas distintas
+    (``JOSÉ``/``JOSÅ`` en cp850 leídos como cp1252) colapsan al mismo texto, y
+    aceptarlo sería un fail-open. Tampoco prueba una fuga, así que NO se destruye
+    el artefacto: se lanza y el llamador decide (mismo criterio que
+    :class:`EtiquetaIntegridadInseguraError`).
+    """
+
+    def __init__(self, ruta: Path, identificadores: list[str]) -> None:
+        self.ruta = ruta
+        self.identificadores = identificadores
+        super().__init__(
+            f"No se pudo verificar la DACL de {ruta}: icacls mostró principales ilegibles "
+            f"{identificadores!r} (página de códigos de la consola distinta de la del sistema)."
+        )
 
 
 def restrict_to_owner(path: Path) -> None:
@@ -256,6 +281,11 @@ def _get_current_user_name() -> str | None:
             creationflags=creationflags_sin_consola(),
         )
         name = result.stdout.strip()
+        if _CARACTER_REEMPLAZADO in name:
+            # Nombre ilegible: no sirve para un match EXACTO (podría colisionar con
+            # otra cuenta). El verificador degradado sigue con el SID solo.
+            logger.warning("Current user name is not decodable in the system code page; using SID only")
+            return None
         return name or None
     except Exception as exc:
         logger.warning("Could not resolve current user name: %s", exc)
@@ -683,6 +713,21 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
         raise EtiquetaIntegridadInseguraError(path, estado=estado, detalle=resultado.detail, raiz_etiquetada=raiz)
 
 
+def _exigir_aces_legibles(path: Path, icacls_output: str) -> None:
+    """Lanza :class:`SalidaIcaclsIlegibleError` si algún principal trae U+FFFD.
+
+    La corren los DOS verificadores de DACL (:func:`_verify_dacl` y
+    :func:`_effective_dacl_grants_inherited_owner_only`) antes de comparar. Solo
+    mira identificadores: un resumen localizado ilegible no afecta el veredicto.
+    """
+    ilegibles = [
+        ace.identificador for ace in _iterar_aces_icacls(icacls_output) if _CARACTER_REEMPLAZADO in ace.identificador
+    ]
+    if ilegibles:
+        logger.error("icacls mostró principales ilegibles en %s: %r", path, ilegibles)
+        raise SalidaIcaclsIlegibleError(path, ilegibles)
+
+
 def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
     """Run ``icacls <path>`` and assert the effective DACL is owner-only.
 
@@ -694,7 +739,8 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
     non-ASCII account names — e.g. CJK or Cyrillic usernames — are read as
     before.  Hard-coding UTF-8 would corrupt such names and cause false-fail /
     spurious file deletion for valid owner-only ACLs; ``errors="replace"`` only
-    guarantees ``stdout`` is never ``None`` (a replaced char fails closed).
+    guarantees ``stdout`` is never ``None``. A principal with a replaced char
+    raises :class:`SalidaIcaclsIlegibleError` without destroying the artifact.
     The ``LANGUAGE=en_US`` override is best-effort for the summary line;
     the structured ``IDENTIFIER:(PERMS)`` tokens are locale-independent.
     """
@@ -711,6 +757,7 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired) as exc:
         _fail_closed(path, f"icacls verification failed: {exc}")
 
+    _exigir_aces_legibles(path, result.stdout)
     if not _dacl_is_owner_only(result.stdout, allowed_identifiers, current_logon_sid=_get_current_logon_sid()):
         _fail_closed(
             path,
@@ -807,6 +854,7 @@ def _effective_dacl_grants_inherited_owner_only(
         )
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return False
+    _exigir_aces_legibles(path, result.stdout)
     if not _dacl_owner_has_inherited_full_control(
         result.stdout,
         allowed_identifiers,
