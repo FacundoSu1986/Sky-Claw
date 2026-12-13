@@ -525,6 +525,7 @@ class LootSortingService:
         load_order_resolver: LoadOrderFileResolver | None = None,
         preflight: PreflightService | None = None,
         mo2_root: pathlib.Path | None = None,
+        profile: str | None = None,
         journal: OperationJournal | None = None,
         vfs_broker: VfsBrokerProtocol | None = None,
         vfs_instance_id: str = "portable-main",
@@ -545,6 +546,13 @@ class LootSortingService:
         # Hint para el preflight en call sites sin path_resolver (agente):
         # la raíz de la instancia MO2 ya conocida por el caller.
         self._mo2_root = mo2_root
+        # Hint de perfil en call sites sin path_resolver (agente): el perfil de
+        # ESTA corrida —el mismo que ``params.profile_name`` lleva a
+        # ``_ensure_loot_runner``— para que el resolver lea
+        # ``profiles/<perfil>/`` y la evidencia del sort quede bajo el perfil
+        # que el guard de grass exige. Sin hint el resolver caía a "Default"
+        # aunque el perfil activo fuera otro (A3, #1176 / §R7.5.15).
+        self._profile = profile
         # T-26 (ADR 0002): cuando el journal está cableado, el sort emite un
         # ActionManifest ANTES de mutar. Opcional para no romper callers legacy.
         self._journal = journal
@@ -786,16 +794,23 @@ class LootSortingService:
     def _ensure_load_order_resolver(self) -> LoadOrderFileResolver:
         """Construye perezosamente el resolver de load order (mismo patrón que
         ``_ensure_loot_runner``): MO2 root/profile del path resolver si están
-        configurados; LOCALAPPDATA lo toma el resolver de su entorno."""
+        configurados; LOCALAPPDATA lo toma el resolver de su entorno.
+
+        Precedencia del perfil (A3, #1176): el hint ``profile`` de la corrida
+        (el mismo que viaja al runner vía ``params.profile_name``) manda sobre
+        el perfil activo del ``path_resolver`` —igual que ``explicit_dir``
+        manda sobre el env en ``LoadOrderFileResolver``—; sin ninguno de los
+        dos, ``"Default"``.
+        """
         if self._load_order_resolver is not None:
             return self._load_order_resolver
 
         mo2_root: pathlib.Path | None = None
-        profile = "Default"
+        profile = self._profile if self._profile is not None else "Default"
         if self._path_resolver is not None:
             # Raíz de DATOS: el resolver de load order lee profiles/<perfil>/.
             mo2_root = self._path_resolver.get_mo2_instance_data_root()
-            if mo2_root is not None:
+            if mo2_root is not None and self._profile is None:
                 profile = self._path_resolver.get_active_profile()
 
         # Call site del agente (sin path_resolver): usar el mo2_root provisto por
