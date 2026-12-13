@@ -83,7 +83,11 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   corre sobre el texto crudo y otra vez sobre el saneado, porque el saneo (NFKC, invisibles,
   delimitadores) puede reconstruir un patrón camuflado. El detector
   de rutas absolutas de la salida está **apagado** a propósito, porque las respuestas normales
-  nombran rutas de MO2: la salida del modelo no tiene un filtro de contenido propio. El seam
+  nombran rutas de MO2: la salida del modelo no tiene un filtro de contenido propio. Sí se
+  recorta a `max_output_length` (16 384 caracteres) en las dos rutas de salida, la nativa y la
+  de tool calling XML; el historial guarda la salida original del modelo, porque esos bloques
+  hacen falta en los turnos con tools y el tamaño del contexto ya lo acota el presupuesto de
+  tokens. El seam
   `complete_simple` del advisor de parches no pasa por el guardrail (su prompt no es texto del
   usuario y su respuesta se valida contra un esquema). Ancla:
   `tests/test_agent_guardrail_cableado.py`.

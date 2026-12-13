@@ -127,7 +127,8 @@ class TestElRouterOcultaElRazonamiento:
         router = await _router(herramientas, tmp_path, xml=False)
         guardrail = MagicMock()
         guardrail.before_model_callback = AsyncMock(side_effect=lambda mensaje: mensaje)
-        guardrail.after_model_callback = AsyncMock()
+        # Como el real, devuelve el texto: el router usa ese valor como respuesta.
+        guardrail.after_model_callback = AsyncMock(side_effect=lambda texto: texto)
         router._guardrail = guardrail
         try:
             await router.chat("hola", MagicMock(spec=aiohttp.ClientSession), chat_id="razon-guardrail")

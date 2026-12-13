@@ -37,6 +37,7 @@ from sky_claw.app.db.async_registry import AsyncModRegistry
 from sky_claw.app.orchestrator.sync_engine import SyncEngine
 from sky_claw.app.scraper.masterlist import MasterlistClient
 from sky_claw.app.security.agent_guardrail import (
+    AgentGuardrail,
     AgentGuardrailConfig,
     construir_guardrail_del_agente,
 )
@@ -227,6 +228,24 @@ class TestCensoDeRouters:
             "before_model_callback",
         ]
 
+    def test_chat_usa_lo_que_devuelve_la_puerta_de_salida(self) -> None:
+        # ``after_model_callback`` devuelve la salida recortada a ``max_output_length``.
+        # Un ``await`` suelto descarta ese recorte y devuelve la respuesta entera: cada
+        # llamada tiene que ser el valor de una asignación.
+        sueltas = [
+            sub.lineno
+            for nodo in _clase_llmrouter().body
+            if isinstance(nodo, ast.AsyncFunctionDef) and nodo.name == "chat"
+            for sub in ast.walk(nodo)
+            if isinstance(sub, ast.Expr)
+            and isinstance(sub.value, ast.Await)
+            and isinstance(sub.value.value, ast.Call)
+            and isinstance(sub.value.value.func, ast.Attribute)
+            and sub.value.value.func.attr == "after_model_callback"
+        ]
+
+        assert sueltas == []
+
     def test_los_exentos_no_usan_el_guardrail(self) -> None:
         exentos = [m for m, estado in _LLAMADAS_AL_PROVIDER.items() if estado.startswith("exento")]
 
@@ -298,6 +317,25 @@ class TestElRouterConElGuardrail:
             await router.close()
 
         assert respuesta == _RESPUESTA_CON_RUTAS
+
+    async def test_una_respuesta_mas_larga_que_el_limite_llega_recortada(
+        self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool
+    ) -> None:
+        router = await _router(herramientas, tmp_path, xml=xml)
+        router._guardrail = AgentGuardrail(AgentGuardrailConfig(detect_paths=False, max_output_length=8))
+        router._provider.chat = AsyncMock(  # type: ignore[method-assign]
+            return_value={"stop_reason": "end_turn", "content": [{"type": "text", "text": "0123456789ABCDEF"}]}
+        )
+        try:
+            respuesta = await router.chat("Hola", MagicMock(spec=aiohttp.ClientSession), chat_id=f"largo-{xml}")
+            historial = await router._load_context(f"largo-{xml}")
+        finally:
+            await router.close()
+
+        assert respuesta == "01234567"
+        # El historial guarda la salida original del modelo (decisión documentada en
+        # SECURITY.md): esos bloques hacen falta para los turnos con tools.
+        assert "0123456789ABCDEF" in str(historial[-1]["content"])
 
     async def test_un_prompt_injection_no_llega_al_modelo(
         self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool

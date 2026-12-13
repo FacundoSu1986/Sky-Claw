@@ -836,9 +836,11 @@ class LLMRouter:
                         xml_tool_parse_error_count = 0
                         xml_tool_exec_error_count = 0
                         # Puerta de salida: aplicar el mismo guardrail que en la ruta nativa.
+                        # Se usa lo que devuelve (recortado a ``max_output_length``); el
+                        # historial ya guardó la salida original del modelo.
                         if self._guardrail:
                             try:
-                                await self._guardrail.after_model_callback(full_text)
+                                full_text = await self._guardrail.after_model_callback(full_text)
                             except SecurityViolationError as exc:
                                 logger.warning("Guardrail blocked XML tool-calling output: %s", exc)
                                 return "\u26a0\ufe0f La respuesta fue bloqueada por una pol\u00edtica de seguridad."
@@ -852,10 +854,12 @@ class LLMRouter:
                     text_parts = [block.get("text", "") for block in content_blocks if block.get("type") == "text"]
                     final_text = "\n".join(text_parts)
 
-                    # Output gate — guardrail (Titan v7.0)
+                    # Output gate — guardrail (Titan v7.0). Se usa lo que devuelve
+                    # (recortado a ``max_output_length``); el historial ya guardó la
+                    # salida original del modelo.
                     if self._guardrail:
                         try:
-                            await self._guardrail.after_model_callback(final_text)
+                            final_text = await self._guardrail.after_model_callback(final_text)
                         except SecurityViolationError as exc:
                             logger.warning("Guardrail blocked output: %s", exc)
                             return "\u26a0\ufe0f La respuesta fue bloqueada por una pol\u00edtica de seguridad."

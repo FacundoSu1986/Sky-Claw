@@ -268,7 +268,8 @@ class AgentGuardrail:
             AgentOrchestrationError: when output fails schema validation.
 
         Returns:
-            *model_output* unchanged (the caller may still need the raw text).
+            *model_output* recortado a ``max_output_length``. El llamador tiene que
+            usar este valor y no el original, o el recorte no se aplica.
         """
         cfg = self._config
 
