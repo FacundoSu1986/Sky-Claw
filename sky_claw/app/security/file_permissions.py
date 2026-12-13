@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import locale
 import logging
 import os
 import re
@@ -92,6 +93,18 @@ class EtiquetaIntegridadInseguraError(PermissionError):
             "mové HOME o la instancia de MO2 fuera de ese árbol, o fijá Medium en la carpeta raíz "
             'del árbol con: icacls "<carpeta raíz>" /setintegritylevel (OI)(CI)M.'
         )
+
+
+# Decodificación de TODA salida de consola de este módulo (whoami, powershell,
+# icacls). ``text=True`` a secas usa la codificación "preferida", que con
+# ``PYTHONUTF8=1`` pasa a ser UTF-8 estricto: en Windows en español (cp850) un
+# byte como ``0xE0`` mata el hilo lector de ``subprocess`` y deja ``stdout`` en
+# ``None``. ``locale.getencoding()`` es la página de códigos del sistema SIN
+# importar el modo UTF-8 (la misma que ``text=True`` usaba fuera de ese modo, así
+# que no cambia la lectura de nombres de cuenta no ASCII), y ``errors="replace"``
+# garantiza que ningún byte deje ``stdout`` en ``None``. Ancla:
+# ``tests/test_file_permissions_decodificacion_consola.py``.
+_DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "errors": "replace"}
 
 
 def restrict_to_owner(path: Path) -> None:
@@ -208,7 +221,7 @@ def _get_current_user_sid() -> str | None:
                 "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
             ],
             capture_output=True,
-            text=True,
+            **_DECODIFICACION_CONSOLA,
             timeout=10,
             check=True,
             creationflags=creationflags_sin_consola(),
@@ -237,7 +250,7 @@ def _get_current_user_name() -> str | None:
                 "[System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
             ],
             capture_output=True,
-            text=True,
+            **_DECODIFICACION_CONSOLA,
             timeout=10,
             check=True,
             creationflags=creationflags_sin_consola(),
@@ -261,7 +274,7 @@ def _get_current_logon_sid() -> str | None:
         result = subprocess.run(
             ["whoami", "/groups"],
             capture_output=True,
-            text=True,
+            **_DECODIFICACION_CONSOLA,
             timeout=10,
             check=True,
             creationflags=creationflags_sin_consola(),
@@ -676,10 +689,12 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
     Calls ``_fail_closed`` (which raises) if the verification call itself
     fails or the parsed DACL contains any non-allowed ACE.
 
-    Decoding uses the platform default (Windows ANSI code page) so that
-    non-ASCII account names — e.g. CJK or Cyrillic usernames — are read
-    losslessly.  Hard-coding UTF-8 + errors=replace would corrupt such names
-    and cause false-fail / spurious file deletion for valid owner-only ACLs.
+    Decoding uses the system code page (``_DECODIFICACION_CONSOLA``:
+    ``locale.getencoding()``, independiente de ``PYTHONUTF8``) so that
+    non-ASCII account names — e.g. CJK or Cyrillic usernames — are read as
+    before.  Hard-coding UTF-8 would corrupt such names and cause false-fail /
+    spurious file deletion for valid owner-only ACLs; ``errors="replace"`` only
+    guarantees ``stdout`` is never ``None`` (a replaced char fails closed).
     The ``LANGUAGE=en_US`` override is best-effort for the summary line;
     the structured ``IDENTIFIER:(PERMS)`` tokens are locale-independent.
     """
@@ -689,7 +704,7 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
             capture_output=True,
             check=True,
             timeout=10,
-            text=True,  # system ANSI code page — handles non-ASCII account names
+            **_DECODIFICACION_CONSOLA,  # página del sistema, también con PYTHONUTF8=1
             env={**os.environ, "LANGUAGE": "en_US"},
             creationflags=creationflags_sin_consola(),
         )
@@ -786,7 +801,7 @@ def _effective_dacl_grants_inherited_owner_only(
             capture_output=True,
             check=True,
             timeout=10,
-            text=True,  # system ANSI code page — handles non-ASCII account names
+            **_DECODIFICACION_CONSOLA,  # página del sistema, también con PYTHONUTF8=1
             env={**os.environ, "LANGUAGE": "en_US"},
             creationflags=creationflags_sin_consola(),
         )
