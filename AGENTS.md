@@ -419,14 +419,3 @@ desactualiza igual que cualquier otro doc estático). El pendiente de QuickAutoC
 —transversal a toda tarea que toque `local/tools/xedit_service.py`— vive en
 [`sky_claw/local/tools/AGENTS.md`](sky_claw/local/tools/AGENTS.md), que carga al
 trabajar ahí.
-
-## Code Map
-
-- sky_claw/ - application source
-- tests/ - automated tests
-- .github/ - project configuration
-
-## Conventions
-
-- Use `from X import Y` and `import X` syntax for imports.
-- Name test files `test_*.py`.
