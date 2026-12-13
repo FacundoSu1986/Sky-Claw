@@ -47,6 +47,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
     preparacion_como_resultado,
 )
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
@@ -363,9 +364,7 @@ def test_el_wiring_de_la_gui_no_hardcodea_el_payload() -> None:
 
 def _journal_loot_committed() -> AsyncMock:
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        metadata={"kind": "flight_report", "transaction_status": "committed"}
-    )
+    simular_loot_vigente(journal)
     return journal
 
 

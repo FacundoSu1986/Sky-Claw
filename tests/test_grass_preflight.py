@@ -32,7 +32,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from sky_claw.app.db.journal import OperationStatus
 from sky_claw.app.gui.views.sections.preflight_panel import build_preflight_view_model
 from sky_claw.app.orchestrator.tool_strategies.analyze_grass_prerequisites import (
     AnalyzeGrassPrerequisitesStrategy,
@@ -55,6 +54,7 @@ from sky_claw.local.xedit.grass_analyzer import (
     GrassWorldspaceReport,
     ZeroBoundReport,
 )
+from tests._loot_evidencia import simular_loot_vigente
 
 RAIZ_REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -1252,10 +1252,7 @@ def test_reporta_cache_fisico_en_data_y_bsas_informativamente(tmp_path: pathlib.
 
 def _journal_loot_ok() -> AsyncMock:
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        status=OperationStatus.COMPLETED,
-        metadata={"kind": "flight_report", "transaction_status": "committed"},
-    )
+    simular_loot_vigente(journal)
     journal.begin_transaction.return_value = 99
     return journal
 

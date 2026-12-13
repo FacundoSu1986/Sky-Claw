@@ -60,8 +60,8 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from sky_claw.app.db.journal import OperationJournal, OperationStatus
-from sky_claw.app.db.journal_contracts import is_flight_report_committed
+from sky_claw.app.db.journal import OperationJournal
+from sky_claw.app.db.journal_contracts import EvidenciaLoot, evaluar_evidencia_loot
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools.etapa6_testigos import AlmacenDeTestigos, ClaveDeTestigo, TestigoDurable, clave_de_testigo
@@ -863,24 +863,14 @@ class WryeBashPipelineService:
             # Dentro del try: si el resolve falla, el journal canónico igual se
             # cierra y la etapa falla cerrada (la excepción no se propaga).
             perfil = (data_root / "profiles" / profile).resolve()
-            # TODA la actividad LOOT del perfil, no solo COMPLETED: un manifiesto
-            # STARTED (sort en curso) o ROLLED_BACK posterior al último informe
-            # invalida la evidencia anterior (misma lista que la supresión de
-            # informes tardíos en ``loot_service._informe_fue_superado`` y que el
-            # guard gemelo 5→8 en ``grass_cache_service``).
-            entry = await journal.get_last_operation(
-                "loot-sorting-service",
-                statuses=[
-                    OperationStatus.STARTED,
-                    OperationStatus.COMPLETED,
-                    OperationStatus.FAILED,
-                    OperationStatus.ROLLED_BACK,
-                ],
-                bajo_raiz=perfil,
-            )
+            # Regla compartida con el guard gemelo 5→8 y con la supresión de
+            # informes tardíos: TODA la actividad LOOT del perfil cuenta, y el
+            # informe sólo vale si el último manifiesto es de SU transacción
+            # (ventana TOCTOU del informe post-lock, Codex #249).
+            evidencia = await evaluar_evidencia_loot(journal, agent_id="loot-sorting-service", raiz=perfil)
         except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
             logger.warning("No se pudo consultar el journal para el guard Stage 5→6: %s", exc)
-            entry = None
+            evidencia = EvidenciaLoot.SIN_ACTIVIDAD
         finally:
             if journal_abierto_aqui:
                 try:
@@ -888,15 +878,21 @@ class WryeBashPipelineService:
                 except Exception:  # noqa: BLE001 — cierre de recurso best-effort, decisión sigue fail-closed
                     logger.warning("No se pudo cerrar el journal canónico después del guard Stage 5→6", exc_info=True)
 
-        if entry is None:
+        if evidencia is EvidenciaLoot.VIGENTE:
+            return None
+        if evidencia is EvidenciaLoot.SIN_ACTIVIDAD:
             return f"Stage 5 (LOOT) no consta como completado para el perfil {profile!r}: corré execute_loot_sorting antes de Wrye Bash."
-        if not is_flight_report_committed(entry.metadata):
+        if evidencia is EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION:
             return (
-                f"Stage 5 (LOOT) no consta como completado Y commiteado para el perfil {profile!r}: "
-                "la última operación journalizada no es el FlightReport de un sort exitoso. "
-                "Corré execute_loot_sorting hasta el éxito."
+                f"Stage 5 (LOOT) no está estabilizado para el perfil {profile!r}: el último informe "
+                "commiteado no pertenece al sort LOOT más reciente (otro sort está en curso o no "
+                "terminó). Esperá a que termine o corré execute_loot_sorting hasta el éxito."
             )
-        return None
+        return (
+            f"Stage 5 (LOOT) no consta como completado Y commiteado para el perfil {profile!r}: "
+            "la última operación journalizada no es el FlightReport de un sort exitoso. "
+            "Corré execute_loot_sorting hasta el éxito."
+        )
 
     async def preparar_etapa_asistida(self, *, profile: str, validate_limit: bool = True) -> dict[str, Any]:
         """Fase 1 de la etapa 6: instrucciones para el operador + testigo previo.

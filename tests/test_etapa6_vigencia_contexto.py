@@ -26,7 +26,7 @@ import os
 import pathlib
 import stat
 import sys
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -46,6 +46,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
 )
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._loot_evidencia import simular_loot_vigente
 from tests.test_etapa6_testigo_durable import _escenario, _preflight_verde, _resolver_real
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -61,9 +62,7 @@ def _escribir(ruta: pathlib.Path, lineas: tuple[str, ...]) -> None:
 
 def _journal_loot_committed() -> AsyncMock:
     journal = AsyncMock()
-    journal.get_last_operation.return_value = MagicMock(
-        metadata={"kind": "flight_report", "transaction_status": "committed"}
-    )
+    simular_loot_vigente(journal)
     return journal
 
 
