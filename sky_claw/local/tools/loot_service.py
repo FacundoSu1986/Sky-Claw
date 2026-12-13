@@ -1030,6 +1030,8 @@ class LootSortingService:
         rolled_back = False
         # T-21: se llena solo en el path de éxito (el validador es post-vuelo).
         post_run_payload: dict[str, Any] | None = None
+        # P0-C: huella del perfil observada DENTRO del lock, antes de soltarlo.
+        evidencia_frescura: dict[str, Any] | None = None
         # PR-2: veredicto verificado + telemetría física (no clasificadora).
         verdict: LootSortVerdict | None = None
         load_order_rewritten: bool | None = None
@@ -1229,6 +1231,9 @@ class LootSortingService:
                 # Copilot #264). El helper no lanza (best-effort), así que no
                 # puede disparar el rollback de un sort exitoso.
                 post_run_payload = await self._run_post_run_validation()
+                # P0-C: misma ventana de serialización que before/after_order.
+                # Sin esta captura el informe sería legado y los guards cortarían.
+                evidencia_frescura = self._capturar_evidencia_frescura(target_files)
             if journal_tx_id is not None and self._journal is not None:
                 # CHANGED y NO_CHANGE son transacciones EXITOSAS (PR-2): ambas se
                 # commitean. El sort ya terminó y el lock se liberó; un fallo de
@@ -1252,6 +1257,7 @@ class LootSortingService:
                     before_order=before_order,
                     after_order=after_order,
                     post_run_validation=post_run_payload,
+                    evidencia_frescura=evidencia_frescura,
                 )
         except CutoverNoProvisionadoError as exc:
             # P11 (rig MVP 2026-12-07): no es contención. Es un usuario nuevo sin la autoridad durable de load-order,
@@ -1557,6 +1563,30 @@ class LootSortingService:
                 return True
         return False
 
+    def _capturar_evidencia_frescura(self, target_files: list[pathlib.Path]) -> dict[str, Any] | None:
+        """Captura la huella canónica del perfil MO2 DENTRO del lock del sort.
+
+        El directorio del perfil se deriva de los ``target_files`` ya resueltos
+        por ``LoadOrderFileResolver`` (bajo ``<datos>/profiles/<perfil>/``): no
+        se usa ``Path.cwd()`` ni se agrega una resolución nueva de accessors.
+        Sin perfil MO2 verificable no se fabrica evidencia: el informe queda
+        legado y los guards 5→6/5→8 fallan cerrados.
+        """
+        perfil: pathlib.Path | None = None
+        for archivo in target_files:
+            if archivo.name.lower() == "plugins.txt" and archivo.parent.parent.name.casefold() == "profiles":
+                perfil = archivo.parent
+                break
+        if perfil is None:
+            return None
+        try:
+            from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
+
+            return construir_evidencia_frescura(capturar_perfil(perfil))
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning("LOOT: no se pudo capturar la frescura del perfil activo: %s", exc)
+            return None
+
     async def _emit_flight_report(
         self,
         journal_tx_id: int,
@@ -1564,6 +1594,7 @@ class LootSortingService:
         before_order: list[str] | None = None,
         after_order: list[str] | None = None,
         post_run_validation: dict[str, Any] | None = None,
+        evidencia_frescura: dict[str, Any] | None = None,
     ) -> None:
         """Compone y persiste el FlightReport del sort ya terminado (T-28).
 
@@ -1602,6 +1633,10 @@ class LootSortingService:
             # post-run — el informe deja de decir "T-21 pendiente".
             if post_run_validation is not None:
                 report = report.model_copy(update={"post_run_validation": post_run_validation})
+            # P0-C: la evidencia se capturó DENTRO del lock y se adjunta acá, en
+            # la MISMA operación FlightReport (misma TX que el manifiesto, #1177).
+            if evidencia_frescura is not None:
+                report = report.model_copy(update={"evidencia_frescura": evidencia_frescura})
             await self._journal.persist_flight_report(
                 report,
                 agent_id=self.AGENT_ID,

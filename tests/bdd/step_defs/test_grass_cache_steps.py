@@ -16,6 +16,7 @@ Los campos estructurados propios del servicio (``outcome``, ``cgid_count``,
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -134,6 +135,16 @@ def mensaje_accionable(ctx: dict[str, Any], comando: str) -> None:
 def fallo_atribuido(ctx: dict[str, Any], reason: str) -> None:
     """El ``reason`` legacy identifica QUÉ capa cortó (gate HITL vs servicio)."""
     assert ctx["result_crudo"]["reason"] == reason
+
+
+@then("se registra que el bypass force_stage_guard está deshabilitado")
+def bypass_inerte_registrado(caplog: Any) -> None:
+    """P0-C: ``force_stage_guard=True`` NO exime el guard; deja constancia del intento."""
+    caplog.set_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service")
+    registros = [r for r in caplog.records if "bypass" in r.getMessage() and "DESHABILITADO" in r.getMessage()]
+    assert len(registros) == 1, [r.getMessage() for r in caplog.records]
+    assert getattr(registros[0], "pipeline_stage", None) == 8
+    assert "tx_id" in vars(registros[0])
 
 
 # ---------------------------------------------------------------------------

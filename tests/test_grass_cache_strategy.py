@@ -78,7 +78,8 @@ def test_describe_for_approval_es_operador_legible_y_sin_secretos() -> None:
 
     assert "Tamriel" in descripcion
     assert "ENB Helper" in descripcion
-    assert "force_stage_guard" in descripcion, "un bypass del guard debe ser visible al operador"
+    assert "force_stage_guard=True" in descripcion, "el intento de bypass debe ser visible al operador"
+    assert "INERTE" in descripcion, "el prompt HITL debe aclarar que el guard NO se saltea"
     for prohibido in ("token", "password", "api_key"):
         assert prohibido not in descripcion.lower()
 

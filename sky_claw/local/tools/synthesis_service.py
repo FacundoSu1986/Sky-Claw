@@ -32,7 +32,7 @@ import os
 import pathlib
 import shutil
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.core.event_bus import CoreEventBus, Event
@@ -51,6 +51,7 @@ from sky_claw.app.security.path_validator import PathViolationError, assert_safe
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME, synthesis_output_target
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline
+from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
     SynthesisExecutionError,
@@ -69,6 +70,20 @@ if TYPE_CHECKING:
     from sky_claw.local.validators.preflight import PreflightCheck, PreflightReport, PreflightService
 
 logger = logging.getLogger(__name__)
+
+#: Centinela: ``_readiness_etapa6`` se llama directamente desde tests unitarios
+#  históricos sin ``mods_dir_esperado``. En producción ``execute_pipeline``
+#  SIEMPRE pasa el valor capturado antes del lock (ancla AST en
+#  ``tests/test_synthesis_guard_mods_dir.py``).
+_SIN_MODS_DIR_ESPERADO = object()
+
+
+def _normalizar_mods_dir(valor: object) -> pathlib.Path | None:
+    """Normalización ÚNICA para los dos lados de la comparación de ``mods_dir``."""
+    if not isinstance(valor, pathlib.Path):
+        return None
+    return valor.resolve()
+
 
 # Directorio de staging de backups (compartido con supervisor)
 _BACKUP_STAGING_DIR = ".skyclaw_backups/"
@@ -287,6 +302,13 @@ class SynthesisPipelineService:
 
             self._data_visibility_domain = dominio_de_visibilidad_del_backend(synthesis_backend)
 
+        # P0-C / #1170: el resolver de ``mods_dir`` para DESTINO se captura una
+        # sola vez al construir el runner; la re-evaluación bajo lock usa el
+        # MISMO callable (misma severidad, misma normalización) y compara contra
+        # ``_mods_dir_esperado``. Nunca se mezcla ``para_destino`` con
+        # ``best_effort``: semánticas distintas producen falsos ``STALE``.
+        self._resolver_mods_dir_para_destino: Callable[[], pathlib.Path | None] | None = None
+        self._mods_dir_esperado: object = _SIN_MODS_DIR_ESPERADO
         # Lazy init — paths may not be available at construction time
         self._synthesis_runner: Any = synthesis_runner
         self._patcher_pipeline: PatcherPipeline | None = None
@@ -384,6 +406,17 @@ class SynthesisPipelineService:
         # mod_directory declarado e irresoluble aborta con evidencia vía
         # get_mo2_mods_path_para_destino (no fabrica <datos>/mods en silencio).
         resolve_mods_dir = self._path_resolver.get_mo2_mods_path_para_destino
+        # P0-C / #1170: MISMO callable para el valor esperado y para la
+        # re-resolución autoritativa bajo el lock. No agrega un acceso nuevo
+        # al accessor (el inventario de ``test_path_resolution_service.py``
+        # queda intacto).
+        self._resolver_mods_dir_para_destino = resolve_mods_dir
+        # Valor ESPERADO: se captura ANTES del lock y se compara con la
+        # re-resolución autoritativa de ``_readiness_etapa6``. Se resuelve una
+        # sola vez acá para ambos backends: mismo accessor, misma severidad.
+        candidate_mods = resolve_mods_dir()
+        resolved_mods_dir = candidate_mods if isinstance(candidate_mods, pathlib.Path) else None
+        self._mods_dir_esperado = resolved_mods_dir
         output_path = synthesis_output_target(
             mo2=mo2_path,
             override=self._output_path,
@@ -408,8 +441,6 @@ class SynthesisPipelineService:
             )
 
         if solicitado != _brokered_synthesis.SYNTHESIS_BACKEND_STANDALONE:
-            candidate_mods = resolve_mods_dir()
-            resolved_mods_dir = candidate_mods if isinstance(candidate_mods, pathlib.Path) else None
             config = SynthesisConfig(
                 game_path=game_path,
                 mo2_path=mo2_path,
@@ -885,8 +916,16 @@ class SynthesisPipelineService:
         perfil_esperado: str,
         mo2_esperado: pathlib.Path,
         game_esperado: pathlib.Path,
+        mods_dir_esperado: object = _SIN_MODS_DIR_ESPERADO,
     ) -> str:
-        """Consulta la evidencia durable del perfil real, incluso en el sandbox."""
+        """Consulta la evidencia durable del perfil real, incluso en el sandbox.
+
+        ``mods_dir_esperado`` es el MODS_DIR de DESTINO capturado al construir el
+        runner. La re-resolución de acá (bajo el lock) usa el MISMO callable y
+        la MISMA normalización: comparar ``para_destino`` contra ``best_effort``
+        producía falsos ``STALE`` (#1170). Un cambio real entre ambos momentos
+        corta fail-closed antes de snapshots / ``begin_transaction``.
+        """
         from sky_claw.local.loot.outcome import parse_load_order_bytes
         from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
         from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil, evaluar_etapa6
@@ -902,6 +941,23 @@ class SynthesisPipelineService:
             if not isinstance(mo2, pathlib.Path) or not isinstance(game, pathlib.Path):
                 return StageReadinessState.MISSING.value
             if mo2.resolve() != mo2_esperado.resolve() or game.resolve() != game_esperado.resolve():
+                return StageReadinessState.STALE.value
+            # P0-C / #1170: paridad de ``mods_dir`` esperado vs re-resuelto BAJO
+            # el lock, con la misma resolución/normalización en ambos lados.
+            resolver = self._resolver_mods_dir_para_destino
+            if resolver is None:
+                resolver = self._path_resolver.get_mo2_mods_path_para_destino
+            bajo_lock = _normalizar_mods_dir(resolver())
+            esperado = (
+                bajo_lock if mods_dir_esperado is _SIN_MODS_DIR_ESPERADO else _normalizar_mods_dir(mods_dir_esperado)
+            )
+            if esperado != bajo_lock:
+                logger.warning(
+                    "Stage 6 readiness: STALE — mods_dir de destino cambió bajo el lock (%s → %s)",
+                    esperado,
+                    bajo_lock,
+                    extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": None},
+                )
                 return StageReadinessState.STALE.value
             perfil = mo2 / "profiles" / nombre
             almacen = almacen_por_defecto()
@@ -1199,9 +1255,20 @@ class SynthesisPipelineService:
                     runner._config.mo2_profile or runner._config.profile,
                     runner._config.mo2_path,
                     runner._config.game_path,
+                    mods_dir_esperado=self._mods_dir_esperado,
                 )
                 if estado_etapa6 != "COMMITTED_FRESH":
-                    raise SynthesisExecutionError(f"Stage 6 readiness: {estado_etapa6}")
+                    raise SynthesisExecutionError(
+                        registrar_denegacion(
+                            logger,
+                            codigo="Stage 6 readiness",
+                            estado=estado_etapa6,
+                            detalle="la evidencia de Wrye Bash (etapa 6) no acredita frescura bajo el lock",
+                            accion=ACCION_POR_ETAPA[6],
+                            pipeline_stage=self.PIPELINE_STAGE,
+                            tx_id=None,
+                        )
+                    )
 
                 # Sólo después del guard: una denegación nunca copia ni restaura salidas.
                 # Se publican los snapshots al lock sólo cuando todos fueron creados;

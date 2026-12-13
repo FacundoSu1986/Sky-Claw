@@ -28,6 +28,7 @@ from sky_claw.app.orchestrator.preview.action_manifest import build_action_manif
 from sky_claw.app.orchestrator.preview.flight_report import compose_flight_report_from_journal
 from sky_claw.local.tools.grass_cache_service import GrassCacheService
 from sky_claw.local.tools.loot_service import LootSortingService
+from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -91,6 +92,10 @@ async def _informe(journal: OperationJournal, tx_id: int) -> None:
     ya contestó «no» y el otro sort manifestó antes de ``persist_flight_report``.
     """
     informe = await compose_flight_report_from_journal(journal, transaction_id=tx_id)
+    # P0-C: los guards positivos exigen la captura autenticada del perfil, tal
+    # como la emite el LootSortingService real dentro del lock del sort.
+    perfil = pathlib.Path(informe.files_touched[0]).parent
+    informe = informe.model_copy(update={"evidencia_frescura": construir_evidencia_frescura(capturar_perfil(perfil))})
     await journal.persist_flight_report(informe, agent_id=_AGENTE, transaction_id=tx_id)
 
 
@@ -100,6 +105,8 @@ def instancia(tmp_path: pathlib.Path) -> pathlib.Path:
     plugins = raiz / "profiles" / "P" / "plugins.txt"
     plugins.parent.mkdir(parents=True)
     plugins.write_bytes(b"*Skyrim.esm\n")
+    (plugins.parent / "loadorder.txt").write_bytes(b"Skyrim.esm\n")
+    (plugins.parent / "modlist.txt").write_bytes(b"+Base\n")
     return raiz.resolve()
 
 
@@ -211,25 +218,45 @@ def _funciones_que_nombran(nombre: str) -> set[str]:
     return encontradas
 
 
+# ---------------------------------------------------------------------------
+# Re-pin P0-C (§11.4): los 3 censos siguen siendo IGUALDAD LITERAL, sin
+# ``<=``/``issubset`` ni conteos tolerantes. Racional: la primitiva ÚNICA
+# ``evaluar_evidencia_loot_con_informe`` devuelve ``(EvidenciaLoot, entrada)``;
+# los guards NO la consultan por su cuenta sino a través de la capa compartida
+# ``stage_readiness.evaluar_guard_etapa5``, que además valida la frescura del
+# perfil. El wrapper de conveniencia ``evaluar_evidencia_loot`` delega en ella
+# (no duplica la regla) y la supresión de informes tardíos conserva su propio
+# acceso a ``ultimo_manifiesto_loot``. Un cuarto consumidor, una llamada directa
+# a ``is_flight_report_committed`` o un guard nuevo sin parametrizar ROMPEN acá.
+# ---------------------------------------------------------------------------
+
+
 def test_la_familia_de_guards_consumidores_esta_congelada() -> None:
-    """Todo consumidor de la evidencia LOOT pasa por ``evaluar_evidencia_loot`` y
-    figura en ``_GUARDS``: agregar un guard sin parametrizarlo acá rompe el ancla."""
-    assert _funciones_que_nombran("evaluar_evidencia_loot") == set(_GUARDS)
+    """Censo 1/3: exactamente los dos guards de ``_GUARDS`` usan la capa compartida."""
+    assert _funciones_que_nombran("evaluar_guard_etapa5") == {
+        "sky_claw/local/tools/wrye_bash_service.py:WryeBashPipelineService._stage_guard",
+        "sky_claw/local/tools/grass_cache_service.py:GrassCacheService._stage_guard",
+    }
+    assert _funciones_que_nombran("evaluar_guard_etapa5") == set(_GUARDS)
+    # Y la primitiva única tiene exactamente DOS consumidores: el wrapper del
+    # contrato y la capa compartida (ningún servicio la llama a escondidas).
+    assert _funciones_que_nombran("evaluar_evidencia_loot_con_informe") == {
+        "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot",
+        "sky_claw/local/tools/stage_readiness.py:evaluar_guard_etapa5",
+    }
 
 
 def test_nadie_lee_el_informe_de_loot_salteando_la_regla_compartida() -> None:
-    """``is_flight_report_committed`` sólo se usa DENTRO del contrato: un guard que
-    lo llame directo reintroduce la lectura «última op = informe» sin mirar la TX."""
+    """Censo 2/3: ``is_flight_report_committed`` vive SÓLO en la primitiva única."""
     assert _funciones_que_nombran("is_flight_report_committed") == {
-        "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot",
+        "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot_con_informe",
     }
 
 
 def test_el_escritor_usa_el_mismo_manifiesto_que_los_lectores() -> None:
-    """La supresión de informes tardíos y los guards eligen el «último manifiesto
-    LOOT bajo la raíz» con la MISMA primitiva: si divergen, uno suprime lo que el
-    otro libera."""
+    """Censo 3/3: la supresión de tardíos y la primitiva única comparten el mismo
+    ``ultimo_manifiesto_loot``: si divergen, uno suprime lo que el otro libera."""
     assert _funciones_que_nombran("ultimo_manifiesto_loot") == {
-        "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot",
+        "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot_con_informe",
         "sky_claw/local/tools/loot_service.py:LootSortingService._informe_fue_superado",
     }

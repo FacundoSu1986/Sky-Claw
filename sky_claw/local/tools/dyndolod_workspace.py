@@ -180,6 +180,9 @@ _MOTIVO_POR_ESTADO: Final[dict[EstadoDelRoot, MotivoDeRechazo]] = {
 }
 
 _ETAPA: Final[str] = "dyndolod_workspace"
+#: SOP §5 regla 5 (P0-C): TODO registro con ``pipeline_stage`` lleva ``tx_id``.
+#: La resolución del workspace ocurre ANTES de abrir una transacción de la
+#: etapa 9, así que el valor honesto es ``None`` y no la ausencia de la clave.
 
 
 class WorkspaceRechazadoError(Exception):
@@ -685,7 +688,7 @@ def publicar_binding(root: pathlib.Path, recursos: ResourceBinding) -> tuple[Bin
     if gano:
         logger.info(
             "external_work_root inicializado: binding publicado.",
-            extra={"pipeline_stage": _ETAPA, "root": str(root), "binding_id": documento.binding_id},
+            extra={"pipeline_stage": _ETAPA, "tx_id": None, "root": str(root), "binding_id": documento.binding_id},
         )
         return documento, True
 
@@ -703,7 +706,7 @@ def publicar_binding(root: pathlib.Path, recursos: ResourceBinding) -> tuple[Bin
         )
     logger.info(
         "external_work_root ya inicializado por otro proceso: se reutiliza su binding.",
-        extra={"pipeline_stage": _ETAPA, "root": str(root), "binding_id": publicado.binding_id},
+        extra={"pipeline_stage": _ETAPA, "tx_id": None, "root": str(root), "binding_id": publicado.binding_id},
     )
     return publicado, False
 
@@ -2229,7 +2232,7 @@ async def resolver_workspace(
         logger.info(
             "DynDOLOD administrado NO CONFIGURADO: external_work_root ausente. "
             "El resto de Sky-Claw funciona normalmente.",
-            extra={"pipeline_stage": _ETAPA, "motivo": MotivoDeRechazo.NO_CONFIGURADO.value},
+            extra={"pipeline_stage": _ETAPA, "tx_id": None, "motivo": MotivoDeRechazo.NO_CONFIGURADO.value},
         )
         return None
 
@@ -2302,7 +2305,7 @@ async def resolver_workspace(
                         )
                         logger.info(
                             "Transición de external_work_root validada y registrada.",
-                            extra={"pipeline_stage": _ETAPA, "desde": str(viejo), "hacia": str(root)},
+                            extra={"pipeline_stage": _ETAPA, "tx_id": None, "desde": str(viejo), "hacia": str(root)},
                         )
 
             estado = await asyncio.to_thread(exigir_veredicto, root, recursos=recursos, registro=registro)
