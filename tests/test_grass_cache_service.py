@@ -373,7 +373,7 @@ async def test_guard_rechaza_manifiesto_started_posterior_al_informe(tmp_path: p
     perfil = tmp_path / "mo2" / "profiles" / "Default"
     target = perfil / "plugins.txt"
     target.parent.mkdir(parents=True)
-    target.write_text("*Skyrim.esm\n", encoding="utf-8")
+    target.write_bytes(b"*Skyrim.esm\n")
     journal = await _journal_con_informe_commiteado(tmp_path / "journal.db", target)
     try:
         tx_nueva = await journal.begin_transaction(description="loot_sort", agent_id=GrassCacheService.LOOT_AGENT_ID)
@@ -400,7 +400,7 @@ async def test_guard_acepta_informe_con_perfil_bajo_enlace(tmp_path: pathlib.Pat
     fisico = tmp_path / "fisico"
     plugins = fisico / "profiles" / "Default" / "plugins.txt"
     plugins.parent.mkdir(parents=True)
-    plugins.write_text("*Skyrim.esm\n", encoding="utf-8")
+    plugins.write_bytes(b"*Skyrim.esm\n")
     logico = tmp_path / "logico"
     _enlazar_directorio(fisico, logico)
     journal = await _journal_con_informe_commiteado(tmp_path / "journal.db", plugins.resolve())
