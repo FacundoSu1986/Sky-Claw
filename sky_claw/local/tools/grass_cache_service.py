@@ -595,18 +595,33 @@ class GrassCacheService:
         )
 
         teardown_failures: list[str] = []
-        clone_creado = False
+        clone_dir = pm.data_root / "profiles" / pm.clone_profile
         try:
             async with tx, autoridad, lo_tx:
                 lo_tx.acreditar_cierre()
                 await tx.assert_owned(verify_db=True)
                 await lo_tx.assert_owned(verify_db=True)
-                try:
+                clon_preexistente = await asyncio.to_thread(path_present, clone_dir)
+                clone_iniciado = False
+                clone_creado = False
+
+                async def _crear_clon() -> None:
+                    nonlocal clone_creado
                     await pm.create_clone_profile()
                     clone_creado = True
+
+                try:
+                    clone_iniciado = True
+                    await esperar_terminar(_crear_clon(), descripcion="crear_clon_fase_a_grass")
                     if conflicting_mods:
-                        await pm.disable_conflicting_mods(conflicting_mods)
-                    await mo2.preparar_modlist_brokered(pm.clone_profile)
+                        await esperar_terminar(
+                            pm.disable_conflicting_mods(conflicting_mods),
+                            descripcion="deshabilitar_mods_fase_a_grass",
+                        )
+                    await esperar_terminar(
+                        mo2.preparar_modlist_brokered(pm.clone_profile),
+                        descripcion="preparar_modlist_fase_a_grass",
+                    )
 
                     brokered_runner = BrokeredXEditGrassRunner(
                         broker=self._vfs_broker,
@@ -623,11 +638,29 @@ class GrassCacheService:
                     ws = await self._analyzer.list_grass_worldspaces(plugins, brokered_runner, timeout=timeout)
                     zb = await self._analyzer.detect_zero_bound_grass(plugins, brokered_runner, timeout=timeout)
                 finally:
-                    if clone_creado:
-                        teardown_failures = await esperar_terminar(
-                            self._teardown_best_effort(),
-                            descripcion="teardown_fase_a_grass",
-                        )
+                    debe_limpiar_clon = clone_creado
+                    if not debe_limpiar_clon and clone_iniciado and not clon_preexistente:
+                        # Si copytree falló a mitad dejando un destino parcial propio (no existía
+                        # antes de esta corrida bajo el lock), se limpia antes de soltar locks.
+                        try:
+                            debe_limpiar_clon = await esperar_terminar(
+                                asyncio.to_thread(path_present, clone_dir),
+                                descripcion="verificar_clon_parcial_fase_a_grass",
+                            )
+                        except OSError as exc:
+                            teardown_failures.append(
+                                f"No se pudo verificar si quedó clon parcial en {clone_dir}: {exc}"
+                            )
+                    if debe_limpiar_clon:
+                        teardown_failures = [
+                            *teardown_failures,
+                            *(
+                                await esperar_terminar(
+                                    self._teardown_best_effort(),
+                                    descripcion="teardown_fase_a_grass",
+                                )
+                            ),
+                        ]
         except LockAcquisitionError as exc:
             return {"success": False, "message": f"No se pudo tomar el lock para Fase A de grass: {exc}"}
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):

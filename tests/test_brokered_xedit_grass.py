@@ -26,6 +26,8 @@ import asyncio
 import hashlib
 import json
 import pathlib
+import shutil
+import threading
 import tomllib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -644,6 +646,163 @@ async def test_analyze_prerequisites_clona_ejecuta_en_broker_y_hace_teardown_en_
         await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
 
     pm.teardown.assert_awaited_once()
+
+
+async def test_analyze_prerequisites_cancelacion_durante_copia_drena_hilo_y_limpia_bajo_locks(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2: cancelar mientras `_clone_sync` copia en hilo espera fin de copia, limpia y recién suelta locks."""
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.grass_profile import GrassProfileManager
+    from sky_claw.local.mo2.vfs import MO2Controller
+
+    entorno = _crear_entorno_mo2(tmp_path)
+    shutil.rmtree(entorno["profile_clone"])
+    orig_modlist_sha = hashlib.sha256((entorno["profile_orig"] / "modlist.txt").read_bytes()).hexdigest()
+
+    validator = PathValidator(roots=[entorno["mo2_root"], entorno["game_dir"], entorno["xedit_exe"].parent])
+    mo2 = MO2Controller(entorno["mo2_root"], validator)
+    pm = GrassProfileManager(
+        install_root=entorno["mo2_root"],
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        path_validator=validator,
+        source_profile="Default",
+        controller=mo2,
+    )
+
+    eventos: list[str] = []
+    copia_en_curso = threading.Event()
+    liberar_copia = threading.Event()
+    clone_sync_original = pm._clone_sync
+
+    def _clone_sync_con_barrera(source: pathlib.Path, dest: pathlib.Path) -> pathlib.Path:
+        eventos.append("copy_started")
+        copia_en_curso.set()
+        assert liberar_copia.wait(timeout=5.0), "barrera de copia nunca liberada"
+        resultado = clone_sync_original(source, dest)
+        eventos.append("copy_finished")
+        return resultado
+
+    monkeypatch.setattr(pm, "_clone_sync", _clone_sync_con_barrera)
+
+    teardown_original = pm.teardown
+
+    async def _teardown_rastreado() -> list[pathlib.Path]:
+        res = await teardown_original()
+        eventos.append("teardown_done")
+        return res
+
+    monkeypatch.setattr(pm, "teardown", _teardown_rastreado)
+
+    class _LockRastreado:
+        async def __aenter__(self) -> _LockRastreado:
+            eventos.append("lock_acquired")
+            return self
+
+        async def __aexit__(self, *_exc: object) -> bool:
+            eventos.append("lock_released")
+            return False
+
+        async def assert_owned(self, *, verify_db: bool = False) -> None:
+            del verify_db
+
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado_grass"))
+    xedit_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        profile_manager=pm,
+        mo2=mo2,
+        game_path=entorno["game_dir"],
+        overwrite_grass_dir=entorno["mo2_root"] / "overwrite" / "Grass",
+        xedit_runner_provider=lambda: xedit_runner,
+        vfs_broker=AsyncMock(),
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+        lock_factory=lambda **_kw: _LockRastreado(),
+    )
+
+    tarea = asyncio.create_task(service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"]))
+    assert await asyncio.to_thread(copia_en_curso.wait, 5.0), "el hilo de copia no arrancó a tiempo"
+
+    eventos.append("cancel_sent")
+    tarea.cancel()
+    # Damos un turno al loop para que la cancelación llegue al await mientras el hilo sigue bloqueado.
+    await asyncio.sleep(0.05)
+    assert "lock_released" not in eventos, "no puede liberar locks mientras el hilo de copia sigue vivo"
+
+    liberar_copia.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+
+    assert eventos.index("copy_finished") < eventos.index("teardown_done")
+    assert eventos.index("teardown_done") < eventos.index("lock_released")
+    assert not entorno["profile_clone"].exists(), "el clon debe quedar eliminado tras la cancelación"
+    assert hashlib.sha256((entorno["profile_orig"] / "modlist.txt").read_bytes()).hexdigest() == orig_modlist_sha
+
+
+async def test_analyze_prerequisites_fallo_parcial_en_copia_limpia_clon_y_preserva_preexistente(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2: un fallo a mitad de copytree limpia el destino parcial propio, pero nunca borra un clon preexistente."""
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.grass_profile import GrassProfileManager
+    from sky_claw.local.mo2.vfs import MO2Controller
+
+    entorno = _crear_entorno_mo2(tmp_path)
+    shutil.rmtree(entorno["profile_clone"])
+
+    validator = PathValidator(roots=[entorno["mo2_root"], entorno["game_dir"], entorno["xedit_exe"].parent])
+    mo2 = MO2Controller(entorno["mo2_root"], validator)
+    pm = GrassProfileManager(
+        install_root=entorno["mo2_root"],
+        data_root=entorno["mo2_root"],
+        mods_dir=entorno["mods_dir"],
+        path_validator=validator,
+        source_profile="Default",
+        controller=mo2,
+    )
+
+    def _clone_sync_parcial(_source: pathlib.Path, dest: pathlib.Path) -> pathlib.Path:
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "parcial.txt").write_text("incompleto", encoding="utf-8")
+        raise OSError("fallo simulado a mitad de copytree")
+
+    monkeypatch.setattr(pm, "_clone_sync", _clone_sync_parcial)
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado_grass"))
+
+    xedit_runner = XEditRunner(entorno["xedit_exe"], entorno["game_dir"])
+    service = GrassCacheService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        profile_manager=pm,
+        mo2=mo2,
+        game_path=entorno["game_dir"],
+        overwrite_grass_dir=entorno["mo2_root"] / "overwrite" / "Grass",
+        xedit_runner_provider=lambda: xedit_runner,
+        vfs_broker=AsyncMock(),
+        preflight_runner=lambda _ctx: ResultadoPreflightGrass(),
+        lock_factory=lambda **_kw: _lock_fake(),
+    )
+
+    # Subcaso A: el clon NO existía; copytree falla dejando directorio parcial → debe limpiarse.
+    res_parcial = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
+    assert res_parcial["success"] is False
+    assert "copytree" in res_parcial["message"]
+    assert not entorno["profile_clone"].exists(), "el clon parcial creado por esta corrida debe limpiarse"
+
+    # Subcaso B: un clon YA existía antes (propiedad ajena) → NO debe borrarse.
+    monkeypatch.undo()
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: tmp_path / "estado_grass"))
+    entorno["profile_clone"].mkdir(parents=True, exist_ok=True)
+    centinela = entorno["profile_clone"] / "ajeno.txt"
+    centinela.write_text("no-borrar", encoding="utf-8")
+
+    res_preexistente = await service.analyze_prerequisites(["Skyrim.esm", "WorldMod.esp"])
+    assert res_preexistente["success"] is False
+    assert centinela.read_text(encoding="utf-8") == "no-borrar"
 
 
 # ---------------------------------------------------------------------------
