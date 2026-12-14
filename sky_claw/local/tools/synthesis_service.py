@@ -71,10 +71,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Centinela: ``_readiness_etapa6`` se llama directamente desde tests unitarios
-#  históricos sin ``mods_dir_esperado``. En producción ``execute_pipeline``
-#  SIEMPRE pasa el valor capturado antes del lock (ancla AST en
-#  ``tests/test_synthesis_guard_mods_dir.py``).
+#: Centinela de «el destino del runner NO dependió de ``mods_dir``»: rama
+#  ``overwrite``, runner inyectado o tests unitarios que llaman a
+#  ``_readiness_etapa6`` sin el parámetro. En producción ``execute_pipeline``
+#  SIEMPRE pasa ``_mods_dir_esperado`` (ancla AST en
+#  ``tests/test_synthesis_guard_mods_dir.py``), que vale el centinela hasta que
+#  una rama resuelve de verdad el ``mods_dir`` de destino (A1, auditoría #1183).
 _SIN_MODS_DIR_ESPERADO = object()
 
 
@@ -405,18 +407,22 @@ class SynthesisPipelineService:
         # overwrite), donde la declaración del INI es load-bearing — con
         # mod_directory declarado e irresoluble aborta con evidencia vía
         # get_mo2_mods_path_para_destino (no fabrica <datos>/mods en silencio).
-        resolve_mods_dir = self._path_resolver.get_mo2_mods_path_para_destino
+        resolver_para_destino = self._path_resolver.get_mo2_mods_path_para_destino
         # P0-C / #1170: MISMO callable para el valor esperado y para la
-        # re-resolución autoritativa bajo el lock. No agrega un acceso nuevo
-        # al accessor (el inventario de ``test_path_resolution_service.py``
-        # queda intacto).
-        self._resolver_mods_dir_para_destino = resolve_mods_dir
-        # Valor ESPERADO: se captura ANTES del lock y se compara con la
-        # re-resolución autoritativa de ``_readiness_etapa6``. Se resuelve una
-        # sola vez acá para ambos backends: mismo accessor, misma severidad.
-        candidate_mods = resolve_mods_dir()
-        resolved_mods_dir = candidate_mods if isinstance(candidate_mods, pathlib.Path) else None
-        self._mods_dir_esperado = resolved_mods_dir
+        # re-resolución autoritativa bajo el lock.
+        self._resolver_mods_dir_para_destino = resolver_para_destino
+        # El valor ESPERADO se registra sólo si alguna rama lo resuelve de
+        # verdad (A1, auditoría #1183). Con el ``overwrite`` presente el
+        # destino no depende de ``mods_dir`` y el centinela le dice al guard
+        # bajo lock que no hay paridad que comparar: resolverlo igual hacía
+        # fallar a un Synthesis que en ``main`` corría.
+        self._mods_dir_esperado = _SIN_MODS_DIR_ESPERADO
+
+        def resolve_mods_dir() -> pathlib.Path | None:
+            candidato = resolver_para_destino()
+            self._mods_dir_esperado = candidato if isinstance(candidato, pathlib.Path) else None
+            return candidato
+
         output_path = synthesis_output_target(
             mo2=mo2_path,
             override=self._output_path,
@@ -441,6 +447,10 @@ class SynthesisPipelineService:
             )
 
         if solicitado != _brokered_synthesis.SYNTHESIS_BACKEND_STANDALONE:
+            # El backend brokered SIEMPRE escribe en la raíz administrada bajo
+            # ``mods_dir``: acá la resolución es load-bearing (igual que en ``main``).
+            candidate_mods = resolve_mods_dir()
+            resolved_mods_dir = candidate_mods if isinstance(candidate_mods, pathlib.Path) else None
             config = SynthesisConfig(
                 game_path=game_path,
                 mo2_path=mo2_path,
@@ -944,13 +954,19 @@ class SynthesisPipelineService:
                 return StageReadinessState.STALE.value
             # P0-C / #1170: paridad de ``mods_dir`` esperado vs re-resuelto BAJO
             # el lock, con la misma resolución/normalización en ambos lados.
+            # Con el centinela el destino del runner no dependió de ``mods_dir``
+            # (rama ``overwrite`` o runner inyectado): no se consulta el accessor,
+            # que con un ``mod_directory`` irresoluble dejaba ``STALE`` para
+            # siempre (A1, auditoría #1183). Si hubo valor esperado pero falta el
+            # callable que lo resolvió, no hay re-resolución equivalente: STALE.
             resolver = self._resolver_mods_dir_para_destino
-            if resolver is None:
-                resolver = self._path_resolver.get_mo2_mods_path_para_destino
-            bajo_lock = _normalizar_mods_dir(resolver())
-            esperado = (
-                bajo_lock if mods_dir_esperado is _SIN_MODS_DIR_ESPERADO else _normalizar_mods_dir(mods_dir_esperado)
-            )
+            if mods_dir_esperado is _SIN_MODS_DIR_ESPERADO:
+                esperado = bajo_lock = None
+            elif resolver is None:
+                return StageReadinessState.STALE.value
+            else:
+                bajo_lock = _normalizar_mods_dir(resolver())
+                esperado = _normalizar_mods_dir(mods_dir_esperado)
             if esperado != bajo_lock:
                 logger.warning(
                     "Stage 6 readiness: STALE — mods_dir de destino cambió bajo el lock (%s → %s)",

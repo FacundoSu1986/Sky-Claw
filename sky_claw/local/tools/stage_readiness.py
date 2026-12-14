@@ -64,7 +64,6 @@ OUTPUTS_MODS_POSTERIORES: tuple[str, ...] = (
     "DynDOLOD_Output",
 )
 
-_PATRON_DYNDOLOD = re.compile(r"^DynDOLOD.*\.es[mp]$", re.IGNORECASE)
 _NOMBRES_CAPTURA = ("plugins.txt", "loadorder.txt", "modlist.txt")
 _CLAVES_EVIDENCIA = frozenset({"esquema", "huella_base", "huella", "outputs_plugins", "outputs_mods", "captura"})
 
@@ -305,8 +304,11 @@ def _nombres_de_salida_dinamicos(
 
     Los grupos de Synthesis llegan por parámetro explícito (mismo contrato que
     ``SynthesisPipelineService._readiness_etapa6``); jamás se escanea el disco ni
-    se usa ``Path.cwd()``. La familia ``Synthesis`` y los ``DynDOLOD*`` son
-    canónicas y se reconocen sin parámetro.
+    se usa ``Path.cwd()``. La familia ``Synthesis`` es canónica y se reconoce sin
+    parámetro. Las salidas de DynDOLOD NO se infieren por prefijo: son los nombres
+    EXACTOS de ``OUTPUTS_PLUGINS_POSTERIORES`` (``dyndolod_guia``). Un patrón
+    ``DynDOLOD*`` excluía plugins de terceros que LOOT sí ordena, y moverlos tras
+    el sort devolvía ``COMMITTED_FRESH`` (auditoría #1183, M1).
     """
     from sky_claw.local.tools.synthesis_runner import es_output_de_grupo
 
@@ -319,7 +321,7 @@ def _nombres_de_salida_dinamicos(
                 continue
             for entrada, _ in parse_load_order_bytes(datos.removeprefix(b"\xef\xbb\xbf")):
                 nombre = entrada.strip().decode("utf-8", errors="replace")
-                if any(es_output_de_grupo(nombre, grupo) for grupo in grupos) or _PATRON_DYNDOLOD.fullmatch(nombre):
+                if any(es_output_de_grupo(nombre, grupo) for grupo in grupos):
                     nombres.add(nombre)
     return nombres
 

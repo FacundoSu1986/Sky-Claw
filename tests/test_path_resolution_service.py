@@ -2358,13 +2358,7 @@ class TestAnclaSemanticaDeRaicesMo2:
     _MODS_PARA_DESTINO: dict[str, int] = {
         "sky_claw/__main__.py": 1,
         "sky_claw/app/orchestrator/grass_runtime_deps.py": 1,
-        # P0-C / #1170: el tercero es la re-resolución AUTORITATIVA bajo el
-        # lock en ``_readiness_etapa6`` (fallback cuando el runner se inyectó
-        # y no pasó por ``_ensure_synthesis_runner``). Es el MISMO accessor
-        # fail-closed que fijó ``_mods_dir_esperado``; NO es un destino de
-        # escritura nuevo ni un sensor best-effort encubierto. Comparar con
-        # ``best_effort`` producía falsos STALE por semánticas distintas.
-        "sky_claw/local/tools/synthesis_service.py": 3,
+        "sky_claw/local/tools/synthesis_service.py": 2,
     }
 
     #: Módulo → n.º de llamadas a ``get_mo2_path_raw()`` (raw install).

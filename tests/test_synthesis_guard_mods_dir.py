@@ -5,6 +5,13 @@ de la etapa 6 no puede re-resolver con ``best_effort`` y comparar semánticas
 distintas (falso ``STALE``). Ambos lados usan el MISMO accessor y la MISMA
 normalización; un cambio real entre la construcción del runner y el lock es
 ``STALE`` fail-closed, y una ruta equivalente (``..``, ``.``) sigue verde.
+
+A1 (auditoría #1183): ``mods_dir`` se resuelve SÓLO en la rama que lo usa como
+destino (sin ``overwrite`` o con la raíz administrada), igual que en ``main``.
+Con el ``overwrite`` presente el destino no depende de ``mods_dir``: ni el
+arranque del runner ni el guard bajo lock pueden consultarlo, porque un
+``mod_directory`` declarado e irresoluble bloqueaba un Synthesis que antes
+corría (regresión) y la re-resolución bajo lock lo dejaba ``STALE`` para siempre.
 """
 
 from __future__ import annotations
@@ -30,8 +37,23 @@ from tests.test_synthesis_service import (  # noqa: F401
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
 
+def _overwrite(servicio: SynthesisPipelineService) -> pathlib.Path:
+    return servicio._path_resolver.get_mo2_instance_data_root.return_value / "overwrite"  # type: ignore[attr-defined]
+
+
 @pytest.fixture
 def servicio(synthesis_service: SynthesisPipelineService) -> SynthesisPipelineService:  # noqa: F811
+    """Rama ``mods``: sin ``overwrite`` el destino SÍ cuelga de ``mods_dir``."""
+    overwrite = _overwrite(synthesis_service)
+    if overwrite.is_dir():
+        overwrite.rmdir()
+    return synthesis_service
+
+
+@pytest.fixture
+def servicio_con_overwrite(synthesis_service: SynthesisPipelineService) -> SynthesisPipelineService:  # noqa: F811
+    """Rama ``overwrite`` (la habitual en MO2): el destino NO depende de ``mods_dir``."""
+    _overwrite(synthesis_service).mkdir(parents=True, exist_ok=True)
     return synthesis_service
 
 
@@ -130,3 +152,70 @@ def test_execute_pipeline_pasa_mods_dir_esperado_al_guard() -> None:
     ]
     assert len(contenedores) == 1
     assert any(kw.arg == "mods_dir_esperado" for kw in contenedores[0].keywords)
+
+
+# ---------------------------------------------------------------------------
+# A1: rama ``overwrite`` — ``mods_dir`` no se consulta ni al arrancar ni bajo lock
+# ---------------------------------------------------------------------------
+
+
+def test_con_overwrite_un_mod_directory_irresoluble_no_impide_arrancar_el_runner(
+    servicio_con_overwrite: SynthesisPipelineService, resolver: object
+) -> None:
+    """Paridad con ``main``: el resolver de destino ni siquiera se invoca."""
+    resolver.get_mo2_mods_path_para_destino.side_effect = RuntimeError(  # type: ignore[attr-defined]
+        "El directorio de mods declarado 'Z:\\Inexistente' no existe."
+    )
+    runner = servicio_con_overwrite._ensure_synthesis_runner()
+
+    assert runner is not None
+    assert runner._config.output_path == _overwrite(servicio_con_overwrite)
+    resolver.get_mo2_mods_path_para_destino.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_con_overwrite_el_guard_bajo_lock_no_consulta_mods_dir(
+    servicio_con_overwrite: SynthesisPipelineService, resolver: object, tmp_path: pathlib.Path
+) -> None:
+    """Sin dependencia de ``mods_dir`` no hay paridad que comparar: nunca ``STALE`` por eso."""
+    resolver.get_mo2_mods_path_para_destino.side_effect = RuntimeError("mod_directory irresoluble")  # type: ignore[attr-defined]
+    servicio_con_overwrite._ensure_synthesis_runner()
+
+    assert _llamar(servicio_con_overwrite, tmp_path, servicio_con_overwrite._mods_dir_esperado) == "COMMITTED_FRESH"
+    resolver.get_mo2_mods_path_para_destino.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_con_overwrite_cambiar_mods_dir_no_es_falso_stale(
+    servicio_con_overwrite: SynthesisPipelineService, resolver: object, tmp_path: pathlib.Path
+) -> None:
+    mods = tmp_path / "MO2" / "mods"
+    mods.mkdir(parents=True, exist_ok=True)
+    otro = tmp_path / "OTRO" / "mods"
+    otro.mkdir(parents=True, exist_ok=True)
+    resolver.get_mo2_mods_path_para_destino.return_value = mods  # type: ignore[attr-defined]
+    servicio_con_overwrite._ensure_synthesis_runner()
+
+    resolver.get_mo2_mods_path_para_destino.return_value = otro  # type: ignore[attr-defined]
+    assert _llamar(servicio_con_overwrite, tmp_path, servicio_con_overwrite._mods_dir_esperado) == "COMMITTED_FRESH"
+
+
+def test_sin_overwrite_el_resolver_de_destino_se_consulta_y_se_registra(
+    servicio: SynthesisPipelineService, resolver: object, tmp_path: pathlib.Path
+) -> None:
+    """Rama ``mods``: el valor que fija el destino es el MISMO que compara el guard."""
+    mods = tmp_path / "MO2" / "mods"
+    mods.mkdir(parents=True, exist_ok=True)
+    resolver.get_mo2_mods_path_para_destino.return_value = mods  # type: ignore[attr-defined]
+    runner = servicio._ensure_synthesis_runner()
+
+    assert servicio._mods_dir_esperado == mods
+    assert runner._config.output_path.parent == mods
+    resolver.get_mo2_mods_path_para_destino.assert_called()  # type: ignore[attr-defined]
+
+
+def test_sin_overwrite_un_mod_directory_irresoluble_sigue_fallando_cerrado(
+    servicio: SynthesisPipelineService, resolver: object
+) -> None:
+    """La rama que SÍ depende de ``mods_dir`` conserva el fail-closed de siempre."""
+    resolver.get_mo2_mods_path_para_destino.side_effect = RuntimeError("mod_directory irresoluble")  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError, match="irresoluble"):
+        servicio._ensure_synthesis_runner()

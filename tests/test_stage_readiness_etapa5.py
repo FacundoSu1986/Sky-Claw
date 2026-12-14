@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import logging
 import pathlib
+import re
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -425,3 +426,48 @@ async def test_guard_5_a_6_reevalua_en_el_punto_unico_y_bloquea_toctou(
     assert len(llamadas) == 1
     assert bloqueado["reason"] == "EtapaPreviaFaltante"
     preparar.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# M1 (auditoría #1183): las salidas de DynDOLOD se excluyen por NOMBRE EXACTO.
+# Un patrón por prefijo (``DynDOLOD*``) excluía también plugins de TERCEROS que
+# LOOT sí ordena, y moverlos después del sort devolvía ``COMMITTED_FRESH``.
+# ---------------------------------------------------------------------------
+
+
+def test_las_salidas_de_dyndolod_son_exactamente_las_de_la_guia() -> None:
+    """Fuente única: la exclusión de DynDOLOD es la lista de ``dyndolod_guia``, sin patrones."""
+    from sky_claw.local.tools.dyndolod_guia import PLUGINS_DE_SALIDA_DE_DYNDOLOD
+
+    dyndolod = {n.casefold() for n in OUTPUTS_PLUGINS_POSTERIORES if n.casefold().startswith(("dyndolod", "occlusion"))}
+    assert dyndolod == {n.casefold() for n in PLUGINS_DE_SALIDA_DE_DYNDOLOD}
+    # Ningún patrón por prefijo sobrevive en el módulo: la clase se cierra por construcción.
+    assert not [v for v in vars(stage_readiness).values() if isinstance(v, re.Pattern) and "DynDOLOD" in v.pattern]
+
+
+@pytest.mark.parametrize(
+    "plugin_de_terceros",
+    ["DynDOLOD Seasons Patch.esp", "DynDOLOD_3.esp", "DynDOLODFix.esm", "Occlusion Fix.esp"],
+)
+def test_mover_un_plugin_de_terceros_con_nombre_dyndolod_es_stale(
+    tmp_path: pathlib.Path, plugin_de_terceros: str
+) -> None:
+    _perfil(tmp_path)
+    nombre = plugin_de_terceros.encode()
+    (tmp_path / "plugins.txt").write_bytes(b"*Skyrim.esm\n*A.esp\n*" + nombre + b"\n*Update.esm\n")
+    (tmp_path / "loadorder.txt").write_bytes(b"Skyrim.esm\nA.esp\n" + nombre + b"\nUpdate.esm\n")
+    evidencia = _evidencia(tmp_path)
+    assert evaluar_frescura_de_informe(evidencia, perfil=tmp_path) is StageReadinessState.COMMITTED_FRESH
+
+    # El usuario lo adelanta DESPUÉS del sort: el load order cambió de verdad.
+    (tmp_path / "plugins.txt").write_bytes(b"*Skyrim.esm\n*" + nombre + b"\n*A.esp\n*Update.esm\n")
+    (tmp_path / "loadorder.txt").write_bytes(b"Skyrim.esm\n" + nombre + b"\nA.esp\nUpdate.esm\n")
+    assert evaluar_frescura_de_informe(evidencia, perfil=tmp_path) is StageReadinessState.STALE
+
+
+def test_habilitar_un_plugin_de_terceros_con_nombre_dyndolod_es_stale(tmp_path: pathlib.Path) -> None:
+    _perfil(tmp_path)
+    evidencia = _evidencia(tmp_path)
+    (tmp_path / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Update.esm\n*DynDOLOD Seasons Patch.esp\n")
+    (tmp_path / "loadorder.txt").write_bytes(b"Skyrim.esm\nUpdate.esm\nDynDOLOD Seasons Patch.esp\n")
+    assert evaluar_frescura_de_informe(evidencia, perfil=tmp_path) is StageReadinessState.STALE
