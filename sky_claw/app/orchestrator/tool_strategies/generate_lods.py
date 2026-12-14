@@ -17,7 +17,11 @@ from sky_claw.local.tools.dyndolod_runner import DynDOLODExecutionError
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, ModoDeInteraccion, modo_de_interaccion_desde
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState
-from sky_claw.local.validators.etapas_previas_lods import estados_para_publicar, evidencia_de_etapas_previas
+from sky_claw.local.validators.etapas_previas_lods import (
+    EvidenciaDeEtapasPrevias,
+    estados_para_publicar,
+    evidencia_de_etapas_previas,
+)
 
 if TYPE_CHECKING:
     from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
@@ -171,7 +175,7 @@ class GenerateLodsStrategy:
         # completas no hay pregunta que proteger (arriba): el spawn mismo refuta un backend caído.
         backend = await self.service.verificar_backend_listo()
         if not backend.listo:
-            return self._corte_por_backend_no_listo(backend.motivo, faltantes)
+            return self._corte_por_backend_no_listo(backend.motivo, evidencia, run_texgen=run_texgen)
         decision, falla_del_canal = await self._pedir_confirmacion_sin_etapas_previas(faltantes)
         if decision is ResultadoConfirmacion.APROBADA:
             # P0-C: el override APROBADO en ASISTIDO declara SKIPPED_EXPLICIT en
@@ -236,7 +240,9 @@ class GenerateLodsStrategy:
         }
 
     @staticmethod
-    def _corte_por_backend_no_listo(motivo: str, faltantes: tuple[str, ...]) -> dict[str, Any]:
+    def _corte_por_backend_no_listo(
+        motivo: str, evidencia: EvidenciaDeEtapasPrevias, *, run_texgen: bool
+    ) -> dict[str, Any]:
         """Resultado de error del guard asistido cuando el backend no puede servir la corrida (sin pregunta previa)."""
         mensaje = (
             f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 asistida no se lanza y no se te pide "
@@ -247,7 +253,11 @@ class GenerateLodsStrategy:
             "success": False,
             "message": mensaje,
             "errors": [mensaje],
-            "etapas_faltantes": list(faltantes),
+            "etapas_faltantes": list(evidencia.faltantes),
+            # P1-C: el mismo mapa tipado que el resto de los cortes; sin pregunta no hay override.
+            "estados_etapas_previas": estados_para_publicar(
+                evidencia, run_texgen=run_texgen, interaction_mode=ModoDeInteraccion.ASISTIDO.value
+            ),
             "backend_no_listo": motivo,
             "assisted": True,
             "interaction_mode": ModoDeInteraccion.ASISTIDO.value,

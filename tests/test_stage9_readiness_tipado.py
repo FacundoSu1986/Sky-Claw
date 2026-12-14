@@ -17,6 +17,7 @@ aprobado en asistido/remoto ⇒ ``SKIPPED_EXPLICIT``; jamás en desatendido.
 
 from __future__ import annotations
 
+import ast
 import logging
 import pathlib
 from typing import Any
@@ -621,3 +622,223 @@ def test_un_motivo_atribuido_no_contamina_a_las_otras_etapas() -> None:
     assert evidencia.estados["6"] is StageReadinessState.COMMITTED_FRESH
     assert evidencia.estados["7"] is StageReadinessState.COMMITTED_FRESH
     assert evidencia.estados["8"] is StageReadinessState.MISSING
+
+
+# ---------------------------------------------------------------------------
+# P1-C L3: simetría GUI ↔ agente. La propiedad: TODA respuesta que publica
+# ``etapas_faltantes`` publica también ``estados_etapas_previas``, con el mismo
+# esquema y la misma semántica en las dos superficies; ``SKIPPED_EXPLICIT``
+# sólo después de un override humano aprobado (asistido o remoto).
+# ---------------------------------------------------------------------------
+
+_RAIZ_DEL_REPO = pathlib.Path(__file__).resolve().parents[1]
+_GUI = "sky_claw/app/orchestrator/tool_strategies/generate_lods.py"
+_AGENTE = "sky_claw/app/agent/tools/lod_tools.py"
+
+#: Las funciones de cada superficie que publican ``etapas_faltantes``, congeladas por igualdad: un
+#: sitio nuevo rompe el ancla hasta que se decide (y se verifica abajo) su mapa tipado.
+SITIOS_QUE_PUBLICAN_FALTANTES = {
+    _GUI: {
+        "GenerateLodsStrategy.execute",
+        "GenerateLodsStrategy._guard_de_etapas_previas_del_asistido",
+        "GenerateLodsStrategy._corte_por_backend_no_listo",
+    },
+    _AGENTE: {
+        "TrabajoDeLods.resumen",
+        "_resultado_por_backend_no_listo",
+        "GestorDeTrabajosDeLods.iniciar",
+    },
+}
+
+
+def _claves_publicadas(funcion: ast.AST) -> list[str]:
+    """Claves str que la función publica (literal de dict o ``x["clave"] = ...``), sin entrar a funciones anidadas."""
+    claves: list[str] = []
+    pendientes = list(ast.iter_child_nodes(funcion))
+    while pendientes:
+        nodo = pendientes.pop()
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(nodo, ast.Dict):
+            claves.extend(k.value for k in nodo.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+        if isinstance(nodo, ast.Assign):
+            for objetivo in nodo.targets:
+                if (
+                    isinstance(objetivo, ast.Subscript)
+                    and isinstance(objetivo.slice, ast.Constant)
+                    and isinstance(objetivo.slice.value, str)
+                ):
+                    claves.append(objetivo.slice.value)
+        pendientes.extend(ast.iter_child_nodes(nodo))
+    return claves
+
+
+def _funciones_calificadas(arbol: ast.Module) -> list[tuple[str, ast.AST]]:
+    funciones: list[tuple[str, ast.AST]] = []
+    for nodo in arbol.body:
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funciones.append((nodo.name, nodo))
+        elif isinstance(nodo, ast.ClassDef):
+            funciones.extend(
+                (f"{nodo.name}.{hijo.name}", hijo)
+                for hijo in nodo.body
+                if isinstance(hijo, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
+    return funciones
+
+
+def test_cada_respuesta_con_etapas_faltantes_publica_su_mapa_tipado() -> None:
+    """Ancla AST (enumera, no muestrea): los sitios están congelados y en cada uno hay tantas
+    publicaciones de ``estados_etapas_previas`` como de ``etapas_faltantes``."""
+    encontrados: dict[str, set[str]] = {}
+    for modulo in (_GUI, _AGENTE):
+        arbol = ast.parse((_RAIZ_DEL_REPO / modulo).read_text(encoding="utf-8"))
+        for nombre, funcion in _funciones_calificadas(arbol):
+            claves = _claves_publicadas(funcion)
+            if "etapas_faltantes" not in claves:
+                continue
+            encontrados.setdefault(modulo, set()).add(nombre)
+            assert claves.count("estados_etapas_previas") == claves.count("etapas_faltantes"), (modulo, nombre)
+    assert encontrados == SITIOS_QUE_PUBLICAN_FALTANTES
+
+
+#: Evidencias TIPADAS de prueba: ausente, desactualizada y no verificable (las tres clases de bloqueo).
+_EVIDENCIAS_DE_SIMETRIA = {
+    "missing_6": _FALTA_ETAPA6,
+    "stale_6_missing_8": _evidencia(
+        (
+            CodigoDeMotivo.ETAPA6_SIN_FRESCURA,
+            (DEPENDENCIA_ETAPA_6,),
+            StageReadinessState.STALE,
+            "etapa 6 (Wrye Bash): STALE — el recibo no acredita frescura",
+        ),
+        (CodigoDeMotivo.GRASS_CACHE_NO_VISIBLE, (DEPENDENCIA_ETAPA_8,), StageReadinessState.MISSING, "etapa 8: falta"),
+    ),
+    "verificacion_fallida": _evidencia(
+        (
+            CodigoDeMotivo.VERIFICACION_FALLIDA,
+            DEPENDENCIAS_ETAPA_9,
+            StageReadinessState.STALE,
+            "no se pudieron verificar las etapas previas: disco",
+        )
+    ),
+}
+
+
+def _esperado(evidencia: EvidenciaDeEtapasPrevias, *, run_texgen: bool, override: bool) -> dict[str, str]:
+    """El mapa esperado, escrito SIN el publicador bajo prueba."""
+    esperado: dict[str, str] = {}
+    for dep in DEPENDENCIAS_ETAPA_9:
+        estado = evidencia.estado_de(dep)
+        bloquea = estado in (StageReadinessState.MISSING, StageReadinessState.STALE)
+        esperado[dep] = "SKIPPED_EXPLICIT" if (override and bloquea) else estado.value
+    if not run_texgen:
+        esperado[DEPENDENCIA_TEXGEN] = "NOT_APPLICABLE"
+    return esperado
+
+
+def _servicio_de_lods(evidencia: EvidenciaDeEtapasPrevias, *, backend_listo: bool = True) -> MagicMock:
+    from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
+
+    servicio = MagicMock()
+    servicio.verificar_etapas_previas = MagicMock(return_value=evidencia)
+    servicio.verificar_backend_listo = AsyncMock(
+        return_value=PreflightDeBackend.ok() if backend_listo else PreflightDeBackend.bloqueado("bridge caído")
+    )
+    servicio.execute = AsyncMock(return_value={"success": True, "message": ""})
+    return servicio
+
+
+def _aprobador(decision: Any) -> Any:
+    async def aprobar(_faltantes: tuple[str, ...]) -> Any:
+        return decision
+
+    return aprobar
+
+
+_IDS_DE_EVIDENCIA = list(_EVIDENCIAS_DE_SIMETRIA)
+
+
+@pytest.mark.parametrize("run_texgen", [True, False], ids=["completa", "parcial"])
+@pytest.mark.parametrize("nombre", _IDS_DE_EVIDENCIA)
+@pytest.mark.parametrize(
+    "camino",
+    ["gui_desatendido", "gui_asistido_denegado", "gui_asistido_sin_canal", "gui_asistido_backend_no_listo"],
+)
+async def test_la_gui_publica_el_mapa_tipado_en_cada_corte(camino: str, nombre: str, run_texgen: bool) -> None:
+    from sky_claw.app.orchestrator.tool_strategies.generate_lods import GenerateLodsStrategy
+    from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
+
+    evidencia = _EVIDENCIAS_DE_SIMETRIA[nombre]
+    servicio = _servicio_de_lods(evidencia, backend_listo=camino != "gui_asistido_backend_no_listo")
+    aprobar = None if camino == "gui_asistido_sin_canal" else _aprobador(ResultadoConfirmacion.DENEGADA)
+    modo = "desatendido" if camino == "gui_desatendido" else "asistido"
+
+    resultado = await GenerateLodsStrategy(servicio, aprobar_sin_etapas_previas=aprobar).execute(
+        {"preset": "Medium", "run_texgen": run_texgen, "interaction_mode": modo}
+    )
+
+    assert resultado["success"] is False
+    assert resultado["etapas_faltantes"] == list(evidencia.faltantes)
+    assert resultado["estados_etapas_previas"] == _esperado(evidencia, run_texgen=run_texgen, override=False)
+    servicio.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("run_texgen", [True, False], ids=["completa", "parcial"])
+@pytest.mark.parametrize("nombre", _IDS_DE_EVIDENCIA)
+@pytest.mark.parametrize(
+    "camino", ["agente_sin_canal", "agente_denegado", "agente_backend_no_listo", "agente_aprobado"]
+)
+async def test_el_agente_publica_el_mismo_mapa_tipado_en_cada_camino(
+    camino: str, nombre: str, run_texgen: bool
+) -> None:
+    """El hermano remoto: mismas evidencias, mismo esquema, misma corrida parcial; ``SKIPPED_EXPLICIT``
+    sólo en el ``lods_status`` posterior al override aprobado."""
+    from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods
+    from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
+
+    evidencia = _EVIDENCIAS_DE_SIMETRIA[nombre]
+    servicio = _servicio_de_lods(evidencia, backend_listo=camino != "agente_backend_no_listo")
+    decision = ResultadoConfirmacion.APROBADA if camino == "agente_aprobado" else ResultadoConfirmacion.DENEGADA
+    gestor = GestorDeTrabajosDeLods(
+        proveedor_de_servicio=lambda: servicio,
+        aprobar_sin_etapas_previas=None if camino == "agente_sin_canal" else _aprobador(decision),
+    )
+    sin_override = _esperado(evidencia, run_texgen=run_texgen, override=False)
+
+    respuesta = await gestor.iniciar(
+        preset="Medium", run_texgen=run_texgen, create_snapshot=False, interaction_mode="desatendido"
+    )
+
+    assert respuesta["etapas_faltantes"] == list(evidencia.faltantes)
+    assert respuesta["estados_etapas_previas"] == sin_override
+    if camino == "agente_sin_canal":
+        assert respuesta["success"] is False
+        assert gestor.actual is None
+        return
+    trabajo = gestor.actual
+    assert trabajo is not None and trabajo.tarea is not None
+    assert gestor.estado()["estados_etapas_previas"] == sin_override  # esperando la aprobación
+    await trabajo.tarea
+
+    resumen = gestor.estado()
+    assert resumen["etapas_faltantes"] == list(evidencia.faltantes)
+    if camino == "agente_aprobado":
+        assert resumen["estados_etapas_previas"] == _esperado(evidencia, run_texgen=run_texgen, override=True)
+        servicio.execute.assert_awaited_once()
+        return
+    assert resumen["estados_etapas_previas"] == sin_override
+    assert "SKIPPED_EXPLICIT" not in resumen["estados_etapas_previas"].values()
+    servicio.execute.assert_not_awaited()
+    if camino == "agente_backend_no_listo":
+        assert trabajo.resultado is not None
+        assert trabajo.resultado["estados_etapas_previas"] == sin_override
+
+
+def test_un_trabajo_sin_etapas_faltantes_no_publica_mapa() -> None:
+    """Sin faltantes no hay nada que tipar: el resumen conserva su contrato previo."""
+    from sky_claw.app.agent.tools.lod_tools import TrabajoDeLods
+
+    resumen = TrabajoDeLods(id="t", parametros={}, iniciado_en=0.0).resumen()
+    assert "etapas_faltantes" not in resumen
+    assert "estados_etapas_previas" not in resumen
