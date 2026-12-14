@@ -53,6 +53,7 @@ _LADOS = {"ours", "theirs"}
 # Opciones con las que un shell recibe un comando como string (bash/sh/zsh, pwsh/powershell, cmd).
 _OPCIONES_DE_COMANDO = {"-c", "-lc", "-ic", "-command", "/c", "/k"}
 _PROFUNDIDAD_MAXIMA = 3
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd"}
 
 
 def _tokens(comando: str) -> list[str]:
@@ -69,9 +70,26 @@ def _es_puntuacion(token: str) -> bool:
     return bool(token) and all(c in "();<>|&" for c in token)
 
 
-def _es_git(token: str) -> bool:
+def _ejecutable(token: str) -> str:
     nombre = PureWindowsPath(token).name if "\\" in token else PurePath(token).name
-    return nombre.lower() in {"git", "git.exe"}
+    return nombre.lower().removesuffix(".exe")
+
+
+def _es_git(token: str) -> bool:
+    return _ejecutable(token) == "git"
+
+
+def _es_comando_de_shell(tokens: list[str], posicion: int) -> bool:
+    """True si ``tokens[posicion]`` es el string de ``<shell> [opciones] -c|-Command|/c``."""
+    if posicion == 0 or tokens[posicion - 1].lower() not in _OPCIONES_DE_COMANDO:
+        return False
+    # El ejecutable es la primera palabra que no es opción, yendo hacia atrás (`grep -c` no abre un shell).
+    for anterior in reversed(tokens[: posicion - 1]):
+        if _es_puntuacion(anterior):
+            return False
+        if not anterior.startswith("-"):
+            return _ejecutable(anterior) in _SHELLS
+    return False
 
 
 def _invocaciones_git(comando: str, profundidad: int = 0) -> list[tuple[str | None, str, list[str]]]:
@@ -79,8 +97,7 @@ def _invocaciones_git(comando: str, profundidad: int = 0) -> list[tuple[str | No
     tokens = _tokens(comando)
     invocaciones: list[tuple[str | None, str, list[str]]] = []
     for inicio, token in enumerate(tokens):
-        lanzado = inicio > 0 and tokens[inicio - 1].lower() in _OPCIONES_DE_COMANDO
-        if lanzado and profundidad < _PROFUNDIDAD_MAXIMA:
+        if profundidad < _PROFUNDIDAD_MAXIMA and _es_comando_de_shell(tokens, inicio):
             invocaciones.extend(_invocaciones_git(token, profundidad + 1))
         if not _es_git(token):
             continue

@@ -113,6 +113,10 @@ _CASOS: list[tuple[str, str, bool]] = [
     ('cmd /c "git stash pop"', "feat/x", True),
     ("bash -c \"bash -c 'git rebase main'\"", "feat/x", True),
     ('bash -c "git status && git log -1"', "feat/x", False),
+    # -c / -Command solo abren un comando si el ejecutable es un shell.
+    ("grep -c 'git stash pop' AGENTS.md", "feat/x", False),
+    ("rg -c 'git rebase' docs/", "feat/x", False),
+    ("/usr/bin/bash -c 'git rebase main'", "feat/x", True),
     # el texto citado no es un comando.
     ("git commit -m 'nunca usar git rebase ni git push --force'", "feat/x", False),
     ('gh pr create --body "no se hizo git stash pop"', "feat/x", False),
