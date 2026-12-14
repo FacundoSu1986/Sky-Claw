@@ -54,6 +54,7 @@ from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.orchestrator.sync_engine import SyncEngine
 from sky_claw.app.scraper.masterlist import MasterlistClient
 from sky_claw.app.scraper.nexus_downloader import NexusDownloader
+from sky_claw.app.security.agent_guardrail import construir_guardrail_del_agente
 from sky_claw.app.security.auth_token_manager import AuthTokenManager
 from sky_claw.app.security.credential_vault import CredentialVault
 from sky_claw.app.security.hitl import Decision, HITLGuard, HITLRequest
@@ -2803,6 +2804,9 @@ class AppContext:
                 mo2_profile=str(mo2_profile_path),
                 gateway=self.network.gateway,
                 vault=credential_vault,
+                # Inyección y PII sobre el mensaje del usuario en vivo; sin el
+                # detector de rutas, que bloquearía respuestas con rutas de MO2.
+                guardrail=construir_guardrail_del_agente(),
                 # M-01.1: history DB via DatabaseLifecycleManager (WAL recovery,
                 # hardened pragmas, coordinated shutdown_all checkpoint).
                 lifecycle=self.lifecycle.manager,
