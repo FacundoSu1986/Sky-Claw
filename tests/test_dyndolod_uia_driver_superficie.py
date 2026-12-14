@@ -70,6 +70,16 @@ PRIMITIVAS_WIN32_PROHIBIDAS: frozenset[str] = frozenset(
     }
 )
 
+#: Excepción ACOTADA, por archivo y por primitiva, congelada por igualdad literal (decisión del propietario, PR-I
+#: PR 2). El monitor de ciclo de vida de SSEEdit en modo ``-script:`` (solo LECTURA) postea ``BM_CLICK`` al botón
+#: ``OK`` del modal ``TfrmModuleSelect`` y ``WM_CLOSE`` a ``TfrmMain`` de SU PROPIO hijo (filtrado por PID y
+#: re-validado antes de cada post). No inyecta input (ni ``SendInput`` ni ``keybd_event`` ni foco) ni escribe texto
+#: (``WM_SETTEXT``), y no toca DynDOLOD: lo que #661 dejó fuera sigue fuera. Agregar un archivo o una primitiva a
+#: esta tabla es otra decisión del propietario, no un fix.
+PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO: dict[str, frozenset[str]] = {
+    "sky_claw/local/xedit/_script_lifecycle.py": frozenset({"PostMessageW", "BM_CLICK"}),
+}
+
 SHA_TEXGEN = "0939bc8f8cbae2e1b38f17d56fecd1b7a941dade0554e944886bd7f5c4807a62"
 
 
@@ -121,8 +131,26 @@ def test_ninguna_primitiva_de_inyeccion_win32_vive_en_el_paquete():
     for archivo in sorted(PAQUETE.rglob("*.py")):
         nombrados = _nombres_de_codigo(archivo) & PRIMITIVAS_WIN32_PROHIBIDAS
         if nombrados:
-            culpables[str(archivo.relative_to(RAIZ))] = sorted(nombrados)
-    assert culpables == {}
+            culpables[archivo.relative_to(RAIZ).as_posix()] = sorted(nombrados)
+    # Igualdad literal: la excepción no puede crecer en silencio (otra primitiva u otro archivo rompe el ancla) ni
+    # quedar huérfana (si el monitor deja de nombrarlas, la tabla se achica a mano).
+    assert culpables == {ruta: sorted(prims) for ruta, prims in PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO.items()}
+
+
+def test_la_excepcion_win32_no_autoriza_inyeccion_de_input_ni_texto():
+    # Lo que #661 sacó del runtime (input sintético, foco, escribir texto) no se puede autorizar por esta tabla.
+    nunca = {
+        "SendInput",
+        "keybd_event",
+        "mouse_event",
+        "SetForegroundWindow",
+        "WM_SETTEXT",
+        "SetWindowText",
+        "SetWindowTextW",
+    }
+    for ruta, prims in PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO.items():
+        assert prims <= PRIMITIVAS_WIN32_PROHIBIDAS, ruta
+        assert not (prims & nunca), (ruta, sorted(prims & nunca))
 
 
 def _modulos_importados(arbol: ast.AST) -> set[str]:

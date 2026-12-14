@@ -695,3 +695,57 @@ async def test_run_capture_acotado_tolera_hijo_que_sale_sin_leer_stdin():
         max_output_bytes=4096,
     )
     assert (out, rc) == (b"rapido", 2)
+
+
+# --- on_process_started (PR-I PR 2: monitor de SSEEdit en modo script) ------
+
+
+async def test_run_capture_on_process_started_recibe_el_pid_antes_de_esperar():
+    """El hook ve el PID con el hijo ya lanzado y ANTES de que ``run_capture`` lo espere."""
+    vistos: list[int] = []
+
+    async def _communicate(*_a, **_k):
+        assert vistos == [4242], "el hook tiene que haber corrido antes de esperar la salida"
+        return (b"out", b"")
+
+    proc = _proc(communicate=AsyncMock(side_effect=_communicate), returncode=0)
+    proc.pid = 4242
+    with patch("asyncio.create_subprocess_exec", return_value=proc):
+        resultado = await run_capture(["tool.exe"], timeout=5.0, on_process_started=vistos.append)
+
+    assert resultado == (b"out", b"", 0)
+    assert vistos == [4242]
+
+
+async def test_run_capture_on_process_started_con_un_proceso_real():
+    vistos: list[int] = []
+    _out, _err, rc = await run_capture([sys.executable, "-c", "pass"], timeout=30.0, on_process_started=vistos.append)
+
+    assert rc == 0
+    assert len(vistos) == 1
+    assert isinstance(vistos[0], int) and vistos[0] > 0
+
+
+async def test_run_capture_on_process_started_que_falla_mata_cosecha_y_propaga():
+    """Un monitor que no pudo arrancar no deja un hijo huérfano esperando el timeout."""
+
+    def _hook_roto(_pid: int) -> None:
+        raise RuntimeError("monitor roto")
+
+    proc = _proc()
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=proc),
+        pytest.raises(RuntimeError, match="monitor roto"),
+    ):
+        await run_capture(["tool.exe"], timeout=5.0, on_process_started=_hook_roto)
+
+    proc.kill.assert_called_once()
+    proc.wait.assert_awaited()
+    proc.communicate.assert_not_awaited()
+
+
+async def test_run_capture_on_process_started_no_corre_si_el_spawn_falla():
+    vistos: list[int] = []
+    with patch("asyncio.create_subprocess_exec", side_effect=FileNotFoundError), pytest.raises(FileNotFoundError):
+        await run_capture(["missing.exe"], timeout=5.0, on_process_started=vistos.append)
+    assert vistos == []
