@@ -14,8 +14,11 @@ escribe el motivo en stderr y sale con 2 (Claude Code bloquea la llamada y le mu
 motivo al modelo). Una entrada que no es JSON deja pasar con un aviso: no viene de un
 comando y bloquearla frenaría toda la sesión por un fallo del harness.
 
-Límite: mira el texto del comando; no ve config de git (``pull.rebase``), alias ni scripts
-que llamen a git por dentro.
+El string que recibe un shell lanzado (``bash -c``, ``pwsh -Command``, ``cmd /c``) se vuelve a
+analizar como comando, con profundidad acotada.
+
+Límite: mira el texto del comando; no ve config de git (``pull.rebase``), alias, scripts que
+llamen a git por dentro ni comandos codificados (``-EncodedCommand``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,9 @@ _SUBCOMANDOS_QUE_MUTAN_REFS = {
 }
 _GLOBALES_CON_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 _LADOS = {"ours", "theirs"}
+# Opciones con las que un shell recibe un comando como string (bash/sh/zsh, pwsh/powershell, cmd).
+_OPCIONES_DE_COMANDO = {"-c", "-lc", "-ic", "-command", "/c", "/k"}
+_PROFUNDIDAD_MAXIMA = 3
 
 
 def _tokens(comando: str) -> list[str]:
@@ -68,11 +74,14 @@ def _es_git(token: str) -> bool:
     return nombre.lower() in {"git", "git.exe"}
 
 
-def _invocaciones_git(comando: str) -> list[tuple[str | None, str, list[str]]]:
+def _invocaciones_git(comando: str, profundidad: int = 0) -> list[tuple[str | None, str, list[str]]]:
     """Devuelve (ruta de ``-C``, subcomando, argumentos) por cada ``git`` del comando."""
     tokens = _tokens(comando)
     invocaciones: list[tuple[str | None, str, list[str]]] = []
     for inicio, token in enumerate(tokens):
+        lanzado = inicio > 0 and tokens[inicio - 1].lower() in _OPCIONES_DE_COMANDO
+        if lanzado and profundidad < _PROFUNDIDAD_MAXIMA:
+            invocaciones.extend(_invocaciones_git(token, profundidad + 1))
         if not _es_git(token):
             continue
         resto: list[str] = []
@@ -112,13 +121,16 @@ def _motivo_push(args: list[str], rama: Callable[[], str | None]) -> str | None:
     forzado = {"--force", "--mirror", "--force-if-includes"}
     if any(a in forzado or a.startswith("--force-with-lease") for a in args) or "f" in _opciones_cortas(args):
         return "push forzado: reescribe la historia que ya revisaron los bots. Empujá commits nuevos."
+    if any(a in {"--all", "--branches"} for a in args):
+        return "push de todas las ramas: incluye `main`. Empujá solo tu rama."
     posicionales = [a for a in args if not a.startswith("-")]
     refspecs = posicionales[1:]
     if any(r.startswith("+") for r in refspecs):
         return "push con refspec `+` (forzado): empujá commits nuevos."
     if any(_destino_es_main(r) for r in refspecs):
         return "push a `main`: main recibe solo squash de PRs. Empujá tu rama y abrí un PR."
-    if not refspecs and rama() == "main":
+    # Sin refspec, o con HEAD/@, el destino es la rama actual.
+    if (not refspecs or any(r in {"HEAD", "@"} for r in refspecs)) and rama() == "main":
         return "push estando en `main`: main recibe solo squash de PRs. Trabajá en una rama."
     return None
 

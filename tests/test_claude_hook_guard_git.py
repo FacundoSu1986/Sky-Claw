@@ -56,6 +56,11 @@ _CASOS: list[tuple[str, str, bool]] = [
     ("git push origin HEAD:main", "feat/x", True),
     ("git push origin feat/x:refs/heads/main", "feat/x", True),
     ("git push", "main", True),
+    ("git push origin HEAD", "main", True),
+    ("git push origin @", "main", True),
+    ("git push origin HEAD", "feat/x", False),
+    ("git push --all", "feat/x", True),
+    ("git push origin --branches", "feat/x", True),
     ("git push -u origin feat/x", "feat/x", False),
     ("git push", "feat/x", False),
     # elegir un lado entero en un conflicto.
@@ -100,6 +105,14 @@ _CASOS: list[tuple[str, str, bool]] = [
     ("git.exe push -f", "feat/x", True),
     ("C:/Program Files/Git/cmd/git.exe stash pop", "feat/x", True),
     ("git status; if ($?) { git log -1 }", "feat/x", False),
+    # el string que recibe un shell lanzado también es un comando.
+    ('bash -c "git rebase main"', "feat/x", True),
+    ("sh -lc 'git push --force'", "feat/x", True),
+    ('pwsh -Command "git stash pop"', "feat/x", True),
+    ('powershell.exe -NoProfile -Command "git fetch; git rebase origin/main"', "feat/x", True),
+    ('cmd /c "git stash pop"', "feat/x", True),
+    ("bash -c \"bash -c 'git rebase main'\"", "feat/x", True),
+    ('bash -c "git status && git log -1"', "feat/x", False),
     # el texto citado no es un comando.
     ("git commit -m 'nunca usar git rebase ni git push --force'", "feat/x", False),
     ('gh pr create --body "no se hizo git stash pop"', "feat/x", False),
