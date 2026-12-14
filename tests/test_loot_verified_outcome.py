@@ -1428,12 +1428,14 @@ async def test_no_change_no_se_convierte_en_error_en_ninguna_superficie(
     monkeypatch.setenv("LOCALAPPDATA", str(la))
     agente = json.loads(
         await run_loot_sort(
-            MagicMock(),
-            _runner(resultado=_ok()),
-            None,
+            # El servicio único que la tool recibe de AppContext.
+            LootSortingService(
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                loot_runner=_runner(resultado=_ok()),
+                profile="Default",
+            ),
             profile="Default",
-            lock_manager=lock_manager,
-            snapshot_manager=snapshot_manager,
         )
     )
     assert agente["success"] is True
@@ -1451,12 +1453,14 @@ async def test_agente_recibe_la_razon_tipada_del_fail(lock_manager, snapshot_man
     monkeypatch.setenv("LOCALAPPDATA", str(la))
     agente = json.loads(
         await run_loot_sort(
-            MagicMock(),
-            _runner(resultado=_ok(TESTIGO_INTACTO)),
-            None,
+            # El servicio único que la tool recibe de AppContext.
+            LootSortingService(
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                loot_runner=_runner(resultado=_ok(TESTIGO_INTACTO)),
+                profile="Default",
+            ),
             profile="Default",
-            lock_manager=lock_manager,
-            snapshot_manager=snapshot_manager,
         )
     )
     assert agente["success"] is False

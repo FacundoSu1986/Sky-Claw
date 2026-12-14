@@ -179,6 +179,10 @@ class PreflightService:
         disk_check: Sensor de presupuesto de disco de la etapa 9: callable que
             devuelve el :class:`DiskBudgetScan` (closure sobre
             ``DiskBudgetChecker.check``). Corre en un thread (``disk_usage``).
+        cachear_version: True (default) mide la versión de LOOT una sola vez
+            por instancia. False consulta al detector en cada ``run()`` y le
+            deja la caché a él (el servicio de LOOT cachea por identidad del
+            binario: una versión desconocida no se recuerda).
     """
 
     def __init__(
@@ -195,6 +199,7 @@ class PreflightService:
         visibility_check: VisibilityCheck | None = None,
         disk_check: DiskCheck | None = None,
         omit_unconfigured: bool = False,
+        cachear_version: bool = True,
     ) -> None:
         self._vfs_checker = vfs_checker
         self._masters_check = masters_check
@@ -219,9 +224,16 @@ class PreflightService:
         self._detect_version = loot_version_detector
         # Caché de la detección: correr `loot --version` en cada ritual sería
         # relanzar el binario innecesariamente (y en el peor caso, pagar el
-        # timeout completo por corrida). La versión instalada no cambia
-        # durante la vida del servicio. El lock evita el doble disparo ante
+        # timeout completo por corrida). El lock evita el doble disparo ante
         # run() concurrentes (review Copilot PR #240).
+        #
+        # ``cachear_version=False`` delega la caché en el detector: es lo que usa
+        # el servicio de LOOT, que vive toda la sesión y cachea por IDENTIDAD del
+        # binario (instalar o actualizar LOOT a mitad de sesión cambia la versión,
+        # y la versión decide el rojo compuesto). Ancla:
+        # tests/test_loot_preflight_exe_del_runner.py. El resto de los preflights
+        # conserva la caché de una sola vez.
+        self._cachear_version = cachear_version
         self._version_cache: tuple[int, int, int] | None = None
         self._version_checked = False
         self._version_lock = asyncio.Lock()
@@ -274,7 +286,9 @@ class PreflightService:
         loot_detected = self._detect_version is not None
         if self._detect_version is not None:
             async with self._version_lock:
-                if not self._version_checked:
+                if not self._cachear_version:
+                    self._version_cache = await self._detect_version()
+                elif not self._version_checked:
                     self._version_cache = await self._detect_version()
                     self._version_checked = True
             loot_version = self._version_cache

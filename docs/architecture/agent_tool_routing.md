@@ -31,7 +31,8 @@ flowchart LR
 `AsyncToolRegistry` anuncia schemas, aplica el `params_model`, allowlist por
 sesión y timeout del round. No tiene un middleware HITL general: la política
 base es lock-only, aunque handlers concretos como `download_mod` reciben un
-`HITLGuard` explícito.
+`HITLGuard` explícito, y `run_loot_sort`, `run_pandora` y `run_bodyslide` piden
+aprobación de corrida propia (`aprobacion_corridas.py`, #1187).
 
 ## Ruta de rituales
 
@@ -93,6 +94,49 @@ headless (#862) y cerrar la deuda HITL de [ADR 0016](../adr/0016-etapa-6-wrye-ba
 perfil ni `plugins.txt`, y la construcción real ocurre manualmente en Wrye Bash
 GUI. Synthesis tampoco usa ese middleware porque su sandbox solicita aprobación
 post-ejecución sobre el diff; agregar el gate previo sería double-gating.
+
+## Servicio único de LOOT
+
+Las dos rutas siguen siendo distintas, pero LOOT ya no tiene **dos instancias** de
+su servicio. `AppContext` construye `LootSortingService` una sola vez (lock, journal,
+snapshots, preflight, masterlist, runner VFS y `require_vfs=True`) y entrega esa
+misma instancia a las dos superficies:
+
+- ruta LLM: `AsyncToolRegistry(loot_service=…)` → `run_loot_sort(loot_service, profile=…)`,
+  que no construye nada y falla cerrado si no recibe el servicio;
+- ruta de rituales: el bootloader de la GUI la pasa a `SupervisorAgent(loot_service=…)`,
+  y `build_orchestration_composition` la registra en `ExecuteLootSortingStrategy`.
+
+La propiedad: *el lock, la caja negra, los snapshots, el preflight y la guardia VFS
+protegen igual a la GUI y al agente solo si los dos usan la misma instancia*. Antes,
+cada argumento nuevo del constructor había que cablearlo dos veces, y el segundo cable
+se olvidaba (#190, #240, #243, A3 #1176, PR-B). El composition root conserva una
+construcción de respaldo **solo** para el supervisor standalone y los tests, y
+rechaza recibir a la vez el servicio y las piezas (`loot_runner`/`require_vfs`) para
+construir otro. Si algún día `start_full` no publicara el servicio, el bootloader
+pide ese respaldo con `require_vfs=True` (falla cerrado en vez de lanzar LOOT fuera
+de MO2).
+
+Lo que **no** se unifica: la aprobación humana, que es política de cada
+superficie. La GUI sigue pasando por el `HitlGateMiddleware`, y el agente pide la
+aprobación de corrida de `aprobacion_corridas` dentro de `run_loot_sort`, antes de
+tocar el servicio compartido. Unificar la instancia no unifica esa política.
+
+Un servicio que vive toda la sesión cambia una suposición del preflight: la
+versión de LOOT (que decide el rojo compuesto «enlaces + LOOT <0.29») ya no se
+mide una sola vez. La propiedad: *el preflight mide el binario que el runner va a
+lanzar, y lo vuelve a medir si cambia*. El servicio le pregunta al runner de la
+corrida (`loot_exe_efectivo`, que implementan `BrokeredLootRunner` y la guardia
+rearmable) y cachea la versión por identidad del binario (ruta, tamaño y fecha).
+Una versión desconocida no se cachea. Instalar o actualizar LOOT a mitad de sesión
+se refleja en la corrida siguiente, sin reiniciar.
+
+Anclas: `tests/test_loot_servicio_unico.py` (censo AST de constructores congelado por
+igualdad, cableado de `AppContext` y del bootloader, y comportamiento de cada costura),
+`tests/test_loot_preflight_exe_del_runner.py` (el binario medido es el del runner,
+instalación y actualización a mitad de sesión, las dos superficies sobre la misma
+instancia y censo de los runners VFS-aware),
+`tests/test_loot_masterlist_provision.py` y `tests/test_loot_exe_sandbox.py`.
 
 ## Contratos que no deben mezclarse
 

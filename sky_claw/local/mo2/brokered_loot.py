@@ -214,6 +214,14 @@ class BrokeredLootRunner:
         """``LOOT.exe`` que lanza el worker (su ``VERSIONINFO`` decide la rama del masterlist, PR-B)."""
         return self._loot_exe
 
+    async def loot_exe_efectivo(self) -> pathlib.Path | None:
+        """El ``LOOT.exe`` que va a lanzar ``sort``: el preflight mide la versión de ESTE binario.
+
+        Fuente única con el lanzamiento (revisión adversarial PR #1192): el preflight del servicio no
+        adivina el binario, se lo pregunta al runner. Ancla: tests/test_loot_preflight_exe_del_runner.py.
+        """
+        return self._loot_exe
+
     @property
     def game(self) -> str:
         """Id INTERNO del juego: el job siempre pide el default (``"game"`` del payload)."""
@@ -471,6 +479,23 @@ class VfsRequiredLootRunner:
         self._runner = runner
         logger.info("LOOT: runner productivo rearmado para el perfil %s tras el arranque.", self._perfil)
         return runner
+
+    async def loot_exe_efectivo(self) -> pathlib.Path | None:
+        """El ``LOOT.exe`` que va a lanzar ``sort``, o ``None`` si todavía no hay LOOT que lanzar.
+
+        Rearma igual que ``sort`` (mismas rutas vigentes, mismo techo de tiempo) y deja armado el runner
+        que ``sort`` reusa: el preflight mide el binario que efectivamente corre, también el que el operador
+        instaló después del arranque. Sin LOOT contesta ``None`` (versión desconocida) y no lanza: el motivo
+        lo da ``sort``, que sigue fallando cerrado con :class:`LOOTNotFoundError`.
+        """
+        if self._runner is not None:
+            return self._runner.loot_exe
+        if self._reconstruir is None or self._perfil is None:
+            return None
+        try:
+            return (await self._rearmar()).loot_exe
+        except LOOTNotFoundError:
+            return None
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
         runner = self._runner if self._runner is not None else await self._rearmar()
