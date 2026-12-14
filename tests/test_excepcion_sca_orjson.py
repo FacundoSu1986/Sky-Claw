@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import re
 import tomllib
+from collections import Counter
 from pathlib import Path
 from typing import Any, cast
 
@@ -54,6 +55,10 @@ _ID_AVISO_RE = re.compile(r"\b(?:PYSEC-\d{4}-\d+|GHSA-[0-9a-z-]+|CVE-\d{4}-\d+)\
 _FECHA_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 # invocación de pip-audit como comando (no su instalación con «pip install ... pip-audit»)
 _INVOCA_PIP_AUDIT_RE = re.compile(r"(?m)^\s*pip-audit\s")
+# La decisión de vencimiento se congela por igualdad literal: buscar fragmentos («-gt», «.Date») no detecta
+# un operador invertido (-lt), un límite corrido (-ge vence un día antes) ni los operandos al revés. Vale
+# mientras la fecha UTC (sin hora) sea <= ORJSON_SCA_EXPIRES: el 2027-01-31 pasa, el 2027-02-01 falla.
+GUARDA_UTC = "if ((Get-Date).ToUniversalTime().Date -gt $vence) {"
 
 
 def _workflow() -> dict[str, Any]:
@@ -74,13 +79,23 @@ def _violaciones(workflow: dict[str, Any]) -> list[str]:
     if str(env.get(VAR_FECHA)) != FECHA_VENCIMIENTO:
         errores.append(f"{VAR_FECHA} del job security debe ser {FECHA_VENCIMIENTO}: {env.get(VAR_FECHA)!r}")
 
-    pasos = {
-        p.get("name"): str(p.get("run", "")) for p in job["steps"] if _INVOCA_PIP_AUDIT_RE.search(str(p.get("run", "")))
-    }
-    if set(pasos) != set(PASOS_PIP_AUDIT):
-        errores.append(f"pasos de pip-audit del job security: {sorted(map(str, pasos))} != {sorted(PASOS_PIP_AUDIT)}")
+    # nombres únicos en TODO el job: un paso homónimo no puede quedar tapado por otro que sí cumple
+    nombres = Counter(str(p["name"]) for p in job["steps"] if "name" in p)
+    if duplicados := sorted(n for n, veces in nombres.items() if veces > 1):
+        errores.append(f"pasos duplicados en el job security: {duplicados}")
 
-    for nombre, run in pasos.items():
+    # lista, no dict: cada paso que invoca pip-audit se valida por separado aunque repita nombre
+    pasos = [
+        (str(p.get("name")), str(p.get("run", "")))
+        for p in job["steps"]
+        if _INVOCA_PIP_AUDIT_RE.search(str(p.get("run", "")))
+    ]
+    if sorted(n for n, _ in pasos) != sorted(PASOS_PIP_AUDIT):
+        errores.append(
+            f"pasos de pip-audit del job security: {sorted(n for n, _ in pasos)} != {sorted(PASOS_PIP_AUDIT)}"
+        )
+
+    for nombre, run in pasos:
         if nombre not in PASOS_PIP_AUDIT:
             continue
         lock, usa_excepcion = PASOS_PIP_AUDIT[nombre]
@@ -97,12 +112,16 @@ def _violaciones(workflow: dict[str, Any]) -> list[str]:
             errores.append(f"{nombre}: debe pasar los IDs de {VAR_IDS} como --ignore-vuln")
         # la guarda de vencimiento existe, lee la fecha del env, falla y corre ANTES de pip-audit
         guarda = run.find(f"$env:{VAR_FECHA}")
+        invocacion = _INVOCA_PIP_AUDIT_RE.search(run)
         if guarda == -1 or "exit 1" not in run:
             errores.append(f"{nombre}: falta la guarda de vencimiento conectada a {VAR_FECHA}")
-        elif (invocacion := _INVOCA_PIP_AUDIT_RE.search(run)) is None or guarda > invocacion.start():
+        elif invocacion is None or guarda > invocacion.start():
             errores.append(f"{nombre}: la guarda de vencimiento debe correr antes de pip-audit")
-        if "ToUniversalTime()" not in run:
-            errores.append(f"{nombre}: la guarda de vencimiento debe comparar en UTC")
+        lineas = [ln.strip() for ln in run.splitlines()]
+        if lineas.count(GUARDA_UTC) != 1:
+            errores.append(f"{nombre}: la guarda de vencimiento debe ser exactamente «{GUARDA_UTC}» (una vez)")
+        elif invocacion is not None and run.find(GUARDA_UTC) > invocacion.start():
+            errores.append(f"{nombre}: la guarda de vencimiento debe correr antes de pip-audit")
     return errores
 
 
@@ -142,6 +161,11 @@ def test_el_comentario_de_la_excepcion_declara_la_misma_fecha_y_el_cierre() -> N
         ("ignore_en_build", PASO_BUILD),
         ("id_literal_en_el_base", "literales"),
         ("paso_nuevo_de_pip_audit", "pasos de pip-audit"),
+        ("operador_lt_en_el_base", "guarda de vencimiento debe ser exactamente"),
+        ("operador_ge_en_el_extra", "guarda de vencimiento debe ser exactamente"),
+        ("sin_date_en_el_base", "guarda de vencimiento debe ser exactamente"),
+        ("operandos_invertidos_en_el_extra", "guarda de vencimiento debe ser exactamente"),
+        ("paso_duplicado_sin_guarda", "pasos duplicados"),
     ],
 )
 def test_el_ancla_detecta_cada_desvio(mutacion: str, fragmento: str) -> None:
@@ -164,6 +188,24 @@ def test_el_ancla_detecta_cada_desvio(mutacion: str, fragmento: str) -> None:
         pasos[PASO_BASE]["run"] += "\npip-audit --strict -r requirements.lock --ignore-vuln GHSA-xxxx-yyyy-zzzz"
     elif mutacion == "paso_nuevo_de_pip_audit":
         job["steps"].append({"name": "Pip-audit otro lock", "run": "pip-audit --strict -r otro.lock"})
+    elif mutacion == "operador_lt_en_el_base":
+        pasos[PASO_BASE]["run"] = pasos[PASO_BASE]["run"].replace(".Date -gt $vence", ".Date -lt $vence")
+    elif mutacion == "operador_ge_en_el_extra":
+        pasos[PASO_EXTRA]["run"] = pasos[PASO_EXTRA]["run"].replace(".Date -gt $vence", ".Date -ge $vence")
+    elif mutacion == "sin_date_en_el_base":
+        pasos[PASO_BASE]["run"] = pasos[PASO_BASE]["run"].replace("ToUniversalTime().Date -gt", "ToUniversalTime() -gt")
+    elif mutacion == "operandos_invertidos_en_el_extra":
+        pasos[PASO_EXTRA]["run"] = pasos[PASO_EXTRA]["run"].replace(
+            "((Get-Date).ToUniversalTime().Date -gt $vence)", "($vence -gt (Get-Date).ToUniversalTime().Date)"
+        )
+    elif mutacion == "paso_duplicado_sin_guarda":
+        # un homónimo del paso base, sin guarda, ANTES del original: con un dict el válido lo tapaba
+        sin_guarda = "\n".join(ln for ln in pasos[PASO_BASE]["run"].splitlines() if VAR_FECHA not in ln)
+        indice = job["steps"].index(pasos[PASO_BASE])
+        job["steps"].insert(indice, {"name": PASO_BASE, "run": sin_guarda})
+
+    # toda mutación tiene que haber cambiado algo: un replace que no matchea pasaría vacío
+    assert workflow != _workflow(), f"la mutación {mutacion} no modificó el workflow"
 
     errores = _violaciones(workflow)
     assert any(fragmento in e for e in errores), errores
