@@ -9,8 +9,8 @@
 Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer 2.
 **No reemplaza** MO2, LOOT ni xEdit: los maneja por vos, con lenguaje natural o con
 una GUI. Por defecto, las descargas, la instalación de mods y los rituales de la
-GUI piden aprobación humana antes de ejecutarse; LOOT, Pandora y BodySlide corridos
-por el agente LLM no (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
+GUI piden aprobación humana antes de ejecutarse, y también LOOT, Pandora y BodySlide
+cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
 
 **Estado:** en desarrollo activo. Abajo está qué tiene evidencia hoy y qué no.
 
@@ -98,10 +98,13 @@ las descargas, la instalación de mods y los rituales de la GUI esperan aprobaci
 (`HITLGuard`) salvo que actives la auto-aprobación de la GUI («Modo local» para rituales,
 `gui_auto_approve_downloads` para descargas; ambas apagadas por defecto), las
 escrituras se limitan a MO2 y a carpetas autorizadas, y el xEdit que expone el agente
-LLM solo corre scripts de diagnóstico de una allowlist. **Límite deliberado:** cuando
-el agente LLM (CLI, Telegram, `/api/chat`) corre LOOT, Pandora o BodySlide, **no** pide aprobación;
-solo un lock los serializa contra otros mutadores, y el operador del chat es el humano
-de confianza. El detalle, con sus límites, está en
+LLM solo corre scripts de diagnóstico de una allowlist. Cuando el agente LLM (chat de la
+GUI, CLI, Telegram, `/api/chat`) va a correr LOOT, Pandora o BodySlide, primero pide
+aprobación al operador por su canal (el mismo `HITLGuard` de la instalación de mods); si
+no hay canal, nadie contesta a tiempo o el operador dice que no, no corre. La única
+excepción es el chat de la GUI con «Modo local» prendido en esa ventana: ahí corren sin
+preguntar. Por Telegram, `/api/chat` o la CLI siguen preguntando aunque la PC tenga
+«Modo local» prendido. El detalle, con sus límites, está en
 [fronteras de seguridad](docs/architecture/security_boundaries.md) y
 [`SECURITY.md`](SECURITY.md).
 

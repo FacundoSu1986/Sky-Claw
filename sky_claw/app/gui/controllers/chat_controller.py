@@ -43,10 +43,14 @@ class ChatController:
 
     # ── Public callbacks — wired to views via DI ───────────────────────────────
 
-    async def handle_send_message(self, message: str) -> None:
-        """Recibe el mensaje del usuario desde la vista y lo procesa."""
+    async def handle_send_message(self, message: str, *, modo_local: bool = False) -> None:
+        """Recibe el mensaje del usuario desde la vista y lo procesa.
+
+        ``modo_local`` es el toggle de ESTA ventana, leído por la vista al enviar (el único punto con
+        contexto de cliente). Viaja con el mensaje hasta el daemon.
+        """
         self.app_state.add_chat_message("user", message)
-        await self.process_user_message(message)
+        await self.process_user_message(message, modo_local=modo_local)
 
     def prepare_messages_for_view(self, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
         """Convierte formato interno de AppState al formato esperado por la vista."""
@@ -61,12 +65,12 @@ class ChatController:
 
     # ── Internal logic ─────────────────────────────────────────────────────────
 
-    async def process_user_message(self, message: str) -> None:
+    async def process_user_message(self, message: str, *, modo_local: bool = False) -> None:
         """Envía el mensaje al daemon vía WebSocket (fire-and-forget)."""
         self._set_thinking(True)
         try:
             agent_client = self._agent_client_factory()
-            sent = await agent_client.send_chat_message(message)
+            sent = await agent_client.send_chat_message(message, modo_local=modo_local)
             if not sent:
                 # Fallback: daemon desconectado — publicar respuesta local
                 self.event_bus.publish(

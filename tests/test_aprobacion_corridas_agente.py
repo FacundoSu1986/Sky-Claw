@@ -1,0 +1,539 @@
+"""El agente LLM pide la aprobación del operador antes de correr LOOT, Pandora y BodySlide.
+
+Propiedad: *una corrida que el agente lanza sobre el juego solo arranca con ``APPROVED``*. Sin guard,
+rechazada, vencida o con el canal caído, no corre nada (fail-closed). El pedido va después de las
+precondiciones de la tool y antes de tomar el lock.
+
+Ancla que enumera, no que muestrea: ``HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`` se congela por igualdad
+literal y cada tool del conjunto tiene su receta; sumar una tool sin receta rompe el test, y la receta
+la mete en todos los casos de comportamiento.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import contextlib
+import json
+import pathlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from sky_claw.app.agent.plazo_de_aprobacion import HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+from sky_claw.app.agent.router import DEFAULT_TOOL_ROUND_TIMEOUT, presupuesto_del_round
+from sky_claw.app.agent.tools import AsyncToolRegistry
+from sky_claw.app.agent.tools.aprobacion_corridas import (
+    HERRAMIENTAS_CON_APROBACION_DE_CORRIDA,
+    PLAZO_APROBACION_EN_ROUND_S,
+    crear_aprobador,
+)
+from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
+from sky_claw.app.security.hitl import Decision, HITLGuard
+from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
+from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
+
+
+class _Guard:
+    """Doble del ``HITLGuard``: anota cada pedido y contesta con la decisión fija (o lanza)."""
+
+    def __init__(self, decision: Decision | None = None, *, error: Exception | None = None) -> None:
+        self.decision = decision
+        self.error = error
+        self.pedidos: list[dict[str, Any]] = []
+
+    async def request_approval(self, **kwargs: Any) -> Decision:
+        self.pedidos.append(kwargs)
+        if self.error is not None:
+            raise self.error
+        assert self.decision is not None
+        return self.decision
+
+
+class _Avisos:
+    async def __call__(self, mensaje: str) -> None:
+        return None
+
+
+@dataclass
+class _Corrida:
+    """Lo que una receta devuelve: el resultado que ve el agente y si la corrida llegó a lanzarse."""
+
+    resultado: dict[str, Any]
+    corrio: bool
+
+
+Receta = Callable[..., Awaitable[_Corrida]]
+
+#: Las protecciones que cada servicio exige y que el registry comprueba ANTES de preguntar: si falta
+#: una, la corrida falla igual, así que el operador no tiene nada que aprobar (review CodeRabbit #1187).
+PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
+    "run_loot_sort": ("snapshot_manager",),
+    "run_pandora": ("lock_manager", "snapshot_manager"),
+    "run_bodyslide": ("lock_manager", "snapshot_manager"),
+}
+
+
+def _registry(tmp_path: pathlib.Path, hitl: Any, *, quitar: tuple[str, ...] = (), **kwargs: Any) -> AsyncToolRegistry:
+    mo2 = MagicMock()
+    mo2.root = tmp_path
+    mo2.data_root = tmp_path
+    kwargs.setdefault("lock_manager", MagicMock())
+    kwargs.update(dict.fromkeys(quitar))
+    return AsyncToolRegistry(
+        registry=MagicMock(),
+        mo2=mo2,
+        sync_engine=MagicMock(),
+        loot_exe=None,
+        hitl=hitl,
+        **kwargs,
+    )
+
+
+async def _receta_loot(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    servicio = MagicMock()
+    servicio.return_value.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
+    reg = _registry(
+        tmp_path,
+        hitl,
+        quitar=quitar,
+        loot_runner=MagicMock(),
+        # Sin snapshots, LOOT falla cerrado ANTES de pedir aprobación.
+        snapshot_manager=MagicMock() if precondiciones else None,
+    )
+    with patch("sky_claw.local.tools.loot_service.LootSortingService", servicio):
+        resultado = json.loads(await reg.execute("run_loot_sort", {}))
+    return _Corrida(resultado, servicio.called)
+
+
+async def _receta_pandora(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    servicio = MagicMock()
+    servicio.return_value.generate_animations = AsyncMock(return_value={"success": True, "message": ""})
+    reg = _registry(
+        tmp_path,
+        hitl,
+        quitar=quitar,
+        # Sin runner, Pandora responde "not configured" ANTES de pedir aprobación.
+        pandora_runner=MagicMock() if precondiciones else None,
+        snapshot_manager=MagicMock(),
+    )
+    with (
+        patch.object(AsyncToolRegistry, "_resolve_pandora_runner", lambda self: self._pandora_runner),
+        patch("sky_claw.local.tools.pandora_service.PandoraPipelineService", servicio),
+    ):
+        resultado = json.loads(await reg.execute("run_pandora", {}))
+    return _Corrida(resultado, servicio.called)
+
+
+async def _receta_bodyslide(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    runner = MagicMock(spec=BodySlideRunner)
+    runner.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=tmp_path / "game")
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    corrida = AsyncMock(return_value=json.dumps({"success": True, "message": ""}))
+    reg = _registry(
+        tmp_path,
+        hitl,
+        quitar=quitar,
+        bodyslide_runner=runner,
+        snapshot_manager=MagicMock(),
+        # Sin gestor, run_bodyslide falla cerrado ANTES de lanzar el trabajo (y de pedir aprobación).
+        bodyslide_jobs=gestor if precondiciones else None,
+    )
+    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba
+    # la aprobación de la corrida, no la elección del preset.
+    with (
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
+        patch("sky_claw.app.agent.tools.bodyslide_tools.run_bodyslide_batch", corrida),
+    ):
+        respuesta = json.loads(await reg.execute("run_bodyslide", {"group": "CBBE", "preset": "Curvas"}))
+        trabajo = gestor.actual
+        if trabajo is None:
+            return _Corrida(respuesta, corrida.called)
+        assert trabajo.tarea is not None
+        await asyncio.wait_for(trabajo.tarea, timeout=5)
+    # La tool respondió enseguida con el trabajo; lo que decidió el operador es el resultado del trabajo.
+    assert respuesta["success"] is True
+    return _Corrida(trabajo.resultado or {}, corrida.called)
+
+
+RECETAS: dict[str, Receta] = {
+    "run_loot_sort": _receta_loot,
+    "run_pandora": _receta_pandora,
+    "run_bodyslide": _receta_bodyslide,
+}
+
+#: Plazo que cada tool pasa al guard: las que corren dentro del round vencen antes que él.
+PLAZOS_ESPERADOS: dict[str, float | None] = {
+    "run_loot_sort": PLAZO_APROBACION_EN_ROUND_S,
+    "run_pandora": PLAZO_APROBACION_EN_ROUND_S,
+    "run_bodyslide": None,
+}
+
+HERRAMIENTAS = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
+
+
+# ---------------------------------------------------------------------------
+# Anclas
+# ---------------------------------------------------------------------------
+
+
+def test_el_conjunto_de_tools_con_aprobacion_esta_congelado() -> None:
+    assert frozenset({"run_loot_sort", "run_pandora", "run_bodyslide"}) == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
+
+
+def test_cada_tool_con_aprobacion_tiene_su_receta() -> None:
+    assert set(RECETAS) == set(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
+    assert set(PLAZOS_ESPERADOS) == set(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
+
+
+def test_las_tools_con_aprobacion_estan_registradas() -> None:
+    reg = _registry(pathlib.Path("."), None)
+    assert set(reg.tools) >= HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
+
+
+def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrida() -> None:
+    assert PLAZO_APROBACION_EN_ROUND_S > 0
+    assert PLAZO_APROBACION_EN_ROUND_S + 30 <= DEFAULT_TOOL_ROUND_TIMEOUT
+
+
+def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
+    assert frozenset({"run_loot_sort", "run_pandora"}) == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+    # Enumera desde las recetas: una tool nueva que pida con plazo propio tiene que sumarse al presupuesto.
+    assert {h for h, plazo in PLAZOS_ESPERADOS.items() if plazo is not None} == set(
+        HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+    )
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+def test_la_espera_de_la_aprobacion_no_le_recorta_tiempo_a_la_corrida(herramienta: str) -> None:
+    """CANDIDATE-01 / CodeRabbit: aprobar tarde no puede dejar a LOOT con menos que su runner (120 s)."""
+    plazo = PLAZOS_ESPERADOS[herramienta]
+    esperado = DEFAULT_TOOL_ROUND_TIMEOUT + (plazo or 0.0)
+    assert presupuesto_del_round(herramienta) == esperado
+
+
+def test_las_demas_tools_conservan_el_round_de_siempre() -> None:
+    assert presupuesto_del_round("search_mod") == DEFAULT_TOOL_ROUND_TIMEOUT
+    assert presupuesto_del_round("install_mod_from_archive") == DEFAULT_TOOL_ROUND_TIMEOUT
+
+
+def test_las_dos_esperas_del_router_usan_el_presupuesto_por_tool() -> None:
+    """Camino nativo y camino XML son hermanos: los DOS ``wait_for`` sobre ``self._tools.execute`` pasan
+    por ``presupuesto_del_round`` con el mismo nombre de tool que ejecutan."""
+    ruta = pathlib.Path(__file__).resolve().parent.parent / "sky_claw/app/agent/router.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    esperas = []
+    for nodo in ast.walk(arbol):
+        if not (isinstance(nodo, ast.Call) and ast.unparse(nodo.func) == "asyncio.wait_for" and nodo.args):
+            continue
+        objetivo = nodo.args[0]
+        if isinstance(objetivo, ast.Call) and ast.unparse(objetivo.func) == "self._tools.execute":
+            esperas.append(nodo)
+    assert len(esperas) == 2
+    for espera in esperas:
+        [timeout] = [k.value for k in espera.keywords if k.arg == "timeout"]
+        assert isinstance(timeout, ast.Call)
+        assert ast.unparse(timeout.func) == "presupuesto_del_round"
+        assert ast.unparse(timeout.args[0]) == ast.unparse(espera.args[0].args[0])
+
+
+# ---------------------------------------------------------------------------
+# Comportamiento, para cada tool del conjunto
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_sin_guard_no_corre(tmp_path: pathlib.Path, herramienta: str) -> None:
+    corrida = await RECETAS[herramienta](tmp_path, None, True)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["success"] is False
+    assert corrida.resultado["status"] == "denied"
+    assert "aprobación" in corrida.resultado["message"]
+
+
+@pytest.mark.parametrize("decision", [Decision.DENIED, Decision.TIMEOUT], ids=["rechazada", "vencida"])
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_sin_aprobacion_no_corre(tmp_path: pathlib.Path, herramienta: str, decision: Decision) -> None:
+    guard = _Guard(decision)
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["success"] is False
+    assert corrida.resultado["status"] == "denied"
+    assert len(guard.pedidos) == 1
+    if decision is Decision.TIMEOUT:
+        assert "a tiempo" in corrida.resultado["message"]
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_con_aprobacion_corre_y_el_pedido_es_legible(tmp_path: pathlib.Path, herramienta: str) -> None:
+    guard = _Guard(Decision.APPROVED)
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is True
+    assert corrida.resultado["success"] is True
+    [pedido] = guard.pedidos
+    # Misma categoría que la instalación de mods: modal en la GUI, Telegram sin GUI.
+    assert pedido["category"] == "tool_execution"
+    assert pedido["request_id"].startswith("agente-corrida-")
+    assert herramienta.split("_")[1] in pedido["reason"].lower()
+    assert pedido["reason"].strip()
+    assert pedido["detail"].strip()
+    assert pedido["timeout"] == PLAZOS_ESPERADOS[herramienta]
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_un_canal_de_aprobacion_que_falla_no_deja_correr(tmp_path: pathlib.Path, herramienta: str) -> None:
+    guard = _Guard(error=RuntimeError("canal caído"))
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["success"] is False
+    assert corrida.resultado["status"] == "denied"
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_sin_precondiciones_no_se_le_pregunta_al_operador(tmp_path: pathlib.Path, herramienta: str) -> None:
+    guard = _Guard(Decision.APPROVED)
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, False)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["success"] is False
+    assert guard.pedidos == []
+
+
+def test_cada_tool_con_aprobacion_declara_sus_protecciones_previas() -> None:
+    assert set(PROTECCIONES_PREVIAS) == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
+
+
+@pytest.mark.parametrize(
+    ("herramienta", "proteccion"),
+    [
+        (herramienta, proteccion)
+        for herramienta, protecciones in PROTECCIONES_PREVIAS.items()
+        for proteccion in protecciones
+    ],
+)
+async def test_sin_una_proteccion_no_se_le_pregunta_al_operador(
+    tmp_path: pathlib.Path, herramienta: str, proteccion: str
+) -> None:
+    guard = _Guard(Decision.APPROVED)
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, True, quitar=(proteccion,))
+
+    assert corrida.corrio is False
+    assert corrida.resultado["success"] is False
+    assert guard.pedidos == []
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_con_el_hitl_guard_real_la_decision_del_operador_manda(tmp_path: pathlib.Path, herramienta: str) -> None:
+    """El contrato del doble coincide con el del guard real (incluido el plazo por solicitud)."""
+    pedidos: list[Any] = []
+    guard: HITLGuard
+
+    async def _notificar(req: Any) -> None:
+        pedidos.append(req)
+        asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(guard.respond(req.request_id, False)))
+
+    guard = HITLGuard(notify_fn=_notificar, timeout=5)
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["status"] == "denied"
+    assert [p.category for p in pedidos] == ["tool_execution"]
+
+
+class _GuardQueEspera:
+    """Doble del ``HITLGuard`` que deja el pedido abierto: el operador todavía no contestó."""
+
+    def __init__(self) -> None:
+        self.pedido = asyncio.Event()
+
+    async def request_approval(self, **_kwargs: Any) -> Decision:
+        self.pedido.set()
+        await asyncio.Event().wait()  # nunca contesta: solo sale por cancelación
+        raise AssertionError("inalcanzable")
+
+
+@pytest.mark.parametrize("herramienta", ["run_loot_sort", "run_pandora"])
+async def test_cancelar_con_la_aprobacion_pendiente_propaga_y_no_corre(
+    tmp_path: pathlib.Path, herramienta: str
+) -> None:
+    """Una cancelación (el round del router, el apagado) mientras se espera al operador sale como
+    cancelación: no se convierte en un rechazo legible ni deja correr la herramienta."""
+    guard = _GuardQueEspera()
+    servicio = MagicMock()
+    servicio.return_value.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
+    servicio.return_value.generate_animations = AsyncMock(return_value={"success": True, "message": ""})
+    reg = _registry(tmp_path, guard, loot_runner=MagicMock(), pandora_runner=MagicMock(), snapshot_manager=MagicMock())
+    with (
+        patch.object(AsyncToolRegistry, "_resolve_pandora_runner", lambda self: self._pandora_runner),
+        patch("sky_claw.local.tools.loot_service.LootSortingService", servicio),
+        patch("sky_claw.local.tools.pandora_service.PandoraPipelineService", servicio),
+    ):
+        tarea = asyncio.create_task(reg.execute(herramienta, {}))
+        await asyncio.wait_for(guard.pedido.wait(), timeout=5)
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+
+    assert servicio.called is False
+
+
+async def test_un_aviso_lento_no_estira_el_plazo_de_la_aprobacion() -> None:
+    """El plazo cubre TODA la fase de aprobación: el envío del aviso (``notify_fn``) y la espera.
+
+    El guard real arranca su plazo recién cuando ``notify_fn`` vuelve; si el plazo no cubriera el
+    envío, un Telegram lento le comería tiempo a la corrida dentro del round (review CodeRabbit #1187).
+    """
+    soltar_aviso = asyncio.Event()
+    pedidos: list[Any] = []
+
+    async def _aviso_colgado(req: Any) -> None:
+        pedidos.append(req)
+        await soltar_aviso.wait()  # el envío no termina: solo sale por cancelación
+
+    guard = HITLGuard(notify_fn=_aviso_colgado, timeout=5)
+    plazo = 0.2
+    aprobar = crear_aprobador(guard, herramienta="run_loot_sort", motivo="m", detalle="d", plazo=plazo)
+
+    loop = asyncio.get_running_loop()
+    inicio = loop.time()
+    rechazo = await asyncio.wait_for(aprobar(), timeout=3)
+    demora = loop.time() - inicio
+
+    assert rechazo is not None
+    resultado = json.loads(rechazo)
+    assert resultado["success"] is False
+    assert resultado["status"] == "denied"
+    assert "a tiempo" in resultado["message"]
+    assert demora < plazo + 1.0  # sin la cota total esperaría el envío (colgado) y después 5 s más
+    assert len(pedidos) == 1
+    # El pedido no queda huérfano en el guard: un respond tardío no encuentra nada que aprobar.
+    assert guard._pending == {}
+
+
+async def test_sin_plazo_propio_el_aviso_y_la_espera_quedan_en_manos_del_guard() -> None:
+    """BodySlide (``plazo=None``) corre fuera del round: no se le agrega una cota propia."""
+    aprobado = asyncio.Event()
+
+    async def _aviso_que_aprueba(req: Any) -> None:
+        await asyncio.sleep(0.05)
+        asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(guard.respond(req.request_id, True)))
+        aprobado.set()
+
+    guard = HITLGuard(notify_fn=_aviso_que_aprueba, timeout=5)
+    aprobar = crear_aprobador(guard, herramienta="run_bodyslide", motivo="m", detalle="d", plazo=None)
+
+    assert await asyncio.wait_for(aprobar(), timeout=3) is None
+    assert aprobado.is_set()
+
+
+async def test_cancelar_bodyslide_con_la_aprobacion_pendiente_cierra_el_trabajo_cancelado(
+    tmp_path: pathlib.Path,
+) -> None:
+    guard = _GuardQueEspera()
+    runner = MagicMock(spec=BodySlideRunner)
+    runner.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=tmp_path / "game")
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    corrida = AsyncMock(return_value=json.dumps({"success": True, "message": ""}))
+    reg = _registry(tmp_path, guard, bodyslide_runner=runner, snapshot_manager=MagicMock(), bodyslide_jobs=gestor)
+    with (
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
+        patch("sky_claw.app.agent.tools.bodyslide_tools.run_bodyslide_batch", corrida),
+    ):
+        respuesta = json.loads(await reg.execute("run_bodyslide", {"group": "CBBE", "preset": "Curvas"}))
+        trabajo = gestor.actual
+        assert respuesta["success"] is True
+        assert trabajo is not None and trabajo.tarea is not None
+        await asyncio.wait_for(guard.pedido.wait(), timeout=5)
+        trabajo.tarea.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(trabajo.tarea, timeout=5)
+
+    assert trabajo.estado == "cancelado"
+    assert corrida.called is False
+
+
+# ---------------------------------------------------------------------------
+# «Modo local», solo en la PC: los tres casos que pidió el operador
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_modo_local_prendido_desde_la_pc_corre_sin_preguntar(tmp_path: pathlib.Path, herramienta: str) -> None:
+    guard = _Guard(Decision.DENIED)
+
+    with modo_local_del_pedido(True):
+        corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is True
+    assert corrida.resultado["success"] is True
+    assert guard.pedidos == []
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_telegram_pregunta_aunque_la_pc_tenga_modo_local_prendido(
+    tmp_path: pathlib.Path, herramienta: str
+) -> None:
+    """Un turno del chat de la GUI está armado y en curso; el pedido de Telegram corre en OTRA task."""
+    guard = _Guard(Decision.DENIED)
+    armado = asyncio.Event()
+    liberar = asyncio.Event()
+
+    async def _turno_de_la_gui() -> None:
+        with modo_local_del_pedido(True):
+            armado.set()
+            await liberar.wait()
+
+    turno = asyncio.create_task(_turno_de_la_gui())
+    await armado.wait()
+    try:
+        # La task de Telegram nace fuera del turno de la GUI: un flag global la auto-aprobaría.
+        corrida = await asyncio.create_task(RECETAS[herramienta](tmp_path, guard, True))
+    finally:
+        liberar.set()
+        await turno
+
+    assert corrida.corrio is False
+    assert corrida.resultado["status"] == "denied"
+    assert len(guard.pedidos) == 1
+
+
+@pytest.mark.parametrize("valor", [False, None, "true", 1], ids=["apagado", "ausente", "string", "numero"])
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_modo_local_apagado_o_dudoso_pregunta_siempre(
+    tmp_path: pathlib.Path, herramienta: str, valor: object
+) -> None:
+    guard = _Guard(Decision.DENIED)
+
+    with modo_local_del_pedido(valor):
+        corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is False
+    assert len(guard.pedidos) == 1
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_modo_local_no_reemplaza_el_fail_closed_sin_guard(tmp_path: pathlib.Path, herramienta: str) -> None:
+    with modo_local_del_pedido(True):
+        corrida = await RECETAS[herramienta](tmp_path, None, True)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["status"] == "denied"
