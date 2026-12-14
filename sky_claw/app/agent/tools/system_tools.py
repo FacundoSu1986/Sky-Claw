@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
-from sky_claw.app.core.models import LootExecutionParams
+from sky_claw.app.comandos import ordenar_loot
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
@@ -105,19 +105,22 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
             }
         )
 
-    if aprobar is not None:
-        rechazo = await aprobar()
-        if rechazo is not None:
-            return rechazo
-
-    # update_masterlist=False preserves the agent tool's prior no-network
-    # behavior (ProfileParams has no masterlist flag).
+    # update_masterlist=False preserva el comportamiento sin red del agente. Los
+    # parámetros, el texto de aprobación y la atestación VFS salen de la definición
+    # única del comando (``sky_claw.app.comandos.ordenar_loot``), igual que en la GUI:
+    # la atestación se captura ANTES de la espera humana y se limpia siempre.
     # LootSortingService converts lock contention / LOOTNotFound / timeout to
     # dicts; catch anything else (e.g. OSError on an unexecutable binary) so
     # the tool keeps its "always return JSON" contract (the lock is still
     # released by SnapshotTransactionLock.__aexit__ before the exception).
+    params = ordenar_loot.parametros_del_agente(profile)
     try:
-        res = await loot_service.sort_load_order(LootExecutionParams(profile_name=profile, update_masterlist=False))
+        async with ordenar_loot.ventana_de_aprobacion_del_agente(loot_service, params):
+            if aprobar is not None:
+                rechazo = await aprobar()
+                if rechazo is not None:
+                    return rechazo
+            res = await loot_service.sort_load_order(params)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
     out: dict[str, Any] = {
