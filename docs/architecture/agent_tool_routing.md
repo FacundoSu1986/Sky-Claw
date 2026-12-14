@@ -122,8 +122,20 @@ superficie. La GUI sigue pasando por el `HitlGateMiddleware`, y el agente pide l
 aprobación de corrida de `aprobacion_corridas` dentro de `run_loot_sort`, antes de
 tocar el servicio compartido. Unificar la instancia no unifica esa política.
 
+Un servicio que vive toda la sesión cambia una suposición del preflight: la
+versión de LOOT (que decide el rojo compuesto «enlaces + LOOT <0.29») ya no se
+mide una sola vez. La propiedad: *el preflight mide el binario que el runner va a
+lanzar, y lo vuelve a medir si cambia*. El servicio le pregunta al runner de la
+corrida (`loot_exe_efectivo`, que implementan `BrokeredLootRunner` y la guardia
+rearmable) y cachea la versión por identidad del binario (ruta, tamaño y fecha).
+Una versión desconocida no se cachea. Instalar o actualizar LOOT a mitad de sesión
+se refleja en la corrida siguiente, sin reiniciar.
+
 Anclas: `tests/test_loot_servicio_unico.py` (censo AST de constructores congelado por
 igualdad, cableado de `AppContext` y del bootloader, y comportamiento de cada costura),
+`tests/test_loot_preflight_exe_del_runner.py` (el binario medido es el del runner,
+instalación y actualización a mitad de sesión, las dos superficies sobre la misma
+instancia y censo de los runners VFS-aware),
 `tests/test_loot_masterlist_provision.py` y `tests/test_loot_exe_sandbox.py`.
 
 ## Contratos que no deben mezclarse
