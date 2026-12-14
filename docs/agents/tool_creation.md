@@ -90,7 +90,12 @@ La guía de una tool debe documentar:
 No se debe afirmar que la capa LLM tiene un gate HITL general: el contrato base
 es lock-only. Un handler puede recibir `HITLGuard` explícitamente, y los
 rituales destructivos del dispatcher o la promoción de sandbox pueden tener
-gates específicos.
+gates específicos. `run_loot_sort`, `run_pandora` y `run_bodyslide` piden
+aprobación con `crear_aprobador` (`sky_claw/app/agent/tools/aprobacion_corridas.py`)
+después de sus precondiciones y antes de tomar el lock; una tool nueva que
+mute el load order o los assets del juego debería sumarse a
+`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA` y a su test
+(`tests/test_aprobacion_corridas_agente.py`).
 
 ### SQLite gestionado
 

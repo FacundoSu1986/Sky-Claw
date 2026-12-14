@@ -31,7 +31,8 @@ flowchart LR
 `AsyncToolRegistry` anuncia schemas, aplica el `params_model`, allowlist por
 sesión y timeout del round. No tiene un middleware HITL general: la política
 base es lock-only, aunque handlers concretos como `download_mod` reciben un
-`HITLGuard` explícito.
+`HITLGuard` explícito, y `run_loot_sort`, `run_pandora` y `run_bodyslide` piden
+aprobación de corrida propia (`aprobacion_corridas.py`, #1187).
 
 ## Ruta de rituales
 
@@ -116,9 +117,10 @@ construir otro. Si algún día `start_full` no publicara el servicio, el bootloa
 pide ese respaldo con `require_vfs=True` (falla cerrado en vez de lanzar LOOT fuera
 de MO2).
 
-Lo que **no** cambia: la aprobación humana. La GUI sigue pasando por el
-`HitlGateMiddleware` y el agente sigue lock-only (decisión #217); unificar la
-instancia no unifica la política de aprobación.
+Lo que **no** se unifica: la aprobación humana, que es política de cada
+superficie. La GUI sigue pasando por el `HitlGateMiddleware`, y el agente pide la
+aprobación de corrida de `aprobacion_corridas` dentro de `run_loot_sort`, antes de
+tocar el servicio compartido. Unificar la instancia no unifica esa política.
 
 Anclas: `tests/test_loot_servicio_unico.py` (censo AST de constructores congelado por
 igualdad, cableado de `AppContext` y del bootloader, y comportamiento de cada costura),

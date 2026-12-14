@@ -19,6 +19,7 @@ import posixpath
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
@@ -75,7 +76,7 @@ async def detect_conflicts(registry: Any, mo2: Any, *, profile: str) -> str:
     return json.dumps({"profile": profile, "conflicts": conflicts})
 
 
-async def run_loot_sort(loot_service: Any | None, *, profile: str) -> str:
+async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Aprobador | None = None) -> str:
     """Ordena el load order del perfil de la sesión con LOOT.
 
     El handler NO construye el servicio: recibe la MISMA instancia de
@@ -87,7 +88,13 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str) -> str:
     ``tests/test_loot_servicio_unico.py``.
 
     Sin servicio falla cerrado con el contrato ``success``/``message``: nunca
-    improvisa una instancia de respaldo.
+    improvisa una instancia de respaldo. Es la única precondición del handler: el
+    servicio no se puede construir sin gestor de snapshots.
+
+    ``aprobar`` (ver ``aprobacion_corridas``): el registry LLM siempre lo cablea, así que el sort del
+    agente pide la aprobación del operador después de las precondiciones y antes de tomar el lock.
+    Es política de ESTA superficie, no del servicio compartido: la GUI tiene su propio gate.
+    ``None`` es el contrato de los callers directos (tests), sin pedido.
     """
     if loot_service is None:
         return json.dumps(
@@ -97,6 +104,12 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str) -> str:
                 "message": "LOOT no está configurado en esta sesión: el servicio de ordenamiento no está disponible.",
             }
         )
+
+    if aprobar is not None:
+        rechazo = await aprobar()
+        if rechazo is not None:
+            return rechazo
+
     # update_masterlist=False preserves the agent tool's prior no-network
     # behavior (ProfileParams has no masterlist flag).
     # LootSortingService converts lock contention / LOOTNotFound / timeout to
@@ -739,6 +752,7 @@ async def run_pandora(
     lock_manager: Any | None = None,
     snapshot_manager: Any | None = None,
     journal: Any | None = None,
+    aprobar: Aprobador | None = None,
 ) -> str:
     """Execute Pandora Behavior Engine in auto mode (Skyrim SE) via PandoraRunner.
 
@@ -757,6 +771,9 @@ async def run_pandora(
     mutaría los behavior graphs sin ``ActionManifest``/``FlightReport`` y T-26/T-28
     no estarían cubiertos para todos los callers de producción. Con ``journal=None``
     (callers legacy / tests) el comportamiento no cambia.
+
+    ``aprobar``: mismo contrato que en ``run_loot_sort``; el pedido va después de las precondiciones
+    y antes del lock ``behavior-graphs``.
     """
     if pandora_runner is None:
         detail = "PandoraRunner is not configured. Set pandora_exe in config or install it via setup_tools."
@@ -773,6 +790,11 @@ async def run_pandora(
     if missing_managers:
         detail = f"Pandora requiere protección; faltan: {', '.join(missing_managers)}"
         return json.dumps({"success": False, "message": detail, "error": detail})
+
+    if aprobar is not None:
+        rechazo = await aprobar()
+        if rechazo is not None:
+            return rechazo
 
     from sky_claw.local.tools.pandora_service import PandoraPipelineService
 

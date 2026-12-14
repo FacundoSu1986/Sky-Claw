@@ -32,6 +32,7 @@ from sky_claw.app.agent.tools.bodyslide_tools import (
     iniciar_run_bodyslide,
 )
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
+from tests._aprobacion_agente import GuardQueAprueba
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
@@ -289,6 +290,8 @@ def _registry(tmp_path: pathlib.Path, runner: Any, gestor: GestorDeTrabajosDeBod
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
         bodyslide_jobs=gestor,
+        # La corrida pide aprobación dentro del trabajo (aprobacion_corridas): acá se prueba el trabajo.
+        hitl=GuardQueAprueba(),
     )
 
 

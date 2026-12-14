@@ -39,6 +39,7 @@ from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.orchestrator.orchestration_composition import build_orchestration_composition
 from sky_claw.app.orchestrator.supervisor import SupervisorAgent
+from tests._aprobacion_agente import GuardQueAprueba
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PAQUETE = RAIZ / "sky_claw"
@@ -203,13 +204,31 @@ def test_el_registry_no_acepta_piezas_para_construir_otro_servicio() -> None:
 
 
 async def test_el_registry_delega_en_el_servicio_inyectado() -> None:
+    """La aprobación de corrida (``aprobacion_corridas``, #1187) es de la superficie del
+    agente: se pide una vez y ANTES de tocar el servicio compartido."""
+    orden: list[str] = []
+    guard = GuardQueAprueba()
+    pedir = guard.request_approval
+
+    async def _aprobar(**kwargs: Any) -> Any:
+        orden.append("aprobacion")
+        return await pedir(**kwargs)
+
+    guard.request_approval = _aprobar  # type: ignore[method-assign]
+
+    async def _ordenar(_params: Any) -> dict[str, Any]:
+        orden.append("sort")
+        return {"success": True, "message": "", "sorted_plugins": ["A.esp"]}
+
     servicio = MagicMock()
-    servicio.sort_load_order = AsyncMock(return_value={"success": True, "message": "", "sorted_plugins": ["A.esp"]})
-    registry = _registry(loot_service=servicio, mo2_profile="PerfilSesion")
+    servicio.sort_load_order = AsyncMock(side_effect=_ordenar)
+    registry = _registry(loot_service=servicio, mo2_profile="PerfilSesion", hitl=guard)
 
     with patch("sky_claw.local.tools.loot_service.LootSortingService", side_effect=AssertionError("no construir")):
         payload = json.loads(await registry.execute("run_loot_sort", {}))
 
+    assert orden == ["aprobacion", "sort"]
+    assert len(guard.pedidos) == 1
     servicio.sort_load_order.assert_awaited_once()
     (params,), _ = servicio.sort_load_order.await_args
     assert params == LootExecutionParams(profile_name="PerfilSesion", update_masterlist=False)

@@ -452,7 +452,8 @@ def test_la_superficie_del_agente_usa_el_servicio_que_trae_el_fetcher() -> None:
     sitios = [(r, n) for r, n in _llamadas("run_loot_sort") if r == "sky_claw/app/agent/tools/__init__.py"]
     assert len(sitios) == 1
     llamada = sitios[0][1]
-    assert _kwargs(llamada) == {"profile"}
+    # ``aprobar`` es la aprobación de corrida de la superficie (#1187), no una pieza del servicio.
+    assert _kwargs(llamada) == {"profile", "aprobar"}
     (servicio,) = llamada.args
     assert isinstance(servicio, ast.Attribute) and servicio.attr == "_loot_service"
 

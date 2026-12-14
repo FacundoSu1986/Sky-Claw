@@ -27,6 +27,7 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
+from tests._aprobacion_agente import GuardQueAprueba
 
 
 @pytest.fixture
@@ -67,6 +68,8 @@ def _make_registry(
         lock_manager=lock_manager,
         snapshot_manager=snapshot_manager,
         bodyslide_jobs=bodyslide_jobs,
+        # Las corridas piden aprobación (aprobacion_corridas): acá se prueba el runner, no el pedido.
+        hitl=GuardQueAprueba(),
     )
 
 

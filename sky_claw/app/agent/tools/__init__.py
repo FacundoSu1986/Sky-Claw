@@ -30,6 +30,7 @@ from sky_claw.local.tools.bodyslide_presets import leer_ganadores, leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
 
+from .aprobacion_corridas import PLAZO_APROBACION_EN_ROUND_S, Aprobador, crear_aprobador
 from .bodyslide_tools import (
     bodyslide_status,
     guardar_ganador_bodyslide,
@@ -473,6 +474,17 @@ class AsyncToolRegistry:
             presets=cableado.presets,
             # 4c-1c (D-N4): y los choques del grupo con los ganadores que guardó.
             ganadores=cableado.ganadores,
+            # El pedido al operador vive dentro del trabajo (fuera del round); plazo normal del guard.
+            aprobar=self._aprobador_de_corrida(
+                "run_bodyslide",
+                motivo=f"Construir las mallas de BodySlide del grupo {group!r}",
+                detalle=(
+                    f"Grupo: {group!r}  |  Preset: {preset!r}  |  Morphs: {'sí' if build_morphs else 'no'}  |  "
+                    "Reescribe las mallas del grupo en su carpeta de salida administrada; si la corrida falla, "
+                    "se restauran."
+                ),
+                plazo=None,
+            ),
         )
 
     def _resolve_bodyslide_destino(self) -> Any:
@@ -482,6 +494,14 @@ class AsyncToolRegistry:
         del perfil que el registry ya validó, nunca de argumentos del LLM.
         """
         return destino_de_bodyslide(self._mo2, self._mo2_profile)
+
+    def _aprobador_de_corrida(self, herramienta: str, *, motivo: str, detalle: str, plazo: float | None) -> Aprobador:
+        """El aprobador de una corrida del agente sobre el ``HITLGuard`` de este registry (sin guard, falla cerrado).
+
+        Se arma en cada llamada, así lee el guard vigente; el motivo y el detalle salen del registry y de
+        los argumentos ya validados, nunca de texto libre del modelo.
+        """
+        return crear_aprobador(self._hitl, herramienta=herramienta, motivo=motivo, detalle=detalle, plazo=plazo)
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         """Execute a registered tool with centralized Pydantic validation.
@@ -609,8 +629,21 @@ class AsyncToolRegistry:
             description="Invoke LOOT to sort load order.",
             params_model=None,
             # Servicio único (AppContext): lock, journal, snapshots, preflight,
-            # masterlist y guardia VFS son los de la GUI por construcción.
-            fn=lambda: run_loot_sort(self._loot_service, profile=self._mo2_profile),
+            # masterlist y guardia VFS son los de la GUI por construcción. La
+            # aprobación es de ESTA superficie (la GUI tiene su propio gate).
+            fn=lambda: run_loot_sort(
+                self._loot_service,
+                profile=self._mo2_profile,
+                aprobar=self._aprobador_de_corrida(
+                    "run_loot_sort",
+                    motivo=f"Ordenar el load order del perfil {self._mo2_profile!r} con LOOT",
+                    detalle=(
+                        f"Perfil: {self._mo2_profile!r}  |  LOOT reescribe el orden de los plugins del perfil; "
+                        "antes se guarda una copia para poder volver atrás."
+                    ),
+                    plazo=PLAZO_APROBACION_EN_ROUND_S,
+                ),
+            ),
         )
         self._tools["run_xedit_script"] = ToolDescriptor(
             name="run_xedit_script",
@@ -687,17 +720,14 @@ class AsyncToolRegistry:
         # run_pandora_behavior / run_bodyslide_batch tool names were removed —
         # they were never wired in production and always returned "not configured".
         #
-        # HITL policy of the agent layer (decisión, no olvido): los tools destructivos
-        # de este registry LLM (run_loot_sort / run_pandora / run_bodyslide) NO piden
-        # aprobación HITL — solo el lock distribuido los serializa contra otros
-        # mutadores (GUI / preview). `generate_bashed_patch` (#862 + ADR 0016 §7) y
-        # `run_xedit_script` quedan fuera de esa lista: `generate_bashed_patch` sólo
-        # ejecuta las dos fases asistidas no destructivas (`preparar` / `verificar`)
-        # sin gate HITL tampoco en el dispatcher, y `run_xedit_script` está limitado
-        # a diagnósticos read-only bundleados y stageados canónicamente.
-        # El gate HITL vive en el dispatcher de la GUI (Rituales); acá el operador de
-        # Telegram es el humano de confianza. Si esto cambia, agregar el gate de
-        # aprobación es un cambio transversal aparte (no parchear tool por tool).
+        # Aprobación humana del agente (``aprobacion_corridas``): run_loot_sort / run_pandora /
+        # run_bodyslide piden la aprobación del operador antes de correr, además del lock distribuido
+        # que las serializa contra la GUI. Antes la capa del agente era lock-only (#217); el lock
+        # serializa, pero no autoriza: un modelo puede llamar una tool porque se lo pidió un texto que
+        # leyó, no el operador. `generate_bashed_patch` (#862 + ADR 0016 §7) y `run_xedit_script`
+        # siguen fuera: el primero solo ejecuta las fases asistidas no destructivas (`preparar` /
+        # `verificar`) y el segundo está limitado a diagnósticos read-only bundleados. La GUI no pasa
+        # por acá: sus Rituales ya tienen el HitlGateMiddleware.
         self._tools["run_pandora"] = ToolDescriptor(
             name="run_pandora",
             description="Execute Pandora Behavior Engine (animation patcher) in auto mode for Skyrim SE.",
@@ -711,6 +741,15 @@ class AsyncToolRegistry:
                 lock_manager=self._lock_manager,
                 snapshot_manager=self._snapshot_manager,
                 journal=self._journal,
+                aprobar=self._aprobador_de_corrida(
+                    "run_pandora",
+                    motivo="Regenerar las animaciones (behavior graphs) con Pandora",
+                    detalle=(
+                        "Pandora reescribe los behavior graphs en su salida administrada; si la corrida falla, "
+                        "se restauran."
+                    ),
+                    plazo=PLAZO_APROBACION_EN_ROUND_S,
+                ),
             ),
         )
         self._tools["run_bodyslide"] = ToolDescriptor(
