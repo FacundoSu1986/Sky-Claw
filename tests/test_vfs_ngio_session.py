@@ -478,6 +478,7 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
     """Fallo previo al envío libera fence y B4; excepción incierta en open_session conserva ambos."""
     import contextlib
     import sqlite3
+    from unittest.mock import AsyncMock
 
     from sky_claw.app.db.load_order_coordination import _CORTE_HABILITADO, _RESERVAS_SQL
     from sky_claw.app.db.locks import DistributedLockManager
@@ -485,6 +486,7 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
     from sky_claw.local.mo2.grass_profile import GrassProfileManager
     from sky_claw.local.mo2.vfs_broker import VfsBrokerError
     from sky_claw.local.tools.grass_cache_service import GrassCacheService
+    from tests._loot_evidencia import simular_loot_vigente
 
     async def _ejecutar(*, fallo_en: str):
         base = tmp_path / fallo_en
@@ -497,9 +499,14 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
         (mo2_root / "mods").mkdir(parents=True)
         origen = mo2_root / "profiles" / "Origen"
         origen.mkdir(parents=True)
-        (origen / "modlist.txt").write_text("# header\n", encoding="utf-8")
-        (origen / "plugins.txt").write_text("*Skyrim.esm\n", encoding="utf-8")
-        (origen / "loadorder.txt").write_text("Skyrim.esm\n", encoding="utf-8")
+        # P0-C: bytes explícitos con LF (Windows no debe traducirlos a CRLF).
+        (origen / "modlist.txt").write_bytes(b"# header\n")
+        (origen / "plugins.txt").write_bytes(b"*Skyrim.esm\n")
+        (origen / "loadorder.txt").write_bytes(b"Skyrim.esm\n")
+        # El objetivo real del test es la sesión NGIO/VFS, NO el bypass del
+        # guard. Se siembra evidencia LOOT vigente y fresca con el helper
+        # compartido: ``force_stage_guard`` quedó estrictamente inerte.
+        journal = simular_loot_vigente(AsyncMock(), perfil=origen)
         authority = state / "load_order"
         authority.mkdir(parents=True)
         with contextlib.closing(sqlite3.connect(authority / "locks.db")) as conn, conn:
@@ -537,7 +544,7 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
             service = GrassCacheService(
                 lock_manager=locks,
                 snapshot_manager=FileSnapshotManager(state / "snapshots"),
-                journal=None,
+                journal=journal,
                 profile_manager=pm,
                 mo2=controller,
                 game_path=game,
@@ -549,7 +556,6 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
                 {
                     "worldspaces": ["Sovngarde"],
                     "mode": "new",
-                    "force_stage_guard": True,
                     "max_runtime_s": 30,
                     "max_restarts": 1,
                     "ack_usvfs_no_verificado": True,

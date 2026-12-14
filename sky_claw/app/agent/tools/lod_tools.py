@@ -54,9 +54,14 @@ from sky_claw.local.tools.dyndolod_guia import (
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes
+from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes, evidencia_tipada_de_faltantes
 
 logger = logging.getLogger(__name__)
+
+#: Correlación estructural de la etapa 9 (SOP §5 regla 5). Estos registros
+#: ocurren ANTES de abrir una transacción del servicio: ``tx_id=None`` es el
+#: valor honesto de «sin TX», no la ausencia de la clave.
+_EXTRA_DE_LA_ETAPA = {"pipeline_stage": 9, "tx_id": None}
 
 EstadoDeTrabajo = Literal["iniciado", "esperando_aprobacion", "en_curso", "exitoso", "fallido", "cancelado"]
 
@@ -321,10 +326,22 @@ class GestorDeTrabajosDeLods:
             ResultadoConfirmacion.CANAL_NO_DISPONIBLE if aprobar is None else await aprobar(trabajo.etapas_faltantes)
         )
         if decision is ResultadoConfirmacion.APROBADA:
+            # P0-C: el override APROBADO en el canal REMOTO declara
+            # SKIPPED_EXPLICIT en el mapa tipado (jamás en desatendido).
+            evidencia = evidencia_tipada_de_faltantes(
+                trabajo.etapas_faltantes,
+                run_texgen=bool(trabajo.parametros.get("run_texgen", True)),
+                override_hitl=True,
+                interaction_mode="remoto",
+            )
             logger.warning(
-                "etapa 9 remota (%s) lanzada SIN etapas previas por aprobación del operador: %s",
+                "etapa 9 remota (%s) lanzada SIN etapas previas por aprobación del operador [SKIPPED_EXPLICIT: %s]: %s",
                 trabajo.id,
+                ", ".join(
+                    sorted(dep for dep, estado in evidencia.estados.items() if estado.value == "SKIPPED_EXPLICIT")
+                ),
                 "; ".join(trabajo.etapas_faltantes),
+                extra=_EXTRA_DE_LA_ETAPA,
             )
             return True
         trabajo.resultado = {

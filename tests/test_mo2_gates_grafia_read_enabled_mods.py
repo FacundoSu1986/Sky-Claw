@@ -632,6 +632,10 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/tools/wrye_bash_service.py": "delega_a_bashed_patch_en_overlay",
     # P0-B: la resolución del ganador respeta el overlay y su prioridad, sin mutar el perfil.
     "sky_claw/local/tools/stage_readiness.py": "delega_a_bashed_patch_en_overlay",
+    # P0-C / Stage 9: el guard valida la captura del modlist con ``parsear_modlist_bytes``
+    # y se la pasa a ``grass_overlay`` (que enumera las capas). No resuelve identidad
+    # de mods por su cuenta: la prioridad la interpreta el lector único del overlay.
+    "sky_claw/local/validators/etapas_previas_lods.py": "enumera_capas",
 }
 
 MECANISMO_POR_CLASE = {
@@ -965,9 +969,24 @@ def test_el_fixture_libera_el_censo_ast_al_cerrar_el_modulo() -> None:
 
 
 def test_censo_del_parser_canonico_de_capturas() -> None:
-    """Un lector de bytes nuevo requiere clasificación deliberada."""
+    """Un lector de bytes nuevo requiere clasificación deliberada (P0-C).
+
+    Los DOS consumidores nuevos usan el MISMO parser canónico sobre capturas
+    autenticadas, sin relectura de ``modlist.txt``: ``grass_overlay`` lo aplica
+    en el lector ÚNICO del overlay cuando recibe ``modlist_bytes`` (``None`` =
+    ausencia probada, centinela = camino histórico por ruta), y
+    ``etapas_previas_lods`` lo usa para validar la captura del guard de la
+    etapa 9 antes de delegar el overlay. Ninguno resuelve identidad por grafía.
+    """
     censo = {modulo: n for modulo, arbol in _arboles() if (n := _referencias(arbol, "parsear_modlist_bytes"))}
-    assert censo == {"sky_claw/local/mo2/vfs_attestation.py": 1, "sky_claw/local/tools/stage_readiness.py": 1}
+    assert censo == {
+        "sky_claw/local/mo2/vfs_attestation.py": 1,
+        "sky_claw/local/mo2/grass_overlay.py": 1,
+        "sky_claw/local/tools/stage_readiness.py": 1,
+        "sky_claw/local/validators/etapas_previas_lods.py": 1,
+    }
     assert (
         CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"
     )
+    assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/grass_overlay.py"] == "enumera_capas"
+    assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/validators/etapas_previas_lods.py"] == "enumera_capas"

@@ -68,6 +68,11 @@ class Artefacto(enum.Enum):
 #: parseables, así que un nombre que no la cumple no es caché (review #1125).
 _CELDA = re.compile(r"^.+x-?\d+y-?\d+$", re.IGNORECASE)
 
+#: Centinela de "NO se proveyó una captura". ``None`` significa AUSENCIA PROBADA
+#: de ``modlist.txt`` (``capturar_perfil`` ya miró el disco): jamás debe caer en
+#: el fallback por ruta, que releería el archivo (lección C-01 de #1170).
+_SIN_MODLIST = object()
+
 
 def _estacion(nombre: str) -> str | None:
     """``"WIN"`` para ``x.WIN.cgid``; ``None`` si el ``.cgid`` es normal."""
@@ -223,20 +228,37 @@ def proveedores_de_grass(
     modlist_txt: pathlib.Path | None,
     mods_dir: pathlib.Path | None,
     overwrite_dir: pathlib.Path | None,
+    modlist_bytes: bytes | None | object = _SIN_MODLIST,
 ) -> tuple[ProveedorGrass, ...]:
     """Proveedores de ``grass/`` en prioridad creciente: mods habilitados y el ``overwrite`` al final.
 
     Aparecen los que tienen una carpeta ``grass/`` real (cualquier grafía; un enlace no cuenta) y,
     marcados ``legible=False``, los que no se pudieron mirar: nunca se descartan en silencio.
-    """
-    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 
-    proveedores: list[ProveedorGrass] = []
-    if modlist_txt is not None and mods_dir is not None:
+    ``modlist_bytes`` es la captura AUTENTICADA del perfil (P0-C): cuando se
+    provee, los mods habilitados salen de ``parsear_modlist_bytes`` sobre esos
+    bytes y NO se vuelve a leer ``modlist.txt`` (cero TOCTOU). ``None`` declara
+    ausencia probada ⇒ sin mods; el centinela ``_SIN_MODLIST`` conserva el
+    camino histórico por ruta para todos los callers existentes.
+    """
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
+
+    habilitados: tuple[str, ...] = ()
+    if modlist_bytes is _SIN_MODLIST:
+        if modlist_txt is not None and mods_dir is not None:
+            try:
+                habilitados = read_enabled_mods(modlist_txt)
+            except VfsAttestationError:
+                habilitados = ()
+    elif isinstance(modlist_bytes, bytes):
         try:
-            habilitados = read_enabled_mods(modlist_txt)
+            habilitados = parsear_modlist_bytes(modlist_bytes)
         except VfsAttestationError:
             habilitados = ()
+    # modlist_bytes is None ⇒ ausencia probada: NO hay fallback a disco.
+
+    proveedores: list[ProveedorGrass] = []
+    if mods_dir is not None:
         for nombre in habilitados:
             try:
                 carpeta_mod = resolver_carpeta_de_mod(mods_dir, nombre)
@@ -259,6 +281,7 @@ def hay_cache_de_pasto_visible(
     modlist_txt: pathlib.Path | None,
     mods_dir: pathlib.Path | None,
     overwrite_dir: pathlib.Path | None,
+    modlist_bytes: bytes | None | object = _SIN_MODLIST,
 ) -> bool:
     """¿El overlay EXPONE al menos un ``.cgid`` NORMAL real?
 
@@ -275,7 +298,12 @@ def hay_cache_de_pasto_visible(
     recorrido se corta ahí (fail-closed); los ganadores ya decididos por encima de él siguen
     siendo ciertos, porque nada de menos prioridad los tapa (review #1125).
     """
-    proveedores = proveedores_de_grass(modlist_txt=modlist_txt, mods_dir=mods_dir, overwrite_dir=overwrite_dir)
+    proveedores = proveedores_de_grass(
+        modlist_txt=modlist_txt,
+        mods_dir=mods_dir,
+        overwrite_dir=overwrite_dir,
+        modlist_bytes=modlist_bytes,
+    )
     ganadores: dict[str, bool] = {}
     for proveedor in reversed(proveedores):
         if not proveedor.legible:

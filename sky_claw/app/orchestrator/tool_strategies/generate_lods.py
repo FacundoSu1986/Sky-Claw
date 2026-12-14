@@ -16,7 +16,7 @@ from sky_claw.local.tools.dyndolod_guia import (
 from sky_claw.local.tools.dyndolod_runner import DynDOLODExecutionError
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, ModoDeInteraccion, modo_de_interaccion_desde
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes
+from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes, evidencia_tipada_de_faltantes
 
 if TYPE_CHECKING:
     from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
@@ -119,7 +119,7 @@ class GenerateLodsStrategy:
             # D-3 (decisión del owner, 2026-11-11, que revirtió la exclusión anterior de SOP §5.2): la corrida
             # ASISTIDA de la GUI también verifica las etapas 6–8 y, si faltan, necesita la confirmación del
             # operador por su canal. Un modo inválido NO pasa por acá: lo rechaza el servicio.
-            bloqueo = await self._guard_de_etapas_previas_del_asistido()
+            bloqueo = await self._guard_de_etapas_previas_del_asistido(run_texgen=_run_texgen_de(filtered))
             if bloqueo is not None:
                 return bloqueo
         elif _pide_modo_desatendido(modo):
@@ -129,6 +129,13 @@ class GenerateLodsStrategy:
             # operador (eso es del camino remoto): sin las etapas 6–8, corta.
             faltantes = await etapas_previas_faltantes(self.service.verificar_etapas_previas)
             if faltantes:
+                # P0-C: estados tipados por dependencia. En DESATENDIDO jamás
+                # hay override: los estados bloqueantes siguen siendo MISSING/STALE.
+                evidencia = evidencia_tipada_de_faltantes(
+                    faltantes,
+                    run_texgen=_run_texgen_de(filtered),
+                    interaction_mode=ModoDeInteraccion.DESATENDIDO.value,
+                )
                 mensaje = (
                     "la etapa 9 desatendida no se lanza: faltan etapas previas (SOP §5.2): "
                     + "; ".join(faltantes)
@@ -140,12 +147,13 @@ class GenerateLodsStrategy:
                     "message": mensaje,
                     "errors": [mensaje],
                     "etapas_faltantes": list(faltantes),
+                    "estados_etapas_previas": {dep: estado.value for dep, estado in evidencia.estados.items()},
                     "assisted": False,
                     "interaction_mode": ModoDeInteraccion.DESATENDIDO.value,
                 }
         return await self.service.execute(**filtered)
 
-    async def _guard_de_etapas_previas_del_asistido(self) -> dict[str, Any] | None:
+    async def _guard_de_etapas_previas_del_asistido(self, *, run_texgen: bool = True) -> dict[str, Any] | None:
         """``None`` si la corrida asistida puede arrancar; si no, el resultado de error ya armado.
 
         Puede arrancar cuando las etapas 6–8 están completas, o cuando faltan y el operador confirma seguir igual.
@@ -162,8 +170,21 @@ class GenerateLodsStrategy:
             return self._corte_por_backend_no_listo(backend.motivo, faltantes)
         decision, falla_del_canal = await self._pedir_confirmacion_sin_etapas_previas(faltantes)
         if decision is ResultadoConfirmacion.APROBADA:
+            # P0-C: el override APROBADO en ASISTIDO declara SKIPPED_EXPLICIT en
+            # el mapa tipado (jamás en desatendido). Se deja constancia en el
+            # MISMO registro de la etapa, sin sumar uno nuevo.
+            evidencia = evidencia_tipada_de_faltantes(
+                faltantes,
+                run_texgen=run_texgen,
+                override_hitl=True,
+                interaction_mode=ModoDeInteraccion.ASISTIDO.value,
+            )
             logger.warning(
-                "etapa 9 asistida lanzada por override del operador con etapas previas faltantes (SOP §5.2): %s",
+                "etapa 9 asistida lanzada por override del operador con etapas previas faltantes "
+                "(SOP §5.2) [SKIPPED_EXPLICIT: %s]: %s",
+                ", ".join(
+                    sorted(dep for dep, estado in evidencia.estados.items() if estado.value == "SKIPPED_EXPLICIT")
+                ),
                 "; ".join(faltantes),
                 extra=_EXTRA_DE_LA_ETAPA,
             )
@@ -187,6 +208,12 @@ class GenerateLodsStrategy:
             "message": mensaje,
             "errors": [mensaje],
             "etapas_faltantes": list(faltantes),
+            "estados_etapas_previas": {
+                dep: estado.value
+                for dep, estado in evidencia_tipada_de_faltantes(
+                    faltantes, run_texgen=run_texgen, interaction_mode=ModoDeInteraccion.ASISTIDO.value
+                ).estados.items()
+            },
             "confirmacion": decision.value,
             "assisted": True,
             "interaction_mode": ModoDeInteraccion.ASISTIDO.value,

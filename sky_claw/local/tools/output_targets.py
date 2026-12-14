@@ -373,8 +373,19 @@ def synthesis_output_target(
             return overwrite
     if callable(mods_dir):
         mods_dir = mods_dir()
-    base_mods = mods_dir if isinstance(mods_dir, pathlib.Path) else mo2 / "mods"
+    base_mods = raiz_de_mods_de_synthesis(mo2=mo2, mods_dir=mods_dir)
     return base_mods / (SYNTHESIS_MANAGED_MOD_NAME if administrada else SYNTHESIS_MOD_NAME)
+
+
+def raiz_de_mods_de_synthesis(*, mo2: pathlib.Path, mods_dir: object) -> pathlib.Path:
+    """Raíz EFECTIVA de mods donde escribe Synthesis: el ``mods_dir`` resuelto o ``<mo2>/mods``.
+
+    Fuente ÚNICA del fallback: la usan :func:`synthesis_output_target` (al construir el
+    destino) y el guard bajo lock de Synthesis (al comparar el destino esperado contra el
+    re-resuelto). Si cada lado aplicara su propio fallback, un default implícito y la misma
+    carpeta declarada explícitamente se verían distintos (falso STALE, CodeRabbit #1183).
+    """
+    return mods_dir if isinstance(mods_dir, pathlib.Path) else mo2 / "mods"
 
 
 def carpetas_de_salida_de_synthesis(
