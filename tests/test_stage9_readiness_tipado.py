@@ -653,16 +653,24 @@ SITIOS_QUE_PUBLICAN_FALTANTES = {
 }
 
 
-def _claves_publicadas(funcion: ast.AST) -> list[str]:
-    """Claves str que la función publica (literal de dict o ``x["clave"] = ...``), sin entrar a funciones anidadas."""
-    claves: list[str] = []
-    pendientes = list(ast.iter_child_nodes(funcion))
+_CLAVE_FALTANTES = "etapas_faltantes"
+_CLAVE_MAPA = "estados_etapas_previas"
+_AMBITOS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _publicaciones(ambito: ast.AST) -> list[set[str]]:
+    """Grupos de claves str que un ámbito publica JUNTAS, sin entrar a funciones ni clases anidadas
+    (cada una es su propio ámbito): un grupo por dict literal y uno por variable subindexada
+    (``x["clave"] = ...``). Las lambdas no abren ámbito: su cuerpo cuenta para el que las contiene."""
+    grupos: list[set[str]] = []
+    por_destino: dict[str, set[str]] = {}
+    pendientes = list(ast.iter_child_nodes(ambito))
     while pendientes:
         nodo = pendientes.pop()
-        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+        if isinstance(nodo, _AMBITOS):
             continue
         if isinstance(nodo, ast.Dict):
-            claves.extend(k.value for k in nodo.keys if isinstance(k, ast.Constant) and isinstance(k.value, str))
+            grupos.append({k.value for k in nodo.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)})
         if isinstance(nodo, ast.Assign):
             for objetivo in nodo.targets:
                 if (
@@ -670,38 +678,102 @@ def _claves_publicadas(funcion: ast.AST) -> list[str]:
                     and isinstance(objetivo.slice, ast.Constant)
                     and isinstance(objetivo.slice.value, str)
                 ):
-                    claves.append(objetivo.slice.value)
+                    por_destino.setdefault(ast.unparse(objetivo.value), set()).add(objetivo.slice.value)
         pendientes.extend(ast.iter_child_nodes(nodo))
-    return claves
+    return grupos + list(por_destino.values())
 
 
-def _funciones_calificadas(arbol: ast.Module) -> list[tuple[str, ast.AST]]:
-    funciones: list[tuple[str, ast.AST]] = []
-    for nodo in arbol.body:
-        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            funciones.append((nodo.name, nodo))
-        elif isinstance(nodo, ast.ClassDef):
-            funciones.extend(
-                (f"{nodo.name}.{hijo.name}", hijo)
-                for hijo in nodo.body
-                if isinstance(hijo, (ast.FunctionDef, ast.AsyncFunctionDef))
-            )
-    return funciones
+def _ambitos_hijos(nodo: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """Funciones y clases directamente contenidas (a cualquier profundidad de bloques, sin cruzar otro ámbito)."""
+    hijos: list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef] = []
+    pendientes = list(ast.iter_child_nodes(nodo))
+    while pendientes:
+        actual = pendientes.pop()
+        if isinstance(actual, _AMBITOS):
+            hijos.append(actual)
+        else:
+            pendientes.extend(ast.iter_child_nodes(actual))
+    return hijos
+
+
+def _sitios_que_publican_faltantes(arbol: ast.Module) -> tuple[set[str], list[str]]:
+    """Recorre TODOS los ámbitos del módulo (nivel de módulo, clases, métodos y funciones anidadas).
+
+    Devuelve los ámbitos que publican ``etapas_faltantes`` y, de ellos, los que lo hacen en alguna
+    respuesta (dict o variable) que NO lleva ``estados_etapas_previas`` al lado."""
+    sitios: set[str] = set()
+    ofensas: list[str] = []
+
+    def visitar(ambito: ast.AST, nombre: str) -> None:
+        grupos = _publicaciones(ambito)
+        if any(_CLAVE_FALTANTES in grupo for grupo in grupos):
+            sitios.add(nombre)
+            if any(_CLAVE_FALTANTES in grupo and _CLAVE_MAPA not in grupo for grupo in grupos):
+                ofensas.append(nombre)
+        for hijo in _ambitos_hijos(ambito):
+            visitar(hijo, f"{nombre}.{hijo.name}" if nombre != "<módulo>" else hijo.name)
+
+    visitar(arbol, "<módulo>")
+    return sitios, sorted(ofensas)
 
 
 def test_cada_respuesta_con_etapas_faltantes_publica_su_mapa_tipado() -> None:
-    """Ancla AST (enumera, no muestrea): los sitios están congelados y en cada uno hay tantas
-    publicaciones de ``estados_etapas_previas`` como de ``etapas_faltantes``."""
+    """Ancla AST (enumera, no muestrea): recorre TODO ``sky_claw/``. Los sitios que publican
+    ``etapas_faltantes`` están congelados por igualdad y en cada respuesta (mismo dict o misma
+    variable) ``estados_etapas_previas`` sale al lado. Una superficie nueva rompe el ancla."""
     encontrados: dict[str, set[str]] = {}
-    for modulo in (_GUI, _AGENTE):
-        arbol = ast.parse((_RAIZ_DEL_REPO / modulo).read_text(encoding="utf-8"))
-        for nombre, funcion in _funciones_calificadas(arbol):
-            claves = _claves_publicadas(funcion)
-            if "etapas_faltantes" not in claves:
-                continue
-            encontrados.setdefault(modulo, set()).add(nombre)
-            assert claves.count("estados_etapas_previas") == claves.count("etapas_faltantes"), (modulo, nombre)
+    ofensas: list[str] = []
+    for ruta in sorted((_RAIZ_DEL_REPO / "sky_claw").rglob("*.py")):
+        relativa = ruta.relative_to(_RAIZ_DEL_REPO).as_posix()
+        sitios, sin_mapa = _sitios_que_publican_faltantes(ast.parse(ruta.read_text(encoding="utf-8")))
+        if sitios:
+            encontrados[relativa] = sitios
+        ofensas.extend(f"{relativa}:{nombre}" for nombre in sin_mapa)
+    assert ofensas == []
     assert encontrados == SITIOS_QUE_PUBLICAN_FALTANTES
+
+
+@pytest.mark.parametrize(
+    ("fuente", "ofensa"),
+    [
+        pytest.param(
+            "def f():\n    return {'etapas_faltantes': []}\n",
+            "f",
+            id="dict_sin_mapa",
+        ),
+        pytest.param(
+            "def f(a):\n    x = {'etapas_faltantes': a}\n    y = {'estados_etapas_previas': {}}\n    return x, y\n",
+            "f",
+            id="claves_en_dicts_distintos",
+        ),
+        pytest.param(
+            "def f(a):\n    r = {}\n    r['etapas_faltantes'] = a\n    otro = {}\n    otro['estados_etapas_previas'] = {}\n",
+            "f",
+            id="subindices_sobre_variables_distintas",
+        ),
+        pytest.param(
+            "class C:\n    def g(self):\n        def h():\n            return {'etapas_faltantes': []}\n        return h\n",
+            "C.g.h",
+            id="funcion_anidada",
+        ),
+    ],
+)
+def test_el_ancla_rompe_con_una_publicacion_sin_su_mapa_tipado(fuente: str, ofensa: str) -> None:
+    """Caso sintético: publicar ``etapas_faltantes`` sin ``estados_etapas_previas`` EN LA MISMA respuesta
+    (mismo dict literal o misma variable subindexada) tiene que aparecer como ofensa."""
+    sitios, ofensas = _sitios_que_publican_faltantes(ast.parse(fuente))
+    assert ofensa in sitios
+    assert ofensas == [ofensa]
+
+
+def test_el_ancla_acepta_las_dos_formas_emparejadas() -> None:
+    fuente = (
+        "def f(a):\n    return {'etapas_faltantes': a, 'estados_etapas_previas': {}}\n"
+        "def g(a):\n    r = {}\n    r['etapas_faltantes'] = a\n    r['estados_etapas_previas'] = {}\n    return r\n"
+    )
+    sitios, ofensas = _sitios_que_publican_faltantes(ast.parse(fuente))
+    assert sitios == {"f", "g"}
+    assert ofensas == []
 
 
 #: Evidencias TIPADAS de prueba: ausente, desactualizada y no verificable (las tres clases de bloqueo).
