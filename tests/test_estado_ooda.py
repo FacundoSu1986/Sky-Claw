@@ -45,6 +45,10 @@ _ITEMS = frozenset(
         "Medición de árboles",
         "Fugas de lifecycle en tests",
         "Smoke real de QuickAutoClean",
+        # ADR 0018: el xEdit Bridge (auditoría nativa CheckForErrors + admisión de plugins reales) está en main
+        # desde #912 y tiene aceptación real (2026-11-17, 19/19 PASS) pero no tenía fila. Va al lado de QAC
+        # porque el ritual «Limpiar Archivos» NO usa el bridge: son dos caminos de xEdit distintos.
+        "xEdit Bridge — auditoría nativa y admisión de plugins (ADR 0018)",
         "Smokes reales restantes",
         "Residuos OODA de bajo valor",
         "Residuos de crash logging",
