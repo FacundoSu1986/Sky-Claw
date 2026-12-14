@@ -93,6 +93,7 @@ class CodigoDeMotivo(enum.StrEnum):
     MODLIST_CAPTURADA_INVALIDA = "MODLIST_CAPTURADA_INVALIDA"
     GRASS_CACHE_NO_VISIBLE = "GRASS_CACHE_NO_VISIBLE"
     VERIFICACION_FALLIDA = "VERIFICACION_FALLIDA"
+    RAIZ_FALTANTE_ETAPA6 = "RAIZ_FALTANTE_ETAPA6"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +128,7 @@ CLASIFICACION_DE_MOTIVOS: Mapping[CodigoDeMotivo, ClasificacionDeMotivo] = Mappi
         CodigoDeMotivo.MODLIST_CAPTURADA_INVALIDA: _clase((DEPENDENCIA_ETAPA_8,), _STALE),
         CodigoDeMotivo.GRASS_CACHE_NO_VISIBLE: _clase((DEPENDENCIA_ETAPA_8,), _MISSING),
         CodigoDeMotivo.VERIFICACION_FALLIDA: _clase(DEPENDENCIAS_ETAPA_9, _STALE),
+        CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6: _clase((DEPENDENCIA_ETAPA_6,), _STALE),
     }
 )
 
@@ -561,8 +563,10 @@ def verificar_etapas_previas_de_lods(
     de las etapas 7/8/9 explícitamente excluidos y SHA-256 del parche ganador).
     La etapa 8 usa los BYTES CAPTURADOS del ``modlist.txt`` —interpretados por
     ``parsear_modlist_bytes``— para que el overlay no relea el disco después de
-    ``capturar_perfil`` (cero TOCTOU). Sin esas raíces se conserva íntegro el
-    contrato legado por ruta, fail-closed.
+    ``capturar_perfil`` (cero TOCTOU). Sin ``perfil`` se conserva íntegro el
+    contrato legado por ruta, fail-closed; con ``perfil`` y ``game`` o ``mo2`` en
+    ``None`` la etapa 6 es ``STALE`` con un motivo que nombra la raíz faltante
+    (P1-C L5): nunca se degrada en silencio al chequeo legado.
 
     **Con ``perfil`` (P1-C L4) la captura es la ÚNICA lectura del perfil**: el load
     order de las etapas 6 y 7 sale de ``captura["plugins.txt"]`` con el parser
@@ -629,7 +633,13 @@ def verificar_etapas_previas_de_lods(
             bashed_habilitado = PLUGIN_DE_WRYE_BASH.casefold() in {p.casefold() for p in lista_habilitados}
             motivos7 = _motivos_de_etapa7(lista_habilitados, plugins_de_synthesis)
 
-    raices_disponibles = all(isinstance(valor, pathlib.Path) for valor in (perfil, game, mo2))
+    # P1-C L5: con ``perfil`` (no legado) el recibo de la etapa 6 necesita las dos raíces; la que
+    # falte se nombra en el motivo, en vez de degradar en silencio al chequeo legado.
+    raices_faltantes = tuple(
+        nombre
+        for nombre, valor in (("la carpeta de Skyrim", game), ("la carpeta de la instancia de MO2", mo2))
+        if not isinstance(valor, pathlib.Path)
+    )
 
     # --- Etapa 6: recibo CAS + huella filtrando outputs 7/8/9 + SHA-256 ----
     if fallo_captura:
@@ -646,7 +656,24 @@ def verificar_etapas_previas_de_lods(
         # El load order ilegible (o ausente en la captura) ya deja la etapa 6 STALE: sin load
         # order no hay recibo que comparar y ``evaluar_etapa6`` no puede acreditar nada.
         pass
-    elif captura is not None and raices_disponibles:
+    elif captura is not None and raices_faltantes:
+        if bashed_habilitado is False:
+            motivos6.append(
+                _motivo_etapa6(
+                    CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO,
+                    StageReadinessState.MISSING,
+                    _TEXTO_BASHED_PATCH_NO_HABILITADO,
+                )
+            )
+        motivos6.append(
+            _motivo_etapa6(
+                CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6,
+                StageReadinessState.STALE,
+                f"etapa 6 (Wrye Bash): STALE — falta {' y '.join(raices_faltantes)}: sin esa ruta no se puede "
+                "comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw)",
+            )
+        )
+    elif captura is not None:
         from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
 
         # Con las TRES raíces el veredicto lo dicta el verificador; el assert

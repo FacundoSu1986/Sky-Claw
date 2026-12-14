@@ -36,8 +36,9 @@ def _perfil(
 ) -> dict[str, pathlib.Path]:
     perfil = raiz / "profiles" / "Default"
     perfil.mkdir(parents=True)
-    (perfil / "plugins.txt").write_text("\n".join(plugins) + "\n", encoding="utf-8")
-    (perfil / "modlist.txt").write_text("\n".join(modlist or []) + "\n", encoding="utf-8")
+    # ``write_bytes``: sin traducción de fin de línea en Windows (el perfil es ``\\n`` en todas las plataformas).
+    (perfil / "plugins.txt").write_bytes(("\n".join(plugins) + "\n").encode("utf-8"))
+    (perfil / "modlist.txt").write_bytes(("\n".join(modlist or []) + "\n").encode("utf-8"))
     overwrite = raiz / "overwrite"
     overwrite.mkdir()
     if grass_en_overwrite:
@@ -223,15 +224,68 @@ def _resolver(raiz: pathlib.Path) -> MagicMock:
     return resolver
 
 
+def _skyrim_con_recibo(raiz: pathlib.Path, resolver: MagicMock) -> None:
+    """Ruta de Skyrim en el resolver + recibo CAS vigente de la etapa 6 en el almacén por defecto."""
+    from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
+    from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
+    from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
+
+    game = raiz / "game"
+    (game / "Data").mkdir(parents=True)
+    parche = game / "Data" / PLUGIN_DE_WRYE_BASH
+    parche.write_bytes(b"parche ganador")
+    plugins_txt = raiz / "profiles" / "Default" / "plugins.txt"
+    almacen = almacen_por_defecto()
+    almacen.guardar(
+        clave_de_testigo(plugins_txt=plugins_txt, destino_data=parche),
+        TestigoPrevio(existia=False, sha256=None),
+        huella_contexto=huella_de_contexto(plugins_txt),
+    )
+    _verificar_con_almacen(
+        artefacto=parche, plugins_txt=plugins_txt, destino_data=parche, testigo_previo=None, almacen=almacen
+    )
+    resolver.get_skyrim_path = MagicMock(return_value=game)
+
+
 def test_el_servicio_verifica_el_perfil_activo_de_la_instancia(tmp_path):
     _perfil(tmp_path, plugins=_COMPLETO, grass_en_overwrite=True)
-    assert _servicio(_resolver(tmp_path)).verificar_etapas_previas().completas()
+    resolver = _resolver(tmp_path)
+    _skyrim_con_recibo(tmp_path, resolver)
+    assert _servicio(resolver).verificar_etapas_previas().completas()
 
 
 def test_el_servicio_ve_la_etapa_que_falta_en_el_perfil_activo(tmp_path):
     _perfil(tmp_path, plugins=[f"*{PLUGIN_DE_WRYE_BASH}"], grass_en_overwrite=True)
-    evidencia = _servicio(_resolver(tmp_path)).verificar_etapas_previas()
+    resolver = _resolver(tmp_path)
+    _skyrim_con_recibo(tmp_path, resolver)
+    evidencia = _servicio(resolver).verificar_etapas_previas()
     assert [f.split(" ")[1] for f in evidencia.faltantes] == ["7"]
+
+
+@pytest.mark.parametrize(
+    "ruta_de_skyrim",
+    [
+        pytest.param(MagicMock(return_value=None), id="sin_ruta"),
+        pytest.param(MagicMock(side_effect=RuntimeError("SKYRIM_PATH vacío")), id="el_resolver_falla"),
+        pytest.param(MagicMock(return_value="C:/Skyrim"), id="no_es_una_ruta"),
+    ],
+)
+def test_con_el_perfil_legible_y_sin_ruta_de_skyrim_la_etapa6_es_stale(tmp_path, ruta_de_skyrim):
+    """P1-C L5: el perfil activo se lee bien pero falta la carpeta de Skyrim. Antes la etapa 6 se
+    conformaba con ver el Bashed Patch habilitado (chequeo legado) y salía completa."""
+    from sky_claw.local.tools.stage_readiness import StageReadinessState
+    from sky_claw.local.validators.etapas_previas_lods import CodigoDeMotivo
+
+    _perfil(tmp_path, plugins=_COMPLETO, grass_en_overwrite=True)
+    resolver = _resolver(tmp_path)
+    resolver.get_skyrim_path = ruta_de_skyrim
+
+    evidencia = _servicio(resolver).verificar_etapas_previas()
+
+    assert not evidencia.completas()
+    assert evidencia.estados["6"] is StageReadinessState.STALE
+    assert [m.codigo for m in evidencia.motivos] == [CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6]
+    assert "Skyrim" in evidencia.faltantes[0]
 
 
 @pytest.mark.parametrize("metodo", ["get_mo2_instance_data_root_estricto", "get_mo2_mods_path"])

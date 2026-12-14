@@ -81,6 +81,7 @@ def test_la_clasificacion_de_motivos_esta_congelada() -> None:
         "MODLIST_CAPTURADA_INVALIDA": (("8",), ("STALE",)),
         "GRASS_CACHE_NO_VISIBLE": (("8",), ("MISSING",)),
         "VERIFICACION_FALLIDA": (("6", "7", "8"), ("STALE",)),
+        "RAIZ_FALTANTE_ETAPA6": (("6",), ("STALE",)),
     }
     assert set(CLASIFICACION_DE_MOTIVOS) == set(CodigoDeMotivo)
 
@@ -254,6 +255,13 @@ def _sin_grass(tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeEtapasP
     return verificar_etapas_previas_de_lods(**_legado(rutas))
 
 
+def _raiz_faltante(tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeEtapasPrevias:
+    rutas = _perfil(tmp, plugins=_COMPLETO)
+    return verificar_etapas_previas_de_lods(
+        **_legado(rutas), perfil=rutas["perfil"], mo2=rutas["mo2"], plugins_de_synthesis=("Synthesis.esp",)
+    )
+
+
 async def _verificacion_fallida(_tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeEtapasPrevias:
     def explota() -> EvidenciaDeEtapasPrevias:
         raise RuntimeError("metadata rota")
@@ -275,6 +283,7 @@ ESCENARIOS: dict[CodigoDeMotivo, tuple[Escenario, dict[str, StageReadinessState]
     CodigoDeMotivo.MODLIST_CAPTURADA_INVALIDA: (_modlist_capturada_invalida, {"6": MISSING, "7": FRESH, "8": STALE}),
     CodigoDeMotivo.GRASS_CACHE_NO_VISIBLE: (_sin_grass, {"6": FRESH, "7": FRESH, "8": MISSING}),
     CodigoDeMotivo.VERIFICACION_FALLIDA: (_verificacion_fallida, {"6": STALE, "7": STALE, "8": STALE}),
+    CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6: (_raiz_faltante, {"6": STALE, "7": FRESH, "8": FRESH}),
 }
 
 
@@ -599,3 +608,61 @@ def test_legado_y_perfil_dan_la_misma_etapa7_para_los_mismos_bytes(tmp_path: pat
     assert legado.estado_de(DEPENDENCIA_ETAPA_7) is con_perfil.estado_de(DEPENDENCIA_ETAPA_7)
     esperado_fresco = variante in {"bom", "crlf", "comentarios_y_vacias", "ultima_linea_sin_salto"}
     assert (legado.estado_de(DEPENDENCIA_ETAPA_7) is FRESH) is esperado_fresco
+
+
+# ---------------------------------------------------------------------------
+# P1-C L5: perfil legible y una raíz faltante ⇒ etapa 6 STALE (no el chequeo legado)
+# ---------------------------------------------------------------------------
+
+_RAIZ_SKYRIM = "la carpeta de Skyrim"
+_RAIZ_MO2 = "la carpeta de la instancia de MO2"
+
+
+@pytest.mark.parametrize("con_mo2", [True, False], ids=["mo2", "sin_mo2"])
+@pytest.mark.parametrize("con_game", [True, False], ids=["game", "sin_game"])
+@pytest.mark.parametrize("con_perfil", [True, False], ids=["perfil", "legado"])
+def test_las_ocho_combinaciones_de_perfil_y_raices(
+    tmp_path: pathlib.Path, con_perfil: bool, con_game: bool, con_mo2: bool
+) -> None:
+    """Enumera, no muestrea. Sin ``perfil`` es el camino legado (sólo el plugin habilitado); con
+    ``perfil`` y las dos raíces decide el recibo (vigente acá ⇒ fresco); con ``perfil`` y alguna raíz
+    en ``None``, la etapa 6 es ``STALE`` y el motivo nombra exactamente lo que falta."""
+    rutas = _perfil(tmp_path, plugins=_COMPLETO)
+    almacen = _sembrar_recibo(rutas, tmp_path)
+
+    evidencia = verificar_etapas_previas_de_lods(
+        **_legado(rutas),
+        perfil=rutas["perfil"] if con_perfil else None,
+        game=rutas["game"] if con_game else None,
+        mo2=rutas["mo2"] if con_mo2 else None,
+        almacen=almacen,
+        plugins_de_synthesis=("Synthesis.esp",),
+    )
+
+    de_raiz = [m for m in evidencia.motivos if m.codigo is CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6]
+    if not con_perfil or (con_game and con_mo2):
+        assert de_raiz == []
+        assert evidencia.estado_de(DEPENDENCIA_ETAPA_6) is FRESH
+    else:
+        (motivo,) = de_raiz
+        assert motivo.estado is STALE
+        assert evidencia.estado_de(DEPENDENCIA_ETAPA_6) is STALE
+        assert (_RAIZ_SKYRIM in motivo.texto) is (not con_game)
+        assert (_RAIZ_MO2 in motivo.texto) is (not con_mo2)
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_7) is FRESH
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_8) is FRESH
+
+
+def test_raiz_faltante_y_bashed_patch_deshabilitado_nombra_las_dos_cosas(tmp_path: pathlib.Path) -> None:
+    """El usuario ve los dos arreglos; el estado sigue siendo STALE (no verificable domina)."""
+    rutas = _perfil(tmp_path, plugins=b"*Skyrim.esm\n" + BASHED.encode() + b"\n*Synthesis.esp\n")
+
+    evidencia = verificar_etapas_previas_de_lods(
+        **_legado(rutas), perfil=rutas["perfil"], mo2=rutas["mo2"], plugins_de_synthesis=("Synthesis.esp",)
+    )
+
+    assert {m.codigo for m in evidencia.motivos} == {
+        CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6,
+        CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO,
+    }
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_6) is STALE
