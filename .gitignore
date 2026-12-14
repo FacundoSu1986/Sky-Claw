@@ -96,8 +96,10 @@ nul
 # uv package cache (project-local, e.g. .uv-cache / .uv-cache-prNNN; 200MB+ each)
 .uv-cache*/
 
-# Claude Code agent config (lock files, worktrees, local state)
-.claude/
+# Claude Code agent config (lock files, worktrees, local state). Solo se versiona
+# settings.json (hooks del repo); settings.local.json y el resto quedan locales.
+.claude/*
+!.claude/settings.json
 .claude/worktrees/
 
 # Local agent artifacts (skills/cache/state — keep on disk, untrack from git)
