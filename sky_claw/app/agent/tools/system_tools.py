@@ -19,6 +19,7 @@ import posixpath
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.core.models import LootExecutionParams
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
@@ -86,6 +87,7 @@ async def run_loot_sort(
     path_validator: Any | None = None,
     journal: Any | None = None,
     masterlist_fetcher: Any | None = None,
+    aprobar: Aprobador | None = None,
 ) -> str:
     """Invoke the LOOT CLI to sort the load order.
 
@@ -106,6 +108,10 @@ async def run_loot_sort(
     el ``ActionManifest`` ("caja negra de vuelo") antes de mutar — cerrando el
     hueco donde la emisión era un no-op fuera del path de la GUI/supervisor
     (review Codex #243 P1). Con ``journal=None`` el comportamiento no cambia.
+
+    ``aprobar`` (ver ``aprobacion_corridas``): el registry LLM siempre lo cablea, así que el sort del
+    agente pide la aprobación del operador después de las precondiciones y antes de tomar el lock.
+    ``None`` es el contrato de los callers directos (tests), sin pedido.
     """
     if loot_runner is None and loot_exe is not None:
         try:
@@ -120,6 +126,11 @@ async def run_loot_sort(
 
     if snapshot_manager is None:
         return json.dumps({"success": False, "message": "LOOT requiere un gestor de snapshots configurado"})
+
+    if aprobar is not None:
+        rechazo = await aprobar()
+        if rechazo is not None:
+            return rechazo
 
     from sky_claw.local.tools.loot_service import LootSortingService
 
@@ -796,6 +807,7 @@ async def run_pandora(
     lock_manager: Any | None = None,
     snapshot_manager: Any | None = None,
     journal: Any | None = None,
+    aprobar: Aprobador | None = None,
 ) -> str:
     """Execute Pandora Behavior Engine in auto mode (Skyrim SE) via PandoraRunner.
 
@@ -814,6 +826,9 @@ async def run_pandora(
     mutaría los behavior graphs sin ``ActionManifest``/``FlightReport`` y T-26/T-28
     no estarían cubiertos para todos los callers de producción. Con ``journal=None``
     (callers legacy / tests) el comportamiento no cambia.
+
+    ``aprobar``: mismo contrato que en ``run_loot_sort``; el pedido va después de las precondiciones
+    y antes del lock ``behavior-graphs``.
     """
     if pandora_runner is None:
         detail = "PandoraRunner is not configured. Set pandora_exe in config or install it via setup_tools."
@@ -830,6 +845,11 @@ async def run_pandora(
     if missing_managers:
         detail = f"Pandora requiere protección; faltan: {', '.join(missing_managers)}"
         return json.dumps({"success": False, "message": detail, "error": detail})
+
+    if aprobar is not None:
+        rechazo = await aprobar()
+        if rechazo is not None:
+            return rechazo
 
     from sky_claw.local.tools.pandora_service import PandoraPipelineService
 

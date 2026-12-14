@@ -34,6 +34,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
@@ -106,6 +107,8 @@ def _aviso_de_fin(trabajo: TrabajoDeBodySlide) -> str:
 #: test los verifica contra el vocabulario.
 _SIN_ESTADO = "RESULT_WITHOUT_STATE"
 _ERROR_DE_EJECUCION = "EXECUTION_ERROR"
+#: El mismo veredicto que da el servicio cuando le faltan el lock o los snapshots.
+_SIN_PROTECCION = "PROTECTION_MISSING"
 
 
 def _resultado_desde_json(crudo: str) -> dict[str, Any]:
@@ -187,8 +190,9 @@ class GestorDeTrabajosDeBodySlide:
             "estado": trabajo.estado,
             "trabajo_id": trabajo.id,
             "instrucciones": (
-                "BodySlide corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y "
-                "bodyslide_status devuelve el estado y el resultado. No vuelvas a lanzarlo mientras tanto."
+                "BodySlide corre en segundo plano: antes de construir, Sky-Claw le pide la aprobación al operador; "
+                "le avisa por su canal cuando termina, y bodyslide_status devuelve el estado y el resultado. No "
+                "vuelvas a lanzarlo mientras tanto."
             ),
         }
 
@@ -286,6 +290,7 @@ async def iniciar_run_bodyslide(
     destino: Callable[[], Any] | None = None,
     presets: Callable[[], Mapping[str, str]] | None = None,
     ganadores: Callable[[], Mapping[str, Mapping[str, str]]] | None = None,
+    aprobar: Aprobador | None = None,
 ) -> str:
     """Tool ``run_bodyslide``: lanza la corrida como trabajo y responde con su ``trabajo_id``.
 
@@ -293,13 +298,38 @@ async def iniciar_run_bodyslide(
     gestor falla cerrada: correr dentro del round del router es justo lo que este módulo evita.
     ``destino`` arma el ``DestinoDePublicacion`` de la instancia MO2 del registry (2d-2c-2c).
     ``presets`` lee los presets que eligió el operador (PR 4a); el servicio resuelve con él.
+    ``aprobar`` (ver ``aprobacion_corridas``) se espera DENTRO del trabajo, antes de la corrida: la
+    decisión del operador no compite con el round del router. Un rechazo es el resultado del trabajo.
     """
     if runner is None:
         return await run_bodyslide_batch(None, group, output_path, preset, build_morphs)
     if gestor is None:
         return json.dumps({"success": False, "message": MOTIVO_SIN_GESTOR, "error": MOTIVO_SIN_GESTOR})
+    if aprobar is not None:
+        # Como en LOOT y Pandora: sin las protecciones que el servicio exige, la corrida falla igual
+        # (PROTECTION_MISSING), así que no se le pide al operador que apruebe algo que no va a correr
+        # (review CodeRabbit #1187). Mismo veredicto y mismo texto que el servicio.
+        faltan = [
+            nombre
+            for nombre, gestor_de_proteccion in (("lock_manager", lock_manager), ("snapshot_manager", snapshot_manager))
+            if gestor_de_proteccion is None
+        ]
+        if faltan:
+            detalle = f"BodySlide requiere protección; faltan: {', '.join(faltan)}"
+            return json.dumps(
+                {
+                    "estado_contrato": _SIN_PROTECCION,
+                    "success": False,
+                    "message": detalle,
+                    "error": detalle,
+                }
+            )
 
     async def _ejecutar() -> str:
+        if aprobar is not None:
+            rechazo = await aprobar()
+            if rechazo is not None:
+                return rechazo
         # 2d-2c-2c: el destino se resuelve al correr (lee la identidad de la máquina), en un hilo.
         publicacion = None if destino is None else await asyncio.to_thread(destino)
         return await run_bodyslide_batch(
