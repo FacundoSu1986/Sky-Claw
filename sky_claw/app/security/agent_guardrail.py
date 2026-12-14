@@ -172,6 +172,11 @@ class AgentGuardrail:
         Detection runs *before* sanitization so that attackers cannot bypass
         detection by embedding patterns inside sanitizable delimiters.
 
+        La detección corre *otra vez* sobre el texto saneado si el saneo lo
+        cambió: NFKC y el borrado de invisibles y delimitadores pueden
+        reconstruir un patrón que el texto crudo escondía (``pass<|word=...``),
+        y ese texto reconstruido es el que llega al modelo y al historial.
+
         Raises:
             SecurityViolationError: on injection or PII detection.
 
@@ -183,7 +188,28 @@ class AgentGuardrail:
         # 1 — truncate
         text = user_input[: cfg.max_input_length]
 
-        # 2 — injection detection (on raw text, before sanitization)
+        # 2-3 — detección sobre el texto crudo
+        self._detect_input_violations(text)
+
+        # 4 — saneo; si cambió el texto, se vuelve a detectar (el saneo puede
+        #     reconstruir lo que el texto crudo escondía).
+        if cfg.sanitize_input:
+            sanitized = sanitize_for_prompt(text, max_length=cfg.max_input_length)
+            if sanitized != text:
+                self._detect_input_violations(sanitized)
+            text = sanitized
+
+        return text
+
+    def _detect_input_violations(self, text: str) -> None:
+        """Detección de injection (TextInspector + regex del guardrail) y PII en *text*.
+
+        Raises:
+            SecurityViolationError: on injection or PII detection.
+        """
+        cfg = self._config
+
+        # 2 — detección de prompt injection
         if cfg.detect_injection:
             # 2a — TextInspector: OWASP LLM01 phrase patterns (CRITICAL/HIGH only)
             findings = self._inspector.inspect(text)
@@ -201,12 +227,6 @@ class AgentGuardrail:
         # 3 — PII detection
         if cfg.detect_pii:
             _check_pii(text)
-
-        # 4 — sanitize for safe embedding
-        if cfg.sanitize_input:
-            text = sanitize_for_prompt(text, max_length=cfg.max_input_length)
-
-        return text
 
     async def validate_messages_integrity(
         self,
@@ -239,37 +259,63 @@ class AgentGuardrail:
 
         Processing order:
 
-        1. Truncate to ``max_output_length``.
-        2. Absolute path leakage detection (Windows, Unix sensitive dirs, UNC).
-        3. Optional schema validation via ``model_validate_json`` (Pydantic v2).
+        1. Absolute path leakage detection (Windows, Unix sensitive dirs, UNC).
+        2. Optional schema validation via ``model_validate_json`` (Pydantic v2).
+        3. Truncate the returned text to ``max_output_length``.
+
+        Las dos comprobaciones corren sobre la salida completa: lo que se le muestra al
+        usuario sale del texto crudo entero (sin razonamiento y recién después
+        recortado), así que inspeccionar solo un prefijo dejaría pasar lo que viene
+        después del corte, y un JSON válido recortado dejaría de serlo.
 
         Raises:
             SecurityViolationError: when an absolute path is detected.
             AgentOrchestrationError: when output fails schema validation.
 
         Returns:
-            *model_output* unchanged (the caller may still need the raw text).
+            *model_output* recortado a ``max_output_length``. ``LLMRouter`` no usa este
+            valor: para mostrar la respuesta quita el razonamiento del texto original y
+            recorta lo visible con :meth:`limitar_salida` (recortar el crudo puede cortar
+            dentro de un bloque de razonamiento y perder la respuesta).
         """
         cfg = self._config
 
-        # 1 — truncate
-        text = model_output[: cfg.max_output_length]
-
-        # 2 — path leakage detection
+        # 1 — path leakage detection, sobre la salida completa
         if cfg.detect_paths:
-            _check_paths(text)
+            _check_paths(model_output)
 
-        # 3 — schema validation (single Pydantic v2 optimized call)
+        # 2 — schema validation (single Pydantic v2 optimized call), sobre la salida completa
         if expected_schema is not None:
             try:
-                expected_schema.model_validate_json(text)
+                expected_schema.model_validate_json(model_output)
             except pydantic.ValidationError as exc:
                 logger.error("Guardrail: schema violation in model output — %s", exc)
                 raise AgentOrchestrationError(
                     f"Model output does not conform to {expected_schema.__name__}: {exc}"
                 ) from exc
 
-        return text
+        # 3 — truncate: solo el valor devuelto
+        return self.limitar_salida(model_output)
+
+    def limitar_salida(self, texto: str) -> str:
+        """Recorta *texto* a ``max_output_length``: el límite de lo que se le muestra al usuario."""
+        return texto[: self._config.max_output_length]
+
+
+def construir_guardrail_del_agente() -> AgentGuardrail:
+    """Guardrail del ``LLMRouter`` de producción (agente LLM de Sky-Claw).
+
+    Todos los detectores quedan prendidos salvo el de rutas absolutas en la salida:
+    las respuestas normales del agente nombran rutas de Mod Organizer 2
+    (``C:\\Modding\\MO2\\mods\\...``) y ese detector bloquearía la respuesta entera.
+    Lo que sí corre: truncado, prompt injection y PII sobre el mensaje del usuario,
+    ``sanitize_for_prompt`` y la validación de esquema cuando el llamador la pide.
+
+    Devuelve una instancia nueva por llamada; el guardrail no tiene estado mutable.
+    Ancla: ``tests/test_agent_guardrail_cableado.py`` (config congelada por igualdad
+    y censo AST de todo ``LLMRouter(...)`` productivo).
+    """
+    return AgentGuardrail(AgentGuardrailConfig(detect_paths=False))
 
 
 # ---------------------------------------------------------------------------
