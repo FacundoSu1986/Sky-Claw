@@ -350,6 +350,8 @@ def test_captura_fallida_con_raices_no_cae_al_camino_legado(
         plugins_de_synthesis=("Synthesis.esp",),
     )
     assert evidencia.estado_de(DEPENDENCIA_ETAPA_6) is StageReadinessState.STALE
+    # P1-C L4: sin captura tampoco hay load order para la etapa 7 (no se relee el disco).
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_7) is StageReadinessState.STALE
     assert evidencia.estado_de(DEPENDENCIA_ETAPA_8) is StageReadinessState.STALE
     assert any("etapa 6" in f for f in evidencia.faltantes)
     assert any("etapa 8" in f for f in evidencia.faltantes)

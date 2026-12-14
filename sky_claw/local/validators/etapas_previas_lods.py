@@ -48,6 +48,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from sky_claw.local.loot.outcome import parse_load_order_bytes
 from sky_claw.local.mo2.grass_overlay import hay_cache_de_pasto_visible
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes
 from sky_claw.local.tools import stage_readiness
@@ -279,12 +280,34 @@ def estados_para_publicar(
     return {dep: estado.value for dep, estado in normalizada.estados.items()}
 
 
-def _plugins_habilitados_ordenados(plugins_txt: pathlib.Path) -> list[str] | None:
-    try:
-        lineas = plugins_txt.read_text(encoding="utf-8-sig", errors="strict").splitlines()
-    except (OSError, UnicodeError):
+_BOM_UTF8 = b"\xef\xbb\xbf"
+
+
+def _plugins_habilitados_de_bytes(datos: bytes | None) -> list[str] | None:
+    """Plugins habilitados, EN ORDEN, según los bytes de un ``plugins.txt``; ``None`` = no hay load order legible.
+
+    El MISMO criterio que ``wrye_bash_asistida.estado_en_plugins_txt`` (concordancia anclada en
+    ``tests/test_wrye_bash_asistida.py``): BOM tolerado, el archivo ENTERO validado como UTF-8 estricto
+    y la sintaxis delegada en el parser canónico :func:`parse_load_order_bytes` (``*`` activa, ``#``
+    comenta, cortes SOLO en ``\\n``, como libloadorder). ``None`` (ausencia probada) no es «vacío».
+    """
+    if not isinstance(datos, bytes):
         return None
-    return [linea[1:].strip() for linea in lineas if linea.startswith("*")]
+    datos = datos.removeprefix(_BOM_UTF8)
+    try:
+        datos.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return [entrada.decode("utf-8").strip() for entrada, activo in parse_load_order_bytes(datos) if activo]
+
+
+def _plugins_habilitados_ordenados(plugins_txt: pathlib.Path) -> list[str] | None:
+    """Camino LEGADO (sin perfil): los bytes se leen UNA vez y pasan por el mismo parser que la captura."""
+    try:
+        datos = plugins_txt.read_bytes()
+    except OSError:
+        return None
+    return _plugins_habilitados_de_bytes(datos)
 
 
 def _plugins_habilitados(plugins_txt: pathlib.Path) -> set[str] | None:
@@ -541,37 +564,26 @@ def verificar_etapas_previas_de_lods(
     ``capturar_perfil`` (cero TOCTOU). Sin esas raíces se conserva íntegro el
     contrato legado por ruta, fail-closed.
 
+    **Con ``perfil`` (P1-C L4) la captura es la ÚNICA lectura del perfil**: el load
+    order de las etapas 6 y 7 sale de ``captura["plugins.txt"]`` con el parser
+    canónico de bytes, sin releer ``plugins_txt`` ni antes ni después. Captura
+    fallida ⇒ 6, 7 y 8 ``STALE``; ``plugins.txt`` capturado ausente o ilegible ⇒
+    6 y 7 ``STALE``; nunca un segundo intento por ruta. ``plugins_txt`` sólo se
+    lee en el camino legado (sin ``perfil``).
+
     Cada faltante es un :class:`MotivoDeEtapaPrevia`; la evidencia se arma con
     :func:`evidencia_desde_motivos`, que deriva ``estados`` de los códigos.
     """
-    lista_habilitados = _plugins_habilitados_ordenados(plugins_txt) if plugins_txt is not None else None
     motivos_de_lectura: list[MotivoDeEtapaPrevia] = []
     motivos6: list[MotivoDeEtapaPrevia] = []
     motivos7: list[MotivoDeEtapaPrevia] = []
     motivos8: list[MotivoDeEtapaPrevia] = []
     bashed_habilitado: bool | None = None
-    if lista_habilitados is None:
-        motivos_de_lectura.append(
-            MotivoDeEtapaPrevia(
-                codigo=CodigoDeMotivo.PLUGINS_TXT_ILEGIBLE,
-                dependencias=(DEPENDENCIA_ETAPA_6, DEPENDENCIA_ETAPA_7),
-                estado=StageReadinessState.STALE,
-                texto=(
-                    "no se pudo leer el plugins.txt del perfil MO2 activo: sin load order no hay forma de probar "
-                    "las etapas 6 (Wrye Bash) y 7 (Synthesis)"
-                ),
-            )
-        )
-    else:
-        bashed_habilitado = PLUGIN_DE_WRYE_BASH.casefold() in {p.casefold() for p in lista_habilitados}
-        motivos7 = _motivos_de_etapa7(lista_habilitados, plugins_de_synthesis)
 
-    # --- Captura ÚNICA del perfil (cuando el caller aporta las raíces) -------
-    raices_disponibles = all(isinstance(valor, pathlib.Path) for valor in (perfil, game, mo2))
+    # --- Captura ÚNICA del perfil: con perfil, es la ÚNICA lectura del load order ---
     captura: dict[str, bytes | None] | None = None
     fallo_captura = False
-    if raices_disponibles:
-        assert isinstance(perfil, pathlib.Path)
+    if isinstance(perfil, pathlib.Path):
         try:
             captura = stage_readiness.capturar_perfil(perfil)
         except (OSError, ValueError, TypeError, RuntimeError) as exc:
@@ -582,18 +594,46 @@ def verificar_etapas_previas_de_lods(
             )
             fallo_captura = True
 
-    # --- Etapa 6: recibo CAS + huella filtrando outputs 7/8/9 + SHA-256 ----
+    lista_habilitados: list[str] | None = None
     if fallo_captura:
-        # Con raíces disponibles NO se cae al camino legado: una captura
-        # fallida nunca puede acreditar frescura por plugins.txt.
-        if bashed_habilitado is False:
-            motivos6.append(
-                _motivo_etapa6(
-                    CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO,
-                    StageReadinessState.MISSING,
-                    _TEXTO_BASHED_PATCH_NO_HABILITADO,
+        # Sin foto no hay load order que probar para NINGUNA etapa, y tampoco se relee el disco.
+        motivos7.append(
+            MotivoDeEtapaPrevia(
+                codigo=CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA,
+                dependencias=(DEPENDENCIA_ETAPA_7,),
+                estado=StageReadinessState.STALE,
+                texto=(
+                    "etapa 7 (Synthesis): STALE — no se pudo capturar el plugins.txt del perfil para verificar "
+                    "los plugins de Synthesis"
+                ),
+            )
+        )
+    else:
+        if captura is not None:
+            lista_habilitados = _plugins_habilitados_de_bytes(captura["plugins.txt"])
+        elif plugins_txt is not None:
+            lista_habilitados = _plugins_habilitados_ordenados(plugins_txt)
+        if lista_habilitados is None:
+            motivos_de_lectura.append(
+                MotivoDeEtapaPrevia(
+                    codigo=CodigoDeMotivo.PLUGINS_TXT_ILEGIBLE,
+                    dependencias=(DEPENDENCIA_ETAPA_6, DEPENDENCIA_ETAPA_7),
+                    estado=StageReadinessState.STALE,
+                    texto=(
+                        "no se pudo leer el plugins.txt del perfil MO2 activo: sin load order no hay forma de "
+                        "probar las etapas 6 (Wrye Bash) y 7 (Synthesis)"
+                    ),
                 )
             )
+        else:
+            bashed_habilitado = PLUGIN_DE_WRYE_BASH.casefold() in {p.casefold() for p in lista_habilitados}
+            motivos7 = _motivos_de_etapa7(lista_habilitados, plugins_de_synthesis)
+
+    raices_disponibles = all(isinstance(valor, pathlib.Path) for valor in (perfil, game, mo2))
+
+    # --- Etapa 6: recibo CAS + huella filtrando outputs 7/8/9 + SHA-256 ----
+    if fallo_captura:
+        # Una captura fallida nunca puede acreditar frescura: no se cae al camino legado.
         motivos6.append(
             _motivo_etapa6(
                 CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA,
@@ -602,10 +642,14 @@ def verificar_etapas_previas_de_lods(
                 "el recibo, la huella y el SHA-256 del ganador",
             )
         )
-    elif captura is not None:
+    elif lista_habilitados is None:
+        # El load order ilegible (o ausente en la captura) ya deja la etapa 6 STALE: sin load
+        # order no hay recibo que comparar y ``evaluar_etapa6`` no puede acreditar nada.
+        pass
+    elif captura is not None and raices_disponibles:
         from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
 
-        # ``captura`` sólo existe cuando las TRES raíces son Path; el assert
+        # Con las TRES raíces el veredicto lo dicta el verificador; el assert
         # estrecha el tipo para ``evaluar_etapa6`` sin inventar un fallback.
         assert isinstance(perfil, pathlib.Path)
         assert isinstance(game, pathlib.Path)

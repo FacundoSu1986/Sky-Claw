@@ -34,14 +34,18 @@ from sky_claw.local.tools.etapa6_testigos import AlmacenJSON, clave_de_testigo
 from sky_claw.local.tools.stage_readiness import StageReadinessState
 from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
 from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
+from sky_claw.local.validators import etapas_previas_lods
 from sky_claw.local.validators.etapas_previas_lods import (
     CLASIFICACION_DE_MOTIVOS,
     DEPENDENCIA_ETAPA_6,
+    DEPENDENCIA_ETAPA_7,
     DEPENDENCIA_ETAPA_8,
     DEPENDENCIAS_ETAPA_9,
     CodigoDeMotivo,
     EvidenciaDeEtapasPrevias,
     MotivoDeEtapaPrevia,
+    _plugins_habilitados_de_bytes,
+    _plugins_habilitados_ordenados,
     evidencia_de_etapas_previas,
     evidencia_desde_motivos,
     verificar_etapas_previas_de_lods,
@@ -267,7 +271,7 @@ ESCENARIOS: dict[CodigoDeMotivo, tuple[Escenario, dict[str, StageReadinessState]
     CodigoDeMotivo.SPLITS_DESORDENADOS: (_splits_desordenados, {"6": FRESH, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.ORDEN_DE_GRUPOS: (_orden_de_grupos, {"6": FRESH, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.PLUGINS_TXT_ILEGIBLE: (_plugins_ilegible, {"6": STALE, "7": STALE, "8": FRESH}),
-    CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA: (_captura_fallida, {"6": STALE, "7": FRESH, "8": STALE}),
+    CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA: (_captura_fallida, {"6": STALE, "7": STALE, "8": STALE}),
     CodigoDeMotivo.MODLIST_CAPTURADA_INVALIDA: (_modlist_capturada_invalida, {"6": MISSING, "7": FRESH, "8": STALE}),
     CodigoDeMotivo.GRASS_CACHE_NO_VISIBLE: (_sin_grass, {"6": FRESH, "7": FRESH, "8": MISSING}),
     CodigoDeMotivo.VERIFICACION_FALLIDA: (_verificacion_fallida, {"6": STALE, "7": STALE, "8": STALE}),
@@ -453,3 +457,145 @@ def test_las_dos_superficies_publican_con_la_misma_funcion() -> None:
             nodo.func.id for nodo in ast.walk(arbol) if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
         }
         assert {"evidencia_de_etapas_previas", "estados_para_publicar"} <= llamadas, relativa
+
+
+# ---------------------------------------------------------------------------
+# P1-C L4: con perfil, el load order sale de los BYTES capturados (cero TOCTOU)
+# ---------------------------------------------------------------------------
+
+_SIN_SYNTHESIS = b"*Skyrim.esm\n*" + BASHED.encode() + b"\n"
+
+
+def _con_perfil(rutas: dict[str, pathlib.Path], tmp_path: pathlib.Path, *, raices: bool) -> EvidenciaDeEtapasPrevias:
+    """Verificación CON perfil; ``raices=False`` es un perfil legible sin ``game`` ni ``mo2``."""
+    if raices:
+        return _con_raices(rutas, tmp_path)
+    return verificar_etapas_previas_de_lods(
+        **_legado(rutas), perfil=rutas["perfil"], plugins_de_synthesis=("Synthesis.esp",)
+    )
+
+
+@pytest.mark.parametrize("raices", [True, False], ids=["con_raices", "sin_game_ni_mo2"])
+@pytest.mark.parametrize(
+    ("en_disco", "capturado", "esperado"),
+    [(_SIN_SYNTHESIS, _COMPLETO, FRESH), (_COMPLETO, _SIN_SYNTHESIS, MISSING)],
+    ids=["la_captura_tiene_synthesis", "la_captura_no_tiene_synthesis"],
+)
+def test_con_perfil_la_etapa7_es_la_de_la_captura_y_no_la_del_disco(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raices: bool,
+    en_disco: bytes,
+    capturado: bytes,
+    esperado: StageReadinessState,
+) -> None:
+    """El disco dice una cosa ANTES y DESPUÉS de la captura; la foto, otra. Manda la foto, en las dos
+    direcciones: leer el ``plugins.txt`` en cualquier otro momento da el veredicto contrario."""
+    rutas = _perfil(tmp_path, plugins=en_disco)
+    real = stage_readiness.capturar_perfil
+
+    def capturar_otra_cosa(perfil: pathlib.Path) -> dict[str, bytes | None]:
+        plugins = perfil / "plugins.txt"
+        plugins.write_bytes(capturado)
+        try:
+            return real(perfil)
+        finally:
+            plugins.write_bytes(en_disco)
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", capturar_otra_cosa)
+
+    evidencia = _con_perfil(rutas, tmp_path, raices=raices)
+
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_7) is esperado
+    assert rutas["plugins_txt"].read_bytes() == en_disco
+
+
+@pytest.mark.parametrize("raices", [True, False], ids=["con_raices", "sin_game_ni_mo2"])
+def test_con_perfil_no_se_lee_el_plugins_txt_por_ruta(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, raices: bool
+) -> None:
+    """El lector por ruta es SOLO del camino legado (sin perfil)."""
+    rutas = _perfil(tmp_path, plugins=_COMPLETO)
+
+    def prohibido(_ruta: pathlib.Path) -> list[str] | None:
+        raise AssertionError("con perfil, el plugins.txt no se relee por ruta")
+
+    monkeypatch.setattr(etapas_previas_lods, "_plugins_habilitados_ordenados", prohibido)
+
+    evidencia = _con_perfil(rutas, tmp_path, raices=raices)
+
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_7) is FRESH
+
+
+@pytest.mark.parametrize("raices", [True, False], ids=["con_raices", "sin_game_ni_mo2"])
+@pytest.mark.parametrize(
+    "capturado", [None, b"*Skyrim.esm\n\xc3\x28\n*Synthesis.esp\n"], ids=["ausencia_probada", "ilegible"]
+)
+def test_plugins_capturado_ausente_o_ilegible_falla_cerrado_sin_volver_al_disco(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, raices: bool, capturado: bytes | None
+) -> None:
+    """El disco tiene un ``plugins.txt`` completo y legible: si la captura dice «no hay» o «no se
+    puede leer», eso es lo que vale (``STALE``), sin un segundo intento por ruta."""
+    rutas = _perfil(tmp_path, plugins=_COMPLETO)
+    real = stage_readiness.capturar_perfil
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", lambda perfil: {**real(perfil), "plugins.txt": capturado})
+
+    evidencia = _con_perfil(rutas, tmp_path, raices=raices)
+
+    assert CodigoDeMotivo.PLUGINS_TXT_ILEGIBLE in {m.codigo for m in evidencia.motivos}
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_6) is STALE
+    assert evidencia.estado_de(DEPENDENCIA_ETAPA_7) is STALE
+
+
+@pytest.mark.parametrize("raices", [True, False], ids=["con_raices", "sin_game_ni_mo2"])
+def test_captura_fallida_deja_las_tres_etapas_stale(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, raices: bool
+) -> None:
+    """Sin foto del perfil no se prueba ninguna de las tres (antes la 7 salía «fresca» de una lectura suelta)."""
+    rutas = _perfil(tmp_path, plugins=_COMPLETO)
+
+    def fallar(_perfil: pathlib.Path) -> dict[str, bytes | None]:
+        raise OSError("disco no disponible")
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", fallar)
+
+    evidencia = _con_perfil(rutas, tmp_path, raices=raices)
+
+    assert {dep: evidencia.estados[dep] for dep in DEPENDENCIAS_ETAPA_9} == dict.fromkeys(DEPENDENCIAS_ETAPA_9, STALE)
+    assert {m.codigo for m in evidencia.motivos} == {CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA}
+
+
+#: Bytes de ``plugins.txt`` que los lectores tienen que interpretar IGUAL (parser canónico, D3).
+_VARIANTES_DE_PLUGINS = {
+    "bom": b"\xef\xbb\xbf" + _COMPLETO,
+    "crlf": _COMPLETO.replace(b"\n", b"\r\n"),
+    "comentarios_y_vacias": b"# load order\n\n" + _COMPLETO,
+    "ultima_linea_sin_salto": _COMPLETO.rstrip(b"\n") + b"\r",
+    "synthesis_deshabilitado": b"*Skyrim.esm\n*" + BASHED.encode() + b"\nSynthesis.esp\n",
+    # libloadorder corta líneas SOLO en ``\n``: un ``\x0b`` no separa entradas. ``splitlines()`` sí lo hacía y
+    # veía un ``*Synthesis.esp`` habilitado que el juego no carga.
+    "separador_no_canonico": b"*Skyrim.esm\n*" + BASHED.encode() + b"\n*Otro.esp\x0b*Synthesis.esp\n",
+    "utf8_invalido": b"*Skyrim.esm\n\xc3\x28\n*Synthesis.esp\n",
+}
+
+
+@pytest.mark.parametrize("variante", sorted(_VARIANTES_DE_PLUGINS))
+def test_el_lector_por_ruta_y_el_de_la_captura_son_el_mismo_parser(tmp_path: pathlib.Path, variante: str) -> None:
+    """D3: el camino legado lee los bytes UNA vez y los pasa por el mismo parser que la captura."""
+    crudo = _VARIANTES_DE_PLUGINS[variante]
+    ruta = tmp_path / "plugins.txt"
+    ruta.write_bytes(crudo)
+
+    assert _plugins_habilitados_ordenados(ruta) == _plugins_habilitados_de_bytes(crudo)
+
+
+@pytest.mark.parametrize("variante", sorted(_VARIANTES_DE_PLUGINS))
+def test_legado_y_perfil_dan_la_misma_etapa7_para_los_mismos_bytes(tmp_path: pathlib.Path, variante: str) -> None:
+    rutas = _perfil(tmp_path, plugins=_VARIANTES_DE_PLUGINS[variante])
+
+    legado = verificar_etapas_previas_de_lods(**_legado(rutas), plugins_de_synthesis=("Synthesis.esp",))
+    con_perfil = _con_perfil(rutas, tmp_path, raices=False)
+
+    assert legado.estado_de(DEPENDENCIA_ETAPA_7) is con_perfil.estado_de(DEPENDENCIA_ETAPA_7)
+    esperado_fresco = variante in {"bom", "crlf", "comentarios_y_vacias", "ultima_linea_sin_salto"}
+    assert (legado.estado_de(DEPENDENCIA_ETAPA_7) is FRESH) is esperado_fresco
