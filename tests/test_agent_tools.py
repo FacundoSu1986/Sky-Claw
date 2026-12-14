@@ -71,7 +71,6 @@ def tool_registry(
         registry=adb,
         mo2=mo2,
         sync_engine=engine,
-        loot_exe=None,
     )
 
 
@@ -237,17 +236,20 @@ class TestDetectConflicts:
 class TestRunLootSort:
     @pytest.mark.asyncio
     async def test_run_loot_sort_missing_exe(self, tool_registry: AsyncToolRegistry, tmp_path: pathlib.Path) -> None:
-        # B4: sin gestor de snapshots configurado el sort falla cerrado.
-        sin_snapshots = json.loads(await tool_registry.execute("run_loot_sort", {"profile": "Default"}))
-        assert sin_snapshots["success"] is False
-        assert "snapshots" in sin_snapshots["message"].lower()
+        # B4: sin el servicio único de LOOT (que trae lock, snapshots y journal)
+        # el sort falla cerrado, sin improvisar uno.
+        sin_servicio = json.loads(await tool_registry.execute("run_loot_sort", {"profile": "Default"}))
+        assert sin_servicio["success"] is False
+        assert sin_servicio["message"]
 
-        # Con gestor de snapshots y LOOT.exe ausente, reporta precondición fallida.
+        # Con el servicio productivo (snapshots + require_vfs) y sin LOOT/broker
+        # resolubles, reporta precondición fallida en vez de lanzar nada.
         from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+        from sky_claw.local.tools.loot_service import LootSortingService
 
         snapshots = FileSnapshotManager(snapshot_dir=tmp_path / "snapshots")
         await snapshots.initialize()
-        tool_registry._snapshot_manager = snapshots
+        tool_registry._loot_service = LootSortingService(snapshot_manager=snapshots, require_vfs=True)
         result = json.loads(await tool_registry.execute("run_loot_sort", {"profile": "Default"}))
         assert result["success"] is False
         mensaje = (result.get("error") or result.get("message") or "").lower()
@@ -325,7 +327,6 @@ class TestDetectConflictsLargeDataset:
             registry=adb,
             mo2=mo2,
             sync_engine=engine,
-            loot_exe=None,
         )
 
         # Insert 500 mods with one missing-master dep each.

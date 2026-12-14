@@ -174,17 +174,16 @@ class _FakeFomodInstaller:
         return InstallResult(mod_name="TestMod", files_copied=["a.esp"], installed=True)
 
 
-class _FakeLootResult:
-    success = True
-    return_code = 0
-    sorted_plugins: list[str] = []
-    warnings: list[str] = []
-    errors: list[str] = []
+class _FakeLootService:
+    """El servicio único de LOOT: registra el perfil con el que la tool le pide
+    ordenar, en el MISMO registro que mira el oráculo de MO2."""
 
+    def __init__(self, mo2: _FakeMO2) -> None:
+        self._mo2 = mo2
 
-class _FakeLootRunner:
-    async def sort(self) -> _FakeLootResult:
-        return _FakeLootResult()
+    async def sort_load_order(self, params: Any) -> dict[str, Any]:
+        self._mo2.perfiles_vistos.append(("sort_load_order", params.profile_name))
+        return {"success": True, "message": "", "return_code": 0, "sorted_plugins": []}
 
 
 class _FakeXEditRunner:
@@ -234,7 +233,7 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
         mo2=mo2,
         hitl=_FakeHITL(),
         fomod_installer=_FakeFomodInstaller(),
-        loot_runner=_FakeLootRunner(),
+        loot_service=_FakeLootService(mo2),
         xedit_runner=_FakeXEditRunner(),
         mo2_profile=PERFIL,
     )
@@ -274,58 +273,39 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
         assert payload["profile"] == PERFIL
 
 
-async def test_run_loot_sort_cablea_el_perfil_de_sesion_al_servicio(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: pathlib.Path,
-) -> None:
-    """El path del agente construye ``LootSortingService`` con el perfil de la
-    sesión (A3, #1176 / §R7.5.15).
+def test_el_servicio_unico_de_loot_se_construye_con_el_perfil_y_el_resolver_de_la_sesion() -> None:
+    """A3 (#1176 / §R7.5.15), desde el servicio único: la instancia que reciben el
+    agente y la GUI se construye con el perfil de la sesión y con el resolver de la
+    sesión —los MISMOS objetos que recibe el registry—.
 
-    Sin este cable, el resolver de load order del servicio caía a
-    ``"Default"`` aunque la corrida fuera en otro perfil: la evidencia del sort
-    quedaba bajo un perfil distinto del que el guard de grass exige y el guard
-    bloqueaba fail-closed. El oráculo observa la CONSTRUCCIÓN del servicio (no
-    el wiring textual): si el lambda dejara de pasar ``profile``, o lo pasara
-    con otro valor, se ve acá.
+    Sin el perfil, el resolver de load order del servicio caía a ``"Default"``
+    aunque la corrida fuera en otro perfil, y la evidencia del sort quedaba bajo un
+    perfil distinto del que el guard de grass exige. La raíz de DATOS (no
+    ``install_root``) la aporta el resolver de la sesión, que es el que la deriva
+    de la metadata de la instancia. ``AppContext`` es demasiado pesado para
+    construirlo acá: se compara sobre la llamada REAL que el arranque ejecuta (la
+    misma variable va al servicio y al registry), y la costura del registry se
+    verifica por comportamiento en ``test_el_tool_usa_el_perfil_de_sesion``.
     """
-    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
-    from sky_claw.local.tools import loot_service
+    arbol = ast.parse((RAIZ / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
 
-    capturado: dict[str, Any] = {}
-    original = loot_service.LootSortingService
+    def _llamada(nombre: str) -> ast.Call:
+        (nodo,) = [
+            n
+            for n in ast.walk(arbol)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == nombre
+        ]
+        return nodo
 
-    def _espia(*args: Any, **kwargs: Any) -> Any:
-        capturado.update(kwargs)
-        return original(*args, **kwargs)
+    def _nombre(nodo: ast.Call, kwarg: str) -> str:
+        (valor,) = [kw.value for kw in nodo.keywords if kw.arg == kwarg]
+        assert isinstance(valor, ast.Name), ast.unparse(valor)
+        return valor.id
 
-    monkeypatch.setattr(loot_service, "LootSortingService", _espia)
-
-    mo2 = _FakeMO2()
-    # Instalación y datos separados (MO2 2.4+, TestAnclaSemanticaDeRaicesMo2):
-    # el hint de raíz del call site tiene que ser la raíz de DATOS (donde
-    # viven profiles/ y overwrite/), no el alias install_root.
-    datos = tmp_path / "datos_instancia"
-    mo2.data_root = datos
-    registry = _registry(
-        registry=_FakeRegistry(),
-        mo2=mo2,
-        hitl=_FakeHITL(),
-        fomod_installer=_FakeFomodInstaller(),
-        loot_runner=_FakeLootRunner(),
-        xedit_runner=_FakeXEditRunner(),
-        snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
-        mo2_profile=PERFIL,
-    )
-    await registry.execute("run_loot_sort", RECETAS["run_loot_sort"])
-
-    assert capturado, "run_loot_sort no construyó LootSortingService (el test no midió nada)"
-    assert capturado.get("profile") == PERFIL, (
-        f"el servicio se construyó con profile={capturado.get('profile')!r}; "
-        f"el path del agente debe pasar el perfil de la sesión ({PERFIL!r})"
-    )
-    assert capturado.get("mo2_root") == datos, (
-        f"el hint de raíz fue {capturado.get('mo2_root')!r}; debe ser la raíz de DATOS ({datos}), no install_root"
-    )
+    servicio = _llamada("LootSortingService")
+    registry = _llamada("AsyncToolRegistry")
+    assert _nombre(servicio, "profile") == _nombre(registry, "mo2_profile")
+    assert _nombre(servicio, "path_resolver") == _nombre(registry, "path_resolver")
 
 
 # ---------------------------------------------------------------------------

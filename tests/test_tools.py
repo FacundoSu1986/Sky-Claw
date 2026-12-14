@@ -17,96 +17,11 @@ from sky_claw.app.scraper.nexus_downloader import FileInfo, NexusDownloader
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.network_gateway import EgressPolicy, NetworkGateway
 
-
-class TestLootAutoInit:
-    """Tests for P0-3: Auto-initialization of LOOTRunner."""
-
-    @pytest.fixture
-    def mock_registry(self):
-        """Mock AsyncModRegistry."""
-        return MagicMock()
-
-    @pytest.fixture
-    def mock_mo2(self):
-        """Mock MO2Controller."""
-        mo2 = MagicMock()
-        mo2.root = pathlib.Path("/test/mo2")
-        return mo2
-
-    @pytest.fixture
-    def mock_sync_engine(self):
-        """Mock SyncEngine."""
-        return MagicMock()
-
-    def test_p0_3_auto_initializes_loot_runner(self, mock_registry, mock_mo2, mock_sync_engine):
-        """P0-3 FIX: Should auto-create LOOTRunner from loot_exe when None.
-
-        Previously, _run_loot_sort would fail with "LOOT runner is not configured"
-        if loot_runner wasn't explicitly provided. Now it auto-initializes.
-        """
-        loot_exe = pathlib.Path("/test/loot.exe")
-
-        registry = AsyncToolRegistry(
-            registry=mock_registry,
-            mo2=mock_mo2,
-            sync_engine=mock_sync_engine,
-            loot_exe=loot_exe,
-            loot_runner=None,  # Not provided
-        )
-
-        # Should have stored the loot_exe
-        assert registry._loot_exe == loot_exe
-        # But loot_runner should still be None until first use
-        assert registry._loot_runner is None
-
-    @pytest.mark.asyncio
-    async def test_p0_3_creates_loot_runner_on_first_sort(self, mock_registry, mock_mo2, mock_sync_engine, tmp_path):
-        """P0-3 FIX: Should create LOOTRunner on first sort attempt.
-
-        Migrated from the removed ``_run_loot_sort`` registry method (dead
-        duplicate of the production path) to the real dispatch seam:
-        ``execute()`` -> descriptor -> ``system_tools.run_loot_sort``.
-        """
-        # Create mock loot.exe
-        loot_exe = tmp_path / "loot.exe"
-        loot_exe.touch()
-
-        # Create mock game directory
-        game_dir = tmp_path.parent / "SkyrimSE"
-        game_dir.mkdir()
-
-        mock_mo2.root = tmp_path
-
-        registry = AsyncToolRegistry(
-            registry=mock_registry,
-            mo2=mock_mo2,
-            sync_engine=mock_sync_engine,
-            loot_exe=loot_exe,
-            loot_runner=None,
-        )
-
-        # Mock LOOTRunner to avoid actual execution (run_loot_sort imports it
-        # locally from sky_claw.local.loot.cli at call time).
-        with patch("sky_claw.local.loot.cli.LOOTRunner") as mock_loot_runner_cls:
-            mock_runner = MagicMock()
-            mock_runner.sort = AsyncMock(
-                return_value=MagicMock(
-                    success=True,
-                    return_code=0,
-                    sorted_plugins=[],
-                    warnings=[],
-                    errors=[],
-                )
-            )
-            mock_loot_runner_cls.return_value = mock_runner
-
-            # Dispatch through the production seam - should auto-initialize
-            result = await registry.execute("run_loot_sort", {"profile": "Test Profile"})
-
-            # Should have been called
-            mock_loot_runner_cls.assert_called_once()
-            # Result should be success (JSON string)
-            assert "success" in result or "error" in result
+# P0-3 (auto-inicialización de ``LOOTRunner`` en el registry) se retiró a propósito:
+# el agente ya no arma runners ni servicios de LOOT, recibe la instancia única que
+# construye ``AppContext`` (la misma del Ritual de la GUI). El contrato opuesto —el
+# registry no acepta ``loot_runner``/``loot_exe`` y sin servicio falla cerrado— lo
+# anclan ``tests/test_loot_servicio_unico.py`` y ``tests/test_loot_exe_sandbox.py``.
 
 
 class TestDownloadModFreshUrl:

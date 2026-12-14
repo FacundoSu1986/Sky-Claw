@@ -295,7 +295,7 @@ async def test_un_nombre_invalido_no_llega_a_pedir_aprobacion(config_path: pathl
 def test_el_registry_expone_la_tool_de_guardado_con_su_schema(tmp_path: pathlib.Path) -> None:
     from sky_claw.app.agent.tools import AsyncToolRegistry
 
-    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None)
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock())
     herramienta = reg.tools["save_bodyslide_preset"]
     assert set(herramienta.input_schema["properties"]) == {"group", "preset"}
     assert "operator" in herramienta.description
@@ -308,9 +308,7 @@ async def test_el_registry_guarda_con_su_hitl_y_su_ruta(tmp_path: pathlib.Path) 
     ruta = tmp_path / "config.toml"
     ruta.write_text(_TOML_DE_USUARIO, encoding="utf-8")
     hitl = _hitl(Decision.APPROVED)
-    reg = AsyncToolRegistry(
-        registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None, hitl=hitl, config_path=ruta
-    )
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), hitl=hitl, config_path=ruta)
     # Act
     respuesta = json.loads(await reg.execute("save_bodyslide_preset", {"group": "CBBE", "preset": "Curvas"}))
     # Assert
@@ -323,16 +321,14 @@ def test_el_registry_lee_los_presets_de_su_ruta_en_cada_corrida(tmp_path: pathli
 
     ruta = tmp_path / "config.toml"
     ruta.write_text(_TOML_DE_USUARIO, encoding="utf-8")
-    reg = AsyncToolRegistry(
-        registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None, config_path=ruta
-    )
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), config_path=ruta)
     lector = reg._lector_de_presets_bodyslide()
     assert lector is not None
     assert lector() == {}
     guardar_preset_de_grupo(ruta, "CBBE", "Curvas")
     assert lector() == {"CBBE": "Curvas"}
 
-    sin_ruta = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None)
+    sin_ruta = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock())
     assert sin_ruta._lector_de_presets_bodyslide() is None
 
 
@@ -435,7 +431,7 @@ def test_los_textos_del_agente_no_prometen_el_preset_guardado_con_la_barrera_baj
     from sky_claw.app.agent.tools.schemas import BodySlideBatchParams
 
     descripcion_preset = BodySlideBatchParams.model_fields["preset"].description or ""
-    registry = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None)
+    registry = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock())
     descripcion_tool = registry.tools["save_bodyslide_preset"].description
     fuente_de_la_tool = inspect.getsource(bodyslide_tools.guardar_preset_bodyslide)
 

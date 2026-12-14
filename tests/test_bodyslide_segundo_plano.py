@@ -286,7 +286,6 @@ def _registry(tmp_path: pathlib.Path, runner: Any, gestor: GestorDeTrabajosDeBod
         registry=MagicMock(),
         mo2=mo2,
         sync_engine=MagicMock(),
-        loot_exe=None,
         bodyslide_runner=runner,
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),

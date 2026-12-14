@@ -70,8 +70,10 @@ Receta = Callable[..., Awaitable[_Corrida]]
 
 #: Las protecciones que cada servicio exige y que el registry comprueba ANTES de preguntar: si falta
 #: una, la corrida falla igual, así que el operador no tiene nada que aprobar (review CodeRabbit #1187).
+#: LOOT recibe el servicio único que arma ``AppContext`` (``tests/test_loot_servicio_unico.py``): su
+#: precondición es que ese servicio exista, y el servicio no se construye sin gestor de snapshots.
 PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
-    "run_loot_sort": ("snapshot_manager",),
+    "run_loot_sort": ("loot_service",),
     "run_pandora": ("lock_manager", "snapshot_manager"),
     "run_bodyslide": ("lock_manager", "snapshot_manager"),
 }
@@ -87,7 +89,6 @@ def _registry(tmp_path: pathlib.Path, hitl: Any, *, quitar: tuple[str, ...] = ()
         registry=MagicMock(),
         mo2=mo2,
         sync_engine=MagicMock(),
-        loot_exe=None,
         hitl=hitl,
         **kwargs,
     )
@@ -96,19 +97,18 @@ def _registry(tmp_path: pathlib.Path, hitl: Any, *, quitar: tuple[str, ...] = ()
 async def _receta_loot(
     tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
 ) -> _Corrida:
+    # Servicio único: el registry no construye otro, así que «corrió» es que se le pidió el sort.
     servicio = MagicMock()
-    servicio.return_value.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
+    servicio.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
     reg = _registry(
         tmp_path,
         hitl,
         quitar=quitar,
-        loot_runner=MagicMock(),
-        # Sin snapshots, LOOT falla cerrado ANTES de pedir aprobación.
-        snapshot_manager=MagicMock() if precondiciones else None,
+        # Sin servicio, LOOT falla cerrado ANTES de pedir aprobación.
+        loot_service=servicio if precondiciones else None,
     )
-    with patch("sky_claw.local.tools.loot_service.LootSortingService", servicio):
-        resultado = json.loads(await reg.execute("run_loot_sort", {}))
-    return _Corrida(resultado, servicio.called)
+    resultado = json.loads(await reg.execute("run_loot_sort", {}))
+    return _Corrida(resultado, servicio.sort_load_order.called)
 
 
 async def _receta_pandora(
@@ -381,10 +381,16 @@ async def test_cancelar_con_la_aprobacion_pendiente_propaga_y_no_corre(
     servicio = MagicMock()
     servicio.return_value.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
     servicio.return_value.generate_animations = AsyncMock(return_value={"success": True, "message": ""})
-    reg = _registry(tmp_path, guard, loot_runner=MagicMock(), pandora_runner=MagicMock(), snapshot_manager=MagicMock())
+    reg = _registry(
+        tmp_path,
+        guard,
+        # LOOT usa el servicio único inyectado; Pandora sigue construyendo el suyo (parcheado).
+        loot_service=servicio.return_value,
+        pandora_runner=MagicMock(),
+        snapshot_manager=MagicMock(),
+    )
     with (
         patch.object(AsyncToolRegistry, "_resolve_pandora_runner", lambda self: self._pandora_runner),
-        patch("sky_claw.local.tools.loot_service.LootSortingService", servicio),
         patch("sky_claw.local.tools.pandora_service.PandoraPipelineService", servicio),
     ):
         tarea = asyncio.create_task(reg.execute(herramienta, {}))
@@ -394,6 +400,7 @@ async def test_cancelar_con_la_aprobacion_pendiente_propaga_y_no_corre(
             await tarea
 
     assert servicio.called is False
+    assert servicio.return_value.sort_load_order.called is False
 
 
 async def test_un_aviso_lento_no_estira_el_plazo_de_la_aprobacion() -> None:

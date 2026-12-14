@@ -76,95 +76,40 @@ async def detect_conflicts(registry: Any, mo2: Any, *, profile: str) -> str:
     return json.dumps({"profile": profile, "conflicts": conflicts})
 
 
-async def run_loot_sort(
-    mo2: Any,
-    loot_runner: Any,
-    loot_exe: pathlib.Path | None,
-    *,
-    profile: str,
-    lock_manager: Any | None = None,
-    snapshot_manager: Any | None = None,
-    path_validator: Any | None = None,
-    journal: Any | None = None,
-    masterlist_fetcher: Any | None = None,
-    aprobar: Aprobador | None = None,
-) -> str:
-    """Invoke the LOOT CLI to sort the load order.
+async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Aprobador | None = None) -> str:
+    """Ordena el load order del perfil de la sesión con LOOT.
 
-    Args are pre-validated by AsyncToolRegistry.execute() via ProfileParams.
+    El handler NO construye el servicio: recibe la MISMA instancia de
+    ``LootSortingService`` que usa el Ritual de la GUI, construida una sola vez
+    por ``AppContext``. Lock, journal (caja negra de vuelo), snapshots, preflight,
+    masterlist y la guardia VFS viven en esa instancia, así que el agente y la GUI
+    no pueden quedar cableados distinto (antes este handler armaba un servicio
+    propio en cada llamada, sin ``require_vfs`` ni ``path_resolver``). Ancla:
+    ``tests/test_loot_servicio_unico.py``.
 
-    El sort del agente usa la misma admisión durable que la GUI y necesita snapshots.
-
-    PR #171 follow-up (same Codex P1 vector as pandora/bodyslide): ``loot_exe``
-    is config-controlled (local_cfg / CLI args), so the lazily built runner
-    gets ``path_validator`` — ``LOOTRunner.sort()`` validates the executable
-    against the sandbox before any subprocess launch, exactly like the
-    dry-run preview path already does (tool_dispatcher wires the same
-    validator). A rejection surfaces through the existing error-JSON contract.
-
-    T-26 (ADR 0002, follow-up de #243): cuando ``journal`` está cableado (via
-    ``AsyncToolRegistry`` desde ``app_context``), se enhebra al
-    ``LootSortingService`` para que este path del agente también emita+persista
-    el ``ActionManifest`` ("caja negra de vuelo") antes de mutar — cerrando el
-    hueco donde la emisión era un no-op fuera del path de la GUI/supervisor
-    (review Codex #243 P1). Con ``journal=None`` el comportamiento no cambia.
+    Sin servicio falla cerrado con el contrato ``success``/``message``: nunca
+    improvisa una instancia de respaldo. Es la única precondición del handler: el
+    servicio no se puede construir sin gestor de snapshots.
 
     ``aprobar`` (ver ``aprobacion_corridas``): el registry LLM siempre lo cablea, así que el sort del
     agente pide la aprobación del operador después de las precondiciones y antes de tomar el lock.
+    Es política de ESTA superficie, no del servicio compartido: la GUI tiene su propio gate.
     ``None`` es el contrato de los callers directos (tests), sin pedido.
     """
-    if loot_runner is None and loot_exe is not None:
-        try:
-            from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
-
-            config = LOOTConfig(loot_exe=loot_exe, game_path=mo2.root)
-            loot_runner = LOOTRunner(config, path_validator=path_validator)
-        except Exception as exc:
-            return json.dumps({"error": str(exc)})
-    if loot_runner is None:
-        return json.dumps({"error": "LOOT runner is not configured"})
-
-    if snapshot_manager is None:
-        return json.dumps({"success": False, "message": "LOOT requiere un gestor de snapshots configurado"})
+    if loot_service is None:
+        return json.dumps(
+            {
+                "profile": profile,
+                "success": False,
+                "message": "LOOT no está configurado en esta sesión: el servicio de ordenamiento no está disponible.",
+            }
+        )
 
     if aprobar is not None:
         rechazo = await aprobar()
         if rechazo is not None:
             return rechazo
 
-    from sky_claw.local.tools.loot_service import LootSortingService
-
-    # Raíz de DATOS de la instancia (profiles/, overwrite/, mods/): ``root`` es
-    # el alias legacy de install_root y sólo coincide en modo portable, así que
-    # manda ``data_root`` —la misma raíz que el path_resolver aporta vía
-    # get_mo2_instance_data_root (ancla TestAnclaSemanticaDeRaicesMo2).
-    # isinstance defiende de un ``data_root`` mockeado (no-Path): en un
-    # MagicMock el atributo auto-creado sería truthy y robaría el hint.
-    raiz_datos = getattr(mo2, "data_root", None)
-    if not isinstance(raiz_datos, pathlib.Path):
-        raiz_datos = getattr(mo2, "root", None)
-
-    service = LootSortingService(
-        lock_manager=lock_manager,
-        snapshot_manager=snapshot_manager,
-        loot_runner=loot_runner,
-        # Sin path_resolver en este path: loot_exe + la raíz de DATOS de la
-        # instancia MO2 alimentan el preflight perezoso — sin esto el guard
-        # era un no-op en el camino del agente (review Codex PR #240 P1).
-        loot_exe=loot_exe,
-        mo2_root=raiz_datos,
-        # A3 (#1176 / §R7.5.15): el perfil de LA CORRIDA —el mismo que viaja
-        # en LootExecutionParams.profile_name— para que el resolver de load
-        # order lea profiles/<perfil>/ en vez de caer a "Default"; la
-        # evidencia del sort tenía que quedar bajo el perfil que el guard de
-        # grass exige.
-        profile=profile,
-        # T-26 (follow-up de #243): la caja negra de vuelo también en el
-        # path del agente. None = comportamiento previo intacto.
-        journal=journal,
-        # PR-B: paridad con la GUI — el masterlist sale por el gateway del agente.
-        masterlist_fetcher=masterlist_fetcher,
-    )
     # update_masterlist=False preserves the agent tool's prior no-network
     # behavior (ProfileParams has no masterlist flag).
     # LootSortingService converts lock contention / LOOTNotFound / timeout to
@@ -172,7 +117,7 @@ async def run_loot_sort(
     # the tool keeps its "always return JSON" contract (the lock is still
     # released by SnapshotTransactionLock.__aexit__ before the exception).
     try:
-        res = await service.sort_load_order(LootExecutionParams(profile_name=profile, update_masterlist=False))
+        res = await loot_service.sort_load_order(LootExecutionParams(profile_name=profile, update_masterlist=False))
     except Exception as exc:
         return json.dumps({"error": str(exc)})
     out: dict[str, Any] = {
