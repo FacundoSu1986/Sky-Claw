@@ -130,9 +130,13 @@ class AgentCommunicationClient:
             logger.error("Failed to send command: %s", exc)
             return False
 
-    async def send_chat_message(self, text: str) -> bool:
-        """Convenience wrapper for chat messages."""
-        return await self.send_command("chat", {"text": text})
+    async def send_chat_message(self, text: str, *, modo_local: bool = False) -> bool:
+        """Convenience wrapper for chat messages.
+
+        ``modo_local`` es el toggle «Modo local» de la ventana que escribió el mensaje: el daemon lo arma
+        solo para este turno, y con él el agente corre LOOT, Pandora y BodySlide sin pedir aprobación.
+        """
+        return await self.send_command("chat", {"text": text, "modo_local": modo_local is True})
 
     # ── Connection Loop ───────────────────────────────────────────────
 

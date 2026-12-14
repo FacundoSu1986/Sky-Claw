@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Final
 import aiohttp
 from aiohttp import web
 
+from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.logging_config import correlation_id_var
 
 if TYPE_CHECKING:
@@ -353,7 +354,10 @@ class WebApp:
             )
             return
         try:
-            response = await self._router.chat(text, self._session, chat_id=self._chat_id)
+            # «Modo local», solo en la PC: el chat de la GUI manda su toggle en el frame y se arma SOLO
+            # para este turno. ``/api/chat`` no lo arma nunca (sigue preguntando), ni Telegram.
+            with modo_local_del_pedido(payload.get("modo_local")):
+                response = await self._router.chat(text, self._session, chat_id=self._chat_id)
         except Exception as exc:  # never crash the socket; don't leak internals to the client
             logger.exception("/ws/ui chat failed: %s", exc)
             await ws.send_json(

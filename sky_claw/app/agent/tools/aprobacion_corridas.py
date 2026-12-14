@@ -1,6 +1,6 @@
 """Aprobación humana de las corridas que el agente LLM lanza sobre el juego: LOOT, Pandora y BodySlide.
 
-**La propiedad.** Cuando el agente LLM (Telegram, ``/api/chat``, CLI) corre una de las herramientas de
+**La propiedad.** Cuando el agente LLM (chat de la GUI, Telegram, ``/api/chat``, CLI) corre una de las herramientas de
 :data:`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`, la corrida solo arranca si el operador la aprueba. Sin
 ``HITLGuard`` no arranca (fail-closed), igual que ``install_mod_from_archive``. Un modelo puede llamar
 una tool porque se lo pidió un texto que leyó (un mod, un log, una página), no el operador: el lock
@@ -10,18 +10,28 @@ serializa las corridas, pero no es una autorización humana.
 de protección) y ANTES de tomar el lock o mutar nada: no se le pide al operador aprobar algo que la tool
 va a rechazar igual (mismo criterio que la instalación de mods, review Codex #1150 P19).
 
-**El plazo del router.** El round de tools corta cada llamada a ``DEFAULT_TOOL_ROUND_TIMEOUT`` (120 s)
-CANCELÁNDOLA. LOOT y Pandora corren dentro del round, así que su pedido usa
-:data:`PLAZO_APROBACION_EN_ROUND_S`, que vence antes: una aprobación que no llega termina en un rechazo
-legible ("no se aprobó a tiempo"), nunca en una cancelación muda. BodySlide ya corre como trabajo en
-segundo plano y pide la aprobación dentro del trabajo, con el plazo normal del guard.
+**El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT y Pandora corren
+dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s): una aprobación que
+no llega termina en un rechazo legible ("no se aprobó a tiempo"), nunca en una cancelación muda. El
+router les suma ese mismo plazo al round (``presupuesto_del_round``: 120 s + 60 s), así que aprobar
+tarde no le recorta tiempo a la corrida (``sky_claw/app/agent/plazo_de_aprobacion.py``). BodySlide ya
+corre como trabajo en segundo plano y pide la aprobación dentro del trabajo, con el plazo normal del
+guard.
 
 **Categoría.** ``tool_execution``, la misma que la instalación de mods y la admisión del xEdit Bridge:
 la GUI la muestra como modal Aprobar/Denegar y, sin GUI, viaja por el canal remoto del guard (Telegram).
-La GUI la auto-aprueba solo dentro de un Ritual con «Modo local» (ContextVar de esa task); un pedido del
-agente no corre en esa task, así que el operador siempre lo ve.
 
-La GUI no pasa por acá: sus Rituales ya tienen el ``HitlGateMiddleware``. Este módulo es de la capa del
+**«Modo local», solo en la PC.** Si el pedido lo escribió el operador en el chat de la GUI con «Modo
+local» prendido en esa ventana, la corrida arranca sin preguntar: es la misma persona, sentada frente al
+juego, que ya eligió no confirmar. La señal viaja en el frame del chat de ``/ws/ui`` (socket autenticado
+y atado a ``127.0.0.1``) y ``/ws/ui`` la arma solo alrededor de ESE turno
+(``sky_claw.app.security.modo_local_del_pedido``). Es un ContextVar a propósito: Telegram, ``/api/chat`` y la
+CLI corren en otras tasks con el default ``False`` y siguen preguntando aunque la ventana tenga «Modo
+local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas tres tools y nada más (la
+instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
+``HITLGuard`` tampoco corre: el atajo no reemplaza el fail-closed.
+
+Los Rituales de la GUI no pasan por acá: ya tienen el ``HitlGateMiddleware``. Este módulo es de la capa del
 agente y no se le pide dos veces lo mismo al operador.
 """
 
@@ -33,7 +43,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from sky_claw.app.agent.plazo_de_aprobacion import PLAZO_APROBACION_EN_ROUND_S
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
+from sky_claw.app.security.modo_local_del_pedido import pedido_local_con_modo_local
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -43,9 +55,6 @@ logger = logging.getLogger(__name__)
 #: comportamiento rompe el ancla.
 HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset({"run_loot_sort", "run_pandora", "run_bodyslide"})
 
-#: Plazo del pedido para las corridas que viven dentro del round del router (LOOT, Pandora). Vence
-#: antes que ``DEFAULT_TOOL_ROUND_TIMEOUT`` y deja margen para la corrida; un test lo ancla.
-PLAZO_APROBACION_EN_ROUND_S = 60.0
 
 #: Lo que la tool espera antes de correr: ``None`` si el operador aprobó, o el JSON de rechazo que la
 #: tool devuelve tal cual (contrato ``success``/``message``, con ``status="denied"``).
@@ -68,7 +77,9 @@ def crear_aprobador(
 
     ``hitl`` es el ``HITLGuard`` del registry; ``None`` falla cerrado. ``plazo`` es el override por
     solicitud del guard (``None`` = su plazo global). Solo ``APPROVED`` deja correr: un rechazo, un
-    plazo vencido o un fallo del canal devuelven el JSON de rechazo.
+    plazo vencido o un fallo del canal devuelven el JSON de rechazo. La única excepción es un pedido
+    del chat de la GUI con «Modo local» prendido (:func:`pedido_local_con_modo_local`), que corre sin
+    preguntar.
     """
 
     async def _aprobar() -> str | None:
@@ -76,6 +87,11 @@ def crear_aprobador(
             return _rechazo(
                 f"{herramienta} no se ejecutó: requiere la aprobación del operador y no hay canal de aprobación configurado."
             )
+        if pedido_local_con_modo_local():
+            logger.info(
+                "Aprobación de %s: pedido de la GUI con «Modo local» prendido, corre sin preguntar", herramienta
+            )
+            return None
         try:
             decision = await hitl.request_approval(
                 request_id=new_hitl_request_id("agente-corrida"),

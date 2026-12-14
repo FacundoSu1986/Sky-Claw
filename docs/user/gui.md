@@ -62,8 +62,9 @@ artefactos cuando la operación cambia archivos.
 
 La ruta LLM general es `lock-only` y no muestra este gate por herencia; sólo los
 handlers que inyectan `HITLGuard` solicitan aprobación propia: ciertas descargas
-e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Esos
-pedidos del agente siempre muestran el modal, aunque «Modo local» esté activo.
+e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Si se los
+pedís al agente desde el chat de esta ventana con «Modo local» prendido, corren sin
+preguntar; si los pedís por Telegram, o con «Modo local» apagado, aparece el modal.
 
 ## Estados de una tarjeta
 

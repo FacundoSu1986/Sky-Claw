@@ -581,3 +581,56 @@ class TestProviderChatTimeout:
         result = await router.chat("hola", MagicMock(), chat_id="c-timeout")
         await asyncio.wait_for(started.wait(), timeout=1.0)
         assert result == "ok"
+
+
+# ------------------------------------------------------------------
+# Presupuesto del round: la espera de la aprobación no le recorta tiempo a LOOT
+# ------------------------------------------------------------------
+
+
+class TestPresupuestoDelRound:
+    """CANDIDATE-01: LOOT y Pandora esperan la aprobación DENTRO del round. Con tiempos achicados, una
+    aprobación tardía más una corrida cerca de su límite tienen que entrar; otra tool con la misma demora
+    sigue cortada al round de siempre."""
+
+    @staticmethod
+    async def _un_round(router: LLMRouter, herramienta: str) -> bool:
+        respuestas = iter(
+            [
+                {
+                    "stop_reason": "tool_use",
+                    "content": [{"type": "tool_use", "id": "t-1", "name": herramienta, "input": {}}],
+                },
+                {"stop_reason": "end_turn", "content": [{"type": "text", "text": "listo"}]},
+            ]
+        )
+
+        async def fake_chat(**kwargs: Any) -> dict[str, Any]:
+            return next(respuestas)
+
+        termino = False
+
+        async def ejecutar_lento(nombre: str, argumentos: dict[str, Any]) -> str:
+            nonlocal termino
+            await asyncio.sleep(0.25)  # la aprobación llega tarde
+            await asyncio.sleep(0.3)  # y la corrida usa casi todo su propio tiempo
+            termino = True
+            return '{"success": true, "message": ""}'
+
+        router._provider.chat = fake_chat  # type: ignore[method-assign]
+        with (
+            patch("sky_claw.app.agent.router.DEFAULT_TOOL_ROUND_TIMEOUT", 0.4),
+            patch("sky_claw.app.agent.router.PLAZO_APROBACION_EN_ROUND_S", 0.3),
+            patch.object(router._tools, "execute", new=ejecutar_lento),
+        ):
+            await router.chat("ordená", MagicMock(spec=aiohttp.ClientSession), chat_id=f"presupuesto-{herramienta}")
+        return termino
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("herramienta", ["run_loot_sort", "run_pandora"])
+    async def test_aprobar_tarde_no_cancela_la_corrida(self, router: LLMRouter, herramienta: str) -> None:
+        assert await self._un_round(router, herramienta) is True
+
+    @pytest.mark.asyncio
+    async def test_otra_tool_sigue_cortada_al_round_de_siempre(self, router: LLMRouter) -> None:
+        assert await self._un_round(router, "search_mod") is False

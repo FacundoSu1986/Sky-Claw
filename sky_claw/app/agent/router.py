@@ -19,6 +19,10 @@ import aiosqlite
 import pydantic
 
 from sky_claw.app.agent.context_manager import ContextManager
+from sky_claw.app.agent.plazo_de_aprobacion import (
+    HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND,
+    PLAZO_APROBACION_EN_ROUND_S,
+)
 from sky_claw.app.agent.providers import LLMProvider, create_provider
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
 from sky_claw.app.agent.semantic_router import SemanticRouter
@@ -90,6 +94,19 @@ MAX_HERMES_RETRIES = MAX_XML_TOOL_RETRIES
 
 # FASE 1.5.3: Default tool round timeout
 DEFAULT_TOOL_ROUND_TIMEOUT = 120.0
+
+
+def presupuesto_del_round(tool_name: str) -> float:
+    """Tiempo que el round le da a una llamada de tool antes de cancelarla.
+
+    Las tools que esperan la aprobación del operador dentro del round (LOOT, Pandora) suman el plazo de
+    esa espera: así aprobar tarde no le recorta tiempo a la corrida. Las dos esperas del router (camino
+    nativo y camino XML, hermanos) pasan por acá; un censo por AST lo ancla.
+    """
+    if tool_name in HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND:
+        return DEFAULT_TOOL_ROUND_TIMEOUT + PLAZO_APROBACION_EN_ROUND_S
+    return DEFAULT_TOOL_ROUND_TIMEOUT
+
 
 #: Largo máximo del resultado de una tool que vuelve al modelo. Se recorta POR POSICIÓN: una tool que
 #: devuelve JSON tiene que acotarse por debajo de este límite para no llegar roto (ADR 0018).
@@ -799,7 +816,7 @@ class LLMRouter:
                             try:
                                 result_str_h = await asyncio.wait_for(
                                     self._tools.execute(tool_name_h, tool_args_h),
-                                    timeout=DEFAULT_TOOL_ROUND_TIMEOUT,
+                                    timeout=presupuesto_del_round(tool_name_h),
                                 )
                                 xml_tool_exec_error_count = 0
                             except (asyncio.CancelledError, KeyboardInterrupt):
@@ -904,7 +921,7 @@ class LLMRouter:
                         # Ejecutar herramienta con compatibilidad AsyncToolRegistry
                         result_str = await asyncio.wait_for(
                             self._tools.execute(tool_name, tool_input),
-                            timeout=DEFAULT_TOOL_ROUND_TIMEOUT,
+                            timeout=presupuesto_del_round(tool_name),
                         )
                         consecutive_errors = 0
                         if progress_callback:

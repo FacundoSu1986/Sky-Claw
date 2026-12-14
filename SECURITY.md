@@ -76,8 +76,11 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
 - Aprobación humana de las corridas del agente LLM: cuando el agente pide LOOT, Pandora
   o BodySlide, Sky-Claw le pregunta al operador por su canal (`HITLGuard`, categoría
   `tool_execution`) antes de tomar el lock. Sin canal, con un rechazo, sin respuesta a
-  tiempo o con un error del canal, no corre (falla cerrado). La auto-aprobación de
-  «Modo local» no cubre estos pedidos. Ancla: `tests/test_aprobacion_corridas_agente.py`.
+  tiempo o con un error del canal, no corre (falla cerrado). «Modo local» solo vale en
+  la PC: si el pedido sale del chat de la GUI con el toggle prendido, corre sin
+  preguntar; por Telegram, `/api/chat` o la CLI sigue preguntando. El toggle viaja en el
+  frame de `/ws/ui` (autenticado, atado a `127.0.0.1`) y se arma solo para ese turno.
+  Anclas: `tests/test_aprobacion_corridas_agente.py` y `tests/test_modo_local_del_pedido.py`.
 - Defensas del agente LLM: sanitización del mensaje, del historial y de los resultados de
   tools (`sanitize_for_prompt`). La detección de patrones de prompt injection (`TextInspector`)
   cubre el historial y los resultados de tools.

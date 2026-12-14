@@ -11,6 +11,7 @@ la mete en todos los casos de comportamiento.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import json
@@ -22,7 +23,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from sky_claw.app.agent.router import DEFAULT_TOOL_ROUND_TIMEOUT
+from sky_claw.app.agent.plazo_de_aprobacion import HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+from sky_claw.app.agent.router import DEFAULT_TOOL_ROUND_TIMEOUT, presupuesto_del_round
 from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.agent.tools.aprobacion_corridas import (
     HERRAMIENTAS_CON_APROBACION_DE_CORRIDA,
@@ -30,6 +32,7 @@ from sky_claw.app.agent.tools.aprobacion_corridas import (
 )
 from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
 from sky_claw.app.security.hitl import Decision, HITLGuard
+from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 
 
@@ -183,6 +186,47 @@ def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrid
     assert PLAZO_APROBACION_EN_ROUND_S + 30 <= DEFAULT_TOOL_ROUND_TIMEOUT
 
 
+def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
+    assert frozenset({"run_loot_sort", "run_pandora"}) == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+    # Enumera desde las recetas: una tool nueva que pida con plazo propio tiene que sumarse al presupuesto.
+    assert {h for h, plazo in PLAZOS_ESPERADOS.items() if plazo is not None} == set(
+        HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+    )
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+def test_la_espera_de_la_aprobacion_no_le_recorta_tiempo_a_la_corrida(herramienta: str) -> None:
+    """CANDIDATE-01 / CodeRabbit: aprobar tarde no puede dejar a LOOT con menos que su runner (120 s)."""
+    plazo = PLAZOS_ESPERADOS[herramienta]
+    esperado = DEFAULT_TOOL_ROUND_TIMEOUT + (plazo or 0.0)
+    assert presupuesto_del_round(herramienta) == esperado
+
+
+def test_las_demas_tools_conservan_el_round_de_siempre() -> None:
+    assert presupuesto_del_round("search_mod") == DEFAULT_TOOL_ROUND_TIMEOUT
+    assert presupuesto_del_round("install_mod_from_archive") == DEFAULT_TOOL_ROUND_TIMEOUT
+
+
+def test_las_dos_esperas_del_router_usan_el_presupuesto_por_tool() -> None:
+    """Camino nativo y camino XML son hermanos: los DOS ``wait_for`` sobre ``self._tools.execute`` pasan
+    por ``presupuesto_del_round`` con el mismo nombre de tool que ejecutan."""
+    ruta = pathlib.Path(__file__).resolve().parent.parent / "sky_claw/app/agent/router.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    esperas = []
+    for nodo in ast.walk(arbol):
+        if not (isinstance(nodo, ast.Call) and ast.unparse(nodo.func) == "asyncio.wait_for" and nodo.args):
+            continue
+        objetivo = nodo.args[0]
+        if isinstance(objetivo, ast.Call) and ast.unparse(objetivo.func) == "self._tools.execute":
+            esperas.append(nodo)
+    assert len(esperas) == 2
+    for espera in esperas:
+        [timeout] = [k.value for k in espera.keywords if k.arg == "timeout"]
+        assert isinstance(timeout, ast.Call)
+        assert ast.unparse(timeout.func) == "presupuesto_del_round"
+        assert ast.unparse(timeout.args[0]) == ast.unparse(espera.args[0].args[0])
+
+
 # ---------------------------------------------------------------------------
 # Comportamiento, para cada tool del conjunto
 # ---------------------------------------------------------------------------
@@ -333,3 +377,71 @@ async def test_cancelar_bodyslide_con_la_aprobacion_pendiente_cierra_el_trabajo_
 
     assert trabajo.estado == "cancelado"
     assert corrida.called is False
+
+
+# ---------------------------------------------------------------------------
+# «Modo local», solo en la PC: los tres casos que pidió el operador
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_modo_local_prendido_desde_la_pc_corre_sin_preguntar(tmp_path: pathlib.Path, herramienta: str) -> None:
+    guard = _Guard(Decision.DENIED)
+
+    with modo_local_del_pedido(True):
+        corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is True
+    assert corrida.resultado["success"] is True
+    assert guard.pedidos == []
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_telegram_pregunta_aunque_la_pc_tenga_modo_local_prendido(
+    tmp_path: pathlib.Path, herramienta: str
+) -> None:
+    """Un turno del chat de la GUI está armado y en curso; el pedido de Telegram corre en OTRA task."""
+    guard = _Guard(Decision.DENIED)
+    armado = asyncio.Event()
+    liberar = asyncio.Event()
+
+    async def _turno_de_la_gui() -> None:
+        with modo_local_del_pedido(True):
+            armado.set()
+            await liberar.wait()
+
+    turno = asyncio.create_task(_turno_de_la_gui())
+    await armado.wait()
+    try:
+        # La task de Telegram nace fuera del turno de la GUI: un flag global la auto-aprobaría.
+        corrida = await asyncio.create_task(RECETAS[herramienta](tmp_path, guard, True))
+    finally:
+        liberar.set()
+        await turno
+
+    assert corrida.corrio is False
+    assert corrida.resultado["status"] == "denied"
+    assert len(guard.pedidos) == 1
+
+
+@pytest.mark.parametrize("valor", [False, None, "true", 1], ids=["apagado", "ausente", "string", "numero"])
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_modo_local_apagado_o_dudoso_pregunta_siempre(
+    tmp_path: pathlib.Path, herramienta: str, valor: object
+) -> None:
+    guard = _Guard(Decision.DENIED)
+
+    with modo_local_del_pedido(valor):
+        corrida = await RECETAS[herramienta](tmp_path, guard, True)
+
+    assert corrida.corrio is False
+    assert len(guard.pedidos) == 1
+
+
+@pytest.mark.parametrize("herramienta", HERRAMIENTAS)
+async def test_modo_local_no_reemplaza_el_fail_closed_sin_guard(tmp_path: pathlib.Path, herramienta: str) -> None:
+    with modo_local_del_pedido(True):
+        corrida = await RECETAS[herramienta](tmp_path, None, True)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["status"] == "denied"

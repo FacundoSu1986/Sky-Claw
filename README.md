@@ -98,11 +98,13 @@ las descargas, la instalación de mods y los rituales de la GUI esperan aprobaci
 (`HITLGuard`) salvo que actives la auto-aprobación de la GUI («Modo local» para rituales,
 `gui_auto_approve_downloads` para descargas; ambas apagadas por defecto), las
 escrituras se limitan a MO2 y a carpetas autorizadas, y el xEdit que expone el agente
-LLM solo corre scripts de diagnóstico de una allowlist. Cuando el agente LLM (CLI,
-Telegram, `/api/chat`) va a correr LOOT, Pandora o BodySlide, primero pide aprobación
-al operador por su canal (el mismo `HITLGuard` de la instalación de mods); si no hay
-canal, nadie contesta a tiempo o el operador dice que no, no corre. La auto-aprobación
-de «Modo local» no cubre estos pedidos del agente. El detalle, con sus límites, está en
+LLM solo corre scripts de diagnóstico de una allowlist. Cuando el agente LLM (chat de la
+GUI, CLI, Telegram, `/api/chat`) va a correr LOOT, Pandora o BodySlide, primero pide
+aprobación al operador por su canal (el mismo `HITLGuard` de la instalación de mods); si
+no hay canal, nadie contesta a tiempo o el operador dice que no, no corre. La única
+excepción es el chat de la GUI con «Modo local» prendido en esa ventana: ahí corren sin
+preguntar. Por Telegram, `/api/chat` o la CLI siguen preguntando aunque la PC tenga
+«Modo local» prendido. El detalle, con sus límites, está en
 [fronteras de seguridad](docs/architecture/security_boundaries.md) y
 [`SECURITY.md`](SECURITY.md).
 
