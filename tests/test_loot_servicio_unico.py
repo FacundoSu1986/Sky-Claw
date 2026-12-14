@@ -311,6 +311,9 @@ def test_sin_servicio_inyectado_la_composicion_construye_su_respaldo(exigir_vfs:
 
     assert isinstance(composicion.loot_service, LootSortingService)
     assert composicion.loot_service._require_vfs is exigir_vfs
+    # El respaldo hereda el perfil de la sesión, igual que el servicio de ``AppContext``:
+    # sin él el resolver del load order caía a "Default" (A3, #1176; revisión PR #1192).
+    assert composicion.loot_service._profile == "PerfilSesion"
 
 
 @pytest.fixture

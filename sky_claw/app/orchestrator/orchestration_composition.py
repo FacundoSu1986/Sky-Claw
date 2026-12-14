@@ -316,6 +316,8 @@ def build_orchestration_composition(
             loot_runner=loot_runner,
             require_vfs=require_vfs,
             journal=journal,
+            # Mismo perfil que el servicio de ``AppContext`` (A3, #1176; revisión PR #1192).
+            profile=profile_name,
             masterlist_fetcher=GatewayMasterlistFetcher(gateway) if gateway is not None else None,
         )
 
