@@ -16,6 +16,10 @@ runner.
 - [P7-A5-COMPAT — MO2 2.5.2 vs FILE_SHARE_NONE — 2026-11-17 (INCONCLUSIVE; MO2 real no ejecutado)](2026-11-17_p7_a5_compat_report.md)
 - [Golden Master — certificación final P7-A…P7-G (2026-11-28)](golden_master_final_certification.md) — `P7F_PASS` · `P7G_PASS` · `GOLDEN_MASTER_CERTIFIED`; baselines, reconciliaciones y límites
 - [Protocolo reproducible del RIG de certificación Golden Master](golden_master_certification_rig.md) — preflight, escenarios S1–S9, fronteras IP0–IP6, C3/C4/C6/C7, ETW acreditado y criterios PASS/FAIL
+- [xEdit Bridge — auditoría independiente de aceptación — 2026-11-15](2026-11-15_xedit_bridge_acceptance.md) — `XEDIT_BRIDGE_ACCEPTED_WITH_LIMITATIONS`
+- [xEdit Bridge — plan y gate de la aceptación real con LLM/HITL — 2026-11-15](2026-11-15_xedit_bridge_llm_real_plan_gate.md) — borrador de plan, sin ejecución
+- [xEdit Bridge — aceptación real post-#945 (HITL real + SSEEdit 4.1.5f) — 2026-11-15](2026-11-15_xedit_bridge_aceptacion_real_post_945.md) — `XEDIT_BRIDGE_ACCEPTED_WITH_LIMITATIONS`; reemplazada por la del 2026-11-17
+- [xEdit Bridge — aceptación real post-#955 (HITL real + SSEEdit 4.1.5f) — 2026-11-17](2026-11-17_xedit_bridge_aceptacion_real_post_955.md) — oráculo 19/19 `PASS`, `XEDIT_BRIDGE_ACCEPTED_WITH_LIMITATIONS` 🟡
 - [R0 ronda 6 — R0-2, identidad del bundle del bridge en MO2 real — 2026-11-21 (pasos 1, 3 y 4 PASS; paso 2 FAIL contra el preregistro: rechazo verificado, sin `rc≠0`; exe `ef7777c1…9e55`)](2026-11-21_r0_recertificacion/final-report.md) · [addendum](2026-11-21_r0_recertificacion/addendum-reclasificacion-paso2.md)
 - [BodySlide C4 — ubicaciones físicas bajo USVFS — preregistro en BORRADOR, no ejecutado](2026-11-29_bodyslide_c4/PREREGISTRO.md) · [guía del operador](2026-11-29_bodyslide_c4/GUIA_DEL_OPERADOR.md)
 - [Synthesis en rig real Windows + MO2/USVFS — 2026-12-05](2026-12-05_synthesis_rig/final-report.md) — S-A C1'–C8, S-B C6b, S-C S4 y S-D S3a/S3b; C2' frío FAIL, C4 con inyección declarada; estado `DONE_WITH_LIMITATIONS` 🟡

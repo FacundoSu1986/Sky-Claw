@@ -1,7 +1,10 @@
 # ADR 0018 — Auditoría nativa de plugins con el xEdit Bridge
 
 **Fecha:** 2026-11-11
-**Estado:** Propuesta (PR).
+**Estado:** Aceptada el 2026-12-13 por el operador en sesión («Actualizar esos docs», sobre la
+lista que incluía pasar este ADR a Aceptada). Implementada en #912 (2026-11-12), con endurecimientos en #922, #938 y #955; aceptación real con SSEEdit 4.1.5f y el bridge 1.1.0 en
+[validación del 2026-11-17](../validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md)
+(`XEDIT_BRIDGE_ACCEPTED_WITH_LIMITATIONS`, 19/19 `PASS`).
 **Base:** `origin/main` `5d7fe8e1`.
 **Rama:** `feat/xedit-bridge-native-audit`
 
