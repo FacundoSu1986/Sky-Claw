@@ -1189,6 +1189,13 @@ class LootSortingService:
                     # corrida, y filtrar por mtime lo haría depender del reloj
                     # daemon↔filesystem (un desfase descartaría la firma fatal: fail-open).
                     hallazgos_log = await asyncio.to_thread(read_loot_log_findings, loot_data_path)
+                # P0-C: huella del perfil DENTRO del lock y ANTES de leer el estado
+                # post-sort que juzga el veredicto (CodeRabbit #1183): lo que queda en
+                # el informe es el orden que LOOT verificó. Un cambio posterior (MO2 no
+                # participa del lock) hace diferir lo guardado del perfil vivo y el
+                # guard lo ve como STALE. Sin esta captura el informe sería legado y
+                # los guards cortarían.
+                evidencia_frescura = self._capturar_evidencia_frescura(target_files)
                 # PR-2: estado final, TODAVÍA dentro del lock. La telemetría física
                 # ya no clasifica (en 0.29.1 un NO_CHANGE legítimo no reescribe
                 # nada, ver _capturar_estado_de_archivos): sólo aporta
@@ -1246,9 +1253,6 @@ class LootSortingService:
                 # Copilot #264). El helper no lanza (best-effort), así que no
                 # puede disparar el rollback de un sort exitoso.
                 post_run_payload = await self._run_post_run_validation()
-                # P0-C: misma ventana de serialización que before/after_order.
-                # Sin esta captura el informe sería legado y los guards cortarían.
-                evidencia_frescura = self._capturar_evidencia_frescura(target_files)
             if journal_tx_id is not None and self._journal is not None:
                 # CHANGED y NO_CHANGE son transacciones EXITOSAS (PR-2): ambas se
                 # commitean. El sort ya terminó y el lock se liberó; un fallo de

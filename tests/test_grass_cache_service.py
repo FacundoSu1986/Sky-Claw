@@ -2390,3 +2390,37 @@ async def test_el_guard_no_acepta_el_sort_de_loot_de_otra_instalacion(tmp_path: 
         assert "Stage 5 (LOOT) no consta como completado" in resultado["message"]
     finally:
         await journal.close()
+
+
+async def test_falla_del_ritual_con_tx_abierta_registra_su_tx_id(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """CodeRabbit #1183: con la transacción ya abierta (77) el registro de la falla
+    lleva ESE ``tx_id``, no ``None``: es el registro que se busca al depurar."""
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    colab["runner"].run.side_effect = RuntimeError("el runner explotó")
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is False
+    registros = [r for r in caplog.records if "el ritual de grass falló" in r.getMessage()]
+    assert len(registros) == 1
+    assert getattr(registros[0], "pipeline_stage", None) == 8
+    assert getattr(registros[0], "tx_id", "ausente") == 77
+
+
+def test_invalidar_la_certificacion_conserva_el_tx_id(caplog: pytest.LogCaptureFixture) -> None:
+    resultado: dict[str, Any] = {
+        "verdict": "completed",
+        "certificado": True,
+        "success": False,
+        "verdict_razones": [],
+        "alcance_certificado": "completo",
+    }
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        GrassCacheService._invalidar_certificacion(resultado, "operacion_invalidada", tx_id=77)
+
+    (registro,) = [r for r in caplog.records if "Certificación invalidada" in r.getMessage()]
+    assert getattr(registro, "pipeline_stage", None) == 8
+    assert getattr(registro, "tx_id", "ausente") == 77

@@ -1164,3 +1164,48 @@ async def test_manifiesto_de_otro_perfil_no_suprime_el_informe(
     await svc._emit_flight_report(tx_a)
 
     assert "flight_report" in await _kinds_de_tx(journal, tx_a)
+
+
+@pytest.mark.asyncio
+async def test_la_huella_de_frescura_es_la_del_orden_que_loot_verifico(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+) -> None:
+    """CodeRabbit #1183 (Major): la huella del ``FlightReport`` se toma ANTES de
+    leer el estado post-sort que usa el veredicto. Si el perfil cambia después
+    (MO2 no participa del lock de LOOT), lo guardado es el orden verificado y el
+    guard ve la diferencia como ``STALE``. Con la captura al final, el informe
+    describía un orden que LOOT nunca verificó y el guard lo daba por fresco."""
+    from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_frescura_de_informe
+
+    perfil = tmp_path / "mo2" / "profiles" / "P"
+    perfil.mkdir(parents=True)
+    (perfil / "plugins.txt").write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
+    (perfil / "loadorder.txt").write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
+    (perfil / "modlist.txt").write_text("+Base\n", encoding="utf-8")
+    resolver = LoadOrderFileResolver(explicit_dir=perfil)
+    svc = _make_service(lock_manager, snapshot_manager, _runner_exitoso_atribuible(), load_order_resolver=resolver)
+
+    capturas: list[dict[str, object] | None] = []
+    real = LootSortingService._capturar_evidencia_frescura
+
+    def _espia(self: LootSortingService, target_files: list[pathlib.Path]) -> dict[str, object] | None:
+        evidencia = real(self, target_files)
+        capturas.append(evidencia)
+        return evidencia
+
+    async def _mo2_reescribe(self: LootSortingService) -> None:
+        # Un cambio que LOOT NO verificó, ocurrido después del veredicto.
+        (perfil / "plugins.txt").write_text("Skyrim.esm\nOriginal.esp\nAjeno.esp\n", encoding="utf-8")
+        (perfil / "loadorder.txt").write_text("Skyrim.esm\nOriginal.esp\nAjeno.esp\n", encoding="utf-8")
+
+    with (
+        patch.object(LootSortingService, "_capturar_evidencia_frescura", _espia),
+        patch.object(LootSortingService, "_run_post_run_validation", _mo2_reescribe),
+    ):
+        result = await svc.sort_load_order()
+
+    assert result["success"] is True
+    assert len(capturas) == 1 and capturas[0] is not None
+    assert evaluar_frescura_de_informe(capturas[0], perfil=perfil) is StageReadinessState.STALE

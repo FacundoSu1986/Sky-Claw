@@ -150,18 +150,28 @@ def evidencia_tipada_de_faltantes(
     en desatendido) y ``run_texgen=False`` declara ``NOT_APPLICABLE``.
     """
     estados: dict[str, StageReadinessState] = {}
+    atribuidos: set[str] = set()
     for dep in DEPENDENCIAS_ETAPA_9:
         motivos = tuple(
             motivo
             for motivo in faltantes
             if f"etapa {dep}" in motivo or (dep in ("6", "7") and "sin load order" in motivo)
         )
+        atribuidos.update(motivos)
         if not motivos:
             estados[dep] = StageReadinessState.COMMITTED_FRESH
         elif any(marcador in motivo for motivo in motivos for marcador in _MARCADORES_DE_STALE):
             estados[dep] = StageReadinessState.STALE
         else:
             estados[dep] = StageReadinessState.MISSING
+    if any(motivo not in atribuidos for motivo in faltantes):
+        # Un motivo que no nombra ninguna etapa (p.ej. «no se pudieron verificar las
+        # etapas previas: …» cuando la verificación lanza) dice que NO se pudo
+        # verificar: ninguna dependencia puede quedar ``COMMITTED_FRESH`` (CodeRabbit #1183).
+        estados = {
+            dep: StageReadinessState.STALE if estado is StageReadinessState.COMMITTED_FRESH else estado
+            for dep, estado in estados.items()
+        }
     evidencia = EvidenciaDeEtapasPrevias(faltantes=tuple(faltantes), estados=MappingProxyType(estados))
     evidencia = marcar_corrida_parcial(evidencia, run_texgen=run_texgen)
     if override_hitl:

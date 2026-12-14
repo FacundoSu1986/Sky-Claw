@@ -418,10 +418,19 @@ class SynthesisPipelineService:
         # fallar a un Synthesis que en ``main`` corría.
         self._mods_dir_esperado = _SIN_MODS_DIR_ESPERADO
 
+        # UNA sola observación por construcción del runner (CodeRabbit #1183): en
+        # brokered el destino administrado y el runner consultan ``mods_dir`` por
+        # separado; si cada consulta re-resolviera, un cambio entre ambas dejaba el
+        # destino bajo la carpeta vieja y el valor esperado en la nueva, y el guard
+        # bajo lock comparaba la nueva consigo misma. La primera respuesta manda.
+        observacion: list[pathlib.Path | None] = []
+
         def resolve_mods_dir() -> pathlib.Path | None:
-            candidato = resolver_para_destino()
-            self._mods_dir_esperado = candidato if isinstance(candidato, pathlib.Path) else None
-            return candidato
+            if not observacion:
+                candidato = resolver_para_destino()
+                observacion.append(candidato if isinstance(candidato, pathlib.Path) else None)
+                self._mods_dir_esperado = observacion[0]
+            return observacion[0]
 
         output_path = synthesis_output_target(
             mo2=mo2_path,

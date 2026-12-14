@@ -1044,7 +1044,8 @@ class GrassCacheService:
             logger.warning(
                 "Stage 8 (No Grass In Objects): el ritual de grass falló",
                 exc_info=True,
-                extra={"pipeline_stage": 8, "tx_id": None},
+                # ``None`` sólo si la falla ocurrió antes de abrir la transacción.
+                extra={"pipeline_stage": 8, "tx_id": journal_tx},
             )
             error_msg = str(exc)
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
@@ -1106,6 +1107,7 @@ class GrassCacheService:
             self._invalidar_certificacion(
                 resultado,
                 "limpieza_incompleta" if limpieza_incompleta or teardown_failures else "operacion_invalidada",
+                tx_id=journal_tx,
             )
         if limpieza_incompleta and error_msg is None:
             resultado["message"] = "El ritual terminó, pero la limpieza del flag quedó incompleta: " + "; ".join(
@@ -1428,7 +1430,7 @@ class GrassCacheService:
             )
 
     @staticmethod
-    def _invalidar_certificacion(resultado: dict[str, Any], razon: str) -> None:
+    def _invalidar_certificacion(resultado: dict[str, Any], razon: str, *, tx_id: int | None = None) -> None:
         """Degrada la certificación del resultado cuando la OPERACIÓN quedó invalidada (H6).
 
         La evidencia observada no se falsea: se marca la certificación como no válida, se deja la
@@ -1462,7 +1464,7 @@ class GrassCacheService:
             razon,
             veredicto.verdict,
             final.verdict,
-            extra={"pipeline_stage": 8, "tx_id": None},
+            extra={"pipeline_stage": 8, "tx_id": tx_id},
         )
 
     async def _journal_rollback_si_sigue_pendiente(self, journal_tx: int | None) -> None:

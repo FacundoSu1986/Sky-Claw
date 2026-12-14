@@ -260,3 +260,30 @@ def test_el_escritor_usa_el_mismo_manifiesto_que_los_lectores() -> None:
         "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot_con_informe",
         "sky_claw/local/tools/loot_service.py:LootSortingService._informe_fue_superado",
     }
+
+
+@pytest.mark.parametrize("perfil_cambiado", [False, True], ids=["fresco", "stale"])
+async def test_el_veredicto_lleva_el_tx_id_del_sort_con_un_journal_real(
+    instancia: pathlib.Path, tmp_path: pathlib.Path, perfil_cambiado: bool
+) -> None:
+    """CodeRabbit #1183: ``JournalEntry`` no expone ``transaction_id``, así que leerlo
+    de la entrada daba ``None`` siempre en producción (los dobles lo traían y lo
+    tapaban). La identidad sale del ``ritual_id`` canónico ``loot-sort-<tx>``."""
+    from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_guard_etapa5
+
+    perfil = instancia / "profiles" / "P"
+    journal = OperationJournal(tmp_path / "journal.db")
+    await journal.open()
+    try:
+        tx = await _manifiesto(journal, perfil / "plugins.txt", completar=True)
+        await journal.commit_transaction(tx)
+        await _informe(journal, tx)
+        if perfil_cambiado:
+            (perfil / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Nuevo.esp\n")
+        veredicto = await evaluar_guard_etapa5(journal=journal, agent_id=_AGENTE, raiz=perfil, perfil=perfil)
+    finally:
+        await journal.close()
+
+    esperado = StageReadinessState.STALE if perfil_cambiado else StageReadinessState.COMMITTED_FRESH
+    assert veredicto.estado is esperado
+    assert veredicto.tx_id == tx

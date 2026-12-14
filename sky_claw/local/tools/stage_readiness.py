@@ -380,6 +380,17 @@ def evaluar_frescura_de_informe(
         return StageReadinessState.STALE
 
 
+_RITUAL_LOOT = re.compile(r"loot-sort-([1-9][0-9]*)")
+
+
+def _tx_id_del_ritual(ritual_id: object) -> int | None:
+    """``loot-sort-<tx>`` ⇒ ``tx``; cualquier otra forma ⇒ ``None`` (nunca se inventa)."""
+    if not isinstance(ritual_id, str):
+        return None
+    coincidencia = _RITUAL_LOOT.fullmatch(ritual_id)
+    return int(coincidencia.group(1)) if coincidencia else None
+
+
 @dataclass(frozen=True, slots=True)
 class VeredictoEtapa5:
     """Veredicto de la capa compartida: estado tipado + correlación para logs."""
@@ -427,7 +438,10 @@ async def evaluar_guard_etapa5(
         }
         return VeredictoEtapa5(StageReadinessState.MISSING, detalles[veredicto])
     metadata = getattr(informe, "metadata", None)
-    tx_id = getattr(informe, "transaction_id", None)
+    # ``JournalEntry`` no expone ``transaction_id`` (CodeRabbit #1183): la identidad
+    # de la TX sale del ``ritual_id`` canónico ``loot-sort-<tx>`` que la primitiva
+    # de misma TX ya validó contra el manifiesto. Sin esa forma, ``None`` honesto.
+    tx_id = _tx_id_del_ritual(metadata.get("ritual_id") if isinstance(metadata, Mapping) else None)
     estado = await asyncio.to_thread(
         evaluar_frescura_de_informe,
         metadata.get("evidencia_frescura") if isinstance(metadata, Mapping) else None,
@@ -445,5 +459,5 @@ async def evaluar_guard_etapa5(
     return VeredictoEtapa5(
         estado=estado,
         detalle=detalle,
-        tx_id=tx_id if isinstance(tx_id, int) else None,
+        tx_id=tx_id,
     )

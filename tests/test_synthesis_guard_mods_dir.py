@@ -219,3 +219,42 @@ def test_sin_overwrite_un_mod_directory_irresoluble_sigue_fallando_cerrado(
     resolver.get_mo2_mods_path_para_destino.side_effect = RuntimeError("mod_directory irresoluble")  # type: ignore[attr-defined]
     with pytest.raises(RuntimeError, match="irresoluble"):
         servicio._ensure_synthesis_runner()
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit #1183: en brokered el destino y el valor esperado son UNA observación
+# ---------------------------------------------------------------------------
+
+
+def test_brokered_usa_una_sola_observacion_de_mods_dir(resolver: object, tmp_path: pathlib.Path) -> None:
+    """Brokered pide ``mods_dir`` para el destino administrado y para el runner. Si
+    entre ambas consultas el ``mod_directory`` cambiaba (A → B), el destino quedaba
+    bajo A y el valor esperado era B: el guard bajo lock comparaba B con B y no veía
+    nada. La primera observación es la que arma el destino y es la que se compara."""
+    from unittest.mock import MagicMock
+
+    a = tmp_path / "A" / "mods"
+    b = tmp_path / "B" / "mods"
+    a.mkdir(parents=True)
+    b.mkdir(parents=True)
+    resolver.get_mo2_mods_path_para_destino.side_effect = [a, b, b]  # type: ignore[attr-defined]
+    exe = tmp_path / "cli" / "Synthesis.Bethesda.CLI.exe"  # brokered exige la CLI, no la GUI WPF
+    exe.parent.mkdir()
+    exe.write_bytes(b"MZ")
+    resolver.get_synthesis_exe.return_value = exe  # type: ignore[attr-defined]
+    servicio = SynthesisPipelineService(
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        journal=MagicMock(),
+        path_resolver=resolver,
+        event_bus=MagicMock(),
+        vfs_broker=MagicMock(),
+        instance_id="portable-main",
+        synthesis_backend="brokered",
+    )
+
+    runner = servicio._ensure_synthesis_runner()
+
+    assert servicio._mods_dir_esperado == a
+    assert runner._config.output_path.parent == a
+    assert resolver.get_mo2_mods_path_para_destino.call_count == 1  # type: ignore[attr-defined]

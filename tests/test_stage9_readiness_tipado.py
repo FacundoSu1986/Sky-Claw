@@ -543,3 +543,38 @@ def test_override_hitl_jamas_en_desatendido(tmp_path: pathlib.Path, caplog: Any)
     assert marcada is evidencia or marcada.estado_de(DEPENDENCIA_ETAPA_6) is StageReadinessState.STALE
     assert marcada.dependencias_bloqueantes() == (DEPENDENCIA_ETAPA_6,)
     assert any("desatendido" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit #1183: un motivo que no se puede atribuir a una etapa no es «fresco»
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("override", [False, True], ids=["sin_override", "override_asistido"])
+def test_un_fallo_de_verificacion_no_deja_dependencias_frescas(override: bool) -> None:
+    """``etapas_previas_faltantes`` devuelve «no se pudieron verificar las etapas
+    previas: …» cuando la verificación lanza. Ese motivo no nombra ninguna etapa:
+    antes las tres quedaban ``COMMITTED_FRESH`` y un override no registraba ningún
+    ``SKIPPED_EXPLICIT``. No se pudo verificar ⇒ ninguna dependencia está fresca."""
+    from sky_claw.local.validators.etapas_previas_lods import DEPENDENCIAS_ETAPA_9, evidencia_tipada_de_faltantes
+
+    evidencia = evidencia_tipada_de_faltantes(
+        ("no se pudieron verificar las etapas previas: disco no disponible",),
+        override_hitl=override,
+        interaction_mode="asistido",
+    )
+
+    esperado = StageReadinessState.SKIPPED_EXPLICIT if override else StageReadinessState.STALE
+    assert {dep: evidencia.estados[dep] for dep in DEPENDENCIAS_ETAPA_9} == dict.fromkeys(
+        DEPENDENCIAS_ETAPA_9, esperado
+    )
+
+
+def test_un_motivo_atribuido_no_contamina_a_las_otras_etapas() -> None:
+    """El arreglo sólo actúa sobre motivos huérfanos: el caso conocido no cambia."""
+    from sky_claw.local.validators.etapas_previas_lods import evidencia_tipada_de_faltantes
+
+    evidencia = evidencia_tipada_de_faltantes(("etapa 8 (No Grass In Objects): no hay cache de grass",))
+    assert evidencia.estados["6"] is StageReadinessState.COMMITTED_FRESH
+    assert evidencia.estados["7"] is StageReadinessState.COMMITTED_FRESH
+    assert evidencia.estados["8"] is StageReadinessState.MISSING
