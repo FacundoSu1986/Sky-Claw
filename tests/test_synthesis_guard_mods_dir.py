@@ -124,7 +124,8 @@ def test_cambio_de_mods_dir_bajo_lock_es_stale(
 def test_mods_dir_que_deja_de_resolverse_es_stale(
     servicio: SynthesisPipelineService, resolver: object, tmp_path: pathlib.Path
 ) -> None:
-    mods = tmp_path / "MO2" / "mods"
+    """Un ``mods_dir`` PROPIO que deja de resolverse cae al default ``<MO2>/mods``: otra raíz ⇒ STALE."""
+    mods = tmp_path / "MO2" / "MisMods"
     mods.mkdir(parents=True, exist_ok=True)
     resolver.get_mo2_mods_path_para_destino.return_value = mods  # type: ignore[attr-defined]
     servicio._ensure_synthesis_runner()
@@ -258,3 +259,37 @@ def test_brokered_usa_una_sola_observacion_de_mods_dir(resolver: object, tmp_pat
     assert servicio._mods_dir_esperado == a
     assert runner._config.output_path.parent == a
     assert resolver.get_mo2_mods_path_para_destino.call_count == 1  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------------
+# Raíz EFECTIVA (CodeRabbit #1183): sin ``mods_dir`` el runner escribe bajo
+# ``<MO2>/mods``; los dos lados se comparan con ese mismo fallback.
+# ---------------------------------------------------------------------------
+
+
+def test_default_implicito_y_explicito_de_la_misma_carpeta_no_es_falso_stale(
+    servicio: SynthesisPipelineService, resolver: object, tmp_path: pathlib.Path
+) -> None:
+    """Al construir no había ``mods_dir`` (default ``<MO2>/mods``); bajo el lock se declara ESA carpeta."""
+    resolver.get_mo2_mods_path_para_destino.return_value = None  # type: ignore[attr-defined]
+    servicio._ensure_synthesis_runner()
+    esperado = servicio._mods_dir_esperado
+    assert esperado is None
+
+    mods = tmp_path / "MO2" / "mods"
+    mods.mkdir(parents=True, exist_ok=True)
+    resolver.get_mo2_mods_path_para_destino.return_value = mods  # type: ignore[attr-defined]
+    assert _llamar(servicio, tmp_path, esperado) == "COMMITTED_FRESH"
+
+
+def test_default_implicito_y_otra_carpeta_explicita_es_stale(
+    servicio: SynthesisPipelineService, resolver: object, tmp_path: pathlib.Path
+) -> None:
+    resolver.get_mo2_mods_path_para_destino.return_value = None  # type: ignore[attr-defined]
+    servicio._ensure_synthesis_runner()
+    esperado = servicio._mods_dir_esperado
+
+    otra = tmp_path / "MO2" / "MisMods"
+    otra.mkdir(parents=True, exist_ok=True)
+    resolver.get_mo2_mods_path_para_destino.return_value = otra  # type: ignore[attr-defined]
+    assert _llamar(servicio, tmp_path, esperado) == "STALE"

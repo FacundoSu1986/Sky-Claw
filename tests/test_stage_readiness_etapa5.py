@@ -471,3 +471,92 @@ def test_habilitar_un_plugin_de_terceros_con_nombre_dyndolod_es_stale(tmp_path: 
     (tmp_path / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Update.esm\n*DynDOLOD Seasons Patch.esp\n")
     (tmp_path / "loadorder.txt").write_bytes(b"Skyrim.esm\nUpdate.esm\nDynDOLOD Seasons Patch.esp\n")
     assert evaluar_frescura_de_informe(evidencia, perfil=tmp_path) is StageReadinessState.STALE
+
+
+# ---------------------------------------------------------------------------
+# Grupos propios de Synthesis (CodeRabbit #1183): el guard compartido 5→6/5→8
+# descubre los grupos del perfil de Synthesis configurado, igual que la etapa 9.
+# ---------------------------------------------------------------------------
+
+
+def _settings_de_synthesis(ruta: pathlib.Path, *grupos: str) -> pathlib.Path:
+    import json
+
+    ruta.write_text(
+        json.dumps(
+            {
+                "Version": 2,
+                "Profiles": [
+                    {
+                        "Nickname": "Default",
+                        "Groups": [
+                            {"Name": grupo, "On": True, "Patchers": [{"ID": f"p{i}", "On": True}]}
+                            for i, grupo in enumerate(grupos)
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return ruta
+
+
+async def _guard(perfil: pathlib.Path, evidencia: dict[str, Any]) -> StageReadinessState:
+    veredicto = await evaluar_guard_etapa5(
+        journal=_journal_vigente(evidencia),
+        agent_id="loot-sorting-service",
+        raiz=perfil,
+        perfil=perfil,
+    )
+    return veredicto.estado
+
+
+@pytest.mark.asyncio
+async def test_guard_compartido_ignora_las_salidas_de_un_grupo_propio_de_synthesis(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Un grupo ``Gameplay`` genera ``Gameplay.esp``/``Gameplay_2.esp`` DESPUÉS de LOOT: no es un cambio real."""
+    monkeypatch.delenv("SYNTHESIS_PROFILE_IDENTIFIER", raising=False)
+    monkeypatch.setenv(
+        "SYNTHESIS_PIPELINE_SETTINGS", str(_settings_de_synthesis(tmp_path / "PipelineSettings.json", "Gameplay"))
+    )
+    perfil = tmp_path / "profiles" / "Default"
+    _perfil(perfil)
+    evidencia = _evidencia(perfil)
+    (perfil / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Update.esm\n*Gameplay.esp\n*Gameplay_2.esp\n")
+    (perfil / "loadorder.txt").write_bytes(b"Skyrim.esm\nUpdate.esm\nGameplay.esp\nGameplay_2.esp\n")
+    assert await _guard(perfil, evidencia) is StageReadinessState.COMMITTED_FRESH
+
+
+@pytest.mark.asyncio
+async def test_con_grupo_propio_un_plugin_ajeno_nuevo_sigue_siendo_stale(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    monkeypatch.delenv("SYNTHESIS_PROFILE_IDENTIFIER", raising=False)
+    monkeypatch.setenv(
+        "SYNTHESIS_PIPELINE_SETTINGS", str(_settings_de_synthesis(tmp_path / "PipelineSettings.json", "Gameplay"))
+    )
+    perfil = tmp_path / "profiles" / "Default"
+    _perfil(perfil)
+    evidencia = _evidencia(perfil)
+    (perfil / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Update.esm\n*Gameplay.esp\n*Mod Ajeno.esp\n")
+    (perfil / "loadorder.txt").write_bytes(b"Skyrim.esm\nUpdate.esm\nGameplay.esp\nMod Ajeno.esp\n")
+    assert await _guard(perfil, evidencia) is StageReadinessState.STALE
+
+
+@pytest.mark.asyncio
+async def test_sin_settings_de_synthesis_un_grupo_desconocido_es_stale(
+    tmp_path: pathlib.Path, monkeypatch: Any
+) -> None:
+    """Sin configuración no se adivinan grupos (ni por ``cwd``): sólo la familia ``Synthesis`` es canónica."""
+    monkeypatch.delenv("SYNTHESIS_PROFILE_IDENTIFIER", raising=False)
+    monkeypatch.delenv("SYNTHESIS_PIPELINE_SETTINGS", raising=False)
+    _settings_de_synthesis(tmp_path / "PipelineSettings.json", "Gameplay")
+    monkeypatch.chdir(tmp_path)
+    perfil = tmp_path / "profiles" / "Default"
+    _perfil(perfil)
+    evidencia = _evidencia(perfil)
+    (perfil / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Update.esm\n*Gameplay.esp\n")
+    (perfil / "loadorder.txt").write_bytes(b"Skyrim.esm\nUpdate.esm\nGameplay.esp\n")
+    assert await _guard(perfil, evidencia) is StageReadinessState.STALE

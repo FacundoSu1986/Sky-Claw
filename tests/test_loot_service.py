@@ -1190,8 +1190,10 @@ async def test_la_huella_de_frescura_es_la_del_orden_que_loot_verifico(
     capturas: list[dict[str, object] | None] = []
     real = LootSortingService._capturar_evidencia_frescura
 
-    def _espia(self: LootSortingService, target_files: list[pathlib.Path]) -> dict[str, object] | None:
-        evidencia = real(self, target_files)
+    def _espia(
+        self: LootSortingService, target_files: list[pathlib.Path], **kwargs: object
+    ) -> dict[str, object] | None:
+        evidencia = real(self, target_files, **kwargs)  # type: ignore[arg-type]
         capturas.append(evidencia)
         return evidencia
 
@@ -1209,3 +1211,85 @@ async def test_la_huella_de_frescura_es_la_del_orden_que_loot_verifico(
     assert result["success"] is True
     assert len(capturas) == 1 and capturas[0] is not None
     assert evaluar_frescura_de_informe(capturas[0], perfil=perfil) is StageReadinessState.STALE
+
+
+@pytest.mark.asyncio
+async def test_si_mo2_cambia_el_modlist_durante_el_sort_no_se_guarda_evidencia_de_frescura(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+) -> None:
+    """CodeRabbit #1183 (Major): MO2 no participa del lock de LOOT. Si el usuario
+    activa o desactiva un mod mientras LOOT ordena, la captura posterior describiría
+    un ``modlist.txt`` que LOOT nunca vio y el guard lo daría por fresco. Se compara
+    contra el ``modlist.txt`` leído ANTES del sort: si cambió, no hay evidencia
+    (informe legado) y los guards 5→6/5→8 piden volver a correr LOOT."""
+    from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_frescura_de_informe
+
+    perfil = tmp_path / "mo2" / "profiles" / "P"
+    perfil.mkdir(parents=True)
+    (perfil / "plugins.txt").write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
+    (perfil / "loadorder.txt").write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
+    (perfil / "modlist.txt").write_text("+Base\n", encoding="utf-8")
+    resolver = LoadOrderFileResolver(explicit_dir=perfil)
+
+    async def sort_con_mo2_tocando(**_kwargs: object) -> LOOTResult:
+        # El usuario habilita un mod de texturas en MO2 mientras LOOT corre.
+        (perfil / "modlist.txt").write_text("+Texturas\n+Base\n", encoding="utf-8")
+        return LOOTResult(return_code=0, sorted_plugins=["Skyrim.esm"], execution_witness=TESTIGO_FRESCO)
+
+    runner = MagicMock()
+    runner.sort = AsyncMock(side_effect=sort_con_mo2_tocando)
+    svc = _make_service(lock_manager, snapshot_manager, runner, load_order_resolver=resolver)
+
+    capturas: list[dict[str, object] | None] = []
+    real = LootSortingService._capturar_evidencia_frescura
+
+    def _espia(
+        self: LootSortingService, target_files: list[pathlib.Path], **kwargs: object
+    ) -> dict[str, object] | None:
+        evidencia = real(self, target_files, **kwargs)  # type: ignore[arg-type]
+        capturas.append(evidencia)
+        return evidencia
+
+    with patch.object(LootSortingService, "_capturar_evidencia_frescura", _espia):
+        result = await svc.sort_load_order()
+
+    assert result["success"] is True
+    assert capturas == [None]
+    assert evaluar_frescura_de_informe(None, perfil=perfil) is StageReadinessState.MISSING
+
+
+@pytest.mark.asyncio
+async def test_sin_cambios_de_mo2_durante_el_sort_la_evidencia_sigue_fresca(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+) -> None:
+    """El camino normal no cambia: sin tocar MO2, la evidencia existe y es fresca."""
+    from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_frescura_de_informe
+
+    perfil = tmp_path / "mo2" / "profiles" / "P"
+    perfil.mkdir(parents=True)
+    (perfil / "plugins.txt").write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
+    (perfil / "loadorder.txt").write_text(_CONTENIDO_ORIGINAL, encoding="utf-8")
+    (perfil / "modlist.txt").write_text("+Base\n", encoding="utf-8")
+    resolver = LoadOrderFileResolver(explicit_dir=perfil)
+    svc = _make_service(lock_manager, snapshot_manager, _runner_exitoso_atribuible(), load_order_resolver=resolver)
+
+    capturas: list[dict[str, object] | None] = []
+    real = LootSortingService._capturar_evidencia_frescura
+
+    def _espia(
+        self: LootSortingService, target_files: list[pathlib.Path], **kwargs: object
+    ) -> dict[str, object] | None:
+        evidencia = real(self, target_files, **kwargs)  # type: ignore[arg-type]
+        capturas.append(evidencia)
+        return evidencia
+
+    with patch.object(LootSortingService, "_capturar_evidencia_frescura", _espia):
+        result = await svc.sort_load_order()
+
+    assert result["success"] is True
+    assert len(capturas) == 1 and capturas[0] is not None
+    assert evaluar_frescura_de_informe(capturas[0], perfil=perfil) is StageReadinessState.COMMITTED_FRESH

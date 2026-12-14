@@ -49,7 +49,11 @@ from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.security.links import link_kind_or_raise_with_retry
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
-from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME, synthesis_output_target
+from sky_claw.local.tools.output_targets import (
+    SYNTHESIS_MANAGED_MOD_NAME,
+    raiz_de_mods_de_synthesis,
+    synthesis_output_target,
+)
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline
 from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
 from sky_claw.local.tools.synthesis_runner import (
@@ -974,8 +978,13 @@ class SynthesisPipelineService:
             elif resolver is None:
                 return StageReadinessState.STALE.value
             else:
-                bajo_lock = _normalizar_mods_dir(resolver())
-                esperado = _normalizar_mods_dir(mods_dir_esperado)
+                # Raíz EFECTIVA en los dos lados: sin ``mods_dir`` el runner escribe
+                # bajo ``<MO2>/mods``; ``raiz_de_mods_de_synthesis`` es la misma fuente que usó
+                # ``synthesis_output_target`` al construir el destino. Sin el fallback,
+                # declarar esa MISMA carpeta bajo el lock comparaba ``None`` contra
+                # una ruta y daba un falso STALE (CodeRabbit #1183).
+                bajo_lock = _normalizar_mods_dir(raiz_de_mods_de_synthesis(mo2=mo2, mods_dir=resolver()))
+                esperado = _normalizar_mods_dir(raiz_de_mods_de_synthesis(mo2=mo2, mods_dir=mods_dir_esperado))
             if esperado != bajo_lock:
                 logger.warning(
                     "Stage 6 readiness: STALE — mods_dir de destino cambió bajo el lock (%s → %s)",

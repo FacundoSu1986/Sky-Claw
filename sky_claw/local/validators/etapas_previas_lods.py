@@ -194,22 +194,19 @@ def _plugins_habilitados(plugins_txt: pathlib.Path) -> set[str] | None:
     return {p.lower() for p in ordenados}
 
 
-def descubrir_plugins_de_synthesis(
+def descubrir_grupos_de_synthesis(
     *,
     settings_path: pathlib.Path | None = None,
     profile_identifier: str | None = None,
-    carpetas_de_salida: Sequence[pathlib.Path] = (),
     usar_cwd: bool = True,
-) -> tuple[str, ...]:
-    """Descubre los plugins ESP esperados de Synthesis según PipelineSettings.json y splits en disco.
+) -> tuple[str, ...] | None:
+    """Grupos habilitados del perfil de Synthesis configurado (fuente única de la resolución).
 
-    SOP §2.7: cada grupo habilitado en el perfil activo genera ``<Grupo>.esp``.
-    Si además se generaron splits ``_2.._N`` (Mutagen MultiModFileSplitter) en
-    alguna de las carpetas de salida (p. ej. overwrite/ o mods/Synthesis Output),
-    también deben estar habilitados.
-    Si no hay settings en el sistema, retorna (PLUGIN_DE_SYNTHESIS,).
-    Si hay settings pero son inválidos o no se puede verificar el perfil, retorna ()
-    para que el guard falle cerrado y no valide con un ESP ajeno.
+    ``None``: no hay ``PipelineSettings.json`` (entorno legado sin V2). ``()``: hay settings
+    pero son inválidos o el perfil no se puede verificar (el llamador falla cerrado). Si no,
+    los nombres de grupo en orden de definición. Misma precedencia que
+    ``SynthesisPipelineService._ensure_synthesis_runner``: ``SYNTHESIS_PIPELINE_SETTINGS`` y
+    ``SYNTHESIS_PROFILE_IDENTIFIER`` mandan sobre el perfil de MO2.
     """
     ruta_settings = settings_path
     if ruta_settings is None:
@@ -217,17 +214,15 @@ def descubrir_plugins_de_synthesis(
         if env_settings:
             ruta_settings = pathlib.Path(env_settings)
         elif usar_cwd:
-            # Camino LEGADO por compatibilidad. La etapa 9 tipada llama con
-            # ``usar_cwd=False``: el descubrimiento no puede depender del
-            # directorio de trabajo del proceso (P0-C).
+            # Camino LEGADO por compatibilidad. La etapa 9 tipada y los guards de
+            # frescura llaman con ``usar_cwd=False``: el descubrimiento no puede
+            # depender del directorio de trabajo del proceso (P0-C).
             default_path = pathlib.Path.cwd() / "PipelineSettings.json"
             if default_path.is_file():
                 ruta_settings = default_path
 
-    # Si NO existe archivo de settings (entorno legacy/standalone sin V2),
-    # se conserva el default histórico estricto de un único Synthesis.esp.
     if ruta_settings is None or not ruta_settings.is_file():
-        return (PLUGIN_DE_SYNTHESIS,)
+        return None
 
     # Precedencia idéntica a SynthesisPipelineService._ensure_synthesis_runner:
     # SYNTHESIS_PROFILE_IDENTIFIER tiene prioridad sobre el perfil MO2.
@@ -259,10 +254,36 @@ def descubrir_plugins_de_synthesis(
             settings_path=ruta_settings,
             profile_identifier=resolved_profile_id,
         )
-        group_names = list(settings_profile.group_names)
     except PatcherPipelineError:
         return ()
+    return tuple(settings_profile.group_names)
 
+
+def descubrir_plugins_de_synthesis(
+    *,
+    settings_path: pathlib.Path | None = None,
+    profile_identifier: str | None = None,
+    carpetas_de_salida: Sequence[pathlib.Path] = (),
+    usar_cwd: bool = True,
+) -> tuple[str, ...]:
+    """Descubre los plugins ESP esperados de Synthesis según PipelineSettings.json y splits en disco.
+
+    SOP §2.7: cada grupo habilitado en el perfil activo genera ``<Grupo>.esp``.
+    Si además se generaron splits ``_2.._N`` (Mutagen MultiModFileSplitter) en
+    alguna de las carpetas de salida (p. ej. overwrite/ o mods/Synthesis Output),
+    también deben estar habilitados.
+    Si no hay settings en el sistema, retorna (PLUGIN_DE_SYNTHESIS,).
+    Si hay settings pero son inválidos o no se puede verificar el perfil, retorna ()
+    para que el guard falle cerrado y no valide con un ESP ajeno.
+    """
+    grupos = descubrir_grupos_de_synthesis(
+        settings_path=settings_path, profile_identifier=profile_identifier, usar_cwd=usar_cwd
+    )
+    # Si NO existe archivo de settings (entorno legacy/standalone sin V2),
+    # se conserva el default histórico estricto de un único Synthesis.esp.
+    if grupos is None:
+        return (PLUGIN_DE_SYNTHESIS,)
+    group_names = list(grupos)
     if not group_names:
         return ()
 

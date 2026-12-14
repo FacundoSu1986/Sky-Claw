@@ -400,6 +400,22 @@ class VeredictoEtapa5:
     tx_id: int | None = None
 
 
+def _grupos_de_synthesis_configurados(perfil: pathlib.Path) -> tuple[str, ...]:
+    """Grupos del perfil de Synthesis para el perfil MO2 ``perfil`` (sin ``cwd``).
+
+    Misma resolución que la etapa 9 (``descubrir_grupos_de_synthesis``). Sin settings o con
+    settings inválidos no se agrega nada: sólo la familia ``Synthesis`` canónica queda
+    excluida y cualquier otro plugin nuevo sigue siendo un cambio real (fail-closed).
+    """
+    from sky_claw.local.validators.etapas_previas_lods import descubrir_grupos_de_synthesis
+
+    try:
+        return descubrir_grupos_de_synthesis(profile_identifier=perfil.name, usar_cwd=False) or ()
+    except Exception as exc:  # noqa: BLE001 — sin grupos verificables no se excluye nada
+        logger.warning("Etapa 5: no se pudieron leer los grupos de Synthesis: %s", exc)
+        return ()
+
+
 async def evaluar_guard_etapa5(
     *,
     journal: object,
@@ -442,11 +458,17 @@ async def evaluar_guard_etapa5(
     # de la TX sale del ``ritual_id`` canónico ``loot-sort-<tx>`` que la primitiva
     # de misma TX ya validó contra el manifiesto. Sin esa forma, ``None`` honesto.
     tx_id = _tx_id_del_ritual(metadata.get("ritual_id") if isinstance(metadata, Mapping) else None)
+    # Los grupos del perfil de Synthesis configurado se descubren ACÁ, en la capa
+    # compartida, y no en cada llamador: la exclusión de sus salidas sólo es
+    # pareja si TODOS los guards (5→6 y 5→8) la aplican (CodeRabbit #1183). Sin
+    # esto, un grupo propio (``Gameplay.esp``/``Gameplay_2.esp``) aparecido tras
+    # LOOT dejaba el guard en STALE sin salida para el usuario.
+    grupos = (*grupos_synthesis, *(await asyncio.to_thread(_grupos_de_synthesis_configurados, perfil)))
     estado = await asyncio.to_thread(
         evaluar_frescura_de_informe,
         metadata.get("evidencia_frescura") if isinstance(metadata, Mapping) else None,
         perfil=perfil,
-        grupos_synthesis=grupos_synthesis,
+        grupos_synthesis=grupos,
         outputs_plugins_extra=outputs_plugins_extra,
         outputs_mods_extra=outputs_mods_extra,
     )
