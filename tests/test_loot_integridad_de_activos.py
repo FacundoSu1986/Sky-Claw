@@ -434,12 +434,14 @@ async def test_agente_recibe_el_fail_por_activos_cambiados(
 
     agente = json.loads(
         await run_loot_sort(
-            MagicMock(),
-            _runner(desactivar),
-            None,
+            # El servicio único que la tool recibe de AppContext.
+            LootSortingService(
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                loot_runner=_runner(desactivar),
+                profile="Default",
+            ),
             profile="Default",
-            lock_manager=lock_manager,
-            snapshot_manager=snapshot_manager,
         )
     )
 
@@ -494,12 +496,14 @@ async def test_agente_reenvia_message_y_evidencia_del_servicio(
 
     agente = json.loads(
         await run_loot_sort(
-            MagicMock(),
-            _runner(efecto),
-            None,
+            # El servicio único que la tool recibe de AppContext.
+            LootSortingService(
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                loot_runner=_runner(efecto),
+                profile="Default",
+            ),
             profile="Default",
-            lock_manager=lock_manager,
-            snapshot_manager=snapshot_manager,
         )
     )
 

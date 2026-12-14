@@ -273,7 +273,6 @@ async def test_lo_que_el_catalogo_declara_entra_por_el_schema(
         registry=MagicMock(),
         mo2=MagicMock(),
         sync_engine=MagicMock(),
-        loot_exe=None,
         hitl=_hitl(Decision.APPROVED),
         config_path=config_path,
     )
@@ -288,7 +287,7 @@ async def test_lo_que_el_catalogo_declara_entra_por_el_schema(
 def test_el_registry_expone_la_tool_de_ganador_con_su_schema() -> None:
     from sky_claw.app.agent.tools import AsyncToolRegistry
 
-    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None)
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock())
     herramienta = reg.tools["save_bodyslide_winner"]
     assert set(herramienta.input_schema["properties"]) == {"group", "key", "outfit"}
     assert "operator" in herramienta.description
@@ -300,9 +299,7 @@ async def test_el_registry_guarda_con_su_hitl_y_su_ruta(tmp_path: pathlib.Path) 
     ruta = tmp_path / "config.toml"
     ruta.write_text('mo2_root = "D:/Modding/MO2"\n', encoding="utf-8")
     hitl = _hitl(Decision.APPROVED)
-    reg = AsyncToolRegistry(
-        registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), loot_exe=None, hitl=hitl, config_path=ruta
-    )
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), hitl=hitl, config_path=ruta)
     with _catalogo(_conflicto()):
         respuesta = json.loads(
             await reg.execute("save_bodyslide_winner", {"group": "CBBE", "key": _CLAVE, "outfit": "CBBE Body"})

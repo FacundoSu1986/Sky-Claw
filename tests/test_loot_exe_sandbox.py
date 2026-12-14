@@ -1,135 +1,106 @@
-"""Tests for LOOT exe sandboxing in the lazy agent-tool path (PR #171 follow-up).
+"""Sandbox del ejecutable de LOOT (PR #171 follow-up), desde el servicio único.
 
-Same Codex P1 vector closed for pandora/bodyslide in #171: ``loot_exe`` is
-config-controlled (local_cfg / CLI args), so the lazily built LOOTRunner must
-receive the PathValidator — ``LOOTRunner.sort()`` validates the executable
-before any subprocess launch, exactly like the dry-run preview path already
-does. Also covers the call-time ``_resolve_loot_exe`` resolution that replaces
-the dead ``loot_exe_ref`` plumbing.
+Vector original (Codex P1, mismo que Pandora/BodySlide en #171): ``loot_exe`` sale
+de la config editable por el usuario, así que un ``LOOTRunner`` standalone tiene
+que recibir el ``PathValidator`` para validar el binario antes de lanzar el
+subprocess.
+
+Antes, el handler del agente armaba ese runner por su cuenta cuando no le
+inyectaban uno, y resolvía el exe en cada llamada (``_resolve_loot_exe``). En
+producción ese camino no corría nunca —``AppContext`` siempre le pasaba el runner
+VFS—, pero era un asa para lanzar LOOT fuera de la USVFS. Con el servicio único
+(``tests/test_loot_servicio_unico.py``) el agente ya no arma runners. Quedan dos
+propiedades, y se anclan acá:
+
+1. La instancia productiva no puede lanzar LOOT standalone: ``require_vfs=True``
+   y el runner VFS del arranque.
+2. El único runner standalone que queda (el del servicio, para el supervisor
+   standalone/tests) recibe el validador del sandbox.
+
+La instalación de LOOT a mitad de sesión la recoge el rearmado del runner VFS
+(P10d), que relee la config en cada sort; su ancla vive en
+``tests/test_loot_y_mo2_detectados.py``.
 """
 
 from __future__ import annotations
 
-import json
+import ast
 import pathlib
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
-from sky_claw.local.loot.cli import LOOTResult
-from tests._loot_witness import TESTIGO_FRESCO
+from sky_claw.local.loot.cli import LOOTNotFoundError
+from sky_claw.local.tools.loot_service import LootSortingService
+
+RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
 
-def _make_registry(
-    *,
-    tmp_path: pathlib.Path,
-    loot_exe: pathlib.Path | None = None,
-    loot_runner: object | None = None,
-    local_cfg: object | None = None,
-    path_validator: object | None = None,
-) -> AsyncToolRegistry:
-    perfil = tmp_path / "profiles" / "Default"
-    perfil.mkdir(parents=True)
-    for archivo in ("plugins.txt", "loadorder.txt"):
-        (perfil / archivo).write_text("Skyrim.esm\n", encoding="utf-8")
-    mo2 = MagicMock()
-    mo2.root = tmp_path
-    return AsyncToolRegistry(
-        registry=MagicMock(),
-        mo2=mo2,
-        sync_engine=MagicMock(),
-        loot_exe=loot_exe,
-        loot_runner=loot_runner,
-        local_cfg=local_cfg,
-        path_validator=path_validator,
+def _construccion_productiva() -> ast.Call:
+    arbol = ast.parse((RAIZ / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
+    (llamada,) = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "LootSortingService"
+    ]
+    return llamada
+
+
+def _kwarg(llamada: ast.Call, nombre: str) -> ast.expr:
+    (valor,) = [kw.value for kw in llamada.keywords if kw.arg == nombre]
+    return valor
+
+
+def test_la_instancia_productiva_no_puede_lanzar_loot_standalone() -> None:
+    llamada = _construccion_productiva()
+
+    require_vfs = _kwarg(llamada, "require_vfs")
+    assert isinstance(require_vfs, ast.Constant) and require_vfs.value is True
+    runner = _kwarg(llamada, "loot_runner")
+    assert isinstance(runner, ast.Name) and runner.id == "vfs_loot_runner"
+    # El validador del sandbox de la sesión, no el de rollback (backup-only).
+    validador = _kwarg(llamada, "path_validator")
+    assert isinstance(validador, ast.Name) and validador.id == "validator"
+
+
+def test_con_require_vfs_el_servicio_rechaza_el_subprocess_standalone(tmp_path: pathlib.Path) -> None:
+    """Sin runner VFS ni broker, el servicio productivo falla cerrado en vez de
+    armar un ``LOOTRunner`` standalone con el exe de la config."""
+    resolver = MagicMock()
+    resolver.get_skyrim_path.return_value = tmp_path / "Skyrim"
+    resolver.get_loot_exe.return_value = tmp_path / "loot.exe"
+    servicio = LootSortingService(
         snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+        path_resolver=resolver,
+        path_validator=MagicMock(),
+        require_vfs=True,
     )
 
-
-def _sort_result() -> LOOTResult:
-    return LOOTResult(return_code=0, sorted_plugins=["Skyrim.esm"], execution_witness=TESTIGO_FRESCO)
-
-
-# ---------------------------------------------------------------------------
-# path_validator threaded into the lazily built LOOTRunner
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_lazy_runner_receives_path_validator(tmp_path: pathlib.Path) -> None:
-    """The lazy init must build LOOTRunner with the registry's validator."""
-    exe = tmp_path / "loot.exe"
-    exe.touch()
-    validator = MagicMock()
-    reg = _make_registry(tmp_path=tmp_path, loot_exe=exe, path_validator=validator)
-
-    with patch("sky_claw.local.loot.cli.LOOTRunner") as runner_cls:
-        runner_cls.return_value.sort = AsyncMock(return_value=_sort_result())
-        await reg.execute("run_loot_sort", {"profile": "Default"})
-
-    runner_cls.assert_called_once()
-    assert runner_cls.call_args.kwargs["path_validator"] is validator
-
-
-@pytest.mark.asyncio
-async def test_sandbox_rejection_surfaces_as_error_json(tmp_path: pathlib.Path) -> None:
-    """A validator rejection inside LOOTRunner.sort() keeps the JSON contract."""
-    exe = tmp_path / "loot.exe"
-    exe.touch()
-    validator = MagicMock()
-    validator.validate = MagicMock(side_effect=ValueError("outside sandbox"))
-    reg = _make_registry(tmp_path=tmp_path, loot_exe=exe, path_validator=validator)
-
-    # Real LOOTRunner: sort() calls validator.validate(loot_exe) before any
-    # subprocess launch and the rejection propagates as the error payload.
-    result = json.loads(await reg.execute("run_loot_sort", {"profile": "Default"}))
-
-    assert "outside sandbox" in result["error"]
-    validator.validate.assert_called_once_with(exe)
-
-
-@pytest.mark.asyncio
-async def test_injected_runner_bypasses_lazy_init(tmp_path: pathlib.Path) -> None:
-    """A constructor-injected runner (code-controlled DI) is used as-is."""
-    injected = MagicMock()
-    injected.sort = AsyncMock(return_value=_sort_result())
-    reg = _make_registry(tmp_path=tmp_path, loot_runner=injected, path_validator=MagicMock())
-
-    with patch("sky_claw.local.loot.cli.LOOTRunner") as runner_cls:
-        result = json.loads(await reg.execute("run_loot_sort", {"profile": "Default"}))
+    with (
+        patch("sky_claw.local.tools.loot_service.LOOTRunner") as runner_cls,
+        pytest.raises(LOOTNotFoundError, match="F8"),
+    ):
+        servicio._ensure_loot_runner("Default")
 
     runner_cls.assert_not_called()
-    injected.sort.assert_awaited_once()
-    assert result["success"] is True
 
 
-# ---------------------------------------------------------------------------
-# Call-time exe resolution (replaces the dead loot_exe_ref plumbing)
-# ---------------------------------------------------------------------------
+def test_el_runner_standalone_del_servicio_recibe_el_validador(tmp_path: pathlib.Path) -> None:
+    """Fuera de producción (supervisor standalone/tests), el runner que arma el
+    servicio valida el exe contra el sandbox antes de lanzar nada."""
+    resolver = MagicMock()
+    resolver.get_skyrim_path.return_value = tmp_path / "Skyrim"
+    resolver.get_loot_exe.return_value = tmp_path / "loot.exe"
+    validador = MagicMock()
+    servicio = LootSortingService(
+        snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+        path_resolver=resolver,
+        path_validator=validador,
+    )
 
+    with patch("sky_claw.local.tools.loot_service.LOOTRunner") as runner_cls:
+        servicio._ensure_loot_runner("Default")
 
-def test_resolve_loot_exe_prefers_local_cfg(tmp_path: pathlib.Path) -> None:
-    """Same-session installs persist into local_cfg; call-time read picks them up."""
-    constructor_exe = tmp_path / "old-loot.exe"
-    installed_exe = tmp_path / "installed" / "loot.exe"
-    installed_exe.parent.mkdir()
-    installed_exe.touch()
-    cfg = SimpleNamespace(loot_exe=None)
-    reg = _make_registry(tmp_path=tmp_path, loot_exe=constructor_exe, local_cfg=cfg)
-
-    assert reg._resolve_loot_exe() == constructor_exe  # nothing installed yet
-
-    cfg.loot_exe = str(installed_exe)  # what setup_tools persists post-install
-    assert reg._resolve_loot_exe() == installed_exe
-
-
-def test_resolve_loot_exe_ignores_missing_cfg_path(tmp_path: pathlib.Path) -> None:
-    """A configured-but-missing path falls back to the constructor value."""
-    constructor_exe = tmp_path / "loot.exe"
-    cfg = SimpleNamespace(loot_exe=str(tmp_path / "gone.exe"))
-    reg = _make_registry(tmp_path=tmp_path, loot_exe=constructor_exe, local_cfg=cfg)
-
-    assert reg._resolve_loot_exe() == constructor_exe
+    runner_cls.assert_called_once()
+    assert runner_cls.call_args.kwargs["path_validator"] is validador

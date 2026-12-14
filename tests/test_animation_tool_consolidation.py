@@ -60,7 +60,6 @@ def _make_registry(
         registry=MagicMock(),
         mo2=mo2,
         sync_engine=MagicMock(),
-        loot_exe=None,
         local_cfg=local_cfg,
         pandora_runner=pandora_runner,
         bodyslide_runner=bodyslide_runner,

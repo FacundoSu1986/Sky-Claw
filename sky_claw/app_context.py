@@ -11,7 +11,7 @@ import queue
 import tempfile
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import aiohttp
 
@@ -161,6 +161,9 @@ _LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
 #: uno pudiera borrar el material de otro — y una TX cuyo rollback depende de un
 #: snapshot se quedaría sin él. Se CONSERVA la ubicación original.
 _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
+
+if TYPE_CHECKING:
+    from sky_claw.local.tools.loot_service import LootSortingService
 
 logger = logging.getLogger("sky_claw")
 
@@ -650,6 +653,10 @@ class AppContext:
         self.vfs_broker: VfsExecutionBroker | None = None
         self.vfs_instance_id: str | None = None
         self.vfs_loot_runner: BrokeredLootRunner | VfsRequiredLootRunner | None = None
+        #: Servicio ÚNICO de LOOT de esta sesión: lo usan el agente LLM (registry) y el
+        #: Ritual de la GUI (el bootloader lo inyecta al supervisor). Retiene el runner
+        #: VFS, así que vive y muere con el broker, igual que ``vfs_loot_runner``.
+        self.loot_service: LootSortingService | None = None
         #: E3-R3: strategy de spawn de TexGen/DynDOLOD de esta sesión. `None` =
         #: standalone (configurado explícitamente); un `VfsRequiredDynDOLODSpawnStrategy`
         #: = se pidió brokered y no se pudo cumplir (falla cerrado, no degrada).
@@ -1072,6 +1079,7 @@ class AppContext:
         self.vfs_broker = None
         self.vfs_instance_id = None
         self.vfs_loot_runner = None
+        self.loot_service = None
         self.dyndolod_spawn_strategy = None
         self.synthesis_cableado = None
         self.bodyslide_cableado = None
@@ -2740,12 +2748,42 @@ class AppContext:
             self.synthesis_jobs = synthesis_jobs
             self._push_startup_cleanup(synthesis_jobs.cerrar)
 
+            # Servicio ÚNICO de LOOT (ancla: tests/test_loot_servicio_unico.py). La
+            # propiedad: lock, journal, snapshots, preflight, masterlist y guardia
+            # VFS protegen igual a la GUI y al agente sólo si los DOS usan la MISMA
+            # instancia. Antes la GUI armaba la suya en el composition root y el
+            # agente otra en cada llamada (sin `require_vfs` ni `path_resolver`), y
+            # cada argumento nuevo había que cablearlo dos veces (#190, #240, #243,
+            # A3 #1176, PR-B). Los cimientos son los que ya compartían: mismo
+            # locks.db/journal.db (base durable), mismos snapshots, mismo runner VFS,
+            # mismo gateway; el resolver es el de la sesión (mismo perfil e
+            # instalación que el del supervisor).
+            from sky_claw.local.loot.masterlist_provision import GatewayMasterlistFetcher
+            from sky_claw.local.tools.loot_service import LootSortingService
+
+            loot_service = LootSortingService(
+                lock_manager=lock_manager,
+                snapshot_manager=snapshot_manager,
+                path_resolver=path_service,
+                path_validator=validator,
+                loot_runner=vfs_loot_runner,
+                # Productivo: nunca degrada a un subprocess LOOT standalone.
+                require_vfs=True,
+                journal=journal,
+                # A3 (#1176): el perfil de la sesión también para el resolver de
+                # load order, aunque el `path_resolver` no pueda resolver la raíz.
+                profile=active_profile,
+                masterlist_fetcher=(
+                    GatewayMasterlistFetcher(self.network.gateway) if self.network.gateway is not None else None
+                ),
+            )
+            self.loot_service = loot_service
+
             tool_registry = AsyncToolRegistry(
                 registry=self.database.registry,
                 mo2=mo2,
                 sync_engine=sync_engine,
-                loot_exe=loot_exe,
-                loot_runner=vfs_loot_runner,
+                loot_service=loot_service,
                 hitl=hitl,
                 downloader=self.network.downloader,
                 fomod_installer=fomod_installer,
@@ -2758,10 +2796,10 @@ class AppContext:
                 path_validator=validator,
                 local_cfg=local_cfg,
                 config_path=config_path,
-                # Audit #190: shared lock so run_loot_sort serializes with the orchestrator.
+                # Audit #190: lock compartido con el orquestador (instalación, Pandora, BodySlide).
                 lock_manager=lock_manager,
                 snapshot_manager=snapshot_manager,
-                # T-26 (follow-up de #243): caja negra de vuelo en el path del agente.
+                # T-26 (follow-up de #243): caja negra de vuelo de las tools mutantes del agente.
                 journal=journal,
                 # TASK-013 P1: thread the NetworkGateway so all egress tools enforce
                 # Zero-Trust allow-list policy (fixes Copilot review comment on PR #78).
@@ -2998,6 +3036,7 @@ class AppContext:
                 self.vfs_broker = None
                 self.vfs_instance_id = None
                 self.vfs_loot_runner = None
+                self.loot_service = None
                 self.dyndolod_spawn_strategy = None
                 self.synthesis_cableado = None
 

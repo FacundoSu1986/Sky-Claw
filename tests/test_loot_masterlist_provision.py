@@ -433,19 +433,28 @@ def _kwargs(nodo: ast.Call) -> set[str]:
 
 
 def test_todo_constructor_productivo_del_servicio_cablea_el_fetcher() -> None:
+    # Servicio único: AppContext construye la instancia que comparten la GUI y el
+    # agente; la composition conserva sólo el respaldo standalone/tests (ancla del
+    # censo completo: tests/test_loot_servicio_unico.py).
     sitios = _llamadas("LootSortingService")
     assert sorted(ruta for ruta, _ in sitios) == [
-        "sky_claw/app/agent/tools/system_tools.py",
         "sky_claw/app/orchestrator/orchestration_composition.py",
+        "sky_claw/app_context.py",
     ]
     for ruta, nodo in sitios:
         assert "masterlist_fetcher" in _kwargs(nodo), ruta
 
 
-def test_la_superficie_del_agente_pasa_el_fetcher_a_run_loot_sort() -> None:
+def test_la_superficie_del_agente_usa_el_servicio_que_trae_el_fetcher() -> None:
+    """El agente ya no arma su servicio: delega en la instancia única, que trae el
+    fetcher desde su constructor (ver el test de arriba). Si volviera a pasarle
+    piezas a ``run_loot_sort``, este ancla lo ve."""
     sitios = [(r, n) for r, n in _llamadas("run_loot_sort") if r == "sky_claw/app/agent/tools/__init__.py"]
     assert len(sitios) == 1
-    assert "masterlist_fetcher" in _kwargs(sitios[0][1])
+    llamada = sitios[0][1]
+    assert _kwargs(llamada) == {"profile"}
+    (servicio,) = llamada.args
+    assert isinstance(servicio, ast.Attribute) and servicio.attr == "_loot_service"
 
 
 def test_la_superficie_gui_pasa_el_gateway_a_la_composicion() -> None:

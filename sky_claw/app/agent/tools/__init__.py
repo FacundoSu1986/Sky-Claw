@@ -114,9 +114,13 @@ class AsyncToolRegistry:
         registry: Any,
         mo2: Any,
         sync_engine: Any,
-        loot_exe: pathlib.Path | None = None,
         xedit_runner: Any | None = None,
-        loot_runner: Any | None = None,
+        # Servicio ÚNICO de LOOT: la MISMA instancia que usa el Ritual de la GUI,
+        # construida una sola vez por AppContext. El registry no recibe piezas
+        # (runner, exe) para armar otro: dejarlas sería un asa para volver a tener
+        # dos instancias cableadas distinto. None = run_loot_sort falla cerrado.
+        # Ancla: tests/test_loot_servicio_unico.py.
+        loot_service: Any | None = None,
         hitl: Any | None = None,
         downloader: Any | None = None,
         fomod_installer: Any | None = None,
@@ -131,14 +135,14 @@ class AsyncToolRegistry:
         # PR #171 review (Codex P1 / Copilot): sandbox guard for tool exe paths
         # read from user-editable local_cfg by the lazy runner resolvers.
         path_validator: Any | None = None,
-        # Audit #190: shared distributed lock so the live run_loot_sort path
-        # serializes on the same "load-order" lock as the GUI orchestrator.
-        # Both must point at the same locks.db file (.skyclaw_backups/locks.db).
+        # Audit #190: lock distribuido compartido con el orquestador de la GUI
+        # (mismo locks.db) para las tools del agente que mutan (instalación,
+        # Pandora, BodySlide). LOOT lo trae dentro de ``loot_service``.
         lock_manager: Any | None = None,
         snapshot_manager: Any | None = None,
-        # T-26 (ADR 0002, follow-up de #243): journal para que run_loot_sort de
-        # este path del agente también emita+persista el ActionManifest ("caja
-        # negra de vuelo"). None = comportamiento previo (emisión gateada off).
+        # T-26 (ADR 0002, follow-up de #243): journal para que las tools mutantes
+        # de este path del agente emitan+persistan el ActionManifest ("caja negra
+        # de vuelo"). LOOT lo trae dentro de ``loot_service``.
         journal: Any | None = None,
         # TASK-013 P1: Zero-Trust egress — gateway is threaded to every tool
         # that performs outbound HTTP so NetworkGateway.authorize() is always enforced.
@@ -185,9 +189,8 @@ class AsyncToolRegistry:
         self._admisiones_nativas = admisiones_nativas
         self._mo2 = mo2
         self._sync_engine = sync_engine
-        self._loot_exe = loot_exe or pathlib.Path("loot.exe")
         self._xedit_runner = xedit_runner
-        self._loot_runner = loot_runner
+        self._loot_service = loot_service
         self._hitl = hitl
         self._downloader = downloader
         self._fomod_installer = fomod_installer
@@ -226,15 +229,6 @@ class AsyncToolRegistry:
         from sky_claw.local.tools.xedit_bridge_service import XEditBridgeService
 
         return XEditBridgeService(path_resolver=self._path_resolver)
-
-    def _masterlist_fetcher(self) -> Any:
-        """Fetcher del masterlist de LOOT sobre el gateway resuelto, o ``None`` sin egress (PR-B)."""
-        gateway = self._resolve_gateway()
-        if gateway is None:
-            return None
-        from sky_claw.local.loot.masterlist_provision import GatewayMasterlistFetcher
-
-        return GatewayMasterlistFetcher(gateway)
 
     def _resolve_gateway(self) -> Any:
         """Resolve the active NetworkGateway using a best-effort fallback chain.
@@ -489,24 +483,6 @@ class AsyncToolRegistry:
         """
         return destino_de_bodyslide(self._mo2, self._mo2_profile)
 
-    def _resolve_loot_exe(self) -> pathlib.Path | None:
-        """Call-time LOOT exe: prefer ``local_cfg.loot_exe``, else the constructor path.
-
-        PR #171 follow-up: same call-time rationale as the pandora/bodyslide
-        resolvers — a same-session ``setup_tools`` install persists the path
-        into ``local_cfg``, so reading it here means the next ``run_loot_sort``
-        picks it up. This also replaces the dead ``loot_exe_ref`` plumbing
-        (the descriptor passed a fresh ``[self._loot_exe]`` list per call, so
-        the post-install mutation never propagated). Sandbox validation happens
-        inside ``LOOTRunner.sort()`` via the threaded ``path_validator``.
-        """
-        exe_str = getattr(self._local_cfg, "loot_exe", None) if self._local_cfg else None
-        if exe_str:
-            exe = pathlib.Path(exe_str)
-            if exe.exists():
-                return exe
-        return self._loot_exe
-
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         """Execute a registered tool with centralized Pydantic validation.
 
@@ -632,21 +608,9 @@ class AsyncToolRegistry:
             name="run_loot_sort",
             description="Invoke LOOT to sort load order.",
             params_model=None,
-            fn=lambda: run_loot_sort(
-                self._mo2,
-                self._loot_runner,
-                self._resolve_loot_exe(),
-                profile=self._mo2_profile,
-                lock_manager=self._lock_manager,
-                snapshot_manager=self._snapshot_manager,
-                # PR #171 follow-up: sandbox the config-controlled exe path.
-                path_validator=self._path_validator,
-                # T-26 (follow-up de #243): emitir la caja negra de vuelo también
-                # en el path del agente cuando app_context cablea el journal.
-                journal=self._journal,
-                # PR-B: mismo gateway Zero-Trust que el resto de los tools del agente.
-                masterlist_fetcher=self._masterlist_fetcher(),
-            ),
+            # Servicio único (AppContext): lock, journal, snapshots, preflight,
+            # masterlist y guardia VFS son los de la GUI por construcción.
+            fn=lambda: run_loot_sort(self._loot_service, profile=self._mo2_profile),
         )
         self._tools["run_xedit_script"] = ToolDescriptor(
             name="run_xedit_script",

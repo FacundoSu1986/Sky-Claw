@@ -602,7 +602,7 @@ class TestMasterlistDownloader:
 class TestLootSortTool:
     @pytest.mark.asyncio
     async def test_loot_sort_no_runner_configured(self, tmp_path: pathlib.Path) -> None:
-        """When no LOOTRunner is provided, tool returns error JSON."""
+        """Sin el servicio único de LOOT inyectado, la tool falla cerrado en JSON."""
         from sky_claw.app.agent.tools import AsyncToolRegistry
         from sky_claw.app.db.async_registry import AsyncModRegistry
         from sky_claw.app.orchestrator.sync_engine import SyncEngine
@@ -623,20 +623,18 @@ class TestLootSortTool:
                 registry=registry,
                 mo2=mo2,
                 sync_engine=sync,
-                loot_runner=None,
             )
-            tool_reg._loot_exe = None
             import json
 
             result = json.loads(await tool_reg.execute("run_loot_sort", {"profile": "Default"}))
-            assert "error" in result
-            assert "not configured" in result["error"] or "not found" in result["error"]
+            assert result["success"] is False
+            assert "no está configurado" in result["message"]
         finally:
             await registry.close()
 
     @pytest.mark.asyncio
     async def test_loot_sort_with_runner(self, tmp_path: pathlib.Path) -> None:
-        """When LOOTRunner is provided, tool delegates to it."""
+        """Con el servicio inyectado, la tool delega en su runner."""
         from sky_claw.app.agent.tools import AsyncToolRegistry
         from sky_claw.app.db.async_registry import AsyncModRegistry
         from sky_claw.app.orchestrator.sync_engine import SyncEngine
@@ -667,12 +665,18 @@ class TestLootSortTool:
                 )
             )
 
+            from sky_claw.local.tools.loot_service import LootSortingService
+
             tool_reg = AsyncToolRegistry(
                 registry=registry,
                 mo2=mo2,
                 sync_engine=sync,
-                loot_runner=mock_runner,
-                snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+                loot_service=LootSortingService(
+                    loot_runner=mock_runner,
+                    snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+                    mo2_root=mo2.data_root,
+                    profile="Default",
+                ),
             )
             import json
 
@@ -696,6 +700,27 @@ class TestRunLootSortLock:
     Closes the gap where the live Telegram / /api/chat LOOT path bypassed the
     cross-process SnapshotTransactionLock that the GUI orchestrator uses.
     """
+
+    @staticmethod
+    def _servicio(
+        runner: object,
+        *,
+        profile: str = "Default",
+        lock_manager: DistributedLockManager | None = None,
+        snapshot_manager: FileSnapshotManager,
+        journal: object | None = None,
+    ) -> object:
+        """El servicio que la tool del agente recibe de ``AppContext``, armado con
+        las mismas piezas que antes construía el handler en cada llamada."""
+        from sky_claw.local.tools.loot_service import LootSortingService
+
+        return LootSortingService(
+            lock_manager=lock_manager,
+            snapshot_manager=snapshot_manager,
+            loot_runner=runner,
+            profile=profile,
+            journal=journal,
+        )
 
     async def _managers(self, tmp_path: pathlib.Path) -> tuple[DistributedLockManager, FileSnapshotManager]:
         lm = DistributedLockManager(
@@ -750,7 +775,7 @@ class TestRunLootSortLock:
             plugins = self._localappdata_con_load_order(monkeypatch, tmp_path)
             runner = self._runner_que_escribe(plugins)
             result = json.loads(
-                await run_loot_sort(MagicMock(), runner, None, profile="Default", lock_manager=lm, snapshot_manager=sm)
+                await run_loot_sort(self._servicio(runner, lock_manager=lm, snapshot_manager=sm), profile="Default")
             )
             assert result["success"] is True
             assert result["sorted_plugins"] == ["Skyrim.esm"]
@@ -788,7 +813,8 @@ class TestRunLootSortLock:
 
             result = json.loads(
                 await run_loot_sort(
-                    MagicMock(), runner, None, profile="Alternate", lock_manager=lm, snapshot_manager=sm
+                    self._servicio(runner, profile="Alternate", lock_manager=lm, snapshot_manager=sm),
+                    profile="Alternate",
                 )
             )
 
@@ -808,7 +834,7 @@ class TestRunLootSortLock:
             LoadOrderCoordination() as coord,
             coord.transaccion(agent_id="orchestrator", snapshot_manager=sm) as tx,
         ):
-            result = json.loads(await run_loot_sort(MagicMock(), runner, None, profile="Default", snapshot_manager=sm))
+            result = json.loads(await run_loot_sort(self._servicio(runner, snapshot_manager=sm), profile="Default"))
             assert result["success"] is False
             assert "reserva" in result["message"].lower()
             runner.sort.assert_not_awaited()
@@ -816,12 +842,19 @@ class TestRunLootSortLock:
 
     @pytest.mark.asyncio
     async def test_sin_snapshots_rechaza_la_invocacion(self) -> None:
-        runner = MagicMock()
-        runner.sort = AsyncMock(return_value=LOOTResult(return_code=0, sorted_plugins=["Skyrim.esm"]))
-        result = json.loads(await run_loot_sort(MagicMock(), runner, None, profile="Default"))
+        """Sin snapshots no hay sort: el servicio no se puede construir sin su gestor
+        (parámetro obligatorio, sin default) y, sin servicio, la tool falla cerrado
+        antes de tocar ningún runner."""
+        import inspect
+
+        from sky_claw.local.tools.loot_service import LootSortingService
+
+        parametro = inspect.signature(LootSortingService.__init__).parameters["snapshot_manager"]
+        assert parametro.default is inspect.Parameter.empty
+
+        result = json.loads(await run_loot_sort(None, profile="Default"))
         assert result["success"] is False
-        assert "snapshot" in result["message"].lower()
-        runner.sort.assert_not_awaited()
+        assert result["message"]
 
     @pytest.mark.asyncio
     async def test_sin_manager_legacy_rebindea_el_runner_al_perfil_pedido(
@@ -846,11 +879,8 @@ class TestRunLootSortLock:
         runner = _RunnerPorPerfil("Default", ordenados)
         result = json.loads(
             await run_loot_sort(
-                MagicMock(),
-                runner,
-                None,
+                self._servicio(runner, profile="Requiem", snapshot_manager=FileSnapshotManager(tmp_path / "snapshots")),
                 profile="Requiem",
-                snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
             )
         )
         assert result["success"] is True
@@ -865,11 +895,12 @@ class TestRunLootSortLock:
 
         result = json.loads(
             await run_loot_sort(
-                MagicMock(),
-                _RunnerQueFallaAlRebindear(),
-                None,
+                self._servicio(
+                    _RunnerQueFallaAlRebindear(),
+                    profile="Requiem",
+                    snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+                ),
                 profile="Requiem",
-                snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
             )
         )
         assert "no se pudo resolver el perfil" in result["error"]
@@ -892,7 +923,7 @@ class TestRunLootSortLock:
             runner = MagicMock()
             runner.sort = AsyncMock(side_effect=OSError("loot.exe is not executable"))
             result = json.loads(
-                await run_loot_sort(MagicMock(), runner, None, profile="Default", lock_manager=lm, snapshot_manager=sm)
+                await run_loot_sort(self._servicio(runner, lock_manager=lm, snapshot_manager=sm), profile="Default")
             )
             assert "error" in result
             # Lock must still be released after the failure.
@@ -924,13 +955,8 @@ class TestRunLootSortLock:
             runner = self._runner_que_escribe(plugins)
             result = json.loads(
                 await run_loot_sort(
-                    MagicMock(),
-                    runner,
-                    None,
+                    self._servicio(runner, lock_manager=lm, snapshot_manager=sm, journal=journal),
                     profile="Default",
-                    lock_manager=lm,
-                    snapshot_manager=sm,
-                    journal=journal,
                 )
             )
             assert result["success"] is True
@@ -965,7 +991,7 @@ class TestRunLootSortLock:
             plugins = self._localappdata_con_load_order(monkeypatch, tmp_path)
             runner = self._runner_que_escribe(plugins)
             result = json.loads(
-                await run_loot_sort(MagicMock(), runner, None, profile="Default", lock_manager=lm, snapshot_manager=sm)
+                await run_loot_sort(self._servicio(runner, lock_manager=lm, snapshot_manager=sm), profile="Default")
             )
             assert result["success"] is True
             runner.sort.assert_awaited_once()

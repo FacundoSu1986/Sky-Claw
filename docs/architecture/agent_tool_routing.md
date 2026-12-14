@@ -94,6 +94,36 @@ perfil ni `plugins.txt`, y la construcción real ocurre manualmente en Wrye Bash
 GUI. Synthesis tampoco usa ese middleware porque su sandbox solicita aprobación
 post-ejecución sobre el diff; agregar el gate previo sería double-gating.
 
+## Servicio único de LOOT
+
+Las dos rutas siguen siendo distintas, pero LOOT ya no tiene **dos instancias** de
+su servicio. `AppContext` construye `LootSortingService` una sola vez (lock, journal,
+snapshots, preflight, masterlist, runner VFS y `require_vfs=True`) y entrega esa
+misma instancia a las dos superficies:
+
+- ruta LLM: `AsyncToolRegistry(loot_service=…)` → `run_loot_sort(loot_service, profile=…)`,
+  que no construye nada y falla cerrado si no recibe el servicio;
+- ruta de rituales: el bootloader de la GUI la pasa a `SupervisorAgent(loot_service=…)`,
+  y `build_orchestration_composition` la registra en `ExecuteLootSortingStrategy`.
+
+La propiedad: *el lock, la caja negra, los snapshots, el preflight y la guardia VFS
+protegen igual a la GUI y al agente solo si los dos usan la misma instancia*. Antes,
+cada argumento nuevo del constructor había que cablearlo dos veces, y el segundo cable
+se olvidaba (#190, #240, #243, A3 #1176, PR-B). El composition root conserva una
+construcción de respaldo **solo** para el supervisor standalone y los tests, y
+rechaza recibir a la vez el servicio y las piezas (`loot_runner`/`require_vfs`) para
+construir otro. Si algún día `start_full` no publicara el servicio, el bootloader
+pide ese respaldo con `require_vfs=True` (falla cerrado en vez de lanzar LOOT fuera
+de MO2).
+
+Lo que **no** cambia: la aprobación humana. La GUI sigue pasando por el
+`HitlGateMiddleware` y el agente sigue lock-only (decisión #217); unificar la
+instancia no unifica la política de aprobación.
+
+Anclas: `tests/test_loot_servicio_unico.py` (censo AST de constructores congelado por
+igualdad, cableado de `AppContext` y del bootloader, y comportamiento de cada costura),
+`tests/test_loot_masterlist_provision.py` y `tests/test_loot_exe_sandbox.py`.
+
 ## Contratos que no deben mezclarse
 
 - `ToolDescriptor` no es `ToolStrategy`.
