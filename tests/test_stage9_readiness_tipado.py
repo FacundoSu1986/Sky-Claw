@@ -479,24 +479,33 @@ async def test_override_aprobado_en_asistido_deja_constancia_de_skipped_explicit
     assert "tx_id" in vars(registros[0])
 
 
-def test_checklist_del_servicio_publica_los_estados_tipados() -> None:
-    from sky_claw.local.tools.dyndolod_guia import Estado
+def test_la_ficha_de_etapas_previas_no_carga_datos_que_el_checklist_no_publica() -> None:
+    """La ficha es exactamente la de ``chequear_etapas_previas``: sin datos que ``to_dict()`` descarte.
+
+    El mapa tipado ya no se inyecta en ``datos``: ``ResultadoDePrecondicion.to_dict()`` no
+    serializa ``datos``, así que ni la GUI ni el agente lo veían. La autoridad es ``faltantes``,
+    y el usuario lee en la tarjeta qué etapa falta y cómo arreglarla.
+    """
+    from sky_claw.local.tools.dyndolod_guia import Estado, chequear_etapas_previas
     from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
 
+    faltantes = ("etapa 6 (Wrye Bash): STALE",)
     servicio = object.__new__(DynDOLODPipelineService)
     servicio.verificar_etapas_previas = MagicMock(  # type: ignore[method-assign]
         return_value=EvidenciaDeEtapasPrevias(
-            faltantes=("etapa 6 (Wrye Bash): STALE",),
+            faltantes=faltantes,
             estados={
                 DEPENDENCIA_ETAPA_6: StageReadinessState.STALE,
                 DEPENDENCIA_TEXGEN: StageReadinessState.NOT_APPLICABLE,
             },
         )
     )
-    ficha = servicio._chequear_etapas_previas_con_estados(run_texgen=False)
+    ficha = servicio._chequear_etapas_previas(run_texgen=False)
     assert ficha.estado is Estado.FALLA
-    datos = dict(ficha.datos)
-    assert datos["estados"] == "6=STALE, texgen=NOT_APPLICABLE"
+    assert ficha == chequear_etapas_previas(faltantes)
+    assert "estados" not in dict(ficha.datos)
+    # La corrida parcial (sin TexGen) sigue llegando al verificador.
+    servicio.verificar_etapas_previas.assert_called_once_with(run_texgen=False)
 
 
 async def test_override_remoto_aprobado_deja_constancia_de_skipped_explicit(caplog: Any) -> None:

@@ -857,7 +857,7 @@ class DynDOLODPipelineService:
                 ),
                 (
                     IdPrecondicion.ETAPAS_PREVIAS,
-                    lambda: self._chequear_etapas_previas_con_estados(run_texgen),
+                    lambda: self._chequear_etapas_previas(run_texgen),
                 ),
                 (
                     IdPrecondicion.OUTPUT_DEL_PRESET,
@@ -871,16 +871,15 @@ class DynDOLODPipelineService:
         )
         return ChecklistDeEtapa9(resultados=tuple(self._chequeo_aislado(ficha_id, fn) for ficha_id, fn in chequeos))
 
-    def _chequear_etapas_previas_con_estados(self, run_texgen: bool) -> ResultadoDePrecondicion:
-        """P0-C: el checklist conserva ``faltantes`` y publica el mapa tipado.
+    def _chequear_etapas_previas(self, run_texgen: bool) -> ResultadoDePrecondicion:
+        """La ficha de etapas previas sale SOLO de ``faltantes``, la autoridad del bloqueo.
 
-        ``NOT_APPLICABLE``/``SKIPPED_EXPLICIT`` viajan en ``datos`` sin cambiar
-        el veredicto de la ficha: la autoridad sigue siendo ``faltantes``.
+        ``run_texgen`` llega al verificador para que una corrida parcial no exija TexGen.
+        El mapa tipado (``EvidenciaDeEtapasPrevias.estados``) no se copia a ``datos``:
+        ``ResultadoDePrecondicion.to_dict()`` no lo serializa y el usuario ya lee en la
+        tarjeta qué etapa falta y cómo arreglarla.
         """
-        evidencia = self.verificar_etapas_previas(run_texgen=run_texgen)
-        base = chequear_etapas_previas(evidencia.faltantes)
-        estados = ", ".join(f"{dep}={estado.value}" for dep, estado in sorted(evidencia.estados.items()))
-        return dataclasses.replace(base, datos=tuple(sorted((*base.datos, ("estados", estados)))))
+        return chequear_etapas_previas(self.verificar_etapas_previas(run_texgen=run_texgen).faltantes)
 
     def _leer_del_resolver(self, metodo: str) -> object:
         """Lectura best-effort del resolver para el checklist: un accessor que falla o no existe es ``None``."""
