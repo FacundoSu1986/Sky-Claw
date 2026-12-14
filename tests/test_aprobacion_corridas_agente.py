@@ -66,30 +66,42 @@ class _Corrida:
     corrio: bool
 
 
-Receta = Callable[[pathlib.Path, Any, bool], Awaitable[_Corrida]]
+Receta = Callable[..., Awaitable[_Corrida]]
+
+#: Las protecciones que cada servicio exige y que el registry comprueba ANTES de preguntar: si falta
+#: una, la corrida falla igual, así que el operador no tiene nada que aprobar (review CodeRabbit #1187).
+PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
+    "run_loot_sort": ("snapshot_manager",),
+    "run_pandora": ("lock_manager", "snapshot_manager"),
+    "run_bodyslide": ("lock_manager", "snapshot_manager"),
+}
 
 
-def _registry(tmp_path: pathlib.Path, hitl: Any, **kwargs: Any) -> AsyncToolRegistry:
+def _registry(tmp_path: pathlib.Path, hitl: Any, *, quitar: tuple[str, ...] = (), **kwargs: Any) -> AsyncToolRegistry:
     mo2 = MagicMock()
     mo2.root = tmp_path
     mo2.data_root = tmp_path
+    kwargs.setdefault("lock_manager", MagicMock())
+    kwargs.update(dict.fromkeys(quitar))
     return AsyncToolRegistry(
         registry=MagicMock(),
         mo2=mo2,
         sync_engine=MagicMock(),
         loot_exe=None,
         hitl=hitl,
-        lock_manager=MagicMock(),
         **kwargs,
     )
 
 
-async def _receta_loot(tmp_path: pathlib.Path, hitl: Any, precondiciones: bool) -> _Corrida:
+async def _receta_loot(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
     servicio = MagicMock()
     servicio.return_value.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
     reg = _registry(
         tmp_path,
         hitl,
+        quitar=quitar,
         loot_runner=MagicMock(),
         # Sin snapshots, LOOT falla cerrado ANTES de pedir aprobación.
         snapshot_manager=MagicMock() if precondiciones else None,
@@ -99,12 +111,15 @@ async def _receta_loot(tmp_path: pathlib.Path, hitl: Any, precondiciones: bool) 
     return _Corrida(resultado, servicio.called)
 
 
-async def _receta_pandora(tmp_path: pathlib.Path, hitl: Any, precondiciones: bool) -> _Corrida:
+async def _receta_pandora(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
     servicio = MagicMock()
     servicio.return_value.generate_animations = AsyncMock(return_value={"success": True, "message": ""})
     reg = _registry(
         tmp_path,
         hitl,
+        quitar=quitar,
         # Sin runner, Pandora responde "not configured" ANTES de pedir aprobación.
         pandora_runner=MagicMock() if precondiciones else None,
         snapshot_manager=MagicMock(),
@@ -117,7 +132,9 @@ async def _receta_pandora(tmp_path: pathlib.Path, hitl: Any, precondiciones: boo
     return _Corrida(resultado, servicio.called)
 
 
-async def _receta_bodyslide(tmp_path: pathlib.Path, hitl: Any, precondiciones: bool) -> _Corrida:
+async def _receta_bodyslide(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
     runner = MagicMock(spec=BodySlideRunner)
     runner.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=tmp_path / "game")
     gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
@@ -125,6 +142,7 @@ async def _receta_bodyslide(tmp_path: pathlib.Path, hitl: Any, precondiciones: b
     reg = _registry(
         tmp_path,
         hitl,
+        quitar=quitar,
         bodyslide_runner=runner,
         snapshot_manager=MagicMock(),
         # Sin gestor, run_bodyslide falla cerrado ANTES de lanzar el trabajo (y de pedir aprobación).
@@ -292,6 +310,30 @@ async def test_sin_precondiciones_no_se_le_pregunta_al_operador(tmp_path: pathli
     guard = _Guard(Decision.APPROVED)
 
     corrida = await RECETAS[herramienta](tmp_path, guard, False)
+
+    assert corrida.corrio is False
+    assert corrida.resultado["success"] is False
+    assert guard.pedidos == []
+
+
+def test_cada_tool_con_aprobacion_declara_sus_protecciones_previas() -> None:
+    assert set(PROTECCIONES_PREVIAS) == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
+
+
+@pytest.mark.parametrize(
+    ("herramienta", "proteccion"),
+    [
+        (herramienta, proteccion)
+        for herramienta, protecciones in PROTECCIONES_PREVIAS.items()
+        for proteccion in protecciones
+    ],
+)
+async def test_sin_una_proteccion_no_se_le_pregunta_al_operador(
+    tmp_path: pathlib.Path, herramienta: str, proteccion: str
+) -> None:
+    guard = _Guard(Decision.APPROVED)
+
+    corrida = await RECETAS[herramienta](tmp_path, guard, True, quitar=(proteccion,))
 
     assert corrida.corrio is False
     assert corrida.resultado["success"] is False
