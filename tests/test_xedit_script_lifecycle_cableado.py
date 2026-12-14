@@ -404,12 +404,18 @@ def _funciones_con_calificador(arbol: ast.Module) -> list[tuple[str, ast.Functio
 
 
 def _nodo_nombra_script(nodo: ast.AST, docstrings: set[int]) -> bool:
-    if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) and id(nodo) not in docstrings:
-        return _es_switch_de_script(nodo.value)
-    if isinstance(nodo, ast.JoinedStr) and nodo.values:
-        cabeza = nodo.values[0]
-        return isinstance(cabeza, ast.Constant) and isinstance(cabeza.value, str) and _es_switch_de_script(cabeza.value)
-    return False
+    """Un literal de código (no docstring) que es un switch ``-script``.
+
+    Los f-strings no necesitan rama propia: sus tramos de texto son nodos ``ast.Constant`` hijos del
+    ``JoinedStr`` y el recorrido los visita uno por uno, así que ``f"{exe} -script:{n}"`` se detecta
+    por el tramo ``" -script:"`` aunque no sea el primero (review PR-Agent #1198; casos en el autotest).
+    """
+    return (
+        isinstance(nodo, ast.Constant)
+        and isinstance(nodo.value, str)
+        and id(nodo) not in docstrings
+        and _es_switch_de_script(nodo.value)
+    )
 
 
 def _censar_fuente(fuente: str) -> set[str]:
@@ -498,6 +504,10 @@ def _pasa_el_hook_del_monitor(nodo: ast.AST) -> bool:
         ('def f():\n    log("Running -script: x")\n', set()),
         ("def f():\n    return 1  # -script:x en un comentario\n", set()),
         ('def f():\n    def g(n):\n        return [f"-script:{n}"]\n    return g\n', {"f.g"}),
+        # El switch no es el primer tramo del f-string (review PR-Agent #1198).
+        ('def f(x, s):\n    return [f"{x} -script:{s}"]\n', {"f"}),
+        ('def f(a, b, s):\n    return [f"{a}{b}-script:{s}"]\n', {"f"}),
+        ('def f(x, s):\n    return [f"{x} /Script:{s}"]\n', {"f"}),
     ],
 )
 def test_el_detector_de_lanzamientos_script(fuente: str, esperado: set[str]) -> None:
