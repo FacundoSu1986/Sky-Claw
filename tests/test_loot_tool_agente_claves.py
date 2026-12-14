@@ -6,7 +6,7 @@ import ast
 import json
 import pathlib
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from sky_claw.app.agent.tools.system_tools import _CLAVES_DEL_SERVICIO, run_loot_sort
 
@@ -197,15 +197,7 @@ async def test_run_loot_sort_reenvia_masterlist_cuando_el_servicio_lo_emite() ->
     fake_service = MagicMock()
     fake_service.sort_load_order = AsyncMock(return_value=respuesta_servicio)
 
-    with patch("sky_claw.local.tools.loot_service.LootSortingService", return_value=fake_service):
-        raw = await run_loot_sort(
-            MagicMock(),
-            MagicMock(),
-            None,
-            profile="R0_Descartable",
-            lock_manager=MagicMock(),
-            snapshot_manager=MagicMock(),
-        )
+    raw = await run_loot_sort(fake_service, profile="R0_Descartable")
 
     payload = json.loads(raw)
     assert payload["success"] is True
@@ -234,15 +226,7 @@ async def test_run_loot_sort_no_fabrica_masterlist_cuando_el_servicio_no_lo_emit
     fake_service = MagicMock()
     fake_service.sort_load_order = AsyncMock(return_value=respuesta_servicio)
 
-    with patch("sky_claw.local.tools.loot_service.LootSortingService", return_value=fake_service):
-        raw = await run_loot_sort(
-            MagicMock(),
-            MagicMock(),
-            None,
-            profile="R0_Descartable",
-            lock_manager=MagicMock(),
-            snapshot_manager=MagicMock(),
-        )
+    raw = await run_loot_sort(fake_service, profile="R0_Descartable")
 
     payload = json.loads(raw)
     assert payload["success"] is False

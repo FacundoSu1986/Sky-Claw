@@ -181,6 +181,11 @@ def build_orchestration_composition(
     synthesis_preparador_fase1: PreparadorFase1Protocol | None = None,
     # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; la GUI lo usa tal cual.
     bodyslide_cableado: CableadoDeBodySlide | None = None,
+    # Servicio ÚNICO de LOOT que AppContext construye y comparte con el agente LLM.
+    # Inyectado, el Ritual de la GUI usa ESA instancia y no se construye otra;
+    # ``None`` (supervisor standalone / tests) arma el respaldo con
+    # ``loot_runner``/``require_vfs``. Las dos cosas a la vez se rechazan.
+    loot_service: LootSortingService | None = None,
 ) -> OrchestrationComposition:
     """Construye el grafo completo de servicios, providers, middleware y dispatcher.
 
@@ -293,16 +298,28 @@ def build_orchestration_composition(
     # T-26 (review Codex PR #243): el journal se cablea acá (path
     # GUI/dispatcher) para que el Ritual de LOOT emita el ActionManifest antes
     # de mutar — sin esto el guard era test-only.
-    loot_service = LootSortingService(
-        lock_manager=lock_manager,
-        snapshot_manager=snapshot_manager,
-        path_resolver=path_resolver,
-        path_validator=path_validator,
-        loot_runner=loot_runner,
-        require_vfs=require_vfs,
-        journal=journal,
-        masterlist_fetcher=GatewayMasterlistFetcher(gateway) if gateway is not None else None,
-    )
+    # Servicio único (ver ``tests/test_loot_servicio_unico.py``): con el servicio
+    # inyectado, recibir además las piezas para construir otro es ambiguo —¿cuál
+    # manda?—, así que falla cerrado en vez de ignorar una de las dos en silencio.
+    if loot_service is not None:
+        if loot_runner is not None or require_vfs:
+            raise ValueError(
+                "build_orchestration_composition: se recibió loot_service y además "
+                "loot_runner/require_vfs; con el servicio inyectado esas piezas no aplican."
+            )
+    else:
+        loot_service = LootSortingService(
+            lock_manager=lock_manager,
+            snapshot_manager=snapshot_manager,
+            path_resolver=path_resolver,
+            path_validator=path_validator,
+            loot_runner=loot_runner,
+            require_vfs=require_vfs,
+            journal=journal,
+            # Mismo perfil que el servicio de ``AppContext`` (A3, #1176; revisión PR #1192).
+            profile=profile_name,
+            masterlist_fetcher=GatewayMasterlistFetcher(gateway) if gateway is not None else None,
+        )
 
     # Follow-up A: Pandora regenera behavior graphs, así que la corrida real va
     # bajo el lock de behavior-graphs (runner perezoso desde el resolver).

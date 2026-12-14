@@ -150,6 +150,13 @@ class SupervisorAgent:
         # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente LLM. El supervisor solo
         # lo pasa al composition root, igual que ``synthesis_cableado``. ``None`` = sin BodySlide en la GUI.
         bodyslide_cableado=None,  # CableadoDeBodySlide | None
+        # Servicio ÚNICO de LOOT que `AppContext` construye y comparte con el agente
+        # LLM: el Ritual de la GUI usa ESA instancia (mismo lock, journal, snapshots,
+        # preflight y guardia VFS). El supervisor sólo lo enhebra al composition root.
+        # `None` (standalone/tests) deja que la composition arme su respaldo con
+        # `loot_runner`/`require_vfs`. Sin anotar por la misma frontera de dominio que
+        # `stage9_coordination`. Ancla: tests/test_loot_servicio_unico.py.
+        loot_service=None,  # LootSortingService | None
     ):
         self.db = DatabaseAgent()
         # C2: reutilizar el NetworkGateway del AppContext cuando se inyecta, para
@@ -288,6 +295,7 @@ class SupervisorAgent:
             # PR-B: el masterlist de LOOT sale por el MISMO gateway del daemon.
             gateway=self.gateway,
             bodyslide_cableado=bodyslide_cableado,
+            loot_service=loot_service,
         )
         self._synthesis_service = composition.synthesis_service
         self._dyndolod_service = composition.dyndolod_service

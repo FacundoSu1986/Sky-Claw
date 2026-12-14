@@ -265,19 +265,23 @@ async def test_cierre_revalida_la_identidad_de_la_reserva(tmp_path: Path) -> Non
 
 
 async def test_agente_sin_snapshots_no_lanza_loot():
-    """L06: la API del agente sin infraestructura falla antes de llamar al runner."""
+    """L06: la API del agente sin infraestructura falla antes de llamar al runner.
+
+    Desde el servicio único, la infraestructura (lock, snapshots, journal) viaja
+    DENTRO de ``LootSortingService``: el servicio no se construye sin gestor de
+    snapshots (parámetro obligatorio) y, sin servicio, la tool falla cerrado sin
+    improvisar uno (ancla: ``tests/test_loot_servicio_unico.py``)."""
+    import inspect
     import json
-    from unittest.mock import AsyncMock
 
     from sky_claw.app.agent.tools.system_tools import run_loot_sort
-    from sky_claw.local.loot.cli import LOOTResult
+    from sky_claw.local.tools.loot_service import LootSortingService
 
-    runner = AsyncMock()
-    runner.sort.return_value = LOOTResult(return_code=0)
-    resultado = json.loads(await run_loot_sort(None, runner, None, profile="Default"))
+    parametro = inspect.signature(LootSortingService.__init__).parameters["snapshot_manager"]
+    assert parametro.default is inspect.Parameter.empty
+    resultado = json.loads(await run_loot_sort(None, profile="Default"))
     assert resultado["success"] is False
-    assert "snapshot" in resultado["message"].lower()
-    runner.sort.assert_not_awaited()
+    assert resultado["message"]
 
 
 async def test_loot_real_rechaza_reserva_antes_de_snapshot_y_runner(tmp_path: Path):

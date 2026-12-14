@@ -158,7 +158,6 @@ def _registry(config_path: pathlib.Path | None, *, hitl: Any = None) -> Any:
         registry=MagicMock(),
         mo2=MagicMock(),
         sync_engine=MagicMock(),
-        loot_exe=None,
         hitl=hitl if hitl is not None else MagicMock(),
         config_path=config_path,
     )
