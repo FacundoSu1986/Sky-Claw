@@ -44,7 +44,7 @@ Inventario SHA-256 de `Laboratorio\` histórico (30 413 archivos), `SSEEdit 4.1.
 - **Sin LLM real en el lazo:** `respond()` lo llamó el harness; el tramo Telegram/DeepSeek no se repitió sobre el código post-#955.
 - Una admisión real por plugin sobre fixtures mínimos; no certifica mods grandes, MO2 en ejecución ni concurrencia de admisiones.
 - El job `Build` de CI de `db85bd58` no había terminado al medir (los de Pytest/Mypy sí).
-- El harness endurecido y sus tests viven en el PR #954, no en `main`.
+- Al medir, el harness endurecido y sus tests vivían en el PR #954, no en `main`. *(Nota 2026-12-13: #954 se mergeó el 2026-11-18; el harness está en `scripts/qa/xedit_bridge_real_acceptance.py` y su oráculo en `tests/test_qa_xedit_bridge_acceptance_oraculo.py`.)*
 
 ## 6. Rollback
 No fue necesario. Quedan intactos `G:\Modding\SSEDIT\QA-20261117\` y `QA-20261115\` (con ACL de denegación del instalador: hay que quitarlas antes de borrar). El worktree temporal `.worktrees/qa954-real-post955` puede eliminarse sin perder nada: el harness está commiteado en la rama del PR.

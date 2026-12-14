@@ -1,14 +1,20 @@
-"""El guard LOOT → Grass debe distinguir operaciones persistidas en el mismo segundo."""
+"""El guard LOOT → Grass debe distinguir operaciones persistidas en el mismo segundo.
+
+P0-C: el informe positivo porta ``evidencia_frescura`` real; un ``COMMITTED``
+legado sin huella ya no libera la etapa (fail-closed).
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from sky_claw.app.core.db_lifecycle import DatabaseLifecycleConfig, DatabaseLifecycleManager
 from sky_claw.app.db.journal import OperationJournal, OperationStatus, OperationType
 from sky_claw.local.tools.grass_cache_service import GrassCacheService
+from tests._loot_evidencia import evidencia_para_perfil
 from tests.test_grass_cache_service import _PAYLOAD, _servicio
 
 
@@ -24,11 +30,21 @@ async def test_el_guard_loot_grass_lee_la_ultima_operacion_aunque_comparta_segun
     )
     agente = GrassCacheService.LOOT_AGENT_ID
     objetivo = str(tmp_path / "mo2" / "profiles" / "Default" / "plugins.txt")
+    # P0-C: el guard 5→8 exige, además del informe commiteado de la MISMA TX,
+    # la huella autenticada del perfil. Los fixtures positivos la emiten REAL.
+    # ``write_bytes`` (LF explícito) evita que Windows cambie los fines de línea.
+    perfil = Path(objetivo).parent
+    perfil.mkdir(parents=True, exist_ok=True)
+    (perfil / "plugins.txt").write_bytes(b"*Skyrim.esm\n")
+    (perfil / "loadorder.txt").write_bytes(b"Skyrim.esm\n")
+    (perfil / "modlist.txt").write_bytes(b"+Base\n")
+    evidencia = evidencia_para_perfil(perfil)
+    assert evidencia is not None
     try:
         async with OperationJournal(tmp_path / "journal.db", lifecycle=lifecycle) as journal:
             anterior = await journal.begin_transaction("LOOT exitoso", agent_id=agente)
 
-            async def registrar(transaction_id: int, metadata: dict[str, str]) -> int:
+            async def registrar(transaction_id: int, metadata: dict[str, Any]) -> int:
                 entrada = await journal.begin_operation(
                     agent_id=agente,
                     operation_type=OperationType.FILE_MODIFY,
@@ -46,7 +62,12 @@ async def test_el_guard_loot_grass_lee_la_ultima_operacion_aunque_comparta_segun
                 primero = await registrar(anterior, manifiesto)
             informe = await registrar(
                 anterior,
-                {"kind": "flight_report", "transaction_status": "committed", "ritual_id": f"loot-sort-{anterior}"},
+                {
+                    "kind": "flight_report",
+                    "transaction_status": "committed",
+                    "ritual_id": f"loot-sort-{anterior}",
+                    "evidencia_frescura": evidencia,
+                },
             )
             await journal.commit_transaction(anterior)
             esperado = informe

@@ -55,8 +55,9 @@ y el respaldo se declara "lo que se pudo ver", nunca "protección completa".
 Que el inventario local esté vacío prueba que no se pierde nada *de
 ``overwrite/Grass``*; no dice nada del overlay. ``resume`` con progreso real no
 escribe vacío y no necesita el reconocimiento. El reconocimiento es explícito,
-trazado y visible en el prompt HITL — el mismo patrón que
-``force_stage_guard``. Cerrar el HOLD exige evidencia de rig sobre qué hace
+trazado y visible en el prompt HITL. ``force_stage_guard`` es un campo
+LEGADO INERTE desde P0-C (ya no representa un bypass). Cerrar el HOLD exige
+evidencia de rig sobre qué hace
 USVFS al borrar, y es trabajo de P2 (USVFS), no de este módulo.
 
 **Qué significa ``ack_usvfs_no_verificado=True`` (y qué no).** Es **aceptación

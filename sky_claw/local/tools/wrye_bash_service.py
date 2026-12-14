@@ -61,11 +61,12 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.db.journal import OperationJournal
-from sky_claw.app.db.journal_contracts import EvidenciaLoot, evaluar_evidencia_loot
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools.etapa6_testigos import AlmacenDeTestigos, ClaveDeTestigo, TestigoDurable, clave_de_testigo
 from sky_claw.local.tools.output_targets import ArtefactoEnOverlay, bashed_patch_en_overlay, bashed_patch_target
+from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
+from sky_claw.local.tools.stage_readiness import StageReadinessState, VeredictoEtapa5, evaluar_guard_etapa5
 from sky_claw.local.tools.wrye_bash_asistida import (
     FASE_PREPARAR,
     FASE_VERIFICAR,
@@ -805,6 +806,13 @@ class WryeBashPipelineService:
             }
             _registrar_resultado_asistido(fase, resultado)
             return resultado
+        # P0-C: UNA sola evaluación en el punto único de enrutado, antes de
+        # delegar en la fase. ADR 0016 describe este camino como de SOLO
+        # LECTURA: no hay preflight ni lock distribuido/TX entre la consulta y
+        # la delegación, así que una segunda llamada consecutiva al MISMO helper
+        # sólo abriría el journal SQLite dos veces sin aportar anti-TOCTOU.
+        # (El patrón doble etapa sí se conserva en 5→8, donde hay preflight +
+        # adquisición de locks entre (a) y (b).)
         guard = await self._stage_guard(profile=profile)
         if guard is not None:
             resultado = {
@@ -863,14 +871,20 @@ class WryeBashPipelineService:
             # Dentro del try: si el resolve falla, el journal canónico igual se
             # cierra y la etapa falla cerrada (la excepción no se propaga).
             perfil = (data_root / "profiles" / profile).resolve()
-            # Regla compartida con el guard gemelo 5→8 y con la supresión de
-            # informes tardíos: TODA la actividad LOOT del perfil cuenta, y el
-            # informe sólo vale si el último manifiesto es de SU transacción
-            # (ventana TOCTOU del informe post-lock, Codex #249).
-            evidencia = await evaluar_evidencia_loot(journal, agent_id="loot-sorting-service", raiz=perfil)
+            # P0-C: capa compartida (gemelo 5→8 y etapa 9). Exige el informe
+            # COMMITTED de la MISMA TX que el último manifiesto (#1177) Y la
+            # frescura vigente del perfil. Patrón doble etapa: este es el
+            # pre-lock de solo lectura; ``ejecutar_fase_asistida`` re-evalúa
+            # autoritativamente antes de delegar la fase.
+            veredicto = await evaluar_guard_etapa5(
+                journal=journal,
+                agent_id="loot-sorting-service",
+                raiz=perfil,
+                perfil=perfil,
+            )
         except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
             logger.warning("No se pudo consultar el journal para el guard Stage 5→6: %s", exc)
-            evidencia = EvidenciaLoot.SIN_ACTIVIDAD
+            veredicto = VeredictoEtapa5(StageReadinessState.MISSING, "no se pudo consultar el journal de LOOT")
         finally:
             if journal_abierto_aqui:
                 try:
@@ -878,20 +892,16 @@ class WryeBashPipelineService:
                 except Exception:  # noqa: BLE001 — cierre de recurso best-effort, decisión sigue fail-closed
                     logger.warning("No se pudo cerrar el journal canónico después del guard Stage 5→6", exc_info=True)
 
-        if evidencia is EvidenciaLoot.VIGENTE:
+        if veredicto.estado is StageReadinessState.COMMITTED_FRESH:
             return None
-        if evidencia is EvidenciaLoot.SIN_ACTIVIDAD:
-            return f"Stage 5 (LOOT) no consta como completado para el perfil {profile!r}: corré execute_loot_sorting antes de Wrye Bash."
-        if evidencia is EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION:
-            return (
-                f"Stage 5 (LOOT) no está estabilizado para el perfil {profile!r}: el último informe "
-                "commiteado no pertenece al sort LOOT más reciente (otro sort está en curso o no "
-                "terminó). Esperá a que termine o corré execute_loot_sorting hasta el éxito."
-            )
-        return (
-            f"Stage 5 (LOOT) no consta como completado Y commiteado para el perfil {profile!r}: "
-            "la última operación journalizada no es el FlightReport de un sort exitoso. "
-            "Corré execute_loot_sorting hasta el éxito."
+        return registrar_denegacion(
+            logger,
+            codigo="Guard Stage 5→6",
+            estado=veredicto.estado,
+            detalle=f"{veredicto.detalle} (perfil {profile!r})",
+            accion=ACCION_POR_ETAPA[5],
+            pipeline_stage=6,
+            tx_id=veredicto.tx_id,
         )
 
     async def preparar_etapa_asistida(self, *, profile: str, validate_limit: bool = True) -> dict[str, Any]:

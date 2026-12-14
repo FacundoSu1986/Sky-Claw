@@ -91,8 +91,32 @@ def _pedido(gui: GuiSimulada, tipo: TipoDePaso, **campos: object) -> PedidoDePas
     return PedidoDePaso(**base)  # type: ignore[arg-type]
 
 
+class _TiempoSimulado:
+    """Reloj de test que sólo avanza cuando el paso DUERME.
+
+    Los plazos de esta suite son de décimas de segundo; contra ``time.monotonic``
+    un runner de CI cargado los agota en la lectura previa a la primitiva y el
+    paso corta con ``PLAZO_AGOTADO`` sin haber actuado. Con este reloj el
+    presupuesto se gasta sólo en las esperas que el paso decide hacer, que es
+    exactamente lo que cada test quiere fijar; los tests que verifican el corte
+    por una lectura LENTA usan ``_RelojManual`` y mueven el reloj a propósito.
+    """
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def reloj(self) -> float:
+        return self.t
+
+    def dormir(self, segundos: float) -> None:
+        self.t += segundos
+
+
 def _paso(gui: GuiSimulada, pedido: PedidoDePaso) -> ResultadoDePaso:
-    return ejecutar_paso_sincrono(pedido, fabrica_backend=lambda: gui, localizador=gui, dormir=lambda _s: None)
+    tiempo = _TiempoSimulado()
+    return ejecutar_paso_sincrono(
+        pedido, fabrica_backend=lambda: gui, localizador=gui, reloj=tiempo.reloj, dormir=tiempo.dormir
+    )
 
 
 class AprobadorFalso:
@@ -367,7 +391,9 @@ def test_ci_03_mapa_de_controles_distinto_no_muta(elementos, tipo):
     gui = GuiSimulada(CONTRATO_TEXGEN)
     backend = _BackendFijo(_inst(ventana_principal(elementos)))
     campos = {"accion_id": "texgen_start"} if tipo is TipoDePaso.INVOCAR else {"valor": OUTPUT_ADMINISTRADO}
-    resultado = ejecutar_paso_sincrono(_pedido(gui, tipo, **campos), fabrica_backend=lambda: backend, localizador=gui)
+    resultado = ejecutar_paso_sincrono(
+        _pedido(gui, tipo, **campos), fabrica_backend=lambda: backend, localizador=gui, reloj=lambda: 0.0
+    )
     assert resultado.estado is EstadoDePaso.PRECONDICION_FALLIDA
     assert not resultado.invocado
     assert backend.mutaciones == []
@@ -429,7 +455,10 @@ def test_sin_backend_uia_el_paso_responde_no_disponible_sin_actuar():
         raise UIANoDisponibleError("Linux")
 
     resultado = ejecutar_paso_sincrono(
-        _pedido(gui, TipoDePaso.INVOCAR, accion_id="texgen_start"), fabrica_backend=_fabrica, localizador=gui
+        _pedido(gui, TipoDePaso.INVOCAR, accion_id="texgen_start"),
+        fabrica_backend=_fabrica,
+        localizador=gui,
+        reloj=lambda: 0.0,
     )
     assert resultado.estado is EstadoDePaso.UIA_NO_DISPONIBLE
     assert not resultado.invocado
@@ -487,6 +516,7 @@ def test_readback_ilegible_tras_escribir_reporta_que_si_se_escribio():
         _pedido(gui, TipoDePaso.ESCRIBIR_OUTPUT, valor=OUTPUT_ADMINISTRADO),
         fabrica_backend=lambda: backend,
         localizador=gui,
+        reloj=lambda: 0.0,
     )
     assert resultado.invocado
     assert resultado.valor_leido is None
@@ -1184,6 +1214,7 @@ def test_f2_la_identidad_del_proceso_se_revalida_en_cada_lectura():
         _pedido_de_modal(gui, timeout_segundos=0.5),
         fabrica_backend=lambda: gui,
         localizador=localizador,
+        reloj=lambda: 0.0,
         dormir=lambda _s: None,
     )
     assert resultado.estado is EstadoDePaso.IDENTIDAD_NO_COINCIDE
@@ -1271,7 +1302,10 @@ def test_f2_un_control_deshabilitado_no_se_invoca_ni_se_relee():
     gui = GuiSimulada(CONTRATO_TEXGEN, modal_inicial=True)
     backend = _BackendFijo(_inst(ventana_principal(elementos)))
     resultado = ejecutar_paso_sincrono(
-        _pedido_de_modal(gui, timeout_segundos=0.5), fabrica_backend=lambda: backend, localizador=gui
+        _pedido_de_modal(gui, timeout_segundos=0.5),
+        fabrica_backend=lambda: backend,
+        localizador=gui,
+        reloj=lambda: 0.0,
     )
     assert resultado.motivo is MotivoDePrecondicion.CONTROL_DESHABILITADO
     assert backend.mutaciones == []
@@ -1473,6 +1507,7 @@ def test_f2b_e_la_identidad_se_revalida_en_cada_lectura_antes_de_escribir():
         _pedido_de_output(gui, timeout_segundos=0.5),
         fabrica_backend=lambda: gui,
         localizador=localizador,
+        reloj=lambda: 0.0,
         dormir=lambda _s: None,
     )
     assert resultado.estado is EstadoDePaso.IDENTIDAD_NO_COINCIDE
@@ -1486,7 +1521,9 @@ def test_f2b_e_la_identidad_se_revalida_en_cada_lectura_antes_de_escribir():
 def test_f2b_f_un_output_duplicado_no_se_relee_ni_se_escribe():
     gui = GuiSimulada(CONTRATO_TEXGEN)
     backend = _BackendFijo(_inst(ventana_principal([output_edit(), output_edit(), boton("Start")])))
-    resultado = ejecutar_paso_sincrono(_pedido_de_output(gui), fabrica_backend=lambda: backend, localizador=gui)
+    resultado = ejecutar_paso_sincrono(
+        _pedido_de_output(gui), fabrica_backend=lambda: backend, localizador=gui, reloj=lambda: 0.0
+    )
     assert resultado.estado is EstadoDePaso.PRECONDICION_FALLIDA
     assert resultado.motivo is MotivoDePrecondicion.PANTALLA_INCORRECTA
     assert backend.lecturas == 1, "una pantalla AMBIGUA es decisiva: no se relee"
@@ -1496,7 +1533,9 @@ def test_f2b_f_un_output_duplicado_no_se_relee_ni_se_escribe():
 def test_f2b_g_un_output_deshabilitado_no_se_relee_ni_se_escribe():
     gui = GuiSimulada(CONTRATO_TEXGEN)
     backend = _BackendFijo(_inst(ventana_principal([output_edit(habilitado=False), boton("Start")])))
-    resultado = ejecutar_paso_sincrono(_pedido_de_output(gui), fabrica_backend=lambda: backend, localizador=gui)
+    resultado = ejecutar_paso_sincrono(
+        _pedido_de_output(gui), fabrica_backend=lambda: backend, localizador=gui, reloj=lambda: 0.0
+    )
     assert resultado.motivo is MotivoDePrecondicion.CONTROL_DESHABILITADO
     assert backend.lecturas == 1
     assert backend.mutaciones == []
@@ -1618,6 +1657,7 @@ def test_f2b_m_un_readback_ilegible_no_autoriza_una_segunda_escritura():
         _pedido_de_output(gui, timeout_segundos=0.5),
         fabrica_backend=lambda: backend,
         localizador=gui,
+        reloj=lambda: 0.0,
         dormir=lambda _s: None,
     )
     assert resultado.estado is EstadoDePaso.OK
@@ -1788,3 +1828,33 @@ async def test_f2b_el_padre_le_da_a_la_escritura_el_presupuesto_de_reobservacion
     assert escrituras[0].timeout_segundos == 0.75, "el plazo del paso es el de reobservación, no un intervalo"
     assert escrituras[0].intervalo_segundos == 0.005
     assert gui.escrituras == _una_escritura(gui)
+
+
+# =============================================================================
+# Ancla: ningún paso síncrono de esta suite depende del reloj de pared
+# =============================================================================
+
+
+def test_todo_paso_sincrono_de_la_suite_inyecta_su_reloj():
+    """Enumera TODAS las llamadas a ``ejecutar_paso_sincrono`` de este archivo.
+
+    El default del driver es ``time.monotonic``: un test que lo hereda corre con
+    plazos de décimas de segundo contra el reloj de pared, y en un runner de CI
+    cargado la lectura previa a la primitiva se come el presupuesto y el paso
+    corta con ``PLAZO_AGOTADO`` antes de escribir (main en rojo por
+    ``test_f2b_m_...``). La propiedad: *un plazo de test sólo es determinista si
+    TODA llamada inyecta su reloj*. Una llamada nueva sin ``reloj=`` rompe acá,
+    no en un runner lento semanas después.
+    """
+    import ast
+    from pathlib import Path
+
+    arbol = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    llamadas = [
+        nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "ejecutar_paso_sincrono"
+    ]
+    assert llamadas, "el censo no encontró llamadas: el ancla quedó ciega"
+    sin_reloj = [nodo.lineno for nodo in llamadas if "reloj" not in {kw.arg for kw in nodo.keywords}]
+    assert sin_reloj == [], f"llamadas que heredan el reloj de pared (líneas): {sin_reloj}"

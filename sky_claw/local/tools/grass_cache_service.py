@@ -26,8 +26,9 @@ Disciplinas del repo:
   Se verifica en el journal que LOOT (``loot-sorting-service``) tenga un
   **FlightReport commiteado** (el ActionManifest pre-sort queda COMPLETED
   aunque el sort falle, así que una operación COMPLETED pelada no alcanza);
-  fail-closed sin journal. ``force_stage_guard=True`` lo saltea de forma
-  explícita y VISIBLE en el prompt HITL.
+  fail-closed sin journal y con frescura vigente del perfil (P0-C).
+  ``force_stage_guard`` quedó INERTE: jamás saltea el guard; el intento se
+  registra y se declara así en el prompt HITL.
 - Contrato de retorno: dict ``success: bool`` + ``message: str`` (vacío en
   éxito) — ``normalize_tool_result`` jamás cae en "error desconocido".
 - Eventos lifecycle al bus (``pipeline.grass_cache.started/completed``) +
@@ -51,8 +52,6 @@ from sky_claw.app.db.journal import OperationType, TransactionStatus
 from sky_claw.app.db.journal_contracts import (
     GRASS_VERDICT_KIND,
     TEARDOWN_INCOMPLETE_KIND,
-    EvidenciaLoot,
-    evaluar_evidencia_loot,
 )
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.db.locks import (
@@ -103,6 +102,8 @@ from sky_claw.local.tools.grass_preflight import (
     ResultadoPreflightGrass,
     ejecutar_preflight_grass,
 )
+from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
+from sky_claw.local.tools.stage_readiness import StageReadinessState, VeredictoEtapa5, evaluar_guard_etapa5
 from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
 
 if TYPE_CHECKING:
@@ -316,8 +317,9 @@ class GenerateGrassCacheParams(BaseModel):
         conflicting_mods: Mods a desactivar SOLO en el clon (ENB helper, etc.).
         max_runtime_s / max_restarts / stall_threshold: Overrides opcionales de
             los presupuestos del runner.
-        force_stage_guard: Saltea el guard Stage 5→8 (visible en el prompt
-            HITL — un bypass jamás es silencioso).
+        force_stage_guard: Campo LEGADO estrictamente INERTE (P0-C). Se
+            conserva por compatibilidad de payload; NO saltea el guard
+            Stage 5→8. El intento se registra con ``logger.warning``.
         mode: Contrato de arranque (P0 SAFE CACHE). ``new`` (default) sólo
             arranca con el caché vacío; ``resume`` continúa desde un progreso
             demostrable sin truncarlo; ``rebuild`` regenera desde cero y exige
@@ -791,11 +793,9 @@ class GrassCacheService:
             perfil=pm.data_root / "profiles" / pm.source_profile,
         )
         if guard is not None:
-            # Un único registro, donde se decide, para TODA rama de rechazo del guard
-            # (paridad con el gemelo 5→6, que registra ``pipeline_stage=6``).
-            logger.warning(
-                "Guard Stage 5→8 rechazó el precache de grass: %s", guard, extra={"pipeline_stage": 8, "tx_id": None}
-            )
+            # Un ÚNICO registro por rechazo: lo emite ``registrar_denegacion``
+            # en el mismo punto donde se decide (el helper compartido), con
+            # ``pipeline_stage=8`` y ``tx_id`` para correlación estructurada.
             return self._error(guard, inicio)
 
         # PR-C: el preflight corre ANTES del fence y de cualquier lock o mutación.
@@ -831,7 +831,11 @@ class GrassCacheService:
         except (OSError, RuntimeError, TypeError, AttributeError) as exc:
             return self._error(f"No se pudo determinar el alcance físico del fence: {exc}", inicio)
         if bloqueo is not None:
-            logger.warning("Ritual de grass bloqueado por el fence: %s", bloqueo, extra={"pipeline_stage": 8})
+            logger.warning(
+                "Ritual de grass bloqueado por el fence: %s",
+                bloqueo,
+                extra={"pipeline_stage": 8, "tx_id": None},
+            )
             return self._error(bloqueo, inicio)
 
         run_id = uuid.uuid4().hex
@@ -888,6 +892,16 @@ class GrassCacheService:
             async with tx, autoridad, lo_tx:
                 lo_tx.acreditar_cierre()
                 await _exigir_leases()
+                # P0-C etapa (b): re-evaluación AUTORITATIVA bajo el lock, antes
+                # de reservar el fence, ``begin_transaction``, crear el clon o
+                # spawnear. Cierra la ventana TOCTOU entre la consulta previa y
+                # la mutación; invoca el MISMO helper que la etapa (a).
+                guard_bajo_lock = await self._stage_guard(
+                    force=False,
+                    perfil=pm.data_root / "profiles" / pm.source_profile,
+                )
+                if guard_bajo_lock is not None:
+                    return self._error(guard_bajo_lock, inicio)
                 bloqueo = await asyncio.to_thread(bloqueo_por_fence_scope, estado, scope)
                 if bloqueo is not None:
                     return self._error(bloqueo, inicio)
@@ -923,7 +937,11 @@ class GrassCacheService:
                     lo_tx.iniciar_mutacion()
                     adquirida = await lo_tx.drenar_mutacion(_reservar())
                     if not adquirida.ok:
-                        logger.error("No se adquirió el fence: %s", adquirida.bloqueo, extra={"pipeline_stage": 8})
+                        logger.error(
+                            "No se adquirió el fence: %s",
+                            adquirida.bloqueo,
+                            extra={"pipeline_stage": 8, "tx_id": None},
+                        )
                         raise FenceAdquisicionError(adquirida.bloqueo or "No se pudo reservar el fence de grass.")
                     await _exigir_reserva()
                     if await asyncio.to_thread(path_present, pm.config_mod_path):
@@ -1026,7 +1044,8 @@ class GrassCacheService:
             logger.warning(
                 "Stage 8 (No Grass In Objects): el ritual de grass falló",
                 exc_info=True,
-                extra={"pipeline_stage": 8},
+                # ``None`` sólo si la falla ocurrió antes de abrir la transacción.
+                extra={"pipeline_stage": 8, "tx_id": journal_tx},
             )
             error_msg = str(exc)
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
@@ -1088,6 +1107,7 @@ class GrassCacheService:
             self._invalidar_certificacion(
                 resultado,
                 "limpieza_incompleta" if limpieza_incompleta or teardown_failures else "operacion_invalidada",
+                tx_id=journal_tx,
             )
         if limpieza_incompleta and error_msg is None:
             resultado["message"] = "El ritual terminó, pero la limpieza del flag quedó incompleta: " + "; ".join(
@@ -1141,51 +1161,71 @@ class GrassCacheService:
     # ------------------------------------------------------------------
 
     async def _stage_guard(self, *, force: bool, perfil: pathlib.Path) -> str | None:
-        """Guard Stage 5→8: LOOT completado según el journal, o mensaje de error."""
+        """Guard Stage 5→8: evidencia LOOT de misma TX + frescura del perfil.
+
+        ``force_stage_guard`` queda ESTRICTAMENTE INERTE (P0-C): se conserva el
+        campo por compatibilidad de payload, pero jamás saltea el guard. Se
+        registra el intento de bypass y se evalúa igual que al gemelo 5→6.
+        """
         if force:
-            logger.warning("Guard Stage 5→8 SALTEADO por force_stage_guard=True (visible en HITL).")
-            return None
+            logger.warning(
+                "force_stage_guard=True ignorado: el bypass del guard Stage 5→8 está DESHABILITADO "
+                "(P0-C); se evalúa la evidencia de LOOT igual que sin el flag.",
+                extra={"pipeline_stage": 8, "tx_id": None},
+            )
         if self._journal is None:
-            return (
-                "Guard Stage 5→8: sin journal no puede verificarse que LOOT (Stage 5) haya "
-                "completado. Configurá el journal o pasá force_stage_guard=True (visible en HITL)."
+            return registrar_denegacion(
+                logger,
+                codigo="Guard Stage 5→8",
+                estado=StageReadinessState.MISSING,
+                detalle="Stage 5 (LOOT) no consta como completado: sin journal no puede verificarse el sort",
+                accion=ACCION_POR_ETAPA[5],
+                pipeline_stage=8,
+                prefijo_log="Guard Stage 5→8 rechazó el precache de grass",
             )
         try:
             # Resolver igual que LOOT brokered (``mutation_targets`` journaliza
             # resueltos): paridad con el guard gemelo 5→6 (C-10 del PR #1169).
             perfil = perfil.resolve()
         except Exception:  # noqa: BLE001 — sin raíz confiable no hay evidencia que valga
-            return "Guard Stage 5→8: no se pudo resolver el perfil activo para comprobar el sort de LOOT."
-        # Regla compartida con el guard gemelo 5→6 y con la supresión de informes
-        # tardíos: TODA la actividad LOOT del perfil cuenta, y el informe sólo vale
-        # si el último manifiesto es de SU transacción (ventana TOCTOU del informe
-        # post-lock, Codex #249).
-        evidencia = await evaluar_evidencia_loot(self._journal, agent_id=self.LOOT_AGENT_ID, raiz=perfil)
-        if evidencia is EvidenciaLoot.VIGENTE:
+            return registrar_denegacion(
+                logger,
+                codigo="Guard Stage 5→8",
+                estado=StageReadinessState.MISSING,
+                detalle="no se pudo resolver el perfil activo para comprobar el sort de LOOT",
+                accion=ACCION_POR_ETAPA[5],
+                pipeline_stage=8,
+                prefijo_log="Guard Stage 5→8 rechazó el precache de grass",
+            )
+        try:
+            veredicto = await evaluar_guard_etapa5(
+                journal=self._journal,
+                agent_id=self.LOOT_AGENT_ID,
+                raiz=perfil,
+                perfil=perfil,
+            )
+        except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
+            logger.warning("No se pudo consultar el journal para el guard Stage 5→8: %s", exc)
+            veredicto = VeredictoEtapa5(StageReadinessState.MISSING, "no se pudo consultar el journal de LOOT")
+        if veredicto.estado is StageReadinessState.COMMITTED_FRESH:
             return None
-        if evidencia is EvidenciaLoot.SIN_ACTIVIDAD:
-            return (
-                "Stage 5 (LOOT) no consta como completado en el journal: corré "
-                "execute_loot_sorting antes del precache de grass (orden del SOP), "
-                "o pasá force_stage_guard=True si sabés lo que hacés."
+        if veredicto.estado is StageReadinessState.MISSING:
+            # Código canónico que parsers y tests consultan: un informe legado
+            # (o sin evidencia LOOT) es MISSING, no un verde.
+            veredicto = VeredictoEtapa5(
+                StageReadinessState.MISSING,
+                f"Stage 5 (LOOT) no consta como completado: {veredicto.detalle}",
+                veredicto.tx_id,
             )
-        if evidencia is EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION:
-            return (
-                "Stage 5 (LOOT) no está estabilizado: el último informe commiteado no "
-                "pertenece al sort LOOT más reciente del perfil (otro sort está en curso "
-                "o no terminó). Esperá a que termine o corré execute_loot_sorting hasta "
-                "el éxito, o pasá force_stage_guard=True."
-            )
-        # Una operación COMPLETED pelada NO prueba un sort exitoso: LOOT
-        # persiste el ActionManifest (COMPLETED) ANTES de runner.sort(), y si
-        # el sort falla solo la TRANSACCIÓN se marca rolled-back — la operación
-        # queda. El marcador confiable es el FlightReport commiteado; el contrato
-        # LOOT↔grass vive en journal_contracts (review Codex #291 + §2.2).
-        return (
-            "Stage 5 (LOOT) no consta como completado Y commiteado: la última "
-            "operación journalizada de LOOT no es el informe de vuelo de un sort "
-            "exitoso (un manifiesto pre-sort queda COMPLETED aunque el sort falle). "
-            "Corré execute_loot_sorting hasta el éxito, o pasá force_stage_guard=True."
+        return registrar_denegacion(
+            logger,
+            codigo="Guard Stage 5→8",
+            estado=veredicto.estado,
+            detalle=veredicto.detalle,
+            accion=ACCION_POR_ETAPA[5],
+            pipeline_stage=8,
+            tx_id=veredicto.tx_id,
+            prefijo_log="Guard Stage 5→8 rechazó el precache de grass",
         )
 
     def _build_runner_config(self, params: GenerateGrassCacheParams, pm: GrassProfileManager) -> GrassCacheConfig:
@@ -1386,11 +1426,11 @@ class GrassCacheService:
                 journal_tx,
                 metadata["verdict"],
                 exc_info=True,
-                extra={"pipeline_stage": 8},
+                extra={"pipeline_stage": 8, "tx_id": journal_tx},
             )
 
     @staticmethod
-    def _invalidar_certificacion(resultado: dict[str, Any], razon: str) -> None:
+    def _invalidar_certificacion(resultado: dict[str, Any], razon: str, *, tx_id: int | None = None) -> None:
         """Degrada la certificación del resultado cuando la OPERACIÓN quedó invalidada (H6).
 
         La evidencia observada no se falsea: se marca la certificación como no válida, se deja la
@@ -1424,7 +1464,7 @@ class GrassCacheService:
             razon,
             veredicto.verdict,
             final.verdict,
-            extra={"pipeline_stage": 8},
+            extra={"pipeline_stage": 8, "tx_id": tx_id},
         )
 
     async def _journal_rollback_si_sigue_pendiente(self, journal_tx: int | None) -> None:

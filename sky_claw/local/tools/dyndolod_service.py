@@ -695,7 +695,7 @@ class DynDOLODPipelineService:
         """
         return await preflight_del_backend(self._spawn_strategy)
 
-    def verificar_etapas_previas(self) -> EvidenciaDeEtapasPrevias:
+    def verificar_etapas_previas(self, *, run_texgen: bool = True) -> EvidenciaDeEtapasPrevias:
         """SOP §5.2: artefactos de las etapas 6, 7 y 8 en el perfil activo (#661).
 
         Lo consulta el camino REMOTO (tool del agente) antes de lanzar la etapa 9,
@@ -706,6 +706,7 @@ class DynDOLODPipelineService:
         """
         from sky_claw.local.validators.etapas_previas_lods import (
             descubrir_plugins_de_synthesis,
+            marcar_corrida_parcial,
             verificar_etapas_previas_de_lods,
         )
 
@@ -721,6 +722,15 @@ class DynDOLODPipelineService:
             mods_dir: pathlib.Path | None = self._path_resolver.get_mo2_mods_path()
         except (RuntimeError, OSError, ValueError):
             mods_dir = None
+        # P0-C: las tres raíces del perfil permiten delegar la etapa 6 en
+        # ``evaluar_etapa6`` (recibo CAS + huella + SHA-256 del ganador) en vez
+        # de conformarse con ver el plugin habilitado. Sin alguna de ellas se
+        # conserva el contrato legado, fail-closed.
+        game = self._leer_del_resolver("get_skyrim_path")
+        perfil = plugins_txt.parent if isinstance(plugins_txt, pathlib.Path) else None
+        mo2 = data_root if isinstance(data_root, pathlib.Path) else None
+        game_path = game if isinstance(game, pathlib.Path) else None
+        usar_recibo = all(isinstance(valor, pathlib.Path) for valor in (perfil, game_path, mo2))
 
         # Fuente única de los destinos de Synthesis (incluida la raíz administrada de PR-2b):
         # una lista escrita acá a mano dejaba sin exigir los splits de un destino nuevo.
@@ -743,15 +753,20 @@ class DynDOLODPipelineService:
         plugins_synthesis = descubrir_plugins_de_synthesis(
             profile_identifier=synthesis_profile_id,
             carpetas_de_salida=carpetas_salida,
+            usar_cwd=False,  # P0-C: el descubrimiento no depende de Path.cwd().
         )
 
-        return verificar_etapas_previas_de_lods(
+        evidencia = verificar_etapas_previas_de_lods(
             plugins_txt=plugins_txt,
             modlist_txt=plugins_txt.parent / "modlist.txt" if plugins_txt is not None else None,
             mods_dir=mods_dir if isinstance(mods_dir, pathlib.Path) else None,
             overwrite_dir=data_root / "overwrite" if isinstance(data_root, pathlib.Path) else None,
             plugins_de_synthesis=plugins_synthesis,
+            perfil=perfil if usar_recibo else None,
+            game=game_path if usar_recibo else None,
+            mo2=mo2 if usar_recibo else None,
         )
+        return marcar_corrida_parcial(evidencia, run_texgen=run_texgen)
 
     async def verificar_checklist(self, *, run_texgen: bool = True) -> ChecklistDeEtapa9:
         """#997: el checklist del operador para ESTA corrida, de solo lectura y fuera del event loop.
@@ -842,7 +857,7 @@ class DynDOLODPipelineService:
                 ),
                 (
                     IdPrecondicion.ETAPAS_PREVIAS,
-                    lambda: chequear_etapas_previas(self.verificar_etapas_previas().faltantes),
+                    lambda: self._chequear_etapas_previas(run_texgen),
                 ),
                 (
                     IdPrecondicion.OUTPUT_DEL_PRESET,
@@ -855,6 +870,16 @@ class DynDOLODPipelineService:
             ]
         )
         return ChecklistDeEtapa9(resultados=tuple(self._chequeo_aislado(ficha_id, fn) for ficha_id, fn in chequeos))
+
+    def _chequear_etapas_previas(self, run_texgen: bool) -> ResultadoDePrecondicion:
+        """La ficha de etapas previas sale SOLO de ``faltantes``, la autoridad del bloqueo.
+
+        ``run_texgen`` llega al verificador para que una corrida parcial no exija TexGen.
+        El mapa tipado (``EvidenciaDeEtapasPrevias.estados``) no se copia a ``datos``:
+        ``ResultadoDePrecondicion.to_dict()`` no lo serializa y el usuario ya lee en la
+        tarjeta qué etapa falta y cómo arreglarla.
+        """
+        return chequear_etapas_previas(self.verificar_etapas_previas(run_texgen=run_texgen).faltantes)
 
     def _leer_del_resolver(self, metodo: str) -> object:
         """Lectura best-effort del resolver para el checklist: un accessor que falla o no existe es ``None``."""

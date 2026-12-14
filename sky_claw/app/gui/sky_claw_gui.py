@@ -871,8 +871,10 @@ def main_page() -> None:
 
     callbacks["leer_chat"] = _leer_chat
     if _chat_controller is not None:
+        # «Modo local», solo en la PC: el toggle de ESTA ventana se lee al enviar (el handler tiene
+        # contexto de cliente) y viaja con el mensaje; el daemon lo arma solo para ese turno del agente.
         callbacks["on_send_message"] = lambda msg: create_tracked_task(
-            _chat_controller.handle_send_message(msg), name="gui-send-message"
+            _chat_controller.handle_send_message(msg, modo_local=modo_local_enabled()), name="gui-send-message"
         )
     if _mod_controller is not None:
         callbacks["on_view_all_mods"] = _mod_controller.handle_view_all_mods
