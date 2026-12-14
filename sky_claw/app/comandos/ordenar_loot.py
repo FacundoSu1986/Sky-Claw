@@ -11,12 +11,15 @@ cambio en los mods durante esa espera no se detectaba; la GUI sí la capturaba a
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Final
 
 from sky_claw.app.core.models import LootExecutionParams
+
+logger = logging.getLogger(__name__)
 
 #: Nombre del comando en cada superficie. Congelado por igualdad en el ancla.
 NOMBRE_GUI: Final = "execute_loot_sorting"
@@ -73,9 +76,19 @@ def limpiar_aprobacion(servicio: Any, params: LootExecutionParams) -> None:
 
 
 @asynccontextmanager
-async def ventana_de_aprobacion(servicio: Any, params: LootExecutionParams) -> AsyncIterator[None]:
-    """Prepara la atestación y garantiza su limpieza al salir (mismo orden que el gate de la GUI)."""
-    await preparar_aprobacion(servicio, params)
+async def ventana_de_aprobacion_del_agente(servicio: Any, params: LootExecutionParams) -> AsyncIterator[None]:
+    """Prepara la atestación antes de preguntar y la limpia siempre (mismo orden que el gate de la GUI).
+
+    Si la preparación falla (MO2 sin modlist, runner sin atestación, LOOT sin configurar) el agente
+    sigue como antes de este cambio: pregunta y el sort, que reconstruye la atestación y corre el
+    preflight, devuelve el error canónico con ``success``/``message``. Fallar acá devolvería un error
+    crudo y escondería el mensaje del preflight. No preguntar cuando el backend no puede servir
+    (H-6) es otro cambio: queda pendiente.
+    """
+    try:
+        await preparar_aprobacion(servicio, params)
+    except Exception as exc:  # frontera deliberada: el sort reporta la causa con el contrato canónico
+        logger.warning("No se pudo preparar la atestación VFS de LOOT antes de la aprobación: %s", exc)
     try:
         yield
     finally:

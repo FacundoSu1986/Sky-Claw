@@ -115,7 +115,7 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
     # released by SnapshotTransactionLock.__aexit__ before the exception).
     params = ordenar_loot.parametros_del_agente(profile)
     try:
-        async with ordenar_loot.ventana_de_aprobacion(loot_service, params):
+        async with ordenar_loot.ventana_de_aprobacion_del_agente(loot_service, params):
             if aprobar is not None:
                 rechazo = await aprobar()
                 if rechazo is not None:

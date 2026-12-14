@@ -149,3 +149,19 @@ def test_el_agente_no_descarga_masterlist() -> None:
     assert ordenar_loot.parametros_del_agente(PERFIL) == LootExecutionParams(
         profile_name=PERFIL, update_masterlist=False
     )
+
+
+class _ServicioQueNoPrepara(_Servicio):
+    async def prepare_vfs_attestation(self, params: LootExecutionParams) -> None:
+        self.diario.append("preparar")
+        raise FileNotFoundError("modlist.txt")
+
+
+async def test_si_la_preparacion_falla_el_agente_sigue_como_antes_y_limpia(tmp_path: pathlib.Path) -> None:
+    # El sort reconstruye la atestación y su preflight devuelve el error canónico: un fallo de la
+    # preparación no se convierte en un error crudo que esconda ese mensaje.
+    diario: list[str] = []
+
+    await _receta_agente(tmp_path, _ServicioQueNoPrepara(diario), _Guard(diario, Decision.APPROVED))
+
+    assert diario == ["preparar", "aprobar", "ordenar", "limpiar"]
