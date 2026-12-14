@@ -11,8 +11,9 @@ de protección) y ANTES de tomar el lock o mutar nada: no se le pide al operador
 va a rechazar igual (mismo criterio que la instalación de mods, review Codex #1150 P19).
 
 **El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT y Pandora corren
-dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s): una aprobación que
-no llega termina en un rechazo legible ("no se aprobó a tiempo"), nunca en una cancelación muda. El
+dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
+envío del aviso incluido: una aprobación que no llega termina en un rechazo legible ("no se aprobó a
+tiempo"), nunca en una cancelación muda. El
 router les suma ese mismo plazo al round (``presupuesto_del_round``: 120 s + 60 s), así que aprobar
 tarde no le recorta tiempo a la corrida (``sky_claw/app/agent/plazo_de_aprobacion.py``). BodySlide ya
 corre como trabajo en segundo plano y pide la aprobación dentro del trabajo, con el plazo normal del
@@ -93,15 +94,26 @@ def crear_aprobador(
             )
             return None
         try:
-            decision = await hitl.request_approval(
+            pedido = hitl.request_approval(
                 request_id=new_hitl_request_id("agente-corrida"),
                 reason=motivo,
                 detail=detalle,
                 category="tool_execution",
                 timeout=plazo,
             )
+            if plazo is None:
+                decision = await pedido
+            else:
+                # El plazo cubre TODA la fase: el envío del aviso y la espera. El guard arranca su plazo
+                # recién cuando ``notify_fn`` vuelve, así que sin esta cota un Telegram lento le comería
+                # a la corrida el tiempo que el router le reserva (review CodeRabbit #1187).
+                async with asyncio.timeout(plazo):
+                    decision = await pedido
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            # Vencido (o un aprobado que llegó en el mismo instante del corte): fail-closed.
+            decision = Decision.TIMEOUT
         except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
             logger.exception("Aprobación de %s: el pedido al operador falló", herramienta)
             return _rechazo(f"{herramienta} no se ejecutó: no se pudo pedir la aprobación del operador ({exc}).")

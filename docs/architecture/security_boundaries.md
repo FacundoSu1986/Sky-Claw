@@ -42,7 +42,8 @@ pero un handler puede recibir un gate explícito, como ocurre con
 tienen: piden aprobación (categoría `tool_execution`, prefijo `agente-corrida`)
 después de sus precondiciones y antes del lock, y fallan cerrado sin guard, ante
 un rechazo, un timeout o un error del canal. LOOT y Pandora esperan la aprobación
-como máximo 60 s, y el router les suma esos 60 s a su ronda de tools (120 s + 60 s,
+como máximo 60 s, contando también el envío del aviso, y el router les suma esos
+60 s a su ronda de tools (120 s + 60 s,
 `presupuesto_del_round`), así que aprobar tarde no le recorta tiempo a la corrida;
 BodySlide pregunta
 dentro de su trabajo en segundo plano. «Modo local» los deja correr sin preguntar

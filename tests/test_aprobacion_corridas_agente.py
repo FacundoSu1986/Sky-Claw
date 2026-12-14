@@ -29,6 +29,7 @@ from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.agent.tools.aprobacion_corridas import (
     HERRAMIENTAS_CON_APROBACION_DE_CORRIDA,
     PLAZO_APROBACION_EN_ROUND_S,
+    crear_aprobador,
 )
 from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
 from sky_claw.app.security.hitl import Decision, HITLGuard
@@ -351,6 +352,55 @@ async def test_cancelar_con_la_aprobacion_pendiente_propaga_y_no_corre(
             await tarea
 
     assert servicio.called is False
+
+
+async def test_un_aviso_lento_no_estira_el_plazo_de_la_aprobacion() -> None:
+    """El plazo cubre TODA la fase de aprobación: el envío del aviso (``notify_fn``) y la espera.
+
+    El guard real arranca su plazo recién cuando ``notify_fn`` vuelve; si el plazo no cubriera el
+    envío, un Telegram lento le comería tiempo a la corrida dentro del round (review CodeRabbit #1187).
+    """
+    soltar_aviso = asyncio.Event()
+    pedidos: list[Any] = []
+
+    async def _aviso_colgado(req: Any) -> None:
+        pedidos.append(req)
+        await soltar_aviso.wait()  # el envío no termina: solo sale por cancelación
+
+    guard = HITLGuard(notify_fn=_aviso_colgado, timeout=5)
+    plazo = 0.2
+    aprobar = crear_aprobador(guard, herramienta="run_loot_sort", motivo="m", detalle="d", plazo=plazo)
+
+    loop = asyncio.get_running_loop()
+    inicio = loop.time()
+    rechazo = await asyncio.wait_for(aprobar(), timeout=3)
+    demora = loop.time() - inicio
+
+    assert rechazo is not None
+    resultado = json.loads(rechazo)
+    assert resultado["success"] is False
+    assert resultado["status"] == "denied"
+    assert "a tiempo" in resultado["message"]
+    assert demora < plazo + 1.0  # sin la cota total esperaría el envío (colgado) y después 5 s más
+    assert len(pedidos) == 1
+    # El pedido no queda huérfano en el guard: un respond tardío no encuentra nada que aprobar.
+    assert guard._pending == {}
+
+
+async def test_sin_plazo_propio_el_aviso_y_la_espera_quedan_en_manos_del_guard() -> None:
+    """BodySlide (``plazo=None``) corre fuera del round: no se le agrega una cota propia."""
+    aprobado = asyncio.Event()
+
+    async def _aviso_que_aprueba(req: Any) -> None:
+        await asyncio.sleep(0.05)
+        asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(guard.respond(req.request_id, True)))
+        aprobado.set()
+
+    guard = HITLGuard(notify_fn=_aviso_que_aprueba, timeout=5)
+    aprobar = crear_aprobador(guard, herramienta="run_bodyslide", motivo="m", detalle="d", plazo=None)
+
+    assert await asyncio.wait_for(aprobar(), timeout=3) is None
+    assert aprobado.is_set()
 
 
 async def test_cancelar_bodyslide_con_la_aprobacion_pendiente_cierra_el_trabajo_cancelado(
