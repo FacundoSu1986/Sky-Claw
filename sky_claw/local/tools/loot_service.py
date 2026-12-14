@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import logging
 import pathlib
 import time
@@ -1022,10 +1023,14 @@ class LootSortingService:
         profile = str(getattr(params, "profile_name", "Default"))
         runner = self._ensure_loot_runner(profile)
         prepare = getattr(runner, "prepare_attestation", None)
-        if prepare is None:
+        if not callable(prepare):
             return None
-        challenge = await prepare()
-        return challenge
+        challenge = prepare()
+        # Un runner sin atestación asíncrona (dobles de test, runners legacy) no prepara nada:
+        # el agente y la GUI comparten esta ventana (``comandos.ordenar_loot``).
+        if not inspect.isawaitable(challenge):
+            return None
+        return await challenge
 
     def clear_vfs_attestation(self, params: LootExecutionParams | None = None) -> None:
         """Descarta el preview de esta invocación, incluso si HITL deniega o cancela."""
