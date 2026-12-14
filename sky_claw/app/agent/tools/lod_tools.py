@@ -54,7 +54,12 @@ from sky_claw.local.tools.dyndolod_guia import (
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes, evidencia_tipada_de_faltantes
+from sky_claw.local.tools.stage_readiness import StageReadinessState
+from sky_claw.local.validators.etapas_previas_lods import (
+    EvidenciaDeEtapasPrevias,
+    estados_para_publicar,
+    evidencia_de_etapas_previas,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +76,8 @@ PLAZO_DEL_AVISO_DE_CANCELACION_S = 3.0
 
 #: Estados de un trabajo vivo (ocupa el único lugar del gestor).
 _ESTADOS_VIVOS = frozenset({"iniciado", "esperando_aprobacion", "en_curso"})
+
+_SKIPPED_EXPLICIT = StageReadinessState.SKIPPED_EXPLICIT.value
 
 #: Override humano del guard de etapas previas: recibe las etapas faltantes.
 AprobadorDeEtapasPrevias = Callable[[tuple[str, ...]], Awaitable[ResultadoConfirmacion]]
@@ -94,6 +101,9 @@ class TrabajoDeLods:
     terminado_en: float | None = None
     resultado: dict[str, Any] | None = None
     etapas_faltantes: tuple[str, ...] = ()
+    #: La evidencia TIPADA de la que salen ``etapas_faltantes`` (P1-C): el estado de cada dependencia se
+    #: publica desde sus motivos, nunca reconstruido del texto. ``None`` sólo en un trabajo sin faltantes.
+    evidencia_etapas_previas: EvidenciaDeEtapasPrevias | None = field(default=None, repr=False)
     tarea: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def resumen(self) -> dict[str, Any]:
@@ -155,6 +165,13 @@ def resumen_para_el_operador(trabajo: TrabajoDeLods) -> str:
     if isinstance(explicada, dict) and explicada.get("titulo"):
         criollo = f"{explicada['titulo']} {explicada.get('arreglo') or ''}".strip() + " — detalle: "
     return f"❌ Etapa 9 ({modo}) falló tras {duracion} min: {criollo}{prefijo}{detalle[:900]}{accion}"
+
+
+def _evidencia_del_trabajo(trabajo: TrabajoDeLods) -> EvidenciaDeEtapasPrevias:
+    """La evidencia tipada del trabajo; sin ella (trabajo armado a mano), una sin tipar que publica ``MISSING``."""
+    if trabajo.evidencia_etapas_previas is not None:
+        return trabajo.evidencia_etapas_previas
+    return EvidenciaDeEtapasPrevias(faltantes=trabajo.etapas_faltantes)
 
 
 def _resultado_por_backend_no_listo(motivo: str, trabajo: TrabajoDeLods) -> dict[str, Any]:
@@ -246,7 +263,8 @@ class GestorDeTrabajosDeLods:
                     "checklist": checklist.to_dict(),
                     "guia": checklist.guia(),
                 }
-            faltantes = await self._etapas_faltantes(servicio)
+            evidencia = await self._evidencia_de_etapas_previas(servicio)
+            faltantes = evidencia.faltantes
             if faltantes and self._aprobar_sin_etapas_previas is None:
                 return {
                     "success": False,
@@ -265,6 +283,7 @@ class GestorDeTrabajosDeLods:
                 iniciado_en=time.time(),
                 estado="esperando_aprobacion" if faltantes else "iniciado",
                 etapas_faltantes=faltantes,
+                evidencia_etapas_previas=evidencia,
             )
             trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
             self._actual = trabajo
@@ -291,9 +310,9 @@ class GestorDeTrabajosDeLods:
             respuesta["avisos"] = [f"{aviso.titulo} {aviso.arreglo}" for aviso in checklist.avisos()]
         return respuesta
 
-    async def _etapas_faltantes(self, servicio: Any) -> tuple[str, ...]:
-        """Evidencia de las etapas 6–8 del servicio. Fail-closed: no poder verificar es faltar."""
-        return await etapas_previas_faltantes(servicio.verificar_etapas_previas)
+    async def _evidencia_de_etapas_previas(self, servicio: Any) -> EvidenciaDeEtapasPrevias:
+        """Evidencia TIPADA de las etapas 6–8 del servicio. Fail-closed: no poder verificar es ``STALE``."""
+        return await evidencia_de_etapas_previas(servicio.verificar_etapas_previas)
 
     async def _correr(self, trabajo: TrabajoDeLods, servicio: Any) -> None:
         try:
@@ -328,8 +347,8 @@ class GestorDeTrabajosDeLods:
         if decision is ResultadoConfirmacion.APROBADA:
             # P0-C: el override APROBADO en el canal REMOTO declara
             # SKIPPED_EXPLICIT en el mapa tipado (jamás en desatendido).
-            evidencia = evidencia_tipada_de_faltantes(
-                trabajo.etapas_faltantes,
+            estados = estados_para_publicar(
+                _evidencia_del_trabajo(trabajo),
                 run_texgen=bool(trabajo.parametros.get("run_texgen", True)),
                 override_hitl=True,
                 interaction_mode="remoto",
@@ -337,9 +356,7 @@ class GestorDeTrabajosDeLods:
             logger.warning(
                 "etapa 9 remota (%s) lanzada SIN etapas previas por aprobación del operador [SKIPPED_EXPLICIT: %s]: %s",
                 trabajo.id,
-                ", ".join(
-                    sorted(dep for dep, estado in evidencia.estados.items() if estado.value == "SKIPPED_EXPLICIT")
-                ),
+                ", ".join(sorted(dep for dep, estado in estados.items() if estado == _SKIPPED_EXPLICIT)),
                 "; ".join(trabajo.etapas_faltantes),
                 extra=_EXTRA_DE_LA_ETAPA,
             )

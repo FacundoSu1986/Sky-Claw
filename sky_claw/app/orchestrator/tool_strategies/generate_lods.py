@@ -16,7 +16,8 @@ from sky_claw.local.tools.dyndolod_guia import (
 from sky_claw.local.tools.dyndolod_runner import DynDOLODExecutionError
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, ModoDeInteraccion, modo_de_interaccion_desde
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes, evidencia_tipada_de_faltantes
+from sky_claw.local.tools.stage_readiness import StageReadinessState
+from sky_claw.local.validators.etapas_previas_lods import estados_para_publicar, evidencia_de_etapas_previas
 
 if TYPE_CHECKING:
     from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
@@ -43,6 +44,8 @@ _EXTRA_DE_LA_ETAPA = {"pipeline_stage": 9, "tx_id": None}
 #: rechaza el servicio (review CodeRabbit, #906). Sin el centinela, ``None`` valía «ausente» y la guard le preguntaba
 #: al operador —hasta el plazo— por una petición que ninguna aprobación puede volver ejecutable.
 _SIN_MODO: Any = object()
+
+_SKIPPED_EXPLICIT = StageReadinessState.SKIPPED_EXPLICIT.value
 
 
 class GenerateLodsStrategy:
@@ -127,15 +130,9 @@ class GenerateLodsStrategy:
             # camino NUEVO de LODs también por el dispatcher, así que nace con el
             # guard de etapas previas. Acá no hay canal remoto para el override del
             # operador (eso es del camino remoto): sin las etapas 6–8, corta.
-            faltantes = await etapas_previas_faltantes(self.service.verificar_etapas_previas)
-            if faltantes:
-                # P0-C: estados tipados por dependencia. En DESATENDIDO jamás
-                # hay override: los estados bloqueantes siguen siendo MISSING/STALE.
-                evidencia = evidencia_tipada_de_faltantes(
-                    faltantes,
-                    run_texgen=_run_texgen_de(filtered),
-                    interaction_mode=ModoDeInteraccion.DESATENDIDO.value,
-                )
+            evidencia = await evidencia_de_etapas_previas(self.service.verificar_etapas_previas)
+            if not evidencia.completas():
+                faltantes = evidencia.faltantes
                 mensaje = (
                     "la etapa 9 desatendida no se lanza: faltan etapas previas (SOP §5.2): "
                     + "; ".join(faltantes)
@@ -147,7 +144,13 @@ class GenerateLodsStrategy:
                     "message": mensaje,
                     "errors": [mensaje],
                     "etapas_faltantes": list(faltantes),
-                    "estados_etapas_previas": {dep: estado.value for dep, estado in evidencia.estados.items()},
+                    # P0-C / P1-C: estados tipados por dependencia, derivados de los motivos (nunca del
+                    # texto). En DESATENDIDO jamás hay override: los bloqueantes siguen MISSING/STALE.
+                    "estados_etapas_previas": estados_para_publicar(
+                        evidencia,
+                        run_texgen=_run_texgen_de(filtered),
+                        interaction_mode=ModoDeInteraccion.DESATENDIDO.value,
+                    ),
                     "assisted": False,
                     "interaction_mode": ModoDeInteraccion.DESATENDIDO.value,
                 }
@@ -159,9 +162,10 @@ class GenerateLodsStrategy:
         Puede arrancar cuando las etapas 6–8 están completas, o cuando faltan y el operador confirma seguir igual.
         Cualquier otra respuesta (denegó, venció el plazo, no hay canal, el canal falló) corta antes del servicio.
         """
-        faltantes = await etapas_previas_faltantes(self.service.verificar_etapas_previas)
-        if not faltantes:
+        evidencia = await evidencia_de_etapas_previas(self.service.verificar_etapas_previas)
+        if evidencia.completas():
             return None
+        faltantes = evidencia.faltantes
         # B-3 (H-6): antes de pedirle al operador que apruebe seguir sin las etapas previas, el backend tiene
         # que poder servir la corrida: aprobar una que va a morir en el spawn es aprobar nada. Con las etapas
         # completas no hay pregunta que proteger (arriba): el spawn mismo refuta un backend caído.
@@ -173,8 +177,8 @@ class GenerateLodsStrategy:
             # P0-C: el override APROBADO en ASISTIDO declara SKIPPED_EXPLICIT en
             # el mapa tipado (jamás en desatendido). Se deja constancia en el
             # MISMO registro de la etapa, sin sumar uno nuevo.
-            evidencia = evidencia_tipada_de_faltantes(
-                faltantes,
+            estados = estados_para_publicar(
+                evidencia,
                 run_texgen=run_texgen,
                 override_hitl=True,
                 interaction_mode=ModoDeInteraccion.ASISTIDO.value,
@@ -182,9 +186,7 @@ class GenerateLodsStrategy:
             logger.warning(
                 "etapa 9 asistida lanzada por override del operador con etapas previas faltantes "
                 "(SOP §5.2) [SKIPPED_EXPLICIT: %s]: %s",
-                ", ".join(
-                    sorted(dep for dep, estado in evidencia.estados.items() if estado.value == "SKIPPED_EXPLICIT")
-                ),
+                ", ".join(sorted(dep for dep, estado in estados.items() if estado == _SKIPPED_EXPLICIT)),
                 "; ".join(faltantes),
                 extra=_EXTRA_DE_LA_ETAPA,
             )
@@ -208,12 +210,9 @@ class GenerateLodsStrategy:
             "message": mensaje,
             "errors": [mensaje],
             "etapas_faltantes": list(faltantes),
-            "estados_etapas_previas": {
-                dep: estado.value
-                for dep, estado in evidencia_tipada_de_faltantes(
-                    faltantes, run_texgen=run_texgen, interaction_mode=ModoDeInteraccion.ASISTIDO.value
-                ).estados.items()
-            },
+            "estados_etapas_previas": estados_para_publicar(
+                evidencia, run_texgen=run_texgen, interaction_mode=ModoDeInteraccion.ASISTIDO.value
+            ),
             "confirmacion": decision.value,
             "assisted": True,
             "interaction_mode": ModoDeInteraccion.ASISTIDO.value,

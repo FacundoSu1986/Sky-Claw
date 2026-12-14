@@ -35,15 +35,36 @@ from sky_claw.local.tools.stage_readiness import StageReadinessState
 from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
 from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
 from sky_claw.local.validators.etapas_previas_lods import (
+    CLASIFICACION_DE_MOTIVOS,
     DEPENDENCIA_ETAPA_6,
     DEPENDENCIA_ETAPA_7,
     DEPENDENCIA_ETAPA_8,
     DEPENDENCIA_TEXGEN,
+    DEPENDENCIAS_ETAPA_9,
+    CodigoDeMotivo,
     EvidenciaDeEtapasPrevias,
-    evidencia_tipada_de_faltantes,
+    MotivoDeEtapaPrevia,
+    estados_para_publicar,
+    evidencia_de_etapas_previas,
+    evidencia_desde_motivos,
     marcar_corrida_parcial,
     marcar_override_hitl,
     verificar_etapas_previas_de_lods,
+)
+
+
+def _evidencia(
+    *motivos: tuple[CodigoDeMotivo, tuple[str, ...], StageReadinessState, str],
+) -> EvidenciaDeEtapasPrevias:
+    """Doble TIPADO: la evidencia que produciría el verificador con estos motivos (P1-C)."""
+    return evidencia_desde_motivos(
+        [MotivoDeEtapaPrevia(codigo=c, dependencias=d, estado=e, texto=t) for c, d, e, t in motivos]
+    )
+
+
+#: «Falta la etapa 6»: el Bashed Patch no está habilitado (MISSING).
+_FALTA_ETAPA6 = _evidencia(
+    (CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO, (DEPENDENCIA_ETAPA_6,), StageReadinessState.MISSING, "etapa 6: falta")
 )
 
 # ---------------------------------------------------------------------------
@@ -377,12 +398,11 @@ def test_override_hitl_en_remoto_tambien_es_valido() -> None:
 async def test_el_desatendido_devuelve_estados_y_jamas_skipped_explicit() -> None:
     from sky_claw.app.orchestrator.tool_strategies.generate_lods import GenerateLodsStrategy
     from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
-    from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
     servicio = MagicMock()
     servicio.execute = MagicMock()
     servicio.verificar_backend_listo = MagicMock(return_value=PreflightDeBackend.ok())
-    servicio.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=("etapa 6: falta",)))
+    servicio.verificar_etapas_previas = MagicMock(return_value=_FALTA_ETAPA6)
     from unittest.mock import AsyncMock
 
     servicio.execute = AsyncMock(return_value={"success": True})
@@ -396,41 +416,45 @@ async def test_el_desatendido_devuelve_estados_y_jamas_skipped_explicit() -> Non
     assert "SKIPPED_EXPLICIT" not in estados.values()
 
 
-def test_evidencia_tipada_preserva_stale_de_los_motivos() -> None:
-    """P0-C (review): ``STALE`` no puede degradarse a ``MISSING`` al reconstruir el mapa."""
-    casos = (
-        ("etapa 6 (Wrye Bash): STALE — el recibo no acredita frescura", DEPENDENCIA_ETAPA_6),
-        ("etapa 8 (No Grass In Objects): STALE — modlist inválida", DEPENDENCIA_ETAPA_8),
-        (
-            "no se pudo leer el plugins.txt del perfil: sin load order no hay forma de probar las etapas 6 y 7",
-            DEPENDENCIA_ETAPA_7,
-        ),
-        ("etapa 7 (Synthesis): configuración V2 no verificable", DEPENDENCIA_ETAPA_7),
-        ("etapa 7 (Synthesis): los splits de 'Grupo' no son contiguos en plugins.txt", DEPENDENCIA_ETAPA_7),
-        ("etapa 7 (Synthesis): los splits de 'Grupo' no están ordenados ascendentemente", DEPENDENCIA_ETAPA_7),
-        ("etapa 7 (Synthesis): orden de grupos invertido en plugins.txt", DEPENDENCIA_ETAPA_7),
-    )
-    for motivo, dep in casos:
-        evidencia = evidencia_tipada_de_faltantes((motivo,))
-        assert evidencia.estado_de(dep) is StageReadinessState.STALE, motivo
-        assert dep in evidencia.dependencias_bloqueantes()
-    # Un motivo ajeno a la dependencia no la contamina.
-    assert (
-        evidencia_tipada_de_faltantes(("etapa 6 (Wrye Bash): STALE — recibo",)).estado_de(DEPENDENCIA_ETAPA_8)
-        is StageReadinessState.COMMITTED_FRESH
-    )
+@pytest.mark.parametrize(
+    "codigo",
+    sorted((c for c, clase in CLASIFICACION_DE_MOTIVOS.items() if StageReadinessState.STALE in clase.estados), key=str),
+    ids=str,
+)
+def test_un_motivo_stale_se_publica_stale_sin_mirar_su_texto(codigo: CodigoDeMotivo) -> None:
+    """P0-C (review) + P1-C: ``STALE`` no puede degradarse a ``MISSING`` al publicar el mapa.
+
+    Enumera TODOS los códigos que admiten ``STALE`` y les da un texto SIN ningún marcador: el
+    parser textual los habría publicado ``MISSING``; el estado sale del código.
+    """
+    dependencias = tuple(sorted(CLASIFICACION_DE_MOTIVOS[codigo].dependencias))
+    evidencia = _evidencia((codigo, dependencias, StageReadinessState.STALE, "motivo redactado sin marcador"))
+
+    publicados = estados_para_publicar(evidencia, run_texgen=True)
+
+    for dep in DEPENDENCIAS_ETAPA_9:
+        esperado = "STALE" if dep in dependencias else "COMMITTED_FRESH"
+        assert publicados[dep] == esperado, (codigo, dep)
+        if dep in dependencias:
+            assert dep in evidencia.dependencias_bloqueantes()
 
 
 async def test_el_desatendido_preserva_stale_en_estados_etapas_previas() -> None:
     from sky_claw.app.orchestrator.tool_strategies.generate_lods import GenerateLodsStrategy
     from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
-    from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
     servicio = MagicMock()
     servicio.execute = AsyncMock(return_value={"success": True})
     servicio.verificar_backend_listo = AsyncMock(return_value=PreflightDeBackend.ok())
     servicio.verificar_etapas_previas = MagicMock(
-        return_value=EvidenciaDeEtapasPrevias(faltantes=("etapa 6 (Wrye Bash): STALE — el SHA-256 del ganador cambió",))
+        return_value=_evidencia(
+            (
+                CodigoDeMotivo.ETAPA6_SIN_FRESCURA,
+                (DEPENDENCIA_ETAPA_6,),
+                StageReadinessState.STALE,
+                "etapa 6 (Wrye Bash): STALE — el SHA-256 del ganador cambió",
+            )
+        )
     )
     resultado = await GenerateLodsStrategy(servicio).execute({"preset": "Medium", "interaction_mode": "desatendido"})
     assert resultado["success"] is False
@@ -443,12 +467,20 @@ async def test_corrida_parcial_run_texgen_falso_marca_not_applicable_en_el_resul
 
     from sky_claw.app.orchestrator.tool_strategies.generate_lods import GenerateLodsStrategy
     from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
-    from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
     servicio = MagicMock()
     servicio.execute = AsyncMock(return_value={"success": True})
     servicio.verificar_backend_listo = AsyncMock(return_value=PreflightDeBackend.ok())
-    servicio.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=("etapa 7: falta",)))
+    servicio.verificar_etapas_previas = MagicMock(
+        return_value=_evidencia(
+            (
+                CodigoDeMotivo.SYNTHESIS_NO_HABILITADO,
+                (DEPENDENCIA_ETAPA_7,),
+                StageReadinessState.MISSING,
+                "etapa 7: falta",
+            )
+        )
+    )
     resultado = await GenerateLodsStrategy(servicio).execute({"run_texgen": False, "interaction_mode": "desatendido"})
     assert resultado["estados_etapas_previas"][DEPENDENCIA_TEXGEN] == "NOT_APPLICABLE"
     assert resultado["estados_etapas_previas"][DEPENDENCIA_ETAPA_7] == "MISSING"
@@ -458,12 +490,11 @@ async def test_override_aprobado_en_asistido_deja_constancia_de_skipped_explicit
     from sky_claw.app.orchestrator.tool_strategies.generate_lods import GenerateLodsStrategy
     from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
     from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-    from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
     servicio = MagicMock()
     servicio.execute = AsyncMock(return_value={"success": True})
     servicio.verificar_backend_listo = AsyncMock(return_value=PreflightDeBackend.ok())
-    servicio.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=("etapa 6: falta",)))
+    servicio.verificar_etapas_previas = MagicMock(return_value=_FALTA_ETAPA6)
 
     async def aprobar(_faltantes: tuple[str, ...]) -> ResultadoConfirmacion:
         return ResultadoConfirmacion.APROBADA
@@ -475,6 +506,7 @@ async def test_override_aprobado_en_asistido_deja_constancia_de_skipped_explicit
     assert resultado is None or resultado["success"] is True
     registros = [r for r in caplog.records if "SKIPPED_EXPLICIT" in r.getMessage()]
     assert len(registros) == 1
+    assert "[SKIPPED_EXPLICIT: 6]" in registros[0].getMessage()
     assert getattr(registros[0], "pipeline_stage", None) == 9
     assert "tx_id" in vars(registros[0])
 
@@ -513,10 +545,9 @@ async def test_override_remoto_aprobado_deja_constancia_de_skipped_explicit(capl
     from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods, TrabajoDeLods
     from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
     from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-    from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
     servicio = MagicMock()
-    servicio.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=("etapa 6: falta",)))
+    servicio.verificar_etapas_previas = MagicMock(return_value=_FALTA_ETAPA6)
     servicio.verificar_backend_listo = AsyncMock(return_value=PreflightDeBackend.ok())
     servicio.execute = AsyncMock(return_value={"success": True})
 
@@ -531,7 +562,8 @@ async def test_override_remoto_aprobado_deja_constancia_de_skipped_explicit(capl
         id="trabajo-remoto",
         parametros={"run_texgen": False},
         iniciado_en=0.0,
-        etapas_faltantes=("etapa 6: falta",),
+        etapas_faltantes=_FALTA_ETAPA6.faltantes,
+        evidencia_etapas_previas=_FALTA_ETAPA6,
     )
 
     with caplog.at_level(logging.WARNING):
@@ -539,6 +571,7 @@ async def test_override_remoto_aprobado_deja_constancia_de_skipped_explicit(capl
     assert aprobado is True
     registros = [r for r in caplog.records if "SKIPPED_EXPLICIT" in r.getMessage()]
     assert len(registros) == 1, "el override remoto aprobado debe dejar constancia de SKIPPED_EXPLICIT"
+    assert "[SKIPPED_EXPLICIT: 6]" in registros[0].getMessage()
     assert getattr(registros[0], "pipeline_stage", None) == 9
     assert "tx_id" in vars(registros[0])
 
@@ -555,35 +588,36 @@ def test_override_hitl_jamas_en_desatendido(tmp_path: pathlib.Path, caplog: Any)
 
 
 # ---------------------------------------------------------------------------
-# CodeRabbit #1183: un motivo que no se puede atribuir a una etapa no es «fresco»
+# CodeRabbit #1183 + P1-C: no poder verificar nunca deja una dependencia «fresca»
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("override", [False, True], ids=["sin_override", "override_asistido"])
-def test_un_fallo_de_verificacion_no_deja_dependencias_frescas(override: bool) -> None:
-    """``etapas_previas_faltantes`` devuelve «no se pudieron verificar las etapas
-    previas: …» cuando la verificación lanza. Ese motivo no nombra ninguna etapa:
-    antes las tres quedaban ``COMMITTED_FRESH`` y un override no registraba ningún
-    ``SKIPPED_EXPLICIT``. No se pudo verificar ⇒ ninguna dependencia está fresca."""
-    from sky_claw.local.validators.etapas_previas_lods import DEPENDENCIAS_ETAPA_9, evidencia_tipada_de_faltantes
+async def test_un_fallo_de_verificacion_no_deja_dependencias_frescas(override: bool) -> None:
+    """Cuando la verificación lanza, la compuerta única devuelve ``VERIFICACION_FALLIDA``: las tres
+    dependencias ``STALE`` (y ``SKIPPED_EXPLICIT`` sólo con un override aprobado). Antes quedaban
+    ``COMMITTED_FRESH`` porque el motivo no nombraba ninguna etapa."""
 
-    evidencia = evidencia_tipada_de_faltantes(
-        ("no se pudieron verificar las etapas previas: disco no disponible",),
-        override_hitl=override,
-        interaction_mode="asistido",
-    )
+    def explota() -> EvidenciaDeEtapasPrevias:
+        raise OSError("disco no disponible")
 
-    esperado = StageReadinessState.SKIPPED_EXPLICIT if override else StageReadinessState.STALE
-    assert {dep: evidencia.estados[dep] for dep in DEPENDENCIAS_ETAPA_9} == dict.fromkeys(
-        DEPENDENCIAS_ETAPA_9, esperado
-    )
+    evidencia = await evidencia_de_etapas_previas(explota)
+    publicados = estados_para_publicar(evidencia, run_texgen=True, override_hitl=override, interaction_mode="asistido")
+
+    esperado = "SKIPPED_EXPLICIT" if override else "STALE"
+    assert {dep: publicados[dep] for dep in DEPENDENCIAS_ETAPA_9} == dict.fromkeys(DEPENDENCIAS_ETAPA_9, esperado)
 
 
 def test_un_motivo_atribuido_no_contamina_a_las_otras_etapas() -> None:
-    """El arreglo sólo actúa sobre motivos huérfanos: el caso conocido no cambia."""
-    from sky_claw.local.validators.etapas_previas_lods import evidencia_tipada_de_faltantes
-
-    evidencia = evidencia_tipada_de_faltantes(("etapa 8 (No Grass In Objects): no hay cache de grass",))
+    """Un motivo sólo mueve las dependencias que su código nombra."""
+    evidencia = _evidencia(
+        (
+            CodigoDeMotivo.GRASS_CACHE_NO_VISIBLE,
+            (DEPENDENCIA_ETAPA_8,),
+            StageReadinessState.MISSING,
+            "etapa 8 (No Grass In Objects): no hay cache de grass",
+        )
+    )
     assert evidencia.estados["6"] is StageReadinessState.COMMITTED_FRESH
     assert evidencia.estados["7"] is StageReadinessState.COMMITTED_FRESH
     assert evidencia.estados["8"] is StageReadinessState.MISSING

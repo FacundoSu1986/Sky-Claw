@@ -607,7 +607,7 @@ def test_toda_superficie_que_reenvia_el_modo_pasa_por_el_guard_de_etapas_previas
     for relativa in superficies:
         arbol = ast.parse((RAIZ / relativa).read_text(encoding="utf-8"))
         nombres = {n.id for n in ast.walk(arbol) if isinstance(n, ast.Name)}
-        assert "etapas_previas_faltantes" in nombres, f"{relativa} reenvía el modo sin el guard de etapas previas"
+        assert "evidencia_de_etapas_previas" in nombres, f"{relativa} reenvía el modo sin el guard de etapas previas"
 
 
 def test_verificar_etapas_previas_con_grupo_custom_synthesis(tmp_path: pathlib.Path):
