@@ -118,6 +118,29 @@ async def ultimo_manifiesto_loot(
     )
 
 
+async def evaluar_evidencia_loot_con_informe(
+    journal: OperationJournal, *, agent_id: str, raiz: pathlib.Path
+) -> tuple[EvidenciaLoot, JournalEntry | None]:
+    """ÚNICA fuente de la regla de misma TX (#1177); devuelve además el informe.
+
+    La capa compartida de frescura (``stage_readiness.evaluar_guard_etapa5``)
+    necesita la metadata del ``FlightReport`` vigente para leer su huella, pero
+    NO puede consultar el journal por su cuenta: hacerlo reintroduciría la
+    lectura «última op = informe» sin comparar la transacción. Por eso el
+    veredicto y el informe salen juntos de esta primitiva.
+    """
+    ultima = await journal.get_last_operation(agent_id, statuses=list(ESTADOS_ACTIVIDAD_LOOT), bajo_raiz=raiz)
+    if ultima is None:
+        return EvidenciaLoot.SIN_ACTIVIDAD, None
+    if not is_flight_report_committed(ultima.metadata):
+        return EvidenciaLoot.SIN_INFORME_COMMITEADO, None
+    manifiesto = await ultimo_manifiesto_loot(journal, agent_id=agent_id, raiz=raiz)
+    ritual_informe = _ritual_id(ultima.metadata)
+    if manifiesto is None or ritual_informe is None or _ritual_id(manifiesto.metadata) != ritual_informe:
+        return EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION, None
+    return EvidenciaLoot.VIGENTE, ultima
+
+
 async def evaluar_evidencia_loot(journal: OperationJournal, *, agent_id: str, raiz: pathlib.Path) -> EvidenciaLoot:
     """¿Prueba el journal que LOOT ordenó *raiz* y que nada lo está reordenando?
 
@@ -132,16 +155,8 @@ async def evaluar_evidencia_loot(journal: OperationJournal, *, agent_id: str, ra
     (``loot-sort-<tx>``) que manifiesto e informe copian del mismo origen; un
     informe sin ``ritual_id`` o sin manifiesto bajo la raíz falla cerrado.
     """
-    ultima = await journal.get_last_operation(agent_id, statuses=list(ESTADOS_ACTIVIDAD_LOOT), bajo_raiz=raiz)
-    if ultima is None:
-        return EvidenciaLoot.SIN_ACTIVIDAD
-    if not is_flight_report_committed(ultima.metadata):
-        return EvidenciaLoot.SIN_INFORME_COMMITEADO
-    manifiesto = await ultimo_manifiesto_loot(journal, agent_id=agent_id, raiz=raiz)
-    ritual_informe = _ritual_id(ultima.metadata)
-    if manifiesto is None or ritual_informe is None or _ritual_id(manifiesto.metadata) != ritual_informe:
-        return EvidenciaLoot.INFORME_DE_OTRA_TRANSACCION
-    return EvidenciaLoot.VIGENTE
+    veredicto, _informe = await evaluar_evidencia_loot_con_informe(journal, agent_id=agent_id, raiz=raiz)
+    return veredicto
 
 
 def is_teardown_incomplete(metadata: Mapping[str, Any] | None) -> bool:
@@ -164,6 +179,7 @@ __all__ = [
     "TX_STATUS_COMMITTED",
     "EvidenciaLoot",
     "evaluar_evidencia_loot",
+    "evaluar_evidencia_loot_con_informe",
     "is_flight_report_committed",
     "is_teardown_incomplete",
     "ultimo_manifiesto_loot",

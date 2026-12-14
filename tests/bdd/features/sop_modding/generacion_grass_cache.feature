@@ -48,13 +48,15 @@ Feature: Generación de Grass Cache después de estabilizar el load order
     And el fallo se atribuye a "HITLGateUnavailable"
     And el ritual no alcanza ninguna mutación
 
-  Scenario: El bypass del guard de stage exige opt-in explícito
+  Scenario: El bypass del guard de stage quedó inerte y no exime el orden LOOT→grass
     Given que el operador aprueba la ejecución destructiva de "generate_grass_cache"
     And que LOOT no tiene un FlightReport commiteado en el journal
     When el dispatcher despacha "generate_grass_cache" para "Tamriel" con force_stage_guard
-    Then el contrato normalizado responde con éxito y mensaje vacío
+    Then el contrato normalizado responde con fallo
     And se solicita aprobación HITL para "generate_grass_cache"
-    And se solicitan los locks "grass-cache" y "load-order" en ese orden
+    And el mensaje normalizado indica ejecutar "execute_loot_sorting"
+    And se registra que el bypass force_stage_guard está deshabilitado
+    And el ritual no alcanza ninguna mutación
 
   # Estos escenarios afirman el contrato de orquestación con el runner mockeado.
   # El smoke real de NGIO/Skyrim permanece fuera de CI.

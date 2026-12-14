@@ -59,8 +59,9 @@ class GenerateGrassCacheStrategy:
         if params.max_restarts is not None:
             partes.append(f"max_restarts={params.max_restarts!r}")
         if params.force_stage_guard:
-            # Un bypass del guard Stage 5→8 jamás pasa desapercibido al humano.
-            partes.append("force_stage_guard=True (SALTEA el guard LOOT→grass)")
+            # P0-C: el campo quedó INERTE. Se declara igual para que el operador
+            # no crea que el guard LOOT→grass puede saltearse.
+            partes.append("force_stage_guard=True (INERTE: el guard LOOT→grass NO se saltea)")
         return ", ".join(partes)
 
     async def execute(self, payload_dict: dict[str, Any]) -> dict[str, Any]:

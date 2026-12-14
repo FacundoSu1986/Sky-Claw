@@ -38,7 +38,7 @@ from sky_claw.app.orchestrator.preview.action_manifest import build_action_manif
 from sky_claw.config import SystemPaths
 from sky_claw.local.tools.loot_service import LootSortingService
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
-from tests._loot_evidencia import simular_loot_vigente
+from tests._loot_evidencia import simular_loot_vigente, simular_loot_vigente_sin_frescura
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 _PAQUETE = _RAIZ / "sky_claw"
@@ -120,7 +120,11 @@ async def _emitir_flight_report_real_loot(db_path: pathlib.Path, target: pathlib
         )
         await journal.commit_transaction(tx_id)
         service = LootSortingService(snapshot_manager=MagicMock(), journal=journal)
-        await service._emit_flight_report(tx_id)
+        # P0-C: el informe real de LOOT porta la captura autenticada del perfil
+        # observada dentro del lock; sin ella el guard debe fallar cerrado.
+        evidencia = service._capturar_evidencia_frescura([target])
+        assert evidencia is not None
+        await service._emit_flight_report(tx_id, evidencia_frescura=evidencia)
         entry = await journal.get_last_operation(
             LootSortingService.AGENT_ID,
             statuses=[OperationStatus.COMPLETED],
@@ -131,6 +135,7 @@ async def _emitir_flight_report_real_loot(db_path: pathlib.Path, target: pathlib
         assert metadata["kind"] == "flight_report"
         assert metadata["transaction_status"] == "committed"
         assert metadata["files_touched"] == [str(target)]
+        assert metadata["evidencia_frescura"]["esquema"] == "skyclaw/dag/perfil/v1"
         assert entry.target_path == str(target)
     finally:
         await journal.close()
@@ -281,6 +286,23 @@ async def test_flight_report_no_commiteado_rechaza(tmp_path: pathlib.Path, sin_p
 
 
 @pytest.mark.asyncio
+async def test_informe_legado_commiteado_de_la_misma_tx_no_libera_la_etapa(
+    tmp_path: pathlib.Path, sin_preflight: None
+) -> None:
+    """P0-C: un FlightReport COMMITTED de la MISMA TX sin ``evidencia_frescura``
+    es legado. Ausencia ⇒ MISSING, nunca ``COMMITTED_FRESH`` (fail-closed)."""
+    journal = AsyncMock()
+    simular_loot_vigente_sin_frescura(journal)
+    servicio = _servicio(tmp_path, journal)
+
+    resultado = await servicio.ejecutar_fase_asistida(profile="P")
+
+    assert resultado["reason"] == "EtapaPreviaFaltante"
+    assert "MISSING" in resultado["message"]
+    assert "no porta la huella" in resultado["message"]
+
+
+@pytest.mark.asyncio
 async def test_flight_report_commiteado_pasa_el_guard(tmp_path: pathlib.Path, sin_preflight: None) -> None:
     """Con LOOT commiteado el guard pasa y la fase delega (acá cae en
     ``SinRutasResolubles`` porque el tmp no tiene artefacto: lo que se prueba es
@@ -323,7 +345,9 @@ async def test_resuelve_journal_canonico_y_acepta_flight_report_real_de_loot(
     instance_root = tmp_path / "mo2"
     target = instance_root / "profiles" / "Activo" / "plugins.txt"
     target.parent.mkdir(parents=True)
-    target.write_text("*Skyrim.esm\n", encoding="utf-8")
+    target.write_bytes(b"*Skyrim.esm\n")
+    (target.parent / "loadorder.txt").write_bytes(b"Skyrim.esm\n")
+    (target.parent / "modlist.txt").write_bytes(b"+Base\n")
     db_path = state_root / "locks" / "journal.db"
     target_path, metadata = await _emitir_flight_report_real_loot(db_path, target)
     assert target_path == str(target)
@@ -406,7 +430,9 @@ async def test_guard_acepta_informe_con_perfil_bajo_enlace(tmp_path: pathlib.Pat
     fisico = tmp_path / "fisico"
     plugins = fisico / "profiles" / "P" / "plugins.txt"
     plugins.parent.mkdir(parents=True)
-    plugins.write_text("*Skyrim.esm\n", encoding="utf-8")
+    plugins.write_bytes(b"*Skyrim.esm\n")
+    (plugins.parent / "loadorder.txt").write_bytes(b"Skyrim.esm\n")
+    (plugins.parent / "modlist.txt").write_bytes(b"+Base\n")
     logico = tmp_path / "logico"
     _enlazar_directorio(fisico, logico)
 
@@ -600,13 +626,18 @@ async def test_guard_cierra_el_journal_canonico_que_abre(
 async def test_rechazo_del_guard_deja_registro_estructurado(
     tmp_path: pathlib.Path, sin_preflight: None, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """El rechazo por falta de LOOT deja UN registro con ``pipeline_stage`` y
-    ``reason`` (las consultas por etapa no lo pierden)."""
+    """El rechazo por falta de LOOT deja UN registro de denegación accionable y
+    UNO de auditoría, ambos con ``pipeline_stage=6`` y ``tx_id`` explícito."""
     servicio = _servicio(tmp_path, _journal_sin_loot())
     with caplog.at_level(logging.INFO, logger="sky_claw.local.tools.wrye_bash_service"):
         resultado = await servicio.ejecutar_fase_asistida(profile="P")
 
     assert resultado["reason"] == "EtapaPreviaFaltante"
     registros = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 6]
-    assert len(registros) == 1
-    assert registros[0].resultado_asistido["reason"] == "EtapaPreviaFaltante"
+    assert len(registros) == 2
+    assert all("tx_id" in vars(r) for r in registros), "todo registro con etapa lleva tx_id"
+    denegaciones = [r for r in registros if "Guard Stage 5→6" in r.getMessage()]
+    assert len(denegaciones) == 1
+    assert "Acción:" in denegaciones[0].getMessage()
+    (auditoria,) = [r for r in registros if hasattr(r, "resultado_asistido")]
+    assert auditoria.resultado_asistido["reason"] == "EtapaPreviaFaltante"

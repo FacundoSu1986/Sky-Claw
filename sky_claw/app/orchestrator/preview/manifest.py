@@ -227,6 +227,13 @@ class FlightReport(BaseModel):
     # Slot para el post-run validator (T-21); mientras no exista, el renderer
     # lo declara explícitamente como no disponible en vez de omitirlo.
     post_run_validation: dict[str, Any] | None = None
+    # P0-C: huella canónica del perfil activo al commitear el sort de LOOT.
+    # ``None`` en los informes legados: los guards la tratan como ``MISSING``
+    # (fail-closed), nunca como verde. Viaja en la MISMA metadata del informe
+    # para no agregar una operación al journal y conservar #1177 (misma TX).
+    # Es un dict JSON (captura en base64 + huellas + listas explícitas de
+    # exclusión); no requiere columna nueva ni migración SQLite.
+    evidencia_frescura: dict[str, Any] | None = None
     # Degradado explícito: sin manifiesto persistido no hay vacío silencioso.
     degraded: bool = False
     degraded_reason: str | None = None

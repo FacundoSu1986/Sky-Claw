@@ -113,6 +113,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Centinelas de la base de ``modlist.txt`` para la evidencia de frescura (P0-C, CodeRabbit #1183):
+#: sin base (llamadores que no la pasan) se conserva la captura directa; ilegible ⇒ sin evidencia.
+_SIN_BASE_DE_MODLIST = object()
+_MODLIST_ILEGIBLE = object()
+
 
 class LootRunnerProtocol(Protocol):
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult: ...
@@ -1045,6 +1050,8 @@ class LootSortingService:
         rolled_back = False
         # T-21: se llena solo en el path de éxito (el validador es post-vuelo).
         post_run_payload: dict[str, Any] | None = None
+        # P0-C: huella del perfil observada DENTRO del lock, antes de soltarlo.
+        evidencia_frescura: dict[str, Any] | None = None
         # PR-2: veredicto verificado + telemetría física (no clasificadora).
         verdict: LootSortVerdict | None = None
         load_order_rewritten: bool | None = None
@@ -1167,6 +1174,10 @@ class LootSortingService:
                 # NO procede (se lanza dentro del lock → __aexit__ revierte).
                 if self._journal is not None:
                     journal_tx_id = await self._emit_action_manifest(tx, target_files, loot_version)
+                # P0-C (CodeRabbit #1183): ``modlist.txt`` ANTES del sort. MO2 no
+                # participa del lock de LOOT; si cambia durante la corrida, la huella
+                # posterior describiría un perfil que LOOT nunca vio.
+                modlist_antes = self._leer_modlist_del_perfil(target_files)
                 inicio_corrida = time.time()
                 await tx.assert_owned()
                 tx.iniciar_mutacion()
@@ -1187,6 +1198,13 @@ class LootSortingService:
                     # corrida, y filtrar por mtime lo haría depender del reloj
                     # daemon↔filesystem (un desfase descartaría la firma fatal: fail-open).
                     hallazgos_log = await asyncio.to_thread(read_loot_log_findings, loot_data_path)
+                # P0-C: huella del perfil DENTRO del lock y ANTES de leer el estado
+                # post-sort que juzga el veredicto (CodeRabbit #1183): lo que queda en
+                # el informe es el orden que LOOT verificó. Un cambio posterior (MO2 no
+                # participa del lock) hace diferir lo guardado del perfil vivo y el
+                # guard lo ve como STALE. Sin esta captura el informe sería legado y
+                # los guards cortarían.
+                evidencia_frescura = self._capturar_evidencia_frescura(target_files, modlist_antes=modlist_antes)
                 # PR-2: estado final, TODAVÍA dentro del lock. La telemetría física
                 # ya no clasifica (en 0.29.1 un NO_CHANGE legítimo no reescribe
                 # nada, ver _capturar_estado_de_archivos): sólo aporta
@@ -1267,6 +1285,7 @@ class LootSortingService:
                     before_order=before_order,
                     after_order=after_order,
                     post_run_validation=post_run_payload,
+                    evidencia_frescura=evidencia_frescura,
                 )
         except CutoverNoProvisionadoError as exc:
             # P11 (rig MVP 2026-12-07): no es contención. Es un usuario nuevo sin la autoridad durable de load-order,
@@ -1572,6 +1591,68 @@ class LootSortingService:
                 return True
         return False
 
+    @staticmethod
+    def _perfil_de_targets(target_files: list[pathlib.Path]) -> pathlib.Path | None:
+        """Directorio del perfil MO2 (``<datos>/profiles/<perfil>/``) según los targets resueltos."""
+        for archivo in target_files:
+            if archivo.name.lower() == "plugins.txt" and archivo.parent.parent.name.casefold() == "profiles":
+                return archivo.parent
+        return None
+
+    def _leer_modlist_del_perfil(self, target_files: list[pathlib.Path]) -> bytes | None | object:
+        """Bytes de ``modlist.txt`` del perfil ANTES del sort (``None`` si no existe).
+
+        Un error de lectura devuelve ``_MODLIST_ILEGIBLE``: sin base verificable la
+        captura posterior no puede probar que MO2 no cambió el perfil, y no se guarda
+        evidencia (fail-closed).
+        """
+        perfil = self._perfil_de_targets(target_files)
+        if perfil is None:
+            return _MODLIST_ILEGIBLE
+        try:
+            return (perfil / "modlist.txt").read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            logger.warning("LOOT: no se pudo leer modlist.txt antes del sort: %s", exc)
+            return _MODLIST_ILEGIBLE
+
+    def _capturar_evidencia_frescura(
+        self, target_files: list[pathlib.Path], *, modlist_antes: bytes | None | object = _SIN_BASE_DE_MODLIST
+    ) -> dict[str, Any] | None:
+        """Captura la huella canónica del perfil MO2 DENTRO del lock del sort.
+
+        El directorio del perfil se deriva de los ``target_files`` ya resueltos
+        por ``LoadOrderFileResolver`` (bajo ``<datos>/profiles/<perfil>/``): no
+        se usa ``Path.cwd()`` ni se agrega una resolución nueva de accessors.
+        Sin perfil MO2 verificable no se fabrica evidencia: el informe queda
+        legado y los guards 5→6/5→8 fallan cerrados.
+
+        ``modlist_antes`` son los bytes de ``modlist.txt`` leídos ANTES de correr
+        LOOT. Si la captura posterior difiere (MO2 no participa del lock y el
+        usuario pudo tocar mods durante el sort), la huella describiría un perfil
+        que LOOT no ordenó: no se guarda evidencia y los guards piden repetir LOOT.
+        """
+        perfil = self._perfil_de_targets(target_files)
+        if perfil is None:
+            return None
+        if modlist_antes is _MODLIST_ILEGIBLE:
+            return None
+        try:
+            from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
+
+            captura = capturar_perfil(perfil)
+            if modlist_antes is not _SIN_BASE_DE_MODLIST and captura.get("modlist.txt") != modlist_antes:
+                logger.warning(
+                    "LOOT: modlist.txt cambió mientras corría el sort; no se guarda evidencia de frescura "
+                    "(los pasos siguientes pedirán volver a ordenar con LOOT)"
+                )
+                return None
+            return construir_evidencia_frescura(captura)
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning("LOOT: no se pudo capturar la frescura del perfil activo: %s", exc)
+            return None
+
     async def _emit_flight_report(
         self,
         journal_tx_id: int,
@@ -1579,6 +1660,7 @@ class LootSortingService:
         before_order: list[str] | None = None,
         after_order: list[str] | None = None,
         post_run_validation: dict[str, Any] | None = None,
+        evidencia_frescura: dict[str, Any] | None = None,
     ) -> None:
         """Compone y persiste el FlightReport del sort ya terminado (T-28).
 
@@ -1617,6 +1699,10 @@ class LootSortingService:
             # post-run — el informe deja de decir "T-21 pendiente".
             if post_run_validation is not None:
                 report = report.model_copy(update={"post_run_validation": post_run_validation})
+            # P0-C: la evidencia se capturó DENTRO del lock y se adjunta acá, en
+            # la MISMA operación FlightReport (misma TX que el manifiesto, #1177).
+            if evidencia_frescura is not None:
+                report = report.model_copy(update={"evidencia_frescura": evidencia_frescura})
             await self._journal.persist_flight_report(
                 report,
                 agent_id=self.AGENT_ID,

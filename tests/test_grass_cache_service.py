@@ -45,7 +45,11 @@ from sky_claw.local.xedit.grass_analyzer import (
     ZeroBoundGrass,
     ZeroBoundReport,
 )
-from tests._loot_evidencia import sembrar_sort_loot_commiteado, simular_loot_vigente
+from tests._loot_evidencia import (
+    sembrar_sort_loot_commiteado,
+    simular_loot_vigente,
+    simular_loot_vigente_sin_frescura,
+)
 
 
 def _assert_error_de_contrato(result: dict[str, Any], fragmento: str) -> None:
@@ -315,8 +319,42 @@ async def test_generate_sin_journal_es_fail_closed(tmp_path: pathlib.Path) -> No
     colab["profile_manager"].create_clone_profile.assert_not_awaited()
 
 
-async def test_generate_force_stage_guard_saltea_el_guard(tmp_path: pathlib.Path) -> None:
-    service, _ = _servicio(tmp_path, journal=None)
+async def test_informe_legado_commiteado_de_la_misma_tx_no_libera_el_guard(tmp_path: pathlib.Path) -> None:
+    """P0-C: COMMITTED + misma TX + SIN huella ⇒ MISSING y cero mutaciones."""
+    journal = AsyncMock()
+    simular_loot_vigente_sin_frescura(journal)
+    service, colab = _servicio(tmp_path, journal=journal)
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is False
+    assert "Guard Stage 5→8" in resultado["message"]
+    assert "MISSING" in resultado["message"]
+    colab["profile_manager"].create_clone_profile.assert_not_awaited()
+    journal.begin_transaction.assert_not_awaited()
+
+
+async def test_generate_force_stage_guard_es_inerte_y_no_saltea_el_guard(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """P0-C: el bypass quedó DESHABILITADO. Se avisa y el guard sigue fail-closed."""
+    service, colab = _servicio(tmp_path, journal=None)
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate({**_PAYLOAD, "force_stage_guard": True})
+
+    assert resultado["success"] is False
+    assert "Guard Stage 5→8" in resultado["message"]
+    registros = [r for r in caplog.records if "bypass" in r.getMessage() and "DESHABILITADO" in r.getMessage()]
+    assert len(registros) == 1
+    assert getattr(registros[0], "pipeline_stage", None) == 8
+    assert "tx_id" in vars(registros[0])
+    colab["profile_manager"].create_clone_profile.assert_not_awaited()
+
+
+async def test_generate_force_stage_guard_no_rompe_un_guard_vigente(tmp_path: pathlib.Path) -> None:
+    """Inerte ≠ bloqueante: con LOOT vigente y fresco el flag no altera el camino feliz."""
+    service, _ = _servicio(tmp_path, journal=_journal_con_loot_completado())
 
     resultado = await service.generate({**_PAYLOAD, "force_stage_guard": True})
 
@@ -2352,3 +2390,37 @@ async def test_el_guard_no_acepta_el_sort_de_loot_de_otra_instalacion(tmp_path: 
         assert "Stage 5 (LOOT) no consta como completado" in resultado["message"]
     finally:
         await journal.close()
+
+
+async def test_falla_del_ritual_con_tx_abierta_registra_su_tx_id(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """CodeRabbit #1183: con la transacción ya abierta (77) el registro de la falla
+    lleva ESE ``tx_id``, no ``None``: es el registro que se busca al depurar."""
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    colab["runner"].run.side_effect = RuntimeError("el runner explotó")
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is False
+    registros = [r for r in caplog.records if "el ritual de grass falló" in r.getMessage()]
+    assert len(registros) == 1
+    assert getattr(registros[0], "pipeline_stage", None) == 8
+    assert getattr(registros[0], "tx_id", "ausente") == 77
+
+
+def test_invalidar_la_certificacion_conserva_el_tx_id(caplog: pytest.LogCaptureFixture) -> None:
+    resultado: dict[str, Any] = {
+        "verdict": "completed",
+        "certificado": True,
+        "success": False,
+        "verdict_razones": [],
+        "alcance_certificado": "completo",
+    }
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        GrassCacheService._invalidar_certificacion(resultado, "operacion_invalidada", tx_id=77)
+
+    (registro,) = [r for r in caplog.records if "Certificación invalidada" in r.getMessage()]
+    assert getattr(registro, "pipeline_stage", None) == 8
+    assert getattr(registro, "tx_id", "ausente") == 77

@@ -1565,8 +1565,9 @@ class TestAnclaConstructoresManualesDeMods:
         ("sky_claw/local/tools/loot_service.py", "LootSortingService._build_sources_resolver"): 1,
         ("sky_claw/local/validators/preflight_sensors.py", "build_mo2_profile_sources_resolver"): 1,
         ("sky_claw/local/validators/vfs_health.py", "VfsHealthChecker.check"): 1,
-        # Objetivo de salida de la síntesis (raíz MO2 cruda).
-        ("sky_claw/local/tools/output_targets.py", "synthesis_output_target"): 1,
+        # Objetivo de salida de la síntesis (raíz MO2 cruda): fallback ÚNICO que comparten
+        # `synthesis_output_target` y el guard bajo lock de Synthesis (CodeRabbit #1183).
+        ("sky_claw/local/tools/output_targets.py", "raiz_de_mods_de_synthesis"): 1,
         # Lado de la LECTURA del mismo resolver (PR-2b1): replica su fallback `<datos>/mods`
         # cuando el MODS_DIR no resolvió, o esa rama quedaría sin escanear en el guard de LODs.
         ("sky_claw/local/tools/output_targets.py", "carpetas_de_salida_de_synthesis"): 1,
