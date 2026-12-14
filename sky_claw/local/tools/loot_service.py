@@ -35,6 +35,7 @@ load order leída antes y después dentro del mismo lock.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import pathlib
 import time
@@ -173,6 +174,26 @@ def _is_per_profile_runner(runner: object) -> bool:
 # no la corrida real. Si esta detección se duplicara allá, sería exactamente el
 # desfasaje que el docstring de arriba existe para hacer imposible.
 es_runner_por_perfil = _is_per_profile_runner
+
+#: Perfil de la corrida en curso mientras corre su preflight: el binario que se mide es el del runner de
+#: ESE perfil. ``ContextVar`` y no atributo: la GUI y el agente comparten la instancia del servicio y una
+#: corrida no puede pisar el perfil de la otra.
+_PERFIL_DE_LA_CORRIDA: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "loot_perfil_de_la_corrida", default=None
+)
+
+#: Identidad de un ``LOOT.exe`` para la caché de versión: ruta, tamaño y fecha. Instalar o actualizar LOOT
+#: cambia la identidad aunque la ruta sea la misma, y entonces se vuelve a medir.
+_IdentidadDeLoot = tuple[str, int, int]
+
+
+def _identidad_de_loot(exe: pathlib.Path) -> _IdentidadDeLoot | None:
+    """Identidad del binario, o ``None`` si no existe o no se puede leer (no hay nada que recordar)."""
+    try:
+        estado = exe.stat()
+    except OSError:
+        return None
+    return (str(exe), estado.st_size, estado.st_mtime_ns)
 
 
 def _game_data_dir_del_runner(runner: object) -> pathlib.Path | None:
@@ -566,6 +587,10 @@ class LootSortingService:
         self._vfs_instance_id = vfs_instance_id
         self._require_vfs = require_vfs
         self._brokered_runners: dict[str, LootRunnerProtocol] = {}
+        # Caché de la versión de LOOT por IDENTIDAD del binario (revisión adversarial PR #1192): el servicio
+        # vive toda la sesión y la versión decide el rojo compuesto del preflight (enlaces + LOOT <0.29).
+        # Sólo se recuerda una versión CONFIRMADA: un «desconocido» se vuelve a medir en la próxima corrida.
+        self._versiones_de_loot: dict[_IdentidadDeLoot, tuple[int, int, int]] = {}
         # T-21: resolver de fuentes compartido con el validador post-run; lo
         # setea _ensure_preflight (None hasta entonces o con preflight inyectado).
         self._sources_resolver = None
@@ -603,7 +628,6 @@ class LootSortingService:
         # MODS_DIR declarado de la instancia resuelta (``mod_directory`` puede
         # vivir fuera de <datos>/mods; enumerar el default sería un scan ciego).
         mods_dir: pathlib.Path | None = None
-        loot_exe = self._loot_exe
 
         if self._path_resolver is not None:
             raw_game = self._path_resolver.get_skyrim_path_raw()
@@ -625,7 +649,6 @@ class LootSortingService:
                 # symlinks de ancestros) pero sí permite ver mods enlazados.
                 raw_mo2 = self._path_resolver.detect_mo2_path()
                 mo2_validated = raw_mo2 is not None
-            loot_exe = loot_exe or self._path_resolver.get_loot_exe()
 
         if raw_mo2 is None and self._mo2_root is not None:
             raw_mo2 = self._mo2_root
@@ -638,10 +661,6 @@ class LootSortingService:
             scan_mods_dir=mo2_validated,
             mods_dir=mods_dir,
         )
-
-        # Espejo del fallback de _ensure_loot_runner: el preflight debe medir
-        # la versión del binario que efectivamente va a correr.
-        loot_exe = loot_exe or pathlib.Path("loot.exe")
 
         # T-30w/T-21: el resolver de fuentes de plugins se comparte entre los
         # sensores de modlist y el check de headers del validador post-run.
@@ -692,9 +711,14 @@ class LootSortingService:
             else None
         )
 
+        # La versión de LOOT la mide el servicio, no el preflight: sobre el binario que el runner de la
+        # corrida VA a lanzar (``_exe_de_loot_para_el_preflight``) y con caché por identidad. El preflight
+        # no cachea (``cachear_version=False``): con el servicio vivo toda la sesión, una caché de por vida
+        # dejaba la decisión vieja tras instalar o actualizar LOOT. Revisión adversarial PR #1192.
         self._preflight = PreflightService(
             vfs_checker=vfs_checker,
-            loot_exe=loot_exe,
+            loot_version_detector=self._detectar_version_de_loot,
+            cachear_version=False,
             masters_check=masters_check,
             limits_check=limits_check,
             overwrite_check=overwrite_check,
@@ -702,6 +726,58 @@ class LootSortingService:
             visibility_check=visibility_check,
         )
         return self._preflight
+
+    async def _exe_de_loot_para_el_preflight(self) -> pathlib.Path | None:
+        """El ``LOOT.exe`` que va a lanzar el sort de ESTA corrida: una sola fuente con el lanzamiento.
+
+        Con un runner VFS-aware (producción: ``BrokeredLootRunner`` o la guardia rearmable de ``AppContext``)
+        contesta el runner del perfil de la corrida, que eligió su binario con las rutas vigentes
+        (``LOOT_EXE``, la config, la CLI o la instancia de MO2). Antes el preflight sólo miraba ``LOOT_EXE``
+        y caía a un ``loot.exe`` desnudo: versión desconocida y el rojo compuesto desaparecía. Un runner
+        ya armado sin ``for_profile`` (``LOOTRunner``) declara su ``loot_exe``. Sin runner todavía, la misma
+        cadena que usa ``_ensure_loot_runner`` para armarlo. ``None`` = no hay binario que medir.
+        """
+        runner: object | None = self._loot_runner
+        if runner is not None and _is_per_profile_runner(runner):
+            perfil = _PERFIL_DE_LA_CORRIDA.get() or self._profile or "Default"
+            runner = self._ensure_loot_runner(perfil)
+            efectivo = getattr(type(runner), "loot_exe_efectivo", None)
+            if callable(efectivo):
+                resultado = await efectivo(runner)
+                return resultado if isinstance(resultado, pathlib.Path) else None
+            return _loot_exe_del_runner(runner)
+        declarado = _loot_exe_del_runner(runner) if runner is not None else None
+        if declarado is not None:
+            return declarado
+        resuelto = self._path_resolver.get_loot_exe() if self._path_resolver is not None else None
+        return self._loot_exe or resuelto or pathlib.Path("loot.exe")
+
+    async def _detectar_version_de_loot(self) -> tuple[int, int, int] | None:
+        """Versión del LOOT de esta corrida, cacheada por identidad del binario (ruta, tamaño, fecha).
+
+        Lee el ``VERSIONINFO`` del PE (no lanza el proceso). El mismo binario no se vuelve a medir; uno
+        instalado o actualizado sí. Una versión desconocida no se recuerda: la próxima corrida mide de nuevo.
+        """
+        from sky_claw.local.loot.version import detect_loot_version
+
+        exe = await self._exe_de_loot_para_el_preflight()
+        if exe is None:
+            return None
+        identidad = await asyncio.to_thread(_identidad_de_loot, exe)
+        if identidad is not None and identidad in self._versiones_de_loot:
+            return self._versiones_de_loot[identidad]
+        version = await detect_loot_version(exe)
+        if identidad is not None and version is not None:
+            self._versiones_de_loot[identidad] = version
+        return version
+
+    async def _correr_preflight(self, preflight: PreflightService, profile: str) -> PreflightReport:
+        """Corre el gate con el perfil de la corrida a la vista del detector de versión."""
+        token = _PERFIL_DE_LA_CORRIDA.set(profile)
+        try:
+            return await preflight.run()
+        finally:
+            _PERFIL_DE_LA_CORRIDA.reset(token)
 
     def _build_permissions_check(self) -> PermissionsCheck | None:
         """Construye el closure del sensor de permisos de escritura (T-30·4).
@@ -1021,7 +1097,7 @@ class LootSortingService:
         preflight_report: PreflightReport | None = None
         preflight = None if override_preflight else self._ensure_preflight()
         if preflight is not None:
-            preflight_report = await preflight.run()
+            preflight_report = await self._correr_preflight(preflight, str(getattr(params, "profile_name", "Default")))
             loot_version = preflight.loot_version
             if preflight_report.blocks_mutations:
                 detail = "Preflight en rojo: el sort de LOOT quedó bloqueado. " + "; ".join(

@@ -598,10 +598,16 @@ def run_nicegui(
             # presets guardados). La GUI no los resuelve por su cuenta.
             bodyslide_cableado=ctx.bodyslide_cableado,
             grass_vfs_broker=ctx.vfs_broker,
-            loot_runner=ctx.vfs_loot_runner,
-            # La GUI es el path productivo: nunca degrada a un subprocess LOOT
-            # standalone si el bridge/broker no quedo disponible.
-            require_vfs=True,
+            # Servicio ÚNICO de LOOT: la MISMA instancia que usa el agente LLM
+            # (`run_loot_sort`), construida una vez por `AppContext` con el runner VFS
+            # y `require_vfs=True` (nunca degrada a un subprocess LOOT standalone).
+            # No se pasa `loot_runner`: con el servicio inyectado la composition lo
+            # rechaza. Ancla: tests/test_loot_servicio_unico.py.
+            loot_service=ctx.loot_service,
+            # Falla cerrado si algún día start_full no publica el servicio: el
+            # respaldo de la composition exige VFS en vez de degradar a un LOOT
+            # standalone. Con el servicio presente vale False y no aplica.
+            require_vfs=ctx.loot_service is None,
             # Fase 1 AI-assisted: callable lazy que resuelve router/sesión del
             # AppContext EN CADA llamada (el router se monta en start_full,
             # después de construir el supervisor; el hot-swap de provider se ve
