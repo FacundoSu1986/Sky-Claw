@@ -820,6 +820,10 @@ _ASK_DESPUES_DEL_SPAWN = {
 #: Preguntas que no están en el camino de ``generate_lods`` (otras tools, instaladores, sincronización de mods).
 _ASK_FUERA_DE_LA_ETAPA_9 = {
     ("sky_claw/app/agent/tools/nexus_tools.py", "download_mod"),
+    # Aprobación de las corridas del agente LLM (LOOT, Pandora, BodySlide): ninguna es la etapa 9. El censo
+    # cuenta la función que arma el aprobador y la que pregunta.
+    ("sky_claw/app/agent/tools/aprobacion_corridas.py", "crear_aprobador"),
+    ("sky_claw/app/agent/tools/aprobacion_corridas.py", "crear_aprobador._aprobar"),
     # BodySlide PR 4a: confirmar el preset elegido para un grupo escribe la config; no lanza ningún proceso.
     ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
     # BodySlide PR 4c-2: confirmar el ganador de una clave escribe la config; no lanza ningún proceso.

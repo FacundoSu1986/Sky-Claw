@@ -61,8 +61,9 @@ común. El resultado visual no sustituye la revisión del journal, logs o
 artefactos cuando la operación cambia archivos.
 
 La ruta LLM general es `lock-only` y no muestra este gate por herencia; sólo los
-handlers que inyectan `HITLGuard`, como ciertas descargas e instalaciones,
-solicitan aprobación propia.
+handlers que inyectan `HITLGuard` solicitan aprobación propia: ciertas descargas
+e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Esos
+pedidos del agente siempre muestran el modal, aunque «Modo local» esté activo.
 
 ## Estados de una tarjeta
 

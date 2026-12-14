@@ -38,7 +38,15 @@ HITL es una propiedad de un camino concreto:
 
 La capa de tools del LLM no tiene HITL general: su política base es lock-only,
 pero un handler puede recibir un gate explícito, como ocurre con
-`download_mod`. No documentar “todo es HITL” ni “todo es autónomo”.
+`download_mod`. `run_loot_sort`, `run_pandora` y `run_bodyslide` también lo
+tienen: piden aprobación (categoría `tool_execution`, prefijo `agente-corrida`)
+después de sus precondiciones y antes del lock, y fallan cerrado sin guard, ante
+un rechazo, un timeout o un error del canal. LOOT y Pandora esperan como máximo
+60 s para entrar en la ronda de tools del router (120 s); BodySlide pregunta
+dentro de su trabajo en segundo plano. La auto-aprobación de «Modo local» sólo
+vale dentro de un ritual de la GUI, así que no cubre estos pedidos. Siguen sin
+aprobación `generate_bashed_patch` y `run_xedit_script` (read-only). No
+documentar “todo es HITL” ni “todo es autónomo”.
 
 ## xEdit del agente LLM: read-only con pre-staging canónico (#548)
 

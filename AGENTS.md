@@ -274,6 +274,9 @@ veces (#214, #216) antes del fix de raíz.*
 **Capa del agente LLM**: política base lock-only, **sin middleware HITL
 general** (decisión documentada en #217). Los handlers que reciben un
 `HITLGuard` explícito, como `download_mod`, conservan su aprobación específica.
+`run_loot_sort`, `run_pandora` y `run_bodyslide` piden aprobación propia vía
+`crear_aprobador` (`aprobacion_corridas.py`); el conjunto está congelado por
+igualdad en `tests/test_aprobacion_corridas_agente.py`.
 
 **Persistencia de config.** Hay **dos** clases de config y no son
 intercambiables: `Config` (`sky_claw/config.py`, TOML, estado en `_data`, la que

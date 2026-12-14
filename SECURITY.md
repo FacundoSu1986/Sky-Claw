@@ -73,6 +73,11 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   DACLs restrictivas (`.sky_claw/`) donde el control está cableado.
 - Sandboxing de rutas con `PathValidator`
   (`sky_claw/app/security/path_validator.py`) relativo a `SystemPaths`.
+- Aprobación humana de las corridas del agente LLM: cuando el agente pide LOOT, Pandora
+  o BodySlide, Sky-Claw le pregunta al operador por su canal (`HITLGuard`, categoría
+  `tool_execution`) antes de tomar el lock. Sin canal, con un rechazo, sin respuesta a
+  tiempo o con un error del canal, no corre (falla cerrado). La auto-aprobación de
+  «Modo local» no cubre estos pedidos. Ancla: `tests/test_aprobacion_corridas_agente.py`.
 - Defensas del agente LLM: sanitización del mensaje, del historial y de los resultados de
   tools (`sanitize_for_prompt`). La detección de patrones de prompt injection (`TextInspector`)
   cubre el historial y los resultados de tools.

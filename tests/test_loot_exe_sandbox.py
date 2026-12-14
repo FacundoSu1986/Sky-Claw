@@ -20,6 +20,7 @@ import pytest
 from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.loot.cli import LOOTResult
+from tests._aprobacion_agente import GuardQueAprueba
 from tests._loot_witness import TESTIGO_FRESCO
 
 
@@ -46,6 +47,8 @@ def _make_registry(
         local_cfg=local_cfg,
         path_validator=path_validator,
         snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+        # El sort del agente pide aprobación (aprobacion_corridas): acá se prueba el sandbox del exe.
+        hitl=GuardQueAprueba(),
     )
 
 

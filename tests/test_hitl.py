@@ -194,6 +194,9 @@ class TestHitlProducerRequestIds:
     _EXPECTED_PRODUCERS = {
         # BodySlide PR 4a: el operador confirma el preset que se guarda para un grupo.
         "sky_claw/app/agent/tools/bodyslide_tools.py": {"guardar_preset_bodyslide": 1, "guardar_ganador_bodyslide": 1},
+        # Aprobación de las corridas del agente LLM (LOOT, Pandora, BodySlide): un solo productor, el
+        # aprobador que arma ``crear_aprobador``.
+        "sky_claw/app/agent/tools/aprobacion_corridas.py": {"_aprobar": 1},
         "sky_claw/app/agent/tools/nexus_tools.py": {"download_mod": 1},
         "sky_claw/app/agent/tools/system_tools.py": {"install_mod_from_archive": 1},
         # ADR 0018: aprobación de la admisión al laboratorio del xEdit Bridge (superficie LLM; la pide
@@ -228,6 +231,7 @@ class TestHitlProducerRequestIds:
     _EXPECTED_PREFIXES = {
         ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"): "bodyslide-preset",
         ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_ganador_bodyslide"): "bodyslide-ganador",
+        ("sky_claw/app/agent/tools/aprobacion_corridas.py", "_aprobar"): "agente-corrida",
         ("sky_claw/app/agent/tools/nexus_tools.py", "download_mod"): "nexus-download",
         ("sky_claw/app/agent/tools/system_tools.py", "install_mod_from_archive"): "mod-install",
         ("sky_claw/app/agent/tools/xedit_bridge_tools.py", "_pedir_aprobacion_de_admision"): "xedit-bridge-admit",

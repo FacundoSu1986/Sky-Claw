@@ -25,6 +25,7 @@ from sky_claw.local.loot.cli import (
 from sky_claw.local.loot.masterlist import MasterlistDownloader
 from sky_claw.local.loot.parser import LOOTOutputParser, LOOTResult
 from sky_claw.local.tools.loot_service import LOAD_ORDER_RESOURCE_ID
+from tests._aprobacion_agente import GuardQueAprueba
 from tests._loot_witness import TESTIGO_FRESCO
 
 if TYPE_CHECKING:
@@ -673,6 +674,8 @@ class TestLootSortTool:
                 sync_engine=sync,
                 loot_runner=mock_runner,
                 snapshot_manager=FileSnapshotManager(tmp_path / "snapshots"),
+                # El sort del agente pide aprobación (aprobacion_corridas): acá se prueba el runner.
+                hitl=GuardQueAprueba(),
             )
             import json
 
