@@ -12,6 +12,7 @@ la mete en todos los casos de comportamiento.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import pathlib
 from collections.abc import Awaitable, Callable
@@ -269,3 +270,66 @@ async def test_con_el_hitl_guard_real_la_decision_del_operador_manda(tmp_path: p
     assert corrida.corrio is False
     assert corrida.resultado["status"] == "denied"
     assert [p.category for p in pedidos] == ["tool_execution"]
+
+
+class _GuardQueEspera:
+    """Doble del ``HITLGuard`` que deja el pedido abierto: el operador todavía no contestó."""
+
+    def __init__(self) -> None:
+        self.pedido = asyncio.Event()
+
+    async def request_approval(self, **_kwargs: Any) -> Decision:
+        self.pedido.set()
+        await asyncio.Event().wait()  # nunca contesta: solo sale por cancelación
+        raise AssertionError("inalcanzable")
+
+
+@pytest.mark.parametrize("herramienta", ["run_loot_sort", "run_pandora"])
+async def test_cancelar_con_la_aprobacion_pendiente_propaga_y_no_corre(
+    tmp_path: pathlib.Path, herramienta: str
+) -> None:
+    """Una cancelación (el round del router, el apagado) mientras se espera al operador sale como
+    cancelación: no se convierte en un rechazo legible ni deja correr la herramienta."""
+    guard = _GuardQueEspera()
+    servicio = MagicMock()
+    servicio.return_value.sort_load_order = AsyncMock(return_value={"success": True, "message": ""})
+    servicio.return_value.generate_animations = AsyncMock(return_value={"success": True, "message": ""})
+    reg = _registry(tmp_path, guard, loot_runner=MagicMock(), pandora_runner=MagicMock(), snapshot_manager=MagicMock())
+    with (
+        patch.object(AsyncToolRegistry, "_resolve_pandora_runner", lambda self: self._pandora_runner),
+        patch("sky_claw.local.tools.loot_service.LootSortingService", servicio),
+        patch("sky_claw.local.tools.pandora_service.PandoraPipelineService", servicio),
+    ):
+        tarea = asyncio.create_task(reg.execute(herramienta, {}))
+        await asyncio.wait_for(guard.pedido.wait(), timeout=5)
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+
+    assert servicio.called is False
+
+
+async def test_cancelar_bodyslide_con_la_aprobacion_pendiente_cierra_el_trabajo_cancelado(
+    tmp_path: pathlib.Path,
+) -> None:
+    guard = _GuardQueEspera()
+    runner = MagicMock(spec=BodySlideRunner)
+    runner.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=tmp_path / "game")
+    gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
+    corrida = AsyncMock(return_value=json.dumps({"success": True, "message": ""}))
+    reg = _registry(tmp_path, guard, bodyslide_runner=runner, snapshot_manager=MagicMock(), bodyslide_jobs=gestor)
+    with (
+        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
+        patch("sky_claw.app.agent.tools.bodyslide_tools.run_bodyslide_batch", corrida),
+    ):
+        respuesta = json.loads(await reg.execute("run_bodyslide", {"group": "CBBE", "preset": "Curvas"}))
+        trabajo = gestor.actual
+        assert respuesta["success"] is True
+        assert trabajo is not None and trabajo.tarea is not None
+        await asyncio.wait_for(guard.pedido.wait(), timeout=5)
+        trabajo.tarea.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait_for(trabajo.tarea, timeout=5)
+
+    assert trabajo.estado == "cancelado"
+    assert corrida.called is False
