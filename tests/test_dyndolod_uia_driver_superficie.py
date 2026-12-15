@@ -67,8 +67,57 @@ PRIMITIVAS_WIN32_PROHIBIDAS: frozenset[str] = frozenset(
         "SetForegroundWindow",
         "WM_SETTEXT",
         "BM_CLICK",
+        # Teclado sintético de alto nivel (WScript/pywinauto): prohibido en TODO el paquete, no solo en la
+        # superficie UIA (condición del propietario al aceptar la excepción de abajo, #1198).
+        "SendKeys",
+        "send_keys",
     }
 )
+
+#: Excepción ACOTADA, por archivo y por primitiva, congelada por igualdad literal (decisión del propietario, PR-I
+#: PR 2, #1198). Motivo único: SSEEdit 4.1.5f lanzado headless con ``-script:`` (solo LECTURA) entra en el modo
+#: ``SSEScript 4.1.5f`` y no termina solo: abre el modal ``TfrmModuleSelect`` y ``-autoexit`` no lo cierra al
+#: terminar el script. El monitor postea ``BM_CLICK`` al ``OK`` de ese modal y ``WM_CLOSE`` al ``TfrmMain``, y SOLO a
+#: ventanas con ``pid == target_pid`` (en el código, ``self._pid``: el PID del hijo que entrega ``run_capture``),
+#: re-validado con ``GetWindowThreadProcessId`` antes de cada post. No usa UI Automation, ni ``SendKeys``,
+#: ``SendInput``, ``keybd_event``, ``mouse_event`` o ``SetForegroundWindow``, ni escribe texto (lo fija
+#: ``test_el_modulo_autorizado_no_usa_ui_automation_ni_input_sintetico``), y no toca DynDOLOD: lo que #661 dejó
+#: fuera sigue fuera. Agregar un archivo o una primitiva a esta tabla es otra decisión del propietario, no un fix.
+PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO: dict[str, frozenset[str]] = {
+    "sky_claw/local/xedit/_script_lifecycle.py": frozenset({"PostMessageW", "BM_CLICK"}),
+}
+
+#: Paquetes de UI Automation / automatización de GUI. Un módulo de la excepción Win32 no importa ninguno.
+PAQUETES_DE_AUTOMATIZACION_DE_GUI: frozenset[str] = frozenset(
+    {
+        "comtypes",
+        "pywinauto",
+        "uiautomation",
+        "win32api",
+        "win32gui",
+        "win32con",
+        "win32process",
+        "win32com",
+        "pythoncom",
+        "pywintypes",
+    }
+)
+
+#: Cargadores de DLL por nombre: cualquiera de estos en un módulo de la excepción escaparía del censo de abajo.
+_CARGADORES_IMPLICITOS: frozenset[str] = frozenset(
+    {
+        "windll",
+        "oledll",
+        "cdll",
+        "pydll",
+        "LoadLibrary",
+        "LoadLibraryA",
+        "LoadLibraryW",
+        "LoadLibraryExA",
+        "LoadLibraryExW",
+    }
+)
+_CONSTRUCTORES_DE_DLL: frozenset[str] = frozenset({"WinDLL", "CDLL", "OleDLL", "PyDLL"})
 
 SHA_TEXGEN = "0939bc8f8cbae2e1b38f17d56fecd1b7a941dade0554e944886bd7f5c4807a62"
 
@@ -121,8 +170,81 @@ def test_ninguna_primitiva_de_inyeccion_win32_vive_en_el_paquete():
     for archivo in sorted(PAQUETE.rglob("*.py")):
         nombrados = _nombres_de_codigo(archivo) & PRIMITIVAS_WIN32_PROHIBIDAS
         if nombrados:
-            culpables[str(archivo.relative_to(RAIZ))] = sorted(nombrados)
-    assert culpables == {}
+            culpables[archivo.relative_to(RAIZ).as_posix()] = sorted(nombrados)
+    # Igualdad literal: la excepción no puede crecer en silencio (otra primitiva u otro archivo rompe el ancla) ni
+    # quedar huérfana (si el monitor deja de nombrarlas, la tabla se achica a mano).
+    assert culpables == {ruta: sorted(prims) for ruta, prims in PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO.items()}
+
+
+def test_la_excepcion_win32_no_autoriza_inyeccion_de_input_ni_texto():
+    # Lo que #661 sacó del runtime (UIA, input sintético, foco, escribir texto) no se puede autorizar por esta tabla.
+    nunca = PRIMITIVAS_MUTANTES | {
+        "SendKeys",
+        "send_keys",
+        "SendInput",
+        "keybd_event",
+        "mouse_event",
+        "SetForegroundWindow",
+        "WM_SETTEXT",
+        "SetWindowText",
+        "SetWindowTextW",
+    }
+    for ruta, prims in PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO.items():
+        assert prims <= PRIMITIVAS_WIN32_PROHIBIDAS, ruta
+        assert not (prims & nunca), (ruta, sorted(prims & nunca))
+
+
+def _bibliotecas_nativas_cargadas(arbol: ast.AST) -> set[str]:
+    """Nombre (casefold, sin ``.dll``) de cada DLL que el árbol carga con ``WinDLL``/``CDLL``/``OleDLL``/``PyDLL``.
+
+    Un argumento que no es un literal se reporta como ``<dinámica>``: una DLL elegida en runtime no se audita.
+    """
+    cargadas: set[str] = set()
+    for nodo in ast.walk(arbol):
+        if not isinstance(nodo, ast.Call):
+            continue
+        func = nodo.func
+        nombre = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else None
+        if nombre not in _CONSTRUCTORES_DE_DLL:
+            continue
+        primero = nodo.args[0] if nodo.args else None
+        if isinstance(primero, ast.Constant) and isinstance(primero.value, str):
+            cargadas.add(primero.value.casefold().removesuffix(".dll"))
+        else:
+            cargadas.add("<dinámica>")
+    return cargadas
+
+
+@pytest.mark.parametrize(
+    ("fuente", "esperado"),
+    [
+        ('import ctypes\nctypes.WinDLL("user32", use_last_error=True)\n', {"user32"}),
+        ('from ctypes import WinDLL\nWinDLL("UIAutomationCore.dll")\n', {"uiautomationcore"}),
+        ("import ctypes\nctypes.OleDLL(nombre)\n", {"<dinámica>"}),
+        ('import ctypes\nctypes.CDLL("kernel32")\n', {"kernel32"}),
+        ("import ctypes\nx = 1\n", set()),
+    ],
+)
+def test_el_detector_de_dlls_cargadas(fuente, esperado):
+    # El ancla de abajo no puede pasar por no ver nada.
+    assert _bibliotecas_nativas_cargadas(ast.parse(fuente)) == esperado
+
+
+@pytest.mark.parametrize("ruta", sorted(PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO))
+def test_el_modulo_autorizado_no_usa_ui_automation_ni_input_sintetico(ruta):
+    """Condición del propietario para la excepción (#1198): el módulo autorizado no usa UI Automation, ni
+    ``SendKeys``/``SendInput``/``keybd_event``/``mouse_event``/``SetForegroundWindow``, y solo carga ``user32``."""
+    archivo = RAIZ / ruta
+    nombres = _nombres_de_codigo(archivo)
+    assert PRIMITIVAS_WIN32_AUTORIZADAS_POR_ARCHIVO[ruta] <= nombres, "el detector no ve nada: el ancla pasaría vacía"
+    # Patrones UIA (COM y envoltorios), teclado/mouse sintético, foco y despacho dinámico que los evadiría.
+    assert nombres & PRIMITIVAS_MUTANTES == set(), sorted(nombres & PRIMITIVAS_MUTANTES)
+    assert not [n for n in nombres if "uiautomation" in n.casefold()], "el módulo nombra UI Automation"
+    assert nombres & _CARGADORES_IMPLICITOS == set(), sorted(nombres & _CARGADORES_IMPLICITOS)
+    arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+    raices = {modulo.split(".")[0] for modulo in _modulos_importados(arbol)}
+    assert raices & PAQUETES_DE_AUTOMATIZACION_DE_GUI == set(), sorted(raices & PAQUETES_DE_AUTOMATIZACION_DE_GUI)
+    assert _bibliotecas_nativas_cargadas(arbol) == {"user32"}
 
 
 def _modulos_importados(arbol: ast.AST) -> set[str]:
