@@ -109,9 +109,7 @@ MECANISMO_DE_BORRADO: dict[str, str] = {
     "sky_claw/local/mo2/vfs.py": "link-aware",
     "sky_claw/local/runtime_vault/clone.py": "link-aware",
     "sky_claw/local/tools/_dir_rollback.py": "link-aware",
-    # BodySlide 2d-2b1: la recuperación de una publicación CONFIRMADA descarta el backup redundante del
-    # mod de salida previo. 2d-2b2: el armado borra su PROPIO destino (lo creó él) ante cualquier fallo.
-    "sky_claw/local/tools/bodyslide_publicacion.py": "link-aware",
+    # BodySlide 2d-2b2: el armado borra su PROPIO destino (lo creó él) ante cualquier fallo.
     "sky_claw/local/tools/bodyslide_salida.py": "link-aware",
     "sky_claw/local/tools/bodyslide_service.py": "link-aware",
     # T5-v2.1: borra su PROPIO directorio temporal de canal (lo creó `mkdtemp`).
@@ -129,6 +127,11 @@ MECANISMO_DE_BORRADO: dict[str, str] = {
     # borrar el mod previo y ahora lo aparta con un `DirectoryRollback`, que
     # delega en `_dir_rollback.py` (declarado acá). El barrido de la familia
     # sigue enumerando al borrador real, no al que delega.
+    # BodySlide 2d-2b1 → PR-J: la recuperación de una publicación CONFIRMADA descarta el backup
+    # redundante del mod de salida previo. El borrado se mudó con la mecánica a `publicacion_de_mod.py`;
+    # la fachada `bodyslide_publicacion.py` ya no borra y SALIÓ de este censo (mismo criterio que
+    # `dyndolod_runner.py`: se enumera al borrador real, no al que delega).
+    "sky_claw/local/tools/publicacion_de_mod.py": "link-aware",
     "sky_claw/local/tools/rollback_reconciler.py": "link-aware",
     # NP-E0b: el ejecutor de texconv borra su PROPIO espacio de trabajo (lo creó
     # `mkdtemp`: copia del binario, entrada y salida). Mismo criterio que los
@@ -482,9 +485,6 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     "sky_claw/local/mo2/bridge_installer.py": "no-requiere",
     "sky_claw/local/mo2/vfs.py": "requiere",
     "sky_claw/local/runtime_vault/clone.py": "requiere",
-    # BodySlide 2d-2b1: el backup es el mod de salida PREVIO, que pudo escribir BodySlide (legacy, antes
-    # del manifiesto) o tocar el operador: puede traer FILE_ATTRIBUTE_READONLY.
-    "sky_claw/local/tools/bodyslide_publicacion.py": "requiere",
     "sky_claw/local/tools/bodyslide_salida.py": "no-requiere",
     # BodySlide 2d-2c-2b: el staging de la corrida lo escribe BodySlide (herramienta externa), que
     # puede dejar archivos con FILE_ATTRIBUTE_READONLY; `_descartar_staging` pasa `limpiar_readonly=True`.
@@ -501,6 +501,10 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     # `tests/test_runner_defects_p1_p2.py::test_592_ancla_ast_...`. Si ese
     # keyword se cae, el descarte del backup vuelve a fallar en silencio sobre un
     # árbol read-only en el camino de ÉXITO.
+    # BodySlide 2d-2b1 → PR-J: el backup es el mod de salida PREVIO, que pudo escribir BodySlide (legacy,
+    # antes del manifiesto) o tocar el operador: puede traer FILE_ATTRIBUTE_READONLY. El borrado vive en
+    # `publicacion_de_mod.py`; la fachada `bodyslide_publicacion.py` ya no borra.
+    "sky_claw/local/tools/publicacion_de_mod.py": "requiere",
     "sky_claw/local/tools/rollback_reconciler.py": "requiere",
     # PR-1 (#975): Synthesis/LibGit2Sharp/NuGet pueden dejar archivos read-only en el TEMP
     # efímero por corrida (`synthesis_runner.py` ya pasa `limpiar_readonly=True`).
