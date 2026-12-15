@@ -27,11 +27,14 @@ from sky_claw.app.orchestrator.tool_strategies.middleware import (
     IdempotencyMiddleware,
 )
 from sky_claw.local.tools.tool_result import normalize_tool_result
+from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 from tests._orchestration_dispatcher_dependencies import crear_dependencias_dispatcher
 
 
 def _crear_dispatcher_con_servicio(dyndolod_service: Any) -> Any:
     """Helper para instanciar el dispatcher con el doble de dyndolod_service inyectado."""
+    # P1-C: el guard de etapas previas exige evidencia TIPADA; un MagicMock suelto es VERIFICACION_FALLIDA.
+    dyndolod_service.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=()))
     deps = crear_dependencias_dispatcher(dyndolod_service=dyndolod_service)
     gate = HitlGateMiddleware(allow_unattended=True)
     return build_orchestration_dispatcher(deps, hitl_gate=gate)
@@ -179,6 +182,8 @@ async def test_fallo_de_generate_lods_registra_estado_failed_en_state_machine() 
     idempotency = IdempotencyMiddleware(state_machine=sm)
     dyndolod_service = MagicMock()
     dyndolod_service.execute = AsyncMock(side_effect=RuntimeError("DynDOLOD falló catastróficamente"))
+    # P1-C: el guard de etapas previas exige evidencia TIPADA; un MagicMock suelto es VERIFICACION_FALLIDA.
+    dyndolod_service.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=()))
     deps = crear_dependencias_dispatcher(dyndolod_service=dyndolod_service)
     gate = HitlGateMiddleware(allow_unattended=True)
     dispatcher = build_orchestration_dispatcher(deps, hitl_gate=gate, idempotency=idempotency)
@@ -207,6 +212,8 @@ async def test_exito_de_generate_lods_registra_estado_completed_en_state_machine
     idempotency = IdempotencyMiddleware(state_machine=sm)
     dyndolod_service = MagicMock()
     dyndolod_service.execute = AsyncMock(return_value={"status": "success", "success": True, "message": "OK"})
+    # P1-C: el guard de etapas previas exige evidencia TIPADA; un MagicMock suelto es VERIFICACION_FALLIDA.
+    dyndolod_service.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=()))
     deps = crear_dependencias_dispatcher(dyndolod_service=dyndolod_service)
     gate = HitlGateMiddleware(allow_unattended=True)
     dispatcher = build_orchestration_dispatcher(deps, hitl_gate=gate, idempotency=idempotency)
