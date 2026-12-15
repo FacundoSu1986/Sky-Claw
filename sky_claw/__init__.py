@@ -16,7 +16,7 @@ except PackageNotFoundError:
     # exe, which does not bundle .dist-info). This literal is the single
     # manual version point: sky_claw.spec also falls back to it when building
     # the exe's VERSIONINFO resource. Bump it to match the release.
-    __version__ = "0.2.4"
+    __version__ = "0.3.0"
 
 # Perfil aislado (``SKYCLAW_ISOLATED``): se declara AL IMPORTAR el paquete, antes de que cualquier módulo lea el keyring.
 # NUNCA importa ``keyring`` acá (con ni sin el interruptor): el worker VFS importa este paquete antes de probar su Job y
