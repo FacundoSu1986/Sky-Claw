@@ -115,14 +115,16 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
     # released by SnapshotTransactionLock.__aexit__ before the exception).
     params = ordenar_loot.parametros_del_agente(profile)
     try:
-        async with ordenar_loot.ventana_de_aprobacion_del_agente(loot_service, params):
-            if aprobar is not None:
-                rechazo = await aprobar()
-                if rechazo is not None:
-                    return rechazo
-            res = await loot_service.sort_load_order(params)
+        # H-6: si LOOT no puede correr, el motivo llega sin pedirle al operador que apruebe nada.
+        sin_correr = ordenar_loot.respuesta_si_no_puede_correr(loot_service, params)
+        if sin_correr is not None:
+            res = sin_correr
+        else:
+            res = await _ordenar_con_aprobacion(loot_service, params, aprobar)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
+    if isinstance(res, str):
+        return res
     out: dict[str, Any] = {
         "profile": profile,
         "success": res.get("success", False),
@@ -149,6 +151,17 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
     if not out["success"] and res.get("logs"):
         out["error"] = res["logs"]
     return json.dumps(out)
+
+
+async def _ordenar_con_aprobacion(loot_service: Any, params: Any, aprobar: Aprobador | None) -> dict[str, Any] | str:
+    """Atestación → aprobación → sort, en el orden de la GUI. Devuelve el JSON de rechazo tal cual."""
+    async with ordenar_loot.ventana_de_aprobacion_del_agente(loot_service, params):
+        if aprobar is not None:
+            rechazo = await aprobar()
+            if rechazo is not None:
+                return rechazo
+        res: dict[str, Any] = await loot_service.sort_load_order(params)
+        return res
 
 
 async def run_xedit_script(xedit_runner: Any, script_name: str, plugins: list[str]) -> str:

@@ -54,7 +54,12 @@ from sky_claw.local.tools.dyndolod_guia import (
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
-from sky_claw.local.validators.etapas_previas_lods import etapas_previas_faltantes, evidencia_tipada_de_faltantes
+from sky_claw.local.tools.stage_readiness import StageReadinessState
+from sky_claw.local.validators.etapas_previas_lods import (
+    EvidenciaDeEtapasPrevias,
+    estados_para_publicar,
+    evidencia_de_etapas_previas,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +76,8 @@ PLAZO_DEL_AVISO_DE_CANCELACION_S = 3.0
 
 #: Estados de un trabajo vivo (ocupa el único lugar del gestor).
 _ESTADOS_VIVOS = frozenset({"iniciado", "esperando_aprobacion", "en_curso"})
+
+_SKIPPED_EXPLICIT = StageReadinessState.SKIPPED_EXPLICIT.value
 
 #: Override humano del guard de etapas previas: recibe las etapas faltantes.
 AprobadorDeEtapasPrevias = Callable[[tuple[str, ...]], Awaitable[ResultadoConfirmacion]]
@@ -94,6 +101,12 @@ class TrabajoDeLods:
     terminado_en: float | None = None
     resultado: dict[str, Any] | None = None
     etapas_faltantes: tuple[str, ...] = ()
+    #: La evidencia TIPADA de la que salen ``etapas_faltantes`` (P1-C): el estado de cada dependencia se
+    #: publica desde sus motivos, nunca reconstruido del texto. ``None`` sólo en un trabajo sin faltantes.
+    evidencia_etapas_previas: EvidenciaDeEtapasPrevias | None = field(default=None, repr=False)
+    #: ``True`` sólo después de que el operador APROBÓ por el canal remoto seguir sin las etapas previas:
+    #: es lo único que habilita ``SKIPPED_EXPLICIT`` en el mapa publicado.
+    override_hitl_aprobado: bool = False
     tarea: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def resumen(self) -> dict[str, Any]:
@@ -107,6 +120,7 @@ class TrabajoDeLods:
         }
         if self.etapas_faltantes:
             datos["etapas_faltantes"] = list(self.etapas_faltantes)
+            datos["estados_etapas_previas"] = self.estados_etapas_previas()
         if self.resultado is not None:
             datos["resultado"] = {
                 clave: self.resultado.get(clave)
@@ -129,6 +143,17 @@ class TrabajoDeLods:
                 if clave in self.resultado
             }
         return datos
+
+    def estados_etapas_previas(self) -> dict[str, str]:
+        """El mapa tipado del trabajo con el MISMO publicador que la GUI (P1-C): corrida parcial ⇒ TexGen
+        ``NOT_APPLICABLE``; ``SKIPPED_EXPLICIT`` sólo tras el override remoto aprobado."""
+        evidencia = self.evidencia_etapas_previas or EvidenciaDeEtapasPrevias(faltantes=self.etapas_faltantes)
+        return estados_para_publicar(
+            evidencia,
+            run_texgen=bool(self.parametros.get("run_texgen", True)),
+            override_hitl=self.override_hitl_aprobado,
+            interaction_mode="remoto",
+        )
 
 
 def resumen_para_el_operador(trabajo: TrabajoDeLods) -> str:
@@ -168,6 +193,7 @@ def _resultado_por_backend_no_listo(motivo: str, trabajo: TrabajoDeLods) -> dict
         "message": mensaje,
         "errors": [mensaje],
         "etapas_faltantes": list(trabajo.etapas_faltantes),
+        "estados_etapas_previas": trabajo.estados_etapas_previas(),
         "backend_no_listo": motivo,
     }
 
@@ -246,12 +272,17 @@ class GestorDeTrabajosDeLods:
                     "checklist": checklist.to_dict(),
                     "guia": checklist.guia(),
                 }
-            faltantes = await self._etapas_faltantes(servicio)
+            evidencia = await self._evidencia_de_etapas_previas(servicio)
+            faltantes = evidencia.faltantes
             if faltantes and self._aprobar_sin_etapas_previas is None:
                 return {
                     "success": False,
                     "message": "la etapa 9 no se lanza: faltan etapas previas (SOP §5.2): " + "; ".join(faltantes),
                     "etapas_faltantes": list(faltantes),
+                    # P1-C: el mismo esquema y la misma corrida parcial que la GUI; sin canal no hay override.
+                    "estados_etapas_previas": estados_para_publicar(
+                        evidencia, run_texgen=run_texgen, interaction_mode="remoto"
+                    ),
                 }
             parametros = {
                 "preset": preset,
@@ -265,6 +296,7 @@ class GestorDeTrabajosDeLods:
                 iniciado_en=time.time(),
                 estado="esperando_aprobacion" if faltantes else "iniciado",
                 etapas_faltantes=faltantes,
+                evidencia_etapas_previas=evidencia,
             )
             trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
             self._actual = trabajo
@@ -283,6 +315,7 @@ class GestorDeTrabajosDeLods:
         }
         if faltantes:
             respuesta["etapas_faltantes"] = list(faltantes)
+            respuesta["estados_etapas_previas"] = trabajo.estados_etapas_previas()
             respuesta["instrucciones"] = (
                 "Faltan etapas previas: primero te llega por este canal la pregunta de si seguir igual; "
                 "sin tu aprobación la etapa 9 no arranca. " + instruccion
@@ -291,9 +324,9 @@ class GestorDeTrabajosDeLods:
             respuesta["avisos"] = [f"{aviso.titulo} {aviso.arreglo}" for aviso in checklist.avisos()]
         return respuesta
 
-    async def _etapas_faltantes(self, servicio: Any) -> tuple[str, ...]:
-        """Evidencia de las etapas 6–8 del servicio. Fail-closed: no poder verificar es faltar."""
-        return await etapas_previas_faltantes(servicio.verificar_etapas_previas)
+    async def _evidencia_de_etapas_previas(self, servicio: Any) -> EvidenciaDeEtapasPrevias:
+        """Evidencia TIPADA de las etapas 6–8 del servicio. Fail-closed: no poder verificar es ``STALE``."""
+        return await evidencia_de_etapas_previas(servicio.verificar_etapas_previas)
 
     async def _correr(self, trabajo: TrabajoDeLods, servicio: Any) -> None:
         try:
@@ -328,18 +361,12 @@ class GestorDeTrabajosDeLods:
         if decision is ResultadoConfirmacion.APROBADA:
             # P0-C: el override APROBADO en el canal REMOTO declara
             # SKIPPED_EXPLICIT en el mapa tipado (jamás en desatendido).
-            evidencia = evidencia_tipada_de_faltantes(
-                trabajo.etapas_faltantes,
-                run_texgen=bool(trabajo.parametros.get("run_texgen", True)),
-                override_hitl=True,
-                interaction_mode="remoto",
-            )
+            trabajo.override_hitl_aprobado = True
+            estados = trabajo.estados_etapas_previas()
             logger.warning(
                 "etapa 9 remota (%s) lanzada SIN etapas previas por aprobación del operador [SKIPPED_EXPLICIT: %s]: %s",
                 trabajo.id,
-                ", ".join(
-                    sorted(dep for dep, estado in evidencia.estados.items() if estado.value == "SKIPPED_EXPLICIT")
-                ),
+                ", ".join(sorted(dep for dep, estado in estados.items() if estado == _SKIPPED_EXPLICIT)),
                 "; ".join(trabajo.etapas_faltantes),
                 extra=_EXTRA_DE_LA_ETAPA,
             )

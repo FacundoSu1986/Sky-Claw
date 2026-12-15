@@ -20,6 +20,7 @@ from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods
 from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativas
 from sky_claw.app.security.hitl import Decision
 from sky_claw.local.tools.xedit_bridge_service import ContextoAdmision
+from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
 RAIZ_TOOLS = pathlib.Path(__file__).resolve().parents[1] / "sky_claw" / "app" / "agent" / "tools"
 FORMATO = re.compile(r"^admision-\d{8}-\d{6}-[0-9a-f]{6}$")
@@ -60,7 +61,9 @@ async def test_dos_gestores_de_lods_distintos_no_generan_el_mismo_id() -> None:
     for _ in range(2):
         gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: object())
         # Se aísla el mecanismo del id: ni verificación de etapas ni corrida real.
-        gestor._etapas_faltantes = AsyncMock(return_value=())  # type: ignore[method-assign]  # noqa: SLF001
+        gestor._evidencia_de_etapas_previas = AsyncMock(  # type: ignore[method-assign]  # noqa: SLF001
+            return_value=EvidenciaDeEtapasPrevias(faltantes=())
+        )
         gestor._correr = AsyncMock(return_value=None)  # type: ignore[method-assign]  # noqa: SLF001
         respuesta = await gestor.iniciar(
             preset="Medium", run_texgen=False, create_snapshot=False, interaction_mode="asistido"

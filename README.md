@@ -141,7 +141,8 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 ## 📄 Licencia
 
 `GPL-3.0-or-later` para el código propio del repositorio (ver [LICENSE](LICENSE)).
-El ejecutable combinado `SkyClawApp.exe` se distribuye bajo **`GPL-3.0-only`** por incluir
-la transcripción atribuida `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`).
+Toda distribución que incluya la transcripción atribuida
+`sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`) se distribuye como conjunto bajo
+**`GPL-3.0-only`**: el ejecutable `SkyClawApp.exe` y también el wheel y el sdist.
 Las atribuciones de terceros, obligaciones copyleft (LGPL/MPL) y textos verbatim están en
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

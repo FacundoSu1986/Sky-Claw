@@ -23,6 +23,7 @@ from sky_claw.app.core.schemas import ScrapingQuery
 from sky_claw.app.orchestrator.supervisor import SupervisorAgent
 from sky_claw.app.orchestrator.tool_dispatcher import build_orchestration_dispatcher
 from sky_claw.app.orchestrator.tool_strategies.middleware import HitlGateMiddleware
+from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 from sky_claw.local.xedit.conflict_analyzer import ConflictReport
 from tests._orchestration_dispatcher_dependencies import crear_dependencias_desde_doble
 
@@ -44,6 +45,8 @@ def supervisor() -> SupervisorAgent:
     sup._xedit_service.execute_patch = AsyncMock()
     sup._dyndolod_service = MagicMock()
     sup._dyndolod_service.execute = AsyncMock()
+    # P1-C: el guard de etapas previas exige evidencia TIPADA; un MagicMock suelto es VERIFICACION_FALLIDA.
+    sup._dyndolod_service.verificar_etapas_previas = MagicMock(return_value=EvidenciaDeEtapasPrevias(faltantes=()))
     sup._pandora_service = MagicMock()
     sup._pandora_service.generate_animations = AsyncMock()
     sup._grass_cache_service = MagicMock()

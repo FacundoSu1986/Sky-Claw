@@ -1225,8 +1225,33 @@ def test_pkg02c_negativo_inventario_ausente_malformado_o_vacio_falla(inventario_
     assert len(errores) >= 1
 
 
+def _legal_copyright_del_spec() -> str:
+    """Devuelve el valor literal de ``StringStruct("LegalCopyright", ...)`` en ``sky_claw.spec`` (por AST)."""
+    import ast
+
+    arbol = ast.parse((REPO_ROOT / "sky_claw.spec").read_text(encoding="utf-8"))
+    valores = [
+        nodo.args[1].value
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call)
+        and getattr(nodo.func, "id", None) == "StringStruct"
+        and len(nodo.args) == 2
+        and isinstance(nodo.args[0], ast.Constant)
+        and nodo.args[0].value == "LegalCopyright"
+        and isinstance(nodo.args[1], ast.Constant)
+    ]
+    assert len(valores) == 1, f"se esperaba un único LegalCopyright literal en sky_claw.spec, hay {len(valores)}"
+    return str(valores[0])
+
+
 def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
-    """Ancla PR-LIC-06: LICENSE, pyproject.toml, README.md y THIRD_PARTY_NOTICES.md reflejan GPL-3.0-or-later y mantienen RELEASE_PUBLICATION_HOLD."""
+    """Ancla PR-LIC-06: toda superficie que declara la licencia dice lo mismo.
+
+    LICENSE, pyproject.toml, README.md, THIRD_PARTY_NOTICES.md y el recurso de versión que
+    ``sky_claw.spec`` incrusta en ``SkyClawApp.exe`` (Propiedades → Detalles en Windows).
+    El spec quedó afuera de la migración MIT → GPL y siguió diciendo «MIT License»: por eso
+    está acá.
+    """
     import tomllib
 
     lic_txt = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
@@ -1245,6 +1270,15 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
     assert "GPL-3.0-or-later" in readme_txt
     assert "GPL-3.0-only" in readme_txt
     assert "License-MIT" not in readme_txt
+    # El «only» alcanza a toda distribución que lleve la transcripción, no solo al .exe.
+    assert "wheel" in readme_txt
+    assert "sdist" in readme_txt
+
+    # Metadatos del ejecutable: el campo LegalCopyright es lo que ve el usuario final en Windows.
+    copyright_exe = _legal_copyright_del_spec()
+    assert "GPL-3.0-only" in copyright_exe
+    assert "Copyright" in copyright_exe
+    assert "MIT" not in copyright_exe
 
     notices_txt = NOTICES_PATH.read_text(encoding="utf-8")
     assert "System Library Exception" in notices_txt

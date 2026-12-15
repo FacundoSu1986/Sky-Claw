@@ -1369,7 +1369,8 @@ def reconciliar(
         "downloadLocation": "NOASSERTION",
         "filesAnalyzed": False,
         "checksums": [{"algorithm": "SHA256", "checksumValue": exe_sha256}] if exe_sha256 else [],
-        "licenseDeclared": "GPL-3.0-or-later",
+        # Misma expresión que pyproject.toml cuando el binario lleva la transcripción GPL-3.0-only.
+        "licenseDeclared": ("GPL-3.0-or-later AND GPL-3.0-only" if gpl3_attributed_entries else "GPL-3.0-or-later"),
         "licenseConcluded": exe_licencia_concluida,
         "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
         "primaryPackagePurpose": "APPLICATION",

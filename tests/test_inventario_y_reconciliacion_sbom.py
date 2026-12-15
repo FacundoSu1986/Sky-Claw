@@ -2058,7 +2058,8 @@ def test_lic06_sbom_emite_gpl3_or_later_y_gpl3_only_en_binario_combinado(tmp_pat
     )
     assert rep_comb["license_uncertainties"] == []
     pkg_exe_comb = next(p for p in sbom_comb["packages"] if p["SPDXID"] == "SPDXRef-Package-SkyClawApp-Exe")
-    assert pkg_exe_comb["licenseDeclared"] == "GPL-3.0-or-later"
+    # La declaración del binario combinado coincide con la de pyproject.toml (misma expresión SPDX).
+    assert pkg_exe_comb["licenseDeclared"] == "GPL-3.0-or-later AND GPL-3.0-only"
     assert pkg_exe_comb["licenseConcluded"] == "GPL-3.0-only"
     assert "sky_claw.local.assets.auto_parallax_regla" in pkg_exe_comb.get("comment", "")
 

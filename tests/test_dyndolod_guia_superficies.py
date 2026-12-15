@@ -6,7 +6,7 @@ cada lanzador lo consulta ANTES de preguntarle algo al operador o de lanzar un t
 aprobación que el servicio va a refutar.
 
 Las superficies se ENUMERAN por AST (no se escriben a mano): la familia de lanzadores se reconoce por la huella de
-los guards hermanos que ya existen (``etapas_previas_faltantes`` / ``verificar_backend_listo``). Un lanzador nuevo
+los guards hermanos que ya existen (``evidencia_de_etapas_previas`` / ``verificar_backend_listo``). Un lanzador nuevo
 que copie esos guards sin el checklist rompe acá.
 """
 
@@ -307,7 +307,7 @@ def test_la_familia_de_lanzadores_esta_congelada_y_todos_consultan_el_checklist(
         relativa
         for relativa, arbol in _modulos_de_produccion()
         if relativa not in AGUAS_ABAJO_DE_LA_COMPUERTA
-        and (_llama(arbol, "etapas_previas_faltantes") or _llama(arbol, "verificar_backend_listo"))
+        and (_llama(arbol, "evidencia_de_etapas_previas") or _llama(arbol, "verificar_backend_listo"))
     }
     assert lanzadores == LANZADORES_DE_LA_ETAPA9, "cambió la familia de lanzadores: decidí su checklist"
     sin_checklist = {
@@ -329,13 +329,13 @@ def test_cada_lanzador_consulta_el_checklist_antes_de_preguntar_o_lanzar() -> No
         execute, "_guard_de_etapas_previas_del_asistido"
     )
     assert _primera_linea_de_llamada(execute, "checklist_temprano") < _primera_linea_de_llamada(
-        execute, "etapas_previas_faltantes"
+        execute, "evidencia_de_etapas_previas"
     )
 
     agente = ast.parse((SKY_CLAW / "app/agent/tools/lod_tools.py").read_text("utf-8"))
     iniciar = _funcion(agente, "GestorDeTrabajosDeLods", "iniciar")
     linea = _primera_linea_de_llamada(iniciar, "checklist_temprano")
-    assert linea < _primera_linea_de_llamada(iniciar, "_etapas_faltantes")
+    assert linea < _primera_linea_de_llamada(iniciar, "_evidencia_de_etapas_previas")
     assert linea < _primera_linea_de_llamada(iniciar, "create_task")
 
 
