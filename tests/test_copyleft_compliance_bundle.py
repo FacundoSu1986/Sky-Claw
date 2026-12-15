@@ -1650,8 +1650,10 @@ def test_lic07_resolver_version_dinamica_acepta_app_version_y_bloquea_discrepanc
     pyproj_dinamico = b'[project]\nname = "sky-claw"\ndynamic = ["version"]\n'
     pyproj_estatico = b'[project]\nname = "sky-claw"\nversion = "0.2.4"\n'
 
-    assert emp._resolver_version_app_desde_pyproject(pyproj_dinamico, app_version="0.3.0") == "0.3.0"
-    assert emp._resolver_version_app_desde_pyproject(pyproj_dinamico, app_version=None) == "0.2.4"
+    assert emp._resolver_version_app_desde_pyproject(pyproj_dinamico, app_version="9.8.7") == "9.8.7"
+    # Sin --app-version cae al fallback, que es el mismo literal que sky_claw.__version__ en el exe congelado
+    # (lo congela tests/test_version_de_release.py).
+    assert emp._resolver_version_app_desde_pyproject(pyproj_dinamico, app_version=None) == "0.3.0"
     assert emp._resolver_version_app_desde_pyproject(pyproj_estatico, app_version="0.2.4") == "0.2.4"
     with pytest.raises(emp.EmpaquetadoCopyleftError, match="discrepa"):
         emp._resolver_version_app_desde_pyproject(pyproj_estatico, app_version="0.3.0")
