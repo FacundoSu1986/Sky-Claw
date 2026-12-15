@@ -13,21 +13,27 @@ observar:
 
 Se escribió y se vio en verde sobre ``main`` (``e0ce665``) ANTES de mover código: si el refactor
 cambia algo de esto, rompe acá.
+
+Al final, las anclas del refactor: ``PERFIL_BODYSLIDE`` congelado, el único importador productivo del
+módulo genérico (la fachada) y su opt-in estricto de mypy.
 """
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import logging
 import os
 import pathlib
 import re
+import tomllib
 
 import pytest
 
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
 from sky_claw.local.tools import bodyslide_publicacion as pub
+from sky_claw.local.tools import publicacion_de_mod as generico
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
 
 RUN_ID = "c" * 32
@@ -35,6 +41,7 @@ MAQUINA = "maquina-golden"
 DUENIO = IdentidadDeProceso(pid=4321, creado=1700000000.5)
 MOD = "Sky-Claw BodySlide Output"
 LOGGER = "SkyClaw.BodySlidePublicacion"
+RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _muerto(_pid: int, _creado: float) -> OwnerLiveness:
@@ -425,3 +432,92 @@ def test_golden_logger_y_mensajes(
         (LOGGER, logging.INFO, f"BodySlide: publicación '{tx2.ruta.name}' confirmada; backup redundante descartado."),
     ]
     assert all(re.fullmatch(r"publicacion-[0-9a-f]{32}\.json", t.ruta.name) for t in (tx, tx2))
+
+
+# ------------------------------------------------------------------ anclas del refactor (PR-J)
+
+
+def test_perfil_bodyslide_congelado(tmp_path: pathlib.Path) -> None:
+    """Todo lo específico de BodySlide vive en su perfil: cambiar un campo cambia journals y mensajes."""
+    perfil = pub.PERFIL_BODYSLIDE
+    assert isinstance(perfil, generico.PerfilDePublicacion)
+    assert (perfil.nombre_del_mod, perfil.prefijo_de_journal, perfil.etiqueta, perfil.recurso, perfil.logger.name) == (
+        MOD,
+        "publicacion-",
+        "BodySlide",
+        "bodyslide-meshes",
+        LOGGER,
+    )
+    assert perfil.logger is pub.logger
+    mods = tmp_path / "MO2" / "mods"
+    assert perfil.raiz_de_backups(mods) == tmp_path / "MO2" / ".skyclaw" / "bodyslide" / "backups"
+    # La cadena que se crea al abrir y se verifica sin enlaces al recuperar: las tres carpetas de siempre.
+    assert generico._cadena_de_backups(perfil, mods) == (
+        tmp_path / "MO2" / ".skyclaw",
+        tmp_path / "MO2" / ".skyclaw" / "bodyslide",
+        tmp_path / "MO2" / ".skyclaw" / "bodyslide" / "backups",
+    )
+    with pytest.raises(AttributeError):
+        perfil.etiqueta = "otra"  # type: ignore[misc]
+
+
+def test_la_fachada_conserva_su_api_publica() -> None:
+    assert sorted(pub.__all__) == sorted(
+        [
+            "CLAVES_DE_PUBLICACION",
+            "NOMBRE_DEL_MOD_DE_SALIDA",
+            "TRANSICIONES",
+            "EstadoDePublicacion",
+            "InformeDeRecuperacion",
+            "JournalOcupadoError",
+            "PrecondicionDelJournalError",
+            "PublicacionEnCurso",
+            "TransicionNoAutorizadaError",
+            "abrir_publicacion",
+            "listar_publicaciones",
+            "recuperar_publicacion",
+            "recuperar_publicaciones",
+        ]
+    )
+    # Misma clase, no una copia: los parches de los tests del servicio sobre la fachada siguen valiendo.
+    assert pub.PublicacionEnCurso is generico.PublicacionEnCurso
+    assert pub.EstadoDePublicacion is generico.EstadoDePublicacion
+
+
+def test_los_importadores_del_modulo_generico_estan_congelados() -> None:
+    """Hoy solo la fachada de BodySlide lo usa. Un consumidor nuevo (PR-K) rompe el ancla hasta decidir su receta."""
+    usuarios: set[str] = set()
+    for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
+            if isinstance(nodo, ast.ImportFrom) and nodo.module is not None:
+                nombres = {a.name for a in nodo.names}
+                if nodo.module.endswith("publicacion_de_mod") or (
+                    nodo.module.endswith("local.tools") and "publicacion_de_mod" in nombres
+                ):
+                    usuarios.add(ruta.name)
+            elif isinstance(nodo, ast.Import) and any(a.name.endswith("publicacion_de_mod") for a in nodo.names):
+                usuarios.add(ruta.name)
+    assert usuarios == {"bodyslide_publicacion.py"}
+
+
+def test_el_modulo_generico_no_conoce_el_staging_de_bodyslide() -> None:
+    """La raíz de backups llega en el perfil: el módulo genérico no importa nada de ``bodyslide_staging``."""
+    arbol = ast.parse((RAIZ / "sky_claw" / "local" / "tools" / "publicacion_de_mod.py").read_text(encoding="utf-8"))
+    modulos = {n.module for n in ast.walk(arbol) if isinstance(n, ast.ImportFrom)}
+    assert not any(m is not None and m.endswith("bodyslide_staging") for m in modulos)
+
+
+@pytest.mark.parametrize(
+    "modulo", ["sky_claw.local.tools.publicacion_de_mod", "sky_claw.local.tools.bodyslide_publicacion"]
+)
+def test_el_refactor_conserva_el_opt_in_estricto_de_mypy(modulo: str) -> None:
+    """``sky_claw.local.tools.*`` tiene ``ignore_errors = true``: sin su línea, el módulo saldría sin type-check."""
+    datos = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
+    veredictos = []
+    for override in datos["tool"]["mypy"]["overrides"]:
+        modulos = override.get("module", [])
+        lista = [modulos] if isinstance(modulos, str) else list(modulos)
+        if modulo in lista:
+            veredictos.append(override.get("ignore_errors"))
+    assert veredictos, f"{modulo} no tiene opt-in en pyproject.toml: mypy sería ciego"
+    assert all(v is False for v in veredictos), f"{modulo} no puede caer en ignore_errors: {veredictos}"
