@@ -15,6 +15,14 @@ from typing import TYPE_CHECKING
 
 from sky_claw.local.tools._process import run_capture
 from sky_claw.local.tools.output_targets import pandora_output_target
+from sky_claw.local.tools.pandora_settings import (
+    NOMBRE_DE_SETTINGS,
+    PandoraSettingsError,
+    fijar_rutas_de_pandora,
+    misma_ruta,
+    restaurar_settings,
+    salida_que_usara_pandora,
+)
 
 if TYPE_CHECKING:
     import pathlib
@@ -25,12 +33,11 @@ logger = logging.getLogger(__name__)
 #: Nombre del log que Pandora emite (README de
 #: ``Monitor221hz/Pandora-Behaviour-Engine-Plus``, sección de logging).
 #:
-#: **Su UBICACIÓN no está verificada contra un rig real** — se asume junto al
-#: ejecutable, la convención que comparten BodySlide (``Log_BS.txt``) y el resto
-#: de las herramientas de modding, y se prueba también bajo el directorio de
-#: salida. Que sea una suposición es tolerable por cómo se consume: un log que no
-#: aparece deja el veredicto exactamente como está hoy (exit code), nunca lo
-#: vuelve rojo. Confirmar la ruta es parte del smoke de rig pendiente (U-04).
+#: Ubicación verificada en el rig del 15/12/2026 (Pandora 5.0.0-beta): va a la
+#: carpeta de salida efectiva (``outputPath`` de su ``Settings.json``, que el
+#: runner fija en ``Pandora_Output``). Se sigue sondeando también junto al
+#: ejecutable, la convención de otras herramientas, por si otra versión lo deja
+#: ahí: un log que no aparece deja el veredicto en el exit code, nunca en rojo.
 NOMBRE_DEL_LOG_DE_PANDORA = "Engine.log"
 
 #: Severidades que invalidan la corrida. Verificado contra el README: ``ERROR`` es
@@ -477,6 +484,14 @@ class PandoraRunner:
         # `cwd` (que este runner ya fija a `game_path` más abajo, vía
         # ``run_capture(..., cwd=str(game_path))``). Pasarlo de más no rompe nada
         # y saca la corrida de depender de una detección implícita no verificada.
+        #
+        # Rig del 15/12/2026 (Pandora 5.0.0-beta): `--tesv` y `--output` se IGNORAN.
+        # Pandora 5 lee las rutas de `<dir del exe>/Settings.json` y, si la salida
+        # configurada no existe, escribe en la carpeta de datos del juego. Se siguen
+        # pasando por si una versión las respeta, pero lo que decide es el archivo:
+        # se fija antes de spawnear, se verifica después y se restaura siempre
+        # (ver `pandora_settings`).
+        output_path = self.output_path
         args = [
             str(self.config.pandora_exe),
             "--auto_run",
@@ -484,37 +499,72 @@ class PandoraRunner:
             "--tesv",
             str(game_path),
             "--output",
-            str(self.output_path),
+            str(output_path),
         ]
 
-        # Marca del log ANTES de spawnear: es lo que acota el tramo a esta corrida.
-        # Off-loop porque toca disco, igual que el post-check de ``bodyslide_runner``.
-        rutas_de_log = _rutas_candidatas_del_log(self.config.pandora_exe, self.output_path)
-        marcas = await asyncio.to_thread(_marcas_del_log, rutas_de_log)
+        # Síncrono a propósito: con un `await` en el medio, una cancelación podía
+        # caer después de escribir el archivo y antes de tener con qué restaurarlo.
+        try:
+            settings_previos = fijar_rutas_de_pandora(
+                self.config.pandora_exe, datos=game_path / "Data", salida=output_path
+            )
+        except PandoraSettingsError as exc:
+            logger.error("[M-02] No se pudo preparar el Settings.json de Pandora: %s", exc)
+            raise PandoraExecutionError(f"No se pudo preparar el Settings.json de Pandora: {exc}") from exc
 
         try:
-            stdout, stderr, return_code = await run_capture(
-                args,
-                timeout=self.config.timeout_seconds,
-                cwd=str(game_path),
-            )
-        except TimeoutError as exc:
-            logger.error("Pandora execution timed out.")
-            raise PandoraTimeoutError(self.config.timeout_seconds) from exc
-        except Exception as exc:
-            logger.error("Pandora execution failed: %s", exc)
-            raise PandoraExecutionError(f"Failed to execute Pandora: {exc}") from exc
+            # Pandora 5 sólo respeta `outputPath` si la carpeta YA existe; el
+            # move-aside del servicio la acaba de apartar.
+            try:
+                await asyncio.to_thread(output_path.mkdir, exist_ok=True)
+            except OSError as exc:
+                raise PandoraExecutionError(f"No se pudo crear la salida de Pandora '{output_path}': {exc}") from exc
+
+            # Marca del log ANTES de spawnear: es lo que acota el tramo a esta corrida.
+            # Off-loop porque toca disco, igual que el post-check de ``bodyslide_runner``.
+            rutas_de_log = _rutas_candidatas_del_log(self.config.pandora_exe, output_path)
+            marcas = await asyncio.to_thread(_marcas_del_log, rutas_de_log)
+
+            try:
+                stdout, stderr, return_code = await run_capture(
+                    args,
+                    timeout=self.config.timeout_seconds,
+                    cwd=str(game_path),
+                )
+            except TimeoutError as exc:
+                logger.error("Pandora execution timed out.")
+                raise PandoraTimeoutError(self.config.timeout_seconds) from exc
+            except Exception as exc:
+                logger.error("Pandora execution failed: %s", exc)
+                raise PandoraExecutionError(f"Failed to execute Pandora: {exc}") from exc
+
+            # Si Pandora no encontró la salida, ya escribió en otro lado y dejó
+            # asentado dónde: esa carpeta queda FUERA del rollback del servicio.
+            salida_usada = salida_que_usara_pandora(self.config.pandora_exe)
+        finally:
+            try:
+                restaurar_settings(settings_previos)
+            except OSError:
+                logger.error(
+                    "[M-02] No se pudo devolver '%s' a su estado previo; quedó apuntando a '%s'.",
+                    settings_previos.ruta,
+                    output_path,
+                    exc_info=True,
+                )
 
         # El exit code NO reporta el resultado del parcheo: el motor es
         # error-tolerant por diseño (revierte el nodo inválido y sigue), así que
         # sale 0 habiendo descartado mods de animación. `Engine.log` es la única
         # señal de qué se aplicó. Ver el bloque de constantes de arriba.
         veredicto = await asyncio.to_thread(_leer_engine_log, marcas)
-        success = return_code == 0 and not veredicto.fallas
+        salida_respetada = salida_usada is not None and misma_ruta(salida_usada, output_path)
+        success = return_code == 0 and not veredicto.fallas and salida_respetada
 
         message = ""
         if not success:
             message = self._diagnostico(return_code=return_code, veredicto=veredicto)
+            if not salida_respetada:
+                message = self._salida_desviada(esperada=output_path, usada=salida_usada) + "\n" + message
             logger.error("[M-02] Pandora no produjo una corrida válida: %s", message)
         elif veredicto.texto and not veredicto.fallas and not veredicto.advertencias:
             # El log creció pero ninguna línea matcheó `_PATRON_DE_SEVERIDAD`: o
@@ -539,6 +589,19 @@ class PandoraRunner:
             duration_seconds=time.monotonic() - start_time,
             message=message,
             warnings=list(veredicto.advertencias),
+        )
+
+    @staticmethod
+    def _salida_desviada(*, esperada: pathlib.Path, usada: pathlib.Path | None) -> str:
+        """Causa legible cuando Pandora no escribió en la salida administrada."""
+        if usada is None:
+            return (
+                f"No se pudo confirmar que Pandora escribiera en '{esperada}': su {NOMBRE_DE_SETTINGS} "
+                "quedó ilegible o sin salida configurada. Su salida puede haber quedado en otra carpeta."
+            )
+        return (
+            f"Pandora escribió en '{usada}' y no en '{esperada}' (su {NOMBRE_DE_SETTINGS} quedó apuntando ahí). "
+            "Sky-Claw no protege esa carpeta: revisala, sus archivos pueden haber cambiado."
         )
 
     @staticmethod

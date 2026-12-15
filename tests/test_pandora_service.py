@@ -28,7 +28,7 @@ from sky_claw.local.tools.pandora_service import (
     BEHAVIOR_GRAPHS_RESOURCE_ID,
     PandoraPipelineService,
 )
-from tests._symlink_guard import crear_junction, junction_guard, symlink_guard
+from tests._symlink_guard import crear_junction, junction_guard, puede_crear_symlinks, symlink_guard
 
 
 @pytest.fixture
@@ -1828,3 +1828,123 @@ async def test_swap_del_padre_durante_scandir_no_acepta_arbol_ajeno(
     assert _leer_output(salida) == esperado
     assert _leer_output(ajeno) == "no tocar"
     mock_journal.commit_transaction.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# La lista de mods activos de Pandora vive DENTRO de la salida
+#
+# Rig del 15/12/2026: ``Pandora_Output/Pandora_Engine/ActiveMods.json`` es lo único
+# que mantiene apagado un mod que el usuario desactivó; sin ese archivo Pandora 5
+# activa todos los mods que encuentra. El move-aside aparta la salida entera, así
+# que el servicio siembra la lista en la salida nueva antes de correr Pandora. Esa
+# siembra NO cuenta como salida generada: si Pandora no escribe nada más, la
+# corrida falla y vuelve la generación anterior.
+# --------------------------------------------------------------------------- #
+
+_CACHE = pathlib.Path("Pandora_Engine") / "ActiveMods.json"
+_LISTA = '[{"code": "mimod", "active": false, "priority": 1}]'
+
+
+def _salida_previa_con_lista(game: pathlib.Path) -> pathlib.Path:
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+    (salida / _CACHE).parent.mkdir(parents=True)
+    (salida / _CACHE).write_text(_LISTA, encoding="utf-8")
+    return salida
+
+
+@pytest.mark.asyncio
+async def test_la_lista_de_mods_activos_se_siembra_en_la_salida_nueva(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    game = _crear_game(tmp_path)
+    salida = _salida_previa_con_lista(game)
+    visto: dict[str, object] = {}
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+
+    async def _run() -> PandoraResult:
+        cache = salida / _CACHE
+        visto["lista"] = cache.read_text(encoding="utf-8") if cache.exists() else None
+        visto["hkx_anterior"] = (salida / "meshes" / "actors" / "defaultmale.hkx").exists()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is True
+    assert visto == {"lista": _LISTA, "hkx_anterior": False}
+
+
+@pytest.mark.asyncio
+async def test_primer_run_no_siembra_nada(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    visto: dict[str, object] = {}
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+
+    async def _run() -> PandoraResult:
+        visto["salida_existe"] = salida.exists()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is True
+    assert visto["salida_existe"] is False
+
+
+@pytest.mark.asyncio
+async def test_la_lista_sembrada_no_cuenta_como_salida_generada(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    """Pandora "termina bien" sin escribir nada: no es éxito y vuelve lo anterior."""
+    game = _crear_game(tmp_path)
+    salida = _salida_previa_con_lista(game)
+    runner = MagicMock()
+    runner.run_pandora = AsyncMock(
+        return_value=PandoraResult(success=True, return_code=0, stdout="", stderr="", duration_seconds=0.1)
+    )
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is False
+    assert _leer_output(salida) == "anterior"
+    assert (salida / _CACHE).read_text(encoding="utf-8") == _LISTA
+
+
+@pytest.mark.skipif(not puede_crear_symlinks(), reason="este proceso no puede crear symlinks")
+@pytest.mark.asyncio
+async def test_una_lista_enlazada_en_el_backup_no_se_siembra(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+    (salida / _CACHE).parent.mkdir(parents=True)
+    ajeno = tmp_path / "ajeno.json"
+    ajeno.write_text(_LISTA, encoding="utf-8")
+    (salida / _CACHE).symlink_to(ajeno)
+    visto: dict[str, object] = {}
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+
+    async def _run() -> PandoraResult:
+        visto["sembrada"] = (salida / _CACHE).exists() or (salida / _CACHE).is_symlink()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is True
+    assert visto["sembrada"] is False

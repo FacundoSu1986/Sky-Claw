@@ -165,10 +165,18 @@ does not decide.
 
 If `Engine.log` is missing or unreadable, the runner MUST log that inability —
 never silently treat it as a clean pass — and fall back to the exit-code
-behavior described above. Because the log's location is itself an assumption
-(not yet verified on a real rig), an unreadable log is also a signal to confirm
-the path: run the pending smoke test (U-04) to verify where Pandora actually
-writes `Engine.log`. Which exact severity Pandora uses for a node reversion is
+behavior described above.
+
+**Output location (verified on the 2026-12-15 rig, Pandora 5.0.0-beta):**
+Pandora ignores `--tesv`/`--output` and obeys `Settings.json` next to its
+executable (`games.SkyrimSE.gameDataPath`/`outputPath`). If `outputPath` does
+not exist it writes into `gameDataPath` instead. The runner pins that file to
+`<game>/Data` and `<game>/Pandora_Output`, creates the output folder, fails the
+run if Pandora changed `outputPath`, and always restores the file
+(`sky_claw/local/tools/pandora_settings.py`). `Engine.log` lands in the
+effective output folder.
+
+Which exact severity Pandora uses for a node reversion is
 **not verified against a real rig**:
 `ERROR`'s own definition ("prevented [this] work from completing") reads as the
 more literal match, so today's `ERROR`/`FATAL` gate is believed to cover it —

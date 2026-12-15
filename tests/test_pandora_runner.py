@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import pathlib
 from unittest.mock import AsyncMock, patch
@@ -14,6 +16,7 @@ from sky_claw.local.tools.pandora_runner import (
     PandoraConfig,
     PandoraExecutionError,
     PandoraRunner,
+    PandoraTimeoutError,
     _escanear_severidades,
     _leer_engine_log,
     _MarcaDelLog,
@@ -50,6 +53,10 @@ async def test_pandora_pasa_una_sola_salida_absoluta_y_preserva_espacios(
 ) -> None:
     game = tmp_path / "Skyrim con espacios"
     exe = tmp_path / "Pandora con espacios" / "Pandora Behaviour Engine+.exe"
+    # El runner escribe ``Settings.json`` junto al exe y crea ``Pandora_Output`` dentro
+    # del juego: las dos carpetas tienen que existir, como en una instalación real.
+    exe.parent.mkdir()
+    game.mkdir()
     runner = PandoraRunner(PandoraConfig(pandora_exe=exe, game_path=game))
     run_capture = AsyncMock(return_value=(b"ok", b"", 0))
 
@@ -666,3 +673,131 @@ def test_linea_sin_salto_que_empieza_con_error_se_clasifica_antes_de_descartarse
 
     assert veredicto.fallas != ()
     assert "mod.xml" in veredicto.fallas[0]
+
+
+# --------------------------------------------------------------------------- #
+# Pandora 5 ignora --tesv/--output: manda el Settings.json junto al exe
+#
+# Rig del 15/12/2026 (Pandora 5.0.0-beta): con el argv de siempre Pandora escribió
+# en la carpeta de su ``Settings.json`` (un proyecto ajeno) y no en
+# ``Pandora_Output``. Si ``outputPath`` no existe, cae a ``gameDataPath``. El runner
+# fija el archivo, crea la salida, verifica que Pandora no la haya cambiado y deja
+# el archivo como estaba, también ante timeout y cancelación.
+# --------------------------------------------------------------------------- #
+
+
+def _settings_de(runner: PandoraRunner) -> pathlib.Path:
+    return runner.config.pandora_exe.parent / "Settings.json"
+
+
+async def test_al_spawnear_settings_apunta_a_la_salida_administrada_y_la_salida_existe(
+    tmp_path: pathlib.Path,
+) -> None:
+    runner, _ = _preparar(tmp_path)
+    visto: dict[str, object] = {}
+
+    async def _fake(*_args: object, **_kwargs: object) -> tuple[bytes, bytes, int]:
+        documento = json.loads(_settings_de(runner).read_text(encoding="utf-8"))
+        visto["juego"] = documento["games"]["SkyrimSE"]
+        visto["salida_existe"] = runner.output_path.is_dir()
+        return b"", b"", 0
+
+    with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=_fake)):
+        resultado = await runner.run_pandora()
+
+    assert resultado.success is True
+    assert visto["juego"] == {
+        "gameDataPath": str(runner.config.game_path.resolve() / "Data"),
+        "outputPath": str(runner.output_path),
+    }
+    assert visto["salida_existe"] is True
+
+
+async def test_tras_la_corrida_settings_queda_como_estaba(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"app": {"theme": 0}, "games": {"SkyrimSE": {"gameDataPath": "X", "outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    await _correr(runner)
+
+    assert _settings_de(runner).read_bytes() == original
+
+
+async def test_sin_settings_previo_no_deja_uno_creado(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+
+    await _correr(runner)
+
+    assert not _settings_de(runner).exists()
+
+
+async def test_si_pandora_cambia_la_salida_la_corrida_falla_y_nombra_donde_escribio(
+    tmp_path: pathlib.Path,
+) -> None:
+    runner, _ = _preparar(tmp_path)
+    datos = runner.config.game_path.resolve() / "Data"
+
+    async def _fake(*_args: object, **_kwargs: object) -> tuple[bytes, bytes, int]:
+        # Lo que hace Pandora 5 cuando no encuentra ``outputPath``.
+        settings = _settings_de(runner)
+        documento = json.loads(settings.read_text(encoding="utf-8"))
+        documento["games"]["SkyrimSE"]["outputPath"] = str(datos)
+        settings.write_text(json.dumps(documento), encoding="utf-8")
+        return b"", b"", 0
+
+    with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=_fake)):
+        resultado = await runner.run_pandora()
+
+    assert resultado.success is False
+    assert str(datos) in resultado.message
+    assert not _settings_de(runner).exists()
+
+
+async def test_timeout_restaura_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=TimeoutError)),
+        pytest.raises(PandoraTimeoutError),
+    ):
+        await runner.run_pandora()
+
+    assert _settings_de(runner).read_bytes() == original
+
+
+async def test_cancelacion_restaura_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+    arranco = asyncio.Event()
+
+    async def _colgado(*_args: object, **_kwargs: object) -> tuple[bytes, bytes, int]:
+        arranco.set()
+        await asyncio.sleep(60)
+        return b"", b"", 0
+
+    with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=_colgado)):
+        tarea = asyncio.create_task(runner.run_pandora())
+        await arranco.wait()
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+
+    assert _settings_de(runner).read_bytes() == original
+
+
+async def test_settings_ilegible_no_lanza_pandora(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    _settings_de(runner).write_bytes(b"{roto")
+    run_capture = AsyncMock(return_value=(b"", b"", 0))
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", run_capture),
+        pytest.raises(PandoraExecutionError, match="Settings.json"),
+    ):
+        await runner.run_pandora()
+
+    run_capture.assert_not_awaited()
+    assert _settings_de(runner).read_bytes() == b"{roto"

@@ -938,6 +938,34 @@ no confundirlas con el defecto ya cerrado:
   que no aparece deja el veredicto en el exit code, o sea el comportamiento
   previo, nunca un falso rojo—, pero mientras no se confirme, el mecanismo puede
   estar apagado en producción sin que nada lo indique. Va al smoke de U-04.
+- **Rig U-04 del 15/12/2026 con Pandora 5.0.0-beta (sha 1f26bbc2), sin MO2.**
+  Responde varios de los puntos de arriba; evidencia fuera del repo en
+  `G:\Tests_Agentes\claude\pandora5_rig\evidencia\` (informe e incidente).
+  - *CLI:* las opciones existen en el binario, pero **se ignoran** (espacio,
+    `:` y `-o`). Pandora lee `games.SkyrimSE.gameDataPath`/`outputPath` de
+    `<dir del exe>/Settings.json`; si el archivo falta, lo crea copiando el de
+    `%LOCALAPPDATA%\Pandora Behaviour Engine\`. Si `outputPath` no existe, escribe
+    en `gameDataPath` y fija `outputPath = gameDataPath`. En la primera corrida del
+    rig eso escribió en un proyecto ajeno y borró lo listado en su
+    `PreviousOutput.txt`. **Corregido** en `pandora_settings.py`: el runner fija
+    el archivo, crea la salida, verifica `outputPath` tras la corrida (si cambió,
+    la corrida falla y el mensaje nombra la carpeta afectada) y restaura el
+    archivo siempre, también ante timeout y cancelación.
+  - *`Engine.log`:* va a la carpeta de salida efectiva (la candidata
+    `<Pandora_Output>/Engine.log` es la correcta). Formato `ERROR : ...`,
+    reconocido por `_PATRON_DE_SEVERIDAD`. Un patch roto da exit 0 + `ERROR`, y
+    el servicio restauró la salida anterior idéntica.
+  - *Caché de `--auto_run`:* es `Pandora_Output/Pandora_Engine/ActiveMods.json`.
+    Sin él Pandora activa todos los mods; con `active:false` el mod queda
+    apagado. El move-aside lo apartaba: ahora el servicio lo siembra en la salida
+    nueva y el validador no lo cuenta como salida generada.
+  - *Timeout y cancelación:* sin procesos residuales, lock liberado y salida
+    anterior restaurada. Pandora se cortó a los 0,8–1 s, probablemente antes de
+    escribir: el descarte de una salida parcial real no quedó demostrado.
+  - *Sigue abierto:* la corrida bajo MO2 (USVFS). Sin MO2, Pandora 5 no reconoce
+    los mods Nemesis del Data real del rig (sin `info.ini`) y sólo aplica
+    "Pandora Base". Tampoco se observó una reversión de nodo logueada como
+    `WARN`: el caso probado fue un XML que no carga.
 
 ## Decide — recomendación de próximo frente
 
@@ -945,9 +973,9 @@ El frente de cierres mecánicos verificables íntegramente por un agente está
 agotado. Lo pendiente se divide en cuatro clases:
 
 1. **prueba humana en rig real:** T-25, QuickAutoClean y los demás smokes de
-   herramientas. Pandora ya no tiene modo `Data` implícito en el comando de
-   Sky-Claw; el rig debe demostrar que Pandora 4.3.1-beta respeta `--output` en
-   éxito, error, timeout y cancelación;
+   herramientas. Pandora 5.0.0-beta ignora `--output` y obedece su
+   `Settings.json`, que Sky-Claw ahora fija y restaura; el rig del 15/12/2026
+   cubrió éxito, error, timeout y cancelación sin MO2 y falta la corrida bajo MO2;
 2. **aislamiento pendiente:** T-27 sigue abierto hasta que Pandora, DynDOLOD y
    Wrye Bash lean y ejecuten dentro del sandbox USVFS con diff/promoción;
 3. **deuda incremental no bloqueante:** T-10/T-11/T-12 y los residuales de

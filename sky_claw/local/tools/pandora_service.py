@@ -39,7 +39,7 @@ from sky_claw.app.security.links import (
     same_direntry_identity,
     same_file_identity,
 )
-from sky_claw.local.tools._dir_rollback import DirectoryRollback
+from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
 from sky_claw.local.tools.output_targets import pandora_output_target
 from sky_claw.local.tools.pandora_runner import (
     PandoraConfig,
@@ -58,6 +58,15 @@ logger = logging.getLogger(__name__)
 
 #: Lock resource id compartido para la regeneración de behavior graphs de Pandora.
 BEHAVIOR_GRAPHS_RESOURCE_ID = "behavior-graphs"
+
+#: Lista de mods activos de Pandora, relativa a la salida. Rig del 15/12/2026
+#: (Pandora 5.0.0-beta): es lo único que mantiene apagado un mod que el usuario
+#: desactivó; sin ella Pandora activa todos los que encuentra. Vive DENTRO de la
+#: salida, así que el move-aside la aparta junto con la generación anterior.
+LISTA_DE_MODS_ACTIVOS = pathlib.Path("Pandora_Engine") / "ActiveMods.json"
+
+#: Tope defensivo de la lista que se siembra: un JSON de mods, no un árbol.
+_TOPE_DE_LISTA_DE_MODS = 1024 * 1024
 
 
 class _ActionManifestError(Exception):
@@ -340,7 +349,10 @@ class PandoraPipelineService:
                     nuevos_ancestros = (*ancestros, (actual, estado))
                     pendientes.extend((hijo, identidad, nuevos_ancestros) for hijo, identidad in reversed(hijos))
                 elif stat.S_ISREG(estado.st_mode):
-                    archivo_positivo = archivo_positivo or estado.st_size > 0
+                    # La lista de mods la siembra el servicio antes de correr: su
+                    # presencia no prueba que Pandora haya generado algo.
+                    sembrada = actual.relative_to(output) == LISTA_DE_MODS_ACTIVOS
+                    archivo_positivo = archivo_positivo or (estado.st_size > 0 and not sembrada)
                 else:
                     raise PandoraExecutionError(f"'{actual}' no es un archivo regular ni un directorio.")
             for observado, identidad_observada in observados:
@@ -354,6 +366,38 @@ class PandoraPipelineService:
             raise
         except OSError as exc:
             raise PandoraExecutionError(f"Pandora no dejó un output válido en '{output}': {exc}") from exc
+
+    @staticmethod
+    def _sembrar_lista_de_mods(backup: pathlib.Path | None, output: pathlib.Path) -> bool:
+        """Copia la lista de mods activos de la generación apartada a la salida nueva.
+
+        Best-effort: sin la lista Pandora activa todos los mods (lo que pasaba antes
+        de esto), así que un origen ausente, enlazado o anómalo sólo se loguea. Un
+        enlace no se sigue: su contenido sería de otro árbol.
+        """
+        if backup is None:
+            return False
+        origen = backup / LISTA_DE_MODS_ACTIVOS
+        try:
+            for ruta in (origen.parent, origen):
+                tipo, identidad = link_kind_and_identity_or_raise_with_retry(ruta)
+                if tipo is not None:
+                    logger.warning("No se siembra la lista de mods de Pandora: '%s' es un enlace (%s).", ruta, tipo)
+                    return False
+                if identidad is None:
+                    return False
+            assert identidad is not None
+            if not stat.S_ISREG(identidad.st_mode) or identidad.st_size > _TOPE_DE_LISTA_DE_MODS:
+                logger.warning("No se siembra la lista de mods de Pandora: '%s' no es un archivo esperable.", origen)
+                return False
+            contenido = origen.read_bytes()
+            destino = output / LISTA_DE_MODS_ACTIVOS
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(contenido)
+        except OSError:
+            logger.warning("No se pudo sembrar la lista de mods de Pandora desde '%s'.", origen, exc_info=True)
+            return False
+        return True
 
     async def _cerrar_tx_tras_rollback(
         self,
@@ -663,6 +707,10 @@ class PandoraPipelineService:
                     )
                     dir_rollbacks.append(dr)
                     await tx_stack.enter_async_context(dr)
+                    # Retiene al caller hasta que el hilo termine aunque lo cancelen:
+                    # si no, el restore del move-aside podría correr mientras la
+                    # siembra todavía escribe en la salida.
+                    await mutar_hasta_terminal(self._sembrar_lista_de_mods, dr.backup, output_dir)
 
                 result = await runner.run_pandora()
 
