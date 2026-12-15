@@ -1572,7 +1572,9 @@ def reconciliar(
             "filesAnalyzed": False,
             "licenseDeclared": "GPL-3.0-only",
             "licenseConcluded": "GPL-3.0-only",
-            "copyrightText": "Copyright (c) doodlum / hakasapl (doodlum/skyrim-auto-parallax)",
+            # El original (COPYING y src/XSEPlugin.cpp) no trae línea de copyright del autor: no se
+            # inventa una. La atribución vive en "comment" y en el encabezado del módulo.
+            "copyrightText": "NOASSERTION",
             "comment": (
                 "Transcripción atribuida de src/XSEPlugin.cpp de doodlum/skyrim-auto-parallax "
                 "(https://github.com/doodlum/skyrim-auto-parallax); "
