@@ -363,7 +363,7 @@ confirmarlo contra código y tests.
 | U-01 | Cerrado | #381, #388 y documentación operativa | — | `test_output_targets.py` |
 | U-02 | Cerrado | #360 | — | tests de Job Object |
 | U-03 | Cerrado | #356 | — | tests de reconciliación de precache |
-| U-04 | Parcial | #397, #399, salida administrada de Pandora y subárbol administrado por grupo de BodySlide | Smoke real de rollback de Pandora | `test_rollback_salida.py`, `test_pandora_service.py`, `test_bodyslide_lock.py` y humano |
+| U-04 | Parcial | #397, #399, salida administrada de Pandora y subárbol administrado por grupo de BodySlide | Smoke real de rollback de Pandora (procedimiento y preregistro en [`operations/pandora_smoke_rig.md`](operations/pandora_smoke_rig.md)) | `test_rollback_salida.py`, `test_pandora_service.py`, `test_bodyslide_lock.py` y humano |
 | U-05 | Cerrado | #354 | — | `test_vramr_service.py` |
 | U-06 | Parcial | #375 para DynDOLOD; post-check de artefacto de BodySlide; veredicto por `Engine.log` de Pandora; post-check por LOG **+ gate de artefacto** de DynDOLOD/TexGen (binarios GUI sin stdout: ni el exit code ni la mera existencia alcanzan; desde PR-3 el subroot exclusivo nace vacío y la comparación pre/post de firma del artefacto quedó retirada, mientras la atribución del log por corrida permanece) | Post-check de Wrye Bash; criterio seguro para QuickAutoClean; **completitud** de la etapa 9: el gate de artefacto prueba que la salida existe y es estructuralmente válida, no que la corrida terminó. el rig 2026-08-10 midió que DynDOLOD persiste el `.esp` al final (t3 > t4), lo que abre la puerta a apretar el criterio con marcadores de completitud del log. **Esa medición no es auditable desde el árbol** — informe fuera del repo, una sola corrida — así que la fila NO la da por cerrada: es la premisa que T2 tiene que re-verificar con la fixture del log commiteada, no un hecho establecido. Los marcadores **ya están cableados** en los dos lanzadores y TexGen tiene el suyo (`TexGen completed successfully`): ver la fila «Clasificación del log de la etapa 9» para el estado vigente, que es donde vive ese contrato | tests de cada runner, `test_bodyslide_postcheck_artefacto.py`, `test_pandora_runner.py`, `test_dyndolod_service.py` (post-check por log, artefacto y ancla enumerativa de la familia) |
 | U-07 | Cerrado | #355 | — | tests de Job Object de DynDOLOD |
@@ -950,6 +950,11 @@ no confundirlas con el defecto ya cerrado:
   que no aparece deja el veredicto en el exit code, o sea el comportamiento
   previo, nunca un falso rojo—, pero mientras no se confirme, el mecanismo puede
   estar apagado en producción sin que nada lo indique. Va al smoke de U-04.
+
+Las seis incógnitas de esta lista (vector CLI del binario fijado, `--auto_run` sin caché, ubicación de
+`Engine.log`, severidad de la reversión, `--output` en los cuatro desenlaces y restauración de la salida)
+quedan preregistradas como H1–H6 en [`operations/pandora_smoke_rig.md`](operations/pandora_smoke_rig.md),
+con qué evidencia confirma y cuál refuta cada una. La guía es especificación: no hay corrida ejecutada.
 
 ## Decide — recomendación de próximo frente
 
