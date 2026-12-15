@@ -658,29 +658,45 @@ _CLAVE_MAPA = "estados_etapas_previas"
 _AMBITOS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
+def _subindices_del_bloque(sentencias: list[ast.stmt]) -> list[set[str]]:
+    """Claves asignadas por subíndice (``x["clave"] = ...``) DIRECTAMENTE en un bloque, por variable.
+
+    Sólo las sentencias del mismo bloque forman una respuesta: una asignación dentro de un ``if``
+    del bloque es OTRO camino de respuesta y no completa el par."""
+    por_destino: dict[str, set[str]] = {}
+    for sentencia in sentencias:
+        if not isinstance(sentencia, ast.Assign):
+            continue
+        for objetivo in sentencia.targets:
+            if (
+                isinstance(objetivo, ast.Subscript)
+                and isinstance(objetivo.slice, ast.Constant)
+                and isinstance(objetivo.slice.value, str)
+            ):
+                por_destino.setdefault(ast.unparse(objetivo.value), set()).add(objetivo.slice.value)
+    return list(por_destino.values())
+
+
 def _publicaciones(ambito: ast.AST) -> list[set[str]]:
     """Grupos de claves str que un ámbito publica JUNTAS, sin entrar a funciones ni clases anidadas
-    (cada una es su propio ámbito): un grupo por dict literal y uno por variable subindexada
-    (``x["clave"] = ...``). Las lambdas no abren ámbito: su cuerpo cuenta para el que las contiene."""
+    (cada una es su propio ámbito): un grupo por dict literal y uno por variable subindexada DENTRO
+    de cada bloque de sentencias (``body``/``orelse``/``finalbody``, incluidos los ``except`` y los
+    ``case``). Las lambdas no abren ámbito: su cuerpo cuenta para el que las contiene."""
     grupos: list[set[str]] = []
-    por_destino: dict[str, set[str]] = {}
-    pendientes = list(ast.iter_child_nodes(ambito))
+    pendientes: list[ast.AST] = [ambito]
     while pendientes:
         nodo = pendientes.pop()
-        if isinstance(nodo, _AMBITOS):
-            continue
-        if isinstance(nodo, ast.Dict):
-            grupos.append({k.value for k in nodo.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)})
-        if isinstance(nodo, ast.Assign):
-            for objetivo in nodo.targets:
-                if (
-                    isinstance(objetivo, ast.Subscript)
-                    and isinstance(objetivo.slice, ast.Constant)
-                    and isinstance(objetivo.slice.value, str)
-                ):
-                    por_destino.setdefault(ast.unparse(objetivo.value), set()).add(objetivo.slice.value)
-        pendientes.extend(ast.iter_child_nodes(nodo))
-    return grupos + list(por_destino.values())
+        for campo in ("body", "orelse", "finalbody"):
+            bloque = getattr(nodo, campo, None)
+            if isinstance(bloque, list):
+                grupos.extend(_subindices_del_bloque(bloque))
+        for hijo in ast.iter_child_nodes(nodo):
+            if isinstance(hijo, _AMBITOS):
+                continue
+            if isinstance(hijo, ast.Dict):
+                grupos.append({k.value for k in hijo.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)})
+            pendientes.append(hijo)
+    return grupos
 
 
 def _ambitos_hijos(nodo: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
@@ -756,6 +772,18 @@ def test_cada_respuesta_con_etapas_faltantes_publica_su_mapa_tipado() -> None:
             "C.g.h",
             id="funcion_anidada",
         ),
+        pytest.param(
+            "def f(a, c):\n    r = {}\n    r['etapas_faltantes'] = a\n    if c:\n"
+            "        r['estados_etapas_previas'] = {}\n    return r\n",
+            "f",
+            id="mapa_en_una_rama_condicional",
+        ),
+        pytest.param(
+            "def f(a, c):\n    r = {}\n    if c:\n        r['etapas_faltantes'] = a\n    else:\n"
+            "        r['estados_etapas_previas'] = {}\n    return r\n",
+            "f",
+            id="claves_en_ramas_distintas",
+        ),
     ],
 )
 def test_el_ancla_rompe_con_una_publicacion_sin_su_mapa_tipado(fuente: str, ofensa: str) -> None:
@@ -770,9 +798,11 @@ def test_el_ancla_acepta_las_dos_formas_emparejadas() -> None:
     fuente = (
         "def f(a):\n    return {'etapas_faltantes': a, 'estados_etapas_previas': {}}\n"
         "def g(a):\n    r = {}\n    r['etapas_faltantes'] = a\n    r['estados_etapas_previas'] = {}\n    return r\n"
+        "def h(a, c):\n    r = {}\n    if c:\n        r['etapas_faltantes'] = a\n"
+        "        r['estados_etapas_previas'] = {}\n    return r\n"
     )
     sitios, ofensas = _sitios_que_publican_faltantes(ast.parse(fuente))
-    assert sitios == {"f", "g"}
+    assert sitios == {"f", "g", "h"}
     assert ofensas == []
 
 
