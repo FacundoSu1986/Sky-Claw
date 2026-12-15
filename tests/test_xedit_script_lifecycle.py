@@ -676,6 +676,152 @@ async def test_monitor_como_contexto_async_se_detiene_ante_cancelacion() -> None
 
 
 # ---------------------------------------------------------------------------
+# Fail-closed: solo se decide sobre una instantánea COMPLETA y POSTERIOR a toda E/S con plazo
+# ---------------------------------------------------------------------------
+#
+# Propiedad: «si el PID muestra una ventana visible desconocida, no se hace nada» solo protege si la
+# instantánea con la que se decide vio TODAS las ventanas del PID y es posterior a la lectura del
+# log (hasta LINEAS_DE_LOG + 1 mensajes con plazo de TIMEOUT_MENSAJE_MS cada uno). Una instantánea
+# truncada por un tope o tomada antes de esa lectura podría autorizar un BM_CLICK o un WM_CLOSE
+# con un diálogo de error en pantalla.
+
+
+class _AdaptadorQueAbreUnErrorAlLeerElLog(_AdaptadorGuionado):
+    """Un diálogo de error aparece MIENTRAS se lee el log del ``TfrmMain`` en reposo."""
+
+    def __init__(self) -> None:
+        super().__init__([(_main(TITULO_BASE, cancel=False), _app())], lineas=("You can close this application now.",))
+        self.error_visible = False
+
+    def ventanas(self) -> tuple[VentanaDelProceso, ...]:
+        base = super().ventanas()
+        if not self.error_visible:
+            return base
+        error = VentanaDelProceso(hwnd=0x30001, pid=PID, clase="TMessageForm", titulo="SSEEdit", visible=True)
+        return (*base, error)
+
+    def ultimas_lineas(self, hwnd_memo: int, maximo: int) -> tuple[str, ...]:
+        lineas = super().ultimas_lineas(hwnd_memo, maximo)
+        self.error_visible = True
+        return lineas
+
+
+def test_monitor_decide_con_una_instantanea_posterior_a_la_lectura_del_log() -> None:
+    adaptador = _AdaptadorQueAbreUnErrorAlLeerElLog()
+    monitor = _monitor(adaptador)
+
+    monitor.iniciar(PID)
+    try:
+        _esperar(lambda: adaptador.indice >= 6)
+    finally:
+        monitor.detener()
+
+    assert adaptador.lecturas_de_log, "el escenario exige que el log se haya leído"
+    assert adaptador.ejecutadas == [], "con un diálogo desconocido visible al decidir no se postea nada"
+    assert "TMessageForm" in monitor.last_snapshot_summary()
+
+
+def test_monitor_no_actua_con_una_instantanea_incompleta() -> None:
+    adaptador = _AdaptadorGuionado([(_main(TITULO_BASE), _app())], error=lc.InstantaneaIncompleta)
+    monitor = _monitor(adaptador)
+
+    monitor.iniciar(PID)
+    try:
+        _esperar(lambda: "InstantaneaIncompleta" in monitor.last_snapshot_summary())
+    finally:
+        monitor.detener()
+
+    assert adaptador.ejecutadas == []
+    assert issubclass(lc.InstantaneaIncompleta, lc._ERRORES_DEL_ADAPTADOR), "el monitor la cuenta y no actúa"
+
+
+class _User32Falso:
+    """``user32`` falso: las enumeraciones recorren hwnds hasta que el callback corta."""
+
+    def __init__(self, top_level: Sequence[int], hijos: Sequence[int]) -> None:
+        self._top_level = list(top_level)
+        self._hijos = list(hijos)
+
+    @staticmethod
+    def _recorrer(hwnds: Sequence[int], callback: Callable[[int, int], bool], lparam: int) -> bool:
+        # ``all`` corta en el primer False, igual que la enumeración real cuando el callback corta.
+        return all(callback(hwnd, lparam) for hwnd in hwnds)
+
+    def EnumWindows(self, callback: Callable[[int, int], bool], lparam: int) -> bool:  # noqa: N802 (API Win32)
+        return self._recorrer(self._top_level, callback, lparam)
+
+    def EnumChildWindows(self, _padre: int, callback: Callable[[int, int], bool], lparam: int) -> bool:  # noqa: N802
+        return self._recorrer(self._hijos, callback, lparam)
+
+
+def _adaptador_sin_win32(
+    *,
+    top_level: Sequence[int],
+    hijos: Sequence[int] = (),
+    del_pid: Callable[[int], bool] = lambda _hwnd: True,
+    visibles: frozenset[int] = frozenset(),
+) -> lc.AdaptadorWin32:
+    """``AdaptadorWin32`` real con ``user32`` falso: corre en cualquier SO."""
+    adaptador = object.__new__(lc.AdaptadorWin32)
+    adaptador._pid = PID
+    adaptador._u = lc._User32(dll=_User32Falso(top_level, hijos), wndenumproc=lambda funcion: funcion)
+    adaptador._pid_de = lambda hwnd: PID if del_pid(hwnd) else OTRO_PID  # type: ignore[method-assign]
+    adaptador._clase = lambda hwnd: "TfrmMain" if hwnd in visibles else "TButton"  # type: ignore[method-assign]
+    adaptador._texto = lambda _hwnd: "OK"  # type: ignore[method-assign]
+    adaptador._visible = lambda hwnd: hwnd in visibles  # type: ignore[method-assign]
+    return adaptador
+
+
+#: Topes de las enumeraciones que arman una instantánea. Alcanzar cualquiera ⇒ instantánea incompleta.
+TOPES_DE_INSTANTANEA = ("_MAX_TOP_LEVEL", "_MAX_HIJOS_POR_VENTANA", "_MAX_VENTANAS_POR_PID")
+#: Topes del adaptador que NO arman una instantánea, con el motivo de la exención.
+TOPES_EXENTOS = {
+    "_MAX_CARACTERES_POR_LINEA": (
+        "acota una línea del log: truncarla solo puede ocultar una marca de fin (no se cierra), "
+        "nunca autorizar una acción"
+    ),
+}
+
+
+@pytest.mark.parametrize("tope", TOPES_DE_INSTANTANEA)
+def test_un_tope_de_enumeracion_alcanzado_falla_cerrado(tope: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lc, tope, 3)
+    hwnds = [0x10 + i for i in range(5)]
+    if tope == "_MAX_TOP_LEVEL":
+        # Truncar la enumeración global oculta ventanas aunque ninguna de las vistas sea del PID.
+        adaptador = _adaptador_sin_win32(top_level=hwnds, del_pid=lambda _hwnd: False)
+    elif tope == "_MAX_VENTANAS_POR_PID":
+        adaptador = _adaptador_sin_win32(top_level=hwnds)
+    else:
+        adaptador = _adaptador_sin_win32(
+            top_level=[0x10], hijos=[0x100 + i for i in range(5)], visibles=frozenset({0x10})
+        )
+
+    with pytest.raises(lc.InstantaneaIncompleta):
+        adaptador.ventanas()
+
+
+def test_una_enumeracion_completa_bajo_los_topes_no_cambia() -> None:
+    adaptador = _adaptador_sin_win32(top_level=[0x10, 0x11], hijos=[0x100, 0x101], visibles=frozenset({0x10}))
+
+    ventanas = adaptador.ventanas()
+
+    assert [v.hwnd for v in ventanas] == [0x10, 0x11]
+    assert [h.hwnd for h in ventanas[0].hijos] == [0x100, 0x101]
+    assert ventanas[1].hijos == (), "de una ventana oculta no se enumeran hijos"
+
+
+def test_todo_tope_del_adaptador_esta_clasificado() -> None:
+    """Un tope nuevo en el adaptador rompe el ancla hasta que se decide si arma una instantánea."""
+    import ast
+    import inspect
+
+    arbol = ast.parse(inspect.getsource(lc.AdaptadorWin32))
+    usados = {n.id for n in ast.walk(arbol) if isinstance(n, ast.Name) and n.id.startswith("_MAX_")}
+    assert usados == set(TOPES_DE_INSTANTANEA) | set(TOPES_EXENTOS)
+
+
+# ---------------------------------------------------------------------------
 # Adaptador Win32 real (solo Windows; NO ejercita SSEEdit)
 # ---------------------------------------------------------------------------
 

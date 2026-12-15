@@ -14,6 +14,7 @@ kill+reap, plus CancelledError handling). The contract:
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import sys
 from pathlib import Path
@@ -749,3 +750,54 @@ async def test_run_capture_on_process_started_no_corre_si_el_spawn_falla():
     with patch("asyncio.create_subprocess_exec", side_effect=FileNotFoundError), pytest.raises(FileNotFoundError):
         await run_capture(["missing.exe"], timeout=5.0, on_process_started=vistos.append)
     assert vistos == []
+
+
+# --- Ancla: un PID falso entero nunca llega a los helpers REALES del Job ------
+#
+# Propiedad: en Windows, ``run_capture`` mete ``proc.pid`` en un Job ``KILL_ON_JOB_CLOSE`` y lo
+# cierra al salir. Con un proceso falso cuyo ``pid`` es un entero, el Job toma el proceso REAL
+# que tenga ese PID en la máquina que corre la suite (la del operador o el runner de CI) y
+# ``close_job`` lo mata. Un PID no entero (el ``AsyncMock`` por defecto de ``_proc``) es inocuo:
+# ``assign_kill_on_close_job`` lo rechaza antes de tocar Win32. Se enumera por AST todo test de
+# este módulo que asigne un ``int`` literal a ``<x>.pid`` y llame a ``run_capture``: los dos
+# helpers del Job tienen que estar parcheados en su cuerpo.
+
+_HELPERS_DEL_JOB = frozenset({"assign_kill_on_close_job", "close_job"})
+
+
+def _tests_con_pid_entero_que_llaman_a_run_capture() -> dict[str, frozenset[str]]:
+    """Nombre del test → strings constantes de su cuerpo (ahí aparecen los nombres parcheados)."""
+    arbol = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    hallados: dict[str, frozenset[str]] = {}
+    for nodo in arbol.body:
+        if not isinstance(nodo, ast.FunctionDef | ast.AsyncFunctionDef) or not nodo.name.startswith("test_"):
+            continue
+        subnodos = list(ast.walk(nodo))
+        asigna_pid_entero = any(
+            isinstance(n, ast.Assign)
+            and any(isinstance(destino, ast.Attribute) and destino.attr == "pid" for destino in n.targets)
+            and isinstance(n.value, ast.Constant)
+            and type(n.value.value) is int
+            for n in subnodos
+        )
+        llama_a_run_capture = any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "run_capture" for n in subnodos
+        )
+        if asigna_pid_entero and llama_a_run_capture:
+            hallados[nodo.name] = frozenset(
+                n.value for n in subnodos if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            )
+    return hallados
+
+
+def test_ningun_pid_falso_entero_llega_a_los_helpers_reales_del_job() -> None:
+    hallados = _tests_con_pid_entero_que_llaman_a_run_capture()
+
+    # El detector tiene que seguir viendo los casos conocidos: si deja de verlos, el ancla está ciega.
+    assert "test_run_capture_asigna_job_object_y_lo_cierra_en_exito" in hallados
+    assert "test_run_capture_on_process_started_recibe_el_pid_antes_de_esperar" in hallados
+    sin_parche = sorted(nombre for nombre, textos in hallados.items() if not textos >= _HELPERS_DEL_JOB)
+    assert sin_parche == [], (
+        "estos tests dan un PID entero a un proceso falso y llaman a run_capture sin parchear "
+        f"{sorted(_HELPERS_DEL_JOB)}: en Windows el Job tomaría y mataría el proceso real con ese PID: {sin_parche}"
+    )
