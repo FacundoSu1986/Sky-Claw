@@ -12,8 +12,8 @@ quick-start install flow see [QUICKSTART.md](QUICKSTART.md); this document
 covers the production/operations gap: configuration, secrets, observability,
 failure handling and the pre-flight checklist for a real end-to-end run.
 
-> **Estado:** existen releases publicadas hasta `v0.2.4`; los cambios del árbol
-> actual siguen bajo `[Unreleased]`. Los cimientos (locks, rollback, redacción,
+> **Estado:** existen releases publicadas hasta `v0.2.4`. El árbol actual está
+> cortado como `[0.3.0]` en el CHANGELOG y se publica al empujar el tag `v0.3.0`. Los cimientos (locks, rollback, redacción,
 > SSRF, HITL) son de grado producción; lo que sigue abierto está en
 > [Limitaciones conocidas](#9-limitaciones-conocidas).
 
@@ -379,8 +379,9 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
 
 Workflow estándar para publicar una nueva versión de Sky-Claw. El empaquetado se realiza con PyInstaller usando el spec `sky_claw.spec` (que autoderiva el `VERSIONINFO` de la versión del paquete en `pyproject.toml`).
 
-> **Estado actual:** GitHub contiene releases publicadas hasta `v0.2.4`; los
-> cambios del árbol actual siguen en `[Unreleased]`. El pipeline de publicación
+> **Estado actual:** GitHub contiene releases publicadas hasta `v0.2.4`; el
+> árbol actual está cortado como `[0.3.0]` en el CHANGELOG y se publica al
+> empujar el tag `v0.3.0` (los cambios posteriores van a `[Unreleased]`). El pipeline de publicación
 > en `.github/workflows/release.yml` fue reactivado en `PR-LIC-07` (cerrando
 > `RELEASE_PUBLICATION_HOLD`): ejecuta `scripts/build_controlado.py` para los
 > perfiles `base` y `native-parallax`, exige el gate técnico y legal

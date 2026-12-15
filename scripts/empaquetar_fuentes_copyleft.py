@@ -683,7 +683,7 @@ def _resolver_version_app_desde_pyproject(
         if not limpia or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", limpia) or ".." in limpia:
             raise EmpaquetadoCopyleftError(f"app_version inválido: {app_version!r}")
         return limpia
-    return "0.2.4"
+    return "0.3.0"
 
 
 class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
