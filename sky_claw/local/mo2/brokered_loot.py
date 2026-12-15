@@ -496,16 +496,30 @@ class VfsRequiredLootRunner:
         return VfsRequiredLootRunner(self._message, reconstruir=self._reconstruir, perfil=profile)
 
     async def motivo_si_el_backend_no_puede_servir(self) -> str | None:
-        """H-6: la guardia permanente (sin ``reconstruir``) ya sabe que ``sort`` va a fallar, y con qué motivo.
+        """H-6: por qué ``sort`` fallaría AHORA, antes de preguntarle al operador; ``None`` si puede correr.
 
-        Es lo que ``AppContext`` inyecta cuando no hay broker (falta ``ModOrganizer.exe``): sin esto el servicio
-        no tenía a quién preguntar y al operador se le pedía aprobar una corrida que la guardia rechazaba después.
-        La guardia rearmable devuelve ``None``: decide su ``sort`` con las rutas vigentes (límite declarado: el
-        LOOT instalado después del arranque se descubre recién al ordenar).
+        La guardia permanente (sin ``reconstruir``) es lo que ``AppContext`` inyecta cuando no hay broker
+        (falta ``ModOrganizer.exe``): ya sabe que ``sort`` va a fallar y con qué motivo. La rearmable (broker
+        vivo, LOOT sin rutas al arrancar) se rearma ACÁ, con las rutas vigentes: si sigue faltando algo
+        devuelve el motivo nuevo, y si se rearma, el runner queda guardado (``sort`` reusa ese mismo) y la
+        pregunta pasa al broker (cuarentena, bridge).
         """
         if self._reconstruir is None:
             return self._message
-        return None
+        try:
+            runner = self._runner if self._runner is not None else await self._rearmar()
+        except LOOTNotFoundError as exc:
+            return str(exc)
+        return await runner.motivo_si_el_backend_no_puede_servir()
+
+    async def prepare_attestation(self) -> VfsAttestationChallenge:
+        """La atestación pre-HITL del runner rearmado: lo aprobado es lo que ejecuta ese mismo runner."""
+        runner = self._runner if self._runner is not None else await self._rearmar()
+        return await runner.prepare_attestation()
+
+    def clear_prepared_attestation(self) -> None:
+        if self._runner is not None:
+            self._runner.clear_prepared_attestation()
 
     async def _rearmar(self) -> BrokeredLootRunner:
         if self._reconstruir is None or self._perfil is None:

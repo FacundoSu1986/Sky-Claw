@@ -356,6 +356,26 @@ def _guardia_f8_del_arranque(tmp_path: pathlib.Path, broker: _Broker) -> Any:
     )
 
 
+def _guardia_rearmable_que_sigue_sin_loot(tmp_path: pathlib.Path, broker: _Broker) -> Any:
+    """Broker vivo pero LOOT sin rutas al arrancar: ``AppContext`` inyecta la guardia REARMABLE, y sigue sin LOOT."""
+    from sky_claw.local.mo2.brokered_loot import VfsRequiredLootRunner
+
+    def reconstruir(perfil: str) -> Any:
+        return VfsRequiredLootRunner("F8 guard: faltan rutas verificadas de Skyrim o LOOT para ejecutar bajo USVFS.")
+
+    return VfsRequiredLootRunner("F8 guard: faltaban rutas al arrancar.").rearmable(reconstruir, perfil=PERFIL)
+
+
+def _guardia_rearmable_que_rearma_sobre(tmp_path: pathlib.Path, broker: _Broker) -> Any:
+    """La guardia rearmable encuentra LOOT al ordenar, pero el broker no puede servir (MO2 cerrado)."""
+    from sky_claw.local.mo2.brokered_loot import VfsRequiredLootRunner
+
+    productivo = _runner_con_broker(tmp_path, broker)
+    return VfsRequiredLootRunner("F8 guard: faltaban rutas al arrancar.").rearmable(
+        lambda perfil: productivo, perfil=PERFIL
+    )
+
+
 #: Backends que no pueden servir: (cómo se arma el runner, el broker, lo que el operador tiene que leer).
 BACKENDS_QUE_NO_SIRVEN: dict[str, tuple[Callable[[pathlib.Path, _Broker], Any], Callable[[], _Broker], str]] = {
     "cuarentena": (_runner_con_broker, lambda: _Broker(cuarentena="lock huérfano"), "cuarentena"),
@@ -372,6 +392,12 @@ BACKENDS_QUE_NO_SIRVEN: dict[str, tuple[Callable[[pathlib.Path, _Broker], Any], 
         "cuarentena",
     ),
     "guardia_f8_sin_broker": (_guardia_f8_del_arranque, _Broker, "F8 guard"),
+    "guardia_rearmable_sin_loot": (_guardia_rearmable_que_sigue_sin_loot, _Broker, "faltan rutas"),
+    "guardia_rearmable_sin_bridge": (
+        _guardia_rearmable_que_rearma_sobre,
+        lambda: _Broker(bridge_conectado=False),
+        "abrí MO2",
+    ),
 }
 
 
@@ -464,12 +490,21 @@ async def test_la_cuarentena_se_mira_antes_que_el_bridge(tmp_path: pathlib.Path)
     assert broker.esperas == 0, "se gastó el plazo del bridge para enterarse de una cuarentena ya conocida"
 
 
+#: Runners productivos sobre un backend sano: el operador SÍ tiene que ser preguntado.
+RUNNERS_SANOS: dict[str, Callable[[pathlib.Path, _Broker], Any]] = {
+    "productivo": _runner_con_broker,
+    # La guardia rearmable que encuentra LOOT al preguntar: se rearma una vez y el sort reusa ese runner.
+    "guardia_rearmable": _guardia_rearmable_que_rearma_sobre,
+}
+
+
+@pytest.mark.parametrize("runner", sorted(RUNNERS_SANOS))
 @pytest.mark.parametrize("superficie", sorted(SUPERFICIES))
 async def test_con_el_backend_sano_se_pregunta_una_vez_con_la_atestacion_preparada(
-    tmp_path: pathlib.Path, superficie: str
+    tmp_path: pathlib.Path, superficie: str, runner: str
 ) -> None:
     broker = _Broker()
-    servicio = await _servicio(tmp_path, _runner_con_broker(tmp_path, broker))
+    servicio = await _servicio(tmp_path, RUNNERS_SANOS[runner](tmp_path, broker))
     diario: list[str] = []
 
     await BACKEND[superficie](servicio, _Guard(diario, Decision.DENIED))
