@@ -27,7 +27,7 @@
 - [Smoke de LOOT desatendido en el rig Windows (R0–R8)](loot_smoke_rig.md) — **ejecutado** en rig
   real (R0–R8 en PASS, corridas r0_loot_2 y r0_loot_2b); checklist por superficie (GUI y agente) con
   verificación física y estado del journal.
-- [Smoke de Pandora en el rig Windows (U-04, P0–P6)](pandora_smoke_rig.md) — **especificación, no
+- [Smoke de Pandora en el rig Windows (U-04, P0–P6b)](pandora_smoke_rig.md) — **especificación, no
   ejecutada**: preregistro falsable de H1–H6 (vector CLI, `--auto_run` sin caché, ubicación de `Engine.log`,
   severidad de la reversión, `--output` y restauración de la salida); la evidencia va a un PR posterior.
 - [Alta de un build nuevo de TexGen/DynDOLOD en el contrato de UI](dyndolod_alta_de_build_uia.md) —
