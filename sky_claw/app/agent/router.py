@@ -20,8 +20,10 @@ import pydantic
 
 from sky_claw.app.agent.context_manager import ContextManager
 from sky_claw.app.agent.plazo_de_aprobacion import (
+    HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
     HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND,
     PLAZO_APROBACION_EN_ROUND_S,
+    PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
 )
 from sky_claw.app.agent.providers import LLMProvider, create_provider
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
@@ -103,9 +105,13 @@ def presupuesto_del_round(tool_name: str) -> float:
     esa espera: así aprobar tarde no le recorta tiempo a la corrida. Las dos esperas del router (camino
     nativo y camino XML, hermanos) pasan por acá; un censo por AST lo ancla.
     """
+    presupuesto = DEFAULT_TOOL_ROUND_TIMEOUT
     if tool_name in HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND:
-        return DEFAULT_TOOL_ROUND_TIMEOUT + PLAZO_APROBACION_EN_ROUND_S
-    return DEFAULT_TOOL_ROUND_TIMEOUT
+        presupuesto += PLAZO_APROBACION_EN_ROUND_S
+    if tool_name in HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND:
+        # H-6 (#1204): la espera del bridge de MO2 antes de preguntar tampoco le come tiempo a la corrida.
+        presupuesto += PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S
+    return presupuesto
 
 
 #: Largo máximo del resultado de una tool que vuelve al modelo. Se recorta POR POSICIÓN: una tool que
