@@ -392,7 +392,12 @@ def test_lic05_sbom_preserva_paquetes_spdx_de_auto_parallax_y_dragon_hero(tmp_pa
     pkg_ap = next((p for p in paquetes if "auto_parallax_regla" in p["name"]), None)
     assert pkg_ap is not None, "auto_parallax_regla no puede desaparecer del SPDX"
     assert pkg_ap["licenseConcluded"] == "GPL-3.0-only"
-    assert "doodlum" in (pkg_ap.get("comment", "") + pkg_ap.get("copyrightText", "")).lower()
+    assert "doodlum" in pkg_ap.get("comment", "").lower()
+    # El original (COPYING y src/XSEPlugin.cpp) no trae línea de copyright del autor: el SBOM no la
+    # inventa. Dato desconocido => NOASSERTION, igual que el resto de paquetes sin copyright verificado.
+    assert pkg_ap["copyrightText"] == "NOASSERTION"
+    assert "hakasapl" not in json.dumps(pkg_ap).lower()
+    assert pkg_ap["licenseDeclared"] == "GPL-3.0-only"
 
     pkg_hero = next((p for p in paquetes if "dragon_hero_bg.jpg" in p["name"]), None)
     assert pkg_hero is not None, "dragon_hero_bg.jpg no puede desaparecer del SPDX"
