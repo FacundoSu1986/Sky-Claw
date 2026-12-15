@@ -92,7 +92,7 @@ def _build_version_info():
                             StringStruct("FileDescription", "Agente autónomo de modding para Skyrim"),
                             StringStruct("FileVersion", version_display),
                             StringStruct("InternalName", "SkyClawApp"),
-                            StringStruct("LegalCopyright", "MIT License"),
+                            StringStruct("LegalCopyright", "Copyright (C) 2025-2026 FacundoSu1986. GPL-3.0-only"),
                             StringStruct("OriginalFilename", "SkyClawApp.exe"),
                             StringStruct("ProductName", "Sky-Claw"),
                             StringStruct("ProductVersion", version_display),
