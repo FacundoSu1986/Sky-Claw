@@ -265,11 +265,11 @@ CONSULTA_ANTES_DE = {
     ("app/orchestrator/tool_strategies/generate_lods.py", "GenerateLodsStrategy", "execute"): (
         "checklist_temprano",
         "_guard_de_etapas_previas_del_asistido",
-        "etapas_previas_faltantes",
+        "evidencia_de_etapas_previas",
     ),
     ("app/agent/tools/lod_tools.py", "GestorDeTrabajosDeLods", "iniciar"): (
         "checklist_temprano",
-        "_etapas_faltantes",
+        "_evidencia_de_etapas_previas",
         "create_task",
     ),
 }

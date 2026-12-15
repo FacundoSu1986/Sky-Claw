@@ -722,15 +722,14 @@ class DynDOLODPipelineService:
             mods_dir: pathlib.Path | None = self._path_resolver.get_mo2_mods_path()
         except (RuntimeError, OSError, ValueError):
             mods_dir = None
-        # P0-C: las tres raíces del perfil permiten delegar la etapa 6 en
-        # ``evaluar_etapa6`` (recibo CAS + huella + SHA-256 del ganador) en vez
-        # de conformarse con ver el plugin habilitado. Sin alguna de ellas se
-        # conserva el contrato legado, fail-closed.
+        # P0-C: con el perfil y las dos raíces la etapa 6 se delega en
+        # ``evaluar_etapa6`` (recibo CAS + huella + SHA-256 del ganador). P1-C L5:
+        # el perfil viaja SIEMPRE que se resolvió; una raíz que falte viaja como
+        # ``None`` y el validador la declara STALE (sin degradar al legado).
         game = self._leer_del_resolver("get_skyrim_path")
         perfil = plugins_txt.parent if isinstance(plugins_txt, pathlib.Path) else None
         mo2 = data_root if isinstance(data_root, pathlib.Path) else None
         game_path = game if isinstance(game, pathlib.Path) else None
-        usar_recibo = all(isinstance(valor, pathlib.Path) for valor in (perfil, game_path, mo2))
 
         # Fuente única de los destinos de Synthesis (incluida la raíz administrada de PR-2b):
         # una lista escrita acá a mano dejaba sin exigir los splits de un destino nuevo.
@@ -762,9 +761,9 @@ class DynDOLODPipelineService:
             mods_dir=mods_dir if isinstance(mods_dir, pathlib.Path) else None,
             overwrite_dir=data_root / "overwrite" if isinstance(data_root, pathlib.Path) else None,
             plugins_de_synthesis=plugins_synthesis,
-            perfil=perfil if usar_recibo else None,
-            game=game_path if usar_recibo else None,
-            mo2=mo2 if usar_recibo else None,
+            perfil=perfil,
+            game=game_path,
+            mo2=mo2,
         )
         return marcar_corrida_parcial(evidencia, run_texgen=run_texgen)
 
