@@ -244,25 +244,74 @@ async def test_sin_backend_no_se_le_pregunta_al_operador(tmp_path: pathlib.Path,
     assert "F8 guard" in texto, "el operador tiene que leer por qué no corre"
 
 
-# --- H-6 (resto): broker en cuarentena o sin bridge de MO2 ---------------------------------------------
+# --- H-6 (resto): broker en cuarentena, sin bridge de MO2 o sin broker -----------------------------------
 #
-# Propiedad: *al operador no se le pregunta por una corrida que el broker va a rechazar*. El broker rechaza
-# en ``submit`` por dos motivos que se conocen ANTES de preguntar: la instancia en cuarentena y el bridge
-# de MO2 sin conectar (MO2 cerrado o bundle viejo). Es la misma pregunta que DynDOLOD se hace en
-# ``preflight_backend``. Se enumeran los dos motivos por las dos superficies.
+# Propiedad: *al operador no se le pregunta por una corrida que el backend va a rechazar, y el rechazo llega
+# con la misma forma tipada que si hubiera corrido*. Se conoce antes de preguntar en tres casos: la
+# instancia en cuarentena (también si entra en cuarentena MIENTRAS se espera al bridge), el bridge de MO2
+# sin conectar (MO2 cerrado o bundle viejo) y la guardia F8 permanente que ``AppContext`` inyecta cuando
+# no hay broker. Es la misma pregunta que DynDOLOD se hace en ``preflight_backend``.
+#
+# Las superficies se enumeran desde el CÓDIGO: ``CALLERS_DEL_SORT`` congela por igualdad los sitios de
+# producción que llaman a ``sort_load_order`` (censo por AST), y cada uno tiene que ser una superficie con
+# receta. Un caller nuevo rompe el ancla hasta que se le escribe su receta.
+
+#: Sitio de producción (archivo, función) que llama a ``sort_load_order`` → superficie que lo ejerce.
+CALLERS_DEL_SORT: dict[tuple[str, str], str] = {
+    ("sky_claw/app/orchestrator/tool_strategies/execute_loot_sorting.py", "execute"): "gui",
+    ("sky_claw/app/agent/tools/system_tools.py", "_ordenar_con_aprobacion"): "agente",
+}
 
 
-class _BrokerQueNoSirve:
-    """Doble del ``VfsExecutionBroker``: sólo los dos atributos que se consultan antes de preguntar."""
+def _censo_de_callers_del_sort() -> set[tuple[str, str]]:
+    import ast
 
-    def __init__(self, *, cuarentena: str | None, bridge_conectado: bool) -> None:
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    encontrados: set[tuple[str, str]] = set()
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"))
+        for funcion in ast.walk(arbol):
+            if not isinstance(funcion, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for nodo in ast.walk(funcion):
+                if (
+                    isinstance(nodo, ast.Call)
+                    and isinstance(nodo.func, ast.Attribute)
+                    and nodo.func.attr == "sort_load_order"
+                ):
+                    encontrados.add((archivo.relative_to(raiz).as_posix(), funcion.name))
+    return encontrados
+
+
+def test_los_callers_del_sort_son_los_congelados_y_cada_uno_es_una_superficie_con_receta() -> None:
+    assert _censo_de_callers_del_sort() == set(CALLERS_DEL_SORT), (
+        "cambió el conjunto de sitios que llaman a sort_load_order: escribí su receta H-6"
+    )
+    assert set(CALLERS_DEL_SORT.values()) == SUPERFICIES
+    assert set(BACKEND) == SUPERFICIES
+    assert set(RECETAS) == SUPERFICIES
+
+
+class _Broker:
+    """Doble del ``VfsExecutionBroker``: los dos atributos que se consultan antes de preguntar y ``submit``."""
+
+    def __init__(
+        self, *, cuarentena: str | None = None, bridge_conectado: bool = True, cuarentena_al_esperar: str | None = None
+    ) -> None:
         self.quarantine_reason = cuarentena
         self._bridge_conectado = bridge_conectado
+        self._cuarentena_al_esperar = cuarentena_al_esperar
+        self.esperas = 0
+        self.preparaciones = 0
         self.remitidos = 0
 
     async def wait_until_ready(self) -> None:
         from sky_claw.local.mo2.vfs_broker import VfsBrokerError
 
+        self.esperas += 1
+        if self._cuarentena_al_esperar is not None:
+            # El productor real de cuarentena corre en el loop mientras se espera al bridge.
+            self.quarantine_reason = self._cuarentena_al_esperar
         if not self._bridge_conectado:
             raise VfsBrokerError("MO2 bridge no se conectó al broker: abrí MO2")
 
@@ -271,28 +320,21 @@ class _BrokerQueNoSirve:
         raise AssertionError("no se tendría que remitir un job")
 
 
-BACKENDS_QUE_NO_SIRVEN: dict[str, tuple[_BrokerQueNoSirve, str]] = {
-    "cuarentena": (_BrokerQueNoSirve(cuarentena="lock huérfano", bridge_conectado=True), "cuarentena"),
-    "sin_bridge": (_BrokerQueNoSirve(cuarentena=None, bridge_conectado=False), "abrí MO2"),
-}
-
-
-async def _servicio_con_broker(tmp_path: pathlib.Path, broker: _BrokerQueNoSirve) -> Any:
-    """Servicio real con el runner productivo (``BrokeredLootRunner``) sobre un broker que no puede servir."""
-    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+def _runner_con_broker(tmp_path: pathlib.Path, broker: _Broker) -> Any:
+    """El runner productivo (``BrokeredLootRunner``) sobre el doble del broker."""
     from sky_claw.local.mo2.brokered_loot import BrokeredLootRunner
-    from sky_claw.local.tools.loot_service import LootSortingService
 
     class _Runner(BrokeredLootRunner):
-        # La atestación no es lo que se prueba acá: se captura sin leer un MO2 real.
+        # La atestación no es lo que se prueba acá: se cuenta, sin leer un MO2 real.
         async def prepare_attestation(self) -> Any:
+            broker.preparaciones += 1
             return None
 
     (tmp_path / "game").mkdir()
     loot = tmp_path / "LOOT" / "LOOT.exe"
     loot.parent.mkdir()
     loot.write_bytes(b"")
-    runner = _Runner(
+    return _Runner(
         broker=broker,
         instance_id="instancia",
         data_root=tmp_path / "mo2",
@@ -303,66 +345,135 @@ async def _servicio_con_broker(tmp_path: pathlib.Path, broker: _BrokerQueNoSirve
         mutation_targets=lambda: (),
         loot_data_path=tmp_path / "loot-data",
     )
+
+
+def _guardia_f8_del_arranque(tmp_path: pathlib.Path, broker: _Broker) -> Any:
+    """Lo que ``AppContext`` inyecta cuando no hay broker (falta ``ModOrganizer.exe``): la guardia F8 permanente."""
+    from sky_claw.local.mo2.brokered_loot import build_vfs_loot_runner
+
+    return build_vfs_loot_runner(
+        broker=None, instance_id=None, data_root=tmp_path, game_path=tmp_path, loot_exe=None, profile=PERFIL
+    )
+
+
+#: Backends que no pueden servir: (cómo se arma el runner, el broker, lo que el operador tiene que leer).
+BACKENDS_QUE_NO_SIRVEN: dict[str, tuple[Callable[[pathlib.Path, _Broker], Any], Callable[[], _Broker], str]] = {
+    "cuarentena": (_runner_con_broker, lambda: _Broker(cuarentena="lock huérfano"), "cuarentena"),
+    "sin_bridge": (_runner_con_broker, lambda: _Broker(bridge_conectado=False), "abrí MO2"),
+    # Precedencia: la cuarentena es estado local y se mira primero, sin gastar el plazo del bridge.
+    "cuarentena_y_sin_bridge": (
+        _runner_con_broker,
+        lambda: _Broker(cuarentena="lock huérfano", bridge_conectado=False),
+        "cuarentena",
+    ),
+    "cuarentena_durante_la_espera": (
+        _runner_con_broker,
+        lambda: _Broker(cuarentena_al_esperar="terminalidad desconocida"),
+        "cuarentena",
+    ),
+    "guardia_f8_sin_broker": (_guardia_f8_del_arranque, _Broker, "F8 guard"),
+}
+
+
+async def _servicio(tmp_path: pathlib.Path, runner: Any) -> Any:
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.tools.loot_service import LootSortingService
+
     snapshots = FileSnapshotManager(snapshot_dir=tmp_path / "snapshots")
     await snapshots.initialize()
     return LootSortingService(snapshot_manager=snapshots, loot_runner=runner, require_vfs=True)
 
 
-async def _broker_gui(tmp_path: pathlib.Path, guard: _Guard, broker: _BrokerQueNoSirve) -> dict[str, Any]:
-    servicio = await _servicio_con_broker(tmp_path, broker)
-    estrategia = ExecuteLootSortingStrategy(servicio, lambda: PERFIL)
-    from sky_claw.app.orchestrator.tool_strategies.middleware import ErrorWrappingMiddleware
+async def _backend_gui(servicio: Any, guard: _Guard) -> dict[str, Any]:
+    """El dispatcher REAL de la GUI (gate HITL + wrapping de errores), como lo arma la composición."""
+    from sky_claw.app.orchestrator.orchestration_composition import build_orchestration_composition
 
-    async def siguiente() -> dict[str, Any]:
-        return await estrategia.execute({})
+    composicion = build_orchestration_composition(
+        scraper=MagicMock(),
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        journal=MagicMock(),
+        path_resolver=MagicMock(),
+        path_validator=MagicMock(),
+        event_bus=MagicMock(),
+        profile_name=PERFIL,
+        hitl_guard=guard,
+        loot_runner=None,
+        require_vfs=False,
+        patch_advisor_llm=None,
+        grass_runtime_deps_provider=MagicMock(),
+        plugin_limit_guard=MagicMock(),
+        scan_asset_conflicts=MagicMock(),
+        scan_asset_conflicts_json=MagicMock(),
+        loot_service=servicio,
+    )
+    return await composicion.tool_dispatcher.dispatch(ordenar_loot.NOMBRE_GUI, {})
 
-    async def con_gate() -> dict[str, Any]:
-        return await HitlGateMiddleware(guard)(estrategia, {}, siguiente)  # type: ignore[arg-type]
 
-    resultado: dict[str, Any] = await ErrorWrappingMiddleware("LootExecutionFailed")(estrategia, {}, con_gate)  # type: ignore[arg-type]
-    return resultado
-
-
-async def _broker_agente(tmp_path: pathlib.Path, guard: _Guard, broker: _BrokerQueNoSirve) -> dict[str, Any]:
+async def _backend_agente(servicio: Any, guard: _Guard) -> dict[str, Any]:
     mo2 = MagicMock()
-    mo2.root = tmp_path
-    mo2.data_root = tmp_path
+    mo2.root = pathlib.Path(".")
+    mo2.data_root = pathlib.Path(".")
     reg = AsyncToolRegistry(
         registry=MagicMock(),
         mo2=mo2,
         sync_engine=MagicMock(),
         hitl=guard,
         lock_manager=MagicMock(),
-        loot_service=await _servicio_con_broker(tmp_path, broker),
+        loot_service=servicio,
         mo2_profile=PERFIL,
     )
     resultado: dict[str, Any] = json.loads(await reg.execute(ordenar_loot.NOMBRE_AGENTE, {}))
     return resultado
 
 
-CON_BROKER: dict[str, Callable[[pathlib.Path, _Guard, _BrokerQueNoSirve], Awaitable[dict[str, Any]]]] = {
-    "gui": _broker_gui,
-    "agente": _broker_agente,
+BACKEND: dict[str, Callable[[Any, _Guard], Awaitable[dict[str, Any]]]] = {
+    "gui": _backend_gui,
+    "agente": _backend_agente,
 }
-
-
-def test_las_recetas_con_broker_cubren_las_mismas_superficies() -> None:
-    assert set(CON_BROKER) == SUPERFICIES
 
 
 @pytest.mark.parametrize("motivo", sorted(BACKENDS_QUE_NO_SIRVEN))
 @pytest.mark.parametrize("superficie", sorted(SUPERFICIES))
-async def test_si_el_broker_no_puede_servir_no_se_le_pregunta_al_operador(
+async def test_si_el_backend_no_puede_servir_no_se_pregunta_y_el_fallo_llega_tipado(
     tmp_path: pathlib.Path, superficie: str, motivo: str
 ) -> None:
-    plantilla, esperado = BACKENDS_QUE_NO_SIRVEN[motivo]
-    broker = _BrokerQueNoSirve(cuarentena=plantilla.quarantine_reason, bridge_conectado=plantilla._bridge_conectado)
+    armar_runner, armar_broker, esperado = BACKENDS_QUE_NO_SIRVEN[motivo]
+    broker = armar_broker()
+    servicio = await _servicio(tmp_path, armar_runner(tmp_path, broker))
     diario: list[str] = []
     guard = _Guard(diario, Decision.APPROVED)
 
-    resultado = await CON_BROKER[superficie](tmp_path, guard, broker)
+    resultado = await BACKEND[superficie](servicio, guard)
 
-    assert diario == [], "se le preguntó al operador por una corrida que el broker va a rechazar"
+    assert diario == [], "se le preguntó al operador por una corrida que el backend va a rechazar"
     assert broker.remitidos == 0
-    assert resultado.get("success") is not True
-    assert esperado in json.dumps(resultado, ensure_ascii=False), "el operador tiene que leer por qué no corre"
+    assert broker.preparaciones == 0, "se preparó la atestación de una corrida que no va a correr"
+    assert resultado.get("success") is False
+    # La misma forma tipada que si hubiera corrido: la lee el panel de LOOT de la GUI y el agente.
+    assert resultado.get("failure_reason") == "precondition_failed"
+    assert esperado in str(resultado.get("message")), "el operador tiene que leer por qué no corre"
+
+
+async def test_la_cuarentena_se_mira_antes_que_el_bridge(tmp_path: pathlib.Path) -> None:
+    broker = _Broker(cuarentena="lock huérfano", bridge_conectado=False)
+    servicio = await _servicio(tmp_path, _runner_con_broker(tmp_path, broker))
+
+    await BACKEND["agente"](servicio, _Guard([], Decision.APPROVED))
+
+    assert broker.esperas == 0, "se gastó el plazo del bridge para enterarse de una cuarentena ya conocida"
+
+
+@pytest.mark.parametrize("superficie", sorted(SUPERFICIES))
+async def test_con_el_backend_sano_se_pregunta_una_vez_con_la_atestacion_preparada(
+    tmp_path: pathlib.Path, superficie: str
+) -> None:
+    broker = _Broker()
+    servicio = await _servicio(tmp_path, _runner_con_broker(tmp_path, broker))
+    diario: list[str] = []
+
+    await BACKEND[superficie](servicio, _Guard(diario, Decision.DENIED))
+
+    assert diario == ["aprobar"]
+    assert broker.preparaciones == 1
+    assert broker.remitidos == 0

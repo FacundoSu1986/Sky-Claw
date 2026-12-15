@@ -292,12 +292,9 @@ class BrokeredLootRunner:
         ``str``, espera awaitable) —dobles de test que sólo implementan ``submit``— se trata como «puede
         servir»: decide ``submit``, que sigue rechazando con el mismo motivo.
         """
-        cuarentena = getattr(self._broker, "quarantine_reason", None)
-        if isinstance(cuarentena, str):
-            return (
-                f"la instancia MO2 está en cuarentena por terminalidad indeterminada: {cuarentena}. "
-                f"{como_liberar(self._install_root)}"
-            )
+        cuarentena = self._motivo_de_cuarentena()
+        if cuarentena is not None:
+            return cuarentena
         esperar = getattr(self._broker, "wait_until_ready", None)
         if callable(esperar):
             try:
@@ -305,8 +302,21 @@ class BrokeredLootRunner:
                 if inspect.isawaitable(espera):
                     await espera
             except VfsBrokerError as exc:
-                return str(exc).strip() or "el broker no tiene el bridge de MO2 conectado"
-        return None
+                # La cuarentena puede haber entrado MIENTRAS se esperaba: manda sobre el motivo del bridge.
+                return (
+                    self._motivo_de_cuarentena() or str(exc).strip() or "el broker no tiene el bridge de MO2 conectado"
+                )
+        # Se relee al terminar la espera: el productor de cuarentena corre en el mismo loop durante el ``await``.
+        return self._motivo_de_cuarentena()
+
+    def _motivo_de_cuarentena(self) -> str | None:
+        cuarentena = getattr(self._broker, "quarantine_reason", None)
+        if not isinstance(cuarentena, str):
+            return None
+        return (
+            f"la instancia MO2 está en cuarentena por terminalidad indeterminada: {cuarentena}. "
+            f"{como_liberar(self._install_root)}"
+        )
 
     async def prepare_attestation(self) -> VfsAttestationChallenge:
         """Captura el fingerprint pre-HITL sin arrancar ningún worker."""
@@ -484,6 +494,18 @@ class VfsRequiredLootRunner:
         if self._reconstruir is None or profile == self._perfil:
             return self
         return VfsRequiredLootRunner(self._message, reconstruir=self._reconstruir, perfil=profile)
+
+    async def motivo_si_el_backend_no_puede_servir(self) -> str | None:
+        """H-6: la guardia permanente (sin ``reconstruir``) ya sabe que ``sort`` va a fallar, y con qué motivo.
+
+        Es lo que ``AppContext`` inyecta cuando no hay broker (falta ``ModOrganizer.exe``): sin esto el servicio
+        no tenía a quién preguntar y al operador se le pedía aprobar una corrida que la guardia rechazaba después.
+        La guardia rearmable devuelve ``None``: decide su ``sort`` con las rutas vigentes (límite declarado: el
+        LOOT instalado después del arranque se descubre recién al ordenar).
+        """
+        if self._reconstruir is None:
+            return self._message
+        return None
 
     async def _rearmar(self) -> BrokeredLootRunner:
         if self._reconstruir is None or self._perfil is None:

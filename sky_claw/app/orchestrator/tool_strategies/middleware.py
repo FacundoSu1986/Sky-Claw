@@ -36,6 +36,7 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
     ApprovalPreparationCleaner,
     ApprovalPreparer,
     NextCall,
+    ResultadoAntesDeAprobarError,
     ToolStrategy,
 )
 from sky_claw.app.security.hitl import Decision, HITLGuard
@@ -300,7 +301,16 @@ class HitlGateMiddleware:
         scope_token = _hitl_invocation_state.set({"request_id": request_id})
         try:
             _validate_for_approval(strategy, payload_dict)
-            await _prepare_for_approval(strategy, payload_dict)
+            try:
+                await _prepare_for_approval(strategy, payload_dict)
+            except ResultadoAntesDeAprobarError as anticipado:
+                # La preparación ya sabe el resultado (p. ej. H-6: el backend no puede servir): no se pregunta.
+                logger.info(
+                    "HitlGateMiddleware: tool '%s' resuelta antes de pedir aprobación (request_id=%s).",
+                    strategy.name,
+                    request_id,
+                )
+                return anticipado.resultado
             try:
                 detail = _describe_for_approval(strategy, payload_dict)
 

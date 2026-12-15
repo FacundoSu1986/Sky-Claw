@@ -80,9 +80,9 @@ async def respuesta_si_no_puede_correr(servicio: Any, params: LootExecutionParam
 
     Cubre el runner que no se puede construir (LOOT sin configurar, guardia F8) y el broker que rechazaría
     el job (instancia en cuarentena, bridge de MO2 sin conectar). El agente devuelve esta respuesta sin
-    pedir aprobación; la GUI la convierte en :class:`LootNoPuedeCorrerError` desde ``prepare_for_approval``
-    (:func:`exigir_que_pueda_correr`), antes del gate. Un servicio que no la ofrece (dobles de test) se
-    trata como «puede correr»: decide el sort, como antes.
+    pedir aprobación; la GUI la levanta desde ``prepare_for_approval`` y el gate HITL la devuelve tal cual,
+    antes de preguntar. Un servicio que no la ofrece (dobles de test) se trata como «puede correr»: decide
+    el sort, como antes.
     """
     consultar = getattr(servicio, "respuesta_si_no_puede_correr", None)
     if not callable(consultar):
@@ -91,17 +91,6 @@ async def respuesta_si_no_puede_correr(servicio: Any, params: LootExecutionParam
     if inspect.isawaitable(respuesta):
         respuesta = await respuesta
     return respuesta if isinstance(respuesta, dict) else None
-
-
-class LootNoPuedeCorrerError(RuntimeError):
-    """La corrida no puede servirse: la GUI la levanta antes de preguntar y el dispatcher devuelve el motivo."""
-
-
-async def exigir_que_pueda_correr(servicio: Any, params: LootExecutionParams) -> None:
-    """La versión de la GUI de :func:`respuesta_si_no_puede_correr`: lanza con el motivo en vez de devolverlo."""
-    respuesta = await respuesta_si_no_puede_correr(servicio, params)
-    if respuesta is not None:
-        raise LootNoPuedeCorrerError(str(respuesta.get("message") or "LOOT no puede correr."))
 
 
 @asynccontextmanager
