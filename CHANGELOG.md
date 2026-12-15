@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **La atribución de `auto_parallax_regla.py` enlaza el commit exacto del plugin.** Además del repositorio, el encabezado cita `doodlum/skyrim-auto-parallax@99f5c9e` (https://github.com/doodlum/skyrim-auto-parallax/commit/99f5c9e20f6ff327757fe793d1d66dca6b593a43), el commit más reciente de `main` al 2026-10-27 cuyo `src/XSEPlugin.cpp` tiene el SHA-256 anotado en la transcripción (`c70f6e21…a188a3`; `5422f9e` tiene el mismo archivo). Solo cambia un comentario: la regla no se toca.
+
 ## [0.3.0] - 2026-12-15
 
 ### Changed
