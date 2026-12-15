@@ -25,18 +25,20 @@ El mecanismo es el mismo que ya usan los dos hermanos de esta carpeta:
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from sky_claw.app.core.models import LootExecutionParams
+from sky_claw.app.comandos import ordenar_loot
 
 if TYPE_CHECKING:
+    from sky_claw.app.core.models import LootExecutionParams
     from sky_claw.local.tools.loot_service import LootSortingService
 
 
 class ExecuteLootSortingStrategy:
-    name = "execute_loot_sorting"
+    """Adaptador de la GUI: la definición del comando vive en ``sky_claw.app.comandos.ordenar_loot``."""
+
+    name = ordenar_loot.NOMBRE_GUI
 
     def __init__(
         self,
@@ -50,27 +52,16 @@ class ExecuteLootSortingStrategy:
         self._parse_params(payload_dict)
 
     def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
-        params = self._parse_params(payload_dict)
-        return f"profile_name={params.profile_name!r}, update_masterlist={params.update_masterlist!r}"
+        return ordenar_loot.texto_de_aprobacion(self._parse_params(payload_dict)).detalle
 
     async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
-        params = self._parse_params(payload_dict)
-        prepared = self.service.prepare_vfs_attestation(params)
-        if inspect.isawaitable(prepared):
-            await prepared
+        await ordenar_loot.preparar_aprobacion(self.service, self._parse_params(payload_dict))
 
     def clear_approval_preparation(self, payload_dict: dict[str, Any]) -> None:
-        params = self._parse_params(payload_dict)
-        self.service.clear_vfs_attestation(params)
+        ordenar_loot.limpiar_aprobacion(self.service, self._parse_params(payload_dict))
 
     async def execute(self, payload_dict: dict[str, Any]) -> dict[str, Any]:
-        params = self._parse_params(payload_dict)
-        return await self.service.sort_load_order(params)
+        return await self.service.sort_load_order(self._parse_params(payload_dict))
 
     def _parse_params(self, payload_dict: dict[str, Any]) -> LootExecutionParams:
-        # Chequeo explícito en vez de `dict.get(key, default)`: no evaluar el getter
-        # cuando el payload ya trae el perfil (mismo criterio que
-        # ``ValidatePluginLimitStrategy``).
-        if "profile_name" in payload_dict:
-            return LootExecutionParams(**payload_dict)
-        return LootExecutionParams(**payload_dict, profile_name=self.default_profile_getter())
+        return ordenar_loot.armar_parametros(payload_dict, self.default_profile_getter)

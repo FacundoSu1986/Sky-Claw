@@ -21,6 +21,7 @@ import pathlib
 from collections.abc import Callable
 from typing import Any
 
+from sky_claw.app.comandos import ordenar_loot
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
@@ -503,6 +504,13 @@ class AsyncToolRegistry:
         """
         return crear_aprobador(self._hitl, herramienta=herramienta, motivo=motivo, detalle=detalle, plazo=plazo)
 
+    def _aprobador_de_loot(self) -> Aprobador:
+        """Aprobador del sort con el MISMO texto que el modal de la GUI (``comandos.ordenar_loot``)."""
+        texto = ordenar_loot.texto_de_aprobacion(ordenar_loot.parametros_del_agente(self._mo2_profile))
+        return self._aprobador_de_corrida(
+            ordenar_loot.NOMBRE_AGENTE, motivo=texto.motivo, detalle=texto.detalle, plazo=PLAZO_APROBACION_EN_ROUND_S
+        )
+
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         """Execute a registered tool with centralized Pydantic validation.
 
@@ -634,15 +642,7 @@ class AsyncToolRegistry:
             fn=lambda: run_loot_sort(
                 self._loot_service,
                 profile=self._mo2_profile,
-                aprobar=self._aprobador_de_corrida(
-                    "run_loot_sort",
-                    motivo=f"Ordenar el load order del perfil {self._mo2_profile!r} con LOOT",
-                    detalle=(
-                        f"Perfil: {self._mo2_profile!r}  |  LOOT reescribe el orden de los plugins del perfil; "
-                        "antes se guarda una copia para poder volver atrás."
-                    ),
-                    plazo=PLAZO_APROBACION_EN_ROUND_S,
-                ),
+                aprobar=self._aprobador_de_loot(),
             ),
         )
         self._tools["run_xedit_script"] = ToolDescriptor(
