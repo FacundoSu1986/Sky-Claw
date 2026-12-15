@@ -33,6 +33,7 @@ import inspect
 import pathlib
 import re
 import textwrap
+from collections.abc import Callable
 
 import pytest
 
@@ -69,7 +70,12 @@ def _log_arg(args: list[str]) -> pathlib.Path:
 def _fake_run_capture(capturado: dict[str, list[str]], log_text: str | None, stdout: bytes = b""):
     """Simula xEdit GUI: stdout vacío y los AddMessage en el archivo de ``-R:``."""
 
-    async def fake(args: list[str], timeout: float | None = None, cwd: str | None = None):
+    async def fake(
+        args: list[str],
+        timeout: float | None = None,
+        cwd: str | None = None,
+        on_process_started: Callable[[int], None] | None = None,
+    ):
         capturado["args"] = list(args)
         if log_text is not None:
             _log_arg(args).write_text(log_text, encoding="utf-8")

@@ -29,6 +29,7 @@ import pathlib
 import shutil
 import threading
 import tomllib
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -285,7 +286,13 @@ async def test_worker_xedit_grass_ejecuta_sobre_clon_y_lee_overlay_virtual(
     manifest = _manifest_xedit(entorno)
     capturado: dict[str, Any] = {}
 
-    async def _fake_run_capture(args: list[str], *, timeout: int, cwd: str | None = None) -> tuple[bytes, bytes, int]:
+    async def _fake_run_capture(
+        args: list[str],
+        *,
+        timeout: int,
+        cwd: str | None = None,
+        on_process_started: Callable[[int], None] | None = None,
+    ) -> tuple[bytes, bytes, int]:
         capturado["args"] = list(args)
         capturado["cwd"] = cwd
         log_arg = next(a for a in args if a.startswith("-R:"))
@@ -363,9 +370,13 @@ async def test_worker_xedit_grass_falla_cerrado_en_exit_cero_sin_log(
     manifest = _manifest_xedit(entorno)
 
     async def _fake_sin_log(
-        args: list[str], *, timeout: int, cwd: pathlib.Path | None = None
+        args: list[str],
+        *,
+        timeout: int,
+        cwd: pathlib.Path | None = None,
+        on_process_started: Callable[[int], None] | None = None,
     ) -> tuple[bytes, bytes, int]:
-        del args, timeout, cwd
+        del args, timeout, cwd, on_process_started
         return b"", b"", 0
 
     monkeypatch.setattr("sky_claw.local.mo2.vfs_worker.run_capture", _fake_sin_log)
@@ -388,9 +399,13 @@ async def test_worker_xedit_grass_falla_cerrado_en_exit_cero_con_excepcion_pasca
     manifest = _manifest_xedit(entorno)
 
     async def _fake_error_pascal(
-        args: list[str], *, timeout: int, cwd: pathlib.Path | None = None
+        args: list[str],
+        *,
+        timeout: int,
+        cwd: pathlib.Path | None = None,
+        on_process_started: Callable[[int], None] | None = None,
     ) -> tuple[bytes, bytes, int]:
-        del timeout, cwd
+        del timeout, cwd, on_process_started
         log_path = pathlib.Path(next(a[3:] for a in args if a.startswith("-R:")))
         log_path.write_text(
             "[00:01] Background Loader: finished\n"

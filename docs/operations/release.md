@@ -2,8 +2,9 @@
 
 > **Audiencia:** maintainers y responsables de entrega.
 >
-> **Estado:** Releases publicadas hasta `v0.2.4`; los cambios del árbol actual
-> permanecen en `[Unreleased]`.
+> **Estado:** Releases publicadas hasta `v0.2.4`. El árbol actual está cortado
+> como `[0.3.0]` en el CHANGELOG y se publica al empujar el tag `v0.3.0`; los
+> cambios posteriores van a `[Unreleased]`.
 >
 > **Fuentes canónicas:** `.github/workflows/ci.yml`,
 > `.github/workflows/release.yml`, `sky_claw.spec`, `build.bat`,

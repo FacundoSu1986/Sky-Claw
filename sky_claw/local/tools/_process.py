@@ -24,7 +24,7 @@ import contextlib
 import logging
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 logger = logging.getLogger("SkyClaw.Process")
@@ -178,6 +178,7 @@ async def run_capture(
     env: Mapping[str, str] | None = None,
     require_job: bool = False,
     max_output_bytes: int | None = None,
+    on_process_started: Callable[[int], None] | None = None,
 ) -> tuple[bytes, bytes, int]:
     """Run *args* to completion, capturing stdout/stderr under *timeout*.
 
@@ -209,6 +210,13 @@ async def run_capture(
         Tope opcional sobre los bytes combinados de ``stdout`` y ``stderr``. Si se
         supera, se mata y cosecha el proceso y se eleva ``OutputLimitExceededError``
         (subclase de ``OSError``) sin entregar salida truncada.
+    on_process_started:
+        Hook opcional que recibe el PID del hijo apenas lanzado (ya dentro de su Job
+        Object) y ANTES de esperarlo. Lo usa el monitor de SSEEdit en modo script de
+        lectura (``sky_claw/local/xedit/_script_lifecycle.py``) para observar SOLO las
+        ventanas de ese PID. ``None`` (el default) no cambia nada. Si el hook lanza, el
+        hijo se mata y cosecha como en cualquier otra salida anormal y la excepción
+        se propaga: un monitor que no arrancó no deja al proceso esperando el timeout.
 
     Returns
     -------
@@ -259,6 +267,9 @@ async def run_capture(
         job = assign_kill_on_close_job(proc.pid)
         if require_job and sys.platform == "win32" and job is None:
             raise OSError(f"{args[0]}: no se pudo asignar Job Object KILL_ON_JOB_CLOSE al subproceso")
+        if on_process_started is not None:
+            # Corre con el hijo ya contenido por su Job; si lanza, el finally mata y cosecha.
+            on_process_started(proc.pid)
         if max_output_bytes is not None:
             stdout, stderr = await asyncio.wait_for(
                 _capturar_acotado(proc, input_bytes=input_bytes, max_output_bytes=max_output_bytes),
