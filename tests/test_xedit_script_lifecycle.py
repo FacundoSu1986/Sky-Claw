@@ -722,17 +722,17 @@ def test_monitor_decide_con_una_instantanea_posterior_a_la_lectura_del_log() -> 
 
 
 def test_monitor_no_actua_con_una_instantanea_incompleta() -> None:
-    adaptador = _AdaptadorGuionado([(_main(TITULO_BASE), _app())], error=lc.InstantaneaIncompleta)
+    adaptador = _AdaptadorGuionado([(_main(TITULO_BASE), _app())], error=lc.InstantaneaIncompletaError)
     monitor = _monitor(adaptador)
 
     monitor.iniciar(PID)
     try:
-        _esperar(lambda: "InstantaneaIncompleta" in monitor.last_snapshot_summary())
+        _esperar(lambda: "InstantaneaIncompletaError" in monitor.last_snapshot_summary())
     finally:
         monitor.detener()
 
     assert adaptador.ejecutadas == []
-    assert issubclass(lc.InstantaneaIncompleta, lc._ERRORES_DEL_ADAPTADOR), "el monitor la cuenta y no actúa"
+    assert issubclass(lc.InstantaneaIncompletaError, lc._ERRORES_DEL_ADAPTADOR), "el monitor la cuenta y no actúa"
 
 
 class _User32Falso:
@@ -797,7 +797,7 @@ def test_un_tope_de_enumeracion_alcanzado_falla_cerrado(tope: str, monkeypatch: 
             top_level=[0x10], hijos=[0x100 + i for i in range(5)], visibles=frozenset({0x10})
         )
 
-    with pytest.raises(lc.InstantaneaIncompleta):
+    with pytest.raises(lc.InstantaneaIncompletaError):
         adaptador.ventanas()
 
 

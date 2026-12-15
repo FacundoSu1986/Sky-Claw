@@ -27,7 +27,9 @@ Diseño
     corto que el sondeo nunca lo vio activo) con la UI en reposo.
   * Fail-closed: si el PID muestra cualquier ventana VISIBLE que no sea ``TfrmMain``,
     ``TApplication`` o ``TfrmModuleSelect`` (error de Pascal, diálogo de guardado) no se hace NADA;
-    se registra su clase y título para el diagnóstico.
+    se registra su clase y título para el diagnóstico. Solo protege si la instantánea con la que se
+    decide es COMPLETA (un tope de enumeración alcanzado es :class:`InstantaneaIncompletaError` y ese
+    ciclo no decide) y POSTERIOR a toda E/S con plazo (tras leer el log se toma otra).
 - **Adaptador Win32** (:class:`AdaptadorWin32`): solo ``user32`` por ``ctypes`` (instancia propia de
   ``WinDLL``, para no mutar los ``argtypes`` compartidos de ``ctypes.windll``). Enumera con
   ``EnumWindows`` + ``GetWindowThreadProcessId`` filtrando por el PID lanzado; nunca toca una
@@ -116,6 +118,16 @@ _MAX_CARACTERES_POR_LINEA = 1024
 
 #: Errores esperables de un adaptador de ventanas. Lo que no sea esto es un bug y se propaga.
 _ERRORES_DEL_ADAPTADOR: tuple[type[BaseException], ...] = (OSError, ValueError, TypeError, ctypes.ArgumentError)
+
+
+class InstantaneaIncompletaError(OSError):
+    """Una enumeración de ventanas alcanzó su tope: la instantánea no vio todas las ventanas del PID.
+
+    El fail-closed («ventana visible desconocida ⇒ no se hace nada») solo protege si la instantánea
+    es completa: una truncada puede omitir justo el diálogo que tenía que frenar la acción. Es un
+    ``OSError`` a propósito: entra en ``_ERRORES_DEL_ADAPTADOR``, así que el monitor la cuenta en el
+    resumen y ese ciclo no decide nada.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -469,6 +481,10 @@ class AdaptadorWin32:
             self._u.dll.EnumWindows(callback, 0)
         else:
             self._u.dll.EnumChildWindows(padre, callback, 0)
+        if len(encontrados) >= tope:
+            # Llegar al tope (aunque sea justo) no prueba que no haya más: fail-closed.
+            alcance = "top-level" if padre is None else f"hijas de 0x{padre:x}"
+            raise InstantaneaIncompletaError(f"la enumeración de ventanas {alcance} alcanzó su tope de {tope}")
         return encontrados
 
     def _pid_de(self, hwnd: int) -> int:
@@ -504,10 +520,12 @@ class AdaptadorWin32:
         return tuple(hijos)
 
     def ventanas(self) -> tuple[VentanaDelProceso, ...]:
+        """Todas las ventanas top-level del PID, o :class:`InstantaneaIncompletaError` si algún tope se alcanzó."""
+        propias = [hwnd for hwnd in self._enumerar(None) if self._pid_de(hwnd) == self._pid]
+        if len(propias) > _MAX_VENTANAS_POR_PID:
+            raise InstantaneaIncompletaError(f"el PID tiene más de {_MAX_VENTANAS_POR_PID} ventanas top-level")
         resultado: list[VentanaDelProceso] = []
-        for hwnd in self._enumerar(None):
-            if self._pid_de(hwnd) != self._pid:
-                continue
+        for hwnd in propias:
             visible = self._visible(hwnd)
             resultado.append(
                 VentanaDelProceso(
@@ -519,8 +537,6 @@ class AdaptadorWin32:
                     hijos=self._hijos(hwnd) if visible else (),
                 )
             )
-            if len(resultado) >= _MAX_VENTANAS_POR_PID:
-                break
         return tuple(resultado)
 
     def _enviar_con_plazo(self, hwnd: int, mensaje: int, wparam: int, lparam: int) -> int | None:
@@ -672,7 +688,14 @@ class MonitorDeScriptXEdit:
             ventanas = adaptador.ventanas()
             with self._lock:
                 memo = maquina.memo_a_leer(ventanas)
-            lineas = adaptador.ultimas_lineas(memo, self._lineas_de_log) if memo is not None else ()
+            lineas: tuple[str, ...] = ()
+            if memo is not None:
+                lineas = adaptador.ultimas_lineas(memo, self._lineas_de_log)
+                # Leer el log son hasta LINEAS_DE_LOG + 1 mensajes con plazo: una ventana que aparece
+                # en ese lapso no está en la instantánea de arriba. Se decide sobre una POSTERIOR, así
+                # el fail-closed la ve. Achica la ventana de carrera (entre esta instantánea y el post
+                # solo queda la re-validación del destino en ``ejecutar``); no la elimina.
+                ventanas = adaptador.ventanas()
         except _ERRORES_DEL_ADAPTADOR as exc:
             with self._lock:
                 maquina.registrar_error_del_adaptador(exc)

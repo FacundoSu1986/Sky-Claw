@@ -702,20 +702,35 @@ async def test_run_capture_acotado_tolera_hijo_que_sale_sin_leer_stdin():
 
 
 async def test_run_capture_on_process_started_recibe_el_pid_antes_de_esperar():
-    """El hook ve el PID con el hijo ya lanzado y ANTES de que ``run_capture`` lo espere."""
-    vistos: list[int] = []
+    """El hook ve el PID con el hijo ya lanzado (ya dentro de su Job) y ANTES de que ``run_capture`` lo espere."""
+    import sky_claw.local.tools._process as _process
+
+    eventos: list[object] = []
 
     async def _communicate(*_a, **_k):
-        assert vistos == [4242], "el hook tiene que haber corrido antes de esperar la salida"
+        assert eventos == [("job", 4242), ("hook", 4242)], "el hook corre con el hijo ya en su Job y antes de esperar"
         return (b"out", b"")
+
+    def _asignar_job(pid: int) -> int:
+        eventos.append(("job", pid))
+        return 99
 
     proc = _proc(communicate=AsyncMock(side_effect=_communicate), returncode=0)
     proc.pid = 4242
-    with patch("asyncio.create_subprocess_exec", return_value=proc):
-        resultado = await run_capture(["tool.exe"], timeout=5.0, on_process_started=vistos.append)
+    close_spy = MagicMock()
+    # PID entero falso: los helpers REALES del Job tomarían (y matarían) el proceso real con ese PID.
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=proc),
+        patch.object(_process, "assign_kill_on_close_job", side_effect=_asignar_job),
+        patch.object(_process, "close_job", close_spy),
+    ):
+        resultado = await run_capture(
+            ["tool.exe"], timeout=5.0, on_process_started=lambda pid: eventos.append(("hook", pid))
+        )
 
     assert resultado == (b"out", b"", 0)
-    assert vistos == [4242]
+    assert eventos == [("job", 4242), ("hook", 4242)]
+    close_spy.assert_called_once_with(99)
 
 
 async def test_run_capture_on_process_started_con_un_proceso_real():
