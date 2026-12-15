@@ -168,6 +168,8 @@ _ITEMS = frozenset(
         "Grass Cache: Manifiesto v1 cerrado y cobertura W (PR-H grass cache)",
         # PR-I del plan de Grass Cache: Fase A xEdit bajo VFS Broker sobre el clon autorizado (rig real pendiente).
         "Grass Cache: Fase A bajo VFS Broker sobre el clon (PR-I grass cache)",
+        # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
+        "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
     }
 )
 

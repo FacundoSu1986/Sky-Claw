@@ -559,7 +559,11 @@ def test_los_importadores_del_modulo_generico_estan_congelados() -> None:
             ruta.read_text(encoding="utf-8"), relativa, GENERICO
         ):
             usuarios.add(relativa)
-    assert usuarios == {"sky_claw/local/tools/bodyslide_publicacion.py"}
+    assert usuarios == {
+        "sky_claw/local/tools/bodyslide_publicacion.py",
+        # PR-K: la publicación P4 del caché de pasto, un perfil de publicación por perfil de MO2.
+        "sky_claw/local/tools/grass_publicacion.py",
+    }
 
 
 def test_el_modulo_generico_no_conoce_el_staging_de_bodyslide() -> None:

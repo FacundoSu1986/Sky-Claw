@@ -1,0 +1,1073 @@
+"""PR-K (Grass Cache): publicación P4 del caché de pasto en un mod por perfil.
+
+Contrato que congela este archivo:
+
+- **Nombre por perfil (D-K5):** ``SkyClaw - Grass Cache [<P>]``, con el nombre del perfil validado
+  contra las reglas de Windows (caracteres prohibidos, control, punto o espacio final, nombres
+  reservados) y un tope de ``MAX_PATH`` medido sobre la ruta más larga que se va a crear.
+- **Journal por perfil (D-K3):** prefijo ``grass-<hash16>-`` derivado de ``casefold()`` del perfil,
+  sin tocar ``publicacion_de_mod``. La recuperación arma los perfiles desde ``profiles/`` y deja en
+  HOLD, sin tocarlo, todo ``grass-*`` que no corresponda a un perfil.
+- **Certificado (D-K1):** ``generate`` deja el manifiesto certificado en
+  ``.skyclaw/grass/certificados/``; ``publicar`` exige que ``overwrite/Grass`` sea idéntico.
+- **Alcance (D-K4):** se publican solo ``grass/**/*.cgid`` + ``skyclaw_grass_manifest.json``; ni
+  INIs ni ``modlist.txt``, y ``overwrite/Grass`` no se aparta.
+- **Guardarraíles:** las precondiciones corren DENTRO de los locks ``grass-cache`` → ``load-order``
+  y todo el trabajo de disco corre fuera del event loop.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import pytest
+
+from sky_claw.app.db.locks import DistributedLockManager, SnapshotTransactionLock
+from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.local.tools import grass_publicacion as gp
+from sky_claw.local.tools import publicacion_de_mod as generico
+from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
+from sky_claw.local.tools.grass_cache_service import GRASS_CACHE_RESOURCE_ID
+from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1
+from sky_claw.local.tools.grass_manifiesto import (
+    NOMBRE_MANIFIESTO_GRASS,
+    cargar_manifiesto_grass,
+)
+from sky_claw.local.tools.rollback_reconciler import reconcile_grass_publicaciones
+
+RAIZ = pathlib.Path(__file__).resolve().parents[1]
+MAQUINA = "maquina-de-prueba"
+RUN_ID = "0123456789abcdef0123456789abcdef"
+PERFIL = "Default"
+MOD = "SkyClaw - Grass Cache [Default]"
+#: Nombres reales de NGIO con mayúsculas: en el CI de Linux la grafía importa.
+ARTEFACTOS = {"Tamrielx000y001.cgid": b"pasto-a", "DLC2SolstheimWorldx-01y002.cgid": b"pasto-bb"}
+
+
+# --------------------------------------------------------------------------- utilidades
+
+
+def _sin_endurecer(_ruta: pathlib.Path) -> None:
+    return None
+
+
+def _ningun_proceso() -> tuple[str, ...]:
+    return ()
+
+
+def _grasscontrol(destino: pathlib.Path) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    lineas = ["[GrassConfig]", *(f"{k} = {v}" for k, v in DEFAULTS_GRASSCONTROL_2_3_1.items())]
+    destino.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+
+class Instalacion:
+    """Árbol MO2 sintético: perfiles, mods, overwrite con caché y la config del clon."""
+
+    def __init__(self, raiz: pathlib.Path) -> None:
+        self.raiz = raiz / "MO2"
+        self.mods = self.raiz / "mods"
+        self.perfiles = self.raiz / "profiles"
+        self.overwrite = self.raiz / "overwrite"
+        self.overwrite_grass = self.overwrite / "Grass"
+        self.mods.mkdir(parents=True)
+        (self.perfiles / PERFIL).mkdir(parents=True)
+        (self.perfiles / PERFIL / "plugins.txt").write_bytes(b"*Skyrim.esm\n*Update.esm\n#comentario\nApagado.esp\n")
+        self.overwrite_grass.mkdir(parents=True)
+        for nombre, datos in ARTEFACTOS.items():
+            (self.overwrite_grass / nombre).write_bytes(datos)
+        # Residuos de NGIO que NO son caché: nunca se publican.
+        (self.overwrite_grass / "Tamrielx000y001.fail").write_bytes(b"1")
+        # Clon con el mod de config (el GrassControl.ini con el que se generó).
+        (self.perfiles / "SkyClaw-GrassCache").mkdir()
+        (self.perfiles / "SkyClaw-GrassCache" / "modlist.txt").write_text(
+            "+SkyClaw-GrassCache-Config\n", encoding="utf-8"
+        )
+        _grasscontrol(self.mods / "SkyClaw-GrassCache-Config" / "SKSE" / "Plugins" / "GrassControl.ini")
+
+    @staticmethod
+    def mod_de(raiz: pathlib.Path) -> pathlib.Path:
+        """La carpeta del mod publicado para una instalación armada en ``raiz``."""
+        return raiz / "MO2" / "mods" / MOD
+
+    @property
+    def mod(self) -> pathlib.Path:
+        return self.mods / MOD
+
+    def manifiesto(self) -> Any:
+        return gp.capturar_manifiesto(
+            overwrite_grass_dir=self.overwrite_grass,
+            plugins_txt=self.perfiles / PERFIL / "plugins.txt",
+            modlist_clon=self.perfiles / "SkyClaw-GrassCache" / "modlist.txt",
+            mods_dir=self.mods,
+            overwrite_dir=self.overwrite,
+            alcance_w=("Tamriel", "DLC2SolstheimWorld"),
+        )
+
+    def certificar(self, perfil: str = PERFIL) -> pathlib.Path:
+        return gp.escribir_certificado(
+            mods_dir=self.mods, perfil=perfil, run_id=RUN_ID, manifiesto=self.manifiesto(), endurecer=_sin_endurecer
+        )
+
+
+@pytest.fixture
+def mo2(tmp_path: pathlib.Path) -> Instalacion:
+    return Instalacion(tmp_path)
+
+
+@pytest.fixture
+def almacen(tmp_path: pathlib.Path) -> AlmacenDeJournal:
+    return AlmacenDeJournal(tmp_path / "estado" / "grass_publicacion", endurecer=_sin_endurecer)
+
+
+@pytest.fixture
+async def lock_manager(tmp_path: pathlib.Path) -> Any:
+    manager = DistributedLockManager(
+        tmp_path / "locks.db", default_ttl=5.0, max_retries=1, backoff_base=0.01, backoff_max=0.02
+    )
+    await manager.initialize()
+    yield manager
+    await manager.close()
+
+
+async def _publicar(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    *,
+    perfil: str = PERFIL,
+    process_lister: Callable[[], Iterable[str]] = _ningun_proceso,
+    **extra: Any,
+) -> dict[str, Any]:
+    opciones: dict[str, Any] = {
+        "perfil_mo2": perfil,
+        "mods_dir": mo2.mods,
+        "profiles_dir": mo2.perfiles,
+        "overwrite_grass_dir": mo2.overwrite_grass,
+        "lock_manager": lock_manager,
+        "snapshot_manager": FileSnapshotManager(tmp_path / "snaps"),
+        "maquina": MAQUINA,
+        "almacen": almacen,
+        "process_lister": process_lister,
+        "endurecer": _sin_endurecer,
+    }
+    opciones.update(extra)
+    return await gp.publicar_grass_cache(**opciones)
+
+
+def _bytes_del_arbol(raiz: pathlib.Path) -> dict[str, bytes]:
+    return {p.relative_to(raiz).as_posix(): p.read_bytes() for p in sorted(raiz.rglob("*")) if p.is_file()}
+
+
+def _nada_publicado(mo2: Instalacion, almacen: AlmacenDeJournal) -> None:
+    assert not mo2.mod.exists()
+    assert gp.journals_de_grass(almacen) == []
+    assert not (gp.raiz_de_grass(mo2.mods) / "staging").exists() or not any(
+        (gp.raiz_de_grass(mo2.mods) / "staging").iterdir()
+    )
+
+
+def _duenio_muerto() -> IdentidadDeProceso:
+    hijo = subprocess.run(
+        [sys.executable, "-c", "import psutil; p = psutil.Process(); print(p.pid, p.create_time())"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    pid, creado = hijo.stdout.split()
+    return IdentidadDeProceso(pid=int(pid), creado=float(creado))
+
+
+# --------------------------------------------------------------------------- nombre del mod (D-K5)
+
+
+def test_el_mod_se_llama_por_el_perfil() -> None:
+    assert gp.nombre_del_mod("Default") == MOD
+    assert gp.nombre_del_mod("Perfil [AE]") == "SkyClaw - Grass Cache [Perfil [AE]]"
+
+
+@pytest.mark.parametrize(
+    "perfil",
+    [
+        "",
+        "a/b",
+        "a\\b",
+        "a:b",
+        'a"b',
+        "a<b",
+        "a>b",
+        "a|b",
+        "a?b",
+        "a*b",
+        "a\x00b",
+        "a\x1fb",
+        "a\x7fb",
+        "perfil.",
+        "perfil ",
+        "CON",
+        "con",
+        "Nul.txt",
+        "aux ",
+        "COM1",
+        "lpt9",
+        "COM¹",
+        "LPT³.ini",
+        "x" * 240,
+    ],
+)
+def test_un_nombre_de_perfil_invalido_se_rechaza(perfil: str) -> None:
+    with pytest.raises(ValueError, match="perfil"):
+        gp.nombre_del_mod(perfil)
+
+
+@pytest.mark.parametrize("perfil", ["Default", "Mi Perfil", "Perfil [AE]", "Ñandú-2", "CONSOLA", "COM10", ".oculto"])
+def test_un_nombre_de_perfil_valido_se_acepta(perfil: str) -> None:
+    assert gp.nombre_del_mod(perfil) == f"SkyClaw - Grass Cache [{perfil}]"
+
+
+def test_un_nombre_que_no_es_str_se_rechaza() -> None:
+    with pytest.raises(ValueError, match="perfil"):
+        gp.nombre_del_mod(123)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- perfil de publicación (D-K3)
+
+
+def test_el_perfil_de_publicacion_congelado(tmp_path: pathlib.Path) -> None:
+    perfil = gp.perfil_de_publicacion(PERFIL)
+    assert isinstance(perfil, generico.PerfilDePublicacion)
+    assert perfil.nombre_del_mod == MOD
+    assert perfil.etiqueta == "Grass Cache"
+    assert perfil.recurso == GRASS_CACHE_RESOURCE_ID == gp.RECURSO
+    assert perfil.logger.name == "SkyClaw.GrassPublicacion"
+    mods = tmp_path / "MO2" / "mods"
+    assert perfil.raiz_de_backups(mods) == tmp_path / "MO2" / ".skyclaw" / "grass" / "backups"
+    esperado = hashlib.sha256(PERFIL.casefold().encode("utf-8")).hexdigest()[:16]
+    assert perfil.prefijo_de_journal == f"grass-{esperado}-"
+
+
+def test_el_prefijo_no_distingue_mayusculas_y_separa_perfiles() -> None:
+    """Guardarraíl 3: ``Default`` y ``DEFAULT`` son la misma carpeta en NTFS: un solo prefijo."""
+    assert (
+        gp.perfil_de_publicacion("Default").prefijo_de_journal == gp.perfil_de_publicacion("DEFAULT").prefijo_de_journal
+    )
+    assert gp.perfil_de_publicacion("ß").prefijo_de_journal == gp.perfil_de_publicacion("SS").prefijo_de_journal
+    assert gp.perfil_de_publicacion("Default").prefijo_de_journal != gp.perfil_de_publicacion("Otro").prefijo_de_journal
+
+
+def test_la_raiz_de_grass_es_hermana_de_mods(tmp_path: pathlib.Path) -> None:
+    mods = tmp_path / "MO2" / "mods"
+    raiz = tmp_path / "MO2" / ".skyclaw" / "grass"
+    assert gp.raiz_de_grass(mods) == raiz
+    assert gp.ruta_del_certificado(mods, PERFIL) == raiz / "certificados" / f"{gp.hash_de_perfil(PERFIL)}.json"
+
+
+def test_el_almacen_productivo_es_propio_de_grass() -> None:
+    """La cuarentena de BodySlide vive en su almacén: no puede frenar a grass ni al revés."""
+    from sky_claw.config import SystemPaths
+
+    assert gp.almacen_de_grass().directorio == SystemPaths.runtime_state_dir() / "grass_publicacion"
+    assert gp.almacen_de_grass().directorio != AlmacenDeJournal().directorio
+
+
+# --------------------------------------------------------------------------- manifiesto y certificado (D-K1)
+
+
+def test_la_captura_inventaria_solo_cgid_con_la_huella_de_la_corrida(mo2: Instalacion) -> None:
+    manifiesto = mo2.manifiesto()
+
+    assert {a.ruta_relativa for a in manifiesto.artefactos} == {n.lower() for n in ARTEFACTOS}
+    assert manifiesto.huella.plugins_y_orden == ("Skyrim.esm", "Update.esm")
+    assert manifiesto.huella.alcance_w == ("dlc2solstheimworld", "tamriel")
+    assert manifiesto.huella.grasscontrol_resumen["valores"]
+
+
+def test_la_captura_falla_cerrado_sin_grasscontrol_efectivo(mo2: Instalacion) -> None:
+    (mo2.mods / "SkyClaw-GrassCache-Config" / "SKSE" / "Plugins" / "GrassControl.ini").unlink()
+    with pytest.raises(gp.CertificadoGrassError, match="GrassControl"):
+        mo2.manifiesto()
+
+
+def test_la_captura_falla_cerrado_con_plugins_ilegible(mo2: Instalacion) -> None:
+    (mo2.perfiles / PERFIL / "plugins.txt").write_bytes(b"*Skyrim.esm\n*\xff\xfe.esp\n")
+    with pytest.raises(gp.CertificadoGrassError, match="plugins"):
+        mo2.manifiesto()
+
+
+def test_el_certificado_se_escribe_y_se_lee(mo2: Instalacion) -> None:
+    ruta = mo2.certificar()
+
+    assert ruta == gp.ruta_del_certificado(mo2.mods, PERFIL)
+    certificado = gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+    assert certificado.run_id == RUN_ID
+    assert certificado.perfil == PERFIL
+    assert certificado.manifiesto == mo2.manifiesto()
+    # Escritura atómica: sin temporales al lado.
+    assert sorted(p.name for p in ruta.parent.iterdir()) == [ruta.name]
+
+
+def test_el_certificado_reemplaza_al_anterior_del_mismo_perfil(mo2: Instalacion) -> None:
+    mo2.certificar()
+    otro = "fedcba9876543210fedcba9876543210"
+    gp.escribir_certificado(
+        mods_dir=mo2.mods, perfil=PERFIL, run_id=otro, manifiesto=mo2.manifiesto(), endurecer=_sin_endurecer
+    )
+    assert gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL).run_id == otro
+
+
+@pytest.mark.parametrize(
+    "alterar",
+    [
+        pytest.param(lambda d: d.update(run_id="no-hex"), id="run_id"),
+        pytest.param(lambda d: d.update(perfil="Otro"), id="perfil-ajeno"),
+        pytest.param(lambda d: d.update(extra=1), id="clave-de-mas"),
+        pytest.param(lambda d: d.pop("manifiesto"), id="clave-de-menos"),
+        pytest.param(lambda d: d.update(schema_version=2), id="schema"),
+        pytest.param(lambda d: d["manifiesto"]["artefactos"][0].update(sha256="0" * 64), id="manifiesto-alterado"),
+    ],
+)
+def test_un_certificado_alterado_falla_cerrado(mo2: Instalacion, alterar: Callable[[dict[str, Any]], Any]) -> None:
+    ruta = mo2.certificar()
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    alterar(datos)
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+
+    with pytest.raises(gp.CertificadoGrassError):
+        gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+
+
+def test_un_certificado_ausente_o_ilegible_falla_cerrado(mo2: Instalacion) -> None:
+    with pytest.raises(gp.CertificadoGrassError, match="no hay"):
+        gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+    ruta = mo2.certificar()
+    ruta.write_bytes(b"\xff")
+    with pytest.raises(gp.CertificadoGrassError):
+        gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+
+
+def test_el_certificado_de_otro_perfil_no_vale(mo2: Instalacion) -> None:
+    (mo2.perfiles / "Otro").mkdir()
+    mo2.certificar("Otro")
+    with pytest.raises(gp.CertificadoGrassError, match="no hay"):
+        gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+
+
+def test_un_certificado_integro_de_otro_perfil_copiado_a_mano_no_vale(mo2: Instalacion) -> None:
+    """El checksum es válido (el archivo no se alteró): lo que falla es el perfil que declara."""
+    (mo2.perfiles / "Otro").mkdir()
+    ajeno = mo2.certificar("Otro")
+    destino = gp.ruta_del_certificado(mo2.mods, PERFIL)
+    destino.write_bytes(ajeno.read_bytes())
+
+    with pytest.raises(gp.CertificadoGrassError, match="otro perfil"):
+        gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink de directorio sin privilegios en Windows")
+def test_el_certificado_no_se_escribe_a_traves_de_un_enlace(mo2: Instalacion, tmp_path: pathlib.Path) -> None:
+    ajeno = tmp_path / "ajeno"
+    ajeno.mkdir()
+    raiz = gp.raiz_de_grass(mo2.mods)
+    raiz.mkdir(parents=True)
+    (raiz / "certificados").symlink_to(ajeno, target_is_directory=True)
+
+    with pytest.raises(gp.CertificadoGrassError, match="enlace"):
+        mo2.certificar()
+    assert list(ajeno.iterdir()) == []
+
+
+# --------------------------------------------------------------------------- publicar: camino feliz
+
+
+async def test_primera_publicacion_copia_solo_cgid_y_el_manifiesto(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    mo2.certificar()
+    overwrite_antes = _bytes_del_arbol(mo2.overwrite)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert resultado["message"] == ""
+    assert resultado["estado"] == "PUBLISHED"
+    assert resultado["mod"] == MOD
+    assert resultado["artefactos"] == len(ARTEFACTOS)
+    publicado = _bytes_del_arbol(mo2.mod)
+    assert publicado.pop(NOMBRE_MANIFIESTO_GRASS)
+    assert publicado == {f"grass/{n}": d for n, d in ARTEFACTOS.items()}
+    assert cargar_manifiesto_grass(mo2.mod / NOMBRE_MANIFIESTO_GRASS) == mo2.manifiesto()
+    # D-K4: overwrite/Grass queda intacto, sin INIs ni modlist tocados.
+    assert _bytes_del_arbol(mo2.overwrite) == overwrite_antes
+    assert not (mo2.perfiles / PERFIL / "modlist.txt").exists()
+    # Journal cerrado, backup y staging retirados, locks liberados.
+    assert gp.journals_de_grass(almacen) == []
+    raiz = gp.raiz_de_grass(mo2.mods)
+    assert not any((raiz / "backups").iterdir())
+    assert not (raiz / "staging").exists() or not any((raiz / "staging").iterdir())
+    assert await lock_manager.get_lock_info(GRASS_CACHE_RESOURCE_ID) is None
+
+
+async def test_republicar_reemplaza_el_mod_previo_y_descarta_el_backup(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    mo2.mod.mkdir()
+    (mo2.mod / "viejo.cgid").write_bytes(b"viejo")
+    mo2.certificar()
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert not (mo2.mod / "viejo.cgid").exists()
+    assert sorted(p.name for p in (mo2.mod / "grass").iterdir()) == sorted(ARTEFACTOS)
+    assert not any((gp.raiz_de_grass(mo2.mods) / "backups").iterdir())
+
+
+async def test_el_nombre_del_perfil_se_canoniza_con_la_carpeta_real(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    """Guardarraíl 3: pedir ``default`` publica en el mod de la carpeta real ``Default``."""
+    mo2.certificar()
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, perfil="default")
+
+    assert resultado["success"] is True, resultado["message"]
+    assert resultado["perfil"] == PERFIL
+    assert mo2.mod.is_dir()
+
+
+# --------------------------------------------------------------------------- publicar: precondiciones
+
+
+@pytest.mark.parametrize("proceso", ["ModOrganizer.exe", "SkyrimSE.exe", "skse64_loader.exe", "MODORGANIZER.EXE"])
+async def test_con_mo2_o_el_juego_abiertos_no_se_toca_nada(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path, proceso: str
+) -> None:
+    mo2.certificar()
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, process_lister=lambda: ("explorer.exe", proceso))
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "PROCESSES_RUNNING"
+    assert proceso in resultado["message"]
+    _nada_publicado(mo2, almacen)
+
+
+async def test_si_no_se_pueden_listar_los_procesos_falla_cerrado(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    mo2.certificar()
+
+    def _roto() -> tuple[str, ...]:
+        raise RuntimeError("sin permisos")
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, process_lister=_roto)
+
+    assert resultado["estado"] == "PROCESSES_RUNNING"
+    assert "sin permisos" in resultado["message"]
+    _nada_publicado(mo2, almacen)
+
+
+async def test_sin_certificado_no_se_publica(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "CERTIFICATE_MISSING"
+    _nada_publicado(mo2, almacen)
+
+
+@pytest.mark.parametrize(
+    "alterar",
+    [
+        pytest.param(lambda g: (g / "Tamrielx000y001.cgid").write_bytes(b"pasto-z"), id="alterado"),
+        pytest.param(lambda g: (g / "Tamrielx000y001.cgid").unlink(), id="faltante"),
+        pytest.param(lambda g: (g / "Nuevox000y000.cgid").write_bytes(b"nuevo"), id="sobrante"),
+    ],
+)
+async def test_si_overwrite_no_coincide_con_el_certificado_no_se_publica(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    alterar: Callable[[pathlib.Path], Any],
+) -> None:
+    mo2.certificar()
+    alterar(mo2.overwrite_grass)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "CACHE_MISMATCH"
+    _nada_publicado(mo2, almacen)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink sin privilegios en Windows")
+async def test_un_enlace_en_overwrite_falla_cerrado(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    mo2.certificar()
+    ajeno = tmp_path / "ajeno.cgid"
+    ajeno.write_bytes(b"ajeno")
+    (mo2.overwrite_grass / "Enlacex000y000.cgid").symlink_to(ajeno)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["estado"] == "CACHE_MISMATCH"
+    _nada_publicado(mo2, almacen)
+
+
+async def test_un_perfil_inexistente_o_invalido_no_se_publica(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    for perfil in ("NoExiste", "a/b", "CON"):
+        resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, perfil=perfil)
+        assert resultado["estado"] == "PRECONDITION_FAILED", perfil
+    _nada_publicado(mo2, almacen)
+
+
+async def test_sin_identidad_de_maquina_no_se_publica(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    mo2.certificar()
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, maquina=None)
+    assert resultado["estado"] == "PRECONDITION_FAILED"
+    _nada_publicado(mo2, almacen)
+
+
+async def test_con_una_publicacion_pendiente_no_se_publica_otra(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mo2.certificar()
+    generico.abrir(
+        gp.perfil_de_publicacion(PERFIL),
+        almacen,
+        mods_dir=mo2.mods,
+        run_id=RUN_ID,
+        maquina=MAQUINA,
+        endurecer=_sin_endurecer,
+    )
+
+    # El rechazo es una PRECONDICIÓN: llega antes de copiar un solo byte al staging.
+    monkeypatch.setattr(gp, "_armar_staging", _no_debe_llamarse)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["estado"] == "PRECONDITION_FAILED"
+    assert "sin recuperar" in resultado["message"]
+    assert not mo2.mod.exists()
+
+
+def _no_debe_llamarse(*_a: Any, **_k: Any) -> Any:
+    raise AssertionError("no debía llegar a armar el staging")
+
+
+async def test_una_ruta_que_supera_max_path_no_se_publica(
+    almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    """D-K5: el tope se mide sobre la ruta MÁS larga que se va a crear (staging, backup o mod)."""
+    # Se rellena la raíz para que el mod final quede en ~240 caracteres: entra en MAX_PATH, pero el
+    # staging y el backup (``.skyclaw/grass/<staging|backups>/<run_id>/``) no.
+    sin_relleno = max(len(str(Instalacion.mod_de(tmp_path) / "grass" / n)) for n in ARTEFACTOS)
+    relleno = 240 - sin_relleno - 1
+    if relleno < 1:
+        pytest.skip("la raíz temporal ya es demasiado larga para armar el caso")
+    mo2 = Instalacion(tmp_path / ("r" * relleno))
+    mo2.certificar()
+    largo = max(len(str(p)) for p in (mo2.mod / "grass" / n for n in ARTEFACTOS))
+    assert largo < gp.MAX_PATH  # el mod final entra: el tope lo pone el staging o el backup
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["estado"] == "PRECONDITION_FAILED"
+    assert "MAX_PATH" in resultado["message"]
+    _nada_publicado(mo2, almacen)
+
+
+def test_la_ruta_mas_larga_considera_staging_backup_y_mod(tmp_path: pathlib.Path) -> None:
+    mods = tmp_path / "MO2" / "mods"
+    rutas = gp.rutas_a_crear(mods_dir=mods, perfil=PERFIL, run_id=RUN_ID, relativas=("a/b.cgid", "c.cgid"))
+    raiz = gp.raiz_de_grass(mods)
+    assert mods / MOD / "grass" / "a" / "b.cgid" in rutas
+    assert raiz / "staging" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in rutas
+    assert raiz / "backups" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in rutas
+    assert raiz / "staging" / RUN_ID / MOD / NOMBRE_MANIFIESTO_GRASS in rutas
+
+
+# --------------------------------------------------------------------------- guardarraíles 1 y 2
+
+
+class _LockObservado(SnapshotTransactionLock):
+    """``SnapshotTransactionLock`` real que deja registro de cuándo está tomado."""
+
+    tomados: set[str] = set()
+
+    async def __aenter__(self) -> Any:
+        resultado = await super().__aenter__()
+        _LockObservado.tomados.add(self._resource_id)
+        return resultado
+
+    async def __aexit__(self, *args: Any) -> Any:
+        _LockObservado.tomados.discard(self._resource_id)
+        return await super().__aexit__(*args)
+
+
+async def test_las_precondiciones_corren_dentro_de_los_locks(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guardarraíl 1: procesos, journal pendiente y certificado se comprueban bajo ``grass-cache`` y
+    con la reserva de ``load-order`` tomada, nunca antes."""
+    mo2.certificar()
+    observado: dict[str, Any] = {}
+
+    def _reserva_load_order() -> list[Any]:
+        import contextlib
+        import sqlite3
+
+        from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
+        with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as con:
+            return list(con.execute("SELECT agent FROM load_order_reservation"))
+
+    def _lister() -> tuple[str, ...]:
+        observado["procesos"] = (set(_LockObservado.tomados), _reserva_load_order())
+        return ()
+
+    leer_original = gp.leer_certificado
+    listar_original = gp.journals_de_grass
+
+    def _leer(**kw: Any) -> Any:
+        observado["certificado"] = (set(_LockObservado.tomados), _reserva_load_order())
+        return leer_original(**kw)
+
+    def _listar(alm: AlmacenDeJournal) -> list[pathlib.Path]:
+        observado.setdefault("journal", (set(_LockObservado.tomados), _reserva_load_order()))
+        return listar_original(alm)
+
+    monkeypatch.setattr(gp, "leer_certificado", _leer)
+    monkeypatch.setattr(gp, "journals_de_grass", _listar)
+
+    resultado = await _publicar(
+        mo2, almacen, lock_manager, tmp_path, process_lister=_lister, lock_factory=_LockObservado
+    )
+
+    assert resultado["success"] is True, resultado["message"]
+    for chequeo in ("procesos", "certificado", "journal"):
+        tomados, reserva = observado[chequeo]
+        assert tomados == {GRASS_CACHE_RESOURCE_ID}, chequeo
+        assert reserva == [(gp.AGENT_ID,)], chequeo
+
+
+async def test_con_el_lock_tomado_no_se_comprueba_ni_se_muta_nada(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    mo2.certificar()
+    assert await lock_manager.acquire_lock(GRASS_CACHE_RESOURCE_ID, "otro-ritual", ttl=30.0)
+    llamado: list[bool] = []
+
+    def _lister() -> tuple[str, ...]:
+        llamado.append(True)
+        return ()
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, process_lister=_lister)
+
+    assert resultado["estado"] == "LOCK_UNAVAILABLE"
+    assert llamado == []
+    _nada_publicado(mo2, almacen)
+
+
+async def test_el_trabajo_de_disco_corre_fuera_del_event_loop(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guardarraíl 2: inventario, verificación, copia y SHA-256 nunca bloquean el auto-renew."""
+    mo2.certificar()
+    hilo_del_loop = threading.get_ident()
+    hilos: dict[str, set[int]] = {}
+
+    def _espiar(nombre: str) -> None:
+        original = getattr(gp, nombre)
+
+        def _espia(*args: Any, **kwargs: Any) -> Any:
+            hilos.setdefault(nombre, set()).add(threading.get_ident())
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(gp, nombre, _espia)
+
+    for nombre in ("verificar_directorio_contra_manifiesto", "_copiar_artefacto", "leer_certificado", "_armar_staging"):
+        _espiar(nombre)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert set(hilos) == {
+        "verificar_directorio_contra_manifiesto",
+        "_copiar_artefacto",
+        "leer_certificado",
+        "_armar_staging",
+    }
+    for nombre, usados in hilos.items():
+        assert hilo_del_loop not in usados, nombre
+
+
+# --------------------------------------------------------------------------- publicar: fallos a mitad
+
+
+async def test_si_la_copia_no_coincide_se_aborta_antes_de_tocar_mods(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un ``.cgid`` cambiado entre la verificación y la copia: el SHA de la copia manda."""
+    mo2.mod.mkdir()
+    (mo2.mod / "previo.cgid").write_bytes(b"previo")
+    mo2.certificar()
+    original = gp._copiar_artefacto
+
+    def _copiar_y_cambiar(origen: pathlib.Path, *args: Any, **kwargs: Any) -> Any:
+        origen.write_bytes(b"cambiado-a-mitad")
+        return original(origen, *args, **kwargs)
+
+    monkeypatch.setattr(gp, "_copiar_artefacto", _copiar_y_cambiar)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "CACHE_MISMATCH"
+    assert _bytes_del_arbol(mo2.mod) == {"previo.cgid": b"previo"}
+    assert gp.journals_de_grass(almacen) == []
+    staging = gp.raiz_de_grass(mo2.mods) / "staging"
+    assert not staging.exists() or not any(staging.iterdir())
+
+
+async def test_si_el_mod_publicado_no_verifica_se_restaura_el_previo(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mo2.mod.mkdir()
+    (mo2.mod / "previo.cgid").write_bytes(b"previo")
+    mo2.certificar()
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", lambda *_a, **_k: (_ for _ in ()).throw(OSError("roto")))
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "PUBLISH_ROLLED_BACK"
+    assert _bytes_del_arbol(mo2.mod) == {"previo.cgid": b"previo"}
+    assert gp.journals_de_grass(almacen) == []
+
+
+async def test_si_la_primera_publicacion_falla_no_queda_mod_a_medias(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mo2.certificar()
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", lambda *_a, **_k: (_ for _ in ()).throw(OSError("roto")))
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["estado"] == "PUBLISH_ROLLED_BACK"
+    assert not mo2.mod.exists()
+    assert gp.journals_de_grass(almacen) == []
+
+
+# --------------------------------------------------------------------------- recuperación (D-K2/D-K3)
+
+
+def _interrumpida(mo2: Instalacion, almacen: AlmacenDeJournal, perfil: str = PERFIL) -> generico.PublicacionEnCurso:
+    """Crash después del move-aside: backup apartado, mod ausente, dueño muerto."""
+    mod = mo2.mods / gp.nombre_del_mod(perfil)
+    mod.mkdir()
+    (mod / "previo.cgid").write_bytes(b"previo")
+    pub = generico.abrir(
+        gp.perfil_de_publicacion(perfil),
+        almacen,
+        mods_dir=mo2.mods,
+        run_id=RUN_ID,
+        maquina=MAQUINA,
+        duenio=_duenio_muerto(),
+        endurecer=_sin_endurecer,
+    )
+    mod.rename(pub.backup)
+    return pub
+
+
+def test_la_recuperacion_restaura_una_publicacion_interrumpida(mo2: Instalacion, almacen: AlmacenDeJournal) -> None:
+    _interrumpida(mo2, almacen)
+
+    informes = gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA
+    )
+
+    assert [i.veredicto for i in informes] == [Veredicto.RESTAURADO]
+    assert (mo2.mod / "previo.cgid").read_bytes() == b"previo"
+    assert gp.journals_de_grass(almacen) == []
+
+
+def test_la_recuperacion_no_distingue_mayusculas_del_perfil(mo2: Instalacion, almacen: AlmacenDeJournal) -> None:
+    """Guardarraíl 3: el journal de ``Default`` se encuentra aunque el perfil se pida en otra grafía."""
+    _interrumpida(mo2, almacen)
+    assert gp.journals_de_grass(almacen) == generico.listar(gp.perfil_de_publicacion("DEFAULT"), almacen)
+
+    informes = gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA
+    )
+    assert [i.veredicto for i in informes] == [Veredicto.RESTAURADO]
+
+
+@pytest.mark.parametrize(
+    "nombre",
+    [
+        f"grass-{'0' * 16}-{'a' * 32}.json",  # hash de un perfil que no existe
+        "grass-malformado.json",
+        f"grass-{'0' * 16}-{'a' * 32}.json.bak",
+    ],
+)
+def test_un_journal_huerfano_queda_en_hold_sin_tocarlo(
+    mo2: Instalacion, almacen: AlmacenDeJournal, nombre: str
+) -> None:
+    almacen.asegurar_directorio()
+    huerfano = almacen.directorio / nombre
+    huerfano.write_bytes(b"{}")
+
+    informes = gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA
+    )
+
+    assert [(i.veredicto, i.journal) for i in informes] == [(Veredicto.HOLD_IDENTIDAD, huerfano)]
+    assert huerfano.read_bytes() == b"{}"
+
+
+def test_el_journal_de_bodyslide_no_es_de_grass(mo2: Instalacion, almacen: AlmacenDeJournal) -> None:
+    almacen.asegurar_directorio()
+    (almacen.directorio / f"publicacion-{'a' * 32}.json").write_bytes(b"{}")
+    (almacen.directorio / f"{'a' * 32}.json").write_bytes(b"{}")
+
+    assert (
+        gp.recuperar_publicaciones_grass(almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA)
+        == ()
+    )
+
+
+def test_un_perfil_borrado_deja_su_journal_en_hold(mo2: Instalacion, almacen: AlmacenDeJournal) -> None:
+    (mo2.perfiles / "Otro").mkdir()
+    pub = _interrumpida(mo2, almacen, "Otro")
+    (mo2.perfiles / "Otro").rmdir()
+
+    informes = gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA
+    )
+
+    assert [(i.veredicto, i.journal) for i in informes] == [(Veredicto.HOLD_IDENTIDAD, pub.ruta)]
+    assert pub.backup.is_dir()
+
+
+@pytest.mark.skipif(sys.platform in {"win32", "darwin"}, reason="necesita un FS que distinga mayúsculas")
+def test_dos_perfiles_que_solo_difieren_en_mayusculas_quedan_en_hold(
+    mo2: Instalacion, almacen: AlmacenDeJournal
+) -> None:
+    pub = _interrumpida(mo2, almacen)
+    (mo2.perfiles / "DEFAULT").mkdir()
+
+    informes = gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA
+    )
+
+    assert [i.veredicto for i in informes] == [Veredicto.HOLD_IDENTIDAD]
+    assert pub.backup.is_dir()
+
+
+def test_sin_profiles_legible_todo_journal_queda_en_hold(
+    mo2: Instalacion, almacen: AlmacenDeJournal, tmp_path: pathlib.Path
+) -> None:
+    pub = _interrumpida(mo2, almacen)
+
+    informes = gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=tmp_path / "no-existe", maquina=MAQUINA
+    )
+
+    assert [(i.veredicto, i.journal) for i in informes] == [(Veredicto.HOLD_IDENTIDAD, pub.ruta)]
+    assert pub.backup.is_dir()
+
+
+async def test_el_reconciliador_se_omite_con_el_recurso_tomado(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    pub = _interrumpida(mo2, almacen)
+    assert await lock_manager.acquire_lock(GRASS_CACHE_RESOURCE_ID, "grass-cache-service", ttl=30.0)
+
+    resultado = await reconcile_grass_publicaciones(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA, lock_manager=lock_manager
+    )
+
+    assert resultado.omitido_por_lock is True
+    assert resultado.informes == ()
+    assert pub.backup.is_dir() and not mo2.mod.exists()
+
+
+async def test_el_reconciliador_restaura_con_el_recurso_libre(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    _interrumpida(mo2, almacen)
+
+    resultado = await reconcile_grass_publicaciones(
+        almacen=almacen, mods_dir=mo2.mods, profiles_dir=mo2.perfiles, maquina=MAQUINA, lock_manager=lock_manager
+    )
+
+    assert resultado.omitido_por_lock is False
+    assert [i.veredicto for i in resultado.informes] == [Veredicto.RESTAURADO]
+    assert (mo2.mod / "previo.cgid").read_bytes() == b"previo"
+    assert await lock_manager.get_lock_info(GRASS_CACHE_RESOURCE_ID) is None
+
+
+# --------------------------------------------------------------------------- vocabulario y anclas
+
+
+def test_el_vocabulario_de_estados_esta_congelado() -> None:
+    assert {e.value for e in gp.EstadoPublicacionGrass} == {
+        "PUBLISHED",
+        "PRECONDITION_FAILED",
+        "PROCESSES_RUNNING",
+        "CERTIFICATE_MISSING",
+        "CACHE_MISMATCH",
+        "LOCK_UNAVAILABLE",
+        "HOLD_LEASE_LOST",
+        "PUBLISH_ROLLED_BACK",
+        "PUBLISH_ROLLBACK_PENDING",
+    }
+
+
+def test_los_procesos_que_bloquean_estan_congelados() -> None:
+    assert frozenset({"modorganizer.exe", "skyrimse.exe", "skse64_loader.exe"}) == gp.PROCESOS_QUE_BLOQUEAN
+
+
+def _referencias(nombres: set[str]) -> set[tuple[str, str]]:
+    usos = set()
+    for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
+            nombre = nodo.id if isinstance(nodo, ast.Name) else nodo.attr if isinstance(nodo, ast.Attribute) else ""
+            if nombre in nombres:
+                usos.add((nombre, archivo.relative_to(RAIZ).as_posix()))
+    return usos
+
+
+def test_censo_de_call_sites_productivos() -> None:
+    """PR-K no expone la publicación en ninguna superficie (eso es PR-M): ``publicar_grass_cache`` no
+    tiene llamadores productivos. La recuperación corre en el arranque y el certificado lo escribe
+    ``generate``. Igualdad literal: un usuario nuevo rompe el ancla hasta decidir su receta."""
+    assert _referencias(
+        {
+            "publicar_grass_cache",
+            "recuperar_publicaciones_grass",
+            "reconcile_grass_publicaciones",
+            "escribir_certificado",
+            "capturar_manifiesto",
+        }
+    ) == {
+        ("recuperar_publicaciones_grass", "sky_claw/local/tools/rollback_reconciler.py"),
+        ("reconcile_grass_publicaciones", "sky_claw/app_context.py"),
+        ("escribir_certificado", "sky_claw/local/tools/grass_cache_service.py"),
+        ("capturar_manifiesto", "sky_claw/local/tools/grass_cache_service.py"),
+    }
+
+
+def test_la_publicacion_no_escribe_inis_ni_modlist() -> None:
+    """D-K4: ningún escritor de INI ni de ``modlist.txt`` entra al módulo (eso es PR-L)."""
+    fuente = (RAIZ / "sky_claw" / "local" / "tools" / "grass_publicacion.py").read_text(encoding="utf-8")
+    arbol = ast.parse(fuente)
+    nombres = (
+        {n.id for n in ast.walk(arbol) if isinstance(n, ast.Name)}
+        | {n.attr for n in ast.walk(arbol) if isinstance(n, ast.Attribute)}
+        | {a.name for n in ast.walk(arbol) if isinstance(n, ast.ImportFrom) for a in n.names}
+    )
+    prohibidos = {
+        "escribir_archivo_atomico",
+        "escribir_grasscontrol_ini",
+        "add_mod_to_modlist",
+        "toggle_mod_in_modlist",
+        "remove_mod_from_modlist",
+        "_write_modlist_atomic",
+    }
+    assert nombres & prohibidos == set()
+    assert "modlist.txt" not in {n.value for n in ast.walk(arbol) if isinstance(n, ast.Constant)}
+
+
+def _llamadas_del_arranque(nombres: set[str]) -> tuple[ast.Module, dict[str, ast.Call]]:
+    arbol = ast.parse((RAIZ / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
+    llamadas = {
+        nodo.func.id: nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id in nombres
+    }
+    return arbol, llamadas
+
+
+def test_el_arranque_recupera_las_publicaciones_de_grass_en_su_propio_try() -> None:
+    """Hermano de BodySlide: corre DESPUÉS del barrido de move-aside, en un try best-effort PROPIO."""
+    nombres = {
+        "reconcile_orphan_rollback_backups",
+        "reconcile_bodyslide_publicaciones",
+        "reconcile_grass_publicaciones",
+    }
+    arbol, llamadas = _llamadas_del_arranque(nombres)
+    assert set(llamadas) == nombres
+    grass = llamadas["reconcile_grass_publicaciones"]
+    assert grass.lineno > llamadas["reconcile_orphan_rollback_backups"].lineno
+
+    def _try_propio(llamada: ast.Call) -> ast.Try:
+        tries = [n for n in ast.walk(arbol) if isinstance(n, ast.Try) and any(m is llamada for m in ast.walk(n))]
+        return min(tries, key=lambda t: (t.end_lineno or t.lineno) - t.lineno)
+
+    propio = _try_propio(grass)
+    assert any(isinstance(h.type, ast.Name) and h.type.id == "Exception" for h in propio.handlers)
+    for hermano in ("reconcile_orphan_rollback_backups", "reconcile_bodyslide_publicaciones"):
+        assert not any(n is llamadas[hermano] for n in ast.walk(propio)), hermano
+        assert not any(n is grass for n in ast.walk(_try_propio(llamadas[hermano]))), hermano
+
+    argumentos = {k.arg: ast.unparse(k.value) for k in grass.keywords}
+    assert argumentos["mods_dir"] == "mo2.mods_dir"
+    assert argumentos["profiles_dir"] == "mo2.data_root / 'profiles'"
+    assert "identidad_de_maquina" in argumentos["maquina"]
+    assert argumentos["lock_manager"] == "lock_manager"
+    assert argumentos["almacen"] == "almacen_de_grass()"
+
+
+def test_el_modulo_nace_estricto_en_mypy() -> None:
+    import tomllib
+
+    datos = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
+    estrictos = {
+        modulo
+        for override in datos["tool"]["mypy"]["overrides"]
+        if override.get("strict") or override.get("ignore_errors") is False
+        for modulo in ([override["module"]] if isinstance(override["module"], str) else override["module"])
+    }
+    assert "sky_claw.local.tools.grass_publicacion" in estrictos

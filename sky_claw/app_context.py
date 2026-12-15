@@ -2607,6 +2607,38 @@ class AppContext:
                     exc_info=True,
                 )
 
+            # Grass Cache PR-K — consumidor `grass-publicacion` del journal de publicación del
+            # caché de pasto por perfil (D-K2). Hermano del de BodySlide, en su PROPIO try y con
+            # su PROPIO almacén. Corre bajo el lock `grass-cache` (el del ritual y la publicación);
+            # todo `grass-*` que no corresponda a un único perfil de `profiles/` queda en HOLD sin
+            # tocarlo. Sin journals es un no-op.
+            try:
+                from sky_claw.local.tools.bodyslide_journal import identidad_de_maquina
+                from sky_claw.local.tools.grass_publicacion import almacen_de_grass
+                from sky_claw.local.tools.rollback_reconciler import reconcile_grass_publicaciones
+
+                resultado_grass = await self._await_startup(
+                    reconcile_grass_publicaciones(
+                        almacen=almacen_de_grass(),
+                        mods_dir=mo2.mods_dir,
+                        profiles_dir=mo2.data_root / "profiles",
+                        maquina=await asyncio.to_thread(identidad_de_maquina),
+                        lock_manager=lock_manager,
+                    )
+                )
+                for informe in resultado_grass.informes:
+                    logger.info(
+                        "Publicación de Grass Cache '%s': %s %s",
+                        informe.journal.name,
+                        informe.veredicto.value,
+                        informe.detalle,
+                    )
+            except Exception:
+                logger.warning(
+                    "Recuperación de publicaciones de Grass Cache falló (no bloquea el arranque)",
+                    exc_info=True,
+                )
+
             # P0 de ADR 0011 — propiedad del `external_work_root`.
             #
             # Corre DESPUÉS del journal y del barrido de residuo, y las dos cosas

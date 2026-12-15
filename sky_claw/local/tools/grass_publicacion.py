@@ -1,0 +1,985 @@
+"""Publicación P4 del caché de pasto en un mod por perfil (PR-K de Grass Cache).
+
+Plan: ``docs/design/plans/2026-12-06-grass-cache-ngio-gch.md``, fila **K**. La mecánica de journal,
+backup y recuperación es la de :mod:`publicacion_de_mod` (PR-J), con un
+:class:`~sky_claw.local.tools.publicacion_de_mod.PerfilDePublicacion` **por perfil de MO2**.
+
+**La propiedad, enunciada sobre el mecanismo:** *lo que se publica en* ``mods/`` *es exactamente el
+caché que una corrida certificó, y el mod previo sólo se aparta, se restaura o se descarta con el
+journal probando dónde está.*
+
+- **Certificado (D-K1).** ``generate`` deja, sólo cuando la corrida certificó, el manifiesto v1 de
+  PR-H (huella + SHA-256 de cada ``.cgid``) en ``<padre de mods>/.skyclaw/grass/certificados/``
+  (:func:`escribir_certificado`). :func:`publicar_grass_cache` exige que ``overwrite/Grass`` sea
+  idéntico a ese manifiesto, y el SHA de la COPIA manda: un ``.cgid`` cambiado entre la verificación y
+  la copia aborta antes de tocar ``mods/``.
+- **Un mod por perfil (D-K5).** ``SkyClaw - Grass Cache [<P>]``. El nombre de ``P`` se valida contra
+  las reglas de Windows y la ruta más larga que se va a crear (staging, backup o mod) tiene que
+  entrar en ``MAX_PATH``.
+- **Journal por perfil (D-K3).** Prefijo ``grass-<hash16>-`` con el hash de ``casefold()`` del
+  perfil: ``Default`` y ``DEFAULT`` son la misma carpeta en NTFS. La recuperación arma los perfiles
+  desde ``profiles/`` y deja en HOLD, sin tocarlo, todo ``grass-*`` que no corresponda a uno.
+- **Bajo los locks (guardarraíl 1).** Procesos (MO2 y juego cerrados, D2 de F0-E6), journal pendiente,
+  certificado y ``overwrite/Grass`` se comprueban DENTRO de ``grass-cache`` → ``load-order`` (el mismo
+  orden que el ritual: no hay deadlock), y recién después se arma el staging.
+- **Fuera del event loop (guardarraíl 2).** Inventario, SHA-256 y copia corren en hilos
+  (``asyncio.to_thread`` / ``mutar_hasta_terminal``): el auto-renew de la lease no se frena.
+
+**Alcance (D-K4), declarado:** se publican sólo ``grass/**/*.cgid`` y ``skyclaw_grass_manifest.json``.
+No se escriben INIs (``GrassControl.ini``/``GrassCacheHelperNG.ini``) ni ``modlist.txt``, y
+``overwrite/Grass`` NO se aparta: activar el mod, escribir sus INIs y apartar el overwrite son de
+PR-L, que lo hace en una sola transición. Hasta entonces el mod publicado queda deshabilitado (MO2 lo
+agrega así a todos los perfiles) y P sigue leyendo la caché desde el overwrite.
+
+**Limitaciones declaradas (🟡):**
+
+- La huella que se certifica cubre plugins y orden, el ``GrassControl.ini`` con el que se generó y el
+  alcance W. Los SHA de las DLL y la sección ``[Grass]`` efectiva quedan vacíos hasta que PR-L sume su
+  lector: una huella incompleta sólo puede hacer que PR-L declare la caché *obsoleta*, nunca fresca.
+- Si el operador habilita el mod a mano y regenera antes de PR-D, NGIO en modo NEW puede borrar los
+  ``.cgid`` publicados a través de USVFS. La guarda es de ``generate`` (PR-D), no de la publicación.
+- La detección de MO2 abierto es por nombre de proceso: no distingue instancias.
+
+PR-K no expone la publicación en ninguna superficie (eso es PR-M): ``tests/test_grass_publicacion.py``
+congela sus call sites productivos.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import enum
+import functools
+import hashlib
+import json
+import logging
+import os
+import pathlib
+import re
+import secrets
+import stat
+import threading
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+import psutil
+
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+from sky_claw.app.db.locks import LockAcquisitionError, LockError, SnapshotTransactionLock
+from sky_claw.app.security.file_permissions import restrict_to_owner
+from sky_claw.app.security.links import link_kind_or_raise, rmtree_link_aware
+from sky_claw.config import SystemPaths
+from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_process_liveness
+from sky_claw.local.loot.outcome import parse_load_order_bytes
+from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+from sky_claw.local.tools import publicacion_de_mod as generico
+from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
+from sky_claw.local.tools.bodyslide_journal import (
+    AUSENTE,
+    AlmacenDeJournal,
+    InformeDeRecuperacion,
+    JournalError,
+    Veredicto,
+    _escribir_y_sincronizar,
+    _reemplazar_atomico,
+    _tipo_de_enlace,
+)
+from sky_claw.local.tools.grass_ini import GrassIniError, leer_grasscontrol_efectivo
+from sky_claw.local.tools.grass_manifiesto import (
+    NOMBRE_MANIFIESTO_GRASS,
+    ManifiestoGrass,
+    ManifiestoGrassError,
+    calcular_huella_grass,
+    construir_manifiesto_grass,
+    deserializar_manifiesto_grass,
+    inventariar_cgid,
+    serializar_manifiesto_grass,
+    verificar_directorio_contra_manifiesto,
+)
+
+__all__ = [
+    "AGENT_ID",
+    "MAX_PATH",
+    "PROCESOS_QUE_BLOQUEAN",
+    "RECURSO",
+    "CertificadoGrass",
+    "CertificadoGrassError",
+    "EstadoPublicacionGrass",
+    "almacen_de_grass",
+    "capturar_manifiesto",
+    "escribir_certificado",
+    "hash_de_perfil",
+    "journals_de_grass",
+    "leer_certificado",
+    "listar_procesos",
+    "nombre_del_mod",
+    "perfil_de_publicacion",
+    "publicar_grass_cache",
+    "raiz_de_grass",
+    "recuperar_publicaciones_grass",
+    "resolver_perfil",
+    "ruta_del_certificado",
+    "rutas_a_crear",
+    "validar_nombre_de_perfil",
+]
+
+logger = logging.getLogger("SkyClaw.GrassPublicacion")
+
+#: Recurso del lock: el mismo que el ritual de generación (``grass_cache_service.GRASS_CACHE_RESOURCE_ID``,
+#: igualdad anclada en el test). Publicar y generar nunca corren a la vez.
+RECURSO: Final[str] = "grass-cache"
+AGENT_ID: Final[str] = "grass-publicacion"
+#: ``MAX_PATH`` de Windows incluye el NUL final: la ruta más larga admitida tiene 259 caracteres.
+MAX_PATH: Final[int] = 260
+#: Tope de un componente de ruta en NTFS.
+_MAX_COMPONENTE: Final[int] = 255
+#: MO2 abierto pisa ``modlist.txt`` y monta en caliente las carpetas nuevas de ``mods/`` (F0-E6); el
+#: juego abierto tiene el caché en uso. Comparación sin mayúsculas.
+PROCESOS_QUE_BLOQUEAN: Final[frozenset[str]] = frozenset({"modorganizer.exe", "skyrimse.exe", "skse64_loader.exe"})
+
+_PREFIJO_DEL_MOD: Final[str] = "SkyClaw - Grass Cache ["
+_SUFIJO_DEL_MOD: Final[str] = "]"
+_NOMBRE_DE_LA_RAIZ: Final[str] = ".skyclaw"
+_NOMBRE_DE_GRASS: Final[str] = "grass"
+_NOMBRE_DEL_ALMACEN: Final[str] = "grass_publicacion"
+_PREFIJO_DE_JOURNAL: Final[str] = "grass-"
+_PATRON_DE_JOURNAL: Final = re.compile(r"grass-([0-9a-f]{16})-[0-9a-f]{32}\.json")
+_HEX32: Final = re.compile(r"[0-9a-f]{32}")
+_SUFIJO_CGID: Final[str] = ".cgid"
+_PROHIBIDOS: Final[frozenset[str]] = frozenset('<>:"/\\|?*')
+_RESERVADOS: Final[frozenset[str]] = frozenset(
+    {"CON", "PRN", "AUX", "NUL"} | {f"{base}{n}" for base in ("COM", "LPT") for n in "123456789¹²³"}
+)
+_SCHEMA_DEL_CERTIFICADO: Final[int] = 1
+_CLAVES_DEL_CERTIFICADO: Final[frozenset[str]] = frozenset(
+    {"schema_version", "run_id", "perfil", "manifiesto", "integridad"}
+)
+#: Un manifiesto de decenas de miles de celdas ocupa unos MB: el tope sólo corta un archivo absurdo.
+_MAX_BYTES_DEL_CERTIFICADO: Final[int] = 64 * 1024 * 1024
+_O_BINARY: Final[int] = getattr(os, "O_BINARY", 0)
+_O_NOFOLLOW: Final[int] = getattr(os, "O_NOFOLLOW", 0)
+_BLOQUE: Final[int] = 1024 * 1024
+
+
+class EstadoPublicacionGrass(enum.StrEnum):
+    """Desenlace de una publicación. Vocabulario cerrado (congelado en el test)."""
+
+    PUBLICADA = "PUBLISHED"
+    PRECONDICION_FALLIDA = "PRECONDITION_FAILED"
+    PROCESOS_ABIERTOS = "PROCESSES_RUNNING"
+    SIN_CERTIFICADO = "CERTIFICATE_MISSING"
+    CACHE_NO_COINCIDE = "CACHE_MISMATCH"
+    LOCK_NO_DISPONIBLE = "LOCK_UNAVAILABLE"
+    LEASE_PERDIDA = "HOLD_LEASE_LOST"
+    REVERTIDA = "PUBLISH_ROLLED_BACK"
+    ROLLBACK_PENDIENTE = "PUBLISH_ROLLBACK_PENDING"
+
+
+_E = EstadoPublicacionGrass
+
+
+class CertificadoGrassError(Exception):
+    """El certificado de publicación no se pudo capturar, escribir o leer: se falla cerrado."""
+
+
+class _RechazoError(Exception):
+    """Una precondición no se cumple: no se mutó nada."""
+
+    def __init__(self, estado: EstadoPublicacionGrass, mensaje: str) -> None:
+        super().__init__(mensaje)
+        self.estado = estado
+
+
+class _LeasePerdidaError(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class CertificadoGrass:
+    """La constancia de que una corrida certificó, para un perfil, exactamente este manifiesto."""
+
+    run_id: str
+    perfil: str
+    manifiesto: ManifiestoGrass
+
+
+# ---------------------------------------------------------------------------
+# Nombres, rutas y perfil de publicación
+# ---------------------------------------------------------------------------
+
+
+def validar_nombre_de_perfil(perfil: str) -> str:
+    """Devuelve ``perfil`` si sirve como parte del nombre de una carpeta de Windows; si no, ``ValueError``."""
+    if not isinstance(perfil, str) or not perfil:
+        raise ValueError(f"nombre de perfil inválido: {perfil!r}")
+    if any(caracter in _PROHIBIDOS or ord(caracter) < 32 or ord(caracter) == 127 for caracter in perfil):
+        raise ValueError(f"el nombre de perfil {perfil!r} tiene caracteres que Windows no admite")
+    if perfil[-1] in {".", " "}:
+        raise ValueError(f"el nombre de perfil {perfil!r} termina en punto o espacio")
+    if perfil.split(".", 1)[0].rstrip(" ").upper() in _RESERVADOS:
+        raise ValueError(f"el nombre de perfil {perfil!r} es un nombre reservado de Windows")
+    if len(_PREFIJO_DEL_MOD) + len(perfil) + len(_SUFIJO_DEL_MOD) > _MAX_COMPONENTE:
+        raise ValueError(f"el nombre de perfil es demasiado largo para el nombre del mod ({len(perfil)} caracteres)")
+    return perfil
+
+
+def nombre_del_mod(perfil: str) -> str:
+    return f"{_PREFIJO_DEL_MOD}{validar_nombre_de_perfil(perfil)}{_SUFIJO_DEL_MOD}"
+
+
+def hash_de_perfil(perfil: str) -> str:
+    """16 hex del SHA-256 de ``casefold()``: la misma carpeta de NTFS da siempre el mismo prefijo."""
+    return hashlib.sha256(perfil.casefold().encode("utf-8")).hexdigest()[:16]
+
+
+def raiz_de_grass(mods_dir: pathlib.Path) -> pathlib.Path:
+    """``<padre de mods>/.skyclaw/grass``: staging, backups y certificados, fuera de ``mods/``."""
+    return pathlib.Path(mods_dir).parent / _NOMBRE_DE_LA_RAIZ / _NOMBRE_DE_GRASS
+
+
+def _raiz_de_backups(mods_dir: pathlib.Path) -> pathlib.Path:
+    return raiz_de_grass(mods_dir) / "backups"
+
+
+def ruta_del_certificado(mods_dir: pathlib.Path, perfil: str) -> pathlib.Path:
+    return raiz_de_grass(mods_dir) / "certificados" / f"{hash_de_perfil(perfil)}.json"
+
+
+def perfil_de_publicacion(perfil: str) -> generico.PerfilDePublicacion:
+    return generico.PerfilDePublicacion(
+        nombre_del_mod=nombre_del_mod(perfil),
+        raiz_de_backups=_raiz_de_backups,
+        prefijo_de_journal=f"{_PREFIJO_DE_JOURNAL}{hash_de_perfil(perfil)}-",
+        etiqueta="Grass Cache",
+        recurso=RECURSO,
+        logger=logger,
+    )
+
+
+def almacen_de_grass() -> AlmacenDeJournal:
+    """Almacén propio: la cuarentena de BodySlide no frena a grass ni al revés."""
+    return AlmacenDeJournal(SystemPaths.runtime_state_dir() / _NOMBRE_DEL_ALMACEN)
+
+
+def journals_de_grass(almacen: AlmacenDeJournal) -> list[pathlib.Path]:
+    """Toda entrada ``grass-*`` del almacén, reconocible o no: lo que no se reconoce queda en HOLD."""
+    try:
+        entradas = list(almacen.directorio.iterdir())
+    except FileNotFoundError:
+        return []
+    return sorted(e for e in entradas if e.name.startswith(_PREFIJO_DE_JOURNAL))
+
+
+def rutas_a_crear(
+    *, mods_dir: pathlib.Path, perfil: str, run_id: str, relativas: Sequence[str]
+) -> tuple[pathlib.Path, ...]:
+    """Toda ruta que la publicación crea o mueve: en el staging, en el backup y en el mod final."""
+    mods = pathlib.Path(os.path.abspath(mods_dir))
+    mod = nombre_del_mod(perfil)
+    raiz = raiz_de_grass(mods)
+    bases = (mods / mod, raiz / "staging" / run_id / mod, raiz / "backups" / run_id / mod)
+    rutas: list[pathlib.Path] = []
+    for base in bases:
+        rutas.append(base / NOMBRE_MANIFIESTO_GRASS)
+        rutas.extend(base / _NOMBRE_DE_GRASS / relativa for relativa in relativas)
+    return tuple(rutas)
+
+
+def resolver_perfil(profiles_dir: pathlib.Path, perfil: str) -> str:
+    """El nombre REAL de la carpeta del perfil (sin distinguir mayúsculas). Ausente o ambiguo: ``ValueError``."""
+    validar_nombre_de_perfil(perfil)
+    _exigir_carpeta_real(profiles_dir, "la carpeta de perfiles")
+    candidatos = [
+        entrada.name
+        for entrada in os.scandir(profiles_dir)
+        if entrada.name.casefold() == perfil.casefold() and entrada.is_dir(follow_symlinks=False)
+    ]
+    if not candidatos:
+        raise ValueError(f"no existe el perfil '{perfil}' en '{profiles_dir}'")
+    if len(candidatos) > 1:
+        raise ValueError(f"el perfil '{perfil}' es ambiguo: {sorted(candidatos)}")
+    return validar_nombre_de_perfil(candidatos[0])
+
+
+# ---------------------------------------------------------------------------
+# Helpers de disco (todos sincrónicos: corren en hilos)
+# ---------------------------------------------------------------------------
+
+
+def _exigir_carpeta_real(ruta: pathlib.Path, nombre: str) -> None:
+    tipo = _tipo_de_enlace(ruta)
+    if tipo == AUSENTE:
+        raise FileNotFoundError(f"{nombre} no existe: '{ruta}'")
+    if tipo is not None:
+        raise OSError(f"{nombre} es un enlace: '{ruta}'")
+    if not stat.S_ISDIR(os.lstat(ruta).st_mode):
+        raise OSError(f"{nombre} no es una carpeta: '{ruta}'")
+
+
+def _asegurar_carpeta(ruta: pathlib.Path, endurecer: Callable[[pathlib.Path], None]) -> None:
+    try:
+        ruta.mkdir()
+    except FileExistsError:
+        pass
+    else:
+        endurecer(ruta)
+    _exigir_carpeta_real(ruta, "una carpeta de estado de Grass Cache")
+
+
+def _asegurar_raiz(mods_dir: pathlib.Path, *partes: str, endurecer: Callable[[pathlib.Path], None]) -> pathlib.Path:
+    """Crea (o verifica sin enlaces) ``.skyclaw/grass/<partes>`` debajo del padre de ``mods_dir``."""
+    actual = pathlib.Path(mods_dir).parent
+    for parte in (_NOMBRE_DE_LA_RAIZ, _NOMBRE_DE_GRASS, *partes):
+        actual = actual / parte
+        _asegurar_carpeta(actual, endurecer)
+    return actual
+
+
+def _leer_archivo_regular(ruta: pathlib.Path, *, maximo: int) -> bytes:
+    """Bytes de un archivo regular que no es un enlace, acotado. ``FileNotFoundError`` si no existe."""
+    tipo = _tipo_de_enlace(ruta)
+    if tipo == AUSENTE:
+        raise FileNotFoundError(ruta)
+    if tipo is not None:
+        raise OSError(f"'{ruta}' es un enlace")
+    fd = os.open(ruta, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW)
+    try:
+        estado = os.fstat(fd)
+        if not stat.S_ISREG(estado.st_mode):
+            raise OSError(f"'{ruta}' no es un archivo regular")
+        if estado.st_size > maximo:
+            raise OSError(f"'{ruta}' excede el tamaño máximo")
+        with os.fdopen(fd, "rb", closefd=False) as archivo:
+            return archivo.read(maximo + 1)
+    finally:
+        os.close(fd)
+
+
+def _plugins_habilitados(plugins_txt: pathlib.Path) -> tuple[str, ...]:
+    try:
+        datos = _leer_archivo_regular(plugins_txt, maximo=_MAX_BYTES_DEL_CERTIFICADO)
+        return tuple(nombre.decode("utf-8") for nombre, activo in parse_load_order_bytes(datos) if activo)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CertificadoGrassError(f"plugins.txt ilegible para la huella ({plugins_txt}): {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Certificado (D-K1): lo escribe ``generate``, lo exige ``publicar``
+# ---------------------------------------------------------------------------
+
+
+def capturar_manifiesto(
+    *,
+    overwrite_grass_dir: pathlib.Path,
+    plugins_txt: pathlib.Path,
+    modlist_clon: pathlib.Path,
+    mods_dir: pathlib.Path,
+    overwrite_dir: pathlib.Path,
+    alcance_w: Sequence[str],
+) -> ManifiestoGrass:
+    """Manifiesto v1 del caché que la corrida acaba de certificar. Corre bajo el lock, antes del teardown.
+
+    ``GrassControl.ini`` es el efectivo del CLON (el del mod de config con el que NGIO generó), por eso
+    la captura tiene que pasar antes de que el teardown lo retire.
+    """
+    try:
+        artefactos = inventariar_cgid(overwrite_grass_dir)
+    except ManifiestoGrassError as exc:
+        raise CertificadoGrassError(f"no se pudo inventariar el caché: {exc}") from exc
+    if not artefactos:
+        raise CertificadoGrassError(f"el caché certificado no tiene artefactos: '{overwrite_grass_dir}'")
+    plugins = _plugins_habilitados(plugins_txt)
+    try:
+        grasscontrol = leer_grasscontrol_efectivo(modlist_clon, mods_dir, overwrite_dir=overwrite_dir)
+    except (OSError, GrassIniError, VfsAttestationError) as exc:
+        raise CertificadoGrassError(f"no se pudo leer el GrassControl.ini efectivo del clon: {exc}") from exc
+    if grasscontrol is None:
+        raise CertificadoGrassError("el clon no tiene un GrassControl.ini efectivo: no hay huella")
+    try:
+        huella = calcular_huella_grass(
+            plugins_y_orden=plugins,
+            ini_grass_efectivo={},
+            dll_hashes={},
+            grasscontrol_efectivo=grasscontrol,
+            alcance_w=tuple(alcance_w),
+        )
+        return construir_manifiesto_grass(huella=huella, artefactos=artefactos)
+    except ManifiestoGrassError as exc:
+        raise CertificadoGrassError(f"no se pudo armar el manifiesto: {exc}") from exc
+
+
+def _canonico(datos: dict[str, Any]) -> bytes:
+    return json.dumps(datos, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def escribir_certificado(
+    *,
+    mods_dir: pathlib.Path,
+    perfil: str,
+    run_id: str,
+    manifiesto: ManifiestoGrass,
+    endurecer: Callable[[pathlib.Path], None] = restrict_to_owner,
+) -> pathlib.Path:
+    """Escribe de forma atómica (temporal + ``fsync`` + ``os.replace``) el certificado del perfil."""
+    if _HEX32.fullmatch(run_id) is None:
+        raise CertificadoGrassError(f"run_id inválido para el certificado: {run_id!r}")
+    try:
+        validar_nombre_de_perfil(perfil)
+        carpeta = _asegurar_raiz(mods_dir, "certificados", endurecer=endurecer)
+        destino = carpeta / ruta_del_certificado(mods_dir, perfil).name
+        if _tipo_de_enlace(destino) not in {None, AUSENTE}:
+            raise OSError(f"el certificado '{destino}' es un enlace")
+        datos: dict[str, Any] = {
+            "schema_version": _SCHEMA_DEL_CERTIFICADO,
+            "run_id": run_id,
+            "perfil": perfil,
+            "manifiesto": json.loads(serializar_manifiesto_grass(manifiesto)),
+        }
+        blob = json.dumps(
+            {**datos, "integridad": hashlib.sha256(_canonico(datos)).hexdigest()},
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=True,
+        )
+        _reemplazar_atomico(destino, (blob + "\n").encode("ascii"))
+    except (OSError, ValueError) as exc:
+        raise CertificadoGrassError(f"no se pudo escribir el certificado de publicación: {exc}") from exc
+    return destino
+
+
+def leer_certificado(*, mods_dir: pathlib.Path, perfil: str) -> CertificadoGrass:
+    """Lee y valida (schema v1 cerrado + integridad + perfil) el certificado. Falla cerrado."""
+    ruta = ruta_del_certificado(mods_dir, perfil)
+    try:
+        crudo = _leer_archivo_regular(ruta, maximo=_MAX_BYTES_DEL_CERTIFICADO)
+    except FileNotFoundError as exc:
+        raise CertificadoGrassError(f"no hay certificado de publicación para el perfil '{perfil}'") from exc
+    except OSError as exc:
+        raise CertificadoGrassError(f"el certificado '{ruta}' no es legible: {exc}") from exc
+    try:
+        datos = json.loads(crudo.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CertificadoGrassError(f"el certificado '{ruta}' no es JSON legible: {exc}") from exc
+    if not isinstance(datos, dict) or set(datos) != _CLAVES_DEL_CERTIFICADO:
+        raise CertificadoGrassError(f"el certificado '{ruta}' tiene claves fuera del schema v1")
+    sin_integridad = {k: v for k, v in datos.items() if k != "integridad"}
+    if datos["integridad"] != hashlib.sha256(_canonico(sin_integridad)).hexdigest():
+        raise CertificadoGrassError(f"el checksum del certificado '{ruta}' no coincide")
+    if datos["schema_version"] != _SCHEMA_DEL_CERTIFICADO or isinstance(datos["schema_version"], bool):
+        raise CertificadoGrassError(f"schema del certificado no soportado: {datos['schema_version']!r}")
+    if not isinstance(datos["run_id"], str) or _HEX32.fullmatch(datos["run_id"]) is None:
+        raise CertificadoGrassError("run_id del certificado inválido")
+    if not isinstance(datos["perfil"], str) or datos["perfil"].casefold() != perfil.casefold():
+        raise CertificadoGrassError(f"el certificado '{ruta}' es de otro perfil")
+    try:
+        manifiesto = deserializar_manifiesto_grass(json.dumps(datos["manifiesto"]))
+    except ManifiestoGrassError as exc:
+        raise CertificadoGrassError(f"el manifiesto del certificado no es válido: {exc}") from exc
+    return CertificadoGrass(run_id=datos["run_id"], perfil=datos["perfil"], manifiesto=manifiesto)
+
+
+# ---------------------------------------------------------------------------
+# Procesos (D2, obligatoria tras F0-E6)
+# ---------------------------------------------------------------------------
+
+
+def listar_procesos() -> tuple[str, ...]:
+    nombres: list[str] = []
+    for proceso in psutil.process_iter(["name"]):
+        try:
+            nombre = proceso.info.get("name")
+        except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
+            continue
+        if isinstance(nombre, str) and nombre:
+            nombres.append(nombre)
+    return tuple(nombres)
+
+
+def _exigir_procesos_cerrados(process_lister: Callable[[], Iterable[str]]) -> None:
+    try:
+        activos = sorted({n for n in process_lister() if isinstance(n, str) and n.lower() in PROCESOS_QUE_BLOQUEAN})
+    except Exception as exc:  # noqa: BLE001 — fail-closed ante cualquier fallo del observador
+        raise _RechazoError(
+            _E.PROCESOS_ABIERTOS, f"No se pudo verificar que MO2 y el juego estén cerrados: {exc}"
+        ) from exc
+    if activos:
+        raise _RechazoError(
+            _E.PROCESOS_ABIERTOS,
+            f"Cerrá {', '.join(activos)} antes de publicar el caché de pasto: MO2 abierto pisa los mods nuevos.",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Staging, copia y verificación
+# ---------------------------------------------------------------------------
+
+
+def _mapa_de_cgid(raiz: pathlib.Path) -> dict[str, str]:
+    """``ruta relativa en minúsculas → ruta relativa real`` de cada ``.cgid``, sin entrar a enlaces."""
+    _exigir_carpeta_real(raiz, "el directorio del caché")
+    mapa: dict[str, str] = {}
+
+    def _recorrer(actual: pathlib.Path, prefijo: str) -> None:
+        for entrada in os.scandir(actual):
+            relativa = f"{prefijo}{entrada.name}"
+            ruta = pathlib.Path(entrada.path)
+            if link_kind_or_raise(ruta) is not None:
+                raise OSError(f"'{ruta}' es un enlace")
+            modo = os.lstat(ruta).st_mode
+            if stat.S_ISDIR(modo):
+                _recorrer(ruta, f"{relativa}/")
+            elif stat.S_ISREG(modo) and entrada.name.lower().endswith(_SUFIJO_CGID):
+                mapa[relativa.lower()] = relativa
+
+    _recorrer(raiz, "")
+    return mapa
+
+
+def _copiar_artefacto(origen: pathlib.Path, destino: pathlib.Path, *, sha256: str, tamano: int) -> None:
+    """Copia ``origen`` a ``destino`` (nuevo) calculando el SHA-256 de lo que se COPIA: tiene que coincidir."""
+    if link_kind_or_raise(origen) is not None:
+        raise _RechazoError(_E.CACHE_NO_COINCIDE, f"'{origen}' es un enlace")
+    digest = hashlib.sha256()
+    copiados = 0
+    entrada = os.open(origen, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(entrada).st_mode):
+            raise _RechazoError(_E.CACHE_NO_COINCIDE, f"'{origen}' no es un archivo regular")
+        salida = os.open(destino, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _O_BINARY, 0o644)
+        try:
+            while bloque := os.read(entrada, _BLOQUE):
+                digest.update(bloque)
+                copiados += len(bloque)
+                vista = memoryview(bloque)
+                while vista:
+                    vista = vista[os.write(salida, vista) :]
+            os.fsync(salida)
+        finally:
+            os.close(salida)
+    finally:
+        os.close(entrada)
+    if digest.hexdigest() != sha256 or copiados != tamano:
+        raise _RechazoError(
+            _E.CACHE_NO_COINCIDE,
+            f"'{origen.name}' cambió después de verificarlo: la copia no coincide con el certificado",
+        )
+
+
+def _armar_staging(
+    *,
+    mods_dir: pathlib.Path,
+    run_id: str,
+    mod: str,
+    overwrite_grass_dir: pathlib.Path,
+    reales: dict[str, str],
+    manifiesto: ManifiestoGrass,
+    endurecer: Callable[[pathlib.Path], None],
+) -> pathlib.Path:
+    """Arma ``.skyclaw/grass/staging/<run_id>/<mod>`` con la copia verificada y el manifiesto."""
+    staging = _asegurar_raiz(mods_dir, "staging", endurecer=endurecer)
+    corrida = staging / run_id
+    corrida.mkdir()  # nueva por corrida: si existe, otra corrida la está usando
+    if os.lstat(corrida).st_dev != os.lstat(mods_dir).st_dev:
+        raise _RechazoError(
+            _E.PRECONDICION_FALLIDA, "el staging quedaría en otro volumen que mods/: el rename no sería atómico"
+        )
+    mod_dir = corrida / mod
+    grass = mod_dir / _NOMBRE_DE_GRASS
+    grass.mkdir(parents=True)
+    for artefacto in manifiesto.artefactos:
+        real = reales[artefacto.ruta_relativa]
+        destino = grass.joinpath(*real.split("/"))
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        _copiar_artefacto(
+            overwrite_grass_dir.joinpath(*real.split("/")), destino, sha256=artefacto.sha256, tamano=artefacto.bytes
+        )
+    _escribir_y_sincronizar(mod_dir / NOMBRE_MANIFIESTO_GRASS, serializar_manifiesto_grass(manifiesto).encode("utf-8"))
+    _verificar_contenido_del_mod(mod_dir, manifiesto)
+    return mod_dir
+
+
+def _verificar_mod_publicado(mod_dir: pathlib.Path, manifiesto: ManifiestoGrass) -> None:
+    """Verificación del mod YA instalado en ``mods/`` (después del rename): si falla, se revierte."""
+    _verificar_contenido_del_mod(mod_dir, manifiesto)
+
+
+def _verificar_contenido_del_mod(mod_dir: pathlib.Path, manifiesto: ManifiestoGrass) -> None:
+    """El mod contiene exactamente ``grass/`` (idéntico al manifiesto) y el manifiesto. Si no, ``OSError``."""
+    contenido = sorted(entrada.name for entrada in os.scandir(mod_dir))
+    if contenido != sorted([_NOMBRE_DE_GRASS, NOMBRE_MANIFIESTO_GRASS]):
+        raise OSError(f"el mod '{mod_dir.name}' tiene contenido inesperado: {contenido}")
+    verificacion = verificar_directorio_contra_manifiesto(mod_dir / _NOMBRE_DE_GRASS, manifiesto)
+    if not verificacion.integro:
+        raise OSError(f"el mod '{mod_dir.name}' no coincide con el manifiesto: {_describir(verificacion)}")
+    try:
+        escrito = deserializar_manifiesto_grass(
+            _leer_archivo_regular(mod_dir / NOMBRE_MANIFIESTO_GRASS, maximo=_MAX_BYTES_DEL_CERTIFICADO).decode("utf-8")
+        )
+    except (ManifiestoGrassError, UnicodeDecodeError) as exc:
+        raise OSError(f"el manifiesto del mod '{mod_dir.name}' no es válido: {exc}") from exc
+    if escrito != manifiesto:
+        raise OSError(f"el manifiesto del mod '{mod_dir.name}' no es el certificado")
+
+
+def _describir(verificacion: Any) -> str:
+    partes = [
+        f"{nombre}: {', '.join(valores[:5])}"
+        for nombre, valores in (
+            ("faltantes", verificacion.faltantes),
+            ("alterados", verificacion.alterados),
+            ("sobrantes", verificacion.sobrantes),
+            ("errores", verificacion.errores),
+        )
+        if valores
+    ]
+    return "; ".join(partes) or "sin detalle"
+
+
+def _limpiar_staging(corrida: pathlib.Path) -> None:
+    if _tipo_de_enlace(corrida) is None:
+        rmtree_link_aware(corrida, limpiar_readonly=True)
+
+
+# ---------------------------------------------------------------------------
+# Publicación
+# ---------------------------------------------------------------------------
+
+
+def _resultado(estado: EstadoPublicacionGrass, mensaje: str = "", **extra: Any) -> dict[str, Any]:
+    exito = estado is _E.PUBLICADA
+    return {"success": exito, "message": "" if exito else mensaje, "estado": estado.value, **extra}
+
+
+async def publicar_grass_cache(
+    *,
+    perfil_mo2: str,
+    mods_dir: pathlib.Path,
+    profiles_dir: pathlib.Path,
+    overwrite_grass_dir: pathlib.Path,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    maquina: str | None,
+    almacen: AlmacenDeJournal | None = None,
+    process_lister: Callable[[], Iterable[str]] = listar_procesos,
+    lock_factory: Callable[..., SnapshotTransactionLock] = SnapshotTransactionLock,
+    endurecer: Callable[[pathlib.Path], None] = restrict_to_owner,
+) -> dict[str, Any]:
+    """Publica el caché certificado de ``perfil_mo2`` en su mod. Siempre devuelve el dict del contrato."""
+    if not maquina:
+        return _resultado(_E.PRECONDICION_FALLIDA, "Sin identidad de máquina no se journalea la publicación.")
+    try:
+        validar_nombre_de_perfil(perfil_mo2)
+    except ValueError as exc:
+        return _resultado(_E.PRECONDICION_FALLIDA, f"No se publica: {exc}")
+    almacen = almacen if almacen is not None else almacen_de_grass()
+    run_id = secrets.token_hex(16)
+    tx = lock_factory(
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        resource_id=RECURSO,
+        agent_id=AGENT_ID,
+        metadata={"source": "grass_publicacion"},
+    )
+    # Construcción literal: el censo de mutadores (``tests/test_rollback_salida.py``) la detecta así.
+    autoridad = LoadOrderCoordination()
+    lo_tx = autoridad.transaccion(
+        agent_id=AGENT_ID, snapshot_manager=snapshot_manager, metadata={"source": "grass_publicacion"}
+    )
+    resultado: dict[str, Any] | None = None
+    try:
+        async with tx, autoridad, lo_tx:
+            lo_tx.acreditar_cierre()
+            await tx.assert_owned(verify_db=True)
+            await lo_tx.assert_owned(verify_db=True)
+            try:
+                resultado = await _publicar_bajo_lock(
+                    tx,
+                    lo_tx,
+                    perfil_mo2=perfil_mo2,
+                    mods_dir=pathlib.Path(os.path.abspath(mods_dir)),
+                    profiles_dir=profiles_dir,
+                    overwrite_grass_dir=overwrite_grass_dir,
+                    maquina=maquina,
+                    almacen=almacen,
+                    run_id=run_id,
+                    process_lister=process_lister,
+                    endurecer=endurecer,
+                )
+            except _RechazoError as exc:
+                resultado = _resultado(exc.estado, f"No se publicó el caché de pasto: {exc}")
+            # Todo lo que mutó llegó a terminal (``mutar_hasta_terminal``): se acredita el cierre.
+            lo_tx.acreditar_cierre()
+    except LockAcquisitionError as exc:
+        return _resultado(_E.LOCK_NO_DISPONIBLE, f"No se pudo tomar el lock de Grass Cache: {exc}")
+    except LockError as exc:
+        detalle = f"Se perdió la exclusión de Grass Cache durante la publicación: {exc}"
+        if resultado is not None and resultado["success"]:
+            detalle = f"El mod quedó publicado y verificado, pero la exclusión no se cerró limpia: {exc}"
+        return _resultado(_E.LEASE_PERDIDA, detalle)
+    assert resultado is not None  # el bloque siempre lo asigna o lanza
+    return resultado
+
+
+async def _publicar_bajo_lock(
+    tx: Any,
+    lo_tx: Any,
+    *,
+    perfil_mo2: str,
+    mods_dir: pathlib.Path,
+    profiles_dir: pathlib.Path,
+    overwrite_grass_dir: pathlib.Path,
+    maquina: str,
+    almacen: AlmacenDeJournal,
+    run_id: str,
+    process_lister: Callable[[], Iterable[str]],
+    endurecer: Callable[[pathlib.Path], None],
+) -> dict[str, Any]:
+    # 1. Precondiciones, TODAS bajo los locks y sin mutar (guardarraíl 1).
+    try:
+        perfil_real = await asyncio.to_thread(resolver_perfil, profiles_dir, perfil_mo2)
+    except (OSError, ValueError) as exc:
+        raise _RechazoError(_E.PRECONDICION_FALLIDA, str(exc)) from exc
+    perfil = perfil_de_publicacion(perfil_real)
+    mod = perfil.nombre_del_mod
+    await asyncio.to_thread(_exigir_procesos_cerrados, process_lister)
+    pendientes = [
+        j for j in await asyncio.to_thread(journals_de_grass, almacen) if j.name.startswith(perfil.prefijo_de_journal)
+    ]
+    if pendientes:
+        raise _RechazoError(
+            _E.PRECONDICION_FALLIDA,
+            f"hay una publicación de '{mod}' sin recuperar ({pendientes[0].name}): la resuelve el arranque.",
+        )
+    try:
+        certificado = await asyncio.to_thread(
+            functools.partial(leer_certificado, mods_dir=mods_dir, perfil=perfil_real)
+        )
+    except CertificadoGrassError as exc:
+        raise _RechazoError(_E.SIN_CERTIFICADO, str(exc)) from exc
+    verificacion = await asyncio.to_thread(
+        verificar_directorio_contra_manifiesto, overwrite_grass_dir, certificado.manifiesto
+    )
+    if not verificacion.integro:
+        raise _RechazoError(
+            _E.CACHE_NO_COINCIDE,
+            f"overwrite/Grass no es el caché certificado ({_describir(verificacion)}): regenerá antes de publicar.",
+        )
+    try:
+        reales = await asyncio.to_thread(_mapa_de_cgid, overwrite_grass_dir)
+    except OSError as exc:
+        raise _RechazoError(_E.CACHE_NO_COINCIDE, str(exc)) from exc
+    if set(reales) != {a.ruta_relativa for a in certificado.manifiesto.artefactos}:
+        raise _RechazoError(_E.CACHE_NO_COINCIDE, "overwrite/Grass cambió mientras se verificaba")
+    rutas = rutas_a_crear(mods_dir=mods_dir, perfil=perfil_real, run_id=run_id, relativas=tuple(reales.values()))
+    larga = max(rutas, key=lambda ruta: len(str(ruta)))
+    if len(str(larga)) >= MAX_PATH:
+        raise _RechazoError(
+            _E.PRECONDICION_FALLIDA,
+            f"la ruta '{larga}' ({len(str(larga))} caracteres) supera MAX_PATH ({MAX_PATH - 1}): acortá la ruta de MO2",
+        )
+    await tx.assert_owned(verify_db=True)
+    await lo_tx.assert_owned(verify_db=True)
+
+    # 2. Staging verificado: se arma entero ANTES de tocar ``mods/``.
+    lo_tx.iniciar_mutacion()
+    corrida = raiz_de_grass(mods_dir) / "staging" / run_id
+    try:
+        try:
+            staging_mod = await mutar_hasta_terminal(
+                functools.partial(
+                    _armar_staging,
+                    mods_dir=mods_dir,
+                    run_id=run_id,
+                    mod=mod,
+                    overwrite_grass_dir=overwrite_grass_dir,
+                    reales=reales,
+                    manifiesto=certificado.manifiesto,
+                    endurecer=endurecer,
+                )
+            )
+        except OSError as exc:
+            raise _RechazoError(_E.PRECONDICION_FALLIDA, f"no se pudo armar el staging: {exc}") from exc
+        if tx.lease_lost:
+            raise _RechazoError(
+                _E.LEASE_PERDIDA, "se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó"
+            )
+        # 3. Journal + move-aside + rename + verificación + PUBLISHED.
+        return await _instalar(
+            tx,
+            perfil=perfil,
+            perfil_real=perfil_real,
+            almacen=almacen,
+            mods_dir=mods_dir,
+            run_id=run_id,
+            maquina=maquina,
+            staging_mod=staging_mod,
+            manifiesto=certificado.manifiesto,
+            endurecer=endurecer,
+        )
+    finally:
+        try:
+            await mutar_hasta_terminal(_limpiar_staging, corrida)
+        except OSError:
+            logger.warning("Grass Cache: el staging '%s' no se pudo retirar", corrida, exc_info=True)
+
+
+async def _instalar(
+    tx: Any,
+    *,
+    perfil: generico.PerfilDePublicacion,
+    perfil_real: str,
+    almacen: AlmacenDeJournal,
+    mods_dir: pathlib.Path,
+    run_id: str,
+    maquina: str,
+    staging_mod: pathlib.Path,
+    manifiesto: ManifiestoGrass,
+    endurecer: Callable[[pathlib.Path], None],
+) -> dict[str, Any]:
+    mod = perfil.nombre_del_mod
+    target = mods_dir / mod
+    extra = {"perfil": perfil_real, "mod": mod, "run_id": run_id}
+    try:
+        pub = await asyncio.to_thread(
+            functools.partial(
+                generico.abrir, perfil, almacen, mods_dir=mods_dir, run_id=run_id, maquina=maquina, endurecer=endurecer
+            )
+        )
+    except (JournalError, OSError) as exc:
+        return _resultado(_E.PRECONDICION_FALLIDA, f"No se journaleó la publicación: {exc}", **extra)
+    if tx.lease_lost:
+        await asyncio.to_thread(pub.cerrar)
+        return _resultado(
+            _E.LEASE_PERDIDA, "Se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó.", **extra
+        )
+    # Mismo protocolo que BodySlide (review CodeRabbit #1066): una vez INTENTADO ``PUBLISHED``, restaurar
+    # el mod viejo puede contradecir al journal; el veto conserva backup y journal para el arranque.
+    intento_de_publicar = threading.Event()
+    abortada_tras_publicar = threading.Event()
+
+    def _marcar_publicada() -> None:
+        intento_de_publicar.set()
+        pub.marcar_publicada()
+
+    rollback = DirectoryRollback(
+        target,
+        backup_dir=pub.backup_dir,
+        should_rollback=lambda: not tx.lease_lost and not abortada_tras_publicar.is_set(),
+        limpiar_readonly_al_borrar=True,
+    )
+    try:
+        async with rollback:
+            if tx.lease_lost:
+                raise _LeasePerdidaError("se perdió la lease de 'grass-cache' antes de instalar")
+            await mutar_hasta_terminal(os.rename, staging_mod, target)
+            await mutar_hasta_terminal(_verificar_mod_publicado, target, manifiesto)
+            if tx.lease_lost:
+                raise _LeasePerdidaError("se perdió la lease de 'grass-cache' antes de confirmar")
+            try:
+                await mutar_hasta_terminal(_marcar_publicada)
+            except BaseException:
+                if intento_de_publicar.is_set():
+                    abortada_tras_publicar.set()
+                raise
+    except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
+        detalle = str(exc)
+        if rollback.rollback_completed:
+            try:
+                await asyncio.to_thread(pub.cerrar)
+            except (JournalError, OSError):
+                logger.warning("Grass Cache: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+            return _resultado(_E.REVERTIDA, f"La publicación falló y el mod previo se restauró: {detalle}", **extra)
+        if tx.lease_lost:
+            return _resultado(
+                _E.LEASE_PERDIDA,
+                f"Se perdió la lease durante la publicación; backup y journal quedan: {detalle}",
+                **extra,
+            )
+        return _resultado(
+            _E.ROLLBACK_PENDIENTE,
+            f"La publicación falló y la restauración no terminó; el arranque restaura o deja el journal en HOLD: {detalle}",
+            **extra,
+        )
+    if rollback.finalization_completed:
+        try:
+            await asyncio.to_thread(pub.cerrar)
+        except (JournalError, OSError):
+            logger.warning("Grass Cache: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+    else:
+        # El journal sigue en PUBLISHED: el arranque descarta el backup redundante.
+        logger.warning("Grass Cache: el backup de '%s' no se descartó; lo descarta el arranque", target)
+    logger.info("Grass Cache: '%s' publicado con %d artefactos.", mod, len(manifiesto.artefactos))
+    return _resultado(_E.PUBLICADA, artefactos=len(manifiesto.artefactos), **extra)
+
+
+# ---------------------------------------------------------------------------
+# Recuperación (consumidor: el arranque, bajo el lock ``grass-cache``)
+# ---------------------------------------------------------------------------
+
+
+def _perfiles_por_hash(profiles_dir: pathlib.Path) -> dict[str, list[str]]:
+    _exigir_carpeta_real(profiles_dir, "la carpeta de perfiles")
+    por_hash: dict[str, list[str]] = {}
+    for entrada in os.scandir(profiles_dir):
+        if not entrada.is_dir(follow_symlinks=False):
+            continue
+        try:
+            validar_nombre_de_perfil(entrada.name)
+        except ValueError:
+            continue
+        por_hash.setdefault(hash_de_perfil(entrada.name), []).append(entrada.name)
+    return por_hash
+
+
+def _hold(ruta: pathlib.Path, detalle: str) -> InformeDeRecuperacion:
+    logger.warning("Grass Cache: journal '%s' en %s: %s", ruta.name, Veredicto.HOLD_IDENTIDAD.value, detalle)
+    return InformeDeRecuperacion(Veredicto.HOLD_IDENTIDAD, ruta, detalle)
+
+
+def recuperar_publicaciones_grass(
+    *,
+    almacen: AlmacenDeJournal,
+    mods_dir: pathlib.Path,
+    profiles_dir: pathlib.Path,
+    maquina: str | None,
+    vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
+) -> tuple[InformeDeRecuperacion, ...]:
+    """Recupera cada publicación de grass del almacén. Debe correr bajo el lock ``grass-cache``.
+
+    Un journal cuyo perfil no se puede identificar sin ambigüedad (nombre irreconocible, perfil borrado,
+    dos carpetas que sólo difieren en mayúsculas o ``profiles/`` ilegible) queda en HOLD sin tocarlo.
+    """
+    journals = journals_de_grass(almacen)
+    if not journals:
+        return ()
+    perfiles: dict[str, list[str]] | None
+    try:
+        perfiles = _perfiles_por_hash(profiles_dir)
+    except OSError as exc:
+        logger.warning("Grass Cache: no se pudo leer '%s' para recuperar publicaciones: %s", profiles_dir, exc)
+        perfiles = None
+    informes: list[InformeDeRecuperacion] = []
+    for ruta in journals:
+        coincidencia = _PATRON_DE_JOURNAL.fullmatch(ruta.name)
+        if coincidencia is None:
+            informes.append(_hold(ruta, "nombre de journal de grass no reconocido"))
+            continue
+        if perfiles is None:
+            informes.append(_hold(ruta, "la carpeta de perfiles no es legible"))
+            continue
+        nombres = perfiles.get(coincidencia.group(1), [])
+        if len(nombres) != 1:
+            motivo = "ningún perfil corresponde al journal" if not nombres else f"perfil ambiguo: {sorted(nombres)}"
+            informes.append(_hold(ruta, motivo))
+            continue
+        informes.append(
+            generico.recuperar(
+                perfil_de_publicacion(nombres[0]),
+                ruta,
+                almacen=almacen,
+                mods_dir=mods_dir,
+                maquina=maquina,
+                vivacidad=vivacidad,
+            )
+        )
+    return tuple(informes)

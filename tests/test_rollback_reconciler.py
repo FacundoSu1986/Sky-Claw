@@ -125,8 +125,39 @@ def test_todo_usuario_del_move_aside_tiene_su_productor_declarado() -> None:
         "sky_claw/local/tools/_dir_rollback.py",  # define la clase
     }
 
-    assert usuarios == set(USUARIOS_DEL_MOVE_ASIDE)
+    assert usuarios == set(USUARIOS_DEL_MOVE_ASIDE) | set(USUARIOS_CON_BACKUP_JOURNALEADO)
     assert set(USUARIOS_DEL_MOVE_ASIDE.values()) <= set(PRODUCTORES_CABLEADOS)
+
+
+#: Usuarios de ``DirectoryRollback`` que apartan SIEMPRE a un ``backup_dir`` externo registrado
+#: en un journal: no dejan ``.rollback-*`` (``_dir_rollback.py``), así que no son productores del
+#: barrido; su residuo lo recupera el consumidor del journal, invocado en el arranque.
+USUARIOS_CON_BACKUP_JOURNALEADO: dict[str, str] = {
+    # PR-K: publicación P4 del caché de pasto (journal `grass-<hash>-*`).
+    "sky_claw/local/tools/grass_publicacion.py": "reconcile_grass_publicaciones",
+}
+
+
+def test_los_usuarios_con_backup_journaleado_pasan_backup_dir_y_se_recuperan_al_arrancar() -> None:
+    """Sin ``backup_dir`` el move-aside dejaría un ``.rollback-*`` que nadie declaró; sin el consumidor
+    en el arranque, el backup del journal quedaría huérfano. Se exigen las dos cosas por AST."""
+    import ast
+
+    arranque = ast.parse((_PAQUETE / "app_context.py").read_text(encoding="utf-8"))
+    invocados = {
+        nodo.func.id for nodo in ast.walk(arranque) if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
+    }
+    for relativo, consumidor in USUARIOS_CON_BACKUP_JOURNALEADO.items():
+        arbol = ast.parse((_PAQUETE.parent / relativo).read_text(encoding="utf-8"))
+        llamadas = [
+            nodo
+            for nodo in ast.walk(arbol)
+            if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "DirectoryRollback"
+        ]
+        assert llamadas, relativo
+        for llamada in llamadas:
+            assert "backup_dir" in {k.arg for k in llamada.keywords}, relativo
+        assert consumidor in invocados, consumidor
 
 
 #: Reconciliadores de arranque que DEBEN estar invocados en ``app_context``. Un

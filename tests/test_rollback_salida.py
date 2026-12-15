@@ -108,6 +108,8 @@ MECANISMO_DE_ROLLBACK: dict[str, str] = {
     "sky_claw/local/tools/vramr_service.py": "no-muta",
     # BodySlide PR 2a: el lock y el move-aside se mudaron de la tool del agente al servicio compartido.
     "sky_claw/local/tools/bodyslide_service.py": "directorio",
+    # PR-K: la publicación del caché de pasto aparta el mod previo a un backup journaleado.
+    "sky_claw/local/tools/grass_publicacion.py": "directorio",
     # NP-O0b2: el escritor de la salida del generador nativo de parallax toma el
     # lock con target_files=[] porque su rollback no es el snapshot: es el
     # protocolo propio de papelera + pendiente, que el lote no puede saltear.

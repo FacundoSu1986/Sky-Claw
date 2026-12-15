@@ -435,6 +435,8 @@ CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
     "sky_claw/local/tools/grass_cache_safety.py": frozenset({".cgid", ".dgid", ".fail"}),
     # PR-H: inventaría y verifica los .cgid del directorio de salida contra el manifiesto v1.
     "sky_claw/local/tools/grass_manifiesto.py": frozenset({".cgid"}),
+    # PR-K: copia los .cgid certificados de overwrite/Grass a `<mod>/grass/` (D-K4: sólo .cgid).
+    "sky_claw/local/tools/grass_publicacion.py": frozenset({".cgid", "grass"}),
     "sky_claw/local/tools/seasons_ini.py": frozenset({"Grass"}),
 }
 

@@ -682,6 +682,9 @@ LECTORES_O_ATESTADORES_INI_GRASS: frozenset[str] = frozenset(
         "sky_claw/local/tools/grass_cache_runner.py",
         # PR-C grass cache: lee po3_SeasonsOfSkyrim.ini en solo lectura para armar el plan estacional.
         "sky_claw/local/tools/grass_preflight.py",
+        # PR-K grass cache: lee el GrassControl.ini efectivo del clon para la huella del certificado;
+        # no escribe ningún INI (D-K4, anclado en tests/test_grass_publicacion.py).
+        "sky_claw/local/tools/grass_publicacion.py",
     }
 )
 
