@@ -568,12 +568,20 @@ def verificar_etapas_previas_de_lods(
     ``None`` la etapa 6 es ``STALE`` con un motivo que nombra la raíz faltante
     (P1-C L5): nunca se degrada en silencio al chequeo legado.
 
-    **Con ``perfil`` (P1-C L4) la captura es la ÚNICA lectura del perfil**: el load
-    order de las etapas 6 y 7 sale de ``captura["plugins.txt"]`` con el parser
-    canónico de bytes, sin releer ``plugins_txt`` ni antes ni después. Captura
-    fallida ⇒ 6, 7 y 8 ``STALE``; ``plugins.txt`` capturado ausente o ilegible ⇒
-    6 y 7 ``STALE``; nunca un segundo intento por ruta. ``plugins_txt`` sólo se
-    lee en el camino legado (sin ``perfil``).
+    **Con ``perfil`` (P1-C L4) la captura es la ÚNICA lectura del load order de este
+    verificador**: la habilitación del Bashed Patch (6), la etapa 7 y el ``modlist.txt``
+    de la 8 salen de la captura con el parser canónico de bytes, sin releer
+    ``plugins_txt`` ni antes ni después. Captura fallida ⇒ 6, 7 y 8 ``STALE``;
+    ``plugins.txt`` capturado ausente o ilegible ⇒ 6 y 7 ``STALE``; nunca un segundo
+    intento por ruta. ``plugins_txt`` sólo se lee en el camino legado (sin ``perfil``).
+    Si ``plugins_txt`` (el archivo RESUELTO que usa el runner) no es
+    ``perfil/plugins.txt`` —un enlace en el perfil apunta a otro archivo—, la captura
+    leería OTRO load order: no se captura y es la misma falla (6, 7 y 8 ``STALE``).
+
+    **Excepción conocida (D4):** con las dos raíces, :func:`stage_readiness.evaluar_etapa6`
+    hace su PROPIA lectura del perfil para el recibo de la etapa 6; no comparte la
+    captura de las etapas 7/8. Un cambio del perfil entre ambas lecturas no se detecta
+    acá (``stage_readiness.py`` queda fuera de alcance de P1-C).
 
     Cada faltante es un :class:`MotivoDeEtapaPrevia`; la evidencia se arma con
     :func:`evidencia_desde_motivos`, que deriva ``estados`` de los códigos.
@@ -587,7 +595,22 @@ def verificar_etapas_previas_de_lods(
     # --- Captura ÚNICA del perfil: con perfil, es la ÚNICA lectura del load order ---
     captura: dict[str, bytes | None] | None = None
     fallo_captura = False
-    if isinstance(perfil, pathlib.Path):
+    if (
+        isinstance(perfil, pathlib.Path)
+        and isinstance(plugins_txt, pathlib.Path)
+        and plugins_txt != perfil / "plugins.txt"
+    ):
+        # El runner lee ``plugins_txt`` (ya RESUELTO: un enlace en el perfil apunta a otro
+        # archivo); la captura leería ``perfil/plugins.txt``, que es OTRO load order. Sin foto
+        # del archivo que usa DynDOLOD no se prueba ninguna etapa (CodeRabbit #1194).
+        logger.warning(
+            "etapa 9 STALE: el plugins.txt del runner (%s) no es el del perfil capturado (%s)",
+            plugins_txt,
+            perfil / "plugins.txt",
+            extra={"pipeline_stage": 9, "tx_id": None},
+        )
+        fallo_captura = True
+    elif isinstance(perfil, pathlib.Path):
         try:
             captura = stage_readiness.capturar_perfil(perfil)
         except (OSError, ValueError, TypeError, RuntimeError) as exc:

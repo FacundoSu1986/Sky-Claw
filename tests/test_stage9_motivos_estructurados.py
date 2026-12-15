@@ -574,6 +574,64 @@ def test_captura_fallida_deja_las_tres_etapas_stale(
     assert {m.codigo for m in evidencia.motivos} == {CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA}
 
 
+def _perfil_con_plugins_enlazado(tmp_path: pathlib.Path) -> dict[str, pathlib.Path]:
+    """``profiles/Default/plugins.txt`` es un ENLACE a ``profiles/Other/alternate.txt`` (sin Synthesis),
+    y ``profiles/Other/plugins.txt`` SÍ habilita Synthesis. Rutas armadas como el servicio: el
+    resolver del ``-p:`` devuelve el destino RESUELTO y el perfil es su carpeta."""
+    rutas = _perfil(tmp_path, plugins=_COMPLETO)
+    otro = rutas["mo2"] / "profiles" / "Other"
+    otro.mkdir()
+    (otro / "plugins.txt").write_bytes(_COMPLETO)
+    (otro / "modlist.txt").write_bytes(b"+Base\n")
+    (otro / "alternate.txt").write_bytes(_SIN_SYNTHESIS)
+    enlace = rutas["perfil"] / "plugins.txt"
+    enlace.unlink()
+    try:
+        enlace.symlink_to(otro / "alternate.txt")
+    except (OSError, NotImplementedError) as exc:  # Windows sin privilegio de symlink
+        pytest.skip(f"el sistema no permite crear symlinks: {exc}")
+    resuelto = enlace.resolve(strict=True)
+    rutas["plugins_txt"] = resuelto
+    rutas["perfil"] = resuelto.parent
+    rutas["modlist_txt"] = resuelto.parent / "modlist.txt"
+    return rutas
+
+
+@pytest.mark.parametrize("raices", [True, False], ids=["con_raices", "sin_game_ni_mo2"])
+def test_plugins_txt_enlazado_a_otro_nombre_no_verifica_otro_load_order(tmp_path: pathlib.Path, raices: bool) -> None:
+    """CodeRabbit #1194: el runner lee el ``plugins_txt`` RESUELTO (``alternate.txt``, sin Synthesis);
+    capturar ``perfil`` leería ``Other/plugins.txt`` (con Synthesis) y la etapa 7 saldría verde sobre
+    un load order que DynDOLOD no usa. Si la captura no lee el MISMO archivo, no hay foto: las tres
+    etapas ``STALE`` (fail-closed), sin un segundo intento por ruta."""
+    rutas = _perfil_con_plugins_enlazado(tmp_path)
+    assert rutas["plugins_txt"] != rutas["perfil"] / "plugins.txt"
+
+    evidencia = _con_perfil(rutas, tmp_path, raices=raices)
+
+    assert {dep: evidencia.estados[dep] for dep in DEPENDENCIAS_ETAPA_9} == dict.fromkeys(DEPENDENCIAS_ETAPA_9, STALE)
+    assert {m.codigo for m in evidencia.motivos} == {CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA}
+
+
+def test_plugins_txt_distinto_del_del_perfil_no_se_captura(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin depender de symlinks: con ``plugins_txt`` fuera de ``perfil/plugins.txt`` ni siquiera se captura."""
+    rutas = _perfil(tmp_path, plugins=_COMPLETO)
+    alternativo = rutas["perfil"] / "alternate.txt"
+    alternativo.write_bytes(_SIN_SYNTHESIS)
+    rutas["plugins_txt"] = alternativo
+
+    def prohibido(_perfil: pathlib.Path) -> dict[str, bytes | None]:
+        raise AssertionError("no se captura un perfil que no contiene el plugins.txt del runner")
+
+    monkeypatch.setattr(stage_readiness, "capturar_perfil", prohibido)
+
+    evidencia = _con_raices(rutas, tmp_path)
+
+    assert {dep: evidencia.estados[dep] for dep in DEPENDENCIAS_ETAPA_9} == dict.fromkeys(DEPENDENCIAS_ETAPA_9, STALE)
+    assert {m.codigo for m in evidencia.motivos} == {CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA}
+
+
 #: Bytes de ``plugins.txt`` que los lectores tienen que interpretar IGUAL (parser canónico, D3).
 _VARIANTES_DE_PLUGINS = {
     "bom": b"\xef\xbb\xbf" + _COMPLETO,
