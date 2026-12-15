@@ -134,8 +134,17 @@ class PerfilDePublicacion:
     logger: logging.Logger
 
     def __post_init__(self) -> None:
-        if not self.nombre_del_mod or pathlib.PurePath(self.nombre_del_mod).name != self.nombre_del_mod:
-            raise ValueError(f"nombre de mod inválido: {self.nombre_del_mod!r}")
+        # Un componente de ruta único y real (review CodeRabbit #1202): ``PurePath("..").name`` es ``".."`` en
+        # POSIX, así que comparar con ``.name`` no alcanza; separadores y ``:`` (unidad de Windows) se rechazan
+        # en cualquier plataforma para que el mismo perfil valga igual en las dos.
+        nombre = self.nombre_del_mod
+        if (
+            not nombre
+            or nombre in {".", ".."}
+            or any(caracter in nombre for caracter in ("/", "\\", ":"))
+            or pathlib.PurePath(nombre).name != nombre
+        ):
+            raise ValueError(f"nombre de mod inválido: {nombre!r}")
         if re.fullmatch(r"[a-z][a-z0-9_-]*-", self.prefijo_de_journal) is None:
             raise ValueError(f"prefijo de journal inválido: {self.prefijo_de_journal!r}")
 
@@ -233,9 +242,17 @@ def _cadena_de_backups(perfil: PerfilDePublicacion, mods_dir: pathlib.Path) -> t
 
     Para BodySlide: ``.skyclaw``, ``.skyclaw/bodyslide`` y ``.skyclaw/bodyslide/backups``.
     """
-    backups = _backups_de(perfil, mods_dir)
-    padre = mods_dir.parent
-    if not backups.is_relative_to(padre) or backups == padre or backups.is_relative_to(mods_dir):
+    crudo = _backups_de(perfil, mods_dir)
+    # ``..`` se rechaza ANTES de comparar (review CodeRabbit #1202): ``<padre>/state/../mods/backups`` pasa una
+    # comparación léxica y cae físicamente dentro de ``mods/``. La comparación es sobre rutas normalizadas
+    # (``normpath``, sin resolver enlaces ni exigir que existan): determinista en Windows y en POSIX. Los
+    # enlaces de la cadena los verifican ``abrir`` (``_exigir_carpeta_real``) y la recuperación (``_decidir``).
+    if ".." in crudo.parts or ".." in mods_dir.parts:
+        raise PrecondicionDelJournalError(f"la raíz de backups no puede contener '..': '{crudo}'")
+    backups = pathlib.Path(os.path.normpath(crudo))
+    mods = pathlib.Path(os.path.normpath(mods_dir))
+    padre = mods.parent
+    if not backups.is_relative_to(padre) or backups == padre or backups.is_relative_to(mods):
         raise PrecondicionDelJournalError(
             f"la raíz de backups '{backups}' tiene que quedar fuera de mods_dir y debajo de '{padre}'"
         )

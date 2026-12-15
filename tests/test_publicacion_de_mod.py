@@ -28,6 +28,7 @@ import os
 import pathlib
 import re
 import tomllib
+from typing import Any
 
 import pytest
 
@@ -489,27 +490,165 @@ def test_la_fachada_conserva_su_api_publica() -> None:
     assert pub.EstadoDePublicacion is generico.EstadoDePublicacion
 
 
+GENERICO = "sky_claw.local.tools.publicacion_de_mod"
+STAGING = "sky_claw.local.tools.bodyslide_staging"
+
+
+def _paquete_de(relativa: str) -> list[str]:
+    """Paquete Python de un archivo del repo (``sky_claw/local/tools/x.py`` → ``sky_claw.local.tools``)."""
+    partes = pathlib.PurePosixPath(relativa).with_suffix("").parts
+    return list(partes[:-1])
+
+
+def _modulos_importados(fuente: str, relativa: str) -> set[str]:
+    """Todo lo que un archivo importa, en nombre absoluto: ``import``, ``from … import`` y relativos resueltos.
+
+    Para ``from X import n`` se cuentan ``X`` y ``X.n`` (``n`` puede ser un submódulo o un atributo: contarlo de
+    más es fallar cerrado).
+    """
+    importados: set[str] = set()
+    for nodo in ast.walk(ast.parse(fuente)):
+        if isinstance(nodo, ast.Import):
+            importados.update(alias.name for alias in nodo.names)
+        elif isinstance(nodo, ast.ImportFrom):
+            if nodo.level:
+                paquete = _paquete_de(relativa)
+                base = paquete[: len(paquete) - (nodo.level - 1)] if nodo.level > 1 else paquete
+                origen = ".".join([*base, *([nodo.module] if nodo.module else [])])
+            else:
+                origen = nodo.module or ""
+            importados.add(origen)
+            importados.update(f"{origen}.{alias.name}" for alias in nodo.names)
+    return importados
+
+
+def _importa(fuente: str, relativa: str, objetivo: str) -> bool:
+    return any(m == objetivo or m.startswith(objetivo + ".") for m in _modulos_importados(fuente, relativa))
+
+
+@pytest.mark.parametrize(
+    ("fuente", "esperado"),
+    [
+        ("from . import publicacion_de_mod", True),
+        ("from . import publicacion_de_mod as pub", True),
+        ("from .publicacion_de_mod import abrir", True),
+        ("from ..tools import publicacion_de_mod", True),
+        ("from ..tools.publicacion_de_mod import recuperar", True),
+        ("import sky_claw.local.tools.publicacion_de_mod as g", True),
+        ("from sky_claw.local.tools import publicacion_de_mod", True),
+        ("from sky_claw.local.tools.publicacion_de_mod import listar", True),
+        ("from . import publicacion_de_mod_otro", False),
+        ("from .. import publicacion_de_mod", False),  # sería ``sky_claw.local.publicacion_de_mod``
+        ("import publicacion_de_mod", False),
+    ],
+)
+def test_el_detector_de_imports_resuelve_todas_las_formas(fuente: str, esperado: bool) -> None:
+    """El detector de las anclas no puede pasar por no ver (review CodeRabbit #1202): relativos y ``import`` directo."""
+    assert _importa(fuente, "sky_claw/local/tools/vecino.py", GENERICO) is esperado
+
+
 def test_los_importadores_del_modulo_generico_estan_congelados() -> None:
-    """Hoy solo la fachada de BodySlide lo usa. Un consumidor nuevo (PR-K) rompe el ancla hasta decidir su receta."""
-    usuarios: set[str] = set()
+    """Hoy solo la fachada de BodySlide lo usa. Un consumidor nuevo (PR-K) rompe el ancla hasta decidir su receta.
+
+    Por ruta relativa al repo, no por nombre de archivo: otro ``bodyslide_publicacion.py`` no se confunde con la fachada.
+    """
+    usuarios = set()
     for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
-        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
-            if isinstance(nodo, ast.ImportFrom) and nodo.module is not None:
-                nombres = {a.name for a in nodo.names}
-                if nodo.module.endswith("publicacion_de_mod") or (
-                    nodo.module.endswith("local.tools") and "publicacion_de_mod" in nombres
-                ):
-                    usuarios.add(ruta.name)
-            elif isinstance(nodo, ast.Import) and any(a.name.endswith("publicacion_de_mod") for a in nodo.names):
-                usuarios.add(ruta.name)
-    assert usuarios == {"bodyslide_publicacion.py"}
+        relativa = ruta.relative_to(RAIZ).as_posix()
+        if relativa != "sky_claw/local/tools/publicacion_de_mod.py" and _importa(
+            ruta.read_text(encoding="utf-8"), relativa, GENERICO
+        ):
+            usuarios.add(relativa)
+    assert usuarios == {"sky_claw/local/tools/bodyslide_publicacion.py"}
 
 
 def test_el_modulo_generico_no_conoce_el_staging_de_bodyslide() -> None:
     """La raíz de backups llega en el perfil: el módulo genérico no importa nada de ``bodyslide_staging``."""
-    arbol = ast.parse((RAIZ / "sky_claw" / "local" / "tools" / "publicacion_de_mod.py").read_text(encoding="utf-8"))
-    modulos = {n.module for n in ast.walk(arbol) if isinstance(n, ast.ImportFrom)}
-    assert not any(m is not None and m.endswith("bodyslide_staging") for m in modulos)
+    relativa = "sky_claw/local/tools/publicacion_de_mod.py"
+    fuente = (RAIZ / relativa).read_text(encoding="utf-8")
+    assert not _importa(fuente, relativa, STAGING)
+    # Las formas que el ancla tiene que ver si aparecieran:
+    for prohibida in (
+        "import sky_claw.local.tools.bodyslide_staging as staging",
+        "from . import bodyslide_staging",
+        "from .bodyslide_staging import raiz_de_staging",
+    ):
+        assert _importa(prohibida, relativa, STAGING), prohibida
+
+
+def _perfil(nombre: str = "Grass Cache Output", raiz: Any = None) -> generico.PerfilDePublicacion:
+    return generico.PerfilDePublicacion(
+        nombre_del_mod=nombre,
+        raiz_de_backups=raiz if raiz is not None else (lambda m: m.parent / ".skyclaw" / "grass" / "backups"),
+        prefijo_de_journal="grass-",
+        etiqueta="Grass",
+        recurso="grass-cache",
+        logger=logging.getLogger("SkyClaw.PruebaDePerfil"),
+    )
+
+
+@pytest.mark.parametrize("nombre", ["", ".", "..", "a/b", "a\\b", "../x", "x/..", "C:", "C:x", "/abs"])
+def test_el_perfil_rechaza_un_nombre_de_mod_que_no_es_un_componente(nombre: str) -> None:
+    """Review CodeRabbit #1202: ``..`` haría del padre de ``mods/`` el «mod de salida»."""
+    with pytest.raises(ValueError, match="nombre de mod inválido"):
+        _perfil(nombre)
+
+
+@pytest.mark.parametrize("nombre", [MOD, "Grass Cache Output", "mod.con.puntos", "...x"])
+def test_el_perfil_acepta_un_nombre_de_mod_valido(nombre: str) -> None:
+    assert _perfil(nombre).nombre_del_mod == nombre
+
+
+@pytest.mark.parametrize(
+    "raiz",
+    [
+        pytest.param(lambda m: m.parent / "state" / ".." / m.name / "backups", id="punto_punto_hacia_mods"),
+        pytest.param(lambda m: m.parent / "state" / ".." / "otra", id="punto_punto_fuera_de_mods"),
+        pytest.param(lambda m: m / "backups", id="dentro_de_mods"),
+        pytest.param(lambda m: m, id="mods_mismo"),
+        pytest.param(lambda m: m.parent, id="el_padre"),
+        pytest.param(lambda m: m.parent.parent / "afuera", id="fuera_del_padre"),
+    ],
+)
+def test_el_perfil_rechaza_una_raiz_de_backups_fuera_de_su_lugar(tmp_path: pathlib.Path, raiz: Any) -> None:
+    """Review CodeRabbit #1202: la raíz de backups queda debajo del padre de ``mods/`` y fuera de ``mods/``, sin ``..``.
+
+    Se rechaza al abrir sin crear nada, y la recuperación de un journal con esa raíz queda en HOLD.
+    """
+    mods = _mods(tmp_path)
+    (tmp_path / "MO2" / "state").mkdir()
+    perfil = _perfil(MOD, raiz)
+    almacen = AlmacenDeJournal(tmp_path / "estado" / "grass_journal", endurecer=lambda _p: None)
+    antes = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+
+    with pytest.raises(pub.PrecondicionDelJournalError):
+        generico._cadena_de_backups(perfil, mods)
+    with pytest.raises(pub.PrecondicionDelJournalError):
+        generico.abrir(perfil, almacen, mods_dir=mods, run_id=RUN_ID, maquina=MAQUINA, endurecer=lambda _p: None)
+
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == antes
+
+
+def test_la_recuperacion_con_una_raiz_de_backups_invalida_queda_en_hold(
+    almacen: AlmacenDeJournal, tmp_path: pathlib.Path
+) -> None:
+    """La misma validación protege la recuperación: un journal escrito con una raíz válida no se recupera con otra."""
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+    _apartar(tx, mods)
+    rara = generico.PerfilDePublicacion(
+        nombre_del_mod=MOD,
+        raiz_de_backups=lambda m: m.parent / "x" / ".." / ".skyclaw" / "bodyslide" / "backups",
+        prefijo_de_journal=pub.PERFIL_BODYSLIDE.prefijo_de_journal,
+        etiqueta="BodySlide",
+        recurso="bodyslide-meshes",
+        logger=pub.logger,
+    )
+
+    informe = generico.recuperar(rara, tx.ruta, almacen=almacen, mods_dir=mods, maquina=MAQUINA, vivacidad=_muerto)
+
+    assert informe.veredicto is Veredicto.HOLD_RUTA_NO_CONFIABLE
+    assert tx.ruta.exists() and tx.backup.is_dir() and not (mods / MOD).exists()
 
 
 @pytest.mark.parametrize(
