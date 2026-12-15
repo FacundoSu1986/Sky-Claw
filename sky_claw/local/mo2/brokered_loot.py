@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import logging
 import os
 import pathlib
@@ -287,11 +288,12 @@ class BrokeredLootRunner:
         al operador, en el mismo orden que ``BrokeredDynDOLODSpawn.preflight_backend``: la instancia en
         cuarentena (estado local, se mira primero y trae el procedimiento para liberarla) y el bridge de
         MO2 sin conectar (espera el plazo corto del broker y reutiliza SU motivo). Sólo lee y espera: no
-        abre sesiones ni remite jobs. Un broker que no expone esos atributos (dobles de test que sólo
-        implementan ``submit``) se trata como «puede servir»: decide ``submit``, como antes.
+        abre sesiones ni remite jobs. Un broker que no expone esos atributos con su forma real (motivo
+        ``str``, espera awaitable) —dobles de test que sólo implementan ``submit``— se trata como «puede
+        servir»: decide ``submit``, que sigue rechazando con el mismo motivo.
         """
         cuarentena = getattr(self._broker, "quarantine_reason", None)
-        if cuarentena is not None:
+        if isinstance(cuarentena, str):
             return (
                 f"la instancia MO2 está en cuarentena por terminalidad indeterminada: {cuarentena}. "
                 f"{como_liberar(self._install_root)}"
@@ -299,7 +301,9 @@ class BrokeredLootRunner:
         esperar = getattr(self._broker, "wait_until_ready", None)
         if callable(esperar):
             try:
-                await esperar()
+                espera = esperar()
+                if inspect.isawaitable(espera):
+                    await espera
             except VfsBrokerError as exc:
                 return str(exc).strip() or "el broker no tiene el bridge de MO2 conectado"
         return None

@@ -1030,8 +1030,11 @@ class LootSortingService:
         except LOOTNotFoundError as exc:
             logger.error("LOOT runner unavailable: %s", exc)
             return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc))
+        # Sólo si la CLASE del runner lo declara (mismo criterio que ``mutation_targets``): un doble
+        # ``MagicMock`` inventa cualquier atributo y su retorno no es awaitable.
+        declarado = getattr(type(runner), "motivo_si_el_backend_no_puede_servir", None)
         consultar = getattr(runner, "motivo_si_el_backend_no_puede_servir", None)
-        if not callable(consultar):
+        if not callable(declarado) or not callable(consultar):
             return None
         motivo = await consultar()
         if motivo is None:
