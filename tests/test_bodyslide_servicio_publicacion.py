@@ -1073,17 +1073,28 @@ def _journal_ilegible_antes_de_escribir(original: Any) -> Any:
 
 
 def _journal_publicado_pero_la_relectura_falla(original: Any) -> Any:
-    from sky_claw.local.tools import bodyslide_publicacion
+    # PR-J: la relectura vive en ``publicacion_de_mod``. Parchear la fachada no tocaría nada y el caso
+    # pasaría en verde sin ejercitar la falla. Las invocaciones quedan a la vista del test, que las
+    # exige: una aserción acá adentro no serviría, porque el servicio se traga el ``AssertionError``
+    # con su ``except Exception`` (medido por mutación).
+    from sky_claw.local.tools import publicacion_de_mod
+
+    relecturas_fallidas: list[object] = []
+
+    def _relectura_fallida(*argumentos: object) -> Any:
+        relecturas_fallidas.append(argumentos)
+        raise OSError("relectura fallida")
 
     def _escribe_y_falla(self: Any) -> None:
         # El reemplazo atómico ya dejó ``PUBLISHED`` en disco; falla la verificación posterior.
-        real = bodyslide_publicacion._leer
+        real = publicacion_de_mod._leer
         try:
-            bodyslide_publicacion._leer = lambda *_a: (_ for _ in ()).throw(OSError("relectura fallida"))
+            publicacion_de_mod._leer = _relectura_fallida
             original(self)
         finally:
-            bodyslide_publicacion._leer = real
+            publicacion_de_mod._leer = real
 
+    _escribe_y_falla.relecturas_fallidas = relecturas_fallidas  # type: ignore[attr-defined]
     return _escribe_y_falla
 
 
@@ -1111,10 +1122,14 @@ async def test_si_marcar_publicada_falla_no_se_restaura_y_el_journal_queda_al_ar
 
     instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
     original = bodyslide_publicacion.PublicacionEnCurso.marcar_publicada
-    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", falla(original))
+    reemplazo = falla(original)
+    monkeypatch.setattr(bodyslide_publicacion.PublicacionEnCurso, "marcar_publicada", reemplazo)
     # Act
     resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     # Assert
+    if falla is _journal_publicado_pero_la_relectura_falla:
+        # PR-J: el parche de la relectura corrió de verdad (si no, el caso es un falso verde).
+        assert reemplazo.relecturas_fallidas, "el parche de ``_leer`` no se ejecutó"
     assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLBACK_PENDING
     assert resultado.success is False
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
@@ -1434,7 +1449,7 @@ async def test_una_cancelacion_despues_de_published_no_restaura_y_deja_el_backup
     # Arrange
     import threading
 
-    from sky_claw.local.tools import bodyslide_publicacion
+    from sky_claw.local.tools import bodyslide_publicacion, publicacion_de_mod
     from sky_claw.local.tools.bodyslide_publicacion import EstadoDePublicacion
 
     instancia.sembrar_grupo("CBBE", {"meshes/cbbe/viejo.nif": b"viejo"})
@@ -1464,7 +1479,10 @@ async def test_una_cancelacion_despues_de_published_no_restaura_y_deja_el_backup
     restaurar.assert_not_called()
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     publicaciones = listar_publicaciones(instancia.almacen)
-    estados = [bodyslide_publicacion._leer(instancia.almacen, ruta).estado for ruta in publicaciones]
+    estados = [
+        publicacion_de_mod._leer(bodyslide_publicacion.PERFIL_BODYSLIDE, instancia.almacen, ruta).estado
+        for ruta in publicaciones
+    ]
     assert estados == [EstadoDePublicacion.PUBLICADA]
     assert len(instancia.backups()) == 1
 
