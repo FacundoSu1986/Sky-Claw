@@ -36,6 +36,7 @@ from sky_claw.local.mo2.vfs_attestation import (
 )
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsJobTimeoutError, job_no_remitido
 from sky_claw.local.mo2.vfs_contracts import JsonValue, VfsJob, VfsJobResult
+from sky_claw.local.mo2.vfs_quarantine import como_liberar
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,30 @@ class BrokeredLootRunner:
     def mutation_targets(self) -> tuple[pathlib.Path, ...]:
         """Devuelve los targets fisicos que el daemon debe snapshotear."""
         return tuple(path.resolve() for path in self._mutation_targets())
+
+    async def motivo_si_el_backend_no_puede_servir(self) -> str | None:
+        """¿Por qué el broker rechazaría esta corrida AHORA? ``None`` si puede servirla (H-6).
+
+        Las dos condiciones que hacen que ``submit`` rechace el job y que se conocen antes de preguntarle
+        al operador, en el mismo orden que ``BrokeredDynDOLODSpawn.preflight_backend``: la instancia en
+        cuarentena (estado local, se mira primero y trae el procedimiento para liberarla) y el bridge de
+        MO2 sin conectar (espera el plazo corto del broker y reutiliza SU motivo). Sólo lee y espera: no
+        abre sesiones ni remite jobs. Un broker que no expone esos atributos (dobles de test que sólo
+        implementan ``submit``) se trata como «puede servir»: decide ``submit``, como antes.
+        """
+        cuarentena = getattr(self._broker, "quarantine_reason", None)
+        if cuarentena is not None:
+            return (
+                f"la instancia MO2 está en cuarentena por terminalidad indeterminada: {cuarentena}. "
+                f"{como_liberar(self._install_root)}"
+            )
+        esperar = getattr(self._broker, "wait_until_ready", None)
+        if callable(esperar):
+            try:
+                await esperar()
+            except VfsBrokerError as exc:
+                return str(exc).strip() or "el broker no tiene el bridge de MO2 conectado"
+        return None
 
     async def prepare_attestation(self) -> VfsAttestationChallenge:
         """Captura el fingerprint pre-HITL sin arrancar ningún worker."""

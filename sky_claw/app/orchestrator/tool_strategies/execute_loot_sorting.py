@@ -55,7 +55,10 @@ class ExecuteLootSortingStrategy:
         return ordenar_loot.texto_de_aprobacion(self._parse_params(payload_dict)).detalle
 
     async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
-        await ordenar_loot.preparar_aprobacion(self.service, self._parse_params(payload_dict))
+        params = self._parse_params(payload_dict)
+        # H-6: si el backend no puede servir la corrida, se corta acá, antes del gate: no se pregunta.
+        await ordenar_loot.exigir_que_pueda_correr(self.service, params)
+        await ordenar_loot.preparar_aprobacion(self.service, params)
 
     def clear_approval_preparation(self, payload_dict: dict[str, Any]) -> None:
         ordenar_loot.limpiar_aprobacion(self.service, self._parse_params(payload_dict))
