@@ -485,6 +485,8 @@ class VfsRequiredLootRunner:
         self._reconstruir = reconstruir
         self._perfil = perfil
         self._runner: BrokeredLootRunner | None = None
+        # Preflights superpuestos (GUI y agente) comparten UN rearmado: el runner atestado es el que ejecuta.
+        self._rearmando = asyncio.Lock()
 
     def rearmable(self, reconstruir: ReconstructorDeLoot, *, perfil: str) -> VfsRequiredLootRunner:
         """Esta misma guardia, pero que intenta rearmarse en cada ``sort`` (ver la clase)."""
@@ -522,28 +524,32 @@ class VfsRequiredLootRunner:
             self._runner.clear_prepared_attestation()
 
     async def _rearmar(self) -> BrokeredLootRunner:
-        if self._reconstruir is None or self._perfil is None:
-            raise LOOTNotFoundError(self._message)
-        # Lee disco (INI de MO2, rutas). Hilo *daemon* con el techo de los detectores, como las lecturas de la instancia
-        # en el arranque: un volumen lento o desconectado no puede colgar el sort ni el cierre (los hilos de
-        # ``asyncio.to_thread`` los joinea ``asyncio.run`` sin timeout). Review Codex #1132.
-        from sky_claw import config
-        from sky_claw.local.auto_detect import run_off_loop
+        async with self._rearmando:
+            # Re-chequeo bajo el lock: otro preflight pudo terminar de rearmar mientras se esperaba.
+            if self._runner is not None:
+                return self._runner
+            if self._reconstruir is None or self._perfil is None:
+                raise LOOTNotFoundError(self._message)
+            # Lee disco (INI de MO2, rutas). Hilo *daemon* con el techo de los detectores, como las lecturas de la instancia
+            # en el arranque: un volumen lento o desconectado no puede colgar el sort ni el cierre (los hilos de
+            # ``asyncio.to_thread`` los joinea ``asyncio.run`` sin timeout). Review Codex #1132.
+            from sky_claw import config
+            from sky_claw.local.auto_detect import run_off_loop
 
-        reconstruir, perfil, techo = self._reconstruir, self._perfil, config.SEARCH_TIMEOUT_SECONDS
-        try:
-            runner = await asyncio.wait_for(run_off_loop(lambda: reconstruir(perfil)), timeout=techo)
-        except TimeoutError as exc:
-            raise LOOTNotFoundError(
-                f"{self._message} Rearmar el runner de LOOT superó {techo}s (¿disco lento o desconectado?)."
-            ) from exc
-        except Exception as exc:
-            raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
-        if isinstance(runner, VfsRequiredLootRunner):
-            raise LOOTNotFoundError(runner._message)
-        self._runner = runner
-        logger.info("LOOT: runner productivo rearmado para el perfil %s tras el arranque.", self._perfil)
-        return runner
+            reconstruir, perfil, techo = self._reconstruir, self._perfil, config.SEARCH_TIMEOUT_SECONDS
+            try:
+                runner = await asyncio.wait_for(run_off_loop(lambda: reconstruir(perfil)), timeout=techo)
+            except TimeoutError as exc:
+                raise LOOTNotFoundError(
+                    f"{self._message} Rearmar el runner de LOOT superó {techo}s (¿disco lento o desconectado?)."
+                ) from exc
+            except Exception as exc:
+                raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
+            if isinstance(runner, VfsRequiredLootRunner):
+                raise LOOTNotFoundError(runner._message)
+            self._runner = runner
+            logger.info("LOOT: runner productivo rearmado para el perfil %s tras el arranque.", self._perfil)
+            return runner
 
     async def loot_exe_efectivo(self) -> pathlib.Path | None:
         """El ``LOOT.exe`` que va a lanzar ``sort``, o ``None`` si todavía no hay LOOT que lanzar.

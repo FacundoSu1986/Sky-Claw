@@ -11,6 +11,7 @@ nueva sin receta rompe el ancla.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import pathlib
 from collections.abc import Awaitable, Callable
@@ -481,13 +482,48 @@ async def test_si_el_backend_no_puede_servir_no_se_pregunta_y_el_fallo_llega_tip
     assert esperado in str(resultado.get("message")), "el operador tiene que leer por qué no corre"
 
 
-async def test_la_cuarentena_se_mira_antes_que_el_bridge(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("superficie", sorted(SUPERFICIES))
+async def test_la_cuarentena_se_mira_antes_que_el_bridge(tmp_path: pathlib.Path, superficie: str) -> None:
     broker = _Broker(cuarentena="lock huérfano", bridge_conectado=False)
     servicio = await _servicio(tmp_path, _runner_con_broker(tmp_path, broker))
 
-    await BACKEND["agente"](servicio, _Guard([], Decision.APPROVED))
+    await BACKEND[superficie](servicio, _Guard([], Decision.APPROVED))
 
     assert broker.esperas == 0, "se gastó el plazo del bridge para enterarse de una cuarentena ya conocida"
+
+
+async def test_preflights_superpuestos_de_la_guardia_rearmable_comparten_un_solo_runner(
+    tmp_path: pathlib.Path,
+) -> None:
+    """La GUI y el agente preguntan a la vez: un solo rearmado, y el runner atestado es el que ejecuta.
+
+    Sin serializar, el segundo rearmado pisa ``_runner`` mientras la aprobación del primero está pendiente:
+    el sort aprobado correría sobre un runner cuya atestación nadie aprobó (review CodeRabbit #1204).
+    """
+    import threading
+    import time
+
+    from sky_claw.local.mo2.brokered_loot import VfsRequiredLootRunner
+
+    reconstrucciones: list[Any] = []
+    candado = threading.Lock()
+
+    def reconstruir(perfil: str) -> Any:
+        time.sleep(0.05)  # el disco tarda: los dos preflights quedan superpuestos
+        runner = _runner_con_broker(tmp_path, _Broker())
+        with candado:
+            reconstrucciones.append(runner)
+        return runner
+
+    guardia = VfsRequiredLootRunner("F8 guard: faltaban rutas al arrancar.").rearmable(reconstruir, perfil=PERFIL)
+
+    motivos = await asyncio.gather(
+        guardia.motivo_si_el_backend_no_puede_servir(), guardia.motivo_si_el_backend_no_puede_servir()
+    )
+
+    assert motivos == [None, None]
+    assert len(reconstrucciones) == 1, "dos preflights superpuestos rearmaron dos runners distintos"
+    assert guardia._runner is reconstrucciones[0]
 
 
 #: Runners productivos sobre un backend sano: el operador SÍ tiene que ser preguntado.
