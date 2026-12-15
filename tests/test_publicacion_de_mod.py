@@ -421,6 +421,11 @@ def test_golden_logger_y_mensajes(
     _recuperar(almacen, mods)
 
     propios = [(r.name, r.levelno, r.getMessage()) for r in caplog.records if r.name == LOGGER]
+    # La recuperación deriva el backup de la ruta CANÓNICA de mods_dir (``normcase``, como el journal), no de
+    # la grafía con que se abrió: en Windows sale en minúsculas (CI de #1202, Shard 3/6). Así era en ``e0ce665``.
+    backup_canonico = pathlib.Path(os.path.normcase(os.path.abspath(mods))).parent.joinpath(
+        ".skyclaw", "bodyslide", "backups", RUN_ID, MOD
+    )
     assert propios == [
         (
             LOGGER,
@@ -428,7 +433,7 @@ def test_golden_logger_y_mensajes(
             f"BodySlide: publicación '{tx.ruta.name}' en {Veredicto.HOLD_IDENTIDAD.value}: "
             "máquina distinta o desconocida",
         ),
-        (LOGGER, logging.INFO, f"BodySlide: mod de salida restaurado desde '{tx.backup}'."),
+        (LOGGER, logging.INFO, f"BodySlide: mod de salida restaurado desde '{backup_canonico}'."),
         (LOGGER, logging.INFO, f"BodySlide: publicación '{tx2.ruta.name}' confirmada; backup redundante descartado."),
     ]
     assert all(re.fullmatch(r"publicacion-[0-9a-f]{32}\.json", t.ruta.name) for t in (tx, tx2))
