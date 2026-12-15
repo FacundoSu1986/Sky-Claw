@@ -75,6 +75,20 @@ def limpiar_aprobacion(servicio: Any, params: LootExecutionParams) -> None:
     servicio.clear_vfs_attestation(params)
 
 
+def respuesta_si_no_puede_correr(servicio: Any, params: LootExecutionParams) -> dict[str, Any] | None:
+    """H-6: la respuesta FAIL del servicio si LOOT no puede correr, ANTES de preguntarle al operador.
+
+    La GUI ya no pregunta en ese caso (``prepare_for_approval`` lanza y el wrapping del dispatcher
+    devuelve el motivo); el agente usa esta respuesta para no pedir una aprobación inútil. Un servicio
+    que no la ofrece (dobles de test) se trata como «puede correr»: decide el sort, como antes.
+    """
+    consultar = getattr(servicio, "respuesta_si_no_puede_correr", None)
+    if not callable(consultar):
+        return None
+    respuesta = consultar(params)
+    return respuesta if isinstance(respuesta, dict) else None
+
+
 @asynccontextmanager
 async def ventana_de_aprobacion_del_agente(servicio: Any, params: LootExecutionParams) -> AsyncIterator[None]:
     """Prepara la atestación antes de preguntar y la limpia siempre (mismo orden que el gate de la GUI).

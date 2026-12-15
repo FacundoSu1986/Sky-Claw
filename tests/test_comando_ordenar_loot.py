@@ -165,3 +165,80 @@ async def test_si_la_preparacion_falla_el_agente_sigue_como_antes_y_limpia(tmp_p
     await _receta_agente(tmp_path, _ServicioQueNoPrepara(diario), _Guard(diario, Decision.APPROVED))
 
     assert diario == ["preparar", "aprobar", "ordenar", "limpiar"]
+
+
+# --- H-6: al operador no se le pregunta por una corrida que el backend no puede servir ---------------
+
+
+async def _servicio_sin_backend(tmp_path: pathlib.Path) -> Any:
+    """Servicio real que exige VFS sin broker: la guardia F8 rechaza el runner, LOOT no puede correr."""
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.tools.loot_service import LootSortingService
+
+    snapshots = FileSnapshotManager(snapshot_dir=tmp_path / "snapshots")
+    await snapshots.initialize()
+    return LootSortingService(snapshot_manager=snapshots, require_vfs=True)
+
+
+async def _sin_backend_gui(tmp_path: pathlib.Path, guard: _Guard) -> dict[str, Any]:
+    from sky_claw.app.orchestrator.orchestration_composition import build_orchestration_composition
+
+    composicion = build_orchestration_composition(
+        scraper=MagicMock(),
+        lock_manager=MagicMock(),
+        snapshot_manager=MagicMock(),
+        journal=MagicMock(),
+        path_resolver=MagicMock(),
+        path_validator=MagicMock(),
+        event_bus=MagicMock(),
+        profile_name=PERFIL,
+        hitl_guard=guard,
+        loot_runner=None,
+        require_vfs=False,
+        patch_advisor_llm=None,
+        grass_runtime_deps_provider=MagicMock(),
+        plugin_limit_guard=MagicMock(),
+        scan_asset_conflicts=MagicMock(),
+        scan_asset_conflicts_json=MagicMock(),
+        loot_service=await _servicio_sin_backend(tmp_path),
+    )
+    return await composicion.tool_dispatcher.dispatch(ordenar_loot.NOMBRE_GUI, {})
+
+
+async def _sin_backend_agente(tmp_path: pathlib.Path, guard: _Guard) -> dict[str, Any]:
+    mo2 = MagicMock()
+    mo2.root = tmp_path
+    mo2.data_root = tmp_path
+    reg = AsyncToolRegistry(
+        registry=MagicMock(),
+        mo2=mo2,
+        sync_engine=MagicMock(),
+        hitl=guard,
+        lock_manager=MagicMock(),
+        loot_service=await _servicio_sin_backend(tmp_path),
+        mo2_profile=PERFIL,
+    )
+    resultado: dict[str, Any] = json.loads(await reg.execute(ordenar_loot.NOMBRE_AGENTE, {}))
+    return resultado
+
+
+SIN_BACKEND: dict[str, Callable[[pathlib.Path, _Guard], Awaitable[dict[str, Any]]]] = {
+    "gui": _sin_backend_gui,
+    "agente": _sin_backend_agente,
+}
+
+
+def test_las_recetas_sin_backend_cubren_las_mismas_superficies() -> None:
+    assert set(SIN_BACKEND) == SUPERFICIES
+
+
+@pytest.mark.parametrize("superficie", sorted(SUPERFICIES))
+async def test_sin_backend_no_se_le_pregunta_al_operador(tmp_path: pathlib.Path, superficie: str) -> None:
+    diario: list[str] = []
+    guard = _Guard(diario, Decision.APPROVED)
+
+    resultado = await SIN_BACKEND[superficie](tmp_path, guard)
+
+    assert diario == [], "se le preguntó al operador por una corrida que el backend no puede servir"
+    texto = json.dumps(resultado, ensure_ascii=False)
+    assert "F8 guard" in texto, "el operador tiene que leer por qué no corre"

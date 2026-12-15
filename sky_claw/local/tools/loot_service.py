@@ -1014,6 +1014,22 @@ class LootSortingService:
         )
         return self._loot_runner
 
+    def respuesta_si_no_puede_correr(self, params: LootExecutionParams | None = None) -> dict[str, Any] | None:
+        """H-6: la respuesta FAIL si el runner de esta corrida no se puede construir; ``None`` si puede.
+
+        Es la misma pregunta que ``sort_load_order`` se hace al empezar (``_ensure_loot_runner``: LOOT sin
+        configurar, Skyrim sin ruta, guardia F8 sin broker) y la misma respuesta, así que preguntar antes
+        no cambia el desenlace: sólo evita pedirle al operador que apruebe una corrida que va a fallar.
+        No mira el disco ni el VFS: eso sigue siendo del preflight y de la atestación.
+        """
+        profile = str(getattr(params, "profile_name", "Default"))
+        try:
+            self._ensure_loot_runner(profile)
+        except LOOTNotFoundError as exc:
+            logger.error("LOOT runner unavailable: %s", exc)
+            return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc))
+        return None
+
     async def prepare_vfs_attestation(
         self,
         params: LootExecutionParams | None = None,
