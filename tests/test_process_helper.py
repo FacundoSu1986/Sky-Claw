@@ -277,15 +277,18 @@ async def test_run_capture_asigna_job_object_y_lo_cierra_en_exito():
     proc.pid = 4242
     assign_spy = MagicMock(return_value=99)
     close_spy = MagicMock()
+    kill_tree_spy = MagicMock()  # taskkill /T sobre el PID falso: nunca el real
     with (
         patch("asyncio.create_subprocess_exec", return_value=proc),
         patch.object(_process, "assign_kill_on_close_job", assign_spy),
         patch.object(_process, "close_job", close_spy),
+        patch.object(_process, "_kill_tree_windows", kill_tree_spy),
     ):
         await run_capture(["tool.exe"], timeout=5.0)
 
     assign_spy.assert_called_once_with(4242)
     close_spy.assert_called_once_with(99)
+    kill_tree_spy.assert_not_called()
 
 
 async def test_run_capture_cierra_el_job_en_timeout():
@@ -300,10 +303,12 @@ async def test_run_capture_cierra_el_job_en_timeout():
     proc = _proc(communicate=AsyncMock(side_effect=_hang))
     proc.pid = 4242
     close_spy = MagicMock()
+    kill_tree_spy = MagicMock()  # taskkill /T sobre el PID falso: nunca el real
     with (
         patch("asyncio.create_subprocess_exec", return_value=proc),
         patch.object(_process, "assign_kill_on_close_job", MagicMock(return_value=99)),
         patch.object(_process, "close_job", close_spy),
+        patch.object(_process, "_kill_tree_windows", kill_tree_spy),
         pytest.raises(TimeoutError),
     ):
         await asyncio.wait_for(run_capture(["tool.exe"], timeout=0.05), timeout=2.0)
@@ -324,10 +329,12 @@ async def test_run_capture_cierra_el_job_aunque_kill_and_reap_falle():
     proc = _proc(communicate=AsyncMock(side_effect=_hang))
     proc.pid = 4242
     close_spy = MagicMock()
+    kill_tree_spy = MagicMock()  # taskkill /T sobre el PID falso: nunca el real
     with (
         patch("asyncio.create_subprocess_exec", return_value=proc),
         patch.object(_process, "assign_kill_on_close_job", MagicMock(return_value=99)),
         patch.object(_process, "close_job", close_spy),
+        patch.object(_process, "_kill_tree_windows", kill_tree_spy),
         patch.object(_process, "kill_and_reap", AsyncMock(side_effect=OSError("reap boom"))),
         pytest.raises(OSError, match="reap boom"),
     ):
@@ -502,10 +509,12 @@ async def test_run_capture_require_job_true_mata_y_falla_cerrado_si_job_es_none(
     proc = _proc(communicate=AsyncMock(return_value=(b"ok", b"")), returncode=0)
     proc.pid = 4242
     close_spy = MagicMock()
+    kill_tree_spy = MagicMock()  # taskkill /T sobre el PID falso: nunca el real
     with (
         patch("asyncio.create_subprocess_exec", return_value=proc),
         patch.object(_process, "assign_kill_on_close_job", MagicMock(return_value=None)),
         patch.object(_process, "close_job", close_spy),
+        patch.object(_process, "_kill_tree_windows", kill_tree_spy),
         pytest.raises(OSError, match="Job Object"),
     ):
         await run_capture(["tool.exe"], timeout=5.0, require_job=True)
@@ -513,6 +522,7 @@ async def test_run_capture_require_job_true_mata_y_falla_cerrado_si_job_es_none(
     proc.kill.assert_called_once()
     proc.wait.assert_awaited()
     close_spy.assert_called_once_with(None)
+    kill_tree_spy.assert_called_once_with(4242)
 
 
 async def test_run_capture_require_job_true_no_falla_fuera_de_windows(monkeypatch):
@@ -718,11 +728,20 @@ async def test_run_capture_on_process_started_recibe_el_pid_antes_de_esperar():
     proc = _proc(communicate=AsyncMock(side_effect=_communicate), returncode=0)
     proc.pid = 4242
     close_spy = MagicMock()
+    kill_tree_spy = MagicMock()  # taskkill /T sobre el PID falso: nunca el real
     # PID entero falso: los helpers REALES del Job tomarían (y matarían) el proceso real con ese PID.
+    # Centinelas de la API real: si algún camino escapara a los parches, kernel32 (CreateJobObjectW,
+    # OpenProcess, AssignProcessToJobObject, CloseHandle) se carga con ``ctypes.WinDLL`` y el
+    # tree-kill corre ``subprocess.run(["taskkill", ...])``. Ninguno puede llamarse.
+    winapi_real = MagicMock(side_effect=AssertionError("se llamó a ctypes.WinDLL real con un PID falso"))
+    subproceso_real = MagicMock(side_effect=AssertionError("se llamó a taskkill real con un PID falso"))
     with (
+        patch("ctypes.WinDLL", winapi_real, create=True),
+        patch.object(_process.subprocess, "run", subproceso_real),
         patch("asyncio.create_subprocess_exec", return_value=proc),
         patch.object(_process, "assign_kill_on_close_job", side_effect=_asignar_job),
         patch.object(_process, "close_job", close_spy),
+        patch.object(_process, "_kill_tree_windows", kill_tree_spy),
     ):
         resultado = await run_capture(
             ["tool.exe"], timeout=5.0, on_process_started=lambda pid: eventos.append(("hook", pid))
@@ -731,6 +750,9 @@ async def test_run_capture_on_process_started_recibe_el_pid_antes_de_esperar():
     assert resultado == (b"out", b"", 0)
     assert eventos == [("job", 4242), ("hook", 4242)]
     close_spy.assert_called_once_with(99)
+    kill_tree_spy.assert_not_called()
+    winapi_real.assert_not_called()
+    subproceso_real.assert_not_called()
 
 
 async def test_run_capture_on_process_started_con_un_proceso_real():
@@ -775,9 +797,12 @@ async def test_run_capture_on_process_started_no_corre_si_el_spawn_falla():
 # ``close_job`` lo mata. Un PID no entero (el ``AsyncMock`` por defecto de ``_proc``) es inocuo:
 # ``assign_kill_on_close_job`` lo rechaza antes de tocar Win32. Se enumera por AST todo test de
 # este módulo que asigne un ``int`` literal a ``<x>.pid`` y llame a ``run_capture``: los dos
-# helpers del Job tienen que estar parcheados en su cuerpo.
+# helpers del Job tienen que estar parcheados en su cuerpo, y también ``_kill_tree_windows``: toda
+# salida no normal (timeout, fallo de una aserción dentro del ``communicate`` falso, ``require_job``)
+# pasa por ``kill_and_reap``, que en Windows corre ``taskkill /F /T /PID <pid>`` sobre ese mismo
+# PID entero y mataría el árbol del proceso ajeno aunque el Job esté parcheado.
 
-_HELPERS_DEL_JOB = frozenset({"assign_kill_on_close_job", "close_job"})
+_HELPERS_DEL_JOB = frozenset({"assign_kill_on_close_job", "close_job", "_kill_tree_windows"})
 
 
 def _tests_con_pid_entero_que_llaman_a_run_capture() -> dict[str, frozenset[str]]:
