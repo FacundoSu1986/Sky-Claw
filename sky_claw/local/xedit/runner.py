@@ -22,15 +22,16 @@ import re
 import tempfile
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sky_claw.local.tools._process import run_capture, spawn_detached
+from sky_claw.local.xedit import _script_lifecycle
 from sky_claw.local.xedit.output_parser import XEditOutputParser, XEditResult
 from sky_claw.local.xedit.script_staging import StagedScript, stage_scripts
 from sky_claw.logging_config import subprocess_error_extra
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from sky_claw.app.security.path_validator import PathValidator
     from sky_claw.local.xedit.patch_orchestrator import PatchPlan
@@ -844,7 +845,17 @@ class XEditRunner:
 
         logger.info("Running xEdit (read-only): %s", " ".join(args))
 
-        stdout_text, stderr_text, return_code = await self._execute_headless(args, timeout=timeout)
+        # SSEEdit 4.1.5f en modo -script: abre el modal TfrmModuleSelect y -autoexit no cierra
+        # el modo SSEScript al terminar (evidencia del rig, PR-I): sin el monitor la corrida
+        # cuelga hasta el timeout. Solo LECTURA: execute_patch (escritura) queda fuera a propósito.
+        async with _script_lifecycle.MonitorDeScriptXEdit() as monitor:
+            try:
+                stdout_text, stderr_text, return_code = await self._execute_headless(
+                    args, timeout=timeout, al_iniciar_proceso=monitor.iniciar
+                )
+            except XEditTimeoutError as exc:
+                # Tras el kill no hay -R: (A3 descartado): lo único que queda es lo que vio el monitor.
+                raise XEditTimeoutError(f"{exc}; {monitor.last_snapshot_summary()}") from exc
 
         if return_code != 0:
             logger.error(
@@ -1391,16 +1402,18 @@ class XEditRunner:
         args: list[str],
         *,
         timeout: int | None = None,
+        al_iniciar_proceso: Callable[[int], None] | None = None,
     ) -> tuple[str, str, int]:
         """Ejecuta xEdit con ``-R:<log>`` propio y devuelve el protocolo leído del log.
 
         El log vive en ``output_dir`` con nombre único por corrida y se borra
         tras leerlo (mismo criterio que el ``.pas`` temporal, U-12).
+        ``al_iniciar_proceso`` recibe el PID de xEdit (ver ``_execute_process``).
         """
         log_path = self._output_dir / f"xedit_run_{uuid.uuid4().hex}.log"
         try:
             stdout_text, stderr_text, return_code = await self._execute_process(
-                [*args, f"-R:{log_path}"], timeout=timeout
+                [*args, f"-R:{log_path}"], timeout=timeout, al_iniciar_proceso=al_iniciar_proceso
             )
             log_text = await asyncio.to_thread(self._read_log, log_path)
         finally:
@@ -1448,6 +1461,7 @@ class XEditRunner:
         args: list[str],
         *,
         timeout: int | None = None,
+        al_iniciar_proceso: Callable[[int], None] | None = None,
     ) -> tuple[str, str, int]:
         """Ejecuta un proceso xEdit y captura su salida.
 
@@ -1455,6 +1469,10 @@ class XEditRunner:
             args: Argumentos del comando a ejecutar.
             timeout: Timeout por llamada en segundos; ``None`` usa el del
                 constructor.
+            al_iniciar_proceso: Hook ``on_process_started`` de ``run_capture``
+                (PID del hijo ya contenido). Solo se pasa cuando no es ``None``:
+                los lanzamientos que no lo usan (escritura, QuickAutoClean)
+                llaman a ``run_capture`` exactamente igual que antes.
 
         Returns:
             Tupla con (stdout, stderr, return_code).
@@ -1464,8 +1482,11 @@ class XEditRunner:
             XEditTimeoutError: Si excede el timeout.
         """
         effective_timeout = timeout if timeout is not None else self._timeout
+        opcionales: dict[str, Any] = {}
+        if al_iniciar_proceso is not None:
+            opcionales["on_process_started"] = al_iniciar_proceso
         try:
-            stdout, stderr, returncode = await run_capture(args, timeout=effective_timeout)
+            stdout, stderr, returncode = await run_capture(args, timeout=effective_timeout, **opcionales)
         except FileNotFoundError:
             raise XEditNotFoundError(f"xEdit executable not found at {self._xedit_path}") from None
         except TimeoutError:

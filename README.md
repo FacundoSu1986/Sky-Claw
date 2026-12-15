@@ -38,7 +38,7 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Allowlist de red (`NetworkGateway`) | ✅ CI | [`test_network_gateway.py`](tests/test_network_gateway.py) |
 | GUI, CLI y Telegram | ✅ CI | [`test_cli_modes.py`](tests/test_cli_modes.py), [`test_telegram.py`](tests/test_telegram.py), `tests/test_gui_*.py` |
 | Proveedores LLM (Anthropic, OpenAI, DeepSeek, Ollama) | ✅ CI, sin APIs reales | [`test_providers.py`](tests/test_providers.py), [`test_router.py`](tests/test_router.py) |
-| Ejecutable `.exe` | 🟡 | Último publicado: [`v0.2.4`](https://github.com/FacundoSu1986/Sky-Claw/releases/tag/v0.2.4) (2026-06-24), **anterior** a buena parte de `main`. Firma, cold boot y smokes reales no verificados para esa versión |
+| Ejecutable `.exe` | 🟡 | Último publicado: [`v0.2.4`](https://github.com/FacundoSu1986/Sky-Claw/releases/tag/v0.2.4) (2026-06-24), **anterior** a buena parte de `main`. La `v0.3.0` está cortada en el [CHANGELOG](CHANGELOG.md) y se publica al empujar el tag `v0.3.0`; hasta entonces el `.exe` disponible sigue siendo el de `v0.2.4`. Firma, cold boot y smokes reales no verificados para esas versiones |
 
 **Leyenda:** ✅ CI = cubierto por tests automáticos · 🟡 = probado en parte o con
 limitaciones documentadas.

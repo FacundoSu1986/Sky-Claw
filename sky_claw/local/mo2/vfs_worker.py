@@ -1538,6 +1538,7 @@ def _detectar_errores_log_xedit(log_text: str) -> list[str]:
 
 async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     """Ejecuta xEdit Fase A (solo lectura) sobre el perfil clonado dentro de USVFS (PR-I)."""
+    from sky_claw.local.xedit import _script_lifecycle
     from sky_claw.local.xedit.output_parser import XEditOutputParser
     from sky_claw.local.xedit.runner import XEditRunner
     from sky_claw.local.xedit.script_staging import BUNDLED_SCRIPTS_DIR
@@ -1644,24 +1645,32 @@ async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             f"-R:{log_path}",
             *plugins,
         ]
-        try:
-            stdout_b, stderr_b, return_code = await run_capture(
-                args,
-                timeout=timeout_s,
-                cwd=str(xedit_exe.parent),
-            )
-        except TimeoutError:
-            return _xedit_grass_failure_execution(
-                kind="timeout",
-                message=f"xEdit Fase A excedió el timeout de {timeout_s}s bajo USVFS",
-                profile=manifest.job.profile,
-            )
-        except OSError as exc:
-            return _xedit_grass_failure_execution(
-                kind="execution_error",
-                message=f"Error lanzando xEdit Fase A bajo USVFS: {exc}",
-                profile=manifest.job.profile,
-            )
+        # SSEEdit 4.1.5f en modo -script: abre el modal TfrmModuleSelect y -autoexit no cierra
+        # el modo SSEScript al terminar (evidencia del rig, PR-I): sin el monitor la Fase A
+        # cuelga hasta el timeout. Hermano de XEditRunner.run_script (mismo monitor).
+        async with _script_lifecycle.MonitorDeScriptXEdit() as monitor:
+            try:
+                stdout_b, stderr_b, return_code = await run_capture(
+                    args,
+                    timeout=timeout_s,
+                    cwd=str(xedit_exe.parent),
+                    on_process_started=monitor.iniciar,
+                )
+            except TimeoutError:
+                # Tras el kill no hay -R: (A3 descartado): lo único que queda es lo que vio el monitor.
+                return _xedit_grass_failure_execution(
+                    kind="timeout",
+                    message=(
+                        f"xEdit Fase A excedió el timeout de {timeout_s}s bajo USVFS; {monitor.last_snapshot_summary()}"
+                    ),
+                    profile=manifest.job.profile,
+                )
+            except OSError as exc:
+                return _xedit_grass_failure_execution(
+                    kind="execution_error",
+                    message=f"Error lanzando xEdit Fase A bajo USVFS: {exc}",
+                    profile=manifest.job.profile,
+                )
 
         stdout_text = stdout_b.decode("utf-8", errors="replace")
         stderr_text = stderr_b.decode("utf-8", errors="replace")
