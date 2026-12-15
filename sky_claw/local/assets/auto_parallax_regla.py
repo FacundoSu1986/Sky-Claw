@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Atribución: transcripción de src/XSEPlugin.cpp de doodlum/skyrim-auto-parallax (https://github.com/doodlum/skyrim-auto-parallax).
+# Atribución: transcripción de src/XSEPlugin.cpp de doodlum/skyrim-auto-parallax (https://github.com/doodlum/skyrim-auto-parallax),
+# commit 5422f9ec04994c7646c1ac264d700e1a4003aa25:
+# https://github.com/doodlum/skyrim-auto-parallax/blob/5422f9ec04994c7646c1ac264d700e1a4003aa25/src/XSEPlugin.cpp
 """La regla con la que el plugin de relieve automático (Auto Parallax) decide sobre cada forma de una malla (NP-A0j).
 
 Transcripción de ``src/XSEPlugin.cpp`` del plugin público ``doodlum/skyrim-auto-parallax`` (rama ``main`` descargada el 2026-10-27,
-SHA-256 ``c70f6e21e2cc2c5241b711db358963bda5ee3bb297a9f05fbd52cab2a4a188a3``). **Lo que NO está verificado:** que la versión instalada
+SHA-256 ``c70f6e21e2cc2c5241b711db358963bda5ee3bb297a9f05fbd52cab2a4a188a3`` sobre los bytes crudos del archivo). Esos bytes son los
+del commit ``5422f9ec04994c7646c1ac264d700e1a4003aa25`` (2026-08-22), el último que tocó el archivo antes de la descarga:
+https://github.com/doodlum/skyrim-auto-parallax/blob/5422f9ec04994c7646c1ac264d700e1a4003aa25/src/XSEPlugin.cpp
+**Lo que NO está verificado:** que la versión instalada
 en un rig (v1-0-6-0 en el del operador) se comporte como esa rama; el log del plugin en el juego lo confirma o lo desmiente.
 
 Lo que dice el código, para cada forma cuyo shader es un ``BSLightingShaderProperty``:

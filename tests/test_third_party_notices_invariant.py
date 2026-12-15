@@ -1289,3 +1289,31 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
     assert "`RELEASE_PUBLICATION_HOLD` remains **ACTIVE**" not in notices_txt
     assert "`RELEASE_PUBLICATION_HOLD` is **CLOSED**" in notices_txt
     assert "PR-LIC-07" in notices_txt
+
+
+_REGLA_AUTO_PARALLAX = REPO_ROOT / "sky_claw" / "local" / "assets" / "auto_parallax_regla.py"
+_ENLACE_AL_COMMIT_DE_AUTO_PARALLAX = re.compile(
+    r"https://github\.com/doodlum/skyrim-auto-parallax/blob/(?P<commit>[0-9a-f]{40})/src/XSEPlugin\.cpp"
+)
+
+
+def test_auto_parallax_regla_fija_el_commit_del_original_sin_cambiar_licencia_ni_sumar_copyright() -> None:
+    """La transcripción GPL-3.0-only apunta al commit exacto del que sale, no a una rama que se mueve.
+
+    El SHA-256 del docstring se verificó contra los bytes crudos de ``src/XSEPlugin.cpp`` en ese commit; el
+    enlace tiene que llevar los 40 caracteres del hash. El original no trae copyright, así que la atribución
+    tampoco lo agrega.
+    """
+    # Arrange
+    texto = _REGLA_AUTO_PARALLAX.read_text(encoding="utf-8")
+    lineas = texto.splitlines()
+    cabecera = texto.split('"""', 2)[:2]  # comentarios iniciales + docstring del módulo
+
+    # Act
+    enlaces = _ENLACE_AL_COMMIT_DE_AUTO_PARALLAX.findall("".join(cabecera))
+
+    # Assert
+    assert lineas[0] == "# SPDX-License-Identifier: GPL-3.0-only"
+    assert enlaces, "la atribución debe enlazar src/XSEPlugin.cpp en un commit de 40 caracteres hex"
+    assert len(set(enlaces)) == 1, f"la atribución nombra commits distintos: {sorted(set(enlaces))}"
+    assert "copyright" not in "".join(cabecera).lower()
