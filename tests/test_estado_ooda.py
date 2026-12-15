@@ -9,7 +9,17 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
+
 from tests.test_borrado_recursivo import MECANISMO_DE_BORRADO, MECANISMO_DE_MEDICION
+from tests.test_excepcion_sca_orjson import (
+    FECHA_VENCIMIENTO,
+    ID_EXCLUIDO_A_PROPOSITO,
+    IDS_EXCEPTUADOS,
+    VAR_FECHA,
+    VAR_IDS,
+)
+from tests.test_excepcion_sca_orjson import _workflow as _workflow_de_ci
 from tests.test_rollback_reconciler import (
     PRODUCTORES_DEL_NOMBRE,
     RECONCILIADORES_DE_ARRANQUE,
@@ -168,6 +178,12 @@ _ITEMS = frozenset(
         "Grass Cache: Manifiesto v1 cerrado y cobertura W (PR-H grass cache)",
         # PR-I del plan de Grass Cache: Fase A xEdit bajo VFS Broker sobre el clon autorizado (rig real pendiente).
         "Grass Cache: Fase A bajo VFS Broker sobre el clon (PR-I grass cache)",
+        # P1-B: el ciclo de frescura del DAG (#1169, #1170, #1177, #1183, #1188, #1194) no tenía fila. Parcial
+        # por la limitación D4 y por la validación pendiente en Windows + MO2 real.
+        "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)",
+        # P1-B: la excepción SCA de orjson (#1191) es deuda con vencimiento; su cierre es el lote P1-D. La fila
+        # se cruza por igualdad con `test_excepcion_sca_orjson.py` y con el env del job `security` de CI.
+        "Excepción SCA temporal de `orjson` (P1-A)",
     }
 )
 
@@ -858,3 +874,138 @@ def test_fila_golden_master_refleja_gates_reales_y_cierres() -> None:
     assert "AMBIGUOUS" in fila["Qué falta"]
     assert "P7_A5_REAL_MO2_GO" in fila["Cerrado en"]
     assert "test_telegram_golden_master_hitl.py" in fila["Verificado por"]
+
+
+# ---------------------------------------------------------------------------
+# P1-B: frescura del DAG y excepción SCA de orjson
+# ---------------------------------------------------------------------------
+
+_FILA_DEL_DAG = "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)"
+_PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194")
+_FILA_DE_ORJSON = "Excepción SCA temporal de `orjson` (P1-A)"
+_ID_PYSEC = re.compile(r"PYSEC-\d{4}-\d+")
+
+
+def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
+    """La fila del DAG nombra cada PR del ciclo y las tres cosas que impiden darlo por cerrado.
+
+    Se enumeran los seis PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
+    código, que es exactamente el estado que P1-B corrige (ninguno de los seis figuraba).
+    """
+    fila = _tabla()[_FILA_DEL_DAG]
+
+    assert fila["Estado"] == "Parcial"
+    faltantes = [pr for pr in _PRS_DEL_CICLO_DEL_DAG if pr not in fila["Cerrado en"]]
+    assert not faltantes, f"la fila del DAG no registra: {faltantes}"
+
+    que_falta = fila["Qué falta"]
+    # D4: la etapa 6 conserva su propia lectura del perfil.
+    assert "D4" in que_falta and "evaluar_etapa6" in que_falta
+    # El cambio visible: sin la ruta del juego, la etapa 6 deja de pasar en silencio.
+    assert "SKYRIM_PATH" in que_falta and "STALE" in que_falta
+    # La validación que ningún test reemplaza.
+    assert "Windows" in que_falta and "MO2" in que_falta
+
+    for test in ("test_stage9_motivos_estructurados.py", "test_stage9_readiness_tipado.py"):
+        assert test in fila["Verificado por"]
+
+
+def _violaciones_de_la_fila_de_orjson(fila: dict[str, str], ignorados: set[str], fecha: str) -> list[str]:
+    """Contrasta la fila de orjson con una fuente de verdad (vacía = conforme).
+
+    La celda «Cerrado en» declara tres tramos en orden fijo —``Ignorados:``, ``Excluido a propósito:`` y
+    ``Vence:``— para que cada ID se lea del tramo que le corresponde y no de cualquier lugar de la fila.
+    """
+    errores: list[str] = []
+    celda = fila["Cerrado en"]
+    marcas = ("Ignorados:", "Excluido a propósito:", "Vence:")
+    if not all(marca in celda for marca in marcas):
+        return [f"la celda «Cerrado en» perdió alguno de sus tramos {marcas}"]
+    inicio_ign, inicio_exc, inicio_vence = (celda.index(marca) for marca in marcas)
+    if not inicio_ign < inicio_exc < inicio_vence:
+        return ["los tramos de la celda «Cerrado en» no están en orden"]
+
+    declarados = set(_ID_PYSEC.findall(celda[inicio_ign:inicio_exc]))
+    excluidos = set(_ID_PYSEC.findall(celda[inicio_exc:inicio_vence]))
+    fechas = re.findall(r"\d{4}-\d{2}-\d{2}", celda[inicio_vence:])
+
+    if declarados != ignorados:
+        errores.append(f"IDs ignorados: la fila dice {sorted(declarados)}, la fuente {sorted(ignorados)}")
+    if excluidos != {ID_EXCLUIDO_A_PROPOSITO}:
+        errores.append(f"el excluido a propósito debe ser {ID_EXCLUIDO_A_PROPOSITO}: {sorted(excluidos)}")
+    if fechas[:1] != [fecha]:
+        errores.append(f"vencimiento: la fila dice {fechas[:1]}, la fuente {fecha}")
+
+    otros = set(_ID_PYSEC.findall(" ".join(fila.values()))) - ignorados - {ID_EXCLUIDO_A_PROPOSITO}
+    if otros:
+        errores.append(f"la fila nombra IDs que ninguna fuente declara: {sorted(otros)}")
+    for requisito in ("P1-D", "nicegui>=4.2", "meteorjson", "THIRD_PARTY_NOTICES", "SBOM", "uv.lock"):
+        if requisito not in fila["Qué falta"]:
+            errores.append(f"«Qué falta» no nombra {requisito!r} de la condición de cierre")
+    if "test_excepcion_sca_orjson.py" not in fila["Verificado por"]:
+        errores.append("«Verificado por» no cita test_excepcion_sca_orjson.py")
+    return errores
+
+
+def _env_del_job_security() -> tuple[set[str], str]:
+    env = _workflow_de_ci()["jobs"]["security"].get("env") or {}
+    return set(str(env.get(VAR_IDS, "")).split()), str(env.get(VAR_FECHA))
+
+
+def test_la_fila_de_orjson_coincide_con_el_ancla_y_con_el_ci() -> None:
+    """Ancla cruzada: la fila, las constantes del ancla SCA y el env real del CI dicen lo mismo.
+
+    Renovar la excepción en ``ci.yml`` (y en su ancla) sin tocar el inventario lo deja afirmando una
+    fecha o unos IDs que ya no rigen; se contrasta contra las DOS fuentes, porque el ancla SCA sólo
+    garantiza que ella y el CI coinciden entre sí, no que el inventario los siga.
+    """
+    fila = _tabla()[_FILA_DE_ORJSON]
+    assert fila["Estado"] == "Parcial"
+
+    assert _violaciones_de_la_fila_de_orjson(fila, IDS_EXCEPTUADOS, FECHA_VENCIMIENTO) == []
+    ids_ci, fecha_ci = _env_del_job_security()
+    assert _violaciones_de_la_fila_de_orjson(fila, ids_ci, fecha_ci) == []
+
+
+@pytest.mark.parametrize(
+    ("mutacion", "fragmento"),
+    [
+        ("fila_fecha", "vencimiento"),
+        ("fila_id_de_menos", "IDs ignorados"),
+        ("fila_4404_ignorado", "IDs ignorados"),
+        ("fila_sin_excluido", "excluido a propósito"),
+        ("fila_sin_p1d", "P1-D"),
+        ("fuente_fecha", "vencimiento"),
+        ("fuente_id_de_mas", "IDs ignorados"),
+    ],
+)
+def test_el_ancla_cruzada_de_orjson_detecta_cada_desvio(mutacion: str, fragmento: str) -> None:
+    """Cada desvío, de cualquiera de los dos lados, rompe el ancla (el caso real está en verde arriba)."""
+    fila = dict(_tabla()[_FILA_DE_ORJSON])
+    ignorados, fecha = set(IDS_EXCEPTUADOS), FECHA_VENCIMIENTO
+    if mutacion == "fila_fecha":
+        fila["Cerrado en"] = fila["Cerrado en"].replace(FECHA_VENCIMIENTO, "2027-06-30")
+    elif mutacion == "fila_id_de_menos":
+        fila["Cerrado en"] = fila["Cerrado en"].replace("`PYSEC-2026-4406`", "")
+    elif mutacion == "fila_4404_ignorado":
+        fila["Cerrado en"] = fila["Cerrado en"].replace("Ignorados:", f"Ignorados: `{ID_EXCLUIDO_A_PROPOSITO}`,")
+    elif mutacion == "fila_sin_excluido":
+        fila["Cerrado en"] = fila["Cerrado en"].replace(f"`{ID_EXCLUIDO_A_PROPOSITO}`", "")
+    elif mutacion == "fila_sin_p1d":
+        fila["Qué falta"] = fila["Qué falta"].replace("P1-D", "un lote aparte")
+    elif mutacion == "fuente_fecha":
+        fecha = "2027-06-30"
+    elif mutacion == "fuente_id_de_mas":
+        ignorados.add("PYSEC-2026-9999")
+
+    errores = _violaciones_de_la_fila_de_orjson(fila, ignorados, fecha)
+    assert any(fragmento in error for error in errores), (mutacion, errores)
+
+
+def test_decide_nombra_el_lote_con_vencimiento_de_orjson() -> None:
+    """La recomendación de próximo frente no puede omitir la única deuda con fecha límite."""
+    texto = _INVENTARIO.read_text(encoding="utf-8")
+    decide = texto[texto.index("## Decide — recomendación de próximo frente") :]
+
+    assert "P1-D" in decide
+    assert FECHA_VENCIMIENTO in decide
