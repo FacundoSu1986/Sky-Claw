@@ -1,0 +1,427 @@
+"""PR-J (Grass Cache): ``bodyslide_publicacion`` pasa a ser un ``publicacion_de_mod`` genérico SIN cambiar la conducta.
+
+Caracterización golden: congela, a través de la API pública de ``bodyslide_publicacion`` (que el
+refactor conserva como fachada), todo lo que un consumidor o un journal ya escrito en disco puede
+observar:
+
+- los bytes del journal v1 (formato, claves, valores, checksum y nombre de archivo);
+- que un journal con el formato v1 escrito ANTES del refactor se sigue leyendo (no queda corrupto);
+- las 7 filas de la matriz de recuperación, más las primeras publicaciones y los HOLD de identidad,
+  con su ``InformeDeRecuperacion`` exacto y el estado del disco;
+- tipos y mensajes de las excepciones de ``abrir_publicacion``;
+- el nombre del logger y los mensajes de BodySlide.
+
+Se escribió y se vio en verde sobre ``main`` (``e0ce665``) ANTES de mover código: si el refactor
+cambia algo de esto, rompe acá.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import pathlib
+import re
+
+import pytest
+
+from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
+from sky_claw.local.tools import bodyslide_publicacion as pub
+from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
+
+RUN_ID = "c" * 32
+MAQUINA = "maquina-golden"
+DUENIO = IdentidadDeProceso(pid=4321, creado=1700000000.5)
+MOD = "Sky-Claw BodySlide Output"
+LOGGER = "SkyClaw.BodySlidePublicacion"
+
+
+def _muerto(_pid: int, _creado: float) -> OwnerLiveness:
+    return OwnerLiveness.DEAD
+
+
+@pytest.fixture
+def almacen(tmp_path: pathlib.Path) -> AlmacenDeJournal:
+    return AlmacenDeJournal(tmp_path / "estado" / "bodyslide_journal", endurecer=lambda _p: None)
+
+
+def _mods(tmp_path: pathlib.Path, *, previo: bool = True) -> pathlib.Path:
+    carpeta = tmp_path / "MO2" / "mods"
+    carpeta.mkdir(parents=True)
+    if previo:
+        (carpeta / MOD).mkdir()
+        (carpeta / MOD / "meta.ini").write_bytes(b"previo\n")
+    return carpeta
+
+
+def _abrir(almacen: AlmacenDeJournal, mods: pathlib.Path) -> pub.PublicacionEnCurso:
+    return pub.abrir_publicacion(
+        almacen, mods_dir=mods, run_id=RUN_ID, maquina=MAQUINA, duenio=DUENIO, endurecer=lambda _p: None
+    )
+
+
+def _recuperar(almacen: AlmacenDeJournal, mods: pathlib.Path, **kwargs: object) -> pub.InformeDeRecuperacion:
+    opciones: dict[str, object] = {"maquina": MAQUINA, "vivacidad": _muerto}
+    opciones.update(kwargs)
+    informes = pub.recuperar_publicaciones(almacen=almacen, mods_dir=mods, **opciones)  # type: ignore[arg-type]
+    assert len(informes) == 1
+    return informes[0]
+
+
+def _canonico(datos: dict[str, object]) -> bytes:
+    return json.dumps(datos, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def _serializado(datos: dict[str, object]) -> bytes:
+    return json.dumps(datos, sort_keys=True, indent=2, ensure_ascii=True).encode("ascii") + b"\n"
+
+
+# ------------------------------------------------------------------ bytes del journal v1
+
+
+def test_golden_bytes_del_journal_v1(almacen: AlmacenDeJournal, tmp_path: pathlib.Path) -> None:
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+
+    crudo = tx.ruta.read_bytes()
+    datos = json.loads(crudo.decode("ascii"))
+    absoluto = os.path.normcase(os.path.abspath(mods))
+    estado = os.lstat(absoluto)
+    instancia = hashlib.sha256(f"{absoluto}\0{estado.st_dev}\0{estado.st_ino}".encode()).hexdigest()[:32]
+    backup = str(mods.parent / ".skyclaw" / "bodyslide" / "backups" / RUN_ID / MOD)
+    sin_integridad: dict[str, object] = {
+        "schema_version": 1,
+        "run_id": RUN_ID,
+        "estado": "PUBLISHING_ASIDE",
+        "maquina": MAQUINA,
+        "instancia": instancia,
+        "mods_dir": absoluto,
+        "mods_dir_volumen": estado.st_dev,
+        "mods_dir_indice": estado.st_ino,
+        "mod": MOD,
+        "habia_previo": True,
+        "backup": backup,
+        "duenio_pid": 4321,
+        "duenio_creado": 1700000000.5,
+    }
+    esperado = {**sin_integridad, "integridad": hashlib.sha256(_canonico(sin_integridad)).hexdigest()}
+
+    assert tx.ruta == almacen.directorio / f"publicacion-{instancia}.json"
+    assert datos == esperado
+    assert crudo == _serializado(esperado)  # formato byte a byte: indent 2, claves ordenadas, ASCII, \n final
+    assert tx.backup_dir == pathlib.Path(backup).parent
+    assert tx.backup == pathlib.Path(backup)
+
+
+def test_golden_bytes_tras_marcar_publicada(almacen: AlmacenDeJournal, tmp_path: pathlib.Path) -> None:
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+    antes = json.loads(tx.ruta.read_bytes())
+
+    tx.marcar_publicada()
+
+    crudo = tx.ruta.read_bytes()
+    sin_integridad = {k: v for k, v in antes.items() if k != "integridad"} | {"estado": "PUBLISHED"}
+    esperado = {**sin_integridad, "integridad": hashlib.sha256(_canonico(sin_integridad)).hexdigest()}
+    assert crudo == _serializado(esperado)
+    assert tx.documento.estado is pub.EstadoDePublicacion.PUBLICADA
+    with pytest.raises(pub.TransicionNoAutorizadaError, match=r"^PUBLISHED -> PUBLISHED$"):
+        tx.marcar_publicada()
+
+
+def test_un_journal_v1_escrito_antes_del_refactor_se_sigue_leyendo(
+    almacen: AlmacenDeJournal, tmp_path: pathlib.Path
+) -> None:
+    """Un journal en disco con el formato v1, sin pasar por el código: la recuperación lo parsea.
+
+    Otra máquina ⇒ ``HOLD_IDENTIDAD`` (lo que se decide DESPUÉS de leerlo bien); si el refactor
+    cambiara el schema o el nombre de archivo, el veredicto sería ``HOLD_JOURNAL_CORRUPTO`` o la
+    recuperación ni lo listaría.
+    """
+    mods = _mods(tmp_path)
+    instancia = "d" * 32
+    sin_integridad: dict[str, object] = {
+        "schema_version": 1,
+        "run_id": RUN_ID,
+        "estado": "PUBLISHING_ASIDE",
+        "maquina": "otra-maquina",
+        "instancia": instancia,
+        "mods_dir": os.path.normcase(os.path.abspath(mods)),
+        "mods_dir_volumen": 1,
+        "mods_dir_indice": 2,
+        "mod": MOD,
+        "habia_previo": True,
+        "backup": str(mods.parent / ".skyclaw" / "bodyslide" / "backups" / RUN_ID / MOD),
+        "duenio_pid": 99,
+        "duenio_creado": 1.0,
+    }
+    datos = {**sin_integridad, "integridad": hashlib.sha256(_canonico(sin_integridad)).hexdigest()}
+    almacen.directorio.mkdir(parents=True)
+    ruta = almacen.directorio / f"publicacion-{instancia}.json"
+    ruta.write_bytes(_serializado(datos))
+
+    assert pub.listar_publicaciones(almacen) == [ruta]
+    informe = _recuperar(almacen, mods)
+    assert informe == pub.InformeDeRecuperacion(Veredicto.HOLD_IDENTIDAD, ruta, "máquina distinta o desconocida")
+    assert ruta.read_bytes() == _serializado(datos)  # HOLD: no se toca
+
+
+def test_otros_nombres_del_almacen_no_son_publicaciones(almacen: AlmacenDeJournal) -> None:
+    almacen.directorio.mkdir(parents=True)
+    for nombre in (f"{'e' * 32}.json", f"publicacion-{'E' * 32}.json", f"publicacion-{'e' * 31}.json", "x.json"):
+        (almacen.directorio / nombre).write_bytes(b"{}\n")
+    assert pub.listar_publicaciones(almacen) == []
+
+
+# ------------------------------------------------------------------ matriz de recuperación
+
+_RESTAURADO = ("backup restaurado", (MOD,))
+
+
+def _apartar(tx: pub.PublicacionEnCurso, mods: pathlib.Path) -> None:
+    """El move-aside del servicio: el mod de salida pasa al backup que registró el journal."""
+    (mods / MOD).rename(tx.backup)
+
+
+@pytest.mark.parametrize(
+    ("fila", "esperado", "mod_final", "backup_final"),
+    [
+        # PUBLISHING_ASIDE · backup ausente · mod presente → el rename no ocurrió: se cierra.
+        (
+            "aside_sin_backup_con_mod",
+            (Veredicto.SIN_CAMBIOS, "el move-aside no llegó a ocurrir", ()),
+            b"previo\n",
+            False,
+        ),
+        # PUBLISHING_ASIDE · backup presente · mod ausente → se restaura el backup.
+        ("aside_con_backup_sin_mod", (Veredicto.RESTAURADO, *_RESTAURADO), b"previo\n", False),
+        # PUBLISHING_ASIDE · backup presente · mod vacío → se descarta el vacío y se restaura.
+        ("aside_con_backup_mod_vacio", (Veredicto.RESTAURADO, *_RESTAURADO), b"previo\n", False),
+        # PUBLISHING_ASIDE · backup presente · mod con datos → HOLD, se preservan ambos.
+        (
+            "aside_con_backup_mod_con_datos",
+            (
+                Veredicto.CONCURRENT_MODIFICATION,
+                "salida sin confirmar y backup presentes: el sistema de archivos no dice cuál vale",
+                (),
+            ),
+            b"nuevo\n",
+            True,
+        ),
+        # PUBLISHING_ASIDE · ambos ausentes con previo → HOLD (backup perdido).
+        (
+            "aside_sin_backup_sin_mod",
+            (Veredicto.RESTORE_FAILED, "ni el backup ni el mod de salida están: no hay qué restaurar", ()),
+            None,
+            False,
+        ),
+        # PUBLISHED · backup presente · mod presente → vale la salida nueva: se descarta el backup.
+        ("publicada_con_backup", (Veredicto.SIN_CAMBIOS, "publicación confirmada", ()), b"nuevo\n", False),
+        # PUBLISHED · backup ausente · mod presente → se cierra el journal.
+        ("publicada_sin_backup", (Veredicto.SIN_CAMBIOS, "publicación confirmada", ()), b"nuevo\n", False),
+    ],
+)
+def test_golden_matriz_de_recuperacion(
+    almacen: AlmacenDeJournal,
+    tmp_path: pathlib.Path,
+    fila: str,
+    esperado: tuple[Veredicto, str, tuple[str, ...]],
+    mod_final: bytes | None,
+    backup_final: bool,
+) -> None:
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+    mod = mods / MOD
+    if fila != "aside_sin_backup_con_mod":
+        _apartar(tx, mods)
+    if fila == "aside_con_backup_mod_vacio":
+        mod.mkdir()
+    if fila in {"aside_con_backup_mod_con_datos", "publicada_con_backup", "publicada_sin_backup"}:
+        mod.mkdir()
+        (mod / "meta.ini").write_bytes(b"nuevo\n")
+    if fila == "aside_sin_backup_sin_mod":
+        (tx.backup / "meta.ini").unlink()
+        tx.backup.rmdir()
+    if fila.startswith("publicada"):
+        tx.marcar_publicada()
+    if fila == "publicada_sin_backup":
+        (tx.backup / "meta.ini").unlink()
+        tx.backup.rmdir()
+
+    informe = _recuperar(almacen, mods)
+
+    assert (informe.veredicto, informe.detalle, informe.restaurados) == esperado
+    assert informe.journal == tx.ruta
+    if mod_final is None:
+        assert not mod.exists()
+    else:
+        assert (mod / "meta.ini").read_bytes() == mod_final
+    assert tx.backup.exists() is backup_final
+    cerrado = esperado[0] in {Veredicto.SIN_CAMBIOS, Veredicto.RESTAURADO}
+    assert tx.ruta.exists() is not cerrado
+    assert tx.backup_dir.exists() is not cerrado  # se retira la carpeta del backup ya vacía
+
+
+@pytest.mark.parametrize(
+    ("fila", "esperado", "mod_final"),
+    [
+        ("primera_sin_salida", (Veredicto.SIN_CAMBIOS, "primera publicación interrumpida sin salida"), None),
+        ("primera_con_vacio", (Veredicto.SIN_CAMBIOS, "primera publicación interrumpida sin salida"), None),
+        (
+            "primera_con_datos",
+            (Veredicto.CONCURRENT_MODIFICATION, "primera publicación sin confirmar: la salida parcial se preserva"),
+            b"parcial\n",
+        ),
+    ],
+)
+def test_golden_primera_publicacion(
+    almacen: AlmacenDeJournal,
+    tmp_path: pathlib.Path,
+    fila: str,
+    esperado: tuple[Veredicto, str],
+    mod_final: bytes | None,
+) -> None:
+    mods = _mods(tmp_path, previo=False)
+    tx = _abrir(almacen, mods)
+    assert json.loads(tx.ruta.read_bytes())["habia_previo"] is False
+    mod = mods / MOD
+    if fila != "primera_sin_salida":
+        mod.mkdir()
+    if fila == "primera_con_datos":
+        (mod / "meta.ini").write_bytes(b"parcial\n")
+
+    informe = _recuperar(almacen, mods)
+
+    assert (informe.veredicto, informe.detalle, informe.restaurados) == (*esperado, ())
+    if mod_final is None:
+        assert not mod.exists()
+    else:
+        assert (mod / "meta.ini").read_bytes() == mod_final
+
+
+@pytest.mark.parametrize(
+    ("caso", "esperado"),
+    [
+        ("otra_maquina", (Veredicto.HOLD_IDENTIDAD, "máquina distinta o desconocida")),
+        ("sin_maquina", (Veredicto.HOLD_IDENTIDAD, "máquina distinta o desconocida")),
+        ("duenio_vivo", (Veredicto.HOLD_MUTACION_EN_VUELO, "el dueño (pid 4321) sigue vivo")),
+        ("duenio_incierto", (Veredicto.HOLD_TERMINALITY_UNKNOWN, "no se pudo determinar si el dueño terminó")),
+        ("cuarentena", (Veredicto.HOLD_CUARENTENA, "el recurso bodyslide-meshes está en cuarentena")),
+    ],
+)
+def test_golden_holds_previos_a_tocar_el_disco(
+    almacen: AlmacenDeJournal, tmp_path: pathlib.Path, caso: str, esperado: tuple[Veredicto, str]
+) -> None:
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+    _apartar(tx, mods)
+    kwargs: dict[str, object] = {}
+    if caso == "otra_maquina":
+        kwargs["maquina"] = "otra"
+    if caso == "sin_maquina":
+        kwargs["maquina"] = None
+    if caso == "duenio_vivo":
+        kwargs["vivacidad"] = lambda _p, _c: OwnerLiveness.ALIVE
+    if caso == "duenio_incierto":
+        kwargs["vivacidad"] = lambda _p, _c: OwnerLiveness.INDETERMINATE
+    if caso == "cuarentena":
+        almacen.marcador_de_cuarentena.write_bytes(b"{}\n")
+
+    informe = _recuperar(almacen, mods, **kwargs)
+
+    assert (informe.veredicto, informe.detalle, informe.restaurados) == (*esperado, ())
+    assert tx.ruta.exists() and tx.backup.is_dir() and not (mods / MOD).exists()
+
+
+def test_golden_journal_corrupto(almacen: AlmacenDeJournal, tmp_path: pathlib.Path) -> None:
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+    tx.ruta.write_bytes(b"no es json\n")
+
+    informe = _recuperar(almacen, mods)
+
+    assert informe.veredicto is Veredicto.HOLD_JOURNAL_CORRUPTO
+    assert informe.detalle.startswith(f"journal de publicación '{tx.ruta.name}' corrupto: no es JSON legible (")
+
+
+# ------------------------------------------------------------------ excepciones de abrir_publicacion
+
+
+def test_golden_excepciones_de_abrir(almacen: AlmacenDeJournal, tmp_path: pathlib.Path) -> None:
+    mods = _mods(tmp_path)
+
+    def abrir(**cambios: object) -> pub.PublicacionEnCurso:
+        argumentos: dict[str, object] = {
+            "mods_dir": mods,
+            "run_id": RUN_ID,
+            "maquina": MAQUINA,
+            "duenio": DUENIO,
+            "endurecer": lambda _p: None,
+        }
+        argumentos.update(cambios)
+        return pub.abrir_publicacion(almacen, **argumentos)  # type: ignore[arg-type]
+
+    with pytest.raises(
+        pub.PrecondicionDelJournalError,
+        match=r"^el run_id de la publicación tiene que ser hexadecimal de 32 caracteres$",
+    ):
+        abrir(run_id="A" * 32)
+    with pytest.raises(
+        pub.PrecondicionDelJournalError, match=r"^sin identidad de máquina no se journalea la publicación$"
+    ):
+        abrir(maquina="")
+    with pytest.raises(pub.PrecondicionDelJournalError, match=r"^mods_dir no puede contener '\.\.'"):
+        abrir(mods_dir=mods / ".." / "mods")
+
+    (mods / MOD / "meta.ini").unlink()
+    (mods / MOD).rmdir()
+    (mods / MOD).write_bytes(b"no soy carpeta\n")
+    with pytest.raises(pub.PrecondicionDelJournalError, match=r"^el mod de salida '.*' no es una carpeta$"):
+        abrir()
+    (mods / MOD).unlink()
+
+    tx = abrir()
+    with pytest.raises(
+        pub.JournalOcupadoError, match=r"^hay una publicación de BodySlide sin recuperar: '.*publicacion-"
+    ):
+        abrir(run_id="f" * 32)
+    tx.cerrar()
+
+    tx.backup_dir.mkdir()
+    with pytest.raises(pub.PrecondicionDelJournalError, match=r"^la carpeta de backup de la corrida ya existe: '"):
+        abrir()
+
+
+# ------------------------------------------------------------------ logger y mensajes
+
+
+def test_golden_logger_y_mensajes(
+    almacen: AlmacenDeJournal, tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    mods = _mods(tmp_path)
+    tx = _abrir(almacen, mods)
+    _apartar(tx, mods)
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+
+    _recuperar(almacen, mods, maquina="otra")
+    _recuperar(almacen, mods)
+    tx2 = _abrir(almacen, mods)
+    _apartar(tx2, mods)
+    (mods / MOD).mkdir()
+    (mods / MOD / "meta.ini").write_bytes(b"nuevo\n")
+    tx2.marcar_publicada()
+    _recuperar(almacen, mods)
+
+    propios = [(r.name, r.levelno, r.getMessage()) for r in caplog.records if r.name == LOGGER]
+    assert propios == [
+        (
+            LOGGER,
+            logging.WARNING,
+            f"BodySlide: publicación '{tx.ruta.name}' en {Veredicto.HOLD_IDENTIDAD.value}: "
+            "máquina distinta o desconocida",
+        ),
+        (LOGGER, logging.INFO, f"BodySlide: mod de salida restaurado desde '{tx.backup}'."),
+        (LOGGER, logging.INFO, f"BodySlide: publicación '{tx2.ruta.name}' confirmada; backup redundante descartado."),
+    ]
+    assert all(re.fullmatch(r"publicacion-[0-9a-f]{32}\.json", t.ruta.name) for t in (tx, tx2))
