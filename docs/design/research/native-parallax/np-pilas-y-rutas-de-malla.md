@@ -128,7 +128,7 @@ provisional del proyecto es congelar la salida de parallax antes de generar LOD 
 
 | Id | Fuente | Qué respalda | Cómo se obtuvo |
 |---|---|---|---|
-| S1 | https://github.com/doodlum/skyrim-auto-parallax/blob/main/src/XSEPlugin.cpp | condiciones de activación, orden de búsqueda del `_p`, ajustes del INI | fetch con extracción de citas; rama `main`, **sin SHA fijado** |
+| S1 | https://github.com/doodlum/skyrim-auto-parallax/blob/5422f9ec04994c7646c1ac264d700e1a4003aa25/src/XSEPlugin.cpp | condiciones de activación, orden de búsqueda del `_p`, ajustes del INI | fetch con extracción de citas sobre la rama `main`; fijado después al commit `5422f9ec04994c7646c1ac264d700e1a4003aa25` (2026-08-22, último que tocó el archivo antes del 2026-10-27): sus bytes crudos dan el SHA-256 que registra `auto_parallax_regla.py` |
 | S2 | https://github.com/doodlum/skyrim-auto-parallax/blob/main/package/SKSE/Plugins/AutoParallax.ini | `bAutoEnableParallax = false` | fetch del archivo crudo |
 | S3 | https://nexusmods.com/skyrimspecialedition/mods/79473 | descripción del mod como red de seguridad | solo vía resultado de búsqueda (Nexus no accesible) |
 | S4 | https://github.com/hakasapl/PGPatcher/wiki/Patchers | requisitos y efectos del parche de parallax | fetch con citas literales |
@@ -138,6 +138,6 @@ provisional del proyecto es congelar la salida de parallax antes de generar LOD 
 | S8 | https://stepmodifications.org/forum/topic/21598-pgpatcher-by-hakasapl/ | orden respecto de DynDOLOD/TexGen | solo vía resultado de búsqueda |
 | S9 | https://nexusmods.com/skyrimspecialedition/mods/120946?tab=posts | orden de carga de la salida de PGPatcher | solo vía resultado de búsqueda |
 
-**Antes de codificar** la ruta PGPatcher o el perfil de pila hay que (a) fijar S1 y S4 a un SHA o a una copia
-fechada y (b) leer S6/S7 desde un entorno con acceso. Las filas «solo vía búsqueda» no alcanzan como
+**Antes de codificar** la ruta PGPatcher o el perfil de pila hay que (a) fijar S4 a un SHA o a una copia
+fechada (S1 ya está fijado) y (b) leer S6/S7 desde un entorno con acceso. Las filas «solo vía búsqueda» no alcanzan como
 especificación.

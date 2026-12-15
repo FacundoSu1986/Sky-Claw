@@ -23,6 +23,7 @@ import pytest
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
 from sky_claw.local.tools import bodyslide_publicacion as pub
+from sky_claw.local.tools import publicacion_de_mod as generico
 from sky_claw.local.tools._dir_rollback import DirectoryRollback
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
@@ -146,8 +147,9 @@ def test_run_id_invalido_no_escribe_nada(almacen: AlmacenDeJournal, mods: pathli
 def test_otro_volumen_falla_antes_de_journalear(
     almacen: AlmacenDeJournal, mods: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = pub._dispositivo
-    monkeypatch.setattr(pub, "_dispositivo", lambda ruta: real(ruta) + (1 if ruta.name == "backups" else 0))
+    # PR-J: la mecánica vive en ``publicacion_de_mod``; parchear la fachada no tocaría nada.
+    real = generico._dispositivo
+    monkeypatch.setattr(generico, "_dispositivo", lambda ruta: real(ruta) + (1 if ruta.name == "backups" else 0))
 
     with pytest.raises(pub.PrecondicionDelJournalError, match="volumen"):
         _abrir(almacen, mods)
@@ -278,7 +280,7 @@ def _forzar_hold(
         datos = json.loads(tx.ruta.read_text(encoding="utf-8"))
         datos["backup"] = str(mods / "Otro Mod")
         sin = {k: v for k, v in datos.items() if k != "integridad"}
-        datos["integridad"] = pub._integridad(sin)
+        datos["integridad"] = generico._integridad(sin)
         tx.ruta.write_text(json.dumps(datos), encoding="utf-8")
     elif caso in ("duenio_creado_infinito", "duenio_creado_enorme"):
         # Review CodeRabbit #1060: ``Infinity`` es JSON válido para Python y no es NaN, y ``10**400`` cabe
@@ -286,7 +288,7 @@ def _forzar_hold(
         datos = json.loads(tx.ruta.read_text(encoding="utf-8"))
         datos["duenio_creado"] = float("inf") if caso == "duenio_creado_infinito" else 10**400
         sin = {k: v for k, v in datos.items() if k != "integridad"}
-        datos["integridad"] = pub._integridad(sin)
+        datos["integridad"] = generico._integridad(sin)
         tx.ruta.write_text(json.dumps(datos), encoding="utf-8")
     elif caso == "backup_enlazado":
         real = tx.backup_dir.parent / "real"
@@ -543,7 +545,13 @@ def test_el_arranque_pasa_el_mods_dir_de_mo2_y_la_identidad_de_maquina() -> None
 
 
 def _modulos_bodyslide() -> list[pathlib.Path]:
-    return sorted(p for p in (RAIZ / "sky_claw").rglob("*.py") if "bodyslide" in p.name)
+    """Los módulos de BodySlide más la mecánica genérica de publicación que les dio origen (PR-J)."""
+    modulos = sorted(
+        p for p in (RAIZ / "sky_claw").rglob("*.py") if "bodyslide" in p.name or p.name == "publicacion_de_mod.py"
+    )
+    # Sin esto, mover la mecánica fuera de un nombre con «bodyslide» la sacaría de las anclas en silencio.
+    assert RAIZ / "sky_claw" / "local" / "tools" / "publicacion_de_mod.py" in modulos
+    return modulos
 
 
 def test_ningun_modulo_de_bodyslide_construye_rutas_rollback() -> None:
@@ -646,7 +654,7 @@ def test_el_backup_se_compara_sin_distinguir_la_grafia_del_sistema(monkeypatch: 
     """
     # ``ntpath.normcase`` es el de Windows en cualquier plataforma: también unifica los separadores,
     # así que el caso vale igual en el runner de Windows y en el de Linux (review CodeRabbit #1060).
-    monkeypatch.setattr(pub.os.path, "normcase", ntpath.normcase)
+    monkeypatch.setattr(generico.os.path, "normcase", ntpath.normcase)
 
-    assert pub._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/x"))
-    assert not pub._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/y"))
+    assert generico._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/x"))
+    assert not generico._mismo_backup("C:/MO2/backups/x", pathlib.Path("c:/mo2/backups/y"))
