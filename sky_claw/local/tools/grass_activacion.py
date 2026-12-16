@@ -58,6 +58,7 @@ from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_proces
 from sky_claw.local.mo2.ganadores import _coincidencias_de_mod
 from sky_claw.local.mo2.grass_consumo import (
     GCH_DLL_REL,
+    GrassCacheHelperSinCacheError,
     PermisoDeActivacionGrass,
     contiene_grass_cache_helper,
     entradas_del_modlist,
@@ -118,7 +119,9 @@ __all__ = [
 logger = logging.getLogger("SkyClaw.GrassActivacion")
 
 AGENT_ID: Final[str] = "grass-activacion"
-#: Perfil clon de la generación (``grass_profile._DEFAULT_CLONE_PROFILE``): no es un consumidor del overwrite.
+#: Perfil clon de la generación (``grass_profile._DEFAULT_CLONE_PROFILE``). NO se exceptúa del chequeo multi-perfil
+#: (review Codex #1212): el nombre no prueba que sea el clon descartable, y el teardown lo borra; uno que quedó con
+#: GCH habilitado se informa como cualquier consumidor, con la pista de que puede ser un resto de la generación.
 _PERFIL_CLON: Final[str] = "SkyClaw-GrassCache"
 _INI_GRASSCONTROL: Final[str] = GRASSCONTROL_REL.name
 _INI_GCH: Final[str] = GCH_INI_REL.name
@@ -359,7 +362,7 @@ def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perf
     perfiles = data_root / "profiles"
     for carpeta in sorted(perfiles.iterdir()) if perfiles.is_dir() else []:
         nombre = carpeta.name
-        if not carpeta.is_dir() or nombre.casefold() == perfil.casefold() or nombre == _PERFIL_CLON:
+        if not carpeta.is_dir() or nombre.casefold() == perfil.casefold():
             continue
         try:
             lineas = (carpeta / "modlist.txt").read_text(encoding="utf-8-sig").splitlines()
@@ -371,9 +374,14 @@ def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perf
         if not any(es_gch_o_no_inspeccionable(mods_dir, m) for m in mods_habilitados(lineas).values()):
             continue
         if fallas_estructurales(lineas, mods_dir=mods_dir, perfil=nombre):
+            pista = (
+                " (si es el perfil temporal que dejó una generación del caché, se puede borrar)"
+                if nombre.casefold() == _PERFIL_CLON.casefold()
+                else ""
+            )
             conflictos.append(
                 f"el perfil '{nombre}' tiene Grass Cache Helper NG habilitado y lee el caché desde overwrite/Grass: "
-                "apartarlo lo dejaría sin pasto"
+                f"apartarlo lo dejaría sin pasto{pista}"
             )
     return conflictos
 
@@ -482,20 +490,45 @@ def _diagnosticar(
                 for nombre in tapan
             )
 
-    # Publicación: el mod tiene que existir con el manifiesto certificado y los dos INIs de consumo.
+    # Publicación: el mod tiene que existir con el manifiesto certificado, los dos INIs de consumo y CADA ``.cgid``
+    # del manifiesto con su tamaño. Sin lo último, un ``grass/`` borrado o truncado se informaba ``fresca`` con GCH
+    # habilitado: la falla silenciosa «GCH sin caché = sin pasto» (review Codex #1212). Se compara el tamaño, no se
+    # re-hashea: es el diagnóstico de lectura, no la certificación.
     publicado = False
     if carpeta_mod is not None:
         try:
             publicado = gp.leer_manifiesto_del_mod(carpeta_mod) == certificado.manifiesto and all(
                 _ini_en(carpeta_mod, n) is not None for n in (_INI_GRASSCONTROL, _INI_GCH)
             )
-        except OSError:
+            incompletos = _cgid_publicados_incompletos(carpeta_mod, certificado) if publicado else []
+        except OSError as exc:
+            publicado, incompletos = False, [f"no se pudo leer ({exc})"]
+        if incompletos:
             publicado = False
-    if not publicado:
+            diags.append(
+                Diagnostico(
+                    EstadoGrass.SIN_PUBLICAR,
+                    f"el mod '{mod}' no tiene completo el caché certificado (faltan o cambiaron {len(incompletos)} "
+                    f".cgid, p. ej. {incompletos[:5]}): volvé a publicarlo",
+                )
+            )
+    if not publicado and not any(d.estado is EstadoGrass.SIN_PUBLICAR for d in diags):
         diags.append(
             Diagnostico(EstadoGrass.SIN_PUBLICAR, f"el mod '{mod}' no está publicado con el caché certificado")
         )
     return diags, gch_hab, mod_hab
+
+
+def _cgid_publicados_incompletos(carpeta_mod: pathlib.Path, certificado: gp.CertificadoGrass) -> list[str]:
+    """``.cgid`` del manifiesto que faltan en ``<mod>/grass`` o no tienen el tamaño certificado."""
+    grass = carpeta_grass_estricta(carpeta_mod)
+    publicados = _cgid_de(grass)
+    incompletos: list[str] = []
+    for artefacto in certificado.manifiesto.artefactos:
+        real = publicados.get(artefacto.ruta_relativa.lower())
+        if real is None or grass.joinpath(*real.split("/")).stat().st_size != artefacto.bytes:
+            incompletos.append(artefacto.ruta_relativa)
+    return incompletos
 
 
 async def _diagnostico_de_reserva(state_root: pathlib.Path | None) -> list[Diagnostico]:
@@ -634,6 +667,10 @@ class _ConflictoAlRestaurarError(OSError):
     """El overwrite ya tiene otro ``.cgid`` en la misma ruta: no se pisa (HOLD)."""
 
 
+class _RutaNoConfiableError(OSError):
+    """Un ancestro del apartado o de ``overwrite/Grass`` es un enlace: el rename saldría del árbol de MO2 (HOLD)."""
+
+
 @dataclass
 class Apartado:
     """Un apartado en curso: su journal y la carpeta que guarda los ``.cgid`` movidos."""
@@ -663,7 +700,23 @@ class Apartado:
         self.documento = {**self.documento, "estado": EstadoApartado.CONFIRMADO.value}
         _escribir_journal(self.ruta, self.documento, exclusivo=False)
 
+    def _exigir_cadena_sin_enlaces(self, *, con_destino: bool) -> None:
+        """Toda la cadena, no sólo las puntas (review Codex #1212, como ``publicacion_de_mod._decidir``): una
+        carpeta intermedia reemplazada por un enlace redirige el rename o el borrado a un árbol ajeno."""
+        raiz = raiz_de_apartados(self.data_root)
+        cadena = [raiz.parent.parent, raiz.parent, raiz, self.carpeta]
+        if con_destino:
+            cadena += [self.data_root / "overwrite", self.grass_overwrite]
+        for archivo in self.documento["archivos"]:
+            partes = _ruta_segura(archivo["ruta"]).split("/")[:-1]
+            for base in (self.carpeta, *((self.grass_overwrite,) if con_destino else ())):
+                cadena += [base.joinpath(*partes[: i + 1]) for i in range(len(partes))]
+        for carpeta in cadena:
+            if link_kind_or_raise(carpeta) is not None:
+                raise _RutaNoConfiableError(f"'{carpeta}' es un enlace: un apartado legítimo nunca lo atraviesa")
+
     def _retirar(self) -> None:
+        self._exigir_cadena_sin_enlaces(con_destino=False)
         if self.carpeta.exists() and link_kind_or_raise(self.carpeta) is None:
             rmtree_link_aware(self.carpeta, limpiar_readonly=True)
         os.unlink(self.ruta)
@@ -675,6 +728,7 @@ class Apartado:
 
     def restaurar(self) -> None:
         """Devuelve cada ``.cgid`` a ``overwrite/Grass`` y retira el journal. Nunca pisa un archivo distinto."""
+        self._exigir_cadena_sin_enlaces(con_destino=True)
         for archivo in self.documento["archivos"]:
             relativa = _ruta_segura(archivo["ruta"])
             origen = self.carpeta.joinpath(*relativa.split("/"))
@@ -791,6 +845,8 @@ def _recuperar_uno(
         apartado.restaurar()
     except _ConflictoAlRestaurarError as exc:
         return _hold(Veredicto.CONCURRENT_MODIFICATION, str(exc))
+    except _RutaNoConfiableError as exc:
+        return _hold(Veredicto.HOLD_RUTA_NO_CONFIABLE, str(exc))
     except OSError as exc:
         return _hold(Veredicto.RESTORE_FAILED, f"no se pudo completar la recuperación ({exc})")
     logger.info("Grass Cache: overwrite/Grass restaurado desde el apartado '%s'.", ruta.name)
@@ -1120,7 +1176,7 @@ async def _activar_bajo_locks(
             )
         )
     except Exception as exc:  # noqa: BLE001 — todo fallo de 4–6 se revierte y se clasifica, nunca propaga
-        return await _revertir(mo2, prep, apartado, modlist, modlist_antes, pendientes, exc, extra)
+        return await _revertir(tx, lo_tx, mo2, prep, apartado, modlist, modlist_antes, pendientes, exc, extra)
 
     # Confirmación: recién con el modlist verificado se cierra el journal del apartado.
     if apartado is not None:
@@ -1149,6 +1205,8 @@ def _estaba_habilitado(modlist_antes: bytes, mod: str) -> bool:
 
 
 async def _revertir(
+    tx: Any,
+    lo_tx: Any,
     mo2: MO2Controller,
     prep: _Preparacion,
     apartado: Apartado | None,
@@ -1158,6 +1216,22 @@ async def _revertir(
     causa: Exception,
     extra: dict[str, Any],
 ) -> dict[str, Any]:
+    # Sin exclusividad no se muta (review Codex #1212): el lock cross-process sólo protege si TODOS los mutadores
+    # participan, y la reversión es uno. Perdida CUALQUIERA de las dos leases, ni el modlist ni ``overwrite/Grass``
+    # se tocan: el journal del apartado queda para el arranque, igual que el veto de ``DirectoryRollback`` en la
+    # publicación, y la reserva de ``load-order`` queda retenida (D-L5).
+    if tx.lease_lost or lo_tx.lease_lost or isinstance(causa, LockError):
+        pendientes.apartado_abierto = apartado is not None
+        try:
+            pendientes.modlist_sin_revertir = await asyncio.to_thread(modlist.read_bytes) != modlist_antes
+        except OSError:
+            pendientes.modlist_sin_revertir = True
+        return _resultado(
+            _A.LEASE_PERDIDA,
+            f"La activación falló sin exclusividad ({causa}): no se revirtió nada para no pisar a otro proceso; "
+            "el apartado de overwrite/Grass lo recupera el arranque.",
+            **extra,
+        )
     problemas: list[str] = []
     try:
         if await asyncio.to_thread(modlist.read_bytes) != modlist_antes:
@@ -1228,12 +1302,22 @@ async def desactivar_grass_cache(
                 activos = [n for n in mods_habilitados(lineas).values() if es_gch_o_no_inspeccionable(mo2.mods_dir, n)]
                 mod = gp.nombre_del_mod(perfil)
                 previos = await asyncio.to_thread(read_enabled_mods, modlist)
+                # Hermano del paso 4 de la activación: sin las DOS leases no se escribe (review Codex #1212).
+                await tx.assert_owned(verify_db=True)
+                await lo_tx.assert_owned(verify_db=True)
                 lo_tx.iniciar_mutacion()
                 # D-L3: el mod de caché trae los INIs de consumo (`Only-load-from-cache=True`): desactivar lo apaga
-                # junto con GCH, en la MISMA escritura del embudo. Si el mod no figura, sólo se apaga GCH.
-                for nombre in activos:
+                # junto con GCH, en la MISMA escritura del embudo. Si el mod no figura, sólo se apaga GCH. TODOS los
+                # proveedores de GCH van en esa escritura: de a uno, el siguiente quedaba habilitado sin caché y el
+                # embudo rechazaba la vía de escape (review Codex #1212).
+                if activos:
                     await mo2.aplicar_transicion_grass(
-                        profile=perfil, mod_de_cache=mod, gch=nombre, activar=False, retirar_mod_de_cache=True
+                        profile=perfil,
+                        mod_de_cache=mod,
+                        gch=activos[0],
+                        activar=False,
+                        retirar_mod_de_cache=True,
+                        gch_adicionales=tuple(activos[1:]),
                     )
                 if not activos and _coincidencias_de_mod(previos, mod):
                     # GCH ya estaba apagado pero el mod seguía imponiendo sus INIs: se apaga por el embudo.
@@ -1246,7 +1330,13 @@ async def desactivar_grass_cache(
                 resultado = _resultado(_A.DESACTIVADA, perfil=perfil, gch=activos)
             except gp.RechazoDePublicacionError as exc:
                 resultado = _resultado(_mapear_rechazo_de_publicacion(exc).estado, str(exc))
-            except (OSError, ValueError, ActivacionNoVerificadaError, VfsAttestationError) as exc:
+            except (
+                OSError,
+                ValueError,
+                ActivacionNoVerificadaError,
+                VfsAttestationError,
+                GrassCacheHelperSinCacheError,  # un rechazo del embudo es un resultado, nunca una excepción
+            ) as exc:
                 resultado = _resultado(_A.PRECONDICION_FALLIDA, f"No se desactivó: {exc}")
             lo_tx.acreditar_cierre()
     except LockAcquisitionError as exc:

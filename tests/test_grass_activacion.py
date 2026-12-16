@@ -46,6 +46,7 @@ from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDe
 from sky_claw.local.tools.gch_ini import parsear_gch_ini
 from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1, parsear_grasscontrol_ini
 from sky_claw.local.tools.rollback_reconciler import reconcile_grass_apartados
+from tests._symlink_guard import symlink_guard
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 MAQUINA = "maquina-de-prueba"
@@ -1075,3 +1076,173 @@ def test_el_arranque_recupera_los_apartados_en_su_propio_try() -> None:
     argumentos = {k.arg: ast.unparse(k.value) for k in apartados.keywords}
     assert argumentos["data_root"] == "mo2.data_root"
     assert argumentos["lock_manager"] == "lock_manager"
+
+
+# --------------------------------------------------------------------------- Revisión Codex de #1212
+
+
+async def test_desactivar_con_dos_gch_habilitados_los_apaga_todos_en_una_sola_escritura(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La vía de escape no depende de cuántos proveedores de GCH haya: apagar uno por vez dejaba al segundo
+    habilitado sin caché y el embudo rechazaba la escritura (la desactivación no terminaba nunca)."""
+    await _activado(rig, almacen, lock_manager)
+    duplicado = rig.mods / "GCH Duplicado" / "SKSE" / "Plugins"
+    duplicado.mkdir(parents=True)
+    (duplicado / "GrassCacheHelperNG.dll").write_bytes(b"MZ")
+    rig.modlist.write_bytes(BOM + ("\r\n".join([*rig.lineas(), "+GCH Duplicado"]) + "\r\n").encode())
+    escrituras: list[list[str]] = []
+    original = MO2Controller._escribir_modlist
+
+    async def _contar(self: MO2Controller, *args: Any, **kwargs: Any) -> None:
+        escrituras.append(list(args[1]))
+        await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MO2Controller, "_escribir_modlist", _contar)
+
+    resultado = await _desactivar(rig, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert len(escrituras) == 1
+    assert {f"-{GCH}", "-GCH Duplicado", f"-{MOD}"} <= set(rig.lineas())
+
+
+async def test_desactivar_nunca_propaga_un_rechazo_del_embudo(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contrato de tools: un rechazo del embudo vuelve como ``success=False`` + ``message``, no como excepción."""
+    await _activado(rig, almacen, lock_manager)
+
+    async def _rechaza(*_a: Any, **_k: Any) -> list[str]:
+        raise GrassCacheHelperSinCacheError("rechazo de prueba")
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _rechaza)
+
+    resultado = await _desactivar(rig, lock_manager)
+
+    assert resultado["success"] is False
+    assert "rechazo de prueba" in resultado["message"]
+
+
+@pytest.mark.parametrize("dano", ["sin_carpeta_grass", "cgid_borrado", "cgid_truncado"])
+async def test_un_cache_publicado_incompleto_no_se_informa_fresco(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, dano: str
+) -> None:
+    """Falso verde: con GCH habilitado y los ``.cgid`` del mod borrados o truncados el juego no tiene pasto,
+    así que ``estado_grass`` no puede decir ``fresca`` (comparar sólo el manifiesto no alcanza)."""
+    await _activado(rig, almacen, lock_manager)
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.FRESCA
+    grass = rig.mod / "grass"
+    if dano == "sin_carpeta_grass":
+        for archivo in grass.iterdir():
+            archivo.unlink()
+        grass.rmdir()
+    elif dano == "cgid_borrado":
+        (grass / "Tamrielx000y001.cgid").unlink()
+    else:
+        (grass / "Tamrielx000y001.cgid").write_bytes(b"x")
+
+    informe = await _estado(rig, almacen)
+
+    assert informe.estado is not ga.EstadoGrass.FRESCA
+    assert any(d.estado is ga.EstadoGrass.SIN_PUBLICAR for d in informe.diagnosticos)
+
+
+@pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
+async def test_tras_perder_una_lease_la_reversion_no_toca_nada(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, lease: str
+) -> None:
+    """Sin exclusividad no se muta: perdida CUALQUIERA de las dos leases después del apartado, la reversión no
+    restaura ``overwrite/Grass`` ni escribe el modlist; el journal queda para el arranque (como el veto de
+    ``DirectoryRollback`` en la publicación). Se enumeran las dos leases de la activación."""
+    from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
+    from sky_claw.app.db.locks import LockLeaseLostError, SnapshotTransactionLock
+
+    rig.certificar()
+    antes = rig.modlist.read_bytes()
+    perder = {"activo": False}
+    clase = SnapshotTransactionLock if lease == "grass-cache" else LoadOrderTransaction
+    original_assert = clase.assert_owned
+
+    async def _assert_owned(self: Any, *, verify_db: bool = True) -> None:
+        if perder["activo"] and type(self) is clase:
+            self._lease_lost = True
+            raise LockLeaseLostError(f"lease '{lease}' perdida (prueba)")
+        await original_assert(self, verify_db=verify_db)
+
+    original_apartar = ga.apartar_overwrite_grass
+
+    def _apartar_y_perder(**kwargs: Any) -> ga.Apartado | None:
+        apartado = original_apartar(**kwargs)
+        perder["activo"] = True
+        return apartado
+
+    monkeypatch.setattr(clase, "assert_owned", _assert_owned)
+    monkeypatch.setattr(ga, "apartar_overwrite_grass", _apartar_y_perder)
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert rig.cgid_en_overwrite() == set()  # nada se restauró sin exclusividad
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1  # el arranque lo recupera
+    assert rig.modlist.read_bytes() == antes
+
+
+@symlink_guard
+@pytest.mark.parametrize("enlace", ["overwrite", "overwrite/Grass", ".skyclaw/grass/apartados"])
+def test_la_recuperacion_no_sigue_enlaces_en_la_cadena(rig: Rig, tmp_path: pathlib.Path, enlace: str) -> None:
+    """Un ancestro del origen o del destino reemplazado por un enlace redirige el rename fuera del árbol de MO2:
+    la recuperación queda en HOLD con el journal intacto, como ``publicacion_de_mod._decidir``."""
+    _apartar(rig, duenio=_duenio_muerto())
+    real = rig.raiz.joinpath(*enlace.split("/"))
+    afuera = tmp_path / "afuera"
+    real.rename(afuera)
+    os.symlink(afuera, real, target_is_directory=True)
+    antes = sorted(p.relative_to(afuera) for p in afuera.rglob("*"))
+
+    informes = ga.recuperar_apartados_grass(data_root=rig.raiz, maquina=MAQUINA)
+
+    assert [i.veredicto for i in informes] == [Veredicto.HOLD_RUTA_NO_CONFIABLE]
+    assert sorted(p.relative_to(afuera) for p in afuera.rglob("*")) == antes
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1 or enlace == ".skyclaw/grass/apartados"
+    assert os.path.lexists(afuera / f"{RUN_ID}.json") or enlace != ".skyclaw/grass/apartados"
+
+
+async def test_un_perfil_del_usuario_con_el_nombre_del_clon_no_se_exceptua(rig: Rig, almacen: AlmacenDeJournal) -> None:
+    """La exención por nombre dejaba fuera del chequeo multi-perfil a un perfil real llamado como el clon de la
+    generación: apartar el overwrite lo dejaba sin pasto. Ningún perfil se exceptúa por su nombre."""
+    rig.certificar()
+    (rig.perfiles / "SkyClaw-GrassCache" / "modlist.txt").write_text(f"+{GCH}\n", encoding="utf-8-sig")
+    informe = await _estado(rig, almacen)
+    assert any(
+        d.estado is ga.EstadoGrass.CONFLICTO_MULTI_PERFIL and "'SkyClaw-GrassCache'" in d.detalle
+        for d in informe.diagnosticos
+    )
+
+
+@pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
+async def test_desactivar_sin_alguna_lease_no_escribe_el_modlist(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, lease: str
+) -> None:
+    """Hermano del veto de la reversión: la desactivación también es un mutador del modlist y verifica las DOS
+    leases antes de escribir, igual que el paso 4 de la activación."""
+    from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
+    from sky_claw.app.db.locks import LockLeaseLostError, SnapshotTransactionLock
+
+    await _activado(rig, almacen, lock_manager)
+    antes = rig.modlist.read_bytes()
+    clase = SnapshotTransactionLock if lease == "grass-cache" else LoadOrderTransaction
+
+    async def _perdida(self: Any, *, verify_db: bool = True) -> None:
+        if type(self) is clase:
+            self._lease_lost = True
+            raise LockLeaseLostError(f"lease '{lease}' perdida (prueba)")
+
+    monkeypatch.setattr(clase, "assert_owned", _perdida)
+
+    resultado = await _desactivar(rig, lock_manager)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert rig.modlist.read_bytes() == antes

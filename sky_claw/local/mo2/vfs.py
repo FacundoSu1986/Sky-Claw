@@ -491,6 +491,7 @@ class MO2Controller:
         activar: bool,
         permiso: PermisoDeActivacionGrass | None = None,
         retirar_mod_de_cache: bool = False,
+        gch_adicionales: tuple[str, ...] = (),
     ) -> list[str]:
         """Activa o desactiva el consumo de la caché de pasto en UNA sola escritura atómica (PR-L, D-L1).
 
@@ -501,7 +502,9 @@ class MO2Controller:
         - ``activar=False``: deshabilita ``gch`` (la vía de escape, siempre permitida). Con
           ``retirar_mod_de_cache=True`` deshabilita además toda entrada de ``mod_de_cache`` en la MISMA escritura
           (la reversión de una primera activación: el mod trae los INIs de consumo de D-L3 y no puede quedar
-          habilitado); si no, el mod de caché queda donde está.
+          habilitado); si no, el mod de caché queda donde está. ``gch_adicionales`` deshabilita en la MISMA
+          escritura a los demás proveedores de GCH del perfil: apagarlos de a uno deja al siguiente habilitado
+          sin caché y el embudo rechaza la escritura (la vía de escape no terminaría nunca).
 
         Se conserva el BOM del archivo; los finales de línea son los de la primitiva compartida
         (``_write_modlist_atomic``). ``gch`` tiene que figurar en el perfil: si no, no se escribe nada.
@@ -510,19 +513,23 @@ class MO2Controller:
         assert_safe_component(profile, field="profile")
         assert_safe_component(mod_de_cache, field="mod_name")
         assert_safe_component(gch, field="mod_name")
+        for adicional in gch_adicionales:
+            assert_safe_component(adicional, field="mod_name")
         validated = self._validator.validate(self._data_root / "profiles" / profile / "modlist.txt")
         clave_del_mod = _clave_de_nombre_de_mod(mod_de_cache)
-        clave_gch = _clave_de_nombre_de_mod(gch)
-        if clave_del_mod == clave_gch:
+        claves_gch = {_clave_de_nombre_de_mod(nombre) for nombre in (gch, *gch_adicionales)}
+        if clave_del_mod in claves_gch:
             raise ValueError("el mod de caché y Grass Cache Helper NG no pueden ser el mismo mod")
         if activar and retirar_mod_de_cache:
             raise ValueError("retirar el mod de caché sólo tiene sentido al desactivar")
+        if activar and gch_adicionales:
+            raise ValueError("se habilita un solo Grass Cache Helper NG: los adicionales sólo se deshabilitan")
         async with self._modlist_lock:
             crudo = await asyncio.to_thread(validated.read_bytes)
             bom = crudo.startswith(b"\xef\xbb\xbf")
             actuales = await asyncio.to_thread(_leer_lineas_del_modlist, validated)
             lineas: list[str] = []
-            vio_gch = False
+            vistos: set[str] = set()
             for raw_line in actuales:
                 linea = raw_line.strip()
                 es_entrada = bool(linea) and linea[0] in ("+", "-")
@@ -534,13 +541,15 @@ class MO2Controller:
                     lineas.append(f"-{nombre_en_linea}\n")
                     continue
                 clave_en_linea = _clave_de_nombre_de_mod(nombre_en_linea) if es_entrada else None
-                if clave_en_linea == clave_gch:
-                    vio_gch = True
+                if clave_en_linea in claves_gch:
+                    vistos.add(clave_en_linea)
                     lineas.append(f"{'+' if activar else '-'}{nombre_en_linea}\n")
                     continue
                 lineas.append(raw_line)
-            if not vio_gch:
-                raise ValueError(f"'{gch}' no figura en el modlist del perfil '{profile}': no se escribió nada")
+            if faltan := [n for n in (gch, *gch_adicionales) if _clave_de_nombre_de_mod(n) not in vistos]:
+                raise ValueError(
+                    f"'{', '.join(faltan)}' no figura en el modlist del perfil '{profile}': no se escribió nada"
+                )
             if activar:
                 indice = 0
                 while indice < len(lineas) and (not lineas[indice].strip() or lineas[indice].strip().startswith("#")):
