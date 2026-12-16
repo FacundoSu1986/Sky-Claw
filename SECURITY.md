@@ -5,9 +5,9 @@
 >
 > **English summary:** please report vulnerabilities privately via **GitHub → Security →
 > Advisories → "Report a vulnerability"**. Do not disclose exploit details in public
-> issues. The latest public release observed is `v0.2.4`; only the latest published
-> `0.2.x` release receives security fixes. GitHub publishes an executable, an SPDX SBOM
-> and a Cosign bundle for `v0.2.4`, but their existence does not independently verify
+> issues. The latest public release observed is `v0.3.0`; only the latest published
+> release receives security fixes. GitHub publishes executables, SPDX SBOMs and Cosign
+> bundles for `v0.3.0`, but their existence does not independently verify
 > cryptographic validity, Authenticode status or cold-boot behavior.
 >
 > **Estado:** controles de runtime cubiertos por la verificación integral previa;
@@ -24,8 +24,8 @@ Solo la última release publicada recibe correcciones de seguridad.
 
 | Versión | Soportada |
 | ------- | --------- |
-| `v0.2.4` | ✅ |
-| `0.2.x` anteriores | ❌ |
+| `v0.3.0` | ✅ |
+| `0.2.x` (incluida `v0.2.4`) | ❌ |
 | < 0.2 | ❌ |
 
 ## Cómo reportar una vulnerabilidad
@@ -64,7 +64,10 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   `native-parallax`, exige gate técnico y legal en verde, empaqueta y verifica
   el zip de fuentes copyleft, firma ejecutables y zips con Cosign keyless
   (OIDC), y publica solo ante tags `v*` (`workflow_dispatch` corre como dry-run
-  sin publicar). La release histórica pública `v0.2.4` contiene
+  sin publicar). La release pública `v0.3.0` (2026-12-15) contiene los ejecutables
+  `SkyClawApp.exe` y `SkyClawApp-native-parallax.exe`, un SBOM SPDX y un zip de fuentes
+  de cumplimiento por perfil, y un bundle Cosign por artefacto; no se verificaron
+  como parte de este documento. La release histórica pública `v0.2.4` contiene
   `SkyClawApp.exe`, `sky-claw-v0.2.4-sbom.spdx.json` y
   `SkyClawApp.exe.bundle.json`. La presencia de esos artefactos no equivale a una
   verificación criptográfica independiente, firma Authenticode ni cold boot; no deben
