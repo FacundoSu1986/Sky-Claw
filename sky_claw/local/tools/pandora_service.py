@@ -42,6 +42,7 @@ from sky_claw.app.security.links import (
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
 from sky_claw.local.tools.output_targets import pandora_output_target
 from sky_claw.local.tools.pandora_runner import (
+    VETO_DE_RESTAURAR_SETTINGS,
     PandoraConfig,
     PandoraExecutionError,
     PandoraResult,
@@ -712,7 +713,13 @@ class PandoraPipelineService:
                     # siembra todavía escribe en la salida.
                     await mutar_hasta_terminal(self._sembrar_lista_de_mods, dr.backup, output_dir)
 
-                result = await runner.run_pandora()
+                # El Settings.json de Pandora sigue el MISMO veto de lease que el
+                # move-aside: tras perderla, restaurarlo podría pisar a otro dueño.
+                veto = VETO_DE_RESTAURAR_SETTINGS.set(lambda: not tx.lease_lost)
+                try:
+                    result = await runner.run_pandora()
+                finally:
+                    VETO_DE_RESTAURAR_SETTINGS.reset(veto)
 
                 # U-04: el puente fallo→excepción. Sin esto, un exit non-zero sale
                 # limpio del stack, los DirectoryRollback DESCARTAN el backup y el

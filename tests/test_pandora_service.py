@@ -1948,3 +1948,39 @@ async def test_una_lista_enlazada_en_el_backup_no_se_siembra(
 
     assert result["success"] is True
     assert visto["sembrada"] is False
+
+
+class _LockConLeasePerdida(_LeaseLostLock):
+    """Como ``_LeaseLostLock``, pero además expone ``lease_lost`` como el lock real."""
+
+    lease_lost = True
+
+
+@pytest.mark.asyncio
+async def test_generate_animations_con_lease_perdida_veta_restaurar_settings(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Hallazgo CodeRabbit #1215: el Settings.json de Pandora es hermano del move-aside
+    y sigue su MISMO veto de lease. Fuera de la corrida el veto queda limpio."""
+    from sky_claw.local.tools.pandora_runner import VETO_DE_RESTAURAR_SETTINGS
+
+    game = _crear_game(tmp_path)
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+    visto: dict[str, object] = {}
+
+    async def _run() -> PandoraResult:
+        veto = VETO_DE_RESTAURAR_SETTINGS.get()
+        visto["restaura"] = None if veto is None else veto()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    with patch("sky_claw.local.tools.pandora_service.SnapshotTransactionLock", _LockConLeasePerdida):
+        await svc.generate_animations()
+
+    assert visto["restaura"] is False
+    assert VETO_DE_RESTAURAR_SETTINGS.get() is None

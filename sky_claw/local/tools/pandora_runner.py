@@ -10,6 +10,8 @@ import hashlib
 import logging
 import re
 import time
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -28,7 +30,17 @@ if TYPE_CHECKING:
     import pathlib
     from typing import IO
 
+    from sky_claw.local.tools.pandora_settings import SettingsPrevios
+
 logger = logging.getLogger(__name__)
+
+#: Veto de la restauración de ``Settings.json``, fijado por ``PandoraPipelineService``
+#: alrededor de la corrida: devuelve False si se perdió la lease del lock. Va por
+#: ContextVar y no por parámetro para no cambiar la firma de ``run_pandora``, que
+#: implementan los runners inyectados. Sin servicio (None) siempre restaura.
+VETO_DE_RESTAURAR_SETTINGS: ContextVar[Callable[[], bool] | None] = ContextVar(
+    "veto_de_restaurar_settings_de_pandora", default=None
+)
 
 #: Nombre del log que Pandora emite (README de
 #: ``Monitor221hz/Pandora-Behaviour-Engine-Plus``, sección de logging).
@@ -454,7 +466,11 @@ class PandoraRunner:
         return output_path
 
     async def run_pandora(self) -> PandoraResult:
-        """Ejecuta Pandora en modo automático para Skyrim Special Edition."""
+        """Ejecuta Pandora en modo automático para Skyrim Special Edition.
+
+        Al final consulta ``VETO_DE_RESTAURAR_SETTINGS``: si el servicio lo fijó y
+        devuelve False (lease perdida), ``Settings.json`` no se restaura.
+        """
         logger.info("[M-02] Executing Pandora Behavior Engine...")
         start_time = time.monotonic()
         game_path = self.config.game_path.resolve()
@@ -542,15 +558,7 @@ class PandoraRunner:
             # asentado dónde: esa carpeta queda FUERA del rollback del servicio.
             salida_usada = salida_que_usara_pandora(self.config.pandora_exe)
         finally:
-            try:
-                restaurar_settings(settings_previos)
-            except OSError:
-                logger.error(
-                    "[M-02] No se pudo devolver '%s' a su estado previo; quedó apuntando a '%s'.",
-                    settings_previos.ruta,
-                    output_path,
-                    exc_info=True,
-                )
+            aviso_de_settings = self._devolver_settings(settings_previos, output_path, VETO_DE_RESTAURAR_SETTINGS.get())
 
         # El exit code NO reporta el resultado del parcheo: el motor es
         # error-tolerant por diseño (revierte el nodo inválido y sigue), así que
@@ -588,8 +596,35 @@ class PandoraRunner:
             stderr=stderr.decode(errors="replace"),
             duration_seconds=time.monotonic() - start_time,
             message=message,
-            warnings=list(veredicto.advertencias),
+            warnings=[*veredicto.advertencias, *([aviso_de_settings] if aviso_de_settings else [])],
         )
+
+    @staticmethod
+    def _devolver_settings(
+        previos: SettingsPrevios,
+        output_path: pathlib.Path,
+        debe_restaurar: Callable[[], bool] | None,
+    ) -> str | None:
+        """Devuelve ``Settings.json`` a su estado previo; el aviso para el resultado si no pudo.
+
+        Con el veto (el servicio perdió la lease del lock) NO restaura: otra corrida
+        puede ser dueña del archivo ahora, y escribir los bytes de antes la pisaría.
+        Es el mismo criterio que aplica el move-aside de la salida.
+        """
+        if debe_restaurar is not None and not debe_restaurar():
+            aviso = (
+                f"Se perdió el lock de la corrida: {previos.ruta} no se restauró para no pisar a otra "
+                f"corrida, y puede seguir apuntando a '{output_path}'."
+            )
+            logger.error("[M-02] %s", aviso)
+            return aviso
+        try:
+            restaurar_settings(previos)
+        except OSError as exc:
+            aviso = f"No se pudo devolver {previos.ruta} a su estado previo; quedó apuntando a '{output_path}': {exc}"
+            logger.error("[M-02] %s", aviso, exc_info=True)
+            return aviso
+        return None
 
     @staticmethod
     def _salida_desviada(*, esperada: pathlib.Path, usada: pathlib.Path | None) -> str:

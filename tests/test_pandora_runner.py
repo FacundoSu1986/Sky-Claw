@@ -13,8 +13,10 @@ from sky_claw.local.tools.pandora_runner import (
     _SEVERIDADES_QUE_FALLAN,
     _TAMANO_DE_BLOQUE,
     NOMBRE_DEL_LOG_DE_PANDORA,
+    VETO_DE_RESTAURAR_SETTINGS,
     PandoraConfig,
     PandoraExecutionError,
+    PandoraResult,
     PandoraRunner,
     PandoraTimeoutError,
     _escanear_severidades,
@@ -801,3 +803,50 @@ async def test_settings_ilegible_no_lanza_pandora(tmp_path: pathlib.Path) -> Non
 
     run_capture.assert_not_awaited()
     assert _settings_de(runner).read_bytes() == b"{roto"
+
+
+async def _correr_con_veto(runner: PandoraRunner, restaura: bool) -> PandoraResult:
+    token = VETO_DE_RESTAURAR_SETTINGS.set(lambda: restaura)
+    try:
+        with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))):
+            return await runner.run_pandora()
+    finally:
+        VETO_DE_RESTAURAR_SETTINGS.reset(token)
+
+
+async def test_con_la_lease_perdida_no_restaura_settings_y_lo_avisa(tmp_path: pathlib.Path) -> None:
+    """Hallazgo CodeRabbit #1215: tras perder la lease otra corrida puede ser dueña del
+    archivo; devolverle los bytes de antes la pisaría. Mismo veto que el move-aside."""
+    runner, _ = _preparar(tmp_path)
+    _settings_de(runner).write_bytes(b'{"games": {"SkyrimSE": {"outputPath": "X"}}}')
+
+    resultado = await _correr_con_veto(runner, restaura=False)
+
+    fijado = json.loads(_settings_de(runner).read_text(encoding="utf-8"))
+    assert fijado["games"]["SkyrimSE"]["outputPath"] == str(runner.output_path)
+    assert any("lock" in aviso for aviso in resultado.warnings)
+
+
+async def test_con_la_lease_vigente_restaura_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    resultado = await _correr_con_veto(runner, restaura=True)
+
+    assert _settings_de(runner).read_bytes() == original
+    assert resultado.warnings == []
+
+
+async def test_si_no_se_puede_restaurar_settings_el_resultado_lo_avisa(tmp_path: pathlib.Path) -> None:
+    """Hallazgo CodeRabbit #1215: antes el fallo de restauración sólo quedaba en el log."""
+    runner, _ = _preparar(tmp_path)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+    ):
+        resultado = await runner.run_pandora()
+
+    assert resultado.success is True
+    assert any("disco lleno" in aviso for aviso in resultado.warnings)
