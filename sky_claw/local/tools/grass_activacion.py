@@ -33,6 +33,7 @@ Una caída entre el apartado y la confirmación la recupera el arranque (:func:`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import enum
 import functools
 import hashlib
@@ -79,6 +80,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     IdentidadDeProceso,
     InformeDeRecuperacion,
     Veredicto,
+    _escribir_y_sincronizar,
 )
 from sky_claw.local.tools.gch_ini import GCH_INI_REL, editar_gch_bytes, parsear_gch_ini
 from sky_claw.local.tools.grass_ini import (
@@ -131,7 +133,6 @@ _CLAVES_APARTADO: Final[frozenset[str]] = frozenset(
     | {"integridad"}
 )
 _HEX32: Final = re.compile(r"[0-9a-f]{32}")
-_O_BINARY: Final[int] = getattr(os, "O_BINARY", 0)
 _BLOQUE: Final[int] = 1024 * 1024
 
 
@@ -373,7 +374,9 @@ def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perf
             continue
         if not any(es_gch_o_no_inspeccionable(mods_dir, m) for m in mods_habilitados(lineas).values()):
             continue
-        if fallas_estructurales(lineas, mods_dir=mods_dir, perfil=nombre):
+        if fallas_estructurales(lineas, mods_dir=mods_dir, perfil=nombre) or not _cache_propio_completo(
+            mods_dir, nombre
+        ):
             pista = (
                 " (si es el perfil temporal que dejó una generación del caché, se puede borrar)"
                 if nombre.casefold() == _PERFIL_CLON.casefold()
@@ -384,6 +387,19 @@ def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perf
                 f"apartarlo lo dejaría sin pasto{pista}"
             )
     return conflictos
+
+
+def _cache_propio_completo(mods_dir: pathlib.Path, perfil: str) -> bool:
+    """Si ``perfil`` tiene su propio caché publicado COMPLETO: certificado y cada ``.cgid`` del manifiesto en su
+    mod. El chequeo estructural compara el manifiesto, no los artefactos: sin esto, un perfil con su ``grass/``
+    vacío leía el pasto de ``overwrite/Grass`` y apartarlo lo dejaba sin pasto (review CodeRabbit #1212).
+    Cualquier duda —sin certificado, mod ausente o ilegible— es «no» (fail-closed: el overwrite no se toca)."""
+    try:
+        certificado = gp.leer_certificado(mods_dir=mods_dir, perfil=perfil)
+        carpeta = resolver_carpeta_de_mod(mods_dir, gp.nombre_del_mod(perfil))
+        return carpeta is not None and not _cgid_publicados_incompletos(carpeta, certificado)
+    except (gp.CertificadoGrassError, OSError, ValueError):
+        return False
 
 
 def _grasscontrol_efectivo(
@@ -505,13 +521,15 @@ def _diagnosticar(
             publicado, incompletos = False, [f"no se pudo leer ({exc})"]
         if incompletos:
             publicado = False
-            diags.append(
-                Diagnostico(
-                    EstadoGrass.SIN_PUBLICAR,
-                    f"el mod '{mod}' no tiene completo el caché certificado (faltan o cambiaron {len(incompletos)} "
-                    f".cgid, p. ej. {incompletos[:5]}): volvé a publicarlo",
-                )
+            detalle = (
+                f"el mod '{mod}' no tiene completo el caché certificado (faltan o cambiaron {len(incompletos)} "
+                f".cgid, p. ej. {incompletos[:5]}): volvé a publicarlo"
             )
+            diags.append(Diagnostico(EstadoGrass.SIN_PUBLICAR, detalle))
+            # Con GCH habilitado no es sólo «falta publicar»: el juego consume un caché incompleto. ``SIN_PUBLICAR``
+            # no bloquea, así que el resultado salía ``success=True`` con mensaje vacío (review CodeRabbit #1212).
+            if gch_hab and not any(d.estado is EstadoGrass.CONSUMIDOR_SIN_CACHE for d in diags):
+                diags.append(Diagnostico(EstadoGrass.CONSUMIDOR_SIN_CACHE, f"GCH está habilitado y {detalle}"))
     if not publicado and not any(d.estado is EstadoGrass.SIN_PUBLICAR for d in diags):
         diags.append(
             Diagnostico(EstadoGrass.SIN_PUBLICAR, f"el mod '{mod}' no está publicado con el caché certificado")
@@ -617,16 +635,22 @@ def _fsync_dir(carpeta: pathlib.Path) -> None:
 
 
 def _escribir_journal(ruta: pathlib.Path, datos: dict[str, Any], *, exclusivo: bool) -> None:
+    """Escribe el journal completo o no deja nada (review CodeRabbit #1212). La primitiva de BodySlide escribe
+    TODO el blob (``os.write`` puede escribir de menos) y borra el archivo si falla: un journal truncado lo leería
+    el arranque como corrupto y bloquearía la próxima activación. Al reemplazar, el journal previo queda intacto
+    hasta el ``os.replace``, y un temporal que no llegó a reemplazar se borra."""
     blob = _con_integridad(datos)
-    destino = ruta if exclusivo else ruta.with_name(f".{ruta.name}.{secrets.token_hex(8)}.tmp")
-    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o600)
-    try:
-        os.write(fd, blob)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    if not exclusivo:
-        os.replace(destino, ruta)
+    if exclusivo:
+        _escribir_y_sincronizar(ruta, blob)
+    else:
+        temporal = ruta.with_name(f".{ruta.name}.{secrets.token_hex(8)}.tmp")
+        _escribir_y_sincronizar(temporal, blob)
+        try:
+            os.replace(temporal, ruta)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                temporal.unlink()
+            raise
     _fsync_dir(ruta.parent)
 
 
@@ -734,6 +758,14 @@ class Apartado:
             origen = self.carpeta.joinpath(*relativa.split("/"))
             destino = self.grass_overwrite.joinpath(*relativa.split("/"))
             if os.path.lexists(origen):
+                # Lo apartado vuelve sólo si es lo que se apartó (review CodeRabbit #1212): un archivo cambiado o
+                # reemplazado por un enlace queda donde está, con el journal, para revisión (HOLD).
+                if (
+                    link_kind_or_raise(origen) is not None
+                    or not origen.is_file()
+                    or _sha256(origen) != archivo["sha256"]
+                ):
+                    raise _ConflictoAlRestaurarError(f"'{origen}' cambió desde que se apartó: no se devuelve")
                 if os.path.lexists(destino):
                     if _sha256(destino) != archivo["sha256"]:
                         raise _ConflictoAlRestaurarError(f"'{destino}' ya existe con otro contenido")
@@ -762,7 +794,14 @@ def apartar_overwrite_grass(
         CgidAjenoError: un ``.cgid`` fuera del manifiesto o con otro SHA (no se movió nada).
         OSError: volumen distinto, enlace o fallo de E/S (lo movido se devuelve antes de propagar).
     """
-    grass = carpeta_grass_estricta(data_root / "overwrite")
+    # Hermano de ``Apartado._exigir_cadena_sin_enlaces`` (review CodeRabbit #1212): el PRIMER movimiento también
+    # valida la cadena del origen ANTES de listar. Un ``overwrite`` enlazado al mismo volumen pasaba el chequeo de
+    # dispositivo y el rename sacaba archivos de un árbol ajeno; los hijos de ``Grass`` los rechaza ``_cgid_de``.
+    overwrite = data_root / "overwrite"
+    grass = carpeta_grass_estricta(overwrite)
+    for carpeta in (overwrite, grass):
+        if link_kind_or_raise(carpeta) is not None:
+            raise _RutaNoConfiableError(f"'{carpeta}' es un enlace: el apartado no sale del árbol de MO2")
     reales = _cgid_de(grass)
     if not reales:
         return None
@@ -1134,9 +1173,19 @@ async def _activar_bajo_locks(
             **extra,
         )
 
+    # La captura del modlist va ANTES del apartado y dentro del contrato (review CodeRabbit #1212): leída después,
+    # un fallo escapaba como excepción con ``overwrite/Grass`` ya apartado y su dueño vivo, así que tampoco el
+    # arranque lo devolvía mientras el proceso siguiera abierto.
+    modlist = data_root / "profiles" / prep.perfil / "modlist.txt"
+    try:
+        modlist_antes = await asyncio.to_thread(modlist.read_bytes)
+    except OSError as exc:
+        return _resultado(
+            _A.PRECONDICION_FALLIDA, f"El mod quedó publicado, pero no se pudo leer el modlist.txt: {exc}", **extra
+        )
+
     # 3. Apartado de overwrite/Grass (no-op si ya no tiene .cgid). Su journal queda abierto hasta el paso 6.
     lo_tx.iniciar_mutacion()
-    modlist = data_root / "profiles" / prep.perfil / "modlist.txt"
     try:
         apartado: Apartado | None = await mutar_hasta_terminal(
             functools.partial(
@@ -1156,7 +1205,6 @@ async def _activar_bajo_locks(
         estado = _A.ROLLBACK_PENDIENTE if pendientes.apartado_abierto else _A.REVERTIDA
         return _resultado(estado, f"El mod quedó publicado, pero no se pudo apartar overwrite/Grass: {exc}", **extra)
     pendientes.apartado_abierto = apartado is not None
-    modlist_antes = await asyncio.to_thread(modlist.read_bytes)
 
     # 4–6. Procesos, escritura única del modlist y verificación. Cualquier fallo revierte 5 y 3, nunca 2.
     try:
@@ -1179,9 +1227,20 @@ async def _activar_bajo_locks(
         return await _revertir(tx, lo_tx, mo2, prep, apartado, modlist, modlist_antes, pendientes, exc, extra)
 
     # Confirmación: recién con el modlist verificado se cierra el journal del apartado.
+    # Los dos pasos se separan (review CodeRabbit #1212): sin confirmación DURABLE el journal sigue en
+    # ``APARTANDO`` y el arranque RESTAURA, así que no es una activación cerrada y la reserva queda retenida
+    # (D-L5). Si sólo falla el descarte, la confirmación ya es durable: el arranque descarta la copia redundante.
     if apartado is not None:
         try:
             await mutar_hasta_terminal(apartado.marcar_confirmado)
+        except OSError as exc:
+            return _resultado(
+                _A.ROLLBACK_PENDIENTE,
+                f"GCH quedó habilitado y verificado, pero no se pudo confirmar el journal del apartado ({exc}): al "
+                "arrancar, Sky-Claw devuelve overwrite/Grass; después volvé a activar el caché de pasto.",
+                **extra,
+            )
+        try:
             await mutar_hasta_terminal(apartado.descartar)
         except OSError:
             logger.warning(
@@ -1219,36 +1278,51 @@ async def _revertir(
     # Sin exclusividad no se muta (review Codex #1212): el lock cross-process sólo protege si TODOS los mutadores
     # participan, y la reversión es uno. Perdida CUALQUIERA de las dos leases, ni el modlist ni ``overwrite/Grass``
     # se tocan: el journal del apartado queda para el arranque, igual que el veto de ``DirectoryRollback`` en la
-    # publicación, y la reserva de ``load-order`` queda retenida (D-L5).
-    if tx.lease_lost or lo_tx.lease_lost or isinstance(causa, LockError):
+    # publicación, y la reserva de ``load-order`` queda retenida (D-L5). El veto no se evalúa una sola vez: la
+    # lease se puede perder en cualquier espera, así que se reverifica JUSTO antes de cada efecto, como la
+    # publicación (review CodeRabbit #1212).
+    def _sin_lease() -> bool:
+        return bool(tx.lease_lost or lo_tx.lease_lost)
+
+    def _sin_exclusividad() -> dict[str, Any]:
         pendientes.apartado_abierto = apartado is not None
+        return _resultado(
+            _A.LEASE_PERDIDA,
+            f"La activación falló sin exclusividad ({causa}): no se revirtió nada más para no pisar a otro "
+            "proceso; el apartado de overwrite/Grass lo recupera el arranque.",
+            **extra,
+        )
+
+    if _sin_lease() or isinstance(causa, LockError):
         try:
             pendientes.modlist_sin_revertir = await asyncio.to_thread(modlist.read_bytes) != modlist_antes
         except OSError:
             pendientes.modlist_sin_revertir = True
-        return _resultado(
-            _A.LEASE_PERDIDA,
-            f"La activación falló sin exclusividad ({causa}): no se revirtió nada para no pisar a otro proceso; "
-            "el apartado de overwrite/Grass lo recupera el arranque.",
-            **extra,
-        )
+        return _sin_exclusividad()
     problemas: list[str] = []
+    # Pendiente hasta PROBAR lo contrario (review CodeRabbit #1212): si la relectura falla, no se puede afirmar que
+    # GCH quedó apagado y la reserva no se acredita aunque ``overwrite/Grass`` sí se restaure.
+    pendientes.modlist_sin_revertir = True
     try:
         if await asyncio.to_thread(modlist.read_bytes) != modlist_antes:
-            pendientes.modlist_sin_revertir = True
             # D-L3: el mod de caché trae los INIs de consumo. Si NO estaba habilitado antes de esta transición,
             # se deshabilita junto con GCH (una sola escritura por el embudo); si ya lo estaba, sólo GCH.
+            retirar = not _estaba_habilitado(modlist_antes, prep.mod)
+            if _sin_lease():
+                return _sin_exclusividad()
             await mo2.aplicar_transicion_grass(
                 profile=prep.perfil,
                 mod_de_cache=prep.mod,
                 gch=prep.gch,
                 activar=False,
-                retirar_mod_de_cache=not _estaba_habilitado(modlist_antes, prep.mod),
+                retirar_mod_de_cache=retirar,
             )
-            pendientes.modlist_sin_revertir = False
+        pendientes.modlist_sin_revertir = False
     except Exception as exc:  # noqa: BLE001 — se informa; la reserva queda retenida
         problemas.append(f"no se pudo deshabilitar Grass Cache Helper NG: {exc}")
     if apartado is not None:
+        if _sin_lease():
+            return _sin_exclusividad()
         try:
             await mutar_hasta_terminal(apartado.restaurar)
             pendientes.apartado_abierto = False

@@ -578,16 +578,18 @@ def _mapa_de_cgid(raiz: pathlib.Path) -> dict[str, str]:
     mapa: dict[str, str] = {}
 
     def _recorrer(actual: pathlib.Path, prefijo: str) -> None:
-        for entrada in os.scandir(actual):
-            relativa = f"{prefijo}{entrada.name}"
-            ruta = pathlib.Path(entrada.path)
-            if link_kind_or_raise(ruta) is not None:
-                raise OSError(f"'{ruta}' es un enlace")
-            modo = os.lstat(ruta).st_mode
-            if stat.S_ISDIR(modo):
-                _recorrer(ruta, f"{relativa}/")
-            elif stat.S_ISREG(modo) and entrada.name.lower().endswith(_SUFIJO_CGID):
-                mapa[relativa.lower()] = relativa
+        # ``with``: un enlace aborta el recorrido y el iterador no puede quedar abierto (en Windows retiene la carpeta).
+        with os.scandir(actual) as entradas:
+            for entrada in entradas:
+                relativa = f"{prefijo}{entrada.name}"
+                ruta = pathlib.Path(entrada.path)
+                if link_kind_or_raise(ruta) is not None:
+                    raise OSError(f"'{ruta}' es un enlace")
+                modo = os.lstat(ruta).st_mode
+                if stat.S_ISDIR(modo):
+                    _recorrer(ruta, f"{relativa}/")
+                elif stat.S_ISREG(modo) and entrada.name.lower().endswith(_SUFIJO_CGID):
+                    mapa[relativa.lower()] = relativa
 
     _recorrer(raiz, "")
     return mapa
@@ -1006,6 +1008,22 @@ async def _instalar(
             )
         )
     except (JournalError, OSError) as exc:
+        # ``abrir`` puede fallar DESPUÉS de escribir el journal (relectura distinta, ``fsync`` del directorio). El
+        # estado del llamador refleja el disco, no la excepción (review CodeRabbit #1212): con el journal ahí la
+        # reserva de ``load-order`` queda retenida y lo resuelve el arranque. Antes de ``abrir`` no había ninguno
+        # del perfil (lo exige la precondición, bajo el lock), así que el que esté es de esta corrida; si no se
+        # puede listar, se asume que quedó (fail-closed).
+        try:
+            journal.abierto = any(j.name.startswith(perfil.prefijo_de_journal) for j in journals_de_grass(almacen))
+        except OSError:
+            journal.abierto = True
+        if journal.abierto:
+            return _resultado(
+                _E.ROLLBACK_PENDIENTE,
+                f"No se journaleó la publicación ({exc}) y su journal quedó en disco: mods/ no se tocó y lo "
+                "resuelve el arranque.",
+                **extra,
+            )
         return _resultado(_E.PRECONDICION_FALLIDA, f"No se journaleó la publicación: {exc}", **extra)
     journal.abierto = True
     if tx.lease_lost:

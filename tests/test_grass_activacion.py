@@ -1146,6 +1146,12 @@ async def test_un_cache_publicado_incompleto_no_se_informa_fresco(
 
     assert informe.estado is not ga.EstadoGrass.FRESCA
     assert any(d.estado is ga.EstadoGrass.SIN_PUBLICAR for d in informe.diagnosticos)
+    # Con GCH habilitado no alcanza con «no fresca»: el resultado del tool tampoco puede salir en éxito
+    # (review CodeRabbit #1212). ``SIN_PUBLICAR`` solo serializaba ``success=True`` con mensaje vacío.
+    assert any(d.estado is ga.EstadoGrass.CONSUMIDOR_SIN_CACHE for d in informe.diagnosticos)
+    resultado = informe.como_dict()
+    assert resultado["success"] is False
+    assert resultado["message"]
 
 
 @pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
@@ -1245,4 +1251,301 @@ async def test_desactivar_sin_alguna_lease_no_escribe_el_modlist(
 
     assert resultado["success"] is False
     assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert rig.modlist.read_bytes() == antes
+
+
+# --------------------------------------------------------------------------- ronda CodeRabbit #1212
+
+
+async def test_otro_perfil_con_su_mod_publicado_incompleto_es_conflicto(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """Otro perfil con GCH, su mod de caché en prioridad máxima y el manifiesto correcto, pero SIN sus ``.cgid``:
+    lee el pasto de ``overwrite/Grass``. El chequeo estructural compara el manifiesto, no los artefactos; si no
+    se exigen los ``.cgid`` publicados, apartar el overwrite lo deja sin pasto (review CodeRabbit #1212)."""
+    otro = rig.perfiles / "Otro"
+    otro.mkdir()
+    (otro / "plugins.txt").write_bytes((rig.perfil / "plugins.txt").read_bytes())
+    (otro / "modlist.txt").write_bytes(rig.modlist.read_bytes())
+    manifiesto = gp.capturar_manifiesto(
+        overwrite_grass_dir=rig.overwrite_grass,
+        plugins_txt=otro / "plugins.txt",
+        modlist_clon=rig.perfiles / "SkyClaw-GrassCache" / "modlist.txt",
+        mods_dir=rig.mods,
+        overwrite_dir=rig.overwrite,
+        alcance_w=("Tamriel", "DLC2SolstheimWorld"),
+    )
+    gp.escribir_certificado(
+        mods_dir=rig.mods, perfil="Otro", run_id=RUN_ID, manifiesto=manifiesto, endurecer=_sin_endurecer
+    )
+    assert (await _activar(rig, almacen, lock_manager, perfil_mo2="Otro"))["success"] is True
+    for nombre, datos in ARTEFACTOS.items():  # el pasto vuelve al overwrite para el perfil del test
+        (rig.overwrite_grass / nombre).write_bytes(datos)
+    rig.certificar()
+    sin_conflicto = await _estado(rig, almacen)
+    assert not any(d.estado is ga.EstadoGrass.CONFLICTO_MULTI_PERFIL for d in sin_conflicto.diagnosticos)
+
+    (rig.mods / gp.nombre_del_mod("Otro") / "grass" / "Tamrielx000y001.cgid").unlink()
+
+    informe = await _estado(rig, almacen)
+    assert any(
+        d.estado is ga.EstadoGrass.CONFLICTO_MULTI_PERFIL and "'Otro'" in d.detalle for d in informe.diagnosticos
+    )
+
+
+@symlink_guard
+@pytest.mark.parametrize("enlace", ["overwrite", "overwrite/Grass", "overwrite/Grass/sub"])
+def test_el_apartado_no_sigue_enlaces_en_el_origen(rig: Rig, tmp_path: pathlib.Path, enlace: str) -> None:
+    """Hermano de la recuperación: el PRIMER movimiento también valida toda la cadena del origen. Un
+    ``overwrite`` enlazado al mismo volumen pasaba el chequeo de dispositivo y el rename sacaba archivos de un
+    árbol ajeno (review CodeRabbit #1212). Se enumera cada eslabón: la raíz, la carpeta del caché y un hijo."""
+    rig.certificar()
+    certificado = gp.leer_certificado(mods_dir=rig.mods, perfil=PERFIL)
+    afuera = tmp_path / "afuera"
+    if enlace == "overwrite/Grass/sub":
+        afuera.mkdir()
+        (afuera / "Tamrielx000y001.cgid").write_bytes(ARTEFACTOS["Tamrielx000y001.cgid"])
+        os.symlink(afuera, rig.overwrite_grass / "sub", target_is_directory=True)
+    else:
+        real = rig.raiz.joinpath(*enlace.split("/"))
+        real.rename(afuera)
+        os.symlink(afuera, real, target_is_directory=True)
+    antes = _bytes_del_arbol(afuera)
+
+    with pytest.raises(OSError):
+        ga.apartar_overwrite_grass(
+            data_root=rig.raiz,
+            perfil=PERFIL,
+            manifiesto=certificado.manifiesto,
+            run_id=RUN_ID,
+            maquina=MAQUINA,
+            endurecer=_sin_endurecer,
+        )
+
+    assert _bytes_del_arbol(afuera) == antes
+    assert ga.journals_de_apartado(rig.raiz) == []
+
+
+def test_restaurar_no_devuelve_un_cgid_alterado_en_el_apartado(rig: Rig) -> None:
+    """Un ``.cgid`` apartado que cambió no vuelve al overwrite: el arranque queda en HOLD con el journal."""
+    apartado = _apartar(rig, duenio=_duenio_muerto())
+    (apartado.carpeta / "Tamrielx000y001.cgid").write_bytes(b"alterado")
+
+    informes = ga.recuperar_apartados_grass(data_root=rig.raiz, maquina=MAQUINA)
+
+    assert [i.veredicto for i in informes] == [Veredicto.CONCURRENT_MODIFICATION]
+    assert not (rig.overwrite_grass / "Tamrielx000y001.cgid").exists()
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+
+
+@pytest.mark.parametrize("exclusivo", [True, False])
+def test_un_journal_que_no_se_termina_de_escribir_no_queda(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, exclusivo: bool
+) -> None:
+    """Disco lleno a mitad de la escritura: ni un journal truncado (que el arranque leería como corrupto y que
+    bloquearía la próxima activación) ni un temporal huérfano; el journal ya confirmado queda intacto."""
+    ruta = tmp_path / f"{RUN_ID}.json"
+    previo = b""
+    if not exclusivo:
+        ga._escribir_journal(ruta, {"estado": "previo"}, exclusivo=True)
+        previo = ruta.read_bytes()
+    escribir = os.write
+    llamadas = {"n": 0}
+
+    def _disco_lleno(fd: int, datos: Any) -> int:
+        llamadas["n"] += 1
+        if llamadas["n"] == 1:
+            return escribir(fd, bytes(datos)[:3])
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "write", _disco_lleno)
+    with pytest.raises(OSError):
+        ga._escribir_journal(ruta, {"estado": "nuevo", "relleno": "x" * 64}, exclusivo=exclusivo)
+    monkeypatch.undo()
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ([] if exclusivo else [ruta.name])
+    if not exclusivo:
+        assert ruta.read_bytes() == previo
+
+
+async def test_si_no_se_puede_leer_el_modlist_no_se_aparta_nada(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La captura del modlist va ANTES del apartado y dentro del contrato: un fallo de lectura devuelve
+    ``success=False`` + ``message`` y ``overwrite/Grass`` no se mueve (antes el ``OSError`` escapaba con el
+    apartado hecho y el dueño vivo, así que ni el arranque lo devolvía)."""
+    rig.certificar()
+    publicado = {"listo": False}
+    publicar = gp._publicar_bajo_locks
+
+    async def _publicar_y_marcar(*a: Any, **k: Any) -> dict[str, Any]:
+        resultado = await publicar(*a, **k)
+        publicado["listo"] = True
+        return resultado
+
+    leer = pathlib.Path.read_bytes
+
+    def _ilegible(self: pathlib.Path) -> bytes:
+        if publicado["listo"] and self == rig.modlist:
+            raise OSError("modlist bloqueado por otro proceso")
+        return leer(self)
+
+    monkeypatch.setattr(gp, "_publicar_bajo_locks", _publicar_y_marcar)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _ilegible)
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is False
+    assert resultado["message"]
+    assert resultado["estado"] == "PRECONDITION_FAILED"
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert ga.journals_de_apartado(rig.raiz) == []
+    assert _reserva_load_order() == []
+
+
+@pytest.mark.parametrize("paso", ["confirmar", "descartar"])
+async def test_la_confirmacion_del_apartado_decide_la_reserva(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, paso: str
+) -> None:
+    """Se enumeran los dos pasos del cierre. Sin confirmación durable el journal sigue en ``APARTANDO`` y el
+    arranque RESTAURA: no es una activación cerrada y la reserva queda retenida (D-L5). Si la confirmación es
+    durable y sólo falla el descarte, la activación vale y el arranque descarta la copia redundante."""
+
+    def _falla(self: ga.Apartado) -> None:
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(ga.Apartado, "marcar_confirmado" if paso == "confirmar" else "descartar", _falla)
+    rig.certificar()
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+    if paso == "confirmar":
+        assert resultado["success"] is False
+        assert resultado["estado"] == "ACTIVATION_ROLLBACK_PENDING"
+        assert _reserva_load_order() == [(ga.AGENT_ID,)]
+    else:
+        assert resultado["success"] is True
+        assert _reserva_load_order() == []
+
+
+@pytest.mark.parametrize("momento", ["antes_del_modlist", "antes_de_restaurar"])
+@pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
+async def test_la_reversion_reverifica_las_leases_antes_de_cada_efecto(
+    rig: Rig,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    lease: str,
+    momento: str,
+) -> None:
+    """El veto de la reversión no se evalúa una sola vez: una lease perdida DURANTE la reversión (heartbeat
+    fallido en una espera) frena el efecto siguiente. Se enumeran las dos leases y los dos efectos."""
+    from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
+    from sky_claw.app.db.locks import SnapshotTransactionLock
+
+    clase = SnapshotTransactionLock if lease == "grass-cache" else LoadOrderTransaction
+    perdida = {"activa": False}
+    original = clase.lease_lost
+
+    def _lease_lost(self: Any) -> bool:
+        return (perdida["activa"] and type(self) is clase) or original.fget(self)
+
+    monkeypatch.setattr(clase, "lease_lost", property(_lease_lost))
+
+    def _no_verifica(*_a: Any, **_k: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("MO2 reescribió el archivo")
+
+    monkeypatch.setattr(ga, "_verificar_activacion", _no_verifica)
+    if momento == "antes_del_modlist":
+        estaba = ga._estaba_habilitado
+
+        def _y_perder(*a: Any, **k: Any) -> bool:
+            perdida["activa"] = True
+            return estaba(*a, **k)
+
+        monkeypatch.setattr(ga, "_estaba_habilitado", _y_perder)
+    else:
+        transicion = rig.mo2.aplicar_transicion_grass
+
+        async def _transicion_y_perder(**k: Any) -> Any:
+            hecho = await transicion(**k)
+            if not k["activar"]:
+                perdida["activa"] = True
+            return hecho
+
+        monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _transicion_y_perder)
+    rig.certificar()
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert rig.cgid_en_overwrite() == set()  # overwrite/Grass no se restauró sin exclusividad
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+    assert (f"+{GCH}" in rig.lineas()) is (momento == "antes_del_modlist")
+    assert _reserva_load_order() == [(ga.AGENT_ID,)]
+
+
+async def test_si_la_reversion_no_puede_releer_el_modlist_la_reserva_queda(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin poder releer el modlist no se puede afirmar que GCH quedó apagado: la reserva no se acredita aunque
+    ``overwrite/Grass`` sí se restaure (D-L5)."""
+    ilegible = {"activo": False}
+
+    def _no_verifica(*_a: Any, **_k: Any) -> None:
+        ilegible["activo"] = True
+        raise ga.ActivacionNoVerificadaError("MO2 reescribió el archivo")
+
+    leer = pathlib.Path.read_bytes
+
+    def _lectura(self: pathlib.Path) -> bytes:
+        if ilegible["activo"] and self == rig.modlist:
+            raise OSError("modlist bloqueado por otro proceso")
+        return leer(self)
+
+    monkeypatch.setattr(ga, "_verificar_activacion", _no_verifica)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _lectura)
+    rig.certificar()
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "ACTIVATION_ROLLBACK_PENDING"
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert _reserva_load_order() == [(ga.AGENT_ID,)]
+
+
+async def test_un_lockerror_sin_lease_marcada_tambien_veta_la_reversion(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La tercera causa del veto, además de las dos leases: un ``LockError`` que no marca ``lease_lost`` (la base
+    de locks no responde) tampoco prueba exclusividad, y la reversión no muta. Sin este caso, el chequeo por
+    causa era indistinguible de los reverificados por efecto."""
+    from sky_claw.app.db.locks import LockError, SnapshotTransactionLock
+
+    fallar = {"activo": False}
+    original = SnapshotTransactionLock.assert_owned
+
+    async def _assert_owned(self: Any, *, verify_db: bool = True) -> None:
+        if fallar["activo"]:
+            raise LockError("la base de locks no responde (prueba)")
+        await original(self, verify_db=verify_db)
+
+    apartar = ga.apartar_overwrite_grass
+
+    def _apartar_y_fallar(**kwargs: Any) -> ga.Apartado | None:
+        apartado = apartar(**kwargs)
+        fallar["activo"] = True
+        return apartado
+
+    monkeypatch.setattr(SnapshotTransactionLock, "assert_owned", _assert_owned)
+    monkeypatch.setattr(ga, "apartar_overwrite_grass", _apartar_y_fallar)
+    rig.certificar()
+    antes = rig.modlist.read_bytes()
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert rig.cgid_en_overwrite() == set()
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
     assert rig.modlist.read_bytes() == antes

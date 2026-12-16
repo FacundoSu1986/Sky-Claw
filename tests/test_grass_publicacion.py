@@ -1340,3 +1340,40 @@ async def test_una_publicacion_revertida_con_el_journal_cerrado_libera_la_reserv
 
     assert resultado["estado"] == "PUBLISH_ROLLED_BACK"
     assert _reserva_load_order() == []
+
+
+@pytest.mark.parametrize("momento", ["antes_del_journal", "despues_del_journal"])
+async def test_un_abrir_fallido_retiene_la_reserva_solo_si_el_journal_quedo(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    momento: str,
+) -> None:
+    """``abrir`` puede fallar DESPUÉS de escribir el journal (relectura distinta, ``fsync`` del directorio): el
+    estado del llamador no puede decir «cerrado» con el journal en disco, o la reserva de ``load-order`` se
+    liberaba igual (D-L5, review CodeRabbit #1212). Se enumeran los dos momentos del fallo."""
+    mo2.certificar()
+    abrir = generico.abrir
+
+    def _abrir_que_falla(*a: Any, **k: Any) -> Any:
+        if momento == "antes_del_journal":
+            raise OSError("sin permisos en la carpeta de backups")
+        abrir(*a, **k)
+        raise generico.JournalError("la relectura del journal no coincide")
+
+    monkeypatch.setattr(generico, "abrir", _abrir_que_falla)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["message"]
+    if momento == "antes_del_journal":
+        assert resultado["estado"] == "PRECONDITION_FAILED"
+        assert gp.journals_de_grass(almacen) == []
+        assert _reserva_load_order() == []
+    else:
+        assert resultado["estado"] == "PUBLISH_ROLLBACK_PENDING"
+        assert len(gp.journals_de_grass(almacen)) == 1
+        assert _reserva_load_order() == [(gp.AGENT_ID,)]
