@@ -329,6 +329,17 @@ def test_la_captura_lee_plugins_txt_en_la_codificacion_del_sistema(mo2: Instalac
     assert leido.manifiesto.huella.plugins_y_orden == ("Skyrim.esm", acentuado)
 
 
+def test_la_huella_conserva_cualquier_byte_del_nombre_de_plugin(mo2: Instalacion) -> None:
+    """Otras páginas de código (cp1251: ``Ѓ`` es ``0x81``, indefinido en cp1252) tampoco fallan ni pierden
+    información: cada byte del nombre vuelve tal cual."""
+    crudo = b"\x81\x8d\x90\xc0\xff.esp"
+    (mo2.perfiles / PERFIL / "plugins.txt").write_bytes(b"*Skyrim.esm\r\n*" + crudo + b"\r\n")
+
+    plugins = mo2.manifiesto().huella.plugins_y_orden
+
+    assert [n.encode("latin-1") for n in plugins] == [b"Skyrim.esm", crudo]
+
+
 def test_el_certificado_se_escribe_y_se_lee(mo2: Instalacion) -> None:
     ruta = mo2.certificar()
 

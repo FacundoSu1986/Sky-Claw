@@ -356,10 +356,16 @@ def _leer_archivo_regular(ruta: pathlib.Path, *, maximo: int) -> bytes:
 
 
 def _plugins_habilitados(plugins_txt: pathlib.Path) -> tuple[str, ...]:
+    """Plugins activos de ``plugins.txt`` en orden, como texto para la huella.
+
+    MO2 escribe ``plugins.txt`` con encoding ``System`` (cp1252 en un Windows en español), así que un
+    plugin acentuado no es UTF-8 válido (review Codex #1209). Se decodifica con ``latin-1``, igual que
+    ``mo2.vfs_attestation``: biyección sobre bytes, nunca falla ni pierde información y es determinista.
+    """
     try:
         datos = _leer_archivo_regular(plugins_txt, maximo=_MAX_BYTES_DEL_CERTIFICADO)
-        return tuple(nombre.decode("utf-8") for nombre, activo in parse_load_order_bytes(datos) if activo)
-    except (OSError, UnicodeDecodeError) as exc:
+        return tuple(nombre.decode("latin-1") for nombre, activo in parse_load_order_bytes(datos) if activo)
+    except OSError as exc:
         raise CertificadoGrassError(f"plugins.txt ilegible para la huella ({plugins_txt}): {exc}") from exc
 
 
@@ -783,6 +789,10 @@ async def _publicar_bajo_lock(
     # 2. Staging verificado: se arma entero ANTES de tocar ``mods/``.
     lo_tx.iniciar_mutacion()
     corrida = raiz_de_grass(mods_dir) / "staging" / run_id
+    # Review Codex #1209: una cancelación ANTES del journal no tocó ``mods/``. Con la copia terminal
+    # (``mutar_hasta_terminal``) y el staging retirado, el cierre se acredita para liberar la reserva
+    # de ``load-order``; con el journal abierto no, y la reserva queda para la recuperación.
+    cancelada_antes_del_journal = False
     try:
         try:
             staging_mod = await mutar_hasta_terminal(
@@ -799,6 +809,9 @@ async def _publicar_bajo_lock(
             )
         except OSError as exc:
             raise _RechazoError(_E.PRECONDICION_FALLIDA, f"no se pudo armar el staging: {exc}") from exc
+        except asyncio.CancelledError:
+            cancelada_antes_del_journal = True
+            raise
         if tx.lease_lost:
             raise _RechazoError(
                 _E.LEASE_PERDIDA, "se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó"
@@ -821,6 +834,14 @@ async def _publicar_bajo_lock(
             await mutar_hasta_terminal(_limpiar_staging, corrida)
         except OSError:
             logger.warning("Grass Cache: el staging '%s' no se pudo retirar", corrida, exc_info=True)
+        # Si la limpieza se cancela de nuevo, su ``CancelledError`` sale antes de llegar acá y la
+        # reserva se conserva: solo se acredita lo demostrado terminal.
+        if cancelada_antes_del_journal:
+            try:
+                lo_tx.acreditar_cierre()
+            except LockError:
+                # Nunca reemplaza a la cancelación: sin acreditar, la reserva queda para recuperar.
+                logger.warning("Grass Cache: no se acreditó el cierre tras la cancelación", exc_info=True)
 
 
 async def _instalar(
