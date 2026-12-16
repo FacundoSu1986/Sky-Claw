@@ -540,6 +540,7 @@ async def test_un_almacen_de_journals_ilegible_devuelve_el_contrato(
     assert resultado["success"] is False
     assert resultado["estado"] == "PRECONDITION_FAILED"
     assert "acceso denegado" in resultado["message"]
+    monkeypatch.undo()  # ``_nada_publicado`` vuelve a leer el almacén con la función real
     _nada_publicado(mo2, almacen)
 
 

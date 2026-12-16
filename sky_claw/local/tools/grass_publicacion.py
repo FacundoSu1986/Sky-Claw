@@ -748,9 +748,12 @@ async def _publicar_bajo_lock(
     perfil = perfil_de_publicacion(perfil_real)
     mod = perfil.nombre_del_mod
     await asyncio.to_thread(_exigir_procesos_cerrados, process_lister)
-    pendientes = [
-        j for j in await asyncio.to_thread(journals_de_grass, almacen) if j.name.startswith(perfil.prefijo_de_journal)
-    ]
+    try:
+        journals = await asyncio.to_thread(journals_de_grass, almacen)
+    except OSError as exc:
+        # Review CodeRabbit #1209: un almacén ilegible es una precondición, no una excepción al caller.
+        raise _RechazoError(_E.PRECONDICION_FALLIDA, f"no se puede leer el almacén de journals: {exc}") from exc
+    pendientes = [j for j in journals if j.name.startswith(perfil.prefijo_de_journal)]
     if pendientes:
         raise _RechazoError(
             _E.PRECONDICION_FALLIDA,
@@ -790,8 +793,10 @@ async def _publicar_bajo_lock(
     lo_tx.iniciar_mutacion()
     corrida = raiz_de_grass(mods_dir) / "staging" / run_id
     # Review Codex #1209: una cancelación ANTES del journal no tocó ``mods/``. Con la copia terminal
-    # (``mutar_hasta_terminal``) y el staging retirado, el cierre se acredita para liberar la reserva
-    # de ``load-order``; con el journal abierto no, y la reserva queda para la recuperación.
+    # (``mutar_hasta_terminal``) y la limpieza del staging intentada, el cierre se acredita para liberar
+    # la reserva de ``load-order``, igual que el camino normal (un staging que no se pudo retirar sólo se
+    # loguea: vive fuera de ``mods/`` y no es estado de load-order); con el journal abierto no se acredita
+    # y la reserva queda para la recuperación.
     cancelada_antes_del_journal = False
     try:
         try:
@@ -816,6 +821,9 @@ async def _publicar_bajo_lock(
             raise _RechazoError(
                 _E.LEASE_PERDIDA, "se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó"
             )
+        # Guardarraíl 1 (review CodeRabbit #1209): armar el staging puede tardar minutos; MO2 y el juego
+        # se re-verifican justo antes de tocar ``mods/``. Achica la ventana, no la elimina.
+        await asyncio.to_thread(_exigir_procesos_cerrados, process_lister)
         # 3. Journal + move-aside + rename + verificación + PUBLISHED.
         return await _instalar(
             tx,

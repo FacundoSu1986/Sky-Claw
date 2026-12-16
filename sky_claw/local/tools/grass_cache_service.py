@@ -1189,6 +1189,11 @@ class GrassCacheService:
                     resultado["certificado_de_publicacion"] = str(ruta_cert)
                 except (CertificadoGrassError, OSError, ValueError) as exc:
                     resultado["certificado_de_publicacion_error"] = str(exc)
+                except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                    # Review CodeRabbit #1209: todo ``started`` tiene su evento terminal. El journal ya se
+                    # cerró arriba, así que acá sólo se publica la interrupción antes de propagar.
+                    await _publicar_interrupcion()
+                    raise
             if resultado.get("certificado_de_publicacion_error"):
                 logger.warning(
                     "Grass Cache: no se pudo dejar el certificado de publicación (la caché quedó generada, "
