@@ -2581,6 +2581,42 @@ async def test_pr_k_la_captura_corre_bajo_el_lock_antes_del_teardown_y_fuera_del
     assert orden.index("lock-in") < orden.index("captura") < orden.index("teardown") < orden.index("lock-out")
 
 
+async def test_pr_k_cancelar_durante_el_certificado_publica_el_evento_terminal(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review CodeRabbit #1209: todo ``started`` tiene su ``completed``. Una cancelación mientras se
+    escribe el certificado (después de cerrar el journal) también publica el cierre como ``cancelled``."""
+    import threading
+
+    from sky_claw.local.tools import grass_cache_service as servicio_mod
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+    entro, soltar = threading.Event(), threading.Event()
+    original = servicio_mod.escribir_certificado
+
+    def _lento(**kwargs: Any) -> Any:
+        entro.set()
+        soltar.wait(10)
+        return original(**kwargs)
+
+    monkeypatch.setattr(servicio_mod, "escribir_certificado", _lento)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=_resultado_certificado())
+    _construir_config_mod_real(colab, mo2_root)
+
+    tarea = asyncio.ensure_future(service.generate(_PAYLOAD))
+    assert await asyncio.to_thread(entro.wait, 10)
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    soltar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+
+    eventos = [llamada.args[0] for llamada in colab["event_bus"].publish.await_args_list]
+    assert [evento.topic for evento in eventos] == ["pipeline.grass_cache.started", "pipeline.grass_cache.completed"]
+    assert eventos[-1].payload["success"] is False
+    assert eventos[-1].payload["outcome"] == "cancelled"
+
+
 async def test_pr_k_un_fallo_al_certificar_no_tumba_el_ritual(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

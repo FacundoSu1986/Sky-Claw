@@ -498,6 +498,51 @@ async def test_con_mo2_o_el_juego_abiertos_no_se_toca_nada(
     _nada_publicado(mo2, almacen)
 
 
+async def test_si_mo2_abre_durante_el_staging_no_se_toca_mods(
+    mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
+) -> None:
+    """Review CodeRabbit #1209 (guardarraíl 1): armar el staging puede tardar minutos. Si MO2 se abre en
+    ese lapso, la re-verificación justo antes de tocar ``mods/`` lo detecta y no se publica nada."""
+    mo2.certificar()
+    llamadas: list[int] = []
+
+    def _lister() -> tuple[str, ...]:
+        llamadas.append(1)
+        return () if len(llamadas) == 1 else ("ModOrganizer.exe",)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, process_lister=_lister)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "PROCESSES_RUNNING"
+    assert len(llamadas) == 2
+    _nada_publicado(mo2, almacen)
+    assert _reserva_load_order() == []
+
+
+async def test_un_almacen_de_journals_ilegible_devuelve_el_contrato(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review CodeRabbit #1209: si el almacén de journals no se puede leer, la publicación devuelve
+    ``success``/``message`` (``PRECONDITION_FAILED``) en vez de dejar escapar el ``OSError``."""
+    mo2.certificar()
+
+    def _ilegible(_almacen: AlmacenDeJournal) -> list[pathlib.Path]:
+        raise PermissionError("acceso denegado")
+
+    monkeypatch.setattr(gp, "journals_de_grass", _ilegible)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "PRECONDITION_FAILED"
+    assert "acceso denegado" in resultado["message"]
+    _nada_publicado(mo2, almacen)
+
+
 async def test_si_no_se_pueden_listar_los_procesos_falla_cerrado(
     mo2: Instalacion, almacen: AlmacenDeJournal, lock_manager: Any, tmp_path: pathlib.Path
 ) -> None:
