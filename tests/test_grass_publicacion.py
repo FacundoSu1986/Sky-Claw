@@ -19,6 +19,7 @@ Contrato que congela este archivo:
 from __future__ import annotations
 
 import ast
+import asyncio
 import hashlib
 import json
 import pathlib
@@ -298,9 +299,34 @@ def test_la_captura_falla_cerrado_sin_grasscontrol_efectivo(mo2: Instalacion) ->
 
 
 def test_la_captura_falla_cerrado_con_plugins_ilegible(mo2: Instalacion) -> None:
-    (mo2.perfiles / PERFIL / "plugins.txt").write_bytes(b"*Skyrim.esm\n*\xff\xfe.esp\n")
+    plugins = mo2.perfiles / PERFIL / "plugins.txt"
+    plugins.unlink()
+    plugins.mkdir()  # no es un archivo regular: no hay huella posible
     with pytest.raises(gp.CertificadoGrassError, match="plugins"):
         mo2.manifiesto()
+
+
+def test_la_captura_lee_plugins_txt_en_la_codificacion_del_sistema(mo2: Instalacion) -> None:
+    """Review Codex #1209: MO2 escribe ``plugins.txt`` con encoding ``System`` (cp1252 en un Windows en
+    español), así que un plugin acentuado no es UTF-8 válido. La huella lo lee con ``latin-1``, igual
+    que ``vfs_attestation``: biyección sobre bytes, sin pérdida y determinista; el certificado lo
+    conserva tal cual."""
+    acentuado = "EspadaÉlfica.esp"
+    (mo2.perfiles / PERFIL / "plugins.txt").write_bytes(
+        f"*Skyrim.esm\r\n*{acentuado}\r\nApagadoÑ.esp\r\n".encode("cp1252")
+    )
+
+    manifiesto = mo2.manifiesto()
+
+    assert manifiesto.huella.plugins_y_orden == ("Skyrim.esm", acentuado)
+    assert tuple(n.encode("latin-1") for n in manifiesto.huella.plugins_y_orden) == (
+        b"Skyrim.esm",
+        acentuado.encode("cp1252"),
+    )
+    assert mo2.manifiesto().huella.sha256 == manifiesto.huella.sha256
+    mo2.certificar()
+    leido = gp.leer_certificado(mods_dir=mo2.mods, perfil=PERFIL)
+    assert leido.manifiesto.huella.plugins_y_orden == ("Skyrim.esm", acentuado)
 
 
 def test_el_certificado_se_escribe_y_se_lee(mo2: Instalacion) -> None:
@@ -637,15 +663,6 @@ async def test_las_precondiciones_corren_dentro_de_los_locks(
     mo2.certificar()
     observado: dict[str, Any] = {}
 
-    def _reserva_load_order() -> list[Any]:
-        import contextlib
-        import sqlite3
-
-        from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
-
-        with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as con:
-            return list(con.execute("SELECT agent FROM load_order_reservation"))
-
     def _lister() -> tuple[str, ...]:
         observado["procesos"] = (set(_LockObservado.tomados), _reserva_load_order())
         return ()
@@ -797,6 +814,82 @@ async def test_si_la_primera_publicacion_falla_no_queda_mod_a_medias(
     assert resultado["estado"] == "PUBLISH_ROLLED_BACK"
     assert not mo2.mod.exists()
     assert gp.journals_de_grass(almacen) == []
+
+
+def _reserva_load_order() -> list[Any]:
+    """Filas de la reserva durable de ``load-order`` (vacía = nadie la retiene)."""
+    import contextlib
+    import sqlite3
+
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
+    with contextlib.closing(sqlite3.connect(LoadOrderCoordination().db_path)) as con:
+        return list(con.execute("SELECT agent FROM load_order_reservation"))
+
+
+def _bloquear_en(monkeypatch: pytest.MonkeyPatch, nombre: str) -> tuple[threading.Event, threading.Event]:
+    """Retiene el hilo de ``gp.<nombre>`` hasta ``soltar``; ``entro`` avisa que ya está corriendo."""
+    entro, soltar = threading.Event(), threading.Event()
+    original = getattr(gp, nombre)
+
+    def _bloqueante(*args: Any, **kwargs: Any) -> Any:
+        entro.set()
+        soltar.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(gp, nombre, _bloqueante)
+    return entro, soltar
+
+
+async def _cancelar_mientras_corre(tarea: asyncio.Task[Any], entro: threading.Event, soltar: threading.Event) -> None:
+    """Cancela con el hilo todavía vivo, lo suelta y exige que la cancelación se propague."""
+    assert await asyncio.to_thread(entro.wait, 10)
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    soltar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+
+
+async def test_cancelar_durante_el_staging_libera_la_reserva_de_load_order(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review Codex #1209: cancelar mientras se copia el staging no toca ``mods/`` ni abre journal.
+    Con la copia terminal y el staging retirado, el cierre se acredita y la reserva de ``load-order``
+    se libera: no hace falta un ``reservation-release`` manual y la publicación siguiente corre."""
+    mo2.certificar()
+    entro, soltar = _bloquear_en(monkeypatch, "_armar_staging")
+
+    tarea = asyncio.ensure_future(_publicar(mo2, almacen, lock_manager, tmp_path))
+    await _cancelar_mientras_corre(tarea, entro, soltar)
+
+    _nada_publicado(mo2, almacen)
+    assert _reserva_load_order() == []
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+    assert resultado["success"] is True, resultado["message"]
+
+
+async def test_cancelar_con_el_journal_abierto_conserva_la_reserva_de_load_order(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La otra mitad: si la cancelación llega con el journal abierto (``mods/`` ya pudo cambiar), el
+    cierre NO se acredita y la reserva durable queda para la recuperación, como antes."""
+    mo2.certificar()
+    entro, soltar = _bloquear_en(monkeypatch, "_verificar_mod_publicado")
+
+    tarea = asyncio.ensure_future(_publicar(mo2, almacen, lock_manager, tmp_path))
+    await _cancelar_mientras_corre(tarea, entro, soltar)
+
+    assert _reserva_load_order() == [(gp.AGENT_ID,)]
+    assert len(gp.journals_de_grass(almacen)) == 1
 
 
 # --------------------------------------------------------------------------- recuperación (D-K2/D-K3)
