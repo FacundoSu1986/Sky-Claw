@@ -512,6 +512,59 @@ async def test_desactivar_funciona_aunque_falte_el_certificado(
     assert f"-{GCH}" in rig.lineas()
 
 
+async def test_desactivar_apaga_gch_y_el_mod_de_cache_en_una_sola_escritura(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-L3: el mod de caché trae ``GrassControl.ini`` con ``Only-load-from-cache=True``. Desactivar deja de
+    consumir la caché de verdad: GCH y el mod quedan deshabilitados en UNA escritura del embudo."""
+    await _activado(rig, almacen, lock_manager)
+    escrituras: list[list[str]] = []
+    original = MO2Controller._escribir_modlist
+
+    async def _contar(self: MO2Controller, *args: Any, **kwargs: Any) -> None:
+        escrituras.append(list(args[1]))
+        await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(MO2Controller, "_escribir_modlist", _contar)
+
+    resultado = await _desactivar(rig, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert len(escrituras) == 1
+    assert f"-{MOD}" in rig.lineas()
+    assert f"-{GCH}" in rig.lineas()
+    assert not any(linea.lower() in {f"+{MOD}".lower(), f"+{GCH}".lower()} for linea in rig.lineas())
+    assert rig.modlist.read_bytes().startswith(BOM)
+    informe = await _estado(rig, almacen)
+    assert informe.gch_habilitado is False and informe.mod_habilitado is False
+    assert ga.EstadoGrass.CONSUMIDOR_SIN_CACHE not in {d.estado for d in informe.diagnosticos}
+
+
+async def test_desactivar_sin_el_mod_de_cache_en_el_modlist_igual_apaga_gch(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """Vía de escape: si el mod de caché no figura en el perfil, deshabilitar GCH no falla."""
+    rig.modlist.write_bytes(BOM + f"# MO2\r\n+Otro Mod\r\n+{GCH}\r\n+{NGIO}\r\n".encode())
+
+    resultado = await _desactivar(rig, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert rig.lineas() == ["# MO2", "+Otro Mod", f"-{GCH}", f"+{NGIO}"]
+
+
+async def test_desactivar_con_gch_ya_apagado_retira_el_mod_de_cache(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """El mod de caché habilitado sin GCH sigue imponiendo sus INIs de consumo: desactivar también lo apaga."""
+    await _activado(rig, almacen, lock_manager)
+    await rig.mo2.toggle_mod_in_modlist(GCH, PERFIL, enable=False)
+
+    resultado = await _desactivar(rig, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert f"-{MOD}" in rig.lineas() and f"-{GCH}" in rig.lineas()
+
+
 # --------------------------------------------------------------------------- D-L6: reversión honesta
 
 

@@ -1199,7 +1199,8 @@ async def desactivar_grass_cache(
     process_lister: Callable[[], Iterable[str]] = gp.listar_procesos,
     lock_factory: Callable[..., SnapshotTransactionLock] = SnapshotTransactionLock,
 ) -> dict[str, Any]:
-    """Deshabilita GCH en ``perfil_mo2`` (la vía de escape): siempre permitido por el embudo, sin exigir caché."""
+    """Deja de consumir la caché en ``perfil_mo2``: deshabilita GCH (la vía de escape, siempre permitida por el
+    embudo y sin exigir caché) y, en la misma escritura, el mod de caché, que trae los INIs de consumo (D-L3)."""
     try:
         gp.validar_nombre_de_perfil(perfil_mo2)
     except ValueError as exc:
@@ -1225,14 +1226,23 @@ async def desactivar_grass_cache(
                 modlist = mo2.data_root / "profiles" / perfil / "modlist.txt"
                 lineas = await asyncio.to_thread(_leer_lineas, modlist)
                 activos = [n for n in mods_habilitados(lineas).values() if es_gch_o_no_inspeccionable(mo2.mods_dir, n)]
+                mod = gp.nombre_del_mod(perfil)
+                previos = await asyncio.to_thread(read_enabled_mods, modlist)
                 lo_tx.iniciar_mutacion()
+                # D-L3: el mod de caché trae los INIs de consumo (`Only-load-from-cache=True`): desactivar lo apaga
+                # junto con GCH, en la MISMA escritura del embudo. Si el mod no figura, sólo se apaga GCH.
                 for nombre in activos:
                     await mo2.aplicar_transicion_grass(
-                        profile=perfil, mod_de_cache=gp.nombre_del_mod(perfil), gch=nombre, activar=False
+                        profile=perfil, mod_de_cache=mod, gch=nombre, activar=False, retirar_mod_de_cache=True
                     )
+                if not activos and _coincidencias_de_mod(previos, mod):
+                    # GCH ya estaba apagado pero el mod seguía imponiendo sus INIs: se apaga por el embudo.
+                    await mo2.toggle_mod_in_modlist(mod, perfil, enable=False)
                 restantes = await asyncio.to_thread(read_enabled_mods, modlist)
                 if any(_coincidencias_de_mod(restantes, nombre) for nombre in activos):
                     raise ActivacionNoVerificadaError("Grass Cache Helper NG sigue habilitado tras escribir")
+                if _coincidencias_de_mod(restantes, mod):
+                    raise ActivacionNoVerificadaError(f"'{mod}' sigue habilitado tras escribir")
                 resultado = _resultado(_A.DESACTIVADA, perfil=perfil, gch=activos)
             except gp.RechazoDePublicacionError as exc:
                 resultado = _resultado(_mapear_rechazo_de_publicacion(exc).estado, str(exc))

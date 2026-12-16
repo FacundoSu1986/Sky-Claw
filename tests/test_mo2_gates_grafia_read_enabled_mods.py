@@ -601,8 +601,9 @@ CENSO_DE_LECTORES = {
     # preset, también vía ``indexar_ganadores``; ante un perfil ambiguo no hay sugerencia.
     "sky_claw/local/tools/bodyslide_service.py": 3,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
-    # PR-L grass cache: la verificación del paso 6 de la activación y la de la desactivación.
-    "sky_claw/local/tools/grass_activacion.py": 2,
+    # PR-L grass cache: la verificación del paso 6 de la activación y, en la desactivación, la lectura previa
+    # (¿el mod de caché estaba habilitado?) y la verificación posterior.
+    "sky_claw/local/tools/grass_activacion.py": 3,
 }
 
 #: Cómo contesta cada consumidor "¿dónde está este mod?". Incluye los INDIRECTOS

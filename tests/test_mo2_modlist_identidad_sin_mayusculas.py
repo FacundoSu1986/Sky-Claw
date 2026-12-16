@@ -332,6 +332,8 @@ CALLERS_DE_LA_PRIMITIVA = frozenset(
         "sky_claw/app/gui/controllers/ritual_runner.py",
         "sky_claw/local/mo2/grass_profile.py",
         "sky_claw/local/mo2/vfs.py",
+        # PR-L: la desactivación de Grass Cache apaga el mod de caché cuando GCH ya estaba apagado (embudo).
+        "sky_claw/local/tools/grass_activacion.py",
     }
 )
 
