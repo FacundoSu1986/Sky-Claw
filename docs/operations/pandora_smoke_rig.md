@@ -6,6 +6,18 @@
 > en el repositorio. Esta guía fija **antes** de correr qué resultado confirma y qué resultado refuta cada
 > hipótesis (preregistro), para que el resultado no se interprete a posteriori.
 >
+> **Antes de correr, leer esto (rig parcial del 15–16/12/2026, fuera de este protocolo y sin MO2):** el
+> binario instalado es **Pandora 5.0.0-beta**, no 4.3.1-beta. Ignora `--tesv`/`--output` y escribe donde
+> diga el `Settings.json` junto a su `.exe`; si ese archivo falta, copia el de
+> `%LOCALAPPDATA%\Pandora Behaviour Engine\`, que puede apuntar a **otra** instalación. En ese rig, una
+> corrida a mano escribió en el sandbox de otro proyecto y borró lo listado en su `PreviousOutput.txt`.
+> Desde #1215, Sky-Claw fija ese archivo antes de cada corrida y lo restaura después. Para P0 (a mano):
+> escribir antes el `Settings.json` de la copia B apuntando a carpetas descartables. Pandora 5 además
+> necesita un `SkyrimSE.exe` junto a `Data`, o espera en su ventana hasta el timeout. Escritura esperada
+> adicional: el `Settings.json` junto al `.exe` cambia durante la corrida y vuelve byte a byte al
+> terminar. Resultados de ese rig en la sección de Pandora de
+> [`pending_ooda_status.md`](../pending_ooda_status.md).
+>
 > **Fuentes canónicas:**
 > - `sky_claw/local/tools/pandora_runner.py`: vector de argumentos, timeout y veredicto por `Engine.log`.
 > - `sky_claw/local/tools/pandora_service.py`: lock, journal y move-aside de la salida administrada.
