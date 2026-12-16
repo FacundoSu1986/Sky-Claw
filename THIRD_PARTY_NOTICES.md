@@ -14,7 +14,7 @@ bundled inside `SkyClawApp.exe` (exportable via `SkyClawApp.exe --export-license
 > `PKG-02`, `PKG-02B`, `PKG-02C`, `PR-LIC-05`, `PR-LIC-05b`, `PR-LIC-06`, `PR-LIC-07` y `P1-D`, **las
 > 16 entradas frontend de NiceGUI efectivamente redistribuidas en `SkyClawApp.exe`** alcanzan
 > `FULL_TEXT_VERIFIED` (incluidos `js:codemirror@6.0.2` [92/92 paquetes] y `js:mermaid@11.17.2`
-> [80/80 paquetes runtime]), mientras que **`js:plotly@3.1.1` queda excluido de `SkyClawApp.exe`**
+> [80/80 paquetes runtime]), mientras que **`js:plotly@4.2.0` queda excluido de `SkyClawApp.exe`**
 > en ambos perfiles (`base` y `native-parallax`) vía `sky_claw.spec` (módulo `nicegui.elements.plotly`
 > y subárbol `nicegui/elements/plotly/` ausentes de los inventarios 03B), conservando sus textos
 > históricos y estado `PENDING_DOCUMENTARY_EVIDENCE` únicamente para artefactos históricos

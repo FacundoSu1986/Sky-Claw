@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import marshal
+import os
 import struct
 import zipfile
 import zlib
@@ -2194,9 +2195,14 @@ def test_todo_el_frontend_de_la_nicegui_fijada_queda_cubierto_por_el_manifest() 
     fijada = re.search(r"(?m)^nicegui==(\S+)", lock)
     assert fijada is not None
     if metadata.version("nicegui") != fijada.group(1):
-        pytest.skip(
+        motivo = (
             f"nicegui instalada {metadata.version('nicegui')} != fijada {fijada.group(1)}: no es el frontend del EXE"
         )
+        # Misma convención que el oráculo PKG-02B de test_third_party_notices_invariant.py: en modo certificante el
+        # desfase es un fallo, nunca un skip silencioso.
+        if os.environ.get("SKYCLAW_CERTIFY_NICEGUI_MATCH") == "1":
+            pytest.fail(f"Modo certificante activo: {motivo}")
+        pytest.skip(motivo)
 
     base = Path(nicegui.__file__).resolve().parent
     activos = [
