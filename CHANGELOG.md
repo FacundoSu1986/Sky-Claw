@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **SBOM: sin copyright inventado para la transcripción de Auto Parallax.** `scripts/reconciliar_sbom.py` declaraba `Copyright (c) doodlum / hakasapl` para `auto_parallax_regla.py`, pero el original (`COPYING` y `src/XSEPlugin.cpp` de `doodlum/skyrim-auto-parallax`) no trae línea de copyright del autor. Ahora `copyrightText` es `NOASSERTION`, como el resto de paquetes sin copyright verificado; la atribución sigue en el comentario del paquete y la licencia sigue en `GPL-3.0-only`. Ancla en `tests/test_inventario_y_reconciliacion_sbom.py`.
+- **README: el `.exe` publicado es `v0.3.0`.** La fila de estado seguía diciendo que el último publicado era `v0.2.4` y que `v0.3.0` salía al empujar el tag. Ancla en `tests/test_readme_estado_release.py`: la fila debe ser coherente con los cortes del CHANGELOG (último corte publicado, o el anterior con el último anunciado como pendiente del tag) y el link debe apuntar a la versión declarada.
 
 ## [0.3.0] - 2026-12-15
 
