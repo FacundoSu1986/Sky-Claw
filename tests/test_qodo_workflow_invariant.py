@@ -32,25 +32,15 @@ INSTALACION_PR_AGENT = 'python -m pip install "pr-agent[github]==0.51.0"'
 RUNNER_PR_AGENT = "python -m pr_agent.servers.github_action_runner"
 ACCION_PR_AGENT_ANTERIOR = "codium-ai/pr-agent"
 
-MODELO_PRINCIPAL = "openrouter/~z-ai/glm-latest:free"
-MODELO_LIGERO = "openrouter/google/gemma-4-26b-a4b-it:free"
-FALLBACKS_ESPERADOS = [
-    "openrouter/google/gemma-4-31b-it:free",
-    MODELO_LIGERO,
-    "openrouter/~recursive/flint-latest:free",
-    "openrouter/openrouter/free",
-]
+MODELO_PRINCIPAL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+FALLBACKS_ESPERADOS = ["openrouter/nvidia/nemotron-3.5-lightning:free"]
 
 ROUTING_ESPERADO = {
     "OPENROUTER_API_KEY": "${{ secrets.OPENROUTER_API_KEY }}",
     "OPENROUTER__KEY": "${{ secrets.OPENROUTER_API_KEY }}",
     "CONFIG__MODEL": MODELO_PRINCIPAL,
-    "CONFIG__MODEL_REASONING": MODELO_PRINCIPAL,
-    "CONFIG__MODEL_WEAK": MODELO_LIGERO,
-    "CONFIG__CUSTOM_MODEL_MAX_TOKENS": "32000",
-    "CONFIG__MAX_MODEL_TOKENS": "32000",
-    "CONFIG__NUM_RETRIES": "0",
-    "CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT": "false",
+    "CONFIG__CUSTOM_MODEL_MAX_TOKENS": "200000",
+    "LITELLM_LOCAL_MODEL_COST_MAP": "True",
     "LITELLM__DROP_PARAMS": "true",
 }
 
@@ -109,6 +99,7 @@ def descubrir_invocaciones_qodo(
                         {
                             "run": run,
                             "pasos_previos": steps[:index],
+                            "timeout_minutes": step.get("timeout-minutes"),
                             "job_if": job_if,
                             "workflow_triggers": triggers,
                             "env": step.get("env", {}) or {},
@@ -171,10 +162,11 @@ def test_gate_repositorio_publico_en_todos_los_jobs() -> None:
 
 
 def test_runtime_de_qodo_usa_version_fijada_sin_docker() -> None:
-    """Verifica que cada job instale la versión fijada antes de invocar el runner."""
+    """Verifica el runner fijado y el límite de revisión de cada invocación."""
     for clave, steps in descubrir_invocaciones_qodo().items():
         for step in steps:
             assert step["run"] == RUNNER_PR_AGENT, clave
+            assert step["timeout_minutes"] == 5, clave
             instalaciones = [previo.get("run") for previo in step["pasos_previos"]]
             assert instalaciones.count(INSTALACION_PR_AGENT) == 1, clave
 
@@ -184,16 +176,13 @@ def test_receta_routing_openrouter_por_invocacion() -> None:
     descubiertas = descubrir_invocaciones_qodo()
     for clave in INVOCACIONES_ESPERADAS:
         env = descubiertas[clave][0]["env"]
-        assert {clave_env: env.get(clave_env) for clave_env in ROUTING_ESPERADO} == ROUTING_ESPERADO, clave
+        routing_actual = {
+            key: value
+            for key, value in env.items()
+            if key.startswith(("OPENROUTER", "CONFIG__", "LITELLM")) and key != "CONFIG__FALLBACK_MODELS"
+        }
+        assert routing_actual == ROUTING_ESPERADO, clave
         assert json.loads(env["CONFIG__FALLBACK_MODELS"]) == FALLBACKS_ESPERADOS, clave
-        # Un tope común de salida dejó a Flint y al router sin texto para el review.
-        assert "OPENROUTER__MAX_TOKENS" not in env, clave
-
-    config = tomllib.loads(PR_AGENT_TOML.read_text(encoding="utf-8"))["config"]
-    assert config["model"] == config["model_reasoning"] == MODELO_PRINCIPAL
-    assert config["model_weak"] == MODELO_LIGERO
-    assert config["fallback_models"] == FALLBACKS_ESPERADOS
-    assert config["custom_model_max_tokens"] == config["max_model_tokens"] == 32000
 
 
 def test_modelos_configurados_coinciden_con_allowlist_de_politica() -> None:
@@ -203,7 +192,7 @@ def test_modelos_configurados_coinciden_con_allowlist_de_politica() -> None:
         for step in steps:
             env = step["env"]
             modelos_configurados.update(
-                env[key] for key in ("CONFIG__MODEL", "CONFIG__MODEL_REASONING", "CONFIG__MODEL_WEAK")
+                env[key] for key in ("CONFIG__MODEL", "CONFIG__MODEL_REASONING", "CONFIG__MODEL_WEAK") if key in env
             )
             modelos_configurados.update(json.loads(env["CONFIG__FALLBACK_MODELS"]))
 

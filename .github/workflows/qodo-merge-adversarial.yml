@@ -63,27 +63,19 @@ jobs:
         run: python -m pip install "pr-agent[github]==0.51.0"
 
       - name: "Ejecutar Qodo Merge / PR-Agent"
+        timeout-minutes: 5
         run: python -m pr_agent.servers.github_action_runner
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Data policy: .github/AI_REVIEW_DATA_POLICY.md — solo datos públicos; revisar proveedores antes de cambiar modelos.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # Dynaconf lee estas claves de entorno antes y después de cargar .pr_agent.toml.
-          CONFIG__MODEL: "openrouter/~z-ai/glm-latest:free"
-          CONFIG__MODEL_REASONING: "openrouter/~z-ai/glm-latest:free"
-          CONFIG__MODEL_WEAK: "openrouter/google/gemma-4-26b-a4b-it:free"
-          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "32000"
-          CONFIG__MAX_MODEL_TOKENS: "32000"
-          CONFIG__FALLBACK_MODELS: >-
-            ["openrouter/google/gemma-4-31b-it:free",
-             "openrouter/google/gemma-4-26b-a4b-it:free",
-             "openrouter/~recursive/flint-latest:free",
-             "openrouter/openrouter/free"]
+          CONFIG__MODEL: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
+          CONFIG__FALLBACK_MODELS: '["openrouter/nvidia/nemotron-3.5-lightning:free"]'
+          # Usa el catálogo incluido en LiteLLM, igual que la imagen anterior.
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
           LITELLM__DROP_PARAMS: "true"
-          # Pasar al siguiente modelo ante un 429 o timeout del proveedor.
-          CONFIG__NUM_RETRIES: "0"
-          CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
 
   comment-command:
     name: "Comando seguro en comentario"
@@ -196,24 +188,16 @@ jobs:
 
       - name: "Ejecutar Qodo Merge / PR-Agent"
         if: steps.gate.outputs.run == 'true'
+        timeout-minutes: 5
         run: python -m pr_agent.servers.github_action_runner
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Data policy: .github/AI_REVIEW_DATA_POLICY.md — solo datos públicos; revisar proveedores antes de cambiar modelos.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # Dynaconf lee estas claves de entorno antes y después de cargar .pr_agent.toml.
-          CONFIG__MODEL: "openrouter/~z-ai/glm-latest:free"
-          CONFIG__MODEL_REASONING: "openrouter/~z-ai/glm-latest:free"
-          CONFIG__MODEL_WEAK: "openrouter/google/gemma-4-26b-a4b-it:free"
-          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "32000"
-          CONFIG__MAX_MODEL_TOKENS: "32000"
-          CONFIG__FALLBACK_MODELS: >-
-            ["openrouter/google/gemma-4-31b-it:free",
-             "openrouter/google/gemma-4-26b-a4b-it:free",
-             "openrouter/~recursive/flint-latest:free",
-             "openrouter/openrouter/free"]
+          CONFIG__MODEL: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
+          CONFIG__FALLBACK_MODELS: '["openrouter/nvidia/nemotron-3.5-lightning:free"]'
+          # Usa el catálogo incluido en LiteLLM, igual que la imagen anterior.
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
           LITELLM__DROP_PARAMS: "true"
-          # Pasar al siguiente modelo ante un 429 o timeout del proveedor.
-          CONFIG__NUM_RETRIES: "0"
-          CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
