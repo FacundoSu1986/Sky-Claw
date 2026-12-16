@@ -1927,7 +1927,12 @@ async def test_pandora_construye_el_vector_verificado(tmp_path: pathlib.Path) ->
     # El runner crea ``Pandora_Output`` dentro del juego: como en una instalación real,
     # la carpeta del juego existe.
     juego.mkdir()
-    runner = PandoraRunner(PandoraConfig(pandora_exe=tmp_path / "Pandora.exe", game_path=juego))
+    # Un PE real con la versión verificada: el runner no lanza versiones sin verificar.
+    from tests._loot_pe import pe_con_version
+
+    exe = tmp_path / "Pandora.exe"
+    exe.write_bytes(pe_con_version((5, 0, 0, 0), (0, 0, 0, 0)))
+    runner = PandoraRunner(PandoraConfig(pandora_exe=exe, game_path=juego))
     run_capture = AsyncMock(return_value=(b"ok", b"", 0))
 
     with patch("sky_claw.local.tools.pandora_runner.run_capture", run_capture):

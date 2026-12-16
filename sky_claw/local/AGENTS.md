@@ -176,6 +176,14 @@ run if Pandora changed `outputPath`, and always restores the file
 (`sky_claw/local/tools/pandora_settings.py`). `Engine.log` lands in the
 effective output folder.
 
+**Verified versions only:** that behavior was measured for one version. Before
+pinning anything, the runner reads the executable's `FILEVERSION` from its
+`VERSIONINFO` resource (without running it) and refuses to launch a version that
+is not in `VERSIONES_VERIFICADAS` (`sky_claw/local/tools/pandora_version.py`,
+today only `5.0.0.0`). Another version might keep its settings elsewhere and
+write, or delete, outside the protected output. Adding a version requires a rig
+run (`docs/operations/pandora_smoke_rig.md`).
+
 Which exact severity Pandora uses for a node reversion is
 **not verified against a real rig**:
 `ERROR`'s own definition ("prevented [this] work from completing") reads as the

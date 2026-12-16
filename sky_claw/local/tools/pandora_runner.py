@@ -25,6 +25,7 @@ from sky_claw.local.tools.pandora_settings import (
     restaurar_settings,
     salida_que_usara_pandora,
 )
+from sky_claw.local.tools.pandora_version import PandoraVersionNoVerificadaError, atestiguar_version_de_pandora
 
 if TYPE_CHECKING:
     import pathlib
@@ -517,6 +518,14 @@ class PandoraRunner:
             "--output",
             str(output_path),
         ]
+
+        # Lo de arriba y el Settings.json valen para la versión medida en el rig. Otra
+        # versión podría escribir (y borrar) fuera de la salida protegida: no se lanza.
+        # Va ANTES de fijar el archivo y de crear la salida, así un rechazo no toca nada.
+        try:
+            await asyncio.to_thread(atestiguar_version_de_pandora, self.config.pandora_exe)
+        except PandoraVersionNoVerificadaError as exc:
+            raise PandoraExecutionError(str(exc)) from exc
 
         # Síncrono a propósito: con un `await` en el medio, una cancelación podía
         # caer después de escribir el archivo y antes de tener con qué restaurarlo.

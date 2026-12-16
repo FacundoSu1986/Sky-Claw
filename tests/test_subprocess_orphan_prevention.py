@@ -90,9 +90,12 @@ def _bodyslide(tmp_path, timeout: float) -> tuple[BodySlideRunner, tuple]:
 
 
 def _pandora(tmp_path, timeout: float) -> tuple[PandoraRunner, tuple]:
-    runner = PandoraRunner(
-        PandoraConfig(pandora_exe=tmp_path / "Pandora.exe", game_path=tmp_path, timeout_seconds=timeout)
-    )
+    # Un PE real con la versión verificada: el runner no lanza versiones sin verificar.
+    from tests._loot_pe import pe_con_version
+
+    exe = tmp_path / "Pandora.exe"
+    exe.write_bytes(pe_con_version((5, 0, 0, 0), (0, 0, 0, 0)))
+    runner = PandoraRunner(PandoraConfig(pandora_exe=exe, game_path=tmp_path, timeout_seconds=timeout))
     return runner, ()
 
 

@@ -989,6 +989,12 @@ no confundirlas con el defecto ya cerrado:
     mod quedó apagado (sólo "Pandora Base" en el log). Sin un `SkyrimSE.exe`
     junto a `Data`, Pandora no corre sola: espera en su ventana hasta el
     timeout (explica el señuelo que se colgó el 15/12).
+  - *Versiones:* el arreglo vale para la versión medida. Desde este cambio el
+    runner lee el `FILEVERSION` del ejecutable (su `VERSIONINFO`, sin
+    ejecutarlo) y no lanza versiones fuera de `VERSIONES_VERIFICADAS`
+    (`pandora_version.py`, hoy sólo `5.0.0.0`). Límite: una 5.0.0 final con el
+    mismo `FILEVERSION` pasaría como verificada, porque la etiqueta `-beta` sólo
+    está en la tabla de textos del recurso.
   - *Sigue abierto:* la corrida bajo MO2 (USVFS). Sin MO2, Pandora 5 no reconoce
     los mods Nemesis del Data real del rig (sin `info.ini`) y sólo aplica
     "Pandora Base". Tampoco se observó una reversión de nodo logueada como

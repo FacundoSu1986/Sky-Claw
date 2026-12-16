@@ -110,6 +110,22 @@ def read_loot_binary_version(loot_exe: pathlib.Path) -> str:
     return f"{major}.{minor}.{patch}"
 
 
+class PeVersionError(ValueError):
+    """El PE no tiene un único ``VS_FIXEDFILEINFO`` legible (lector genérico)."""
+
+
+def leer_versiones_fijas(data: bytes) -> tuple[Version4, Version4]:
+    """``(FILEVERSION, PRODUCTVERSION)`` del PE, sin las reglas de release de LOOT.
+
+    Para otros binarios que también se atestiguan por su recurso (Pandora). Mismo
+    parser, mismo fail-closed: estructura ausente, truncada o ambigua → error.
+    """
+    try:
+        return _versiones_fijas(data)
+    except _PeMalformadoError as exc:
+        raise PeVersionError(str(exc)) from None
+
+
 def _texto(version: Version4) -> str:
     return ".".join(str(parte) for parte in version)
 

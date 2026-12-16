@@ -27,6 +27,14 @@ from sky_claw.local.tools.pandora_runner import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _version_verificada() -> object:
+    """Estos tests usan un ``.exe`` falso; el control de versión real está en
+    ``test_pandora_version.py`` (bytes PE reales, también a través del runner)."""
+    with patch("sky_claw.local.tools.pandora_runner.atestiguar_version_de_pandora", return_value=(5, 0, 0, 0)):
+        yield
+
+
 def _preparar(tmp_path: pathlib.Path) -> tuple[PandoraRunner, pathlib.Path]:
     """Runner con el exe en su propio directorio y la ruta de su ``Engine.log``."""
     game = tmp_path / "Skyrim"
