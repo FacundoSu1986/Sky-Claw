@@ -20,7 +20,8 @@ exacto), porque liberar sólo la reserva no destraba nada (D-L5, opción c).
 5. Escribe el ``modlist.txt`` en UNA transición atómica con permiso del embudo.
 6. Verifica con ``read_enabled_mods`` y el invariante estructural; recién ahí cierra el journal del apartado.
 
-Si 4, 5 o 6 fallan se revierte 5 (deshabilitando GCH, la vía de escape) y 3 (restaurando ``overwrite/Grass``),
+Si 4, 5 o 6 fallan se revierte 5 por el embudo (deshabilitando GCH y, si no estaba habilitado antes, el mod de
+caché, que trae los INIs de consumo) y 3 (restaurando ``overwrite/Grass``),
 pero NUNCA el mod ya publicado en 2: su journal llegó a ``PUBLISHED`` y deshacerlo contradiría al journal.
 
 **Apartado (D-L2).** Vive en ``<data_root>/.skyclaw/grass/apartados/`` (la raíz de la instancia, el mismo
@@ -68,8 +69,8 @@ from sky_claw.local.mo2.grass_consumo import (
 )
 
 # Variante ESTRICTA del lector único (I-4): un ``overwrite`` ilegible no puede leerse como «sin caché».
-from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, _carpeta_grass_estricta
-from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
+from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, carpeta_grass_estricta
+from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
 from sky_claw.local.tools import grass_publicacion as gp
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools.bodyslide_journal import (
@@ -419,7 +420,7 @@ def _diagnosticar(
         diags.append(Diagnostico(EstadoGrass.CONSUMIDOR_SIN_CACHE, "; ".join(fallas)))
 
     try:
-        reales = _cgid_de(_carpeta_grass_estricta(overwrite))
+        reales = _cgid_de(carpeta_grass_estricta(overwrite))
     except OSError as exc:
         diags.append(Diagnostico(EstadoGrass.SOMBREADA, f"overwrite/Grass no es legible: {exc}"))
         reales = {}
@@ -433,7 +434,7 @@ def _diagnosticar(
     try:
         certificado = gp.leer_certificado(mods_dir=mods_dir, perfil=perfil)
     except gp.CertificadoGrassError as exc:
-        visible = bool(reales) or (carpeta_mod is not None and bool(_cgid_de(_carpeta_grass_estricta(carpeta_mod))))
+        visible = bool(reales) or (carpeta_mod is not None and bool(_cgid_de(carpeta_grass_estricta(carpeta_mod))))
         estado = EstadoGrass.NO_CERTIFICADA if visible else EstadoGrass.SIN_CACHE
         diags.append(Diagnostico(estado, str(exc)))
         return diags, gch_hab, mod_hab
@@ -455,7 +456,7 @@ def _diagnosticar(
         diags.append(
             Diagnostico(EstadoGrass.SOMBREADA, f"overwrite/Grass tiene .cgid fuera del manifiesto: {ajenos[:5]}")
         )
-    grass_ow = _carpeta_grass_estricta(overwrite)
+    grass_ow = carpeta_grass_estricta(overwrite)
     alterados = sorted(
         real for k, real in reales.items() if k in esperados and _sha256(grass_ow / real) != esperados[k]
     )
@@ -707,7 +708,7 @@ def apartar_overwrite_grass(
         CgidAjenoError: un ``.cgid`` fuera del manifiesto o con otro SHA (no se movió nada).
         OSError: volumen distinto, enlace o fallo de E/S (lo movido se devuelve antes de propagar).
     """
-    grass = _carpeta_grass_estricta(data_root / "overwrite")
+    grass = carpeta_grass_estricta(data_root / "overwrite")
     reales = _cgid_de(grass)
     if not reales:
         return None
@@ -895,13 +896,13 @@ def _preparar(
     except (GrassIniError, VfsAttestationError, UnicodeDecodeError) as exc:
         raise _RechazoError(_A.PRECONDICION_FALLIDA, f"los INIs de consumo no son válidos: {exc}") from exc
     # Fuente de la copia: el overwrite si trae el caché completo; si no (reactivación), el mod ya publicado.
-    grass_ow = _carpeta_grass_estricta(data_root / "overwrite")
+    grass_ow = carpeta_grass_estricta(data_root / "overwrite")
     esperados = {a.ruta_relativa for a in certificado.manifiesto.artefactos}
     if set(_cgid_de(grass_ow)) == esperados:
         fuente = grass_ow
     else:
         carpeta_mod = resolver_carpeta_de_mod(mods_dir, mod)
-        grass_mod = _carpeta_grass_estricta(carpeta_mod) if carpeta_mod is not None else None
+        grass_mod = carpeta_grass_estricta(carpeta_mod) if carpeta_mod is not None else None
         if grass_mod is None or set(_cgid_de(grass_mod)) != esperados:
             raise _RechazoError(
                 _A.PRECONDICION_FALLIDA, "ni overwrite/Grass ni el mod publicado tienen el caché certificado completo"
@@ -1135,6 +1136,18 @@ async def _activar_bajo_locks(
     return _resultado(_A.ACTIVADA, **extra)
 
 
+def _estaba_habilitado(modlist_antes: bytes, mod: str) -> bool:
+    """Si ``mod`` figuraba habilitado en la captura previa a la transición (parser e identidad canónicos).
+
+    Un perfil ambiguo cuenta como «no estaba»: la reversión deshabilita entonces también el mod de caché, que es
+    el lado seguro (nunca deja los INIs de consumo activos sin una activación verificada).
+    """
+    try:
+        return bool(_coincidencias_de_mod(parsear_modlist_bytes(modlist_antes), mod))
+    except VfsAttestationError:
+        return False
+
+
 async def _revertir(
     mo2: MO2Controller,
     prep: _Preparacion,
@@ -1149,7 +1162,15 @@ async def _revertir(
     try:
         if await asyncio.to_thread(modlist.read_bytes) != modlist_antes:
             pendientes.modlist_sin_revertir = True
-            await mo2.aplicar_transicion_grass(profile=prep.perfil, mod_de_cache=prep.mod, gch=prep.gch, activar=False)
+            # D-L3: el mod de caché trae los INIs de consumo. Si NO estaba habilitado antes de esta transición,
+            # se deshabilita junto con GCH (una sola escritura por el embudo); si ya lo estaba, sólo GCH.
+            await mo2.aplicar_transicion_grass(
+                profile=prep.perfil,
+                mod_de_cache=prep.mod,
+                gch=prep.gch,
+                activar=False,
+                retirar_mod_de_cache=not _estaba_habilitado(modlist_antes, prep.mod),
+            )
             pendientes.modlist_sin_revertir = False
     except Exception as exc:  # noqa: BLE001 — se informa; la reserva queda retenida
         problemas.append(f"no se pudo deshabilitar Grass Cache Helper NG: {exc}")
@@ -1162,7 +1183,11 @@ async def _revertir(
     detalle = f"La activación falló ({causa}); el mod publicado se conserva."
     if problemas:
         return _resultado(_A.ROLLBACK_PENDIENTE, f"{detalle} {'; '.join(problemas)}.", **extra)
-    return _resultado(_A.REVERTIDA, f"{detalle} Se restauró overwrite/Grass y GCH quedó deshabilitado.", **extra)
+    return _resultado(
+        _A.REVERTIDA,
+        f"{detalle} Se restauró overwrite/Grass y GCH quedó deshabilitado (y el mod de caché, si no estaba habilitado antes).",
+        **extra,
+    )
 
 
 async def desactivar_grass_cache(

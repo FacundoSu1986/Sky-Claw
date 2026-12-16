@@ -996,6 +996,9 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         "sky_claw/local/validators/etapas_previas_lods.py": 1,
         # PR-L grass cache: el embudo recibe las líneas (no relee el archivo) y las pasa por el parser canónico.
         "sky_claw/local/mo2/grass_consumo.py": 1,
+        # PR-L grass cache: la reversión mira la captura PREVIA (bytes ya leídos) para saber si el mod de caché
+        # estaba habilitado antes de la transición; identidad por `_coincidencias_de_mod`.
+        "sky_claw/local/tools/grass_activacion.py": 1,
     }
     assert (
         CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"

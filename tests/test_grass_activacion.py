@@ -554,6 +554,53 @@ async def test_si_la_verificacion_del_modlist_falla_se_apaga_gch_y_se_restaura(
     assert _reserva_load_order() == []
 
 
+async def test_si_falla_el_paso_6_en_la_primera_activacion_no_queda_ni_gch_ni_el_mod_de_cache(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-L3: el mod de caché trae ``GrassControl.ini`` con ``Only-load-from-cache=True``. Si la PRIMERA
+    activación falla en el paso 6, dejarlo habilitado haría que NGIO leyera esos valores bajo USVFS: la
+    reversión pasa por el embudo y deshabilita GCH Y el mod de caché, en una sola escritura."""
+    rig.certificar()
+    assert not any(n.lower() == MOD.lower() for n in rig.lineas())  # primera activación: el mod no estaba
+
+    def _no_verifica(*_a: Any, **_k: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("MO2 reescribió el archivo")
+
+    monkeypatch.setattr(ga, "_verificar_activacion", _no_verifica)
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "ACTIVATION_ROLLED_BACK"
+    habilitados = {linea[1:].lower() for linea in rig.lineas() if linea.startswith("+")}
+    assert GCH.lower() not in habilitados
+    assert MOD.lower() not in habilitados
+    assert f"-{MOD}" in rig.lineas() and f"-{GCH}" in rig.lineas()
+    assert rig.modlist.read_bytes().startswith(BOM)
+    assert (rig.mod / "SKSE" / "Plugins" / "GrassControl.ini").is_file()  # el mod publicado se conserva
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert _reserva_load_order() == []
+
+
+async def test_si_falla_el_paso_6_con_el_mod_ya_habilitado_antes_solo_se_apaga_gch(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si el mod de caché YA estaba habilitado antes de la transición, la reversión no lo toca: sólo GCH."""
+    await _activado(rig, almacen, lock_manager)
+    await rig.mo2.toggle_mod_in_modlist(GCH, PERFIL, enable=False)
+    assert f"+{MOD}" in rig.lineas()
+
+    def _no_verifica(*_a: Any, **_k: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("MO2 reescribió el archivo")
+
+    monkeypatch.setattr(ga, "_verificar_activacion", _no_verifica)
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "ACTIVATION_ROLLED_BACK"
+    assert f"+{MOD}" in rig.lineas()
+    assert f"-{GCH}" in rig.lineas()
+
+
 async def test_si_la_restauracion_no_termina_el_journal_y_la_reserva_quedan(
     rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

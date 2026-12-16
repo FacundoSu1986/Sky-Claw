@@ -205,9 +205,9 @@ def entradas_del_modlist(lineas: Iterable[str]) -> list[tuple[str, str]]:
 def provee_capa_de_pasto(carpeta: pathlib.Path) -> bool:
     """``True`` si el mod trae ``grass/`` o un INI de consumo en ``SKSE/Plugins`` (sin distinguir mayúsculas)."""
     # Lector único (I-4), variante estricta: un mod que no se puede listar propaga ``OSError`` (fail-closed).
-    from sky_claw.local.mo2.grass_overlay import _carpeta_grass_estricta  # diferido: grass_overlay importa este módulo
+    from sky_claw.local.mo2.grass_overlay import carpeta_grass_estricta  # diferido: grass_overlay importa este módulo
 
-    if _carpeta_grass_estricta(carpeta).is_dir():
+    if carpeta_grass_estricta(carpeta).is_dir():
         return True
     skse = _hijo_sin_mayusculas(carpeta, "SKSE", directorio=True)
     plugins = _hijo_sin_mayusculas(skse, "Plugins", directorio=True) if skse is not None else None

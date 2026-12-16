@@ -490,6 +490,7 @@ class MO2Controller:
         gch: str,
         activar: bool,
         permiso: PermisoDeActivacionGrass | None = None,
+        retirar_mod_de_cache: bool = False,
     ) -> list[str]:
         """Activa o desactiva el consumo de la caché de pasto en UNA sola escritura atómica (PR-L, D-L1).
 
@@ -497,8 +498,10 @@ class MO2Controller:
           posición) y la reinserta como ``+mod_de_cache`` con la prioridad máxima (justo después de los
           comentarios ``#`` del encabezado), y habilita ``gch`` en su lugar. Exige ``permiso``: el embudo lo
           valida y re-verifica el invariante estructural del estado resultante.
-        - ``activar=False``: solo deshabilita ``gch`` (la vía de escape, siempre permitida); el mod de caché
-          queda donde está.
+        - ``activar=False``: deshabilita ``gch`` (la vía de escape, siempre permitida). Con
+          ``retirar_mod_de_cache=True`` deshabilita además toda entrada de ``mod_de_cache`` en la MISMA escritura
+          (la reversión de una primera activación: el mod trae los INIs de consumo de D-L3 y no puede quedar
+          habilitado); si no, el mod de caché queda donde está.
 
         Se conserva el BOM del archivo; los finales de línea son los de la primitiva compartida
         (``_write_modlist_atomic``). ``gch`` tiene que figurar en el perfil: si no, no se escribe nada.
@@ -512,6 +515,8 @@ class MO2Controller:
         clave_gch = _clave_de_nombre_de_mod(gch)
         if clave_del_mod == clave_gch:
             raise ValueError("el mod de caché y Grass Cache Helper NG no pueden ser el mismo mod")
+        if activar and retirar_mod_de_cache:
+            raise ValueError("retirar el mod de caché sólo tiene sentido al desactivar")
         async with self._modlist_lock:
             crudo = await asyncio.to_thread(validated.read_bytes)
             bom = crudo.startswith(b"\xef\xbb\xbf")
@@ -522,8 +527,12 @@ class MO2Controller:
                 linea = raw_line.strip()
                 es_entrada = bool(linea) and linea[0] in ("+", "-")
                 nombre_en_linea = linea[1:].strip()
-                if activar and es_entrada and _clave_de_nombre_de_mod(nombre_en_linea) == clave_del_mod:
+                es_el_mod_de_cache = es_entrada and _clave_de_nombre_de_mod(nombre_en_linea) == clave_del_mod
+                if activar and es_el_mod_de_cache:
                     continue  # se reinserta arriba: nunca duplicado ni habilitado en baja prioridad
+                if retirar_mod_de_cache and es_el_mod_de_cache:
+                    lineas.append(f"-{nombre_en_linea}\n")
+                    continue
                 clave_en_linea = _clave_de_nombre_de_mod(nombre_en_linea) if es_entrada else None
                 if clave_en_linea == clave_gch:
                     vio_gch = True
