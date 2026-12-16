@@ -1,11 +1,9 @@
 """Ancla de invariante de workflows de Qodo / PR-Agent.
 
 Por qué existe:
-Garantiza que todas las invocaciones de Codium-ai/pr-agent dentro de
-.github/workflows/*.yml estén explícitamente inventariadas y congeladas
-en sus recetas de routing OpenRouter, pinning de Action, bloqueo de
-repositorio privado y correspondencia exacta con la lista de modelos
-aprobados en la política de gobernanza.
+Verifica todas las invocaciones de PR-Agent en .github/workflows/:
+versión del runner, recetas de routing OpenRouter, bloqueo de repositorios
+privados y correspondencia con la lista de modelos aprobados.
 
 Cualquier invocación nueva (incluso con variantes de mayúsculas/minúsculas),
 cualquier step duplicado dentro del mismo job, cualquier omisión del gate
@@ -29,61 +27,42 @@ WORKFLOWS_DIR = RAIZ / ".github" / "workflows"
 POLICY_FILE = RAIZ / ".github" / "AI_REVIEW_DATA_POLICY.md"
 PR_AGENT_TOML = RAIZ / ".pr_agent.toml"
 
-# SHA del tag v0.50.0 de Codium-ai/pr-agent (el repo upstream ahora se llama
-# The-PR-Agent/pr-agent y GitHub redirige). Verificado con
-# `gh api repos/Codium-ai/pr-agent/git/ref/tags/v0.50.0`: el objeto del tag es
-# este commit (`e673a02076ce09a4726c3d0c3cc85780e59ca52b`).
-#
-# Este congelamiento es deliberado y es el motivo por el que un bump de
-# Dependabot NO puede aterrizar solo: mover el pin exige una decisión humana que
-# audite el release contra `.pr_agent.toml` y contra las recetas de routing de
-# los workflows. Al subir la versión, actualizar este SHA junto con los tres
-# `uses:` de .github/workflows/qodo-*.yml.
-PINNED_ACTION_REF_ESPERADA = "e34269a5faca6de7c5ef29b0a8eee417ee3019d0"
-CANONICAL_ACTION_REPO = "Codium-ai/pr-agent"
+# El paquete y su extra de GitHub se instalan antes de ejecutar el runner nativo.
+INSTALACION_PR_AGENT = 'python -m pip install "pr-agent[github]==0.51.0"'
+RUNNER_PR_AGENT = "python -m pr_agent.servers.github_action_runner"
+ACCION_PR_AGENT_ANTERIOR = "codium-ai/pr-agent"
 
-CLAVES_ROUTING = (
-    "OPENROUTER_API_KEY",
-    "OPENROUTER__KEY",
-    "CONFIG.MODEL",
-    "CONFIG.CUSTOM_MODEL_MAX_TOKENS",
-    "CONFIG.FALLBACK_MODELS",
-    "LITELLM.DROP_PARAMS",
-)
+MODELO_PRINCIPAL = "openrouter/~z-ai/glm-latest:free"
+MODELO_LIGERO = "openrouter/google/gemma-4-26b-a4b-it:free"
+FALLBACKS_ESPERADOS = [
+    "openrouter/google/gemma-4-31b-it:free",
+    MODELO_LIGERO,
+    "openrouter/~recursive/flint-latest:free",
+    "openrouter/openrouter/free",
+]
 
-RECETA_ADVERSARIAL: dict[str, str] = {
+ROUTING_ESPERADO = {
     "OPENROUTER_API_KEY": "${{ secrets.OPENROUTER_API_KEY }}",
     "OPENROUTER__KEY": "${{ secrets.OPENROUTER_API_KEY }}",
-    "CONFIG.MODEL": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-    "CONFIG.CUSTOM_MODEL_MAX_TOKENS": "200000",
-    "CONFIG.FALLBACK_MODELS": '["openrouter/nvidia/nemotron-3.5-lightning:free"]',
-    "LITELLM.DROP_PARAMS": "true",
+    "CONFIG__MODEL": MODELO_PRINCIPAL,
+    "CONFIG__MODEL_REASONING": MODELO_PRINCIPAL,
+    "CONFIG__MODEL_WEAK": MODELO_LIGERO,
+    "CONFIG__CUSTOM_MODEL_MAX_TOKENS": "32000",
+    "CONFIG__MAX_MODEL_TOKENS": "32000",
+    "LITELLM__DROP_PARAMS": "true",
 }
 
-RECETA_ORACLE: dict[str, str] = {
-    "OPENROUTER_API_KEY": "${{ secrets.OPENROUTER_API_KEY }}",
-    "OPENROUTER__KEY": "${{ secrets.OPENROUTER_API_KEY }}",
-    "CONFIG.MODEL": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-    "CONFIG.CUSTOM_MODEL_MAX_TOKENS": "200000",
-    "CONFIG.FALLBACK_MODELS": '["openrouter/nvidia/nemotron-3.5-lightning:free"]',
-    "LITELLM.DROP_PARAMS": "true",
-}
-
-RECETAS_ESPERADAS: dict[tuple[str, str], dict[str, str]] = {
-    ("qodo-merge-adversarial.yml", "auto-review"): RECETA_ADVERSARIAL,
-    ("qodo-merge-adversarial.yml", "comment-command"): RECETA_ADVERSARIAL,
-    ("qodo-regression-test-oracle.yml", "regression-test-oracle"): RECETA_ORACLE,
+INVOCACIONES_ESPERADAS = {
+    ("qodo-merge-adversarial.yml", "auto-review"),
+    ("qodo-merge-adversarial.yml", "comment-command"),
+    ("qodo-regression-test-oracle.yml", "regression-test-oracle"),
 }
 
 
 def descubrir_invocaciones_qodo(
     workflows_dir: Path | None = None,
 ) -> dict[tuple[str, str], list[dict[str, Any]]]:
-    """Descubre dinámicamente todas las invocaciones de Codium-ai/pr-agent en .github/workflows/*.
-
-    Normaliza el nombre de la Action de forma case-insensitive (owner/repo en GitHub no distinguen mayúsculas).
-    Retorna un diccionario mapeando (workflow_filename, job_id) -> lista de steps encontrados con sus metadatos.
-    """
+    """Enumera las invocaciones del runner de PR-Agent y de la acción Docker anterior."""
     directorio = workflows_dir or WORKFLOWS_DIR
     invocaciones: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
@@ -116,18 +95,18 @@ def descubrir_invocaciones_qodo(
 
             job_if = str(job_data.get("if", "")).strip()
 
-            for step in steps:
+            for index, step in enumerate(steps):
                 if not isinstance(step, dict):
                     continue
                 uses = str(step.get("uses", "")).strip()
-                action_repo, _, action_ref = uses.partition("@")
-                if action_repo.strip().casefold() == CANONICAL_ACTION_REPO.casefold():
+                action_repo = uses.partition("@")[0].casefold()
+                run = str(step.get("run", "")).strip()
+                if RUNNER_PR_AGENT.removeprefix("python -m ") in run or action_repo == ACCION_PR_AGENT_ANTERIOR:
                     clave = (archivo.name, job_id)
                     invocaciones.setdefault(clave, []).append(
                         {
-                            "uses": uses,
-                            "action_repo": action_repo.strip(),
-                            "action_ref": action_ref.strip(),
+                            "run": run,
+                            "pasos_previos": steps[:index],
                             "job_if": job_if,
                             "workflow_triggers": triggers,
                             "env": step.get("env", {}) or {},
@@ -160,7 +139,7 @@ def test_conjunto_de_invocaciones_qodo_es_exacto() -> None:
     """Verifica que el conjunto de jobs coincida exactamente y que cada uno tenga exactamente una invocación."""
     descubiertas = descubrir_invocaciones_qodo()
     conjunto_descubierto = set(descubiertas.keys())
-    conjunto_esperado = set(RECETAS_ESPERADAS.keys())
+    conjunto_esperado = INVOCACIONES_ESPERADAS
 
     assert conjunto_descubierto == conjunto_esperado, (
         f"Invocaciones de Qodo divergentes. "
@@ -189,71 +168,42 @@ def test_gate_repositorio_publico_en_todos_los_jobs() -> None:
             )
 
 
-def test_pinning_de_accion_qodo_es_exacto() -> None:
-    """Verifica que cada invocación use exactamente el SHA fijado y el repo canónico de Codium-ai/pr-agent."""
-    descubiertas = descubrir_invocaciones_qodo()
-    for (archivo, job_id), steps in descubiertas.items():
-        for idx, step_metadata in enumerate(steps):
-            action_ref = step_metadata.get("action_ref", "")
-            action_repo = step_metadata.get("action_repo", "")
-            assert action_repo.casefold() == CANONICAL_ACTION_REPO.casefold(), (
-                f"Repo inesperado en {archivo} / {job_id} (step {idx}): {action_repo!r}"
-            )
-            assert action_ref == PINNED_ACTION_REF_ESPERADA, (
-                f"Pinning inesperado en {archivo} / {job_id} (step {idx}): {action_ref!r} != {PINNED_ACTION_REF_ESPERADA!r}"
-            )
+def test_runtime_de_qodo_usa_version_fijada_sin_docker() -> None:
+    """Verifica que cada job instale la versión fijada antes de invocar el runner."""
+    for clave, steps in descubrir_invocaciones_qodo().items():
+        for step in steps:
+            assert step["run"] == RUNNER_PR_AGENT, clave
+            instalaciones = [previo.get("run") for previo in step["pasos_previos"]]
+            assert instalaciones.count(INSTALACION_PR_AGENT) == 1, clave
 
 
 def test_receta_routing_openrouter_por_invocacion() -> None:
-    """Verifica que cada invocación congele exactamente su receta de routing OpenRouter."""
+    """Verifica la receta y el orden de fallbacks de todas las invocaciones."""
     descubiertas = descubrir_invocaciones_qodo()
+    for clave in INVOCACIONES_ESPERADAS:
+        env = descubiertas[clave][0]["env"]
+        assert {clave_env: env.get(clave_env) for clave_env in ROUTING_ESPERADO} == ROUTING_ESPERADO, clave
+        assert json.loads(env["CONFIG__FALLBACK_MODELS"]) == FALLBACKS_ESPERADOS, clave
 
-    for (archivo, job_id), receta_esperada in RECETAS_ESPERADAS.items():
-        assert (archivo, job_id) in descubiertas, f"Falta invocación {archivo} / {job_id}"
-        steps = descubiertas[(archivo, job_id)]
-        assert len(steps) == 1, f"Múltiples steps en {archivo} / {job_id}"
-        env = steps[0]["env"]
-
-        # Extraer únicamente las claves de routing relevantes para la aserción
-        routing_actual = {k: str(env.get(k, "")) for k in CLAVES_ROUTING}
-
-        assert routing_actual == receta_esperada, (
-            f"Receta de routing divergente en {archivo} / {job_id}.\n"
-            f"Actual:   {routing_actual}\n"
-            f"Esperada: {receta_esperada}"
-        )
+    config = tomllib.loads(PR_AGENT_TOML.read_text(encoding="utf-8"))["config"]
+    assert config["model"] == config["model_reasoning"] == MODELO_PRINCIPAL
+    assert config["model_weak"] == MODELO_LIGERO
+    assert config["fallback_models"] == FALLBACKS_ESPERADOS
+    assert config["custom_model_max_tokens"] == config["max_model_tokens"] == 32000
 
 
 def test_modelos_configurados_coinciden_con_allowlist_de_politica() -> None:
-    """Verifica que el conjunto de todos los modelos (primarios y fallbacks) coincida exactamente con la allowlist de la política."""
-    descubiertas = descubrir_invocaciones_qodo()
-    modelos_aprobados = obtener_modelos_aprobados_politica()
-
+    """Verifica que todos los modelos configurados coincidan con la allowlist."""
     modelos_configurados: set[str] = set()
-    for (archivo, job_id), steps in descubiertas.items():
-        for idx, step_metadata in enumerate(steps):
-            env = step_metadata.get("env", {})
-            modelo_primario = env.get("CONFIG.MODEL")
-            if modelo_primario:
-                modelos_configurados.add(str(modelo_primario))
+    for steps in descubrir_invocaciones_qodo().values():
+        for step in steps:
+            env = step["env"]
+            modelos_configurados.update(
+                env[key] for key in ("CONFIG__MODEL", "CONFIG__MODEL_REASONING", "CONFIG__MODEL_WEAK")
+            )
+            modelos_configurados.update(json.loads(env["CONFIG__FALLBACK_MODELS"]))
 
-            fallbacks_raw = env.get("CONFIG.FALLBACK_MODELS")
-            if fallbacks_raw:
-                try:
-                    fallbacks = json.loads(str(fallbacks_raw))
-                    if isinstance(fallbacks, list):
-                        for fb in fallbacks:
-                            modelos_configurados.add(str(fb))
-                except Exception as exc:
-                    raise AssertionError(
-                        f"Error al parsear CONFIG.FALLBACK_MODELS en {archivo} / {job_id} (step {idx}): {fallbacks_raw}"
-                    ) from exc
-
-    assert modelos_configurados == modelos_aprobados, (
-        f"Discrepancia entre modelos configurados en workflows y allowlist en AI_REVIEW_DATA_POLICY.md.\n"
-        f"No aprobados en política pero configurados en workflows: {modelos_configurados - modelos_aprobados}\n"
-        f"Aprobados en política pero no configurados en workflows:  {modelos_aprobados - modelos_configurados}"
-    )
+    assert modelos_configurados == obtener_modelos_aprobados_politica()
 
 
 def test_gate_dependabot_en_jobs_automaticos_pull_request() -> None:

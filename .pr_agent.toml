@@ -1,13 +1,19 @@
 [config]
-# Motor principal. DeepSeek v4 Flash (Modelo de alta velocidad y razonamiento)
-model = "deepseek/deepseek-v4-flash"
-# Fallback a DeepSeek v4 Pro (Capacidad máxima de la API)
-fallback_models = ["deepseek/deepseek-v4-pro"]
+# /review usa el modelo principal. /describe y /ask usan el Gemma MoE.
+model = "openrouter/~z-ai/glm-latest:free"
+model_reasoning = "openrouter/~z-ai/glm-latest:free"
+model_weak = "openrouter/google/gemma-4-26b-a4b-it:free"
+fallback_models = [
+    "openrouter/google/gemma-4-31b-it:free",
+    "openrouter/google/gemma-4-26b-a4b-it:free",
+    "openrouter/~recursive/flint-latest:free",
+    "openrouter/openrouter/free",
+]
 
-# F-2: sin fijarlo, el default de PR-Agent (max_model_tokens = 32000) recorta la
-# ventana de 1M de Flash a 32k. El PASE 1 (superficies hermanas) exige mirar
-# archivos fuera del diff — con 32k se queda sin contexto justo ahí.
-max_model_tokens = 200000
+# Presupuesto común de entrada. El límite personalizado cubre los IDs ausentes
+# en las tablas y max_model_tokens aplica el mismo tope a los modelos conocidos.
+custom_model_max_tokens = 32000
+max_model_tokens = 32000
 
 # Fallar en rojo con traza clara en CI si hay error de herramienta/modelo/API.
 # Requiere pr-agent >= v0.41.0 (commit 570f67ed); en versiones anteriores esta

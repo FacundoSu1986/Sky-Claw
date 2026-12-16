@@ -34,53 +34,64 @@ jobs:
       pull-requests: write
 
     steps:
+      - name: "Preparar Python para PR-Agent"
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # El runner publicado en PyPI evita la descarga de la imagen de Docker Hub.
+      - name: "Instalar PR-Agent 0.51.0"
+        run: python -m pip install "pr-agent[github]==0.51.0"
+
       - name: "Ejecutar segunda revisión Qodo"
-        uses: Codium-ai/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        run: python -m pr_agent.servers.github_action_runner
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Data policy: .github/AI_REVIEW_DATA_POLICY.md — solo datos públicos; revisar proveedores antes de cambiar modelos.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER__KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # 2026-10-29: el slug `nvidia/nemotron-3-super-120b-a12b:free` dejó de existir en OpenRouter
-          # (404 "This model is unavailable for free"). Se promueve `nvidia/nemotron-3-ultra-550b-a55b:free`
-          # a primario y se fija `nvidia/nemotron-3.5-lightning:free` como fallback; ambos dentro del
-          # allowlist de §6 de AI_REVIEW_DATA_POLICY.md (sin cambiar de proveedor ni de alcance).
-          CONFIG.MODEL: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
-          CONFIG.CUSTOM_MODEL_MAX_TOKENS: "200000"
-          CONFIG.FALLBACK_MODELS: '["openrouter/nvidia/nemotron-3.5-lightning:free"]'
-          LITELLM.DROP_PARAMS: "true"
+          # Dynaconf lee estas claves de entorno antes y después de cargar .pr_agent.toml.
+          CONFIG__MODEL: "openrouter/~z-ai/glm-latest:free"
+          CONFIG__MODEL_REASONING: "openrouter/~z-ai/glm-latest:free"
+          CONFIG__MODEL_WEAK: "openrouter/google/gemma-4-26b-a4b-it:free"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "32000"
+          CONFIG__MAX_MODEL_TOKENS: "32000"
+          CONFIG__FALLBACK_MODELS: >-
+            ["openrouter/google/gemma-4-31b-it:free",
+             "openrouter/google/gemma-4-26b-a4b-it:free",
+             "openrouter/~recursive/flint-latest:free",
+             "openrouter/openrouter/free"]
+          LITELLM__DROP_PARAMS: "true"
 
-          # La configuración base (modelo, fallback, contexto del repo, idioma,
-          # etc.) sigue viniendo de .pr_agent.toml. Esta ejecución sólo cambia
-          # el rol del reviewer y desactiva herramientas que pertenecen al
-          # revisor adversarial principal.
-          github_action_config.auto_review: "true"
-          github_action_config.auto_describe: "false"
-          github_action_config.auto_improve: "false"
-          github_action_config.pr_actions: '["opened", "reopened", "ready_for_review"]'
+          # El idioma y el contexto se cargan desde .pr_agent.toml.
+          # Estos ajustes mantienen el Oracle como segunda pasada de /review.
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
+          GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened", "reopened", "ready_for_review"]'
           # PR-Agent v0.43.0 trata pull_request/synchronize como push trigger y
           # ejecuta push_commands; este camino es independiente de pr_actions.
-          github_action_config.handle_push_trigger: "true"
-          github_action_config.push_commands: '["/review"]'
+          GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER: "true"
+          GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review"]'
 
           # CRÍTICO: el reviewer principal usa persistent_comment=true. Si esta
           # segunda pasada también fuera persistente, ambas ejecuciones /review
           # podrían disputar el mismo comentario persistente de PR-Agent.
-          pr_reviewer.persistent_comment: "false"
-          pr_reviewer.final_update_message: "false"
+          PR_REVIEWER__PERSISTENT_COMMENT: "false"
+          PR_REVIEWER__FINAL_UPDATE_MESSAGE: "false"
 
           # Evita duplicar deliberadamente las responsabilidades principales del
           # reviewer adversarial. Seguridad sigue siendo prioritaria globalmente,
           # pero esta pasada sólo reporta seguridad si es inseparable de una
           # regresión/contrato que esté demostrando.
-          pr_reviewer.require_security_review: "false"
-          pr_reviewer.require_can_be_split_review: "false"
-          pr_reviewer.require_ticket_analysis_review: "false"
-          pr_reviewer.require_score_review: "false"
-          pr_reviewer.require_tests_review: "true"
-          pr_reviewer.num_max_findings: "5"
+          PR_REVIEWER__REQUIRE_SECURITY_REVIEW: "false"
+          PR_REVIEWER__REQUIRE_CAN_BE_SPLIT_REVIEW: "false"
+          PR_REVIEWER__REQUIRE_TICKET_ANALYSIS_REVIEW: "false"
+          PR_REVIEWER__REQUIRE_SCORE_REVIEW: "false"
+          PR_REVIEWER__REQUIRE_TESTS_REVIEW: "true"
+          PR_REVIEWER__NUM_MAX_FINDINGS: "5"
 
-          pr_reviewer.extra_instructions: |
+          PR_REVIEWER__EXTRA_INSTRUCTIONS: |
             <system_role>
             Actúas como un Staff Software Engineer especializado en Regression Analysis,
             Test Oracle Design y Contract Verification para Python. Eres la SEGUNDA pasada
