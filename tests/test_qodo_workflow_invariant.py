@@ -51,7 +51,6 @@ ROUTING_ESPERADO = {
     "CONFIG__MAX_MODEL_TOKENS": "32000",
     "CONFIG__NUM_RETRIES": "0",
     "CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT": "false",
-    "OPENROUTER__MAX_TOKENS": "4096",
     "LITELLM__DROP_PARAMS": "true",
 }
 
@@ -187,6 +186,8 @@ def test_receta_routing_openrouter_por_invocacion() -> None:
         env = descubiertas[clave][0]["env"]
         assert {clave_env: env.get(clave_env) for clave_env in ROUTING_ESPERADO} == ROUTING_ESPERADO, clave
         assert json.loads(env["CONFIG__FALLBACK_MODELS"]) == FALLBACKS_ESPERADOS, clave
+        # Un tope común de salida dejó a Flint y al router sin texto para el review.
+        assert "OPENROUTER__MAX_TOKENS" not in env, clave
 
     config = tomllib.loads(PR_AGENT_TOML.read_text(encoding="utf-8"))["config"]
     assert config["model"] == config["model_reasoning"] == MODELO_PRINCIPAL

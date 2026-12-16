@@ -62,10 +62,9 @@ jobs:
              "openrouter/~recursive/flint-latest:free",
              "openrouter/openrouter/free"]
           LITELLM__DROP_PARAMS: "true"
-          # Pasar al fallback ante un 429 o timeout del proveedor y acotar la salida.
+          # Pasar al siguiente modelo ante un 429 o timeout del proveedor.
           CONFIG__NUM_RETRIES: "0"
           CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
-          OPENROUTER__MAX_TOKENS: "4096"
 
           # El idioma y el contexto se cargan desde .pr_agent.toml.
           # Estos ajustes mantienen el Oracle como segunda pasada de /review.
