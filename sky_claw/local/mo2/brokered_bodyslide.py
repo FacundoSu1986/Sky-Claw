@@ -13,10 +13,9 @@ terminalidad) es :class:`TerminalidadDesconocidaError` y el runner no restaura. 
 de ese HOLD es del operador (``--mode bodyslide-recovery``).
 
 **Dormido:** la barrera ``bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA`` sigue en
-``False`` y ningún sitio productivo llama a :func:`resolve_bodyslide_lanzador` (ancla AST en
-``tests/test_brokered_bodyslide.py``). Fuera de 2c-2b: registro de binarios atestiguados
-(D7), censo de procesos (D8), staging con handles (D2/D9) y scratch como overwrite forzado
-(D3). Desde 2d-2c-2a el destino brokered es el staging de la corrida (2d-1), hermano de
+``False``; el único sitio productivo que llama a :func:`resolve_bodyslide_lanzador` es el
+registry (ancla AST en ``tests/test_brokered_bodyslide.py``) y recibe la guardia fail-closed.
+Pendiente: censo de procesos (D8). Desde 2d-2c-2a el destino brokered es el staging de la corrida (2d-1), hermano de
 ``mods/`` y fuera del ``Data`` virtual; el worker lo deriva con el ``run_id`` del pedido.
 """
 
@@ -39,6 +38,7 @@ from sky_claw.local.mo2.vfs_attestation import (
 )
 from sky_claw.local.mo2.vfs_broker import VfsJobTimeoutError
 from sky_claw.local.mo2.vfs_contracts import BODYSLIDE_EXECUTABLE_NAMES, JsonValue, VfsJob, VfsJobResult
+from sky_claw.local.tools.bodyslide_binarios import es_hash_atestiguado
 from sky_claw.local.tools.bodyslide_lanzador import (
     NOMBRE_DEL_LOG,
     PedidoDeLanzamiento,
@@ -213,6 +213,10 @@ class BrokeredBodySlideLanzador:
             # la corrida. Sin run_id el worker no puede derivarlo: error común, no se lanzó nada.
             raise RuntimeError("BodySlide brokered exige el staging de la corrida (run_id): no se lanza")
         exe_sha256 = await asyncio.to_thread(_sha256_de, pedido.exe)
+        # D7: el hash que viaja al worker (y que él re-verifica reteniendo el exe) tiene que ser uno
+        # atestiguado. Se mira acá y no solo al resolver: el archivo pudo cambiar entre medio.
+        if not es_hash_atestiguado(exe_sha256):
+            raise RuntimeError(f"el binario de BodySlide no está atestiguado (sha256 {exe_sha256}): no se lanza")
         expected_plugins = await self._expected_plugins()
         challenge = await asyncio.to_thread(
             build_attestation_challenge,
@@ -327,7 +331,10 @@ def resolve_bodyslide_lanzador(
     if solicitado != BODYSLIDE_BACKEND_BROKERED:
         return _guard(f"el backend {backend!r} no es válido ('standalone' | 'brokered'); no hay fallback.")
     if not bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA:
-        return _guard(_MOTIVO_DEL_HOLD)
+        # Estado normal mientras la barrera esté baja: la app resuelve el runner en cada pedido,
+        # así que no se registra como error.
+        logger.debug("BodySlide brokered no disponible: %s", _MOTIVO_DEL_HOLD)
+        return VfsRequiredBodySlideLanzador(f"BodySlide brokered no disponible: {_MOTIVO_DEL_HOLD}")
     if broker is None:
         return _guard("falta el VfsExecutionBroker; no se degrada a standalone.")
     if not isinstance(instance_id, str) or not instance_id.strip():

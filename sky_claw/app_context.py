@@ -2840,6 +2840,8 @@ class AppContext:
                 allowed_tools=allowed_tools,
                 session_id=session_id,
                 mo2_profile=active_profile,
+                vfs_broker=broker,
+                vfs_instance_id=instance_id if broker is not None else None,
                 lod_jobs=lod_jobs,
                 admisiones_nativas=admisiones_nativas,
                 bodyslide_jobs=bodyslide_jobs,

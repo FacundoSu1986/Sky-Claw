@@ -445,6 +445,12 @@ def _pedido(rutas: dict[str, pathlib.Path]) -> PedidoDeLanzamiento:
     )
 
 
+@pytest.fixture(autouse=True)
+def _exe_de_prueba_atestiguado(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los exes de estos tests son sintéticos; el registro real se prueba en su propio archivo."""
+    monkeypatch.setattr("sky_claw.local.mo2.brokered_bodyslide.es_hash_atestiguado", lambda _sha: True)
+
+
 def _lanzador(rutas: dict[str, pathlib.Path], broker: _BrokerFalso) -> BrokeredBodySlideLanzador:
     return BrokeredBodySlideLanzador(
         broker=broker,
@@ -620,12 +626,14 @@ def _llamadores(nombre: str) -> set[str]:
     return encontrados
 
 
-def test_el_backend_brokered_no_tiene_call_site_productivo() -> None:
-    """Dormido: nadie fuera de su módulo resuelve ni construye el lanzador brokered (C5)."""
-    propio = {"sky_claw/local/mo2/brokered_bodyslide.py"}
-    assert _llamadores("resolve_bodyslide_lanzador") == set()
-    assert _llamadores("BrokeredBodySlideLanzador") == propio
-    assert _llamadores("VfsRequiredBodySlideLanzador") == propio
+def test_el_backend_brokered_tiene_un_solo_call_site_productivo() -> None:
+    """Un solo resolvedor para las dos superficies (C5); nadie construye el lanzador por su cuenta."""
+    propio = "sky_claw/local/mo2/brokered_bodyslide.py"
+    registry = "sky_claw/app/agent/tools/__init__.py"
+    assert _llamadores("resolve_bodyslide_lanzador") == {registry}
+    assert _llamadores("BrokeredBodySlideLanzador") == {propio}
+    # El registry arma la guardia cuando falta el mod scratch.
+    assert _llamadores("VfsRequiredBodySlideLanzador") == {propio, registry}
 
 
 async def test_el_job_lleva_los_plugins_habilitados_del_perfil(tmp_path: pathlib.Path) -> None:
