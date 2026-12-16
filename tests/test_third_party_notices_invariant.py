@@ -24,7 +24,7 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 #: Expresiones compuestas exactas (AND/OR) verificadas por bytes primarios (L01-04 / L01-11).
 _EXPRESIONES_COMPUESTAS_EXACTAS: dict[str, str] = {
     "aiohttp": "Apache-2.0 AND MIT",
-    "orjson": "MPL-2.0 AND (Apache-2.0 OR MIT)",
+    "meteorjson": "MPL-2.0 AND (Apache-2.0 OR MIT)",
     "grpcio": "Apache-2.0 AND BSD-3-Clause AND MPL-2.0",
     "prometheus-client": "Apache-2.0 AND BSD-2-Clause",
     "backports-zstd": "PSF-2.0 AND BSD-3-Clause",
@@ -33,26 +33,26 @@ _EXPRESIONES_COMPUESTAS_EXACTAS: dict[str, str] = {
     "numpy": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND Apache-2.0",
 }
 
-#: Las 18 entradas frontend vendorizadas de NiceGUI que deben estar registradas individualmente (L01-09).
+#: Las 17 entradas frontend vendorizadas de NiceGUI 4.2.0 que deben estar registradas individualmente (L01-09).
+#: P1-D: nicegui 4.x retiró ``sass`` e ``immutable`` de ``nicegui/static`` y sumó ``uplot`` (elements/uplot).
 _FRONTEND_VENDORIZADO_ESPERADO: frozenset[str] = frozenset(
     {
         "js:quasar",
         "js:vue",
         "js:socket.io-client",
-        "js:immutable",
         "js:dompurify",
         "js:leaflet",
         "js:threejs",
         "js:sortablejs",
         "js:xterm",
         "js:tailwindcss",
-        "js:sass",
         "js:unocss",
         "js:mermaid",
         "js:codemirror",
         "js:echarts",
         "js:plotly",
         "js:ag-grid-community",
+        "js:uplot",
         "font:nicegui-roboto-material",
     }
 )
@@ -144,7 +144,7 @@ def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
 
 
 def test_cobertura_efectiva_locks_expresiones_exactas_y_vendorizados() -> None:
-    """Valida cobertura contra locks, expresiones AND/OR exactas, CPython Doc/license.rst y 18 frontend vendorizados."""
+    """Valida cobertura contra locks, expresiones AND/OR exactas, CPython Doc/license.rst y 17 frontend vendorizados."""
     manifiesto = _cargar_manifiesto()
     lock_np = _parsear_paquetes_lock(REPO_ROOT / "requirements-native-parallax.lock")
     lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
@@ -172,7 +172,7 @@ def test_cobertura_efectiva_locks_expresiones_exactas_y_vendorizados() -> None:
     assert componentes["cffi"]["license_concluded"] == "MIT-0"
     assert componentes["h11"]["license_concluded"] == "MIT"
     assert componentes["rarfile"]["license_concluded"] == "ISC"
-    for mpl_pkg in ("bidict", "certifi", "grpcio", "orjson"):
+    for mpl_pkg in ("bidict", "certifi", "grpcio", "meteorjson"):
         assert componentes[mpl_pkg]["source_obligation"] == "YES_MPL_2_0_SEC_3_2"
     for lgpl_pkg in ("py7zr", "inflate64", "multivolumefile", "pybcj", "pyppmd"):
         assert componentes[lgpl_pkg]["license_concluded"] == "LGPL-2.1-or-later"
@@ -182,7 +182,7 @@ def test_cobertura_efectiva_locks_expresiones_exactas_y_vendorizados() -> None:
     nativos = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "native_component"}
     assert len(nativos["native:cpython-runtime"]["license_documents"]) >= 2
 
-    # L01-09 / L01-13: 18 bibliotecas y fuentes frontend vendorizadas de NiceGUI registradas individualmente
+    # L01-09 / L01-13: 17 bibliotecas y fuentes frontend vendorizadas de NiceGUI registradas individualmente
     vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
     assert set(vendorizados) == _FRONTEND_VENDORIZADO_ESPERADO
     for vid, vcomp in vendorizados.items():
@@ -545,7 +545,7 @@ def test_export_licenses_rechaza_symlink_en_destino(tmp_path: Path) -> None:
     assert not (objetivo / "salida").exists()
 
 
-# ── 4. Invariantes y negativos AAA de PKG-02 (frontend nicegui==3.12.0) ──────
+# ── 4. Invariantes y negativos AAA de PKG-02 (frontend nicegui==4.2.0, P1-D) ──
 
 
 def validar_integridad_manifiesto_pkg02(
@@ -617,7 +617,7 @@ def validar_integridad_manifiesto_pkg02(
 
 
 def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta() -> None:
-    """PKG-02/02B: versiones exactas en nicegui==3.12.0, CodeMirror/Mermaid resueltos y Plotly honesto."""
+    """PKG-02/02B/P1-D: versiones exactas en nicegui==4.2.0, CodeMirror/Mermaid resueltos y Plotly honesto."""
     manifiesto = _cargar_manifiesto()
     lock_np = _parsear_paquetes_lock(REPO_ROOT / "requirements-native-parallax.lock")
     lock_base = _parsear_paquetes_lock(REPO_ROOT / "requirements.lock")
@@ -632,10 +632,9 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
 
     vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
 
-    # js:immutable actualizado desde 'bundled' a la versión exacta 5.1.5
-    assert vendorizados["js:immutable"]["version"] == "5.1.5"
-    assert vendorizados["js:immutable"]["license_concluded"] == "MIT"
-    assert vendorizados["js:immutable"]["document_coverage"] == "FULL_TEXT_VERIFIED"
+    # P1-D: sass e immutable ya no se vendorizan en nicegui 4.x; no pueden reaparecer sin auditoría
+    assert "js:immutable" not in vendorizados
+    assert "js:sass" not in vendorizados
 
     # Ningún componente frontend queda en 'unverified' o 'bundled'
     for vid, vcomp in vendorizados.items():
@@ -643,17 +642,21 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
             f"{vid} conserva versión sin verificar: {vcomp['version']!r}"
         )
 
-    # 8 de los 9 componentes resueltos con cobertura documental completa (incluyendo CodeMirror y Mermaid en PKG-02B)
+    # Componentes resueltos con cobertura documental completa en nicegui 4.2.0 (P1-D)
     esperados_verificados: dict[str, tuple[str, str]] = {
-        "js:tailwindcss": ("4.1.13", "MIT"),
-        "js:sass": ("1.94.0", "MIT AND BSD-3-Clause AND Apache-2.0"),
-        "js:unocss": ("66.6.0", "MIT"),
-        "js:xterm": ("5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0", "MIT"),
-        "js:echarts": ("echarts 6.0.0 / echarts-gl 2.0.9", "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD"),
-        "js:ag-grid-community": ("34.2.0", "MIT"),
+        "js:quasar": ("2.35.3", "MIT"),
+        "js:vue": ("3.5.44", "MIT"),
+        "js:socket.io-client": ("4.8.4", "MIT"),
+        "js:tailwindcss": ("4.3.4", "MIT"),
+        "js:unocss": ("66.12.0", "MIT"),
+        "js:threejs": ("r187 (three 0.187.0) / tween.js 25.0.0", "MIT"),
+        "js:xterm": ("6.0.0 / addon-fit 0.11.0 / addon-web-links 0.12.0", "MIT"),
+        "js:echarts": ("echarts 6.1.0 / echarts-gl 2.1.0", "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND 0BSD"),
+        "js:ag-grid-community": ("36.2.0", "MIT"),
+        "js:uplot": ("1.6.32", "MIT"),
         "js:codemirror": ("6.0.2", "MIT"),
         "js:mermaid": (
-            "11.15.0",
+            "11.17.2",
             "MIT AND ISC AND BSD-3-Clause AND Apache-2.0 AND Unlicense",
         ),
     }
@@ -664,11 +667,13 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
         assert comp["document_coverage"] == "FULL_TEXT_VERIFIED", f"{vid} debería ser FULL_TEXT_VERIFIED"
         assert comp["compliance_status"] == "REQUIRES_NOTICE_PACKAGING"
 
-    # ECharts preserva licencias individuales de ECharts, ECharts GL, NOTICE de Apache y transitivos reales
+    # ECharts preserva licencias individuales de ECharts, ECharts GL, NOTICE de Apache y transitivos reales.
+    # Los textos byte-idénticos a los auditados en 6.0.0/2.0.9 conservan su nombre (deduplicación por SHA-256 LF);
+    # el NOTICE de 6.1.0 cambió (año de copyright) y se versiona aparte.
     docs_echarts = " ".join(vendorizados["js:echarts"]["license_documents"])
     for marca in (
         "echarts_6.0.0_LICENSE",
-        "echarts_6.0.0_NOTICE",
+        "echarts_6.1.0_NOTICE",
         "echarts_6.0.0_LICENSE_d3",
         "echarts_gl_2.0.9_LICENSE",
         "zrender",
@@ -677,29 +682,32 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
     ):
         assert marca in docs_echarts, f"Falta documento individual de ECharts ({marca}) en {docs_echarts}"
 
-    # Xterm preserva los 3 textos verbatim (xterm + addon-fit + addon-web-links)
+    # Xterm preserva los 3 textos verbatim (xterm + addon-fit + addon-web-links; byte-idénticos en 6.0.0/0.11.0/0.12.0)
     docs_xterm = " ".join(vendorizados["js:xterm"]["license_documents"])
     for marca in ("xterm_5.5.0_LICENSE", "addon_fit_0.10.0_LICENSE", "addon_web_links_0.11.0_LICENSE"):
         assert marca in docs_xterm, f"Falta documento verbatim de Xterm ({marca}) en {docs_xterm}"
 
-    # CodeMirror 6.0.2 (PKG-02B) preserva los 12 textos non-@uiw deduplicados + LICENSE raíz @uiw v4.25.2
+    # CodeMirror 6.0.2 (PKG-02B, P1-D) preserva los textos non-@uiw deduplicados + LICENSE raíz @uiw (auditado en v4.25.2)
     docs_cm = " ".join(vendorizados["js:codemirror"]["license_documents"])
     for marca in ("codemirror_6.0.2_LICENSE", "uiw_react_codemirror_4.25.2_LICENSE", "babel_runtime_7.28.4_LICENSE"):
         assert marca in docs_cm, f"Falta documento verbatim de CodeMirror ({marca}) en {docs_cm}"
     assert len(vendorizados["js:codemirror"]["license_documents"]) >= 14
 
-    # Mermaid 11.15.0 (PKG-02B) y dompurify@3.4.0: elección Apache-2.0 registrada por el propietario (PR-LIC-05)
+    # Mermaid 11.17.2 (P1-D) y dompurify@3.5.1: elección Apache-2.0 registrada por el propietario (PR-LIC-05)
     assert vendorizados["js:mermaid"]["source_obligation"] == "NONE"
-    assert len(vendorizados["js:mermaid"]["license_documents"]) >= 58
+    assert len(vendorizados["js:mermaid"]["license_documents"]) >= 50
+    docs_mermaid = " ".join(vendorizados["js:mermaid"]["license_documents"])
+    for marca in ("mermaid_dep_fastdom_README_License_section", "mermaid_dep_strictdom_README_License_section"):
+        assert marca in docs_mermaid, f"Falta el texto MIT verbatim tomado del README de {marca} en {docs_mermaid}"
     assert vendorizados["js:dompurify"]["license_concluded"] == "Apache-2.0"
     assert vendorizados["js:dompurify"]["source_obligation"] == "NONE"
 
-    # Plotly.js 3.1.1 (PKG-02C): excluido de SkyClawApp.exe en ambos perfiles (base y native-parallax);
+    # Plotly.js (PKG-02C; nicegui 4.2.0 trae 4.2.0): excluido de SkyClawApp.exe en ambos perfiles (base y native-parallax);
     # no debe figurar en verified_not_redistributed_pypi (lista exclusiva de PyPI) y conserva textos históricos.
     plotly = vendorizados["js:plotly"]
     assert "js:plotly" not in manifiesto["verified_not_redistributed_pypi"]
     assert "plotly" not in manifiesto["verified_not_redistributed_pypi"]
-    assert plotly["version"] == "3.1.1"
+    assert plotly["version"] == "4.2.0"
     assert plotly["license_concluded"] == "NOASSERTION"
     assert plotly["document_coverage"] == "PENDING_DOCUMENTARY_EVIDENCE"
     assert plotly["compliance_status"] == "NOT_REDISTRIBUTED_IN_EXECUTABLES"
@@ -711,9 +719,9 @@ def test_pkg02_frontend_versiones_exactas_echarts_individual_y_cobertura_honesta
     for marca in ("plotly_js_3.1.1_LICENSE", "plotly_mapbox_gl_1.13.4_LICENSE", "maplibre_gl_4.7.1_LICENSE"):
         assert marca in docs_plotly, f"Falta documento verbatim resuelto de Plotly ({marca}) en {docs_plotly}"
 
-    # Conciliación de threads #4810620644 (CodeMirror 30 @codemirror/* -> suma 53) y #4810620649 (pad-left/repeat-string)
+    # Conciliación de threads #4810620644 (CodeMirror: en 4.2.0 son 32 @codemirror/* -> suma 55) y #4810620649
     avisos = NOTICES_PATH.read_text(encoding="utf-8")
-    assert "30 `@codemirror/*`" in avisos
+    assert "32 `@codemirror/*`" in avisos
     assert "pad-left" in avisos and "repeat-string" in avisos
 
 
@@ -788,15 +796,26 @@ def test_pkg02b_correspondencia_contra_paquete_nicegui_instalado() -> None:
     manifiesto = _cargar_manifiesto()
     vendorizados = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "vendored_frontend_asset"}
 
-    # 1. immutable.es.js real coincide con js:immutable
-    imm_txt = (raiz_ng / "static" / "immutable.es.js").read_text(encoding="utf-8")
-    m_imm = re.search(r'version\s*=\s*["\']([^"\']+)["\']', imm_txt)
-    assert m_imm is not None
-    assert vendorizados["js:immutable"]["version"] == m_imm.group(1)
+    # 1. nicegui 4.x ya no trae immutable ni sass: si reaparecen, hay que auditarlos antes de redistribuirlos
+    assert not (raiz_ng / "static" / "immutable.es.js").exists()
+    assert not (raiz_ng / "static" / "sass.default.js").exists()
 
     # 2. tailwindcss.min.js real contiene la versión exacta declarada
     tw_txt = (raiz_ng / "static" / "tailwindcss.min.js").read_text(encoding="utf-8", errors="replace")
     assert f'"{vendorizados["js:tailwindcss"]["version"]}"' in tw_txt
+
+    # 2b. P1-D: los banners reales de los estáticos coinciden con la versión declarada de cada entrada
+    banners = (
+        ("js:quasar", "quasar.umd.prod.js", r"Quasar Framework v([0-9.]+)"),
+        ("js:vue", "vue.esm-browser.prod.js", r"vue v([0-9.]+)"),
+        ("js:socket.io-client", "socket.io.min.js", r"Socket\.IO v([0-9.]+)"),
+        ("js:dompurify", "dompurify.mjs", r"DOMPurify ([0-9.]+)"),
+    )
+    for cid, estatico, patron in banners:
+        cabecera = (raiz_ng / "static" / estatico).read_text(encoding="utf-8", errors="replace")[:600]
+        m_ver = re.search(patron, cabecera)
+        assert m_ver is not None, f"Sin banner de versión en {estatico}"
+        assert vendorizados[cid]["version"] == m_ver.group(1), f"{cid}: manifiesto != banner de {estatico}"
 
     # 3. package-lock.json embebidos en nicegui/elements/* coinciden con las versiones del manifiesto
     comprobaciones = [
@@ -804,6 +823,7 @@ def test_pkg02b_correspondencia_contra_paquete_nicegui_instalado() -> None:
         ("mermaid", "mermaid", "js:mermaid"),
         ("plotly", "plotly.js", "js:plotly"),
         ("aggrid", "ag-grid-community", "js:ag-grid-community"),
+        ("uplot", "uplot", "js:uplot"),
     ]
     for subdir, npm_pkg, cid in comprobaciones:
         lock_json = json.loads((raiz_ng / "elements" / subdir / "package-lock.json").read_text(encoding="utf-8"))

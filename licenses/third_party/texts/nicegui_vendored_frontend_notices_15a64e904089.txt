@@ -1,0 +1,244 @@
+NICEGUI 4.2.0 VENDORED FRONTEND LIBRARIES & FONTS — EXTRACTED BANNERS & VERIFIED VERSIONS
+========================================================================================
+Source wheel: nicegui-4.2.0-py3-none-any.whl
+
+--- quasar (js:quasar) ---
+Version: 2.35.3 | Declared: MIT | Concluded: MIT
+Extracted verbatim header from nicegui/static/quasar.umd.js:
+/*!
+* Quasar Framework v2.35.3
+* (c) 2015-present Razvan Stoenescu
+* Released under the MIT License.
+*/
+
+--- vue (js:vue) ---
+Version: 3.5.44 | Declared: MIT | Concluded: MIT
+Extracted verbatim header from nicegui/static/vue.esm-browser.js:
+/**
+* vue v3.5.44
+* (c) 2018-present Yuxi (Evan) You and Vue contributors
+* @license MIT
+**/
+
+--- socket.io-client (js:socket.io-client) ---
+Version: 4.8.4 | Declared: MIT | Concluded: MIT
+Extracted verbatim header from nicegui/static/socket.io.min.js:
+/*!
+ * Socket.IO v4.8.4
+ * (c) 2014-2026 Guillermo Rauch
+ * Released under the MIT License.
+ */
+
+--- dompurify (js:dompurify) ---
+Version: 3.5.1 | Declared: Apache-2.0 OR MPL-2.0 | Concluded: Apache-2.0
+Extracted verbatim header from nicegui/static/dompurify.mjs:
+/*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE */
+
+--- tailwindcss (js:tailwindcss) ---
+Version: 4.3.4 | Declared: MIT | Concluded: MIT
+Extracted verbatim header from nicegui/static/tailwindcss.min.js:
+(sin banner inicial)
+
+--- npm tarballs verified with SRI sha512 against nicegui/elements/*/package-lock.json ---
+js:ag-grid-community: ag-charts-types@14.2.0 license=MIT tgz_sha256=fc1c8225f25bcf245a7e4baf8b0c31eb304ca0a13a29901124e054abdc325751
+js:ag-grid-community: ag-grid-community@36.2.0 license=MIT tgz_sha256=691720b60486ab2e8ebafb6f760b198a718c766c55d3c4e204264d44e636a816
+js:ag-grid-community: ag-stack@36.2.0 license=MIT tgz_sha256=224680227262718a9e4a9f8a7810f6fd04d6c7aa0cafb6be7673cf9480958f54
+js:codemirror: @babel/runtime@7.29.10 license=MIT tgz_sha256=178671999a0973c5165e5cec57f49ff4d9dd055523962763a771af6bc7e439b1
+js:codemirror: @codemirror/autocomplete@6.20.4 license=MIT tgz_sha256=40b9657b137284426bcd829cdee7dc78a748337de997a12b10b5c725f67aa0d0
+js:codemirror: @codemirror/commands@6.11.1 license=MIT tgz_sha256=f477f46d8c00278e1b387baebd53bd6556fd5f3c7401ebe2a05543600fcbff0f
+js:codemirror: @codemirror/lang-angular@0.1.4 license=MIT tgz_sha256=d0816b4be7c62d1ffb20b443a0c70e6ec1a4ea671fda5c625b2da1b3abdf61c6
+js:codemirror: @codemirror/lang-cpp@6.0.3 license=MIT tgz_sha256=d4c3ef0b6557833aa07094a7518ef22078c62197d60e1aba6b8804e0c1ce9850
+js:codemirror: @codemirror/lang-css@6.3.1 license=MIT tgz_sha256=48d29b0297b1afab1f4e6bfd80061749de46e7037e3f943f1ca355bc08af400e
+js:codemirror: @codemirror/lang-go@6.0.1 license=MIT tgz_sha256=9b0d852757090d34965e53114a21fb5ef32f7855c0667d33d399768d659f1651
+js:codemirror: @codemirror/lang-html@6.4.12 license=MIT tgz_sha256=1e0ee63c7507765866f069227481994a563510c1c3e1ae8ce7dcb90864783044
+js:codemirror: @codemirror/lang-java@6.0.2 license=MIT tgz_sha256=d010cd57509d4b72db1a1543cde2f874a2bcca0a876fef2fc65ed6679cd3abb0
+js:codemirror: @codemirror/lang-javascript@6.2.5 license=MIT tgz_sha256=58578e6e8612d9f51da46b26c768970a956f6e10083254d7d0807db75a56710f
+js:codemirror: @codemirror/lang-jinja@6.0.1 license=MIT tgz_sha256=e74fd87b90123a778eefc07d2e212041b6034571bebe7e48eb2e4b7109e0f794
+js:codemirror: @codemirror/lang-json@6.0.2 license=MIT tgz_sha256=cf896487f9b2bc9fb0ca6331b84c3a20c7a12687f52ae41777d24ef719e1bcc3
+js:codemirror: @codemirror/lang-less@6.0.2 license=MIT tgz_sha256=465af24735c821dd409b7d99e6ca15a42f4e89eb2fc6a631055a359414669865
+js:codemirror: @codemirror/lang-liquid@6.3.3 license=MIT tgz_sha256=fbe16d310c0d510595412a9a743281346e24b2634234b09b0050f0f7a5267d81
+js:codemirror: @codemirror/lang-markdown@6.5.2 license=MIT tgz_sha256=071566be4017c63b791fd934c05a2c750f8d9db58b92a9e9adcd8baa8d7ccab7
+js:codemirror: @codemirror/lang-php@6.0.2 license=MIT tgz_sha256=8723945fd30ced08ed98e6b1da7a7fbcd576dc97d388c2c49784207fa257507b
+js:codemirror: @codemirror/lang-python@6.2.1 license=MIT tgz_sha256=022a075ece066c3015dce4fbddd4d8b6f597679e756d50e697ec16cd3e5b59ca
+js:codemirror: @codemirror/lang-rust@6.0.2 license=MIT tgz_sha256=50a3838eb30fdd663c61009f34612ff1bcc3afd65abc475f685e80d3597912ee
+js:codemirror: @codemirror/lang-sass@6.0.2 license=MIT tgz_sha256=097d60aec8bf1a817b91b0b5cd8b2626b2ad98f953b07ee59b5cfb160847990f
+js:codemirror: @codemirror/lang-sql@6.10.0 license=MIT tgz_sha256=d9f73b2312710b214c1410dbc5d0e5cf5c41dc7c9be762e07821a559ced2480e
+js:codemirror: @codemirror/lang-vue@0.1.3 license=MIT tgz_sha256=d91461a734354c9da345110dbcad6c3d8d0d12e61323f48454f91a279d80df50
+js:codemirror: @codemirror/lang-wast@6.0.2 license=MIT tgz_sha256=bf10b80104428a48a786d1d1c04af2b02e95d25613ebe5b7ce710b5d323b4fa0
+js:codemirror: @codemirror/lang-xml@6.1.0 license=MIT tgz_sha256=33a5e3c44e1d469389dd645e8ac9d4e1324de846768de23dde1390ee8f9f4569
+js:codemirror: @codemirror/lang-yaml@6.1.3 license=MIT tgz_sha256=1ca03b21045ffbc35146ab068ca5c79b78da9197bdbfaa432718786563ac0712
+js:codemirror: @codemirror/language@6.13.1 license=MIT tgz_sha256=e711ec28da046f6c163e777c5466d8ac805ee9ef5f51c511e8729c6789be7f83
+js:codemirror: @codemirror/language-data@6.5.2 license=MIT tgz_sha256=c8d43b0d0d2f643c3f478d9b94baa907c4b78fe67ecc7f07ce8f0eca5e7701a1
+js:codemirror: @codemirror/legacy-modes@6.5.5 license=MIT tgz_sha256=ca845d375f3fb240ca6adc737fe77f30b19ef208e4fcf93d0e25cc492d8ca125
+js:codemirror: @codemirror/lint@6.9.7 license=MIT tgz_sha256=934a9dbd3dd10ea35e7dc3aa3a3cd0609edd53d040d4a44dac2cbf678592d691
+js:codemirror: @codemirror/search@6.7.2 license=MIT tgz_sha256=cea9bcf62e34f89f2a49bc5e37bcf6d4f32049892f5a0b1cbd0b8160094dec97
+js:codemirror: @codemirror/state@6.7.6 license=MIT tgz_sha256=91d75acc955ceeaf86af9396c11cda7694fe6222aac8427fa033d89eff5ac839
+js:codemirror: @codemirror/streamparser@6.0.0 license=MIT tgz_sha256=b4888c5ab40350e7a1747d765948a8fa45cfd127c479dd4cdef8097046efe14a
+js:codemirror: @codemirror/theme-one-dark@6.1.3 license=MIT tgz_sha256=0f2f0b19c8c9a4534ae19c6f1d954888c9ba7475cda2641877092882ee12574c
+js:codemirror: @codemirror/view@6.43.15 license=MIT tgz_sha256=f0d5921406f841d211fa0887aabf10626c47676bfc63a4abed2a4d207e27c5ac
+js:codemirror: @lezer/common@1.5.5 license=MIT tgz_sha256=ed93cee36403124f51eae638b8a032d6694914c19704de7610db7f2a9441c963
+js:codemirror: @lezer/cpp@1.1.6 license=MIT tgz_sha256=fddd9038e5e2628d43357bd4243b8cca2f8266f68b6114497b884ecdd48084bf
+js:codemirror: @lezer/css@1.3.9 license=MIT tgz_sha256=a30f775b84ea69446639127d996734917d58d39fc4965b1cc5c6d1cc49b92e89
+js:codemirror: @lezer/go@1.0.1 license=MIT tgz_sha256=7a4f7f104426be323da14c1facf97644c9d06f689593b02b27ecb8bc3504b6a6
+js:codemirror: @lezer/highlight@1.2.5 license=MIT tgz_sha256=e349eec1ff4382439c1e6286ae937e0203a8349c5192e2e133863391775ac7ff
+js:codemirror: @lezer/html@1.3.13 license=MIT tgz_sha256=3b5b2276cf2ef11fced6ac5624af47f0e44545dcdd2ffe1dc86d5c773c84e092
+js:codemirror: @lezer/java@1.1.5 license=MIT tgz_sha256=ba3c01e39f969d215663f968bb7756904386e22785bed0294017384e61dbeb1e
+js:codemirror: @lezer/javascript@1.5.6 license=MIT tgz_sha256=f82e3176800656e8ff920988be92b221a8526403f62c5eeadf055e090812ed4d
+js:codemirror: @lezer/json@1.0.3 license=MIT tgz_sha256=af9487c7c44816fc40e6c4b586c2cb1404f06fac4c71bedd07b5031675782fc1
+js:codemirror: @lezer/lr@1.4.12 license=MIT tgz_sha256=64382ee7f144221e4c655f2034393c6be9cecaf5ea2ec1c1edeb99424defb272
+js:codemirror: @lezer/markdown@1.8.1 license=MIT tgz_sha256=3837f744e29f5f5a145bcb4d5e2c8bfbfb64ef307daff77044ef8c6a03f487e7
+js:codemirror: @lezer/php@1.0.6 license=MIT tgz_sha256=db4cf34c8d1338f5fb7b7bed7b1c9e7fd798814a2c4ad3896aee5a8b6da00217
+js:codemirror: @lezer/python@1.1.19 license=MIT tgz_sha256=0e00a32717366099c01b38a19ceb73315cd1dd9b335d98b49fea50ab7c5c2a98
+js:codemirror: @lezer/rust@1.0.3 license=MIT tgz_sha256=7a20d19db5964b6fe3dcba0aac9da32b36a4a5ea4cb33bbdeafdeb159da5ada1
+js:codemirror: @lezer/sass@1.1.0 license=MIT tgz_sha256=820df9ba9463f7cdfe47e56deee4ac0ff71664be673d45d6e6ff825e042b3750
+js:codemirror: @lezer/xml@1.0.6 license=MIT tgz_sha256=897c278f1f5c12e01f4b7cd00f03f9b5ae338277a8ce2004c8d9e62476fc03dd
+js:codemirror: @lezer/yaml@1.0.4 license=MIT tgz_sha256=6423ff4510ce7e573b5666b0025be6516709e6285ee07d781dffc3218093b009
+js:codemirror: @marijn/find-cluster-break@1.0.4 license=MIT tgz_sha256=5d12b770b64d46632c84fcd18e1d4c09f195ed0f5dbc71f94a41f0af333eaeae
+js:codemirror: @uiw/codemirror-theme-abcdef@4.25.12 license=MIT tgz_sha256=712b22bb2647e9c23fd0178b63ad888df30e361f27369f95a787894804ac0dfb
+js:codemirror: @uiw/codemirror-theme-abyss@4.25.12 license=MIT tgz_sha256=db312932a50633e510b2c07c143a8415c73c34fac41f59e7949f69e4388f3482
+js:codemirror: @uiw/codemirror-theme-androidstudio@4.25.12 license=MIT tgz_sha256=d03d6059e5da67298dd51103b0ae346a8b5162352600a90b2fdb67346eab00ab
+js:codemirror: @uiw/codemirror-theme-andromeda@4.25.12 license=MIT tgz_sha256=5ff4aa2be68577b65fe3a08ad14accf28c3dc22e9935d76876d2f5da06e9d9e5
+js:codemirror: @uiw/codemirror-theme-atomone@4.25.12 license=MIT tgz_sha256=f5a519266395a51983f8312f2944811803f7ddbfe881a52dcc286ae8ca8022ee
+js:codemirror: @uiw/codemirror-theme-aura@4.25.12 license=MIT tgz_sha256=b8e21637074942e9afde522d88fa948409683512b47656c93214029c92a26fcd
+js:codemirror: @uiw/codemirror-theme-basic@4.25.12 license=MIT tgz_sha256=4da2feeb8423de9aa96b0fbd0c67d590119e17d3ab193a28bb45a78f1eea2e75
+js:codemirror: @uiw/codemirror-theme-bbedit@4.25.12 license=MIT tgz_sha256=d5ab4429d1449408ad951ac76a7be988cccbef1fa035cb6a8312fadb2633d2ac
+js:codemirror: @uiw/codemirror-theme-bespin@4.25.12 license=MIT tgz_sha256=2d499c0f22de7a96423cd96632d10b0f555614b9eb648e13fd051fe0f7058a07
+js:codemirror: @uiw/codemirror-theme-console@4.25.12 license=MIT tgz_sha256=b68cc33b52cfeb436815657b48faa9a1bff3be166bf4b4c0ad12036efeb72dd3
+js:codemirror: @uiw/codemirror-theme-copilot@4.25.12 license=MIT tgz_sha256=e1001b35a4a346c0e2fb45345813897c95e6baee64dfb389afa304842e866eaa
+js:codemirror: @uiw/codemirror-theme-darcula@4.25.12 license=MIT tgz_sha256=ca4894e008e33d585d7fcc3e42fa69542ca55fc5ffcf70ef0b4a55b4c599b4d1
+js:codemirror: @uiw/codemirror-theme-dracula@4.25.12 license=MIT tgz_sha256=06a871ba5ae32c597a0927941ee4e592d22aa4d4e5f50d6aff97248bd1c04a7d
+js:codemirror: @uiw/codemirror-theme-duotone@4.25.12 license=MIT tgz_sha256=18d68a6f48bcca8c7983ad73cf2abc00597ebbd85d41b52fa67302234e8bbb28
+js:codemirror: @uiw/codemirror-theme-eclipse@4.25.12 license=MIT tgz_sha256=405207f45b3f35e0d33e6f6535cd381fb520611c93ed7ffcc4750d6461dc06c3
+js:codemirror: @uiw/codemirror-theme-github@4.25.12 license=MIT tgz_sha256=74e82a52f8ac56ab6556299ea98763b17b3cecfc0639dac7e617fb64b0681900
+js:codemirror: @uiw/codemirror-theme-gruvbox-dark@4.25.12 license=MIT tgz_sha256=fae88b363b0c14dd6adab4ab3e3d33386a8e160498fca525bbec1d6fcc2e2d19
+js:codemirror: @uiw/codemirror-theme-kimbie@4.25.12 license=MIT tgz_sha256=4c3069e78993fa214a9f2e2c5247f778bde159823267ef9239133437d751bf49
+js:codemirror: @uiw/codemirror-theme-material@4.25.12 license=MIT tgz_sha256=053438fb48735b60040cbe74a5fb6f64c6270162eae4ae1d27ecf264272b22ac
+js:codemirror: @uiw/codemirror-theme-monokai@4.25.12 license=MIT tgz_sha256=a04454599e0a43763e27110975a55c65979640221d395258605fc9f740a86ab2
+js:codemirror: @uiw/codemirror-theme-monokai-dimmed@4.25.12 license=MIT tgz_sha256=8bc4498ce5a99fe1315798cb0fb6196395647fbf4268c1e96c1175247c269f1e
+js:codemirror: @uiw/codemirror-theme-noctis-lilac@4.25.12 license=MIT tgz_sha256=17120b9203214e2be68f7a62c8495274d6399ac448c3d856b550550696fb0cff
+js:codemirror: @uiw/codemirror-theme-nord@4.25.12 license=MIT tgz_sha256=1ec9ce721bd3562deb7dd50187393d3429450ae005e1e5e9cd703d1d0f704c94
+js:codemirror: @uiw/codemirror-theme-okaidia@4.25.12 license=MIT tgz_sha256=c2589e11f425c3c6123191f1b01033156d51474c114813f1d3a8fc5d40dc1ad4
+js:codemirror: @uiw/codemirror-theme-quietlight@4.25.12 license=MIT tgz_sha256=0a8e209ce168f7afd44d0bee41269e61b5a01b3bad179a931e332f5950e20622
+js:codemirror: @uiw/codemirror-theme-red@4.25.12 license=MIT tgz_sha256=0a5a83c3fc69293bdc360899cd8b0059163f81b2bd31d0f5848854e3c3d72f01
+js:codemirror: @uiw/codemirror-theme-solarized@4.25.12 license=MIT tgz_sha256=a7dac54f2d704483e105a602156f1518e0853ca7768f059a585627ddb581140a
+js:codemirror: @uiw/codemirror-theme-sublime@4.25.12 license=MIT tgz_sha256=f675a52d0b47a3484f7084163af3882e00e0e89248dd9ec7d61a7b476899e718
+js:codemirror: @uiw/codemirror-theme-tokyo-night@4.25.12 license=MIT tgz_sha256=1a1779288bca6b349e4d4a6550103463175423ccd49c2a8c670aef49fee685c0
+js:codemirror: @uiw/codemirror-theme-tokyo-night-day@4.25.12 license=MIT tgz_sha256=d40c0f432ee7f3932cc874a693939c90fe83211e34b5d12930303e93bc7b7eb6
+js:codemirror: @uiw/codemirror-theme-tokyo-night-storm@4.25.12 license=MIT tgz_sha256=6f8bedd44241a1a0ca2f5178ec912ebe05050370675a12a1e8d63cdf9c9f7d9b
+js:codemirror: @uiw/codemirror-theme-tomorrow-night-blue@4.25.12 license=MIT tgz_sha256=a67beba62c81f16a213d6dbb7fd844ffae7040ec5d78b4b9b10d7814cd2c9730
+js:codemirror: @uiw/codemirror-theme-vscode@4.25.12 license=MIT tgz_sha256=189acb7f993ed0934e43612646514363680e1d5aba79b49cd43c0fa8b3e76dab
+js:codemirror: @uiw/codemirror-theme-white@4.25.12 license=MIT tgz_sha256=fc0e9e51be6c5ab9ee431ecd1ee300874864c01b4229008e0c51943fed8fbd69
+js:codemirror: @uiw/codemirror-theme-xcode@4.25.12 license=MIT tgz_sha256=dc94ed4d1811e92c7b0ed9a40512938a7240463aa5020c5db126e7b6c431f97e
+js:codemirror: @uiw/codemirror-themes@4.25.12 license=MIT tgz_sha256=42fc4ea5979007d9e9d2053a8a8fae4de88db3a1fe7da19933d073e18da8ddd4
+js:codemirror: @uiw/codemirror-themes-all@4.25.12 license=MIT tgz_sha256=1d1521ff2f096a84267276862ccafff41b4f54b996fa52c2384d8f879de60c3a
+js:codemirror: codemirror@6.0.2 license=MIT tgz_sha256=d2fc839b12c48f9f7e1405c39f8c4488628c306bfbec728b81cf95802c224ac6
+js:codemirror: crelt@1.0.7 license=MIT tgz_sha256=3542299c0278fdc26aceb2b13d31bffbcb89d7367706bbc457130e3fd103c03e
+js:codemirror: style-mod@4.1.4 license=MIT tgz_sha256=769073434ab698eb035cbaa9df5d028231c25d95bc7b8676a46d603fb2e89e39
+js:codemirror: w3c-keyname@2.2.8 license=MIT tgz_sha256=05d21484026d1f2dd842c843181e391e66d60f1d5dff292d562c3f40302dab36
+js:dompurify: dompurify@3.5.1 license=(MPL-2.0 OR Apache-2.0) tgz_sha256=a13c474a366d6541480de303d81602ee7c5c2f1f4f343e8ccb0cc004a4e9e7ca
+js:echarts: claygl@1.3.0 license=None tgz_sha256=2d05663c69c6ef754fb1c5ee4781c1146795d3cf6cd803a160fdcf2e423a6e9e
+js:echarts: echarts@6.1.0 license=Apache-2.0 tgz_sha256=681aff88cc1038c3fa941a3a53d1b177a52250b05335efc607d6105ae13be481
+js:echarts: echarts-gl@2.1.0 license=MIT tgz_sha256=eac7673db9faa564b8b3fb2bfe62e1e496f2cf58b2f860bc0ef30702da193120
+js:echarts: tslib@2.3.0 license=0BSD tgz_sha256=ae285639feff7e3c39de4626352181a5d73b815725e42639b411c43848abffdb
+js:echarts: zrender@6.1.0 license=BSD-3-Clause tgz_sha256=38f2fb722a638be016ca0175b139c40c886ef47fc2afdb741b2e7e7ae9683f9c
+js:leaflet: leaflet@1.9.4 license=BSD-2-Clause tgz_sha256=84c65a256e50657896f54c33bd857b6849ebe94c817803be818bf32a3dde0b77
+js:leaflet: leaflet-draw@1.0.4 license=MIT tgz_sha256=b3ec161a931ad88b3f008283b824ceac5af98b5ec603877f294834d1edcc3aa6
+js:mermaid: @antfu/install-pkg@2.1.0 license=MIT tgz_sha256=aca612ba75936c58179a6c7c89fc5e4b71a7b53f26dfc4bd3d3709b3c51b21f4
+js:mermaid: @braintree/sanitize-url@7.1.2 license=MIT tgz_sha256=fd9a220c24c5cdd406433cce1c3db7f09222d8f7977f0fe087aec914e1a63dc0
+js:mermaid: @chevrotain/types@11.1.2 license=Apache-2.0 tgz_sha256=9b2fdbccd96c14aaab400927ca6ab30ccbc054afc30a66ed1b3d5b7e1ec78592
+js:mermaid: @iconify/types@2.0.0 license=MIT tgz_sha256=5f7e04471bc860469083c4678e531de379a74dcf569c2715052e40cc8b25fce4
+js:mermaid: @iconify/utils@3.1.7 license=MIT tgz_sha256=f668bcbce107043bd2b31577f744d520ba4bae86848aad0f0941b414feea73a7
+js:mermaid: @mermaid-js/parser@1.2.1 license=MIT tgz_sha256=97eef1a4c37110e4836b6eb8dd6a348d989efb370a7672831df01042a7c323f4
+js:mermaid: @upsetjs/venn.js@2.0.0 license=MIT tgz_sha256=23c5da5de5c23351c6c6ed891d6416284c05c618e2774bd55484a4c4bef321e4
+js:mermaid: commander@7.2.0 license=MIT tgz_sha256=cbb0895e31309d01f270ba9e94a0bea386acab0165672f6a1539df8b3a6448f6
+js:mermaid: commander@15.0.0 license=MIT tgz_sha256=632c1e039b31e98fa79c4fae5b10a5ffbbf9df0f21c9ffb3d74e95734b30696f
+js:mermaid: cose-base@1.0.3 license=MIT tgz_sha256=a20640fb8c1a2cf226eb9195785e9f714ba1cce1e80cb8f48d131d1bc0909d18
+js:mermaid: cose-base@2.2.0 license=MIT tgz_sha256=612ec91a30b7f2dc158cca4846eeea1b7f89a97fc672951da3c1932107de6da8
+js:mermaid: cytoscape@3.34.4 license=MIT tgz_sha256=0d02363d99d805ce8d91fdecab7b2a8cb91ee280d67f309ce44c161d117b4679
+js:mermaid: cytoscape-cose-bilkent@4.1.0 license=MIT tgz_sha256=9df46b10952452b1d2a5d4cd942f70709a037bc6b7ef25cf1d9fb70be73bb950
+js:mermaid: cytoscape-fcose@2.2.0 license=MIT tgz_sha256=4e1f30e1821fdd4b66f21043c8ea40a8e2ad0ba75e4ccdd2c24d289cf5595432
+js:mermaid: d3@7.9.2 license=ISC tgz_sha256=f0c1d2c2479907a6e3265370d0fd715f7aef0f561cdd2b415df385ba7df9d1aa
+js:mermaid: d3-array@3.2.5 license=ISC tgz_sha256=90139c20a9a7678badb0ddeb9aafd504c935dc24f5a53c3e61ccf866e4479572
+js:mermaid: d3-array@2.12.1 license=BSD-3-Clause tgz_sha256=3795da9bd345fc440b82be032400c538298e021b559ca48342fe9647e44bb86b
+js:mermaid: d3-axis@3.0.1 license=ISC tgz_sha256=9e888846a98d37ebe1981a10fb3da978df43aa4c49464d8d724ced0166e5aa87
+js:mermaid: d3-brush@3.0.1 license=ISC tgz_sha256=2582be6cae01e6145e4cd0261903380181c77ed84b688493e6ff1f0797297487
+js:mermaid: d3-chord@3.0.2 license=ISC tgz_sha256=7d0dcf516d45f67cb6961c57782173a0772c43567e804cb44f6cc80d0f68c996
+js:mermaid: d3-color@3.1.1 license=ISC tgz_sha256=a1a3e15ea444d7af2f54c890f24afd07f71d3804852e0cd95de3865529eff607
+js:mermaid: d3-contour@4.0.3 license=ISC tgz_sha256=880dd44c9618e5d30665ba87db2d0ab37a66f3c4ddfd62cff4707653e5295fa7
+js:mermaid: d3-delaunay@6.0.6 license=ISC tgz_sha256=642eef95edb32cba9b7c7d2d6dc0c201fad3f7ce4f9a45c5c13c0f253b8621d1
+js:mermaid: d3-dispatch@3.0.2 license=ISC tgz_sha256=a7761dc785dd08d6b3c57c92bb245b581cfe36e6a581687142a2b6f3df104b23
+js:mermaid: d3-drag@3.0.1 license=ISC tgz_sha256=eba2676ca8fa25c2e75da5db59dafe83b7e830f8bd6729a0994b6560763f6e63
+js:mermaid: d3-dsv@3.0.2 license=ISC tgz_sha256=aec495582edab68b182e732260b9bdc4661f40cc391e93ca5d62cb303d525550
+js:mermaid: d3-ease@3.0.2 license=BSD-3-Clause tgz_sha256=8c9a9f83a8184a22e166eab8f50f66bcf21399fff54410c202548a15fbe44ea9
+js:mermaid: d3-fetch@3.0.2 license=ISC tgz_sha256=1cb28e5f5502b329e0b6c1a445c308e9609c0f6b1ce476d3f408f48d0e467dd6
+js:mermaid: d3-force@3.0.1 license=ISC tgz_sha256=8e6c6ec6c684d1246eed13fc7874c32d830f4bda092877677c4718c86d511238
+js:mermaid: d3-format@3.1.3 license=ISC tgz_sha256=ea7eb24446771f1c68657185b831b4e0aa157b92adc5b9bb19bbe5cfcb7e30bb
+js:mermaid: d3-geo@3.1.2 license=ISC tgz_sha256=e0ffa43f5a2134cf03d2797e985025250d8d3608b1d90336938c9dd4d4b97dc7
+js:mermaid: d3-hierarchy@3.1.3 license=ISC tgz_sha256=d0c3dbb2d2fc5273e03289343b3985fadef07b3968ce53d59c957d3949f9d22a
+js:mermaid: d3-interpolate@3.0.2 license=ISC tgz_sha256=cd6a0769a2cef69ae18191750f5ea927c5aefc817e74d4d57866c98642ed0de9
+js:mermaid: d3-path@3.1.1 license=ISC tgz_sha256=024de6799bd2b8005f7ce4e3f32eec9cd019d7fc2489776c57b863d07cdb8fb1
+js:mermaid: d3-path@1.0.9 license=BSD-3-Clause tgz_sha256=2c10702bad9be578f0827d00e45010ae59cb67165f65462e5c781913a5505db1
+js:mermaid: d3-polygon@3.0.2 license=ISC tgz_sha256=55d0a0513acecf6a1917d90e1353662a1c4160ef7a42db86b419700a2916aca1
+js:mermaid: d3-quadtree@3.0.2 license=ISC tgz_sha256=92db92a8f02bd86e25185833f453bb8f179e8a2ff62321461d47627df76ac9c1
+js:mermaid: d3-random@3.0.2 license=ISC tgz_sha256=02501fb58a7e50891b0cf1febec6a221dcc98c33d6bd96e95d2244bb439e7adb
+js:mermaid: d3-sankey@0.12.3 license=BSD-3-Clause tgz_sha256=6bd8cdb143d4088ff38179def70954419868d4b95f136c168ffef2dad004ff22
+js:mermaid: d3-scale@4.0.3 license=ISC tgz_sha256=08acf42ba283a2197ff1f35c2c644fdbbe902cae0a8ba478590e7d2bda6b7838
+js:mermaid: d3-scale-chromatic@3.1.1 license=ISC tgz_sha256=52ff96282fbd5f481bd0ac76f5c1c983f2e005d3dd51614b1982a8b22859b98e
+js:mermaid: d3-selection@3.0.1 license=ISC tgz_sha256=d0662f266b67486711eed5a3dabac99b866d9bb944aebd077afddbe2be9e40bd
+js:mermaid: d3-shape@1.3.7 license=BSD-3-Clause tgz_sha256=d19261dad8ff192357db2720d57c1786dbfb8c9f42eafe577cb7c4d5b473fd0e
+js:mermaid: d3-shape@3.2.1 license=ISC tgz_sha256=ed6cec23ab111571064f38e997fe9112d0fe5624629d9190eb227ffdb752d436
+js:mermaid: d3-time@3.1.1 license=ISC tgz_sha256=1a81858956c04d88f06aca5afacc099d241828887d5a52fb4a69db285fdfe394
+js:mermaid: d3-time-format@4.1.1 license=ISC tgz_sha256=56daddd64407ca6e6631d13e16618e17b077fbd5e2a35df6994206c6dce2650d
+js:mermaid: d3-timer@3.0.2 license=ISC tgz_sha256=94b4d053d0061bfb7a3461234a5a14d5b3200e6dbb28d148559ed91ba787661c
+js:mermaid: d3-transition@3.0.2 license=ISC tgz_sha256=64b03c10295a81208cc1c6185b1cafb4817446d94e3c945fc28b68f959d42726
+js:mermaid: d3-zoom@3.0.1 license=ISC tgz_sha256=07d5a89d19dca1c4b996fc60865d8b0da1d8dca8e0f7fa09f49e38e02fd11982
+js:mermaid: dagre-d3-es@7.0.14 license=MIT tgz_sha256=488d146fc076978029da937a54628f840dbbcb48e6f95ea79e6c58cc384fe157
+js:mermaid: dayjs@1.11.23 license=MIT tgz_sha256=7da0ff55ddb6d4050b91ea0a11a8e9d92c048305155039387373f20be080e594
+js:mermaid: delaunator@5.1.0 license=ISC tgz_sha256=d4654ecf8da70c86c3d92805110e7c1cbac97332d6298e04f7572ff1352d81ee
+js:mermaid: dompurify@3.5.1 license=(MPL-2.0 OR Apache-2.0) tgz_sha256=a13c474a366d6541480de303d81602ee7c5c2f1f4f343e8ccb0cc004a4e9e7ca
+js:mermaid: es-toolkit@1.53.1 license=MIT tgz_sha256=ad0e087e88c2e7526990ec5579dee9b183762fd0db263dbc892f79e41f6809a6
+js:mermaid: fastdom@1.0.12 license=MIT tgz_sha256=15e452be64ae3661c3cc9d736524ebb689c23f162765d60741dcc518ec182265
+js:mermaid: hachure-fill@0.5.2 license=MIT tgz_sha256=d816b83fea8b39161ef35c46f5080a0a7e406dce39ebf26f1ec8a1daea06a837
+js:mermaid: iconv-lite@0.6.3 license=MIT tgz_sha256=7127ec148f994f031eff658a50dc0629f6010775a8202213b0526ec5e30fc8f4
+js:mermaid: import-meta-resolve@4.2.0 license=MIT tgz_sha256=89d5895c64d5b1099df79ba1f6cf3f054fd0265cb5e17acb94de84d46bc01085
+js:mermaid: internmap@1.0.1 license=ISC tgz_sha256=284029c70c1dd2df59dac1eaa5adb5e8cf8585a01011b86341ba61505eaa4324
+js:mermaid: internmap@2.0.3 license=ISC tgz_sha256=39d1936831a4d3f2bd6e088db28a10de4458d823f652c36b2c808bf5b978c48d
+js:mermaid: katex@0.18.10 license=MIT tgz_sha256=ab056aae3031254cdffc64e7b886cdc43c91114b219bd7b1b68e097b8b3da6c2
+js:mermaid: khroma@2.1.0 license=None tgz_sha256=8963d209f3a682374d7f7e45e5fa361a58fc060c8528df6656fae0fc7c508110
+js:mermaid: layout-base@2.0.1 license=MIT tgz_sha256=34165e46d8c4b9d719a592e39a60fa5f7324c21a3edd02733e1116b17013defd
+js:mermaid: layout-base@1.0.2 license=MIT tgz_sha256=efea1306903d9d043c42c1e7931b2d97b4f519cff04b1347fa308032a52eebab
+js:mermaid: lodash-es@4.18.1 license=MIT tgz_sha256=b0c810e5cd4cd580ed7b18fc71384b9a80c151dc5c85b1729bd656a49e3f16f8
+js:mermaid: marked@16.4.2 license=MIT tgz_sha256=f8f87a61f0f9668a675309224c55a9bb96c04592bbf757de5de40af7d2dec872
+js:mermaid: mermaid@11.17.2 license=MIT tgz_sha256=6ad2f42c3fc26bbf9e45cbb6d11898972573ea52b33a5f4ff51952899f950ffd
+js:mermaid: package-manager-detector@1.9.0 license=MIT tgz_sha256=a576bd69dd069ec7dc8626de773906150c2bb15c7e2e43a6c3aaadccfe386ec4
+js:mermaid: path-data-parser@0.1.0 license=MIT tgz_sha256=09be555fc313a8e831b55d4cc727699655f5c224fde2d8062f3f52bc9386d3b0
+js:mermaid: points-on-curve@0.2.0 license=MIT tgz_sha256=adc00f4d5ae800c315aea316822fb6f8dd4529f76107facbdccf356372e5ddbf
+js:mermaid: points-on-path@0.2.1 license=MIT tgz_sha256=eb57ddbb156d4e73cbc8d9416e1b666ace0d8abf9dc783f8c934ab63dbae6e44
+js:mermaid: robust-predicates@3.0.3 license=Unlicense tgz_sha256=54952e6a8c9e69e404f9be09bfb92a68482cf77702283399a44a689d67ba661c
+js:mermaid: roughjs@4.6.6 license=MIT tgz_sha256=373873b2c3f1b7ddba878525c774816057c5818029780c7fba081f06018ba78c
+js:mermaid: rw@1.3.3 license=BSD-3-Clause tgz_sha256=2dcde28200167d3774d1f0f2b66942790c762dc37ad211fb1135959e87fb85fb
+js:mermaid: safer-buffer@2.1.2 license=MIT tgz_sha256=78812f65ae3b98071ce1c9bacbe0666f4220d0b2753c2a11530eb27df440a3b3
+js:mermaid: strictdom@1.0.1 license=MIT tgz_sha256=824b654d671c79365e96c87687dba8ce7bf36c45f2214365313c0a2d3e3ffbbb
+js:mermaid: stylis@4.4.0 license=MIT tgz_sha256=95a1c7a5b16c5e7ce8898c1d7d9414255a3b26fd96b7b0cee4c863011df67f0c
+js:mermaid: tinyexec@1.3.1 license=MIT tgz_sha256=540b804f39c7716c232252085e4d43d9b10e2d89db39faaa1b31ed8cd93e2f1f
+js:mermaid: ts-dedent@2.3.0 license=MIT tgz_sha256=65d54d1418fd6fe57e6da83806423c25897a0d09ac906c109ea2d1327fd5acf8
+js:mermaid: uuid@14.0.3 license=MIT tgz_sha256=4750af69abb91dae4c49e4c71c96fd6a3bd0613900f18429b955ad6fb8099977
+js:quasar: quasar@2.35.3 license=MIT tgz_sha256=2174bf94ce74cb91f3f00f039b08793932f01e8808d4b653cb7360f6540b3c16
+js:socket.io-client: socket.io-client@4.8.4 license=MIT tgz_sha256=0b40f47a2e2fe81182785dfcd333156d854e50bc4a5f23e654de7d7f7b0c151b
+js:sortablejs: sortablejs@1.15.7 license=MIT tgz_sha256=66cbfc8fa18860783584fe0c346baf6cbf3399da72d23d21053425ba232abed4
+js:tailwindcss: @tailwindcss/browser@4.3.4 license=MIT tgz_sha256=cb84d1519f9e4b5d9f808bb68c076d0fb12255bffdb13c628800cd91087fa129
+js:threejs: @tweenjs/tween.js@25.0.0 license=MIT tgz_sha256=3adc6badf9071b9ad70df0e3771ebf6ef2c4d7e0850fbd1249f853893a5ad6b2
+js:threejs: three@0.187.0 license=MIT tgz_sha256=ff540832ded0cfe919764d24a3d88f3e2a05f23303f876423e4f893841e90728
+js:unocss: @unocss/core@66.12.0 license=MIT tgz_sha256=cd217c612329aa6cccde7bd9e9395f4ce2c0d25fb2049cb74845c7520e306a55
+js:unocss: @unocss/extractor-arbitrary-variants@66.12.0 license=MIT tgz_sha256=a7247e738da03030a1f79b8c932d51569b50cbd328f6fd135392a7898f60ab75
+js:unocss: @unocss/preset-mini@66.12.0 license=MIT tgz_sha256=2ca008e3f100814c92a8212ff396155cffc15c0cbb7589b127638b615b9e4ed2
+js:unocss: @unocss/preset-wind3@66.12.0 license=MIT tgz_sha256=4322994b15cc624b2a132ccf08536722a5a5b017d8080e3110ecfd8f28d11607
+js:unocss: @unocss/preset-wind4@66.12.0 license=MIT tgz_sha256=ad96e8ad6d0ba9c0a324267cb21425231df929f5e926b68a5b81af330a049ad2
+js:unocss: @unocss/runtime@66.12.0 license=MIT tgz_sha256=7bcd7ccdae46953b723c1fc4ad74f4702c42a5e71e778a8db62f1038ce05f6d9
+js:uplot: uplot@1.6.32 license=MIT tgz_sha256=4b8a8191e425658e3ea8c8c1314b0fc679c861ee3a1af2b20c7b16ba50b5133d
+js:vue: vue@3.5.44 license=MIT tgz_sha256=33cd651dcae080f76c110bdb035faf9e0bab35f44cd4bd9cf8cf40ae7ed97256
+js:xterm: @xterm/addon-fit@0.11.0 license=MIT tgz_sha256=26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0
+js:xterm: @xterm/addon-web-links@0.12.0 license=MIT tgz_sha256=bf463cfff1af4bb1903509830c62ed06bcd0589039f15ea5fba71d7bae5a86da
+js:xterm: @xterm/xterm@6.0.0 license=MIT tgz_sha256=908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
+
+Not redistributed: js:plotly (excluded via sky_claw.spec). Removed in nicegui 4.x: sass, immutable.
