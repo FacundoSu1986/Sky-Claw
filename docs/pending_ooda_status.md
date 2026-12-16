@@ -995,6 +995,14 @@ no confundirlas con el defecto ya cerrado:
     (`pandora_version.py`, hoy sólo `5.0.0.0`). Límite: una 5.0.0 final con el
     mismo `FILEVERSION` pasaría como verificada, porque la etiqueta `-beta` sólo
     está en la tabla de textos del recurso.
+  - *Ventana del lock (🟡, diferido, hallazgo CodeRabbit en #1215):* la
+    restauración del `Settings.json` sigue el veto de lease del move-aside
+    (`VETO_DE_RESTAURAR_SETTINGS`, `not tx.lease_lost`), pero esa bandera es
+    local. Si la lease vence y otra corrida toma el lock antes de que el
+    heartbeat lo detecte, la restauración puede pisar el `Settings.json` de la
+    otra corrida. El move-aside de la salida tiene la misma ventana. Cerrarla
+    pide un lock por ejecutable o una restauración atómica con verificación de
+    dueño: es un cambio del diseño del lock.
   - *Sigue abierto:* la corrida bajo MO2 (USVFS). Sin MO2, Pandora 5 no reconoce
     los mods Nemesis del Data real del rig (sin `info.ini`) y sólo aplica
     "Pandora Base". Tampoco se observó una reversión de nodo logueada como
