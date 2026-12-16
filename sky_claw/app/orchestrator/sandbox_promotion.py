@@ -383,7 +383,7 @@ class SandboxPromotionFlow:
         )
 
         # Reescribir las rutas en el payload final
-        result = rewrite_clone_paths(result, clone)
+        result = dict(rewrite_clone_paths(result, clone))
 
         result["sandbox"] = _sandbox_annotation(
             diff,

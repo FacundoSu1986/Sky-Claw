@@ -35,7 +35,7 @@ def _mesh(n_rows: int, n_cols: int) -> tuple[np.ndarray, np.ndarray]:
 def _wrap_dist(u: np.ndarray, c: float) -> np.ndarray:
     """Distancia toroidal a ``c`` en [0, 0.5]: mínima distancia considerando el wrap."""
     d = np.abs(u - c) % 1.0
-    return np.minimum(d, 1.0 - d)
+    return np.asarray(np.minimum(d, 1.0 - d))
 
 
 def _frac(u: np.ndarray) -> np.ndarray:
@@ -50,31 +50,31 @@ def s01_flat(n_rows: int, n_cols: int) -> np.ndarray:
 def s02_sine_x(n_rows: int, n_cols: int) -> np.ndarray:
     """S02 — seno único en xx (4 ciclos): caso analítico de referencia."""
     xx, _ = _mesh(n_rows, n_cols)
-    return 0.8 * np.sin(2.0 * np.pi * 4.0 * xx)
+    return np.asarray(0.8 * np.sin(2.0 * np.pi * 4.0 * xx))
 
 
 def s03_sine_y(n_rows: int, n_cols: int) -> np.ndarray:
     """S03 — seno único en yy (4 ciclos): ejercita el eje de filas."""
     _, yy = _mesh(n_rows, n_cols)
-    return 0.8 * np.sin(2.0 * np.pi * 4.0 * yy)
+    return np.asarray(0.8 * np.sin(2.0 * np.pi * 4.0 * yy))
 
 
 def s04_separable(n_rows: int, n_cols: int) -> np.ndarray:
     """S04 — suma separable 3X + 5Y."""
     xx, yy = _mesh(n_rows, n_cols)
-    return 0.6 * np.sin(2.0 * np.pi * 3.0 * xx) + 0.4 * np.sin(2.0 * np.pi * 5.0 * yy)
+    return np.asarray(0.6 * np.sin(2.0 * np.pi * 3.0 * xx) + 0.4 * np.sin(2.0 * np.pi * 5.0 * yy))
 
 
 def s05_diagonal(n_rows: int, n_cols: int) -> np.ndarray:
     """S05 — sinusoidal diagonal (3,2): energía fuera de los ejes."""
     xx, yy = _mesh(n_rows, n_cols)
-    return np.sin(2.0 * np.pi * (3.0 * xx + 2.0 * yy))
+    return np.asarray(np.sin(2.0 * np.pi * (3.0 * xx + 2.0 * yy)))
 
 
 def s06_multifreq(n_rows: int, n_cols: int) -> np.ndarray:
     """S06 — multi-frecuencia periódica (modo mezclado espectral moderado)."""
     xx, yy = _mesh(n_rows, n_cols)
-    return (
+    return np.asarray(
         0.45 * np.sin(2.0 * np.pi * xx + 0.3)
         + 0.30 * np.sin(2.0 * np.pi * 3.0 * yy + 1.1)
         + 0.15 * np.sin(2.0 * np.pi * (4.0 * xx + 2.0 * yy) + 2.0)
@@ -101,7 +101,7 @@ def s08_ridges(n_rows: int, n_cols: int) -> np.ndarray:
     """S08 — crestas/surcos triangulares en xx (6 periodos; creases → no band-limited)."""
     xx, _ = _mesh(n_rows, n_cols)
     s = _frac(6.0 * xx)
-    return 1.0 - 2.0 * np.abs(2.0 * s - 1.0)
+    return np.asarray(1.0 - 2.0 * np.abs(2.0 * s - 1.0))
 
 
 def s09_bricks(n_rows: int, n_cols: int) -> np.ndarray:
@@ -123,8 +123,8 @@ def s09_bricks(n_rows: int, n_cols: int) -> np.ndarray:
 
 def _g_periodica(u: np.ndarray, c1: float, s1: float, c2: float, s2: float) -> np.ndarray:
     """Perfil 1D periódico asimétrico: dos gaussianas toroidales de distinto peso."""
-    return np.exp(-(_wrap_dist(u, c1) ** 2) / (2.0 * s1 * s1)) - 0.6 * np.exp(
-        -(_wrap_dist(u, c2) ** 2) / (2.0 * s2 * s2)
+    return np.asarray(
+        np.exp(-(_wrap_dist(u, c1) ** 2) / (2.0 * s1 * s1)) - 0.6 * np.exp(-(_wrap_dist(u, c2) ** 2) / (2.0 * s2 * s2))
     )
 
 
@@ -133,19 +133,19 @@ def s10_asymmetric(n_rows: int, n_cols: int) -> np.ndarray:
     xx, yy = _mesh(n_rows, n_cols)
     gx = _g_periodica(_frac(4.0 * xx), 0.35, 0.10, 0.80, 0.15)
     gy = _g_periodica(_frac(4.0 * yy), 0.20, 0.12, 0.70, 0.18)
-    return 0.8 * gx + 0.4 * gy
+    return np.asarray(0.8 * gx + 0.4 * gy)
 
 
 def s11_highfreq(n_rows: int, n_cols: int) -> np.ndarray:
     """S11 — alta frecuencia válida periódica (32X + 21Y; muy por debajo de Nyquist)."""
     xx, yy = _mesh(n_rows, n_cols)
-    return 0.5 * np.sin(2.0 * np.pi * 32.0 * xx) + 0.3 * np.sin(2.0 * np.pi * 21.0 * yy)
+    return np.asarray(0.5 * np.sin(2.0 * np.pi * 32.0 * xx) + 0.3 * np.sin(2.0 * np.pi * 21.0 * yy))
 
 
 def s12_mixed_scale(n_rows: int, n_cols: int) -> np.ndarray:
     """S12 — mezcla LF+HF: LF (1 ciclo), media (8 diagonal) y HF (24Y)."""
     xx, yy = _mesh(n_rows, n_cols)
-    return (
+    return np.asarray(
         0.7 * np.sin(2.0 * np.pi * 1.0 * xx + 0.5)
         + 0.2 * np.sin(2.0 * np.pi * (8.0 * xx + 8.0 * yy))
         + 0.1 * np.sin(2.0 * np.pi * 24.0 * yy)
@@ -154,13 +154,13 @@ def s12_mixed_scale(n_rows: int, n_cols: int) -> np.ndarray:
 
 def s13_near_flat(n_rows: int, n_cols: int) -> np.ndarray:
     """S13 — casi plano: misma forma que S06 con amplitud 0.01 (rango dinámico mínimo)."""
-    return 0.01 * s06_multifreq(n_rows, n_cols)
+    return np.asarray(0.01 * s06_multifreq(n_rows, n_cols))
 
 
 def s14_steep(n_rows: int, n_cols: int) -> np.ndarray:
     """S14 — deliberadamente empinada: |∇h| ~ 94 → nz_min ~ 1e-2."""
     xx, yy = _mesh(n_rows, n_cols)
-    return 2.5 * np.sin(2.0 * np.pi * 6.0 * xx) + 2.0 * np.cos(2.0 * np.pi * 5.0 * yy)
+    return np.asarray(2.5 * np.sin(2.0 * np.pi * 6.0 * xx) + 2.0 * np.cos(2.0 * np.pi * 5.0 * yy))
 
 
 def s15_periodic_noise(n_rows: int, n_cols: int) -> np.ndarray:
@@ -182,14 +182,14 @@ def s15_periodic_noise(n_rows: int, n_cols: int) -> np.ndarray:
 def n01_ramp(n_rows: int, n_cols: int) -> np.ndarray:
     """N01 — control negativo: rampa lineal xx-0.5 (no representable en el toro)."""
     xx, _ = _mesh(n_rows, n_cols)
-    return xx - 0.5
+    return np.asarray(xx - 0.5)
 
 
 def n02_bump_boundary(n_rows: int, n_cols: int) -> np.ndarray:
     """N02 — control negativo: gaussiana SIN wrap cerca del borde (salta en el wrap)."""
     xx, yy = _mesh(n_rows, n_cols)
     sigma = 0.15
-    return np.exp(-((xx - 0.15) ** 2 + (yy - 0.5) ** 2) / (2.0 * sigma * sigma))
+    return np.asarray(np.exp(-((xx - 0.15) ** 2 + (yy - 0.5) ** 2) / (2.0 * sigma * sigma)))
 
 
 PERIODIC_CASES: dict[str, Callable[[int, int], np.ndarray]] = {
