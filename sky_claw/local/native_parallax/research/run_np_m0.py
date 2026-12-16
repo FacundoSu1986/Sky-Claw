@@ -182,7 +182,7 @@ def write_png_grayscale(path: Path, img01: np.ndarray) -> None:
 
 def _norm01(a: np.ndarray) -> np.ndarray:
     span = float(a.max() - a.min())
-    return (a - a.min()) / span if span > 1e-300 else a * 0.0
+    return np.asarray((a - a.min()) / span if span > 1e-300 else a * 0.0)
 
 
 def run_e0(res: int) -> list[dict[str, float | str | int]]:

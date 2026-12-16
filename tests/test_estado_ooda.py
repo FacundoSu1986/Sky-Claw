@@ -181,6 +181,8 @@ _ITEMS = frozenset(
         "Excepción SCA temporal de `orjson` (P1-A)",
         # P1-D: lo único que el lote no puede verificar desde CI es la GUI con NiceGUI 4.2.0 en Windows real.
         "GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)",
+        # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
+        "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
     }
 )
 
