@@ -101,3 +101,25 @@ def test_el_readme_real_es_coherente_con_el_changelog() -> None:
     # Assert
     assert cortes, "el CHANGELOG no tiene versiones cortadas"
     assert errores == []
+
+
+def _soportadas_en_security(security: str) -> list[str]:
+    return re.findall(r"^\| `v([0-9]+\.[0-9]+\.[0-9]+)` \| ✅ \|", security, re.MULTILINE)
+
+
+def test_security_soporta_la_misma_release_que_el_readme_declara_publicada() -> None:
+    # Arrange — hermano del README: la política de soporte nombra la última release publicada
+    readme = (RAIZ / "README.md").read_text(encoding="utf-8")
+    security = (RAIZ / "SECURITY.md").read_text(encoding="utf-8")
+    etiqueta = re.search(r"Último publicado: \[`v([0-9.]+)`\]", _fila_exe(readme))
+    assert etiqueta is not None
+    publicado = etiqueta.group(1)
+
+    # Act
+    soportadas = _soportadas_en_security(security)
+    resumen = re.search(r"The latest public release observed is `v([0-9.]+)`", security)
+
+    # Assert
+    assert soportadas == [publicado]
+    assert resumen is not None
+    assert resumen.group(1) == publicado
