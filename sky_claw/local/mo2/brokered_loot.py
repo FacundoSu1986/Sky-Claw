@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import logging
 import os
 import pathlib
@@ -36,6 +37,7 @@ from sky_claw.local.mo2.vfs_attestation import (
 )
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsJobTimeoutError, job_no_remitido
 from sky_claw.local.mo2.vfs_contracts import JsonValue, VfsJob, VfsJobResult
+from sky_claw.local.mo2.vfs_quarantine import como_liberar
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +281,43 @@ class BrokeredLootRunner:
         """Devuelve los targets fisicos que el daemon debe snapshotear."""
         return tuple(path.resolve() for path in self._mutation_targets())
 
+    async def motivo_si_el_backend_no_puede_servir(self) -> str | None:
+        """¿Por qué el broker rechazaría esta corrida AHORA? ``None`` si puede servirla (H-6).
+
+        Las dos condiciones que hacen que ``submit`` rechace el job y que se conocen antes de preguntarle
+        al operador, en el mismo orden que ``BrokeredDynDOLODSpawn.preflight_backend``: la instancia en
+        cuarentena (estado local, se mira primero y trae el procedimiento para liberarla) y el bridge de
+        MO2 sin conectar (espera el plazo corto del broker y reutiliza SU motivo). Sólo lee y espera: no
+        abre sesiones ni remite jobs. Un broker que no expone esos atributos con su forma real (motivo
+        ``str``, espera awaitable) —dobles de test que sólo implementan ``submit``— se trata como «puede
+        servir»: decide ``submit``, que sigue rechazando con el mismo motivo.
+        """
+        cuarentena = self._motivo_de_cuarentena()
+        if cuarentena is not None:
+            return cuarentena
+        esperar = getattr(self._broker, "wait_until_ready", None)
+        if callable(esperar):
+            try:
+                espera = esperar()
+                if inspect.isawaitable(espera):
+                    await espera
+            except VfsBrokerError as exc:
+                # La cuarentena puede haber entrado MIENTRAS se esperaba: manda sobre el motivo del bridge.
+                return (
+                    self._motivo_de_cuarentena() or str(exc).strip() or "el broker no tiene el bridge de MO2 conectado"
+                )
+        # Se relee al terminar la espera: el productor de cuarentena corre en el mismo loop durante el ``await``.
+        return self._motivo_de_cuarentena()
+
+    def _motivo_de_cuarentena(self) -> str | None:
+        cuarentena = getattr(self._broker, "quarantine_reason", None)
+        if not isinstance(cuarentena, str):
+            return None
+        return (
+            f"la instancia MO2 está en cuarentena por terminalidad indeterminada: {cuarentena}. "
+            f"{como_liberar(self._install_root)}"
+        )
+
     async def prepare_attestation(self) -> VfsAttestationChallenge:
         """Captura el fingerprint pre-HITL sin arrancar ningún worker."""
         challenge = await asyncio.to_thread(
@@ -446,6 +485,8 @@ class VfsRequiredLootRunner:
         self._reconstruir = reconstruir
         self._perfil = perfil
         self._runner: BrokeredLootRunner | None = None
+        # Preflights superpuestos (GUI y agente) comparten UN rearmado: el runner atestado es el que ejecuta.
+        self._rearmando = asyncio.Lock()
 
     def rearmable(self, reconstruir: ReconstructorDeLoot, *, perfil: str) -> VfsRequiredLootRunner:
         """Esta misma guardia, pero que intenta rearmarse en cada ``sort`` (ver la clase)."""
@@ -456,29 +497,59 @@ class VfsRequiredLootRunner:
             return self
         return VfsRequiredLootRunner(self._message, reconstruir=self._reconstruir, perfil=profile)
 
-    async def _rearmar(self) -> BrokeredLootRunner:
-        if self._reconstruir is None or self._perfil is None:
-            raise LOOTNotFoundError(self._message)
-        # Lee disco (INI de MO2, rutas). Hilo *daemon* con el techo de los detectores, como las lecturas de la instancia
-        # en el arranque: un volumen lento o desconectado no puede colgar el sort ni el cierre (los hilos de
-        # ``asyncio.to_thread`` los joinea ``asyncio.run`` sin timeout). Review Codex #1132.
-        from sky_claw import config
-        from sky_claw.local.auto_detect import run_off_loop
+    async def motivo_si_el_backend_no_puede_servir(self) -> str | None:
+        """H-6: por qué ``sort`` fallaría AHORA, antes de preguntarle al operador; ``None`` si puede correr.
 
-        reconstruir, perfil, techo = self._reconstruir, self._perfil, config.SEARCH_TIMEOUT_SECONDS
+        La guardia permanente (sin ``reconstruir``) es lo que ``AppContext`` inyecta cuando no hay broker
+        (falta ``ModOrganizer.exe``): ya sabe que ``sort`` va a fallar y con qué motivo. La rearmable (broker
+        vivo, LOOT sin rutas al arrancar) se rearma ACÁ, con las rutas vigentes: si sigue faltando algo
+        devuelve el motivo nuevo, y si se rearma, el runner queda guardado (``sort`` reusa ese mismo) y la
+        pregunta pasa al broker (cuarentena, bridge).
+        """
+        if self._reconstruir is None:
+            return self._message
         try:
-            runner = await asyncio.wait_for(run_off_loop(lambda: reconstruir(perfil)), timeout=techo)
-        except TimeoutError as exc:
-            raise LOOTNotFoundError(
-                f"{self._message} Rearmar el runner de LOOT superó {techo}s (¿disco lento o desconectado?)."
-            ) from exc
-        except Exception as exc:
-            raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
-        if isinstance(runner, VfsRequiredLootRunner):
-            raise LOOTNotFoundError(runner._message)
-        self._runner = runner
-        logger.info("LOOT: runner productivo rearmado para el perfil %s tras el arranque.", self._perfil)
-        return runner
+            runner = self._runner if self._runner is not None else await self._rearmar()
+        except LOOTNotFoundError as exc:
+            return str(exc)
+        return await runner.motivo_si_el_backend_no_puede_servir()
+
+    async def prepare_attestation(self) -> VfsAttestationChallenge:
+        """La atestación pre-HITL del runner rearmado: lo aprobado es lo que ejecuta ese mismo runner."""
+        runner = self._runner if self._runner is not None else await self._rearmar()
+        return await runner.prepare_attestation()
+
+    def clear_prepared_attestation(self) -> None:
+        if self._runner is not None:
+            self._runner.clear_prepared_attestation()
+
+    async def _rearmar(self) -> BrokeredLootRunner:
+        async with self._rearmando:
+            # Re-chequeo bajo el lock: otro preflight pudo terminar de rearmar mientras se esperaba.
+            if self._runner is not None:
+                return self._runner
+            if self._reconstruir is None or self._perfil is None:
+                raise LOOTNotFoundError(self._message)
+            # Lee disco (INI de MO2, rutas). Hilo *daemon* con el techo de los detectores, como las lecturas de la instancia
+            # en el arranque: un volumen lento o desconectado no puede colgar el sort ni el cierre (los hilos de
+            # ``asyncio.to_thread`` los joinea ``asyncio.run`` sin timeout). Review Codex #1132.
+            from sky_claw import config
+            from sky_claw.local.auto_detect import run_off_loop
+
+            reconstruir, perfil, techo = self._reconstruir, self._perfil, config.SEARCH_TIMEOUT_SECONDS
+            try:
+                runner = await asyncio.wait_for(run_off_loop(lambda: reconstruir(perfil)), timeout=techo)
+            except TimeoutError as exc:
+                raise LOOTNotFoundError(
+                    f"{self._message} Rearmar el runner de LOOT superó {techo}s (¿disco lento o desconectado?)."
+                ) from exc
+            except Exception as exc:
+                raise LOOTNotFoundError(f"{self._message} No se pudo rearmar el runner de LOOT: {exc}") from exc
+            if isinstance(runner, VfsRequiredLootRunner):
+                raise LOOTNotFoundError(runner._message)
+            self._runner = runner
+            logger.info("LOOT: runner productivo rearmado para el perfil %s tras el arranque.", self._perfil)
+            return runner
 
     async def loot_exe_efectivo(self) -> pathlib.Path | None:
         """El ``LOOT.exe`` que va a lanzar ``sort``, o ``None`` si todavía no hay LOOT que lanzar.

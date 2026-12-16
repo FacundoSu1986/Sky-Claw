@@ -29,6 +29,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.comandos import ordenar_loot
+from sky_claw.app.orchestrator.tool_strategies.base import ResultadoAntesDeAprobarError
 
 if TYPE_CHECKING:
     from sky_claw.app.core.models import LootExecutionParams
@@ -55,7 +56,13 @@ class ExecuteLootSortingStrategy:
         return ordenar_loot.texto_de_aprobacion(self._parse_params(payload_dict)).detalle
 
     async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
-        await ordenar_loot.preparar_aprobacion(self.service, self._parse_params(payload_dict))
+        params = self._parse_params(payload_dict)
+        # H-6: si el backend no puede servir la corrida, se corta acá, antes del gate: no se pregunta, y el
+        # gate devuelve la respuesta tipada del servicio tal cual (la misma forma que si hubiera corrido).
+        sin_correr = await ordenar_loot.respuesta_si_no_puede_correr(self.service, params)
+        if sin_correr is not None:
+            raise ResultadoAntesDeAprobarError(sin_correr)
+        await ordenar_loot.preparar_aprobacion(self.service, params)
 
     def clear_approval_preparation(self, payload_dict: dict[str, Any]) -> None:
         ordenar_loot.limpiar_aprobacion(self.service, self._parse_params(payload_dict))

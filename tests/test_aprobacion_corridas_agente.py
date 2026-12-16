@@ -23,7 +23,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from sky_claw.app.agent.plazo_de_aprobacion import HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+from sky_claw.app.agent.plazo_de_aprobacion import (
+    HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
+    HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND,
+    PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
+)
 from sky_claw.app.agent.router import DEFAULT_TOOL_ROUND_TIMEOUT, presupuesto_del_round
 from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.agent.tools.aprobacion_corridas import (
@@ -213,12 +217,28 @@ def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
     )
 
 
+#: Tools que, ANTES de preguntar y dentro del round, esperan a que el backend pueda servir (H-6, #1204):
+#: LOOT espera al bridge de MO2 con el plazo corto del broker.
+PREFLIGHT_EN_EL_ROUND: dict[str, float] = {"run_loot_sort": PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S}
+
+
 @pytest.mark.parametrize("herramienta", HERRAMIENTAS)
 def test_la_espera_de_la_aprobacion_no_le_recorta_tiempo_a_la_corrida(herramienta: str) -> None:
-    """CANDIDATE-01 / CodeRabbit: aprobar tarde no puede dejar a LOOT con menos que su runner (120 s)."""
+    """CANDIDATE-01 / CodeRabbit: aprobar tarde no puede dejar a LOOT con menos que su runner (120 s).
+
+    #1204: tampoco la espera del bridge previa a la aprobación (un MO2 que reconecta tarde).
+    """
     plazo = PLAZOS_ESPERADOS[herramienta]
-    esperado = DEFAULT_TOOL_ROUND_TIMEOUT + (plazo or 0.0)
+    esperado = DEFAULT_TOOL_ROUND_TIMEOUT + (plazo or 0.0) + PREFLIGHT_EN_EL_ROUND.get(herramienta, 0.0)
     assert presupuesto_del_round(herramienta) == esperado
+
+
+def test_el_preflight_en_el_round_es_el_de_las_tools_que_lo_hacen_y_dura_lo_que_espera_el_broker() -> None:
+    from sky_claw.local.mo2.vfs_broker import _BRIDGE_CONNECT_TIMEOUT
+
+    assert frozenset(PREFLIGHT_EN_EL_ROUND) == HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND
+    # El plazo que se reserva es el MISMO con el que ``wait_until_ready`` espera al bridge.
+    assert _BRIDGE_CONNECT_TIMEOUT == PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S
 
 
 def test_las_demas_tools_conservan_el_round_de_siempre() -> None:

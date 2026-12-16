@@ -18,4 +18,18 @@ PLAZO_APROBACION_EN_ROUND_S = 60.0
 #: está). Congelado por igualdad en ``tests/test_aprobacion_corridas_agente.py`` contra las recetas.
 HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND: frozenset[str] = frozenset({"run_loot_sort", "run_pandora"})
 
-__all__ = ["HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND", "PLAZO_APROBACION_EN_ROUND_S"]
+#: Plazo con el que las tools de abajo esperan, ANTES de preguntar, a que el backend pueda servir (H-6, #1204):
+#: LOOT espera al bridge de MO2 con el ``_BRIDGE_CONNECT_TIMEOUT`` del broker (igualdad anclada en
+#: ``tests/test_aprobacion_corridas_agente.py``; acá no se importa el broker para que el módulo siga liviano).
+#: El router lo suma al round: un MO2 que reconecta tarde no le recorta tiempo a la corrida.
+PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S = 10.0
+
+#: Las tools que hacen ese preflight dentro del round.
+HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND: frozenset[str] = frozenset({"run_loot_sort"})
+
+__all__ = [
+    "HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND",
+    "HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND",
+    "PLAZO_APROBACION_EN_ROUND_S",
+    "PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S",
+]

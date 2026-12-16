@@ -6,6 +6,20 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol, runtime_checkable
 
 
+class ResultadoAntesDeAprobarError(Exception):
+    """``prepare_for_approval`` ya sabe el resultado: no hay nada que preguntarle al operador.
+
+    Lleva la respuesta canónica del servicio (``success``/``message`` y sus campos tipados) y el gate HITL la
+    devuelve TAL CUAL, sin preguntar: la GUI recibe la misma forma que si la herramienta hubiera corrido (el
+    panel de LOOT lee ``failure_reason``). Sin esta clase el motivo sólo podía viajar como texto en el
+    ``details`` del wrapping de errores.
+    """
+
+    def __init__(self, resultado: dict[str, Any]) -> None:
+        super().__init__(str(resultado.get("message") or resultado))
+        self.resultado = resultado
+
+
 @runtime_checkable
 class ToolStrategy(Protocol):
     """A single dispatchable tool.
