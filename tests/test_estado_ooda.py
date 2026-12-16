@@ -184,6 +184,8 @@ _ITEMS = frozenset(
         # P1-B: la excepción SCA de orjson (#1191) es deuda con vencimiento; su cierre es el lote P1-D. La fila
         # se cruza por igualdad con `test_excepcion_sca_orjson.py` y con el env del job `security` de CI.
         "Excepción SCA temporal de `orjson` (P1-A)",
+        # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
+        "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
     }
 )
 
