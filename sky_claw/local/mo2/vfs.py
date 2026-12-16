@@ -33,7 +33,11 @@ if TYPE_CHECKING:
 
 from sky_claw.app.security.links import link_kind_or_raise_with_retry, rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
-from sky_claw.local.mo2.grass_consumo import exigir_registro_permitido, exigir_transicion_permitida
+from sky_claw.local.mo2.grass_consumo import (
+    PermisoDeActivacionGrass,
+    exigir_registro_permitido,
+    exigir_transicion_permitida,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -271,6 +275,7 @@ class MO2Controller:
         *,
         perfil: str,
         bom: bool = True,
+        permiso: PermisoDeActivacionGrass | None = None,
     ) -> None:
         """ÚNICA salida a disco del ``modlist.txt``: aplica la política de consumo y escribe.
 
@@ -290,6 +295,7 @@ class MO2Controller:
             despues=lines,
             mods_dir=self._mods_dir,
             perfil=perfil,
+            permiso=permiso,
         )
         await _write_modlist_atomic(path, lines, bom=bom)
 
@@ -475,6 +481,71 @@ class MO2Controller:
     ) -> None:
         """Add *mod_name* as enabled (``+``) with highest priority in the profile modlist."""
         await self.add_mod_to_modlist(mod_name, profile=profile, highest_priority=True)
+
+    async def aplicar_transicion_grass(
+        self,
+        *,
+        profile: str,
+        mod_de_cache: str,
+        gch: str,
+        activar: bool,
+        permiso: PermisoDeActivacionGrass | None = None,
+    ) -> list[str]:
+        """Activa o desactiva el consumo de la caché de pasto en UNA sola escritura atómica (PR-L, D-L1).
+
+        - ``activar=True``: quita TODA entrada de ``mod_de_cache`` (habilitada o no, en cualquier grafía y
+          posición) y la reinserta como ``+mod_de_cache`` con la prioridad máxima (justo después de los
+          comentarios ``#`` del encabezado), y habilita ``gch`` en su lugar. Exige ``permiso``: el embudo lo
+          valida y re-verifica el invariante estructural del estado resultante.
+        - ``activar=False``: solo deshabilita ``gch`` (la vía de escape, siempre permitida); el mod de caché
+          queda donde está.
+
+        Se conserva el BOM del archivo; los finales de línea son los de la primitiva compartida
+        (``_write_modlist_atomic``). ``gch`` tiene que figurar en el perfil: si no, no se escribe nada.
+        Devuelve las líneas escritas.
+        """
+        assert_safe_component(profile, field="profile")
+        assert_safe_component(mod_de_cache, field="mod_name")
+        assert_safe_component(gch, field="mod_name")
+        validated = self._validator.validate(self._data_root / "profiles" / profile / "modlist.txt")
+        clave_del_mod = _clave_de_nombre_de_mod(mod_de_cache)
+        clave_gch = _clave_de_nombre_de_mod(gch)
+        if clave_del_mod == clave_gch:
+            raise ValueError("el mod de caché y Grass Cache Helper NG no pueden ser el mismo mod")
+        async with self._modlist_lock:
+            crudo = await asyncio.to_thread(validated.read_bytes)
+            bom = crudo.startswith(b"\xef\xbb\xbf")
+            actuales = await asyncio.to_thread(_leer_lineas_del_modlist, validated)
+            lineas: list[str] = []
+            vio_gch = False
+            for raw_line in actuales:
+                linea = raw_line.strip()
+                es_entrada = bool(linea) and linea[0] in ("+", "-")
+                nombre_en_linea = linea[1:].strip()
+                if activar and es_entrada and _clave_de_nombre_de_mod(nombre_en_linea) == clave_del_mod:
+                    continue  # se reinserta arriba: nunca duplicado ni habilitado en baja prioridad
+                clave_en_linea = _clave_de_nombre_de_mod(nombre_en_linea) if es_entrada else None
+                if clave_en_linea == clave_gch:
+                    vio_gch = True
+                    lineas.append(f"{'+' if activar else '-'}{nombre_en_linea}\n")
+                    continue
+                lineas.append(raw_line)
+            if not vio_gch:
+                raise ValueError(f"'{gch}' no figura en el modlist del perfil '{profile}': no se escribió nada")
+            if activar:
+                indice = 0
+                while indice < len(lineas) and (not lineas[indice].strip() or lineas[indice].strip().startswith("#")):
+                    indice += 1
+                lineas.insert(indice, f"+{mod_de_cache}\n")
+            await self._escribir_modlist(validated, lineas, perfil=profile, bom=bom, permiso=permiso)
+            logger.info(
+                "Grass Cache: transición %s en el perfil %r ('%s' + '%s')",
+                "activar" if activar else "desactivar",
+                profile,
+                mod_de_cache,
+                gch,
+            )
+            return lineas
 
     async def preparar_modlist_brokered(self, profile: str) -> None:
         """Escribe el formato nativo de MO2 antes de firmar el perfil clonado."""

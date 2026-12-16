@@ -601,6 +601,8 @@ CENSO_DE_LECTORES = {
     # preset, también vía ``indexar_ganadores``; ante un perfil ambiguo no hay sugerencia.
     "sky_claw/local/tools/bodyslide_service.py": 3,
     "sky_claw/local/tools/wrye_bash_service.py": 1,
+    # PR-L grass cache: la verificación del paso 6 de la activación y la de la desactivación.
+    "sky_claw/local/tools/grass_activacion.py": 2,
 }
 
 #: Cómo contesta cada consumidor "¿dónde está este mod?". Incluye los INDIRECTOS
@@ -636,6 +638,11 @@ CLASIFICACION_DE_CONSUMIDORES = {
     # y se la pasa a ``grass_overlay`` (que enumera las capas). No resuelve identidad
     # de mods por su cuenta: la prioridad la interpreta el lector único del overlay.
     "sky_claw/local/validators/etapas_previas_lods.py": "enumera_capas",
+    # PR-L grass cache: «¿el mod de caché quedó con la prioridad máxima / GCH sigue habilitado?» con la primitiva.
+    "sky_claw/local/tools/grass_activacion.py": "resuelve_indice",
+    # PR-L grass cache: la política del embudo ubica el mod de caché en la captura del parser canónico y mira las
+    # capas de mayor prioridad (`mods_que_tapan`); la posición sale de la primitiva canónica.
+    "sky_claw/local/mo2/grass_consumo.py": "resuelve_indice",
 }
 
 MECANISMO_POR_CLASE = {
@@ -764,6 +771,9 @@ def test_los_resolutores_de_identidad_estan_enumerados() -> None:
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
         "sky_claw/local/tools/synthesis_activacion.py",
+        # PR-L grass cache: política del embudo y verificación de la activación.
+        "sky_claw/local/mo2/grass_consumo.py",
+        "sky_claw/local/tools/grass_activacion.py",
     }
 
 
@@ -984,6 +994,8 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         "sky_claw/local/mo2/grass_overlay.py": 1,
         "sky_claw/local/tools/stage_readiness.py": 1,
         "sky_claw/local/validators/etapas_previas_lods.py": 1,
+        # PR-L grass cache: el embudo recibe las líneas (no relee el archivo) y las pasa por el parser canónico.
+        "sky_claw/local/mo2/grass_consumo.py": 1,
     }
     assert (
         CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"

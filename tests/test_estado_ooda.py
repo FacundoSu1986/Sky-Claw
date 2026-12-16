@@ -186,6 +186,8 @@ _ITEMS = frozenset(
         "Excepción SCA temporal de `orjson` (P1-A)",
         # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
         "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
+        # PR-L del plan de Grass Cache: estado_grass, activación y apartado de overwrite/Grass (rig real pendiente).
+        "Grass Cache: estado y activación por perfil (PR-L grass cache)",
     }
 )
 

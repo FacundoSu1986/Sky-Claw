@@ -1112,6 +1112,8 @@ def test_el_vocabulario_de_estados_esta_congelado() -> None:
         "HOLD_LEASE_LOST",
         "PUBLISH_ROLLED_BACK",
         "PUBLISH_ROLLBACK_PENDING",
+        # PR-L (D-L3): un INI de consumo distinto en overwrite taparía al mod.
+        "INI_SHADOWED",
     }
 
 
@@ -1130,27 +1132,41 @@ def _referencias(nombres: set[str]) -> set[tuple[str, str]]:
 
 
 def test_censo_de_call_sites_productivos() -> None:
-    """PR-K no expone la publicación en ninguna superficie (eso es PR-M): ``publicar_grass_cache`` no
-    tiene llamadores productivos. La recuperación corre en el arranque y el certificado lo escribe
-    ``generate``. Igualdad literal: un usuario nuevo rompe el ancla hasta decidir su receta."""
+    """Ni PR-K ni PR-L exponen la publicación o la activación en una superficie (eso es PR-M): la entrada
+    pública ``publicar_grass_cache`` y las de ``grass_activacion`` no tienen llamadores productivos. El
+    helper interno ``_publicar_bajo_locks`` lo comparte SOLO la activación (D-L6, con los locks ya tomados);
+    las recuperaciones corren en el arranque y el certificado lo escribe ``generate``. Igualdad literal:
+    un usuario nuevo rompe el ancla hasta decidir su receta."""
     assert _referencias(
         {
             "publicar_grass_cache",
+            "_publicar_bajo_locks",
             "recuperar_publicaciones_grass",
             "reconcile_grass_publicaciones",
             "escribir_certificado",
             "capturar_manifiesto",
+            "activar_grass_cache",
+            "desactivar_grass_cache",
+            "estado_grass",
+            "recuperar_apartados_grass",
+            "reconcile_grass_apartados",
         }
     ) == {
+        ("_publicar_bajo_locks", "sky_claw/local/tools/grass_publicacion.py"),
+        ("_publicar_bajo_locks", "sky_claw/local/tools/grass_activacion.py"),
         ("recuperar_publicaciones_grass", "sky_claw/local/tools/rollback_reconciler.py"),
         ("reconcile_grass_publicaciones", "sky_claw/app_context.py"),
+        ("recuperar_apartados_grass", "sky_claw/local/tools/rollback_reconciler.py"),
+        ("reconcile_grass_apartados", "sky_claw/app_context.py"),
         ("escribir_certificado", "sky_claw/local/tools/grass_cache_service.py"),
         ("capturar_manifiesto", "sky_claw/local/tools/grass_cache_service.py"),
     }
 
 
-def test_la_publicacion_no_escribe_inis_ni_modlist() -> None:
-    """D-K4: ningún escritor de INI ni de ``modlist.txt`` entra al módulo (eso es PR-L)."""
+def test_la_publicacion_escribe_inis_solo_en_su_staging_y_nunca_el_modlist() -> None:
+    """D-K4 levantado por PR-L (D-L3) sólo para los INIs: la publicación los escribe DENTRO del staging del mod
+    (``_armar_staging``) y ahí mismo pasa el gate de sombra compartido. El ``modlist.txt`` sigue prohibido: lo
+    escribe únicamente la activación, por ``aplicar_transicion_grass``."""
     fuente = (RAIZ / "sky_claw" / "local" / "tools" / "grass_publicacion.py").read_text(encoding="utf-8")
     arbol = ast.parse(fuente)
     nombres = (
@@ -1161,13 +1177,32 @@ def test_la_publicacion_no_escribe_inis_ni_modlist() -> None:
     prohibidos = {
         "escribir_archivo_atomico",
         "escribir_grasscontrol_ini",
+        "editar_gch_ini",
         "add_mod_to_modlist",
         "toggle_mod_in_modlist",
         "remove_mod_from_modlist",
+        "aplicar_transicion_grass",
         "_write_modlist_atomic",
     }
     assert nombres & prohibidos == set()
     assert "modlist.txt" not in {n.value for n in ast.walk(arbol) if isinstance(n, ast.Constant)}
+
+    funciones = {n.name: n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
+    escriben = {
+        nombre
+        for nombre, f in funciones.items()
+        if any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_escribir_y_sincronizar"
+            for n in ast.walk(f)
+        )
+    }
+    assert escriben == {"_armar_staging"}
+    llamadas = {
+        n.func.id
+        for n in ast.walk(funciones["_armar_staging"])
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    }
+    assert "verificar_sin_sombra_en_overwrite" in llamadas
 
 
 def _llamadas_del_arranque(nombres: set[str]) -> tuple[ast.Module, dict[str, ast.Call]]:
@@ -1221,3 +1256,87 @@ def test_el_modulo_nace_estricto_en_mypy() -> None:
         for modulo in ([override["module"]] if isinstance(override["module"], str) else override["module"])
     }
     assert "sky_claw.local.tools.grass_publicacion" in estrictos
+
+
+# --------------------------------------------------------------------------- PR-L D-L5 (opción c): la reserva
+
+
+class _RollbackQueNoRestaura(gp.DirectoryRollback):
+    """La restauración no termina: el mod nuevo y el backup quedan, con el journal abierto."""
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        if exc_type is not None:
+            self.rollback_completed = False
+            self.finalization_completed = False
+            return False
+        return bool(await super().__aexit__(exc_type, exc, tb))
+
+
+async def test_un_rollback_pendiente_con_el_journal_abierto_conserva_la_reserva(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR-L (pendiente #4 de PR-K): ``ROLLBACK_PENDIENTE`` deja el journal abierto y por eso NO acredita
+    el cierre. La reserva durable de ``load-order`` queda retenida, igual que tras una caída del proceso."""
+    mo2.mod.mkdir()
+    (mo2.mod / "previo.cgid").write_bytes(b"previo")
+    mo2.certificar()
+    monkeypatch.setattr(gp, "DirectoryRollback", _RollbackQueNoRestaura)
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", lambda *_a, **_k: (_ for _ in ()).throw(OSError("roto")))
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["estado"] == "PUBLISH_ROLLBACK_PENDING"
+    assert gp.COMANDO_LIBERAR_RESERVA in resultado["message"]
+    assert len(gp.journals_de_grass(almacen)) == 1
+    assert _reserva_load_order() == [(gp.AGENT_ID,)]
+
+
+async def test_una_lease_perdida_con_el_journal_abierto_conserva_la_reserva(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La otra mitad de la condición: ``LEASE_PERDIDA`` con backup y journal en disco tampoco acredita."""
+    mo2.mod.mkdir()
+    (mo2.mod / "previo.cgid").write_bytes(b"previo")
+    mo2.certificar()
+    tomados: list[SnapshotTransactionLock] = []
+
+    def _fabrica(**kwargs: Any) -> SnapshotTransactionLock:
+        tx = SnapshotTransactionLock(**kwargs)
+        tomados.append(tx)
+        return tx
+
+    def _pierde_la_lease(*_a: Any, **_k: Any) -> None:
+        tomados[0]._lease_lost = True
+
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", _pierde_la_lease)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, lock_factory=_fabrica)
+
+    assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert len(gp.journals_de_grass(almacen)) == 1
+    assert _reserva_load_order() == [(gp.AGENT_ID,)]
+
+
+async def test_una_publicacion_revertida_con_el_journal_cerrado_libera_la_reserva(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutante del fix: un ``REVERTIDA`` con el journal cerrado sí acredita y libera la reserva."""
+    mo2.certificar()
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", lambda *_a, **_k: (_ for _ in ()).throw(OSError("roto")))
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["estado"] == "PUBLISH_ROLLED_BACK"
+    assert _reserva_load_order() == []

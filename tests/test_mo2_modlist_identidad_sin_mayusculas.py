@@ -314,6 +314,8 @@ COMPARACION_POR_MUTADOR = {
     "add_mod_to_modlist_highest_priority": "delega",
     "remove_mod_from_modlist": "clave",
     "toggle_mod_in_modlist": "clave",
+    # PR-L: la transición de Grass Cache deduplica el mod de caché y ubica a GCH con la misma clave.
+    "aplicar_transicion_grass": "clave",
 }
 
 #: Callers de producción de la primitiva (no hay que cablear nada nuevo: el cambio
@@ -419,6 +421,7 @@ def test_los_metodos_que_leen_el_modlist_estan_enumerados() -> None:
     assert leen_el_modlist == {
         "read_modlist",
         "add_mod_to_modlist",
+        "aplicar_transicion_grass",
         "preparar_modlist_brokered",
         "remove_mod_from_modlist",
         "toggle_mod_in_modlist",
