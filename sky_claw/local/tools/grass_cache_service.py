@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import logging
 import pathlib
 import time
@@ -102,6 +103,7 @@ from sky_claw.local.tools.grass_preflight import (
     ResultadoPreflightGrass,
     ejecutar_preflight_grass,
 )
+from sky_claw.local.tools.grass_publicacion import CertificadoGrassError, capturar_manifiesto, escribir_certificado
 from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState, VeredictoEtapa5, evaluar_guard_etapa5
 from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
@@ -115,6 +117,7 @@ if TYPE_CHECKING:
     from sky_claw.local.mo2.grass_profile import GrassProfileManager
     from sky_claw.local.mo2.vfs import MO2Controller
     from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+    from sky_claw.local.tools.grass_manifiesto import ManifiestoGrass
     from sky_claw.local.xedit.runner import XEditRunner
 
 logger = logging.getLogger(__name__)
@@ -866,6 +869,10 @@ class GrassCacheService:
         error_msg: str | None = None
         teardown_failures: list[str] = []
         iniciado = False
+        # PR-K (D-K1): manifiesto del caché certificado, capturado bajo el lock y ANTES del teardown
+        # (el GrassControl.ini efectivo es el del mod de config del clon, que el teardown retira).
+        captura: ManifiestoGrass | None = None
+        captura_error: str | None = None
 
         async def _exigir_leases() -> None:
             await tx.assert_owned(verify_db=True)
@@ -996,6 +1003,26 @@ class GrassCacheService:
                             exigir_reserva=_exigir_reserva,
                         )
                     run_result = await runner.run()
+                    if run_result.certificado:
+                        try:
+                            # Guardarraíl 2: inventario y SHA-256 de los .cgid en un hilo retenido hasta
+                            # terminal: el event loop (y el auto-renew de la lease) no se frena.
+                            captura = await esperar_terminar(
+                                asyncio.to_thread(
+                                    functools.partial(
+                                        capturar_manifiesto,
+                                        overwrite_grass_dir=config.overwrite_grass_dir,
+                                        plugins_txt=pm.data_root / "profiles" / pm.source_profile / "plugins.txt",
+                                        modlist_clon=pm.data_root / "profiles" / pm.clone_profile / "modlist.txt",
+                                        mods_dir=pm.mods_dir,
+                                        overwrite_dir=config.overwrite_grass_dir.parent,
+                                        alcance_w=tuple(params.worldspaces),
+                                    )
+                                ),
+                                descripcion="capturar_manifiesto_grass",
+                            )
+                        except Exception as exc:  # noqa: BLE001 — la constancia nunca tumba el ritual
+                            captura_error = str(exc)
                 finally:
                     if reserva is not None and reserva.ok:
                         sin_verificar = self._terminalidad_no_verificada(run_result)
@@ -1118,6 +1145,7 @@ class GrassCacheService:
             # limpiaron: el operador debe borrarlos a mano o el próximo run
             # fallará con "el clon ya existe" (fail-closed de create_clone_profile).
             resultado["teardown_failures"] = teardown_failures
+        resultado["certificado_de_publicacion"] = None
         try:
             # U-09: la constancia del cleanup a medias va ANTES del cierre, para
             # que la entrada quede dentro de la TX que se está por commitear. Va
@@ -1137,6 +1165,41 @@ class GrassCacheService:
                 await self._journal_rollback_si_sigue_pendiente(journal_tx)
             await _publicar_interrupcion()
             raise
+        # PR-K (D-K1): el certificado de publicación se escribe SÓLO si la corrida quedó certificada
+        # después de reconciliar (H6) y sin residuos. Va después de soltar los locks: si otra corrida
+        # cambia overwrite/Grass en el medio, ``publicar`` lo detecta (verifica contra el manifiesto
+        # bajo sus propios locks) y falla cerrado.
+        if resultado.get("certificado") is True and exito and not teardown_failures:
+            if captura is None:
+                resultado["certificado_de_publicacion_error"] = captura_error or "sin manifiesto capturado"
+            else:
+                try:
+                    ruta_cert = await esperar_terminar(
+                        asyncio.to_thread(
+                            functools.partial(
+                                escribir_certificado,
+                                mods_dir=pm.mods_dir,
+                                perfil=pm.source_profile,
+                                run_id=run_id,
+                                manifiesto=captura,
+                            )
+                        ),
+                        descripcion="escribir_certificado_grass",
+                    )
+                    resultado["certificado_de_publicacion"] = str(ruta_cert)
+                except (CertificadoGrassError, OSError, ValueError) as exc:
+                    resultado["certificado_de_publicacion_error"] = str(exc)
+                except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                    # Review CodeRabbit #1209: todo ``started`` tiene su evento terminal. El journal ya se
+                    # cerró arriba, así que acá sólo se publica la interrupción antes de propagar.
+                    await _publicar_interrupcion()
+                    raise
+            if resultado.get("certificado_de_publicacion_error"):
+                logger.warning(
+                    "Grass Cache: no se pudo dejar el certificado de publicación (la caché quedó generada, "
+                    "pero no se podrá publicar hasta regenerar): %s",
+                    resultado["certificado_de_publicacion_error"],
+                )
         if iniciado:
             await esperar_terminar(
                 self._publish(

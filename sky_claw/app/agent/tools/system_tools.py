@@ -116,7 +116,7 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
     params = ordenar_loot.parametros_del_agente(profile)
     try:
         # H-6: si LOOT no puede correr, el motivo llega sin pedirle al operador que apruebe nada.
-        sin_correr = ordenar_loot.respuesta_si_no_puede_correr(loot_service, params)
+        sin_correr = await ordenar_loot.respuesta_si_no_puede_correr(loot_service, params)
         if sin_correr is not None:
             res = sin_correr
         else:

@@ -109,9 +109,9 @@ COMPONENTES_COPYLEFT_REQUERIDOS: dict[str, dict[str, Any]] = {
         "correspondencia": "sdist oficial completo verificado en Fase A/A-bis",
         "avisos_vendorizados": "LICENSE + NOTICE + third_party/*",
     },
-    "orjson": {
-        **COMPONENTES_COPYLEFT_BASE["orjson"],
-        "archivos_cubiertos": "sdist completo (incluye src/*.rs MPL-2.0/Apache-2.0/MIT)",
+    "meteorjson": {
+        **COMPONENTES_COPYLEFT_BASE["meteorjson"],
+        "archivos_cubiertos": "sdist completo (incluye src/*.rs MPL-2.0/Apache-2.0 OR MIT y include/cargo vendorizado)",
         "correspondencia": "sdist oficial completo verificado contra requirements.lock",
         "avisos_vendorizados": "LICENSE-APACHE + LICENSE-MIT",
     },

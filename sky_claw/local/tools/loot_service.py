@@ -1014,21 +1014,35 @@ class LootSortingService:
         )
         return self._loot_runner
 
-    def respuesta_si_no_puede_correr(self, params: LootExecutionParams | None = None) -> dict[str, Any] | None:
-        """H-6: la respuesta FAIL si el runner de esta corrida no se puede construir; ``None`` si puede.
+    async def respuesta_si_no_puede_correr(self, params: LootExecutionParams | None = None) -> dict[str, Any] | None:
+        """H-6: la respuesta FAIL si esta corrida no puede servirse; ``None`` si puede.
 
-        Es la misma pregunta que ``sort_load_order`` se hace al empezar (``_ensure_loot_runner``: LOOT sin
-        configurar, Skyrim sin ruta, guardia F8 sin broker) y la misma respuesta, así que preguntar antes
-        no cambia el desenlace: sólo evita pedirle al operador que apruebe una corrida que va a fallar.
-        No mira el disco ni el VFS: eso sigue siendo del preflight y de la atestación.
+        Dos preguntas, en orden. La primera es la que ``sort_load_order`` se hace al empezar
+        (``_ensure_loot_runner``: LOOT sin configurar, Skyrim sin ruta, guardia F8 sin broker). La segunda
+        es la del broker (``motivo_si_el_backend_no_puede_servir`` del runner): instancia en cuarentena o
+        bridge de MO2 sin conectar, que ``submit`` rechazaría después de la aprobación. Preguntar antes no
+        cambia el desenlace: sólo evita pedirle al operador que apruebe una corrida que va a fallar. No
+        mira el disco ni el VFS: eso sigue siendo del preflight y de la atestación.
         """
         profile = str(getattr(params, "profile_name", "Default"))
         try:
-            self._ensure_loot_runner(profile)
+            runner = self._ensure_loot_runner(profile)
         except LOOTNotFoundError as exc:
             logger.error("LOOT runner unavailable: %s", exc)
             return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc))
-        return None
+        # Sólo si la CLASE del runner lo declara (mismo criterio que ``mutation_targets``): un doble
+        # ``MagicMock`` inventa cualquier atributo y su retorno no es awaitable.
+        declarado = getattr(type(runner), "motivo_si_el_backend_no_puede_servir", None)
+        consultar = getattr(runner, "motivo_si_el_backend_no_puede_servir", None)
+        if not callable(declarado) or not callable(consultar):
+            return None
+        motivo = await consultar()
+        if motivo is None:
+            return None
+        logger.error("LOOT backend unavailable: %s", motivo)
+        return _respuesta_de_fallo(
+            LootSortFailureReason.PRECONDITION_FAILED, f"LOOT no puede correr bajo MO2: {motivo}"
+        )
 
     async def prepare_vfs_attestation(
         self,

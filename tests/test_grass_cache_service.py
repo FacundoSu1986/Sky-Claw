@@ -2424,3 +2424,221 @@ def test_invalidar_la_certificacion_conserva_el_tx_id(caplog: pytest.LogCaptureF
     (registro,) = [r for r in caplog.records if "Certificación invalidada" in r.getMessage()]
     assert getattr(registro, "pipeline_stage", None) == 8
     assert getattr(registro, "tx_id", "ausente") == 77
+
+
+# ---------------------------------------------------------------------------
+# PR-K (D-K1): certificado de publicación al terminar ``generate``
+# ---------------------------------------------------------------------------
+
+
+def _resultado_certificado(**extra: Any) -> GrassCacheRunResult:
+    return _resultado_runner(
+        success=True,
+        verdict="completed_verified",
+        certificado=True,
+        alcance_certificado="corrida_completa",
+        evidencia={"worldspaces_solicitados": ["Tamriel", "DLC2SolstheimWorld"]},
+        **extra,
+    )
+
+
+def _sembrar_cache_certificable(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Árbol mínimo con lo que la certificación lee: caché, plugins del origen y modlist del clon."""
+    mo2_root = tmp_path / "mo2"
+    (mo2_root / "profiles" / "Default").mkdir(parents=True, exist_ok=True)
+    (mo2_root / "profiles" / "Default" / "plugins.txt").write_bytes(b"*Skyrim.esm\n")
+    (mo2_root / "profiles" / "SkyClaw-GrassCache").mkdir(parents=True, exist_ok=True)
+    (mo2_root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt").write_bytes(b"+SkyClaw-GrassCache-Config\n")
+    return mo2_root
+
+
+def _construir_config_mod_real(colab: dict[str, Any], mo2_root: pathlib.Path) -> None:
+    """Lo que la corrida produce, en el orden real: ``build_config_mod`` escribe el ``GrassControl.ini``
+    del clon y NGIO deja el caché en ``overwrite/Grass``. El servicio exige que ninguno de los dos
+    exista antes (mod de config preexistente y caché previo en modo NEW fallan cerrado)."""
+    from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1
+
+    async def _construir(*_a: Any, **_k: Any) -> None:
+        ini = mo2_root / "mods" / "SkyClaw-GrassCache-Config" / "SKSE" / "Plugins" / "GrassControl.ini"
+        ini.parent.mkdir(parents=True, exist_ok=True)
+        ini.write_bytes(
+            ("[GrassConfig]\n" + "".join(f"{k} = {v}\n" for k, v in DEFAULTS_GRASSCONTROL_2_3_1.items())).encode()
+        )
+        grass = mo2_root / "overwrite" / "Grass"
+        grass.mkdir(parents=True, exist_ok=True)
+        (grass / "Tamrielx000y001.cgid").write_bytes(b"pasto")
+
+    colab["profile_manager"].build_config_mod.side_effect = _construir
+
+
+async def test_pr_k_una_corrida_certificada_deja_el_certificado_de_publicacion(tmp_path: pathlib.Path) -> None:
+    from sky_claw.local.tools import grass_publicacion as gp
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=_resultado_certificado())
+    _construir_config_mod_real(colab, mo2_root)
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert resultado["certificado"] is True
+    ruta = gp.ruta_del_certificado(mo2_root / "mods", "Default")
+    assert resultado["certificado_de_publicacion"] == str(ruta)
+    certificado = gp.leer_certificado(mods_dir=mo2_root / "mods", perfil="Default")
+    assert certificado.perfil == "Default"
+    assert len(certificado.run_id) == 32
+    assert [a.ruta_relativa for a in certificado.manifiesto.artefactos] == ["tamrielx000y001.cgid"]
+    assert certificado.manifiesto.huella.plugins_y_orden == ("Skyrim.esm",)
+    assert certificado.manifiesto.huella.alcance_w == ("dlc2solstheimworld", "tamriel")
+
+
+@pytest.mark.parametrize(
+    "runner_result",
+    [
+        pytest.param(_resultado_runner(), id="no-certificada"),
+        pytest.param(
+            _resultado_runner(verdict="completed_unverified", certificado=False, alcance_certificado="ninguno"),
+            id="sin-verificar",
+        ),
+        pytest.param(_resultado_certificado(flag_residual=True, limpieza_errores=("x",)), id="limpieza-incompleta"),
+    ],
+)
+async def test_pr_k_una_corrida_que_no_certifica_no_escribe_certificado(
+    tmp_path: pathlib.Path, runner_result: GrassCacheRunResult
+) -> None:
+    from sky_claw.local.tools import grass_publicacion as gp
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=runner_result)
+    _construir_config_mod_real(colab, mo2_root)
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["certificado"] is False
+    assert resultado.get("certificado_de_publicacion") is None
+    assert not gp.ruta_del_certificado(mo2_root / "mods", "Default").exists()
+
+
+async def test_pr_k_teardown_fallido_invalida_y_no_escribe_certificado(tmp_path: pathlib.Path) -> None:
+    from sky_claw.local.tools import grass_publicacion as gp
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=_resultado_certificado())
+    _construir_config_mod_real(colab, mo2_root)
+    colab["profile_manager"].teardown.return_value = [mo2_root / "mods" / "SkyClaw-GrassCache-Config"]
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["certificado"] is False
+    assert not gp.ruta_del_certificado(mo2_root / "mods", "Default").exists()
+
+
+async def test_pr_k_la_captura_corre_bajo_el_lock_antes_del_teardown_y_fuera_del_loop(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-K1 + guardarraíl 2: la captura ve el ``GrassControl.ini`` del clon (antes del teardown, bajo
+    el lock) y el SHA-256 de los ``.cgid`` corre en un hilo, no en el event loop."""
+    import threading
+
+    from sky_claw.local.tools import grass_cache_service as servicio_mod
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+    orden: list[str] = []
+    tx = _lock_tx_fake()
+
+    async def _entrar() -> Any:
+        orden.append("lock-in")
+        return tx
+
+    async def _salir(*_a: Any) -> bool:
+        orden.append("lock-out")
+        return False
+
+    tx.__aenter__ = AsyncMock(side_effect=_entrar)
+    tx.__aexit__ = AsyncMock(side_effect=_salir)
+    service, colab = _servicio(
+        tmp_path, journal=_journal_con_loot_completado(), runner_result=_resultado_certificado(), lock_tx=tx
+    )
+    _construir_config_mod_real(colab, mo2_root)
+    hilo_del_loop = threading.get_ident()
+    original = servicio_mod.capturar_manifiesto
+
+    def _captura(**kwargs: Any) -> Any:
+        orden.append("captura")
+        assert threading.get_ident() != hilo_del_loop
+        return original(**kwargs)
+
+    async def _teardown(**_kw: Any) -> list[pathlib.Path]:
+        orden.append("teardown")
+        return []
+
+    monkeypatch.setattr(servicio_mod, "capturar_manifiesto", _captura)
+    colab["profile_manager"].teardown.side_effect = _teardown
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["certificado_de_publicacion"], resultado
+    assert orden.index("lock-in") < orden.index("captura") < orden.index("teardown") < orden.index("lock-out")
+
+
+async def test_pr_k_cancelar_durante_el_certificado_publica_el_evento_terminal(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review CodeRabbit #1209: todo ``started`` tiene su ``completed``. Una cancelación mientras se
+    escribe el certificado (después de cerrar el journal) también publica el cierre como ``cancelled``."""
+    import threading
+
+    from sky_claw.local.tools import grass_cache_service as servicio_mod
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+    entro, soltar = threading.Event(), threading.Event()
+    original = servicio_mod.escribir_certificado
+
+    def _lento(**kwargs: Any) -> Any:
+        entro.set()
+        soltar.wait(10)
+        return original(**kwargs)
+
+    monkeypatch.setattr(servicio_mod, "escribir_certificado", _lento)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=_resultado_certificado())
+    _construir_config_mod_real(colab, mo2_root)
+
+    tarea = asyncio.ensure_future(service.generate(_PAYLOAD))
+    assert await asyncio.to_thread(entro.wait, 10)
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    soltar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+
+    eventos = [llamada.args[0] for llamada in colab["event_bus"].publish.await_args_list]
+    assert [evento.topic for evento in eventos] == ["pipeline.grass_cache.started", "pipeline.grass_cache.completed"]
+    assert eventos[-1].payload["success"] is False
+    assert eventos[-1].payload["outcome"] == "cancelled"
+
+
+async def test_pr_k_un_fallo_al_certificar_no_tumba_el_ritual(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Best-effort: el caché quedó generado y certificado; solo falta la constancia para publicar."""
+    from sky_claw.local.tools import grass_cache_service as servicio_mod
+    from sky_claw.local.tools import grass_publicacion as gp
+
+    mo2_root = _sembrar_cache_certificable(tmp_path)
+
+    def _roto(**_kw: Any) -> Any:
+        raise gp.CertificadoGrassError("disco lleno")
+
+    monkeypatch.setattr(servicio_mod, "escribir_certificado", _roto)
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado(), runner_result=_resultado_certificado())
+    _construir_config_mod_real(colab, mo2_root)
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is True
+    assert resultado["certificado"] is True
+    assert resultado["certificado_de_publicacion"] is None
+    assert "disco lleno" in resultado["certificado_de_publicacion_error"]
+    assert not gp.ruta_del_certificado(mo2_root / "mods", "Default").exists()
+    assert any("certificado de publicación" in r.getMessage() for r in caplog.records)

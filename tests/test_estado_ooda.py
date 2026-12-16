@@ -6,8 +6,13 @@ con las anclas de familia que enumeran el código productivo.
 
 from __future__ import annotations
 
+import copy
 import pathlib
 import re
+from typing import Any
+
+import pytest
+import yaml
 
 from tests.test_borrado_recursivo import MECANISMO_DE_BORRADO, MECANISMO_DE_MEDICION
 from tests.test_rollback_reconciler import (
@@ -168,6 +173,16 @@ _ITEMS = frozenset(
         "Grass Cache: Manifiesto v1 cerrado y cobertura W (PR-H grass cache)",
         # PR-I del plan de Grass Cache: Fase A xEdit bajo VFS Broker sobre el clon autorizado (rig real pendiente).
         "Grass Cache: Fase A bajo VFS Broker sobre el clon (PR-I grass cache)",
+        # P1-B: el ciclo de frescura del DAG (#1169, #1170, #1177, #1183, #1188, #1194) no tenía fila. Parcial
+        # por la limitación D4 y por la validación pendiente en Windows + MO2 real.
+        "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)",
+        # P1-B abrió la fila de la excepción SCA de orjson (#1191); P1-D la cierra. La fila se cruza con el
+        # job `security` de CI (sin excepciones) y con los locks (sin `orjson`).
+        "Excepción SCA temporal de `orjson` (P1-A)",
+        # P1-D: lo único que el lote no puede verificar desde CI es la GUI con NiceGUI 4.2.0 en Windows real.
+        "GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)",
+        # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
+        "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
     }
 )
 
@@ -858,3 +873,208 @@ def test_fila_golden_master_refleja_gates_reales_y_cierres() -> None:
     assert "AMBIGUOUS" in fila["Qué falta"]
     assert "P7_A5_REAL_MO2_GO" in fila["Cerrado en"]
     assert "test_telegram_golden_master_hitl.py" in fila["Verificado por"]
+
+
+# ---------------------------------------------------------------------------
+# P1-B: frescura del DAG; P1-D: cierre de la excepción SCA de orjson
+# ---------------------------------------------------------------------------
+
+_FILA_DEL_DAG = "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)"
+_PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194")
+#: «Verificado por» se congela por IGUALDAD, no por muestreo: una celda que perdiera (o ganara) un test
+#: dejaría al inventario citando una cobertura distinta de la real sin que el ancla lo note.
+_TESTS_DE_LA_FILA_DEL_DAG = frozenset(
+    {
+        "test_wrye_bash_guard_loot.py",
+        "test_etapa6_recibo_dag.py",
+        "test_synthesis_guard_dag.py",
+        "test_loot_evidencia_misma_transaccion.py",
+        "test_loot_frescura_flight_report.py",
+        "test_stage_guard_mensajes.py",
+        "test_stage9_readiness_tipado.py",
+        "test_stage9_motivos_estructurados.py",
+        "test_etapas_previas_lods.py",
+    }
+)
+_FILA_DE_ORJSON = "Excepción SCA temporal de `orjson` (P1-A)"
+_FILA_VISUAL_NICEGUI = "GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)"
+_WORKFLOWS = _RAIZ / ".github" / "workflows"
+_LOCKS_AUDITADOS = ("requirements.lock", "requirements-native-parallax.lock", "requirements-build.lock")
+_LOCKS_SIN_ORJSON = ("uv.lock", "requirements.lock", "requirements-native-parallax.lock")
+#: Los pasos de auditoría del job ``security``, enumerados por igualdad: un paso nuevo, uno perdido o uno
+#: que recupere una excepción (``--ignore-vuln``) rompe el ancla.
+_PASOS_PIP_AUDIT = frozenset(f"pip-audit --strict --skip-editable -r {lock}" for lock in _LOCKS_AUDITADOS)
+_TESTS_DE_LA_FILA_DE_ORJSON = frozenset(
+    {"test_estado_ooda.py", "test_third_party_notices_invariant.py", "test_copyleft_compliance_bundle.py"}
+)
+
+
+def _workflow_de_ci() -> dict[str, Any]:
+    """El workflow real de CI, parseado (no se busca texto suelto)."""
+    return yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+
+
+def _violacion_de_verificado_por(fila: dict[str, str], esperados: frozenset[str]) -> str | None:
+    """Compara por igualdad los ``.py`` citados en «Verificado por» con los esperados (None = conforme)."""
+    citados = set(re.findall(r"[\w/]+\.py", fila["Verificado por"]))
+    if citados == esperados:
+        return None
+    return f"«Verificado por» difiere: faltan {sorted(esperados - citados)}, sobran {sorted(citados - esperados)}"
+
+
+def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
+    """La fila del DAG nombra cada PR del ciclo y las tres cosas que impiden darlo por cerrado.
+
+    Se enumeran los seis PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
+    código, que es exactamente el estado que P1-B corrige (ninguno de los seis figuraba).
+    """
+    fila = _tabla()[_FILA_DEL_DAG]
+
+    assert fila["Estado"] == "Parcial"
+    faltantes = [pr for pr in _PRS_DEL_CICLO_DEL_DAG if pr not in fila["Cerrado en"]]
+    assert not faltantes, f"la fila del DAG no registra: {faltantes}"
+
+    que_falta = fila["Qué falta"]
+    # D4: la etapa 6 conserva su propia lectura del perfil.
+    assert "D4" in que_falta and "evaluar_etapa6" in que_falta
+    # El cambio visible: sin la ruta del juego, la etapa 6 deja de pasar en silencio.
+    assert "SKYRIM_PATH" in que_falta and "STALE" in que_falta
+    # La validación que ningún test reemplaza.
+    assert "Windows" in que_falta and "MO2" in que_falta
+
+    assert _violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) is None
+
+
+def _pasos_de_auditoria(workflow: dict[str, Any]) -> list[str]:
+    """Los ``run`` del job ``security`` que invocan ``pip-audit``, normalizados a un espacio."""
+    pasos = workflow["jobs"]["security"].get("steps") or []
+    corridas = [" ".join(str(paso.get("run", "")).split()) for paso in pasos]
+    return [corrida for corrida in corridas if "pip-audit" in corrida and not corrida.startswith("pip install")]
+
+
+def _violaciones_del_cierre_de_orjson(
+    fila: dict[str, str], workflow: dict[str, Any], textos_de_workflows: dict[str, str]
+) -> list[str]:
+    """Contrasta el cierre de la fila de orjson con el CI real (vacía = conforme).
+
+    La propiedad: *la excepción está retirada sólo si NINGÚN paso de auditoría la conserva*. Por eso los
+    pasos se enumeran por igualdad y se revisa el texto de TODOS los workflows, no sólo el job ``security``.
+    """
+    errores: list[str] = []
+    if fila["Estado"] != "Cerrado":
+        errores.append(f"la fila de orjson debe estar Cerrado: {fila['Estado']!r}")
+    for marca in ("#1191", "P1-D", "meteorjson", "nicegui"):
+        if marca not in fila["Cerrado en"]:
+            errores.append(f"«Cerrado en» no nombra {marca!r}")
+    if fila["Qué falta"] != "—":
+        errores.append(f"«Qué falta» de una fila cerrada debe ser '—': {fila['Qué falta']!r}")
+    violacion = _violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DE_ORJSON)
+    if violacion is not None:
+        errores.append(violacion)
+
+    env = workflow["jobs"]["security"].get("env") or {}
+    if env:
+        errores.append(f"el job security conserva variables de excepción: {sorted(env)}")
+    pasos = _pasos_de_auditoria(workflow)
+    if sorted(pasos) != sorted(_PASOS_PIP_AUDIT) or len(pasos) != len(_PASOS_PIP_AUDIT):
+        errores.append(f"pasos de pip-audit distintos de los esperados: {pasos}")
+    for nombre, texto in sorted(textos_de_workflows.items()):
+        if "--ignore-vuln" in texto or "ORJSON_SCA" in texto:
+            errores.append(f"{nombre} conserva una excepción SCA")
+    return errores
+
+
+def _textos_de_workflows() -> dict[str, str]:
+    return {ruta.name: ruta.read_text(encoding="utf-8") for ruta in sorted(_WORKFLOWS.glob("*.y*ml"))}
+
+
+def test_la_excepcion_de_orjson_esta_cerrada_en_el_inventario_y_en_el_ci() -> None:
+    """P1-D: la fila dice Cerrado y el CI audita los tres locks con ``--strict`` y cero excepciones."""
+    errores = _violaciones_del_cierre_de_orjson(_tabla()[_FILA_DE_ORJSON], _workflow_de_ci(), _textos_de_workflows())
+    assert errores == []
+
+
+@pytest.mark.parametrize(
+    ("mutacion", "fragmento"),
+    [
+        ("fila_parcial", "Cerrado"),
+        ("fila_sin_p1d", "P1-D"),
+        ("fila_con_pendiente", "Qué falta"),
+        ("fila_sin_test", "Verificado por"),
+        ("ci_con_env", "variables de excepción"),
+        ("ci_con_ignore", "pasos de pip-audit"),
+        ("ci_sin_un_lock", "pasos de pip-audit"),
+        ("ci_paso_duplicado", "pasos de pip-audit"),
+        ("otro_workflow_con_ignore", "conserva una excepción SCA"),
+    ],
+)
+def test_el_ancla_del_cierre_de_orjson_detecta_cada_desvio(mutacion: str, fragmento: str) -> None:
+    """Cada desvío, del inventario o del CI, rompe el ancla (el caso real está en verde arriba)."""
+    fila = dict(_tabla()[_FILA_DE_ORJSON])
+    workflow = copy.deepcopy(_workflow_de_ci())
+    textos = _textos_de_workflows()
+    pasos = workflow["jobs"]["security"]["steps"]
+    if mutacion == "fila_parcial":
+        fila["Estado"] = "Parcial"
+    elif mutacion == "fila_sin_p1d":
+        fila["Cerrado en"] = fila["Cerrado en"].replace("P1-D", "un lote aparte")
+    elif mutacion == "fila_con_pendiente":
+        fila["Qué falta"] = "Retirar la excepción"
+    elif mutacion == "fila_sin_test":
+        fila["Verificado por"] = "`test_estado_ooda.py`"
+    elif mutacion == "ci_con_env":
+        workflow["jobs"]["security"]["env"] = {"ORJSON_SCA_IGNORE_VULNS": "PYSEC-2026-4403"}
+    elif mutacion == "ci_con_ignore":
+        paso = next(p for p in pasos if str(p.get("run", "")).endswith("-r requirements.lock"))
+        paso["run"] = str(paso["run"]) + " --ignore-vuln PYSEC-2026-4403"
+    elif mutacion == "ci_sin_un_lock":
+        workflow["jobs"]["security"]["steps"] = [
+            p for p in pasos if "requirements-build.lock" not in str(p.get("run", ""))
+        ]
+    elif mutacion == "ci_paso_duplicado":
+        pasos.append(copy.deepcopy(next(p for p in pasos if str(p.get("run", "")).endswith("-r requirements.lock"))))
+    elif mutacion == "otro_workflow_con_ignore":
+        textos["release.yml"] = "run: pip-audit --strict --ignore-vuln PYSEC-2026-4403"
+
+    errores = _violaciones_del_cierre_de_orjson(fila, workflow, textos)
+    assert any(fragmento in error for error in errores), (mutacion, errores)
+
+
+@pytest.mark.parametrize("lock", _LOCKS_SIN_ORJSON)
+def test_ningun_lock_resuelve_orjson(lock: str) -> None:
+    """La excepción se retiró porque ``orjson`` ya no se instala: ningún lock puede volver a traerlo."""
+    texto = (_RAIZ / lock).read_text(encoding="utf-8")
+    assert re.search(r"(?im)^(orjson==|name = \"orjson\")", texto) is None
+    assert re.search(r"(?im)^(meteorjson==|name = \"meteorjson\")", texto) is not None
+
+
+def test_la_fila_visual_de_nicegui_queda_pendiente_de_windows_real() -> None:
+    """La limitación de P1-D no se da por cerrada desde CI: la prueba visual exige Windows real y un humano."""
+    fila = _tabla()[_FILA_VISUAL_NICEGUI]
+    assert fila["Estado"] == "Parcial"
+    assert "P1-D" in fila["Cerrado en"] and "4.2.0" in fila["Cerrado en"]
+    assert "Windows real" in fila["Qué falta"]
+    assert "humano" in fila["Verificado por"]
+
+
+@pytest.mark.parametrize("quitado", sorted(_TESTS_DE_LA_FILA_DEL_DAG))
+def test_la_fila_del_dag_sin_uno_de_sus_tests_rompe_el_ancla(quitado: str) -> None:
+    """Quitar cualquiera de los nueve tests de la celda (o agregar uno ajeno) rompe la igualdad."""
+    fila = dict(_tabla()[_FILA_DEL_DAG])
+    fila["Verificado por"] = fila["Verificado por"].replace(f"`{quitado}`", "")
+    assert quitado in (_violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) or "")
+
+    fila = dict(_tabla()[_FILA_DEL_DAG])
+    fila["Verificado por"] += ", `test_ajeno.py`"
+    assert "test_ajeno.py" in (_violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) or "")
+
+
+def test_decide_ya_no_tiene_deuda_con_vencimiento() -> None:
+    """Cerrado P1-D, «Decide» no puede seguir anunciando el vencimiento de la excepción de orjson."""
+    texto = _INVENTARIO.read_text(encoding="utf-8")
+    decide = texto[texto.index("## Decide — recomendación de próximo frente") :]
+
+    assert "P1-D" in decide
+    assert "2027-01-31" in decide  # se nombra la fecha que se evitó, no una vigente
+    assert "deuda con vencimiento:**" not in decide
+    assert _FILA_VISUAL_NICEGUI in " ".join(decide.split())

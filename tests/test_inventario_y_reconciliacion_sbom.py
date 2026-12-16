@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import marshal
+import os
 import struct
 import zipfile
 import zlib
@@ -392,7 +393,12 @@ def test_lic05_sbom_preserva_paquetes_spdx_de_auto_parallax_y_dragon_hero(tmp_pa
     pkg_ap = next((p for p in paquetes if "auto_parallax_regla" in p["name"]), None)
     assert pkg_ap is not None, "auto_parallax_regla no puede desaparecer del SPDX"
     assert pkg_ap["licenseConcluded"] == "GPL-3.0-only"
-    assert "doodlum" in (pkg_ap.get("comment", "") + pkg_ap.get("copyrightText", "")).lower()
+    assert "doodlum" in pkg_ap.get("comment", "").lower()
+    # El original (COPYING y src/XSEPlugin.cpp) no trae línea de copyright del autor: el SBOM no la
+    # inventa. Dato desconocido => NOASSERTION, igual que el resto de paquetes sin copyright verificado.
+    assert pkg_ap["copyrightText"] == "NOASSERTION"
+    assert "hakasapl" not in json.dumps(pkg_ap).lower()
+    assert pkg_ap["licenseDeclared"] == "GPL-3.0-only"
 
     pkg_hero = next((p for p in paquetes if "dragon_hero_bg.jpg" in p["name"]), None)
     assert pkg_hero is not None, "dragon_hero_bg.jpg no puede desaparecer del SPDX"
@@ -2150,3 +2156,68 @@ def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     assert graficos == set(inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO)
     for ruta in graficos:
         assert f"`{ruta}`" in avisos, f"{ruta} sin su decisión registrada en THIRD_PARTY_NOTICES.md"
+
+
+# ---------------------------------------------------------------------------
+# P1-D: el mapa de rutas del reconciliador y el manifest describen el mismo frontend
+# ---------------------------------------------------------------------------
+
+_RAIZ_REPO = Path(__file__).resolve().parent.parent
+_EXTENSIONES_FRONTEND = {".js", ".css", ".woff", ".woff2", ".ttf", ".svg", ".map", ".html"}
+
+
+def _componentes_frontend_del_manifest() -> list[dict[str, Any]]:
+    manifest = json.loads((_RAIZ_REPO / "licenses" / "third_party" / "manifest.json").read_text(encoding="utf-8"))
+    return [c for c in manifest["components"] if c.get("type") == "vendored_frontend_asset"]
+
+
+def test_el_mapa_de_rutas_frontend_coincide_por_igualdad_con_el_manifest() -> None:
+    """Propiedad: *el gate SBOM sólo cubre el frontend si TODO componente del manifest tiene rutas*.
+
+    P1-D retiró ``js:sass``/``js:immutable`` y agregó ``js:uplot`` al manifest; el mapa quedó atrás y el
+    EXE con ``nicegui/elements/uplot/`` habría fallado cerrado recién en el release. Igualdad, no inclusión.
+    """
+    esperados = {str(c["component_id"]) for c in _componentes_frontend_del_manifest()}
+    assert set(rec._MAPA_RUTAS_FRONTEND_VENDORIZADO) == esperados
+
+
+def test_todo_el_frontend_de_la_nicegui_fijada_queda_cubierto_por_el_manifest() -> None:
+    """Simula el reconciliador real sobre los archivos que la ``nicegui`` instalada redistribuye en el EXE.
+
+    Se enumeran todos los archivos que ``inventario_ejecutable`` clasifica como frontend vendorizado
+    (mismas extensiones, bajo ``nicegui/``), salvo el subárbol de plotly que ``sky_claw.spec`` excluye.
+    """
+    import re
+    from importlib import metadata
+
+    nicegui = pytest.importorskip("nicegui")
+    lock = (_RAIZ_REPO / "requirements.lock").read_text(encoding="utf-8")
+    fijada = re.search(r"(?m)^nicegui==(\S+)", lock)
+    assert fijada is not None
+    if metadata.version("nicegui") != fijada.group(1):
+        motivo = (
+            f"nicegui instalada {metadata.version('nicegui')} != fijada {fijada.group(1)}: no es el frontend del EXE"
+        )
+        # Misma convención que el oráculo PKG-02B de test_third_party_notices_invariant.py: en modo certificante el
+        # desfase es un fallo, nunca un skip silencioso.
+        if os.environ.get("SKYCLAW_CERTIFY_NICEGUI_MATCH") == "1":
+            pytest.fail(f"Modo certificante activo: {motivo}")
+        pytest.skip(motivo)
+
+    base = Path(nicegui.__file__).resolve().parent
+    activos = [
+        {"name": "nicegui/" + ruta.relative_to(base).as_posix()}
+        for ruta in sorted(base.rglob("*"))
+        if ruta.is_file() and ruta.suffix.lower() in _EXTENSIONES_FRONTEND
+    ]
+    activos = [a for a in activos if not a["name"].casefold().startswith("nicegui/elements/plotly/")]
+    assert activos
+
+    motivo = rec._evaluar_frontend_vendorizado(
+        activos,
+        _componentes_frontend_del_manifest(),
+        perfil_build="base",
+        tiene_manifest=True,
+        nicegui_verificado=True,
+    )
+    assert motivo is None

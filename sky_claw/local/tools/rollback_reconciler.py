@@ -58,6 +58,8 @@ from sky_claw.local.tools.bodyslide_journal import (
 from sky_claw.local.tools.bodyslide_publicacion import recuperar_publicaciones
 from sky_claw.local.tools.dyndolod_runner import DynDOLODRunner
 from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination
+from sky_claw.local.tools.grass_publicacion import RECURSO as GRASS_CACHE_RECURSO
+from sky_claw.local.tools.grass_publicacion import recuperar_publicaciones_grass
 from sky_claw.local.tools.output_targets import (
     BODYSLIDE_MESHES_RESOURCE_ID,
     SYNTHESIS_MANAGED_MOD_NAME,
@@ -741,6 +743,51 @@ async def reconcile_bodyslide_publicaciones(
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
         omitido_por_lock=PRODUCTOR_BODYSLIDE_PUBLICACION in acc.omitidos,
+    )
+
+
+#: Consumidor del journal de publicación del caché de pasto (PR-K). Tampoco es un productor de
+#: move-aside: el backup vive en ``.skyclaw/grass/backups/<run_id>/`` y se encuentra por el journal.
+#: Comparte el lock ``grass-cache`` con el ritual de generación y con la publicación.
+PRODUCTOR_GRASS_PUBLICACION: Final[str] = "grass-publicacion"
+
+
+async def reconcile_grass_publicaciones(
+    *,
+    almacen: AlmacenDeJournal,
+    mods_dir: pathlib.Path,
+    profiles_dir: pathlib.Path,
+    maquina: str | None,
+    lock_manager: DistributedLockManager,
+) -> ResultadoDeConfigBodySlide:
+    """Recupera las publicaciones interrumpidas del caché de pasto bajo el lock ``grass-cache``.
+
+    Mismo guard y mismo hilo retenido hasta terminal que :func:`reconcile_bodyslide_publicaciones`.
+    Todo ``grass-*`` que no corresponda a un único perfil de ``profiles_dir`` queda en HOLD sin tocar.
+    Call site productivo: el barrido de arranque de ``app_context``, en su propio try best-effort.
+    """
+    acc = _Acumulador()
+    informes: list[InformeDeRecuperacion] = []
+
+    async def _recuperar() -> None:
+        informes.extend(
+            await mutar_hasta_terminal(
+                lambda: recuperar_publicaciones_grass(
+                    almacen=almacen, mods_dir=mods_dir, profiles_dir=profiles_dir, maquina=maquina
+                )
+            )
+        )
+
+    await _bajo_el_lock_del_ritual(
+        nombre=PRODUCTOR_GRASS_PUBLICACION,
+        resource_id=GRASS_CACHE_RECURSO,
+        lock_manager=lock_manager,
+        acc=acc,
+        accion=_recuperar,
+    )
+    return ResultadoDeConfigBodySlide(
+        informes=tuple(informes),
+        omitido_por_lock=PRODUCTOR_GRASS_PUBLICACION in acc.omitidos,
     )
 
 
