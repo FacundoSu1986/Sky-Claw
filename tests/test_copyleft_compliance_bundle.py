@@ -283,7 +283,7 @@ def test_at07_ancla_enumeracion_copyleft_contra_manifiesto_y_ambos_locks() -> No
     assert censo["errores"] == []
     assert set(censo["requeridos_en_paquete"]) == set(COMPONENTES_COPYLEFT_REQUERIDOS)
     assert set(censo["lgpl"]) == {"py7zr", "multivolumefile", "pybcj", "inflate64", "pyppmd"}
-    assert set(censo["mpl"]) == {"bidict", "certifi", "grpcio", "orjson"}
+    assert set(censo["mpl"]) == {"bidict", "certifi", "grpcio", "meteorjson"}
     # Dual OR (DomPurify) y Bootloader Exception (PyInstaller) deben clasificarse aparte, sin falsos positivos
     assert "js:dompurify" in censo["duales_or_con_eleccion_permisiva"]
     assert "pypi:pyinstaller@6.22.3" in censo["excepciones_bootloader_build"]
@@ -392,10 +392,10 @@ def test_m1_a_m6_mutaciones_paquete_son_matadas(tmp_path: Path) -> None:
     assert any("abi_platform_mismatch" in e for e in res_m3["errors"])
     assert not any("sha256sums_mismatch" in e for e in res_m3["errors"])
 
-    # M5: lista incompleta (omitir orjson) — re-sellado para aislar control de cobertura (B02-10)
+    # M5: lista incompleta (omitir meteorjson) — re-sellado para aislar control de cobertura (B02-10)
     def _m5(d: dict[str, bytes]) -> None:
         m = json.loads(d["compliance_manifest.json"].decode("utf-8"))
-        m["components"] = [c for c in m["components"] if c["name"] != "orjson"]
+        m["components"] = [c for c in m["components"] if c["name"] != "meteorjson"]
         d["compliance_manifest.json"] = json.dumps(m).encode("utf-8")
 
     z_m5 = _resellar_zip_bundle(bundle_zip, tmp_path / "m5.zip", _m5)
@@ -1499,7 +1499,7 @@ def test_pkg01_exige_lockfiles_sha256_y_sdist_bytes_obligatorios_fail_closed(
         ("negativo", -5, "invalid_sdist_bytes"),
         ("mismatch", 999999, "sdist_size_mismatch"),
     ]
-    for comp_nom in ("py7zr", "pybcj", "certifi", "orjson"):
+    for comp_nom in ("py7zr", "pybcj", "certifi", "meteorjson"):
         for idx, (etiqueta, valor_bytes, error_base) in enumerate(casos_sdist_bytes):
             error_esperado = f"{error_base}:{comp_nom}"
 

@@ -46,7 +46,7 @@ dependencies = [
     # F1b (informe #319): langgraph / langchain-core / langsmith se retiraron
     # con el SupervisorStateGraph muerto — no se importaban en ningún otro
     # módulo. Ver docs/adr/0006.
-    "nicegui>=3.9,<4",
+    "nicegui>=4.2,<5",
     "pyyaml>=6.0,<7",
     "prometheus-client>=0.20,<1",
     # Piso >=1.45.2 en toda la familia: CVE-2026-126360 (opentelemetry-api <=1.45.1; antes, CVE-2026-114603 en 1.41.1). Versionan juntas; el ancla es

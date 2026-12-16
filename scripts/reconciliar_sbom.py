@@ -53,14 +53,15 @@ _MANIFEST_LICENCIAS_POR_DEFECTO = _RAIZ_REPO / "licenses" / "third_party" / "man
 #: Mapa explícito de ``component_id`` (``vendored_frontend_asset``) a prefijos de ruta dentro del EXE.
 #: Sirve tanto para verificar exclusiones (fail-closed si un componente excluido no tiene mapa)
 #: como para exigir que cada activo frontend del EXE corresponda a un componente activo verificado.
+#: Sus claves son, por igualdad, los ``vendored_frontend_asset`` del manifest
+#: (``tests/test_inventario_y_reconciliacion_sbom.py``): un componente agregado o retirado del manifest
+#: sin tocar este mapa rompe el test en vez de fallar recién en el gate SBOM del release.
 _MAPA_RUTAS_FRONTEND_VENDORIZADO: dict[str, tuple[str, ...]] = {
     "js:quasar": ("nicegui/static/quasar.", "nicegui/static/lang/"),
     "js:vue": ("nicegui/static/vue.",),
     "js:socket.io-client": ("nicegui/static/socket.io.",),
-    "js:immutable": ("nicegui/static/immutable.",),
     "js:dompurify": ("nicegui/static/dompurify.",),
     "js:tailwindcss": ("nicegui/static/tailwindcss.", "nicegui/static/headwind.css"),
-    "js:sass": ("nicegui/static/sass.",),
     "js:unocss": ("nicegui/static/unocss/",),
     "font:nicegui-roboto-material": ("nicegui/static/fonts/", "nicegui/static/fonts.css"),
     "js:ag-grid-community": ("nicegui/elements/aggrid/",),
@@ -72,6 +73,7 @@ _MAPA_RUTAS_FRONTEND_VENDORIZADO: dict[str, tuple[str, ...]] = {
     "js:sortablejs": ("nicegui/elements/sortable/",),
     "js:xterm": ("nicegui/elements/xterm/",),
     "js:plotly": ("nicegui/elements/plotly/",),
+    "js:uplot": ("nicegui/elements/uplot/",),
 }
 
 #: Rutas propias del paquete ``nicegui`` (cubiertas por ``pypi:nicegui``, no librerías JS externas).

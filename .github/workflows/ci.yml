@@ -301,20 +301,6 @@ jobs:
     name: "🛡️ Security Scan"
     runs-on: windows-latest
     timeout-minutes: 15
-    # Excepción SCA temporal de orjson, autorizada por el propietario (2026-12-10; renovada 2026-12-14;
-    # vence 2027-01-31). Una sola fuente para los dos pasos que la usan: los IDs y la fecha viven acá y
-    # no se repiten en los pasos, así que base y native-parallax no pueden divergir.
-    # - Versiones cubiertas: orjson 3.11.9 en requirements*.lock y 3.11.8 en uv.lock, transitiva de
-    #   nicegui 3.x (0 usos directos en sky_claw/; la GUI escucha solo en 127.0.0.1).
-    # - PYSEC-2026-4403/4405/4406 no tienen versión parcheada de orjson en PyPI (verificado hasta 3.13.0).
-    # - PYSEC-2026-4404 queda EXCLUIDO a propósito: aplica solo a orjson >=3.12.0; ignorarlo dejaría un
-    #   punto ciego si alguien sube orjson.
-    # - Condición de cierre: migrar a nicegui>=4.2 + meteorjson, retirar esta excepción y su ancla
-    #   (tests/test_excepcion_sca_orjson.py).
-    # El build toolchain no usa la excepción: su pip-audit corre sin --ignore-vuln.
-    env:
-      ORJSON_SCA_IGNORE_VULNS: "PYSEC-2026-4403 PYSEC-2026-4405 PYSEC-2026-4406"
-      ORJSON_SCA_EXPIRES: "2027-01-31"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -333,17 +319,7 @@ jobs:
           .\.lock-venv\Scripts\python -m pip install --upgrade pip
           .\.lock-venv\Scripts\python -m pip install --require-hashes -r requirements.lock
       - name: Pip-audit (SCA — strict)
-        # Usa la excepción SCA temporal de orjson declarada en el env del job (IDs + vencimiento).
-        run: |
-          # Excepción SCA de orjson (ver env del job): vale mientras la fecha UTC sea <= ORJSON_SCA_EXPIRES.
-          $vence = [datetime]::ParseExact($env:ORJSON_SCA_EXPIRES, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
-          if ((Get-Date).ToUniversalTime().Date -gt $vence) {
-            Write-Error "Excepción SCA de orjson ($env:ORJSON_SCA_IGNORE_VULNS) vencida el $env:ORJSON_SCA_EXPIRES (UTC): migrar a nicegui>=4.2 + meteorjson y retirar la excepción"
-            exit 1
-          }
-          $ignorar = $env:ORJSON_SCA_IGNORE_VULNS -split '\s+' | Where-Object { $_ } | ForEach-Object { '--ignore-vuln'; $_ }
-          pip-audit --strict --skip-editable -r requirements.lock @ignorar
-          exit $LASTEXITCODE
+        run: pip-audit --strict --skip-editable -r requirements.lock
       # ADR 0014 (decisión 3): el extra opcional native-parallax lleva numpy y Pillow, que
       # requirements.lock NO fija (el runtime base no cambia). Su lock propio se instala con hashes y se
       # audita aparte; tests/test_native_parallax_producto_invariant.py exige que estos dos pasos existan.
@@ -353,17 +329,7 @@ jobs:
           .\.lock-venv-np\Scripts\python -m pip install --upgrade pip
           .\.lock-venv-np\Scripts\python -m pip install --require-hashes -r requirements-native-parallax.lock
       - name: Pip-audit native-parallax extra (SCA — strict)
-        # Misma excepción SCA de orjson (env del job); verifica el vencimiento por su cuenta.
-        run: |
-          # Excepción SCA de orjson (ver env del job): vale mientras la fecha UTC sea <= ORJSON_SCA_EXPIRES.
-          $vence = [datetime]::ParseExact($env:ORJSON_SCA_EXPIRES, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
-          if ((Get-Date).ToUniversalTime().Date -gt $vence) {
-            Write-Error "Excepción SCA de orjson ($env:ORJSON_SCA_IGNORE_VULNS) vencida el $env:ORJSON_SCA_EXPIRES (UTC): migrar a nicegui>=4.2 + meteorjson y retirar la excepción"
-            exit 1
-          }
-          $ignorar = $env:ORJSON_SCA_IGNORE_VULNS -split '\s+' | Where-Object { $_ } | ForEach-Object { '--ignore-vuln'; $_ }
-          pip-audit --strict --skip-editable -r requirements-native-parallax.lock @ignorar
-          exit $LASTEXITCODE
+        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock
       # PR-LIC-03B (B09): el toolchain de build se fija con hashes y se audita en CI igual que runtime.
       - name: Verify build toolchain lockfile install (hash enforced)
         run: |
