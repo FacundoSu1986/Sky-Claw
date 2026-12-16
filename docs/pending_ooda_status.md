@@ -962,6 +962,14 @@ no confundirlas con el defecto ya cerrado:
   - *Timeout y cancelación:* sin procesos residuales, lock liberado y salida
     anterior restaurada. Pandora se cortó a los 0,8–1 s, probablemente antes de
     escribir: el descarte de una salida parcial real no quedó demostrado.
+  - *Verificación del arreglo (16/12/2026, código de la rama, Pandora real):*
+    con el `Settings.json` apuntando a una carpeta señuelo antes de cada
+    corrida, éxito, primera corrida, patch roto, timeout y cancelación
+    escribieron sólo en `Pandora_Output`, sin tocar el señuelo, y el archivo
+    volvió byte a byte. En éxito con la lista sembrada con `active:false`, el
+    mod quedó apagado (sólo "Pandora Base" en el log). Sin un `SkyrimSE.exe`
+    junto a `Data`, Pandora no corre sola: espera en su ventana hasta el
+    timeout (explica el señuelo que se colgó el 15/12).
   - *Sigue abierto:* la corrida bajo MO2 (USVFS). Sin MO2, Pandora 5 no reconoce
     los mods Nemesis del Data real del rig (sin `info.ini`) y sólo aplica
     "Pandora Base". Tampoco se observó una reversión de nodo logueada como

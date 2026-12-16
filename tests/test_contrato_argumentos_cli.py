@@ -1924,6 +1924,9 @@ async def test_pandora_construye_el_vector_verificado(tmp_path: pathlib.Path) ->
     este ancla existe para reemplazar. Se afirma igualdad de lista completa.
     """
     juego = tmp_path / "Skyrim"
+    # El runner crea ``Pandora_Output`` dentro del juego: como en una instalación real,
+    # la carpeta del juego existe.
+    juego.mkdir()
     runner = PandoraRunner(PandoraConfig(pandora_exe=tmp_path / "Pandora.exe", game_path=juego))
     run_capture = AsyncMock(return_value=(b"ok", b"", 0))
 
