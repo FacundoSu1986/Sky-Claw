@@ -7,7 +7,7 @@
 > desarrollador, sin credenciales y sin elevar privilegios durante la recombinación.
 >
 > **Nota de estado:** Este documento describe el mecanismo técnico de **LGPL-2.1 §6(a)** y la
-> entrega de fuentes **MPL-2.0 §3.2(a)** (`bidict`, `certifi`, `grpcio`, `orjson`). No constituye
+> entrega de fuentes **MPL-2.0 §3.2(a)** (`bidict`, `certifi`, `grpcio`, `meteorjson`). No constituye
 > asesoramiento jurídico ni certificación legal (`B-LIC02-03` y `PR-LIC-04` pendientes). El binario
 > reconstruido por el usuario se etiqueta `EXPERIMENTAL_USER_MODIFIED` (no es un build oficial
 > certificado ni firmado).
@@ -28,8 +28,9 @@ a `recombinar_lgpl.py`), el paquete contiene:
 - `sources/lgpl/`: los 5 `sdist` exactos (`py7zr-1.1.3.tar.gz`, `multivolumefile-0.2.3.tar.gz`,
   `pybcj-1.0.7.tar.gz`, `inflate64-1.0.4.tar.gz`, `pyppmd-1.3.1.tar.gz`).
 - `sources/mpl/`: los 4 `sdist` exactos (`bidict-0.23.1.tar.gz`, `certifi-2026.10.19.tar.gz`,
-  `grpcio-1.80.0.tar.gz` — señalando `etc/roots.pem` — y `orjson-3.11.9.tar.gz` — con `73/88`
-  archivos `src/*.rs` MPL-2.0 y 34 crates permisivos vendorizados en `include/cargo/`).
+  `grpcio-1.80.0.tar.gz` — señalando `etc/roots.pem` — y `meteorjson-3.13.0.tar.gz` — con `68/81`
+  archivos `src/*.rs` MPL-2.0, 28 crates permisivos vendorizados en `include/cargo/` y `yyjson` (MIT) en
+  `include/yyjson/`; reemplaza a `orjson-3.11.9.tar.gz` desde `P1-D`).
 - `licenses/`: `THIRD_PARTY_NOTICES.md`, `pr_lic_01_manifest.json` y los textos íntegros de
   `licenses/third_party/texts/`.
 - `recombinar_lgpl.py`: script autocontenido (solo biblioteca estándar de Python).
