@@ -884,6 +884,30 @@ _FILA_DEL_DAG = "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0
 _PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194")
 _FILA_DE_ORJSON = "Excepción SCA temporal de `orjson` (P1-A)"
 _ID_PYSEC = re.compile(r"PYSEC-\d{4}-\d+")
+#: «Verificado por» se congela por IGUALDAD, no por muestreo: una celda que perdiera (o ganara) un test
+#: dejaría al inventario citando una cobertura distinta de la real sin que el ancla lo note.
+_TESTS_DE_LA_FILA_DEL_DAG = frozenset(
+    {
+        "test_wrye_bash_guard_loot.py",
+        "test_etapa6_recibo_dag.py",
+        "test_synthesis_guard_dag.py",
+        "test_loot_evidencia_misma_transaccion.py",
+        "test_loot_frescura_flight_report.py",
+        "test_stage_guard_mensajes.py",
+        "test_stage9_readiness_tipado.py",
+        "test_stage9_motivos_estructurados.py",
+        "test_etapas_previas_lods.py",
+    }
+)
+_TESTS_DE_LA_FILA_DE_ORJSON = frozenset({"test_excepcion_sca_orjson.py", "test_estado_ooda.py"})
+
+
+def _violacion_de_verificado_por(fila: dict[str, str], esperados: frozenset[str]) -> str | None:
+    """Compara por igualdad los ``.py`` citados en «Verificado por» con los esperados (None = conforme)."""
+    citados = set(re.findall(r"[\w/]+\.py", fila["Verificado por"]))
+    if citados == esperados:
+        return None
+    return f"«Verificado por» difiere: faltan {sorted(esperados - citados)}, sobran {sorted(citados - esperados)}"
 
 
 def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
@@ -906,8 +930,7 @@ def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> 
     # La validación que ningún test reemplaza.
     assert "Windows" in que_falta and "MO2" in que_falta
 
-    for test in ("test_stage9_motivos_estructurados.py", "test_stage9_readiness_tipado.py"):
-        assert test in fila["Verificado por"]
+    assert _violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) is None
 
 
 def _violaciones_de_la_fila_de_orjson(fila: dict[str, str], ignorados: set[str], fecha: str) -> list[str]:
@@ -942,8 +965,9 @@ def _violaciones_de_la_fila_de_orjson(fila: dict[str, str], ignorados: set[str],
     for requisito in ("P1-D", "nicegui>=4.2", "meteorjson", "THIRD_PARTY_NOTICES", "SBOM", "uv.lock"):
         if requisito not in fila["Qué falta"]:
             errores.append(f"«Qué falta» no nombra {requisito!r} de la condición de cierre")
-    if "test_excepcion_sca_orjson.py" not in fila["Verificado por"]:
-        errores.append("«Verificado por» no cita test_excepcion_sca_orjson.py")
+    violacion = _violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DE_ORJSON)
+    if violacion is not None:
+        errores.append(violacion)
     return errores
 
 
@@ -975,6 +999,7 @@ def test_la_fila_de_orjson_coincide_con_el_ancla_y_con_el_ci() -> None:
         ("fila_4404_ignorado", "IDs ignorados"),
         ("fila_sin_excluido", "excluido a propósito"),
         ("fila_sin_p1d", "P1-D"),
+        ("fila_sin_test_del_ancla", "Verificado por"),
         ("fuente_fecha", "vencimiento"),
         ("fuente_id_de_mas", "IDs ignorados"),
     ],
@@ -993,6 +1018,8 @@ def test_el_ancla_cruzada_de_orjson_detecta_cada_desvio(mutacion: str, fragmento
         fila["Cerrado en"] = fila["Cerrado en"].replace(f"`{ID_EXCLUIDO_A_PROPOSITO}`", "")
     elif mutacion == "fila_sin_p1d":
         fila["Qué falta"] = fila["Qué falta"].replace("P1-D", "un lote aparte")
+    elif mutacion == "fila_sin_test_del_ancla":
+        fila["Verificado por"] = "`test_estado_ooda.py`"
     elif mutacion == "fuente_fecha":
         fecha = "2027-06-30"
     elif mutacion == "fuente_id_de_mas":
@@ -1000,6 +1027,18 @@ def test_el_ancla_cruzada_de_orjson_detecta_cada_desvio(mutacion: str, fragmento
 
     errores = _violaciones_de_la_fila_de_orjson(fila, ignorados, fecha)
     assert any(fragmento in error for error in errores), (mutacion, errores)
+
+
+@pytest.mark.parametrize("quitado", sorted(_TESTS_DE_LA_FILA_DEL_DAG))
+def test_la_fila_del_dag_sin_uno_de_sus_tests_rompe_el_ancla(quitado: str) -> None:
+    """Quitar cualquiera de los nueve tests de la celda (o agregar uno ajeno) rompe la igualdad."""
+    fila = dict(_tabla()[_FILA_DEL_DAG])
+    fila["Verificado por"] = fila["Verificado por"].replace(f"`{quitado}`", "")
+    assert quitado in (_violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) or "")
+
+    fila = dict(_tabla()[_FILA_DEL_DAG])
+    fila["Verificado por"] += ", `test_ajeno.py`"
+    assert "test_ajeno.py" in (_violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) or "")
 
 
 def test_decide_nombra_el_lote_con_vencimiento_de_orjson() -> None:

@@ -41,7 +41,7 @@ prueba humana aparte.
 1. Skyrim SE/AE + MO2 portable de prueba, en un rig **descartable**, con un perfil que tenga XPMSSE y al
    menos dos mods de animación que Pandora deba procesar.
 2. **Pandora Behaviour Engine 4.3.1-beta** (la versión que el repo asume) en **dos copias** separadas,
-   ambas **fuera** de `Data`:
+   ambas **fuera** de la carpeta del juego (así su `Engine.log` y su estado no entran en el listado de H5):
    - la **copia A**, que nunca se ejecutó, es la que se configura en Sky-Claw como ejecutable de Pandora y
      la que corre P1 en adelante;
    - la **copia B** sólo se usa en P0, a mano.
@@ -63,15 +63,22 @@ prueba humana aparte.
 4. Respaldos, antes de cada escenario:
    - si existe, copiar `<juego>/Pandora_Output` completo y anotar el SHA-256 de cada archivo
      (lista ordenada por ruta relativa);
-   - anotar el SHA-256 del árbol `Data/meshes` (o, como mínimo, de `Data/meshes/actors`);
-  - listar recursivamente toda la carpeta del juego **salvo** `Pandora_Output` (incluye el resto de
-    `Data`), con ruta relativa, tamaño y fecha de modificación. Tras la corrida se repite el listado y se
-    comparan los dos: todo archivo nuevo, borrado o modificado fuera de `Pandora_Output` se anota con su
-    SHA-256 (no se hashea el árbol entero: los BSA lo vuelven impráctico). Es la línea de base de H5 para
-    «`Data` no se toca»;
+   - anotar el SHA-256 de cada archivo del árbol `Data/meshes` completo (lista ordenada por ruta relativa);
+   - listar recursivamente toda la carpeta del juego **salvo** `Pandora_Output` (incluye el resto de
+     `Data`), con ruta relativa, tamaño y fecha de modificación. Tras la corrida se repite el listado y se
+     comparan los dos: todo archivo nuevo, borrado o modificado fuera de `Pandora_Output` se anota con su
+     SHA-256 (no se hashea el árbol entero: los BSA lo vuelven impráctico). Es la línea de base de H5.
+     **Escrituras esperadas:** dentro de la carpeta del juego, ninguna fuera de `Pandora_Output`; fuera
+     de ella, sólo el `Engine.log` junto al `.exe` y la caché de Pandora que ubicó P0. Cualquier otra
+     escritura que aparezca en la diferencia (incluido un `Engine.log` en `Data`) cuenta para H5;
    - anotar si existen `Engine.log` junto al `.exe` de Pandora, en `Pandora_Output` y en `Data`, con su
      tamaño y su fecha de modificación;
-   - anotar el estado de la última transacción de `.skyclaw_backups/journal.db`.
+   - en el journal **activo**, anotar el mayor `transaction_id` de la tabla `transactions`. Desde D-01 el
+     journal vive en la base durable de coordinación, `SystemPaths.lock_state_dir()`:
+     `~/.sky_claw/state/locks/journal.db` del usuario (o del `HOME` del perfil aislado) que corre
+     Sky-Claw. **No** usar `.skyclaw_backups/journal.db`: es la base legada anterior a D-01, puede seguir
+     en disco y guardar transacciones viejas (ver
+     [`d01_cutover_base_de_coordinacion.md`](d01_cutover_base_de_coordinacion.md)).
 5. Mod de prueba para H4: una copia de uno de los mods de animación con **un** archivo de comportamiento
    deliberadamente inválido (por ejemplo, un patch truncado). Guardarlo aparte: entra al `Data` físico
    sólo en P4.
@@ -91,7 +98,9 @@ Por cada corrida, registrar:
 - los SHA-256 posteriores de `Pandora_Output` y de `Data/meshes`;
 - la diferencia del listado de la carpeta del juego fuera de `Pandora_Output` (paso 4 de la preparación);
 - qué `Engine.log` cambió (ruta, tamaño antes y después) y las líneas `WARN`/`ERROR`/`FATAL` nuevas;
-- el estado de la última transacción del journal.
+- la transacción de **esta** corrida: la única fila de `transactions` con `transaction_id` mayor que el
+  anotado antes de correr, con su id y su `status`. Si no aparece ninguna, o aparece más de una, es un
+  hallazgo y la fila de H6 no puede confirmarse con ese journal.
 
 ## Preregistro de hipótesis
 
@@ -102,23 +111,23 @@ de la columna correspondiente; cualquier otra observación es un hallazgo y se r
 |---|---|---|---|---|
 | H1 — vector CLI | `Pandora.exe --auto_run --auto_close --tesv <juego> --output <juego>/Pandora_Output` corre sin interacción y cierra solo | La GUI de Pandora no espera input, el proceso termina antes de los 300 s y deja salida nueva en `Pandora_Output` | La GUI queda abierta esperando hasta el timeout de 300 s, o Pandora rechaza/ignora los argumentos (sintaxis de STEP `-autorun`, `-autoclose`, `-tesv:<ruta>`, o «arguments not supported») | Detener el smoke: sin H1 ningún otro escenario es interpretable. Registrar qué sintaxis acepta el binario probándolo **a mano, fuera de Sky-Claw** |
 | H2 — `--auto_run` sin caché | No está definido: el README dice que corre «con los mismos mods activos que la última corrida exitosa» | Sin caché previa, Pandora procesa los mods activos o falla de forma visible; en ningún caso Sky-Claw informa `success = true` con `Pandora_Output` vacío | Sky-Claw informa `success = true` y `Pandora_Output` queda vacío o sin los mods del perfil | Hallazgo P1 de veredicto: falso verde |
-| H3 — ubicación de `Engine.log` | Se sondea junto al `.exe` y en `Pandora_Output`; si ninguna crece, el veredicto cae al exit code sin aviso | Tras P1, `Engine.log` creció en al menos una de las dos rutas candidatas | Sólo cambió un `Engine.log` en otra ruta (`Data`, `%TEMP%`, `AppData`) o no apareció ninguno | Hallazgo: el veredicto por log está apagado en producción. Registrar la ruta real |
+| H3 — ubicación de `Engine.log` | Se sondea junto al `.exe` y en `Pandora_Output`; si ninguna crece, el veredicto cae al exit code sin aviso | Tras P1 se registran por separado dos cosas: (a) **dónde** apareció o creció `Engine.log`, y (b) si Sky-Claw **pudo atribuir** su contenido a la corrida. H3 se confirma sólo con las dos: (a) en al menos una de las dos rutas candidatas y (b) sin ningún aviso «su contenido no se usa para decidir» del runner para esa ruta en el log de Sky-Claw (el runner descarta un log recreado, truncado o con el contenido previo reescrito aunque haya quedado más grande) | Sólo cambió un `Engine.log` en otra ruta (`Data`, `%TEMP%`, `AppData`), no apareció ninguno, o creció en una ruta candidata pero el runner lo descartó con ese aviso | Hallazgo: el veredicto por log está apagado en producción. Registrar la ruta real y, si lo hubo, el aviso del runner |
 | H4 — severidad de la reversión | La reversión de un nodo inválido se registra como `ERROR` (o `FATAL`) y hace fallar la corrida; `WARN` sólo se informa | Con el mod de prueba inválido, `Engine.log` tiene una línea `ERROR`/`FATAL` por el nodo revertido y Sky-Claw informa `success = false` | La reversión aparece como `WARN` (o sin severidad) y Sky-Claw informa `success = true` con el mod descartado | Hallazgo P1: el veredicto no cierra el escenario que lo motivó (mods descartados en silencio) |
-| H5 — `--output` en los cuatro desenlaces | Toda escritura va a `<juego>/Pandora_Output`; `Data` no se toca | En P1, en P4 y en al menos uno de P5 o P6a (el que se haya ejecutado; si corren los dos, en ambos): el SHA-256 de `Data/meshes` (línea de base tomada tras materializar las entradas) no cambia y la diferencia del listado de la carpeta del juego fuera de `Pandora_Output` está vacía. P6b se registra con la misma evidencia, pero no decide H5 | Aparece o cambia algún archivo de comportamiento bajo `Data/meshes`, o la diferencia del listado fuera de `Pandora_Output` muestra algún archivo nuevo, borrado o modificado | Hallazgo P0 de contención: la salida no administrada escapa del rollback |
-| H6 — restauración de la salida | En un fallo, el move-aside devuelve `Pandora_Output` al estado previo y el journal queda `ROLLED_BACK` | Tras P4 y tras al menos uno de P5 o P6a (el que se haya ejecutado; si corren los dos, ambos), los SHA-256 de `Pandora_Output` son idénticos a los respaldados y el journal está `ROLLED_BACK`. P6b no decide H6: evalúa que no se pierda nada (ver «Cierre») | Archivos de la corrida fallida siguen en `Pandora_Output`, falta algún archivo previo o el journal queda `PENDING` sin cuarentena | Hallazgo P1 de integridad: U-04 no puede cerrarse |
+| H5 — `--output` en los cuatro desenlaces | Al terminar la corrida, la carpeta del juego fuera de `Pandora_Output` queda como estaba: `Data` no se toca. Se compara el estado **final**, que es lo que el rollback tiene que dejar bien; no se observan escrituras transitorias durante la corrida (un archivo creado y borrado antes de terminar queda fuera del alcance) | En P1, en P4 y en al menos uno de P5 o P6a (el que se haya ejecutado; si corren los dos, en ambos): los SHA-256 de `Data/meshes` (línea de base tomada tras materializar las entradas) no cambian y la diferencia del listado de la carpeta del juego fuera de `Pandora_Output` está vacía. P6b se registra con la misma evidencia, pero no decide H5 | Aparece o cambia algún archivo de comportamiento bajo `Data/meshes`, o la diferencia del listado fuera de `Pandora_Output` muestra algún archivo nuevo, borrado o modificado | Hallazgo P0 de contención: la salida no administrada escapa del rollback |
+| H6 — restauración de la salida | En un fallo, el move-aside devuelve `Pandora_Output` al estado previo y el journal queda `ROLLED_BACK` | Tras P4 y tras al menos uno de P5 o P6a (el que se haya ejecutado; si corren los dos, ambos), los SHA-256 de `Pandora_Output` son idénticos a los respaldados y la transacción de **esa** corrida (identificada por su id, ver «Por cada corrida») está `ROLLED_BACK`. P6b no decide H6: evalúa que no se pierda nada (ver «Cierre») | Archivos de la corrida fallida siguen en `Pandora_Output`, falta algún archivo previo o el journal queda `PENDING` sin cuarentena | Hallazgo P1 de integridad: U-04 no puede cerrarse |
 
 ## Escenarios
 
 | # | Preparación | Resultado esperado | Verificación física |
 |---|---|---|---|
 | P0 | Correr la **copia B** de Pandora **a mano**, fuera de Sky-Claw, con el mismo vector de H1 | Pandora corre sin interacción y cierra solo | Anotar qué argumentos aceptó; es la evidencia directa de H1. Repetir el listado de carpetas del paso 2 y borrar la salida que haya dejado P0 |
-| P1 | **Copia A**, sin ninguna corrida previa (H2); perfil sano con sus entradas materializadas | `success` coherente con la salida (H2); `Engine.log` localizado (H3) | `Pandora_Output` con salida nueva; `Data/meshes` sin cambios (H5); journal `COMMITTED` |
+| P1 | **Copia A**, sin ninguna corrida previa (H2); perfil sano con sus entradas materializadas | `success` coherente con la salida (H2); `Engine.log` localizado (H3) | `Pandora_Output` con salida nueva; `Data/meshes` sin cambios (H5); transacción de la corrida `COMMITTED` |
 | P2 | Repetir P1 de inmediato (ya hay caché) | `success = true` | Igual que P1. Comparar la duración con P1 |
-| P3 | `Pandora_Output` con el contenido de P2 respaldado; desactivar un mod de animación en el perfil **y** sacar sus archivos del `Data` físico; verificar por SHA-256 y correr | `success = true` | `Pandora_Output` refleja el cambio; `Data/meshes` sin cambios; journal `COMMITTED` |
-| P4 | Copiar el archivo inválido del mod de prueba al `Data` físico (y habilitar el mod en el perfil); verificar por SHA-256 que está antes de correr (H4) | `success = false` por `ERROR`/`FATAL` en `Engine.log` (H4) | `Pandora_Output` idéntico al respaldo previo (H6); `Data/meshes` sin cambios (H5); journal `ROLLED_BACK` |
+| P3 | `Pandora_Output` con el contenido de P2 respaldado; desactivar un mod de animación en el perfil **y** sacar sus archivos del `Data` físico; verificar por SHA-256 y correr | `success = true` | `Pandora_Output` refleja el cambio; `Data/meshes` sin cambios; transacción de la corrida `COMMITTED` |
+| P4 | Copiar el archivo inválido del mod de prueba al `Data` físico (y habilitar el mod en el perfil); verificar por SHA-256 que está antes de correr (H4) | `success = false` por `ERROR`/`FATAL` en `Engine.log` (H4) | `Pandora_Output` idéntico al respaldo previo (H6); `Data/meshes` sin cambios (H5); transacción de la corrida `ROLLED_BACK` |
 | P5 | Timeout: el `timeout_seconds` de 300 s no es configurable desde la GUI ni el agente. Sólo se ejecuta con un perfil que lleve a Pandora más de 300 s (si H1 se refuta, el smoke ya se detuvo y P5 no se corre) | Error de timeout de Pandora; corrida revertida | Igual que P4 (H5 y H6). Si no se pudo provocar, la fila queda «no ejecutada» |
-| P6a | Cierre **normal** de Sky-Claw (cerrar la ventana) durante una corrida en curso | Lo que deriva del código, sin verificar en real: la cancelación llega al servicio y `DirectoryRollback` restaura en el momento (`__aexit__`); el proceso de Pandora termina con su Job Object (U-02) | `Pandora_Output` idéntico al respaldo, `Data/meshes` sin cambios, journal `ROLLED_BACK`, ningún proceso de Pandora vivo. Si al reabrir aparece un backup `Pandora_Output.rollback-*`, la cancelación no llegó a tiempo: es un hallazgo |
-| P6b | Terminación **forzada** de Sky-Claw (Administrador de tareas) durante una corrida en curso | No se pierde nada. Al reabrir, el reconciliador de arranque (U-08) decide por el destino: si `Pandora_Output` **no** existe, restaura el backup; si existe (salida parcial), **preserva los dos** (`Pandora_Output` y `Pandora_Output.rollback-*`), avisa y deja la resolución manual | Tras reabrir: o bien `Pandora_Output` idéntico al respaldo, o bien las dos copias presentes, con el backup idéntico al respaldo y el aviso en el log; `Data/meshes` sin cambios; ningún proceso de Pandora vivo. Resolver con [`recovery.md`](recovery.md) y anotar el estado del journal |
+| P6a | Cierre **normal** de Sky-Claw (cerrar la ventana) durante una corrida en curso | Lo que deriva del código, sin verificar en real: la cancelación llega al servicio y `DirectoryRollback` restaura en el momento (`__aexit__`); el proceso de Pandora termina con su Job Object (U-02) | `Pandora_Output` idéntico al respaldo, `Data/meshes` sin cambios, transacción de la corrida `ROLLED_BACK`, ningún proceso de Pandora vivo. Si al reabrir aparece un backup `Pandora_Output.rollback-*`, la cancelación no llegó a tiempo: es un hallazgo |
+| P6b | Terminación **forzada** de Sky-Claw (Administrador de tareas) durante una corrida en curso | No se pierde nada. Al reabrir, el reconciliador de arranque (U-08) decide por el destino: si `Pandora_Output` **no** existe, restaura el backup; si existe (salida parcial), **preserva los dos** (`Pandora_Output` y `Pandora_Output.rollback-*`), avisa y deja la resolución manual | Tras reabrir: o bien `Pandora_Output` idéntico al respaldo, o bien las dos copias presentes, con el backup idéntico al respaldo y el aviso en el log; `Data/meshes` sin cambios; ningún proceso de Pandora vivo. Resolver con [`recovery.md`](recovery.md) y anotar el estado de la transacción de la corrida |
 
 ## Cierre
 
@@ -131,6 +140,6 @@ de la columna correspondiente; cualquier otra observación es un hallazgo y se r
   la igualdad de hashes de `Pandora_Output`: tras una terminación forzada con salida parcial, el contrato
   del reconciliador es preservar, no restaurar. H1 a H4 se registran aunque no decidan U-04, porque cada una cierra una deuda de la sección de Pandora del
   inventario ([`pending_ooda_status.md`](../pending_ooda_status.md)).
-- La evidencia de la corrida real (respuestas, hashes, extractos de `Engine.log` y estado del journal) se
+- La evidencia de la corrida real (respuestas, hashes, extractos de `Engine.log` y el id y estado de la transacción de cada corrida) se
   archiva en un PR posterior bajo `docs/validation/<fecha>_pandora_smoke_rig/`, que también actualiza la
   fila U-04 del inventario.
