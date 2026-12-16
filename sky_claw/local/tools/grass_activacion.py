@@ -695,6 +695,11 @@ class _RutaNoConfiableError(OSError):
     """Un ancestro del apartado o de ``overwrite/Grass`` es un enlace: el rename saldría del árbol de MO2 (HOLD)."""
 
 
+def _es_el_cgid_apartado(ruta: pathlib.Path, sha256: str) -> bool:
+    """Si ``ruta`` es un archivo regular, sin enlace, con el SHA-256 apartado. Lo usan origen Y destino."""
+    return link_kind_or_raise(ruta) is None and ruta.is_file() and _sha256(ruta) == sha256
+
+
 @dataclass
 class Apartado:
     """Un apartado en curso: su journal y la carpeta que guarda los ``.cgid`` movidos."""
@@ -760,20 +765,18 @@ class Apartado:
             if os.path.lexists(origen):
                 # Lo apartado vuelve sólo si es lo que se apartó (review CodeRabbit #1212): un archivo cambiado o
                 # reemplazado por un enlace queda donde está, con el journal, para revisión (HOLD).
-                if (
-                    link_kind_or_raise(origen) is not None
-                    or not origen.is_file()
-                    or _sha256(origen) != archivo["sha256"]
-                ):
+                if not _es_el_cgid_apartado(origen, archivo["sha256"]):
                     raise _ConflictoAlRestaurarError(f"'{origen}' cambió desde que se apartó: no se devuelve")
                 if os.path.lexists(destino):
-                    if _sha256(destino) != archivo["sha256"]:
-                        raise _ConflictoAlRestaurarError(f"'{destino}' ya existe con otro contenido")
+                    # Hermano del chequeo del origen (review CodeRabbit #1212): un enlace en el destino con los mismos
+                    # bytes no es «ya restaurado»; aceptarlo borraba el único archivo regular y cerraba el journal.
+                    if not _es_el_cgid_apartado(destino, archivo["sha256"]):
+                        raise _ConflictoAlRestaurarError(f"'{destino}' ya existe y no es el archivo que se apartó")
                     os.unlink(origen)
                     continue
                 destino.parent.mkdir(parents=True, exist_ok=True)
                 os.rename(origen, destino)
-            elif not (destino.is_file() and _sha256(destino) == archivo["sha256"]):
+            elif not (os.path.lexists(destino) and _es_el_cgid_apartado(destino, archivo["sha256"])):
                 raise OSError(f"'{relativa}' no está ni en el apartado ni en overwrite/Grass")
         self._retirar()
 
@@ -1184,7 +1187,19 @@ async def _activar_bajo_locks(
             _A.PRECONDICION_FALLIDA, f"El mod quedó publicado, pero no se pudo leer el modlist.txt: {exc}", **extra
         )
 
+    # Hermano de la reversión (review CodeRabbit #1212): cada efecto del camino exitoso sobre el apartado
+    # (moverlo, confirmarlo, descartarlo) también exige las DOS leases justo antes; sin ellas no se toca nada más.
+    def _sin_lease() -> bool:
+        return bool(tx.lease_lost or lo_tx.lease_lost)
+
     # 3. Apartado de overwrite/Grass (no-op si ya no tiene .cgid). Su journal queda abierto hasta el paso 6.
+    if _sin_lease():
+        return _resultado(
+            _A.LEASE_PERDIDA,
+            "El mod quedó publicado, pero se perdió la exclusividad antes de apartar overwrite/Grass: no se activó "
+            "ni se movió nada.",
+            **extra,
+        )
     lo_tx.iniciar_mutacion()
     try:
         apartado: Apartado | None = await mutar_hasta_terminal(
@@ -1231,6 +1246,15 @@ async def _activar_bajo_locks(
     # ``APARTANDO`` y el arranque RESTAURA, así que no es una activación cerrada y la reserva queda retenida
     # (D-L5). Si sólo falla el descarte, la confirmación ya es durable: el arranque descarta la copia redundante.
     if apartado is not None:
+        if _sin_lease():
+            # Sin confirmación el journal sigue en ``APARTANDO``: el arranque devuelve overwrite/Grass y la reserva
+            # queda retenida (D-L5). No se informa éxito.
+            return _resultado(
+                _A.LEASE_PERDIDA,
+                "GCH quedó habilitado y verificado, pero se perdió la exclusividad antes de confirmar el apartado: al "
+                "arrancar, Sky-Claw devuelve overwrite/Grass; después volvé a activar el caché de pasto.",
+                **extra,
+            )
         try:
             await mutar_hasta_terminal(apartado.marcar_confirmado)
         except OSError as exc:
@@ -1240,12 +1264,17 @@ async def _activar_bajo_locks(
                 "arrancar, Sky-Claw devuelve overwrite/Grass; después volvé a activar el caché de pasto.",
                 **extra,
             )
-        try:
-            await mutar_hasta_terminal(apartado.descartar)
-        except OSError:
-            logger.warning(
-                "Grass Cache: el apartado '%s' confirmado lo descarta el arranque", apartado.ruta, exc_info=True
-            )
+        if _sin_lease():
+            # Confirmado y durable: la activación está cerrada, pero sin lease no se borra nada; el arranque descarta
+            # la copia redundante bajo el lock.
+            logger.warning("Grass Cache: sin lease, el apartado confirmado '%s' lo descarta el arranque", apartado.ruta)
+        else:
+            try:
+                await mutar_hasta_terminal(apartado.descartar)
+            except OSError:
+                logger.warning(
+                    "Grass Cache: el apartado '%s' confirmado lo descarta el arranque", apartado.ruta, exc_info=True
+                )
     pendientes.apartado_abierto = False
     logger.info("Grass Cache: consumo activado en '%s' con '%s'.", prep.perfil, prep.mod)
     return _resultado(_A.ACTIVADA, **extra)

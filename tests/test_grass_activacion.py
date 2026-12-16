@@ -1338,6 +1338,38 @@ def test_restaurar_no_devuelve_un_cgid_alterado_en_el_apartado(rig: Rig) -> None
     assert len(ga.journals_de_apartado(rig.raiz)) == 1
 
 
+@pytest.mark.parametrize(
+    ("origen_presente", "veredicto"),
+    [(True, Veredicto.CONCURRENT_MODIFICATION), (False, Veredicto.RESTORE_FAILED)],
+)
+def test_restaurar_no_acepta_un_enlace_en_el_destino_aunque_tenga_los_mismos_bytes(
+    rig: Rig, tmp_path: pathlib.Path, origen_presente: bool, veredicto: Veredicto
+) -> None:
+    """Hermano del chequeo del origen (review CodeRabbit #1212): un enlace en ``overwrite/Grass`` que apunta a los
+    mismos bytes no es «ya restaurado». Se enumeran las dos ramas de ``restaurar`` (con y sin el apartado en
+    disco); en ninguna se borra lo apartado ni se cierra el journal."""
+    apartado = _apartar(rig, duenio=_duenio_muerto())
+    nombre = "Tamrielx000y001.cgid"
+    origen = apartado.carpeta / nombre
+    ajeno = tmp_path / "ajeno.cgid"
+    ajeno.write_bytes(origen.read_bytes())
+    if not origen_presente:
+        origen.rename(tmp_path / "fuera.cgid")
+    destino = rig.overwrite_grass / nombre
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        destino.symlink_to(ajeno)
+    except OSError:
+        pytest.skip("el sistema no permite crear enlaces simbólicos")
+
+    informes = ga.recuperar_apartados_grass(data_root=rig.raiz, maquina=MAQUINA)
+
+    assert [i.veredicto for i in informes] == [veredicto]
+    assert destino.is_symlink()
+    assert origen.exists() is origen_presente
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+
+
 @pytest.mark.parametrize("exclusivo", [True, False])
 def test_un_journal_que_no_se_termina_de_escribir_no_queda(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, exclusivo: bool
@@ -1484,6 +1516,74 @@ async def test_la_reversion_reverifica_las_leases_antes_de_cada_efecto(
     assert len(ga.journals_de_apartado(rig.raiz)) == 1
     assert (f"+{GCH}" in rig.lineas()) is (momento == "antes_del_modlist")
     assert _reserva_load_order() == [(ga.AGENT_ID,)]
+
+
+@pytest.mark.parametrize("momento", ["antes_de_apartar", "antes_de_confirmar", "antes_de_descartar"])
+@pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
+async def test_el_camino_exitoso_reverifica_las_leases_antes_de_cada_efecto_del_apartado(
+    rig: Rig,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    lease: str,
+    momento: str,
+) -> None:
+    """Hermano de la reversión (review CodeRabbit #1212): mover, confirmar y descartar el apartado también exigen
+    las DOS leases justo antes. Se enumeran las dos leases y los tres efectos."""
+    from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
+    from sky_claw.app.db.locks import SnapshotTransactionLock
+
+    clase = SnapshotTransactionLock if lease == "grass-cache" else LoadOrderTransaction
+    perdida = {"activa": False}
+    original = clase.lease_lost
+
+    def _lease_lost(self: Any) -> bool:
+        return (perdida["activa"] and type(self) is clase) or original.fget(self)
+
+    monkeypatch.setattr(clase, "lease_lost", property(_lease_lost))
+    if momento == "antes_de_apartar":
+        publicar = gp._publicar_bajo_locks
+
+        async def _publicar_y_perder(*a: Any, **k: Any) -> dict[str, Any]:
+            resultado = await publicar(*a, **k)
+            perdida["activa"] = True
+            return resultado
+
+        monkeypatch.setattr(gp, "_publicar_bajo_locks", _publicar_y_perder)
+    elif momento == "antes_de_confirmar":
+        verificar = ga._verificar_activacion
+
+        def _verificar_y_perder(*a: Any, **k: Any) -> None:
+            verificar(*a, **k)
+            perdida["activa"] = True
+
+        monkeypatch.setattr(ga, "_verificar_activacion", _verificar_y_perder)
+    else:
+        confirmar = ga.Apartado.marcar_confirmado
+
+        def _confirmar_y_perder(self: ga.Apartado) -> None:
+            confirmar(self)
+            perdida["activa"] = True
+
+        monkeypatch.setattr(ga.Apartado, "marcar_confirmado", _confirmar_y_perder)
+    rig.certificar()
+    en_overwrite = rig.cgid_en_overwrite()
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    if momento == "antes_de_apartar":
+        assert resultado["estado"] == "HOLD_LEASE_LOST"
+        assert rig.cgid_en_overwrite() == en_overwrite  # no se movió nada
+        assert ga.journals_de_apartado(rig.raiz) == []
+        assert f"+{GCH}" not in rig.lineas()
+    elif momento == "antes_de_confirmar":
+        assert resultado["success"] is False
+        assert resultado["estado"] == "HOLD_LEASE_LOST"
+        assert len(ga.journals_de_apartado(rig.raiz)) == 1  # sigue en APARTANDO: el arranque restaura
+        assert _reserva_load_order() == [(ga.AGENT_ID,)]
+    else:
+        assert resultado["success"] is True
+        assert len(ga.journals_de_apartado(rig.raiz)) == 1  # confirmado, sin borrar: lo descarta el arranque
 
 
 async def test_si_la_reversion_no_puede_releer_el_modlist_la_reserva_queda(

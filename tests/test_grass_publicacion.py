@@ -1342,6 +1342,32 @@ async def test_una_publicacion_revertida_con_el_journal_cerrado_libera_la_reserv
     assert _reserva_load_order() == []
 
 
+async def test_una_publicacion_revertida_cuyo_journal_no_cierra_retiene_la_reserva(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hermano del ``abrir`` fallido (review CodeRabbit #1212): la reversión terminó pero ``cerrar`` falla, así que
+    el journal sigue en disco. El desenlace no puede ser ``REVERTIDA`` (acredita y libera ``load-order``)."""
+    mo2.certificar()
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", lambda *_a, **_k: (_ for _ in ()).throw(OSError("roto")))
+
+    def _cerrar_que_falla(self: generico.PublicacionEnCurso) -> None:
+        raise OSError("antivirus bloqueó el journal")
+
+    monkeypatch.setattr(generico.PublicacionEnCurso, "cerrar", _cerrar_que_falla)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "PUBLISH_ROLLBACK_PENDING"
+    assert "no se pudo cerrar" in resultado["message"]
+    assert len(gp.journals_de_grass(almacen)) == 1
+    assert _reserva_load_order() == [(gp.AGENT_ID,)]
+
+
 @pytest.mark.parametrize("momento", ["antes_del_journal", "despues_del_journal"])
 async def test_un_abrir_fallido_retiene_la_reserva_solo_si_el_journal_quedo(
     mo2: Instalacion,

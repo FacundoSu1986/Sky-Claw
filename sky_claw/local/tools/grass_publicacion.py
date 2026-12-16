@@ -1064,11 +1064,20 @@ async def _instalar(
     except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
         detalle = str(exc)
         if rollback.rollback_completed:
+            # Hermano de ``abrir`` fallido (review CodeRabbit #1212): un journal sin confirmar que no se pudo cerrar
+            # sigue en disco para el arranque, así que el desenlace no puede ser ``REVERTIDA`` (que acredita el
+            # cierre y libera ``load-order``); es un rollback pendiente y la reserva queda retenida (D-L5).
             try:
                 await asyncio.to_thread(pub.cerrar)
                 journal.abierto = False
-            except (JournalError, OSError):
+            except (JournalError, OSError) as exc_cierre:
                 logger.warning("Grass Cache: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+                return _resultado(
+                    _E.ROLLBACK_PENDIENTE,
+                    f"La publicación falló y el mod previo se restauró, pero su journal no se pudo cerrar "
+                    f"({exc_cierre}); lo resuelve el arranque: {detalle}",
+                    **extra,
+                )
             return _resultado(_E.REVERTIDA, f"La publicación falló y el mod previo se restauró: {detalle}", **extra)
         if tx.lease_lost:
             return _resultado(
