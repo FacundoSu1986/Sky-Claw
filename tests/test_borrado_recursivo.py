@@ -132,6 +132,8 @@ MECANISMO_DE_BORRADO: dict[str, str] = {
     # la fachada `bodyslide_publicacion.py` ya no borra y SALIÓ de este censo (mismo criterio que
     # `dyndolod_runner.py`: se enumera al borrador real, no al que delega).
     "sky_claw/local/tools/publicacion_de_mod.py": "link-aware",
+    # PR-K: retira su PROPIO staging por corrida (`.skyclaw/grass/staging/<run_id>/`).
+    "sky_claw/local/tools/grass_publicacion.py": "link-aware",
     "sky_claw/local/tools/rollback_reconciler.py": "link-aware",
     # NP-E0b: el ejecutor de texconv borra su PROPIO espacio de trabajo (lo creó
     # `mkdtemp`: copia del binario, entrada y salida). Mismo criterio que los
@@ -505,6 +507,8 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     # antes del manifiesto) o tocar el operador: puede traer FILE_ATTRIBUTE_READONLY. El borrado vive en
     # `publicacion_de_mod.py`; la fachada `bodyslide_publicacion.py` ya no borra.
     "sky_claw/local/tools/publicacion_de_mod.py": "requiere",
+    # PR-K: el staging es una copia de `.cgid` que el operador pudo marcar read-only en el overwrite.
+    "sky_claw/local/tools/grass_publicacion.py": "requiere",
     "sky_claw/local/tools/rollback_reconciler.py": "requiere",
     # PR-1 (#975): Synthesis/LibGit2Sharp/NuGet pueden dejar archivos read-only en el TEMP
     # efímero por corrida (`synthesis_runner.py` ya pasa `limpiar_readonly=True`).

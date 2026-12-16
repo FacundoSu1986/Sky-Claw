@@ -1290,6 +1290,9 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         # PR-J: la mecánica genérica de publicación sigue usando las primitivas del journal (deuda
         # declarada en su docstring: moverlas está fuera del alcance de PR-J).
         "sky_claw/local/tools/publicacion_de_mod.py",
+        # PR-K: la publicación del caché de pasto reusa almacén, veredictos y la escritura atómica,
+        # igual que la mecánica genérica (misma deuda declarada en PR-J).
+        "sky_claw/local/tools/grass_publicacion.py",
         # PR 2d-2c-2b: el servicio toma ``JournalError`` para clasificar el journal de publicación.
         "sky_claw/local/tools/bodyslide_service.py",
     }

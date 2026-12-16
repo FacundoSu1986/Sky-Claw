@@ -418,6 +418,11 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # #1139: `rutas_del_log` del lanzador brokered de BodySlide usa `read_enabled_mods` sólo como CONJUNTO de
         # mods habilitados para declarar dónde puede caer `Log_BS.txt` bajo USVFS; no interpreta la prioridad. Solo lectura.
         "sky_claw/local/mo2/brokered_bodyslide.py",
+        # PR-K grass cache: `capturar_manifiesto` recibe la ruta del `modlist.txt` del CLON y se la pasa a
+        # `grass_ini.leer_grasscontrol_efectivo` (Family A), que es quien lo lee e interpreta la prioridad; acá no
+        # se lee ni se escribe (mismo caso que `etapas_previas_lods`). D-K4: no escribe el modlist (anclado en
+        # tests/test_grass_publicacion.py).
+        "sky_claw/local/tools/grass_publicacion.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
