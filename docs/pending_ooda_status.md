@@ -11,6 +11,11 @@
 > `origin/main` `53083c0`; los cambios posteriores de esta rama no se afirman
 > integrados en `origin/main`.
 >
+> **Re-baseline parcial 2026-12-16 (P1-D, sobre `main` `2fc0d48`):** la fila «Excepción SCA temporal de
+> `orjson` (P1-A)» pasa a **Cerrado** (la excepción se retiró de `ci.yml`) y se agrega la fila «GUI sobre
+> NiceGUI 4.2.0 — validación visual en Windows real (P1-D)» (**Parcial**). «Decide» deja de listar la deuda
+> con vencimiento. **No** es una reverificación integral del resto de la tabla.
+>
 > **Re-baseline parcial 2026-12-15 (P1-B, sobre `main` `f3681e6`):** registra de una sola vez el
 > ciclo de frescura del DAG y la gobernanza SCA que el inventario no nombraba: agrega la fila «Frescura
 > del DAG de etapas 5→9» (**Parcial**: #1169, #1170, #1177, #1183, #1188 y #1194) y la fila «Excepción
@@ -423,7 +428,8 @@ confirmarlo contra código y tests.
 | GUI — «Preparar Juego» (secuencia completa en un clic) | Abierto | — (#101 retiró el único cableado: `_on_prepare_game` sólo mostraba un aviso y listaba la secuencia prevista en el chat, sin ejecutar nada; el módulo huérfano que lo contenía se retira en #962) | Decisión de producto: implementar la secuencia (backup → LOOT → xEdit → Wrye Bash → Pandora → DynDOLOD) con aprobación HITL por etapa y el single-flight de rituales, o renombrar/retirar el botón. Hoy el «PREPARAR JUEGO» del Forge sólo navega a la sección de mods (`handle_cta_primary`) y promete más de lo que hace. No hay ADR ni tarea que lo planifique; sólo queda el comentario `is_critical  # True = blocks "Preparar Juego"` en `local/discovery/environment.py`. Boceto recuperable: `git show f4908b7f^:sky_claw/antigravity/gui/app.py` | humano; búsqueda en el árbol (sin ancla automatizable: es una decisión de producto) |
 | Guía al operador del modo asistido de la etapa 9 (#997) | Parcial | Mergeado en #1007: checklist compartido `dyndolod_guia` hecho cumplir por `DynDOLODPipelineService.execute` antes de cualquier efecto y consultado por la GUI y el agente antes de preguntar o lanzar; fases del asistido en vivo (`fase_actual`, GUI y `lods_status`); cortes explicados en criollo (`guia`). Seguimiento: una etapa 9 a la vez para la GUI y el agente — el turno lo toma el servicio en el límite de `execute` y una segunda corrida se rechaza (`reason="EtapaEnCurso"`) sin pisar el paso, el corte ni el progreso de la dueña; las dos superficies lo consultan antes de preguntar o lanzar | Verlo en un navegador real (la GUI es `sky_claw.app.gui.*`, exenta de mypy) y en una corrida asistida real en Windows con MO2/USVFS (rig humano). Del catálogo, dos fichas se apoyan en supuestos sin medir: que la salida vieja activa sea fatal en standalone (hoy es aviso) y la ruta del DLL de DynDOLOD DLL NG (`SKSE/Plugins/DynDOLOD.dll`). Los arreglos de bajo nivel del Anexo B (preset contra `-o:`, compuerta de Output ante `ERROR_UIA`) siguen fuera de este ítem | `tests/test_dyndolod_guia_catalogo.py`, `tests/test_dyndolod_guia_superficies.py`, `tests/test_dyndolod_guia_fases.py`, `tests/test_dyndolod_guia_chequeos.py`, `tests/test_gui_guia_etapa9.py`, `tests/test_dyndolod_una_etapa9_a_la_vez.py`; humano |
 | Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C) | Parcial | #1169 (Wrye Bash exige el informe de LOOT commiteado); #1170 (P0-B: guard 6→7 con recibo CAS durable); #1177 (guards 5→6 y 5→8 exigen informe y manifiesto de la MISMA transacción: cierra el TOCTOU del informe post-lock); #1183 (P0-C: frescura completa 5→6, 5→8 y etapa 9 con `StageReadinessState` tipado, paridad de `mods_dir` bajo lock y mensajes de denegación accionables); #1188 (L1: el checklist deja de cargar estados que nunca publica); #1194 (P1-C: motivos estructurados `CodigoDeMotivo` en vez de deducir el estado del texto, mapa `estados_etapas_previas` con el mismo esquema en la GUI y en el agente, etapa 7 leída de la captura del perfil sin TOCTOU y etapa 6 fail-closed con perfil legible y raíz faltante) | **D4:** `stage_readiness.evaluar_etapa6` conserva su propia lectura del perfil para el recibo de la etapa 6 y no comparte la captura de las etapas 7 y 8: un cambio del perfil entre las dos lecturas no se detecta (excepción documentada en `etapas_previas_lods.py`). **Cambio visible:** sin `SKYRIM_PATH` (o sin la carpeta de la instancia de MO2) y con el perfil legible, la etapa 6 ya no pasa en silencio por el chequeo legado del Bashed Patch: queda `STALE` con un motivo que nombra la ruta faltante y pide revisarla en la configuración de Sky-Claw. **Sin validar en Windows + MO2 real:** la cadena completa de guards 5→9 sólo está cubierta por tests | `test_wrye_bash_guard_loot.py`, `test_etapa6_recibo_dag.py`, `test_synthesis_guard_dag.py`, `test_loot_evidencia_misma_transaccion.py`, `test_loot_frescura_flight_report.py`, `test_stage_guard_mensajes.py`, `test_stage9_readiness_tipado.py`, `test_stage9_motivos_estructurados.py`, `test_etapas_previas_lods.py` |
-| Excepción SCA temporal de `orjson` (P1-A) | Parcial | #1191: `orjson` (transitiva de `nicegui` 3.x) no tiene versión parcheada en PyPI; el job `security` de CI ignora sus avisos sólo hasta la fecha de vencimiento, con una guarda que falla al vencer. Ignorados: `PYSEC-2026-4403`, `PYSEC-2026-4405`, `PYSEC-2026-4406`. Excluido a propósito: `PYSEC-2026-4404` (aplica sólo a `orjson>=3.12`; el ancla exige que los tres lockfiles resuelvan `orjson<3.12`). Vence: `2027-01-31` | Lote **P1-D** antes del vencimiento: migrar a `nicegui>=4.2` + `meteorjson`, actualizar `THIRD_PARTY_NOTICES` y el SBOM, alinear `uv.lock` con `requirements*.lock` y retirar la excepción junto con su ancla | `test_excepcion_sca_orjson.py`, `test_estado_ooda.py` |
+| Excepción SCA temporal de `orjson` (P1-A) | Cerrado | #1191 abrió la excepción (job `security` de CI, vencía `2027-01-31`). P1-D la retiró: `nicegui>=4.2,<5` cambia `orjson` por `meteorjson` 3.13.0 y `orjson` desaparece de `uv.lock`, `requirements.lock` y `requirements-native-parallax.lock`; los tres pasos de `pip-audit --strict` del job corren sin `--ignore-vuln` y sin variables de excepción. `THIRD_PARTY_NOTICES`, el manifiesto de licencias (SBOM) y el censo copyleft se re-verificaron para nicegui 4.2.0 | — | `test_estado_ooda.py`, `test_third_party_notices_invariant.py`, `test_copyleft_compliance_bundle.py` |
+| GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D) | Parcial | P1-D: la suite de GUI, web y licencias pasa con `nicegui==4.2.0`; los contratos de NiceGUI 3.12 que asume `sky_claw/app/gui` (bucle secuencial de `on_shutdown`, capa CSS `quasar_importants`, `has_socket_connection` como `tab_id is not None`) se verificaron en el código de 4.2.0. En 4.2.0, `handle_disconnect` conserva `tab_id` mientras quede un socket vivo: la defensa de `sky_claw_gui.py` sigue siendo correcta y pasa a ser redundante | Abrir la GUI empaquetada (`SkyClawApp.exe`) en Windows real y recorrer el Forge, el asistente de primer arranque y el chat: el cambio de Quasar 2.18 → 2.35 y de Tailwind 4.1 → 4.3 puede mover estilos que ningún test mira | `test_gui_theme_contracts.py`, `test_third_party_notices_invariant.py`; humano |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -961,7 +967,7 @@ con qué evidencia confirma y cuál refuta cada una. La guía es especificación
 ## Decide — recomendación de próximo frente
 
 El frente de cierres mecánicos verificables íntegramente por un agente está
-agotado. Lo pendiente se divide en cinco clases:
+agotado. Lo pendiente se divide en cuatro clases:
 
 1. **prueba humana en rig real:** T-25, QuickAutoClean y los demás smokes de
    herramientas. Pandora ya no tiene modo `Data` implícito en el comando de
@@ -978,12 +984,13 @@ agotado. Lo pendiente se divide en cinco clases:
    decidir el contrato de precedencia preset/`-o:` y el mecanismo (limpiar,
    sembrar, preflight o verificar antes de Start) antes de que un agente
    pueda tocar código, y el criterio de cierre exige a DynDOLOD y TexGen por
-   igual (ver "Investigación previa al fix" del ítem);
-5. **deuda con vencimiento:** la excepción SCA de `orjson` (fila
-   «Excepción SCA temporal de `orjson` (P1-A)») vence el `2027-01-31`. El
-   lote **P1-D** (`nicegui>=4.2` + `meteorjson`) tiene que mergearse antes
-   de esa fecha: después, la guarda del job `security` falla y bloquea
-   todo PR.
+   igual (ver "Investigación previa al fix" del ítem).
+
+Ya no hay deuda con vencimiento: el lote **P1-D** (`nicegui>=4.2` +
+`meteorjson`) retiró la excepción SCA de `orjson` antes del `2027-01-31`. De
+ese lote queda sólo la prueba visual de la GUI con NiceGUI 4.2.0 en Windows
+real (fila «GUI sobre NiceGUI 4.2.0 — validación visual en Windows real
+(P1-D)»), que se suma a la clase 1.
 
 El próximo PR debería partir de evidencia nueva del rig, del aislamiento
 pendiente. Este inventario no declara GA. No conviene abrir otra caza general de

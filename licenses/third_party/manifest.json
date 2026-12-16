@@ -11,8 +11,8 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "72208cc385f91689d63ca208a62e55e08ce1762a62f670895abe2a6b8df5fd52",
-      "bytes": 26368,
+      "sha256": "d27db9061fa2f089606d9e23c187d9737f41a218b2bcb5ef587c51505151a9ec",
+      "bytes": 26750,
       "referenced_by": [
         "root_notice"
       ]
@@ -23,7 +23,9 @@
       "bytes": 11325,
       "referenced_by": [
         "standard:Apache-2.0",
-        "aiofiles==24.1.0"
+        "aiofiles==24.1.0",
+        "js:dompurify",
+        "font:nicegui-roboto-material"
       ]
     },
     {
@@ -32,7 +34,8 @@
       "bytes": 16784,
       "referenced_by": [
         "standard:MPL-2.0",
-        "bidict==0.23.1"
+        "bidict==0.23.1",
+        "certifi==2026.10.19"
       ]
     },
     {
@@ -50,7 +53,8 @@
       "referenced_by": [
         "aiohappyeyeballs==2.6.1",
         "typing-extensions==4.15.0",
-        "native:cpython-runtime@3.11.9"
+        "native:cpython-runtime@3.11.9",
+        "native:cpython-runtime"
       ]
     },
     {
@@ -269,7 +273,7 @@
       "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e",
       "bytes": 1086,
       "referenced_by": [
-        "fastapi==0.136.1"
+        "fastapi==0.168.1"
       ]
     },
     {
@@ -333,14 +337,6 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/httpcore_licenses__LICENSE_fdcb59154c74.txt",
-      "sha256": "fdcb59154c74cbaba16a11242f7740bea9f23d6feb5547917d8c5f94a80392a5",
-      "bytes": 1518,
-      "referenced_by": [
-        "httpcore==1.0.9"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/httptools_licenses__LICENSE_f4573e7cb767.txt",
       "sha256": "f4573e7cb7676745fb5b8d36fa548aa93e391cfb6872ddacd65130c45ea6a92d",
       "bytes": 1093,
@@ -349,19 +345,11 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/httpx_licenses__LICENSE_4ec59d544f12.txt",
-      "sha256": "4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d",
-      "bytes": 1508,
-      "referenced_by": [
-        "httpx==0.28.1"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/idna_licenses__LICENSE_1a9a4f0e3d47.txt",
       "sha256": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04",
       "bytes": 1541,
       "referenced_by": [
-        "idna==3.15"
+        "idna==3.22"
       ]
     },
     {
@@ -455,7 +443,8 @@
       "sha256": "2b734ec5975b21b29ae8b9756a00fc3dfe701abe51687cec4c98a21c51005bca",
       "bytes": 53753,
       "referenced_by": [
-        "native:cpython-runtime@3.11.9"
+        "native:cpython-runtime@3.11.9",
+        "native:cpython-runtime"
       ]
     },
     {
@@ -463,7 +452,8 @@
       "sha256": "67894089811f93fca47a76f85e017da6f8582d4ba0905963c6e0f1ad6df7a195",
       "bytes": 1132,
       "referenced_by": [
-        "native:libffi-embedded@3.4.x"
+        "native:libffi-embedded@3.4.x",
+        "native:libffi-embedded"
       ]
     },
     {
@@ -471,7 +461,8 @@
       "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
       "bytes": 10175,
       "referenced_by": [
-        "native:openssl-embedded@3.0.x"
+        "native:openssl-embedded@3.0.x",
+        "native:openssl-embedded"
       ]
     },
     {
@@ -479,7 +470,8 @@
       "sha256": "9c6479123f32a1ed50d9a0af203dfe8972e65035b0cdeef436b5f8d0924517fe",
       "bytes": 263,
       "referenced_by": [
-        "native:sqlite-embedded@3.x"
+        "native:sqlite-embedded@3.x",
+        "native:sqlite-embedded"
       ]
     },
     {
@@ -487,15 +479,7 @@
       "sha256": "41c065c2081141886f7d3004e3cd4000c1507cc4bf37a063f12be1d53e9db272",
       "bytes": 1072,
       "referenced_by": [
-        "nicegui==3.12.0"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
-      "sha256": "432d0d58cee080068bbe05d71799e673f415e85c1cf87f209a847c0661d78338",
-      "bytes": 6890,
-      "referenced_by": [
-        "nicegui-vendored-frontend-assets"
+        "nicegui==4.2.0"
       ]
     },
     {
@@ -654,7 +638,7 @@
       "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
       "bytes": 10847,
       "referenced_by": [
-        "orjson==3.11.9"
+        "meteorjson==3.13.0"
       ]
     },
     {
@@ -662,7 +646,7 @@
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
       "bytes": 1023,
       "referenced_by": [
-        "orjson==3.11.9"
+        "meteorjson==3.13.0"
       ]
     },
     {
@@ -670,7 +654,7 @@
       "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
       "bytes": 16727,
       "referenced_by": [
-        "orjson==3.11.9"
+        "meteorjson==3.13.0"
       ]
     },
     {
@@ -783,7 +767,8 @@
       "sha256": "0598064c7d2718e38d7914a7d08343b2fa008e3bea9ebba2aa7a6ffa5900dd64",
       "bytes": 32604,
       "referenced_by": [
-        "pyinstaller==6.22.3"
+        "pyinstaller==6.22.3",
+        "pypi:pyinstaller@6.22.3"
       ]
     },
     {
@@ -848,7 +833,7 @@
       "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf",
       "bytes": 1518,
       "referenced_by": [
-        "starlette==1.3.1"
+        "starlette==1.10.0"
       ]
     },
     {
@@ -889,14 +874,6 @@
       "bytes": 1526,
       "referenced_by": [
         "uvicorn==0.46.0"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_ag_grid_community_34.2.0_LICENSE_1cb5ddc0b89c.txt",
-      "sha256": "1cb5ddc0b89c5bf0c5ccdf3a387edc4a1408c922968d633c719265c8ccdd354b",
-      "bytes": 1077,
-      "referenced_by": [
-        "js:ag-grid-community"
       ]
     },
     {
@@ -1020,14 +997,6 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_dc0d9176413c.txt",
-      "sha256": "dc0d9176413c3d96d0ac40b39b1dbb11e3043b7b010be560f5dfe66bd3774ae1",
-      "bytes": 168,
-      "referenced_by": [
-        "js:echarts"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
       "sha256": "55ea01207028f76d844678511f29fc800f8a1e67a8a0fe80470128677847ad32",
       "bytes": 1510,
@@ -1036,19 +1005,12 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_immutable_LICENSE_7909331e4685.txt",
-      "sha256": "7909331e4685b02bf402cf0526e0f3cb381075b7daa7c76b2c3173024615540c",
-      "bytes": 1177,
-      "referenced_by": [
-        "js:immutable"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_leaflet_1.9.4_LICENSE_bbc959aaef74.txt",
       "sha256": "bbc959aaef7488b38942e7f05cfd1244351f8bce54261951ea17dd7cf60f894b",
       "bytes": 1369,
       "referenced_by": [
-        "js:leaflet@1.9.4"
+        "js:leaflet@1.9.4",
+        "js:leaflet"
       ]
     },
     {
@@ -1056,7 +1018,8 @@
       "sha256": "320f2c68ac27b7f7f2a78c490470a273d297e753ab37ba026944616bf0a62f47",
       "bytes": 1078,
       "referenced_by": [
-        "js:leaflet.draw@1.0.4"
+        "js:leaflet.draw@1.0.4",
+        "js:leaflet"
       ]
     },
     {
@@ -1071,14 +1034,6 @@
       "path": "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
       "sha256": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
       "bytes": 1089,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_acorn_LICENSE_76a876cf886f.txt",
-      "sha256": "76a876cf886ff9be2a8b5e2e86514fed06223c8c9f0c1e9ee9606e93841e00b7",
-      "bytes": 1099,
       "referenced_by": [
         "js:mermaid"
       ]
@@ -1108,14 +1063,6 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_confbox_LICENSE_2b2bbe424458.txt",
-      "sha256": "2b2bbe4244586c068b33c4aba13f06cda14d66b076e474141d92c4a4f5910992",
-      "bytes": 7374,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_mermaid_dep_cose-base_LICENSE_5fb3cf4a14c3.txt",
       "sha256": "5fb3cf4a14c3c5af6e473a192df8bca10c77754e3a0c6492c79fb92a76a5478a",
       "bytes": 1081,
@@ -1140,14 +1087,6 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_cytoscape_LICENSE_e4b62495baca.txt",
-      "sha256": "e4b62495bacaefaf330f38f226e20d1d60d658d444998ba7406a191f96a2e701",
-      "bytes": 1082,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-array_LICENSE_0747bebeb06b.txt",
       "sha256": "0747bebeb06b10954913149be9b9a8bdf6fad3e6fdcbd9f9524e7a94c13d2cea",
       "bytes": 1475,
@@ -1156,80 +1095,8 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-axis_LICENSE_e008c5e25a6b.txt",
-      "sha256": "e008c5e25a6be382593089c29bfabbc553c6378eee02895aec46ce396cc404ee",
-      "bytes": 731,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-color_LICENSE_faa682e3e430.txt",
-      "sha256": "faa682e3e430941f958d26180458f5934a62f58dac4d70ccdd15608c15d0f884",
-      "bytes": 731,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-contour_LICENSE_e51cba0e4fa1.txt",
-      "sha256": "e51cba0e4fa1d8c078e15319868f2b90188f413f9ce9dac1043b62db32901e93",
-      "bytes": 731,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-delaunay_LICENSE_582c3022bd01.txt",
-      "sha256": "582c3022bd01942336095f92b58a90b1be624dc547d987555c6c956512dd24c1",
-      "bytes": 757,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-dsv_LICENSE_7842a8201262.txt",
-      "sha256": "7842a82012622e5a37bfe4f6c1b67cd3bae6350716b5bf87f36cea0bdc1319dc",
-      "bytes": 731,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-ease_LICENSE_b989d9085148.txt",
-      "sha256": "b989d9085148d21ff64a75e14462aefa06b2589a55553b07b1460c70081c7d08",
-      "bytes": 1504,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-fetch_LICENSE_ffdc17dc9040.txt",
-      "sha256": "ffdc17dc9040006bddeb891c95bfbb492e86d6bc64a4a4233666febab1be35e0",
-      "bytes": 731,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-format_LICENSE_2a6d2d5f32ba.txt",
       "sha256": "2a6d2d5f32ba0b755ddbc1c833f766e30cdbe6ebe9a6d4e3e24427721f0b63d3",
-      "bytes": 731,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-geo_LICENSE_3e3edc1224ee.txt",
-      "sha256": "3e3edc1224eec9c39cd26491a21304a62883c1e5b6a65c5283ccc7a6cc94baee",
-      "bytes": 1857,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_a09b0d6d76e7.txt",
-      "sha256": "a09b0d6d76e768fca2085fad05743ee81ddd11946bcda160a3cf5e1081a479aa",
       "bytes": 731,
       "referenced_by": [
         "js:mermaid"
@@ -1252,25 +1119,9 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-scale-chromatic_LICENSE_0986d9394490.txt",
-      "sha256": "0986d93944902cca9af86824b6a641b4b7c2d10602fc510c433a8bcd443919fe",
-      "bytes": 1423,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-shape_LICENSE_7eea8533ea92.txt",
       "sha256": "7eea8533ea92bd8c32a901e89ecb0305890905bb12711449565ddff96891146d",
       "bytes": 1475,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3_LICENSE_3e6849627f74.txt",
-      "sha256": "3e6849627f74ff73c257a3ae1efb574015d94fc1035c05ec3c15805165efcbc4",
-      "bytes": 731,
       "referenced_by": [
         "js:mermaid"
       ]
@@ -1295,22 +1146,6 @@
       "path": "licenses/third_party/texts/vendored_mermaid_dep_delaunator_LICENSE_0b348fff5638.txt",
       "sha256": "0b348fff56384b43dbb37593906904e56d0f9deb51eae590d4dc6d427fbf1808",
       "bytes": 738,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_dompurify_LICENSE_1b02e03c3fb4.txt",
-      "sha256": "1b02e03c3fb4f87d476c128f0eb9def1f5a1709d28b180465228bd41574623b7",
-      "bytes": 27729,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_LICENSE_ed68888a2a28.txt",
-      "sha256": "ed68888a2a28f32a05e88f24d4d4ee75075a1bda2b6372a1f2e00fa0576a5524",
-      "bytes": 1424,
       "referenced_by": [
         "js:mermaid"
       ]
@@ -1404,14 +1239,6 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_mlly_LICENSE_46231df5a773.txt",
-      "sha256": "46231df5a7733c3f52f11b71f3df61813007745b62b09031acfb45fb42d75082",
-      "bytes": 1078,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_mermaid_dep_package-manager-detector_LICENSE_05c365176db3.txt",
       "sha256": "05c365176db3cc00e951c44b921c809c75b8e99d2d724f7daf00381e26fb0850",
       "bytes": 1102,
@@ -1423,22 +1250,6 @@
       "path": "licenses/third_party/texts/vendored_mermaid_dep_path-data-parser_LICENSE_e9754a00aebd.txt",
       "sha256": "e9754a00aebde654e80f40bcf41dab667d6a41dfbbd2912bcf14fb07d468bf71",
       "bytes": 1068,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_pathe_LICENSE_52e925768511.txt",
-      "sha256": "52e92576851154bad7737e90cc72818936f43665cb0e3f7428ed8edc8cc5709b",
-      "bytes": 3355,
-      "referenced_by": [
-        "js:mermaid"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_mermaid_dep_pkg-types_LICENSE_cb00dc7c3580.txt",
-      "sha256": "cb00dc7c358014d300dba2462e57d3f477299c169c7ab14d8fe5e347eca44f48",
-      "bytes": 2267,
       "referenced_by": [
         "js:mermaid"
       ]
@@ -1580,27 +1391,11 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/vendored_quasar_2.18.5_LICENSE_830424149e83.txt",
-      "sha256": "830424149e83c3b9caa4243c36e73ac1b024b501fea99f8a22138b86eedc8d47",
-      "bytes": 1091,
-      "referenced_by": [
-        "js:quasar@2.18.5"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_sass_1.94.0_LICENSE_a6f293f5cb73.txt",
-      "sha256": "a6f293f5cb7317d2988aeec93b235f131ab5c0296b344e3e62c380b19afe8f8b",
-      "bytes": 86087,
-      "referenced_by": [
-        "js:sass"
-      ]
-    },
-    {
       "path": "licenses/third_party/texts/vendored_socketio_4.8.1_LICENSE_73cb68c437d5.txt",
       "sha256": "73cb68c437d59e066f9386ef97be57298df4db119fdbd7d7150817c6dbd9f189",
       "bytes": 1116,
       "referenced_by": [
-        "js:socket.io-client@4.8.1"
+        "js:socket.io-client"
       ]
     },
     {
@@ -1608,7 +1403,8 @@
       "sha256": "199071e94a4d6ba6f634acd6020842efc55161b9fb639a432c50da687781219d",
       "bytes": 1085,
       "referenced_by": [
-        "js:sortablejs@1.15.7"
+        "js:sortablejs@1.15.7",
+        "js:sortablejs"
       ]
     },
     {
@@ -1617,14 +1413,6 @@
       "bytes": 1071,
       "referenced_by": [
         "js:tailwindcss"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_threejs_r180_LICENSE_bfe119ea4fd4.txt",
-      "sha256": "bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601",
-      "bytes": 1081,
-      "referenced_by": [
-        "js:threejs@r180"
       ]
     },
     {
@@ -1649,14 +1437,6 @@
       "bytes": 1102,
       "referenced_by": [
         "js:unocss"
-      ]
-    },
-    {
-      "path": "licenses/third_party/texts/vendored_vue_3.5.22_LICENSE_49190d1f742d.txt",
-      "sha256": "49190d1f742dd61e47fe816df4963e5186a2a62100d9122f9883a60ea32973ac",
-      "bytes": 1112,
-      "referenced_by": [
-        "js:vue@3.5.22"
       ]
     },
     {
@@ -1729,6 +1509,222 @@
       "bytes": 4702,
       "referenced_by": [
         "gui_fonts_ofl"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/httpx2_licenses__LICENSE.md_7e7d6dbaf7fe.txt",
+      "sha256": "7e7d6dbaf7fe160d39fd6e84fd02c33cab96bcbea34d36998d545bceb4a19c30",
+      "bytes": 1589,
+      "referenced_by": [
+        "httpx2==2.18.1"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/httpcore2_licenses__LICENSE.md_c4df125c807b.txt",
+      "sha256": "c4df125c807b0613501e943a5c92496dd11d2c16604ce396097a8dde396304d9",
+      "bytes": 1599,
+      "referenced_by": [
+        "httpcore2==2.18.1"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/truststore_licenses__LICENSE_33be7b7e8fa4.txt",
+      "sha256": "33be7b7e8fa4fd19b1760e1a8ed8a668bdab852c91b692dd41424bcb725a9fca",
+      "bytes": 1086,
+      "referenced_by": [
+        "truststore==0.10.5"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_quasar_2.35.3_LICENSE_5eb081f51dbc.txt",
+      "sha256": "5eb081f51dbc5ac932691ad6be2a177cae80a8f5167ded6f55d683ba83914098",
+      "bytes": 1091,
+      "referenced_by": [
+        "js:quasar"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_vue_3.5.44_LICENSE_1bb85cc9b13b.txt",
+      "sha256": "1bb85cc9b13b81ef41c81c51866172fc345e0503c86726a6755b796590b70175",
+      "bytes": 1091,
+      "referenced_by": [
+        "js:vue"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_three_0.187.0_LICENSE_8b378ebe60e2.txt",
+      "sha256": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+      "bytes": 1081,
+      "referenced_by": [
+        "js:threejs"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_tweenjs_tween.js_25.0.0_LICENSE_c95fecd88f27.txt",
+      "sha256": "c95fecd88f2709bfc34e4d1f1ccc36d17048990e6ba26c283cfecdef0432936b",
+      "bytes": 1166,
+      "referenced_by": [
+        "js:threejs"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_cytoscape_LICENSE_eb319c6e6f23.txt",
+      "sha256": "eb319c6e6f233607f71e8e2f450391751883cfc0eeb3ca7ef574c13d1d9c2203",
+      "bytes": 1082,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-contour_LICENSE_12e8f2deb66d.txt",
+      "sha256": "12e8f2deb66dc94bcd002b4257c67f165a15585896a8b91fd817457cd3b28603",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-delaunay_LICENSE_f7e8b7069fb7.txt",
+      "sha256": "f7e8b7069fb78f477175e34302c56b62e73aa0b70a48b64510817d6390094414",
+      "bytes": 757,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-dsv_LICENSE_86dfa68e0bbd.txt",
+      "sha256": "86dfa68e0bbd9a3c151e4c97be48fe58bb56023eff2e796552668fd838a4b69a",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-ease_LICENSE_82f2a38e51f9.txt",
+      "sha256": "82f2a38e51f9013690c0cea086e901b33e51b5f0c3ba837941d7a58073c72917",
+      "bytes": 1504,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-fetch_LICENSE_055e5433e596.txt",
+      "sha256": "055e5433e596100f2f10cf4e591f3d480e2b00a44e0956f8aca974bc13cab244",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-geo_LICENSE_3ded44a2c793.txt",
+      "sha256": "3ded44a2c7935c8f5236f0543069406fdf7256b61b9eaeaddd007e80f19bc959",
+      "bytes": 1857,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_f5dff44740d5.txt",
+      "sha256": "f5dff44740d51a1849b4d16b657eccf60577fb5d28d8ee46d33dcc780a11f94a",
+      "bytes": 731,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_d3-scale-chromatic_LICENSE_667e7fd523c8.txt",
+      "sha256": "667e7fd523c85aefbe152167ae59d6cdc0f944720c11d1f17ecef8783d1dcb9b",
+      "bytes": 1423,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_dompurify_LICENSE-MPL_fab3dd6bdab2.txt",
+      "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+      "bytes": 16726,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_LICENSE_51f3674294d9.txt",
+      "sha256": "51f3674294d988d89dbebd31273baaeb3c697a15482d9699b14d1fded2e132a7",
+      "bytes": 1077,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_NOTICE_11ee5e3bce9b.txt",
+      "sha256": "11ee5e3bce9b0a4dde7f73811caf98978e710228d891c3111ad8ef8d7d2a916f",
+      "bytes": 1698,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_fastdom_README_License_section_df2ae14f12f3.txt",
+      "sha256": "df2ae14f12f31864acef768195afe4584b08a257f25925f49884619279f02f37",
+      "bytes": 1106,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_import-meta-resolve_license_8770a1a4b69e.txt",
+      "sha256": "8770a1a4b69ee722636643e81340ce4a8f0b8415b1c568487edc9062338bfcc7",
+      "bytes": 3493,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_mermaid_dep_strictdom_README_License_section_eec385fa29ca.txt",
+      "sha256": "eec385fa29ca410bf6bdbb5ddd5939af2067f474d3cd6d3fd46a4488656d8cbf",
+      "bytes": 1106,
+      "referenced_by": [
+        "js:mermaid"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-jinja_LICENSE_b4e0493aa234.txt",
+      "sha256": "b4e0493aa23478551cb0107827041574f9eb2eba010c72b28c158260e99e011b",
+      "bytes": 1113,
+      "referenced_by": [
+        "js:codemirror"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_echarts_6.1.0_NOTICE_d491d358344f.txt",
+      "sha256": "d491d358344f842685c1b1585970999db65fe30ecf7ef3867af8814f4016c016",
+      "bytes": 168,
+      "referenced_by": [
+        "js:echarts"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_ag-grid-community_36.2.0_LICENSE.txt_31636f0472dd.txt",
+      "sha256": "31636f0472dda16bba11a7b78204e1f677b77452092e185a65cddd45b6c9fb29",
+      "bytes": 1077,
+      "referenced_by": [
+        "js:ag-grid-community"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/vendored_uplot_1.6.32_LICENSE_8f989229699b.txt",
+      "sha256": "8f989229699b4fe2f1a0432d0e9edc338a8a911e250e2d1b01ecd770a5f5b1bd",
+      "bytes": 1078,
+      "referenced_by": [
+        "js:uplot"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt",
+      "sha256": "15a64e904089a83b4b71653efbf8fbc9a58f70d5425066988ea3525e7609e5d0",
+      "bytes": 26883,
+      "referenced_by": [
+        "nicegui-vendored-frontend-assets"
       ]
     }
   ],
@@ -2187,9 +2183,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:fastapi@0.136.1",
+      "component_id": "pypi:fastapi@0.168.1",
       "name": "fastapi",
-      "version": "0.136.1",
+      "version": "0.168.1",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -2293,9 +2289,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:httpcore@1.0.9",
-      "name": "httpcore",
-      "version": "1.0.9",
+      "component_id": "pypi:httpcore2@2.18.1",
+      "name": "httpcore2",
+      "version": "2.18.1",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -2306,10 +2302,10 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/httpcore_licenses__LICENSE_fdcb59154c74.txt"
+        "licenses/third_party/texts/httpcore2_licenses__LICENSE.md_c4df125c807b.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
@@ -2335,9 +2331,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:httpx@0.28.1",
-      "name": "httpx",
-      "version": "0.28.1",
+      "component_id": "pypi:httpx2@2.18.1",
+      "name": "httpx2",
+      "version": "2.18.1",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -2348,17 +2344,17 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_EXACT_ARTIFACT",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/httpx_licenses__LICENSE_4ec59d544f12.txt"
+        "licenses/third_party/texts/httpx2_licenses__LICENSE.md_7e7d6dbaf7fe.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:idna@3.15",
+      "component_id": "pypi:idna@3.22",
       "name": "idna",
-      "version": "3.15",
+      "version": "3.22",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -2609,6 +2605,30 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
+      "component_id": "pypi:meteorjson@3.13.0",
+      "name": "meteorjson",
+      "version": "3.13.0",
+      "type": "pypi_package",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "MPL-2.0 AND (Apache-2.0 OR MIT)",
+      "license_concluded": "MPL-2.0 AND (Apache-2.0 OR MIT)",
+      "source_obligation": "YES_MPL_2_0_SEC_3_2",
+      "evidence_status": "VERIFIED_EXACT_ARTIFACT",
+      "compliance_status": "REMEDIATION_REQUIRED",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/orjson_licenses__LICENSE-APACHE_a60eea817514.txt",
+        "licenses/third_party/texts/orjson_licenses__LICENSE-MIT_23f18e03dc49.txt",
+        "licenses/third_party/texts/orjson_licenses__LICENSE-MPL-2_66a3107d5ad6.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED",
+      "owner_resolution": "P1-D (hereda PR-LIC-02/PR-LIC-07 de orjson): MPL-2.0 §3.2 source availability satisfied by companion hash-verified compliance-sources.zip (signed with Cosign) published alongside each release binary."
+    },
+    {
       "component_id": "pypi:more-itertools@11.0.1",
       "name": "more-itertools",
       "version": "11.0.1",
@@ -2673,9 +2693,9 @@
       "owner_resolution": "PR-LIC-02/PR-LIC-06/PR-LIC-07: LGPL-2.1 §6/§3 satisfied by GPL-3.0 combined binary distribution with complete app source, hash-verified LGPL sdists, REBUILD_WITH_MODIFIED_LGPL.md, and recombinar_lgpl.py in companion compliance-sources.zip."
     },
     {
-      "component_id": "pypi:nicegui@3.12.0",
+      "component_id": "pypi:nicegui@4.2.0",
       "name": "nicegui",
-      "version": "3.12.0",
+      "version": "4.2.0",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -2875,30 +2895,6 @@
         "licenses/third_party/texts/opentelemetry-api_licenses__LICENSE_c71d239df917.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
-    },
-    {
-      "component_id": "pypi:orjson@3.11.9",
-      "name": "orjson",
-      "version": "3.11.9",
-      "type": "pypi_package",
-      "profiles": [
-        "base",
-        "native-parallax"
-      ],
-      "license_declared": "MPL-2.0 AND (Apache-2.0 OR MIT)",
-      "license_concluded": "MPL-2.0 AND (Apache-2.0 OR MIT)",
-      "source_obligation": "YES_MPL_2_0_SEC_3_2",
-      "evidence_status": "VERIFIED_EXACT_ARTIFACT",
-      "compliance_status": "REMEDIATION_REQUIRED",
-      "remediation_phase": "PR-LIC-02",
-      "unresolved_questions": "",
-      "license_documents": [
-        "licenses/third_party/texts/orjson_licenses__LICENSE-APACHE_a60eea817514.txt",
-        "licenses/third_party/texts/orjson_licenses__LICENSE-MIT_23f18e03dc49.txt",
-        "licenses/third_party/texts/orjson_licenses__LICENSE-MPL-2_66a3107d5ad6.txt"
-      ],
-      "document_coverage": "FULL_TEXT_VERIFIED",
-      "owner_resolution": "PR-LIC-02/PR-LIC-07: MPL-2.0 §3.2 source availability satisfied by companion hash-verified compliance-sources.zip (signed with Cosign) published alongside each release binary."
     },
     {
       "component_id": "pypi:pefile@2024.8.26",
@@ -3370,9 +3366,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:starlette@1.3.1",
+      "component_id": "pypi:starlette@1.10.0",
       "name": "starlette",
-      "version": "1.3.1",
+      "version": "1.10.0",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -3450,6 +3446,27 @@
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/tomli-w_LICENSE_b80816b0d530.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED"
+    },
+    {
+      "component_id": "pypi:truststore@0.10.5",
+      "name": "truststore",
+      "version": "0.10.5",
+      "type": "pypi_package",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "MIT",
+      "license_concluded": "MIT",
+      "source_obligation": "NO",
+      "evidence_status": "VERIFIED_EXACT_ARTIFACT",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/truststore_licenses__LICENSE_33be7b7e8fa4.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
@@ -3836,7 +3853,7 @@
     {
       "component_id": "js:quasar",
       "name": "quasar",
-      "version": "2.18.5",
+      "version": "2.35.3",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3847,18 +3864,18 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/vendored_quasar_2.18.5_LICENSE_830424149e83.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/vendored_quasar_2.35.3_LICENSE_5eb081f51dbc.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:vue",
       "name": "vue",
-      "version": "3.5.22",
+      "version": "3.5.44",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3869,18 +3886,18 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/vendored_vue_3.5.22_LICENSE_49190d1f742d.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/vendored_vue_3.5.44_LICENSE_1bb85cc9b13b.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:socket.io-client",
       "name": "socket.io-client",
-      "version": "4.8.1",
+      "version": "4.8.4",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3891,40 +3908,18 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/vendored_socketio_4.8.1_LICENSE_73cb68c437d5.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
-      ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
-    },
-    {
-      "component_id": "js:immutable",
-      "name": "immutable",
-      "version": "5.1.5",
-      "type": "vendored_frontend_asset",
-      "profiles": [
-        "base",
-        "native-parallax"
-      ],
-      "license_declared": "MIT",
-      "license_concluded": "MIT",
-      "source_obligation": "NO",
-      "evidence_status": "VERIFIED_EXACT_ARTIFACT",
-      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
-      "unresolved_questions": "",
-      "license_documents": [
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
-        "licenses/third_party/texts/vendored_immutable_LICENSE_7909331e4685.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:dompurify",
       "name": "dompurify",
-      "version": "3.4.0",
+      "version": "3.5.1",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3935,10 +3930,10 @@
       "source_obligation": "NONE",
       "evidence_status": "SUPPORTED_BY_METADATA",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
-      "unresolved_questions": "Owner elected Apache-2.0 from dual license (Apache-2.0 OR MPL-2.0) in PR-LIC-05; full Apache-2.0 text bundled.",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "Owner elected Apache-2.0 from dual license (Apache-2.0 OR MPL-2.0) in PR-LIC-05; election carried to dompurify@3.5.1 in P1-D; full Apache-2.0 text bundled.",
       "license_documents": [
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt",
         "licenses/third_party/texts/Apache-2.0_cb5e8e7e5f4a.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
@@ -3962,14 +3957,14 @@
       "license_documents": [
         "licenses/third_party/texts/vendored_leaflet_draw_1.0.4_LICENSE_320f2c68ac27.txt",
         "licenses/third_party/texts/vendored_leaflet_1.9.4_LICENSE_bbc959aaef74.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:threejs",
-      "name": "three.js",
-      "version": "r180",
+      "name": "three.js + @tweenjs/tween.js",
+      "version": "r187 (three 0.187.0) / tween.js 25.0.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -3980,11 +3975,12 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-01-IMPL",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/vendored_threejs_r180_LICENSE_bfe119ea4fd4.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/vendored_three_0.187.0_LICENSE_8b378ebe60e2.txt",
+        "licenses/third_party/texts/vendored_tweenjs_tween.js_25.0.0_LICENSE_c95fecd88f27.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
@@ -4006,14 +4002,14 @@
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/vendored_sortablejs_1.15.7_LICENSE_199071e94a4d.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:xterm",
       "name": "xterm.js + addons",
-      "version": "5.5.0 / addon-fit 0.10.0 / addon-web-links 0.11.0",
+      "version": "6.0.0 / addon-fit 0.11.0 / addon-web-links 0.12.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4024,20 +4020,20 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/vendored_xterm_5.5.0_LICENSE_b569f629d00f.txt",
         "licenses/third_party/texts/vendored_xterm_addon_fit_0.10.0_LICENSE_e256f01188af.txt",
         "licenses/third_party/texts/vendored_xterm_addon_web_links_0.11.0_LICENSE_689ceb10716b.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:tailwindcss",
       "name": "tailwindcss",
-      "version": "4.1.13",
+      "version": "4.3.4",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4048,40 +4044,18 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/vendored_tailwindcss_browser_4.1.13_LICENSE_60e0b68c0f35.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
-      ],
-      "document_coverage": "FULL_TEXT_VERIFIED"
-    },
-    {
-      "component_id": "js:sass",
-      "name": "sass (dart-sass)",
-      "version": "1.94.0",
-      "type": "vendored_frontend_asset",
-      "profiles": [
-        "base",
-        "native-parallax"
-      ],
-      "license_declared": "MIT",
-      "license_concluded": "MIT AND BSD-3-Clause AND Apache-2.0",
-      "source_obligation": "NO",
-      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
-      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
-      "unresolved_questions": "",
-      "license_documents": [
-        "licenses/third_party/texts/vendored_sass_1.94.0_LICENSE_a6f293f5cb73.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:unocss",
       "name": "unocss",
-      "version": "66.6.0",
+      "version": "66.12.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4090,20 +4064,20 @@
       "license_declared": "MIT",
       "license_concluded": "MIT",
       "source_obligation": "NO",
-      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "evidence_status": "SUPPORTED_BY_METADATA",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
-      "unresolved_questions": "",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "Static files nicegui/static/unocss/{core,preset-mini,preset-wind3,preset-wind4}.global.js are byte-identical to @unocss/runtime@66.12.0 (plus a trailing newline). The 66.12.0 npm tarballs no longer ship a LICENSE file; package.json declares MIT and README states \"MIT License (c) 2021-PRESENT Anthony Fu\". The verbatim MIT LICENSE audited from the 66.6.0 tarballs (same upstream monorepo, same holder) is retained.",
       "license_documents": [
         "licenses/third_party/texts/vendored_unocss_66.6.0_LICENSE_b702fad0bff2.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:mermaid",
       "name": "mermaid",
-      "version": "11.15.0",
+      "version": "11.17.2",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4114,9 +4088,10 @@
       "source_obligation": "NONE",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02B",
-      "unresolved_questions": "All 83 runtime dependencies of mermaid@11.15.0 (excl. @types/*) have verbatim LICENSE texts bundled (58 deduplicated files; 0 NOTICE files). Owner elected Apache-2.0 for bundled dompurify@3.4.0 (B-LIC02-03 resolved in PR-LIC-05).",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "All 80 runtime packages of nicegui 4.2.0 elements/mermaid/package-lock.json (excl. @types/*) verified from npm tarballs with SRI sha512 (54 deduplicated files). fastdom@1.0.12 and strictdom@1.0.1 ship no LICENSE file: the verbatim MIT text from the \"## License\" section of their tarball README.md is bundled. Owner elected Apache-2.0 for bundled dompurify@3.5.1 (PR-LIC-05 election carried in P1-D).",
       "license_documents": [
+        "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_antfu_install-pkg_LICENSE_67cd5e903c1f.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_braintree_sanitize-url_LICENSE_0984740e0c3d.txt",
         "licenses/third_party/texts/googleapis-common-protos_licenses__LICENSE_cfc7749b96f6.txt",
@@ -4124,58 +4099,53 @@
         "licenses/third_party/texts/vendored_mermaid_dep_iconify_utils_LICENSE_a86793ac0231.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_mermaid-js_parser_LICENSE_d374061c40bf.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_upsetjs_venn.js_LICENSE_6a3508febf2c.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_acorn_LICENSE_76a876cf886f.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_commander_LICENSE_04512a63dce4.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_confbox_LICENSE_2b2bbe424458.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_cose-base_LICENSE_5fb3cf4a14c3.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_cytoscape_LICENSE_e4b62495baca.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_cytoscape_LICENSE_eb319c6e6f23.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_cytoscape-cose-bilkent_LICENSE_440fc58a56a1.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_cytoscape-fcose_LICENSE_2837634f4039.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3_LICENSE_3e6849627f74.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-array_LICENSE_0747bebeb06b.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-axis_LICENSE_e008c5e25a6b.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-color_LICENSE_faa682e3e430.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-contour_LICENSE_e51cba0e4fa1.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-delaunay_LICENSE_582c3022bd01.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-dsv_LICENSE_7842a8201262.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-ease_LICENSE_b989d9085148.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-fetch_LICENSE_ffdc17dc9040.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_d3-format_LICENSE_2a6d2d5f32ba.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-geo_LICENSE_3e3edc1224ee.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-array_LICENSE_0747bebeb06b.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-contour_LICENSE_12e8f2deb66d.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-delaunay_LICENSE_f7e8b7069fb7.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-dsv_LICENSE_86dfa68e0bbd.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-ease_LICENSE_82f2a38e51f9.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-fetch_LICENSE_055e5433e596.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-geo_LICENSE_3ded44a2c793.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_f5dff44740d5.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_b8265327ab67.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-path_LICENSE_a09b0d6d76e7.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_d3-sankey_LICENSE_2bf785e778d6.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_d3-scale-chromatic_LICENSE_0986d9394490.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_d3-scale-chromatic_LICENSE_667e7fd523c8.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_d3-shape_LICENSE_7eea8533ea92.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_dagre-d3-es_LICENSE_d01eb84ccce4.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_dayjs_LICENSE_5faab7526d05.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_delaunator_LICENSE_0b348fff5638.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_dompurify_LICENSE_1b02e03c3fb4.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_LICENSE_ed68888a2a28.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_dompurify_LICENSE-MPL_fab3dd6bdab2.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_LICENSE_51f3674294d9.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_es-toolkit_NOTICE_11ee5e3bce9b.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_fastdom_README_License_section_df2ae14f12f3.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_hachure-fill_LICENSE_5e807b516a9b.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_iconv-lite_LICENSE_ac779f7314c7.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_import-meta-resolve_license_8770a1a4b69e.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_internmap_LICENSE_9ea8903938da.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_katex_LICENSE_766ccc1f306c.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_khroma_LICENSE_66b333b0f667.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_layout-base_LICENSE_eabb762d8a95.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_lodash-es_LICENSE_f71e8ed126b4.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_marked_LICENSE_8e3a3f82f59a.txt",
-        "licenses/third_party/texts/vendored_mermaid_11.15.0_LICENSE_ec9fb67dcb25.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_mlly_LICENSE_46231df5a773.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_package-manager-detector_LICENSE_05c365176db3.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_path-data-parser_LICENSE_e9754a00aebd.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_pathe_LICENSE_52e925768511.txt",
-        "licenses/third_party/texts/vendored_mermaid_dep_pkg-types_LICENSE_cb00dc7c3580.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_points-on-path_LICENSE_b6fc1f7f1d96.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_robust-predicates_LICENSE_88d9b4eb6057.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_roughjs_LICENSE_dca9a3922726.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_rw_LICENSE_e273680c43c2.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_safer-buffer_LICENSE_4bc935e71be1.txt",
+        "licenses/third_party/texts/vendored_mermaid_dep_strictdom_README_License_section_eec385fa29ca.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_stylis_LICENSE_88c579c6ee44.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_tinyexec_LICENSE_f95f668fe640.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_ts-dedent_LICENSE_eff13095d9d7.txt",
         "licenses/third_party/texts/vendored_mermaid_dep_uuid_LICENSE_beaa6b04fb82.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
@@ -4193,30 +4163,31 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02B",
-      "unresolved_questions": "",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "All 92 runtime packages of elements/codemirror/package-lock.json verified from npm tarballs with SRI sha512. The 37 @uiw/* 4.25.12 tarballs ship no LICENSE file (README: \"Licensed under the MIT License\"); the verbatim root LICENSE of uiwjs/react-codemirror (audited at tag v4.25.2, \"Copyright (c) 2021 uiw\") is retained.",
       "license_documents": [
-        "licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt",
         "licenses/third_party/texts/vendored_codemirror_6.0.2_LICENSE_05c6130cda97.txt",
         "licenses/third_party/texts/vendored_babel_runtime_7.28.4_LICENSE_117da2af0d4c.txt",
-        "licenses/third_party/texts/vendored_codemirror_dep_crelt_LICENSE_23852ebf6aef.txt",
-        "licenses/third_party/texts/vendored_codemirror_dep_lezer_cpp_LICENSE_54bd812a6d33.txt",
-        "licenses/third_party/texts/vendored_codemirror_dep_lezer_common_LICENSE_568902fb66ea.txt",
-        "licenses/third_party/texts/vendored_codemirror_dep_lezer_json_LICENSE_7e744ae18ef8.txt",
-        "licenses/third_party/texts/vendored_codemirror_dep_w3c-keyname_LICENSE_869c30f368eb.txt",
         "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-go_LICENSE_8ac9cfc9c82c.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-jinja_LICENSE_b4e0493aa234.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-liquid_LICENSE_eef03b313cff.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_common_LICENSE_568902fb66ea.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_cpp_LICENSE_54bd812a6d33.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_lezer_json_LICENSE_7e744ae18ef8.txt",
         "licenses/third_party/texts/vendored_codemirror_dep_lezer_yaml_LICENSE_8cb910abd2a5.txt",
         "licenses/third_party/texts/vendored_codemirror_dep_marijn_find-cluster-break_LICENSE_9360b00fdd09.txt",
+        "licenses/third_party/texts/vendored_uiw_react_codemirror_4.25.2_LICENSE_fd1f049b3bb5.txt",
+        "licenses/third_party/texts/vendored_codemirror_dep_crelt_LICENSE_23852ebf6aef.txt",
         "licenses/third_party/texts/vendored_codemirror_dep_style-mod_LICENSE_cb4474e26547.txt",
-        "licenses/third_party/texts/vendored_codemirror_dep_codemirror_lang-liquid_LICENSE_eef03b313cff.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/vendored_codemirror_dep_w3c-keyname_LICENSE_869c30f368eb.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:echarts",
       "name": "apache-echarts + echarts-gl",
-      "version": "echarts 6.0.0 / echarts-gl 2.0.9",
+      "version": "echarts 6.1.0 / echarts-gl 2.1.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4227,24 +4198,24 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
-      "unresolved_questions": "",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "echarts-gl@2.1.0 package.json declares MIT but its verbatim LICENSE is BSD-3-Clause (Copyright (c) 2017, Baidu Inc.); the LICENSE text is retained as concluded.",
       "license_documents": [
         "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_634293835b43.txt",
-        "licenses/third_party/texts/vendored_echarts_6.0.0_NOTICE_dc0d9176413c.txt",
+        "licenses/third_party/texts/vendored_echarts_6.1.0_NOTICE_d491d358344f.txt",
         "licenses/third_party/texts/vendored_echarts_6.0.0_LICENSE_d3_e1211892da0b.txt",
-        "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
-        "licenses/third_party/texts/vendored_zrender_6.0.0_LICENSE_a681e9d183c7.txt",
         "licenses/third_party/texts/vendored_claygl_1.3.0_LICENSE_c8fa058cba98.txt",
+        "licenses/third_party/texts/vendored_echarts_gl_2.0.9_LICENSE_55ea01207028.txt",
         "licenses/third_party/texts/vendored_tslib_2.3.0_LICENSE_0e8d2550baea.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/vendored_zrender_6.0.0_LICENSE_a681e9d183c7.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
       "component_id": "js:plotly",
       "name": "plotly.js",
-      "version": "3.1.1",
+      "version": "4.2.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4256,7 +4227,7 @@
       "evidence_status": "PARTIAL_PRIMARY_SOURCE",
       "compliance_status": "NOT_REDISTRIBUTED_IN_EXECUTABLES",
       "remediation_phase": "PR-LIC-04-PKG02C",
-      "unresolved_questions": "Excluded from SkyClawApp.exe in both base and native-parallax profiles via sky_claw.spec (nicegui.elements.plotly module and nicegui/elements/plotly/ resources removed; 0 consumers in sky_claw/). Historical texts preserved strictly for pre-PKG-02C artifacts, where @plotly/mapbox-gl@1.13.4/mapbox-gl@1.13.3 (BSD-3-Clause AND MIT), maplibre-gl@4.7.1 (BSD-3-Clause) and 5 banner packages (ieee754, safe-buffer, object-assign, polybooljs, @plotly/d3) are bundled verbatim while buffer/pad-left/repeat-string/native-promise-only and 33 non-dev lock packages (incl. @mapbox/jsonlint-lines-primitives@2.0.2 and xtend@2.2.0 with license=None) remain pending exclusively for historical artifacts.",
+      "unresolved_questions": "P1-D: nicegui 4.2.0 bundles plotly.js@4.2.0, still excluded from SkyClawApp.exe in base and native-parallax via sky_claw.spec; not re-audited because it is not redistributed. Excluded from SkyClawApp.exe in both base and native-parallax profiles via sky_claw.spec (nicegui.elements.plotly module and nicegui/elements/plotly/ resources removed; 0 consumers in sky_claw/). Historical texts preserved strictly for pre-PKG-02C artifacts, where @plotly/mapbox-gl@1.13.4/mapbox-gl@1.13.3 (BSD-3-Clause AND MIT), maplibre-gl@4.7.1 (BSD-3-Clause) and 5 banner packages (ieee754, safe-buffer, object-assign, polybooljs, @plotly/d3) are bundled verbatim while buffer/pad-left/repeat-string/native-promise-only and 33 non-dev lock packages (incl. @mapbox/jsonlint-lines-primitives@2.0.2 and xtend@2.2.0 with license=None) remain pending exclusively for historical artifacts.",
       "license_documents": [
         "licenses/third_party/texts/vendored_plotly_js_3.1.1_LICENSE_8c45d9eaf50c.txt",
         "licenses/third_party/texts/vendored_plotly_mapbox_gl_1.13.4_LICENSE_dcd8c5e27012.txt",
@@ -4266,7 +4237,7 @@
         "licenses/third_party/texts/vendored_plotly_dep_object-assign_LICENSE_6fb9754611c2.txt",
         "licenses/third_party/texts/vendored_plotly_dep_polybooljs_LICENSE_6a3969e97bc3.txt",
         "licenses/third_party/texts/vendored_plotly_dep_plotly_d3_LICENSE_e4796bd1fdc0.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "PENDING_DOCUMENTARY_EVIDENCE",
       "redistributed_in_executables": false,
@@ -4277,8 +4248,8 @@
     },
     {
       "component_id": "js:ag-grid-community",
-      "name": "ag-grid-community",
-      "version": "34.2.0",
+      "name": "ag-grid-community + ag-charts-types + ag-stack",
+      "version": "36.2.0",
       "type": "vendored_frontend_asset",
       "profiles": [
         "base",
@@ -4289,11 +4260,33 @@
       "source_obligation": "NO",
       "evidence_status": "VERIFIED_PRIMARY_SOURCE",
       "compliance_status": "REQUIRES_NOTICE_PACKAGING",
-      "remediation_phase": "PR-LIC-04-PKG02",
+      "remediation_phase": "P1-D",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/vendored_ag_grid_community_34.2.0_LICENSE_1cb5ddc0b89c.txt",
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt"
+        "licenses/third_party/texts/vendored_ag-grid-community_36.2.0_LICENSE.txt_31636f0472dd.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED"
+    },
+    {
+      "component_id": "js:uplot",
+      "name": "uplot",
+      "version": "1.6.32",
+      "type": "vendored_frontend_asset",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "MIT",
+      "license_concluded": "MIT",
+      "source_obligation": "NO",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "P1-D",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/vendored_uplot_1.6.32_LICENSE_8f989229699b.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
@@ -4314,7 +4307,7 @@
       "remediation_phase": "PR-LIC-01-IMPL",
       "unresolved_questions": "16 WOFF2 name tables declare Apache-2.0 (Google LLC / Roboto Project Authors); wheel omits Apache-2.0 text so full Apache-2.0 text is bundled here",
       "license_documents": [
-        "licenses/third_party/texts/nicegui_vendored_frontend_notices_432d0d58cee0.txt",
+        "licenses/third_party/texts/nicegui_vendored_frontend_notices_15a64e904089.txt",
         "licenses/third_party/texts/Apache-2.0_cb5e8e7e5f4a.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"

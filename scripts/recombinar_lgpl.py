@@ -106,8 +106,8 @@ COMPONENTES_COPYLEFT_BASE: dict[str, dict[str, Any]] = {
         "es_pure_python": False,
         "relink_requerido": False,
     },
-    "orjson": {
-        "version": "3.11.9",
+    "meteorjson": {
+        "version": "3.13.0",
         "grupo": "MPL-2.0",
         "licencia_concluida": "MPL-2.0 AND (Apache-2.0 OR MIT)",
         "es_pure_python": False,
