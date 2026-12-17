@@ -21,8 +21,9 @@ import ast
 import asyncio
 import inspect
 import json
+import logging
 import pathlib
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pydantic
 import pytest
@@ -42,8 +43,10 @@ from sky_claw.app.orchestrator.dyndolod_desatendido_hitl import (
 )
 from sky_claw.app.orchestrator.tool_strategies.generate_lods import _VALID_LOD_KEYS
 from sky_claw.app.security.hitl import CATEGORIA_DYNDOLOD_DESATENDIDO, Decision, HITLGuard
+from sky_claw.local.tools import dyndolod_guia as guia
 from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
 from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
+from sky_claw.local.tools.dyndolod_uia_contrato import modo_de_interaccion_desde
 from sky_claw.local.tools.dyndolod_uia_driver import (
     ResumenDeHerramienta,
     SolicitudAprobacionDesatendida,
@@ -109,6 +112,16 @@ async def _esperar(gestor: GestorDeTrabajosDeLods) -> None:
     await asyncio.wait_for(gestor.actual.tarea, timeout=5)
 
 
+def _registro_remoto_antes_de_la_tx(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    registros = [r for r in caplog.records if r.name == lod_tools.__name__ and r.levelno >= logging.WARNING]
+    assert len(registros) == 1, [r.getMessage() for r in registros]
+    (registro,) = registros
+    assert registro.levelno == logging.WARNING
+    assert getattr(registro, "pipeline_stage", None) == 9
+    assert "tx_id" in vars(registro) and registro.tx_id is None
+    return registro
+
+
 # =============================================================================
 # Gestor de trabajos
 # =============================================================================
@@ -146,7 +159,7 @@ async def test_el_trabajo_responde_enseguida_y_avisa_al_terminar():
     assert len(avisos.mensajes) == 1 and avisos.mensajes[0].startswith("✅")
 
 
-async def test_un_solo_trabajo_a_la_vez():
+async def test_un_solo_trabajo_a_la_vez(caplog):
     servicio = ServicioFalso(bloquear=True)
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio)
     primero = await gestor.iniciar(
@@ -160,6 +173,7 @@ async def test_un_solo_trabajo_a_la_vez():
     servicio.liberar()
     await _esperar(gestor)
     assert len(servicio.llamadas) == 1
+    assert segundo["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
 
 
 async def test_un_fallo_desatendido_llega_al_operador_con_su_codigo():
@@ -332,7 +346,7 @@ async def test_con_etapas_completas_no_se_pregunta_nada():
     assert len(servicio.llamadas) == 1
 
 
-async def test_sin_canal_para_preguntar_las_etapas_faltantes_cortan_antes_de_lanzar():
+async def test_sin_canal_para_preguntar_las_etapas_faltantes_cortan_antes_de_lanzar(caplog):
     servicio = ServicioFalso(faltantes=_FALTANTES)
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio)
     respuesta = await gestor.iniciar(
@@ -343,9 +357,10 @@ async def test_sin_canal_para_preguntar_las_etapas_faltantes_cortan_antes_de_lan
     assert "Synthesis" in respuesta["message"]
     assert gestor.actual is None
     assert servicio.llamadas == []
+    assert respuesta["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
 
 
-async def test_el_operador_aprueba_seguir_sin_etapas_previas():
+async def test_el_operador_aprueba_seguir_sin_etapas_previas(caplog):
     servicio = ServicioFalso(faltantes=_FALTANTES)
     aprobador = AprobadorDeEtapas(ResultadoConfirmacion.APROBADA, bloquear=True)
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
@@ -367,13 +382,14 @@ async def test_el_operador_aprueba_seguir_sin_etapas_previas():
     assert aprobador.pedidos == [_FALTANTES]
     assert len(servicio.llamadas) == 1
     assert gestor.actual.estado == "exitoso"
+    assert "SKIPPED_EXPLICIT:" in _registro_remoto_antes_de_la_tx(caplog).getMessage()
 
 
 @pytest.mark.parametrize(
     "decision",
     [ResultadoConfirmacion.DENEGADA, ResultadoConfirmacion.TIMEOUT, ResultadoConfirmacion.CANAL_NO_DISPONIBLE],
 )
-async def test_sin_aprobacion_del_operador_la_etapa_9_no_arranca(decision):
+async def test_sin_aprobacion_del_operador_la_etapa_9_no_arranca(decision, caplog):
     servicio = ServicioFalso(faltantes=_FALTANTES)
     avisos = Avisos()
     gestor = GestorDeTrabajosDeLods(
@@ -389,6 +405,97 @@ async def test_sin_aprobacion_del_operador_la_etapa_9_no_arranca(decision):
     assert "Synthesis" in avisos.mensajes[0]
     assert decision.value in gestor.actual.resultado["message"]
 
+    assert gestor.actual.resultado["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
+
+
+@pytest.mark.parametrize("motivo", ["corrida_del_servicio", "checklist"])
+async def test_el_corte_temprano_del_servicio_queda_registrado(motivo, caplog):
+    servicio = MagicMock(spec=DynDOLODPipelineService)
+    servicio.execute = AsyncMock()
+    servicio.rechazo_si_hay_corrida_en_curso.return_value = None
+    servicio.verificar_checklist = AsyncMock(return_value=None)
+    if motivo == "corrida_del_servicio":
+        servicio.rechazo_si_hay_corrida_en_curso.return_value = {
+            "success": False,
+            "message": "ya hay una corrida de etapa 9 desde la GUI",
+            "reason": guia.RAZON_ETAPA_EN_CURSO,
+        }
+    else:
+        bloqueante = guia.resultado(guia.IdPrecondicion.HERRAMIENTAS_FUERA_DEL_JUEGO, guia.Estado.FALLA)
+        servicio.verificar_checklist.return_value = guia.ChecklistDeEtapa9(resultados=(bloqueante,))
+    aprobador = AsyncMock(return_value=ResultadoConfirmacion.APROBADA)
+    gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
+
+    respuesta = await gestor.iniciar(
+        preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido"
+    )
+
+    assert respuesta["success"] is False
+    assert respuesta["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
+    assert gestor.actual is None
+    aprobador.assert_not_called()
+    servicio.verificar_etapas_previas.assert_not_called()
+    servicio.execute.assert_not_called()
+
+
+async def test_el_backend_no_listo_corta_sin_preguntar_y_deja_un_registro(monkeypatch, caplog):
+    servicio = ServicioFalso(faltantes=_FALTANTES)
+    monkeypatch.setattr(
+        servicio, "verificar_backend_listo", AsyncMock(return_value=PreflightDeBackend.bloqueado("bridge caído"))
+    )
+    aprobador = AsyncMock(return_value=ResultadoConfirmacion.APROBADA)
+    gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
+
+    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido")
+    await _esperar(gestor)
+
+    assert gestor.actual.estado == "fallido"
+    assert "bridge caído" in gestor.actual.resultado["message"]
+    assert gestor.actual.resultado["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
+    aprobador.assert_not_called()
+    assert servicio.llamadas == []
+
+
+async def test_el_error_del_aprobador_conserva_el_traceback_en_un_solo_registro(caplog):
+    servicio = ServicioFalso(faltantes=_FALTANTES)
+    error = OSError("el canal falló")
+    aprobador = AsyncMock(side_effect=error)
+    gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
+
+    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido")
+    await _esperar(gestor)
+
+    assert gestor.actual.estado == "fallido"
+    registro = _registro_remoto_antes_de_la_tx(caplog)
+    assert registro.exc_info is not None and registro.exc_info[1] is error
+    assert ResultadoConfirmacion.CANAL_NO_DISPONIBLE.value in gestor.actual.resultado["message"]
+    aprobador.assert_awaited_once_with(_FALTANTES)
+    assert servicio.llamadas == []
+
+
+@pytest.mark.parametrize("modo", [None, "unattended", "ASISTIDO", "", 1, True], ids=repr)
+async def test_modo_remoto_invalido_con_faltantes_se_rechaza_antes_de_admitir_el_trabajo(modo, caplog):
+    servicio = ServicioFalso(resultado={"success": False, "message": "modo rechazado"}, faltantes=_FALTANTES)
+    aprobador = AsyncMock(return_value=ResultadoConfirmacion.APROBADA)
+    gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
+
+    respuesta = await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode=modo)
+    if gestor.actual is not None:
+        await _esperar(gestor)
+
+    with pytest.raises(ValueError) as error:
+        modo_de_interaccion_desde(modo)
+    assert respuesta["success"] is False
+    assert respuesta["message"] == str(error.value)
+    assert gestor.actual is None
+    assert gestor.estado()["estado"] == "sin_trabajos"
+    assert servicio.verificaciones == 0
+    assert servicio.llamadas == []
+    aprobador.assert_not_called()
+    registro = _registro_remoto_antes_de_la_tx(caplog)
+    assert respuesta["message"] in registro.getMessage()
+    assert "SKIPPED_EXPLICIT" not in registro.getMessage()
+
 
 async def test_una_verificacion_que_lanza_es_una_etapa_faltante():
     servicio = ServicioFalso(verificacion_lanza=True)
@@ -401,17 +508,17 @@ async def test_una_verificacion_que_lanza_es_una_etapa_faltante():
     assert servicio.llamadas == []
 
 
-async def test_cerrar_durante_la_aprobacion_cancela_sin_lanzar():
+async def test_cerrar_durante_la_aprobacion_cancela_sin_lanzar(caplog):
     servicio = ServicioFalso(faltantes=_FALTANTES)
-    gestor = GestorDeTrabajosDeLods(
-        proveedor_de_servicio=lambda: servicio,
-        aprobar_sin_etapas_previas=AprobadorDeEtapas(ResultadoConfirmacion.APROBADA, bloquear=True),
-    )
+    aprobador = AprobadorDeEtapas(ResultadoConfirmacion.APROBADA, bloquear=True)
+    gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
     await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="desatendido")
     await asyncio.sleep(0)
     await gestor.cerrar()
+    assert aprobador.pedidos == [_FALTANTES]
     assert gestor.actual.estado == "cancelado"
     assert servicio.llamadas == []
+    assert not [r for r in caplog.records if r.name == lod_tools.__name__ and r.levelno >= logging.WARNING]
 
 
 async def test_dos_lanzamientos_concurrentes_no_pasan_los_dos_el_guard():
