@@ -845,8 +845,10 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   PRE-ACTIVACIÓN quedó tomada el 2026-12-14: cortar a ~30 s tras perder el bridge, sólo en BodySlide
   (fila «BodySlide — build headless con publicación al mod de salida»).
 - **BodySlide Activación, PR A (2026-12-16, cierre PARCIAL — cableado y versión atestiguada, dormido):**
-  [plan](design/specs/2026-12-16-bodyslide-activacion-plan.md). La producción usa el lanzador brokered
-  bajo MO2 (antes nadie resolvía el backend y la tool habría corrido fuera de la VFS), `quiet_verified`
+  [plan](design/specs/2026-12-16-bodyslide-activacion-plan.md). La producción queda cableada para resolver el
+  lanzador brokered bajo MO2, pero **inactivo**: con la barrera en `False` el resolver devuelve la guardia
+  `VfsRequiredBodySlideLanzador` y no se lanza nada (antes nadie resolvía el backend y la tool habría corrido
+  fuera de la VFS al levantar la barrera). `quiet_verified`
   sale del registro de binarios atestiguados (`bodyslide_binarios.py`, hoy solo BodySlide 6.2.0 por
   SHA-256) y el lanzador rechaza cualquier otro. La barrera sigue en `False`. Faltan el censo de
   procesos y el corte a ~30 s (PR B), la Activación (PR C), el rig y la firma del propietario.
