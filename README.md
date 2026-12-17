@@ -117,14 +117,12 @@ preguntar. Por Telegram, `/api/chat` o la CLI siguen preguntando aunque la PC te
 |---|---|
 | Usarlo | [`QUICKSTART.md`](QUICKSTART.md), [`docs/user/`](docs/user/) |
 | Entender la arquitectura | [`ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/architecture/`](docs/architecture/) |
-| Contribuir | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
-| Saber qué doc manda cuando dos se contradicen | [Fuentes de verdad](docs/documentation/source_of_truth.md) |
+| Contribuir (personas) | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| Trabajar en el repo con un agente de código | [`AGENTS.md`](AGENTS.md) (`CLAUDE.md` solo lo importa) |
 | Todo lo demás, por audiencia | [Portal de documentación](docs/README.md) |
 
-`AGENTS.md`, `CLAUDE.md` y `CLEAN_ROOM.md` son instrucciones para los agentes de
-código (Claude Code, Codex…) que trabajan en el repo. No hace falta leerlos para
-usar Sky-Claw. Sí explican por qué el repo tiene tantos tests que congelan
-invariantes.
+Para usar Sky-Claw no hace falta leer `AGENTS.md` ni `CLEAN_ROOM.md` (política del
+generador nativo de parallax).
 
 ---
 

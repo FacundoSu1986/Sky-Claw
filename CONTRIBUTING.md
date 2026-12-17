@@ -142,7 +142,7 @@ prohíbe — corregí la fuente, no agregues una tercera versión.
 3.  Pushea tu rama y abre un PR en GitHub.
 4.  El título del PR debe ser claro y conciso (ej. "feat: Añadir soporte para BodySlide Batch Build").
 5.  En la descripción del PR, vincula el issue o ticket correspondiente (ej. "Cierra #123").
-6.  **Tareas del Backlog:** Si tu PR cierra una tarea de `TECHNICAL_REVIEW_TASKS.md` (ej. T-XX), **debes** actualizar `docs/pending_ooda_status.md` en el mismo PR. El título declarando "cerrado" no es suficiente.
+6.  **Tareas del Backlog:** Si tu PR cierra una tarea de [`docs/TECHNICAL_REVIEW_TASKS.md`](docs/TECHNICAL_REVIEW_TASKS.md) (ej. T-XX), **debes** actualizar `docs/pending_ooda_status.md` en el mismo PR. El título declarando "cerrado" no es suficiente.
 7.  **Hermanos:** si tocás un camino mutante (GUI o agente LLM), leé ["La regla que más se viola"](AGENTS.md) en `AGENTS.md` antes de abrir el PR. Es la clase de defecto dominante del repo y el remedio es un test que enumere, no revisar callers a ojo.
 
 ### 5.3 Proceso de Revisión

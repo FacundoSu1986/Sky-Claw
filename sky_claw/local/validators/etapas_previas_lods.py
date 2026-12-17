@@ -578,10 +578,9 @@ def verificar_etapas_previas_de_lods(
     ``perfil/plugins.txt`` —un enlace en el perfil apunta a otro archivo—, la captura
     leería OTRO load order: no se captura y es la misma falla (6, 7 y 8 ``STALE``).
 
-    **Excepción conocida (D4):** con las dos raíces, :func:`stage_readiness.evaluar_etapa6`
-    hace su PROPIA lectura del perfil para el recibo de la etapa 6; no comparte la
-    captura de las etapas 7/8. Un cambio del perfil entre ambas lecturas no se detecta
-    acá (``stage_readiness.py`` queda fuera de alcance de P1-C).
+    La etapa 6 se evalúa con ESA MISMA captura (D4): :func:`stage_readiness.evaluar_etapa6`
+    la recibe por parámetro obligatorio y sólo relee el disco para comprobar que el perfil no
+    cambió desde la foto, así que 6, 7 y 8 se acreditan sobre el mismo load order.
 
     Cada faltante es un :class:`MotivoDeEtapaPrevia`; la evidencia se arma con
     :func:`evidencia_desde_motivos`, que deriva ``estados`` de los códigos.
@@ -715,6 +714,7 @@ def verificar_etapas_previas_de_lods(
             outputs_plugins=salidas_plugins,
             outputs_mods=OUTPUTS_MODS_POSTERIORES,
             almacen=almacen if almacen is not None else almacen_por_defecto(),
+            captura=captura,
         )
         if estado6 is not StageReadinessState.COMMITTED_FRESH or bashed_habilitado is False:
             # El estado lo dicta el verificador; si su veredicto no es bloqueante pero el
