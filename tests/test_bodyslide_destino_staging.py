@@ -406,7 +406,10 @@ def _pedido(rutas: dict[str, pathlib.Path], *, target: pathlib.Path, run_id: str
     )
 
 
-async def test_el_lanzador_brokered_manda_el_run_id_del_staging(tmp_path: pathlib.Path) -> None:
+async def test_el_lanzador_brokered_manda_el_run_id_del_staging(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sky_claw.local.mo2.brokered_bodyslide.es_hash_atestiguado", lambda _sha: True)
     rutas = _escenario(tmp_path)
     broker = _BrokerFalso()
     salida = salida_de_corrida(rutas["mods"], RUN_ID)

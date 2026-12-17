@@ -19,6 +19,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+#: Mod vacío que la sesión fuerza como overwrite al correr BodySlide (D3): contiene lo que escriba.
+MOD_SCRATCH_DE_BODYSLIDE = "Sky-Claw BodySlide Scratch"
+
 
 @dataclass(frozen=True, slots=True)
 class CableadoDeBodySlide:

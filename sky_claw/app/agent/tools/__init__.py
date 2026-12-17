@@ -14,6 +14,7 @@ TASK-011 Single Source of Truth:
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -26,7 +27,15 @@ from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
-from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
+from sky_claw.local.mo2.brokered_bodyslide import (
+    BODYSLIDE_BACKEND_BROKERED,
+    BrokeredBodySlideLanzador,
+    VfsRequiredBodySlideLanzador,
+    motivo_de_entorno_invalido,
+    resolve_bodyslide_lanzador,
+)
+from sky_claw.local.tools.bodyslide_binarios import es_binario_atestiguado
+from sky_claw.local.tools.bodyslide_cableado import MOD_SCRATCH_DE_BODYSLIDE, CableadoDeBodySlide
 from sky_claw.local.tools.bodyslide_presets import leer_ganadores, leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
@@ -161,6 +170,10 @@ class AsyncToolRegistry:
         # #454: "el perfil queda fijo durante la sesión"). El default sigue siendo
         # "Default" para los callers legacy y los fixtures.
         mo2_profile: str = "Default",
+        # BodySlide (Activación, PR A): el broker USVFS de la sesión. Sin él el runner de
+        # BodySlide recibe una guardia que falla cerrada; nunca lanza fuera de MO2.
+        vfs_broker: Any | None = None,
+        vfs_instance_id: str | None = None,
         # #661: gestor de trabajos de la etapa 9 (TexGen + DynDOLOD) en segundo
         # plano. Delega en el MISMO servicio que la GUI (publicado por el
         # bootloader); None = la etapa 9 no está disponible en esta sesión.
@@ -190,6 +203,8 @@ class AsyncToolRegistry:
         self._lod_jobs = lod_jobs
         self._admisiones_nativas = admisiones_nativas
         self._mo2 = mo2
+        self._vfs_broker = vfs_broker
+        self._vfs_instance_id = vfs_instance_id
         self._sync_engine = sync_engine
         self._xedit_runner = xedit_runner
         self._loot_service = loot_service
@@ -401,7 +416,39 @@ class AsyncToolRegistry:
         exe = self._validated_tool_exe(exe_str, "bodyslide")
         if exe is None:
             return None
-        return BodySlideRunner(BodySlideConfig(bodyslide_exe=exe, game_path=self._runner_game_path()))
+        game_path = self._runner_game_path()
+        return BodySlideRunner(
+            BodySlideConfig(
+                bodyslide_exe=exe,
+                game_path=game_path,
+                # D7: no se declara; sale del registro cerrado de binarios. Lee el exe: bloqueante.
+                quiet_verified=es_binario_atestiguado(exe),
+                lanzador=self._resolve_bodyslide_lanzador(game_path),
+            )
+        )
+
+    def _resolve_bodyslide_lanzador(self, game_path: pathlib.Path | None) -> Any:
+        """Lanzador productivo de BodySlide: bajo MO2 o guardia fail-closed, nunca standalone."""
+        mods_dir = getattr(self._mo2, "mods_dir", None)
+        lanzador = resolve_bodyslide_lanzador(
+            backend=BODYSLIDE_BACKEND_BROKERED,
+            broker=self._vfs_broker,
+            instance_id=self._vfs_instance_id,
+            profile=self._mo2_profile,
+            data_root=getattr(self._mo2, "data_root", None),
+            mods_dir=mods_dir,
+            install_root=getattr(self._mo2, "install_root", None),
+            virtual_data_dir=None if game_path is None else game_path / "Data",
+            overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE,
+        )
+        if isinstance(lanzador, BrokeredBodySlideLanzador) and game_path is not None:
+            # Misma comprobación que repite el lanzador al lanzar; acá solo adelanta el motivo al operador.
+            motivo = motivo_de_entorno_invalido(
+                mods_dir=mods_dir, overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE, virtual_data_dir=game_path / "Data"
+            )
+            if motivo is not None:
+                return VfsRequiredBodySlideLanzador(motivo)
+        return lanzador
 
     def _lector_de_presets_bodyslide(self) -> Callable[[], dict[str, str]] | None:
         """Lector de los presets que eligió el operador (BodySlide PR 4a, D-H/D-I).
@@ -447,7 +494,7 @@ class AsyncToolRegistry:
         ``save_bodyslide_preset``). Sin runner configurado responde ``not configured`` antes de preguntar.
         """
         cableado = self.bodyslide_cableado
-        runner = cableado.runner()
+        runner = await asyncio.to_thread(cableado.runner)
         if runner is not None:
             sin_construir = await respuesta_sin_construir_bodyslide(
                 runner,

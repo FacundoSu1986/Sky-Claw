@@ -98,6 +98,12 @@ class _BrokerQueDejaElLog:
         )
 
 
+@pytest.fixture(autouse=True)
+def _exe_de_prueba_atestiguado(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los exes de estos tests son sintéticos; el registro real se prueba en su propio archivo."""
+    monkeypatch.setattr("sky_claw.local.mo2.brokered_bodyslide.es_hash_atestiguado", lambda _sha: True)
+
+
 def _lanzador(
     rutas: dict[str, pathlib.Path], broker: Any, *, overwrite_mod: str | None = None
 ) -> BrokeredBodySlideLanzador:
