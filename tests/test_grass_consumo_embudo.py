@@ -722,6 +722,8 @@ def test_los_metodos_que_escriben_el_modlist_estan_congelados() -> None:
     escriben = {nombre for nombre, f in metodos.items() if nombre != _EMBUDO and _llama(f, _EMBUDO)}
     assert escriben == {
         "add_mod_to_modlist",
+        # PR-L: la activación de Grass Cache; la única que pasa un `PermisoDeActivacionGrass` al embudo.
+        "aplicar_transicion_grass",
         "preparar_modlist_brokered",
         "remove_mod_from_modlist",
         "toggle_mod_in_modlist",
@@ -778,7 +780,7 @@ def _ident(nodo: ast.Name | ast.Attribute) -> str:
 
 # Quién llama a los mutadores y quién nombra ``modlist.txt`` ya lo congela, por familias, el ancla
 # ``KNOWN_MODLIST_CENSUS`` de ``tests/test_mo2_modlist_priority.py`` (``grass_consumo`` figura ahí como
-# Family C). Todos esos llamadores cruzan este embudo porque los mutadores son métodos de
+# Family A desde PR-L). Todos esos llamadores cruzan este embudo porque los mutadores son métodos de
 # ``MO2Controller``; las tres anclas de arriba garantizan que no haya otra salida a disco.
 
 

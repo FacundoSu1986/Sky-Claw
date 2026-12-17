@@ -58,6 +58,7 @@ from sky_claw.local.tools.bodyslide_journal import (
 from sky_claw.local.tools.bodyslide_publicacion import recuperar_publicaciones
 from sky_claw.local.tools.dyndolod_runner import DynDOLODRunner
 from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination
+from sky_claw.local.tools.grass_activacion import recuperar_apartados_grass
 from sky_claw.local.tools.grass_publicacion import RECURSO as GRASS_CACHE_RECURSO
 from sky_claw.local.tools.grass_publicacion import recuperar_publicaciones_grass
 from sky_claw.local.tools.output_targets import (
@@ -788,6 +789,43 @@ async def reconcile_grass_publicaciones(
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
         omitido_por_lock=PRODUCTOR_GRASS_PUBLICACION in acc.omitidos,
+    )
+
+
+PRODUCTOR_GRASS_APARTADO: Final[str] = "grass-apartado"
+
+
+async def reconcile_grass_apartados(
+    *,
+    data_root: pathlib.Path,
+    maquina: str | None,
+    lock_manager: DistributedLockManager,
+) -> ResultadoDeConfigBodySlide:
+    """Recupera los apartados de ``overwrite/Grass`` que una activación dejó a medias (PR-L, D-L6).
+
+    Hermano de :func:`reconcile_grass_publicaciones`: mismo lock ``grass-cache`` (la activación lo toma
+    mientras aparta), mismo hilo retenido hasta terminal. Un apartado sin confirmar se RESTAURA; uno ya
+    confirmado (modlist verificado) se descarta. Call site productivo: el barrido de arranque de
+    ``app_context``, en su propio try best-effort, después de las publicaciones.
+    """
+    acc = _Acumulador()
+    informes: list[InformeDeRecuperacion] = []
+
+    async def _recuperar() -> None:
+        informes.extend(
+            await mutar_hasta_terminal(lambda: recuperar_apartados_grass(data_root=data_root, maquina=maquina))
+        )
+
+    await _bajo_el_lock_del_ritual(
+        nombre=PRODUCTOR_GRASS_APARTADO,
+        resource_id=GRASS_CACHE_RECURSO,
+        lock_manager=lock_manager,
+        acc=acc,
+        accion=_recuperar,
+    )
+    return ResultadoDeConfigBodySlide(
+        informes=tuple(informes),
+        omitido_por_lock=PRODUCTOR_GRASS_APARTADO in acc.omitidos,
     )
 
 

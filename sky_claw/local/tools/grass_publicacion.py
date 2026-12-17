@@ -25,11 +25,16 @@ journal probando dónde está.*
 - **Fuera del event loop (guardarraíl 2).** Inventario, SHA-256 y copia corren en hilos
   (``asyncio.to_thread`` / ``mutar_hasta_terminal``): el auto-renew de la lease no se frena.
 
-**Alcance (D-K4), declarado:** se publican sólo ``grass/**/*.cgid`` y ``skyclaw_grass_manifest.json``.
-No se escriben INIs (``GrassControl.ini``/``GrassCacheHelperNG.ini``) ni ``modlist.txt``, y
-``overwrite/Grass`` NO se aparta: activar el mod, escribir sus INIs y apartar el overwrite son de
-PR-L, que lo hace en una sola transición. Hasta entonces el mod publicado queda deshabilitado (MO2 lo
-agrega así a todos los perfiles) y P sigue leyendo la caché desde el overwrite.
+**Alcance (D-K4, ampliado por PR-L/D-L3):** se publican ``grass/**/*.cgid``, ``skyclaw_grass_manifest.json``
+y, SÓLO cuando los pasa la activación, los dos INIs de consumo (``GrassControl.ini``/``GrassCacheHelperNG.ini``)
+dentro del mod en ``SKSE/Plugins``, validados con el gate de sombra compartido. Este módulo nunca escribe
+``modlist.txt`` ni aparta ``overwrite/Grass``: eso es de ``grass_activacion``, que llama a
+:func:`_publicar_bajo_locks` con los locks ``grass-cache`` → ``load-order`` ya tomados (sin anidarlos).
+La entrada pública :func:`publicar_grass_cache` sigue publicando sin INIs y deja el mod deshabilitado.
+
+**Reserva de load-order (D-L5):** con el journal de publicación abierto, ``ROLLBACK_PENDIENTE`` y
+``LEASE_PERDIDA`` NO acreditan el cierre (:func:`cierre_acreditable`): la reserva durable queda retenida
+y el mensaje nombra el comando para liberarla después de resolver el journal.
 
 **Limitaciones declaradas (🟡):**
 
@@ -58,7 +63,7 @@ import re
 import secrets
 import stat
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -84,7 +89,12 @@ from sky_claw.local.tools.bodyslide_journal import (
     _reemplazar_atomico,
     _tipo_de_enlace,
 )
-from sky_claw.local.tools.grass_ini import GrassIniError, leer_grasscontrol_efectivo
+from sky_claw.local.tools.grass_ini import (
+    GrassIniError,
+    SombraEnOverwriteError,
+    leer_grasscontrol_efectivo,
+    verificar_sin_sombra_en_overwrite,
+)
 from sky_claw.local.tools.grass_manifiesto import (
     NOMBRE_MANIFIESTO_GRASS,
     ManifiestoGrass,
@@ -99,18 +109,24 @@ from sky_claw.local.tools.grass_manifiesto import (
 
 __all__ = [
     "AGENT_ID",
+    "DESENLACES_QUE_RETIENEN_LA_RESERVA",
+    "INIS_DEL_MOD",
     "MAX_PATH",
     "PROCESOS_QUE_BLOQUEAN",
     "RECURSO",
     "CertificadoGrass",
     "CertificadoGrassError",
+    "EstadoDelJournal",
     "EstadoPublicacionGrass",
+    "RechazoDePublicacionError",
     "almacen_de_grass",
     "capturar_manifiesto",
+    "cierre_acreditable",
     "escribir_certificado",
     "hash_de_perfil",
     "journals_de_grass",
     "leer_certificado",
+    "leer_manifiesto_del_mod",
     "listar_procesos",
     "nombre_del_mod",
     "perfil_de_publicacion",
@@ -159,6 +175,10 @@ _MAX_BYTES_DEL_CERTIFICADO: Final[int] = 64 * 1024 * 1024
 _O_BINARY: Final[int] = getattr(os, "O_BINARY", 0)
 _O_NOFOLLOW: Final[int] = getattr(os, "O_NOFOLLOW", 0)
 _BLOQUE: Final[int] = 1024 * 1024
+#: PR-L (D-L3): los INIs de consumo viajan DENTRO del mod de caché, en ``SKSE/Plugins``. Vocabulario cerrado.
+_PLUGINS_DEL_MOD: Final[tuple[str, str]] = ("SKSE", "Plugins")
+INIS_DEL_MOD: Final[frozenset[str]] = frozenset({"GrassControl.ini", "GrassCacheHelperNG.ini"})
+_MAX_BYTES_DE_INI: Final[int] = 1024 * 1024
 
 
 class EstadoPublicacionGrass(enum.StrEnum):
@@ -173,6 +193,8 @@ class EstadoPublicacionGrass(enum.StrEnum):
     LEASE_PERDIDA = "HOLD_LEASE_LOST"
     REVERTIDA = "PUBLISH_ROLLED_BACK"
     ROLLBACK_PENDIENTE = "PUBLISH_ROLLBACK_PENDING"
+    #: PR-L (D-L3): un INI de consumo distinto en ``overwrite/SKSE/Plugins`` taparía al mod. No se aparta solo.
+    INI_SOMBREADO = "INI_SHADOWED"
 
 
 _E = EstadoPublicacionGrass
@@ -182,7 +204,37 @@ class CertificadoGrassError(Exception):
     """El certificado de publicación no se pudo capturar, escribir o leer: se falla cerrado."""
 
 
-class _RechazoError(Exception):
+#: Desenlaces que, con el journal todavía en disco, NO acreditan el cierre de ``load-order`` (PR-L, D-L5
+#: opción c). Igual que tras una caída del proceso, la reserva durable queda para la recuperación supervisada.
+DESENLACES_QUE_RETIENEN_LA_RESERVA: Final[frozenset[str]] = frozenset(
+    {EstadoPublicacionGrass.ROLLBACK_PENDIENTE.value, EstadoPublicacionGrass.LEASE_PERDIDA.value}
+)
+
+
+#: Comando exacto de recuperación supervisada de la reserva (``sky_claw/__main__.py``).
+COMANDO_LIBERAR_RESERVA: Final[str] = "--mode load-order-cutover --cutover-action reservation-release"
+MENSAJE_RESERVA_RETENIDA: Final[str] = (
+    "La reserva de load-order queda retenida hasta resolver el journal: consultá el token con "
+    "'--mode load-order-cutover --cutover-action reservation-status' y liberala con "
+    f"'{COMANDO_LIBERAR_RESERVA}'."
+)
+
+
+@dataclass
+class EstadoDelJournal:
+    """Si el journal de la publicación quedó en disco. Lo actualiza ``_instalar`` al abrirlo y al cerrarlo."""
+
+    abierto: bool = False
+
+
+def cierre_acreditable(resultado: dict[str, Any] | None, journal: EstadoDelJournal) -> bool:
+    """``False`` si el desenlace retiene la reserva: el journal sigue abierto y la publicación no se confirmó."""
+    if resultado is None:
+        return False
+    return not (journal.abierto and resultado.get("estado") in DESENLACES_QUE_RETIENEN_LA_RESERVA)
+
+
+class RechazoDePublicacionError(Exception):
     """Una precondición no se cumple: no se mutó nada."""
 
     def __init__(self, estado: EstadoPublicacionGrass, mensaje: str) -> None:
@@ -505,11 +557,11 @@ def _exigir_procesos_cerrados(process_lister: Callable[[], Iterable[str]]) -> No
     try:
         activos = sorted({n for n in process_lister() if isinstance(n, str) and n.lower() in PROCESOS_QUE_BLOQUEAN})
     except Exception as exc:  # noqa: BLE001 — fail-closed ante cualquier fallo del observador
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.PROCESOS_ABIERTOS, f"No se pudo verificar que MO2 y el juego estén cerrados: {exc}"
         ) from exc
     if activos:
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.PROCESOS_ABIERTOS,
             f"Cerrá {', '.join(activos)} antes de publicar el caché de pasto: MO2 abierto pisa los mods nuevos.",
         )
@@ -526,16 +578,18 @@ def _mapa_de_cgid(raiz: pathlib.Path) -> dict[str, str]:
     mapa: dict[str, str] = {}
 
     def _recorrer(actual: pathlib.Path, prefijo: str) -> None:
-        for entrada in os.scandir(actual):
-            relativa = f"{prefijo}{entrada.name}"
-            ruta = pathlib.Path(entrada.path)
-            if link_kind_or_raise(ruta) is not None:
-                raise OSError(f"'{ruta}' es un enlace")
-            modo = os.lstat(ruta).st_mode
-            if stat.S_ISDIR(modo):
-                _recorrer(ruta, f"{relativa}/")
-            elif stat.S_ISREG(modo) and entrada.name.lower().endswith(_SUFIJO_CGID):
-                mapa[relativa.lower()] = relativa
+        # ``with``: un enlace aborta el recorrido y el iterador no puede quedar abierto (en Windows retiene la carpeta).
+        with os.scandir(actual) as entradas:
+            for entrada in entradas:
+                relativa = f"{prefijo}{entrada.name}"
+                ruta = pathlib.Path(entrada.path)
+                if link_kind_or_raise(ruta) is not None:
+                    raise OSError(f"'{ruta}' es un enlace")
+                modo = os.lstat(ruta).st_mode
+                if stat.S_ISDIR(modo):
+                    _recorrer(ruta, f"{relativa}/")
+                elif stat.S_ISREG(modo) and entrada.name.lower().endswith(_SUFIJO_CGID):
+                    mapa[relativa.lower()] = relativa
 
     _recorrer(raiz, "")
     return mapa
@@ -544,13 +598,13 @@ def _mapa_de_cgid(raiz: pathlib.Path) -> dict[str, str]:
 def _copiar_artefacto(origen: pathlib.Path, destino: pathlib.Path, *, sha256: str, tamano: int) -> None:
     """Copia ``origen`` a ``destino`` (nuevo) calculando el SHA-256 de lo que se COPIA: tiene que coincidir."""
     if link_kind_or_raise(origen) is not None:
-        raise _RechazoError(_E.CACHE_NO_COINCIDE, f"'{origen}' es un enlace")
+        raise RechazoDePublicacionError(_E.CACHE_NO_COINCIDE, f"'{origen}' es un enlace")
     digest = hashlib.sha256()
     copiados = 0
     entrada = os.open(origen, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW)
     try:
         if not stat.S_ISREG(os.fstat(entrada).st_mode):
-            raise _RechazoError(_E.CACHE_NO_COINCIDE, f"'{origen}' no es un archivo regular")
+            raise RechazoDePublicacionError(_E.CACHE_NO_COINCIDE, f"'{origen}' no es un archivo regular")
         salida = os.open(destino, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _O_BINARY, 0o644)
         try:
             while bloque := os.read(entrada, _BLOQUE):
@@ -565,7 +619,7 @@ def _copiar_artefacto(origen: pathlib.Path, destino: pathlib.Path, *, sha256: st
     finally:
         os.close(entrada)
     if digest.hexdigest() != sha256 or copiados != tamano:
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.CACHE_NO_COINCIDE,
             f"'{origen.name}' cambió después de verificarlo: la copia no coincide con el certificado",
         )
@@ -580,13 +634,16 @@ def _armar_staging(
     reales: dict[str, str],
     manifiesto: ManifiestoGrass,
     endurecer: Callable[[pathlib.Path], None],
+    inis: Mapping[str, bytes] | None = None,
+    data_root: pathlib.Path | None = None,
 ) -> pathlib.Path:
-    """Arma ``.skyclaw/grass/staging/<run_id>/<mod>`` con la copia verificada y el manifiesto."""
+    """Arma ``.skyclaw/grass/staging/<run_id>/<mod>`` con la copia verificada, el manifiesto y, si se pasan,
+    los INIs de consumo (PR-L, D-L3) bajo ``SKSE/Plugins``, validados con el gate de sombra compartido."""
     staging = _asegurar_raiz(mods_dir, "staging", endurecer=endurecer)
     corrida = staging / run_id
     corrida.mkdir()  # nueva por corrida: si existe, otra corrida la está usando
     if os.lstat(corrida).st_dev != os.lstat(mods_dir).st_dev:
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.PRECONDICION_FALLIDA, "el staging quedaría en otro volumen que mods/: el rename no sería atómico"
         )
     mod_dir = corrida / mod
@@ -600,20 +657,67 @@ def _armar_staging(
             overwrite_grass_dir.joinpath(*real.split("/")), destino, sha256=artefacto.sha256, tamano=artefacto.bytes
         )
     _escribir_y_sincronizar(mod_dir / NOMBRE_MANIFIESTO_GRASS, serializar_manifiesto_grass(manifiesto).encode("utf-8"))
-    _verificar_contenido_del_mod(mod_dir, manifiesto)
+    if inis:
+        if data_root is None:
+            raise ValueError("los INIs del mod exigen data_root para el gate de sombra")
+        rels = tuple(_rel_del_ini(n) for n in sorted(inis))  # sólo los dos INIs de consumo, antes de escribir
+        plugins = mod_dir.joinpath(*_PLUGINS_DEL_MOD)
+        plugins.mkdir(parents=True)
+        for nombre, datos in sorted(inis.items()):
+            _escribir_y_sincronizar(plugins / nombre, datos)
+        # Gate compartido (I-3): ``overwrite`` ausente o byte-idéntico, nunca una versión distinta que tape al mod.
+        verificar_sin_sombra_en_overwrite(data_root, mod_dir, rels)
+    _verificar_contenido_del_mod(mod_dir, manifiesto, inis)
     return mod_dir
 
 
-def _verificar_mod_publicado(mod_dir: pathlib.Path, manifiesto: ManifiestoGrass) -> None:
+def _rel_del_ini(nombre: str) -> pathlib.PurePosixPath:
+    if nombre not in INIS_DEL_MOD:
+        raise ValueError(f"INI no admitido en el mod de caché: {nombre!r}")
+    return pathlib.PurePosixPath(*_PLUGINS_DEL_MOD, nombre)
+
+
+def _verificar_mod_publicado(
+    mod_dir: pathlib.Path, manifiesto: ManifiestoGrass, inis: Mapping[str, bytes] | None = None
+) -> None:
     """Verificación del mod YA instalado en ``mods/`` (después del rename): si falla, se revierte."""
-    _verificar_contenido_del_mod(mod_dir, manifiesto)
+    _verificar_contenido_del_mod(mod_dir, manifiesto, inis)
 
 
-def _verificar_contenido_del_mod(mod_dir: pathlib.Path, manifiesto: ManifiestoGrass) -> None:
-    """El mod contiene exactamente ``grass/`` (idéntico al manifiesto) y el manifiesto. Si no, ``OSError``."""
+def leer_manifiesto_del_mod(mod_dir: pathlib.Path) -> ManifiestoGrass:
+    """El manifiesto que trae un mod de caché publicado. ``OSError`` si falta o no es válido (fail-closed)."""
+    try:
+        return deserializar_manifiesto_grass(
+            _leer_archivo_regular(mod_dir / NOMBRE_MANIFIESTO_GRASS, maximo=_MAX_BYTES_DEL_CERTIFICADO).decode("utf-8")
+        )
+    except (ManifiestoGrassError, UnicodeDecodeError) as exc:
+        raise OSError(f"el manifiesto del mod '{mod_dir.name}' no es válido: {exc}") from exc
+
+
+def _verificar_inis_del_mod(mod_dir: pathlib.Path, inis: Mapping[str, bytes]) -> None:
+    """``SKSE/Plugins`` contiene exactamente los INIs esperados, byte a byte. Si no, ``OSError``."""
+    skse = mod_dir / _PLUGINS_DEL_MOD[0]
+    if sorted(e.name for e in os.scandir(skse)) != [_PLUGINS_DEL_MOD[1]]:
+        raise OSError(f"el mod '{mod_dir.name}' tiene contenido inesperado en SKSE/")
+    plugins = skse / _PLUGINS_DEL_MOD[1]
+    if sorted(e.name for e in os.scandir(plugins)) != sorted(inis):
+        raise OSError(f"el mod '{mod_dir.name}' tiene contenido inesperado en SKSE/Plugins/")
+    for nombre, esperado in inis.items():
+        if _leer_archivo_regular(plugins / nombre, maximo=_MAX_BYTES_DE_INI) != esperado:
+            raise OSError(f"el INI '{nombre}' del mod '{mod_dir.name}' no es el que se generó")
+
+
+def _verificar_contenido_del_mod(
+    mod_dir: pathlib.Path, manifiesto: ManifiestoGrass, inis: Mapping[str, bytes] | None = None
+) -> None:
+    """El mod contiene exactamente ``grass/`` (idéntico al manifiesto), el manifiesto y, si se pasan, los INIs
+    de consumo en ``SKSE/Plugins`` (byte-idénticos). Si no, ``OSError``."""
     contenido = sorted(entrada.name for entrada in os.scandir(mod_dir))
-    if contenido != sorted([_NOMBRE_DE_GRASS, NOMBRE_MANIFIESTO_GRASS]):
+    esperado = [_NOMBRE_DE_GRASS, NOMBRE_MANIFIESTO_GRASS, *([_PLUGINS_DEL_MOD[0]] if inis else [])]
+    if contenido != sorted(esperado):
         raise OSError(f"el mod '{mod_dir.name}' tiene contenido inesperado: {contenido}")
+    if inis:
+        _verificar_inis_del_mod(mod_dir, inis)
     verificacion = verificar_directorio_contra_manifiesto(mod_dir / _NOMBRE_DE_GRASS, manifiesto)
     if not verificacion.integro:
         raise OSError(f"el mod '{mod_dir.name}' no coincide con el manifiesto: {_describir(verificacion)}")
@@ -692,13 +796,14 @@ async def publicar_grass_cache(
         agent_id=AGENT_ID, snapshot_manager=snapshot_manager, metadata={"source": "grass_publicacion"}
     )
     resultado: dict[str, Any] | None = None
+    journal = EstadoDelJournal()
     try:
         async with tx, autoridad, lo_tx:
             lo_tx.acreditar_cierre()
             await tx.assert_owned(verify_db=True)
             await lo_tx.assert_owned(verify_db=True)
             try:
-                resultado = await _publicar_bajo_lock(
+                resultado = await _publicar_bajo_locks(
                     tx,
                     lo_tx,
                     perfil_mo2=perfil_mo2,
@@ -710,14 +815,21 @@ async def publicar_grass_cache(
                     run_id=run_id,
                     process_lister=process_lister,
                     endurecer=endurecer,
+                    journal=journal,
                 )
-            except _RechazoError as exc:
+            except RechazoDePublicacionError as exc:
                 resultado = _resultado(exc.estado, f"No se publicó el caché de pasto: {exc}")
-            # Todo lo que mutó llegó a terminal (``mutar_hasta_terminal``): se acredita el cierre.
-            lo_tx.acreditar_cierre()
+            # Todo lo que mutó llegó a terminal (``mutar_hasta_terminal``): se acredita el cierre, salvo que
+            # el journal haya quedado abierto en un desenlace sin confirmar (PR-L, D-L5 opción c).
+            if cierre_acreditable(resultado, journal):
+                lo_tx.acreditar_cierre()
     except LockAcquisitionError as exc:
         return _resultado(_E.LOCK_NO_DISPONIBLE, f"No se pudo tomar el lock de Grass Cache: {exc}")
     except LockError as exc:
+        if resultado is not None and not cierre_acreditable(resultado, journal):
+            # Esperado: sin acreditar, ``load-order`` conserva su reserva y lo dice al salir. El desenlace
+            # real (``ROLLBACK_PENDIENTE``/``LEASE_PERDIDA``) no se enmascara.
+            return {**resultado, "message": f"{resultado['message']} {MENSAJE_RESERVA_RETENIDA}".strip()}
         detalle = f"Se perdió la exclusión de Grass Cache durante la publicación: {exc}"
         if resultado is not None and resultado["success"]:
             detalle = f"El mod quedó publicado y verificado, pero la exclusión no se cerró limpia: {exc}"
@@ -726,7 +838,7 @@ async def publicar_grass_cache(
     return resultado
 
 
-async def _publicar_bajo_lock(
+async def _publicar_bajo_locks(
     tx: Any,
     lo_tx: Any,
     *,
@@ -739,12 +851,23 @@ async def _publicar_bajo_lock(
     run_id: str,
     process_lister: Callable[[], Iterable[str]],
     endurecer: Callable[[pathlib.Path], None],
+    journal: EstadoDelJournal,
+    inis: Mapping[str, bytes] | None = None,
+    data_root: pathlib.Path | None = None,
 ) -> dict[str, Any]:
+    """Publica bajo los locks que el llamador YA tomó (``grass-cache`` → ``load-order``).
+
+    Punto de entrada interno compartido por :func:`publicar_grass_cache` y la activación de PR-L
+    (``grass_activacion``), que la invoca dentro de su ÚNICA toma de locks: nunca se anidan. ``journal``
+    refleja si el journal quedó en disco, para decidir si el cierre de ``load-order`` es acreditable.
+    ``overwrite_grass_dir`` es la FUENTE de la copia: ``overwrite/Grass`` o, al reactivar, el ``grass/`` del
+    mod ya publicado (verificado contra el certificado igual que el overwrite).
+    """
     # 1. Precondiciones, TODAS bajo los locks y sin mutar (guardarraíl 1).
     try:
         perfil_real = await asyncio.to_thread(resolver_perfil, profiles_dir, perfil_mo2)
     except (OSError, ValueError) as exc:
-        raise _RechazoError(_E.PRECONDICION_FALLIDA, str(exc)) from exc
+        raise RechazoDePublicacionError(_E.PRECONDICION_FALLIDA, str(exc)) from exc
     perfil = perfil_de_publicacion(perfil_real)
     mod = perfil.nombre_del_mod
     await asyncio.to_thread(_exigir_procesos_cerrados, process_lister)
@@ -752,10 +875,12 @@ async def _publicar_bajo_lock(
         journals = await asyncio.to_thread(journals_de_grass, almacen)
     except OSError as exc:
         # Review CodeRabbit #1209: un almacén ilegible es una precondición, no una excepción al caller.
-        raise _RechazoError(_E.PRECONDICION_FALLIDA, f"no se puede leer el almacén de journals: {exc}") from exc
+        raise RechazoDePublicacionError(
+            _E.PRECONDICION_FALLIDA, f"no se puede leer el almacén de journals: {exc}"
+        ) from exc
     pendientes = [j for j in journals if j.name.startswith(perfil.prefijo_de_journal)]
     if pendientes:
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.PRECONDICION_FALLIDA,
             f"hay una publicación de '{mod}' sin recuperar ({pendientes[0].name}): la resuelve el arranque.",
         )
@@ -764,25 +889,25 @@ async def _publicar_bajo_lock(
             functools.partial(leer_certificado, mods_dir=mods_dir, perfil=perfil_real)
         )
     except CertificadoGrassError as exc:
-        raise _RechazoError(_E.SIN_CERTIFICADO, str(exc)) from exc
+        raise RechazoDePublicacionError(_E.SIN_CERTIFICADO, str(exc)) from exc
     verificacion = await asyncio.to_thread(
         verificar_directorio_contra_manifiesto, overwrite_grass_dir, certificado.manifiesto
     )
     if not verificacion.integro:
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.CACHE_NO_COINCIDE,
             f"overwrite/Grass no es el caché certificado ({_describir(verificacion)}): regenerá antes de publicar.",
         )
     try:
         reales = await asyncio.to_thread(_mapa_de_cgid, overwrite_grass_dir)
     except OSError as exc:
-        raise _RechazoError(_E.CACHE_NO_COINCIDE, str(exc)) from exc
+        raise RechazoDePublicacionError(_E.CACHE_NO_COINCIDE, str(exc)) from exc
     if set(reales) != {a.ruta_relativa for a in certificado.manifiesto.artefactos}:
-        raise _RechazoError(_E.CACHE_NO_COINCIDE, "overwrite/Grass cambió mientras se verificaba")
+        raise RechazoDePublicacionError(_E.CACHE_NO_COINCIDE, "overwrite/Grass cambió mientras se verificaba")
     rutas = rutas_a_crear(mods_dir=mods_dir, perfil=perfil_real, run_id=run_id, relativas=tuple(reales.values()))
     larga = max(rutas, key=lambda ruta: len(str(ruta)))
     if len(str(larga)) >= MAX_PATH:
-        raise _RechazoError(
+        raise RechazoDePublicacionError(
             _E.PRECONDICION_FALLIDA,
             f"la ruta '{larga}' ({len(str(larga))} caracteres) supera MAX_PATH ({MAX_PATH - 1}): acortá la ruta de MO2",
         )
@@ -810,15 +935,19 @@ async def _publicar_bajo_lock(
                     reales=reales,
                     manifiesto=certificado.manifiesto,
                     endurecer=endurecer,
+                    inis=inis,
+                    data_root=data_root,
                 )
             )
-        except OSError as exc:
-            raise _RechazoError(_E.PRECONDICION_FALLIDA, f"no se pudo armar el staging: {exc}") from exc
+        except SombraEnOverwriteError as exc:
+            raise RechazoDePublicacionError(_E.INI_SOMBREADO, f"un INI de overwrite taparía al mod: {exc}") from exc
+        except (OSError, GrassIniError) as exc:
+            raise RechazoDePublicacionError(_E.PRECONDICION_FALLIDA, f"no se pudo armar el staging: {exc}") from exc
         except asyncio.CancelledError:
             cancelada_antes_del_journal = True
             raise
         if tx.lease_lost:
-            raise _RechazoError(
+            raise RechazoDePublicacionError(
                 _E.LEASE_PERDIDA, "se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó"
             )
         # Guardarraíl 1 (review CodeRabbit #1209): armar el staging puede tardar minutos; MO2 y el juego
@@ -836,6 +965,8 @@ async def _publicar_bajo_lock(
             staging_mod=staging_mod,
             manifiesto=certificado.manifiesto,
             endurecer=endurecer,
+            journal=journal,
+            inis=inis,
         )
     finally:
         try:
@@ -864,6 +995,8 @@ async def _instalar(
     staging_mod: pathlib.Path,
     manifiesto: ManifiestoGrass,
     endurecer: Callable[[pathlib.Path], None],
+    journal: EstadoDelJournal,
+    inis: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
     mod = perfil.nombre_del_mod
     target = mods_dir / mod
@@ -875,9 +1008,27 @@ async def _instalar(
             )
         )
     except (JournalError, OSError) as exc:
+        # ``abrir`` puede fallar DESPUÉS de escribir el journal (relectura distinta, ``fsync`` del directorio). El
+        # estado del llamador refleja el disco, no la excepción (review CodeRabbit #1212): con el journal ahí la
+        # reserva de ``load-order`` queda retenida y lo resuelve el arranque. Antes de ``abrir`` no había ninguno
+        # del perfil (lo exige la precondición, bajo el lock), así que el que esté es de esta corrida; si no se
+        # puede listar, se asume que quedó (fail-closed).
+        try:
+            journal.abierto = any(j.name.startswith(perfil.prefijo_de_journal) for j in journals_de_grass(almacen))
+        except OSError:
+            journal.abierto = True
+        if journal.abierto:
+            return _resultado(
+                _E.ROLLBACK_PENDIENTE,
+                f"No se journaleó la publicación ({exc}) y su journal quedó en disco: mods/ no se tocó y lo "
+                "resuelve el arranque.",
+                **extra,
+            )
         return _resultado(_E.PRECONDICION_FALLIDA, f"No se journaleó la publicación: {exc}", **extra)
+    journal.abierto = True
     if tx.lease_lost:
         await asyncio.to_thread(pub.cerrar)
+        journal.abierto = False
         return _resultado(
             _E.LEASE_PERDIDA, "Se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó.", **extra
         )
@@ -901,7 +1052,7 @@ async def _instalar(
             if tx.lease_lost:
                 raise _LeasePerdidaError("se perdió la lease de 'grass-cache' antes de instalar")
             await mutar_hasta_terminal(os.rename, staging_mod, target)
-            await mutar_hasta_terminal(_verificar_mod_publicado, target, manifiesto)
+            await mutar_hasta_terminal(_verificar_mod_publicado, target, manifiesto, inis)
             if tx.lease_lost:
                 raise _LeasePerdidaError("se perdió la lease de 'grass-cache' antes de confirmar")
             try:
@@ -913,10 +1064,20 @@ async def _instalar(
     except Exception as exc:  # noqa: BLE001 — todo fallo del commit se clasifica abajo, nunca propaga
         detalle = str(exc)
         if rollback.rollback_completed:
+            # Hermano de ``abrir`` fallido (review CodeRabbit #1212): un journal sin confirmar que no se pudo cerrar
+            # sigue en disco para el arranque, así que el desenlace no puede ser ``REVERTIDA`` (que acredita el
+            # cierre y libera ``load-order``); es un rollback pendiente y la reserva queda retenida (D-L5).
             try:
                 await asyncio.to_thread(pub.cerrar)
-            except (JournalError, OSError):
+                journal.abierto = False
+            except (JournalError, OSError) as exc_cierre:
                 logger.warning("Grass Cache: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+                return _resultado(
+                    _E.ROLLBACK_PENDIENTE,
+                    f"La publicación falló y el mod previo se restauró, pero su journal no se pudo cerrar "
+                    f"({exc_cierre}); lo resuelve el arranque: {detalle}",
+                    **extra,
+                )
             return _resultado(_E.REVERTIDA, f"La publicación falló y el mod previo se restauró: {detalle}", **extra)
         if tx.lease_lost:
             return _resultado(
@@ -932,6 +1093,7 @@ async def _instalar(
     if rollback.finalization_completed:
         try:
             await asyncio.to_thread(pub.cerrar)
+            journal.abierto = False
         except (JournalError, OSError):
             logger.warning("Grass Cache: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
     else:

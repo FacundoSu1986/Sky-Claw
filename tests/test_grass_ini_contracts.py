@@ -673,6 +673,12 @@ ESCRITORES_INI_GRASS: frozenset[str] = frozenset(
         "sky_claw/local/tools/gch_ini.py",
         "sky_claw/local/tools/grass_ini.py",
         "sky_claw/local/tools/seasons_ini.py",
+        # PR-L grass cache: arma los bytes de los INIs de consumo (`Use-grass-cache`/`Only-load-from-cache` y
+        # `SetGrassLoadCreate=0`) y verifica la sombra ANTES de mutar nada.
+        "sky_claw/local/tools/grass_activacion.py",
+        # PR-L grass cache (antes lector, D-K4): publica esos INIs dentro del mod de caché (`SKSE/Plugins`) y
+        # vuelve a pasar por el gate de sombra sobre el staging.
+        "sky_claw/local/tools/grass_publicacion.py",
     }
 )
 
@@ -682,9 +688,9 @@ LECTORES_O_ATESTADORES_INI_GRASS: frozenset[str] = frozenset(
         "sky_claw/local/tools/grass_cache_runner.py",
         # PR-C grass cache: lee po3_SeasonsOfSkyrim.ini en solo lectura para armar el plan estacional.
         "sky_claw/local/tools/grass_preflight.py",
-        # PR-K grass cache: lee el GrassControl.ini efectivo del clon para la huella del certificado;
-        # no escribe ningún INI (D-K4, anclado en tests/test_grass_publicacion.py).
-        "sky_claw/local/tools/grass_publicacion.py",
+        # PR-L grass cache: la política del embudo nombra los INIs de consumo sólo para saber si un mod de mayor
+        # prioridad provee esa capa (invariante estructural); no los lee ni los escribe.
+        "sky_claw/local/mo2/grass_consumo.py",
     }
 )
 
