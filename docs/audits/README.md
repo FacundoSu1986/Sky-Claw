@@ -38,3 +38,6 @@ Archivos actuales:
 - `2026-07_historial_ooda.md`
 - `auditoria_03_pipeline_consolidada.md`
 - `auditoria_prs_300-304_verificacion.md`
+- `TECHNICAL_REVIEW.md` (revisión técnica del 2026-07-06 sobre `main` `5bf5870`; origen
+  del backlog [`../TECHNICAL_REVIEW_TASKS.md`](../TECHNICAL_REVIEW_TASKS.md). Conserva su
+  nombre original porque el código y los tests la citan así)
