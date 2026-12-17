@@ -18,6 +18,9 @@
 5. [Validación de schemas](schema_validation.md).
 6. [Política de cierre y Semáforo Anti-Mejora Infinita](completion_policy.md): leerla antes
    de implementar y antes de declarar una tarea cerrada.
+7. [Contratos vigentes](contratos_vigentes.md): detalle de los contratos que `AGENTS.md`
+   resume (resultado de tools, capa del agente LLM, config, secretos, perfil aislado y
+   `external_work_root`).
 
 Los archivos `AGENTS.md` forman una jerarquía: raíz más punteros locales. El
 SOP del pipeline vive únicamente en `sky_claw/local/AGENTS.md`.
