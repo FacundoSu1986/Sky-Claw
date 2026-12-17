@@ -372,6 +372,11 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # a menor prioridad para resolver el `po3_SeasonsOfSkyrim.ini` ganador del overlay. Interpreta prioridad ⇒
         # Family A; es solo lectura.
         "sky_claw/local/tools/grass_preflight.py",
+        # PR-L grass cache (antes Family C desde PR-A): la política del embudo (`MO2Controller._escribir_modlist`)
+        # ahora exige el invariante estructural del mod de caché, que INTERPRETA la prioridad: ningún mod
+        # habilitado de mayor prioridad puede proveer `grass/` ni los INIs de consumo. Lo resuelve con el parser
+        # canónico `parsear_modlist_bytes` sobre las líneas que recibe (no lee el archivo por su cuenta).
+        "sky_claw/local/mo2/grass_consumo.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
@@ -383,6 +388,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/app/agent/tools/external_tools.py",
         # NGIO brokered: prepara modlist.txt del clon antes de lanzar vía VFS Broker.
         "sky_claw/local/tools/grass_cache_service.py",
+        # PR-L grass cache: la activación escribe el `modlist.txt` del perfil en UNA transición
+        # (`aplicar_transicion_grass`, con permiso del embudo) y lo verifica con `read_enabled_mods`.
+        "sky_claw/local/tools/grass_activacion.py",
     },
     # Family C: Non-Priority I/O (operaciones sobre modlist.txt sin interpretar jerarquía/orden)
     "FAMILY_C_NON_PRIORITY_IO": {
@@ -411,17 +419,13 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # BodySlide 2d-2b2 (brief D10): `exigir_mod_de_salida` lee `modlist.txt` sólo para exigir que
         # `+Sky-Claw BodySlide Output` figure UNA vez y habilitado; no interpreta la prioridad. Solo lectura.
         "sky_claw/local/tools/bodyslide_salida.py",
-        # PR-A grass cache: `grass_consumo` es la política del embudo de escritura (`MO2Controller._escribir_modlist`).
-        # Recibe las líneas del modlist y las mira como CONJUNTO de habilitados para rechazar habilitar Grass Cache
-        # Helper NG; no lee el archivo por su cuenta ni interpreta la prioridad.
-        "sky_claw/local/mo2/grass_consumo.py",
         # #1139: `rutas_del_log` del lanzador brokered de BodySlide usa `read_enabled_mods` sólo como CONJUNTO de
         # mods habilitados para declarar dónde puede caer `Log_BS.txt` bajo USVFS; no interpreta la prioridad. Solo lectura.
         "sky_claw/local/mo2/brokered_bodyslide.py",
         # PR-K grass cache: `capturar_manifiesto` recibe la ruta del `modlist.txt` del CLON y se la pasa a
         # `grass_ini.leer_grasscontrol_efectivo` (Family A), que es quien lo lee e interpreta la prioridad; acá no
-        # se lee ni se escribe (mismo caso que `etapas_previas_lods`). D-K4: no escribe el modlist (anclado en
-        # tests/test_grass_publicacion.py).
+        # se lee ni se escribe (mismo caso que `etapas_previas_lods`). No escribe el modlist: la activación de PR-L
+        # (`grass_activacion`, Family B) es la única que lo hace (anclado en tests/test_grass_publicacion.py).
         "sky_claw/local/tools/grass_publicacion.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
@@ -462,6 +466,7 @@ MODLIST_MUTADORES = frozenset(
     {
         "add_mod_to_modlist",
         "add_mod_to_modlist_highest_priority",
+        "aplicar_transicion_grass",
         "preparar_modlist_brokered",
         "remove_mod_from_modlist",
         "toggle_mod_in_modlist",

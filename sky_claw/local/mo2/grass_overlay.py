@@ -41,6 +41,7 @@ __all__ = [
     "InventarioGrass",
     "ProveedorGrass",
     "carpeta_grass",
+    "carpeta_grass_estricta",
     "clasificar",
     "hay_cache_de_pasto_visible",
     "inventariar",
@@ -116,15 +117,16 @@ def carpeta_grass(base: pathlib.Path) -> pathlib.Path:
     quien lea después esa ruta ve el mismo error.
     """
     try:
-        return _carpeta_grass_estricta(base)
+        return carpeta_grass_estricta(base)
     except OSError:
         return base / CARPETA_GRASS
 
 
-def _carpeta_grass_estricta(base: pathlib.Path) -> pathlib.Path:
+def carpeta_grass_estricta(base: pathlib.Path) -> pathlib.Path:
     """Como :func:`carpeta_grass`, pero un error al listar ``base`` (distinto de «no existe») se propaga.
 
-    El overlay la usa para no confundir «no pude listar el mod» con «el mod no trae ``grass/``»:
+    El overlay la usa para no confundir «no pude listar el mod» con «el mod no trae ``grass/``»
+    (y desde PR-L también el embudo y la activación de Grass Cache, que no pueden leer «ilegible» como «vacío»):
     en un sistema que distingue mayúsculas, ``base/Grass`` puede no existir aunque exista
     ``base/grass`` (review #1125).
     """
@@ -136,6 +138,10 @@ def _carpeta_grass_estricta(base: pathlib.Path) -> pathlib.Path:
     except (FileNotFoundError, NotADirectoryError):
         pass
     return base / CARPETA_GRASS
+
+
+#: Alias de compatibilidad (PR-L): el nombre privado anterior sigue resolviendo a la misma función.
+_carpeta_grass_estricta = carpeta_grass_estricta
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,7 +221,7 @@ def _proveedor(origen: str, mod: str | None, base: pathlib.Path | None) -> Prove
     try:
         if not _es_carpeta_real(base):
             return None
-        grass = _carpeta_grass_estricta(base)
+        grass = carpeta_grass_estricta(base)
         if not _es_carpeta_real(grass):
             return None
     except OSError:

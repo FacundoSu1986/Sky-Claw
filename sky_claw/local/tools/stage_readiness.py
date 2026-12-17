@@ -169,10 +169,20 @@ def evaluar_etapa6(
     mods_dir: pathlib.Path | None,
     outputs_plugins: Iterable[str],
     almacen: object,
+    captura: dict[str, bytes | None],
     outputs_mods: Iterable[str] = (),
     recibo: ReciboEtapa6 | None = None,
 ) -> StageReadinessState:
-    """Evalúa el recibo y el parche ganador; no convierte E/S incierta en éxito."""
+    """Evalúa el recibo y el parche ganador; no convierte E/S incierta en éxito.
+
+    ``captura`` es la foto del perfil que el llamador YA tomó con :func:`capturar_perfil` y con la
+    que evalúa las demás etapas (D4): es la ÚNICA lectura del load order con la que se acredita la
+    etapa 6, así que un verificador no puede evaluar 7/8 sobre una foto y la 6 sobre otra. La única
+    lectura propia es la relectura final de estabilidad, que compara el disco contra ESA foto: un
+    perfil que cambió desde que el llamador lo capturó —o una foto de otro perfil— es ``STALE``.
+    Una captura mal formada también es ``STALE`` (``huella_de_captura`` la rechaza). La captura del
+    llamador no se muta.
+    """
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes
     from sky_claw.local.tools.etapa6_testigos import AlmacenDeTestigos, clave_de_testigo
     from sky_claw.local.tools.output_targets import bashed_patch_en_overlay
@@ -187,7 +197,9 @@ def evaluar_etapa6(
     try:
         if huella_de_captura(recibo.captura, outputs_plugins=()) != recibo.huella_contexto:
             return StageReadinessState.STALE
-        actual = capturar_perfil(perfil)
+        if not isinstance(captura, dict):
+            raise TypeError("la captura del perfil no es un dict")
+        actual = dict(captura)
         outputs = tuple(outputs_plugins)
         mods_salida = tuple(outputs_mods)
         if huella_de_captura(actual, outputs_plugins=outputs, outputs_mods=mods_salida) != huella_de_captura(

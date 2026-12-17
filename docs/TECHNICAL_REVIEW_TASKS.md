@@ -10,7 +10,7 @@ NO refleja qué está cerrado; ver estado vigente más abajo).
 (ninguna tarea de este doc se tilda al cerrarse — ver la convención nueva más
 abajo, que corrige esto hacia adelante). El snapshot verificado contra el
 código actual vive en
-[`docs/pending_ooda_status.md`](docs/pending_ooda_status.md); reverificar ahí
+[`docs/pending_ooda_status.md`](pending_ooda_status.md); reverificar ahí
 (fecha en su encabezado) antes de asumir que una tarea sigue abierta o
 cerrada. `ZERO_TRUST_TODO.md` fue fusionado ahí (§2.3) y eliminado como
 archivo separado.

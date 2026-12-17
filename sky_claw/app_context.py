@@ -2639,6 +2639,33 @@ class AppContext:
                     exc_info=True,
                 )
 
+            # Grass Cache PR-L — apartados de `overwrite/Grass` que una activación dejó a medias
+            # (D-L2/D-L6). Hermano del anterior, en su PROPIO try y DESPUÉS de él: una publicación
+            # se recupera antes de devolver el caché al overwrite. Mismo lock `grass-cache`.
+            try:
+                from sky_claw.local.tools.bodyslide_journal import identidad_de_maquina
+                from sky_claw.local.tools.rollback_reconciler import reconcile_grass_apartados
+
+                resultado_apartados = await self._await_startup(
+                    reconcile_grass_apartados(
+                        data_root=mo2.data_root,
+                        maquina=await asyncio.to_thread(identidad_de_maquina),
+                        lock_manager=lock_manager,
+                    )
+                )
+                for informe in resultado_apartados.informes:
+                    logger.info(
+                        "Apartado de Grass Cache '%s': %s %s",
+                        informe.journal.name,
+                        informe.veredicto.value,
+                        informe.detalle,
+                    )
+            except Exception:
+                logger.warning(
+                    "Recuperación de apartados de Grass Cache falló (no bloquea el arranque)",
+                    exc_info=True,
+                )
+
             # P0 de ADR 0011 — propiedad del `external_work_root`.
             #
             # Corre DESPUÉS del journal y del barrido de residuo, y las dos cosas
