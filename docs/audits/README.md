@@ -23,6 +23,7 @@ ejecución. Un hallazgo puede haber sido corregido después. Antes de actuar:
 
 Archivos actuales:
 
+- `2026-12-17_fail_closed_technical_audit.md` (rebaseline fail-closed A1–G2 sobre `cf908acd`; confirma los bloqueos P1 de Ollama y del scanner de assets, y separa deuda de lifecycle/FOMOD, fallos del helper SQLite y cobertura de rig)
 - `2026-11-28_orchestrator_audit.md` (snapshot histórico de la auditoría E2E S1–S8 del Supervisor/Orchestrator y revisión adversarial del Tech Lead sobre `18bbdbdf2568007c2270bf2ace67d3d986ed1d7d`; preserva D-01–D-11 con procedencia explícita)
 - `2026-11-21_pr977_gateway_agent_reconnect.md` (revisión adversarial del PR #977, `server.js` del gateway Node: el `close` del socket reemplazado ya no borra al agente activo; dictamen `DONE`, con dos hallazgos de la primera versión refutados en la verificación independiente)
 - `2026-11-12_p7_authorization_boundary.md` (P7: el binder consume una aprobación que liga la instancia y el INI de MO2; cierra el residual R-1 y la ventana del INI aprobado, Codex sobre #908; no habilita la emisión productiva)
