@@ -53,14 +53,14 @@ que esa marca pretende cubrir.
 | Tema | Fuente principal |
 |---|---|
 | Arranque, composición y cierre | `sky_claw/app_context.py`, `sky_claw/__main__.py` |
-| Contratos Pydantic | `app/core/contracts.py`, `core/schemas.py` |
-| Resultado común | `local/tools/tool_result.py` y tests ancla |
-| Ruta LLM | `app/agent/router.py`, `agent/tools/` |
-| Ruta de rituales | `orchestrator/supervisor.py`, `tool_dispatcher.py`, `tool_strategies/` |
-| DB y lifecycle | `core/db_lifecycle.py`, `core/database.py`, `app/db/` |
-| Buses | `core/event_bus.py`, `gui/gui_event_adapter.py` |
-| Seguridad | `security/`, `config.py`, callers productivos |
-| MO2/USVFS | `local/mo2/`, ADR 0007 |
+| Contratos Pydantic | `sky_claw/app/core/contracts.py`, `sky_claw/app/core/schemas.py` |
+| Resultado común | `sky_claw/local/tools/tool_result.py` y tests ancla |
+| Ruta LLM | `sky_claw/app/agent/router.py`, `sky_claw/app/agent/tools/` |
+| Ruta de rituales | `sky_claw/app/orchestrator/supervisor.py`, `sky_claw/app/orchestrator/tool_dispatcher.py`, `sky_claw/app/orchestrator/tool_strategies/` |
+| DB y lifecycle | `sky_claw/app/core/db_lifecycle.py`, `sky_claw/app/core/database.py`, `sky_claw/app/db/` |
+| Buses | `sky_claw/app/core/event_bus.py`, `sky_claw/app/gui/gui_event_adapter.py` |
+| Seguridad | `sky_claw/app/security/`, `sky_claw/config.py`, callers productivos |
+| MO2/USVFS | `sky_claw/local/mo2/`, ADR 0007 |
 | DAG de modding | `sky_claw/local/AGENTS.md` |
 | Clean-room del generador nativo de parallax | `CLEAN_ROOM.md`, ADR 0013, `tests/test_clean_room_invariant.py` |
 | Generador nativo de parallax: design brief, layout de producto y dependencias | ADR 0014 (`Aceptada`, 2026-10-19), `docs/design/research/2026-09-21-native-parallax-battle/50_sintesis_c.md`, issue #676 |

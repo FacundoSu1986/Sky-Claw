@@ -35,7 +35,7 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
 - Una rama + un PR por cambio; no commitear directo a `main`. El revisor
   automático (`qodo-merge-adversarial.yml`) corre **solo** en `pull_request`:
   un push directo saltea el único control que empíricamente ataja defectos acá.
-- **Al cerrar una tarea del backlog** (`TECHNICAL_REVIEW_TASKS.md`, T-XX):
+- **Al cerrar una tarea del backlog** (`docs/TECHNICAL_REVIEW_TASKS.md`, T-XX):
   actualizar `docs/pending_ooda_status.md` en el mismo PR (o dejar constancia
   explícita si el cierre es parcial/cubre solo un runner). El título del PR
   declarando "cerrado" **no alcanza**.

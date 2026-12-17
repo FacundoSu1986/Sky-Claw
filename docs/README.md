@@ -42,6 +42,10 @@
 - [Auditorías](audits/README.md): evidencia fechada, no estado vivo.
 - [Diseño](design/README.md): specs y planes de implementación, históricos o pendientes.
 - [Estado OODA](pending_ooda_status.md): snapshot que debe reverificarse.
+- [Backlog T-XX](TECHNICAL_REVIEW_TASKS.md): plan atómico del 2026-07-06; el estado
+  de cada tarea vive en el Estado OODA, no en este archivo.
+- [Revisión técnica 2026-07-06](audits/TECHNICAL_REVIEW.md): auditoría histórica que
+  originó ese backlog (sobre `main` `5bf5870`).
 
 ## Cómo resolver contradicciones
 
