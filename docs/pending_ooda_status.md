@@ -969,7 +969,10 @@ no confundirlas con el defecto ya cerrado:
     `PreviousOutput.txt`. **Corregido** en `pandora_settings.py`: el runner fija
     el archivo, crea la salida, verifica `outputPath` tras la corrida (si cambió,
     la corrida falla y el mensaje nombra la carpeta afectada) y restaura el
-    archivo siempre, también ante timeout y cancelación.
+    archivo también ante timeout y cancelación. No lo restaura si la corrida
+    perdió la lease (podría pisar a otra corrida) y la restauración puede
+    fallar: en esos casos el original queda en una copia nueva
+    `Settings.json.antes-de-sky-claw[.N]` y la TX queda pendiente para recovery.
   - *`Engine.log`:* va a la carpeta de salida efectiva (la candidata
     `<Pandora_Output>/Engine.log` es la correcta). Formato `ERROR : ...`,
     reconocido por `_PATRON_DE_SEVERIDAD`. Un patch roto da exit 0 + `ERROR`, y
@@ -1016,7 +1019,8 @@ agotado. Lo pendiente se divide en cuatro clases:
 
 1. **prueba humana en rig real:** T-25, QuickAutoClean y los demás smokes de
    herramientas. Pandora 5.0.0-beta ignora `--output` y obedece su
-   `Settings.json`, que Sky-Claw ahora fija y restaura; el rig del 15/12/2026
+   `Settings.json`, que Sky-Claw ahora fija y restaura (salvo lease perdida o
+   restauración fallida, que dejan la TX pendiente y una copia del original); el rig del 15/12/2026
    cubrió éxito, error, timeout y cancelación sin MO2 y falta la corrida bajo MO2;
 2. **aislamiento pendiente:** T-27 sigue abierto hasta que Pandora, DynDOLOD y
    Wrye Bash lean y ejecuten dentro del sandbox USVFS con diff/promoción;

@@ -2032,6 +2032,35 @@ async def test_generate_animations_lease_perdida_antes_de_lanzar_no_lanza(
 
 
 @pytest.mark.asyncio
+async def test_generate_animations_exito_con_settings_sin_restaurar_no_commitea_la_tx(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    """CodeRabbit #1215: Pandora generó salida válida pero ``Settings.json`` no volvió a
+    su estado previo. La salida y el aviso se conservan; la TX no se commitea."""
+    game = _crear_game(tmp_path)
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+    aviso = "No se pudo devolver Settings.json a su estado previo (simulado)"
+
+    async def _run() -> PandoraResult:
+        resultado = await escribir()
+        runner.aviso_de_settings = aviso
+        return resultado
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _svc_with_journal(lock_manager, snapshot_manager, runner, mock_journal, game)
+
+    await svc.generate_animations()
+
+    mock_journal.commit_transaction.assert_not_called()
+    mock_journal.mark_transaction_rolled_back.assert_not_called()
+    assert _leer_output(game.resolve() / "Pandora_Output") == "generado"
+
+
+@pytest.mark.asyncio
 async def test_generate_animations_settings_sin_restaurar_deja_la_tx_pendiente(
     lock_manager: DistributedLockManager,
     snapshot_manager: FileSnapshotManager,

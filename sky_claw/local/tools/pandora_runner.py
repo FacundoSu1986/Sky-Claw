@@ -46,6 +46,7 @@ VETO_DE_RESTAURAR_SETTINGS: ContextVar[Callable[[], bool] | None] = ContextVar(
 #: Sufijo de la copia que se guarda junto al ``Settings.json`` cuando no se pudo
 #: devolver a su estado previo: sin ella, los bytes originales sólo vivían en memoria.
 SUFIJO_DE_COPIA_DEL_ORIGINAL = ".antes-de-sky-claw"
+_MAX_COPIAS_DEL_ORIGINAL = 100
 
 
 def _crear_salida(ruta: pathlib.Path) -> None:
@@ -56,13 +57,26 @@ def _guardar_original(previos: SettingsPrevios) -> str:
     """Deja el ``Settings.json`` original junto al actual; devuelve qué pasó, para el aviso."""
     if previos.contenido is None:
         return f"Antes de la corrida no existía: se puede borrar {previos.ruta}."
-    copia = previos.ruta.with_name(previos.ruta.name + SUFIJO_DE_COPIA_DEL_ORIGINAL)
-    try:
-        copia.write_bytes(previos.contenido)
-    except OSError as exc:
-        logger.error("[M-02] Tampoco se pudo guardar la copia del original en '%s'.", copia, exc_info=True)
-        return f"Tampoco se pudo guardar una copia del original en {copia}: {exc}."
-    return f"El original quedó guardado en {copia}."
+    # Creación exclusiva y un nombre nuevo por copia: con la TX pendiente, la corrida
+    # siguiente toma como "previo" el archivo ya fijado, y si su restauración también
+    # falla no puede pisar la copia que guarda los bytes del usuario. ``x`` además
+    # falla ante un enlace existente en vez de escribir en su destino (CodeRabbit #1215).
+    base = previos.ruta.with_name(previos.ruta.name + SUFIJO_DE_COPIA_DEL_ORIGINAL)
+    ultimo_error: OSError | None = None
+    for intento in range(_MAX_COPIAS_DEL_ORIGINAL):
+        copia = base if intento == 0 else base.with_name(f"{base.name}.{intento}")
+        try:
+            with copia.open("xb") as destino:
+                destino.write(previos.contenido)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            ultimo_error = exc
+            break
+        return f"El original quedó guardado en {copia}."
+    logger.error("[M-02] No se pudo guardar una copia del original junto a '%s': %s", previos.ruta, ultimo_error)
+    causa = ultimo_error if ultimo_error is not None else f"ya hay {_MAX_COPIAS_DEL_ORIGINAL} copias"
+    return f"Tampoco se pudo guardar una copia del original junto a {previos.ruta}: {causa}."
 
 
 #: Nombre del log que Pandora emite (README de
