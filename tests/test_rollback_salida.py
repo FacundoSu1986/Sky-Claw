@@ -24,6 +24,7 @@ muestrea el directorio equivocado reproduce el defecto que existe para atajar.
 
 from __future__ import annotations
 
+import ast
 import pathlib
 
 _PAQUETE = pathlib.Path(__file__).resolve().parent.parent / "sky_claw"
@@ -91,6 +92,10 @@ _LO_CONSTRUYEN_POR_ENCARGO: dict[str, str] = {
 #:                     vuelve; la que falla queda nombrada en el resultado (no hay
 #:                     "salida limpia" que esconda un fallo) y tras un corte la
 #:                     recuperación (``reconciliar_tras_corte``) devuelve lo apartado.
+#: ``"apartado"``    — move-aside POR ARCHIVO con journal propio en la raíz de la instancia
+#:                     (PR-L de Grass Cache, D-L2): el journal se escribe ANTES de mover, la
+#:                     operación revierte al fallar y, tras un corte, el barrido de arranque
+#:                     (``rollback_reconciler``) restaura lo apartado bajo el mismo lock.
 #: ``"no-muta"``     — no produce salida propia que revertir (motivo nombrado).
 #: ``"pendiente"``   — U-04 sigue ABIERTO acá, con el motivo nombrado. NO es un
 #:                     "ya lo miramos": es deuda declarada, y el test de abajo
@@ -110,6 +115,9 @@ MECANISMO_DE_ROLLBACK: dict[str, str] = {
     "sky_claw/local/tools/bodyslide_service.py": "directorio",
     # PR-K: la publicación del caché de pasto aparta el mod previo a un backup journaleado.
     "sky_claw/local/tools/grass_publicacion.py": "directorio",
+    # PR-L: la activación aparta los `.cgid` de `overwrite/Grass` con journal y los devuelve si
+    # los pasos 4–6 fallan (el mod publicado no se deshace: su journal ya llegó a PUBLISHED).
+    "sky_claw/local/tools/grass_activacion.py": "apartado",
     # NP-O0b2: el escritor de la salida del generador nativo de parallax toma el
     # lock con target_files=[] porque su rollback no es el snapshot: es el
     # protocolo propio de papelera + pendiente, que el lote no puede saltear.
@@ -190,6 +198,29 @@ def test_quien_dice_revertir_por_papelera_ejecuta_la_recuperacion_del_protocolo(
     } - {"sky_claw/local/native_parallax/output.py"}  # define la reconciliación pura
 
     assert declarados == reales
+
+
+def test_quien_dice_revertir_por_apartado_lo_recupera_en_el_arranque() -> None:
+    """``"apartado"`` tampoco es prosa: quien figura así define ``recuperar_apartados_*`` y el
+    reconciliador de arranque la importa; quien la define tiene que estar clasificado así."""
+    declarados = {m for m, mecanismo in MECANISMO_DE_ROLLBACK.items() if mecanismo == "apartado"}
+    reales: set[str] = set()
+    for ruta in _PAQUETE.rglob("*.py"):
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+        if any(
+            isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name.startswith("recuperar_apartados_")
+            for n in arbol.body
+        ):
+            reales.add(ruta.relative_to(_PAQUETE.parent).as_posix())
+    assert declarados == reales
+
+    reconciliador = ast.parse((_PAQUETE / "local" / "tools" / "rollback_reconciler.py").read_text(encoding="utf-8"))
+    importados = {
+        (n.module or "").rsplit(".", 1)[-1]
+        for n in ast.walk(reconciliador)
+        if isinstance(n, ast.ImportFrom) and any(a.name.startswith("recuperar_apartados_") for a in n.names)
+    }
+    assert importados == {pathlib.PurePosixPath(m).stem for m in declarados}
 
 
 def test_quien_construye_el_move_aside_por_encargo_nombra_su_motivo() -> None:

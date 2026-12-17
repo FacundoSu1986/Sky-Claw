@@ -1293,6 +1293,9 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         # PR-K: la publicación del caché de pasto reusa almacén, veredictos y la escritura atómica,
         # igual que la mecánica genérica (misma deuda declarada en PR-J).
         "sky_claw/local/tools/grass_publicacion.py",
+        # PR-L: el apartado de `overwrite/Grass` reusa `IdentidadDeProceso`, `InformeDeRecuperacion` y
+        # los veredictos para que el arranque informe con el mismo vocabulario.
+        "sky_claw/local/tools/grass_activacion.py",
         # PR 2d-2c-2b: el servicio toma ``JournalError`` para clasificar el journal de publicación.
         "sky_claw/local/tools/bodyslide_service.py",
     }

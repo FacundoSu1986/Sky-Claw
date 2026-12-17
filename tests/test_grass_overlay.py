@@ -437,6 +437,9 @@ CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
     "sky_claw/local/tools/grass_manifiesto.py": frozenset({".cgid"}),
     # PR-K: copia los .cgid certificados de overwrite/Grass a `<mod>/grass/` (D-K4: sólo .cgid).
     "sky_claw/local/tools/grass_publicacion.py": frozenset({".cgid", "grass"}),
+    # PR-L: resuelve `grass/` con la variante estricta del lector único; el `.cgid` sólo valida que el journal de
+    # SU apartado nombre `.cgid` (una ruta ajena en un journal adulterado nunca se mueve).
+    "sky_claw/local/tools/grass_activacion.py": frozenset({".cgid"}),
     "sky_claw/local/tools/seasons_ini.py": frozenset({"Grass"}),
 }
 
