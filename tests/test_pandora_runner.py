@@ -25,6 +25,7 @@ from sky_claw.local.tools.pandora_runner import (
     _marcas_del_log,
     _VeredictoDelLog,
 )
+from tests._symlink_guard import puede_crear_symlinks
 
 
 @pytest.fixture(autouse=True)
@@ -888,6 +889,45 @@ async def test_con_la_lease_perdida_guarda_el_original_recuperable(tmp_path: pat
     await _correr_con_veto(runner, restaura=False)
 
     assert (_settings_de(runner).parent / _COPIA).read_bytes() == original
+
+
+async def test_una_segunda_falla_no_pisa_la_copia_del_original(tmp_path: pathlib.Path) -> None:
+    """CodeRabbit #1215: con la TX pendiente, la corrida siguiente toma como "previo" el
+    archivo ya fijado; si su restauración también falla, no puede reemplazar la copia
+    que tiene los bytes originales del usuario."""
+    runner, _ = _preparar(tmp_path)
+    original = b'{"app": {"theme": 1}}'
+    _settings_de(runner).write_bytes(original)
+    carpeta = _settings_de(runner).parent
+
+    for _ in range(2):
+        with (
+            patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+            patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+        ):
+            resultado = await runner.run_pandora()
+
+    assert (carpeta / _COPIA).read_bytes() == original
+    copias = sorted(p.name for p in carpeta.iterdir() if p.name.startswith(_COPIA))
+    assert len(copias) == 2
+    assert any(copias[1] in aviso for aviso in resultado.warnings)
+
+
+@pytest.mark.skipif(not puede_crear_symlinks(), reason="este proceso no puede crear symlinks")
+async def test_la_copia_del_original_no_sigue_un_enlace_existente(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    _settings_de(runner).write_bytes(b'{"app": 1}')
+    ajeno = tmp_path / "ajeno.txt"
+    ajeno.write_bytes(b"ajeno")
+    (_settings_de(runner).parent / _COPIA).symlink_to(ajeno)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+    ):
+        await runner.run_pandora()
+
+    assert ajeno.read_bytes() == b"ajeno"
 
 
 async def test_el_aviso_de_settings_queda_disponible_aunque_la_corrida_falle(tmp_path: pathlib.Path) -> None:

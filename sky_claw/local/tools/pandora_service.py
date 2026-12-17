@@ -69,6 +69,10 @@ LISTA_DE_MODS_ACTIVOS = pathlib.Path("Pandora_Engine") / "ActiveMods.json"
 #: Tope defensivo de la lista que se siembra: un JSON de mods, no un árbol.
 _TOPE_DE_LISTA_DE_MODS = 1024 * 1024
 
+#: Etapa del pipeline de modding (``sky_claw/local/AGENTS.md``) para el ``extra``
+#: estructurado de los logs de fallo, como ``pipeline_stage`` en los hermanos.
+ETAPA_DE_PANDORA = 4
+
 #: Lo que Pandora 5 deja en la salida en TODA corrida, genere animaciones o no
 #: (rig del 15/12/2026): su log en la raíz y su contabilidad bajo ``Pandora_Engine``
 #: (``ActiveMods.json``, ``PreviousOutput.txt``). No cuenta como salida generada.
@@ -465,6 +469,7 @@ class PandoraPipelineService:
                 "Rollback de Pandora INCOMPLETO (TX %s): %s La TX queda PENDIENTE a propósito.",
                 journal_tx_id,
                 settings_sin_restaurar,
+                extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
             )
             return "Settings.json de Pandora sin restaurar; TX pendiente"
         if not hubo_restore:
@@ -781,7 +786,19 @@ class PandoraPipelineService:
                 )
             # Lock liberado y salida confirmada: el run fue exitoso (un fallo habría
             # salido por _RunFallidoError / PandoraExecutionError).
-            if journal_tx_id is not None and self._journal is not None:
+            aviso_tras_exito = _aviso_de_settings(runner)
+            if aviso_tras_exito is not None:
+                # La salida nueva es válida y se conserva, pero el Settings.json de
+                # Pandora no volvió a su estado previo: commitear afirmaría una TX
+                # cerrada con una mutación sin resolver. Queda PENDING (CodeRabbit #1215).
+                logger.critical(
+                    "Pandora generó salida válida, pero su Settings.json quedó sin restaurar (TX %s): %s "
+                    "La TX queda PENDIENTE a propósito.",
+                    journal_tx_id,
+                    aviso_tras_exito,
+                    extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
+                )
+            elif journal_tx_id is not None and self._journal is not None:
                 # El run ya terminó y el lock se liberó; un fallo de commit es de
                 # estado (el manifiesto ya quedó persistido), best-effort (no rompe
                 # el contrato "siempre devolver dict"). Espejo de loot_service.
