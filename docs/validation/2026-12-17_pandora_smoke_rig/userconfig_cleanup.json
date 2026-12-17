@@ -1,0 +1,30 @@
+{
+    "target_exists":  false,
+    "after":  [
+                  {
+                      "Path":  "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_1i1lfwswtshy5xec4miylu322kcs1qlu\\4.3.0.0\\user.config",
+                      "Size":  1663,
+                      "SHA":  "1721108908D18B09475DB59971B644F533DB19380DD99FCF1DB71C7A2E22DD11"
+                  },
+                  {
+                      "Path":  "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_asv4gk1pkiyhaykmnrw2wbfmdt4bcjfw\\5.0.0.0\\user.config",
+                      "Size":  1664,
+                      "SHA":  "498A001F5B4A5BBCEF9A342E88EF34019FC710F74B076F1D4BB86D3D127A95D9"
+                  },
+                  {
+                      "Path":  "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_na5ccpiadojxevfefdhxcv01tewqsm2y\\5.0.0.0\\user.config",
+                      "Size":  1664,
+                      "SHA":  "498A001F5B4A5BBCEF9A342E88EF34019FC710F74B076F1D4BB86D3D127A95D9"
+                  }
+              ],
+    "before":  {
+                   "Path":  "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe\\5.0.0.0\\user.config",
+                   "Size":  1664,
+                   "SHA":  "498A001F5B4A5BBCEF9A342E88EF34019FC710F74B076F1D4BB86D3D127A95D9"
+               },
+    "settings_bytes":  266,
+    "after_count":  3,
+    "target":  "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe",
+    "after_bytes":  4991,
+    "settings_sha":  "74508F7F1E54DC0FD57BC0B652CF088DF72FF2449B806488EFADA47F249C8DC1"
+}

@@ -1,0 +1,13 @@
+started_at=2026-12-17T18:28:08.4056923-03:00
+launcher_pwsh_pid=11644
+command=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa2_dag\repo\.venv\Scripts\python.exe -m sky_claw --mode gui --profile PandoraSmoke
+cwd=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run
+HOME=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home
+MO2_PATH=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\mo2
+MO2_PROFILE=PandoraSmoke
+SKYRIM_PATH=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\game
+PANDORA_EXE=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\copies\A\Pandora Behaviour Engine+.exe
+SKYCLAW_ISOLATED=1
+SKY_CLAW_GUI_EXIT_GRACE_SECONDS=0.3
+GUI_URL=http://127.0.0.1:8080
+API_URL=http://127.0.0.1:8765

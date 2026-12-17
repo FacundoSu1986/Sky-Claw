@@ -1,0 +1,107 @@
+{
+  "h6_output_identical": true,
+  "h6_output_count": 12,
+  "h6_output_aggregate": "071c0f03ce08955142d240bbb7640bf4959c17fe70536d7ec9890c8ff9da7696",
+  "h6_rollback_artifacts": [],
+  "h6_tx": [
+    [
+      1,
+      "committed",
+      "2026-12-17 21:04:39",
+      null
+    ],
+    [
+      2,
+      "committed",
+      "2026-12-17 21:05:02",
+      null
+    ],
+    [
+      3,
+      "committed",
+      "2026-12-17 21:05:10",
+      null
+    ],
+    [
+      4,
+      "rolled_back",
+      "2026-12-17 21:05:21",
+      "2026-12-17 21:05:23"
+    ],
+    [
+      5,
+      "rolled_back",
+      "2026-12-17 21:29:12",
+      "2026-12-17 21:29:18"
+    ]
+  ],
+  "h6_pending_count": 0,
+  "h5_meshes_identical": true,
+  "h5_game_outside_identical": true,
+  "h5_game_delta": {
+    "game_new": [],
+    "game_removed": [],
+    "game_changed": []
+  },
+  "contract_1215": {
+    "copy_a_settings_exists": false,
+    "copy_a_ante": [],
+    "copy_a_engine_log": false,
+    "copy_b_settings_exists": false,
+    "engine_logs": {
+      "copy_a": false,
+      "output": true,
+      "data": false,
+      "game_root": false
+    },
+    "output_same_as_p2_baseline": true
+  },
+  "anti_fallback": {
+    "fallback": {
+      "diff": [],
+      "after": {
+        "count": 6,
+        "bytes": 2696181,
+        "aggregate_sha256": "128ab7c1d5df90085f0055810f9e3ee60719d73e6c2398dd9bb3cba7be4f6b20"
+      },
+      "count_before": 6,
+      "count_after": 6
+    },
+    "localappdata_settings": {
+      "diff": [],
+      "after": {
+        "count": 1,
+        "bytes": 266,
+        "aggregate_sha256": "c6bfa6d05aef6e875f6f06c5050612f3750eeb57acca0f278b4a6097dc347ddf"
+      },
+      "count_before": 1,
+      "count_after": 1
+    }
+  },
+  "userconfig": {
+    "count": 4,
+    "files": [
+      "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_1i1lfwswtshy5xec4miylu322kcs1qlu\\4.3.0.0\\user.config",
+      "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_asv4gk1pkiyhaykmnrw2wbfmdt4bcjfw\\5.0.0.0\\user.config",
+      "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_na5ccpiadojxevfefdhxcv01tewqsm2y\\5.0.0.0\\user.config",
+      "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe\\5.0.0.0\\user.config"
+    ],
+    "diff": [
+      {
+        "rel": "Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe/5.0.0.0/user.config",
+        "before": false,
+        "after": true
+      }
+    ]
+  },
+  "real_sources_all_unchanged": true,
+  "real_absences": {
+    "Pandora_Output": false,
+    "Data_meshes": false
+  },
+  "processes": {
+    "pandora": [],
+    "gui": [],
+    "listeners": {}
+  }
+}

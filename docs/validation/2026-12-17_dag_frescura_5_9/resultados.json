@@ -1,0 +1,1469 @@
+{
+  "run_id": "20261217T202518Z",
+  "timestamp": "2026-12-17T17:25:18-03:00",
+  "host": "Windows-10-10.0.19045-SP0",
+  "user": "<usuario>",
+  "repo": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\repo",
+  "head": "e88b186a9ead679db8ea72ef06ff7fc3a587a48e",
+  "origin_main": "e88b186a9ead679db8ea72ef06ff7fc3a587a48e",
+  "rig": {
+    "mo2": "G:\\SkyClaw_R0_Rig_G\\mo2",
+    "game": "G:\\SkyClaw_R0_Rig_G\\skyrim",
+    "profile": "NGIO_Descartable"
+  },
+  "game_instance": {
+    "mo2": "G:\\Modding\\MO2\\SkyrimSE",
+    "game": "G:\\Modding\\Skyrim_Runtime_1.6.1170",
+    "profile": "<perfil-real>"
+  },
+  "sections": {},
+  "logs": {
+    "records_total": 66,
+    "stage9_records": [
+      {
+        "ts": "2026-12-17T20:25:19+00:00",
+        "section": "scenario2_gui_desatendido",
+        "level": "WARNING",
+        "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+        "message": "la etapa 9 desatendida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o corré la etapa 9 en modo asistido.",
+        "pipeline_stage": 9,
+        "pipeline_stage_present": true,
+        "tx_id": null,
+        "tx_id_present": true,
+        "exc_info": false
+      },
+      {
+        "ts": "2026-12-17T20:25:19+00:00",
+        "section": "scenario2_gui_denegado",
+        "level": "WARNING",
+        "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+        "pipeline_stage": 9,
+        "pipeline_stage_present": true,
+        "tx_id": null,
+        "tx_id_present": true,
+        "exc_info": false
+      },
+      {
+        "ts": "2026-12-17T20:25:19+00:00",
+        "section": "scenario2_agente_denegado",
+        "level": "INFO",
+        "logger": "sky_claw.app.agent.tools.lod_tools",
+        "message": "etapa 9 remota: ❌ Etapa 9 (asistido) falló tras 0.0 min: la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir igual quedó en denegada: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+        "pipeline_stage": null,
+        "pipeline_stage_present": false,
+        "tx_id": null,
+        "tx_id_present": false,
+        "exc_info": false
+      },
+      {
+        "ts": "2026-12-17T20:25:19+00:00",
+        "section": "scenario3_baseline",
+        "level": "WARNING",
+        "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+        "pipeline_stage": 9,
+        "pipeline_stage_present": true,
+        "tx_id": null,
+        "tx_id_present": true,
+        "exc_info": false
+      },
+      {
+        "ts": "2026-12-17T20:25:19+00:00",
+        "section": "scenario3_empty",
+        "level": "WARNING",
+        "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw); etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+        "pipeline_stage": 9,
+        "pipeline_stage_present": true,
+        "tx_id": null,
+        "tx_id_present": true,
+        "exc_info": false
+      },
+      {
+        "ts": "2026-12-17T20:25:19+00:00",
+        "section": "scenario3_nonexistent",
+        "level": "WARNING",
+        "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+        "pipeline_stage": 9,
+        "pipeline_stage_present": true,
+        "tx_id": null,
+        "tx_id_present": true,
+        "exc_info": false
+      }
+    ],
+    "stage9_by_section": {
+      "scenario2_gui_desatendido": [
+        {
+          "ts": "2026-12-17T20:25:19+00:00",
+          "section": "scenario2_gui_desatendido",
+          "level": "WARNING",
+          "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+          "message": "la etapa 9 desatendida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o corré la etapa 9 en modo asistido.",
+          "pipeline_stage": 9,
+          "pipeline_stage_present": true,
+          "tx_id": null,
+          "tx_id_present": true,
+          "exc_info": false
+        }
+      ],
+      "scenario2_gui_denegado": [
+        {
+          "ts": "2026-12-17T20:25:19+00:00",
+          "section": "scenario2_gui_denegado",
+          "level": "WARNING",
+          "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+          "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+          "pipeline_stage": 9,
+          "pipeline_stage_present": true,
+          "tx_id": null,
+          "tx_id_present": true,
+          "exc_info": false
+        }
+      ],
+      "scenario2_agente_denegado": [
+        {
+          "ts": "2026-12-17T20:25:19+00:00",
+          "section": "scenario2_agente_denegado",
+          "level": "INFO",
+          "logger": "sky_claw.app.agent.tools.lod_tools",
+          "message": "etapa 9 remota: ❌ Etapa 9 (asistido) falló tras 0.0 min: la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir igual quedó en denegada: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+          "pipeline_stage": null,
+          "pipeline_stage_present": false,
+          "tx_id": null,
+          "tx_id_present": false,
+          "exc_info": false
+        }
+      ],
+      "scenario3_baseline": [
+        {
+          "ts": "2026-12-17T20:25:19+00:00",
+          "section": "scenario3_baseline",
+          "level": "WARNING",
+          "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+          "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+          "pipeline_stage": 9,
+          "pipeline_stage_present": true,
+          "tx_id": null,
+          "tx_id_present": true,
+          "exc_info": false
+        }
+      ],
+      "scenario3_empty": [
+        {
+          "ts": "2026-12-17T20:25:19+00:00",
+          "section": "scenario3_empty",
+          "level": "WARNING",
+          "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+          "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw); etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+          "pipeline_stage": 9,
+          "pipeline_stage_present": true,
+          "tx_id": null,
+          "tx_id_present": true,
+          "exc_info": false
+        }
+      ],
+      "scenario3_nonexistent": [
+        {
+          "ts": "2026-12-17T20:25:19+00:00",
+          "section": "scenario3_nonexistent",
+          "level": "WARNING",
+          "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+          "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual. (confirmación: denegada)",
+          "pipeline_stage": 9,
+          "pipeline_stage_present": true,
+          "tx_id": null,
+          "tx_id_present": true,
+          "exc_info": false
+        }
+      ]
+    }
+  },
+  "git_worktree_status": "## HEAD (no branch)",
+  "real_config_hashes_before": {
+    "rig": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+    "user": "85a8d3cc19dfa22ae79b7e51b981e4108c69e04eef7babc07df4a367cf5c0f80",
+    "rig_config_bytes": 180,
+    "user_config_bytes": 850
+  },
+  "real_configs_unchanged_during_run": true,
+  "resolution": {
+    "rig": {
+      "env": {
+        "MO2_PATH": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "MO2_PROFILE": "NGIO_Descartable",
+        "SKYRIM_PATH": "G:\\SkyClaw_R0_Rig_G\\skyrim"
+      },
+      "selected_profile_in_modorganizer_ini": "NGIO_Descartable",
+      "resolved": {
+        "active_profile": "NGIO_Descartable",
+        "mo2_path": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "data_root_estricto": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "mods_dir": "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+        "skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim",
+        "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+        "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      "sandbox_roots": [
+        "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\sky_claw",
+        "G:\\Modding",
+        "G:\\SkyClaw_R0_Rig_G\\skyrim",
+        "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD",
+        "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+        "G:\\SkyClaw_R0_Rig_G\\mo2\\downloads",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\harness_home\\.sky_claw\\state\\loot",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\harness_home\\.sky_claw\\state",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\harness_home\\.sky_claw"
+      ],
+      "without_profile_flag": {
+        "active_profile": "Default",
+        "note": "Sky-Claw no lee selected_profile de ModOrganizer.ini; usa --profile/MO2_PROFILE/Default."
+      }
+    },
+    "real_game_instance": {
+      "env": {
+        "MO2_PATH": "G:\\Modding\\MO2\\SkyrimSE",
+        "MO2_PROFILE": "<perfil-real>",
+        "SKYRIM_PATH": "G:\\Modding\\Skyrim_Runtime_1.6.1170"
+      },
+      "selected_profile_in_modorganizer_ini": "<perfil-real>",
+      "resolved": {
+        "active_profile": "<perfil-real>",
+        "mo2_path": "G:\\Modding\\MO2\\SkyrimSE",
+        "data_root_estricto": "G:\\Modding\\MO2\\SkyrimSE",
+        "mods_dir": "G:\\Modding\\MO2\\SkyrimSE\\mods",
+        "skyrim_path": "G:\\Modding\\Skyrim_Runtime_1.6.1170",
+        "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+        "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      "sandbox_roots": [
+        "G:\\Modding\\MO2\\SkyrimSE",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\sky_claw",
+        "G:\\Modding",
+        "G:\\Modding\\Skyrim_Runtime_1.6.1170",
+        "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD",
+        "G:\\Modding\\MO2\\SkyrimSE\\mods",
+        "I:\\Archivo_Frio_DiscoG\\Modding_Caches\\MO2_SkyrimSE_downloads",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\harness_home\\.sky_claw\\state\\loot",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\harness_home\\.sky_claw\\state",
+        "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\harness_home\\.sky_claw"
+      ],
+      "without_profile_flag": {
+        "active_profile": "Default"
+      }
+    }
+  },
+  "scenario1_rig": {
+    "verificar_etapas_previas": {
+      "estados": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ],
+      "completas": false,
+      "bloqueantes": [
+        "6",
+        "7"
+      ],
+      "motivos": [
+        {
+          "codigo": "BASHED_PATCH_NO_HABILITADO",
+          "dependencias": [
+            "6"
+          ],
+          "estado": "MISSING",
+          "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+        },
+        {
+          "codigo": "SYNTHESIS_NO_HABILITADO",
+          "dependencias": [
+            "7"
+          ],
+          "estado": "MISSING",
+          "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        }
+      ]
+    },
+    "links": {
+      "components": [
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G\\mo2\\profiles\\NGIO_Descartable",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G\\mo2\\profiles",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G\\mo2",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        }
+      ],
+      "capture_files": [
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G\\mo2\\profiles\\NGIO_Descartable\\plugins.txt",
+          "exists": true,
+          "link_kind": null
+        },
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G\\mo2\\profiles\\NGIO_Descartable\\loadorder.txt",
+          "exists": true,
+          "link_kind": null
+        },
+        {
+          "path": "G:\\SkyClaw_R0_Rig_G\\mo2\\profiles\\NGIO_Descartable\\modlist.txt",
+          "exists": true,
+          "link_kind": null
+        }
+      ],
+      "mods_dir": "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+      "mods_dir_reparse_points": [],
+      "downloads": {
+        "path": "G:\\SkyClaw_R0_Rig_G\\mo2\\downloads",
+        "is_symlink": false,
+        "exists": true
+      },
+      "capturar_perfil_ok": true,
+      "capturar_perfil_result": {
+        "plugins.txt": 210,
+        "loadorder.txt": 281,
+        "modlist.txt": 566
+      }
+    },
+    "parse": {
+      "plugins.txt": {
+        "present": true,
+        "bytes": 210,
+        "sha256": "60565740a2e8cf5dea6909fee3f061d78068d142211790aa1c51574634adc873",
+        "bom_utf8": false,
+        "crlf": true,
+        "lf_only": false,
+        "utf8_ok": true,
+        "first_line": "# This file was automatically generated by Mod Organizer."
+      },
+      "loadorder.txt": {
+        "present": true,
+        "bytes": 281,
+        "sha256": "c418b882a1efe7a20cbaea3a0237253058bbf23530aa4caf05ef9ebcd546f69e",
+        "bom_utf8": false,
+        "crlf": true,
+        "lf_only": false,
+        "utf8_ok": true,
+        "first_line": "# This file was automatically generated by Mod Organizer."
+      },
+      "modlist.txt": {
+        "present": true,
+        "bytes": 566,
+        "sha256": "85f4303e1e866bfca9f66e66311a1911ce47caefd0667d9d6e4abdfabfb6af47",
+        "bom_utf8": false,
+        "crlf": true,
+        "lf_only": false,
+        "utf8_ok": true,
+        "first_line": "# This file was automatically generated by Mod Organizer."
+      },
+      "plugins_parsed_ok": true,
+      "plugins_enabled_count": 1,
+      "plugins_enabled": [
+        "ModSoloOverlay.esp"
+      ],
+      "plugins_bashed_enabled": false,
+      "plugins_synthesis_enabled": [],
+      "modlist_parsed_ok": true,
+      "modlist_enabled_count": 4,
+      "modlist_enabled_head": [
+        "NGIO-Rig SKSE 2.2.6",
+        "NGIO-Rig Address Library v13",
+        "NGIO-Rig NGIO 1.0.17",
+        "PR_I_Overlay_Fixture"
+      ]
+    },
+    "ground_truth": {
+      "enabled_mods_count": 4,
+      "plugins_bashed_enabled": false,
+      "plugins_synthesis_enabled": [],
+      "bashed_files": [],
+      "synthesis_files": [],
+      "grass": {
+        "overwrite_Grass": {
+          "normal": 307,
+          "seasonal": 0,
+          "empty_normal": 0,
+          "normal_nonempty": 307
+        },
+        "mods_Grass": {}
+      },
+      "grass_normal_nonempty_total": 307
+    },
+    "receipt_store_isolated_exists": false,
+    "real_receipt_store_user": {
+      "path": "C:\\Users\\<usuario>\\.sky_claw\\state\\etapa6_testigos.json",
+      "bytes": 2
+    }
+  },
+  "scenario1_real_game": {
+    "verificar_etapas_previas": {
+      "estados": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "MISSING"
+      },
+      "faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+        "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+      ],
+      "completas": false,
+      "bloqueantes": [
+        "6",
+        "7",
+        "8"
+      ],
+      "motivos": [
+        {
+          "codigo": "BASHED_PATCH_NO_HABILITADO",
+          "dependencias": [
+            "6"
+          ],
+          "estado": "MISSING",
+          "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+        },
+        {
+          "codigo": "SYNTHESIS_NO_HABILITADO",
+          "dependencias": [
+            "7"
+          ],
+          "estado": "MISSING",
+          "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        },
+        {
+          "codigo": "GRASS_CACHE_NO_VISIBLE",
+          "dependencias": [
+            "8"
+          ],
+          "estado": "MISSING",
+          "texto": "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+        }
+      ]
+    },
+    "links": {
+      "components": [
+        {
+          "path": "G:\\Modding\\MO2\\SkyrimSE\\profiles\\<perfil-real>",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\Modding\\MO2\\SkyrimSE\\profiles",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\Modding\\MO2\\SkyrimSE",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\Modding\\MO2",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\Modding",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        },
+        {
+          "path": "G:\\",
+          "exists": true,
+          "link_kind": null,
+          "is_symlink": false,
+          "reparse": false
+        }
+      ],
+      "capture_files": [
+        {
+          "path": "G:\\Modding\\MO2\\SkyrimSE\\profiles\\<perfil-real>\\plugins.txt",
+          "exists": true,
+          "link_kind": null
+        },
+        {
+          "path": "G:\\Modding\\MO2\\SkyrimSE\\profiles\\<perfil-real>\\loadorder.txt",
+          "exists": true,
+          "link_kind": null
+        },
+        {
+          "path": "G:\\Modding\\MO2\\SkyrimSE\\profiles\\<perfil-real>\\modlist.txt",
+          "exists": true,
+          "link_kind": null
+        }
+      ],
+      "mods_dir": "G:\\Modding\\MO2\\SkyrimSE\\mods",
+      "mods_dir_reparse_points": [],
+      "downloads": {
+        "path": "G:\\Modding\\MO2\\SkyrimSE\\downloads",
+        "is_symlink": false,
+        "exists": true
+      },
+      "capturar_perfil_ok": true,
+      "capturar_perfil_result": {
+        "plugins.txt": 1351,
+        "loadorder.txt": 3415,
+        "modlist.txt": 3019
+      }
+    },
+    "parse": {
+      "plugins.txt": {
+        "present": true,
+        "bytes": 1351,
+        "sha256": "abcc7bfe7618cd1450f715b5d09324e3661679a54b98a1ed5ba1817ab6468309",
+        "bom_utf8": false,
+        "crlf": true,
+        "lf_only": false,
+        "utf8_ok": true,
+        "first_line": "# This file was automatically generated by Mod Organizer."
+      },
+      "loadorder.txt": {
+        "present": true,
+        "bytes": 3415,
+        "sha256": "1ba125ee5b4426f0baa898e5e2540a818a0bb0823044a82865dddf780595240a",
+        "bom_utf8": false,
+        "crlf": true,
+        "lf_only": false,
+        "utf8_ok": true,
+        "first_line": "# This file was automatically generated by Mod Organizer."
+      },
+      "modlist.txt": {
+        "present": true,
+        "bytes": 3019,
+        "sha256": "528877fe376559efe4a9c59e66d2e09ac70edd4831a0af8b47365606b01e9064",
+        "bom_utf8": false,
+        "crlf": true,
+        "lf_only": false,
+        "utf8_ok": true,
+        "first_line": "# This file was automatically generated by Mod Organizer."
+      },
+      "plugins_parsed_ok": true,
+      "plugins_enabled_count": 45,
+      "plugins_enabled": [
+        "RetreteVIP.esl",
+        "CelestialDwemerArsenal.esl",
+        "SableSanMartin.esl",
+        "SovengradeEstatua.esl",
+        "SovengradeEstatua_Ambiente.esp",
+        "unofficial skyrim special edition patch.esp",
+        "DagaFantasia.esl",
+        "RaceMenu.esp",
+        "alternate start - live another life.esp",
+        "DynamicArmorMenu.esp",
+        "UIExtensions.esp",
+        "FCWeatherTornados.esp",
+        "DragonsreachBallistae.esp",
+        "DragonsreachBallistae_Outposts.esp",
+        "DragonsreachBallistae_Watchtower.esp",
+        "DragonsreachBallistae_WhiterunTowers.esp",
+        "DragonsreachBallistae_GuardAnims.esp",
+        "DwemerRetextureCCForgottenSpiderBoss.esp",
+        "DwemerRetextureCCWraithguardBoss.esp",
+        "FCWeatherTornados_Ceniza.esp",
+        "FCWeatherTornados_Debris.esp",
+        "FCWeatherTornados_Tomes.esp",
+        "Folkvangr - Grass and Landscape Overhaul.esp",
+        "SkyrimTelemetry.esp",
+        "GuardianesColegioHibernalia.esp",
+        "HappyLittleTrees.esp",
+        "SectorStatueArco_Test.esp",
+        "HawkScout.esp",
+        "HDD_Spike.esp",
+        "SkyUI_SE.esp",
+        "HuevosDeDovah.esp",
+        "ImperialArmoredMammoth.esp",
+        "MazoSismico.esp",
+        "MCMHelper.esp",
+        "Particle Patch.esp",
+        "RaceMenuPlugin.esp",
+        "RiverwoodTunelGlicinas.esp",
+        "TFC Hotkey.esp",
+        "Vanilla CS Bottle Tweaks.esp",
+        "water mod.esp",
+        "Whiterun Has Walls.esp",
+        "Whiterun Has Walls - Higher Walls.esp",
+        "Whiterun Has Walls - City Exterior.esp",
+        "DragonsreachBallistae_WHW_Patch.esp",
+        "MORPHFORGE.esp"
+      ],
+      "plugins_bashed_enabled": false,
+      "plugins_synthesis_enabled": [],
+      "modlist_parsed_ok": true,
+      "modlist_enabled_count": 85,
+      "modlist_enabled_head": [
+        "SkyrimTelemetry",
+        "Address Library All in One",
+        "Unofficial Skyrim Special Edition Patch",
+        "PapyrusUtil AE SE - Scripting Utility Functions",
+        "powerofthree's Tweaks"
+      ]
+    },
+    "ground_truth": {
+      "enabled_mods_count": 85,
+      "plugins_bashed_enabled": false,
+      "plugins_synthesis_enabled": [],
+      "bashed_files": [],
+      "synthesis_files": [],
+      "grass": {
+        "overwrite_Grass": {
+          "normal": 0,
+          "seasonal": 0,
+          "empty_normal": 0,
+          "normal_nonempty": 0
+        },
+        "mods_Grass": {}
+      },
+      "grass_normal_nonempty_total": 0
+    }
+  },
+  "scenario2": {
+    "gui_desatendido": {
+      "success": false,
+      "message": "la etapa 9 desatendida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o corré la etapa 9 en modo asistido.",
+      "errors": [
+        "la etapa 9 desatendida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o corré la etapa 9 en modo asistido."
+      ],
+      "etapas_faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ],
+      "estados_etapas_previas": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "assisted": false,
+      "interaction_mode": "desatendido"
+    },
+    "agente_sin_canal": {
+      "success": false,
+      "message": "la etapa 9 no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+      "etapas_faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ],
+      "estados_etapas_previas": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      }
+    },
+    "gui_denegado": {
+      "success": false,
+      "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual.",
+      "errors": [
+        "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual."
+      ],
+      "etapas_faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ],
+      "estados_etapas_previas": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "confirmacion": "denegada",
+      "assisted": true,
+      "interaction_mode": "asistido"
+    },
+    "agente_denegado_iniciar": {
+      "success": true,
+      "message": "",
+      "estado": "esperando_aprobacion",
+      "trabajo_id": "lods-20261217-202519-211e38",
+      "instrucciones": "Faltan etapas previas: primero te llega por este canal la pregunta de si seguir igual; sin tu aprobación la etapa 9 no arranca. Modo asistido: alguien tiene que operar la ventana de TexGen/DynDOLOD en la PC.",
+      "etapas_faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ],
+      "estados_etapas_previas": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "avisos": [
+        "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero."
+      ]
+    },
+    "agente_denegado_estado": {
+      "success": true,
+      "message": "",
+      "trabajo_id": "lods-20261217-202519-211e38",
+      "estado": "fallido",
+      "parametros": {
+        "preset": "Medium",
+        "run_texgen": true,
+        "create_snapshot": false,
+        "interaction_mode": "asistido"
+      },
+      "iniciado_en": 1797539119.2068334,
+      "duracion_segundos": 0.0,
+      "etapas_faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ],
+      "estados_etapas_previas": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "resultado": {
+        "success": false,
+        "message": "la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir igual quedó en denegada: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      }
+    },
+    "parity": {
+      "desatendido_map_igual": true,
+      "desatendido_faltantes_igual": true,
+      "denegado_map_igual": true,
+      "denegado_faltantes_igual": true,
+      "gui_desatendido_map": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "agente_sin_canal_map": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "gui_denegado_map": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      },
+      "agente_denegado_map": {
+        "6": "MISSING",
+        "7": "MISSING",
+        "8": "COMMITTED_FRESH"
+      }
+    },
+    "approver_calls": {
+      "gui": [
+        {
+          "faltantes": [
+            "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+            "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          ]
+        }
+      ],
+      "agente": [
+        {
+          "faltantes": [
+            "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+            "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          ]
+        }
+      ]
+    },
+    "execute_calls": []
+  },
+  "scenario3": {
+    "baseline_valido": {
+      "config_skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim",
+      "env_skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim",
+      "resolved": {
+        "active_profile": "NGIO_Descartable",
+        "mo2_path": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "data_root_estricto": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "mods_dir": "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+        "skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim",
+        "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+        "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      "evidencia": {
+        "estados": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "completas": false,
+        "bloqueantes": [
+          "6",
+          "7"
+        ],
+        "motivos": [
+          {
+            "codigo": "BASHED_PATCH_NO_HABILITADO",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+          },
+          {
+            "codigo": "SYNTHESIS_NO_HABILITADO",
+            "dependencias": [
+              "7"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          }
+        ]
+      },
+      "checklist": {
+        "listo": true,
+        "bloqueantes": [],
+        "avisos": [
+          "etapas_previas"
+        ],
+        "guia": {
+          "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+          "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+          "detalle_tecnico": "checklist de la etapa 9: etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        }
+      },
+      "gui_result": {
+        "success": false,
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual.",
+        "errors": [
+          "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual."
+        ],
+        "etapas_faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "estados_etapas_previas": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "confirmacion": "denegada",
+        "assisted": true,
+        "interaction_mode": "asistido"
+      },
+      "approver_calls": [
+        {
+          "faltantes": [
+            "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+            "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          ]
+        }
+      ],
+      "execute_calls": [],
+      "config_copy_sha": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d"
+    },
+    "skyrim_path_vacio": {
+      "config_skyrim_path": "",
+      "env_skyrim_path": "",
+      "resolved": {
+        "active_profile": "NGIO_Descartable",
+        "mo2_path": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "data_root_estricto": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "mods_dir": "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+        "skyrim_path": null,
+        "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+        "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      "evidencia": {
+        "estados": {
+          "6": "STALE",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw)",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "completas": false,
+        "bloqueantes": [
+          "6",
+          "7"
+        ],
+        "motivos": [
+          {
+            "codigo": "BASHED_PATCH_NO_HABILITADO",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+          },
+          {
+            "codigo": "RAIZ_FALTANTE_ETAPA6",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "STALE",
+            "texto": "etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw)"
+          },
+          {
+            "codigo": "SYNTHESIS_NO_HABILITADO",
+            "dependencias": [
+              "7"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          }
+        ]
+      },
+      "checklist": {
+        "listo": true,
+        "bloqueantes": [],
+        "avisos": [
+          "etapas_previas"
+        ],
+        "guia": {
+          "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw); etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+          "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+          "detalle_tecnico": "checklist de la etapa 9: etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw); etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        }
+      },
+      "gui_result": {
+        "success": false,
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw); etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual.",
+        "errors": [
+          "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw); etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual."
+        ],
+        "etapas_faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw)",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "estados_etapas_previas": {
+          "6": "STALE",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "confirmacion": "denegada",
+        "assisted": true,
+        "interaction_mode": "asistido"
+      },
+      "approver_calls": [
+        {
+          "faltantes": [
+            "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+            "etapa 6 (Wrye Bash): STALE — falta la carpeta de Skyrim: sin esa ruta no se puede comprobar que el Bashed Patch esté al día (revisala en la configuración de Sky-Claw)",
+            "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          ]
+        }
+      ],
+      "execute_calls": [],
+      "config_copy_sha": "c82631ac460f661eda9ca782df33d6ea365db71d4cf9d01782c1175fa194e607"
+    },
+    "skyrim_path_inexistente": {
+      "config_skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim_NO_EXISTE",
+      "env_skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim_NO_EXISTE",
+      "resolved": {
+        "active_profile": "NGIO_Descartable",
+        "mo2_path": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "data_root_estricto": "G:\\SkyClaw_R0_Rig_G\\mo2",
+        "mods_dir": "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+        "skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim_NO_EXISTE",
+        "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+        "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      "evidencia": {
+        "estados": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "completas": false,
+        "bloqueantes": [
+          "6",
+          "7"
+        ],
+        "motivos": [
+          {
+            "codigo": "BASHED_PATCH_NO_HABILITADO",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+          },
+          {
+            "codigo": "SYNTHESIS_NO_HABILITADO",
+            "dependencias": [
+              "7"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          }
+        ]
+      },
+      "checklist": {
+        "listo": true,
+        "bloqueantes": [],
+        "avisos": [
+          "etapas_previas"
+        ],
+        "guia": {
+          "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+          "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+          "detalle_tecnico": "checklist de la etapa 9: etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        }
+      },
+      "gui_result": {
+        "success": false,
+        "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual.",
+        "errors": [
+          "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual."
+        ],
+        "etapas_faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "estados_etapas_previas": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "confirmacion": "denegada",
+        "assisted": true,
+        "interaction_mode": "asistido"
+      },
+      "approver_calls": [
+        {
+          "faltantes": [
+            "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+            "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          ]
+        }
+      ],
+      "execute_calls": [],
+      "config_copy_sha": "242aa284423d3b085d918552eb30822864fb6fd092769ce8d9a1d9adc6ea86cb"
+    },
+    "restore": {
+      "config_copy_sha": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+      "original_copy_sha": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+      "restored_exact": true,
+      "real_rig_config_sha_before": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+      "real_rig_config_sha_after": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+      "real_rig_config_unchanged": true,
+      "real_user_config_sha_before": "85a8d3cc19dfa22ae79b7e51b981e4108c69e04eef7babc07df4a367cf5c0f80",
+      "real_user_config_sha_after": "85a8d3cc19dfa22ae79b7e51b981e4108c69e04eef7babc07df4a367cf5c0f80",
+      "real_user_config_unchanged": true
+    },
+    "real_game_missing_skyrim_config": {
+      "skyrim_path_from_user_config": "G:\\Modding\\FrozenClones\\clone-p7-01",
+      "resolved": {
+        "active_profile": "<perfil-real>",
+        "mo2_path": "G:\\Modding\\MO2\\SkyrimSE",
+        "data_root_estricto": "G:\\Modding\\MO2\\SkyrimSE",
+        "mods_dir": "G:\\Modding\\MO2\\SkyrimSE\\mods",
+        "skyrim_path": "G:\\Modding\\FrozenClones\\clone-p7-01",
+        "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+        "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      "evidencia": {
+        "estados": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "MISSING"
+        },
+        "faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+          "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+        ],
+        "completas": false,
+        "bloqueantes": [
+          "6",
+          "7",
+          "8"
+        ],
+        "motivos": [
+          {
+            "codigo": "BASHED_PATCH_NO_HABILITADO",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+          },
+          {
+            "codigo": "SYNTHESIS_NO_HABILITADO",
+            "dependencias": [
+              "7"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          },
+          {
+            "codigo": "GRASS_CACHE_NO_VISIBLE",
+            "dependencias": [
+              "8"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+          }
+        ]
+      },
+      "checklist": {
+        "listo": true,
+        "bloqueantes": [],
+        "avisos": [
+          "etapas_previas"
+        ],
+        "guia": {
+          "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp; etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan).",
+          "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+          "detalle_tecnico": "checklist de la etapa 9: etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp; etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+        }
+      }
+    }
+  },
+  "scenario4": {
+    "rig": {
+      "evidencia": {
+        "estados": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "COMMITTED_FRESH"
+        },
+        "faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        ],
+        "completas": false,
+        "bloqueantes": [
+          "6",
+          "7"
+        ],
+        "motivos": [
+          {
+            "codigo": "BASHED_PATCH_NO_HABILITADO",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+          },
+          {
+            "codigo": "SYNTHESIS_NO_HABILITADO",
+            "dependencias": [
+              "7"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          }
+        ]
+      },
+      "events": [
+        {
+          "event": "capturar_perfil",
+          "perfil": "G:\\SkyClaw_R0_Rig_G\\mo2\\profiles\\NGIO_Descartable",
+          "capture_id": 2108209299712,
+          "hashes": {
+            "plugins.txt": "60565740a2e8cf5dea6909fee3f061d78068d142211790aa1c51574634adc873",
+            "loadorder.txt": "c418b882a1efe7a20cbaea3a0237253058bbf23530aa4caf05ef9ebcd546f69e",
+            "modlist.txt": "85f4303e1e866bfca9f66e66311a1911ce47caefd0667d9d6e4abdfabfb6af47"
+          }
+        },
+        {
+          "event": "_plugins_habilitados_de_bytes",
+          "bytes_id": 2108208748848,
+          "sha256": "60565740a2e8cf5dea6909fee3f061d78068d142211790aa1c51574634adc873"
+        },
+        {
+          "event": "evaluar_etapa6",
+          "capture_id": 2108209299712,
+          "is_same_object_as_last_capture": true,
+          "keys": [
+            "loadorder.txt",
+            "modlist.txt",
+            "plugins.txt"
+          ]
+        },
+        {
+          "event": "hay_cache_de_pasto_visible",
+          "modlist_bytes_id": 2108176401616,
+          "modlist_bytes_sha256": "85f4303e1e866bfca9f66e66311a1911ce47caefd0667d9d6e4abdfabfb6af47",
+          "modlist_bytes_is_none": false
+        }
+      ],
+      "capture_calls": 1,
+      "eval6_calls": 1,
+      "parse": {
+        "plugins.txt": {
+          "present": true,
+          "bytes": 210,
+          "sha256": "60565740a2e8cf5dea6909fee3f061d78068d142211790aa1c51574634adc873",
+          "bom_utf8": false,
+          "crlf": true,
+          "lf_only": false,
+          "utf8_ok": true,
+          "first_line": "# This file was automatically generated by Mod Organizer."
+        },
+        "loadorder.txt": {
+          "present": true,
+          "bytes": 281,
+          "sha256": "c418b882a1efe7a20cbaea3a0237253058bbf23530aa4caf05ef9ebcd546f69e",
+          "bom_utf8": false,
+          "crlf": true,
+          "lf_only": false,
+          "utf8_ok": true,
+          "first_line": "# This file was automatically generated by Mod Organizer."
+        },
+        "modlist.txt": {
+          "present": true,
+          "bytes": 566,
+          "sha256": "85f4303e1e866bfca9f66e66311a1911ce47caefd0667d9d6e4abdfabfb6af47",
+          "bom_utf8": false,
+          "crlf": true,
+          "lf_only": false,
+          "utf8_ok": true,
+          "first_line": "# This file was automatically generated by Mod Organizer."
+        },
+        "plugins_parsed_ok": true,
+        "plugins_enabled_count": 1,
+        "plugins_enabled": [
+          "ModSoloOverlay.esp"
+        ],
+        "plugins_bashed_enabled": false,
+        "plugins_synthesis_enabled": [],
+        "modlist_parsed_ok": true,
+        "modlist_enabled_count": 4,
+        "modlist_enabled_head": [
+          "NGIO-Rig SKSE 2.2.6",
+          "NGIO-Rig Address Library v13",
+          "NGIO-Rig NGIO 1.0.17",
+          "PR_I_Overlay_Fixture"
+        ]
+      }
+    },
+    "real_game": {
+      "evidencia": {
+        "estados": {
+          "6": "MISSING",
+          "7": "MISSING",
+          "8": "MISSING"
+        },
+        "faltantes": [
+          "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+          "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+          "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+        ],
+        "completas": false,
+        "bloqueantes": [
+          "6",
+          "7",
+          "8"
+        ],
+        "motivos": [
+          {
+            "codigo": "BASHED_PATCH_NO_HABILITADO",
+            "dependencias": [
+              "6"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+          },
+          {
+            "codigo": "SYNTHESIS_NO_HABILITADO",
+            "dependencias": [
+              "7"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+          },
+          {
+            "codigo": "GRASS_CACHE_NO_VISIBLE",
+            "dependencias": [
+              "8"
+            ],
+            "estado": "MISSING",
+            "texto": "etapa 8 (No Grass In Objects): no hay cache de grass normal visible en overwrite/Grass ni en un mod habilitado (se exige un *.cgid con nombre de celda, no vacío y ganador del overlay; las cachés estacionales .WIN/.SPR/.SUM/.AUT.cgid no cuentan)"
+          }
+        ]
+      },
+      "events": [
+        {
+          "event": "capturar_perfil",
+          "perfil": "G:\\Modding\\MO2\\SkyrimSE\\profiles\\<perfil-real>",
+          "capture_id": 2108209067456,
+          "hashes": {
+            "plugins.txt": "abcc7bfe7618cd1450f715b5d09324e3661679a54b98a1ed5ba1817ab6468309",
+            "loadorder.txt": "1ba125ee5b4426f0baa898e5e2540a818a0bb0823044a82865dddf780595240a",
+            "modlist.txt": "528877fe376559efe4a9c59e66d2e09ac70edd4831a0af8b47365606b01e9064"
+          }
+        },
+        {
+          "event": "_plugins_habilitados_de_bytes",
+          "bytes_id": 2108178550528,
+          "sha256": "abcc7bfe7618cd1450f715b5d09324e3661679a54b98a1ed5ba1817ab6468309"
+        },
+        {
+          "event": "evaluar_etapa6",
+          "capture_id": 2108209067456,
+          "is_same_object_as_last_capture": true,
+          "keys": [
+            "loadorder.txt",
+            "modlist.txt",
+            "plugins.txt"
+          ]
+        },
+        {
+          "event": "hay_cache_de_pasto_visible",
+          "modlist_bytes_id": 2108178583568,
+          "modlist_bytes_sha256": "528877fe376559efe4a9c59e66d2e09ac70edd4831a0af8b47365606b01e9064",
+          "modlist_bytes_is_none": false
+        }
+      ],
+      "capture_calls": 1,
+      "eval6_calls": 1,
+      "parse": {
+        "plugins.txt": {
+          "present": true,
+          "bytes": 1351,
+          "sha256": "abcc7bfe7618cd1450f715b5d09324e3661679a54b98a1ed5ba1817ab6468309",
+          "bom_utf8": false,
+          "crlf": true,
+          "lf_only": false,
+          "utf8_ok": true,
+          "first_line": "# This file was automatically generated by Mod Organizer."
+        },
+        "loadorder.txt": {
+          "present": true,
+          "bytes": 3415,
+          "sha256": "1ba125ee5b4426f0baa898e5e2540a818a0bb0823044a82865dddf780595240a",
+          "bom_utf8": false,
+          "crlf": true,
+          "lf_only": false,
+          "utf8_ok": true,
+          "first_line": "# This file was automatically generated by Mod Organizer."
+        },
+        "modlist.txt": {
+          "present": true,
+          "bytes": 3019,
+          "sha256": "528877fe376559efe4a9c59e66d2e09ac70edd4831a0af8b47365606b01e9064",
+          "bom_utf8": false,
+          "crlf": true,
+          "lf_only": false,
+          "utf8_ok": true,
+          "first_line": "# This file was automatically generated by Mod Organizer."
+        },
+        "plugins_parsed_ok": true,
+        "plugins_enabled_count": 45,
+        "plugins_enabled": [
+          "RetreteVIP.esl",
+          "CelestialDwemerArsenal.esl",
+          "SableSanMartin.esl",
+          "SovengradeEstatua.esl",
+          "SovengradeEstatua_Ambiente.esp",
+          "unofficial skyrim special edition patch.esp",
+          "DagaFantasia.esl",
+          "RaceMenu.esp",
+          "alternate start - live another life.esp",
+          "DynamicArmorMenu.esp",
+          "UIExtensions.esp",
+          "FCWeatherTornados.esp",
+          "DragonsreachBallistae.esp",
+          "DragonsreachBallistae_Outposts.esp",
+          "DragonsreachBallistae_Watchtower.esp",
+          "DragonsreachBallistae_WhiterunTowers.esp",
+          "DragonsreachBallistae_GuardAnims.esp",
+          "DwemerRetextureCCForgottenSpiderBoss.esp",
+          "DwemerRetextureCCWraithguardBoss.esp",
+          "FCWeatherTornados_Ceniza.esp",
+          "FCWeatherTornados_Debris.esp",
+          "FCWeatherTornados_Tomes.esp",
+          "Folkvangr - Grass and Landscape Overhaul.esp",
+          "SkyrimTelemetry.esp",
+          "GuardianesColegioHibernalia.esp",
+          "HappyLittleTrees.esp",
+          "SectorStatueArco_Test.esp",
+          "HawkScout.esp",
+          "HDD_Spike.esp",
+          "SkyUI_SE.esp",
+          "HuevosDeDovah.esp",
+          "ImperialArmoredMammoth.esp",
+          "MazoSismico.esp",
+          "MCMHelper.esp",
+          "Particle Patch.esp",
+          "RaceMenuPlugin.esp",
+          "RiverwoodTunelGlicinas.esp",
+          "TFC Hotkey.esp",
+          "Vanilla CS Bottle Tweaks.esp",
+          "water mod.esp",
+          "Whiterun Has Walls.esp",
+          "Whiterun Has Walls - Higher Walls.esp",
+          "Whiterun Has Walls - City Exterior.esp",
+          "DragonsreachBallistae_WHW_Patch.esp",
+          "MORPHFORGE.esp"
+        ],
+        "plugins_bashed_enabled": false,
+        "plugins_synthesis_enabled": [],
+        "modlist_parsed_ok": true,
+        "modlist_enabled_count": 85,
+        "modlist_enabled_head": [
+          "SkyrimTelemetry",
+          "Address Library All in One",
+          "Unofficial Skyrim Special Edition Patch",
+          "PapyrusUtil AE SE - Scripting Utility Functions",
+          "powerofthree's Tweaks"
+        ]
+      }
+    }
+  },
+  "integrity": {
+    "real_rig_config_sha_before": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+    "real_rig_config_sha_after": "4db1d2b7585705c8ec1ef05be2137a3c391bef604b15cb2ac61cffcf4f78786d",
+    "real_rig_config_unchanged": true,
+    "real_user_config_sha_before": "85a8d3cc19dfa22ae79b7e51b981e4108c69e04eef7babc07df4a367cf5c0f80",
+    "real_user_config_sha_after": "85a8d3cc19dfa22ae79b7e51b981e4108c69e04eef7babc07df4a367cf5c0f80",
+    "real_user_config_unchanged": true,
+    "test_config_restored": true,
+    "worktree_status": "## HEAD (no branch)",
+    "worktree_head": "e88b186a9ead679db8ea72ef06ff7fc3a587a48e",
+    "git_origin_main": "e88b186a9ead679db8ea72ef06ff7fc3a587a48e",
+    "git_head_log": "e88b186a fix(pandora): fijar y restaurar el Settings.json de Pandora 5 y sembrar ActiveMods (#1215)\n8770219a docs(agents): recortar «Contratos vigentes» de AGENTS.md a propiedad + ancla (#1221)\n7fe14d25 docs: ordenar la raíz del repo y corregir rutas de source_of_truth (#1220)"
+  },
+  "run_dir": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\evidence\\run_20261217T202518Z"
+}
