@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import pathlib
+import stat
 from dataclasses import dataclass
+
+from sky_claw.app.security.links import link_kind_and_identity_or_raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +38,32 @@ def es_hash_atestiguado(sha256: str) -> bool:
     return any(b.sha256 == sha256.lower() for b in BODYSLIDE_BINARIOS_ATESTIGUADOS)
 
 
+def motivo_del_exe_no_apto(exe: pathlib.Path) -> str | None:
+    """Por qué ``exe`` no sirve como binario atestiguado, o ``None`` si es un archivo propio (D7).
+
+    Archivo regular, sin enlaces simbólicos ni junctions y con un único enlace físico (``nlink == 1``):
+    un segundo nombre del mismo archivo permite cambiar su contenido sin pasar por la ruta que se validó.
+    Bloqueante; lo ilegible no es apto.
+    """
+    try:
+        tipo, identidad = link_kind_and_identity_or_raise(exe)
+    except OSError as exc:
+        return f"no se pudo inspeccionar el ejecutable: {exc}"
+    if identidad is None:
+        return "el ejecutable no existe"
+    if tipo is not None:
+        return f"el ejecutable es un enlace ({tipo})"
+    if not stat.S_ISREG(identidad.st_mode):
+        return "el ejecutable no es un archivo regular"
+    if identidad.st_nlink != 1:
+        return f"el ejecutable tiene {identidad.st_nlink} enlaces duros"
+    return None
+
+
 def es_binario_atestiguado(exe: pathlib.Path) -> bool:
     """``True`` si el archivo en ``exe`` es un binario atestiguado. Bloqueante; ilegible ⇒ ``False``."""
+    if motivo_del_exe_no_apto(exe) is not None:
+        return False
     try:
         with exe.open("rb") as archivo:
             digest = hashlib.file_digest(archivo, "sha256").hexdigest()

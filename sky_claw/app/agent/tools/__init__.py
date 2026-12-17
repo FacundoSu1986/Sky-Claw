@@ -31,6 +31,7 @@ from sky_claw.local.mo2.brokered_bodyslide import (
     BODYSLIDE_BACKEND_BROKERED,
     BrokeredBodySlideLanzador,
     VfsRequiredBodySlideLanzador,
+    motivo_de_entorno_invalido,
     resolve_bodyslide_lanzador,
 )
 from sky_claw.local.tools.bodyslide_binarios import es_binario_atestiguado
@@ -440,11 +441,13 @@ class AsyncToolRegistry:
             virtual_data_dir=None if game_path is None else game_path / "Data",
             overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE,
         )
-        if isinstance(lanzador, BrokeredBodySlideLanzador) and not (mods_dir / MOD_SCRATCH_DE_BODYSLIDE).is_dir():
-            return VfsRequiredBodySlideLanzador(
-                f"falta el mod '{MOD_SCRATCH_DE_BODYSLIDE}' en la instancia MO2: crealo vacío para que "
-                "lo que escriba BodySlide no caiga en el overwrite."
+        if isinstance(lanzador, BrokeredBodySlideLanzador) and game_path is not None:
+            # Misma comprobación que repite el lanzador al lanzar; acá solo adelanta el motivo al operador.
+            motivo = motivo_de_entorno_invalido(
+                mods_dir=mods_dir, overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE, virtual_data_dir=game_path / "Data"
             )
+            if motivo is not None:
+                return VfsRequiredBodySlideLanzador(motivo)
         return lanzador
 
     def _lector_de_presets_bodyslide(self) -> Callable[[], dict[str, str]] | None:

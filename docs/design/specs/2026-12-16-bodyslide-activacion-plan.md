@@ -84,3 +84,22 @@ rig que falle deja la barrera en `False`.
 No se ejecutó nada. Los hallazgos salen de leer el código y los informes versionados. No se revisó de
 dónde saca la app las raíces de MO2 y el broker que necesita el backend (primer paso de PR A), ni el
 instalador del bridge para un usuario final.
+
+## 6. Revisión adversarial del PR A (2026-12-17)
+
+Una revisión externa sobre `4285a113` reportó seis hallazgos. Se verificaron contra el código antes de
+aplicar nada:
+
+| Hallazgo | Veredicto | Qué se hizo |
+|---|---|---|
+| El mod scratch puede desaparecer entre la aprobación y el lanzamiento; un enlace pasaba | Real | `BrokeredBodySlideLanzador.lanzar` lo revalida (carpeta propia, no enlace) antes de pedir el job; el resolver usa la misma función (`motivo_de_entorno_invalido`) |
+| Ruta de Skyrim inexistente sustituida por la instalación de MO2 (`_runner_game_path`) | Real | Sin `Data` del juego el resolver devuelve la guardia fail-closed, y `lanzar` lo repite |
+| D7: un exe con dos enlaces físicos pasaba | Real | `es_binario_atestiguado` y `lanzar` exigen archivo regular, sin enlaces y `nlink == 1` |
+| D7: un exe pisado por otro de mayor prioridad en el perfil | 🟡 Diferido (PR B/C) | No se demostró que corra un binario desconocido: el worker re-hashea el exe **virtual** y lo compara con el hash del job, así que falla cerrado. Falta adelantar el rechazo en la previa con el ganador físico (`indexar_ganadores`) |
+| Carpetas de staging que quedan tras un rechazo previo al spawn | 🟡 Diferido (PR C) | Es el servicio, que conserva el staging mientras no haya un resultado con terminalidad probada (`conservar_staging`). Un rechazo anterior al spawn sí prueba que nada se lanzó: decidirlo es cambiar esa regla y va con la Activación, no en un PR dormido |
+| El rig con `SKYCLAW_ISOLATED=1` no puede construir | 🟡 Decisión del propietario antes del PR C | `identidad_de_maquina()` devuelve `None` bajo aislamiento (lo dice su docstring) y sin identidad la corrida no empieza. El rig 4c usó una identidad sintética. Opciones: inyectar una identidad de rig por variable de entorno, o exentar esa lectura como la de `CurrentInstance`. Hasta decidirlo, el §2 de este plan no puede cumplirse tal cual |
+
+Además queda sin medir en el rig si MO2 acepta como «overwrite personalizado» un mod deshabilitado en el
+perfil: hoy solo se exige que la carpeta exista y sea propia.
+
+La rama quedaba atrás de `main` (que avanza solo): se sincroniza con merge antes de mergear.

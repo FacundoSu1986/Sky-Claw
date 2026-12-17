@@ -29,6 +29,7 @@ import pathlib
 from typing import NoReturn, Protocol
 
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
+from sky_claw.local.mo2.ganadores import GanadoresError, _es_carpeta_propia
 from sky_claw.local.mo2.vfs_attestation import (
     VfsAttestationChallenge,
     VfsAttestationError,
@@ -38,7 +39,7 @@ from sky_claw.local.mo2.vfs_attestation import (
 )
 from sky_claw.local.mo2.vfs_broker import VfsJobTimeoutError
 from sky_claw.local.mo2.vfs_contracts import BODYSLIDE_EXECUTABLE_NAMES, JsonValue, VfsJob, VfsJobResult
-from sky_claw.local.tools.bodyslide_binarios import es_hash_atestiguado
+from sky_claw.local.tools.bodyslide_binarios import es_hash_atestiguado, motivo_del_exe_no_apto
 from sky_claw.local.tools.bodyslide_lanzador import (
     NOMBRE_DEL_LOG,
     PedidoDeLanzamiento,
@@ -212,6 +213,18 @@ class BrokeredBodySlideLanzador:
             # 2d-2c-2a: brokered solo existe con la barrera alta, y entonces el destino es el staging de
             # la corrida. Sin run_id el worker no puede derivarlo: error común, no se lanzó nada.
             raise RuntimeError("BodySlide brokered exige el staging de la corrida (run_id): no se lanza")
+        # D7: archivo regular, sin enlaces y con un solo enlace físico; y el entorno que se validó al resolver
+        # (mod scratch, Data del juego) sigue siendo el mismo: la aprobación del operador puede tardar.
+        motivo = await asyncio.to_thread(motivo_del_exe_no_apto, pedido.exe)
+        if motivo is None:
+            motivo = await asyncio.to_thread(
+                motivo_de_entorno_invalido,
+                mods_dir=self._mods_dir,
+                overwrite_mod=self._overwrite_mod,
+                virtual_data_dir=self._virtual_data_dir,
+            )
+        if motivo is not None:
+            raise RuntimeError(f"{motivo}: BodySlide no se lanza")
         exe_sha256 = await asyncio.to_thread(_sha256_de, pedido.exe)
         # D7: el hash que viaja al worker (y que él re-verifica reteniendo el exe) tiene que ser uno
         # atestiguado. Se mira acá y no solo al resolver: el archivo pudo cambiar entre medio.
@@ -301,6 +314,30 @@ def _guard(reason: str) -> VfsRequiredBodySlideLanzador:
     mensaje = f"BodySlide brokered no disponible: {reason}"
     logger.error("%s", mensaje)
     return VfsRequiredBodySlideLanzador(mensaje)
+
+
+def motivo_de_entorno_invalido(
+    *, mods_dir: pathlib.Path, overwrite_mod: str | None, virtual_data_dir: pathlib.Path
+) -> str | None:
+    """Por qué el entorno de la corrida no sirve, o ``None`` si sirve. Bloqueante.
+
+    El mod scratch tiene que existir como carpeta propia (no un enlace: lo que escriba BodySlide caería
+    fuera de la instancia) y el ``Data`` del juego tiene que existir. Se mira al resolver el runner y
+    otra vez en ``lanzar``: entre las dos puede pasar la aprobación del operador.
+    """
+    if overwrite_mod is not None:
+        try:
+            existe = _es_carpeta_propia(mods_dir / overwrite_mod, etiqueta=f"el mod '{overwrite_mod}'")
+        except GanadoresError as exc:
+            return str(exc)
+        if not existe:
+            return (
+                f"falta el mod '{overwrite_mod}' en la instancia MO2: crealo vacío para que lo que escriba "
+                "BodySlide no caiga en el overwrite"
+            )
+    if not virtual_data_dir.is_dir():
+        return f"no existe la carpeta Data del juego ({virtual_data_dir}): revisá la ruta de Skyrim en la config"
+    return None
 
 
 def resolve_bodyslide_lanzador(

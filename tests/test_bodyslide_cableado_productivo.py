@@ -53,7 +53,9 @@ def _registry(tmp_path: pathlib.Path, *, broker: object | None) -> tuple[object,
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"bodyslide de prueba")
     (tmp_path / "game" / "Data").mkdir(parents=True)
-    mo2 = SimpleNamespace(install_root=tmp_path / "mo2", data_root=tmp_path / "mo2", mods_dir=mods)
+    mo2 = SimpleNamespace(
+        install_root=tmp_path / "mo2", data_root=tmp_path / "mo2", mods_dir=mods, root=tmp_path / "mo2"
+    )
     registry = AsyncToolRegistry(
         registry=MagicMock(),
         mo2=mo2,
@@ -146,4 +148,102 @@ async def test_el_lanzador_rechaza_un_binario_sin_atestiguar_antes_de_pedir_el_j
     )
     with pytest.raises(RuntimeError, match="no está atestiguado"):
         await lanzador.lanzar(pedido)
+    broker.submit.assert_not_called()
+
+
+# --- Revisión adversarial del PR A: el entorno se revalida al lanzar y el exe tiene que ser propio ---
+
+
+def _lanzador_de(tmp_path: pathlib.Path, *, broker: object) -> BrokeredBodySlideLanzador:
+    return BrokeredBodySlideLanzador(
+        broker=broker,  # type: ignore[arg-type]
+        instance_id="instancia",
+        profile="PR2",
+        data_root=tmp_path / "mo2",
+        mods_dir=tmp_path / "mo2" / "mods",
+        install_root=tmp_path / "mo2",
+        virtual_data_dir=tmp_path / "game" / "Data",
+        overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE,
+    )
+
+
+def _pedido_de(tmp_path: pathlib.Path, exe: pathlib.Path) -> object:
+    from sky_claw.local.tools.bodyslide_lanzador import PedidoDeLanzamiento
+
+    return PedidoDeLanzamiento(
+        exe=exe,
+        cwd=exe.parent,
+        argv=(),
+        timeout=60,
+        group="CBBE",
+        target=str(tmp_path / "salida"),
+        preset=None,
+        preset_verified=False,
+        build_morphs=False,
+        quiet_verified=True,
+        run_id="corrida",
+    )
+
+
+async def test_si_el_scratch_desaparece_antes_de_lanzar_no_se_pide_el_job(tmp_path: pathlib.Path) -> None:
+    """El resolver lo vio, pero la aprobación del operador pudo tardar: ``lanzar`` lo vuelve a mirar."""
+    registry, exe = _registry(tmp_path, broker=MagicMock())
+    scratch = tmp_path / "mo2" / "mods" / MOD_SCRATCH_DE_BODYSLIDE
+    scratch.mkdir()
+    broker = MagicMock()
+    lanzador = _lanzador_de(tmp_path, broker=broker)
+    scratch.rmdir()
+    with _atestiguar(exe), pytest.raises(RuntimeError, match="falta el mod"):
+        await lanzador.lanzar(_pedido_de(tmp_path, exe))  # type: ignore[arg-type]
+    broker.submit.assert_not_called()
+
+
+async def test_un_scratch_que_es_un_enlace_se_rechaza_al_lanzar(tmp_path: pathlib.Path) -> None:
+    registry, exe = _registry(tmp_path, broker=MagicMock())
+    ajena = tmp_path / "ajena"
+    ajena.mkdir()
+    try:
+        (tmp_path / "mo2" / "mods" / MOD_SCRATCH_DE_BODYSLIDE).symlink_to(ajena, target_is_directory=True)
+    except OSError:
+        pytest.skip("este equipo no permite crear enlaces simbólicos")
+    broker = MagicMock()
+    with _atestiguar(exe), pytest.raises(RuntimeError, match="enlace"):
+        await _lanzador_de(tmp_path, broker=broker).lanzar(_pedido_de(tmp_path, exe))  # type: ignore[arg-type]
+    broker.submit.assert_not_called()
+
+
+def test_si_la_ruta_de_skyrim_no_existe_el_runner_no_usa_la_instalacion_de_mo2(tmp_path: pathlib.Path) -> None:
+    """``_runner_game_path`` cae a la raíz de MO2: de ahí no puede salir el ``Data`` virtual."""
+    registry, _ = _registry(tmp_path, broker=MagicMock())
+    registry._local_cfg.skyrim_path = str(tmp_path / "no-existe")  # type: ignore[attr-defined]
+    (tmp_path / "mo2" / "mods" / MOD_SCRATCH_DE_BODYSLIDE).mkdir()
+    with patch.object(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", True):
+        lanzador = _runner(registry).config.lanzador  # type: ignore[attr-defined]
+    assert isinstance(lanzador, VfsRequiredBodySlideLanzador)
+
+
+def test_un_exe_con_dos_enlaces_fisicos_no_esta_atestiguado(tmp_path: pathlib.Path) -> None:
+    exe = tmp_path / "BodySlide.exe"
+    exe.write_bytes(b"binario")
+    with _atestiguar(exe):
+        assert bodyslide_binarios.es_binario_atestiguado(exe) is True
+        os_link = tmp_path / "otro-nombre.exe"
+        try:
+            os_link.hardlink_to(exe)
+        except OSError:
+            pytest.skip("este equipo no permite crear enlaces duros")
+        assert bodyslide_binarios.es_binario_atestiguado(exe) is False
+        assert "enlaces duros" in str(bodyslide_binarios.motivo_del_exe_no_apto(exe))
+
+
+async def test_el_lanzador_rechaza_un_exe_con_dos_enlaces_fisicos(tmp_path: pathlib.Path) -> None:
+    registry, exe = _registry(tmp_path, broker=MagicMock())
+    (tmp_path / "mo2" / "mods" / MOD_SCRATCH_DE_BODYSLIDE).mkdir()
+    try:
+        (tmp_path / "otro-nombre.exe").hardlink_to(exe)
+    except OSError:
+        pytest.skip("este equipo no permite crear enlaces duros")
+    broker = MagicMock()
+    with _atestiguar(exe), pytest.raises(RuntimeError, match="enlaces duros"):
+        await _lanzador_de(tmp_path, broker=broker).lanzar(_pedido_de(tmp_path, exe))  # type: ignore[arg-type]
     broker.submit.assert_not_called()
