@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from sky_claw.local.tools.etapa6_testigos import AlmacenJSON, clave_de_testigo
-from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_etapa6
+from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil, evaluar_etapa6
 from sky_claw.local.tools.wrye_bash_asistida import TestigoPrevio, huella_de_contexto
 from sky_claw.local.tools.wrye_bash_service import _verificar_con_almacen
 
@@ -44,6 +44,9 @@ def _estado(escenario, *, perfil=None):
         mods_dir=mo2 / "mods",
         outputs_plugins=("Synthesis.esp", "Synthesis_2.esp"),
         almacen=almacen,
+        # ``capturar_perfil`` importado por nombre: los tests que sustituyen el del módulo
+        # siguen afectando sólo la relectura de estabilidad de ``evaluar_etapa6``.
+        captura=capturar_perfil(perfil or original),
     )
 
 
@@ -99,7 +102,15 @@ def test_modlist_ausente_permite_ganador_inequivoco_en_overwrite(tmp_path: Path)
         artefacto=parche, plugins_txt=plugins, destino_data=destino, testigo_previo=None, almacen=almacen
     )
     assert (
-        evaluar_etapa6(perfil=perfil, game=game, mo2=mo2, mods_dir=None, outputs_plugins=(), almacen=almacen)
+        evaluar_etapa6(
+            perfil=perfil,
+            game=game,
+            mo2=mo2,
+            mods_dir=None,
+            outputs_plugins=(),
+            almacen=almacen,
+            captura=capturar_perfil(perfil),
+        )
         is StageReadinessState.COMMITTED_FRESH
     )
 
@@ -176,7 +187,15 @@ def test_captura_del_recibo_alterada_no_produce_falso_verde(tmp_path: Path) -> N
     assert recibo is not None and recibo.captura is not None
     plugins.write_text("*ModDistinto.esp\n*Bashed Patch, 0.esp\n", encoding="utf-8")
     recibo.captura["plugins.txt"] = plugins.read_bytes()
-    estado = evaluar_etapa6(perfil=perfil, game=game, mo2=mo2, mods_dir=None, outputs_plugins=(), almacen=almacen)
+    estado = evaluar_etapa6(
+        perfil=perfil,
+        game=game,
+        mo2=mo2,
+        mods_dir=None,
+        outputs_plugins=(),
+        almacen=almacen,
+        captura=capturar_perfil(perfil),
+    )
     assert estado is not StageReadinessState.COMMITTED_FRESH
 
 
@@ -236,7 +255,15 @@ def test_modlist_ausente_con_ganador_en_data_es_fresco(tmp_path: Path) -> None:
         artefacto=parche, plugins_txt=plugins, destino_data=parche, testigo_previo=None, almacen=almacen
     )
     assert (
-        evaluar_etapa6(perfil=perfil, game=game, mo2=mo2, mods_dir=None, outputs_plugins=(), almacen=almacen)
+        evaluar_etapa6(
+            perfil=perfil,
+            game=game,
+            mo2=mo2,
+            mods_dir=None,
+            outputs_plugins=(),
+            almacen=almacen,
+            captura=capturar_perfil(perfil),
+        )
         is StageReadinessState.COMMITTED_FRESH
     )
 

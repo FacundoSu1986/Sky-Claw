@@ -896,6 +896,7 @@ _TESTS_DE_LA_FILA_DEL_DAG = frozenset(
         "test_stage9_readiness_tipado.py",
         "test_stage9_motivos_estructurados.py",
         "test_etapas_previas_lods.py",
+        "test_etapa6_captura_compartida.py",
     }
 )
 _FILA_DE_ORJSON = "Excepción SCA temporal de `orjson` (P1-A)"
@@ -925,7 +926,7 @@ def _violacion_de_verificado_por(fila: dict[str, str], esperados: frozenset[str]
 
 
 def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
-    """La fila del DAG nombra cada PR del ciclo y las tres cosas que impiden darlo por cerrado.
+    """La fila del DAG nombra cada PR del ciclo, el cierre de D4 y lo que impide darlo por cerrado.
 
     Se enumeran los seis PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
     código, que es exactamente el estado que P1-B corrige (ninguno de los seis figuraba).
@@ -937,8 +938,11 @@ def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> 
     assert not faltantes, f"la fila del DAG no registra: {faltantes}"
 
     que_falta = fila["Qué falta"]
-    # D4: la etapa 6 conserva su propia lectura del perfil.
-    assert "D4" in que_falta and "evaluar_etapa6" in que_falta
+    # D4 está cerrado: la etapa 6 se evalúa con la captura del llamador, en los DOS llamadores.
+    assert "D4" not in que_falta
+    cerrado = fila["Cerrado en"]
+    assert "D4" in cerrado and "evaluar_etapa6" in cerrado and "`captura`" in cerrado
+    assert "etapas_previas_lods.py" in cerrado and "synthesis_service.py" in cerrado
     # El cambio visible: sin la ruta del juego, la etapa 6 deja de pasar en silencio.
     assert "SKYRIM_PATH" in que_falta and "STALE" in que_falta
     # La validación que ningún test reemplaza.

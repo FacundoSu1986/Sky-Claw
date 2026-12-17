@@ -1002,10 +1002,13 @@ class SynthesisPipelineService:
             # Los grupos vienen de los settings inspeccionados; no se busca ningún JSON desde cwd.
             # Se enumeran nombres concretos tanto del perfil actual como de la captura del recibo,
             # para que la retirada de un split anterior no se interprete como cambio de entrada.
+            # D4: el perfil se captura UNA vez; la misma foto da los nombres de salida y es la que
+            # evalúa ``evaluar_etapa6``, que sólo relee el disco para comprobar que no cambió.
+            captura_actual = capturar_perfil(perfil)
             outputs = set(outputs_plugins)
-            for captura in (recibo.captura, capturar_perfil(perfil)):
+            for foto in (recibo.captura, captura_actual):
                 for archivo in ("plugins.txt", "loadorder.txt"):
-                    contenido = captura[archivo]
+                    contenido = foto[archivo]
                     if contenido is None:
                         continue
                     for entrada, _ in parse_load_order_bytes(contenido.removeprefix(b"\xef\xbb\xbf")):
@@ -1034,6 +1037,7 @@ class SynthesisPipelineService:
                 outputs_plugins=tuple(outputs),
                 outputs_mods=mods_salida,
                 almacen=almacen,
+                captura=captura_actual,
                 recibo=recibo,
             ).value
         except OSError as exc:
