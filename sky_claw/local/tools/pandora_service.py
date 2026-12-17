@@ -39,9 +39,10 @@ from sky_claw.app.security.links import (
     same_direntry_identity,
     same_file_identity,
 )
-from sky_claw.local.tools._dir_rollback import DirectoryRollback
+from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
 from sky_claw.local.tools.output_targets import pandora_output_target
 from sky_claw.local.tools.pandora_runner import (
+    VETO_DE_RESTAURAR_SETTINGS,
     PandoraConfig,
     PandoraExecutionError,
     PandoraResult,
@@ -58,6 +59,43 @@ logger = logging.getLogger(__name__)
 
 #: Lock resource id compartido para la regeneración de behavior graphs de Pandora.
 BEHAVIOR_GRAPHS_RESOURCE_ID = "behavior-graphs"
+
+#: Lista de mods activos de Pandora, relativa a la salida. Rig del 15/12/2026
+#: (Pandora 5.0.0-beta): es lo único que mantiene apagado un mod que el usuario
+#: desactivó; sin ella Pandora activa todos los que encuentra. Vive DENTRO de la
+#: salida, así que el move-aside la aparta junto con la generación anterior.
+LISTA_DE_MODS_ACTIVOS = pathlib.Path("Pandora_Engine") / "ActiveMods.json"
+
+#: Tope defensivo de la lista que se siembra: un JSON de mods, no un árbol.
+_TOPE_DE_LISTA_DE_MODS = 1024 * 1024
+
+#: Etapa del pipeline de modding (``sky_claw/local/AGENTS.md``) para el ``extra``
+#: estructurado de los logs de fallo, como ``pipeline_stage`` en los hermanos.
+ETAPA_DE_PANDORA = 4
+
+#: Lo que Pandora 5 deja en la salida en TODA corrida, genere animaciones o no
+#: (rig del 15/12/2026): su log en la raíz y su contabilidad bajo ``Pandora_Engine``
+#: (``ActiveMods.json``, ``PreviousOutput.txt``). No cuenta como salida generada.
+_LOG_DE_PANDORA = pathlib.Path("Engine.log")
+_CONTABILIDAD_DE_PANDORA = pathlib.Path("Pandora_Engine")
+
+
+def _es_contabilidad_de_pandora(relativa: pathlib.Path) -> bool:
+    return relativa == _LOG_DE_PANDORA or relativa.parts[:1] == _CONTABILIDAD_DE_PANDORA.parts
+
+
+def _lista_no_copiable(origen: pathlib.Path, causa: str) -> str:
+    return (
+        f"No se pudo conservar la lista de mods activos de Pandora ({origen.name}, en '{origen}'): {causa}. "
+        "Sin ella Pandora activaría los mods que apagaste, así que no se corre; la generación anterior "
+        "quedó como estaba. Revisá ese archivo y volvé a intentar."
+    )
+
+
+def _aviso_de_settings(runner: object) -> str | None:
+    """Aviso del runner si ``Settings.json`` no volvió a su estado previo (ver ``PandoraRunner``)."""
+    aviso = getattr(runner, "aviso_de_settings", None)
+    return aviso if isinstance(aviso, str) else None
 
 
 class _ActionManifestError(Exception):
@@ -340,7 +378,12 @@ class PandoraPipelineService:
                     nuevos_ancestros = (*ancestros, (actual, estado))
                     pendientes.extend((hijo, identidad, nuevos_ancestros) for hijo, identidad in reversed(hijos))
                 elif stat.S_ISREG(estado.st_mode):
-                    archivo_positivo = archivo_positivo or estado.st_size > 0
+                    # Ni la lista de mods (la siembra el servicio) ni el log y la
+                    # contabilidad que Pandora 5 deja en TODA corrida prueban que haya
+                    # generado animaciones (revisión adversarial #1215).
+                    archivo_positivo = archivo_positivo or (
+                        estado.st_size > 0 and not _es_contabilidad_de_pandora(actual.relative_to(output))
+                    )
                 else:
                     raise PandoraExecutionError(f"'{actual}' no es un archivo regular ni un directorio.")
             for observado, identidad_observada in observados:
@@ -355,12 +398,46 @@ class PandoraPipelineService:
         except OSError as exc:
             raise PandoraExecutionError(f"Pandora no dejó un output válido en '{output}': {exc}") from exc
 
+    @staticmethod
+    def _sembrar_lista_de_mods(backup: pathlib.Path | None, output: pathlib.Path) -> bool:
+        """Copia la lista de mods activos de la generación apartada a la salida nueva.
+
+        Sin lista (primera corrida, o una generación que no la tenía) no hay nada que
+        conservar. Si la lista EXISTE pero no se puede copiar de forma segura (enlace,
+        no es un archivo, demasiado grande, error de disco), la corrida no sigue: sin
+        ella Pandora activaría los mods que el usuario apagó y, al descartar el
+        backup, esa selección se perdería (revisión adversarial #1215). Un enlace no
+        se sigue: su contenido sería de otro árbol.
+        """
+        if backup is None:
+            return False
+        origen = backup / LISTA_DE_MODS_ACTIVOS
+        identidad: os.stat_result | None = None
+        try:
+            for ruta in (origen.parent, origen):
+                tipo, identidad = link_kind_and_identity_or_raise_with_retry(ruta)
+                if tipo is not None:
+                    raise PandoraExecutionError(_lista_no_copiable(origen, f"'{ruta}' es un enlace ({tipo})"))
+                if identidad is None:
+                    return False
+            assert identidad is not None
+            if not stat.S_ISREG(identidad.st_mode) or identidad.st_size > _TOPE_DE_LISTA_DE_MODS:
+                raise PandoraExecutionError(_lista_no_copiable(origen, "no es un archivo de lista esperable"))
+            contenido = origen.read_bytes()
+            destino = output / LISTA_DE_MODS_ACTIVOS
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(contenido)
+        except OSError as exc:
+            raise PandoraExecutionError(_lista_no_copiable(origen, str(exc))) from exc
+        return True
+
     async def _cerrar_tx_tras_rollback(
         self,
         journal_tx_id: int | None,
         dir_rollbacks: list[DirectoryRollback],
         *,
         hubo_restore: bool,
+        settings_sin_restaurar: str | None = None,
     ) -> str:
         """Cierra la TX del journal SÓLO si el rollback fue honesto (P1 de #397).
 
@@ -381,8 +458,20 @@ class PandoraPipelineService:
           commit del journal) → no hubo restore y la mutación puede seguir en
           disco. La TX queda PENDING: marcarla ROLLED_BACK también mentiría.
 
+        ``settings_sin_restaurar``: el runner no pudo devolver el ``Settings.json`` de
+        Pandora a su estado previo. Aunque la salida se haya restaurado, afirmar un
+        rollback completo mentiría: la TX queda PENDING (revisión adversarial #1215).
+
         Devuelve una descripción del desenlace para el log del caller.
         """
+        if settings_sin_restaurar is not None:
+            logger.critical(
+                "Rollback de Pandora INCOMPLETO (TX %s): %s La TX queda PENDIENTE a propósito.",
+                journal_tx_id,
+                settings_sin_restaurar,
+                extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
+            )
+            return "Settings.json de Pandora sin restaurar; TX pendiente"
         if not hubo_restore:
             logger.critical(
                 "Cierre incierto de Pandora (TX %s): sin restore confirmado; TX pendiente.",
@@ -663,8 +752,22 @@ class PandoraPipelineService:
                     )
                     dir_rollbacks.append(dr)
                     await tx_stack.enter_async_context(dr)
+                    # Retiene al caller hasta que el hilo termine aunque lo cancelen:
+                    # si no, el restore del move-aside podría correr mientras la
+                    # siembra todavía escribe en la salida.
+                    await mutar_hasta_terminal(self._sembrar_lista_de_mods, dr.backup, output_dir)
 
-                result = await runner.run_pandora()
+                # El Settings.json de Pandora sigue el MISMO veto de lease que el
+                # move-aside: tras perderla, restaurarlo podría pisar a otro dueño.
+                # Mismo fence que DynDOLOD, Grass Cache y LOOT: verificar la lease
+                # contra la base justo antes de la mutación externa. Sin esto Pandora
+                # corría aunque la lease ya se hubiera perdido (revisión adversarial #1215).
+                await tx.assert_owned()
+                veto = VETO_DE_RESTAURAR_SETTINGS.set(lambda: not tx.lease_lost)
+                try:
+                    result = await runner.run_pandora()
+                finally:
+                    VETO_DE_RESTAURAR_SETTINGS.reset(veto)
 
                 # U-04: el puente fallo→excepción. Sin esto, un exit non-zero sale
                 # limpio del stack, los DirectoryRollback DESCARTAN el backup y el
@@ -683,7 +786,19 @@ class PandoraPipelineService:
                 )
             # Lock liberado y salida confirmada: el run fue exitoso (un fallo habría
             # salido por _RunFallidoError / PandoraExecutionError).
-            if journal_tx_id is not None and self._journal is not None:
+            aviso_tras_exito = _aviso_de_settings(runner)
+            if aviso_tras_exito is not None:
+                # La salida nueva es válida y se conserva, pero el Settings.json de
+                # Pandora no volvió a su estado previo: commitear afirmaría una TX
+                # cerrada con una mutación sin resolver. Queda PENDING (CodeRabbit #1215).
+                logger.critical(
+                    "Pandora generó salida válida, pero su Settings.json quedó sin restaurar (TX %s): %s "
+                    "La TX queda PENDIENTE a propósito.",
+                    journal_tx_id,
+                    aviso_tras_exito,
+                    extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
+                )
+            elif journal_tx_id is not None and self._journal is not None:
                 # El run ya terminó y el lock se liberó; un fallo de commit es de
                 # estado (el manifiesto ya quedó persistido), best-effort (no rompe
                 # el contrato "siempre devolver dict"). Espejo de loot_service.
@@ -724,7 +839,12 @@ class PandoraPipelineService:
         except _RunFallidoError as exc:
             # U-04: exit non-zero. El move-aside ya restauró (o no, y el cierre de la
             # TX lo refleja). Se devuelve el MISMO dict que el camino limpio.
-            desenlace = await self._cerrar_tx_tras_rollback(journal_tx_id, dir_rollbacks, hubo_restore=True)
+            desenlace = await self._cerrar_tx_tras_rollback(
+                journal_tx_id,
+                dir_rollbacks,
+                hubo_restore=True,
+                settings_sin_restaurar=_aviso_de_settings(runner),
+            )
             logger.error("Pandora falló (rc=%s); rollback de la salida: %s", exc.result.return_code, desenlace)
             return _attach_preflight(self._dict_de_resultado(exc.result), preflight_report)
         except PandoraExecutionError as exc:
@@ -733,14 +853,17 @@ class PandoraPipelineService:
             # finalización DESPUÉS de un run exitoso. Este segundo caso no atravesó
             # una ruta de restore y debe quedar PENDING sin diagnosticar falsamente
             # una salida parcial.
+            aviso = _aviso_de_settings(runner)
             desenlace = await self._cerrar_tx_tras_rollback(
                 journal_tx_id,
                 dir_rollbacks,
                 hubo_restore=not run_exitoso,
+                settings_sin_restaurar=aviso,
             )
             logger.error("Pandora execution failed: %s; desenlace de la salida: %s", exc, desenlace)
+            detalle = f"{exc}\n{aviso}" if aviso else str(exc)
             return _attach_preflight(
-                {"status": "error", "success": False, "message": str(exc), "logs": str(exc)}, preflight_report
+                {"status": "error", "success": False, "message": detalle, "logs": detalle}, preflight_report
             )
         except asyncio.CancelledError:
             # Cancelación (shutdown / timeout del task) mientras corría run_pandora o
@@ -749,7 +872,12 @@ class PandoraPipelineService:
             # post-vuelo) NO se revierte — la TX fue exitosa y el audit trail no debe
             # mentir (#249). El __aexit__ del lock ya liberó; se re-lanza la cancelación.
             if not journal_committed:
-                await self._cerrar_tx_tras_rollback(journal_tx_id, dir_rollbacks, hubo_restore=not run_exitoso)
+                await self._cerrar_tx_tras_rollback(
+                    journal_tx_id,
+                    dir_rollbacks,
+                    hubo_restore=not run_exitoso,
+                    settings_sin_restaurar=_aviso_de_settings(runner),
+                )
             raise
         except Exception as exc:  # noqa: BLE001 — T11: SIEMPRE devolver dict serializable
             # Red de seguridad final: incluye LockLeaseLostError que __aexit__ del lock
@@ -759,11 +887,15 @@ class PandoraPipelineService:
             # burbujearía rompiendo el contrato y dejaría la TX PENDING (review Codex
             # #318). Si no se commiteó, cerrar la TX según el rollback real (la
             # exclusividad no estuvo garantizada — reportar éxito mentiría).
+            aviso = _aviso_de_settings(runner)
             if not journal_committed:
-                await self._cerrar_tx_tras_rollback(journal_tx_id, dir_rollbacks, hubo_restore=not run_exitoso)
+                await self._cerrar_tx_tras_rollback(
+                    journal_tx_id, dir_rollbacks, hubo_restore=not run_exitoso, settings_sin_restaurar=aviso
+                )
             logger.error("Error inesperado en Pandora: %s", exc, exc_info=True)
+            detalle = f"{exc}\n{aviso}" if aviso else str(exc)
             return _attach_preflight(
-                {"status": "error", "success": False, "message": str(exc), "logs": str(exc)}, preflight_report
+                {"status": "error", "success": False, "message": detalle, "logs": detalle}, preflight_report
             )
 
         return _attach_preflight(self._dict_de_resultado(result), preflight_report)

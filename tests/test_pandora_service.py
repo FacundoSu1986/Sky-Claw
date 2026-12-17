@@ -28,7 +28,7 @@ from sky_claw.local.tools.pandora_service import (
     BEHAVIOR_GRAPHS_RESOURCE_ID,
     PandoraPipelineService,
 )
-from tests._symlink_guard import crear_junction, junction_guard, symlink_guard
+from tests._symlink_guard import crear_junction, junction_guard, puede_crear_symlinks, symlink_guard
 
 
 @pytest.fixture
@@ -830,6 +830,9 @@ class _LeaseLostLock:
 
     async def __aenter__(self) -> _LeaseLostLock:
         return self
+
+    async def assert_owned(self, **_kwargs: object) -> None:
+        """La lease se pierde DURANTE el run: el chequeo previo a lanzar pasa."""
 
     async def __aexit__(self, exc_type: type[BaseException] | None, exc: object, tb: object) -> bool:
         if exc_type is None:
@@ -1828,3 +1831,293 @@ async def test_swap_del_padre_durante_scandir_no_acepta_arbol_ajeno(
     assert _leer_output(salida) == esperado
     assert _leer_output(ajeno) == "no tocar"
     mock_journal.commit_transaction.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# La lista de mods activos de Pandora vive DENTRO de la salida
+#
+# Rig del 15/12/2026: ``Pandora_Output/Pandora_Engine/ActiveMods.json`` es lo único
+# que mantiene apagado un mod que el usuario desactivó; sin ese archivo Pandora 5
+# activa todos los mods que encuentra. El move-aside aparta la salida entera, así
+# que el servicio siembra la lista en la salida nueva antes de correr Pandora. Esa
+# siembra NO cuenta como salida generada: si Pandora no escribe nada más, la
+# corrida falla y vuelve la generación anterior.
+# --------------------------------------------------------------------------- #
+
+_CACHE = pathlib.Path("Pandora_Engine") / "ActiveMods.json"
+_LISTA = '[{"code": "mimod", "active": false, "priority": 1}]'
+
+
+def _salida_previa_con_lista(game: pathlib.Path) -> pathlib.Path:
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+    (salida / _CACHE).parent.mkdir(parents=True)
+    (salida / _CACHE).write_text(_LISTA, encoding="utf-8")
+    return salida
+
+
+@pytest.mark.asyncio
+async def test_la_lista_de_mods_activos_se_siembra_en_la_salida_nueva(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    game = _crear_game(tmp_path)
+    salida = _salida_previa_con_lista(game)
+    visto: dict[str, object] = {}
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+
+    async def _run() -> PandoraResult:
+        cache = salida / _CACHE
+        visto["lista"] = cache.read_text(encoding="utf-8") if cache.exists() else None
+        visto["hkx_anterior"] = (salida / "meshes" / "actors" / "defaultmale.hkx").exists()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is True
+    assert visto == {"lista": _LISTA, "hkx_anterior": False}
+
+
+@pytest.mark.asyncio
+async def test_primer_run_no_siembra_nada(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    visto: dict[str, object] = {}
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+
+    async def _run() -> PandoraResult:
+        visto["salida_existe"] = salida.exists()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is True
+    assert visto["salida_existe"] is False
+
+
+@pytest.mark.asyncio
+async def test_la_lista_sembrada_no_cuenta_como_salida_generada(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    """Pandora "termina bien" sin escribir nada: no es éxito y vuelve lo anterior."""
+    game = _crear_game(tmp_path)
+    salida = _salida_previa_con_lista(game)
+    runner = MagicMock()
+    runner.run_pandora = AsyncMock(
+        return_value=PandoraResult(success=True, return_code=0, stdout="", stderr="", duration_seconds=0.1)
+    )
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is False
+    assert _leer_output(salida) == "anterior"
+    assert (salida / _CACHE).read_text(encoding="utf-8") == _LISTA
+
+
+@pytest.mark.skipif(not puede_crear_symlinks(), reason="este proceso no puede crear symlinks")
+@pytest.mark.asyncio
+async def test_una_lista_enlazada_en_el_backup_frena_la_corrida_y_restaura(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    """Revisión adversarial #1215: correr sin la lista activaría los mods que el usuario
+    apagó y, al descartar el backup, la selección se perdería. Fail-closed."""
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+    (salida / _CACHE).parent.mkdir(parents=True)
+    ajeno = tmp_path / "ajeno.json"
+    ajeno.write_text(_LISTA, encoding="utf-8")
+    (salida / _CACHE).symlink_to(ajeno)
+    runner = _runner_returning(game)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is False
+    runner.run_pandora.assert_not_awaited()
+    assert _leer_output(salida) == "anterior"
+    assert (salida / _CACHE).is_symlink()
+
+
+@pytest.mark.asyncio
+async def test_generate_animations_lista_ilegible_frena_la_corrida_y_restaura(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    """Revisión adversarial #1215: la lista existe pero no se puede copiar (acá, es una
+    carpeta). Antes se corría igual y se perdía la selección de mods apagados."""
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+    (salida / _CACHE).mkdir(parents=True)
+    runner = _runner_returning(game)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is False
+    assert "ActiveMods.json" in result["message"]
+    runner.run_pandora.assert_not_awaited()
+    assert _leer_output(salida) == "anterior"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "archivos",
+    [
+        {"Engine.log": "INFO : Pandora Mod 1 : Pandora Base"},
+        {"Engine.log": "INFO", "Pandora_Engine/PreviousOutput.txt": "x", "Pandora_Engine/ActiveMods.json": "[]"},
+    ],
+    ids=["solo_engine_log", "solo_contabilidad_de_pandora"],
+)
+async def test_generate_animations_sin_animaciones_no_es_exito_y_restaura(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+    archivos: dict[str, str],
+) -> None:
+    """Revisión adversarial #1215: Pandora 5 siempre deja ``Engine.log`` (y su
+    contabilidad) en la salida; eso no prueba que haya generado animaciones. Antes
+    contaba como salida válida y se descartaba la generación anterior."""
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+
+    async def _run() -> PandoraResult:
+        for relativa, texto in archivos.items():
+            (salida / relativa).parent.mkdir(parents=True, exist_ok=True)
+            (salida / relativa).write_text(texto, encoding="utf-8")
+        return PandoraResult(success=True, return_code=0, stdout="", stderr="", duration_seconds=0.1)
+
+    runner = MagicMock()
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is False
+    assert _leer_output(salida) == "anterior"
+
+
+@pytest.mark.asyncio
+async def test_generate_animations_lease_perdida_antes_de_lanzar_no_lanza(
+    lock_manager: DistributedLockManager, snapshot_manager: FileSnapshotManager, tmp_path: pathlib.Path
+) -> None:
+    """Revisión adversarial #1215: los hermanos (DynDOLOD, Grass Cache, LOOT) verifican
+    la lease justo antes de mutar; Pandora no lo hacía y corría sin exclusividad."""
+    game = _crear_game(tmp_path)
+    salida = game.resolve() / "Pandora_Output"
+    _escribir_output(salida, "anterior")
+    runner = _runner_returning(game)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    with patch(
+        "sky_claw.app.db.locks.SnapshotTransactionLock.assert_owned",
+        AsyncMock(side_effect=LockLeaseLostError("lease perdida antes de lanzar (simulado)")),
+    ):
+        result = await svc.generate_animations()
+
+    assert result["success"] is False
+    runner.run_pandora.assert_not_awaited()
+    assert _leer_output(salida) == "anterior"
+
+
+@pytest.mark.asyncio
+async def test_generate_animations_exito_con_settings_sin_restaurar_no_commitea_la_tx(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    """CodeRabbit #1215: Pandora generó salida válida pero ``Settings.json`` no volvió a
+    su estado previo. La salida y el aviso se conservan; la TX no se commitea."""
+    game = _crear_game(tmp_path)
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+    aviso = "No se pudo devolver Settings.json a su estado previo (simulado)"
+
+    async def _run() -> PandoraResult:
+        resultado = await escribir()
+        runner.aviso_de_settings = aviso
+        return resultado
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _svc_with_journal(lock_manager, snapshot_manager, runner, mock_journal, game)
+
+    await svc.generate_animations()
+
+    mock_journal.commit_transaction.assert_not_called()
+    mock_journal.mark_transaction_rolled_back.assert_not_called()
+    assert _leer_output(game.resolve() / "Pandora_Output") == "generado"
+
+
+@pytest.mark.asyncio
+async def test_generate_animations_settings_sin_restaurar_deja_la_tx_pendiente(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Revisión adversarial #1215: si el runner no pudo devolver ``Settings.json`` a su
+    estado previo, el journal no puede afirmar un rollback completo."""
+    game = _crear_game(tmp_path)
+    runner = _runner_returning(game)
+    aviso = "No se pudo devolver Settings.json a su estado previo (simulado)"
+
+    async def _falla() -> PandoraResult:
+        runner.aviso_de_settings = aviso
+        raise PandoraExecutionError("timeout simulado")
+
+    runner.run_pandora = AsyncMock(side_effect=_falla)
+    svc = _svc_with_journal(lock_manager, snapshot_manager, runner, mock_journal, game)
+
+    result = await svc.generate_animations()
+
+    assert result["success"] is False
+    assert aviso in result["message"]
+    mock_journal.mark_transaction_rolled_back.assert_not_called()
+
+
+class _LockConLeasePerdida(_LeaseLostLock):
+    """Como ``_LeaseLostLock``, pero además expone ``lease_lost`` como el lock real."""
+
+    lease_lost = True
+
+
+@pytest.mark.asyncio
+async def test_generate_animations_con_lease_perdida_veta_restaurar_settings(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+) -> None:
+    """Hallazgo CodeRabbit #1215: el Settings.json de Pandora es hermano del move-aside
+    y sigue su MISMO veto de lease. Fuera de la corrida el veto queda limpio."""
+    from sky_claw.local.tools.pandora_runner import VETO_DE_RESTAURAR_SETTINGS
+
+    game = _crear_game(tmp_path)
+    runner = _runner_returning(game)
+    escribir = runner.run_pandora.side_effect
+    visto: dict[str, object] = {}
+
+    async def _run() -> PandoraResult:
+        veto = VETO_DE_RESTAURAR_SETTINGS.get()
+        visto["restaura"] = None if veto is None else veto()
+        return await escribir()
+
+    runner.run_pandora = AsyncMock(side_effect=_run)
+    svc = _make_service(lock_manager, snapshot_manager, runner, game)
+
+    with patch("sky_claw.local.tools.pandora_service.SnapshotTransactionLock", _LockConLeasePerdida):
+        await svc.generate_animations()
+
+    assert visto["restaura"] is False
+    assert VETO_DE_RESTAURAR_SETTINGS.get() is None
