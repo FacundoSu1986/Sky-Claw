@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools._process import run_capture
 from sky_claw.local.tools.output_targets import pandora_output_target
 from sky_claw.local.tools.pandora_settings import (
@@ -42,6 +43,28 @@ logger = logging.getLogger(__name__)
 VETO_DE_RESTAURAR_SETTINGS: ContextVar[Callable[[], bool] | None] = ContextVar(
     "veto_de_restaurar_settings_de_pandora", default=None
 )
+
+#: Sufijo de la copia que se guarda junto al ``Settings.json`` cuando no se pudo
+#: devolver a su estado previo: sin ella, los bytes originales sólo vivían en memoria.
+SUFIJO_DE_COPIA_DEL_ORIGINAL = ".antes-de-sky-claw"
+
+
+def _crear_salida(ruta: pathlib.Path) -> None:
+    ruta.mkdir(exist_ok=True)
+
+
+def _guardar_original(previos: SettingsPrevios) -> str:
+    """Deja el ``Settings.json`` original junto al actual; devuelve qué pasó, para el aviso."""
+    if previos.contenido is None:
+        return f"Antes de la corrida no existía: se puede borrar {previos.ruta}."
+    copia = previos.ruta.with_name(previos.ruta.name + SUFIJO_DE_COPIA_DEL_ORIGINAL)
+    try:
+        copia.write_bytes(previos.contenido)
+    except OSError as exc:
+        logger.error("[M-02] Tampoco se pudo guardar la copia del original en '%s'.", copia, exc_info=True)
+        return f"Tampoco se pudo guardar una copia del original en {copia}: {exc}."
+    return f"El original quedó guardado en {copia}."
+
 
 #: Nombre del log que Pandora emite (README de
 #: ``Monitor221hz/Pandora-Behaviour-Engine-Plus``, sección de logging).
@@ -456,6 +479,11 @@ class PandoraRunner:
 
     def __init__(self, config: PandoraConfig):
         self.config = config
+        #: Aviso de la última corrida si ``Settings.json`` no volvió a su estado previo.
+        #: Vive en el runner y no sólo en el resultado porque ante un timeout o una
+        #: cancelación no hay resultado: el servicio lo lee para no cerrar la TX
+        #: como revertida (revisión adversarial #1215).
+        self.aviso_de_settings: str | None = None
 
     @property
     def output_path(self) -> pathlib.Path:
@@ -473,6 +501,7 @@ class PandoraRunner:
         devuelve False (lease perdida), ``Settings.json`` no se restaura.
         """
         logger.info("[M-02] Executing Pandora Behavior Engine...")
+        self.aviso_de_settings = None
         start_time = time.monotonic()
         game_path = self.config.game_path.resolve()
 
@@ -540,8 +569,10 @@ class PandoraRunner:
         try:
             # Pandora 5 sólo respeta `outputPath` si la carpeta YA existe; el
             # move-aside del servicio la acaba de apartar.
+            # `mutar_hasta_terminal` y no `to_thread` crudo: cancelar a éste suelta al
+            # caller con el hilo vivo, y el restore del move-aside correría a la vez.
             try:
-                await asyncio.to_thread(output_path.mkdir, exist_ok=True)
+                await mutar_hasta_terminal(_crear_salida, output_path)
             except OSError as exc:
                 raise PandoraExecutionError(f"No se pudo crear la salida de Pandora '{output_path}': {exc}") from exc
 
@@ -568,6 +599,7 @@ class PandoraRunner:
             salida_usada = salida_que_usara_pandora(self.config.pandora_exe)
         finally:
             aviso_de_settings = self._devolver_settings(settings_previos, output_path, VETO_DE_RESTAURAR_SETTINGS.get())
+            self.aviso_de_settings = aviso_de_settings
 
         # El exit code NO reporta el resultado del parcheo: el motor es
         # error-tolerant por diseño (revierte el nodo inválido y sigue), así que
@@ -625,15 +657,18 @@ class PandoraRunner:
                 f"Se perdió el lock de la corrida: {previos.ruta} no se restauró para no pisar a otra "
                 f"corrida, y puede seguir apuntando a '{output_path}'."
             )
-            logger.error("[M-02] %s", aviso)
-            return aviso
-        try:
-            restaurar_settings(previos)
-        except OSError as exc:
-            aviso = f"No se pudo devolver {previos.ruta} a su estado previo; quedó apuntando a '{output_path}': {exc}"
-            logger.error("[M-02] %s", aviso, exc_info=True)
-            return aviso
-        return None
+        else:
+            try:
+                restaurar_settings(previos)
+            except OSError as exc:
+                aviso = (
+                    f"No se pudo devolver {previos.ruta} a su estado previo; quedó apuntando a '{output_path}': {exc}"
+                )
+            else:
+                return None
+        aviso += " " + _guardar_original(previos)
+        logger.error("[M-02] %s", aviso)
+        return aviso
 
     @staticmethod
     def _salida_desviada(*, esperada: pathlib.Path, usada: pathlib.Path | None) -> str:

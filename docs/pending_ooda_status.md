@@ -977,7 +977,14 @@ no confundirlas con el defecto ya cerrado:
   - *Caché de `--auto_run`:* es `Pandora_Output/Pandora_Engine/ActiveMods.json`.
     Sin él Pandora activa todos los mods; con `active:false` el mod queda
     apagado. El move-aside lo apartaba: ahora el servicio lo siembra en la salida
-    nueva y el validador no lo cuenta como salida generada.
+    nueva y el validador no lo cuenta como salida generada. Si la lista existe
+    pero no se puede copiar, la corrida no sigue.
+  - *Revisión adversarial (17/12/2026):* el validador tampoco cuenta
+    `Engine.log` ni `Pandora_Engine/**` (Pandora los deja en toda corrida); el
+    servicio verifica la lease antes de lanzar, como DynDOLOD, Grass Cache y
+    LOOT; la carpeta de salida se crea con `mutar_hasta_terminal`; y si el
+    `Settings.json` no vuelve a su estado previo, el original queda en
+    `Settings.json.antes-de-sky-claw` y la TX queda pendiente.
   - *Timeout y cancelación:* sin procesos residuales, lock liberado y salida
     anterior restaurada. Pandora se cortó a los 0,8–1 s, probablemente antes de
     escribir: el descarte de una salida parcial real no quedó demostrado.

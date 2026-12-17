@@ -858,3 +858,78 @@ async def test_si_no_se_puede_restaurar_settings_el_resultado_lo_avisa(tmp_path:
 
     assert resultado.success is True
     assert any("disco lleno" in aviso for aviso in resultado.warnings)
+
+
+_COPIA = "Settings.json.antes-de-sky-claw"
+
+
+async def test_si_no_se_puede_restaurar_settings_guarda_el_original_recuperable(tmp_path: pathlib.Path) -> None:
+    """Revisión adversarial #1215: los bytes originales sólo vivían en memoria."""
+    runner, _ = _preparar(tmp_path)
+    original = b'{"app": {"theme": 1}, "games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+    ):
+        resultado = await runner.run_pandora()
+
+    copia = _settings_de(runner).parent / _COPIA
+    assert copia.read_bytes() == original
+    assert any(_COPIA in aviso for aviso in resultado.warnings)
+
+
+async def test_con_la_lease_perdida_guarda_el_original_recuperable(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    await _correr_con_veto(runner, restaura=False)
+
+    assert (_settings_de(runner).parent / _COPIA).read_bytes() == original
+
+
+async def test_el_aviso_de_settings_queda_disponible_aunque_la_corrida_falle(tmp_path: pathlib.Path) -> None:
+    """Revisión adversarial #1215: con timeout no hay resultado que lleve el aviso; el
+    servicio lo lee del runner para no cerrar la transacción como revertida."""
+    runner, _ = _preparar(tmp_path)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=TimeoutError)),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+        pytest.raises(PandoraTimeoutError),
+    ):
+        await runner.run_pandora()
+
+    assert runner.aviso_de_settings is not None
+    assert "disco lleno" in runner.aviso_de_settings
+
+
+async def test_una_corrida_limpia_no_deja_aviso_de_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    runner.aviso_de_settings = "aviso de una corrida anterior"
+
+    await _correr(runner)
+
+    assert runner.aviso_de_settings is None
+
+
+async def test_la_salida_se_crea_reteniendo_al_caller_hasta_que_el_hilo_termina(tmp_path: pathlib.Path) -> None:
+    """Revisión adversarial #1215: con ``to_thread`` crudo, una cancelación soltaba al
+    caller mientras el ``mkdir`` seguía en su hilo, y el restore del move-aside podía
+    correr a la vez. ``mutar_hasta_terminal`` es la primitiva del repo para esto."""
+    runner, _ = _preparar(tmp_path)
+    llamadas: list[object] = []
+    from sky_claw.local.tools import _dir_rollback
+
+    async def _espia(funcion: object, /, *args: object) -> object:
+        llamadas.append(funcion)
+        return await _dir_rollback.mutar_hasta_terminal(funcion, *args)  # type: ignore[arg-type]
+
+    with patch("sky_claw.local.tools.pandora_runner.mutar_hasta_terminal", _espia):
+        await _correr(runner)
+
+    from sky_claw.local.tools.pandora_runner import _crear_salida
+
+    assert _crear_salida in llamadas
