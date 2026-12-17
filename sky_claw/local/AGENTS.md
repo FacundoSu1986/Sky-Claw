@@ -172,9 +172,15 @@ Pandora ignores `--tesv`/`--output` and obeys `Settings.json` next to its
 executable (`games.SkyrimSE.gameDataPath`/`outputPath`). If `outputPath` does
 not exist it writes into `gameDataPath` instead. The runner pins that file to
 `<game>/Data` and `<game>/Pandora_Output`, creates the output folder, fails the
-run if Pandora changed `outputPath`, and always restores the file
-(`sky_claw/local/tools/pandora_settings.py`). `Engine.log` lands in the
-effective output folder.
+run if Pandora changed `outputPath`, and restores the file
+(`sky_claw/local/tools/pandora_settings.py`). If it cannot restore it (or the
+lock lease was lost), it saves the original next to it as
+`Settings.json.antes-de-sky-claw` and the service leaves the journal TX
+PENDING. `Engine.log` lands in the effective output folder, so neither it nor
+`Pandora_Engine/**` counts as generated output. The service checks the lease
+(`tx.assert_owned()`) right before launching, like its siblings, and refuses to
+run if a previous `ActiveMods.json` exists but cannot be copied: without it
+Pandora would enable mods the user turned off.
 
 Which exact severity Pandora uses for a node reversion is
 **not verified against a real rig**:
