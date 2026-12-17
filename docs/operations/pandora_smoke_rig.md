@@ -16,9 +16,10 @@
 > necesita un `SkyrimSE.exe` junto a `Data`, o espera en su ventana hasta el timeout. Escritura esperada
 > adicional: el `Settings.json` junto al `.exe` cambia durante la corrida y vuelve byte a byte al
 > terminar, salvo que la corrida pierda la lease, falle la restauración o se la mate a la fuerza (P6b).
-> En los dos primeros casos el original queda en `Settings.json.antes-de-sky-claw[.N]` y la TX queda
-> pendiente. Antes de otra corrida a mano, revisar el backup y la TX; no restaurar a ciegas sobre el
-> `Settings.json` de otra corrida. Resultados de ese rig en la sección de Pandora de
+> En los dos primeros casos Sky-Claw intenta guardar el original en
+> `Settings.json.antes-de-sky-claw[.N]` y la TX queda pendiente; esa copia también puede fallar (disco
+> lleno o sin permisos). Antes de otra corrida a mano, leer el aviso, confirmar que la copia existe y
+> está completa, y revisar la TX; no restaurar a ciegas sobre el `Settings.json` de otra corrida. Resultados de ese rig en la sección de Pandora de
 > [`pending_ooda_status.md`](../pending_ooda_status.md).
 >
 > **Fuentes canónicas:**
