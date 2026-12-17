@@ -249,24 +249,33 @@ def test_el_parser_tolera_espacios_exteriores_en_la_tabla() -> None:
     assert _celdas("  | Ítem | Estado | Cerrado en | Qué falta | Verificado por |   ") == _COLUMNAS
 
 
-def test_u04_sigue_parcial_solo_por_el_smoke_real_de_pandora() -> None:
-    """BodySlide se cerró vía subárbol administrado por grupo
-    (``output_targets.bodyslide_output_target`` + ``DirectoryRollback`` en
-    ``run_bodyslide_batch``): ya no queda ningún módulo clasificado
-    ``"pendiente"``. Lo único que mantiene a U-04 en ``Parcial`` es el smoke
-    real de rollback de Pandora — deuda de rig humano, no de código."""
+def test_u04_cerrado_con_salvedades_tras_el_smoke_real_de_pandora() -> None:
+    """U-04 se cerró con el smoke real P0–P6a (Pandora 5.0.0-beta, H1 adaptada,
+    contrato #1215): H5/H6 en P4 y P6a, H5 también en P1. BodySlide se había
+    cerrado vía subárbol administrado por grupo; no queda ningún módulo
+    clasificado ``"pendiente"``. El cierre conserva las salvedades, el finding
+    de cierre normal para triage y T-27 (MO2/USVFS) abierto."""
     fila = _tabla()["U-04"]
     pendientes = {modulo for modulo, mecanismo in MECANISMO_DE_ROLLBACK.items() if mecanismo == "pendiente"}
 
     assert pendientes == set()
     assert set(MOTIVO) == {"sky_claw/local/tools/vramr_service.py"}
-    assert fila["Estado"] == "Parcial"
-    assert "Pandora" in fila["Qué falta"]
-    assert "BodySlide" not in fila["Qué falta"]
-    assert "Smoke real de rollback de Pandora" in fila["Qué falta"]
+    assert fila["Estado"] == "Cerrado"
+    que_falta = fila["Qué falta"]
+    cerrado = fila["Cerrado en"]
+    assert "T-27" in que_falta and "MO2/USVFS" in que_falta
+    assert "BodySlide" not in que_falta
+    assert "cierre_controller.py" in que_falta and "cierre normal" in que_falta
+    assert "SKY_CLAW_GUI_EXIT_GRACE_SECONDS=0.3" in que_falta
+    assert "P6a" in cerrado and "P0–P4 y P6a" in cerrado
+    assert "P5 y P6b NO EJECUTADAS" in cerrado
+    assert "H1 adaptada" in cerrado and "5.0.0" in cerrado and "#1215" in cerrado
+    assert "docs/validation/2026-12-17_pandora_smoke_rig" in cerrado
+    assert (_RAIZ / "docs" / "validation" / "2026-12-17_pandora_smoke_rig" / "RESULTADOS.md").is_file()
     assert "test_rollback_salida.py" in fila["Verificado por"]
     assert "test_pandora_service.py" in fila["Verificado por"]
     assert "test_bodyslide_lock.py" in fila["Verificado por"]
+    assert "test_estado_ooda.py" in fila["Verificado por"]
 
 
 def test_pandora_documenta_la_salida_administrada_sin_cerrar_el_sandbox() -> None:
@@ -882,7 +891,7 @@ def test_fila_golden_master_refleja_gates_reales_y_cierres() -> None:
 # ---------------------------------------------------------------------------
 
 _FILA_DEL_DAG = "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)"
-_PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194")
+_PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194", "#1218")
 #: «Verificado por» se congela por IGUALDAD, no por muestreo: una celda que perdiera (o ganara) un test
 #: dejaría al inventario citando una cobertura distinta de la real sin que el ancla lo note.
 _TESTS_DE_LA_FILA_DEL_DAG = frozenset(
@@ -926,10 +935,11 @@ def _violacion_de_verificado_por(fila: dict[str, str], esperados: frozenset[str]
 
 
 def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
-    """La fila del DAG nombra cada PR del ciclo, el cierre de D4 y lo que impide darlo por cerrado.
+    """La fila del DAG nombra cada PR del ciclo, el cierre de D4 y los defectos que impiden cerrarlo.
 
-    Se enumeran los seis PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
-    código, que es exactamente el estado que P1-B corrige (ninguno de los seis figuraba).
+    Se enumeran los siete PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
+    código. La corrida real del 2026-12-17 no cerró la frescura: F-01/G5, F-02/G2 y F-08/G9 quedan
+    bloqueando, y F-03 queda sujeta a Grass Cache.
     """
     fila = _tabla()[_FILA_DEL_DAG]
 
@@ -947,6 +957,11 @@ def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> 
     assert "SKYRIM_PATH" in que_falta and "STALE" in que_falta
     # La validación que ningún test reemplaza.
     assert "Windows" in que_falta and "MO2" in que_falta
+    # La corrida real y los defectos reproducibles que impiden cerrar la fila.
+    assert "F-01/G5" in que_falta and "F-02/G2" in que_falta and "F-08/G9" in que_falta
+    assert "F-03" in que_falta and "Grass Cache" in que_falta
+    assert "docs/validation/2026-12-17_dag_frescura_5_9" in que_falta
+    assert (_RAIZ / "docs" / "validation" / "2026-12-17_dag_frescura_5_9" / "RESULTADOS.md").is_file()
 
     assert _violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) is None
 
@@ -1054,13 +1069,20 @@ def test_ningun_lock_resuelve_orjson(lock: str) -> None:
     assert re.search(r"(?im)^(meteorjson==|name = \"meteorjson\")", texto) is not None
 
 
-def test_la_fila_visual_de_nicegui_queda_pendiente_de_windows_real() -> None:
-    """La limitación de P1-D no se da por cerrada desde CI: la prueba visual exige Windows real y un humano."""
+def test_la_fila_visual_de_nicegui_cerrada_en_windows_real() -> None:
+    """P1-D se cerró con el smoke visual real del 2026-12-17 (GUI vía `python -m sky_claw`;
+    no se ejecutó el `.exe` empaquetado). Las salvedades aceptadas quedan registradas."""
     fila = _tabla()[_FILA_VISUAL_NICEGUI]
-    assert fila["Estado"] == "Parcial"
-    assert "P1-D" in fila["Cerrado en"] and "4.2.0" in fila["Cerrado en"]
-    assert "Windows real" in fila["Qué falta"]
+    cerrado = fila["Cerrado en"]
+    assert fila["Estado"] == "Cerrado"
+    assert "P1-D" in cerrado and "4.2.0" in cerrado
+    assert "docs/validation/2026-12-17_nicegui_4_2_0" in cerrado
+    assert "salvedades" in cerrado.lower()
+    assert "9 WARNING" in cerrado and "nicegui.js" in cerrado
+    assert "Abrir la GUI" not in fila["Qué falta"]
     assert "humano" in fila["Verificado por"]
+    assert "test_estado_ooda.py" in fila["Verificado por"]
+    assert (_RAIZ / "docs" / "validation" / "2026-12-17_nicegui_4_2_0" / "RESULTADOS.md").is_file()
 
 
 @pytest.mark.parametrize("quitado", sorted(_TESTS_DE_LA_FILA_DEL_DAG))

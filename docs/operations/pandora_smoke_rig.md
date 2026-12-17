@@ -2,9 +2,12 @@
 
 > **Audiencia:** operador del rig (Windows + MO2 + Pandora Behaviour Engine) y revisor del cierre de U-04.
 >
-> **Estado:** **especificación, no ejecutada.** Ninguna corrida real de Pandora por Sky-Claw tiene evidencia
-> en el repositorio. Esta guía fija **antes** de correr qué resultado confirma y qué resultado refuta cada
-> hipótesis (preregistro), para que el resultado no se interprete a posteriori.
+> **Estado:** **ejecutada 2026-12-17.** Resultados y veredicto en
+> [`docs/validation/2026-12-17_pandora_smoke_rig/RESULTADOS.md`](../validation/2026-12-17_pandora_smoke_rig/RESULTADOS.md):
+> U-04 cerrado con salvedades (Pandora 5.0.0-beta, H1 adaptada, contrato #1215; P5/P6b NO EJECUTADAS;
+> P6a con `SKY_CLAW_GUI_EXIT_GRACE_SECONDS=0.3`). La ejecución bajo MO2/USVFS pertenece a T-27.
+> El preregistro H1–H6 y los escenarios se conservan tal como fueron fijados; la evidencia y el
+> informe reconciliaron los resultados.
 >
 > **Antes de correr, leer esto (rig parcial del 15–16/12/2026, fuera de este protocolo y sin MO2):** el
 > binario instalado es **Pandora 5.0.0-beta**, no 4.3.1-beta. Ignora `--tesv`/`--output` y escribe donde
