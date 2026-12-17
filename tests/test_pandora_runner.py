@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import pathlib
 from unittest.mock import AsyncMock, patch
@@ -11,15 +13,19 @@ from sky_claw.local.tools.pandora_runner import (
     _SEVERIDADES_QUE_FALLAN,
     _TAMANO_DE_BLOQUE,
     NOMBRE_DEL_LOG_DE_PANDORA,
+    VETO_DE_RESTAURAR_SETTINGS,
     PandoraConfig,
     PandoraExecutionError,
+    PandoraResult,
     PandoraRunner,
+    PandoraTimeoutError,
     _escanear_severidades,
     _leer_engine_log,
     _MarcaDelLog,
     _marcas_del_log,
     _VeredictoDelLog,
 )
+from tests._symlink_guard import puede_crear_symlinks
 
 
 def _preparar(tmp_path: pathlib.Path) -> tuple[PandoraRunner, pathlib.Path]:
@@ -50,6 +56,10 @@ async def test_pandora_pasa_una_sola_salida_absoluta_y_preserva_espacios(
 ) -> None:
     game = tmp_path / "Skyrim con espacios"
     exe = tmp_path / "Pandora con espacios" / "Pandora Behaviour Engine+.exe"
+    # El runner escribe ``Settings.json`` junto al exe y crea ``Pandora_Output`` dentro
+    # del juego: las dos carpetas tienen que existir, como en una instalación real.
+    exe.parent.mkdir()
+    game.mkdir()
     runner = PandoraRunner(PandoraConfig(pandora_exe=exe, game_path=game))
     run_capture = AsyncMock(return_value=(b"ok", b"", 0))
 
@@ -666,3 +676,292 @@ def test_linea_sin_salto_que_empieza_con_error_se_clasifica_antes_de_descartarse
 
     assert veredicto.fallas != ()
     assert "mod.xml" in veredicto.fallas[0]
+
+
+# --------------------------------------------------------------------------- #
+# Pandora 5 ignora --tesv/--output: manda el Settings.json junto al exe
+#
+# Rig del 15/12/2026 (Pandora 5.0.0-beta): con el argv de siempre Pandora escribió
+# en la carpeta de su ``Settings.json`` (un proyecto ajeno) y no en
+# ``Pandora_Output``. Si ``outputPath`` no existe, cae a ``gameDataPath``. El runner
+# fija el archivo, crea la salida, verifica que Pandora no la haya cambiado y deja
+# el archivo como estaba, también ante timeout y cancelación.
+# --------------------------------------------------------------------------- #
+
+
+def _settings_de(runner: PandoraRunner) -> pathlib.Path:
+    return runner.config.pandora_exe.parent / "Settings.json"
+
+
+async def test_al_spawnear_settings_apunta_a_la_salida_administrada_y_la_salida_existe(
+    tmp_path: pathlib.Path,
+) -> None:
+    runner, _ = _preparar(tmp_path)
+    visto: dict[str, object] = {}
+
+    async def _fake(*_args: object, **_kwargs: object) -> tuple[bytes, bytes, int]:
+        documento = json.loads(_settings_de(runner).read_text(encoding="utf-8"))
+        visto["juego"] = documento["games"]["SkyrimSE"]
+        visto["salida_existe"] = runner.output_path.is_dir()
+        return b"", b"", 0
+
+    with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=_fake)):
+        resultado = await runner.run_pandora()
+
+    assert resultado.success is True
+    assert visto["juego"] == {
+        "gameDataPath": str(runner.config.game_path.resolve() / "Data"),
+        "outputPath": str(runner.output_path),
+    }
+    assert visto["salida_existe"] is True
+
+
+async def test_tras_la_corrida_settings_queda_como_estaba(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"app": {"theme": 0}, "games": {"SkyrimSE": {"gameDataPath": "X", "outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    await _correr(runner)
+
+    assert _settings_de(runner).read_bytes() == original
+
+
+async def test_sin_settings_previo_no_deja_uno_creado(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+
+    await _correr(runner)
+
+    assert not _settings_de(runner).exists()
+
+
+async def test_si_pandora_cambia_la_salida_la_corrida_falla_y_nombra_donde_escribio(
+    tmp_path: pathlib.Path,
+) -> None:
+    runner, _ = _preparar(tmp_path)
+    datos = runner.config.game_path.resolve() / "Data"
+
+    async def _fake(*_args: object, **_kwargs: object) -> tuple[bytes, bytes, int]:
+        # Lo que hace Pandora 5 cuando no encuentra ``outputPath``.
+        settings = _settings_de(runner)
+        documento = json.loads(settings.read_text(encoding="utf-8"))
+        documento["games"]["SkyrimSE"]["outputPath"] = str(datos)
+        settings.write_text(json.dumps(documento), encoding="utf-8")
+        return b"", b"", 0
+
+    with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=_fake)):
+        resultado = await runner.run_pandora()
+
+    assert resultado.success is False
+    assert str(datos) in resultado.message
+    assert not _settings_de(runner).exists()
+
+
+async def test_timeout_restaura_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=TimeoutError)),
+        pytest.raises(PandoraTimeoutError),
+    ):
+        await runner.run_pandora()
+
+    assert _settings_de(runner).read_bytes() == original
+
+
+async def test_cancelacion_restaura_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+    arranco = asyncio.Event()
+
+    async def _colgado(*_args: object, **_kwargs: object) -> tuple[bytes, bytes, int]:
+        arranco.set()
+        await asyncio.sleep(60)
+        return b"", b"", 0
+
+    with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=_colgado)):
+        tarea = asyncio.create_task(runner.run_pandora())
+        await arranco.wait()
+        tarea.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+
+    assert _settings_de(runner).read_bytes() == original
+
+
+async def test_settings_ilegible_no_lanza_pandora(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    _settings_de(runner).write_bytes(b"{roto")
+    run_capture = AsyncMock(return_value=(b"", b"", 0))
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", run_capture),
+        pytest.raises(PandoraExecutionError, match="Settings.json"),
+    ):
+        await runner.run_pandora()
+
+    run_capture.assert_not_awaited()
+    assert _settings_de(runner).read_bytes() == b"{roto"
+
+
+async def _correr_con_veto(runner: PandoraRunner, restaura: bool) -> PandoraResult:
+    token = VETO_DE_RESTAURAR_SETTINGS.set(lambda: restaura)
+    try:
+        with patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))):
+            return await runner.run_pandora()
+    finally:
+        VETO_DE_RESTAURAR_SETTINGS.reset(token)
+
+
+async def test_con_la_lease_perdida_no_restaura_settings_y_lo_avisa(tmp_path: pathlib.Path) -> None:
+    """Hallazgo CodeRabbit #1215: tras perder la lease otra corrida puede ser dueña del
+    archivo; devolverle los bytes de antes la pisaría. Mismo veto que el move-aside."""
+    runner, _ = _preparar(tmp_path)
+    _settings_de(runner).write_bytes(b'{"games": {"SkyrimSE": {"outputPath": "X"}}}')
+
+    resultado = await _correr_con_veto(runner, restaura=False)
+
+    fijado = json.loads(_settings_de(runner).read_text(encoding="utf-8"))
+    assert fijado["games"]["SkyrimSE"]["outputPath"] == str(runner.output_path)
+    assert any("lock" in aviso for aviso in resultado.warnings)
+
+
+async def test_con_la_lease_vigente_restaura_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    resultado = await _correr_con_veto(runner, restaura=True)
+
+    assert _settings_de(runner).read_bytes() == original
+    assert resultado.warnings == []
+
+
+async def test_si_no_se_puede_restaurar_settings_el_resultado_lo_avisa(tmp_path: pathlib.Path) -> None:
+    """Hallazgo CodeRabbit #1215: antes el fallo de restauración sólo quedaba en el log."""
+    runner, _ = _preparar(tmp_path)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+    ):
+        resultado = await runner.run_pandora()
+
+    assert resultado.success is True
+    assert any("disco lleno" in aviso for aviso in resultado.warnings)
+
+
+_COPIA = "Settings.json.antes-de-sky-claw"
+
+
+async def test_si_no_se_puede_restaurar_settings_guarda_el_original_recuperable(tmp_path: pathlib.Path) -> None:
+    """Revisión adversarial #1215: los bytes originales sólo vivían en memoria."""
+    runner, _ = _preparar(tmp_path)
+    original = b'{"app": {"theme": 1}, "games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+    ):
+        resultado = await runner.run_pandora()
+
+    copia = _settings_de(runner).parent / _COPIA
+    assert copia.read_bytes() == original
+    assert any(_COPIA in aviso for aviso in resultado.warnings)
+
+
+async def test_con_la_lease_perdida_guarda_el_original_recuperable(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    original = b'{"games": {"SkyrimSE": {"outputPath": "X"}}}'
+    _settings_de(runner).write_bytes(original)
+
+    await _correr_con_veto(runner, restaura=False)
+
+    assert (_settings_de(runner).parent / _COPIA).read_bytes() == original
+
+
+async def test_una_segunda_falla_no_pisa_la_copia_del_original(tmp_path: pathlib.Path) -> None:
+    """CodeRabbit #1215: con la TX pendiente, la corrida siguiente toma como "previo" el
+    archivo ya fijado; si su restauración también falla, no puede reemplazar la copia
+    que tiene los bytes originales del usuario."""
+    runner, _ = _preparar(tmp_path)
+    original = b'{"app": {"theme": 1}}'
+    _settings_de(runner).write_bytes(original)
+    carpeta = _settings_de(runner).parent
+
+    for _ in range(2):
+        with (
+            patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+            patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+        ):
+            resultado = await runner.run_pandora()
+
+    assert (carpeta / _COPIA).read_bytes() == original
+    copias = sorted(p.name for p in carpeta.iterdir() if p.name.startswith(_COPIA))
+    assert len(copias) == 2
+    assert any(copias[1] in aviso for aviso in resultado.warnings)
+
+
+@pytest.mark.skipif(not puede_crear_symlinks(), reason="este proceso no puede crear symlinks")
+async def test_la_copia_del_original_no_sigue_un_enlace_existente(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    _settings_de(runner).write_bytes(b'{"app": 1}')
+    ajeno = tmp_path / "ajeno.txt"
+    ajeno.write_bytes(b"ajeno")
+    (_settings_de(runner).parent / _COPIA).symlink_to(ajeno)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(return_value=(b"", b"", 0))),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+    ):
+        await runner.run_pandora()
+
+    assert ajeno.read_bytes() == b"ajeno"
+
+
+async def test_el_aviso_de_settings_queda_disponible_aunque_la_corrida_falle(tmp_path: pathlib.Path) -> None:
+    """Revisión adversarial #1215: con timeout no hay resultado que lleve el aviso; el
+    servicio lo lee del runner para no cerrar la transacción como revertida."""
+    runner, _ = _preparar(tmp_path)
+
+    with (
+        patch("sky_claw.local.tools.pandora_runner.run_capture", AsyncMock(side_effect=TimeoutError)),
+        patch("sky_claw.local.tools.pandora_runner.restaurar_settings", side_effect=OSError("disco lleno")),
+        pytest.raises(PandoraTimeoutError),
+    ):
+        await runner.run_pandora()
+
+    assert runner.aviso_de_settings is not None
+    assert "disco lleno" in runner.aviso_de_settings
+
+
+async def test_una_corrida_limpia_no_deja_aviso_de_settings(tmp_path: pathlib.Path) -> None:
+    runner, _ = _preparar(tmp_path)
+    runner.aviso_de_settings = "aviso de una corrida anterior"
+
+    await _correr(runner)
+
+    assert runner.aviso_de_settings is None
+
+
+async def test_la_salida_se_crea_reteniendo_al_caller_hasta_que_el_hilo_termina(tmp_path: pathlib.Path) -> None:
+    """Revisión adversarial #1215: con ``to_thread`` crudo, una cancelación soltaba al
+    caller mientras el ``mkdir`` seguía en su hilo, y el restore del move-aside podía
+    correr a la vez. ``mutar_hasta_terminal`` es la primitiva del repo para esto."""
+    runner, _ = _preparar(tmp_path)
+    llamadas: list[object] = []
+    from sky_claw.local.tools import _dir_rollback
+
+    async def _espia(funcion: object, /, *args: object) -> object:
+        llamadas.append(funcion)
+        return await _dir_rollback.mutar_hasta_terminal(funcion, *args)  # type: ignore[arg-type]
+
+    with patch("sky_claw.local.tools.pandora_runner.mutar_hasta_terminal", _espia):
+        await _correr(runner)
+
+    from sky_claw.local.tools.pandora_runner import _crear_salida
+
+    assert _crear_salida in llamadas
