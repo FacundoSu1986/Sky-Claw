@@ -32,17 +32,24 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from typing import Final
 
 from sky_claw.app.security.links import reparse_tag_or_zero
 from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
 
 __all__ = [
+    "TABLA_I2",
     "Artefacto",
+    "ClaseProveedorGrass",
     "InventarioGrass",
+    "ProveedorClasificado",
     "ProveedorGrass",
+    "VeredictoI2",
     "carpeta_grass",
     "carpeta_grass_estricta",
     "clasificar",
+    "clasificar_proveedores_de_grass",
+    "ganador_del_overlay",
     "hay_cache_de_pasto_visible",
     "inventariar",
     "proveedores_de_grass",
@@ -229,6 +236,25 @@ def _proveedor(origen: str, mod: str | None, base: pathlib.Path | None) -> Prove
     return ProveedorGrass(origen=origen, mod=mod, carpeta=grass)
 
 
+def _mods_habilitados(modlist_txt: pathlib.Path | None, modlist_bytes: bytes | None | object) -> tuple[str, ...]:
+    """Mods habilitados en prioridad creciente, por la primitiva canónica. Un perfil ambiguo LANZA.
+
+    Es el único punto de este módulo que lee el ``modlist.txt`` (censo de lectores de
+    ``read_enabled_mods``). ``modlist_bytes`` es la captura autenticada (P0-C) o ``None``
+    (ausencia probada); ``_SIN_MODLIST`` lee ``modlist_txt`` del disco.
+
+    Raises:
+        VfsAttestationError: el perfil no es afirmable (un mod repetido, bytes inválidos).
+    """
+    from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes, read_enabled_mods
+
+    if isinstance(modlist_bytes, bytes):
+        return parsear_modlist_bytes(modlist_bytes)
+    if modlist_bytes is None or modlist_txt is None:
+        return ()
+    return read_enabled_mods(modlist_txt)
+
+
 def proveedores_de_grass(
     *,
     modlist_txt: pathlib.Path | None,
@@ -247,18 +273,14 @@ def proveedores_de_grass(
     ausencia probada ⇒ sin mods; el centinela ``_SIN_MODLIST`` conserva el
     camino histórico por ruta para todos los callers existentes.
     """
-    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
 
     habilitados: tuple[str, ...] = ()
-    if modlist_bytes is _SIN_MODLIST:
-        if modlist_txt is not None and mods_dir is not None:
-            try:
-                habilitados = read_enabled_mods(modlist_txt)
-            except VfsAttestationError:
-                habilitados = ()
-    elif isinstance(modlist_bytes, bytes):
+    if modlist_bytes is _SIN_MODLIST and (modlist_txt is None or mods_dir is None):
+        habilitados = ()
+    else:
         try:
-            habilitados = parsear_modlist_bytes(modlist_bytes)
+            habilitados = _mods_habilitados(modlist_txt, modlist_bytes)
         except VfsAttestationError:
             habilitados = ()
     # modlist_bytes is None ⇒ ausencia probada: NO hay fallback a disco.
@@ -328,3 +350,392 @@ def hay_cache_de_pasto_visible(
         for ruta, valido in propios.items():
             ganadores.setdefault(ruta, valido)
     return any(ganadores.values())
+
+
+# ---------------------------------------------------------------------------------------------------
+# PR-D — tabla I-2: el ``grass/`` del clon de generación tiene que ser exactamente el ``overwrite``
+# ---------------------------------------------------------------------------------------------------
+#
+# NGIO, cuando arranca sin progreso (NEW/REBUILD), hace ``remove()`` de cada ``.cgid``/``.dgid``/``.fail``
+# que ve en ``Data/Grass`` a través de USVFS; en RESUME saltea las celdas que ya ve resueltas. Las dos
+# cosas solo son seguras si NGIO no ve otra cosa que el ``overwrite``: cualquier otro proveedor es un
+# archivo del usuario al alcance del borrado (o una celda que el certificado no va a inventariar).
+#
+# A diferencia de :func:`proveedores_de_grass` (una pregunta de LECTURA, donde «no lo pude leer» es «sin
+# caché»), acá la pregunta es de BORRADO y todo lo incierto bloquea: un enlace (USVFS lo sigue y NGIO
+# borraría en el destino), una carpeta ilegible o un perfil ambiguo.
+
+
+class ClaseProveedorGrass(enum.Enum):
+    """Vocabulario cerrado de proveedores de ``grass/`` para el clon de generación."""
+
+    OVERWRITE = "overwrite"  # donde NGIO escribe; lo inventaría y respalda grass_cache_safety
+    MOD_DE_CACHE_PROPIO = "mod_de_cache_propio"  # ``SkyClaw - Grass Cache [<P>]`` con solo sus entradas
+    MOD_SOLO_CACHE = "mod_solo_cache"  # mod tercero con únicamente ``grass/`` (y ``meta.ini``)
+    MOD_DE_CACHE_AJENO = "mod_de_cache_ajeno"  # ``SkyClaw - Grass Cache [<Q>]`` habilitado en P
+    MOD_HIBRIDO = "mod_hibrido"  # ``grass/`` más plugins, BSA, DLL, assets o INIs
+    ENLACE = "enlace"  # symlink/junction en la cadena de ``grass/`` o dentro de ella
+    ILEGIBLE = "ilegible"  # no se pudo mirar (permisos, I/O, perfil ambiguo)
+    DATA_FISICO = "data_fisico"  # artefactos en el ``Data/Grass`` real del juego
+
+
+class VeredictoI2(enum.Enum):
+    """Qué hace el ritual con un proveedor."""
+
+    PERMITIDO = "permitido"
+    EXCLUIBLE = "excluible"  # se apaga SOLO en el clon; el mod del usuario no se toca
+    BLOQUEANTE = "bloqueante"  # el ritual no arranca: el operador tiene que resolverlo
+
+
+#: Tabla congelada (igualdad literal en ``tests/test_grass_overlay.py``).
+TABLA_I2: Final[Mapping[ClaseProveedorGrass, VeredictoI2]] = MappingProxyType(
+    {
+        ClaseProveedorGrass.OVERWRITE: VeredictoI2.PERMITIDO,
+        ClaseProveedorGrass.MOD_DE_CACHE_PROPIO: VeredictoI2.EXCLUIBLE,
+        ClaseProveedorGrass.MOD_SOLO_CACHE: VeredictoI2.EXCLUIBLE,
+        ClaseProveedorGrass.MOD_DE_CACHE_AJENO: VeredictoI2.BLOQUEANTE,
+        ClaseProveedorGrass.MOD_HIBRIDO: VeredictoI2.BLOQUEANTE,
+        ClaseProveedorGrass.ENLACE: VeredictoI2.BLOQUEANTE,
+        ClaseProveedorGrass.ILEGIBLE: VeredictoI2.BLOQUEANTE,
+        ClaseProveedorGrass.DATA_FISICO: VeredictoI2.BLOQUEANTE,
+    }
+)
+
+#: Entradas de primer nivel de un mod que trae SOLO caché (comparación sin mayúsculas).
+_ENTRADAS_SOLO_CACHE: Final[frozenset[str]] = frozenset({"grass", "meta.ini"})
+
+
+@dataclass(frozen=True, slots=True)
+class ProveedorClasificado:
+    """Un proveedor de ``grass/`` con su clase I-2 y un mensaje accionable en español."""
+
+    clase: ClaseProveedorGrass
+    origen: str  # "data" | "mod" | "overwrite" | "modlist"
+    mod: str | None
+    ruta: pathlib.Path
+    mensaje: str
+
+    @property
+    def veredicto(self) -> VeredictoI2:
+        return TABLA_I2[self.clase]
+
+
+def _es_enlace(info: os.stat_result) -> bool:
+    """Symlink o reparse point (junction, Cloud Files...): fail-closed, cualquier tag cuenta."""
+    return stat.S_ISLNK(info.st_mode) or bool(reparse_tag_or_zero(info))
+
+
+def _entrada_sin_mayusculas(base: pathlib.Path, nombre: str) -> os.DirEntry[str] | None:
+    """La entrada ``nombre`` de ``base`` sin distinguir mayúsculas. «No existe» es ``None``; otro error lanza."""
+    buscado = nombre.lower()
+    try:
+        with os.scandir(base) as entradas:
+            for entrada in entradas:
+                if entrada.name.lower() == buscado:
+                    return entrada
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return None
+
+
+def _recorrer_grass(carpeta: pathlib.Path) -> tuple[int, pathlib.Path | None]:
+    """Cuenta los artefactos de celda bajo ``carpeta`` sin seguir enlaces.
+
+    Devuelve ``(artefactos, enlace)``: el primer enlace encontrado corta el recorrido. Cuenta TODO
+    artefacto que :func:`clasificar` reconoce, vacío o no: NGIO lo borra igual. ``OSError`` se propaga.
+    """
+    artefactos = 0
+    pendientes = [carpeta]
+    while pendientes:
+        actual = pendientes.pop()
+        with os.scandir(actual) as entradas:
+            for entrada in entradas:
+                info = entrada.stat(follow_symlinks=False)
+                if _es_enlace(info):
+                    return artefactos, pathlib.Path(entrada.path)
+                if stat.S_ISDIR(info.st_mode):
+                    pendientes.append(pathlib.Path(entrada.path))
+                elif stat.S_ISREG(info.st_mode) and clasificar(entrada.name) is not None:
+                    artefactos += 1
+    return artefactos, None
+
+
+@dataclass(frozen=True, slots=True)
+class _Escaneo:
+    estado: str  # "ausente" | "sin_artefactos" | "con_artefactos" | "enlace" | "ilegible"
+    ruta: pathlib.Path
+    detalle: str = ""
+
+
+def _escanear_base(base: pathlib.Path) -> _Escaneo:
+    """Qué hay en el ``grass/`` (cualquier grafía) de ``base``: un mod, el ``overwrite`` o ``Data``."""
+    try:
+        info_base = base.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return _Escaneo("ausente", base)
+    except OSError as exc:
+        return _Escaneo("ilegible", base, str(exc))
+    try:
+        entrada = _entrada_sin_mayusculas(base, CARPETA_GRASS)
+        if entrada is None:
+            return _Escaneo("ausente", base / CARPETA_GRASS)
+        grass = pathlib.Path(entrada.path)
+        info = entrada.stat(follow_symlinks=False)
+        if _es_enlace(info_base):
+            return _Escaneo("enlace", base, f"'{base}' es un enlace y trae '{entrada.name}/'")
+        if _es_enlace(info):
+            return _Escaneo("enlace", grass, f"'{grass}' es un enlace")
+        if not stat.S_ISDIR(info.st_mode):
+            return _Escaneo("ausente", grass)
+        artefactos, enlace = _recorrer_grass(grass)
+    except OSError as exc:
+        return _Escaneo("ilegible", base, str(exc))
+    if enlace is not None:
+        return _Escaneo("enlace", enlace, f"'{enlace}' es un enlace dentro de '{grass}'")
+    return _Escaneo("con_artefactos" if artefactos else "sin_artefactos", grass, f"{artefactos} artefactos")
+
+
+def _contenido_es(carpeta: pathlib.Path, permitidas: frozenset[str]) -> bool:
+    """¿Las entradas de primer nivel de ``carpeta`` están todas en ``permitidas`` (sin mayúsculas) y no son enlaces?"""
+    with os.scandir(carpeta) as entradas:
+        for entrada in entradas:
+            if entrada.name.lower() not in permitidas or _es_enlace(entrada.stat(follow_symlinks=False)):
+                return False
+    return True
+
+
+def _es_mod_de_cache_legitimo(carpeta: pathlib.Path) -> bool:
+    """¿El mod publicado trae solo lo que publica PR-K/PR-L (``grass/``, manifiesto, INIs de consumo)?
+
+    ``meta.ini`` se admite porque MO2 lo crea al abrir el mod. Cualquier otra cosa (un plugin, un BSA,
+    una DLL, assets) lo vuelve híbrido: apagarlo a ciegas cambiaría más que la caché.
+    """
+    from sky_claw.local.mo2.grass_consumo import _INIS_DE_CONSUMO
+    from sky_claw.local.tools.grass_manifiesto import NOMBRE_MANIFIESTO_GRASS
+
+    if not _contenido_es(carpeta, frozenset({"grass", "meta.ini", "skse", NOMBRE_MANIFIESTO_GRASS.lower()})):
+        return False
+    skse = _entrada_sin_mayusculas(carpeta, "SKSE")
+    if skse is None:
+        return True
+    if not skse.is_dir(follow_symlinks=False) or not _contenido_es(pathlib.Path(skse.path), frozenset({"plugins"})):
+        return False
+    plugins = _entrada_sin_mayusculas(pathlib.Path(skse.path), "Plugins")
+    if plugins is None:
+        return True
+    if not plugins.is_dir(follow_symlinks=False):
+        return False
+    consumo = frozenset(nombre.lower() for nombre in _INIS_DE_CONSUMO)
+    return _contenido_es(pathlib.Path(plugins.path), consumo)
+
+
+def _nombres_de_cache(perfil: str) -> tuple[str | None, str, str]:
+    """(mod propio en minúsculas o ``None``, prefijo y sufijo de los mods de caché, en minúsculas)."""
+    from sky_claw.local.tools import grass_publicacion as gp
+
+    try:
+        propio: str | None = gp.nombre_del_mod(perfil).casefold()
+    except ValueError:
+        propio = None
+    return propio, gp._PREFIJO_DEL_MOD.casefold(), gp._SUFIJO_DEL_MOD.casefold()
+
+
+def _clasificar_mod(nombre: str, carpeta: pathlib.Path, escaneo: _Escaneo, perfil: str) -> ProveedorClasificado:
+    propio, prefijo, sufijo = _nombres_de_cache(perfil)
+    clave = nombre.casefold()
+    try:
+        if clave == propio:
+            legitimo = _es_mod_de_cache_legitimo(carpeta)
+            clase = ClaseProveedorGrass.MOD_DE_CACHE_PROPIO if legitimo else ClaseProveedorGrass.MOD_HIBRIDO
+        elif clave.startswith(prefijo) and clave.endswith(sufijo):
+            clase = ClaseProveedorGrass.MOD_DE_CACHE_AJENO
+        elif _contenido_es(carpeta, _ENTRADAS_SOLO_CACHE):
+            clase = ClaseProveedorGrass.MOD_SOLO_CACHE
+        else:
+            clase = ClaseProveedorGrass.MOD_HIBRIDO
+    except OSError as exc:
+        return ProveedorClasificado(
+            ClaseProveedorGrass.ILEGIBLE,
+            "mod",
+            nombre,
+            carpeta,
+            f"No pude inspeccionar el mod '{nombre}', que trae una caché de pasto ({exc}): revisá sus permisos.",
+        )
+    mensajes = {
+        ClaseProveedorGrass.MOD_DE_CACHE_PROPIO: f"'{nombre}' es la caché publicada de este perfil: se apaga solo en el clon.",
+        ClaseProveedorGrass.MOD_SOLO_CACHE: f"'{nombre}' trae solo una caché de pasto: se apaga solo en el clon.",
+        ClaseProveedorGrass.MOD_DE_CACHE_AJENO: (
+            f"'{nombre}' es la caché de pasto de OTRO perfil y está habilitada en '{perfil}': deshabilitala en MO2 "
+            "antes de generar (cada perfil usa solo su propia caché)."
+        ),
+        ClaseProveedorGrass.MOD_HIBRIDO: (
+            f"'{nombre}' trae una carpeta '{escaneo.ruta.name}/' con caché de pasto y además otros archivos (plugins, "
+            "assets o INIs): NGIO borraría esa caché al generar y apagarlo en el clon cambiaría el juego. Mové su "
+            f"carpeta '{escaneo.ruta.name}/' a un mod aparte, o deshabilitá '{nombre}' en MO2, y volvé a intentar."
+        ),
+    }
+    return ProveedorClasificado(clase, "mod", nombre, carpeta, mensajes[clase])
+
+
+def _por_escaneo(origen: str, nombre: str | None, escaneo: _Escaneo, que: str) -> ProveedorClasificado | None:
+    """Clase común de enlaces e ilegibles; ``None`` si el escaneo no es ninguno de los dos."""
+    if escaneo.estado == "enlace":
+        return ProveedorClasificado(
+            ClaseProveedorGrass.ENLACE,
+            origen,
+            nombre,
+            escaneo.ruta,
+            f"{que}: {escaneo.detalle}. NGIO borraría a través del enlace: reemplazalo por una carpeta real.",
+        )
+    if escaneo.estado == "ilegible":
+        return ProveedorClasificado(
+            ClaseProveedorGrass.ILEGIBLE,
+            origen,
+            nombre,
+            escaneo.ruta,
+            f"{que}: no pude leer '{escaneo.ruta}' ({escaneo.detalle}); sin saber qué caché hay no se genera.",
+        )
+    return None
+
+
+def clasificar_proveedores_de_grass(
+    *,
+    perfil: str,
+    modlist_txt: pathlib.Path,
+    mods_dir: pathlib.Path,
+    overwrite_dir: pathlib.Path,
+    game_path: pathlib.Path | None,
+    modlist_bytes: bytes | None | object = _SIN_MODLIST,
+) -> tuple[ProveedorClasificado, ...]:
+    """Proveedores de ``grass/`` del perfil, clasificados por la tabla I-2. Solo lectura.
+
+    Orden: ``Data`` físico, mods habilitados en prioridad creciente y ``overwrite``. Un proveedor sin
+    artefactos de celda no aparece (NGIO no tiene nada que leer ni borrar ahí). ``perfil`` es el perfil
+    de ORIGEN: define cuál es el mod de caché propio (``SkyClaw - Grass Cache [<perfil>]``), también
+    cuando se clasifica el ``modlist.txt`` del clon.
+    """
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+
+    proveedores: list[ProveedorClasificado] = []
+
+    if game_path is not None:
+        try:
+            entrada = _entrada_sin_mayusculas(game_path, "Data")
+            data = pathlib.Path(entrada.path) if entrada is not None else game_path / "Data"
+            escaneo = _escanear_base(data)
+        except OSError as exc:
+            escaneo = _Escaneo("ilegible", game_path, str(exc))
+        proveedor = _por_escaneo("data", None, escaneo, "El Data del juego")
+        if proveedor is not None:
+            proveedores.append(proveedor)
+        elif escaneo.estado == "con_artefactos":
+            proveedores.append(
+                ProveedorClasificado(
+                    ClaseProveedorGrass.DATA_FISICO,
+                    "data",
+                    None,
+                    escaneo.ruta,
+                    f"Hay caché de pasto suelta en el Data real del juego ('{escaneo.ruta}', {escaneo.detalle}): "
+                    "NGIO la borraría al generar. Movela a un mod de MO2 (o borrala si no la usás) y volvé a intentar.",
+                )
+            )
+
+    try:
+        habilitados = _mods_habilitados(modlist_txt, modlist_bytes)
+    except (VfsAttestationError, OSError) as exc:
+        proveedores.append(
+            ProveedorClasificado(
+                ClaseProveedorGrass.ILEGIBLE,
+                "modlist",
+                None,
+                modlist_txt,
+                f"No pude afirmar qué mods habilita '{modlist_txt}' ({exc}): sin eso no se sabe qué caché ve NGIO.",
+            )
+        )
+        habilitados = ()
+
+    for nombre in habilitados:
+        try:
+            carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
+        except OSError as exc:
+            proveedores.append(
+                ProveedorClasificado(
+                    ClaseProveedorGrass.ILEGIBLE,
+                    "mod",
+                    nombre,
+                    mods_dir / nombre,
+                    f"No pude inspeccionar el mod '{nombre}' ({exc}): revisá sus permisos.",
+                )
+            )
+            continue
+        if carpeta is None:
+            continue
+        escaneo = _escanear_base(carpeta)
+        proveedor = _por_escaneo("mod", nombre, escaneo, f"El mod '{nombre}'")
+        if proveedor is not None:
+            proveedores.append(proveedor)
+        elif escaneo.estado == "con_artefactos":
+            proveedores.append(_clasificar_mod(nombre, carpeta, escaneo, perfil))
+
+    escaneo = _escanear_base(overwrite_dir)
+    proveedor = _por_escaneo("overwrite", None, escaneo, "El overwrite de MO2")
+    if proveedor is not None:
+        proveedores.append(proveedor)
+    elif escaneo.estado == "con_artefactos":
+        proveedores.append(
+            ProveedorClasificado(
+                ClaseProveedorGrass.OVERWRITE,
+                "overwrite",
+                None,
+                escaneo.ruta,
+                "El overwrite es donde NGIO escribe; su caché la inventaría y respalda el arranque.",
+            )
+        )
+    return tuple(proveedores)
+
+
+def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathlib.Path | None:
+    """``base/partes`` sin distinguir mayúsculas; ``None`` si falta un tramo. Un enlace en la cadena LANZA."""
+    actual = base
+    for indice, parte in enumerate(partes):
+        entrada = _entrada_sin_mayusculas(actual, parte)
+        if entrada is None:
+            return None
+        info = entrada.stat(follow_symlinks=False)
+        if _es_enlace(info):
+            raise OSError(f"'{entrada.path}' es un enlace: no se sigue")
+        ultimo = indice == len(partes) - 1
+        if not (stat.S_ISREG(info.st_mode) if ultimo else stat.S_ISDIR(info.st_mode)):
+            return None
+        actual = pathlib.Path(entrada.path)
+    return actual
+
+
+def ganador_del_overlay(
+    rel: pathlib.PurePosixPath,
+    *,
+    modlist_txt: pathlib.Path,
+    mods_dir: pathlib.Path,
+    overwrite_dir: pathlib.Path,
+    game_path: pathlib.Path | None,
+) -> pathlib.Path | None:
+    """El archivo ``rel`` que gana en el overlay: ``overwrite``, mods de mayor a menor prioridad y ``Data``.
+
+    Sin distinguir mayúsculas y sin seguir enlaces: un enlace en la cadena o un perfil ambiguo LANZAN
+    (``OSError``/``VfsAttestationError``) para que el caller falle cerrado. ``None``: nadie lo provee.
+    """
+    partes = rel.parts
+    ganador = _resolver_sin_enlaces(overwrite_dir, partes)
+    if ganador is not None:
+        return ganador
+    for nombre in reversed(_mods_habilitados(modlist_txt, _SIN_MODLIST)):
+        carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
+        if carpeta is None:
+            continue
+        ganador = _resolver_sin_enlaces(carpeta, partes)
+        if ganador is not None:
+            return ganador
+    if game_path is None:
+        return None
+    data = _entrada_sin_mayusculas(game_path, "Data")
+    return None if data is None else _resolver_sin_enlaces(pathlib.Path(data.path), partes)

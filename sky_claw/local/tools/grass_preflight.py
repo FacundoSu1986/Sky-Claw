@@ -26,10 +26,17 @@ Vocabulario cerrado de bloqueos (:class:`BloqueoPreflightGrass`):
    el mismo conjunto que el worker exige en el Data virtual) no está en ``Data`` ni
    en un mod habilitado y no excluido ni en ``overwrite``. Caso típico: su único
    proveedor está en ``conflicting_mods`` y el clon lo pierde.
+10. ``proveedor_grass_no_excluible`` (PR-D, invariante I-2): un mod habilitado u
+    ``overwrite`` aporta ``grass/`` y la tabla I-2 lo marca BLOQUEANTE (mod híbrido,
+    mod de caché de otro perfil, enlace o ilegible). El mod de caché propio legítimo
+    y los mods solo-caché son EXCLUIBLES (el ritual los apaga en el clon) y no bloquean.
+11. ``cache_fisico_en_data`` (PR-D, I-2): hay caché de pasto en el ``Data`` real del
+    juego (o ``Data/Grass`` es un enlace o no se puede leer). NGIO la borraría al
+    generar y MO2 no la aísla por perfil.
 
 Además clasifica Seasons of Skyrim (``seasons_presente ⇒ plan_estacional``) y
-reporta informativamente la caché física en ``Data/Grass`` (reutilizando
-``grass_overlay`` para respetar la invariante I-4) y archivos ``.bsa``.
+resume la caché física en ``Data/Grass`` (reutilizando ``grass_overlay`` para
+respetar la invariante I-4; el bloqueo lo decide la tabla I-2) y archivos ``.bsa``.
 
 Propiedad fail-closed: un enlace (symlink/junction), un archivo corrupto o un
 ``OSError`` de lectura nunca producen un falso verde.
@@ -57,7 +64,12 @@ from sky_claw.local.discovery.scanner import (
     skyrim_version_matches,
 )
 from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
-from sky_claw.local.mo2.grass_overlay import carpeta_grass, inventariar
+from sky_claw.local.mo2.grass_overlay import (
+    VeredictoI2,
+    carpeta_grass,
+    clasificar_proveedores_de_grass,
+    inventariar,
+)
 from sky_claw.local.mo2.vfs_attestation import (
     VfsAttestationError,
     read_enabled_mods,
@@ -147,6 +159,8 @@ class BloqueoPreflightGrass(enum.Enum):
     INI_GLOBALES = "ini_globales"
     RUNTIME_NO_SOPORTADO = "runtime_no_soportado"
     PLUGIN_ACTIVO_SIN_PROVEEDOR = "plugin_activo_sin_proveedor"
+    PROVEEDOR_GRASS_NO_EXCLUIBLE = "proveedor_grass_no_excluible"
+    CACHE_FISICO_EN_DATA = "cache_fisico_en_data"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1203,6 +1217,38 @@ def _inspeccionar_cache_fisico_data(
     )
 
 
+def _chequear_proveedores_de_grass(contexto: ContextoPreflightGrass) -> list[BloqueoDetectado]:
+    """Un bloqueo por cada proveedor de ``grass/`` que la tabla I-2 marca BLOQUEANTE (PR-D, D-D4).
+
+    Es el MISMO clasificador que corre el servicio sobre el clon antes de generar: preflight y
+    post-clon no pueden discrepar sobre qué proveedor es excluible. Los excluibles (mod de caché
+    propio legítimo, mods solo-caché) no bloquean: el ritual los apaga en el clon.
+    """
+    bloqueos: list[BloqueoDetectado] = []
+    for proveedor in clasificar_proveedores_de_grass(
+        perfil=contexto.profile_name,
+        modlist_txt=contexto.modlist_txt,
+        mods_dir=contexto.mods_dir,
+        overwrite_dir=contexto.overwrite_efectivo,
+        game_path=contexto.game_path,
+    ):
+        if proveedor.veredicto is not VeredictoI2.BLOQUEANTE:
+            continue
+        codigo = (
+            BloqueoPreflightGrass.CACHE_FISICO_EN_DATA
+            if proveedor.origen == "data"
+            else BloqueoPreflightGrass.PROVEEDOR_GRASS_NO_EXCLUIBLE
+        )
+        bloqueos.append(
+            BloqueoDetectado(
+                codigo=codigo,
+                mensaje=proveedor.mensaje,
+                detalle=f"{proveedor.clase.value}: {proveedor.ruta}",
+            )
+        )
+    return bloqueos
+
+
 def _detectar_bsas(capas: Sequence[_CapaInspeccion], advertencias: list[str]) -> tuple[str, ...]:
     """Lista archivos ``.bsa`` detectados en mods habilitados, overwrite y ``Data`` no-vanilla."""
     detectados: list[str] = []
@@ -1296,6 +1342,8 @@ def ejecutar_preflight_grass(
     bloqueo_ini = _chequear_ini_globales(contexto)
     if bloqueo_ini is not None:
         bloqueos.append(bloqueo_ini)
+
+    bloqueos.extend(_chequear_proveedores_de_grass(contexto))
 
     seasons_presente, plan_estacional, estaciones_plan = _clasificar_seasons(capas, advertencias)
     cache_fisico = _inspeccionar_cache_fisico_data(capa_data, advertencias)

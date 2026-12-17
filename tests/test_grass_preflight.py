@@ -69,6 +69,8 @@ VOCABULARIO_ESPERADO: frozenset[str] = frozenset(
         "ini_globales",
         "runtime_no_soportado",
         "plugin_activo_sin_proveedor",
+        "proveedor_grass_no_excluible",
+        "cache_fisico_en_data",
     }
 )
 
@@ -1235,7 +1237,8 @@ def test_reporta_cache_fisico_en_data_y_bsas_informativamente(tmp_path: pathlib.
 
     res = _correr_ok(ctx)
 
-    assert res.ok is True
+    # PR-D (I-2): la caché suelta en Data real BLOQUEA (NGIO la borraría); el resumen sigue informando.
+    assert _codigos(res) == {"cache_fisico_en_data"}
     assert res.cache_fisico_data.presente is True
     assert res.cache_fisico_data.normales == 1
     assert dict(res.cache_fisico_data.estacionales) == {"WIN": 1}
@@ -1635,7 +1638,8 @@ def test_data_grass_ilegible_marca_ilegible_y_emite_advertencia(
 
     res = _correr_ok(ctx)
 
-    assert res.ok is True
+    # PR-D (I-2): un Data/Grass ilegible no permite afirmar que NGIO no tenga nada que borrar ⇒ bloquea.
+    assert _codigos(res) == {"cache_fisico_en_data"}
     assert res.cache_fisico_data.presente is False
     assert res.cache_fisico_data.ilegible is True
     assert any("Data/Grass" in adv for adv in res.advertencias)
@@ -1725,3 +1729,138 @@ async def test_analyze_prerequisites_no_promete_ready_si_el_clon_pierde_el_unico
     assert excluyendo["success"] is True
     assert excluyendo["ready"] is False
     assert excluyendo["bloqueos"] == ["plugin_activo_sin_proveedor"]
+
+
+# ---------------------------------------------------------------------------
+# 12. PR-D — proveedores de grass/ por la tabla I-2 (D-D4)
+# ---------------------------------------------------------------------------
+
+_MOD_PROPIO = "SkyClaw - Grass Cache [Default]"
+_CELDA = "Tamrielx0001y-002.cgid"
+
+
+def _con_mods(ctx: ContextoPreflightGrass, *nombres: str) -> None:
+    """Agrega mods habilitados con la prioridad MÁS ALTA (primeras líneas del modlist)."""
+    actual = ctx.modlist_txt.read_text(encoding="utf-8")
+    ctx.modlist_txt.write_text("".join(f"+{n}\n" for n in nombres) + actual, encoding="utf-8")
+
+
+def _cgid(carpeta: pathlib.Path) -> None:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / _CELDA).write_bytes(b"CGID")
+
+
+def _publicar_mod_propio(ctx: ContextoPreflightGrass) -> pathlib.Path:
+    mod = ctx.mods_dir / _MOD_PROPIO
+    _cgid(mod / "grass")
+    (mod / "skyclaw_grass_manifest.json").write_text("{}", encoding="utf-8")
+    plugins = mod / "SKSE" / "Plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "GrassControl.ini").write_text("[GrassConfig]\n", encoding="utf-8")
+    (plugins / "GrassCacheHelperNG.ini").write_text("[Settings]\nSetGrassLoadCreate = 0\n", encoding="utf-8")
+    return mod
+
+
+def _clasificacion(ctx: ContextoPreflightGrass) -> tuple[Any, ...]:
+    from sky_claw.local.mo2.grass_overlay import clasificar_proveedores_de_grass
+
+    return clasificar_proveedores_de_grass(
+        perfil=ctx.profile_name,
+        modlist_txt=ctx.modlist_txt,
+        mods_dir=ctx.mods_dir,
+        overwrite_dir=ctx.overwrite_efectivo,
+        game_path=ctx.game_path,
+    )
+
+
+def test_preflight_sobre_p_activado_no_bloquea_por_el_mod_de_cache_propio(tmp_path: pathlib.Path) -> None:
+    """P tal como lo deja PR-L: ``[P]`` habilitado es EXCLUIBLE (el ritual lo apaga en el clon)."""
+    ctx = _crear_entorno_valido(tmp_path)
+    _publicar_mod_propio(ctx)
+    _con_mods(ctx, _MOD_PROPIO)
+
+    res = _correr_ok(ctx)
+
+    assert res.ok is True, res.resumen_bloqueos()
+
+
+def test_preflight_no_bloquea_por_un_mod_solo_cache_ni_por_overwrite(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    _cgid(ctx.mods_dir / "Pasto Suelto" / "Grass")
+    _cgid(ctx.overwrite_efectivo / "grass")
+    _con_mods(ctx, "Pasto Suelto")
+
+    assert _correr_ok(ctx).ok is True
+
+
+@pytest.mark.parametrize(
+    ("preparar", "codigo"),
+    [
+        pytest.param("hibrido", "proveedor_grass_no_excluible", id="hibrido"),
+        pytest.param("ajeno", "proveedor_grass_no_excluible", id="ajeno"),
+        pytest.param("propio_contaminado", "proveedor_grass_no_excluible", id="propio_contaminado"),
+        pytest.param("data_fisico", "cache_fisico_en_data", id="data_fisico"),
+    ],
+)
+def test_preflight_bloquea_los_proveedores_bloqueantes_con_el_mensaje_del_clasificador(
+    tmp_path: pathlib.Path, preparar: str, codigo: str
+) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    if preparar == "hibrido":
+        _cgid(ctx.mods_dir / "Pasto Con Plugin" / "grass")
+        (ctx.mods_dir / "Pasto Con Plugin" / "Pasto.esp").write_bytes(b"TES4")
+        _con_mods(ctx, "Pasto Con Plugin")
+    elif preparar == "ajeno":
+        ajeno = "SkyClaw - Grass Cache [Otro]"
+        _cgid(ctx.mods_dir / ajeno / "grass")
+        _con_mods(ctx, ajeno)
+    elif preparar == "propio_contaminado":
+        mod = _publicar_mod_propio(ctx)
+        (mod / "Intruso.esp").write_bytes(b"TES4")
+        _con_mods(ctx, _MOD_PROPIO)
+    else:
+        _cgid(ctx.game_path / "Data" / "Grass")
+
+    res = _correr_ok(ctx)
+    clasificados = [p for p in _clasificacion(ctx) if p.veredicto.value == "bloqueante"]
+
+    assert _codigos(res) == {codigo}
+    assert len(clasificados) == 1
+    # El mensaje accionable es el del clasificador: una sola redacción para preflight y post-clon.
+    assert [b.mensaje for b in res.bloqueos] == [clasificados[0].mensaje]
+
+
+def test_preflight_bloquea_un_enlace_en_grass_de_un_mod(tmp_path: pathlib.Path) -> None:
+    ctx = _crear_entorno_valido(tmp_path)
+    destino = tmp_path / "fuera"
+    _cgid(destino)
+    mod = ctx.mods_dir / "Pasto Enlazado"
+    mod.mkdir(parents=True)
+    try:
+        os.symlink(destino, mod / "grass", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("la plataforma no permite crear symlinks")
+    _con_mods(ctx, "Pasto Enlazado")
+
+    assert _codigos(_correr_ok(ctx)) == {"proveedor_grass_no_excluible"}
+
+
+def test_cada_bloqueante_del_clasificador_es_un_bloqueo_del_preflight(tmp_path: pathlib.Path) -> None:
+    """Enumera, no muestrea: con varios bloqueantes a la vez, el preflight emite uno por cada uno."""
+    ctx = _crear_entorno_valido(tmp_path)
+    _cgid(ctx.game_path / "Data" / "grass")
+    _cgid(ctx.mods_dir / "Hibrido" / "grass")
+    (ctx.mods_dir / "Hibrido" / "Assets.bsa").write_bytes(b"BSA\x00")
+    _cgid(ctx.mods_dir / "SkyClaw - Grass Cache [Otro]" / "grass")
+    _publicar_mod_propio(ctx)
+    _con_mods(ctx, "Hibrido", "SkyClaw - Grass Cache [Otro]", _MOD_PROPIO)
+
+    res = _correr_ok(ctx)
+    esperados = [
+        ("cache_fisico_en_data" if p.origen == "data" else "proveedor_grass_no_excluible", p.mensaje)
+        for p in _clasificacion(ctx)
+        if p.veredicto.value == "bloqueante"
+    ]
+
+    assert len(esperados) == 3
+    assert [(b.codigo.value, b.mensaje) for b in res.bloqueos] == esperados

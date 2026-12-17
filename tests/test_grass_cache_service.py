@@ -17,6 +17,7 @@ Anclas del contrato:
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import os
@@ -30,7 +31,7 @@ import pytest
 from sky_claw.app.db.journal import OperationJournal, OperationStatus, OperationType, TransactionStatus
 from sky_claw.app.db.journal_contracts import GRASS_VERDICT_KIND, is_teardown_incomplete
 from sky_claw.app.db.locks import LockAcquisitionError
-from sky_claw.local.mo2.grass_profile import GrassProfileError
+from sky_claw.local.mo2.grass_profile import EvidenciaI2, GrassProfileError
 from sky_claw.local.tools.grass_cache_runner import GrassCacheRunner, GrassCacheRunResult
 from sky_claw.local.tools.grass_cache_service import (
     GenerateGrassCacheParams,
@@ -99,6 +100,17 @@ def _lock_tx_fake() -> MagicMock:
     return tx
 
 
+def _evidencia_i2(*, gch: bool = False) -> EvidenciaI2:
+    return EvidenciaI2(
+        perfil_origen="Default",
+        perfil_clon="SkyClaw-GrassCache",
+        mods_excluidos=("SkyClaw - Grass Cache [Default]",),
+        proveedores=(),
+        gch_habilitado=gch,
+        set_grass_load_create=1 if gch else None,
+    )
+
+
 def _servicio(
     tmp_path: pathlib.Path,
     *,
@@ -131,6 +143,8 @@ def _servicio(
     profile_manager.data_root = mo2_root
     # teardown() ahora devuelve la lista de paths que no pudo borrar (§1.6).
     profile_manager.teardown.return_value = []
+    # PR-D: el clon queda sin proveedores de grass/ y sin GCH (el caso con GCH se prueba aparte).
+    profile_manager.excluir_proveedores_de_grass.return_value = _evidencia_i2()
 
     runner = AsyncMock()
     runner.neutralizacion = None
@@ -1021,6 +1035,7 @@ async def test_generate_resuelve_deps_por_provider_lazy(tmp_path: pathlib.Path) 
     # son nombres distintos: el mock declara los dos.
     profile_manager.source_profile = "Default"
     profile_manager.teardown.return_value = []
+    profile_manager.excluir_proveedores_de_grass.return_value = _evidencia_i2()
     runner = AsyncMock()
     runner.neutralizacion = None
     runner.run.return_value = _resultado_runner()
@@ -2642,3 +2657,122 @@ async def test_pr_k_un_fallo_al_certificar_no_tumba_el_ritual(
     assert "disco lleno" in resultado["certificado_de_publicacion_error"]
     assert not gp.ruta_del_certificado(mo2_root / "mods", "Default").exists()
     assert any("certificado de publicación" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# PR-D — clon sin proveedores de grass/ (invariante I-2)
+# ---------------------------------------------------------------------------
+
+
+async def test_generate_excluye_proveedores_entre_el_clon_y_el_mod_de_config(tmp_path: pathlib.Path) -> None:
+    """Orden obligatorio: clonar → excluir (y verificar I-2) → mod de config → conflictivos."""
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    pm = colab["profile_manager"]
+    orden: list[str] = []
+    for metodo in (
+        "create_clone_profile",
+        "excluir_proveedores_de_grass",
+        "build_config_mod",
+        "disable_conflicting_mods",
+    ):
+        original = getattr(pm, metodo).return_value
+
+        def _registrar(*_a: Any, _m: str = metodo, _r: Any = original, **_k: Any) -> Any:
+            orden.append(_m)
+            return _r
+
+        getattr(pm, metodo).side_effect = _registrar
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert orden == [
+        "create_clone_profile",
+        "excluir_proveedores_de_grass",
+        "build_config_mod",
+        "disable_conflicting_mods",
+    ]
+    pm.excluir_proveedores_de_grass.assert_awaited_once_with(game_path=tmp_path / "game")
+
+
+async def test_generate_con_un_proveedor_bloqueante_no_arranca_y_hace_teardown(tmp_path: pathlib.Path) -> None:
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    pm = colab["profile_manager"]
+    pm.excluir_proveedores_de_grass.side_effect = GrassProfileError("'Paisaje' trae una carpeta 'grass/' híbrida")
+
+    resultado = await service.generate(_PAYLOAD)
+
+    _assert_error_de_contrato(resultado, "Paisaje")
+    pm.build_config_mod.assert_not_awaited()
+    colab["runner_factory"].assert_not_called()
+    pm.teardown.assert_awaited()
+    journal.mark_transaction_rolled_back.assert_awaited_once_with(77)
+
+
+async def test_generate_con_gch_y_sin_broker_bloquea(tmp_path: pathlib.Path) -> None:
+    """Trampa 5: con GCH en el clon hace falta el broker (cwd = raíz del juego) o la corrida sale vacía."""
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    pm = colab["profile_manager"]
+    pm.excluir_proveedores_de_grass.return_value = _evidencia_i2(gch=True)
+
+    resultado = await service.generate(_PAYLOAD)
+
+    _assert_error_de_contrato(resultado, "broker")
+    pm.build_config_mod.assert_not_awaited()
+    colab["runner_factory"].assert_not_called()
+    pm.teardown.assert_awaited()
+
+
+async def test_generate_con_gch_y_con_broker_sigue(tmp_path: pathlib.Path) -> None:
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    service._vfs_broker = AsyncMock()
+    colab["profile_manager"].excluir_proveedores_de_grass.return_value = _evidencia_i2(gch=True)
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert colab["runner_factory"].call_args.kwargs["vfs_broker"] is service._vfs_broker
+
+
+def _metodos_que_clonan(arbol: ast.Module) -> dict[str, bool]:
+    """Por cada función de nivel superior o método que clona: ¿excluye proveedores de grass/?"""
+    resultado: dict[str, bool] = {}
+    candidatos = [
+        nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and not any(
+            nodo in ast.walk(otro) and nodo is not otro
+            for otro in ast.walk(arbol)
+            if isinstance(otro, (ast.FunctionDef, ast.AsyncFunctionDef))
+        )
+    ]
+    for funcion in candidatos:
+        atributos = {n.attr for n in ast.walk(funcion) if isinstance(n, ast.Attribute)}
+        if "create_clone_profile" in atributos and funcion.name != "create_clone_profile":
+            resultado[funcion.name] = "excluir_proveedores_de_grass" in atributos
+    return resultado
+
+
+def test_censo_de_los_que_clonan_el_perfil_y_su_exclusion() -> None:
+    """Igualdad literal: todo el que clona y LANZA NGIO excluye proveedores; Fase A (xEdit) no lanza NGIO.
+
+    Un clonador nuevo rompe el ancla hasta que se decide si lanza NGIO (y entonces excluye) o no.
+    """
+    raiz = pathlib.Path(__file__).resolve().parent.parent
+    censo: dict[str, dict[str, bool]] = {}
+    for ruta in sorted([*(raiz / "sky_claw").rglob("*.py"), *(raiz / "scripts").rglob("*.py")]):
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+        if metodos := _metodos_que_clonan(arbol):
+            censo[ruta.relative_to(raiz).as_posix()] = metodos
+    assert censo == {
+        # Fase A: xEdit de solo lectura bajo el broker, sin NGIO ni flag: no hay borrado que proteger.
+        # Fase B/C: lanza NGIO sobre el clon ⇒ tiene que excluir y verificar I-2.
+        "sky_claw/local/tools/grass_cache_service.py": {"analyze_prerequisites": False, "generate": True},
+        # Smoke de rig de PR-I: solo Fase A.
+        "scripts/qa/grass_pr_i_rig_smoke.py": {"_ejecutar_smoke": False},
+    }

@@ -36,6 +36,7 @@ import os
 import pathlib
 import shutil
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sky_claw.app.security.links import (
@@ -43,6 +44,13 @@ from sky_claw.app.security.links import (
     link_kind_or_raise_with_retry,
 )
 from sky_claw.app.security.path_validator import assert_safe_component
+from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
+from sky_claw.local.mo2.grass_overlay import (
+    ProveedorClasificado,
+    VeredictoI2,
+    clasificar_proveedores_de_grass,
+    ganador_del_overlay,
+)
 from sky_claw.local.mo2.ini_editor import IniEditor
 from sky_claw.local.mo2.profile_sandbox import (
     ProfileNotFoundError,
@@ -50,6 +58,7 @@ from sky_claw.local.mo2.profile_sandbox import (
 )
 from sky_claw.local.mo2.vfs import MO2Controller, _rmtree_force
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+from sky_claw.local.tools.gch_ini import GCH_INI_REL, GchIniError, leer_gch_ini
 from sky_claw.local.tools.grass_ini import (
     GRASSCONTROL_REL,
     GrassControlConfig,
@@ -98,8 +107,47 @@ _DEFAULT_SSEDISPLAYTWEAKS: dict[str, dict[str, str]] = {
 }
 
 
+#: Valor de ``SetGrassLoadCreate`` con el que GCH genera (F0-E3, 113/113 celdas en el rig). Con ``0``
+#: GCH deja de fijar los settings de generación (F0-E4b) y nadie en Sky-Claw los fija todavía.
+_SET_GRASS_LOAD_CREATE_DE_GENERACION = 1
+
+
 class GrassProfileError(Exception):
     """Error de la gestión del perfil/mod de grass (precondición o colisión)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenciaI2:
+    """Constancia de que el ``grass/`` del clon es exactamente el ``overwrite`` (invariante I-2).
+
+    La devuelve :meth:`GrassProfileManager.excluir_proveedores_de_grass` después de apagar en el clon
+    los proveedores excluibles y de RE-VERIFICAR el resultado. No se puede construir con un proveedor
+    que no sea ``permitido``: tenerla en la mano prueba que la verificación pasó (PR-E la consume para
+    decidir el arranque sin rehacer la exclusión).
+
+    Attributes:
+        perfil_origen: Perfil del usuario (define el mod de caché propio).
+        perfil_clon: Perfil descartable que se lanza.
+        mods_excluidos: Mods apagados SOLO en el clon, con la grafía del ``modlist.txt``.
+        proveedores: Proveedores de ``grass/`` que quedaron en el clon (a lo sumo el ``overwrite``).
+        gch_habilitado: Grass Cache Helper NG participa de la generación (mismo estado que en P).
+        set_grass_load_create: ``SetGrassLoadCreate`` efectivo de GCH en el clon; ``None`` sin GCH.
+    """
+
+    perfil_origen: str
+    perfil_clon: str
+    mods_excluidos: tuple[str, ...]
+    proveedores: tuple[ProveedorClasificado, ...]
+    gch_habilitado: bool
+    set_grass_load_create: int | None
+
+    def __post_init__(self) -> None:
+        no_permitidos = [p for p in self.proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
+        if no_permitidos:
+            raise ValueError(
+                "EvidenciaI2 inválida: el clon conserva proveedores de grass/ fuera del overwrite (I-2): "
+                + ", ".join(f"{p.origen}:{p.mod or p.ruta}" for p in no_permitidos)
+            )
 
 
 class GrassProfileManager:
@@ -279,6 +327,112 @@ class GrassProfileManager:
         shutil.copytree(source, dest, copy_function=shutil.copy2)
         logger.info("Perfil '%s' clonado a '%s' en %s", self._source_profile, self._clone_profile, dest)
         return dest
+
+    # ------------------------------------------------------------------
+    # excluir_proveedores_de_grass (PR-D, invariante I-2)
+    # ------------------------------------------------------------------
+
+    async def excluir_proveedores_de_grass(self, *, game_path: pathlib.Path | None) -> EvidenciaI2:
+        """Deja el ``grass/`` del clon igual al ``overwrite`` y lo demuestra.
+
+        1. Clasifica (tabla I-2) los proveedores de ``grass/`` del clon. Si hay alguno ``bloqueante``
+           (otro perfil, híbrido, enlace, ilegible, ``Data/Grass`` físico) falla ANTES de tocar nada.
+        2. Apaga los ``excluibles`` (el mod de caché del perfil y los mods solo-caché) **solo en el
+           clon**, por el embudo de ``MO2Controller``. El perfil y los mods del usuario no se tocan.
+        3. Re-clasifica: un apagado que no escribió (trampa #12) o un proveedor nuevo no pasan.
+        4. Con el ``grass/`` ya limpio, si GCH participa exige que su INI efectivo genere
+           (``SetGrassLoadCreate=1``). Va DESPUÉS de excluir: el mod de caché trae ``0`` (modo tolerante
+           para JUGAR) y, visible, ganaría el overlay.
+
+        Tiene que correr antes de ``build_config_mod``: con el mod de caché visible, el mod de config
+        heredaba la copia congelada de su ``GrassControl.ini`` en vez de las claves actuales del usuario.
+
+        Args:
+            game_path: Raíz del juego (su ``Data/Grass`` físico también lo vería NGIO).
+
+        Returns:
+            La :class:`EvidenciaI2` del clon.
+
+        Raises:
+            GrassProfileError: Clon inexistente, proveedor bloqueante, re-verificación fallida o GCH que
+                no genera con ese INI. El mensaje es accionable.
+        """
+        clon = self._data_root / "profiles" / self._clone_profile
+        if not clon.is_dir():
+            raise GrassProfileError(
+                f"El perfil clon '{self._clone_profile}' no existe: llamá create_clone_profile() primero."
+            )
+        modlist_clon = clon / "modlist.txt"
+        proveedores = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path)
+        bloqueantes = [p for p in proveedores if p.veredicto is VeredictoI2.BLOQUEANTE]
+        if bloqueantes:
+            raise GrassProfileError(
+                "No se puede generar la caché de pasto: " + " ".join(p.mensaje for p in bloqueantes)
+            )
+        excluidos = tuple(p.mod for p in proveedores if p.veredicto is VeredictoI2.EXCLUIBLE and p.mod is not None)
+        if excluidos:
+            await self.disable_conflicting_mods(excluidos)
+            logger.info("Clon '%s': proveedores de grass/ apagados solo en el clon: %s", self._clone_profile, excluidos)
+
+        restantes = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path)
+        sobrantes = [p for p in restantes if p.veredicto is not VeredictoI2.PERMITIDO]
+        if sobrantes:
+            raise GrassProfileError(
+                "El clon sigue viendo proveedores de grass/ además del overwrite después de apagarlos: "
+                + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes)
+                + ". No se genera: NGIO podría borrar esa caché."
+            )
+
+        gch_habilitado, set_grass_load_create = await asyncio.to_thread(self._gch_del_clon, modlist_clon, game_path)
+        return EvidenciaI2(
+            perfil_origen=self._source_profile,
+            perfil_clon=self._clone_profile,
+            mods_excluidos=excluidos,
+            proveedores=restantes,
+            gch_habilitado=gch_habilitado,
+            set_grass_load_create=set_grass_load_create,
+        )
+
+    def _clasificar_clon(
+        self, modlist_clon: pathlib.Path, game_path: pathlib.Path | None
+    ) -> tuple[ProveedorClasificado, ...]:
+        return clasificar_proveedores_de_grass(
+            perfil=self._source_profile,
+            modlist_txt=modlist_clon,
+            mods_dir=self._mods_dir,
+            overwrite_dir=self._data_root / "overwrite",
+            game_path=game_path,
+        )
+
+    def _gch_del_clon(self, modlist_clon: pathlib.Path, game_path: pathlib.Path | None) -> tuple[bool, int | None]:
+        """``(GCH participa, SetGrassLoadCreate efectivo)`` del clon; falla cerrado si no genera."""
+        try:
+            lineas = modlist_clon.read_text(encoding="utf-8-sig").splitlines()
+            if not mods_habilitados_con_gch(lineas, self._mods_dir):
+                return False, None
+            ini = ganador_del_overlay(
+                GCH_INI_REL,
+                modlist_txt=modlist_clon,
+                mods_dir=self._mods_dir,
+                overwrite_dir=self._data_root / "overwrite",
+                game_path=game_path,
+            )
+            # Sin INI, GCH usa sus defaults EN CÓDIGO (``SetGrassLoadCreate=0``), no el ``1`` del zip.
+            valor = leer_gch_ini(ini).set_grass_load_create if ini is not None else 0
+        except (OSError, UnicodeError, GchIniError, VfsAttestationError) as exc:
+            raise GrassProfileError(
+                f"No pude leer el GrassCacheHelperNG.ini efectivo del clon ({exc}): sin saber si GCH genera "
+                "(SetGrassLoadCreate=1) no se arranca. Revisá ese INI en el mod de Grass Cache Helper NG."
+            ) from exc
+        if valor != _SET_GRASS_LOAD_CREATE_DE_GENERACION:
+            origen = f"'{ini}'" if ini is not None else "ningún mod (GCH usa su default en código, 0)"
+            raise GrassProfileError(
+                f"Grass Cache Helper NG está habilitado y su INI efectivo ({origen}) tiene SetGrassLoadCreate="
+                f"{valor}: con ese valor GCH no prepara el juego para generar la caché. Poné "
+                "'SetGrassLoadCreate = 1' en el GrassCacheHelperNG.ini del mod de Grass Cache Helper NG (o "
+                "quitá el que haya en overwrite) y volvé a intentar; la caché publicada sigue usando 0."
+            )
+        return True, valor
 
     # ------------------------------------------------------------------
     # build_config_mod
@@ -547,4 +701,4 @@ def _reject_symlinks(root: pathlib.Path) -> None:
             )
 
 
-__all__ = ["GrassProfileError", "GrassProfileManager"]
+__all__ = ["EvidenciaI2", "GrassProfileError", "GrassProfileManager"]
