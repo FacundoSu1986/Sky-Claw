@@ -543,6 +543,15 @@ def _motivo_etapa8(codigo: CodigoDeMotivo, estado: StageReadinessState, texto: s
 _TEXTO_BASHED_PATCH_NO_HABILITADO = f"etapa 6 (Wrye Bash): '{PLUGIN_DE_WRYE_BASH}' no está habilitado en el perfil"
 
 
+def _es_directorio_utilizable(ruta: pathlib.Path | None) -> bool:
+    if not isinstance(ruta, pathlib.Path):
+        return False
+    try:
+        return ruta.is_dir()
+    except OSError:
+        return False
+
+
 def verificar_etapas_previas_de_lods(
     *,
     plugins_txt: pathlib.Path | None,
@@ -657,11 +666,13 @@ def verificar_etapas_previas_de_lods(
 
     # P1-C L5: con ``perfil`` (no legado) el recibo de la etapa 6 necesita las dos raíces; la que
     # falte se nombra en el motivo, en vez de degradar en silencio al chequeo legado.
-    raices_faltantes = tuple(
-        nombre
-        for nombre, valor in (("la carpeta de Skyrim", game), ("la carpeta de la instancia de MO2", mo2))
-        if not isinstance(valor, pathlib.Path)
-    )
+    raices_faltantes: tuple[str, ...] = ()
+    if captura is not None and lista_habilitados is not None:
+        raices_faltantes = tuple(
+            nombre
+            for nombre, valor in (("la carpeta de Skyrim", game), ("la carpeta de la instancia de MO2", mo2))
+            if not _es_directorio_utilizable(valor)
+        )
 
     # --- Etapa 6: recibo CAS + huella filtrando outputs 7/8/9 + SHA-256 ----
     if fallo_captura:

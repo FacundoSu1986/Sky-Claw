@@ -52,7 +52,7 @@ from sky_claw.local.tools.dyndolod_guia import (
     rechazo_temprano_por_corrida_en_curso,
 )
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
-from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido
+from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, modo_de_interaccion_desde
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState
 from sky_claw.local.validators.etapas_previas_lods import (
@@ -244,28 +244,34 @@ class GestorDeTrabajosDeLods:
         interaction_mode: str,
     ) -> dict[str, Any]:
         """Lanza el trabajo y responde YA. Nunca espera una decisión humana en el round del router."""
+        try:
+            interaction_mode = modo_de_interaccion_desde(interaction_mode).value
+        except ValueError as exc:
+            mensaje = str(exc)
+            logger.warning("la etapa 9 remota no se lanza: %s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
+            return {"success": False, "message": mensaje}
+
         async with self._lanzamiento:
             if self.en_curso() and self._actual is not None:
-                return {
-                    "success": False,
-                    "message": f"ya hay una etapa 9 en curso (trabajo {self._actual.id}); consultá lods_status",
-                    "trabajo_id": self._actual.id,
-                }
+                mensaje = f"ya hay una etapa 9 en curso (trabajo {self._actual.id}); consultá lods_status"
+                logger.warning("%s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
+                return {"success": False, "message": mensaje, "trabajo_id": self._actual.id}
             servicio = self._proveedor()
             if servicio is None:
+                logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_SERVICIO, extra=_EXTRA_DE_LA_ETAPA)
                 return {"success": False, "message": MOTIVO_SIN_SERVICIO}
             # Una etapa 9 a la vez para TODAS las superficies: ``_actual`` solo ve los trabajos de este gestor, no una
             # corrida lanzada desde la GUI. El turno es del servicio (que igual lo hace cumplir en ``execute``).
             en_curso = rechazo_temprano_por_corrida_en_curso(servicio, interaction_mode=interaction_mode)
             if en_curso is not None:
-                logger.warning("la etapa 9 remota no se lanza: %s", en_curso["message"])
+                logger.warning("la etapa 9 remota no se lanza: %s", en_curso["message"], extra=_EXTRA_DE_LA_ETAPA)
                 return en_curso
             # #997: el MISMO checklist que ve la GUI, antes de preguntar por las etapas previas y de ocupar el lugar
             # del trabajo: con un ❌ la corrida va a cortar igual en el servicio. Un ⚠️ no frena y se cuenta abajo.
             checklist = await checklist_temprano(servicio, run_texgen=run_texgen)
             if checklist is not None and not checklist.listo:
                 mensaje = checklist.mensaje_tecnico()
-                logger.warning("la etapa 9 remota no se lanza: %s", mensaje)
+                logger.warning("la etapa 9 remota no se lanza: %s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
                 return {
                     "success": False,
                     "message": mensaje,
@@ -275,9 +281,11 @@ class GestorDeTrabajosDeLods:
             evidencia = await self._evidencia_de_etapas_previas(servicio)
             faltantes = evidencia.faltantes
             if faltantes and self._aprobar_sin_etapas_previas is None:
+                mensaje = "la etapa 9 no se lanza: faltan etapas previas (SOP §5.2): " + "; ".join(faltantes)
+                logger.warning("%s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
                 return {
                     "success": False,
-                    "message": "la etapa 9 no se lanza: faltan etapas previas (SOP §5.2): " + "; ".join(faltantes),
+                    "message": mensaje,
                     "etapas_faltantes": list(faltantes),
                     # P1-C: el mismo esquema y la misma corrida parcial que la GUI; sin canal no hay override.
                     "estados_etapas_previas": estados_para_publicar(
@@ -335,7 +343,9 @@ class GestorDeTrabajosDeLods:
                 # tiene que poder servir la corrida: aprobar una que va a morir en el spawn es aprobar nada.
                 backend = await servicio.verificar_backend_listo()
                 if not backend.listo:
-                    await self._terminar(trabajo, _resultado_por_backend_no_listo(backend.motivo, trabajo))
+                    bloqueo = _resultado_por_backend_no_listo(backend.motivo, trabajo)
+                    logger.warning("%s", bloqueo["message"], extra=_EXTRA_DE_LA_ETAPA)
+                    await self._terminar(trabajo, bloqueo)
                     return
                 if not await self._operador_aprueba_seguir(trabajo):
                     await self._terminar(trabajo, trabajo.resultado or {"success": False, "message": ""})
@@ -355,9 +365,18 @@ class GestorDeTrabajosDeLods:
     async def _operador_aprueba_seguir(self, trabajo: TrabajoDeLods) -> bool:
         """Override humano del guard. Cualquier cosa que no sea APROBADA deja el resultado y corta."""
         aprobar = self._aprobar_sin_etapas_previas
-        decision = (
-            ResultadoConfirmacion.CANAL_NO_DISPONIBLE if aprobar is None else await aprobar(trabajo.etapas_faltantes)
-        )
+        falla_del_canal: Exception | None = None
+        try:
+            decision = (
+                ResultadoConfirmacion.CANAL_NO_DISPONIBLE
+                if aprobar is None
+                else await aprobar(trabajo.etapas_faltantes)
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- un canal roto no puede autorizar el override
+            decision = ResultadoConfirmacion.CANAL_NO_DISPONIBLE
+            falla_del_canal = exc
         if decision is ResultadoConfirmacion.APROBADA:
             # P0-C: el override APROBADO en el canal REMOTO declara
             # SKIPPED_EXPLICIT en el mapa tipado (jamás en desatendido).
@@ -371,13 +390,12 @@ class GestorDeTrabajosDeLods:
                 extra=_EXTRA_DE_LA_ETAPA,
             )
             return True
-        trabajo.resultado = {
-            "success": False,
-            "message": (
-                f"la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir "
-                f"igual quedó en {decision.value}: " + "; ".join(trabajo.etapas_faltantes)
-            ),
-        }
+        mensaje = (
+            f"la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir "
+            f"igual quedó en {decision.value}: " + "; ".join(trabajo.etapas_faltantes)
+        )
+        logger.warning("%s", mensaje, exc_info=falla_del_canal, extra=_EXTRA_DE_LA_ETAPA)
+        trabajo.resultado = {"success": False, "message": mensaje}
         return False
 
     async def _registrar_cancelacion(self, trabajo: TrabajoDeLods) -> None:
@@ -513,6 +531,7 @@ async def generate_lods(
 ) -> str:
     """Handler de la tool ``generate_lods`` del agente (JSON con ``success``/``message``)."""
     if gestor is None:
+        logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_SERVICIO, extra=_EXTRA_DE_LA_ETAPA)
         return json.dumps({"success": False, "message": MOTIVO_SIN_SERVICIO}, ensure_ascii=False)
     return json.dumps(
         await gestor.iniciar(
