@@ -438,6 +438,26 @@ async def test_el_corte_temprano_del_servicio_queda_registrado(motivo, caplog):
     servicio.execute.assert_not_called()
 
 
+@pytest.mark.parametrize("superficie", ["gestor_sin_servicio", "handler_sin_gestor"])
+async def test_el_corte_sin_servicio_queda_registrado(superficie, caplog):
+    """Sin servicio (o sin gestor) la etapa 9 remota corta antes del guard: el corte también deja su registro."""
+    if superficie == "gestor_sin_servicio":
+        gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: None)
+        respuesta = await gestor.iniciar(
+            preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido"
+        )
+        assert gestor.actual is None
+    else:
+        respuesta = json.loads(
+            await generate_lods(
+                None, preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido"
+            )
+        )
+
+    assert respuesta == {"success": False, "message": MOTIVO_SIN_SERVICIO}
+    assert MOTIVO_SIN_SERVICIO in _registro_remoto_antes_de_la_tx(caplog).getMessage()
+
+
 async def test_el_backend_no_listo_corta_sin_preguntar_y_deja_un_registro(monkeypatch, caplog):
     servicio = ServicioFalso(faltantes=_FALTANTES)
     monkeypatch.setattr(

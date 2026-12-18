@@ -258,6 +258,7 @@ class GestorDeTrabajosDeLods:
                 return {"success": False, "message": mensaje, "trabajo_id": self._actual.id}
             servicio = self._proveedor()
             if servicio is None:
+                logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_SERVICIO, extra=_EXTRA_DE_LA_ETAPA)
                 return {"success": False, "message": MOTIVO_SIN_SERVICIO}
             # Una etapa 9 a la vez para TODAS las superficies: ``_actual`` solo ve los trabajos de este gestor, no una
             # corrida lanzada desde la GUI. El turno es del servicio (que igual lo hace cumplir en ``execute``).
@@ -530,6 +531,7 @@ async def generate_lods(
 ) -> str:
     """Handler de la tool ``generate_lods`` del agente (JSON con ``success``/``message``)."""
     if gestor is None:
+        logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_SERVICIO, extra=_EXTRA_DE_LA_ETAPA)
         return json.dumps({"success": False, "message": MOTIVO_SIN_SERVICIO}, ensure_ascii=False)
     return json.dumps(
         await gestor.iniciar(
