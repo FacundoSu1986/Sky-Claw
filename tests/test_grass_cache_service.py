@@ -23,6 +23,7 @@ import logging
 import os
 import pathlib
 import subprocess
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -2742,20 +2743,24 @@ async def test_generate_con_gch_y_con_broker_sigue(tmp_path: pathlib.Path) -> No
     assert colab["runner_factory"].call_args.kwargs["vfs_broker"] is service._vfs_broker
 
 
+def _funciones_externas(nodo: ast.AST) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Funciones no anidadas en otra función (de módulo o métodos de clase), en un solo recorrido.
+
+    No desciende dentro de una función: lo anidado cuenta como parte de la externa. El
+    recorrido es lineal en el tamaño del árbol (la versión cuadrática agotaba el timeout de
+    120 s en Windows).
+    """
+    for hijo in ast.iter_child_nodes(nodo):
+        if isinstance(hijo, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield hijo
+        else:
+            yield from _funciones_externas(hijo)
+
+
 def _metodos_que_clonan(arbol: ast.Module) -> dict[str, bool]:
     """Por cada función de nivel superior o método que clona: ¿excluye proveedores de grass/?"""
     resultado: dict[str, bool] = {}
-    candidatos = [
-        nodo
-        for nodo in ast.walk(arbol)
-        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and not any(
-            nodo in ast.walk(otro) and nodo is not otro
-            for otro in ast.walk(arbol)
-            if isinstance(otro, (ast.FunctionDef, ast.AsyncFunctionDef))
-        )
-    ]
-    for funcion in candidatos:
+    for funcion in _funciones_externas(arbol):
         atributos = {n.attr for n in ast.walk(funcion) if isinstance(n, ast.Attribute)}
         if "create_clone_profile" in atributos and funcion.name != "create_clone_profile":
             resultado[funcion.name] = "excluir_proveedores_de_grass" in atributos
