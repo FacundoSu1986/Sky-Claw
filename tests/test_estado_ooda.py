@@ -891,7 +891,7 @@ def test_fila_golden_master_refleja_gates_reales_y_cierres() -> None:
 # ---------------------------------------------------------------------------
 
 _FILA_DEL_DAG = "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)"
-_PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194", "#1218")
+_PRS_DEL_CICLO_DEL_DAG = ("#1169", "#1170", "#1177", "#1183", "#1188", "#1194", "#1218", "#1224")
 #: «Verificado por» se congela por IGUALDAD, no por muestreo: una celda que perdiera (o ganara) un test
 #: dejaría al inventario citando una cobertura distinta de la real sin que el ancla lo note.
 _TESTS_DE_LA_FILA_DEL_DAG = frozenset(
@@ -906,6 +906,7 @@ _TESTS_DE_LA_FILA_DEL_DAG = frozenset(
         "test_stage9_motivos_estructurados.py",
         "test_etapas_previas_lods.py",
         "test_etapa6_captura_compartida.py",
+        "test_dyndolod_desatendido_remoto.py",
     }
 )
 _FILA_DE_ORJSON = "Excepción SCA temporal de `orjson` (P1-A)"
@@ -937,9 +938,10 @@ def _violacion_de_verificado_por(fila: dict[str, str], esperados: frozenset[str]
 def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
     """La fila del DAG nombra cada PR del ciclo, el cierre de D4 y los defectos que impiden cerrarlo.
 
-    Se enumeran los siete PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
-    código. La corrida real del 2026-12-17 no cerró la frescura: F-01/G5, F-02/G2 y F-08/G9 quedan
-    bloqueando, y F-03 queda sujeta a Grass Cache.
+    Se enumeran los ocho PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
+    código. La corrida real del 2026-12-17 encontró F-01/G5, F-02/G2 y F-08/G9; #1224 los corrigió en
+    código, así que la fila ya no puede presentarlos como abiertos, pero sigue ``Parcial`` hasta revalidar
+    en Windows + MO2 real. F-03 queda sujeta a Grass Cache.
     """
     fila = _tabla()[_FILA_DEL_DAG]
 
@@ -959,6 +961,10 @@ def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> 
     assert "Windows" in que_falta and "MO2" in que_falta
     # La corrida real y los defectos reproducibles que impiden cerrar la fila.
     assert "F-01/G5" in que_falta and "F-02/G2" in que_falta and "F-08/G9" in que_falta
+    # #1224 los corrigió: el inventario no puede seguir diciendo que bloquean (iría por detrás del código).
+    assert "corregidos en #1224" in que_falta
+    assert "bloquean el cierre" not in que_falta
+    assert "#1224" in cerrado and "RAIZ_FALTANTE_ETAPA6" in cerrado
     assert "F-03" in que_falta and "Grass Cache" in que_falta
     assert "docs/validation/2026-12-17_dag_frescura_5_9" in que_falta
     assert (_RAIZ / "docs" / "validation" / "2026-12-17_dag_frescura_5_9" / "RESULTADOS.md").is_file()
