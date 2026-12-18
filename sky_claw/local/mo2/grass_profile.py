@@ -44,7 +44,7 @@ from sky_claw.app.security.links import (
     link_kind_or_raise_with_retry,
 )
 from sky_claw.app.security.path_validator import assert_safe_component
-from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
+from sky_claw.local.mo2.grass_consumo import contiene_grass_cache_helper, mods_habilitados_con_gch
 from sky_claw.local.mo2.grass_overlay import (
     ProveedorClasificado,
     VeredictoI2,
@@ -408,7 +408,10 @@ class GrassProfileManager:
         """``(GCH participa, SetGrassLoadCreate efectivo)`` del clon; falla cerrado si no genera."""
         try:
             lineas = modlist_clon.read_text(encoding="utf-8-sig").splitlines()
-            if not mods_habilitados_con_gch(lineas, self._mods_dir):
+            # MO2 también monta el overwrite: un GrassCacheHelperNG.dll suelto ahí participa igual.
+            if not mods_habilitados_con_gch(lineas, self._mods_dir) and not contiene_grass_cache_helper(
+                self._data_root / "overwrite"
+            ):
                 return False, None
             ini = ganador_del_overlay(
                 GCH_INI_REL,

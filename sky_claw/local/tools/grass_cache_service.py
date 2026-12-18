@@ -979,6 +979,12 @@ class GrassCacheService:
                     await _exigir_reserva()
                     clone_iniciado = True
                     await lo_tx.drenar_mutacion(_crear_clon())
+                    # Los conflicting_mods se apagan ANTES de la verificación I-2: la tabla, el
+                    # SetGrassLoadCreate de GCH y el mod de config tienen que describir el modlist con el
+                    # que corre NGIO, no uno con mods que después se apagan (revisión de #1222).
+                    if params.conflicting_mods:
+                        await _exigir_reserva()
+                        await lo_tx.drenar_mutacion(pm.disable_conflicting_mods(params.conflicting_mods))
                     await _exigir_reserva()
                     # PR-D (I-2): el grass/ del clon tiene que ser exactamente el overwrite ANTES de armar el
                     # mod de config (que conserva las claves del GrassControl.ini efectivo del clon) y antes
@@ -996,9 +1002,6 @@ class GrassCacheService:
                         )
                     await _exigir_reserva()
                     await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
-                    if params.conflicting_mods:
-                        await _exigir_reserva()
-                        await lo_tx.drenar_mutacion(pm.disable_conflicting_mods(params.conflicting_mods))
                     if self._vfs_broker is not None:
                         await _exigir_reserva()
                         await lo_tx.drenar_mutacion(mo2.preparar_modlist_brokered(config.profile))

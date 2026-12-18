@@ -1002,7 +1002,7 @@ async def test_regresion_d2_el_mod_de_config_conserva_las_claves_actuales_del_us
     assert "Smooth-grass-placement=False" in ini
 
 
-async def test_sin_excluir_el_bug_d2_se_reproduce(
+async def test_build_config_mod_sin_excluir_conserva_el_valor_congelado(
     activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
 ) -> None:
     """Contraprueba del test anterior: documenta por qué la exclusión va ANTES de ``build_config_mod``."""
@@ -1149,3 +1149,94 @@ def test_la_evidencia_no_se_puede_construir_con_un_proveedor_no_permitido(tmp_pa
             gch_habilitado=False,
             set_grass_load_create=None,
         )
+
+
+# --- PR-D, revisión de #1222 ---------------------------------------------------------------------
+
+
+def _habilitar_arriba(root: pathlib.Path, nombre: str) -> None:
+    """Agrega ``+nombre`` al modlist de P con la prioridad MÁS ALTA (primera entrada)."""
+    modlist = root / "profiles" / _P / "modlist.txt"
+    modlist.write_bytes(modlist.read_bytes().replace(f"+{_MOD_P}".encode(), f"+{nombre}\r\n+{_MOD_P}".encode()))
+
+
+async def test_con_los_conflicting_mods_apagados_antes_un_hibrido_listado_no_bloquea(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    """El servicio apaga los ``conflicting_mods`` ANTES de excluir: el híbrido listado ya no se monta."""
+    root, juego, pm = activado
+    hibrido = root / "mods" / "Pasto Con Plugin"
+    _ini(hibrido / "grass" / _CELDA, b"pasto")
+    _ini(hibrido / "Pasto.esp", b"TES4")
+    _habilitar_arriba(root, "Pasto Con Plugin")
+    await pm.create_clone_profile()
+    await pm.disable_conflicting_mods(["Pasto Con Plugin"])
+
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+
+    assert evidencia.mods_excluidos == (_MOD_P,)
+    assert _modlist_del_clon(root)[:2] == ["-Pasto Con Plugin", f"-{_MOD_P}"]
+
+
+@pytest.mark.parametrize(
+    ("valor_del_conflictivo", "valor_de_gch", "bloquea"),
+    [
+        pytest.param(b"1", b"0", True, id="el_conflictivo_tapaba_un_0"),
+        pytest.param(b"0", b"1", False, id="el_conflictivo_tapaba_un_1"),
+    ],
+)
+async def test_set_grass_load_create_se_lee_con_los_conflicting_mods_apagados(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+    valor_del_conflictivo: bytes,
+    valor_de_gch: bytes,
+    bloquea: bool,
+) -> None:
+    """El INI que cuenta es el que gana en el modlist con el que corre NGIO, no el de antes de apagar."""
+    root, juego, pm = activado
+    _ini(
+        root / "mods" / "Pisa GCH" / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini",
+        b"[Settings]\r\nSetGrassLoadCreate = " + valor_del_conflictivo + b"\r\n",
+    )
+    _ini(
+        root / "mods" / _GCH / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini",
+        b"[Settings]\r\nSetGrassLoadCreate = " + valor_de_gch + b"\r\n",
+    )
+    _habilitar_arriba(root, "Pisa GCH")
+    await pm.create_clone_profile()
+    await pm.disable_conflicting_mods(["Pisa GCH"])
+    if bloquea:
+        with pytest.raises(GrassProfileError, match="SetGrassLoadCreate=0"):
+            await pm.excluir_proveedores_de_grass(game_path=juego)
+    else:
+        evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+        assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == (True, 1)
+
+
+@pytest.mark.parametrize(
+    ("ini_en_overwrite", "esperado"),
+    [
+        pytest.param(None, "bloquea", id="sin_ini"),
+        pytest.param(b"[Settings]\r\nSetGrassLoadCreate = 1\r\n", (True, 1), id="con_ini_1"),
+    ],
+)
+async def test_un_gch_suelto_en_overwrite_cuenta_como_participante(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+    ini_en_overwrite: bytes | None,
+    esperado: object,
+) -> None:
+    """MO2 monta el overwrite: un ``GrassCacheHelperNG.dll`` ahí participa aunque ningún mod lo traiga."""
+    root, juego, pm = activado
+    modlist = root / "profiles" / _P / "modlist.txt"
+    modlist.write_bytes(modlist.read_bytes().replace(f"+{_GCH}".encode(), f"-{_GCH}".encode()))
+    (root / "mods" / _GCH / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini").unlink()
+    plugins = root / "overwrite" / "SKSE" / "Plugins"
+    _ini(plugins / "GrassCacheHelperNG.dll", b"MZ")
+    if ini_en_overwrite is not None:
+        _ini(plugins / "GrassCacheHelperNG.ini", ini_en_overwrite)
+    await pm.create_clone_profile()
+    if esperado == "bloquea":
+        with pytest.raises(GrassProfileError, match="SetGrassLoadCreate"):
+            await pm.excluir_proveedores_de_grass(game_path=juego)
+    else:
+        evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+        assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == esperado

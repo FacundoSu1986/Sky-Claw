@@ -29,7 +29,7 @@ import os
 import pathlib
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -530,19 +530,23 @@ def _es_mod_de_cache_legitimo(carpeta: pathlib.Path) -> bool:
 
 
 def _nombres_de_cache(perfil: str) -> tuple[str | None, str, str]:
-    """(mod propio en minúsculas o ``None``, prefijo y sufijo de los mods de caché, en minúsculas)."""
+    """(mod propio en minúsculas o ``None``, prefijo y sufijo de los mods de caché, en minúsculas).
+
+    Identidad de MO2 (#838): ``lower()`` y nunca ``casefold()``, que uniría ``Straße`` con ``Strasse``
+    (NTFS los distingue) y tomaría la caché de otro perfil por la propia.
+    """
     from sky_claw.local.tools import grass_publicacion as gp
 
     try:
-        propio: str | None = gp.nombre_del_mod(perfil).casefold()
+        propio: str | None = gp.nombre_del_mod(perfil).lower()
     except ValueError:
         propio = None
-    return propio, gp._PREFIJO_DEL_MOD.casefold(), gp._SUFIJO_DEL_MOD.casefold()
+    return propio, gp._PREFIJO_DEL_MOD.lower(), gp._SUFIJO_DEL_MOD.lower()
 
 
 def _clasificar_mod(nombre: str, carpeta: pathlib.Path, escaneo: _Escaneo, perfil: str) -> ProveedorClasificado:
     propio, prefijo, sufijo = _nombres_de_cache(perfil)
-    clave = nombre.casefold()
+    clave = nombre.lower()
     try:
         if clave == propio:
             legitimo = _es_mod_de_cache_legitimo(carpeta)
@@ -606,13 +610,15 @@ def clasificar_proveedores_de_grass(
     overwrite_dir: pathlib.Path,
     game_path: pathlib.Path | None,
     modlist_bytes: bytes | None | object = _SIN_MODLIST,
+    mods_excluidos: Iterable[str] = (),
 ) -> tuple[ProveedorClasificado, ...]:
     """Proveedores de ``grass/`` del perfil, clasificados por la tabla I-2. Solo lectura.
 
     Orden: ``Data`` físico, mods habilitados en prioridad creciente y ``overwrite``. Un proveedor sin
     artefactos de celda no aparece (NGIO no tiene nada que leer ni borrar ahí). ``perfil`` es el perfil
     de ORIGEN: define cuál es el mod de caché propio (``SkyClaw - Grass Cache [<perfil>]``), también
-    cuando se clasifica el ``modlist.txt`` del clon.
+    cuando se clasifica el ``modlist.txt`` del clon. ``mods_excluidos`` son los ``conflicting_mods`` que
+    el ritual apaga en el clon antes de generar: no se montan, así que no cuentan (identidad ``lower()``).
     """
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
 
@@ -654,7 +660,10 @@ def clasificar_proveedores_de_grass(
         )
         habilitados = ()
 
+    excluidos = frozenset(nombre.lower() for nombre in mods_excluidos)
     for nombre in habilitados:
+        if nombre.lower() in excluidos:
+            continue
         try:
             carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
         except OSError as exc:
@@ -695,7 +704,16 @@ def clasificar_proveedores_de_grass(
 
 
 def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathlib.Path | None:
-    """``base/partes`` sin distinguir mayúsculas; ``None`` si falta un tramo. Un enlace en la cadena LANZA."""
+    """``base/partes`` sin distinguir mayúsculas; ``None`` si falta un tramo. Un enlace en la cadena LANZA.
+
+    La cadena incluye la propia ``base`` (raíz de la capa: overwrite, carpeta del mod o ``Data``): un
+    ``scandir`` sobre una raíz enlazada enumeraría el destino del enlace.
+    """
+    try:
+        if _es_enlace(base.lstat()):
+            raise OSError(f"'{base}' es un enlace: no se sigue")
+    except (FileNotFoundError, NotADirectoryError):
+        return None
     actual = base
     for indice, parte in enumerate(partes):
         entrada = _entrada_sin_mayusculas(actual, parte)

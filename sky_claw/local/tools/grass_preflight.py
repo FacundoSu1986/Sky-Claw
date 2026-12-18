@@ -1222,7 +1222,8 @@ def _chequear_proveedores_de_grass(contexto: ContextoPreflightGrass) -> list[Blo
 
     Es el MISMO clasificador que corre el servicio sobre el clon antes de generar: preflight y
     post-clon no pueden discrepar sobre qué proveedor es excluible. Los excluibles (mod de caché
-    propio legítimo, mods solo-caché) no bloquean: el ritual los apaga en el clon.
+    propio legítimo, mods solo-caché) no bloquean: el ritual los apaga en el clon. Los ``mods_excluidos``
+    (``conflicting_mods``) se descuentan igual que en el clon, que los apaga ANTES de excluir.
     """
     bloqueos: list[BloqueoDetectado] = []
     for proveedor in clasificar_proveedores_de_grass(
@@ -1231,6 +1232,7 @@ def _chequear_proveedores_de_grass(contexto: ContextoPreflightGrass) -> list[Blo
         mods_dir=contexto.mods_dir,
         overwrite_dir=contexto.overwrite_efectivo,
         game_path=contexto.game_path,
+        mods_excluidos=contexto.mods_excluidos,
     ):
         if proveedor.veredicto is not VeredictoI2.BLOQUEANTE:
             continue

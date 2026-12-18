@@ -2665,7 +2665,11 @@ async def test_pr_k_un_fallo_al_certificar_no_tumba_el_ritual(
 
 
 async def test_generate_excluye_proveedores_entre_el_clon_y_el_mod_de_config(tmp_path: pathlib.Path) -> None:
-    """Orden obligatorio: clonar → excluir (y verificar I-2) → mod de config → conflictivos."""
+    """Orden obligatorio: clonar → conflictivos → excluir (y verificar I-2) → mod de config.
+
+    Los ``conflicting_mods`` se apagan ANTES de excluir: la tabla I-2 y el ``SetGrassLoadCreate`` se
+    leen sobre el modlist con el que corre NGIO (revisión de #1222).
+    """
     journal = _journal_con_loot_completado()
     service, colab = _servicio(tmp_path, journal=journal)
     pm = colab["profile_manager"]
@@ -2689,9 +2693,9 @@ async def test_generate_excluye_proveedores_entre_el_clon_y_el_mod_de_config(tmp
     assert resultado["success"] is True, resultado["message"]
     assert orden == [
         "create_clone_profile",
+        "disable_conflicting_mods",
         "excluir_proveedores_de_grass",
         "build_config_mod",
-        "disable_conflicting_mods",
     ]
     pm.excluir_proveedores_de_grass.assert_awaited_once_with(game_path=tmp_path / "game")
 

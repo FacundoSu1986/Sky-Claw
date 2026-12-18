@@ -821,3 +821,69 @@ def test_ganador_del_overlay_falla_cerrado_ante_un_enlace(tmp_path: pathlib.Path
             overwrite_dir=overwrite,
             game_path=None,
         )
+
+
+# --- PR-D, revisión de #1222 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("perfil", "mod", "clase"),
+    [
+        pytest.param("Straße", "SkyClaw - Grass Cache [Strasse]", "mod_de_cache_ajeno", id="sz-vs-ss"),
+        pytest.param("Strasse", "SkyClaw - Grass Cache [Straße]", "mod_de_cache_ajeno", id="ss-vs-sz"),
+        pytest.param("Straße", "SKYCLAW - GRASS CACHE [STRAßE]", "mod_de_cache_propio", id="mayusculas"),
+    ],
+)
+def test_la_identidad_del_mod_propio_usa_lower_y_no_casefold(
+    tmp_path: pathlib.Path, perfil: str, mod: str, clase: str
+) -> None:
+    """#838: NTFS distingue ``Straße`` de ``Strasse``; la caché de otro perfil no se confunde con la propia."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{mod}\n")
+    _mod_de_cache_publicado(mods, mod)
+    proveedores = grass_overlay.clasificar_proveedores_de_grass(
+        perfil=perfil, modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite, game_path=None
+    )
+    assert _clases(proveedores) == [("mod", mod, clase)]
+
+
+def test_los_mods_excluidos_del_clon_no_cuentan_como_proveedores(tmp_path: pathlib.Path) -> None:
+    """Los ``conflicting_mods`` no se montan al generar: el clasificador los descuenta (sin mayúsculas)."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Hibrido\n+Otro Hibrido\n")
+    for nombre in ("Hibrido", "Otro Hibrido"):
+        _cgid(mods / nombre / "grass")
+        (mods / nombre / "Pasto.esp").write_bytes(b"TES4")
+    proveedores = grass_overlay.clasificar_proveedores_de_grass(
+        perfil=PERFIL_I2,
+        modlist_txt=modlist_txt,
+        mods_dir=mods,
+        overwrite_dir=overwrite,
+        game_path=None,
+        mods_excluidos=("HIBRIDO",),
+    )
+    assert _clases(proveedores) == [("mod", "Otro Hibrido", "mod_hibrido")]
+
+
+@pytest.mark.parametrize("donde", ["overwrite", "mod", "data"])
+def test_ganador_del_overlay_rechaza_una_raiz_de_capa_enlazada(tmp_path: pathlib.Path, donde: str) -> None:
+    """Un enlace en la RAÍZ de la capa (no solo dentro) también falla cerrado: no se lee a través de él."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Mod\n")
+    afuera = tmp_path / "afuera"
+    (afuera / "SKSE" / "Plugins").mkdir(parents=True)
+    (afuera / "SKSE" / "Plugins" / "Algo.ini").write_text("x", encoding="utf-8")
+    juego = tmp_path / "juego"
+    juego.mkdir()
+    if donde == "overwrite":
+        overwrite.rmdir()
+        _enlazar(overwrite, afuera)
+    elif donde == "mod":
+        _enlazar(mods / "Mod", afuera)
+    else:
+        _enlazar(juego / "Data", afuera)
+    with pytest.raises(OSError, match="enlace"):
+        grass_overlay.ganador_del_overlay(
+            pathlib.PurePosixPath("SKSE/Plugins/Algo.ini"),
+            modlist_txt=modlist_txt,
+            mods_dir=mods,
+            overwrite_dir=overwrite,
+            game_path=juego,
+        )

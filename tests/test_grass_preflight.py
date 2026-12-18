@@ -1864,3 +1864,13 @@ def test_cada_bloqueante_del_clasificador_es_un_bloqueo_del_preflight(tmp_path: 
 
     assert len(esperados) == 3
     assert [(b.codigo.value, b.mensaje) for b in res.bloqueos] == esperados
+
+
+def test_preflight_descuenta_los_mods_excluidos_del_clon(tmp_path: pathlib.Path) -> None:
+    """Un híbrido listado en ``conflicting_mods`` no se monta al generar: no bloquea (revisión de #1222)."""
+    ctx = dataclasses.replace(_crear_entorno_valido(tmp_path), mods_excluidos=("pasto con plugin",))
+    _cgid(ctx.mods_dir / "Pasto Con Plugin" / "grass")
+    (ctx.mods_dir / "Pasto Con Plugin" / "Pasto.esp").write_bytes(b"TES4")
+    _con_mods(ctx, "Pasto Con Plugin")
+
+    assert _correr_ok(ctx).ok is True
