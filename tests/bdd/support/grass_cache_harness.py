@@ -20,6 +20,7 @@ from sky_claw.app.orchestrator.supervisor import SupervisorAgent
 from sky_claw.app.orchestrator.tool_dispatcher import OrchestrationToolDispatcher, build_orchestration_dispatcher
 from sky_claw.app.orchestrator.tool_strategies.middleware import HitlGateMiddleware
 from sky_claw.app.security.hitl import Decision, HITLGuard
+from sky_claw.local.mo2.grass_profile import EvidenciaI2
 from sky_claw.local.tools.grass_cache_runner import GrassCacheRunResult
 from sky_claw.local.tools.grass_cache_service import GrassCacheService
 
@@ -124,6 +125,15 @@ def construir_servicio_grass(
     profile_manager.data_root = rutas["mo2_root"]
     profile_manager.source_profile = "Default"
     profile_manager.teardown.return_value = []
+    # PR-D: el clon queda sin proveedores de grass/ y sin GCH (invariante I-2 verificada).
+    profile_manager.excluir_proveedores_de_grass.return_value = EvidenciaI2(
+        perfil_origen="Default",
+        perfil_clon="SkyClaw-GrassCache",
+        mods_excluidos=(),
+        proveedores=(),
+        gch_habilitado=False,
+        set_grass_load_create=None,
+    )
 
     runner = AsyncMock()
     runner.neutralizacion = None

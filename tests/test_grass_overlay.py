@@ -489,3 +489,401 @@ def test_hay_cache_de_pasto_visible_tiene_una_sola_definicion() -> None:
     ]
     assert definiciones == ["sky_claw/local/mo2/grass_overlay.py"]
     assert grass_overlay.hay_cache_de_pasto_visible is hay_cache_de_pasto_visible
+
+
+# --- PR-D: tabla I-2 (el ``grass/`` del clon tiene que ser exactamente el ``overwrite``) ------------
+#
+# NGIO en modo NEW/REBUILD hace ``remove()`` de cada ``.cgid``/``.dgid``/``.fail`` que ve en
+# ``Data/Grass`` a través de USVFS. Todo proveedor de ``grass/`` distinto del ``overwrite`` es, por lo
+# tanto, un archivo del usuario al alcance del borrado. La tabla decide qué se apaga en el clon
+# (``excluible``), qué frena el ritual (``bloqueante``) y qué se permite (``permitido``).
+
+PERFIL_I2 = "Default"
+MOD_PROPIO = "SkyClaw - Grass Cache [Default]"
+
+
+def _clasificar_i2(
+    modlist_txt: pathlib.Path,
+    mods: pathlib.Path,
+    overwrite: pathlib.Path,
+    game_path: pathlib.Path | None = None,
+) -> tuple[grass_overlay.ProveedorClasificado, ...]:
+    return grass_overlay.clasificar_proveedores_de_grass(
+        perfil=PERFIL_I2,
+        modlist_txt=modlist_txt,
+        mods_dir=mods,
+        overwrite_dir=overwrite,
+        game_path=game_path,
+    )
+
+
+def _clases(proveedores: tuple[grass_overlay.ProveedorClasificado, ...]) -> list[tuple[str, str | None, str]]:
+    return [(p.origen, p.mod, p.clase.value) for p in proveedores]
+
+
+def _mod_de_cache_publicado(mods: pathlib.Path, nombre: str = MOD_PROPIO, *, grafia: str = "grass") -> pathlib.Path:
+    """El mod que publica PR-K/PR-L: ``grass/``, manifiesto y los dos INIs de consumo."""
+    mod = mods / nombre
+    _cgid(mod / grafia)
+    (mod / "skyclaw_grass_manifest.json").write_text("{}", encoding="utf-8")
+    plugins = mod / "SKSE" / "Plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "GrassControl.ini").write_text("[GrassConfig]\n", encoding="utf-8")
+    (plugins / "GrassCacheHelperNG.ini").write_text("[Settings]\nSetGrassLoadCreate = 0\n", encoding="utf-8")
+    return mod
+
+
+def test_la_tabla_i2_esta_congelada() -> None:
+    """Igualdad literal: una clase nueva o un veredicto cambiado rompen el ancla hasta decidir su receta."""
+    assert {clase.value: veredicto.value for clase, veredicto in grass_overlay.TABLA_I2.items()} == {
+        "overwrite": "permitido",
+        "mod_de_cache_propio": "excluible",
+        "mod_solo_cache": "excluible",
+        "mod_de_cache_ajeno": "bloqueante",
+        "mod_hibrido": "bloqueante",
+        "enlace": "bloqueante",
+        "ilegible": "bloqueante",
+        "data_fisico": "bloqueante",
+    }
+    assert set(grass_overlay.TABLA_I2) == set(grass_overlay.ClaseProveedorGrass)
+    assert {v.value for v in grass_overlay.VeredictoI2} == {"permitido", "excluible", "bloqueante"}
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS)
+def test_el_mod_de_cache_propio_legitimo_es_excluible(tmp_path: pathlib.Path, grafia: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO.upper()}\n")
+    _mod_de_cache_publicado(mods, grafia=grafia)
+    (mods / MOD_PROPIO / "meta.ini").write_text("[General]\n", encoding="utf-8")
+    proveedores = _clasificar_i2(modlist_txt, mods, overwrite)
+    assert _clases(proveedores) == [("mod", MOD_PROPIO.upper(), "mod_de_cache_propio")]
+    assert proveedores[0].veredicto is grass_overlay.VeredictoI2.EXCLUIBLE
+
+
+@pytest.mark.parametrize(
+    "intruso",
+    [
+        "Plugin.esp",
+        "Maestro.ESM",
+        "Ligero.esl",
+        "Assets.bsa",
+        "Assets.ba2",
+        "SKSE/Plugins/Otra.dll",
+        "SKSE/Plugins/Otro.ini",
+        "SKSE/Otro.txt",
+        "meshes/arbol.nif",
+        "textures/pasto.dds",
+    ],
+)
+def test_el_mod_de_cache_propio_contaminado_es_hibrido(tmp_path: pathlib.Path, intruso: str) -> None:
+    """Un ``[P]`` con algo más que sus entradas legítimas no se apaga a ciegas: bloquea."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    mod = _mod_de_cache_publicado(mods)
+    destino = mod / intruso
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(b"x")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", MOD_PROPIO, "mod_hibrido")]
+
+
+def test_un_mod_solo_cache_es_excluible(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Pasto Ajeno\n")
+    _cgid(mods / "Pasto Ajeno" / "GRASS", f"{CELDA}.WIN.cgid")
+    (mods / "Pasto Ajeno" / "meta.ini").write_text("[General]\n", encoding="utf-8")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Pasto Ajeno", "mod_solo_cache")]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["Paisaje.esp", "Paisaje.bsa", "meshes/x.nif", "SKSE/Plugins/GrassControl.ini", "leeme.txt"],
+)
+def test_un_mod_tercero_con_grass_y_algo_mas_es_hibrido(tmp_path: pathlib.Path, extra: str) -> None:
+    """D-D3 (a): apagarlo rompería plugins/assets del clon o cambiaría la config de NGIO; nunca se muta."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Paisaje\n")
+    _cgid(mods / "Paisaje" / "grass")
+    destino = mods / "Paisaje" / extra
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(b"x")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Paisaje", "mod_hibrido")]
+
+
+def test_el_mod_de_cache_de_otro_perfil_bloquea(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+SkyClaw - Grass Cache [Otro]\n")
+    _mod_de_cache_publicado(mods, "SkyClaw - Grass Cache [Otro]")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [
+        ("mod", "SkyClaw - Grass Cache [Otro]", "mod_de_cache_ajeno")
+    ]
+
+
+def test_un_grass_sin_artefactos_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    """NGIO solo lee y borra artefactos de celda: un ``grass/`` con un leeme no está a su alcance."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Con Leeme\n")
+    (mods / "Con Leeme" / "Grass").mkdir(parents=True)
+    (mods / "Con Leeme" / "Grass" / "leeme.txt").write_text("hola", encoding="utf-8")
+    (mods / "Con Leeme" / "Plugin.esp").write_bytes(b"x")
+    assert _clasificar_i2(modlist_txt, mods, overwrite) == ()
+
+
+def test_un_cgid_vacio_tambien_cuenta(tmp_path: pathlib.Path) -> None:
+    """NGIO borra el archivo aunque esté vacío: para I-2 cuenta (no es «caché visible», pero se pierde)."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Vacio\n")
+    _cgid(mods / "Vacio" / "Grass", contenido=b"")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Vacio", "mod_solo_cache")]
+
+
+def test_un_grass_con_artefactos_en_subcarpetas_cuenta(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Anidado\n")
+    _cgid(mods / "Anidado" / "Grass" / "sub")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Anidado", "mod_solo_cache")]
+
+
+def test_un_mod_deshabilitado_o_ausente_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "-Apagado\n+Ausente\n")
+    _cgid(mods / "Apagado" / "Grass")
+    assert _clasificar_i2(modlist_txt, mods, overwrite) == ()
+
+
+def test_el_overwrite_con_cache_es_permitido(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    _cgid(overwrite / "grass")
+    proveedores = _clasificar_i2(modlist_txt, mods, overwrite)
+    assert _clases(proveedores) == [("overwrite", None, "overwrite")]
+    assert proveedores[0].veredicto is grass_overlay.VeredictoI2.PERMITIDO
+
+
+@pytest.mark.parametrize("data", ["Data", "data", "DATA"])
+def test_el_data_fisico_con_cache_bloquea(tmp_path: pathlib.Path, data: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    juego = tmp_path / "juego"
+    _cgid(juego / data / "Grass")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite, juego)) == [("data", None, "data_fisico")]
+
+
+def test_el_data_fisico_sin_artefactos_no_es_proveedor(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    juego = tmp_path / "juego"
+    (juego / "Data" / "Grass").mkdir(parents=True)
+    assert _clasificar_i2(modlist_txt, mods, overwrite, juego) == ()
+
+
+def test_el_orden_es_data_mods_por_prioridad_y_overwrite(tmp_path: pathlib.Path) -> None:
+    # modlist.txt en disco va de MAYOR a menor prioridad.
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Alto\n+Bajo\n")
+    juego = tmp_path / "juego"
+    _cgid(juego / "Data" / "Grass")
+    _cgid(mods / "Bajo" / "Grass")
+    _cgid(mods / "Alto" / "Grass")
+    _cgid(overwrite / "Grass")
+    assert [(p.origen, p.mod) for p in _clasificar_i2(modlist_txt, mods, overwrite, juego)] == [
+        ("data", None),
+        ("mod", "Bajo"),
+        ("mod", "Alto"),
+        ("overwrite", None),
+    ]
+
+
+def test_un_modlist_ambiguo_bloquea_en_vez_de_ignorarse(tmp_path: pathlib.Path) -> None:
+    """A diferencia de ``proveedores_de_grass`` («sin caché»), para borrar «no lo pude leer» bloquea."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Repetido\n+repetido\n")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("modlist", None, "ilegible")]
+
+
+def _enlazar(enlace: pathlib.Path, destino: pathlib.Path, *, directorio: bool = True) -> None:
+    try:
+        enlace.symlink_to(destino, target_is_directory=directorio)
+    except OSError:
+        pytest.skip("no se pueden crear enlaces en este sistema")
+
+
+@pytest.mark.parametrize("donde", ["mod", "overwrite"])
+def test_un_grass_enlazado_bloquea(tmp_path: pathlib.Path, donde: str) -> None:
+    """USVFS sigue el enlace: NGIO borraría en el destino. Para leer no cuenta; para borrar bloquea."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Enlazado\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera)
+    base = mods / "Enlazado" if donde == "mod" else overwrite
+    base.mkdir(exist_ok=True)
+    _enlazar(base / "Grass", afuera)
+    assert [p.clase.value for p in _clasificar_i2(modlist_txt, mods, overwrite)] == ["enlace"]
+
+
+@pytest.mark.parametrize("anidado", ["archivo", "carpeta"])
+def test_un_enlace_dentro_de_grass_bloquea(tmp_path: pathlib.Path, anidado: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Anidado\n")
+    afuera = tmp_path / "afuera"
+    real = _cgid(afuera)
+    grass = mods / "Anidado" / "Grass"
+    grass.mkdir(parents=True)
+    if anidado == "archivo":
+        _enlazar(grass / real.name, real, directorio=False)
+    else:
+        _enlazar(grass / "sub", afuera)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Anidado", "enlace")]
+
+
+def test_un_mod_enlazado_que_trae_grass_bloquea(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Enlazado\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera / "Grass")
+    _enlazar(mods / "Enlazado", afuera)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Enlazado", "enlace")]
+
+
+def test_un_data_grass_enlazado_bloquea(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    juego = tmp_path / "juego"
+    (juego / "Data").mkdir(parents=True)
+    afuera = tmp_path / "afuera"
+    _cgid(afuera)
+    _enlazar(juego / "Data" / "Grass", afuera)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite, juego)) == [("data", None, "enlace")]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="los junctions son de Windows")
+def test_un_grass_junction_bloquea(tmp_path: pathlib.Path) -> None:
+    from tests._symlink_guard import crear_junction
+
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Junction\n")
+    afuera = tmp_path / "afuera"
+    _cgid(afuera)
+    (mods / "Junction").mkdir()
+    motivo = crear_junction(mods / "Junction" / "Grass", afuera)
+    assert motivo is None, motivo
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Junction", "enlace")]
+
+
+@pytest.mark.parametrize("que", ["grass", "subcarpeta", "mod"])
+def test_un_proveedor_ilegible_bloquea(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, que: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Ilegible\n")
+    _cgid(mods / "Ilegible" / "Grass" / "sub")
+    ilegible = {
+        "grass": mods / "Ilegible" / "Grass",
+        "subcarpeta": mods / "Ilegible" / "Grass" / "sub",
+        "mod": mods / "Ilegible",
+    }[que]
+    _proveedor_ilegible(monkeypatch, ilegible)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Ilegible", "ilegible")]
+
+
+@pytest.mark.parametrize("que", ["juego", "data", "grass"])
+def test_un_data_ilegible_bloquea(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, que: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    juego = tmp_path / "juego"
+    _cgid(juego / "Data" / "Grass")
+    ilegible = {"juego": juego, "data": juego / "Data", "grass": juego / "Data" / "Grass"}[que]
+    _proveedor_ilegible(monkeypatch, ilegible)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite, juego)) == [("data", None, "ilegible")]
+
+
+def test_cada_bloqueante_trae_un_mensaje_accionable(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Paisaje\n")
+    _cgid(mods / "Paisaje" / "grass")
+    (mods / "Paisaje" / "Paisaje.esp").write_bytes(b"x")
+    (proveedor,) = _clasificar_i2(modlist_txt, mods, overwrite)
+    assert "Paisaje" in proveedor.mensaje and "grass" in proveedor.mensaje
+
+
+def test_ganador_del_overlay_respeta_la_prioridad(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Alto\n-Apagado\n+Bajo\n")
+    juego = tmp_path / "juego"
+    rel = pathlib.PurePosixPath("SKSE/Plugins/Algo.ini")
+    for base in (juego / "Data", mods / "Bajo", mods / "Alto", mods / "Apagado", overwrite):
+        (base / "skse" / "PLUGINS").mkdir(parents=True, exist_ok=True)
+        (base / "skse" / "PLUGINS" / "algo.INI").write_text(base.name, encoding="utf-8")
+
+    def ganador() -> str | None:
+        ruta = grass_overlay.ganador_del_overlay(
+            rel, modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite, game_path=juego
+        )
+        return None if ruta is None else ruta.read_text(encoding="utf-8")
+
+    assert ganador() == "overwrite"
+    (overwrite / "skse" / "PLUGINS" / "algo.INI").unlink()
+    assert ganador() == "Alto"
+    (mods / "Alto" / "skse" / "PLUGINS" / "algo.INI").unlink()
+    assert ganador() == "Bajo"
+    (mods / "Bajo" / "skse" / "PLUGINS" / "algo.INI").unlink()
+    assert ganador() == "Data"
+    (juego / "Data" / "skse" / "PLUGINS" / "algo.INI").unlink()
+    assert ganador() is None
+
+
+def test_ganador_del_overlay_falla_cerrado_ante_un_enlace(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Mod\n")
+    afuera = tmp_path / "afuera"
+    (afuera / "Plugins").mkdir(parents=True)
+    (afuera / "Plugins" / "Algo.ini").write_text("x", encoding="utf-8")
+    (mods / "Mod").mkdir()
+    _enlazar(mods / "Mod" / "SKSE", afuera)
+    with pytest.raises(OSError):
+        grass_overlay.ganador_del_overlay(
+            pathlib.PurePosixPath("SKSE/Plugins/Algo.ini"),
+            modlist_txt=modlist_txt,
+            mods_dir=mods,
+            overwrite_dir=overwrite,
+            game_path=None,
+        )
+
+
+# --- PR-D, revisión de #1222 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("perfil", "mod", "clase"),
+    [
+        pytest.param("Straße", "SkyClaw - Grass Cache [Strasse]", "mod_de_cache_ajeno", id="sz-vs-ss"),
+        pytest.param("Strasse", "SkyClaw - Grass Cache [Straße]", "mod_de_cache_ajeno", id="ss-vs-sz"),
+        pytest.param("Straße", "SKYCLAW - GRASS CACHE [STRAßE]", "mod_de_cache_propio", id="mayusculas"),
+    ],
+)
+def test_la_identidad_del_mod_propio_usa_lower_y_no_casefold(
+    tmp_path: pathlib.Path, perfil: str, mod: str, clase: str
+) -> None:
+    """#838: NTFS distingue ``Straße`` de ``Strasse``; la caché de otro perfil no se confunde con la propia."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{mod}\n")
+    _mod_de_cache_publicado(mods, mod)
+    proveedores = grass_overlay.clasificar_proveedores_de_grass(
+        perfil=perfil, modlist_txt=modlist_txt, mods_dir=mods, overwrite_dir=overwrite, game_path=None
+    )
+    assert _clases(proveedores) == [("mod", mod, clase)]
+
+
+def test_los_mods_excluidos_del_clon_no_cuentan_como_proveedores(tmp_path: pathlib.Path) -> None:
+    """Los ``conflicting_mods`` no se montan al generar: el clasificador los descuenta (sin mayúsculas)."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Hibrido\n+Otro Hibrido\n")
+    for nombre in ("Hibrido", "Otro Hibrido"):
+        _cgid(mods / nombre / "grass")
+        (mods / nombre / "Pasto.esp").write_bytes(b"TES4")
+    proveedores = grass_overlay.clasificar_proveedores_de_grass(
+        perfil=PERFIL_I2,
+        modlist_txt=modlist_txt,
+        mods_dir=mods,
+        overwrite_dir=overwrite,
+        game_path=None,
+        mods_excluidos=("HIBRIDO",),
+    )
+    assert _clases(proveedores) == [("mod", "Otro Hibrido", "mod_hibrido")]
+
+
+@pytest.mark.parametrize("donde", ["overwrite", "mod", "data"])
+def test_ganador_del_overlay_rechaza_una_raiz_de_capa_enlazada(tmp_path: pathlib.Path, donde: str) -> None:
+    """Un enlace en la RAÍZ de la capa (no solo dentro) también falla cerrado: no se lee a través de él."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Mod\n")
+    afuera = tmp_path / "afuera"
+    (afuera / "SKSE" / "Plugins").mkdir(parents=True)
+    (afuera / "SKSE" / "Plugins" / "Algo.ini").write_text("x", encoding="utf-8")
+    juego = tmp_path / "juego"
+    juego.mkdir()
+    if donde == "overwrite":
+        overwrite.rmdir()
+        _enlazar(overwrite, afuera)
+    elif donde == "mod":
+        _enlazar(mods / "Mod", afuera)
+    else:
+        _enlazar(juego / "Data", afuera)
+    with pytest.raises(OSError, match="enlace"):
+        grass_overlay.ganador_del_overlay(
+            pathlib.PurePosixPath("SKSE/Plugins/Algo.ini"),
+            modlist_txt=modlist_txt,
+            mods_dir=mods,
+            overwrite_dir=overwrite,
+            game_path=juego,
+        )
