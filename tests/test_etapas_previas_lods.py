@@ -288,6 +288,74 @@ def test_con_el_perfil_legible_y_sin_ruta_de_skyrim_la_etapa6_es_stale(tmp_path,
     assert "Skyrim" in evidencia.faltantes[0]
 
 
+@pytest.mark.parametrize("bashed_habilitado", [True, False], ids=["habilitado", "deshabilitado"])
+def test_skyrim_inexistente_admitido_por_el_sandbox_es_una_raiz_faltante(tmp_path, monkeypatch, bashed_habilitado):
+    from sky_claw.app.core.path_resolver import PathResolutionService
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.app_context import _construir_raices_sandbox
+    from sky_claw.local.tools.stage_readiness import StageReadinessState
+    from sky_claw.local.validators.etapas_previas_lods import CodigoDeMotivo
+
+    mo2 = tmp_path / "MO2"
+    skyrim = tmp_path / "Skyrim_no_existe"
+    plugins = _COMPLETO if bashed_habilitado else [PLUGIN_DE_WRYE_BASH, f"*{PLUGIN_DE_SYNTHESIS}"]
+    _perfil(mo2, plugins=plugins, grass_en_overwrite=True)
+    monkeypatch.setenv("MO2_PATH", str(mo2))
+    monkeypatch.setenv("MO2_MODS_PATH", str(mo2 / "mods"))
+    monkeypatch.setenv("SKYRIM_PATH", str(skyrim))
+    monkeypatch.delenv("SYNTHESIS_PROFILE_IDENTIFIER", raising=False)
+    raices = _construir_raices_sandbox(mo2_root=mo2, install_dir=mo2, skyrim_path=skyrim)
+    resolver = PathResolutionService(PathValidator(raices), profile_name="Default", mo2_install_dir=mo2)
+
+    assert skyrim in raices and not skyrim.exists()
+    assert resolver.get_skyrim_path() == skyrim.resolve()
+    evidencia = _servicio(resolver).verificar_etapas_previas()
+
+    assert evidencia.estados["6"] is StageReadinessState.STALE
+    assert evidencia.estados["7"] is StageReadinessState.COMMITTED_FRESH
+    assert evidencia.estados["8"] is StageReadinessState.COMMITTED_FRESH
+    esperados = {CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6}
+    if not bashed_habilitado:
+        esperados.add(CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO)
+    assert {motivo.codigo for motivo in evidencia.motivos} == esperados
+    motivo = next(motivo for motivo in evidencia.motivos if motivo.codigo is CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6)
+    assert "falta la carpeta de Skyrim" in motivo.texto
+    assert "revisala en la configuración de Sky-Claw" in motivo.texto
+
+
+@pytest.mark.parametrize(("clave", "nombre"), [("game", "Skyrim"), ("mo2", "la instancia de MO2")])
+@pytest.mark.parametrize("tipo", ["ausente", "archivo", "enlace_roto", "ilegible"])
+def test_etapa6_trata_cada_directorio_inutilizable_como_raiz_faltante(tmp_path, monkeypatch, clave, nombre, tipo):
+    from sky_claw.local.tools.stage_readiness import StageReadinessState
+    from sky_claw.local.validators.etapas_previas_lods import CodigoDeMotivo
+
+    rutas = _perfil(tmp_path / "perfil_montado", plugins=_COMPLETO, grass_en_overwrite=True)
+    raices = {nombre: tmp_path / nombre for nombre in ("game", "mo2")}
+    ruta = raices[clave]
+    raices["mo2" if clave == "game" else "game"].mkdir()
+    if tipo == "archivo":
+        ruta.write_bytes(b"archivo")
+    elif tipo == "enlace_roto":
+        _symlink_o_skip(ruta, tmp_path / "sin_destino")
+    elif tipo == "ilegible":
+        ruta.mkdir()
+        is_dir = pathlib.Path.is_dir
+
+        def consultar_directorio(path):
+            if path == ruta:
+                raise PermissionError("sin acceso")
+            return is_dir(path)
+
+        monkeypatch.setattr(pathlib.Path, "is_dir", consultar_directorio)
+
+    evidencia = verificar_etapas_previas_de_lods(**rutas, perfil=rutas["plugins_txt"].parent, **raices)
+
+    assert evidencia.estados["6"] is StageReadinessState.STALE
+    (motivo,) = evidencia.motivos
+    assert motivo.codigo is CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6
+    assert f"falta la carpeta de {nombre}" in motivo.texto
+
+
 @pytest.mark.parametrize("metodo", ["get_mo2_instance_data_root_estricto", "get_mo2_mods_path"])
 def test_una_metadata_de_instancia_rota_no_lanza_y_falla_cerrado(tmp_path, metodo):
     _perfil(tmp_path, plugins=_COMPLETO, modlist=["+Grass Cache"], grass_en_mods=("Grass Cache",))
@@ -543,39 +611,60 @@ async def test_el_override_aprobado_tambien_lleva_tx_id(caplog):
     assert "tx_id" in vars(registro) and registro.tx_id is None
 
 
-def test_todo_registro_con_etapa_de_la_strategy_lleva_tx_id():
-    """Enumera por AST cada ``logger.*`` con ``extra`` en ``generate_lods.py``: los de la etapa llevan ``tx_id``.
+_LOGS_AJENOS_AL_CORTE_DE_ETAPA = {
+    "sky_claw/app/orchestrator/tool_strategies/generate_lods.py": {
+        "Dropping unexpected payload keys in %s: %s",
+    },
+    "sky_claw/app/agent/tools/lod_tools.py": {
+        "la etapa 9 remota (%s) lanzó en vez de devolver su resultado",
+        "no se pudo avisar al operador del fin de la etapa 9",
+        "no se pudo leer el progreso de la etapa 9 para lods_status",
+        "no se pudo leer la fase de la etapa 9 para lods_status",
+        "no se pudo consultar la cuarentena del broker VFS",
+        "el trabajo de etapa 9 terminó con error durante el cierre",
+    },
+}
 
-    El ancla de ``test_dyndolod_service.py`` solo mira el servicio; este es su hermano para la strategy, y se
-    cierra por enumeración (no por muestreo): un registro nuevo con etapa y sin ``tx_id`` rompe el test. El
-    ``extra`` puede ser un literal o un nombre de módulo que apunte a un literal (``_EXTRA_DE_LA_ETAPA``).
+
+@pytest.mark.parametrize("relativa", sorted(_LOGS_AJENOS_AL_CORTE_DE_ETAPA))
+def test_los_registros_de_corte_y_override_llevan_etapa_y_tx_id_en_cada_superficie(relativa):
+    """Los cortes y el override se registran antes de abrir una transacción.
+
+    Las exenciones son avisos de payload, consultas, notificación, cierre y el
+    error de fondo que también puede ocurrir después de entrar en execute.
     """
-    archivo = RAIZ / "sky_claw" / "app" / "orchestrator" / "tool_strategies" / "generate_lods.py"
-    arbol = ast.parse(archivo.read_text(encoding="utf-8"))
-    literales: dict[str, ast.Dict] = {
+    arbol = ast.parse((RAIZ / relativa).read_text(encoding="utf-8"))
+    literales = {
         n.targets[0].id: n.value
         for n in arbol.body
         if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Dict)
     }
-
-    def claves_de(valor: ast.expr) -> set[str]:
-        if isinstance(valor, ast.Name):
-            valor = literales.get(valor.id, ast.Dict(keys=[], values=[]))
-        if not isinstance(valor, ast.Dict):
-            return set()
-        return {k.value for k in valor.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
-
-    con_etapa: list[int] = []
+    exentos = _LOGS_AJENOS_AL_CORTE_DE_ETAPA[relativa]
+    vistos = set()
+    registros_de_etapa = []
     for nodo in ast.walk(arbol):
         if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)):
             continue
         if not (isinstance(nodo.func.value, ast.Name) and nodo.func.value.id == "logger"):
             continue
-        for kw in nodo.keywords:
-            if kw.arg == "extra" and "pipeline_stage" in (claves := claves_de(kw.value)):
-                con_etapa.append(nodo.lineno)
-                assert "tx_id" in claves, f"generate_lods.py:{nodo.lineno}: registro con pipeline_stage sin tx_id"
-    assert con_etapa, "no se detectó ningún registro con pipeline_stage: el ancla quedaría vacía"
+        valor = next((kw.value for kw in nodo.keywords if kw.arg == "extra"), None)
+        if isinstance(valor, ast.Name):
+            valor = literales.get(valor.id)
+        campos = ast.literal_eval(valor) if isinstance(valor, ast.Dict) else {}
+        if nodo.func.attr not in {"warning", "error", "critical", "exception"} and "pipeline_stage" not in campos:
+            continue
+        plantilla = nodo.args[0].value if nodo.args and isinstance(nodo.args[0], ast.Constant) else None
+        if plantilla in exentos:
+            vistos.add(plantilla)
+            assert "pipeline_stage" not in campos
+        else:
+            registros_de_etapa.append(nodo.lineno)
+            assert campos.get("pipeline_stage") == 9 and "tx_id" in campos and campos["tx_id"] is None, (
+                f"{relativa}:{nodo.lineno}: falta correlación de la etapa 9 antes de TX"
+            )
+
+    assert registros_de_etapa, f"{relativa}: el ancla quedaría vacía"
+    assert vistos == exentos
 
 
 async def test_el_desatendido_del_dispatcher_no_usa_el_override_del_asistido():
