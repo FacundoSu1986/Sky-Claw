@@ -1,0 +1,83 @@
+{
+  "path": "E:\\Sectores\\Sector_Animaciones\\integration\\sandbox\\game\\Data",
+  "count": 6,
+  "bytes": 2696181,
+  "files_before": [
+    {
+      "rel": "Engine.log",
+      "size": 1534,
+      "sha256": "68c8241ccde706bda49890d0409d5f7248d450f33afabdefdc98ad4320ac29db"
+    },
+    {
+      "rel": "Pandora_Engine/ActiveMods.json",
+      "size": 2,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "rel": "Pandora_Engine/PreviousOutput.txt",
+      "size": 344,
+      "sha256": "1ef6970514b3dbd2d9e641609fd3da7f8102ca1a9152977f3db86bb198000eec"
+    },
+    {
+      "rel": "SKSE/Plugins/fnis_aa/config.json",
+      "size": 117,
+      "sha256": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3"
+    },
+    {
+      "rel": "meshes/animationdatasinglefile.txt",
+      "size": 1892278,
+      "sha256": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb"
+    },
+    {
+      "rel": "meshes/animationsetdatasinglefile.txt",
+      "size": 801906,
+      "sha256": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    }
+  ],
+  "files_after": [
+    {
+      "rel": "Engine.log",
+      "size": 1534,
+      "sha256": "68c8241ccde706bda49890d0409d5f7248d450f33afabdefdc98ad4320ac29db"
+    },
+    {
+      "rel": "Pandora_Engine/ActiveMods.json",
+      "size": 2,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "rel": "Pandora_Engine/PreviousOutput.txt",
+      "size": 344,
+      "sha256": "1ef6970514b3dbd2d9e641609fd3da7f8102ca1a9152977f3db86bb198000eec"
+    },
+    {
+      "rel": "SKSE/Plugins/fnis_aa/config.json",
+      "size": 117,
+      "sha256": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3"
+    },
+    {
+      "rel": "meshes/animationdatasinglefile.txt",
+      "size": 1892278,
+      "sha256": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb"
+    },
+    {
+      "rel": "meshes/animationsetdatasinglefile.txt",
+      "size": 801906,
+      "sha256": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    }
+  ],
+  "per_file_identical": true,
+  "aggregates": {
+    "rel_order_case_sensitive": {
+      "before": "128ab7c1d5df90085f0055810f9e3ee60719d73e6c2398dd9bb3cba7be4f6b20",
+      "after": "128ab7c1d5df90085f0055810f9e3ee60719d73e6c2398dd9bb3cba7be4f6b20",
+      "equal": true
+    },
+    "windows_path_order_case_insensitive": {
+      "before": "8c8bc7a919d1f41905c84c8bb793a154830ca54aadc23a51c383a64b2a4a1b59",
+      "after": "8c8bc7a919d1f41905c84c8bb793a154830ca54aadc23a51c383a64b2a4a1b59",
+      "equal": true
+    }
+  },
+  "explanation": "El hash agregado depende del ORDEN de serializacion. baseline_before_p0.py hasheo la lista de archivos en el orden de sorted(Path.rglob('*')) de Windows (case-insensitive) -> 8c8bc7a9...; integrity_after_p4.py ordeno por rel (POSIX, case-sensitive) -> 128ab7c1.... Los 6 archivos tienen SHA-256 y tamano identicos; count=6 y bytes=2696181 identicos; el diff archivo-por-archivo esta vacio. Bajo una misma convencion (rel-order) antes y despues dan 128ab7c1...; bajo path-order de Windows ambos dan 8c8bc7a9.... No hubo cambio de contenido."
+}

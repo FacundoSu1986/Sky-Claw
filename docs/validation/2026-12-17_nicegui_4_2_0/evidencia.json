@@ -1,0 +1,73 @@
+{
+  "veredicto": "PASS con salvedades aceptadas por el operador",
+  "alcance": "Smoke visual real de la GUI NiceGUI 4.2.0 en Windows 10 + empaquetado (#1214) y cierre de Etapa 1.",
+  "corrida_final": {
+    "inicio_local": "2026-12-17T17:02:25.3935915-03:00",
+    "cierre_local": "2026-12-17T17:10:05-03:00",
+    "exit_code": 0,
+    "elapsed_seconds": 459.7,
+    "procesos_skyclaw_despues": [],
+    "puertos_8080_8765_listening_despues": [],
+    "stderr_bytes": 0,
+    "stdout_bytes": 39278
+  },
+  "log_app": {
+    "json_lines": 145,
+    "unparsed": 0,
+    "by_level": {
+      "INFO": 136,
+      "WARNING": 9
+    },
+    "traceback_records": 0
+  },
+  "consola_firefox": {
+    "errores_rojos": 0,
+    "advertencias_amarillas": [
+      "MouseEvent.mozPressure está obsoleto. Use PointerEvent.pressure en su lugar. (nicegui.js:2:11)",
+      "MouseEvent.mozInputSource está obsoleto. Use PointerEvent.pointerType en su lugar. (nicegui.js:2:11)"
+    ]
+  },
+  "salvedades_aceptadas": [
+    "9 WARNING de backend en entorno aislado (sin ERROR/CRITICAL/tracebacks).",
+    "2 advertencias amarillas de Firefox atribuidas a nicegui.js:2:11.",
+    "El cartel transitorio «Cerrando Sky-Claw… Podés cerrar esta pestaña» no apareció en la corrida final; el cierre fue limpio (exit 0, sin procesos, sin 8080/8765 en LISTENING).",
+    "Se validó en worktree limpio; el checkout principal no estaba en origin/main y tenía 115 untracked preexistentes que no se tocaron."
+  ],
+  "checklist_visual": {
+    "arranque_render": "PASS (PANEL DEL DRACONATO / SALVE, DOVAHKIIN; daemon conectado)",
+    "navegacion": "PASS (Panel/Mods/Conflictos/Descargas/Ajustes)",
+    "dialogo_cierre": "PASS (abre / Cancelar cierra / reabre; Cerrar cierra)",
+    "toggle_modo_local": "PASS (confirmado por operador)",
+    "f12_consola": "PASS (0 errores rojos; 2 advertencias amarillas)",
+    "cierre_limpio": "PASS (exit 0; sin procesos ni puertos)"
+  },
+  "capturas": {
+    "nota": "Los PNG no se copian al repo (evidencia visual en el rig). Se registran tamaño y SHA-256.",
+    "archivos": {
+      "ui_dashboard_fresh.png": {
+        "bytes": 966855,
+        "sha256": "6e215cb78199368c825108f9b16053504f9109ca3ab7da3de2e5d67fb66c8f1c"
+      },
+      "ui_f12_console.png": {
+        "bytes": 287217,
+        "sha256": "6bc0e907e8ac114bf1dbc421d71617d0b9afd1b70abee05f54c94a6ac932d1ce"
+      },
+      "ui_printwindow.png": {
+        "bytes": 518110,
+        "sha256": "8e276f5f4c4ee7d7d74a87c41f6e7f6b4a0c9b30b1acbc76b939044feb83ba7a"
+      }
+    }
+  },
+  "confirmaciones_operador": [
+    "«Listo: probé 1-3 y dejé la ventana abierta» (corrida attempt4; navegación y cierre por GUI).",
+    "Toggle «Confirmar»/«Modo local», diálogo Cerrar/Cancelar/reabrir y cierre con Cerrar Sky-Claw → Cerrar: todos funcionaron.",
+    "F12 sin errores rojos; solo 2 advertencias amarillas de Firefox.",
+    "«listo se cerro pero hoy me habia aparecido un cartel de puede cerrar y esta vez no» → observación cosmética/de timing."
+  ],
+  "incidencias_de_preparacion": [
+    "attempt1: config TOML con BOM UTF-8 → tomllib inválido.",
+    "attempt2: faltó --profile → sync falló con Default inexistente.",
+    "attempt5: apertura de DevTools por automatización dejó sin cliente y el watchdog apagó la app; no cuenta como cierre de producto."
+  ],
+  "nota_sanitizacion": "Sin credenciales, tokens, host, SID ni nombre de usuario local. DOVAHKIIN se conserva como texto literal de la GUI."
+}

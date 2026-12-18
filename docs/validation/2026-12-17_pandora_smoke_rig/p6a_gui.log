@@ -1,0 +1,156 @@
+2026-12-17 18:28:09,486 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:10,154 [INFO] [] sky_claw: Watchdog de cierre armado: 0s tras irse el último cliente, 90s si nadie se conecta
+NiceGUI ready to go on http://127.0.0.1:8080
+2026-12-17 18:28:10,193 [INFO] [] SkyClaw.AgentComm: AgentCommunicationClient started -> ws://localhost:8765/ws/ui
+2026-12-17 18:28:10,194 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: registered atexit handler for WAL checkpoint
+2026-12-17 18:28:10,196 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db (wal=True, shm=True)
+2026-12-17 18:28:10,207 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:10,209 [INFO] [] sky_claw.app.core.cutover_admission: Cutover D-01 admitido
+2026-12-17 18:28:10,210 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: registered atexit handler for WAL checkpoint
+2026-12-17 18:28:10,221 [INFO] [] sky_claw: start_minimal complete — config_path=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\config.toml, session ready
+2026-12-17 18:28:10,222 [INFO] [] sky_claw: start_full — Config path: G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\config.toml (exists=True)
+2026-12-17 18:28:10,222 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:10,222 [INFO] [] sky_claw: Using mo2_root from config (exists): G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\mo2
+2026-12-17 18:28:10,223 [WARNING] [] sky_claw: LLM provider config error: No API key found for provider 'deepseek'. Checked keyring keys: 'deepseek_api_key' and 'llm_api_key'. — falling back to Ollama
+2026-12-17 18:28:10,225 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry.db (wal=True, shm=True)
+2026-12-17 18:28:10,235 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db with WAL mode
+2026-12-17 18:28:10,237 [INFO] [] SkyClaw.Database: Base de datos SQLite inicializada en modo WAL (scraper_state, agent_memory, mods, conflicts, activity_log).
+2026-12-17 18:28:10,242 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry.db with WAL mode
+2026-12-17 18:28:10,246 [INFO] [] sky_claw: AppContext: raíz de instancia MO2 (origen=portable) registrada en el sandbox: G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\mo2
+2026-12-17 18:28:10,254 [INFO] [] sky_claw.app.scraper.masterlist: Circuit breaker has been manually reset to CLOSED
+2026-12-17 18:28:10,255 [INFO] [] sky_claw.app.scraper.masterlist: MasterlistClient initialized with fresh circuit breaker state
+2026-12-17 18:28:10,255 [INFO] [] sky_claw.app.core.tracing: tracing_disabled: OTEL_EXPORTER_OTLP_ENDPOINT not set
+2026-12-17 18:28:10,386 [INFO] [] SkyClaw.AuthToken: Auth token [REDACTED] (TTL=3600s)
+2026-12-17 18:28:10,386 [INFO] [] SkyClaw.AuthToken: Token [REDACTED] started (interval=1800s)
+2026-12-17 18:28:10,387 [INFO] [] sky_claw.app.core.metrics_server: metrics_server_started
+2026-12-17 18:28:10,387 [INFO] [] sky_claw: metrics_endpoint_enabled
+2026-12-17 18:28:10,388 [WARNING] [] sky_claw: Database empty and Nexus API key missing; importing local MO2 identity without remote enrichment
+2026-12-17 18:28:10,388 [WARNING] [] sky_claw.app.orchestrator.sync_engine: Nexus enrichment disabled; importing local MO2 identity only
+2026-12-17 18:28:10,389 [INFO] [] sky_claw.app.orchestrator.sync_engine: Sync complete: processed=0 failed=0 skipped=1
+2026-12-17 18:28:10,391 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\locks.db (wal=True, shm=True)
+2026-12-17 18:28:10,408 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\locks.db with WAL mode
+2026-12-17 18:28:10,409 [INFO] [] sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-17 18:28:10,411 [WARNING] [] sky_claw: F8 guard activo: no se inicio el broker porque falta ModOrganizer.exe bajo G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\mo2
+2026-12-17 18:28:10,412 [INFO] [] sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-17 18:28:10,413 [INFO] [] sky_claw.app.db.snapshot_manager: Snapshot manager initialized
+2026-12-17 18:28:10,415 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\journal.db (wal=True, shm=True)
+2026-12-17 18:28:10,422 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\journal.db with WAL mode
+2026-12-17 18:28:10,424 [INFO] [] sky_claw.app.db.journal: Journal database opened
+2026-12-17 18:28:10,435 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\dyndolod\stage9_locks.db (wal=True, shm=True)
+2026-12-17 18:28:10,449 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\dyndolod\stage9_locks.db with WAL mode
+2026-12-17 18:28:10,450 [INFO] [] sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-17 18:28:10,455 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,456 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,457 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,459 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,461 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,462 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,464 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,468 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,470 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,471 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,473 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,474 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,476 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,477 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,479 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,480 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,481 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,483 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,484 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,486 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,487 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:28:10,489 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:28:10,489 [INFO] [] SkyClaw.BrokeredDynDOLOD: DynDOLOD: backend standalone (configurado explícitamente).
+2026-12-17 18:28:10,506 [INFO] [] sky_claw: Hot-swap de credenciales Zero-Trust deshabilitado: SKYCLAW_VAULT_MASTER_KEY no configurada.
+2026-12-17 18:28:10,506 [INFO] [] SkyClaw.SemanticRouter: SemanticRouter inicializado con threshold=0.7
+2026-12-17 18:28:10,508 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry_history.db (wal=True, shm=True)
+2026-12-17 18:28:10,522 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry_history.db with WAL mode
+2026-12-17 18:28:10,523 [INFO] [] sky_claw: start_full complete
+2026-12-17 18:28:10,524 [INFO] [] sky_claw.app.core.cutover_admission: Cutover D-01 admitido
+2026-12-17 18:28:10,526 [INFO] [] sky_claw.app.orchestrator.rollback_factory: Componentes de rollback inicializados (factory): backup_dir=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks, max_size_mb=1024
+2026-12-17 18:28:10,527 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:10,597 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: registered atexit handler for WAL checkpoint
+2026-12-17 18:28:10,600 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db (wal=True, shm=True)
+2026-12-17 18:28:10,660 [INFO] [] sky_claw.local.discovery.scanner: Perfil aislado: se omite la detección de MO2 en la máquina real.
+2026-12-17 18:28:10,664 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db with WAL mode
+2026-12-17 18:28:10,668 [INFO] [] SkyClaw.Database: Base de datos SQLite inicializada en modo WAL (scraper_state, agent_memory, mods, conflicts, activity_log).
+2026-12-17 18:28:10,673 [INFO] [] sky_claw.app.db.journal: Journal database opened
+2026-12-17 18:28:10,674 [INFO] [] sky_claw.app.db.snapshot_manager: Snapshot manager initialized
+2026-12-17 18:28:10,676 [INFO] [] sky_claw.app.db.locks: DistributedLockManager initialized
+2026-12-17 18:28:10,676 [INFO] [] sky_claw.app.orchestrator.supervisor: SupervisorAgent inicializado: IPC y Watcher listos. Lanzando TaskGroup de fondo...
+2026-12-17 18:28:10,680 [WARNING] [] SkyClaw.DatabaseLifecycle: Recovering from orphaned WAL file at G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\dlq\dlq.db (wal=True, shm=True)
+2026-12-17 18:28:10,699 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: initialized G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\dlq\dlq.db with WAL mode
+2026-12-17 18:28:10,701 [INFO] [] SkyClaw.DLQ: DLQManager iniciado (db=G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\dlq\dlq.db)
+2026-12-17 18:28:10,701 [INFO] [] sky_claw.app.core.event_bus: CoreEventBus iniciado (queue_max=1024)
+2026-12-17 18:28:10,714 [INFO] [] SkyClaw.AuthToken: Auth token [REDACTED] (TTL=3600s)
+2026-12-17 18:28:10,714 [INFO] [] SkyClaw.AuthToken: Token [REDACTED] started (interval=1800s)
+2026-12-17 18:28:10,714 [INFO] [] sky_claw: aiohttp API server started on 127.0.0.1:8765 (/api/chat)
+2026-12-17 18:28:10,715 [INFO] [] sky_claw: Sky-Claw Daemon Core initialised; runtime context published.
+2026-12-17 18:28:10,718 [INFO] [] SkyClaw.DynDOLODPipelineService: DynDOLOD -p: plugins.txt del perfil activo 'PandoraSmoke': G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\mo2\profiles\PandoraSmoke\plugins.txt
+2026-12-17 18:28:10,721 [INFO] [] SkyClaw.DynDOLODPipelineService: DynDOLOD -p: plugins.txt del perfil activo 'PandoraSmoke': G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\mo2\profiles\PandoraSmoke\plugins.txt
+2026-12-17 18:28:11,364 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:11,365 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:11,366 [INFO] [] sky_claw.aislamiento: Perfil aislado (SKYCLAW_ISOLATED): el keyring del usuario queda fuera de este proceso.
+2026-12-17 18:28:12,259 [WARNING] [ac3580e8-b0d7-4684-bba5-0b0013752d8a] SkyClaw.AuthToken: Token [REDACTED] failed — hash mismatch.
+2026-12-17 18:28:12,259 [WARNING] [ac3580e8-b0d7-4684-bba5-0b0013752d8a] sky_claw.app.web.app: /ws/ui auth rejected (remote=127.0.0.1)
+2026-12-17 18:28:12,260 [INFO] [] SkyClaw.AgentComm: ✅ Connected to Background Daemon (UI channel).
+2026-12-17 18:28:12,271 [INFO] [] aiohttp.access: 127.0.0.1 [17/Dec/2026:18:28:12 -0300] "GET /ws/ui HTTP/1.1" 101 0 "-" "Python/3.11 websockets/16.0"
+2026-12-17 18:28:12,276 [WARNING] [] SkyClaw.AgentComm: Daemon connection lost (ConnectionClosedError). Reconnecting in 2.0s...
+2026-12-17 18:28:12,760 [WARNING] [] SkyClaw.Interface: RCA: Enlace con Gateway perdido (ConnectionRefusedError: [WinError 1225] El equipo remoto rechazó la conexión de red). Reconectando silenciosamente en 2.0s...
+2026-12-17 18:28:16,330 [INFO] [] SkyClaw.AgentComm: ✅ Connected to Background Daemon (UI channel).
+2026-12-17 18:29:10,109 [INFO] [] SkyClaw.ToolStateMachine: ToolStateMachine: task_1 PENDING → RUNNING (tool=generate_animations)
+2026-12-17 18:29:10,109 [INFO] [] sky_claw.app.orchestrator.tool_strategies.middleware: HitlGateMiddleware: tool 'generate_animations' requires human approval (request_id=tool-generate_animations-a6312e12861d).
+2026-12-17 18:29:10,109 [INFO] [] sky_claw.app.security.hitl: HITL: awaiting operator decision for tool-generate_animations-a6312e12861d
+2026-12-17 18:29:12,098 [INFO] [] sky_claw.app.orchestrator.tool_strategies.middleware: HitlGateMiddleware: tool 'generate_animations' APPROVED by human operator.
+2026-12-17 18:29:12,119 [INFO] [] sky_claw.local.validators.preflight: Preflight: green (vfs=green; overwrite=green; write_permissions=green; vfs_visibility=green)
+2026-12-17 18:29:12,125 [INFO] [] sky_claw.app.db.locks: Lock acquired
+2026-12-17 18:29:12,143 [INFO] [] sky_claw.app.db.journal: Transaction started
+2026-12-17 18:29:12,153 [INFO] [] sky_claw.app.db.journal: ActionManifest persisted
+2026-12-17 18:29:12,154 [INFO] [] sky_claw.local.tools.pandora_runner: [M-02] Executing Pandora Behavior Engine...
+2026-12-17 18:29:13,323 [INFO] [] sky_claw: Watchdog de cierre: se fue el último cliente tras 0.3s, apagando la app
+2026-12-17 18:29:13,540 [INFO] [] aiohttp.access: 127.0.0.1 [17/Dec/2026:18:28:16 -0300] "GET /ws/ui HTTP/1.1" 101 0 "-" "Python/3.11 websockets/16.0"
+2026-12-17 18:29:13,549 [INFO] [] SkyClaw.AgentComm: AgentCommunicationClient stopped.
+2026-12-17 18:29:18,558 [WARNING] [] sky_claw.app.gui.task_tracking: Apagado: 1 task(s) de la GUI no terminaron en 5.0s y se cancelan: gui-ritual-run
+2026-12-17 18:29:18,676 [WARNING] [] SkyClaw.DirectoryRollback: Rollback: 'G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\sandbox\game\Pandora_Output' restaurado desde backup tras fallo del pipeline
+2026-12-17 18:29:18,676 [WARNING] [] sky_claw.app.db.locks: Exception detected — rolling back 0 snapshot(s)
+2026-12-17 18:29:18,678 [INFO] [] sky_claw.app.db.locks: Lock released
+2026-12-17 18:29:18,679 [INFO] [] sky_claw.app.db.journal: Transaction marked as rolled back
+2026-12-17 18:29:18,679 [INFO] [] SkyClaw.ToolStateMachine: ToolStateMachine: task_1 RUNNING → FAILED (tool=generate_animations)
+2026-12-17 18:29:18,682 [INFO] [] SkyClaw.AuthToken: Token [REDACTED] stopped
+2026-12-17 18:29:18,682 [INFO] [] SkyClaw.AuthToken: Auth token [REDACTED]
+2026-12-17 18:29:18,682 [INFO] [] sky_claw.app.web.app: Cerrados 0 socket(s) /ws/ui por apagado del server.
+2026-12-17 18:29:18,683 [INFO] [] SkyClaw.DLQ: DLQManager detenido
+2026-12-17 18:29:18,683 [INFO] [] sky_claw.app.core.event_bus: CoreEventBus detenido
+2026-12-17 18:29:18,683 [INFO] [] sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-17 18:29:18,683 [INFO] [] sky_claw.app.db.journal: Journal database closed
+2026-12-17 18:29:18,683 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutting down 1 connections...
+2026-12-17 18:29:18,684 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-17 18:29:18,685 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db
+2026-12-17 18:29:18,686 [INFO] [] SkyClaw.DatabaseLifecycle: Post-shutdown: WAL/SHM siguen presentes para G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db (wal=True, shm=True), pero el checkpoint TRUNCATE completo: otra conexion sigue abierta sobre el archivo y SQLite los borrara al cerrarse la ultima.
+2026-12-17 18:29:18,686 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutdown complete
+2026-12-17 18:29:18,686 [INFO] [] sky_claw.app.db.journal: Journal database closed
+2026-12-17 18:29:18,687 [INFO] [] sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-17 18:29:18,687 [INFO] [] sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-17 18:29:18,687 [INFO] [] sky_claw.app.db.locks: DistributedLockManager closed
+2026-12-17 18:29:18,687 [INFO] [] sky_claw.app.core.metrics_server: metrics_server_stopped
+2026-12-17 18:29:18,687 [INFO] [] SkyClaw.AuthToken: Token [REDACTED] stopped
+2026-12-17 18:29:18,687 [INFO] [] sky_claw.app.core.tracing: tracing_shutdown
+2026-12-17 18:29:18,687 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutting down 6 connections...
+2026-12-17 18:29:18,688 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-17 18:29:18,694 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\locks.db: 0 frames checkpointed, WAL size 160712→0 bytes
+2026-12-17 18:29:18,699 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\journal.db: 0 frames checkpointed, WAL size 49472→0 bytes
+2026-12-17 18:29:18,702 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\dyndolod\stage9_locks.db: 0 frames checkpointed, WAL size 74192→0 bytes
+2026-12-17 18:29:18,703 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry_history.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-17 18:29:18,704 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\dlq\dlq.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-17 18:29:18,705 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry.db
+2026-12-17 18:29:18,706 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\locks.db
+2026-12-17 18:29:18,707 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\locks\journal.db
+2026-12-17 18:29:18,708 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\state\dyndolod\stage9_locks.db
+2026-12-17 18:29:18,709 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\mod_registry_history.db
+2026-12-17 18:29:18,710 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\home\.sky_claw\dlq\dlq.db
+2026-12-17 18:29:18,711 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutdown complete
+2026-12-17 18:29:18,711 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutting down 1 connections...
+2026-12-17 18:29:18,712 [INFO] [] SkyClaw.DatabaseLifecycle: WAL checkpoint (TRUNCATE) for G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db: 0 frames checkpointed, WAL size 0→0 bytes
+2026-12-17 18:29:18,713 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: closed G:\Tests_Agentes\deepseek\skyclaw_rig_2026-12-17\etapa3_pandora\run\sky_claw_state.db
+2026-12-17 18:29:18,714 [INFO] [] SkyClaw.DatabaseLifecycle: DatabaseLifecycle: shutdown complete

@@ -1,0 +1,44 @@
+{
+  "fecha": "2026-12-17",
+  "zona_horaria": "America/Montevideo (UTC-3)",
+  "base_validada": "8770219abcfc4e76e7a9ab3e1112ce22f2727550",
+  "origin_main_inicio": "8770219abcfc4e76e7a9ab3e1112ce22f2727550",
+  "origin_main_cierre": "e88b186a9ead679db8ea72ef06ff7fc3a587a48e",
+  "checkout_principal": {
+    "ruta": "E:\\Skyclaw_Main_Sync",
+    "head": "8a577fcf5f8fe04a51ecf1bed41189bfaf2975dc",
+    "estado": "main...origin/main [behind 47 -> 48]",
+    "untracked": 115,
+    "tocado": false
+  },
+  "so": "Windows 10 Pro 22H2 (build 19045.7940, 64 bits)",
+  "python": "3.11.9",
+  "uv": "0.12.5",
+  "paquete": "sky-claw 0.3.1.dev15+g8770219ab (editable)",
+  "versiones": {
+    "nicegui": "4.2.0",
+    "meteorjson": "3.13.0",
+    "orjson": "ausente (no instalado y no importable)",
+    "python-socketio": "5.16.3",
+    "python-engineio": "4.13.3",
+    "fastapi": "0.168.1",
+    "starlette": "1.10.0",
+    "uvicorn": "0.44.0"
+  },
+  "hashes_dependencias": {
+    "uv.lock": "ADD396C51804F3D8A6BFDA465C58287330499CA2368B067E31F22823646D041D",
+    "pyproject.toml": "02F2928949B0417259550BB30BEC689CD4307E1C1371E3B55E8D843B5663B905",
+    "requirements.lock": "F2AE8F86C249502AE9A8C4BD84EF3DA681D712760C44C9C793824AAF32633D47"
+  },
+  "gui": {
+    "comando": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa1_nicegui\\repo\\.venv\\Scripts\\python.exe -m sky_claw --mode gui --profile NGIO_Descartable",
+    "url": "http://127.0.0.1:8080",
+    "api": "http://127.0.0.1:8765",
+    "home_aislado": true,
+    "skyclaw_isolated": "1",
+    "first_run": false,
+    "perfil_mo2": "NGIO_Descartable",
+    "sin_navegador": false
+  },
+  "nota": "Rutas de usuario y perfil personal sustituidas por placeholders; las raíces G: del rig se conservan por trazabilidad. DOVAHKIIN se conserva: es texto literal de la GUI."
+}
