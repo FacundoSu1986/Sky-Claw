@@ -183,6 +183,7 @@ def _con_raices(
     rutas: dict[str, pathlib.Path], tmp_path: pathlib.Path, almacen: object | None = None
 ) -> EvidenciaDeEtapasPrevias:
     game = rutas.get("game", tmp_path / "game")
+    game.mkdir(parents=True, exist_ok=True)
     return verificar_etapas_previas_de_lods(
         **_legado(rutas),
         perfil=rutas["perfil"],
