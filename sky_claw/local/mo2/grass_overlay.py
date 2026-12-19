@@ -544,6 +544,29 @@ def _nombres_de_cache(perfil: str) -> tuple[str | None, str, str]:
     return propio, gp._PREFIJO_DEL_MOD.lower(), gp._SUFIJO_DEL_MOD.lower()
 
 
+def _es_mod_de_cache(nombre: str, perfil: str) -> bool:
+    """¿``nombre`` es un mod de caché de Sky-Claw (el propio ``[P]`` o el de otro perfil ``[Q]``)?"""
+    propio, prefijo, sufijo = _nombres_de_cache(perfil)
+    clave = nombre.lower()
+    return clave == propio or (clave.startswith(prefijo) and clave.endswith(sufijo))
+
+
+def _clasificar_mod_de_cache_sin_artefactos(
+    nombre: str, carpeta: pathlib.Path, escaneo: _Escaneo, perfil: str
+) -> ProveedorClasificado:
+    """Un ``[P]``/``[Q]`` sin artefactos: misma tabla que con caché, sin inspeccionar a través de un enlace.
+
+    ``_escanear_base`` responde ``ausente`` sin mirar la raíz cuando no hay ``grass/``: acá la raíz
+    enlazada (symlink o junction) o ilegible se decide antes de listar su contenido.
+    """
+    try:
+        raiz = _Escaneo("enlace", carpeta, f"'{carpeta}' es un enlace") if _es_enlace(carpeta.lstat()) else escaneo
+    except OSError as exc:
+        raiz = _Escaneo("ilegible", carpeta, str(exc))
+    proveedor = _por_escaneo("mod", nombre, raiz, f"El mod '{nombre}'")
+    return proveedor if proveedor is not None else _clasificar_mod(nombre, carpeta, escaneo, perfil)
+
+
 def _clasificar_mod(nombre: str, carpeta: pathlib.Path, escaneo: _Escaneo, perfil: str) -> ProveedorClasificado:
     propio, prefijo, sufijo = _nombres_de_cache(perfil)
     clave = nombre.lower()
@@ -576,6 +599,13 @@ def _clasificar_mod(nombre: str, carpeta: pathlib.Path, escaneo: _Escaneo, perfi
             f"'{nombre}' trae una carpeta '{escaneo.ruta.name}/' con caché de pasto y además otros archivos (plugins, "
             "assets o INIs): NGIO borraría esa caché al generar y apagarlo en el clon cambiaría el juego. Mové su "
             f"carpeta '{escaneo.ruta.name}/' a un mod aparte, o deshabilitá '{nombre}' en MO2, y volvé a intentar."
+        )
+        if escaneo.estado == "con_artefactos"
+        else (
+            f"'{nombre}' es la caché publicada de este perfil, ya sin caché, y trae otros archivos además de sus INIs "
+            "de consumo de NGIO y de Grass Cache Helper NG: apagarlo en el clon cambiaría el juego y dejarlo prendido "
+            "metería esos INIs en la generación. Quitá los archivos ajenos de ese mod, o deshabilitá "
+            f"'{nombre}' en MO2, y volvé a intentar."
         ),
     }
     return ProveedorClasificado(clase, "mod", nombre, carpeta, mensajes[clase])
@@ -615,7 +645,8 @@ def clasificar_proveedores_de_grass(
     """Proveedores de ``grass/`` del perfil, clasificados por la tabla I-2. Solo lectura.
 
     Orden: ``Data`` físico, mods habilitados en prioridad creciente y ``overwrite``. Un proveedor sin
-    artefactos de celda no aparece (NGIO no tiene nada que leer ni borrar ahí). ``perfil`` es el perfil
+    artefactos de celda no aparece (NGIO no tiene nada que leer ni borrar ahí), salvo un mod de caché de
+    Sky-Claw (``[P]``/``[Q]``): sus INIs de consumo cambian la generación aunque no traiga caché. ``perfil`` es el perfil
     de ORIGEN: define cuál es el mod de caché propio (``SkyClaw - Grass Cache [<perfil>]``), también
     cuando se clasifica el ``modlist.txt`` del clon. ``mods_excluidos`` son los ``conflicting_mods`` que
     el ritual apaga en el clon antes de generar: no se montan, así que no cuentan (identidad ``lower()``).
@@ -685,6 +716,10 @@ def clasificar_proveedores_de_grass(
             proveedores.append(proveedor)
         elif escaneo.estado == "con_artefactos":
             proveedores.append(_clasificar_mod(nombre, carpeta, escaneo, perfil))
+        elif _es_mod_de_cache(nombre, perfil):
+            # Sin artefactos NGIO no tiene nada que borrar, pero los INIs de consumo del mod de caché
+            # siguen en el overlay del clon (D2 y ``SetGrassLoadCreate``): decide la identidad.
+            proveedores.append(_clasificar_mod_de_cache_sin_artefactos(nombre, carpeta, escaneo, perfil))
 
     escaneo = _escanear_base(overwrite_dir)
     proveedor = _por_escaneo("overwrite", None, escaneo, "El overwrite de MO2")

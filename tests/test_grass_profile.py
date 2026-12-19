@@ -1240,3 +1240,58 @@ async def test_un_gch_suelto_en_overwrite_cuenta_como_participante(
     else:
         evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
         assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == esperado
+
+
+# --- PR-D: [P]/[Q] sin caché (revisión de CodeRabbit sobre 9f98c113) ---------------------------
+
+
+def _vaciar_cache(mod: pathlib.Path, estado: str) -> None:
+    """Deja el mod de caché con sus INIs y manifiesto, sin artefactos (``grass/`` vacío o ausente)."""
+    grass = mod / "grass"
+    for artefacto in grass.iterdir():
+        artefacto.unlink()
+    if estado == "grass_ausente":
+        grass.rmdir()
+
+
+@pytest.mark.parametrize("estado", ["grass_vacio", "grass_ausente"])
+async def test_el_mod_de_cache_propio_sin_cache_se_apaga_en_el_clon_y_no_reabre_d2(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], estado: str
+) -> None:
+    """``[P]`` sin artefactos: su ``SetGrassLoadCreate=0`` y su ``GrassControl.ini`` congelado no ganan."""
+    root, juego, pm = activado
+    _vaciar_cache(root / "mods" / _MOD_P, estado)
+    await pm.create_clone_profile()
+
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+
+    assert evidencia.mods_excluidos == (_MOD_P,)
+    assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == (True, 1)
+    assert f"-{_MOD_P}" in _modlist_del_clon(root)
+    mod_dir = await pm.build_config_mod(["Tamriel"])
+    ini = (mod_dir / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
+    assert "Smooth-grass-placement=False" in ini
+
+
+@pytest.mark.parametrize("estado", ["grass_vacio", "grass_ausente"])
+@pytest.mark.parametrize("caso", ["p_contaminado", "q_ajeno"])
+async def test_un_mod_de_cache_sin_cache_bloqueante_frena_antes_de_tocar_el_clon(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], estado: str, caso: str
+) -> None:
+    root, juego, pm = activado
+    if caso == "p_contaminado":
+        _vaciar_cache(root / "mods" / _MOD_P, estado)
+        _ini(root / "mods" / _MOD_P / "Intruso.esp", b"TES4")
+    else:
+        ajeno = "SkyClaw - Grass Cache [Otro]"
+        _ini(root / "mods" / ajeno / "grass" / _CELDA, b"x")
+        _ini(root / "mods" / ajeno / "SKSE" / "Plugins" / "GrassControl.ini", _grasscontrol_ini("True"))
+        _vaciar_cache(root / "mods" / ajeno, estado)
+        _habilitar_arriba(root, ajeno)
+    await pm.create_clone_profile()
+    clon = root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    antes = clon.read_bytes()
+    esperado = "trae otros archivos" if caso == "p_contaminado" else "OTRO perfil"
+    with pytest.raises(GrassProfileError, match=esperado):
+        await pm.excluir_proveedores_de_grass(game_path=juego)
+    assert clon.read_bytes() == antes

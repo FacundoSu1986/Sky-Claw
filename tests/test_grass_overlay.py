@@ -887,3 +887,129 @@ def test_ganador_del_overlay_rechaza_una_raiz_de_capa_enlazada(tmp_path: pathlib
             overwrite_dir=overwrite,
             game_path=juego,
         )
+
+
+# --- PR-D: [P]/[Q] sin caché (revisión de CodeRabbit sobre 9f98c113) ---------------------------
+#
+# Un mod de caché de Sky-Claw (el propio ``[P]`` o el de otro perfil ``[Q]``) con ``grass/`` vacío o
+# ausente no le da a NGIO nada que borrar, pero SUS INIs de consumo siguen en el overlay del clon:
+# el ``GrassControl.ini`` congelado reabre D2 y su ``SetGrassLoadCreate=0`` gana. La identidad de
+# caché, no la cantidad de artefactos, decide si se clasifica.
+
+ESTADOS_SIN_CACHE = ("grass_vacio", "grass_ausente")
+
+
+def _mod_de_cache_sin_cache(mods: pathlib.Path, nombre: str, estado: str) -> pathlib.Path:
+    """Un mod de caché publicado al que le quedan sus INIs y manifiesto, pero ningún artefacto."""
+    mod = _mod_de_cache_publicado(mods, nombre)
+    for artefacto in (mod / "grass").iterdir():
+        artefacto.unlink()
+    if estado == "grass_ausente":
+        (mod / "grass").rmdir()
+    return mod
+
+
+@pytest.mark.parametrize("estado", ESTADOS_SIN_CACHE)
+def test_el_mod_de_cache_propio_sin_cache_sigue_siendo_excluible(tmp_path: pathlib.Path, estado: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    _mod_de_cache_sin_cache(mods, MOD_PROPIO, estado)
+    (mods / MOD_PROPIO / "meta.ini").write_text("[General]\n", encoding="utf-8")
+    proveedores = _clasificar_i2(modlist_txt, mods, overwrite)
+    assert _clases(proveedores) == [("mod", MOD_PROPIO, "mod_de_cache_propio")]
+    assert proveedores[0].veredicto is grass_overlay.VeredictoI2.EXCLUIBLE
+
+
+@pytest.mark.parametrize("estado", ESTADOS_SIN_CACHE)
+@pytest.mark.parametrize("intruso", ["Plugin.esp", "SKSE/Plugins/Otra.dll", "textures/pasto.dds"])
+def test_el_mod_de_cache_propio_contaminado_sin_cache_bloquea(
+    tmp_path: pathlib.Path, estado: str, intruso: str
+) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    mod = _mod_de_cache_sin_cache(mods, MOD_PROPIO, estado)
+    destino = mod / intruso
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(b"x")
+    proveedores = _clasificar_i2(modlist_txt, mods, overwrite)
+    assert _clases(proveedores) == [("mod", MOD_PROPIO, "mod_hibrido")]
+    # El mensaje no puede prometer una caché que no hay: nombra los INIs que quedarían en el clon.
+    assert "INI" in proveedores[0].mensaje
+    assert "con caché de pasto" not in proveedores[0].mensaje
+
+
+@pytest.mark.parametrize("estado", ESTADOS_SIN_CACHE)
+def test_el_mod_de_cache_de_otro_perfil_sin_cache_bloquea(tmp_path: pathlib.Path, estado: str) -> None:
+    ajeno = "SkyClaw - Grass Cache [Otro]"
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{ajeno}\n")
+    _mod_de_cache_sin_cache(mods, ajeno, estado)
+    proveedores = _clasificar_i2(modlist_txt, mods, overwrite)
+    assert _clases(proveedores) == [("mod", ajeno, "mod_de_cache_ajeno")]
+    assert proveedores[0].veredicto is grass_overlay.VeredictoI2.BLOQUEANTE
+
+
+@pytest.mark.parametrize("nombre", [MOD_PROPIO, "SkyClaw - Grass Cache [Otro]"])
+@pytest.mark.parametrize("estado", ESTADOS_SIN_CACHE)
+def test_un_mod_de_cache_sin_cache_enlazado_bloquea(tmp_path: pathlib.Path, nombre: str, estado: str) -> None:
+    """La raíz del mod es un symlink: no se inspecciona a través del enlace, bloquea."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{nombre}\n")
+    afuera = _mod_de_cache_sin_cache(tmp_path / "afuera", nombre, estado)
+    _enlazar(mods / nombre, afuera)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", nombre, "enlace")]
+
+
+def test_el_grass_vacio_enlazado_del_mod_propio_bloquea(tmp_path: pathlib.Path) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    mod = _mod_de_cache_sin_cache(mods, MOD_PROPIO, "grass_ausente")
+    (tmp_path / "vacio").mkdir()
+    _enlazar(mod / "grass", tmp_path / "vacio")
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", MOD_PROPIO, "enlace")]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="los junctions son de Windows")
+@pytest.mark.parametrize("estado", ESTADOS_SIN_CACHE)
+def test_un_mod_de_cache_propio_sin_cache_junction_bloquea(tmp_path: pathlib.Path, estado: str) -> None:
+    from tests._symlink_guard import crear_junction
+
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    afuera = _mod_de_cache_sin_cache(tmp_path / "afuera", MOD_PROPIO, estado)
+    motivo = crear_junction(mods / MOD_PROPIO, afuera)
+    assert motivo is None, motivo
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", MOD_PROPIO, "enlace")]
+
+
+@pytest.mark.parametrize("estado", ESTADOS_SIN_CACHE)
+def test_un_mod_de_cache_propio_sin_cache_ilegible_bloquea(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, estado: str
+) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    _mod_de_cache_sin_cache(mods, MOD_PROPIO, estado)
+    _proveedor_ilegible(monkeypatch, mods / MOD_PROPIO)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", MOD_PROPIO, "ilegible")]
+
+
+def test_un_mod_tercero_sin_cache_sigue_sin_ser_proveedor(tmp_path: pathlib.Path) -> None:
+    """La identidad de caché es lo que amplía la clasificación: un mod cualquiera sin artefactos no aparece."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Paisaje\n")
+    (mods / "Paisaje" / "grass").mkdir(parents=True)
+    (mods / "Paisaje" / "SKSE" / "Plugins").mkdir(parents=True)
+    (mods / "Paisaje" / "SKSE" / "Plugins" / "GrassControl.ini").write_text("[GrassConfig]\n", encoding="utf-8")
+    assert _clasificar_i2(modlist_txt, mods, overwrite) == ()
+
+
+def test_un_mod_de_cache_propio_sin_cache_que_se_vuelve_ilegible_al_mirar_la_raiz_bloquea(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Carrera: la raíz se lee al escanear y falla al re-mirarla para decidir el enlace: fail-closed."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{MOD_PROPIO}\n")
+    raiz = _mod_de_cache_sin_cache(mods, MOD_PROPIO, "grass_ausente")
+    lstat_real = pathlib.Path.lstat
+    vistas = {"n": 0}
+
+    def _lstat(self: pathlib.Path) -> os.stat_result:
+        if self == raiz:
+            vistas["n"] += 1
+            if vistas["n"] > 1:
+                raise PermissionError(13, "acceso denegado", str(self))
+        return lstat_real(self)
+
+    monkeypatch.setattr(pathlib.Path, "lstat", _lstat)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", MOD_PROPIO, "ilegible")]

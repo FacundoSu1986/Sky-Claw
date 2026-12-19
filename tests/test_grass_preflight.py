@@ -1830,6 +1830,38 @@ def test_preflight_bloquea_los_proveedores_bloqueantes_con_el_mensaje_del_clasif
     assert [b.mensaje for b in res.bloqueos] == [clasificados[0].mensaje]
 
 
+@pytest.mark.parametrize("estado", ["grass_vacio", "grass_ausente"])
+@pytest.mark.parametrize(
+    ("caso", "codigos"),
+    [
+        pytest.param("propio_legitimo", set(), id="propio_legitimo"),
+        pytest.param("propio_contaminado", {"proveedor_grass_no_excluible"}, id="propio_contaminado"),
+        pytest.param("ajeno", {"proveedor_grass_no_excluible"}, id="ajeno"),
+    ],
+)
+def test_preflight_clasifica_los_mods_de_cache_sin_cache_igual_que_el_clon(
+    tmp_path: pathlib.Path, estado: str, caso: str, codigos: set[str]
+) -> None:
+    """Revisión de CodeRabbit sobre 9f98c113: sin artefactos, los INIs de ``[P]``/``[Q]`` siguen en juego."""
+    ctx = _crear_entorno_valido(tmp_path)
+    mod = _publicar_mod_propio(ctx)
+    if caso == "ajeno":
+        mod = mod.rename(ctx.mods_dir / "SkyClaw - Grass Cache [Otro]")
+    for artefacto in (mod / "grass").iterdir():
+        artefacto.unlink()
+    if estado == "grass_ausente":
+        (mod / "grass").rmdir()
+    if caso == "propio_contaminado":
+        (mod / "Intruso.esp").write_bytes(b"TES4")
+    _con_mods(ctx, mod.name)
+
+    res = _correr_ok(ctx)
+
+    assert _codigos(res) == codigos
+    bloqueantes = [p for p in _clasificacion(ctx) if p.veredicto.value == "bloqueante"]
+    assert [b.mensaje for b in res.bloqueos] == [p.mensaje for p in bloqueantes]
+
+
 def test_preflight_bloquea_un_enlace_en_grass_de_un_mod(tmp_path: pathlib.Path) -> None:
     ctx = _crear_entorno_valido(tmp_path)
     destino = tmp_path / "fuera"
