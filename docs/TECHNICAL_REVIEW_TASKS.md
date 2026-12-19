@@ -318,13 +318,23 @@ GA de T-25**: la matriz de smoke real debe ejercitar el flujo must-have completo
   de MO2. *La aprobación del propietario solo protege si TODAS las superficies pasan por el mismo
   coordinador HITL y el mismo journal*: el botón no puede abrir un camino propio ni saltear la
   aprobación por ser local.
-- **Test rojo:** con dobles de `frozen_runtime`, el clic en la tarjeta sin aprobación no muta nada;
-  con aprobación recorre las fases en orden y la UI refleja cada estado del journal (incluido
+- **Aprobaciones (una por mutación, como el §4 del runbook):** la tarjeta guía los pasos, pero no
+  los fusiona en una sola autorización. Preparar el cofre (referencia, storage, fuente candidata,
+  publicar Generation, crear Clone: A1–A4) pide una aprobación por mutación; recién con el Clone
+  `PROVISIONED` y su setup verificado, `derivar_evidencia_transicion` puede armar la propuesta de
+  transición del binding (A5), que se aprueba aparte. La UI los presenta como pasos de un mismo
+  ritual («preparar el cofre» → «sellar»), sin saltear ni agrupar aprobaciones ni relajar las
+  verificaciones de evidencia existentes.
+- **Test rojo:** con dobles de `frozen_runtime`, cada mutación de preparación (A1–A4) sin su
+  aprobación propia no muta nada, y la aprobación de un paso no habilita el siguiente; la transición
+  no se puede proponer mientras el Clone no esté `PROVISIONED` con setup verificado; con todas las
+  aprobaciones recorre las fases en orden y la UI refleja cada estado del journal (incluido
   `PENDING` tras un corte y su recuperación). Ancla que enumere las superficies que llaman a la
   transición, al estilo de `tests/test_hitl_client_scoping.py`: una superficie nueva rompe el ancla
   hasta que pase por el coordinador.
-- **Aceptación:** un usuario sin leer el runbook protege su versión desde la GUI, con una sola
-  aprobación explícita, y ve en la tarjeta que la copia sigue intacta después de un update de Steam;
+- **Aceptación:** un usuario sin leer el runbook protege su versión desde la GUI, aprobando cada
+  paso desde la misma tarjeta (una aprobación explícita por mutación, en lenguaje del juego), y ve en la tarjeta que la copia sigue intacta después de un
+  update de Steam;
   fila propia en `docs/pending_ooda_status.md` y en la tabla «Estado real» del README.
 - **Fuera de alcance:** garantía ante corte de energía (§7 del certificado) y la elección de
   versiones que el usuario no tenga en disco.
