@@ -979,11 +979,29 @@ class GrassCacheService:
                     await _exigir_reserva()
                     clone_iniciado = True
                     await lo_tx.drenar_mutacion(_crear_clon())
-                    await _exigir_reserva()
-                    await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
+                    # Los conflicting_mods se apagan ANTES de la verificación I-2: la tabla, el
+                    # SetGrassLoadCreate de GCH y el mod de config tienen que describir el modlist con el
+                    # que corre NGIO, no uno con mods que después se apagan (revisión de #1222).
                     if params.conflicting_mods:
                         await _exigir_reserva()
                         await lo_tx.drenar_mutacion(pm.disable_conflicting_mods(params.conflicting_mods))
+                    await _exigir_reserva()
+                    # PR-D (I-2): el grass/ del clon tiene que ser exactamente el overwrite ANTES de armar el
+                    # mod de config (que conserva las claves del GrassControl.ini efectivo del clon) y antes
+                    # de lanzar NGIO, que en NEW borra todo .cgid que vea por USVFS.
+                    evidencia_i2 = await lo_tx.drenar_mutacion(
+                        pm.excluir_proveedores_de_grass(game_path=config.game_path)
+                    )
+                    if evidencia_i2.gch_habilitado and self._vfs_broker is None:
+                        # Trampa 5: GCH solo entra en modo generación con PrecacheGrass.txt en su cwd; el
+                        # broker lanza con cwd = raíz del juego. Sin él la corrida puede salir vacía.
+                        raise GrassCacheServiceError(
+                            "Grass Cache Helper NG está habilitado en el perfil y generar con él exige el VFS "
+                            "Broker (lanza el juego desde su carpeta). Abrí Sky-Claw con el broker disponible, o "
+                            "deshabilitá Grass Cache Helper NG en MO2 mientras generás."
+                        )
+                    await _exigir_reserva()
+                    await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
                     if self._vfs_broker is not None:
                         await _exigir_reserva()
                         await lo_tx.drenar_mutacion(mo2.preparar_modlist_brokered(config.profile))
