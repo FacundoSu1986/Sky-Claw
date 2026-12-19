@@ -1,6 +1,6 @@
-# Sky-Claw — AI-assisted Skyrim Mod Manager for Mod Organizer 2
+# Sky-Claw — asistente de modding con IA para Skyrim y Mod Organizer 2
 
-**Local AI-assisted Skyrim SE/AE mod management and automation for Mod Organizer 2 (MO2), LOOT, xEdit, FOMOD and Nexus Mods.**
+**Local AI-assisted control plane for Skyrim SE/AE modding on top of Mod Organizer 2 (MO2): Nexus Mods downloads, FOMOD, LOOT, xEdit, Wrye Bash, DynDOLOD and Pandora.**
 
 [![CI](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml?query=branch%3Amain)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
@@ -8,7 +8,8 @@
 
 Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer 2.
 **No reemplaza** MO2, LOOT ni xEdit: los maneja por vos, con lenguaje natural o con
-una GUI. Por defecto, las descargas, la instalación de mods y los rituales de la
+una GUI. Además de descargar, instalar y ordenar mods, lanza las herramientas que
+generan el Bashed Patch, los LOD y las animaciones (Wrye Bash, DynDOLOD, Pandora). Por defecto, las descargas, la instalación de mods y los rituales de la
 GUI piden aprobación humana antes de ejecutarse, y también LOOT, Pandora y BodySlide
 cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
 
@@ -108,6 +109,12 @@ preguntar. Por Telegram, `/api/chat` o la CLI siguen preguntando aunque la PC te
 «Modo local» prendido. El detalle, con sus límites, está en
 [fronteras de seguridad](docs/architecture/security_boundaries.md) y
 [`SECURITY.md`](SECURITY.md).
+
+Lo que sostiene esa seguridad es **lo que el agente LLM puede hacer**, no un filtro de
+texto: el modelo no toca disco ni red por su cuenta, solo pide tools de una lista cerrada,
+con parámetros validados y las aprobaciones de arriba. La detección de prompt injection
+(`sanitize_for_prompt`, `AgentGuardrail`) es una capa extra basada en patrones: ayuda,
+pero no es la garantía.
 
 ---
 

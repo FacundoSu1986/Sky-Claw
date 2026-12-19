@@ -104,6 +104,10 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   `complete_simple` del advisor de parches no pasa por el guardrail (su prompt no es texto del
   usuario y su respuesta se valida contra un esquema). Ancla:
   `tests/test_agent_guardrail_cableado.py`.
+  Estas defensas son por patrones y un texto nuevo puede esquivarlas: son una capa extra,
+  **no** la garantía. La garantía es la restricción de capacidades: el modelo no toca disco ni
+  red por su cuenta, solo pide tools de una lista cerrada, con parámetros validados por
+  schema, red por `NetworkGateway` y las aprobaciones `HITLGuard` descritas arriba.
 
 Los límites implementados y parciales se detallan en
 [security_boundaries.md](docs/architecture/security_boundaries.md). El estado
