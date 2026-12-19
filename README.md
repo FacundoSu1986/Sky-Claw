@@ -1,6 +1,6 @@
-# Sky-Claw — AI-assisted Skyrim Mod Manager for Mod Organizer 2
+# Sky-Claw — asistente de modding con IA para Skyrim y Mod Organizer 2
 
-**Local AI-assisted Skyrim SE/AE mod management and automation for Mod Organizer 2 (MO2), LOOT, xEdit, FOMOD and Nexus Mods.**
+**Local AI-assisted control plane for Skyrim SE/AE modding on top of Mod Organizer 2 (MO2): Nexus Mods downloads, FOMOD, LOOT, xEdit, Wrye Bash, DynDOLOD and Pandora.**
 
 [![CI](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FacundoSu1986/Sky-Claw/actions/workflows/ci.yml?query=branch%3Amain)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue)
@@ -8,7 +8,8 @@
 
 Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer 2.
 **No reemplaza** MO2, LOOT ni xEdit: los maneja por vos, con lenguaje natural o con
-una GUI. Por defecto, las descargas, la instalación de mods y los rituales de la
+una GUI. Además de descargar, instalar y ordenar mods, lanza las herramientas que
+generan el Bashed Patch, los LOD y las animaciones (Wrye Bash, DynDOLOD, Pandora). Por defecto, las descargas, la instalación de mods y los rituales de la
 GUI piden aprobación humana antes de ejecutarse, y también LOOT, Pandora y BodySlide
 cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
 
@@ -35,6 +36,7 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
 | Armar cuerpos con BodySlide (preset por grupo, publicación al mod de salida) | ✅ CI · 🟡 rig real | [`test_bodyslide_servicio_publicacion.py`](tests/test_bodyslide_servicio_publicacion.py), [`test_bodyslide_selector_ganador_gui.py`](tests/test_bodyslide_selector_ganador_gui.py); rigs reales [N1](docs/validation/2026-12-06_bodyslide_rig_n1/ADDENDUM_2026-12-09.md) y [4c](docs/validation/2026-12-12_bodyslide_rig_4c/RESULTADOS.md) en PASS. **Apagado en producción** hasta el PR de Activación: hoy la GUI y el agente solo guardan la elección y no construyen |
 | Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
+| Mantener la versión de Skyrim que elegiste aunque Steam actualice (*Frozen Runtime* / Golden Master): MO2 lanza SKSE y el juego desde una copia propia, independiente de Steam | ✅ CI · 🟡 rig real | `tests/test_frozen_runtime_*.py`; [certificación P7](docs/validation/golden_master_final_certification.md) (`GOLDEN_MASTER_CERTIFIED`, 2026-11-28): Steam actualizó `SkyrimSE.exe` 1.6.1170 → 1.7.104 y la copia quedó byte-idéntica y siguió arrancando desde MO2. La copia se prepara con el [runbook P7](docs/operations/p7_golden_master_runbook.md) y la transición se aprueba por Telegram: todavía no es un botón de la GUI. Sin garantía ante corte de energía |
 | Allowlist de red (`NetworkGateway`) | ✅ CI | [`test_network_gateway.py`](tests/test_network_gateway.py) |
 | GUI, CLI y Telegram | ✅ CI | [`test_cli_modes.py`](tests/test_cli_modes.py), [`test_telegram.py`](tests/test_telegram.py), `tests/test_gui_*.py` |
 | Proveedores LLM (Anthropic, OpenAI, DeepSeek, Ollama) | ✅ CI, sin APIs reales | [`test_providers.py`](tests/test_providers.py), [`test_router.py`](tests/test_router.py) |
@@ -108,6 +110,12 @@ preguntar. Por Telegram, `/api/chat` o la CLI siguen preguntando aunque la PC te
 «Modo local» prendido. El detalle, con sus límites, está en
 [fronteras de seguridad](docs/architecture/security_boundaries.md) y
 [`SECURITY.md`](SECURITY.md).
+
+Lo que sostiene esa seguridad es **lo que el agente LLM puede hacer**, no un filtro de
+texto: el modelo no toca disco ni red por su cuenta, solo pide tools de una lista cerrada,
+con parámetros validados y las aprobaciones de arriba. La detección de prompt injection
+(`sanitize_for_prompt`, `AgentGuardrail`) es una capa extra basada en patrones: ayuda,
+pero no es la garantía.
 
 ---
 
