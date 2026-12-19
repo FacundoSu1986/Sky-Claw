@@ -1,0 +1,6 @@
+=== mtimes y frescura de etapa 8 (rig) — 2026-12-17T17:28:11.5006939-03:00 ===
+cgid_count=307 min=2026-12-06T18:36:29.2009086-03:00 max=2026-12-06T18:36:31.6190045-03:00
+seasonal_count=0 zero_byte=0
+G:\SkyClaw_R0_Rig_G\mo2\profiles\NGIO_Descartable\plugins.txt mtime=2026-12-15T16:03:21.4106162-03:00 bytes=210
+G:\SkyClaw_R0_Rig_G\mo2\profiles\NGIO_Descartable\loadorder.txt mtime=2026-12-15T16:03:21.4113808-03:00 bytes=281
+G:\SkyClaw_R0_Rig_G\mo2\profiles\NGIO_Descartable\modlist.txt mtime=2026-12-15T15:45:18.5362720-03:00 bytes=566

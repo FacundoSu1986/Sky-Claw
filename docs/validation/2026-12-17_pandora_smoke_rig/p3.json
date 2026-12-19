@@ -1,0 +1,3095 @@
+{
+  "case": "p3",
+  "surface": "Servicio real PandoraPipelineService (núcleo de la herramienta de agente run_pandora), sin GUI",
+  "timestamp": "2026-12-17T21:05:13+00:00",
+  "prep": {
+    "case": "p3",
+    "p2_output_backup": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\evidence\\run3a\\P2_output_backup",
+      "count": 12,
+      "aggregate": "071c0f03ce08955142d240bbb7640bf4959c17fe70536d7ec9890c8ff9da7696"
+    },
+    "mazo_removed": [
+      "MazoSismico.esp",
+      "Nemesis_Engine/mod/mazosismico/0_master/#0106.txt",
+      "Nemesis_Engine/mod/mazosismico/0_master/#0107.txt",
+      "Nemesis_Engine/mod/mazosismico/0_master/#0108.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#0085.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#0086.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#0087.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#3094.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$Graph.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$Intro.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$IntroState.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$IntroTriggers.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$Main.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$MainState.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$MainTriggers.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$Selector.txt",
+      "Nemesis_Engine/mod/mazosismico/1hm_behavior/#mazosismico$SelectorBinding.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultFemale~1/MZS_Casting_Intro~mazosismico$Intro.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultFemale~1/MZS_Casting_Main~mazosismico$Main.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultFemale~1/mazosismico$Intro.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultFemale~1/mazosismico$Main.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultMale~1/MZS_Casting_Intro~mazosismico$Intro.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultMale~1/MZS_Casting_Main~mazosismico$Main.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultMale~1/mazosismico$Intro.txt",
+      "Nemesis_Engine/mod/mazosismico/animationdatasinglefile/DefaultMale~1/mazosismico$Main.txt",
+      "Nemesis_Engine/mod/mazosismico/defaultfemale_character/#0029.txt",
+      "Nemesis_Engine/mod/mazosismico/defaultmale_character/#0029.txt",
+      "Nemesis_Engine/mod/mazosismico/info.ini",
+      "meshes/actors/character/animations/MazoSismico/MazoSismico_casting_3s.hkx",
+      "seq/MazoSismico.seq"
+    ],
+    "profile_disabled": {
+      "modlist": "# Sandbox PandoraSmoke\n-MazoSismico_v\n",
+      "plugins": "# Sandbox PandoraSmoke\n"
+    },
+    "p0_game_untouched": {
+      "data_meshes_exists": true,
+      "pandora_output_exists": false
+    },
+    "copy_a_settings_before": {
+      "settings_exists": false,
+      "ante_files": [],
+      "engine_log_exists": false
+    },
+    "copy_b_settings_before": false,
+    "journal_before": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\home\\.sky_claw\\state\\locks\\journal.db",
+      "exists": true,
+      "transactions": [
+        {
+          "transaction_id": 1,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:04:39",
+          "committed_at": "2026-12-17 21:04:42",
+          "rolled_back_at": null
+        },
+        {
+          "transaction_id": 2,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:05:02",
+          "committed_at": "2026-12-17 21:05:04",
+          "rolled_back_at": null
+        }
+      ],
+      "entries": 4,
+      "tail_entries": [
+        {
+          "id": 4,
+          "transaction_id": 2,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 3,
+          "transaction_id": 2,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 2,
+          "transaction_id": 1,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 1,
+          "transaction_id": 1,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  "preflight": {
+    "status": "green",
+    "blocks_mutations": false,
+    "checks": [
+      {
+        "name": "vfs",
+        "status": "green",
+        "summary": "Sin symlinks/junctions en rutas críticas.",
+        "details": []
+      },
+      {
+        "name": "overwrite",
+        "status": "green",
+        "summary": "Overwrite limpio.",
+        "details": []
+      },
+      {
+        "name": "write_permissions",
+        "status": "green",
+        "summary": "Escritura verificada en 1 ruta(s).",
+        "details": []
+      },
+      {
+        "name": "vfs_visibility",
+        "status": "green",
+        "summary": "El perfil no habilita plugins de mods.",
+        "details": []
+      }
+    ]
+  },
+  "baseline": {
+    "game_listing": {
+      "Data/FNIS.esp": {
+        "size": 180,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/snusnu/animationsetdatasinglefile/DefaultFemale.txt": {
+        "size": 381,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/snusnu/animationsetdatasinglefile/DefaultMale.txt": {
+        "size": 381,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/snusnu/animationsetdatasinglefile/FirstPerson.txt": {
+        "size": 381,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeBack~tkds$0.txt": {
+        "size": 43,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeForward~tkds$3.txt": {
+        "size": 51,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeLeft~tkds$1.txt": {
+        "size": 43,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeRight~tkds$2.txt": {
+        "size": 44,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$0.txt": {
+        "size": 176,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$1.txt": {
+        "size": 144,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$2.txt": {
+        "size": 121,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$3.txt": {
+        "size": 432,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/info.xml": {
+        "size": 105,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/patches/0_master.xml": {
+        "size": 858,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/patches/magicbehavior.xml": {
+        "size": 122,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/patches/magicmountedbehavior.xml": {
+        "size": 122,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/behaviors/chickenbehavior.hkx": {
+        "size": 61536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/character assets/skeleton.hkx": {
+        "size": 30336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/characters/chickencharater.hkx": {
+        "size": 2368,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/chickenproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/behaviors/harebehavior.hkx": {
+        "size": 57072,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/character assets/skeleton.hkx": {
+        "size": 76144,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/characters/harecharater.hkx": {
+        "size": 2256,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/hareproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/atronachflame.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/behaviors/atronachflamebehavior.hkx": {
+        "size": 83280,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/character assets/skeleton.hkx": {
+        "size": 70016,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/characters/atronachflame.hkx": {
+        "size": 3056,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/atronachfrostproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/behaviors/atronachfrostbehavior.hkx": {
+        "size": 84912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/character assets/skeleton.hkx": {
+        "size": 44624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/characters/atronachfrostcharacter.hkx": {
+        "size": 3040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/atronachstormproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/behaviors/atronachstormbehavior.hkx": {
+        "size": 67744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/character assets/skeleton.hkx": {
+        "size": 100048,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/characters/atronachstormcharacter.hkx": {
+        "size": 2528,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/bearproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/bearbehavior.hkx": {
+        "size": 21904,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/forwardlocomotion.hkx": {
+        "size": 24096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/noncombatidle.hkx": {
+        "size": 5488,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/quadrupedbehavior.hkx": {
+        "size": 118624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/character assets/skeleton.hkx": {
+        "size": 74576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/characters/bearcharacter.hkx": {
+        "size": 5520,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/dogbehavior.hkx": {
+        "size": 21504,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/forwardlocomotion.hkx": {
+        "size": 28672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/noncombatidle.hkx": {
+        "size": 15280,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/quadrupedbehavior.hkx": {
+        "size": 158512,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/wolfbehavior.hkx": {
+        "size": 7472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/forwardlocomotion.hkx": {
+        "size": 28224,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/noncombatidle.hkx": {
+        "size": 5904,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/quadrupedbehavior.hkx": {
+        "size": 169472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/wolfbehavior.hkx": {
+        "size": 24768,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/character assets dog/skeleton.hkx": {
+        "size": 79648,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/character assets wolf/skeleton.hkx": {
+        "size": 87792,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/characters dog/dog.hkx": {
+        "size": 6848,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/characters wolf/wolf.hkx": {
+        "size": 7472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/dogproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/wolfproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/0_master.hkx": {
+        "size": 489712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/1hm_behavior.hkx": {
+        "size": 1156576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/1hm_locomotion.hkx": {
+        "size": 149200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/bashbehavior.hkx": {
+        "size": 37456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/blockbehavior.hkx": {
+        "size": 171920,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/bow_direction_behavior.hkx": {
+        "size": 49008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/crossbow_direction_behavior.hkx": {
+        "size": 49104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/horsebehavior.hkx": {
+        "size": 168720,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/idlebehavior.hkx": {
+        "size": 8080,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/magicbehavior.hkx": {
+        "size": 216576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/magicmountedbehavior.hkx": {
+        "size": 126352,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/mt_behavior.hkx": {
+        "size": 223984,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/shout_behavior.hkx": {
+        "size": 69632,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/shoutmounted_behavior.hkx": {
+        "size": 35200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/sprintbehavior.hkx": {
+        "size": 34384,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/staggerbehavior.hkx": {
+        "size": 27168,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/weapequip.hkx": {
+        "size": 66336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/characterassets/skeletonfirst.hkx": {
+        "size": 11456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/characters/firstperson.hkx": {
+        "size": 66624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/firstperson.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/0_master.hkx": {
+        "size": 605920,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/1hm_behavior.hkx": {
+        "size": 1252432,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/1hm_locomotion.hkx": {
+        "size": 177072,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/bashbehavior.hkx": {
+        "size": 37456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/blockbehavior.hkx": {
+        "size": 204864,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/bow_direction_behavior.hkx": {
+        "size": 49008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/crossbow_direction_behavior.hkx": {
+        "size": 49104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/horsebehavior.hkx": {
+        "size": 170800,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/idlebehavior.hkx": {
+        "size": 332912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/magic_readied_direction_behavior.hkx": {
+        "size": 71600,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/magicbehavior.hkx": {
+        "size": 291296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/magicmountedbehavior.hkx": {
+        "size": 126352,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/mt_behavior.hkx": {
+        "size": 1202448,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/shout_behavior.hkx": {
+        "size": 69792,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/shoutmounted_behavior.hkx": {
+        "size": 35200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/sprintbehavior.hkx": {
+        "size": 34400,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/staggerbehavior.hkx": {
+        "size": 27168,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/weapequip.hkx": {
+        "size": 66336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/character assets/skeleton.hkx": {
+        "size": 90512,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/character assets female/skeleton_female.hkx": {
+        "size": 90512,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/characters/defaultmale.hkx": {
+        "size": 109328,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/characters female/defaultfemale.hkx": {
+        "size": 109536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/defaultfemale.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/defaultmale.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/behaviors/chaurusbehavior.hkx": {
+        "size": 102496,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/character assets/chauurusskin.hkx": {
+        "size": 4672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/character assets/skeleton.hkx": {
+        "size": 91040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/characters/chaurus.hkx": {
+        "size": 3856,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/chaurusproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/forwardlocomotion.hkx": {
+        "size": 10960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/forwardlocomotion_lod.hkx": {
+        "size": 10960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/h-cowbehavior.hkx": {
+        "size": 23808,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/h-cowbehavior_lod.hkx": {
+        "size": 22256,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/noncombatidle.hkx": {
+        "size": 26624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/quadrupedbehavior.hkx": {
+        "size": 103952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/character assets/skeleton.hkx": {
+        "size": 84816,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/characters/h_cowcharater.hkx": {
+        "size": 6352,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/highlandcowproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/deerbehavior.hkx": {
+        "size": 21536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/forwardlocomotion.hkx": {
+        "size": 18048,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/noncombatidle.hkx": {
+        "size": 12736,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/quadrupedbehavior.hkx": {
+        "size": 101440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/character assets/skeleton.hkx": {
+        "size": 85408,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/characters/deercharater.hkx": {
+        "size": 4896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/deerproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/behaviors/chaurusflyerbehavior.hkx": {
+        "size": 76400,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/character assets/skeleton.hkx": {
+        "size": 102192,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/characters/chaurusflyercharacter.hkx": {
+        "size": 3440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/chaurusflyer.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/behaviors/vampirebrutebehavior.hkx": {
+        "size": 104832,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/character assets/skeleton.hkx": {
+        "size": 106176,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/characters/vampirebrutecharacter.hkx": {
+        "size": 3536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/vampirebruteproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/behaviors/benthiclurkerbehavior.hkx": {
+        "size": 152832,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/benthiclurkerproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/character assets/skeleton.hkx": {
+        "size": 87776,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/characters/benthiclurkercharacter.hkx": {
+        "size": 4576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/bearbehavior.hkx": {
+        "size": 21904,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/behavior00.hkx": {
+        "size": 2096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/boarbehavior.hkx": {
+        "size": 117296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/forwardlocomotion.hkx": {
+        "size": 24096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/noncombatidle.hkx": {
+        "size": 3040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/quadrupedbehavior.hkx": {
+        "size": 151296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/boarproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/character assets/skeleton.hkx": {
+        "size": 109872,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/characters/boar.hkx": {
+        "size": 4816,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/ballistacenturion.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/behaviors/bcbehavior.hkx": {
+        "size": 97568,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/character assets/skeleton.hkx": {
+        "size": 48320,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/characters/ballistacenturion.hkx": {
+        "size": 3760,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/behaviors/hmdaedra.hkx": {
+        "size": 102624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/character assets/skeleton.hkx": {
+        "size": 27888,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/characters/hmdaedracharacter.hkx": {
+        "size": 3440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/hmdaedra.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/behaviors/netchbehavior.hkx": {
+        "size": 46464,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/characterassets/skeleton.hkx": {
+        "size": 139264,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/characters/netchcharacter.hkx": {
+        "size": 2176,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/netchproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/behaviors/rieklingbehavior.hkx": {
+        "size": 161952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/character assets/skeleton.hkx": {
+        "size": 79744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/characters/rieklingcharacter.hkx": {
+        "size": 7744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/rieklingproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/behaviors/scribbehavior.hkx": {
+        "size": 122096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/character assets/skeleton.hkx": {
+        "size": 108160,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/characters/scrib.hkx": {
+        "size": 4624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/scribproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/behaviors/dragonbehavior.hkx": {
+        "size": 385296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/character assets/dragon.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/character assets/skeleton.hkx": {
+        "size": 88928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/characters/dragontest.hkx": {
+        "size": 11920,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/dragonproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/behaviors/dragon_priest.hkx": {
+        "size": 172448,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/character assets/skeleton.hkx": {
+        "size": 71536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/characters/dragon_priest.hkx": {
+        "size": 8000,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/dragon_priest.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/behaviors/draugrbehavior.hkx": {
+        "size": 458704,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skeleton.hkx": {
+        "size": 77440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skeletonf.hkx": {
+        "size": 77952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skeletons.hkx": {
+        "size": 88560,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skin.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/characters/draugr.hkx": {
+        "size": 11712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/characters/draugr_skeleton.hkx": {
+        "size": 11472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/characterskeleton/draugr_skeleton.hkx": {
+        "size": 11712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/draugrproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/draugrskeletonproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/behaviors/scbehavior.hkx": {
+        "size": 165200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/character assets/skeleton.hkx": {
+        "size": 59200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/character assets/spherecenturion.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/characters/spherecenturion.hkx": {
+        "size": 5264,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/spherecenturion.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/behaviors/dwarvenspiderbehavior.hkx": {
+        "size": 78000,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/character assets/skeleton.hkx": {
+        "size": 103744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/characters/dwarvenspidercenturion.hkx": {
+        "size": 3312,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/dwarvenspidercenturionproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/behaviors/steambehavior.hkx": {
+        "size": 115056,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/character assets/skeleton.hkx": {
+        "size": 57552,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/character assets/steamcenturion.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/characters/dwarvensteam.hkx": {
+        "size": 3760,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/steamproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/behaviors/falmerbehavior.hkx": {
+        "size": 288864,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/character assets/skeleton.hkx": {
+        "size": 74960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/characters/falmer.hkx": {
+        "size": 8848,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/falmerproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/behaviors/frostbitespiderbehavior.hkx": {
+        "size": 81776,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/character assets/skeleton.hkx": {
+        "size": 162736,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/characters/frostbitespidercharacter.hkx": {
+        "size": 3472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/frostbitespiderproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/behaviors/giantbehavior.hkx": {
+        "size": 171056,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/character assets/skeleton.hkx": {
+        "size": 84528,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/characters/giantcharacter.hkx": {
+        "size": 5008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/giantproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/forwardlocomotion.hkx": {
+        "size": 9008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/goatbehavior.hkx": {
+        "size": 20688,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/noncombatidle.hkx": {
+        "size": 27840,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/quadrupedbehavior.hkx": {
+        "size": 102032,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/character assets/skeleton.hkx": {
+        "size": 82032,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/characters/goatcharater.hkx": {
+        "size": 4624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/goatproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/behaviors/havgravenbehavior.hkx": {
+        "size": 135616,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/character assets/skeleton.hkx": {
+        "size": 79104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/characters/hagravencharacter.hkx": {
+        "size": 5760,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/hagravenproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/forwardlocomotion.hkx": {
+        "size": 8960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/horkerbehavior.hkx": {
+        "size": 23712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/noncombatidle.hkx": {
+        "size": 12048,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/quadrupedbehavior.hkx": {
+        "size": 122336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/character assets/horkerskin.hkx": {
+        "size": 4720,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/character assets/skeleton.hkx": {
+        "size": 75392,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/characters/horker.hkx": {
+        "size": 4784,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/horkerproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/behaviors/horsebehavior.hkx": {
+        "size": 107184,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/character assets/skeleton.hkx": {
+        "size": 102832,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/characters/horse.hkx": {
+        "size": 4672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/horseproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/behaviors/icewraithbehavior.hkx": {
+        "size": 43184,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/character assets/skeleton.hkx": {
+        "size": 61392,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/characters/icewraithcharacter.hkx": {
+        "size": 2128,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/icewraithproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/forwardlocomotion.hkx": {
+        "size": 9248,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/mammothbehavior.hkx": {
+        "size": 22592,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/noncombatidle.hkx": {
+        "size": 22016,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/quadrupedbehavior.hkx": {
+        "size": 94880,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/character assets/skeleton.hkx": {
+        "size": 116752,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/characters/mammothcharacter.hkx": {
+        "size": 5200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/mammothproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/behaviors/mudcrabbehavior.hkx": {
+        "size": 94480,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/character assets/idle mouth.hkx": {
+        "size": 4736,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/character assets/skeleton.hkx": {
+        "size": 97104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/characters/mudcrabcharacter.hkx": {
+        "size": 2912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/mudcrabproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/forwardlocomotion.hkx": {
+        "size": 18672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/noncombatidle.hkx": {
+        "size": 21872,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/quadrupedbehavior.hkx": {
+        "size": 138768,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/sabrecatbehavior.hkx": {
+        "size": 21168,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/character assets/sabrecat.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/character assets/skeleton.hkx": {
+        "size": 103376,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/characters/sabrecat.hkx": {
+        "size": 6768,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/sabrecatproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/forwardlocomotion.hkx": {
+        "size": 11040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/noncombatidle.hkx": {
+        "size": 5344,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/quadrupedbehavior.hkx": {
+        "size": 104720,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/skeeverbehavior.hkx": {
+        "size": 17024,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/character assets/skeleton.hkx": {
+        "size": 79952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/characters/skeevercharacter.hkx": {
+        "size": 4960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/skeeverproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/behaviors/slaughterfishbehavior.hkx": {
+        "size": 52288,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/character assets/skeleton.hkx": {
+        "size": 28480,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/characters/slaughterfish.hkx": {
+        "size": 2560,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/slaughterfishproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/behaviors/sprigganbehavior.hkx": {
+        "size": 127888,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/character assets/skeleton.hkx": {
+        "size": 71136,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/characters/spriggan.hkx": {
+        "size": 4784,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/spriggan.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/behaviors/trollbehavior.hkx": {
+        "size": 153456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/character assets/skeleton.hkx": {
+        "size": 69984,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/character assets/troll.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/characters/troll.hkx": {
+        "size": 5584,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/trollproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/behaviors/vampirelord.hkx": {
+        "size": 230128,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/character assets/skeleton.hkx": {
+        "size": 80144,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/characters/vampirelord.hkx": {
+        "size": 9360,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/vampirelord.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/behaviors/werewolfbehavior.hkx": {
+        "size": 282080,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/character assets/skeleton.hkx": {
+        "size": 103088,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/characters/werewolf.hkx": {
+        "size": 7248,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/werewolfbeastproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/behaviors/wispbehavior.hkx": {
+        "size": 77008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/character assets/skeleton.hkx": {
+        "size": 47792,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/characters/wispcharacter.hkx": {
+        "size": 3136,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/wispproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/behaviors/witchlightbehavior.hkx": {
+        "size": 21040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/character assets/skeleton.hkx": {
+        "size": 1328,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/characters/witchlightcharacter.hkx": {
+        "size": 1648,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/witchlightproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/Alternate_AnimationGroups.json": {
+        "size": 21411,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/animationdatasinglefile.txt": {
+        "size": 1892278,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/animationsetdatasinglefile.txt": {
+        "size": 801906,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/vanilla_hkxpaths.txt": {
+        "size": 304630,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/vanilla_projectpaths.txt": {
+        "size": 1908,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Scripts/MZS_PlayerAlias.pex": {
+        "size": 27890,
+        "mtime_ns": 1793374579939454900
+      },
+      "Data/Source/Scripts/MZS_PlayerAlias.psc": {
+        "size": 28561,
+        "mtime_ns": 1793374577540871400
+      },
+      "SkyrimSE.exe": {
+        "size": 37157144,
+        "mtime_ns": 1786399327114975200
+      }
+    },
+    "data_meshes": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Data\\meshes",
+      "exists": false,
+      "count": 0,
+      "bytes": 0,
+      "aggregate_sha256": null,
+      "files": {}
+    },
+    "output": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+      "exists": true,
+      "count": 12,
+      "bytes": 5112246,
+      "aggregate_sha256": "071c0f03ce08955142d240bbb7640bf4959c17fe70536d7ec9890c8ff9da7696",
+      "files": {
+        "Engine.log": {
+          "size": 1689,
+          "sha256": "75f56db0cff5db793620ad06bcdbf11d8879b09600619359c9cd357afae127a7",
+          "mtime_ns": 1797541504691879900
+        },
+        "meshes/actors/character/Behaviors/0_Master.hkx": {
+          "size": 581200,
+          "sha256": "700ec24966bfed0d1c0b18031a3fa12f6dbac9ae5acd78568f2fc22befb34ece",
+          "mtime_ns": 1797541504668512900
+        },
+        "meshes/actors/character/Behaviors/1hm_behavior.hkx": {
+          "size": 1216448,
+          "sha256": "366f34a45859663308b24a7859ec6cb26cf53e16904e02f0ee405de1695413c4",
+          "mtime_ns": 1797541504676507600
+        },
+        "meshes/actors/character/Behaviors/magicbehavior.hkx": {
+          "size": 276960,
+          "sha256": "d7dfc8f8e6d7bdd438d335de0731859c1640707a24d5670e18f5c9bb79593f81",
+          "mtime_ns": 1797541504650991900
+        },
+        "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": {
+          "size": 121488,
+          "sha256": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+          "mtime_ns": 1797541504646995400
+        },
+        "meshes/actors/character/Characters/DefaultMale.hkx": {
+          "size": 108864,
+          "sha256": "10cb47080269e847b7dd8dde5bffd9fc7c13af3261d5294017ce38d0c3a4e047",
+          "mtime_ns": 1797541504646995400
+        },
+        "meshes/actors/character/Characters Female/DefaultFemale.hkx": {
+          "size": 109072,
+          "sha256": "c29d97e2078d2e7d8d8b25df94910dd6fde98feba3294a4ab7d6b5e10b957239",
+          "mtime_ns": 1797541504646995400
+        },
+        "meshes/animationdatasinglefile.txt": {
+          "size": 1893542,
+          "sha256": "c597355d1de228f4a0da4061fac83491c4e6167d544aca7eb11d1e6f4e5fca3c",
+          "mtime_ns": 1797541504650991900
+        },
+        "meshes/animationsetdatasinglefile.txt": {
+          "size": 801906,
+          "sha256": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d",
+          "mtime_ns": 1797541504630989800
+        },
+        "Pandora_Engine/ActiveMods.json": {
+          "size": 82,
+          "sha256": "6ccf8e074f1f2b6ef653d440c23dd41d2eaab22b76641a3a69ec7c0a38955a5c",
+          "mtime_ns": 1797541504684561100
+        },
+        "Pandora_Engine/PreviousOutput.txt": {
+          "size": 878,
+          "sha256": "07b809517618aa9433b6cc171bffba883b38419b72a3fa75a9ed3ba49aecdb11",
+          "mtime_ns": 1797541504676507600
+        },
+        "SKSE/Plugins/fnis_aa/config.json": {
+          "size": 117,
+          "sha256": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+          "mtime_ns": 1797541504605604300
+        }
+      }
+    },
+    "copy_a": {
+      "settings_exists": false,
+      "ante_files": [],
+      "engine_log_exists": false
+    },
+    "engine_logs": {
+      "copy_a_dir": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\A\\Engine.log",
+        "exists": false,
+        "size": null
+      },
+      "output": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output\\Engine.log",
+        "exists": true,
+        "size": 1689
+      },
+      "data": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Data\\Engine.log",
+        "exists": false,
+        "size": null
+      },
+      "game_root": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Engine.log",
+        "exists": false,
+        "size": null
+      }
+    },
+    "active_mods_output": {
+      "sha256": "6ccf8e074f1f2b6ef653d440c23dd41d2eaab22b76641a3a69ec7c0a38955a5c",
+      "content": [
+        {
+          "code": "mazosismico",
+          "active": true,
+          "priority": 1
+        }
+      ]
+    },
+    "journal": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\home\\.sky_claw\\state\\locks\\journal.db",
+      "exists": true,
+      "transactions": [
+        {
+          "transaction_id": 1,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:04:39",
+          "committed_at": "2026-12-17 21:04:42",
+          "rolled_back_at": null
+        },
+        {
+          "transaction_id": 2,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:05:02",
+          "committed_at": "2026-12-17 21:05:04",
+          "rolled_back_at": null
+        }
+      ],
+      "entries": 4,
+      "tail_entries": [
+        {
+          "id": 4,
+          "transaction_id": 2,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 3,
+          "transaction_id": 2,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 2,
+          "transaction_id": 1,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 1,
+          "transaction_id": 1,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  "result": {
+    "status": "success",
+    "success": true,
+    "reason": null,
+    "message": "",
+    "return_code": 0,
+    "duration_seconds": 2.20299999999952,
+    "warnings": [
+      "WARN: Failed to detect parent process.System.IO.FileNotFoundException:",
+      "WARN: Previous output file not found"
+    ],
+    "preflight": null,
+    "stdout_chars": 54812,
+    "stderr_chars": 0,
+    "logs_chars": 0
+  },
+  "result_full_file": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\evidence\\run3a\\p3_result_full.json",
+  "wall_seconds": 2.265,
+  "error": null,
+  "after": {
+    "game_listing": {
+      "Data/FNIS.esp": {
+        "size": 180,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/snusnu/animationsetdatasinglefile/DefaultFemale.txt": {
+        "size": 381,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/snusnu/animationsetdatasinglefile/DefaultMale.txt": {
+        "size": 381,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/snusnu/animationsetdatasinglefile/FirstPerson.txt": {
+        "size": 381,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeBack~tkds$0.txt": {
+        "size": 43,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeForward~tkds$3.txt": {
+        "size": 51,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeLeft~tkds$1.txt": {
+        "size": 43,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/TKDodgeRight~tkds$2.txt": {
+        "size": 44,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$0.txt": {
+        "size": 176,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$1.txt": {
+        "size": 144,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$2.txt": {
+        "size": 121,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Nemesis_Engine/mod/tkds/animationdatasinglefile/FirstPerson~1/tkds$3.txt": {
+        "size": 432,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/info.xml": {
+        "size": 105,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/patches/0_master.xml": {
+        "size": 858,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/patches/magicbehavior.xml": {
+        "size": 122,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/mod/pandora/patches/magicmountedbehavior.xml": {
+        "size": 122,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/behaviors/chickenbehavior.hkx": {
+        "size": 61536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/character assets/skeleton.hkx": {
+        "size": 30336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/characters/chickencharater.hkx": {
+        "size": 2368,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/chicken/chickenproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/behaviors/harebehavior.hkx": {
+        "size": 57072,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/character assets/skeleton.hkx": {
+        "size": 76144,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/characters/harecharater.hkx": {
+        "size": 2256,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/ambient/hare/hareproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/atronachflame.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/behaviors/atronachflamebehavior.hkx": {
+        "size": 83280,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/character assets/skeleton.hkx": {
+        "size": 70016,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachflame/characters/atronachflame.hkx": {
+        "size": 3056,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/atronachfrostproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/behaviors/atronachfrostbehavior.hkx": {
+        "size": 84912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/character assets/skeleton.hkx": {
+        "size": 44624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachfrost/characters/atronachfrostcharacter.hkx": {
+        "size": 3040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/atronachstormproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/behaviors/atronachstormbehavior.hkx": {
+        "size": 67744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/character assets/skeleton.hkx": {
+        "size": 100048,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/atronachstorm/characters/atronachstormcharacter.hkx": {
+        "size": 2528,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/bearproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/bearbehavior.hkx": {
+        "size": 21904,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/forwardlocomotion.hkx": {
+        "size": 24096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/noncombatidle.hkx": {
+        "size": 5488,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/behaviors/quadrupedbehavior.hkx": {
+        "size": 118624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/character assets/skeleton.hkx": {
+        "size": 74576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/bear/characters/bearcharacter.hkx": {
+        "size": 5520,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/dogbehavior.hkx": {
+        "size": 21504,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/forwardlocomotion.hkx": {
+        "size": 28672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/noncombatidle.hkx": {
+        "size": 15280,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/quadrupedbehavior.hkx": {
+        "size": 158512,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors/wolfbehavior.hkx": {
+        "size": 7472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/forwardlocomotion.hkx": {
+        "size": 28224,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/noncombatidle.hkx": {
+        "size": 5904,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/quadrupedbehavior.hkx": {
+        "size": 169472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/behaviors wolf/wolfbehavior.hkx": {
+        "size": 24768,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/character assets dog/skeleton.hkx": {
+        "size": 79648,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/character assets wolf/skeleton.hkx": {
+        "size": 87792,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/characters dog/dog.hkx": {
+        "size": 6848,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/characters wolf/wolf.hkx": {
+        "size": 7472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/dogproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/canine/wolfproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/0_master.hkx": {
+        "size": 489712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/1hm_behavior.hkx": {
+        "size": 1156576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/1hm_locomotion.hkx": {
+        "size": 149200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/bashbehavior.hkx": {
+        "size": 37456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/blockbehavior.hkx": {
+        "size": 171920,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/bow_direction_behavior.hkx": {
+        "size": 49008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/crossbow_direction_behavior.hkx": {
+        "size": 49104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/horsebehavior.hkx": {
+        "size": 168720,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/idlebehavior.hkx": {
+        "size": 8080,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/magicbehavior.hkx": {
+        "size": 216576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/magicmountedbehavior.hkx": {
+        "size": 126352,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/mt_behavior.hkx": {
+        "size": 223984,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/shout_behavior.hkx": {
+        "size": 69632,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/shoutmounted_behavior.hkx": {
+        "size": 35200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/sprintbehavior.hkx": {
+        "size": 34384,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/staggerbehavior.hkx": {
+        "size": 27168,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/behaviors/weapequip.hkx": {
+        "size": 66336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/characterassets/skeletonfirst.hkx": {
+        "size": 11456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/characters/firstperson.hkx": {
+        "size": 66624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/_1stperson/firstperson.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/0_master.hkx": {
+        "size": 605920,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/1hm_behavior.hkx": {
+        "size": 1252432,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/1hm_locomotion.hkx": {
+        "size": 177072,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/bashbehavior.hkx": {
+        "size": 37456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/blockbehavior.hkx": {
+        "size": 204864,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/bow_direction_behavior.hkx": {
+        "size": 49008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/crossbow_direction_behavior.hkx": {
+        "size": 49104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/horsebehavior.hkx": {
+        "size": 170800,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/idlebehavior.hkx": {
+        "size": 332912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/magic_readied_direction_behavior.hkx": {
+        "size": 71600,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/magicbehavior.hkx": {
+        "size": 291296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/magicmountedbehavior.hkx": {
+        "size": 126352,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/mt_behavior.hkx": {
+        "size": 1202448,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/shout_behavior.hkx": {
+        "size": 69792,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/shoutmounted_behavior.hkx": {
+        "size": 35200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/sprintbehavior.hkx": {
+        "size": 34400,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/staggerbehavior.hkx": {
+        "size": 27168,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/behaviors/weapequip.hkx": {
+        "size": 66336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/character assets/skeleton.hkx": {
+        "size": 90512,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/character assets female/skeleton_female.hkx": {
+        "size": 90512,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/characters/defaultmale.hkx": {
+        "size": 109328,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/characters female/defaultfemale.hkx": {
+        "size": 109536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/defaultfemale.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/character/defaultmale.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/behaviors/chaurusbehavior.hkx": {
+        "size": 102496,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/character assets/chauurusskin.hkx": {
+        "size": 4672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/character assets/skeleton.hkx": {
+        "size": 91040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/characters/chaurus.hkx": {
+        "size": 3856,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/chaurus/chaurusproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/forwardlocomotion.hkx": {
+        "size": 10960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/forwardlocomotion_lod.hkx": {
+        "size": 10960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/h-cowbehavior.hkx": {
+        "size": 23808,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/h-cowbehavior_lod.hkx": {
+        "size": 22256,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/noncombatidle.hkx": {
+        "size": 26624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/behaviors/quadrupedbehavior.hkx": {
+        "size": 103952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/character assets/skeleton.hkx": {
+        "size": 84816,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/characters/h_cowcharater.hkx": {
+        "size": 6352,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/cow/highlandcowproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/deerbehavior.hkx": {
+        "size": 21536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/forwardlocomotion.hkx": {
+        "size": 18048,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/noncombatidle.hkx": {
+        "size": 12736,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/behaviors/quadrupedbehavior.hkx": {
+        "size": 101440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/character assets/skeleton.hkx": {
+        "size": 85408,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/characters/deercharater.hkx": {
+        "size": 4896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/deer/deerproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/behaviors/chaurusflyerbehavior.hkx": {
+        "size": 76400,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/character assets/skeleton.hkx": {
+        "size": 102192,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/characters/chaurusflyercharacter.hkx": {
+        "size": 3440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/chaurusflyer/chaurusflyer.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/behaviors/vampirebrutebehavior.hkx": {
+        "size": 104832,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/character assets/skeleton.hkx": {
+        "size": 106176,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/characters/vampirebrutecharacter.hkx": {
+        "size": 3536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc01/vampirebrute/vampirebruteproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/behaviors/benthiclurkerbehavior.hkx": {
+        "size": 152832,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/benthiclurkerproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/character assets/skeleton.hkx": {
+        "size": 87776,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/benthiclurker/characters/benthiclurkercharacter.hkx": {
+        "size": 4576,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/bearbehavior.hkx": {
+        "size": 21904,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/behavior00.hkx": {
+        "size": 2096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/boarbehavior.hkx": {
+        "size": 117296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/forwardlocomotion.hkx": {
+        "size": 24096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/noncombatidle.hkx": {
+        "size": 3040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/behaviors/quadrupedbehavior.hkx": {
+        "size": 151296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/boarproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/character assets/skeleton.hkx": {
+        "size": 109872,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/boarriekling/characters/boar.hkx": {
+        "size": 4816,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/ballistacenturion.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/behaviors/bcbehavior.hkx": {
+        "size": 97568,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/character assets/skeleton.hkx": {
+        "size": 48320,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/dwarvenballistacenturion/characters/ballistacenturion.hkx": {
+        "size": 3760,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/behaviors/hmdaedra.hkx": {
+        "size": 102624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/character assets/skeleton.hkx": {
+        "size": 27888,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/characters/hmdaedracharacter.hkx": {
+        "size": 3440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/hmdaedra/hmdaedra.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/behaviors/netchbehavior.hkx": {
+        "size": 46464,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/characterassets/skeleton.hkx": {
+        "size": 139264,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/characters/netchcharacter.hkx": {
+        "size": 2176,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/netch/netchproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/behaviors/rieklingbehavior.hkx": {
+        "size": 161952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/character assets/skeleton.hkx": {
+        "size": 79744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/characters/rieklingcharacter.hkx": {
+        "size": 7744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/riekling/rieklingproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/behaviors/scribbehavior.hkx": {
+        "size": 122096,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/character assets/skeleton.hkx": {
+        "size": 108160,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/characters/scrib.hkx": {
+        "size": 4624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dlc02/scrib/scribproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/behaviors/dragonbehavior.hkx": {
+        "size": 385296,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/character assets/dragon.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/character assets/skeleton.hkx": {
+        "size": 88928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/characters/dragontest.hkx": {
+        "size": 11920,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragon/dragonproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/behaviors/dragon_priest.hkx": {
+        "size": 172448,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/character assets/skeleton.hkx": {
+        "size": 71536,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/characters/dragon_priest.hkx": {
+        "size": 8000,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dragonpriest/dragon_priest.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/behaviors/draugrbehavior.hkx": {
+        "size": 458704,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skeleton.hkx": {
+        "size": 77440,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skeletonf.hkx": {
+        "size": 77952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skeletons.hkx": {
+        "size": 88560,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/character assets/skin.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/characters/draugr.hkx": {
+        "size": 11712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/characters/draugr_skeleton.hkx": {
+        "size": 11472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/characterskeleton/draugr_skeleton.hkx": {
+        "size": 11712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/draugrproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/draugr/draugrskeletonproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/behaviors/scbehavior.hkx": {
+        "size": 165200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/character assets/skeleton.hkx": {
+        "size": 59200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/character assets/spherecenturion.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/characters/spherecenturion.hkx": {
+        "size": 5264,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspherecenturion/spherecenturion.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/behaviors/dwarvenspiderbehavior.hkx": {
+        "size": 78000,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/character assets/skeleton.hkx": {
+        "size": 103744,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/characters/dwarvenspidercenturion.hkx": {
+        "size": 3312,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvenspider/dwarvenspidercenturionproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/behaviors/steambehavior.hkx": {
+        "size": 115056,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/character assets/skeleton.hkx": {
+        "size": 57552,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/character assets/steamcenturion.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/characters/dwarvensteam.hkx": {
+        "size": 3760,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/dwarvensteamcenturion/steamproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/behaviors/falmerbehavior.hkx": {
+        "size": 288864,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/character assets/skeleton.hkx": {
+        "size": 74960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/characters/falmer.hkx": {
+        "size": 8848,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/falmer/falmerproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/behaviors/frostbitespiderbehavior.hkx": {
+        "size": 81776,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/character assets/skeleton.hkx": {
+        "size": 162736,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/characters/frostbitespidercharacter.hkx": {
+        "size": 3472,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/frostbitespider/frostbitespiderproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/behaviors/giantbehavior.hkx": {
+        "size": 171056,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/character assets/skeleton.hkx": {
+        "size": 84528,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/characters/giantcharacter.hkx": {
+        "size": 5008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/giant/giantproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/forwardlocomotion.hkx": {
+        "size": 9008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/goatbehavior.hkx": {
+        "size": 20688,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/noncombatidle.hkx": {
+        "size": 27840,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/behaviors/quadrupedbehavior.hkx": {
+        "size": 102032,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/character assets/skeleton.hkx": {
+        "size": 82032,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/characters/goatcharater.hkx": {
+        "size": 4624,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/goat/goatproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/behaviors/havgravenbehavior.hkx": {
+        "size": 135616,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/character assets/skeleton.hkx": {
+        "size": 79104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/characters/hagravencharacter.hkx": {
+        "size": 5760,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/hagraven/hagravenproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/forwardlocomotion.hkx": {
+        "size": 8960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/horkerbehavior.hkx": {
+        "size": 23712,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/noncombatidle.hkx": {
+        "size": 12048,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/behaviors/quadrupedbehavior.hkx": {
+        "size": 122336,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/character assets/horkerskin.hkx": {
+        "size": 4720,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/character assets/skeleton.hkx": {
+        "size": 75392,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/characters/horker.hkx": {
+        "size": 4784,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horker/horkerproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/behaviors/horsebehavior.hkx": {
+        "size": 107184,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/character assets/skeleton.hkx": {
+        "size": 102832,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/characters/horse.hkx": {
+        "size": 4672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/horse/horseproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/behaviors/icewraithbehavior.hkx": {
+        "size": 43184,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/character assets/skeleton.hkx": {
+        "size": 61392,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/characters/icewraithcharacter.hkx": {
+        "size": 2128,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/icewraith/icewraithproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/forwardlocomotion.hkx": {
+        "size": 9248,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/mammothbehavior.hkx": {
+        "size": 22592,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/noncombatidle.hkx": {
+        "size": 22016,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/behaviors/quadrupedbehavior.hkx": {
+        "size": 94880,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/character assets/skeleton.hkx": {
+        "size": 116752,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/characters/mammothcharacter.hkx": {
+        "size": 5200,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mammoth/mammothproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/behaviors/mudcrabbehavior.hkx": {
+        "size": 94480,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/character assets/idle mouth.hkx": {
+        "size": 4736,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/character assets/skeleton.hkx": {
+        "size": 97104,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/characters/mudcrabcharacter.hkx": {
+        "size": 2912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/mudcrab/mudcrabproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/forwardlocomotion.hkx": {
+        "size": 18672,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/noncombatidle.hkx": {
+        "size": 21872,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/quadrupedbehavior.hkx": {
+        "size": 138768,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/behaviors/sabrecatbehavior.hkx": {
+        "size": 21168,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/character assets/sabrecat.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/character assets/skeleton.hkx": {
+        "size": 103376,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/characters/sabrecat.hkx": {
+        "size": 6768,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/sabrecat/sabrecatproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/forwardlocomotion.hkx": {
+        "size": 11040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/noncombatidle.hkx": {
+        "size": 5344,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/quadrupedbehavior.hkx": {
+        "size": 104720,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/behaviors/skeeverbehavior.hkx": {
+        "size": 17024,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/character assets/skeleton.hkx": {
+        "size": 79952,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/characters/skeevercharacter.hkx": {
+        "size": 4960,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/skeever/skeeverproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/behaviors/slaughterfishbehavior.hkx": {
+        "size": 52288,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/character assets/skeleton.hkx": {
+        "size": 28480,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/characters/slaughterfish.hkx": {
+        "size": 2560,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/slaughterfish/slaughterfishproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/behaviors/sprigganbehavior.hkx": {
+        "size": 127888,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/character assets/skeleton.hkx": {
+        "size": 71136,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/characters/spriggan.hkx": {
+        "size": 4784,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/spriggan/spriggan.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/behaviors/trollbehavior.hkx": {
+        "size": 153456,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/character assets/skeleton.hkx": {
+        "size": 69984,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/character assets/troll.hkx": {
+        "size": 896,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/characters/troll.hkx": {
+        "size": 5584,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/troll/trollproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/behaviors/vampirelord.hkx": {
+        "size": 230128,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/character assets/skeleton.hkx": {
+        "size": 80144,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/characters/vampirelord.hkx": {
+        "size": 9360,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/vampirelord/vampirelord.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/behaviors/werewolfbehavior.hkx": {
+        "size": 282080,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/character assets/skeleton.hkx": {
+        "size": 103088,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/characters/werewolf.hkx": {
+        "size": 7248,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/werewolfbeast/werewolfbeastproject.hkx": {
+        "size": 912,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/behaviors/wispbehavior.hkx": {
+        "size": 77008,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/character assets/skeleton.hkx": {
+        "size": 47792,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/characters/wispcharacter.hkx": {
+        "size": 3136,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/wisp/wispproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/behaviors/witchlightbehavior.hkx": {
+        "size": 21040,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/character assets/skeleton.hkx": {
+        "size": 1328,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/characters/witchlightcharacter.hkx": {
+        "size": 1648,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/actors/witchlight/witchlightproject.hkx": {
+        "size": 928,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/Alternate_AnimationGroups.json": {
+        "size": 21411,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/animationdatasinglefile.txt": {
+        "size": 1892278,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/animationsetdatasinglefile.txt": {
+        "size": 801906,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/vanilla_hkxpaths.txt": {
+        "size": 304630,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Pandora_Engine/Skyrim/Template/vanilla_projectpaths.txt": {
+        "size": 1908,
+        "mtime_ns": 1790881754000000000
+      },
+      "Data/Scripts/MZS_PlayerAlias.pex": {
+        "size": 27890,
+        "mtime_ns": 1793374579939454900
+      },
+      "Data/Source/Scripts/MZS_PlayerAlias.psc": {
+        "size": 28561,
+        "mtime_ns": 1793374577540871400
+      },
+      "SkyrimSE.exe": {
+        "size": 37157144,
+        "mtime_ns": 1786399327114975200
+      }
+    },
+    "data_meshes": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Data\\meshes",
+      "exists": false,
+      "count": 0,
+      "bytes": 0,
+      "aggregate_sha256": null,
+      "files": {}
+    },
+    "output": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+      "exists": true,
+      "count": 9,
+      "bytes": 3675857,
+      "aggregate_sha256": "f5c13a06f15623850edc6fe1a354ba87e22f5b6351c78950f5c54e0fdf914d8d",
+      "files": {
+        "Engine.log": {
+          "size": 1629,
+          "sha256": "0e44dc2e0ee7c0112f7545edd0aa42500873b52044d67908eb17eba294ee2cb4",
+          "mtime_ns": 1797541512254421800
+        },
+        "meshes/actors/character/Behaviors/0_Master.hkx": {
+          "size": 581040,
+          "sha256": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+          "mtime_ns": 1797541512242422100
+        },
+        "meshes/actors/character/Behaviors/magicbehavior.hkx": {
+          "size": 276960,
+          "sha256": "d7dfc8f8e6d7bdd438d335de0731859c1640707a24d5670e18f5c9bb79593f81",
+          "mtime_ns": 1797541512238491500
+        },
+        "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": {
+          "size": 121488,
+          "sha256": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+          "mtime_ns": 1797541512238491500
+        },
+        "meshes/animationdatasinglefile.txt": {
+          "size": 1892278,
+          "sha256": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+          "mtime_ns": 1797541512238491500
+        },
+        "meshes/animationsetdatasinglefile.txt": {
+          "size": 801906,
+          "sha256": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d",
+          "mtime_ns": 1797541512226426500
+        },
+        "Pandora_Engine/ActiveMods.json": {
+          "size": 2,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "mtime_ns": 1797541512250422300
+        },
+        "Pandora_Engine/PreviousOutput.txt": {
+          "size": 437,
+          "sha256": "c81039469e02d97c1c9494dd40dafaa41d0c65483328a924cad19a333be6cb98",
+          "mtime_ns": 1797541512242422100
+        },
+        "SKSE/Plugins/fnis_aa/config.json": {
+          "size": 117,
+          "sha256": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+          "mtime_ns": 1797541512202421100
+        }
+      }
+    },
+    "copy_a": {
+      "settings_exists": false,
+      "ante_files": [],
+      "engine_log_exists": false
+    },
+    "engine_logs": {
+      "copy_a_dir": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\A\\Engine.log",
+        "exists": false,
+        "size": null
+      },
+      "output": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output\\Engine.log",
+        "exists": true,
+        "size": 1629
+      },
+      "data": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Data\\Engine.log",
+        "exists": false,
+        "size": null
+      },
+      "game_root": {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Engine.log",
+        "exists": false,
+        "size": null
+      }
+    },
+    "active_mods_output": {
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "content": []
+    },
+    "journal": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\home\\.sky_claw\\state\\locks\\journal.db",
+      "exists": true,
+      "transactions": [
+        {
+          "transaction_id": 1,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:04:39",
+          "committed_at": "2026-12-17 21:04:42",
+          "rolled_back_at": null
+        },
+        {
+          "transaction_id": 2,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:05:02",
+          "committed_at": "2026-12-17 21:05:04",
+          "rolled_back_at": null
+        },
+        {
+          "transaction_id": 3,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:05:10",
+          "committed_at": "2026-12-17 21:05:12",
+          "rolled_back_at": null
+        }
+      ],
+      "entries": 6,
+      "tail_entries": [
+        {
+          "id": 6,
+          "transaction_id": 3,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 5,
+          "transaction_id": 3,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 4,
+          "transaction_id": 2,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 3,
+          "transaction_id": 2,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 2,
+          "transaction_id": 1,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        },
+        {
+          "id": 1,
+          "transaction_id": 1,
+          "agent_id": "pandora-pipeline-service",
+          "operation_type": "file_modify",
+          "target_path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "status": "completed"
+        }
+      ]
+    },
+    "lock_info": "[]",
+    "rollback_artifacts": []
+  },
+  "h5": {
+    "game_before_count": 300,
+    "game_after_count": 300,
+    "game_new": [],
+    "game_removed": [],
+    "game_changed": [],
+    "game_outside_output_identical": true,
+    "data_meshes_before": {
+      "count": 0,
+      "bytes": 0,
+      "aggregate_sha256": null
+    },
+    "data_meshes_after": {
+      "count": 0,
+      "bytes": 0,
+      "aggregate_sha256": null
+    },
+    "data_meshes_identical": true
+  },
+  "output_identical_to_before": false,
+  "instrument": {
+    "fijar_settings": [
+      {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\A\\Settings.json",
+        "before": {
+          "exists": false,
+          "sha256": null,
+          "content": null
+        },
+        "after": {
+          "exists": true,
+          "sha256": "32196c72595f7c0940a829f97f270c3ecd42c7c0975af62ea8d979959729d8db",
+          "content": "{\n  \"games\": {\n    \"SkyrimSE\": {\n      \"gameDataPath\": \"G:\\\\Tests_Agentes\\\\deepseek\\\\skyclaw_rig_2026-12-17\\\\etapa3_pandora\\\\sandbox\\\\game\\\\Data\",\n      \"outputPath\": \"G:\\\\Tests_Agentes\\\\deepseek\\\\skyclaw_rig_2026-12-17\\\\etapa3_pandora\\\\sandbox\\\\game\\\\Pandora_Output\"\n    }\n  }\n}"
+        },
+        "datos": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Data",
+        "salida": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output"
+      }
+    ],
+    "restaurar_settings": [
+      {
+        "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\A\\Settings.json",
+        "before": {
+          "exists": true,
+          "sha256": "32196c72595f7c0940a829f97f270c3ecd42c7c0975af62ea8d979959729d8db"
+        },
+        "after": {
+          "exists": false,
+          "sha256": null
+        },
+        "previo_contenido_era_none": true
+      }
+    ],
+    "sembrar": [
+      {
+        "backup_info": {
+          "backup": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output.rollback-1797541510133905100",
+          "active_mods_exists": true,
+          "content": [
+            {
+              "code": "mazosismico",
+              "active": true,
+              "priority": 1
+            }
+          ]
+        },
+        "result": true,
+        "output_active_mods_exists": true,
+        "output_active_mods": [
+          {
+            "code": "mazosismico",
+            "active": true,
+            "priority": 1
+          }
+        ]
+      }
+    ],
+    "runner": [
+      {
+        "return_code": 0,
+        "success": true,
+        "duration_seconds": 2.20299999999952,
+        "wall_seconds": 2.20299999999952,
+        "message": "",
+        "warnings": [
+          "WARN: Failed to detect parent process.System.IO.FileNotFoundException:",
+          "WARN: Previous output file not found"
+        ],
+        "output_after_runner": {
+          "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output",
+          "exists": true,
+          "count": 9,
+          "bytes": 3675857,
+          "aggregate_sha256": "f5c13a06f15623850edc6fe1a354ba87e22f5b6351c78950f5c54e0fdf914d8d",
+          "files": {
+            "Engine.log": {
+              "size": 1629,
+              "sha256": "0e44dc2e0ee7c0112f7545edd0aa42500873b52044d67908eb17eba294ee2cb4",
+              "mtime_ns": 1797541512254421800
+            },
+            "meshes/actors/character/Behaviors/0_Master.hkx": {
+              "size": 581040,
+              "sha256": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+              "mtime_ns": 1797541512242422100
+            },
+            "meshes/actors/character/Behaviors/magicbehavior.hkx": {
+              "size": 276960,
+              "sha256": "d7dfc8f8e6d7bdd438d335de0731859c1640707a24d5670e18f5c9bb79593f81",
+              "mtime_ns": 1797541512238491500
+            },
+            "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": {
+              "size": 121488,
+              "sha256": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+              "mtime_ns": 1797541512238491500
+            },
+            "meshes/animationdatasinglefile.txt": {
+              "size": 1892278,
+              "sha256": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+              "mtime_ns": 1797541512238491500
+            },
+            "meshes/animationsetdatasinglefile.txt": {
+              "size": 801906,
+              "sha256": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d",
+              "mtime_ns": 1797541512226426500
+            },
+            "Pandora_Engine/ActiveMods.json": {
+              "size": 2,
+              "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+              "mtime_ns": 1797541512250422300
+            },
+            "Pandora_Engine/PreviousOutput.txt": {
+              "size": 437,
+              "sha256": "c81039469e02d97c1c9494dd40dafaa41d0c65483328a924cad19a333be6cb98",
+              "mtime_ns": 1797541512242422100
+            },
+            "SKSE/Plugins/fnis_aa/config.json": {
+              "size": 117,
+              "sha256": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+              "mtime_ns": 1797541512202421100
+            }
+          }
+        },
+        "copy_a_settings_after_runner": {
+          "settings_exists": false,
+          "ante_files": [],
+          "engine_log_exists": false
+        },
+        "engine_logs_after_runner": {
+          "copy_a_dir": {
+            "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\A\\Engine.log",
+            "exists": false,
+            "size": null
+          },
+          "output": {
+            "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Pandora_Output\\Engine.log",
+            "exists": true,
+            "size": 1629
+          },
+          "data": {
+            "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Data\\Engine.log",
+            "exists": false,
+            "size": null
+          },
+          "game_root": {
+            "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\game\\Engine.log",
+            "exists": false,
+            "size": null
+          }
+        },
+        "active_mods_after_runner": {
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "content": []
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,226 @@
+{
+  "sandbox_roots": [
+    "G:\\SkyClaw_R0_Rig_G\\mo2",
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\sky_claw",
+    "G:\\Modding",
+    "G:\\SkyClaw_R0_Rig_G\\skyrim",
+    "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD",
+    "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+    "G:\\SkyClaw_R0_Rig_G\\mo2\\downloads",
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\home_probe\\.sky_claw\\state\\loot",
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\home_probe\\.sky_claw\\state",
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa2_dag\\tmp\\home_probe\\.sky_claw"
+  ],
+  "resolved": {
+    "profile": "NGIO_Descartable",
+    "mo2_path": "G:\\SkyClaw_R0_Rig_G\\mo2",
+    "data_root": "G:\\SkyClaw_R0_Rig_G\\mo2",
+    "mods_dir": "G:\\SkyClaw_R0_Rig_G\\mo2\\mods",
+    "skyrim_path": "G:\\SkyClaw_R0_Rig_G\\skyrim",
+    "dyndolod_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe",
+    "texgen_exe": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+  },
+  "spawn_strategy": "StandaloneDynDOLODSpawnStrategy",
+  "backend_preflight": {
+    "listo": true,
+    "motivo": ""
+  },
+  "evidencia": {
+    "estados": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "motivos": [
+      {
+        "codigo": "BASHED_PATCH_NO_HABILITADO",
+        "estado": "MISSING",
+        "texto": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil"
+      },
+      {
+        "codigo": "SYNTHESIS_NO_HABILITADO",
+        "estado": "MISSING",
+        "texto": "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      }
+    ]
+  },
+  "checklist": {
+    "listo": true,
+    "bloqueantes": [],
+    "avisos": [
+      "etapas_previas"
+    ],
+    "guia": {
+      "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+      "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+      "detalle_tecnico": "checklist de la etapa 9: etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    },
+    "items": [
+      {
+        "id": "dyndolod_encontrado",
+        "estado": "ok",
+        "ok": true,
+        "severidad": "bloquea",
+        "bloquea": false,
+        "titulo": "DynDOLOD está configurado y lo encuentro.",
+        "arreglo": "Abrí Ajustes y elegí dónde está DynDOLODx64.exe.",
+        "detalle_tecnico": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\DynDOLODx64.exe"
+      },
+      {
+        "id": "texgen_encontrado",
+        "estado": "ok",
+        "ok": true,
+        "severidad": "bloquea",
+        "bloquea": false,
+        "titulo": "TexGen está configurado y lo encuentro.",
+        "arreglo": "Abrí Ajustes y elegí TexGenx64.exe (está en la misma carpeta que DynDOLOD).",
+        "detalle_tecnico": "G:\\SkyClaw_R0_Rig_G\\tools\\DynDOLOD\\TexGenx64.exe"
+      },
+      {
+        "id": "herramientas_en_carpeta_permitida",
+        "estado": "ok",
+        "ok": true,
+        "severidad": "bloquea",
+        "bloquea": false,
+        "titulo": "DynDOLOD está en una carpeta que Sky-Claw puede usar.",
+        "arreglo": "Movelo (o instalalo) en una de estas carpetas: …. Después tocá «Revisar de nuevo».",
+        "detalle_tecnico": ""
+      },
+      {
+        "id": "herramientas_fuera_del_juego",
+        "estado": "ok",
+        "ok": true,
+        "severidad": "bloquea",
+        "bloquea": false,
+        "titulo": "DynDOLOD y TexGen están afuera de la carpeta del juego.",
+        "arreglo": "Mové la carpeta de DynDOLOD afuera del juego (por ejemplo a C:\\Modding\\DynDOLOD) y actualizá la ruta.",
+        "detalle_tecnico": ""
+      },
+      {
+        "id": "salida_vieja_desactivada",
+        "estado": "ok",
+        "ok": true,
+        "severidad": "bloquea",
+        "bloquea": false,
+        "titulo": "La salida vieja de DynDOLOD está desactivada.",
+        "arreglo": "En MO2, destildá esos plugins (o el mod «DynDOLOD Output») y tocá «Revisar de nuevo».",
+        "detalle_tecnico": ""
+      },
+      {
+        "id": "etapas_previas",
+        "estado": "falla",
+        "ok": false,
+        "severidad": "aviso",
+        "bloquea": false,
+        "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+        "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+        "detalle_tecnico": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      },
+      {
+        "id": "output_del_preset",
+        "estado": "no_verificable",
+        "ok": false,
+        "severidad": "aviso",
+        "bloquea": false,
+        "titulo": "No pude revisar la carpeta de salida guardada en los presets.",
+        "arreglo": "Cuando se abra …, cambiá el campo Output a … antes de aprobar.",
+        "detalle_tecnico": "ningún preset medible (build sin contrato)"
+      },
+      {
+        "id": "dll_ng_y_masters",
+        "estado": "ok",
+        "ok": true,
+        "severidad": "aviso",
+        "bloquea": false,
+        "titulo": "No tenés DynDOLOD DLL NG activo.",
+        "arreglo": "Limpialos con «Limpiar Archivos» (QuickAutoClean) o desactivá DynDOLOD DLL NG en MO2.",
+        "detalle_tecnico": ""
+      }
+    ]
+  },
+  "gui_asistido_denegado": {
+    "success": false,
+    "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual.",
+    "errors": [
+      "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual."
+    ],
+    "etapas_faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "estados_etapas_previas": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "confirmacion": "denegada",
+    "assisted": true,
+    "interaction_mode": "asistido"
+  },
+  "aprobar_llamadas_gui": [
+    {
+      "faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ]
+    }
+  ],
+  "agente_iniciar": {
+    "success": true,
+    "message": "",
+    "estado": "esperando_aprobacion",
+    "trabajo_id": "lods-20261217-202027-b9687a",
+    "instrucciones": "Faltan etapas previas: primero te llega por este canal la pregunta de si seguir igual; sin tu aprobación la etapa 9 no arranca. Te llega por este canal la aprobación de la configuración; después Sky-Claw opera TexGen/DynDOLOD solo y te avisa al terminar.",
+    "etapas_faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "estados_etapas_previas": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "avisos": [
+      "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero."
+    ]
+  },
+  "agente_estado_final": {
+    "success": true,
+    "message": "",
+    "trabajo_id": "lods-20261217-202027-b9687a",
+    "estado": "fallido",
+    "parametros": {
+      "preset": "Medium",
+      "run_texgen": true,
+      "create_snapshot": false,
+      "interaction_mode": "desatendido"
+    },
+    "iniciado_en": 1797538827.0650413,
+    "duracion_segundos": 0.0,
+    "etapas_faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "estados_etapas_previas": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "resultado": {
+      "success": false,
+      "message": "la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir igual quedó en denegada: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    }
+  },
+  "aprobar_llamadas_agente": [
+    {
+      "faltantes": [
+        "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+        "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+      ]
+    }
+  ]
+}

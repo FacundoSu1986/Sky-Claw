@@ -1,0 +1,68 @@
+{
+  "gui": {
+    "success": false,
+    "message": "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual.",
+    "errors": [
+      "la etapa 9 asistida no se lanza: faltan etapas previas (SOP §5.2): etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Completalas, o confirmá en la ventana de aprobación que querés seguir igual."
+    ],
+    "etapas_faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "estados_etapas_previas": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "confirmacion": "denegada",
+    "assisted": true,
+    "interaction_mode": "asistido"
+  },
+  "agente_iniciar": {
+    "success": true,
+    "message": "",
+    "estado": "esperando_aprobacion",
+    "trabajo_id": "lods-20261217-202112-ce42e2",
+    "instrucciones": "Faltan etapas previas: primero te llega por este canal la pregunta de si seguir igual; sin tu aprobación la etapa 9 no arranca. Te llega por este canal la aprobación de la configuración; después Sky-Claw opera TexGen/DynDOLOD solo y te avisa al terminar.",
+    "etapas_faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "estados_etapas_previas": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "avisos": [
+      "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp. Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero."
+    ]
+  },
+  "agente_estado": {
+    "success": true,
+    "message": "",
+    "trabajo_id": "lods-20261217-202112-ce42e2",
+    "estado": "fallido",
+    "parametros": {
+      "preset": "Medium",
+      "run_texgen": true,
+      "create_snapshot": false,
+      "interaction_mode": "desatendido"
+    },
+    "iniciado_en": 1797538872.206058,
+    "duracion_segundos": 0.0,
+    "etapas_faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "estados_etapas_previas": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "resultado": {
+      "success": false,
+      "message": "la etapa 9 no se lanzó: faltan etapas previas (SOP §5.2) y la aprobación para seguir igual quedó en denegada: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    }
+  },
+  "execute_called": []
+}

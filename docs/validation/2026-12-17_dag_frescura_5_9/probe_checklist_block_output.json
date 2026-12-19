@@ -1,0 +1,263 @@
+{
+  "checklist": {
+    "listo": false,
+    "bloqueantes": [
+      "dyndolod_encontrado",
+      "texgen_encontrado"
+    ],
+    "avisos": [
+      "etapas_previas"
+    ],
+    "guia": {
+      "titulo": "No encuentro DynDOLOD. (y 1 cosa más en la lista)",
+      "arreglo": "Abrí Ajustes y elegí dónde está DynDOLODx64.exe.",
+      "detalle_tecnico": "checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    }
+  },
+  "evidencia": {
+    "estados": {
+      "6": "MISSING",
+      "7": "MISSING",
+      "8": "COMMITTED_FRESH"
+    },
+    "faltantes": [
+      "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil",
+      "etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ]
+  },
+  "gui_keys": [
+    "assisted",
+    "checklist",
+    "errors",
+    "guia",
+    "interaction_mode",
+    "message",
+    "reason",
+    "success"
+  ],
+  "gui_has_map": false,
+  "gui_has_faltantes": false,
+  "gui": {
+    "success": false,
+    "message": "checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+    "errors": [
+      "checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    ],
+    "reason": "ChecklistBloqueado",
+    "checklist": {
+      "listo": false,
+      "items": [
+        {
+          "id": "dyndolod_encontrado",
+          "estado": "falla",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": true,
+          "titulo": "No encuentro DynDOLOD.",
+          "arreglo": "Abrí Ajustes y elegí dónde está DynDOLODx64.exe.",
+          "detalle_tecnico": "DYNDLOD_EXE no está configurado"
+        },
+        {
+          "id": "texgen_encontrado",
+          "estado": "falla",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": true,
+          "titulo": "No encuentro TexGen.",
+          "arreglo": "Abrí Ajustes y elegí TexGenx64.exe (está en la misma carpeta que DynDOLOD).",
+          "detalle_tecnico": "TEXGEN_EXE no está configurado"
+        },
+        {
+          "id": "herramientas_en_carpeta_permitida",
+          "estado": "no_verificable",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": false,
+          "titulo": "No pude revisar en qué carpeta está DynDOLOD.",
+          "arreglo": "Movelo (o instalalo) en una de estas carpetas: …. Después tocá «Revisar de nuevo».",
+          "detalle_tecnico": "no hay ejecutables configurados"
+        },
+        {
+          "id": "herramientas_fuera_del_juego",
+          "estado": "no_verificable",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": false,
+          "titulo": "No pude revisar si DynDOLOD está adentro de la carpeta del juego.",
+          "arreglo": "Mové la carpeta de DynDOLOD afuera del juego (por ejemplo a C:\\Modding\\DynDOLOD) y actualizá la ruta.",
+          "detalle_tecnico": "no hay ejecutables para comparar"
+        },
+        {
+          "id": "salida_vieja_desactivada",
+          "estado": "ok",
+          "ok": true,
+          "severidad": "bloquea",
+          "bloquea": false,
+          "titulo": "La salida vieja de DynDOLOD está desactivada.",
+          "arreglo": "En MO2, destildá esos plugins (o el mod «DynDOLOD Output») y tocá «Revisar de nuevo».",
+          "detalle_tecnico": ""
+        },
+        {
+          "id": "etapas_previas",
+          "estado": "falla",
+          "ok": false,
+          "severidad": "aviso",
+          "bloquea": false,
+          "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+          "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+          "detalle_tecnico": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        },
+        {
+          "id": "output_del_preset",
+          "estado": "no_verificable",
+          "ok": false,
+          "severidad": "aviso",
+          "bloquea": false,
+          "titulo": "No pude revisar la carpeta de salida guardada en los presets.",
+          "arreglo": "Cuando se abra …, cambiá el campo Output a … antes de aprobar.",
+          "detalle_tecnico": "ningún preset medible (build sin contrato)"
+        },
+        {
+          "id": "dll_ng_y_masters",
+          "estado": "ok",
+          "ok": true,
+          "severidad": "aviso",
+          "bloquea": false,
+          "titulo": "No tenés DynDOLOD DLL NG activo.",
+          "arreglo": "Limpialos con «Limpiar Archivos» (QuickAutoClean) o desactivá DynDOLOD DLL NG en MO2.",
+          "detalle_tecnico": ""
+        }
+      ]
+    },
+    "guia": {
+      "titulo": "No encuentro DynDOLOD. (y 1 cosa más en la lista)",
+      "arreglo": "Abrí Ajustes y elegí dónde está DynDOLODx64.exe.",
+      "detalle_tecnico": "checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    },
+    "assisted": true,
+    "interaction_mode": "asistido"
+  },
+  "agente_keys": [
+    "checklist",
+    "guia",
+    "message",
+    "success"
+  ],
+  "agente_has_map": false,
+  "agente_has_faltantes": false,
+  "agente": {
+    "success": false,
+    "message": "checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+    "checklist": {
+      "listo": false,
+      "items": [
+        {
+          "id": "dyndolod_encontrado",
+          "estado": "falla",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": true,
+          "titulo": "No encuentro DynDOLOD.",
+          "arreglo": "Abrí Ajustes y elegí dónde está DynDOLODx64.exe.",
+          "detalle_tecnico": "DYNDLOD_EXE no está configurado"
+        },
+        {
+          "id": "texgen_encontrado",
+          "estado": "falla",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": true,
+          "titulo": "No encuentro TexGen.",
+          "arreglo": "Abrí Ajustes y elegí TexGenx64.exe (está en la misma carpeta que DynDOLOD).",
+          "detalle_tecnico": "TEXGEN_EXE no está configurado"
+        },
+        {
+          "id": "herramientas_en_carpeta_permitida",
+          "estado": "no_verificable",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": false,
+          "titulo": "No pude revisar en qué carpeta está DynDOLOD.",
+          "arreglo": "Movelo (o instalalo) en una de estas carpetas: …. Después tocá «Revisar de nuevo».",
+          "detalle_tecnico": "no hay ejecutables configurados"
+        },
+        {
+          "id": "herramientas_fuera_del_juego",
+          "estado": "no_verificable",
+          "ok": false,
+          "severidad": "bloquea",
+          "bloquea": false,
+          "titulo": "No pude revisar si DynDOLOD está adentro de la carpeta del juego.",
+          "arreglo": "Mové la carpeta de DynDOLOD afuera del juego (por ejemplo a C:\\Modding\\DynDOLOD) y actualizá la ruta.",
+          "detalle_tecnico": "no hay ejecutables para comparar"
+        },
+        {
+          "id": "salida_vieja_desactivada",
+          "estado": "ok",
+          "ok": true,
+          "severidad": "bloquea",
+          "bloquea": false,
+          "titulo": "La salida vieja de DynDOLOD está desactivada.",
+          "arreglo": "En MO2, destildá esos plugins (o el mod «DynDOLOD Output») y tocá «Revisar de nuevo».",
+          "detalle_tecnico": ""
+        },
+        {
+          "id": "etapas_previas",
+          "estado": "falla",
+          "ok": false,
+          "severidad": "aviso",
+          "bloquea": false,
+          "titulo": "Faltan pasos anteriores: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp.",
+          "arreglo": "Elegí «Asistido» (te va a pedir que confirmes) o completá esos pasos primero.",
+          "detalle_tecnico": "etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+        },
+        {
+          "id": "output_del_preset",
+          "estado": "no_verificable",
+          "ok": false,
+          "severidad": "aviso",
+          "bloquea": false,
+          "titulo": "No pude revisar la carpeta de salida guardada en los presets.",
+          "arreglo": "Cuando se abra …, cambiá el campo Output a … antes de aprobar.",
+          "detalle_tecnico": "ningún preset medible (build sin contrato)"
+        },
+        {
+          "id": "dll_ng_y_masters",
+          "estado": "ok",
+          "ok": true,
+          "severidad": "aviso",
+          "bloquea": false,
+          "titulo": "No tenés DynDOLOD DLL NG activo.",
+          "arreglo": "Limpialos con «Limpiar Archivos» (QuickAutoClean) o desactivá DynDOLOD DLL NG en MO2.",
+          "detalle_tecnico": ""
+        }
+      ]
+    },
+    "guia": {
+      "titulo": "No encuentro DynDOLOD. (y 1 cosa más en la lista)",
+      "arreglo": "Abrí Ajustes y elegí dónde está DynDOLODx64.exe.",
+      "detalle_tecnico": "checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp"
+    }
+  },
+  "execute_calls": [],
+  "records": [
+    {
+      "logger": "sky_claw.app.orchestrator.tool_strategies.generate_lods",
+      "level": "WARNING",
+      "msg": "la etapa 9 no se lanza: checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+      "stage": 9,
+      "stage_present": true,
+      "tx": null,
+      "tx_present": true
+    },
+    {
+      "logger": "sky_claw.app.agent.tools.lod_tools",
+      "level": "WARNING",
+      "msg": "la etapa 9 remota no se lanza: checklist de la etapa 9: dyndolod_encontrado: DYNDLOD_EXE no está configurado; texgen_encontrado: TEXGEN_EXE no está configurado; etapas_previas: etapa 6 (Wrye Bash): 'Bashed Patch, 0.esp' no está habilitado en el perfil; etapa 7 (Synthesis): no está(n) habilitado(s) en el perfil: Synthesis.esp",
+      "stage": null,
+      "stage_present": false,
+      "tx": null,
+      "tx_present": false
+    }
+  ]
+}
