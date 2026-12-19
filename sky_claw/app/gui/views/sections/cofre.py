@@ -189,24 +189,24 @@ def crear_tarjeta_cofre(
             guardar = (
                 ui.button("Usar estas carpetas", on_click=guardar_carpetas)
                 .classes("sc-btn sc-btn--gold")
-                .props("flat no-caps")
+                .props("flat no-caps color=sc-tema text-color=sc-tema")
             )
         with ui.row().classes("gap-2 items-center"):
             for accion, texto in _ACCIONES.items():
                 botones[accion] = (
                     ui.button(texto, on_click=partial(enviar, accion))
                     .classes("sc-btn sc-btn--gold")
-                    .props("flat no-caps")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
             abrir = (
                 ui.button("Volver a abrir", on_click=abrir_detalles)
                 .classes("sc-btn sc-btn--gold")
-                .props("flat no-caps")
+                .props("flat no-caps color=sc-tema text-color=sc-tema")
             )
             refrescar = (
                 ui.button("Actualizar estado", on_click=actualizar)
                 .classes("sc-btn sc-btn--ghost")
-                .props("flat no-caps")
+                .props("flat no-caps color=sc-tema text-color=sc-tema")
             )
         actualizar_botones()
         refrescar.set_visibility(consultar is not None)
