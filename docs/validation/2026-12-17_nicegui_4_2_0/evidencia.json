@@ -1,6 +1,6 @@
 {
   "veredicto": "PASS con salvedades aceptadas por el operador",
-  "alcance": "Smoke visual real de la GUI NiceGUI 4.2.0 en Windows 10 + empaquetado (#1214) y cierre de Etapa 1.",
+  "alcance": "Smoke visual real de la GUI NiceGUI 4.2.0 en Windows 10 vía python -m sky_claw (#1214) y cierre de Etapa 1; no valida el build empaquetado.",
   "corrida_final": {
     "inicio_local": "2026-12-17T17:02:25.3935915-03:00",
     "cierre_local": "2026-12-17T17:10:05-03:00",

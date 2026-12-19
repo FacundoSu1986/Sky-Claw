@@ -1025,10 +1025,12 @@ no confundirlas con el defecto ya cerrado:
 Las seis incógnitas de esta lista (vector CLI del binario fijado, `--auto_run` sin caché, ubicación de
 `Engine.log`, severidad de la reversión, `--output` en los cuatro desenlaces y restauración de la salida)
 quedan preregistradas como H1–H6 en [`operations/pandora_smoke_rig.md`](operations/pandora_smoke_rig.md),
-con qué evidencia confirma y cuál refuta cada una. La guía es especificación: no hay corrida ejecutada
-con ese protocolo. El rig parcial del 15–16/12/2026 (fuera del protocolo, sin MO2 ni journal; ver el
-ítem al final de esta lista) respondió H1 y H3 para Pandora 5.0.0-beta y dejó evidencia parcial de
-H4–H6, que no alcanza para cerrarlas.
+con qué evidencia confirma y cuál refuta cada una. La corrida real del 2026-12-17 ejecutó ese protocolo
+(P0–P4 y P6a; P5 y P6b **no ejecutadas**): H1 quedó adaptada a Pandora 5.0.0-beta (contrato #1215) y
+H2–H6 confirmadas, con lo que U-04 cerró con salvedades (fila U-04; evidencia en
+[`validation/2026-12-17_pandora_smoke_rig/`](validation/2026-12-17_pandora_smoke_rig/RESULTADOS.md)).
+Antes, el rig parcial del 15–16/12/2026 (fuera del protocolo, sin MO2 ni journal; ver el ítem al final
+de esta lista) había respondido H1 y H3 y dejado evidencia parcial de H4–H6.
 
 ## Decide — recomendación de próximo frente
 

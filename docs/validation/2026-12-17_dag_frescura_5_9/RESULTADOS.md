@@ -119,6 +119,7 @@ Se usaron **servicio real**, `GenerateLodsStrategy` (superficie GUI) y `GestorDe
 - El aprobador HITL fue llamado **1 vez** en GUI y **1 vez** en agente en la ruta denegada; `execute_calls = []`.
 - El agente `iniciar` responde `success=true, estado="esperando_aprobacion"` (es asíncrono); tras la denegación, `estado()="fallido"` y conserva mapa/faltantes en el resumen. El mensaje final es adaptado a la superficie (no idéntico literal), pero los motivos son los mismos.
 - GUI denegado incluye `confirmacion: "denegada"`; agente lo incluye en `resultado.message`. **Mapa y motivos no se pierden.**
+- **Evidencia de la fila «Agente asistido + HITL denegado»:** trabajo `lods-20261217-202519-211e38`, con `interaction_mode: "asistido"` (`resultados.json`, `agente_denegado_iniciar` y `agente_denegado_estado`), `estado: "fallido"` y la aprobación «denegada» en `resultado.message`; su registro es la sección `scenario2_agente_denegado` del log. Los trabajos `lods-20261217-202027-b9687a` (`probe_service_output.json`) y `lods-20261217-202112-ce42e2` (`probe_logs_output.json`) son de los probes previos, corrieron en `desatendido` y **no** sustentan esta fila.
 
 ### 4.2 Fallo F-02 — Logs del agente sin `pipeline_stage`/`tx_id`
 

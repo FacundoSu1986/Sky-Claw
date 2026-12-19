@@ -158,4 +158,4 @@ Ninguno es `add_sass`/`add_scss`, error de `meteorjson`, Quasar/Vue/Tailwind/soc
 
 Etapa 1 termina acá. No se avanza a Etapa 2, no se compila ejecutable y no se modifica el repo hasta OK explícito del operador.
 
-**Decisión requerida:** ¿se aceptan las salvedades (9 warnings de backend + 2 advertencias de consola + principal preexistente sucio) y se avanza con **PASS**, o se exige un PASS limpio y se trata como **NO-GO** para corregir/limpiar antes de Etapa 2?
+**Decisión del operador (2026-12-17):** se aceptan las salvedades (9 warnings de backend + 2 advertencias de consola + observación de timing del cartel de cierre + principal preexistente sucio) y Etapa 1 cierra con **PASS con salvedades aceptadas**. La decisión queda registrada en [README.md](README.md) («Salvedades aceptadas»), en `evidencia.json` (`veredicto` y `salvedades_aceptadas`) y en la fila «GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)» de [`docs/pending_ooda_status.md`](../../pending_ooda_status.md). El freno de esta sección queda levantado.

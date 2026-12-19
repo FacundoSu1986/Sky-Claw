@@ -376,7 +376,7 @@ Get-Content 'G:\SkyClaw_R0_Rig_G\home\.sky_claw\config.toml' -Raw
 Get-Content 'C:\Users\<usuario>\.sky_claw\config.toml' -Raw
 Select-String -Path 'G:\SkyClaw_R0_Rig_G\mo2\ModOrganizer.ini' -Pattern '^(selected_profile|gamePath|base_directory)'
 Select-String -Path 'G:\Modding\MO2\SkyrimSE\modorganizer.ini' -Pattern '^(selected_profile|gamePath|base_directory|download_directory)'
-Select-String -Path '%LOCALAPPDATA%\ModOrganizer\Skyrim Special Edition\ModOrganizer.ini' -Pattern '^(selected_profile|gamePath|base_directory)'
+Select-String -Path "$env:LOCALAPPDATA\ModOrganizer\Skyrim Special Edition\ModOrganizer.ini" -Pattern '^(selected_profile|gamePath|base_directory)'
 
 # Metadatos y huellas (bytes, BOM, CRLF, UTF-8, links, estados, grasses, artefactos, verificación)
 $env:PYTHONDONTWRITEBYTECODE='1'; $env:SKYCLAW_ISOLATED='1'
