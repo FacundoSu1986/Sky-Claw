@@ -860,6 +860,12 @@ def main_page() -> None:
 
     callbacks: dict[str, Any] = {}
 
+    cofre = getattr(runtime.app_context, "cofre", None)
+    if cofre is not None:
+        callbacks["on_cofre_estado"] = cofre.estado
+        callbacks["on_cofre_accion"] = cofre.solicitar
+        callbacks["on_cofre_configurar"] = cofre.configurar
+
     def _leer_chat() -> tuple[list[dict[str, Any]], bool]:
         # P20: el panel del chat lee los mensajes frescos en cada refresco propio.
         mensajes = (

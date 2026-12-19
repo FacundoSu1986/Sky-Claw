@@ -42,6 +42,7 @@ _ITEMS = frozenset(
         "T-29",
         "T-30",
         "T-31",
+        "T-32",
         *(f"U-{numero:02d}" for numero in range(1, 13)),
         *(f"F{numero}" for numero in range(1, 10)),
         "F8 USVFS",

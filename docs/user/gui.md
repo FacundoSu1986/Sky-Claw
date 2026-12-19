@@ -32,6 +32,27 @@ entorno, inicia servicios y publica el resultado en el store reactivo.
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
 
+## Guardar Skyrim en el cofre
+
+En **Panel → Guardar en el cofre**, elegí una copia de Skyrim que ya tenga el
+SKSE de esa versión. Indicá dos carpetas vacías distintas, una para guardar el
+cofre y otra para el Skyrim desde el que arrancará MO2. Completá las ubicaciones
+de Skyrim en Steam y de tu instancia global de MO2 activa. Esa instancia debe
+usar el mismo Skyrim que ya figura en la configuración de Sky-Claw.
+
+1. Elegí **Preparar el cofre** y aprobá el paso en tu chat privado de Telegram.
+   Usá **Actualizar estado** al terminar. La tarjeta muestra el próximo paso
+   hasta que la copia esté lista.
+2. Cerrá Skyrim y MO2. Elegí **Sellar**, revisá la solicitud en Telegram y
+   aprobala una vez. Si ya tenías una copia preparada, empezá en este paso.
+3. Actualizá el estado. La tarjeta muestra la versión en el cofre, la ruta de
+   arranque de MO2 y la versión observada en Steam. Con **Volver a abrir**
+   podés inspeccionar los detalles de la copia guardada.
+
+Si se interrumpe el sellado, la tarjeta muestra el estado guardado y las
+acciones de recuperación disponibles. Las operaciones que requieren comprobar
+superficies se gestionan con el [procedimiento P7](../operations/p7_golden_master_runbook.md#126-transición-pendiente-recuperar-abortar-o-continuar).
+
 ## Pedir una descarga de Nexus
 
 En **Descargas**, escribí el número del mod de Skyrim SE o pegá su enlace de

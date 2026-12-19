@@ -19,8 +19,10 @@ from sky_claw.aislamiento import aplicar_aislamiento, perfil_aislado
 from sky_claw.app.agent.providers import ProviderConfigError, create_provider
 from sky_claw.app.agent.router import LLMRouter
 from sky_claw.app.agent.tools_facade import AsyncToolRegistry
+from sky_claw.app.cofre import ConfiguracionCofreError, ControladorCofre
 from sky_claw.app.comms.golden_master_hitl import (
     CoordinadorTelegramGoldenMaster,
+    ObjetivoTransicionGoldenMaster,
     asegurar_coordinador_golden_master,
     resolver_objetivo_golden_master_desde_config,
 )
@@ -65,7 +67,7 @@ from sky_claw.app.security.prompt_armor import build_system_header
 from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
-from sky_claw.local.local_config import escribir_campo
+from sky_claw.local.local_config import escribir_campo, persistir_campo_bloqueante
 from sky_claw.local.local_config import load as _load_legacy_json
 from sky_claw.local.mo2.brokered_dyndolod import (
     DYNDOLOD_BACKEND_STANDALONE,
@@ -677,7 +679,8 @@ class AppContext:
         # persiste y se limpia al cerrar la generación de startup.
         self.telegram_hitl_registry = TelegramHITLMessageRegistry()
         self.golden_master_coordinator: CoordinadorTelegramGoldenMaster | None = None
-        self._golden_master_objetivo: Any = None
+        self._golden_master_objetivo: ObjetivoTransicionGoldenMaster | None = None
+        self.cofre: ControladorCofre | None = None
         self._cleanup_gm_registrado: CoordinadorTelegramGoldenMaster | None = None
         self.router: LLMRouter | None = None
         # F1 (auditoría Zero-Trust 2026-07-18): bóveda de credenciales para el
@@ -1093,6 +1096,7 @@ class AppContext:
         self.golden_master_coordinator = None
         self._cleanup_gm_registrado = None
         self._golden_master_objetivo = None
+        self.cofre = None
         self.hitl = None
         self.sender = None
         self.operator_chat_id = None
@@ -2957,6 +2961,11 @@ class AppContext:
             self.tools_installer = tools_installer
             self.router = router
             self.polling = polling
+            self.cofre = ControladorCofre(
+                lambda: self._golden_master_objetivo,
+                lambda: self.golden_master_coordinator,
+                configurar=self._configurar_cofre,
+            )
             self._full_start_committed = True
             full_published = True
 
@@ -2975,6 +2984,30 @@ class AppContext:
             await self._start_all_inner()
             return
         await self._run_startup(self._start_all_inner, publishes_full=True)
+
+    async def _configurar_cofre(self, opciones: dict[str, str]) -> None:
+        if not self._full_start_committed or self._stopping or self.config_path is None:
+            raise ConfiguracionCofreError("Esperá a que Sky-Claw termine de arrancar.")
+        config_path = self.config_path
+        config = await asyncio.to_thread(Config, config_path)
+        if config.as_dict.get("golden_master") or self._golden_master_objetivo is not None:
+            raise ConfiguracionCofreError("Ya hay ubicaciones guardadas para el cofre.")
+        datos = {"golden_master": opciones}
+        objetivo = resolver_objetivo_golden_master_desde_config(datos, config_path=config_path)
+        if objetivo is None:
+            raise ConfiguracionCofreError("No se pudo comprobar la configuración del cofre.")
+        origen = objetivo.outgoing_manual_runtime_root or objetivo.managed_source_root
+        if not config.skyrim_path or pathlib.Path(config.skyrim_path) != origen:
+            raise ConfiguracionCofreError("Elegí la instancia de MO2 que apunta al Skyrim configurado en Sky-Claw.")
+        await persistir_campo_bloqueante(config_path, "golden_master", opciones)
+        self._golden_master_objetivo = objetivo
+        if self.sender is not None:
+            await asegurar_coordinador_golden_master(
+                self,
+                sender=self.sender,
+                authorized_user_id=self.operator_chat_id,
+                local_cfg=datos,
+            )
 
     async def _cerrar_golden_master(self, coordinador: CoordinadorTelegramGoldenMaster) -> None:
         """Callback for AsyncExitStack: cierra el coordinador HITL de Golden Master."""
