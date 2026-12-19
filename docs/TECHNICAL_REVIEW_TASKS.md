@@ -299,3 +299,34 @@ GA de T-25**: la matriz de smoke real debe ejercitar el flujo must-have completo
 - **Ancla que enumera (no muestrea):** la familia de mutadores de `ToolsInstaller` se detecta por introspección y se congela, al estilo de `tests/test_hitl_client_scoping.py` — un `ensure_*` nuevo rompe el ancla hasta que se le escribe su receta. La introspección cubre **qué rutas** participan y que no haya adquisiciones duplicadas en las llamadas indirectas; **cuánto dura** el lock lo cubre el test de alcance de arriba. *La propiedad, no el recordatorio: el lock cross-process solo protege si TODOS los mutadores participan.*
 - **Aceptación:** las siete rutas participan del mismo lock; ancla por introspección en verde; `docs/pending_ooda_status.md` actualizado en el mismo PR.
 - **Dependencias:** ninguna. `DistributedLockManager` ya está en uso en `sky_claw/local/tools/rollback_reconciler.py` (patrón `_bajo_el_lock_del_ritual`) — reusar ese patrón, no inventar uno nuevo.
+
+## Oleada 8 — Producto: que lo certificado se pueda usar sin runbook
+
+### T-32 · Botón «Guardar en el cofre»: proteger la versión de Skyrim desde la GUI (L)
+- **Origen:** pedido del propietario (2026-12-19). El *Frozen Runtime* / Golden Master está
+  certificado (`GOLDEN_MASTER_CERTIFIED`, 2026-11-28,
+  [certificado P7](validation/golden_master_final_certification.md)), pero para usarlo hoy hay que
+  seguir el [runbook P7](operations/p7_golden_master_runbook.md) y aprobar la transición por
+  Telegram. Para el usuario final no existe.
+- **Cambio:** una tarjeta en la GUI con lenguaje del juego —*«Guardar en el cofre»*: «Steam puede
+  actualizar Skyrim, tu partida sigue con esta versión»— que encadena las operaciones que ya existen
+  en `sky_claw/local/frozen_runtime/` (adoptar Stock → publicar Generation → crear Runtime Clone →
+  transición del binding de MO2) y muestra el estado con el mismo vocabulario: qué versión está en
+  el cofre, desde qué ruta arranca MO2 y si Steam ya actualizó la suya. Nombres de las acciones en
+  clave inmersiva (cofre, sellar, volver a abrir), nunca *Generation* / *Clone* / *binding* en la UI.
+- **Dos superficies, un recurso:** la GUI y Telegram (`golden_master_hitl`) mutan el mismo binding
+  de MO2. *La aprobación del propietario solo protege si TODAS las superficies pasan por el mismo
+  coordinador HITL y el mismo journal*: el botón no puede abrir un camino propio ni saltear la
+  aprobación por ser local.
+- **Test rojo:** con dobles de `frozen_runtime`, el clic en la tarjeta sin aprobación no muta nada;
+  con aprobación recorre las fases en orden y la UI refleja cada estado del journal (incluido
+  `PENDING` tras un corte y su recuperación). Ancla que enumere las superficies que llaman a la
+  transición, al estilo de `tests/test_hitl_client_scoping.py`: una superficie nueva rompe el ancla
+  hasta que pase por el coordinador.
+- **Aceptación:** un usuario sin leer el runbook protege su versión desde la GUI, con una sola
+  aprobación explícita, y ve en la tarjeta que la copia sigue intacta después de un update de Steam;
+  fila propia en `docs/pending_ooda_status.md` y en la tabla «Estado real» del README.
+- **Fuera de alcance:** garantía ante corte de energía (§7 del certificado) y la elección de
+  versiones que el usuario no tenga en disco.
+- **Dependencias:** ninguna de código; coordinar con la fila «Golden Master P7 — adaptador HITL
+  Telegram» del inventario.
