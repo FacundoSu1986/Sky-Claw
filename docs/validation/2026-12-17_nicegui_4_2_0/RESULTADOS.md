@@ -22,7 +22,7 @@
 
 **Semáforo estricto:** AMARILLO. Si el gate de Etapa 2 exige un PASS limpio con **0 warnings totales** y **checkout principal limpio**, entonces corresponde **NO-GO/FAIL hasta aceptar formalmente estas salvedades o limpiar el entorno**. Si el gate es «sin regresiones de #1214 y smoke funcional OK», el resultado es **PASS**.
 
-> FRENO: no se inicia Etapa 2 ni se compila ejecutable. Se espera OK del operador.
+> FRENO (levantado): el operador aceptó las salvedades el 2026-12-17 y Etapa 1 cierra con **PASS con salvedades aceptadas** (ver §8). No se compiló ni se validó el ejecutable empaquetado.
 
 ---
 
