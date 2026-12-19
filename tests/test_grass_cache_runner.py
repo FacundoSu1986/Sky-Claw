@@ -3656,3 +3656,209 @@ async def test_deadline_entre_intentos_con_intento_anterior_indeterminado(
     assert resultado.outcome == "timeout", "el deadline global manda entre intentos"
     assert mo2.launch_game.await_count == 1, "no se autoriza un segundo lanzamiento"
     assert resultado.certificado is False
+
+
+# ---------------------------------------------------------------------------
+# PR-E: binding exacto de modlist en 1.er lanzamiento y 2.º relanzamiento
+# ---------------------------------------------------------------------------
+
+
+def _setup_brokered_runner_con_evidencia(
+    tmp_path: pathlib.Path,
+    *,
+    ack: bool = False,
+    broker_activo: bool = True,
+    con_broker: bool = True,
+    mode: str = "new",
+) -> tuple[GrassCacheRunner, pathlib.Path, pathlib.Path, Any]:
+    from types import SimpleNamespace
+
+    from sky_claw.local.mo2.grass_profile import EvidenciaI2Autenticada
+    from sky_claw.local.mo2.vfs_attestation import digest_seccion_modlist
+
+    mo2_root = tmp_path / "mo2"
+    game = tmp_path / "game"
+    (game / "Data").mkdir(parents=True, exist_ok=True)
+    (game / "SkyrimSE.exe").write_bytes(b"exe")
+    (mo2_root / "overwrite" / "Grass").mkdir(parents=True, exist_ok=True)
+    profile_dir = mo2_root / "profiles" / "SkyClaw-GrassCache"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    modlist = profile_dir / "modlist.txt"
+    modlist_bytes = b"# header\n+SkyClaw - Grass Precache Config\n"
+    modlist.write_bytes(modlist_bytes)
+    (profile_dir / "plugins.txt").write_bytes(b"*Skyrim.esm\n")
+    mod_ini = mo2_root / "mods" / "SkyClaw - Grass Precache Config" / "SKSE" / "Plugins" / "GrassControl.ini"
+    mod_ini.parent.mkdir(parents=True, exist_ok=True)
+    mod_ini.write_bytes(b"[GrassConfig]\nUse-grass-cache = True\n")
+
+    evidencia = EvidenciaI2Autenticada(
+        perfil_origen="Default",
+        perfil_clon="SkyClaw-GrassCache",
+        mods_excluidos=(),
+        proveedores=(),
+        gch_habilitado=False,
+        set_grass_load_create=None,
+        modlist_bytes=modlist_bytes,
+        modlist_digest=digest_seccion_modlist(modlist_bytes),
+        broker_activo=broker_activo,
+    )
+
+    class _ReservaFalsa:
+        async def assert_owned(self, *, verify_db: bool = True) -> None:
+            return None
+
+    class _BrokerFalso:
+        def __init__(self) -> None:
+            self.aperturas: list[Any] = []
+
+        async def wait_until_ready(self, *, timeout: float) -> None:
+            return None
+
+        async def submit(self, job: Any, **kwargs: Any) -> Any:
+            return SimpleNamespace(success=True, message="")
+
+        async def open_session(self, job: Any, **kwargs: Any) -> Any:
+            self.aperturas.append(job)
+            return SimpleNamespace(pid=4321, create_time=123.0, confirmed_terminal=True)
+
+    broker = _BrokerFalso()
+    cfg = GrassCacheConfig(
+        game_path=game,
+        overwrite_grass_dir=mo2_root / "overwrite" / "Grass",
+        profile="SkyClaw-GrassCache",
+        progress_profile="Default",
+        mode=mode,  # type: ignore[arg-type]
+        ack_usvfs_no_verificado=ack,
+        vfs_config_mod="SkyClaw - Grass Precache Config",
+        reserva_operacional=_ReservaFalsa(),  # type: ignore[arg-type]
+        evidencia_usvfs=evidencia,
+    )
+    mo2 = SimpleNamespace(install_root=mo2_root, data_root=mo2_root, mods_dir=mo2_root / "mods")
+    runner = GrassCacheRunner(cfg, mo2=mo2, vfs_broker=broker if con_broker else None)  # type: ignore[arg-type]
+    runner._start_mono = time.monotonic()
+    return runner, game, modlist, broker
+
+
+async def test_runner_sin_broker_ignora_evidencia_y_exige_ack(tmp_path: pathlib.Path) -> None:
+    """M1: aunque config traiga EvidenciaI2Autenticada, sin vfs_broker sigue siendo usvfs_no_demostrado."""
+    runner, game, _, _ = _setup_brokered_runner_con_evidencia(tmp_path, ack=False, con_broker=False)
+    (game / "PrecacheGrass.txt").write_bytes(b"")
+    from sky_claw.local.tools.grass_cache_safety import PlanArranque, inventariar_cache
+
+    inv = inventariar_cache(grass_dir=runner._config.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt")
+    plan = PlanArranque(modo="new", accion="escribir_vacio", contenido=b"", inventario=inv)
+    corte = runner._inspeccionar_antes_de_lanzar(intento=0, plan=plan)
+    assert corte is not None
+    assert "usvfs_no_demostrado" in corte.motivo
+
+
+async def test_runner_corte_primer_lanzamiento_detecta_data_grass_toctou(tmp_path: pathlib.Path) -> None:
+    """M4: si aparece caché física en Data/Grass después del plan, el primer lanzamiento se corta."""
+    runner, game, _, _ = _setup_brokered_runner_con_evidencia(tmp_path, ack=False, con_broker=True)
+    (game / "PrecacheGrass.txt").write_bytes(b"")
+    (game / "Data" / "Grass").mkdir(parents=True)
+    (game / "Data" / "Grass" / "Tamrielx0000y0000.cgid").write_bytes(b"cgid")
+    from sky_claw.local.tools.grass_cache_safety import PlanArranque, inventariar_cache
+
+    inv = inventariar_cache(grass_dir=runner._config.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt")
+    plan = PlanArranque(
+        modo="new",
+        accion="escribir_vacio",
+        contenido=b"",
+        inventario=inv,
+        cobertura_usvfs="i2_broker_verificada",
+    )
+    corte = runner._inspeccionar_antes_de_lanzar(intento=0, plan=plan)
+    assert corte is not None
+    assert corte.outcome == "cache_cambio_despues_del_plan"
+
+
+async def test_runner_brokered_detecta_modlist_alterado_en_primer_y_segundo_lanzamiento(
+    tmp_path: pathlib.Path,
+) -> None:
+    """M3 y M8: binding del digest de modlist.txt contra el challenge en TODOS los intentos."""
+    runner, game, modlist, broker = _setup_brokered_runner_con_evidencia(tmp_path, ack=False, con_broker=True)
+    from sky_claw.local.tools.grass_cache_safety import PlanArranque, inventariar_cache
+
+    (game / "PrecacheGrass.txt").write_bytes(b"")
+    inv = inventariar_cache(grass_dir=runner._config.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt")
+    runner._plan = PlanArranque(
+        modo="new",
+        accion="escribir_vacio",
+        contenido=b"",
+        inventario=inv,
+        cobertura_usvfs="i2_broker_verificada",
+    )
+    runner._flag_autorizado = b""
+
+    # Intento 0 intacto pasa.
+    assert await runner._lanzar_ngio_brokered() == 4321
+    assert len(broker.aperturas) == 1
+
+    # Intento 0 con mutación TOCTOU en modlist.txt → bloquea antes de open_session (M3).
+    original = modlist.read_bytes()
+    modlist.write_bytes(original + b"+OtroMod\n")
+    with pytest.raises(OSError, match="digest divergente|modlist"):
+        await runner._lanzar_ngio_brokered()
+    assert len(broker.aperturas) == 1
+
+    # Restaurar para el intento 1 (relanzamiento tras crash), luego mutar de nuevo (M8).
+    modlist.write_bytes(original)
+    progreso = b"Tamriel\n-1,0\n"
+    (game / "PrecacheGrass.txt").write_bytes(progreso)
+    runner._intento_actual = 1
+    runner._flag_autorizado = progreso
+    assert await runner._lanzar_ngio_brokered() == 4321
+    assert len(broker.aperturas) == 2
+
+    modlist.write_bytes(original + b"+ProveedorIntruso\n")
+    with pytest.raises(OSError, match="digest divergente|modlist"):
+        await runner._lanzar_ngio_brokered()
+    assert len(broker.aperturas) == 2, "M8: el segundo relanzamiento debe rechazar un modlist mutado"
+
+
+async def test_runner_brokered_exige_section_digest_en_challenge_en_intento_0_y_1(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M3 y M8 puros: aunque el archivo coincida, si challenge.section_digests diverge se bloquea."""
+    import dataclasses as dc
+
+    runner, game, _, broker = _setup_brokered_runner_con_evidencia(tmp_path, ack=False, con_broker=True)
+    from sky_claw.local.mo2 import vfs_attestation
+    from sky_claw.local.tools.grass_cache_safety import PlanArranque, inventariar_cache
+
+    real_builder = vfs_attestation.build_attestation_challenge_for_source
+
+    def _challenge_alterado(*args: Any, **kwargs: Any) -> Any:
+        ch = real_builder(*args, **kwargs)
+        secciones = tuple(
+            (k, "0" * 64 if k == vfs_attestation.MODLIST_SECTION_NAME else v) for k, v in ch.section_digests
+        )
+        return dc.replace(ch, section_digests=secciones)
+
+    monkeypatch.setattr(gcr_mod, "build_attestation_challenge_for_source", _challenge_alterado)
+
+    (game / "PrecacheGrass.txt").write_bytes(b"")
+    inv = inventariar_cache(grass_dir=runner._config.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt")
+    runner._plan = PlanArranque(
+        modo="new",
+        accion="escribir_vacio",
+        contenido=b"",
+        inventario=inv,
+        cobertura_usvfs="i2_broker_verificada",
+    )
+    runner._flag_autorizado = b""
+
+    # Intento 0 (M3).
+    with pytest.raises(OSError, match="section|sección|modlist"):
+        await runner._lanzar_ngio_brokered()
+    assert len(broker.aperturas) == 0
+
+    # Intento 1 — segundo lanzamiento tras crash (M8).
+    progreso = b"Tamriel\n-1,0\n"
+    (game / "PrecacheGrass.txt").write_bytes(progreso)
+    runner._intento_actual = 1
+    runner._flag_autorizado = progreso
+    with pytest.raises(OSError, match="section|sección|modlist"):
+        await runner._lanzar_ngio_brokered()
+    assert len(broker.aperturas) == 0

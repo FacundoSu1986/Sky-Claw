@@ -110,13 +110,19 @@ from sky_claw.app.security.links import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from sky_claw.local.mo2.grass_profile import EvidenciaI2Autenticada
 
 logger = logging.getLogger(__name__)
 
 #: Nombre del flag que NGIO consume junto a ``SkyrimSE.exe``. Vive acá porque
 #: el inventario, el plan y el runner tienen que hablar del MISMO archivo.
 PRECACHE_FLAG: Final = "PrecacheGrass.txt"
+#: Marcador durable de HOLD duro ante un incidente de integridad en proveedores excluidos (D-E4).
+HOLD_USVFS_INCIDENTE_ARCHIVO: Final = "hold_usvfs_incidente.json"
+#: Niveles de cobertura USVFS que el plan declara explícitamente.
+CoberturaUsvfs = Literal["no_verificada", "i2_broker_verificada"]
 #: Nombre del flag ALTERNATIVO que NGIO también lee. ``Util::getProgressFilePath``
 #: (``src/Util.cpp``, tag 1.0.13) hace: si ``PrecacheGrass.txt`` existe lo usa;
 #: si no, prueba ``PrecacheGrass.txt.txt`` —"Dumb user mode for .txt.txt file
@@ -1351,6 +1357,8 @@ class PlanArranque:
     contenido: bytes
     inventario: InventarioCache
     respaldo: RespaldoVerificado | None = None
+    cobertura_usvfs: CoberturaUsvfs = "no_verificada"
+    usvfs_diferido: bool = False
 
     def a_dict(self) -> dict[str, Any]:
         return {
@@ -1358,38 +1366,162 @@ class PlanArranque:
             "accion_flag": self.accion,
             "inventario": self.inventario.a_dict(),
             "respaldo": str(self.respaldo.destino) if self.respaldo is not None else None,
-            "cobertura_usvfs": "no_verificada",
+            "cobertura_usvfs": self.cobertura_usvfs,
         }
 
 
-def exigir_cobertura_usvfs(ack_usvfs_no_verificado: bool) -> None:
+def ruta_hold_usvfs_incidente(raiz_estado: pathlib.Path) -> pathlib.Path:
+    """Ruta del marcador durable de HOLD por incidente de integridad USVFS."""
+    return raiz_estado / HOLD_USVFS_INCIDENTE_ARCHIVO
+
+
+def registrar_hold_usvfs_incidente(
+    raiz_estado: pathlib.Path,
+    *,
+    perfil: str,
+    run_id: str,
+    mod_afectado: str,
+    detalle: str,
+    archivos_afectados: Sequence[Mapping[str, Any]] | Iterable[Mapping[str, Any]],
+    remediacion: str,
+) -> pathlib.Path:
+    """Persiste atómicamente ``hold_usvfs_incidente.json`` bajo *raiz_estado* (D-E4)."""
+    _validar_raiz_fisica(
+        raiz_estado,
+        codigo_enlace="estado_raiz_enlazada",
+        codigo_no_absoluta="estado_raiz_no_absoluta",
+        codigo_ilegible="estado_raiz_ilegible",
+        que="del estado de Sky-Claw",
+    )
+    raiz_estado.mkdir(parents=True, exist_ok=True)
+    destino = ruta_hold_usvfs_incidente(raiz_estado)
+    if path_present(destino):
+        _rechazar_enlace(destino, "usvfs_incidente_integridad")
+    carga: dict[str, Any] = {
+        "version": _VERSION_MANIFIESTO,
+        "codigo": "usvfs_incidente_integridad",
+        "perfil": perfil,
+        "run_id": run_id,
+        "mod_afectado": mod_afectado,
+        "detalle": detalle,
+        "archivos_afectados": [dict(item) for item in archivos_afectados],
+        "remediacion": remediacion,
+        "registrado": time.time(),
+    }
+    _escribir_json_atomico(destino, carga)
+    return destino
+
+
+def exigir_sin_hold_usvfs_incidente(raiz_estado: pathlib.Path | None) -> None:
+    """Fail-closed si existe un marcador de incidente USVFS (válido, corrupto, ilegible o enlazado)."""
+    if raiz_estado is None:
+        return
+    destino = ruta_hold_usvfs_incidente(raiz_estado)
+    try:
+        presente = path_present(destino)
+    except OSError as exc:
+        raise GrassCacheSafetyError(
+            "usvfs_incidente_integridad",
+            f"HOLD de seguridad USVFS: no pude inspeccionar '{destino}' ({exc}). "
+            "Resolvelo manualmente antes de volver a generar.",
+        ) from exc
+    if not presente:
+        return
+    try:
+        tipo = link_kind_or_raise(destino)
+    except OSError as exc:
+        raise GrassCacheSafetyError(
+            "usvfs_incidente_integridad",
+            f"HOLD de seguridad USVFS: no pude clasificar '{destino}' ({exc}).",
+        ) from exc
+    if tipo is not None or not destino.is_file():
+        raise GrassCacheSafetyError(
+            "usvfs_incidente_integridad",
+            f"HOLD de seguridad USVFS: '{destino}' no es un archivo regular seguro ({tipo or 'no regular'}).",
+        )
+    carga = _leer_manifiesto(destino)
+    if carga is None or carga.get("codigo") != "usvfs_incidente_integridad":
+        raise GrassCacheSafetyError(
+            "usvfs_incidente_integridad",
+            f"HOLD de seguridad USVFS: el marcador '{destino}' está corrupto o ilegible. "
+            "Revisá la integridad de tus mods de caché y retirá el archivo manualmente tras verificarlos.",
+        )
+    mod = carga.get("mod_afectado") or "proveedor excluido"
+    detalle = carga.get("detalle") or "alteración inesperada post-corrida"
+    remediacion = carga.get("remediacion") or "verificá y restaurá el mod desde respaldo"
+    raise GrassCacheSafetyError(
+        "usvfs_incidente_integridad",
+        f"HOLD de seguridad USVFS activo por incidente previo en '{mod}': {detalle}. "
+        f"Remediación: {remediacion}. Marcador: {destino}",
+    )
+
+
+def es_cobertura_usvfs_verificada(
+    evidencia_usvfs: EvidenciaI2Autenticada | None,
+    *,
+    perfil: str = "",
+    perfil_clon: str = "",
+) -> bool:
+    """``True`` solo si se cumplen TODAS las condiciones conjuntivas I-2 + VFS Broker."""
+    from sky_claw.local.mo2.grass_overlay import VeredictoI2
+    from sky_claw.local.mo2.grass_profile import EvidenciaI2Autenticada
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, digest_seccion_modlist
+
+    if not isinstance(evidencia_usvfs, EvidenciaI2Autenticada):
+        return False
+    if evidencia_usvfs.broker_activo is not True:
+        return False
+    if not perfil or evidencia_usvfs.perfil_origen.lower() != perfil.lower():
+        return False
+    if not perfil_clon or evidencia_usvfs.perfil_clon.lower() != perfil_clon.lower():
+        return False
+    if any(p.veredicto is not VeredictoI2.PERMITIDO for p in evidencia_usvfs.proveedores):
+        return False
+    try:
+        return evidencia_usvfs.modlist_digest == digest_seccion_modlist(evidencia_usvfs.modlist_bytes)
+    except (VfsAttestationError, OSError, TypeError):
+        return False
+
+
+def exigir_cobertura_usvfs(
+    ack_usvfs_no_verificado: bool,
+    *,
+    evidencia_usvfs: EvidenciaI2Autenticada | None = None,
+    perfil: str = "",
+    perfil_clon: str = "",
+) -> CoberturaUsvfs:
     """HOLD de cobertura: escribir el flag VACÍO es lo que dispara el ``remove()``.
 
-    Aplica a TODO modo que escriba vacío —``new`` y ``rebuild``—, no sólo al
-    destructivo: desde ``new`` NGIO borra igual ``*.cgid``/``*.dgid``/``*.fail``
-    de ``Data/Grass``, y a través de la USVFS ese ``Data/Grass`` incluye el
-    ``Grass/`` de los mods habilitados, que este inventario NO ve. El inventario
-    local vacío prueba que no se pierde nada *de ``overwrite/Grass``*; no prueba
-    nada sobre el overlay. Mientras eso no esté demostrado en un rig, el
-    contrato no puede presentar ``new`` como inofensivo.
-
-    El ``ack`` es aceptación de riesgo, no certificación: no demuestra que los
-    archivos alcanzables estén respaldados.
+    Levanta el HOLD **solo** si se cumplen conjuntivamente las garantías de
+    :func:`es_cobertura_usvfs_verificada` (``EvidenciaI2Autenticada`` + ``broker_activo``
+    + identidad de perfil/clon + solo ``PERMITIDO`` + digest íntegro). De lo contrario,
+    exige ``ack_usvfs_no_verificado=True`` o falla cerrado con ``usvfs_no_demostrado``.
     """
+    if es_cobertura_usvfs_verificada(evidencia_usvfs, perfil=perfil, perfil_clon=perfil_clon):
+        return "i2_broker_verificada"
     if ack_usvfs_no_verificado:
-        return
+        return "no_verificada"
     raise GrassCacheSafetyError(
         "usvfs_no_demostrado",
         "HOLD: la cobertura USVFS no está demostrada. Escribir "
         f"{PRECACHE_FLAG} vacío hace que NGIO borre .cgid/.dgid/.fail de Data/Grass, que a través "
         "de la USVFS superpone el Grass/ de TODOS los mods habilitados: un .cgid que viva en un "
-        "mod NO está inventariado ni respaldado, ni en NEW ni en REBUILD. Para correr igual, "
-        "pasá ack_usvfs_no_verificado=True (queda visible en el prompt HITL y en el journal).",
+        "mod NO está inventariado ni respaldado, ni en NEW ni en REBUILD. Para correr sin esa "
+        "cobertura verificada (I-2 + VFS Broker), pasá ack_usvfs_no_verificado=True (queda visible "
+        "en el prompt HITL y en el journal).",
     )
 
 
-def _exigir_aprobacion_y_cobertura(*, aprobacion: str | None, ack_usvfs_no_verificado: bool) -> None:
-    """Precondiciones del modo destructivo: aprobación literal + reconocimiento VFS.
+def _exigir_aprobacion_y_cobertura(
+    *,
+    aprobacion: str | None,
+    ack_usvfs_no_verificado: bool,
+    evidencia_usvfs: EvidenciaI2Autenticada | None = None,
+    perfil: str = "",
+    perfil_clon: str = "",
+    diferir_cobertura_usvfs: bool = False,
+) -> CoberturaUsvfs:
+    """Precondiciones del modo destructivo: aprobación literal + reconocimiento/evidencia VFS.
 
     Vive en una función porque la usan dos llamadores en momentos distintos:
     :func:`preparar_arranque` la corre **antes de respaldar** (un HOLD no debe
@@ -1402,7 +1534,14 @@ def _exigir_aprobacion_y_cobertura(*, aprobacion: str | None, ack_usvfs_no_verif
             f"El modo REBUILD regenera el caché desde cero y NGIO borra el anterior: exige "
             f"aprobación explícita ('{APROBACION_REBUILD}').",
         )
-    exigir_cobertura_usvfs(ack_usvfs_no_verificado)
+    if diferir_cobertura_usvfs:
+        return "no_verificada"
+    return exigir_cobertura_usvfs(
+        ack_usvfs_no_verificado,
+        evidencia_usvfs=evidencia_usvfs,
+        perfil=perfil,
+        perfil_clon=perfil_clon,
+    )
 
 
 def planificar_arranque(
@@ -1413,6 +1552,10 @@ def planificar_arranque(
     respaldo: RespaldoVerificado | None = None,
     progreso_archivado: bytes | None = None,
     ack_usvfs_no_verificado: bool = False,
+    evidencia_usvfs: EvidenciaI2Autenticada | None = None,
+    perfil: str = "",
+    perfil_clon: str = "",
+    diferir_cobertura_usvfs: bool = False,
 ) -> PlanArranque:
     """Decide la acción sobre el flag o levanta ``GrassCacheSafetyError``.
 
@@ -1435,10 +1578,30 @@ def planificar_arranque(
                 f"{PRECACHE_FLAG} tiene progreso y el modo es NEW: escribir el flag vacío lo destruiría. "
                 "Usá mode='resume' para continuar desde ese progreso.",
             )
+        if diferir_cobertura_usvfs:
+            return PlanArranque(
+                modo="new",
+                accion="escribir_vacio",
+                contenido=b"",
+                inventario=inventario,
+                cobertura_usvfs="no_verificada",
+                usvfs_diferido=True,
+            )
         # NEW escribe el flag vacío: el mismo disparador de borrado de NGIO que
-        # REBUILD. Sin cobertura USVFS demostrada, HOLD (ver exigir_cobertura_usvfs).
-        exigir_cobertura_usvfs(ack_usvfs_no_verificado)
-        return PlanArranque(modo="new", accion="escribir_vacio", contenido=b"", inventario=inventario)
+        # REBUILD. Sin evidencia I-2+broker ni ack, HOLD (ver exigir_cobertura_usvfs).
+        cobertura = exigir_cobertura_usvfs(
+            ack_usvfs_no_verificado,
+            evidencia_usvfs=evidencia_usvfs,
+            perfil=perfil,
+            perfil_clon=perfil_clon,
+        )
+        return PlanArranque(
+            modo="new",
+            accion="escribir_vacio",
+            contenido=b"",
+            inventario=inventario,
+            cobertura_usvfs=cobertura,
+        )
 
     if modo == "resume":
         if inventario.flag_progreso is not None:
@@ -1456,7 +1619,14 @@ def planificar_arranque(
         )
 
     # modo == "rebuild"
-    _exigir_aprobacion_y_cobertura(aprobacion=aprobacion, ack_usvfs_no_verificado=ack_usvfs_no_verificado)
+    cobertura = _exigir_aprobacion_y_cobertura(
+        aprobacion=aprobacion,
+        ack_usvfs_no_verificado=ack_usvfs_no_verificado,
+        evidencia_usvfs=evidencia_usvfs,
+        perfil=perfil,
+        perfil_clon=perfil_clon,
+        diferir_cobertura_usvfs=diferir_cobertura_usvfs,
+    )
     if inventario.tiene_cache:
         if respaldo is None:
             raise GrassCacheSafetyError(
@@ -1470,7 +1640,13 @@ def planificar_arranque(
                 f"({respaldo.archivos}/{respaldo.bytes} vs {inventario.archivos_cache}/{inventario.bytes_cache}).",
             )
     return PlanArranque(
-        modo="rebuild", accion="escribir_vacio", contenido=b"", inventario=inventario, respaldo=respaldo
+        modo="rebuild",
+        accion="escribir_vacio",
+        contenido=b"",
+        inventario=inventario,
+        respaldo=respaldo,
+        cobertura_usvfs=cobertura,
+        usvfs_diferido=diferir_cobertura_usvfs,
     )
 
 
@@ -1523,20 +1699,33 @@ def preparar_arranque(
     raiz_estado: pathlib.Path | None = None,
     ack_usvfs_no_verificado: bool = False,
     perfil: str = "",
+    perfil_clon: str = "",
+    evidencia_usvfs: EvidenciaI2Autenticada | None = None,
+    diferir_cobertura_usvfs: bool = False,
 ) -> PlanArranque:
     """Inventaría, respalda si el modo lo exige y devuelve el plan — idempotente.
 
     Es el único punto que contesta "¿puedo arrancar?"; lo llaman el servicio
-    (antes de clonar el perfil) y el runner (antes de escribir el flag). Repetir
-    la llamada no recopia el respaldo ni rearchiva el progreso: el respaldo se
-    reusa sólo si su contenido verifica contra el caché actual.
+    (antes de clonar el perfil, y tras autenticar I-2 si corre con broker) y el
+    runner (antes de escribir el flag). Repetir la llamada no recopia el
+    respaldo ni rearchiva el progreso: el respaldo se reusa sólo si su contenido
+    verifica contra el caché actual.
     """
+    # D-E4: un incidente previo de integridad en proveedores excluidos bloquea TODO arranque.
+    exigir_sin_hold_usvfs_incidente(raiz_estado)
     # El flag alternativo se rechaza ANTES de cualquier decisión o escritura: con
     # él presente, ni el inventario ni el plan representan lo que NGIO va a leer.
     exigir_sin_flag_alternativo(game_path)
     if modo == "rebuild":
         # Fail-fast ANTES de tocar el disco: un HOLD no respalda nada.
-        _exigir_aprobacion_y_cobertura(aprobacion=aprobacion, ack_usvfs_no_verificado=ack_usvfs_no_verificado)
+        _exigir_aprobacion_y_cobertura(
+            aprobacion=aprobacion,
+            ack_usvfs_no_verificado=ack_usvfs_no_verificado,
+            evidencia_usvfs=evidencia_usvfs,
+            perfil=perfil,
+            perfil_clon=perfil_clon,
+            diferir_cobertura_usvfs=diferir_cobertura_usvfs,
+        )
     inventario = inventariar_cache(grass_dir=grass_dir, flag_path=ruta_del_flag(game_path))
     respaldo: RespaldoVerificado | None = None
     if modo == "rebuild" and inventario.tiene_cache:
@@ -1591,19 +1780,30 @@ def preparar_arranque(
         respaldo=respaldo,
         progreso_archivado=progreso,
         ack_usvfs_no_verificado=ack_usvfs_no_verificado,
+        evidencia_usvfs=evidencia_usvfs,
+        perfil=perfil,
+        perfil_clon=perfil_clon,
+        diferir_cobertura_usvfs=diferir_cobertura_usvfs,
     )
     if plan.modo == "rebuild" and plan.respaldo is not None:
         # Última comprobación de contenido antes de autorizar el ``remove()`` de
         # NGIO: el respaldo tiene que cubrir el caché TAL COMO ESTÁ AHORA.
         verificar_respaldo_para_borrado(grass_dir=grass_dir, respaldo=plan.respaldo)
-    if plan.accion == "escribir_vacio":
-        logger.warning(
-            "Grass cache: se escribirá %s vacío en %s. Cobertura USVFS NO demostrada: sólo se "
-            "inventarió %s; un .cgid en un mod habilitado no está cubierto.",
-            PRECACHE_FLAG,
-            game_path,
-            grass_dir,
-        )
+    if plan.accion == "escribir_vacio" and not plan.usvfs_diferido:
+        if plan.cobertura_usvfs == "i2_broker_verificada":
+            logger.info(
+                "Grass cache: se escribirá %s vacío en %s bajo cobertura I-2 + VFS Broker verificada.",
+                PRECACHE_FLAG,
+                game_path,
+            )
+        else:
+            logger.warning(
+                "Grass cache: se escribirá %s vacío en %s. Cobertura USVFS NO demostrada: sólo se "
+                "inventarió %s; un .cgid en un mod habilitado no está cubierto.",
+                PRECACHE_FLAG,
+                game_path,
+                grass_dir,
+            )
     return plan
 
 
@@ -1723,6 +1923,11 @@ def aplicar_plan(
     igual sabe que el flag en disco es suyo y tiene que limpiarlo.
     """
     estado = estado if estado is not None else EstadoAplicacion()
+    if plan.usvfs_diferido:
+        raise GrassCacheSafetyError(
+            "usvfs_no_demostrado",
+            "El plan tiene la cobertura USVFS diferida (evaluación pre-clon): no autoriza escribir el flag.",
+        )
     if plan.accion == "conservar":
         exigir_flag_conservado(flag_path, plan.contenido)
         estado.verificado = True
@@ -1768,11 +1973,14 @@ def ruta_de_respaldo(plan: PlanArranque) -> str:
 
 __all__ = [
     "APROBACION_REBUILD",
+    "CoberturaUsvfs",
     "EXTENSIONES_CACHE",
+    "HOLD_USVFS_INCIDENTE_ARCHIVO",
     "MODOS_GRASS_CACHE",
     "PRECACHE_FLAG",
     "PRECACHE_FLAG_ALTERNATIVO",
     "ruta_del_flag_alternativo",
+    "ruta_hold_usvfs_incidente",
     "EstadoAplicacion",
     "GrassCacheMode",
     "GrassCacheSafetyError",
@@ -1782,15 +1990,18 @@ __all__ = [
     "RespaldoVerificado",
     "aplicar_plan",
     "archivar_progreso",
+    "es_cobertura_usvfs_verificada",
     "exigir_cobertura_usvfs",
     "exigir_flag_conservado",
     "exigir_sin_flag_alternativo",
+    "exigir_sin_hold_usvfs_incidente",
     "huella_del_cache",
     "inventariar_cache",
     "neutralizar_flag",
     "planificar_arranque",
     "preparar_arranque",
     "recuperar_progreso",
+    "registrar_hold_usvfs_incidente",
     "respaldar_cache",
     "ruta_de_respaldo",
     "ruta_del_flag",

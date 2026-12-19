@@ -977,6 +977,9 @@ async def test_perfil_activado_por_pr_l_el_embudo_deja_apagar_el_mod_de_cache_en
     evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
 
     assert _modlist_del_clon(root) == [f"-{_MOD_P}", f"+{_GCH}", f"+{_NGIO}", "+ModA"]
+    from sky_claw.local.mo2.vfs_attestation import digest_seccion_modlist
+
+    bytes_clon = (root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt").read_bytes()
     assert evidencia == EvidenciaI2(
         perfil_origen=_P,
         perfil_clon="SkyClaw-GrassCache",
@@ -984,6 +987,8 @@ async def test_perfil_activado_por_pr_l_el_embudo_deja_apagar_el_mod_de_cache_en
         proveedores=(),
         gch_habilitado=True,
         set_grass_load_create=1,
+        modlist_bytes=bytes_clon,
+        modlist_digest=digest_seccion_modlist(bytes_clon),
     )
     # El perfil del usuario y sus mods quedan byte-idénticos (hash por hash).
     assert _huella_del_arbol(root / "profiles" / _P) == perfil_antes
@@ -1295,3 +1300,100 @@ async def test_un_mod_de_cache_sin_cache_bloqueante_frena_antes_de_tocar_el_clon
     with pytest.raises(GrassProfileError, match=esperado):
         await pm.excluir_proveedores_de_grass(game_path=juego)
     assert clon.read_bytes() == antes
+
+
+# --- PR-E: EvidenciaI2 autenticada con modlist_bytes y digest canónico ---------------------------
+
+
+async def test_excluir_proveedores_devuelve_modlist_bytes_y_digest_canonico(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    from sky_claw.local.mo2.vfs_attestation import digest_seccion_modlist
+
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+    modlist_clon = root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    esperado = modlist_clon.read_bytes()
+
+    assert evidencia.modlist_bytes == esperado
+    assert evidencia.modlist_digest == digest_seccion_modlist(esperado)
+
+
+async def test_autenticar_evidencia_i2_post_brokered_y_rechaza_mutacion(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    from sky_claw.local.mo2.vfs_attestation import digest_seccion_modlist
+
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+
+    # Simula `preparar_modlist_brokered`: quita BOM UTF-8 antes de autenticar.
+    modlist_clon = root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    sin_bom = modlist_clon.read_bytes().removeprefix(b"\xef\xbb\xbf")
+    modlist_clon.write_bytes(sin_bom)
+
+    autenticada = await pm.autenticar_evidencia_i2(evidencia=evidencia, game_path=juego, broker_activo=True)
+    assert autenticada.broker_activo is True
+    assert autenticada.modlist_bytes == sin_bom
+    assert autenticada.modlist_digest == digest_seccion_modlist(sin_bom)
+
+    # Mutación posterior reintroduciendo [P] → autenticar_evidencia_i2 rechaza fail-closed (M10).
+    modlist_clon.write_bytes(f"+{_MOD_P}\n".encode() + sin_bom)
+    with pytest.raises(GrassProfileError, match="proveedores de grass"):
+        await pm.autenticar_evidencia_i2(evidencia=evidencia, game_path=juego, broker_activo=True)
+
+
+async def test_gch_del_clon_no_relee_modlist_si_disco_diverge_de_bytes_autenticados(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    modlist_clon = root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    # Bytes autenticados tienen GCH habilitado con SetGrassLoadCreate=1; en disco se apaga GCH.
+    bytes_con_gch = modlist_clon.read_bytes().replace(f"+{_MOD_P}".encode(), f"-{_MOD_P}".encode())
+    modlist_clon.write_bytes(f"-{_GCH}\n".encode())
+
+    gch_habilitado, set_create = pm._gch_del_clon(modlist_clon, juego, modlist_bytes=bytes_con_gch)
+    assert (gch_habilitado, set_create) == (True, 1)
+
+
+@junction_guard
+async def test_autenticar_evidencia_i2_rechaza_modlist_bajo_junction(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+    tmp_path: pathlib.Path,
+) -> None:
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+
+    clon_dir = root / "profiles" / "SkyClaw-GrassCache"
+    destino_externo = tmp_path / "clon_externo"
+    destino_externo.mkdir()
+    modlist_real = clon_dir / "modlist.txt"
+    (destino_externo / "modlist.txt").write_bytes(modlist_real.read_bytes())
+    # Reemplazar directorio del clon por una junction NTFS.
+    import shutil
+
+    shutil.rmtree(clon_dir)
+    motivo = crear_junction(clon_dir, destino_externo)
+    assert motivo is None, motivo
+
+    with pytest.raises(GrassProfileError, match="enlace|junction|reparse|autentic|modlist"):
+        await pm.autenticar_evidencia_i2(evidencia=evidencia, game_path=juego, broker_activo=True)
+
+
+async def test_evidencia_i2_autenticada_distingue_strasse_de_strase_con_lower(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    """Identidad canónica lower() y nunca casefold(): Straße != Strasse."""
+    root, juego, pm = activado
+    ajeno = "SkyClaw - Grass Cache [Straße]"
+    _ini(root / "mods" / ajeno / "grass" / _CELDA, b"x")
+    _habilitar_arriba(root, ajeno)
+    await pm.create_clone_profile()
+
+    with pytest.raises(GrassProfileError, match="OTRO perfil"):
+        await pm.excluir_proveedores_de_grass(game_path=juego)

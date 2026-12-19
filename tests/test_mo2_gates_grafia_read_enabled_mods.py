@@ -991,7 +991,8 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
     """
     censo = {modulo: n for modulo, arbol in _arboles() if (n := _referencias(arbol, "parsear_modlist_bytes"))}
     assert censo == {
-        "sky_claw/local/mo2/vfs_attestation.py": 1,
+        # read_enabled_mods + PR-E capturar_modlist_bytes_seguro (valida captura link-safe contra perfiles ambiguos #852).
+        "sky_claw/local/mo2/vfs_attestation.py": 2,
         "sky_claw/local/mo2/grass_overlay.py": 1,
         "sky_claw/local/tools/stage_readiness.py": 1,
         "sky_claw/local/validators/etapas_previas_lods.py": 1,
@@ -1000,6 +1001,9 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         # PR-L grass cache: la reversión mira la captura PREVIA (bytes ya leídos) para saber si el mod de caché
         # estaba habilitado antes de la transición; identidad por `_coincidencias_de_mod`.
         "sky_claw/local/tools/grass_activacion.py": 1,
+        # PR-E grass cache: EvidenciaI2Autenticada.__post_init__ valida captura #852 y _gch_del_clon enumera
+        # mods habilitados desde modlist_bytes autenticado sin releer disco ni resolver identidad por grafía.
+        "sky_claw/local/mo2/grass_profile.py": 2,
     }
     assert (
         CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"

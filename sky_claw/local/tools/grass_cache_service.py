@@ -41,10 +41,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import functools
+import hashlib
 import logging
+import os
 import pathlib
+import stat
 import time
 import uuid
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -66,10 +70,11 @@ from sky_claw.app.db.locks import (
 )
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
-from sky_claw.app.security.links import path_present
+from sky_claw.app.security.links import link_kind_or_raise, path_present
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.brokered_xedit_grass import BrokeredXEditGrassRunner
-from sky_claw.local.mo2.grass_overlay import carpeta_grass
+from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
+from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, EXTENSIONES_BORRADAS_POR_NGIO, carpeta_grass
 from sky_claw.local.mo2.vfs_broker import vfs_instance_id
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
@@ -92,6 +97,7 @@ from sky_claw.local.tools.grass_cache_safety import (
     APROBACION_REBUILD,
     GrassCacheMode,
     preparar_arranque,
+    registrar_hold_usvfs_incidente,
 )
 from sky_claw.local.tools.grass_cache_verdict import (
     VeredictoCache,
@@ -362,6 +368,222 @@ class GenerateGrassCacheParams(BaseModel):
                 "y NGIO borra el anterior."
             )
         return self
+
+
+_BLOQUE_HASH_INTEGRIDAD = 1024 * 1024
+
+
+def _sha256_archivo_link_safe(ruta: pathlib.Path) -> tuple[int, str]:
+    tipo = link_kind_or_raise(ruta)
+    if tipo is not None:
+        raise OSError(f"enlace ({tipo}) detectado en {ruta}")
+    info = ruta.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise OSError(f"no es un archivo regular: {ruta}")
+    digest = hashlib.sha256()
+    total = 0
+    with ruta.open("rb") as fh:
+        while True:
+            bloque = fh.read(_BLOQUE_HASH_INTEGRIDAD)
+            if not bloque:
+                break
+            digest.update(bloque)
+            total += len(bloque)
+    return (total, digest.hexdigest())
+
+
+def _recolectar_archivos_protegidos(carpeta: pathlib.Path) -> dict[str, tuple[int, str]]:
+    """Mapa ``ruta_relativa_posix -> (bytes, sha256)`` de caché, manifiesto e INIs de un proveedor."""
+    from sky_claw.local.tools.grass_manifiesto import NOMBRE_MANIFIESTO_GRASS
+    from sky_claw.local.tools.grass_publicacion import INIS_DEL_MOD
+
+    raiz_protegidos = frozenset({NOMBRE_MANIFIESTO_GRASS.lower()})
+    inis_protegidos = frozenset(nombre.lower() for nombre in INIS_DEL_MOD)
+    archivos: dict[str, tuple[int, str]] = {}
+    if not path_present(carpeta):
+        return archivos
+    tipo_raiz = link_kind_or_raise(carpeta)
+    if tipo_raiz is not None:
+        raise OSError(f"raíz del mod es un enlace ({tipo_raiz}): {carpeta}")
+    with os.scandir(carpeta) as entradas:
+        for entrada in entradas:
+            nombre_l = entrada.name.lower()
+            ruta = pathlib.Path(entrada.path)
+            if nombre_l in raiz_protegidos:
+                archivos[entrada.name] = _sha256_archivo_link_safe(ruta)
+            elif nombre_l == CARPETA_GRASS.lower():
+                tipo_g = link_kind_or_raise(ruta)
+                if tipo_g is not None:
+                    raise OSError(f"carpeta grass/ es un enlace ({tipo_g}): {ruta}")
+                info_g = ruta.lstat()
+                if not stat.S_ISDIR(info_g.st_mode):
+                    continue
+                pila: list[tuple[pathlib.Path, str]] = [(ruta, entrada.name)]
+                while pila:
+                    actual, rel_dir = pila.pop()
+                    with os.scandir(actual) as sub:
+                        for item in sub:
+                            item_path = pathlib.Path(item.path)
+                            tipo_i = link_kind_or_raise(item_path)
+                            if tipo_i is not None:
+                                raise OSError(f"enlace ({tipo_i}) bajo grass/: {item_path}")
+                            info_i = item_path.lstat()
+                            rel_item = f"{rel_dir}/{item.name}"
+                            if stat.S_ISDIR(info_i.st_mode):
+                                pila.append((item_path, rel_item))
+                            elif (
+                                stat.S_ISREG(info_i.st_mode)
+                                and item_path.suffix.lower() in EXTENSIONES_BORRADAS_POR_NGIO
+                            ):
+                                archivos[rel_item] = _sha256_archivo_link_safe(item_path)
+            elif nombre_l == "skse":
+                tipo_s = link_kind_or_raise(ruta)
+                if tipo_s is not None:
+                    raise OSError(f"carpeta SKSE/ es un enlace ({tipo_s}): {ruta}")
+                if not stat.S_ISDIR(ruta.lstat().st_mode):
+                    continue
+                with os.scandir(ruta) as sub_skse:
+                    for item_skse in sub_skse:
+                        if item_skse.name.lower() != "plugins":
+                            continue
+                        plugins_path = pathlib.Path(item_skse.path)
+                        tipo_p = link_kind_or_raise(plugins_path)
+                        if tipo_p is not None:
+                            raise OSError(f"carpeta SKSE/Plugins/ es un enlace ({tipo_p}): {plugins_path}")
+                        if not stat.S_ISDIR(plugins_path.lstat().st_mode):
+                            continue
+                        with os.scandir(plugins_path) as sub_p:
+                            for ini in sub_p:
+                                if ini.name.lower() in inis_protegidos:
+                                    rel_ini = f"{entrada.name}/{item_skse.name}/{ini.name}"
+                                    archivos[rel_ini] = _sha256_archivo_link_safe(pathlib.Path(ini.path))
+    return archivos
+
+
+def _nombres_proveedores_a_vigilar(perfil_origen: str, mods_excluidos: Iterable[str]) -> tuple[str, ...]:
+    from sky_claw.local.tools.grass_publicacion import nombre_del_mod
+
+    candidatos: list[str] = []
+    vistos: set[str] = set()
+    try:
+        propio = nombre_del_mod(perfil_origen)
+        candidatos.append(propio)
+        vistos.add(propio.lower())
+    except ValueError:
+        pass
+    for nombre in mods_excluidos:
+        clave = nombre.lower()
+        if clave not in vistos:
+            vistos.add(clave)
+            candidatos.append(nombre)
+    return tuple(candidatos)
+
+
+def _capturar_snapshot_proveedores_excluidos(
+    mods_dir: pathlib.Path,
+    perfil_origen: str,
+    mods_excluidos: Iterable[str],
+) -> tuple[dict[str, dict[str, tuple[int, str]]], dict[str, Any] | None]:
+    """Snapshot link-safe de `[P]` y todos los proveedores excluidos antes de lanzar NGIO (D-E4)."""
+    snapshot: dict[str, dict[str, tuple[int, str]]] = {}
+    for nombre in _nombres_proveedores_a_vigilar(perfil_origen, mods_excluidos):
+        try:
+            carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
+            if carpeta is None:
+                continue
+            archivos = _recolectar_archivos_protegidos(carpeta)
+            if archivos:
+                snapshot[nombre] = archivos
+        except OSError as exc:
+            return {}, {
+                "mod_afectado": nombre,
+                "detalle": f"No pude tomar el snapshot previo de integridad de '{nombre}': {exc}",
+                "archivos_afectados": [{"mod": nombre, "ruta_relativa": ".", "estado": "ilegible_previo"}],
+                "remediacion": "Revisá permisos y enlaces del mod antes de volver a generar.",
+            }
+    return snapshot, None
+
+
+def _verificar_snapshot_proveedores_excluidos(
+    mods_dir: pathlib.Path,
+    snapshot: dict[str, dict[str, tuple[int, str]]],
+) -> dict[str, Any] | None:
+    """Compara el estado post-corrida de `[P]` y excluidos contra el snapshot previo (D-E4)."""
+    afectados: list[dict[str, Any]] = []
+    primer_mod = ""
+    for nombre, esperado in snapshot.items():
+        try:
+            carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
+            actual = {} if carpeta is None else _recolectar_archivos_protegidos(carpeta)
+        except OSError as exc:
+            if not primer_mod:
+                primer_mod = nombre
+            afectados.append(
+                {
+                    "mod": nombre,
+                    "ruta_relativa": ".",
+                    "estado": "enlace_o_ilegible",
+                    "detalle": str(exc),
+                    "sha_esperado": None,
+                    "sha_actual": None,
+                }
+            )
+            continue
+        for rel, (tam_esp, sha_esp) in sorted(esperado.items()):
+            dato_act = actual.get(rel)
+            if dato_act is None:
+                if not primer_mod:
+                    primer_mod = nombre
+                afectados.append(
+                    {
+                        "mod": nombre,
+                        "ruta_relativa": rel,
+                        "estado": "borrado",
+                        "sha_esperado": sha_esp,
+                        "sha_actual": None,
+                    }
+                )
+            elif dato_act != (tam_esp, sha_esp):
+                if not primer_mod:
+                    primer_mod = nombre
+                afectados.append(
+                    {
+                        "mod": nombre,
+                        "ruta_relativa": rel,
+                        "estado": "alterado",
+                        "sha_esperado": sha_esp,
+                        "sha_actual": dato_act[1],
+                    }
+                )
+    if not afectados:
+        return None
+    return {
+        "mod_afectado": primer_mod,
+        "detalle": f"Se detectaron {len(afectados)} archivo(s) alterados, borrados o ilegibles en proveedores excluidos.",
+        "archivos_afectados": afectados,
+        "remediacion": (
+            "Verificá los archivos afectados, restaurá el mod desde tu respaldo y recién entonces "
+            "retirá manualmente el marcador hold_usvfs_incidente.json."
+        ),
+    }
+
+
+def _registrar_incidente_si_aplica(
+    estado: pathlib.Path,
+    *,
+    perfil: str,
+    run_id: str,
+    incidente: dict[str, Any],
+) -> None:
+    registrar_hold_usvfs_incidente(
+        estado,
+        perfil=perfil,
+        run_id=run_id,
+        mod_afectado=str(incidente["mod_afectado"]),
+        detalle=str(incidente["detalle"]),
+        archivos_afectados=incidente["archivos_afectados"],
+        remediacion=str(incidente["remediacion"]),
+    )
 
 
 class GrassCacheService:
@@ -873,6 +1095,7 @@ class GrassCacheService:
         # (el GrassControl.ini efectivo es el del mod de config del clon, que el teardown retira).
         captura: ManifiestoGrass | None = None
         captura_error: str | None = None
+        incidente_usvfs: dict[str, Any] | None = None
 
         async def _exigir_leases() -> None:
             await tx.assert_owned(verify_db=True)
@@ -934,6 +1157,9 @@ class GrassCacheService:
                 runner: GrassCacheRunner | None = None
                 clone_iniciado = False
                 clone_creado = False
+                lanzamiento_iniciado = False
+                integridad_verificada = False
+                snapshot_excluidos: dict[str, dict[str, tuple[int, str]]] = {}
 
                 async def _crear_clon() -> None:
                     nonlocal clone_creado
@@ -964,6 +1190,10 @@ class GrassCacheService:
                             raiz_estado=estado,
                             ack_usvfs_no_verificado=config.ack_usvfs_no_verificado,
                             perfil=config.perfil_de_progreso,
+                            perfil_clon=pm.clone_profile,
+                            diferir_cobertura_usvfs=(
+                                self._vfs_broker is not None and not config.ack_usvfs_no_verificado
+                            ),
                         ),
                         plazo=900.0,
                     )
@@ -986,25 +1216,81 @@ class GrassCacheService:
                         await _exigir_reserva()
                         await lo_tx.drenar_mutacion(pm.disable_conflicting_mods(params.conflicting_mods))
                     await _exigir_reserva()
-                    # PR-D (I-2): el grass/ del clon tiene que ser exactamente el overwrite ANTES de armar el
-                    # mod de config (que conserva las claves del GrassControl.ini efectivo del clon) y antes
-                    # de lanzar NGIO, que en NEW borra todo .cgid que vea por USVFS.
-                    evidencia_i2 = await lo_tx.drenar_mutacion(
-                        pm.excluir_proveedores_de_grass(game_path=config.game_path)
-                    )
-                    if evidencia_i2.gch_habilitado and self._vfs_broker is None:
-                        # Trampa 5: GCH solo entra en modo generación con PrecacheGrass.txt en su cwd; el
-                        # broker lanza con cwd = raíz del juego. Sin él la corrida puede salir vacía.
-                        raise GrassCacheServiceError(
-                            "Grass Cache Helper NG está habilitado en el perfil y generar con él exige el VFS "
-                            "Broker (lanza el juego desde su carpeta). Abrí Sky-Claw con el broker disponible, o "
-                            "deshabilitá Grass Cache Helper NG en MO2 mientras generás."
+                    # PR-D (I-2) + #1228 ítem 1: loguear incidentes I-2/GCH antes del teardown en finally.
+                    try:
+                        evidencia_i2 = await lo_tx.drenar_mutacion(
+                            pm.excluir_proveedores_de_grass(game_path=config.game_path)
                         )
-                    await _exigir_reserva()
-                    await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
-                    if self._vfs_broker is not None:
+                        if evidencia_i2.gch_habilitado and self._vfs_broker is None:
+                            # Trampa 5: GCH solo entra en modo generación con PrecacheGrass.txt en su cwd; el
+                            # broker lanza con cwd = raíz del juego. Sin él la corrida puede salir vacía.
+                            raise GrassCacheServiceError(
+                                "Grass Cache Helper NG está habilitado en el perfil y generar con él exige el VFS "
+                                "Broker (lanza el juego desde su carpeta). Abrí Sky-Claw con el broker disponible, o "
+                                "deshabilitá Grass Cache Helper NG en MO2 mientras generás."
+                            )
                         await _exigir_reserva()
-                        await lo_tx.drenar_mutacion(mo2.preparar_modlist_brokered(config.profile))
+                        await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
+                        if self._vfs_broker is not None:
+                            await _exigir_reserva()
+                            await lo_tx.drenar_mutacion(mo2.preparar_modlist_brokered(config.profile))
+                            evidencia_autenticada = await lo_tx.drenar_mutacion(
+                                pm.autenticar_evidencia_i2(
+                                    evidencia=evidencia_i2,
+                                    game_path=config.game_path,
+                                    broker_activo=True,
+                                )
+                            )
+                            await lo_tx.drenar_mutacion(
+                                asyncio.to_thread(
+                                    preparar_arranque,
+                                    modo=config.mode,
+                                    game_path=config.game_path,
+                                    grass_dir=config.overwrite_grass_dir,
+                                    aprobacion=config.rebuild_approval,
+                                    raiz_estado=estado,
+                                    ack_usvfs_no_verificado=config.ack_usvfs_no_verificado,
+                                    perfil=config.perfil_de_progreso,
+                                    perfil_clon=pm.clone_profile,
+                                    evidencia_usvfs=evidencia_autenticada,
+                                ),
+                                plazo=900.0,
+                            )
+                            config = dataclasses.replace(config, evidencia_usvfs=evidencia_autenticada)
+                    except Exception as exc:  # noqa: BLE001 — registrar antes del teardown en finally
+                        logger.warning(
+                            "Stage 8 (I-2/GCH): %s",
+                            exc,
+                            extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                        )
+                        raise
+                    snapshot_excluidos, incidente_previo = await esperar_terminar(
+                        asyncio.to_thread(
+                            _capturar_snapshot_proveedores_excluidos,
+                            pm.mods_dir,
+                            pm.source_profile,
+                            evidencia_i2.mods_excluidos,
+                        ),
+                        descripcion="snapshot_proveedores_excluidos",
+                    )
+                    if incidente_previo is not None:
+                        incidente_usvfs = incidente_previo
+                        await esperar_terminar(
+                            asyncio.to_thread(
+                                _registrar_incidente_si_aplica,
+                                estado,
+                                perfil=pm.source_profile,
+                                run_id=run_id,
+                                incidente=incidente_previo,
+                            ),
+                            descripcion="registrar_hold_usvfs_incidente",
+                        )
+                        logger.error(
+                            "INCIDENTE DE SEGURIDAD USVFS previo al lanzamiento: %s",
+                            incidente_previo["detalle"],
+                            extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                        )
+                        raise GrassCacheServiceError(incidente_previo["detalle"])
                     if self._vfs_broker is not None:
                         runner = self._runner_factory(
                             config,
@@ -1020,8 +1306,35 @@ class GrassCacheService:
                             on_progress=self._make_progress_publisher(),
                             exigir_reserva=_exigir_reserva,
                         )
+                    lanzamiento_iniciado = True
                     run_result = await runner.run()
-                    if run_result.certificado:
+                    if snapshot_excluidos and not integridad_verificada:
+                        integridad_verificada = True
+                        incidente_usvfs = await esperar_terminar(
+                            asyncio.to_thread(
+                                _verificar_snapshot_proveedores_excluidos,
+                                pm.mods_dir,
+                                snapshot_excluidos,
+                            ),
+                            descripcion="verificar_integridad_proveedores_excluidos",
+                        )
+                        if incidente_usvfs is not None:
+                            await esperar_terminar(
+                                asyncio.to_thread(
+                                    _registrar_incidente_si_aplica,
+                                    estado,
+                                    perfil=pm.source_profile,
+                                    run_id=run_id,
+                                    incidente=incidente_usvfs,
+                                ),
+                                descripcion="registrar_hold_usvfs_incidente",
+                            )
+                            logger.error(
+                                "INCIDENTE DE SEGURIDAD USVFS post-corrida: %s",
+                                incidente_usvfs["detalle"],
+                                extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                            )
+                    if run_result.certificado and incidente_usvfs is None:
                         try:
                             # Guardarraíl 2: inventario y SHA-256 de los .cgid en un hilo retenido hasta
                             # terminal: el event loop (y el auto-renew de la lease) no se frena.
@@ -1042,6 +1355,38 @@ class GrassCacheService:
                         except Exception as exc:  # noqa: BLE001 — la constancia nunca tumba el ritual
                             captura_error = str(exc)
                 finally:
+                    if lanzamiento_iniciado and snapshot_excluidos and not integridad_verificada:
+                        integridad_verificada = True
+                        try:
+                            incidente_usvfs = await esperar_terminar(
+                                asyncio.to_thread(
+                                    _verificar_snapshot_proveedores_excluidos,
+                                    pm.mods_dir,
+                                    snapshot_excluidos,
+                                ),
+                                descripcion="verificar_integridad_proveedores_excluidos",
+                            )
+                            if incidente_usvfs is not None:
+                                await esperar_terminar(
+                                    asyncio.to_thread(
+                                        _registrar_incidente_si_aplica,
+                                        estado,
+                                        perfil=pm.source_profile,
+                                        run_id=run_id,
+                                        incidente=incidente_usvfs,
+                                    ),
+                                    descripcion="registrar_hold_usvfs_incidente",
+                                )
+                                logger.error(
+                                    "INCIDENTE DE SEGURIDAD USVFS post-excepción: %s",
+                                    incidente_usvfs["detalle"],
+                                    extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                                )
+                        except Exception:  # noqa: BLE001 — no enmascarar la excepción original
+                            logger.exception(
+                                "No se pudo completar la verificación post-corrida de proveedores excluidos",
+                                extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                            )
                     if reserva is not None and reserva.ok:
                         sin_verificar = self._terminalidad_no_verificada(run_result)
                         if runner is not None and runner.terminalidad_integral is not True:
@@ -1120,7 +1465,18 @@ class GrassCacheService:
         limpieza_incompleta = run_result is not None and (
             run_result.flag_residual or run_result.progreso_perdido or run_result.flag_alternativo_residual
         )
-        exito = error_msg is None and run_result is not None and run_result.success and not limpieza_incompleta
+        exito = (
+            error_msg is None
+            and run_result is not None
+            and run_result.success
+            and not limpieza_incompleta
+            and incidente_usvfs is None
+        )
+        if incidente_usvfs is not None:
+            teardown_failures = [
+                *teardown_failures,
+                f"incidente de integridad USVFS en '{incidente_usvfs['mod_afectado']}': {incidente_usvfs['detalle']}",
+            ]
         if run_result is not None and run_result.flag_residual:
             teardown_failures = [
                 *teardown_failures,
@@ -1149,11 +1505,23 @@ class GrassCacheService:
         resultado["reserva_load_order_pendiente"] = not lo_tx.reserva_liberada
         resultado["io_load_order_indeterminada"] = lo_tx.io_indeterminada
         if run_result is not None and run_result.certificado and (not exito or teardown_failures):
+            razon_inv = (
+                "integridad_proveedor_excluido_violada"
+                if incidente_usvfs is not None
+                else ("limpieza_incompleta" if limpieza_incompleta or teardown_failures else "operacion_invalidada")
+            )
             self._invalidar_certificacion(
                 resultado,
-                "limpieza_incompleta" if limpieza_incompleta or teardown_failures else "operacion_invalidada",
+                razon_inv,
                 tx_id=journal_tx,
             )
+        if incidente_usvfs is not None:
+            resultado["incidente_seguridad_usvfs"] = incidente_usvfs
+            if error_msg is None:
+                resultado["message"] = (
+                    f"HOLD de seguridad USVFS: se detectó alteración en '{incidente_usvfs['mod_afectado']}' "
+                    f"({incidente_usvfs['detalle']}). {incidente_usvfs['remediacion']}"
+                )
         if limpieza_incompleta and error_msg is None:
             resultado["message"] = "El ritual terminó, pero la limpieza del flag quedó incompleta: " + "; ".join(
                 teardown_failures
@@ -1340,6 +1708,11 @@ class GrassCacheService:
             )
         except ValueError as exc:
             raise GrassCacheServiceError(f"Configuración del runner inválida: {exc}") from exc
+
+    @property
+    def tiene_vfs_broker(self) -> bool:
+        """Indica si el servicio está cableado con un VFS Broker (consulta de solo lectura)."""
+        return self._vfs_broker is not None
 
     @staticmethod
     def _raiz_de_estado() -> pathlib.Path:

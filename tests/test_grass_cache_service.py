@@ -2736,6 +2736,7 @@ async def test_generate_con_gch_y_con_broker_sigue(tmp_path: pathlib.Path) -> No
     service, colab = _servicio(tmp_path, journal=journal)
     service._vfs_broker = AsyncMock()
     colab["profile_manager"].excluir_proveedores_de_grass.return_value = _evidencia_i2(gch=True)
+    colab["profile_manager"].autenticar_evidencia_i2.return_value = _autenticada_fake(gch=True)
 
     resultado = await service.generate(_PAYLOAD)
 
@@ -2785,3 +2786,198 @@ def test_censo_de_los_que_clonan_el_perfil_y_su_exclusion() -> None:
         # Smoke de rig de PR-I: solo Fase A.
         "scripts/qa/grass_pr_i_rig_smoke.py": {"_ejecutar_smoke": False},
     }
+
+
+# ---------------------------------------------------------------------------
+# PR-E: doble puerta brokered, integridad post-corrida de [P] y log #1228 #1
+# ---------------------------------------------------------------------------
+
+
+def _autenticada_fake(
+    *,
+    gch: bool = False,
+    mods_excluidos: tuple[str, ...] = ("SkyClaw - Grass Cache [Default]",),
+    modlist_bytes: bytes = b"+SkyClaw-GrassCache-Config\n",
+) -> Any:
+    from sky_claw.local.mo2.grass_profile import EvidenciaI2Autenticada
+    from sky_claw.local.mo2.vfs_attestation import digest_seccion_modlist
+
+    return EvidenciaI2Autenticada(
+        perfil_origen="Default",
+        perfil_clon="SkyClaw-GrassCache",
+        mods_excluidos=mods_excluidos,
+        proveedores=(),
+        gch_habilitado=gch,
+        set_grass_load_create=1 if gch else None,
+        modlist_bytes=modlist_bytes,
+        modlist_digest=digest_seccion_modlist(modlist_bytes),
+        broker_activo=True,
+    )
+
+
+async def test_generate_new_con_broker_y_sin_ack_usa_doble_puerta_y_evidencia(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    service._vfs_broker = AsyncMock()
+    pm = colab["profile_manager"]
+    pm.autenticar_evidencia_i2.return_value = _autenticada_fake()
+
+    resultado = await service.generate({**_PAYLOAD, "ack_usvfs_no_verificado": False})
+
+    assert resultado["success"] is True, resultado["message"]
+    pm.autenticar_evidencia_i2.assert_awaited_once()
+    cfg = colab["runner_factory"].call_args.args[0]
+    assert cfg.evidencia_usvfs is not None
+    assert cfg.evidencia_usvfs.broker_activo is True
+
+
+async def test_generate_bloquea_si_reverificacion_post_brokered_falla(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M10: si I-2 falla tras preparar_modlist_brokered, no se lanza el runner."""
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    service._vfs_broker = AsyncMock()
+    pm = colab["profile_manager"]
+    pm.autenticar_evidencia_i2.side_effect = GrassProfileError("modlist post-brokered reintrodujo proveedor")
+
+    resultado = await service.generate({**_PAYLOAD, "ack_usvfs_no_verificado": False})
+
+    _assert_error_de_contrato(resultado, "post-brokered")
+    colab["runner_factory"].assert_not_called()
+    pm.teardown.assert_awaited()
+
+
+@pytest.mark.parametrize("salida", ["completed", "cancelled", "timeout", "excepcion"])
+async def test_integridad_post_corrida_de_p_invalida_y_persiste_hold(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, salida: str
+) -> None:
+    """M5: cualquier alteración/borrado en [P] invalida certificación y persiste hold_usvfs_incidente.json."""
+    from sky_claw.local.tools.grass_cache_safety import ruta_hold_usvfs_incidente
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+
+    mod_p = tmp_path / "mo2" / "mods" / "SkyClaw - Grass Cache [Default]"
+    cgid = mod_p / "grass" / "Tamrielx0000y0000.cgid"
+    cgid.parent.mkdir(parents=True)
+    cgid.write_bytes(b"INTACTO")
+
+    async def _run_alterando() -> GrassCacheRunResult:
+        cgid.write_bytes(b"ALTERADO")
+        if salida == "excepcion":
+            raise RuntimeError("boom runner")
+        return _resultado_runner(
+            success=(salida == "completed"),
+            outcome=salida,  # type: ignore[arg-type]
+            verdict="completed_verified" if salida == "completed" else salida,  # type: ignore[arg-type]
+            certificado=(salida == "completed"),
+            alcance_certificado="corrida_completa" if salida == "completed" else "ninguno",
+        )
+
+    colab["runner"].run.side_effect = _run_alterando
+
+    resultado = await service.generate(dict(_PAYLOAD))
+
+    assert resultado["success"] is False
+    assert resultado.get("certificado") is not True
+    assert resultado.get("certificado_de_publicacion") is None
+    assert ruta_hold_usvfs_incidente(estado).is_file()
+    if salida == "completed":
+        assert "integridad_proveedor_excluido_violada" in resultado.get("verdict_razones", [])
+
+    # Una corrida posterior queda bloqueada por el HOLD persistido.
+    journal2 = _journal_con_loot_completado()
+    service2, colab2 = _servicio(tmp_path, journal=journal2)
+    resultado2 = await service2.generate(dict(_PAYLOAD))
+    _assert_error_de_contrato(resultado2, "hold")
+    colab2["profile_manager"].create_clone_profile.assert_not_awaited()
+
+
+async def test_falla_i2_loguea_incidente_antes_del_teardown(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #1228 ítem 1: el WARNING de stage 8 se emite antes de limpiar el clon en finally."""
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    pm = colab["profile_manager"]
+    eventos: list[str] = []
+
+    class _Grabador(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if getattr(record, "pipeline_stage", None) == 8 and "I-2/GCH" in record.getMessage():
+                eventos.append("log_incidente")
+
+    handler = _Grabador()
+    logging.getLogger("sky_claw.local.tools.grass_cache_service").addHandler(handler)
+    try:
+        pm.excluir_proveedores_de_grass.side_effect = GrassProfileError("híbrido bloqueante")
+
+        async def _teardown() -> list[pathlib.Path]:
+            eventos.append("teardown")
+            return []
+
+        pm.teardown.side_effect = _teardown
+
+        with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+            resultado = await service.generate(_PAYLOAD)
+    finally:
+        logging.getLogger("sky_claw.local.tools.grass_cache_service").removeHandler(handler)
+
+    _assert_error_de_contrato(resultado, "híbrido")
+    assert eventos == ["log_incidente", "teardown"]
+
+
+async def test_integridad_post_corrida_detecta_junction_en_p(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-E4 NTFS: una junction aparecida en [P]/grass post-corrida se detecta link-safe y activa HOLD."""
+    from sky_claw.local.tools.grass_cache_safety import ruta_hold_usvfs_incidente
+    from tests._symlink_guard import crear_junction
+
+    if os.name != "nt":
+        pytest.skip("Solo Windows/NTFS soporta junctions.")
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+
+    mod_p = tmp_path / "mo2" / "mods" / "SkyClaw - Grass Cache [Default]"
+    grass_p = mod_p / "grass"
+    grass_p.mkdir(parents=True)
+    (grass_p / "Tamrielx0000y0000.cgid").write_bytes(b"INTACTO")
+    externo = tmp_path / "externo"
+    externo.mkdir()
+    (externo / "Tamrielx0000y0000.cgid").write_bytes(b"INTACTO")
+
+    async def _run_con_junction() -> GrassCacheRunResult:
+        import shutil
+
+        shutil.rmtree(grass_p)
+        motivo = crear_junction(grass_p, externo)
+        assert motivo is None, motivo
+        return _resultado_runner(
+            success=True,
+            outcome="completed",
+            verdict="completed_verified",
+            certificado=True,
+            alcance_certificado="corrida_completa",
+        )
+
+    colab["runner"].run.side_effect = _run_con_junction
+
+    resultado = await service.generate(dict(_PAYLOAD))
+
+    assert resultado["success"] is False
+    assert resultado.get("certificado") is not True
+    assert "integridad_proveedor_excluido_violada" in resultado.get("verdict_razones", [])
+    assert ruta_hold_usvfs_incidente(estado).is_file()
