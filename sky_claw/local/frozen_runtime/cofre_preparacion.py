@@ -4,18 +4,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import stat
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from sky_claw.local.cofre_evidencia import escribir_evidencia_cofre
-from sky_claw.local.frozen_runtime.approval import _crear_json_inmutable
 from sky_claw.local.frozen_runtime.clones import admitir_clone_root_path, cargar_runtime_clone_record, validar_clone_id
 from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError
 from sky_claw.local.frozen_runtime.generation_id import construir_generation_id
 from sky_claw.local.frozen_runtime.generations import leer_generation_metadata
-from sky_claw.local.frozen_runtime.independence import descripcion_de_enlace
+from sky_claw.local.frozen_runtime.independence import descripcion_de_enlace, verificar_sin_multilinks
+from sky_claw.local.frozen_runtime.membership import (
+    DirectoryMembershipError,
+    capturar_membership_directorios,
+    exigir_coherencia_archivos_membership,
+)
 from sky_claw.local.frozen_runtime.owner_consent import IdentidadPropietario, _exigir_identidad_verificada
 from sky_claw.local.frozen_runtime.provisioning import (
     CopiaStockVerificada,
@@ -30,16 +35,17 @@ from sky_claw.local.frozen_runtime.provisioning import (
     verificar_procedencia_stock_generacion,
     verificar_runtime_setup,
 )
-from sky_claw.local.frozen_runtime.root_lock import participant_lock
 from sky_claw.local.frozen_runtime.state import load_frozen_runtime_state
 from sky_claw.local.frozen_runtime.storage import (
     active_state_path,
     admitir_storage_root,
     generations_state_dir,
     initialize_frozen_runtime_storage,
-    state_dir,
 )
 from sky_claw.local.frozen_runtime.storage_models import RuntimeCloneLifecycle
+from sky_claw.local.runtime_vault.inventory import inventory_tree
+from sky_claw.local.runtime_vault.models import InventoryError
+from sky_claw.local.runtime_vault.verification import tree_digest_from_files
 
 
 class PreparacionCofreError(FrozenRuntimeError):
@@ -47,12 +53,20 @@ class PreparacionCofreError(FrozenRuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class _EvidenciaFuente:
+    arbol: str
+    directorios: str
+    setup: str
+
+
+@dataclass(frozen=True, slots=True)
 class PropuestaPreparacion:
     paso: str
     resumen: str
     huella: str
-    _referencia: StockReference = field(compare=False, repr=False)
+    _referencia: StockReference | None = field(compare=False, repr=False)
     _copia: CopiaStockVerificada | None = field(compare=False, repr=False)
+    _fuente: _EvidenciaFuente | None = field(default=None, compare=False, repr=False)
 
 
 def _admitir_ruta(ruta: Path, *, steam: bool = False) -> Path:
@@ -107,6 +121,7 @@ class CofrePreparacion:
         evidencia = (
             _admitir_ruta(self.stock_reference_file),
             _admitir_ruta(self.approved_stock_reference_digest_file),
+            _admitir_ruta(self._registro_fuente),
         )
         rutas = (*directorios, *evidencia)
         if any(_se_solapan(ruta, otra) for indice, ruta in enumerate(rutas) for otra in rutas[indice + 1 :]):
@@ -125,8 +140,29 @@ class CofrePreparacion:
         return rutas
 
     @property
-    def _registro_adopcion(self) -> Path:
-        return state_dir(self.storage_root) / f"cofre-adopcion-{self.clone_id}.json"
+    def _registro_fuente(self) -> Path:
+        return self.approved_stock_reference_digest_file.with_name(f"cofre-aprobacion-a3-{self.clone_id}.json")
+
+    def _fuente_aprobada(self, rutas: tuple[Path, ...]) -> _EvidenciaFuente | None:
+        if not _archivo_presente(self._registro_fuente):
+            return None
+        try:
+            recibo = json.loads(self._registro_fuente.read_bytes())
+            if not isinstance(recibo, dict) or recibo.get("paso") != "A3":
+                raise ValueError("paso inesperado")
+            datos = recibo.get("fuente")
+            if (
+                not isinstance(datos, dict)
+                or set(datos) != {"arbol", "directorios", "setup"}
+                or not all(isinstance(valor, str) and valor for valor in datos.values())
+            ):
+                raise ValueError("evidencia incompleta")
+            fuente = _EvidenciaFuente(**datos)
+        except (UnicodeError, ValueError) as exc:
+            raise PreparacionCofreError("No se puede leer la aprobación de la fuente del cofre.") from exc
+        if recibo.get("huella") != self._alcance("A3", asdict(fuente), rutas):
+            raise PreparacionCofreError("Cambió el alcance de la fuente aprobada. Revisá sus rutas y versión.")
+        return fuente
 
     def _referencia_aprobada(self) -> StockReference:
         if not _archivo_presente(self.stock_reference_file):
@@ -136,25 +172,27 @@ class CofrePreparacion:
             raise PreparacionCofreError("La versión de la copia ya no coincide con la primera aprobación.")
         return referencia
 
-    def _alcance(self, paso: str, referencia: StockReference, rutas: tuple[Path, ...]) -> str:
-        alcance = [paso, referencia.reference_digest, self.clone_id, [str(ruta) for ruta in rutas]]
-        return hashlib.sha256(json.dumps(alcance, ensure_ascii=False).encode("utf-8")).hexdigest()
+    def _alcance(self, paso: str, evidencia: str | dict[str, str], rutas: tuple[Path, ...]) -> str:
+        alcance = [paso, evidencia, self.clone_id, [os.path.normcase(ruta) for ruta in rutas]]
+        return hashlib.sha256(json.dumps(alcance, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
     def _siguiente_paso(self, rutas: tuple[Path, ...]) -> str | None:
+        inicializado = load_frozen_runtime_state(active_state_path(self.storage_root)).found
+        if inicializado:
+            _exigir_sin_transicion(self.storage_root)
+        fuente = self._fuente_aprobada(rutas)
+        if fuente is None:
+            return "A3"
         if not _archivo_presente(self.approved_stock_reference_digest_file):
             return "A1"
         referencia = self._referencia_aprobada()
-        if not load_frozen_runtime_state(active_state_path(self.storage_root)).found:
+        if (
+            fuente.arbol != referencia.expected_tree.digest
+            or fuente.directorios != referencia.directory_membership.digest
+        ):
+            raise PreparacionCofreError("La referencia guardada difiere de la fuente aprobada.")
+        if not inicializado:
             return "A2"
-        _exigir_sin_transicion(self.storage_root)
-        if not _archivo_presente(self._registro_adopcion):
-            return "A3"
-        try:
-            adopcion = json.loads(self._registro_adopcion.read_bytes())
-        except (UnicodeError, ValueError) as exc:
-            raise PreparacionCofreError("No se puede leer el registro de la copia aprobada.") from exc
-        if not isinstance(adopcion, dict) or adopcion.get("huella") != self._alcance("A3", referencia, rutas):
-            raise PreparacionCofreError("Cambió el alcance de la copia aprobada. Revisá sus rutas y versión.")
         generacion = construir_generation_id(referencia.expected_runtime.game_version, referencia.expected_tree)
         if not _archivo_presente(generations_state_dir(self.storage_root) / f"{generacion}.json"):
             return "A4a"
@@ -181,22 +219,50 @@ class CofrePreparacion:
     def siguiente_paso(self) -> str | None:
         return self._siguiente_paso(self._rutas_admitidas())
 
+    def _proponer_fuente(self, rutas: tuple[Path, ...]) -> PropuestaPreparacion:
+        raiz = self.stock_source_root
+        setup = verificar_runtime_setup(raiz, verificar_mic_ejecutables=False)
+        try:
+            archivos = inventory_tree(raiz)
+            directorios = capturar_membership_directorios(raiz)
+            exigir_coherencia_archivos_membership(archivos, directorios)
+        except (InventoryError, DirectoryMembershipError) as exc:
+            raise PreparacionCofreError("No se puede inventariar la fuente del cofre.") from exc
+        independencia = verificar_sin_multilinks(raiz, etiqueta="fuente del cofre")
+        if not independencia.success:
+            raise PreparacionCofreError(independencia.message)
+        inventario = {archivo.rel_path.casefold(): (archivo.size, archivo.digest) for archivo in archivos}
+        if any(
+            inventario.get(critico.rel_path.casefold()) != (critico.size, critico.digest)
+            for critico in setup.critical_files
+        ):
+            raise PreparacionCofreError("El lanzador de la fuente cambió durante la verificación.")
+        evidencia = _EvidenciaFuente(tree_digest_from_files(archivos).digest, directorios.digest, setup.setup_id)
+        resumen = f"Aceptar la copia de Skyrim {setup.runtime_identity.game_version} con SKSE en {raiz}."
+        return PropuestaPreparacion("A3", resumen, self._alcance("A3", asdict(evidencia), rutas), None, None, evidencia)
+
     def _proponer(self, paso: str, rutas: tuple[Path, ...]) -> PropuestaPreparacion:
         if paso != self._siguiente_paso(rutas):
             raise PreparacionCofreError("La aprobación ya no corresponde al paso actual del cofre.")
+        if paso == "A3":
+            return self._proponer_fuente(rutas)
         copia = None
         if paso == "A1":
-            verificar_runtime_setup(self.stock_source_root, verificar_mic_ejecutables=False)
+            setup = verificar_runtime_setup(self.stock_source_root, verificar_mic_ejecutables=False)
             referencia = construir_referencia_stock(self.stock_source_root)
-            version = referencia.expected_runtime.game_version
+            fuente = _EvidenciaFuente(
+                referencia.expected_tree.digest, referencia.directory_membership.digest, setup.setup_id
+            )
+            if self._fuente_aprobada(rutas) != fuente or setup.runtime_identity != referencia.expected_runtime:
+                raise PreparacionCofreError("La fuente cambió después de su aprobación.")
             if _archivo_presente(self.stock_reference_file):
                 anterior = cargar_referencia_stock(self.stock_reference_file.read_bytes())
                 if anterior != referencia:
                     raise PreparacionCofreError("La referencia existente pertenece a otra copia de Skyrim.")
         else:
             referencia = self._referencia_aprobada()
-            version = referencia.expected_runtime.game_version
-        if paso in {"A3", "A4a"}:
+        version = referencia.expected_runtime.game_version
+        if paso == "A4a":
             copia = adoptar_copia_stock(
                 self.stock_source_root,
                 referencia,
@@ -215,11 +281,12 @@ class CofrePreparacion:
             f"Guardar la referencia en {self.stock_reference_file} y su aprobación "
             f"en {self.approved_stock_reference_digest_file}. Huella: {referencia.reference_digest}",
             "A2": f"Preparar la carpeta {self.storage_root} para conservar Skyrim {version}.",
-            "A3": f"Verificar y aceptar la copia {self.stock_source_root} para guardar Skyrim {version}.",
             "A4a": f"Guardar Skyrim {version} de {self.stock_source_root} en {self.storage_root}.",
             "A4b": f"Preparar la copia de Skyrim {version} para jugar desde {self.clone_parent / self.clone_id}.",
         }[paso]
-        return PropuestaPreparacion(paso, resumen, self._alcance(paso, referencia, rutas), referencia, copia)
+        return PropuestaPreparacion(
+            paso, resumen, self._alcance(paso, referencia.reference_digest, rutas), referencia, copia
+        )
 
     def proponer(self, paso: str) -> PropuestaPreparacion:
         return self._proponer(paso, self._rutas_admitidas())
@@ -238,10 +305,18 @@ class CofrePreparacion:
             "propietario": identidad.sujeto,
             "superficie": identidad.superficie.value,
         }
+        if actual.paso == "A3":
+            assert actual._fuente is not None
+            decision["fuente"] = asdict(actual._fuente)
+            # A3 deja su comprobante fuera del cofre: A2 todavía no creó el storage.
+            escribir_evidencia_cofre(self._registro_fuente, json.dumps(decision, ensure_ascii=False))
+            return
+
         archivo_aprobado = self.approved_stock_reference_digest_file
         recibo = archivo_aprobado.with_name(f"cofre-aprobacion-{uuid.uuid4().hex}.json")
         escribir_evidencia_cofre(recibo, json.dumps(decision, ensure_ascii=False))
         referencia = actual._referencia
+        assert referencia is not None
         if actual.paso == "A1":
             if not _archivo_presente(self.stock_reference_file):
                 escribir_evidencia_cofre(self.stock_reference_file, json.dumps(referencia.como_dict()))
@@ -254,14 +329,6 @@ class CofrePreparacion:
             )
             if not resultado.success:
                 raise PreparacionCofreError("No se pudo preparar la carpeta del cofre.")
-        elif actual.paso == "A3":
-            with participant_lock(self.storage_root) as handle:
-                handle.assert_owned()
-                if self._siguiente_paso(self._rutas_admitidas()) != "A3":
-                    raise PreparacionCofreError("La preparación cambió. Actualizá la tarjeta del cofre.")
-                if self._referencia_aprobada() != referencia:
-                    raise PreparacionCofreError("La referencia cambió después de la aprobación.")
-                _crear_json_inmutable(self._registro_adopcion, decision)
         elif actual.paso == "A4a":
             copia = actual._copia
             if copia is None:

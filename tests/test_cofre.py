@@ -178,7 +178,7 @@ async def test_la_preparacion_arranca_sobre_disco_nuevo(tmp_path, monkeypatch, e
         tiene_solicitud_abierta=False,
         solicitar_desde_cofre=AsyncMock(),
     )
-    preparacion = SimpleNamespace(siguiente_paso=lambda: "A1")
+    preparacion = SimpleNamespace(siguiente_paso=lambda: "A3")
     controlador = cofre.ControladorCofre(lambda: objetivo, lambda: coordinador, lambda: preparacion)
     visual = await controlador.estado()
     assert visual.acciones == ("preparar",)

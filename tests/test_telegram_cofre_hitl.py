@@ -38,7 +38,7 @@ async def test_cada_paso_de_preparacion_requiere_su_mensaje_y_su_aprobacion() ->
     pasos_ejecutados: list[str] = []
     anterior: tuple[str, int] | None = None
     try:
-        for paso in ("A1", "A2", "A3", "A4a", "A4b"):
+        for paso in ("A3", "A1", "A2", "A4a", "A4b"):
             propuesta = gm.PropuestaCofre(
                 paso, f"Preparar {paso}", lambda identidad, paso=paso: pasos_ejecutados.append(paso)
             )

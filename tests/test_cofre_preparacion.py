@@ -7,12 +7,13 @@ from typing import cast
 
 import pytest
 
+from sky_claw.local.frozen_runtime import cofre_preparacion
 from sky_claw.local.frozen_runtime.cofre_preparacion import CofrePreparacion, PreparacionCofreError
-from sky_claw.local.frozen_runtime.errors import IdentidadPropietarioNoVerificadaError
+from sky_claw.local.frozen_runtime.errors import IdentidadPropietarioNoVerificadaError, RuntimeSetupError
 from sky_claw.local.frozen_runtime.owner_consent import IdentidadPropietario, verificar_identidad_telegram
 from tests.test_frozen_runtime_p7_provisioning import _escribir_arbol, parche_identidad  # noqa: F401
 
-_PASOS = ("A1", "A2", "A3", "A4a", "A4b")
+_PASOS = ("A3", "A1", "A2", "A4a", "A4b")
 
 
 @pytest.fixture
@@ -102,7 +103,7 @@ def test_prepara_en_orden_sin_escribir_en_steam_o_en_la_copia_fuente(
 def test_una_aprobacion_no_permite_cambiar_el_arbol(
     preparacion: CofrePreparacion, propietario: IdentidadPropietario
 ) -> None:
-    propuesta = preparacion.proponer("A1")
+    propuesta = preparacion.proponer("A3")
     (preparacion.stock_source_root / "Data" / "Directorio nuevo").mkdir()
     with pytest.raises(PreparacionCofreError):
         preparacion.ejecutar(propuesta, propietario)
@@ -117,7 +118,7 @@ def test_rechaza_destino_en_steam_antes_de_escribir(preparacion: CofrePreparacio
         stock_reference_file=preparacion.managed_source_root.parent.parent / "referencia.json",
     )
     with pytest.raises(PreparacionCofreError):
-        preparacion.proponer("A1")
+        preparacion.proponer("A3")
 
 
 def test_una_copia_con_setup_alterado_no_habilita_sellado(
@@ -128,3 +129,52 @@ def test_una_copia_con_setup_alterado_no_habilita_sellado(
     (preparacion.clone_parent / preparacion.clone_id / "skse64_loader.exe").write_bytes(b"loader-cambiado")
     with pytest.raises(PreparacionCofreError, match="cambi"):
         preparacion.siguiente_paso()
+
+
+def test_la_referencia_espera_la_aprobacion_de_la_fuente(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    construir = cofre_preparacion.construir_referencia_stock
+
+    def construir_despues_de_a3(raiz: Path):
+        assert aprobada
+        return construir(raiz)
+
+    aprobada = False
+    monkeypatch.setattr(cofre_preparacion, "construir_referencia_stock", construir_despues_de_a3)
+    with pytest.raises(PreparacionCofreError, match="paso actual"):
+        preparacion.proponer("A1")
+    preparacion.ejecutar(preparacion.proponer("A3"), propietario)
+
+    assert preparacion.siguiente_paso() == "A1"
+    assert not preparacion.stock_reference_file.exists()
+    assert not preparacion.approved_stock_reference_digest_file.exists()
+    assert not preparacion.storage_root.exists()
+    aprobada = True
+    preparacion.ejecutar(preparacion.proponer("A1"), propietario)
+    assert preparacion.stock_reference_file.is_file()
+
+
+@pytest.mark.parametrize("cambio", ["directorio", "skse"])
+def test_a1_rechaza_cambios_en_la_fuente_aceptada(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario, cambio: str
+) -> None:
+    preparacion.ejecutar(preparacion.proponer("A3"), propietario)
+    if cambio == "directorio":
+        (preparacion.stock_source_root / "Data" / "Directorio nuevo").mkdir()
+    else:
+        (preparacion.stock_source_root / "skse64_loader.exe").write_bytes(b"loader-cambiado")
+
+    with pytest.raises(PreparacionCofreError, match="fuente"):
+        preparacion.proponer("A1")
+    assert not preparacion.stock_reference_file.exists()
+    assert not preparacion.storage_root.exists()
+
+
+def test_a3_rechaza_la_fuente_sin_lanzador(preparacion: CofrePreparacion, tmp_path: Path) -> None:
+    stock_sin_skse = _escribir_arbol(tmp_path / "Copia sin SKSE", con_skse=False)
+    preparacion = replace(preparacion, stock_source_root=stock_sin_skse)
+    with pytest.raises(RuntimeSetupError, match="SKSE"):
+        preparacion.proponer("A3")
+    assert not preparacion.stock_reference_file.exists()
+    assert not preparacion.storage_root.exists()

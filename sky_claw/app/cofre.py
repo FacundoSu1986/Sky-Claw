@@ -42,9 +42,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _PASOS = {
-    "A1": "Comprobar tu copia de Skyrim",
+    "A1": "Registrar la versión que vas a guardar",
     "A2": "Reservar el espacio del cofre",
-    "A3": "Revisar la copia y su lanzador",
+    "A3": "Comprobar tu copia de Skyrim con SKSE",
     "A4a": "Guardar la versión en el cofre",
     "A4b": "Preparar el arranque desde el cofre",
 }
