@@ -185,6 +185,8 @@ _ITEMS = frozenset(
         "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
         # PR-L del plan de Grass Cache: estado_grass, activación y apartado de overwrite/Grass (rig real pendiente).
         "Grass Cache: estado y activación por perfil (PR-L grass cache)",
+        # PR-D del plan de Grass Cache: invariante I-2 (clon sin proveedores de grass/, rig real pendiente).
+        "Grass Cache: clon sin proveedores de `grass/` (PR-D grass cache)",
     }
 )
 
