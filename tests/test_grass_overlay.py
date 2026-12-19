@@ -614,7 +614,7 @@ def test_el_mod_de_cache_de_otro_perfil_bloquea(tmp_path: pathlib.Path) -> None:
 
 
 def test_un_grass_sin_artefactos_no_es_proveedor(tmp_path: pathlib.Path) -> None:
-    """NGIO solo lee y borra artefactos de celda: un ``grass/`` con un leeme no está a su alcance."""
+    """NGIO solo borra ``.cgid``/``.dgid``/``.fail``: un ``grass/`` con un leeme no está a su alcance."""
     modlist_txt, mods, overwrite = _instancia(tmp_path, "+Con Leeme\n")
     (mods / "Con Leeme" / "Grass").mkdir(parents=True)
     (mods / "Con Leeme" / "Grass" / "leeme.txt").write_text("hola", encoding="utf-8")
@@ -1013,3 +1013,67 @@ def test_un_mod_de_cache_propio_sin_cache_que_se_vuelve_ilegible_al_mirar_la_rai
 
     monkeypatch.setattr(pathlib.Path, "lstat", _lstat)
     assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", MOD_PROPIO, "ilegible")]
+
+
+# ---------------------------------------------------------------------------
+# PR-D: el predicado de I-2 es el de borrado de NGIO, no el de nombre de celda
+# ---------------------------------------------------------------------------
+# ``Init()`` de NGIO-NG 1.0.13 borra TODO ``.cgid``/``.dgid``/``.fail`` de ``Data/Grass`` por
+# extensión (``grass_cache_safety``): un nombre que ``clasificar`` no reconoce como celda se pierde
+# igual. ``clasificar`` sigue decidiendo qué es caché consumible; I-2 decide qué puede borrar NGIO.
+
+NO_CELDAS = (
+    f"{CELDA}.extra.cgid",
+    "foo.cgid",
+    "foo.dgid",
+    "foo.fail",
+    "FOO.CGID",
+    "Tamriel.Dgid",
+)
+
+
+def test_el_predicado_de_i2_es_el_de_borrado_de_ngio() -> None:
+    """Ancla: lo que ``Init()`` de NGIO-NG 1.0.13 borra, congelado por igualdad literal.
+
+    Cambiar la versión fijada de NGIO-NG obliga a reverificar el predicado en su fuente.
+    """
+    assert {".cgid", ".dgid", ".fail"} == grass_overlay.EXTENSIONES_BORRADAS_POR_NGIO
+
+
+@pytest.mark.parametrize("nombre", NO_CELDAS)
+def test_un_archivo_que_ngio_borra_sin_nombre_de_celda_vuelve_proveedor_al_mod(
+    tmp_path: pathlib.Path, nombre: str
+) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Paisaje\n")
+    _cgid(mods / "Paisaje" / "Grass", nombre)
+    (mods / "Paisaje" / "Landscape.esp").write_bytes(b"x")
+    assert grass_overlay.clasificar(nombre) is None
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", "Paisaje", "mod_hibrido")]
+
+
+@pytest.mark.parametrize("nombre", NO_CELDAS)
+def test_un_archivo_que_ngio_borra_sin_nombre_de_celda_en_el_data_fisico_bloquea(
+    tmp_path: pathlib.Path, nombre: str
+) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "")
+    juego = tmp_path / "juego"
+    _cgid(juego / "Data" / "Grass", nombre)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite, juego)) == [("data", None, "data_fisico")]
+
+
+@pytest.mark.parametrize("nombre", NO_CELDAS)
+def test_un_archivo_que_ngio_borra_sin_nombre_de_celda_en_otro_perfil_bloquea(
+    tmp_path: pathlib.Path, nombre: str
+) -> None:
+    ajeno = "SkyClaw - Grass Cache [Otro]"
+    modlist_txt, mods, overwrite = _instancia(tmp_path, f"+{ajeno}\n")
+    _cgid(mods / ajeno / "Grass", nombre)
+    assert _clases(_clasificar_i2(modlist_txt, mods, overwrite)) == [("mod", ajeno, "mod_de_cache_ajeno")]
+
+
+@pytest.mark.parametrize("nombre", ["leeme.txt", "foo.cgid.bak", "foo.cgidx", "cgid", ".cgid.txt"])
+def test_lo_que_ngio_no_borra_sigue_sin_volver_proveedor(tmp_path: pathlib.Path, nombre: str) -> None:
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+Paisaje\n")
+    _cgid(mods / "Paisaje" / "Grass", nombre)
+    (mods / "Paisaje" / "Landscape.esp").write_bytes(b"x")
+    assert _clasificar_i2(modlist_txt, mods, overwrite) == ()

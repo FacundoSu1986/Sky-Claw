@@ -36,6 +36,7 @@ from typing import Final
 
 from sky_claw.app.security.links import reparse_tag_or_zero
 from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
+from sky_claw.local.tools.grass_cache_safety import EXTENSIONES_CACHE
 
 __all__ = [
     "TABLA_I2",
@@ -404,6 +405,14 @@ TABLA_I2: Final[Mapping[ClaseProveedorGrass, VeredictoI2]] = MappingProxyType(
 #: Entradas de primer nivel de un mod que trae SOLO caché (comparación sin mayúsculas).
 _ENTRADAS_SOLO_CACHE: Final[frozenset[str]] = frozenset({"grass", "meta.ini"})
 
+#: Lo que ``Init()`` de NGIO borra de ``Data/Grass`` al arrancar sin progreso: TODO archivo con
+#: estas extensiones, por extensión y sin mirar el nombre. Sale de la única definición del contrato
+#: de arranque (``grass_cache_safety.EXTENSIONES_CACHE``), la misma que inventaría y respalda el
+#: ``overwrite``. I-2 pregunta qué puede BORRAR NGIO, no qué caché CONSUME:
+#: ``foo.cgid`` no es caché para :func:`clasificar`, pero NGIO lo borra igual. Reverificar si cambia
+#: la versión fijada de NGIO-NG.
+EXTENSIONES_BORRADAS_POR_NGIO: Final[frozenset[str]] = frozenset(EXTENSIONES_CACHE)
+
 
 @dataclass(frozen=True, slots=True)
 class ProveedorClasificado:
@@ -438,11 +447,18 @@ def _entrada_sin_mayusculas(base: pathlib.Path, nombre: str) -> os.DirEntry[str]
     return None
 
 
+def _lo_borra_ngio(nombre: str) -> bool:
+    """¿NGIO borra este archivo al arrancar sin progreso? Solo la extensión, sin distinguir mayúsculas."""
+    _, punto, extension = nombre.rpartition(".")
+    return bool(punto) and f".{extension.lower()}" in EXTENSIONES_BORRADAS_POR_NGIO
+
+
 def _recorrer_grass(carpeta: pathlib.Path) -> tuple[int, pathlib.Path | None]:
-    """Cuenta los artefactos de celda bajo ``carpeta`` sin seguir enlaces.
+    """Cuenta los archivos que NGIO borraría bajo ``carpeta``, sin seguir enlaces.
 
     Devuelve ``(artefactos, enlace)``: el primer enlace encontrado corta el recorrido. Cuenta TODO
-    artefacto que :func:`clasificar` reconoce, vacío o no: NGIO lo borra igual. ``OSError`` se propaga.
+    archivo de :data:`EXTENSIONES_BORRADAS_POR_NGIO`, vacío o no y tenga o no nombre de celda: NGIO
+    lo borra igual. ``OSError`` se propaga.
     """
     artefactos = 0
     pendientes = [carpeta]
@@ -455,7 +471,7 @@ def _recorrer_grass(carpeta: pathlib.Path) -> tuple[int, pathlib.Path | None]:
                     return artefactos, pathlib.Path(entrada.path)
                 if stat.S_ISDIR(info.st_mode):
                     pendientes.append(pathlib.Path(entrada.path))
-                elif stat.S_ISREG(info.st_mode) and clasificar(entrada.name) is not None:
+                elif stat.S_ISREG(info.st_mode) and _lo_borra_ngio(entrada.name):
                     artefactos += 1
     return artefactos, None
 
