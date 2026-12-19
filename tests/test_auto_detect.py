@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import pathlib
 import threading
-import time
 from collections.abc import Awaitable, Callable
 from unittest.mock import patch
 
@@ -16,6 +15,13 @@ from sky_claw.local.auto_detect import (
     _parse_steam_library_folders,
     _read_registry_value,
 )
+
+# Márgenes de los tests de aislamiento del loop. Son techos de seguridad, no la
+# medida del test: la sincronización es por eventos y en el camino correcto
+# nunca se esperan completos. Holgados a propósito, para que un runner de CI
+# cargado no los confunda con un loop bloqueado.
+_MARGEN_HOLGADO_S = 10.0
+_ESPERA_DEL_LATIDO_S = 5.0
 
 # ---------------------------------------------------------------------------
 # find_mo2
@@ -147,15 +153,24 @@ class TestAsyncIoIsolation:
         detector: Callable[[], Awaitable[pathlib.Path | None]],
         inner_name: str,
     ) -> None:
+        # Sincronizado por eventos, no por un plazo corto: el observador
+        # recién empieza a medir cuando la operación lenta ya arrancó. Si el
+        # detector la corriera en el hilo del loop, el latido no llegaría hasta
+        # liberarla y el observador vencería con margen amplio (5 s). Un plazo
+        # de 300 ms contado desde el arranque del observador fallaba en runners
+        # de Windows cargados aunque la detección no bloqueara el loop.
         liberar = threading.Event()
+        operacion_iniciada = threading.Event()
         latido_ejecutado = threading.Event()
         latido_observado: list[bool] = []
 
         def operacion_lenta() -> None:
-            liberar.wait(timeout=1.0)
+            operacion_iniciada.set()
+            liberar.wait(timeout=_MARGEN_HOLGADO_S)
 
         def observar_latido() -> None:
-            latido_observado.append(latido_ejecutado.wait(timeout=0.30))
+            operacion_iniciada.wait(timeout=_MARGEN_HOLGADO_S)
+            latido_observado.append(latido_ejecutado.wait(timeout=_ESPERA_DEL_LATIDO_S))
             liberar.set()
 
         async def latido() -> None:
@@ -170,23 +185,24 @@ class TestAsyncIoIsolation:
                 await asyncio.gather(tarea, latido())
         finally:
             liberar.set()
-            observador.join(timeout=1.0)
+            observador.join(timeout=_MARGEN_HOLGADO_S)
 
         assert latido_observado == [True]
 
     @pytest.mark.asyncio
     async def test_find_mo2_aplica_timeout_a_una_operacion_sincrona(self) -> None:
+        # La operación solo se libera en el ``finally``, después de comprobar
+        # que el timeout la abandonó: no depende de que el loop llegue al
+        # timeout antes de que venza un temporizador.
         liberar = threading.Event()
         operacion_finalizada = threading.Event()
 
         def operacion_lenta() -> None:
             try:
-                liberar.wait(timeout=1.0)
+                liberar.wait(timeout=_MARGEN_HOLGADO_S)
             finally:
                 operacion_finalizada.set()
 
-        temporizador = threading.Timer(0.30, liberar.set)
-        temporizador.start()
         try:
             with (
                 patch.object(AutoDetector, "_find_mo2_inner", side_effect=operacion_lenta),
@@ -197,8 +213,6 @@ class TestAsyncIoIsolation:
             assert not operacion_finalizada.is_set()
         finally:
             liberar.set()
-            temporizador.cancel()
-            temporizador.join(timeout=1.0)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -248,7 +262,7 @@ class TestAsyncIoIsolation:
 
         def operacion_colgada() -> None:
             hilo_worker.append(threading.current_thread())
-            liberar.wait(timeout=2.0)
+            liberar.wait(timeout=_MARGEN_HOLGADO_S)
 
         try:
             with (
@@ -264,7 +278,7 @@ class TestAsyncIoIsolation:
         finally:
             liberar.set()
             if hilo_worker:
-                hilo_worker[0].join(timeout=2.0)
+                hilo_worker[0].join(timeout=_MARGEN_HOLGADO_S)
 
 
 # ---------------------------------------------------------------------------
@@ -349,23 +363,31 @@ class TestDetectAll:
     async def test_detect_all_handles_timeout(self) -> None:
         """detect_all doesn't crash even if individual detectors time out."""
 
+        # El probe de MO2 queda retenido hasta el ``finally``: el timeout de
+        # 10 ms vence siempre antes, aunque el loop se demore en un runner
+        # cargado (con ``time.sleep(0.10)`` la carrera dependía del reloj).
+        liberar = threading.Event()
+
         def _slow() -> None:
-            time.sleep(0.10)
+            liberar.wait(timeout=_MARGEN_HOLGADO_S)
 
-        with (
-            patch.object(AutoDetector, "_find_mo2_inner", side_effect=_slow),
-            patch("sky_claw.local.auto_detect._SEARCH_TIMEOUT", 0.01),
-            patch("sky_claw.local.auto_detect._read_registry_value", return_value=None),
-            patch("sky_claw.local.auto_detect._STEAM_DEFAULT_PATHS", ()),
-            patch("sky_claw.local.auto_detect._SKYRIM_COMMON", ()),
-            patch("sky_claw.local.auto_detect._LOOT_COMMON", ()),
-            patch("sky_claw.local.auto_detect._XEDIT_COMMON", ()),
-            patch("shutil.which", return_value=None),
-        ):
-            result = await AutoDetector.detect_all()
+        try:
+            with (
+                patch.object(AutoDetector, "_find_mo2_inner", side_effect=_slow),
+                patch("sky_claw.local.auto_detect._SEARCH_TIMEOUT", 0.01),
+                patch("sky_claw.local.auto_detect._read_registry_value", return_value=None),
+                patch("sky_claw.local.auto_detect._STEAM_DEFAULT_PATHS", ()),
+                patch("sky_claw.local.auto_detect._SKYRIM_COMMON", ()),
+                patch("sky_claw.local.auto_detect._LOOT_COMMON", ()),
+                patch("sky_claw.local.auto_detect._XEDIT_COMMON", ()),
+                patch("shutil.which", return_value=None),
+            ):
+                result = await AutoDetector.detect_all()
 
-        # MO2 should be None (timed out), others should still work.
-        assert result["mo2_root"] is None
+            # MO2 should be None (timed out), others should still work.
+            assert result["mo2_root"] is None
+        finally:
+            liberar.set()
 
 
 # ---------------------------------------------------------------------------
