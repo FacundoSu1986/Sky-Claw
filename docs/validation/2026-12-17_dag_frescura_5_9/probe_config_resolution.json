@@ -1,0 +1,84 @@
+{
+  "home": "C:\\Users\\<usuario>",
+  "config_path": "C:\\Users\\<usuario>\\.sky_claw\\config.toml",
+  "config_exists": true,
+  "config": {
+    "skyrim_path": "G:\\Modding\\FrozenClones\\clone-p7-01",
+    "llm_provider": "deepseek",
+    "first_run": false,
+    "telegram_chat_id": "<redactado>",
+    "install_dir": "G:\\Modding\\SSEDIT",
+    "gui_auto_approve_rituals": false,
+    "gui_auto_approve_downloads": false,
+    "user_display_name": "Dovahkiin",
+    "user_role": "Maestro de la Forja",
+    "golden_master": {
+      "storage_root": "G:\\Modding\\FrozenRuntime",
+      "mo2_instance_dir": "%LOCALAPPDATA%\\ModOrganizer\\Skyrim Special Edition",
+      "clone_id": "clone-p7-01",
+      "transition_policy": "stock_independent_transition",
+      "managed_source_root": "G:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition",
+      "outgoing_manual_runtime_root": "G:\\Modding\\Skyrim_Runtime_1.6.1170",
+      "stock_source_root": "G:\\Modding\\GoldenMaster_Source_1.6.1170",
+      "approved_stock_reference_digest_file": "E:\\Skyclaw_A1_Evidence\\stock_reference.approved_digest.txt"
+    }
+  },
+  "env": {
+    "HOME": null,
+    "USERPROFILE": "C:\\Users\\<usuario>",
+    "SKYCLAW_ISOLATED": null,
+    "MO2_PATH": null,
+    "MO2_PROFILE": null,
+    "SKYRIM_PATH": null,
+    "DYNDLOD_EXE": null,
+    "TEXGEN_EXE": null
+  },
+  "auto_detect": {
+    "default_mo2_root": "C:\\MO2Portable",
+    "default_mo2_root_exists": true,
+    "default_mo2_root_has_modorganizer_exe": false,
+    "find_mo2": "None",
+    "find_skyrim": "G:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition"
+  },
+  "config_as_is": {
+    "chosen_mo2_root": "C:\\MO2Portable",
+    "install_dir": "G:\\Modding\\SSEDIT",
+    "config_skyrim_path": "G:\\Modding\\FrozenClones\\clone-p7-01",
+    "resolved": {
+      "active_profile": "Default",
+      "mo2_path": "C:\\MO2Portable",
+      "data_root_estricto": "G:\\Modding\\MO2\\SkyrimSE",
+      "mods_dir": "G:\\Modding\\MO2\\SkyrimSE\\mods",
+      "skyrim_path": null,
+      "dyndolod_exe": null,
+      "texgen_exe": null
+    },
+    "note": "MontOrganizer.exe no existe en C:\\MO2Portable; el fallback de app_context no auto-detecta si la carpeta existe."
+  },
+  "real_game_with_explicit_root": {
+    "chosen_mo2_root": "G:\\Modding\\MO2\\SkyrimSE",
+    "profile": "<perfil-real>",
+    "resolved": {
+      "active_profile": "<perfil-real>",
+      "mo2_path": "G:\\Modding\\MO2\\SkyrimSE",
+      "data_root_estricto": "G:\\Modding\\MO2\\SkyrimSE",
+      "mods_dir": "G:\\Modding\\MO2\\SkyrimSE\\mods",
+      "skyrim_path": "G:\\Modding\\Skyrim_Runtime_1.6.1170",
+      "dyndolod_exe": null,
+      "texgen_exe": null
+    }
+  },
+  "real_game_with_user_skyrim_path": {
+    "configured_skyrim_path": "G:\\Modding\\FrozenClones\\clone-p7-01",
+    "path_exists": false,
+    "resolved": {
+      "active_profile": "<perfil-real>",
+      "mo2_path": "G:\\Modding\\MO2\\SkyrimSE",
+      "data_root_estricto": "G:\\Modding\\MO2\\SkyrimSE",
+      "mods_dir": "G:\\Modding\\MO2\\SkyrimSE\\mods",
+      "skyrim_path": "G:\\Modding\\FrozenClones\\clone-p7-01",
+      "dyndolod_exe": null,
+      "texgen_exe": null
+    }
+  }
+}

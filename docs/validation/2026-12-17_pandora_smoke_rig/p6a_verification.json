@@ -1,0 +1,223 @@
+{
+  "h6": {
+    "baseline_output": {
+      "count": 12,
+      "bytes": 5112246,
+      "aggregate_sha256": "071c0f03ce08955142d240bbb7640bf4959c17fe70536d7ec9890c8ff9da7696"
+    },
+    "after_output": {
+      "count": 12,
+      "bytes": 5112246,
+      "aggregate_sha256": "071c0f03ce08955142d240bbb7640bf4959c17fe70536d7ec9890c8ff9da7696"
+    },
+    "identical_to_baseline": true,
+    "rollback_artifacts": [],
+    "journal": {
+      "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\home\\.sky_claw\\state\\locks\\journal.db",
+      "exists": true,
+      "transactions": [
+        {
+          "id": 1,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:04:39",
+          "committed_at": "2026-12-17 21:04:42",
+          "rolled_back_at": null
+        },
+        {
+          "id": 2,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:05:02",
+          "committed_at": "2026-12-17 21:05:04",
+          "rolled_back_at": null
+        },
+        {
+          "id": 3,
+          "description": "pandora_animations",
+          "status": "committed",
+          "created_at": "2026-12-17 21:05:10",
+          "committed_at": "2026-12-17 21:05:12",
+          "rolled_back_at": null
+        },
+        {
+          "id": 4,
+          "description": "pandora_animations",
+          "status": "rolled_back",
+          "created_at": "2026-12-17 21:05:21",
+          "committed_at": null,
+          "rolled_back_at": "2026-12-17 21:05:23"
+        },
+        {
+          "id": 5,
+          "description": "pandora_animations",
+          "status": "rolled_back",
+          "created_at": "2026-12-17 21:29:12",
+          "committed_at": null,
+          "rolled_back_at": "2026-12-17 21:29:18"
+        }
+      ],
+      "entries": 8,
+      "pending_count": 0
+    }
+  },
+  "h5": {
+    "baseline_data_meshes": {
+      "count": 1,
+      "bytes": 433888,
+      "aggregate_sha256": "810d846c2d484fa481b6cf2a4aa75cabf571d3cf8acc6b64ec7c42c423d17b68"
+    },
+    "after_data_meshes": {
+      "count": 1,
+      "bytes": 433888,
+      "aggregate_sha256": "810d846c2d484fa481b6cf2a4aa75cabf571d3cf8acc6b64ec7c42c423d17b68"
+    },
+    "data_meshes_identical": true,
+    "game_listing_before": 330,
+    "game_listing_after": 330,
+    "game_new": [],
+    "game_removed": [],
+    "game_changed": [],
+    "game_outside_output_identical": true
+  },
+  "contract_1215": {
+    "copy_a_settings_exists": false,
+    "copy_a_ante": [],
+    "copy_a_engine_log": false,
+    "copy_b_settings_exists": false,
+    "engine_logs": {
+      "copy_a": false,
+      "output": true,
+      "data": false,
+      "game_root": false
+    },
+    "output_same_as_p2_baseline": true
+  },
+  "anti_fallback": {
+    "fallback": {
+      "before": {
+        "count": 6,
+        "bytes": 2696181
+      },
+      "after": {
+        "count": 6,
+        "bytes": 2696181,
+        "aggregate_sha256": "128ab7c1d5df90085f0055810f9e3ee60719d73e6c2398dd9bb3cba7be4f6b20"
+      },
+      "diff": []
+    },
+    "localappdata_settings": {
+      "before": {
+        "count": 1,
+        "bytes": 266
+      },
+      "after": {
+        "count": 1,
+        "bytes": 266,
+        "aggregate_sha256": "c6bfa6d05aef6e875f6f06c5050612f3750eeb57acca0f278b4a6097dc347ddf"
+      },
+      "diff": []
+    },
+    "localappdata_userconfig": {
+      "before": {
+        "count": 3,
+        "bytes": 4991
+      },
+      "after": {
+        "count": 4,
+        "bytes": 6655,
+        "aggregate_sha256": "50f0de5dd7cc658d39b1f26525a684c06844051c41fce41072192402836cd41b"
+      },
+      "diff": [
+        {
+          "rel": "Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe/5.0.0.0/user.config",
+          "before": false,
+          "after": true
+        }
+      ],
+      "files": [
+        "Pandora_Behaviour_Engine+_Url_1i1lfwswtshy5xec4miylu322kcs1qlu/4.3.0.0/user.config",
+        "Pandora_Behaviour_Engine+_Url_asv4gk1pkiyhaykmnrw2wbfmdt4bcjfw/5.0.0.0/user.config",
+        "Pandora_Behaviour_Engine+_Url_na5ccpiadojxevfefdhxcv01tewqsm2y/5.0.0.0/user.config",
+        "Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe/5.0.0.0/user.config"
+      ]
+    }
+  },
+  "real_sources": {
+    "items": [
+      {
+        "label": "pandora_output_legacy",
+        "path": "G:\\Modding\\MO2\\SkyrimSE\\mods\\PandoraOutput",
+        "count_before": 13,
+        "count_after": 13,
+        "unchanged": true
+      },
+      {
+        "label": "overwrite_Settings.json",
+        "path": "G:\\Modding\\MO2\\SkyrimSE\\overwrite\\Settings.json",
+        "count_before": 1,
+        "count_after": 1,
+        "unchanged": true
+      },
+      {
+        "label": "localappdata_Settings.json",
+        "path": "%LOCALAPPDATA%\\Pandora Behaviour Engine\\Settings.json",
+        "count_before": 1,
+        "count_after": 1,
+        "unchanged": true
+      },
+      {
+        "label": "Data_Pandora_Engine",
+        "path": "G:\\Modding\\Skyrim_Runtime_1.6.1170\\Data\\Pandora_Engine",
+        "count_before": 285,
+        "count_after": 285,
+        "unchanged": true
+      },
+      {
+        "label": "Data_Nemesis_Engine",
+        "path": "G:\\Modding\\Skyrim_Runtime_1.6.1170\\Data\\Nemesis_Engine",
+        "count_before": 11,
+        "count_after": 11,
+        "unchanged": true
+      },
+      {
+        "label": "Data_Pandora_exe",
+        "path": "G:\\Modding\\Skyrim_Runtime_1.6.1170\\Data\\Pandora Behaviour Engine+.exe",
+        "count_before": 1,
+        "count_after": 1,
+        "unchanged": true
+      },
+      {
+        "label": "profile_prueva_huevo_3",
+        "path": "G:\\Modding\\MO2\\SkyrimSE\\profiles\\<perfil-real>",
+        "count_before": 35,
+        "count_after": 35,
+        "unchanged": true
+      },
+      {
+        "label": "modorganizer.ini",
+        "path": "G:\\Modding\\MO2\\SkyrimSE\\ModOrganizer.ini",
+        "count_before": 1,
+        "count_after": 1,
+        "unchanged": true
+      }
+    ],
+    "all_unchanged": true
+  },
+  "real_absences": {
+    "Pandora_Output": false,
+    "Data_meshes": false
+  },
+  "processes": {
+    "pandora": [],
+    "gui": [],
+    "listeners": {}
+  },
+  "key_log_lines": [],
+  "userconfig": [
+    "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_1i1lfwswtshy5xec4miylu322kcs1qlu\\4.3.0.0\\user.config",
+    "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_asv4gk1pkiyhaykmnrw2wbfmdt4bcjfw\\5.0.0.0\\user.config",
+    "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_na5ccpiadojxevfefdhxcv01tewqsm2y\\5.0.0.0\\user.config",
+    "%LOCALAPPDATA%\\Pandora_Behaviour_Engine+\\Pandora_Behaviour_Engine+_Url_zgrghihfngznfmrgkmzpibnfiz10gghe\\5.0.0.0\\user.config"
+  ]
+}

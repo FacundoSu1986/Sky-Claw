@@ -1,0 +1,112 @@
+{
+  "argv": [
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\B\\Pandora Behaviour Engine+.exe",
+    "--auto_run",
+    "--auto_close",
+    "--tesv",
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\game",
+    "--output",
+    "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\p0_cli_out"
+  ],
+  "cwd": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\game",
+  "settings_written": {
+    "app": {
+      "theme": 0
+    },
+    "games": {
+      "SkyrimSE": {
+        "gameDataPath": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\game\\Data",
+        "outputPath": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\p0_settings_out"
+      }
+    }
+  },
+  "settings_sha_before": "f82aa44c93dd50c499cd87253bdda9d505cf330ab3034ab6680d342d8b19ae0f",
+  "settings_sha_after": "f82aa44c93dd50c499cd87253bdda9d505cf330ab3034ab6680d342d8b19ae0f",
+  "settings_unchanged": true,
+  "return_code": 0,
+  "timed_out": false,
+  "duration_seconds": 3.5,
+  "stdout_bytes": 57225,
+  "stderr_bytes": 0,
+  "stdout_tail": "Async (1 filters)\r\n2026-12-17 18:03:30.0413 Debug Logger Pandora.Core.Mods.ModSettingsService [Error] => EngineLog_Async (1 filters) UiLog_Async (1 filters)\r\n2026-12-17 18:03:30.0413 Debug Logger Pandora.Core.Mods.ModSettingsService [Fatal] => EngineLog_Async (1 filters) UiLog_Async (1 filters)\r\n2026-12-17 18:03:30.0413 Trace AsyncWrapper_FileTarget(Name=EngineLog_Async): Timer scheduled throttled\r\n2026-12-17 18:03:30.0413 Debug Pandora.Core.Mods.ModSettingsService [Info] Rejecting message because of a filter.\r\n2026-12-17 18:03:30.0413 Trace AsyncWrapper_ObservableTarget(Name=UiLog_Async): Writing 2 events (Timer)\r\n2026-12-17 18:03:30.0413 Trace AsyncWrapper_FileTarget(Name=EngineLog_Async): Writing 1 events (Timer)\r\n2026-12-17 18:03:30.0413 Trace AsyncWrapper_ObservableTarget(Name=UiLog_Async): Timer not scheduled, since queue empty\r\n2026-12-17 18:03:30.0413 Trace AsyncWrapper_FileTarget(Name=EngineLog_Async): Timer not scheduled, since queue empty\r\n2026-12-17 18:03:30.1083 Info LogFactory shutting down ...\r\n2026-12-17 18:03:30.1083 Info Closing old configuration.\r\n2026-12-17 18:03:30.1083 Debug LogFactory Starting Flush with timeout=15 secs\r\n2026-12-17 18:03:30.1083 Trace Flushing all 2 targets...\r\n2026-12-17 18:03:30.1083 Trace FileTarget(Name=EngineLog): FlushAsync\r\n2026-12-17 18:03:30.1083 Debug Flush completed\r\n2026-12-17 18:03:30.1083 Trace FileTarget(Name=EngineLog): FlushAsync Done\r\n2026-12-17 18:03:30.1083 Debug Closing logging configuration...\r\n2026-12-17 18:03:30.1083 Trace Closing AsyncWrapper_FileTarget(Name=EngineLog_Async)\r\n2026-12-17 18:03:30.1083 Debug AsyncWrapper_FileTarget(Name=EngineLog_Async): Closing...\r\n2026-12-17 18:03:30.1083 Debug AsyncWrapper_FileTarget(Name=EngineLog_Async): Closed.\r\n2026-12-17 18:03:30.1083 Trace Closing FileTarget(Name=EngineLog)\r\n2026-12-17 18:03:30.1083 Debug FileTarget(Name=EngineLog): Closing...\r\n2026-12-17 18:03:30.1083 Debug FileTarget(Name=EngineLog): Closed.\r\n2026-12-17 18:03:30.1083 Trace Closing ${var:EngineLogDir}/Engine.log\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${var}\r\n2026-12-17 18:03:30.1083 Trace Closing G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\p0_settings_out\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${literal}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${literal}\r\n2026-12-17 18:03:30.1083 Trace Closing ${level:uppercase=true} : ${message}${exception:format=tostring}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${level}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${literal}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${message}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${exception}\r\n2026-12-17 18:03:30.1083 Trace Closing ${event-properties:ui}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${event-properties}\r\n2026-12-17 18:03:30.1083 Trace Closing AsyncWrapper_ObservableTarget(Name=UiLog_Async)\r\n2026-12-17 18:03:30.1083 Debug AsyncWrapper_ObservableTarget(Name=UiLog_Async): Closing...\r\n2026-12-17 18:03:30.1083 Debug AsyncWrapper_ObservableTarget(Name=UiLog_Async): Closed.\r\n2026-12-17 18:03:30.1083 Trace Closing ObservableTarget([unnamed])\r\n2026-12-17 18:03:30.1083 Trace Closing ${message}${exception:format=tostring}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${message}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${exception}\r\n2026-12-17 18:03:30.1083 Trace Closing ${event-properties:ui}\r\n2026-12-17 18:03:30.1083 Trace Closing Layout Renderer: ${event-properties}\r\n2026-12-17 18:03:30.1083 Debug Finished closing logging configuration.\r\n2026-12-17 18:03:30.1083 Info LogFactory shutdown completed.\r\n2026-12-17 18:03:30.1083 Info AppDomain Shutting down. LogFactory closing...\r\n2026-12-17 18:03:30.1083 Debug LogFactory Starting Flush with timeout=1.5 secs\r\n2026-12-17 18:03:30.1162 Debug Unregistered shutdown event handler for ProcessExit.\r\n2026-12-17 18:03:30.1162 Info LogFactory has been disposed.\r\n",
+  "stderr_tail": "",
+  "settings_out": {
+    "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\p0_settings_out",
+    "exists": true,
+    "count": 12,
+    "bytes": 5112240,
+    "files": {
+      "Engine.log": {
+        "size": 1689,
+        "sha256": "75f56db0cff5db793620ad06bcdbf11d8879b09600619359c9cd357afae127a7"
+      },
+      "meshes/actors/character/Behaviors/0_Master.hkx": {
+        "size": 581200,
+        "sha256": "700ec24966bfed0d1c0b18031a3fa12f6dbac9ae5acd78568f2fc22befb34ece"
+      },
+      "meshes/actors/character/Behaviors/1hm_behavior.hkx": {
+        "size": 1216448,
+        "sha256": "366f34a45859663308b24a7859ec6cb26cf53e16904e02f0ee405de1695413c4"
+      },
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": {
+        "size": 276960,
+        "sha256": "d7dfc8f8e6d7bdd438d335de0731859c1640707a24d5670e18f5c9bb79593f81"
+      },
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": {
+        "size": 121488,
+        "sha256": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b"
+      },
+      "meshes/actors/character/Characters/DefaultMale.hkx": {
+        "size": 108864,
+        "sha256": "10cb47080269e847b7dd8dde5bffd9fc7c13af3261d5294017ce38d0c3a4e047"
+      },
+      "meshes/actors/character/Characters Female/DefaultFemale.hkx": {
+        "size": 109072,
+        "sha256": "c29d97e2078d2e7d8d8b25df94910dd6fde98feba3294a4ab7d6b5e10b957239"
+      },
+      "meshes/animationdatasinglefile.txt": {
+        "size": 1893542,
+        "sha256": "c597355d1de228f4a0da4061fac83491c4e6167d544aca7eb11d1e6f4e5fca3c"
+      },
+      "meshes/animationsetdatasinglefile.txt": {
+        "size": 801906,
+        "sha256": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+      },
+      "Pandora_Engine/ActiveMods.json": {
+        "size": 82,
+        "sha256": "6ccf8e074f1f2b6ef653d440c23dd41d2eaab22b76641a3a69ec7c0a38955a5c"
+      },
+      "Pandora_Engine/PreviousOutput.txt": {
+        "size": 872,
+        "sha256": "cefa1dbde5c55238d9013514687d0344989d9d60c1899f610a0d297045dad90d"
+      },
+      "SKSE/Plugins/fnis_aa/config.json": {
+        "size": 117,
+        "sha256": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3"
+      }
+    }
+  },
+  "cli_out": {
+    "path": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\sandbox\\p0\\p0_cli_out",
+    "exists": true,
+    "count": 0,
+    "bytes": 0,
+    "files": {}
+  },
+  "game_before_count": 330,
+  "game_after_count": 330,
+  "game_new_files": [],
+  "game_changed_files": [],
+  "data_same": true,
+  "engine_log_candidates": {
+    "copy_b_dir": "G:\\Tests_Agentes\\deepseek\\skyclaw_rig_2026-12-17\\etapa3_pandora\\copies\\B\\Engine.log",
+    "copy_b_dir_exists": false,
+    "copy_b_dir_size": null,
+    "settings_out_exists": true,
+    "settings_out_size": 1689,
+    "data_exists": false,
+    "game_root_exists": false,
+    "pandora_output_exists": false
+  },
+  "copy_b_ante_files": []
+}
