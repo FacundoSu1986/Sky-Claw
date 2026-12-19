@@ -173,8 +173,8 @@ _ITEMS = frozenset(
         "Grass Cache: Manifiesto v1 cerrado y cobertura W (PR-H grass cache)",
         # PR-I del plan de Grass Cache: Fase A xEdit bajo VFS Broker sobre el clon autorizado (rig real pendiente).
         "Grass Cache: Fase A bajo VFS Broker sobre el clon (PR-I grass cache)",
-        # P1-B: el ciclo de frescura del DAG (#1169, #1170, #1177, #1183, #1188, #1194) no tenía fila. Parcial
-        # por la limitación D4 y por la validación pendiente en Windows + MO2 real.
+        # P1-B: el ciclo de frescura del DAG (#1169..#1224, sub-PR #1225) se cierra tras la revalidación real
+        # del 2026-12-19 sobre 290829ed; F-03 queda sujeta a Grass Cache (PR-N).
         "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)",
         # P1-B abrió la fila de la excepción SCA de orjson (#1191); P1-D la cierra. La fila se cruza con el
         # job `security` de CI (sin excepciones) y con los locks (sin `orjson`).
@@ -937,17 +937,17 @@ def _violacion_de_verificado_por(fila: dict[str, str], esperados: frozenset[str]
     return f"«Verificado por» difiere: faltan {sorted(esperados - citados)}, sobran {sorted(citados - esperados)}"
 
 
-def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> None:
-    """La fila del DAG nombra cada PR del ciclo, el cierre de D4 y los defectos que impiden cerrarlo.
+def test_la_fila_del_dag_registra_el_ciclo_completo_y_su_cierre_con_salvedades() -> None:
+    """La fila del DAG nombra cada PR del ciclo, el cierre de D4 y la revalidación real del 2026-12-19.
 
-    Se enumeran los ocho PRs: una fila que perdiera uno volvería a dejar al inventario por detrás del
-    código. La corrida real del 2026-12-17 encontró F-01/G5, F-02/G2 y F-08/G9; #1224 los corrigió en
-    código, así que la fila ya no puede presentarlos como abiertos, pero sigue ``Parcial`` hasta revalidar
-    en Windows + MO2 real. F-03 queda sujeta a Grass Cache.
+    Se enumeran los PRs del ciclo: una fila que perdiera uno volvería a dejar al inventario por detrás del
+    código. Tras #1224 (incluido el sub-PR #1225) y la revalidación real del 2026-12-19 sobre 290829ed,
+    F-01/G5, F-02/G2, F-08/G9 y D4 pasaron; la fila pasa a ``Cerrado`` dejando únicamente la salvedad
+    F-03 (sujeta a Grass Cache, PR-N) y el backlog aparte.
     """
     fila = _tabla()[_FILA_DEL_DAG]
 
-    assert fila["Estado"] == "Parcial"
+    assert fila["Estado"] == "Cerrado"
     faltantes = [pr for pr in _PRS_DEL_CICLO_DEL_DAG if pr not in fila["Cerrado en"]]
     assert not faltantes, f"la fila del DAG no registra: {faltantes}"
 
@@ -957,19 +957,15 @@ def test_la_fila_del_dag_registra_el_ciclo_completo_y_lo_que_sigue_abierto() -> 
     cerrado = fila["Cerrado en"]
     assert "D4" in cerrado and "evaluar_etapa6" in cerrado and "`captura`" in cerrado
     assert "etapas_previas_lods.py" in cerrado and "synthesis_service.py" in cerrado
-    # El cambio visible: sin la ruta del juego, la etapa 6 deja de pasar en silencio.
-    assert "SKYRIM_PATH" in que_falta and "STALE" in que_falta
-    # La validación que ningún test reemplaza.
-    assert "Windows" in que_falta and "MO2" in que_falta
-    # La corrida real y los defectos reproducibles que impiden cerrar la fila.
-    assert "F-01/G5" in que_falta and "F-02/G2" in que_falta and "F-08/G9" in que_falta
-    # #1224 los corrigió: el inventario no puede seguir diciendo que bloquean (iría por detrás del código).
-    assert "corregidos en #1224" in que_falta
-    assert "bloquean el cierre" not in que_falta
-    assert "#1224" in cerrado and "RAIZ_FALTANTE_ETAPA6" in cerrado
+    assert "#1224" in cerrado and "#1225" in cerrado and "RAIZ_FALTANTE_ETAPA6" in cerrado
+    assert "2026-12-19" in cerrado and "290829ed" in cerrado
+    assert "docs/validation/2026-12-19_dag_frescura_5_9_revalidacion" in cerrado
+    assert (_RAIZ / "docs" / "validation" / "2026-12-19_dag_frescura_5_9_revalidacion" / "RESULTADOS.md").is_file()
+    # Salvedades vigentes: F-03 (etapa 8 sólo visibilidad) y backlog separado.
     assert "F-03" in que_falta and "Grass Cache" in que_falta
-    assert "docs/validation/2026-12-17_dag_frescura_5_9" in que_falta
-    assert (_RAIZ / "docs" / "validation" / "2026-12-17_dag_frescura_5_9" / "RESULTADOS.md").is_file()
+    assert "F-04/G1" in que_falta and "F-05" in que_falta
+    assert "G3" in que_falta and "G4" in que_falta and "G6" in que_falta
+    assert "F-01/G5" not in que_falta and "F-02/G2" not in que_falta and "F-08/G9" not in que_falta
 
     assert _violacion_de_verificado_por(fila, _TESTS_DE_LA_FILA_DEL_DAG) is None
 
