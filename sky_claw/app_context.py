@@ -174,6 +174,19 @@ _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
 
 
+def ruta_derivada_de_db(db_path: str | os.PathLike[str], sufijo: str) -> pathlib.Path:
+    """Ruta de una base hermana de ``--db-path`` (``_history``, ``_vault``).
+
+    Solo cambia el NOMBRE del archivo y la deja en el mismo directorio:
+    ``datos/mod_registry.db`` -> ``datos/mod_registry_history.db`` (el mismo
+    archivo de siempre). Antes se hacía ``str(db_path).replace(".db", ...)``,
+    que también reescribía directorios con ".db" en el nombre y, si el archivo
+    no terminaba en ".db", devolvía la MISMA base del registro.
+    """
+    base = pathlib.Path(db_path)
+    return base.with_name(f"{base.stem}{sufijo}{base.suffix}")
+
+
 def _es_mock_externo(valor: object) -> bool:
     """Evita importar ``unittest.mock`` en tiempo de arranque o binarios congelados."""
     return type(valor).__module__.startswith("unittest.mock")
@@ -2882,14 +2895,14 @@ class AppContext:
             self.bodyslide_cableado = tool_registry.bodyslide_cableado
             self.tool_registry = tool_registry
 
-            history_db = str(self._args.db_path).replace(".db", "_history.db")
+            history_db = str(ruta_derivada_de_db(self._args.db_path, "_history"))
             mo2_profile_path = mo2.data_root / "profiles" / active_profile
 
             # F1: provisionar el vault (si SKYCLAW_VAULT_MASTER_KEY está seteada)
             # y cablearlo al router para habilitar el hot-swap Zero-Trust de
             # credenciales. Sin la env var, vault=None y el router se comporta
             # como hasta ahora (reload_provider → False).
-            vault_db = str(self._args.db_path).replace(".db", "_vault.db")
+            vault_db = str(ruta_derivada_de_db(self._args.db_path, "_vault"))
             credential_vault = await self._await_startup(
                 self._provision_credential_vault(provider_name, api_key or "", vault_db)
             )
