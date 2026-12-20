@@ -452,7 +452,7 @@ class PropuestaCofre:
 
     paso: str
     resumen: str
-    ejecutar: Callable[[IdentidadPropietario], object]
+    ejecutar: Callable[[IdentidadPropietario, threading.Event], object]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -1433,7 +1433,7 @@ class CoordinadorTelegramGoldenMaster:
                         return _TRABAJO_ABORTADO_POR_CIERRE
                     if not _approval_module.EMISION_PRODUCTIVA_HABILITADA:
                         raise EntregaPresentacionError("Las aprobaciones del cofre están pausadas.")
-                    return propuesta.ejecutar(identidad)
+                    return propuesta.ejecutar(identidad, cancelacion)
 
                 resultado = await self._ejecutar_en_worker(ejecutar, cancelacion_event=cancelacion)
                 if isinstance(resultado, _ResultadoAbortadoPorCierre):
@@ -1584,6 +1584,13 @@ class CoordinadorTelegramGoldenMaster:
                 await self._enviar_seguro(chat_id, "❌ /gm_ayuda no admite argumentos.")
                 return None
             await self._enviar_seguro(chat_id, self._texto_ayuda())
+            return None
+        cofre_abierto = self._cofre_activa
+        if comando == "/gm_cancelar" and not resto and cofre_abierto is not None and cofre_abierto.chat_id == chat_id:
+            await self._invalidar_sesion_abierta(motivo="cancelada por el propietario")
+            await self._enviar_seguro(
+                chat_id, "Solicitud del cofre cancelada. Podés volver a pedirla desde la tarjeta."
+            )
             return None
         if self._objetivo is None:
             await self._enviar_seguro(
@@ -2329,6 +2336,7 @@ class CoordinadorTelegramGoldenMaster:
             "• <code>/gm_preparar</code> — Calcula evidencia fresca y presenta botones HITL.\n"
             "• <code>/gm_aprobar &lt;solicitud_id&gt;</code> / <code>/gm_rechazar &lt;id&gt;</code> / "
             "<code>/gm_cancelar &lt;id&gt;</code> — Decisión por texto.\n"
+            "• <code>/gm_cancelar</code> — Cancela la solicitud abierta del cofre.\n"
             "• <code>/gm_reanudar &lt;transition_id&gt;</code> — Reanuda transición consumida pre-PENDING.\n"
             "• <code>/gm_abandonar &lt;transition_id&gt; &lt;motivo&gt;</code> — Registra abandono durable.\n"
             "• <code>/gm_abortar_pendiente &lt;transition_id&gt; &lt;ip0|ninguna|sup=sha|ausente,...&gt; &lt;motivo&gt;</code> — "

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -71,6 +73,49 @@ def test_cada_paso_pide_su_propia_aprobacion(
     with pytest.raises(PreparacionCofreError):
         preparacion.ejecutar(replace(propuesta, huella="0" * 64), propietario)
 
+    assert _archivos(raiz) == antes
+    assert preparacion.siguiente_paso() == paso
+
+
+@pytest.mark.parametrize("paso", _PASOS)
+def test_cancelar_durante_la_revalidacion_no_publica_el_recibo_ni_muta(
+    preparacion: CofrePreparacion,
+    propietario: IdentidadPropietario,
+    paso: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for previo in _PASOS[: _PASOS.index(paso)]:
+        preparacion.ejecutar(preparacion.proponer(previo), propietario)
+    propuesta = preparacion.proponer(paso)
+    raiz = preparacion.storage_root.parent
+    antes = _archivos(raiz)
+    cancelacion = threading.Event()
+    revalidar = CofrePreparacion._proponer
+
+    def revalidar_con_cancelacion(
+        self: CofrePreparacion, codigo: str, rutas: tuple[Path, ...]
+    ) -> cofre_preparacion.PropuestaPreparacion:
+        actual = revalidar(self, codigo, rutas)
+        cancelacion.set()
+        return actual
+
+    monkeypatch.setattr(CofrePreparacion, "_proponer", revalidar_con_cancelacion)
+    mutaciones = {
+        nombre: Mock(wraps=getattr(cofre_preparacion, nombre))
+        for nombre in (
+            "escribir_evidencia_cofre",
+            "initialize_frozen_runtime_storage",
+            "publicar_generation_desde_stock",
+            "crear_runtime_clone_desde_generation",
+        )
+    }
+    for nombre, operacion in mutaciones.items():
+        monkeypatch.setattr(cofre_preparacion, nombre, operacion)
+    with pytest.raises(PreparacionCofreError, match="canceló"):
+        preparacion.ejecutar(propuesta, propietario, cancelacion)
+
+    for operacion in mutaciones.values():
+        operacion.assert_not_called()
     assert _archivos(raiz) == antes
     assert preparacion.siguiente_paso() == paso
 

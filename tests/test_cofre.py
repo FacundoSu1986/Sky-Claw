@@ -97,14 +97,18 @@ async def test_sellar_solo_tras_verificar_copia_y_evidencia(tarjeta, monkeypatch
     telegram.solicitar_desde_cofre.assert_awaited_once_with("sellar")
 
 
-async def test_configurar_cofre_solo_guarda_rutas_y_no_provisiona(tarjeta, tmp_path, monkeypatch):
+@pytest.mark.parametrize("origen", ["manual", "steam", "ausente"])
+async def test_configurar_cofre_solo_guarda_rutas_admitidas_y_no_provisiona(tarjeta, tmp_path, monkeypatch, origen):
     _, telegram, _, _ = tarjeta
     carpetas = {}
     for campo in ("copia_skyrim", "carpeta_cofre", "carpeta_arranque", "carpeta_steam", "instancia_mo2"):
         carpetas[campo] = tmp_path / campo
         carpetas[campo].mkdir()
     ini = carpetas["instancia_mo2"] / "modorganizer.ini"
-    ini.write_text(f"[General]\ngamePath={carpetas['carpeta_steam'].as_posix()}\n", encoding="utf-8")
+    ruta_mo2 = carpetas["carpeta_steam"] if origen == "steam" else tmp_path / "juego-manual"
+    if origen == "manual":
+        ruta_mo2.mkdir()
+    ini.write_text(f"[General]\ngamePath={ruta_mo2.as_posix()}\n", encoding="utf-8")
     monkeypatch.setattr(cofre, "discover_managed_source", lambda **kwargs: SimpleNamespace(source=True))
     validar = Mock()
     monkeypatch.setattr(
@@ -114,13 +118,22 @@ async def test_configurar_cofre_solo_guarda_rutas_y_no_provisiona(tarjeta, tmp_p
     controlador = cofre.ControladorCofre(lambda: None, lambda: telegram, configurar=guardar)
 
     assert (await controlador.estado()).puede_configurar
-    await controlador.configurar(**{campo: str(ruta) for campo, ruta in carpetas.items()})
+    mensaje = await controlador.configurar(**{campo: str(ruta) for campo, ruta in carpetas.items()})
+    if origen != "manual":
+        assert "separada de Steam" in mensaje
+        guardar.assert_not_awaited()
+        validar.assert_not_called()
+        assert not tuple(carpetas["carpeta_cofre"].iterdir())
+        assert not tuple(carpetas["carpeta_arranque"].iterdir())
+        telegram.solicitar_desde_cofre.assert_not_awaited()
+        return
 
     validar.assert_called_once_with()
     guardar.assert_awaited_once()
     datos = guardar.await_args.args[0]
     assert Path(datos["storage_root"]).parent == carpetas["carpeta_cofre"]
     assert Path(datos["clone_parent"]) == carpetas["carpeta_arranque"]
+    assert Path(datos["outgoing_manual_runtime_root"]) == ruta_mo2
     assert not tuple(carpetas["carpeta_cofre"].iterdir())
     assert not tuple(carpetas["carpeta_arranque"].iterdir())
     telegram.solicitar_desde_cofre.assert_not_awaited()

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -291,7 +292,12 @@ class CofrePreparacion:
     def proponer(self, paso: str) -> PropuestaPreparacion:
         return self._proponer(paso, self._rutas_admitidas())
 
-    def ejecutar(self, propuesta: PropuestaPreparacion, identidad: IdentidadPropietario) -> None:
+    def ejecutar(
+        self,
+        propuesta: PropuestaPreparacion,
+        identidad: IdentidadPropietario,
+        cancelacion: threading.Event | None = None,
+    ) -> None:
         _exigir_identidad_verificada(identidad)
         rutas = self._rutas_admitidas()
         actual = self._proponer(propuesta.paso, rutas)
@@ -305,16 +311,22 @@ class CofrePreparacion:
             "propietario": identidad.sujeto,
             "superficie": identidad.superficie.value,
         }
+        archivo_aprobado = self.approved_stock_reference_digest_file
         if actual.paso == "A3":
             assert actual._fuente is not None
             decision["fuente"] = asdict(actual._fuente)
             # A3 deja su comprobante fuera del cofre: A2 todavía no creó el storage.
-            escribir_evidencia_cofre(self._registro_fuente, json.dumps(decision, ensure_ascii=False))
+            recibo = self._registro_fuente
+        else:
+            recibo = archivo_aprobado.with_name(f"cofre-aprobacion-{uuid.uuid4().hex}.json")
+        contenido = json.dumps(decision, ensure_ascii=False)
+        # Con el comprobante publicado rigen la finalización y la recuperación del paso.
+        if cancelacion is not None and cancelacion.is_set():
+            raise PreparacionCofreError("La preparación del cofre se canceló antes de escribir.")
+        escribir_evidencia_cofre(recibo, contenido)
+        if actual.paso == "A3":
             return
 
-        archivo_aprobado = self.approved_stock_reference_digest_file
-        recibo = archivo_aprobado.with_name(f"cofre-aprobacion-{uuid.uuid4().hex}.json")
-        escribir_evidencia_cofre(recibo, json.dumps(decision, ensure_ascii=False))
         referencia = actual._referencia
         assert referencia is not None
         if actual.paso == "A1":

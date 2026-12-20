@@ -37,8 +37,10 @@ una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
 En **Panel → Guardar en el cofre**, elegí una copia de Skyrim que ya tenga el
 SKSE de esa versión. Indicá dos carpetas vacías distintas, una para guardar el
 cofre y otra para el Skyrim desde el que arrancará MO2. Completá las ubicaciones
-de Skyrim en Steam y de tu instancia global de MO2 activa. Esa instancia debe
-usar el mismo Skyrim que ya figura en la configuración de Sky-Claw.
+de Skyrim en Steam y de tu instancia global de MO2 activa. La instancia debe
+arrancar desde una carpeta existente y separada de Steam, distinta de la copia
+que querés guardar. Esa ruta debe coincidir con la configuración de Sky-Claw.
+Elegí **Usar estas carpetas** para guardarlas.
 
 1. Elegí **Preparar el cofre** y aprobá el paso en tu chat privado de Telegram.
    Usá **Actualizar estado** al terminar. La tarjeta muestra el próximo paso

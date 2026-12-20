@@ -112,7 +112,16 @@ def _opciones_del_cofre(
     ruta_mo2 = leer_game_path_de_mo2(mo2 / "modorganizer.ini").path
     if not ruta_mo2 or not Path(ruta_mo2).is_absolute():
         raise ConfiguracionCofreError("Elegí la carpeta de la instancia de MO2 que ya usa Skyrim.")
-    if Path(ruta_mo2) == copia:
+    origen = Path(ruta_mo2).resolve()
+    if (
+        not origen.is_dir()
+        or origen.is_relative_to(steam.resolve())
+        or any(parte.casefold() == "steamapps" for parte in origen.parts)
+    ):
+        raise ConfiguracionCofreError(
+            "Elegí una instancia de MO2 que arranque Skyrim desde una carpeta existente y separada de Steam."
+        )
+    if origen == copia.resolve():
         raise ConfiguracionCofreError("Indicá una copia de Skyrim con SKSE distinta de la carpeta que usa MO2.")
 
     opciones = {
@@ -125,9 +134,8 @@ def _opciones_del_cofre(
         "stock_reference_file": str(cofre / "referencia.json"),
         "approved_stock_reference_digest_file": str(cofre / "referencia.aprobada"),
         "transition_policy": BinderTransitionPolicy.STOCK_INDEPENDENT_TRANSITION.value,
+        "outgoing_manual_runtime_root": ruta_mo2,
     }
-    if Path(ruta_mo2) != steam:
-        opciones["outgoing_manual_runtime_root"] = ruta_mo2
     preparacion = resolver_preparacion_cofre(resolver_objetivo_golden_master_desde_config({"golden_master": opciones}))
     if preparacion is None:
         raise ConfiguracionCofreError("No pudimos comprobar las ubicaciones del cofre.")
@@ -300,7 +308,10 @@ class ControladorCofre:
             return replace(
                 estado,
                 acciones=tuple(a for a in estado.acciones if a == "abrir"),
-                detalle="Hay una solicitud abierta. Revisá tu chat privado de Telegram y actualizá la tarjeta.",
+                detalle=(
+                    "Hay una solicitud abierta. Revisá tu chat privado de Telegram. "
+                    "Si borraste el mensaje, mandá /gm_cancelar en ese chat."
+                ),
             )
         return estado
 

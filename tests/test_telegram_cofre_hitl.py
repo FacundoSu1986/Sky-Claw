@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import pathlib
+import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -40,7 +41,7 @@ async def test_cada_paso_de_preparacion_requiere_su_mensaje_y_su_aprobacion() ->
     try:
         for paso in ("A3", "A1", "A2", "A4a", "A4b"):
             propuesta = gm.PropuestaCofre(
-                paso, f"Preparar {paso}", lambda identidad, paso=paso: pasos_ejecutados.append(paso)
+                paso, f"Preparar {paso}", lambda identidad, cancelacion, paso=paso: pasos_ejecutados.append(paso)
             )
             antes = list(pasos_ejecutados)
             await coordinador.solicitar_desde_cofre("preparar", propuesta=propuesta)
@@ -279,3 +280,84 @@ async def test_una_entrega_tardia_no_reabre_el_cofre_despues_de_recargar() -> No
         desbloqueado.set()
         await asyncio.gather(solicitud, return_exceptions=True)
         await coordinador.cerrar()
+
+
+async def test_el_propietario_puede_cancelar_un_mensaje_borrado_sin_invalidar_otro_paso() -> None:
+    sender = _crear_sender_simulado()
+    objetivo = MagicMock(spec=gm.ObjetivoTransicionGoldenMaster)
+    coordinador = gm.CoordinadorTelegramGoldenMaster(sender=sender, operador_autorizado=OPERADOR, objetivo=objetivo)
+    anterior, siguiente = MagicMock(), MagicMock()
+    editando, terminar_edicion = asyncio.Event(), asyncio.Event()
+    cancelacion: asyncio.Task[None] | None = None
+
+    async def editar_mensaje_borrado(*_args: object, **_kwargs: object) -> None:
+        editando.set()
+        await terminar_edicion.wait()
+        raise RuntimeError("El mensaje original fue borrado")
+
+    try:
+        await coordinador.solicitar_desde_cofre("preparar", propuesta=gm.PropuestaCofre("A3", "Fuente", anterior))
+        token_anterior, mensaje_anterior = _ultimo_boton_cofre(sender)
+
+        await coordinador.procesar_actualizacion(_update_texto(1, "/gm_cancelar", user_id=1))
+        assert coordinador.tiene_solicitud_abierta
+        sender.edit_message.side_effect = editar_mensaje_borrado
+        cancelacion = asyncio.create_task(coordinador.procesar_actualizacion(_update_texto(2, "/gm_cancelar")))
+        await asyncio.wait_for(editando.wait(), timeout=2)
+        assert not coordinador.tiene_solicitud_abierta
+
+        await coordinador.solicitar_desde_cofre("preparar", propuesta=gm.PropuestaCofre("A3", "Fuente", siguiente))
+        token_actual, mensaje_actual = _ultimo_boton_cofre(sender)
+        terminar_edicion.set()
+        await cancelacion
+        assert "cancelada" in sender.send.await_args.args[1]
+        sender.edit_message.assert_awaited_once()
+        sender.edit_message.side_effect = None
+
+        await coordinador.procesar_actualizacion(_update_callback(3, token_anterior, message_id=mensaje_anterior))
+        assert coordinador.tiene_solicitud_abierta
+        anterior.assert_not_called()
+        await coordinador.procesar_actualizacion(_update_callback(4, token_actual, message_id=mensaje_actual))
+        siguiente.assert_called_once()
+    finally:
+        terminar_edicion.set()
+        if cancelacion is not None:
+            await asyncio.gather(cancelacion, return_exceptions=True)
+        await coordinador.cerrar()
+
+
+async def test_cerrar_senala_cancelacion_al_inventario_del_paso_aprobado() -> None:
+    sender = _crear_sender_simulado()
+    coordinador = gm.CoordinadorTelegramGoldenMaster(sender=sender, operador_autorizado=OPERADOR)
+    loop = asyncio.get_running_loop()
+    leyendo = asyncio.Event()
+    liberar = threading.Event()
+    observado: list[threading.Event] = []
+    escritura = MagicMock()
+
+    def ejecutar(identidad: IdentidadPropietario, cancelacion: threading.Event) -> None:
+        assert identidad.sujeto == str(OPERADOR)
+        observado.append(cancelacion)
+        loop.call_soon_threadsafe(leyendo.set)
+        assert liberar.wait(timeout=5)
+        if not cancelacion.is_set():
+            escritura()
+
+    cierre: asyncio.Task[None] | None = None
+    try:
+        await coordinador.solicitar_desde_cofre("preparar", propuesta=gm.PropuestaCofre("A3", "Fuente", ejecutar))
+        boton, mensaje = _ultimo_boton_cofre(sender)
+        decision = await coordinador.iniciar_callback(_update_callback(1, boton, message_id=mensaje))
+        assert decision is not None
+        await asyncio.wait_for(leyendo.wait(), timeout=2)
+        cierre = asyncio.create_task(coordinador.cerrar())
+        assert await asyncio.to_thread(observado[0].wait, 2)
+        liberar.set()
+        await asyncio.gather(cierre, decision)
+        escritura.assert_not_called()
+    finally:
+        liberar.set()
+        if cierre is None:
+            await coordinador.cerrar()
+        else:
+            await asyncio.gather(cierre, return_exceptions=True)
