@@ -30,7 +30,9 @@ Caminos alcanzados / excluidos:
       `pytest_unconfigure` puede salir con `os._exit(3)` por hilos no-daemon
       justo después de imprimir el resumen (pasó en #362)
 - [ ] Si toqué un archivo bajo `sky_claw/app/**` o `sky_claw/local/tools/**`:
-      sé que **mypy y BLE001 están exentos ahí** y no me apoyé en esos gates
+      sé que **BLE001 está exento ahí** y que mypy no cubre los módulos de la
+      lista explícita de `ignore_errors` en `pyproject.toml`; donde no corren,
+      no me apoyé en esos gates
 - [ ] El código nuevo tiene al menos un **call site de producción**, no solo
       tests que lo inyectan (en #240, #252 y #362 la garantía era un no-op fuera
       de la suite, con todo en verde)

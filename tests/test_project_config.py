@@ -291,8 +291,9 @@ def test_seams_pr5_pr6_orchestrator_bajo_mypy_strict() -> None:
     Guardrail hermético para el P1 de #540: ``active_plugins``,
     ``plugin_limit_guard`` y ``record_conflict_scan`` viven bajo
     ``sky_claw/app/orchestrator/``, que el override amplio
-    ``sky_claw.app.orchestrator.*`` marca con ``ignore_errors = true``. Sin una
-    entrada estricta *explícita* por módulo, ``mypy sky_claw/ scripts/`` los tapa: el gate
+    ``sky_claw.app.orchestrator.*`` marcaba con ``ignore_errors = true`` (hasta que la
+    exención pasó a ser una lista explícita). Sin una
+    entrada estricta *explícita* por módulo, ``mypy sky_claw/ scripts/`` los tapaba: el gate
     bloqueante saldría verde aunque estos módulos de producción tuvieran errores
     de tipos reales (exactamente lo que reprodujo el P1: ``source`` inferido como
     ``str`` en vez del ``Literal`` ``PluginListSource`` — el mismo patrón que
@@ -326,10 +327,17 @@ def test_seams_pr5_pr6_orchestrator_bajo_mypy_strict() -> None:
             # contradictorio con su membresía estricta).
             assert target_modules.isdisjoint(modules)
 
-    # El riesgo es real: el wildcard que los taparía existe y está en modo
-    # exención. Si esto deja de ser cierto, el guardrail pierde su motivo — pero
-    # entonces tampoco habría exención silenciosa que atajar.
-    assert "sky_claw.app.orchestrator.*" in ignore_modules
+    # El wildcard ``sky_claw.app.orchestrator.*`` ya no existe: la exención es una
+    # lista explícita sin comodines (tests/test_mypy_exencion_explicita.py). Igual se
+    # verifica que ningún patrón de exención —exacto o con comodín, si alguien vuelve
+    # a agregar uno— cubra a estos módulos.
+    def _cubre(patron: str, modulo: str) -> bool:
+        if patron.endswith(".*"):
+            return modulo == patron[:-2] or modulo.startswith(patron[:-1])
+        return patron == modulo
+
+    tapados = sorted(m for m in target_modules for p in ignore_modules if _cubre(p, m))
+    assert not tapados, f"un override con ignore_errors = true tapa a: {tapados}"
 
     # Núcleo del guardrail: todos los seams PR5/PR6 bajo mypy estricto.
     assert target_modules <= strict_modules
