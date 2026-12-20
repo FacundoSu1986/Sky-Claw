@@ -11,12 +11,14 @@ estricto. Es "arreglar un hermano y no al otro" llevado a la configuración: cad
 recordó dejó en ``pyproject.toml`` un comentario «nace estricto: el opt-in es obligatorio»,
 y el que lo olvidaba no rompía ningún gate.
 
-La exención tiene tres vías, y el ancla las enumera todas (cerrar una sola dejaría abiertas
-las otras dos):
+La exención tiene cuatro vías, y el ancla las enumera todas (cerrar una sola dejaría abiertas
+las demás):
 
-1. un override ``[[tool.mypy.overrides]]`` con ``ignore_errors = true``;
-2. un patrón de ``[tool.mypy] exclude`` que tape código de producción;
-3. un comentario en el propio archivo: ``# mypy: ignore-errors`` o un ``# type: ignore``
+1. ``ignore_errors = true`` en la sección global ``[tool.mypy]``;
+2. un override ``[[tool.mypy.overrides]]`` con ``ignore_errors = true``;
+3. un patrón de ``[tool.mypy] exclude`` que tape código de producción: mypy lo compara contra
+   cada archivo y contra cada carpeta que recorre (con ``/`` al final);
+4. un comentario en el propio archivo: ``# mypy: ignore-errors`` o un ``# type: ignore``
    antes de la primera sentencia (mypy ignora el módulo entero).
 
 Salir de la lista es quedar bajo los flags ESTRICTOS, no bajo los de por defecto:
@@ -163,6 +165,24 @@ def _ruta_relativa(ruta: pathlib.Path) -> str:
     return ruta.relative_to(_RAIZ).as_posix()
 
 
+def _rutas_que_mypy_compara() -> list[str]:
+    """Rutas que mypy compara contra ``exclude`` al recorrer ``sky_claw/`` y ``scripts/``.
+
+    Cada archivo ``.py`` y cada carpeta que lo contiene, con ``/`` al final como hace
+    ``modulefinder.matches_exclude`` (mypy 1.20.2 y 2.5.0).
+    """
+    rutas: set[str] = set()
+    for archivo in _archivos_chequeados():
+        relativa = archivo.relative_to(_RAIZ)
+        rutas.add(relativa.as_posix())
+        rutas.update(f"{carpeta.as_posix()}/" for carpeta in relativa.parents if carpeta != pathlib.Path("."))
+    return sorted(rutas)
+
+
+def _tapados_por_exclude(patrones: list[str], rutas: list[str]) -> list[str]:
+    return sorted({ruta for patron in patrones for ruta in rutas if re.search(patron, ruta)})
+
+
 def _archivo_del_modulo(modulo: str) -> pathlib.Path | None:
     base = _RAIZ.joinpath(*modulo.split("."))
     for candidato in (base.with_suffix(".py"), base / "__init__.py"):
@@ -221,17 +241,17 @@ def test_ningun_modulo_exento_figura_ademas_en_un_override_que_lo_chequea() -> N
 
 
 def test_exclude_no_tapa_codigo_de_produccion() -> None:
-    """Segunda vía de exención: un ``exclude`` que matchee código que CI le pasa a mypy."""
+    """Tercera vía de exención: un ``exclude`` que matchee código que CI le pasa a mypy."""
     patrones = _config_mypy().get("exclude", [])
     patrones = [patrones] if isinstance(patrones, str) else list(patrones)
-    archivos = [_ruta_relativa(ruta) for ruta in _archivos_chequeados()]
-    assert archivos, "no encontré archivos .py bajo sky_claw/ ni scripts/"
-    tapados = sorted({archivo for patron in patrones for archivo in archivos if re.search(patron, archivo)})
+    rutas = _rutas_que_mypy_compara()
+    assert "sky_claw/" in rutas and "scripts/" in rutas, "no encontré código bajo sky_claw/ ni scripts/"
+    tapados = _tapados_por_exclude(patrones, rutas)
     assert not tapados, f"[tool.mypy] exclude saca de mypy código de producción: {tapados}"
 
 
 def test_ningun_archivo_se_exime_con_un_comentario() -> None:
-    """Tercera vía de exención: ``# mypy: ignore-errors`` o ``# type: ignore`` al tope del archivo."""
+    """Cuarta vía de exención: ``# mypy: ignore-errors`` o ``# type: ignore`` al tope del archivo."""
     autoeximidos = [
         _ruta_relativa(ruta)
         for ruta in _archivos_chequeados()
@@ -240,8 +260,26 @@ def test_ningun_archivo_se_exime_con_un_comentario() -> None:
     assert not autoeximidos, f"archivos que se eximen de mypy con un comentario: {autoeximidos}"
 
 
+def test_la_config_global_no_ignora_errores() -> None:
+    """Primera vía: ``ignore_errors = true`` en ``[tool.mypy]`` exime TODO el proyecto de una vez."""
+    assert _config_mypy().get("ignore_errors") is not True, "[tool.mypy] ignore_errors = true exime a todo el proyecto"
+
+
+def test_el_detector_de_exclude_ve_carpetas() -> None:
+    """mypy compara también cada carpeta que recorre, con ``/`` al final (``modulefinder.matches_exclude``).
+
+    Un patrón como ``^sky_claw/app/gui/$`` no matchea ningún archivo ``.py`` pero saca de mypy la
+    carpeta entera: si el detector solo mirara archivos, el ancla pasaría con la GUI exenta.
+    """
+    rutas = _rutas_que_mypy_compara()
+    assert _tapados_por_exclude(["^sky_claw/app/gui/$"], rutas) == ["sky_claw/app/gui/"]
+    assert _tapados_por_exclude(["^scripts/$"], rutas) == ["scripts/"]
+    # Los patrones vigentes del repo excluyen solo cosas fuera de producción.
+    assert _tapados_por_exclude(["^tests/", "^scratch/", r"^\.venv/"], rutas) == []
+
+
 def test_el_detector_de_comentarios_reconoce_las_dos_formas() -> None:
-    """El detector de la tercera vía no puede ser un no-op: se prueba contra casos sintéticos."""
+    """El detector de la cuarta vía no puede ser un no-op: se prueba contra casos sintéticos."""
     assert _ignora_el_modulo_entero("# mypy: ignore-errors\nimport os\n")
     assert _ignora_el_modulo_entero("#!/usr/bin/env python\n# type: ignore\nimport os\n")
     assert _ignora_el_modulo_entero('"""doc"""\nx = 1\n# mypy: ignore-errors\n')
