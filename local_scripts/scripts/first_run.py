@@ -119,6 +119,12 @@ async def first_run_wizard() -> None:
             or "deepseek-chat"
         )
     elif provider == "ollama":
+        # P6 (docs/pending_ooda_status.md): el gateway de red bloquea localhost, así
+        # que el chat con Ollama falla. Avisar acá, donde el usuario elige.
+        print(
+            "AVISO: Ollama todavía no funciona en Sky-Claw (el gateway de red bloquea localhost).\n"
+            "       Te recomendamos elegir anthropic, openai o deepseek con su API key."
+        )
         api_key = ""
         model = input(f"Modelo (ej: llama3.1) [{config.ollama_model}]: ").strip() or config.ollama_model or "llama3.1"
     else:  # anthropic default
