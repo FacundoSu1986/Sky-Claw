@@ -427,6 +427,11 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # se lee ni se escribe (mismo caso que `etapas_previas_lods`). No escribe el modlist: la activación de PR-L
         # (`grass_activacion`, Family B) es la única que lo hace (anclado en tests/test_grass_publicacion.py).
         "sky_claw/local/tools/grass_publicacion.py",
+        # PR-E grass cache: `es_cobertura_usvfs_verificada` recibe `EvidenciaI2Autenticada` (`modlist_bytes`/
+        # `modlist_digest`) como bytes opacos y re-verifica el digest delegando en `vfs_attestation.digest_seccion_modlist`,
+        # sin leer ni escribir `modlist.txt` ni interpretar prioridad (análogo a `wrye_bash_asistida.py` y
+        # `grass_publicacion.py`). `FAMILY_D` subestimaría esa interacción real en código productivo.
+        "sky_claw/local/tools/grass_cache_safety.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
