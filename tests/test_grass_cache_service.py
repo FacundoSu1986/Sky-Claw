@@ -2981,3 +2981,188 @@ async def test_integridad_post_corrida_detecta_junction_en_p(
     assert resultado.get("certificado") is not True
     assert "integridad_proveedor_excluido_violada" in resultado.get("verdict_razones", [])
     assert ruta_hold_usvfs_incidente(estado).is_file()
+
+
+async def test_cancelacion_durante_verificacion_post_corrida_persiste_hold(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1 (M11): CancelledError durante el hashing post-corrida drena y persiste el HOLD antes de propagar."""
+    import threading
+
+    import sky_claw.local.tools.grass_cache_service as svc_mod
+    from sky_claw.local.tools.grass_cache_safety import ruta_hold_usvfs_incidente
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+
+    mod_p = tmp_path / "mo2" / "mods" / "SkyClaw - Grass Cache [Default]"
+    (mod_p / "grass").mkdir(parents=True)
+    cgid = mod_p / "grass" / "Tamrielx0000y0000.cgid"
+    cgid.write_bytes(b"INTACTO")
+
+    async def _run_muta() -> GrassCacheRunResult:
+        cgid.write_bytes(b"MUTADO!")
+        return _resultado_runner(
+            success=True,
+            outcome="completed",
+            verdict="completed_verified",
+            certificado=True,
+            alcance_certificado="corrida_completa",
+        )
+
+    colab["runner"].run.side_effect = _run_muta
+
+    en_verificacion = threading.Event()
+    liberar = threading.Event()
+    real_verificar = svc_mod._verificar_snapshot_proveedores_excluidos
+
+    def _verificar_lento(mods_dir: pathlib.Path, snap: dict[str, dict[str, tuple[int, str]]]) -> dict[str, Any] | None:
+        en_verificacion.set()
+        liberar.wait(timeout=5.0)
+        return real_verificar(mods_dir, snap)
+
+    monkeypatch.setattr(svc_mod, "_verificar_snapshot_proveedores_excluidos", _verificar_lento)
+
+    tarea = asyncio.create_task(service.generate(dict(_PAYLOAD)))
+    while not en_verificacion.is_set():
+        await asyncio.sleep(0.01)
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    liberar.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+
+    assert ruta_hold_usvfs_incidente(estado).is_file(), "el HOLD debe persistir aunque entre CancelledError"
+
+
+@pytest.mark.parametrize("camino", ["post_corrida", "post_excepcion"])
+async def test_fallo_enospc_al_persistir_hold_bloquea_siguiente_arranque_en_memoria(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    camino: str,
+) -> None:
+    """#2 (M12): si registrar_hold_usvfs_incidente falla (ENOSPC), no se silencia y el cerrojo en memoria bloquea."""
+    import errno
+
+    import sky_claw.local.tools.grass_cache_service as svc_mod
+    from sky_claw.local.tools.grass_cache_safety import (
+        GrassCacheSafetyError,
+        exigir_sin_hold_usvfs_incidente,
+        limpiar_holds_usvfs_en_memoria,
+    )
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado_enospc"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+
+    mod_p = tmp_path / "mo2" / "mods" / "SkyClaw - Grass Cache [Default]"
+    (mod_p / "grass").mkdir(parents=True)
+    cgid = mod_p / "grass" / "Tamrielx0000y0000.cgid"
+    cgid.write_bytes(b"INTACTO")
+
+    async def _run_efecto() -> GrassCacheRunResult:
+        cgid.write_bytes(b"ALTERADO")
+        if camino == "post_excepcion":
+            raise RuntimeError("fallo durante corrida")
+        return _resultado_runner(
+            success=True,
+            outcome="completed",
+            verdict="completed_verified",
+            certificado=True,
+            alcance_certificado="corrida_completa",
+        )
+
+    colab["runner"].run.side_effect = _run_efecto
+
+    def _enospc(*args: Any, **kwargs: Any) -> pathlib.Path:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(svc_mod, "registrar_hold_usvfs_incidente", _enospc)
+
+    try:
+        with caplog.at_level(logging.CRITICAL, logger="sky_claw.local.tools.grass_cache_service"):
+            resultado = await service.generate(dict(_PAYLOAD))
+
+        assert resultado["success"] is False
+        assert resultado.get("certificado") is not True
+        if camino == "post_corrida":
+            assert "integridad_proveedor_excluido_violada" in resultado.get("verdict_razones", [])
+        else:
+            assert "hold" in resultado["message"].lower() or "integridad" in resultado["message"].lower()
+        assert any(r.levelno == logging.CRITICAL for r in caplog.records)
+
+        with pytest.raises(GrassCacheSafetyError) as exc_mem:
+            exigir_sin_hold_usvfs_incidente(estado)
+        assert exc_mem.value.codigo == "usvfs_incidente_integridad"
+    finally:
+        limpiar_holds_usvfs_en_memoria(estado)
+
+
+async def test_cancelacion_durante_verificacion_post_excepcion_ejecuta_teardown(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3 (M13): CancelledError durante verificación post-excepción NO salta la limpieza consciente de terminalidad."""
+    import threading
+
+    import sky_claw.local.tools.grass_cache_service as svc_mod
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado_c3"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+
+    mod_p = tmp_path / "mo2" / "mods" / "SkyClaw - Grass Cache [Default]"
+    (mod_p / "grass").mkdir(parents=True)
+    (mod_p / "grass" / "Tamrielx0000y0000.cgid").write_bytes(b"INTACTO")
+
+    async def _run_falla() -> GrassCacheRunResult:
+        colab["runner"].terminalidad_integral = True
+        raise RuntimeError("boom runner")
+
+    colab["runner"].run.side_effect = _run_falla
+    colab["runner"].terminalidad_integral = True
+    colab["runner"].neutralizacion = None
+
+    en_verificacion = threading.Event()
+    liberar = threading.Event()
+    real_verificar = svc_mod._verificar_snapshot_proveedores_excluidos
+
+    def _verificar_lento(mods_dir: pathlib.Path, snap: dict[str, dict[str, tuple[int, str]]]) -> dict[str, Any] | None:
+        en_verificacion.set()
+        liberar.wait(timeout=5.0)
+        return real_verificar(mods_dir, snap)
+
+    monkeypatch.setattr(svc_mod, "_verificar_snapshot_proveedores_excluidos", _verificar_lento)
+
+    tarea = asyncio.create_task(service.generate(dict(_PAYLOAD)))
+    while not en_verificacion.is_set():
+        await asyncio.sleep(0.01)
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    liberar.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await tarea
+
+    colab["profile_manager"].teardown.assert_awaited_once()
+
+
+async def test_falla_i2_emite_un_solo_log_estructurado_stage_8(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#4 (M14): SOP §5 regla 5 — una sola emisión pipeline_stage=8 por incidente I-2/GCH."""
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    colab["profile_manager"].excluir_proveedores_de_grass.side_effect = GrassProfileError("híbrido bloqueante")
+
+    with caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"):
+        resultado = await service.generate(dict(_PAYLOAD))
+
+    _assert_error_de_contrato(resultado, "híbrido")
+    registros_stage8 = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 8]
+    assert len(registros_stage8) == 1, f"se esperaba 1 log stage=8, hubo {len(registros_stage8)}: {registros_stage8}"

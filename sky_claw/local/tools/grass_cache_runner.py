@@ -1246,6 +1246,24 @@ class GrassCacheRunner:
 
         evidencia_usvfs = self._evidencia_usvfs_efectiva()
 
+        def verificar_proveedores_i2(ruta_ml: pathlib.Path, actual_bytes: bytes) -> None:
+            if evidencia_usvfs is None:
+                return
+            proveedores = clasificar_proveedores_de_grass(
+                perfil=evidencia_usvfs.perfil_origen,
+                modlist_txt=ruta_ml,
+                mods_dir=self._mo2.mods_dir,
+                overwrite_dir=self._config.overwrite_grass_dir.parent,
+                game_path=self._config.game_path,
+                modlist_bytes=actual_bytes,
+            )
+            sobrantes = [p for p in proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
+            if sobrantes:
+                raise VfsAttestationError(
+                    "aparecieron proveedores de grass/ no permitidos (Data físico, enlace o mod) antes de lanzar: "
+                    + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes)
+                )
+
         def challenge_config() -> VfsAttestationChallenge:
             if evidencia_usvfs is not None:
                 ruta_ml = ruta_modlist_del_perfil(self._mo2.data_root, self._config.profile)
@@ -1254,6 +1272,7 @@ class GrassCacheRunner:
                     raise VfsAttestationError(
                         "el perfil clonado cambió después de autenticar I-2 (digest divergente antes de lanzar)"
                     )
+                verificar_proveedores_i2(ruta_ml, actual_bytes)
             resultado = build_attestation_challenge_for_source(
                 source_mod=config_mod,
                 data_root=self._mo2.data_root,
@@ -1374,6 +1393,16 @@ class GrassCacheRunner:
         if restante <= 0:
             self._apertura_ngio_cerrada = True
             raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
+        if evidencia_usvfs is not None:
+            # #7: última re-verificación de Data/Grass, enlaces y modlist justo antes de open_session.
+            try:
+                challenge_final = await asyncio.to_thread(challenge_config)
+            except (VfsAttestationError, OSError) as exc:
+                self._apertura_ngio_cerrada = True
+                raise OSError(str(exc)) from exc
+            if challenge_final != challenge:
+                self._apertura_ngio_cerrada = True
+                raise OSError("MO2 modificó el perfil NGIO antes de abrir la sesión NGIO")
         # El job y la espera del arranque usan el presupuesto VIGENTE al admitir,
         # no el calculado antes de la preparación: la apertura nunca excede el
         # deadline global (el teardown confirmado se espera igual).

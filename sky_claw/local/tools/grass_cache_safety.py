@@ -97,6 +97,7 @@ import os
 import pathlib
 import secrets
 import stat
+import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -124,6 +125,9 @@ PRECACHE_FLAG: Final = "PrecacheGrass.txt"
 HOLD_USVFS_INCIDENTE_ARCHIVO: Final = "hold_usvfs_incidente.json"
 #: Niveles de cobertura USVFS que el plan declara explícitamente.
 CoberturaUsvfs = Literal["no_verificada", "i2_broker_verificada"]
+#: Cerrojo fail-closed en memoria cuando falla la persistencia en disco de ``hold_usvfs_incidente.json``.
+_HOLD_USVFS_MEMORIA_LOCK = threading.Lock()
+_HOLDS_USVFS_EN_MEMORIA: dict[str, dict[str, str]] = {}
 #: Nombre del flag ALTERNATIVO que NGIO también lee. ``Util::getProgressFilePath``
 #: (``src/Util.cpp``, tag 1.0.13) hace: si ``PrecacheGrass.txt`` existe lo usa;
 #: si no, prueba ``PrecacheGrass.txt.txt`` —"Dumb user mode for .txt.txt file
@@ -1413,10 +1417,56 @@ def registrar_hold_usvfs_incidente(
     return destino
 
 
+def _clave_raiz_estado(raiz_estado: pathlib.Path) -> str:
+    return os.path.normcase(os.path.normpath(str(raiz_estado)))
+
+
+def registrar_hold_usvfs_en_memoria(
+    raiz_estado: pathlib.Path,
+    *,
+    mod_afectado: str,
+    detalle: str,
+    error_persistencia: str,
+) -> None:
+    """Activa un cerrojo fail-closed en memoria cuando falla la escritura durable del HOLD (#2)."""
+    clave = _clave_raiz_estado(raiz_estado)
+    with _HOLD_USVFS_MEMORIA_LOCK:
+        _HOLDS_USVFS_EN_MEMORIA[clave] = {
+            "mod_afectado": mod_afectado,
+            "detalle": detalle,
+            "error_persistencia": error_persistencia,
+        }
+
+
+def limpiar_holds_usvfs_en_memoria(raiz_estado: pathlib.Path | None = None) -> None:
+    """Limpia cerrojos en memoria (helper explícito solo para aislamiento de tests)."""
+    with _HOLD_USVFS_MEMORIA_LOCK:
+        if raiz_estado is None:
+            _HOLDS_USVFS_EN_MEMORIA.clear()
+        else:
+            _HOLDS_USVFS_EN_MEMORIA.pop(_clave_raiz_estado(raiz_estado), None)
+
+
 def exigir_sin_hold_usvfs_incidente(raiz_estado: pathlib.Path | None) -> None:
-    """Fail-closed si existe un marcador de incidente USVFS (válido, corrupto, ilegible o enlazado)."""
+    """Fail-closed si existe un marcador de incidente USVFS (en memoria, válido, corrupto, ilegible o enlazado)."""
     if raiz_estado is None:
         return
+    with _HOLD_USVFS_MEMORIA_LOCK:
+        en_memoria = _HOLDS_USVFS_EN_MEMORIA.get(_clave_raiz_estado(raiz_estado))
+    if en_memoria is not None:
+        raise GrassCacheSafetyError(
+            "usvfs_incidente_integridad",
+            f"HOLD de seguridad USVFS activo en memoria por incidente previo en '{en_memoria['mod_afectado']}': "
+            f"{en_memoria['detalle']} (no pudo persistirse en disco: {en_memoria['error_persistencia']}). "
+            "Verificá la integridad de tus mods de caché y reiniciá tras remediar el almacenamiento.",
+        )
+    _validar_raiz_fisica(
+        raiz_estado,
+        codigo_enlace="usvfs_incidente_integridad",
+        codigo_no_absoluta="usvfs_incidente_integridad",
+        codigo_ilegible="usvfs_incidente_integridad",
+        que="del estado de Sky-Claw",
+    )
     destino = ruta_hold_usvfs_incidente(raiz_estado)
     try:
         presente = path_present(destino)
@@ -1998,10 +2048,12 @@ __all__ = [
     "exigir_sin_hold_usvfs_incidente",
     "huella_del_cache",
     "inventariar_cache",
+    "limpiar_holds_usvfs_en_memoria",
     "neutralizar_flag",
     "planificar_arranque",
     "preparar_arranque",
     "recuperar_progreso",
+    "registrar_hold_usvfs_en_memoria",
     "registrar_hold_usvfs_incidente",
     "respaldar_cache",
     "ruta_de_respaldo",

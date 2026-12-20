@@ -3862,3 +3862,41 @@ async def test_runner_brokered_exige_section_digest_en_challenge_en_intento_0_y_
     with pytest.raises(OSError, match="section|sección|modlist"):
         await runner._lanzar_ngio_brokered()
     assert len(broker.aperturas) == 0
+
+
+async def test_runner_brokered_bloquea_si_aparece_data_grass_entre_corte_y_open_session(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#7 (M16): Data/Grass creado entre challenge_post y open_session bloquea (intento 0 y 1)."""
+    from sky_claw.local.tools.grass_cache_safety import PlanArranque, inventariar_cache
+
+    real_read_plugins = gcr_mod.read_enabled_plugins
+
+    for intento in (0, 1):
+        sub = tmp_path / f"intento_{intento}"
+        runner, game, _, broker = _setup_brokered_runner_con_evidencia(sub, ack=False, con_broker=True)
+        contenido = b"" if intento == 0 else b"Tamriel\n-1,0\n"
+        (game / "PrecacheGrass.txt").write_bytes(contenido)
+        inv = inventariar_cache(grass_dir=runner._config.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt")
+        runner._plan = PlanArranque(
+            modo="new",
+            accion="escribir_vacio" if intento == 0 else "conservar",
+            contenido=contenido,
+            inventario=inv,
+            cobertura_usvfs="i2_broker_verificada",
+        )
+        runner._intento_actual = intento
+        runner._flag_autorizado = contenido
+
+        def _read_plugins_con_data_grass(*args: Any, _game: pathlib.Path = game, **kwargs: Any) -> Any:
+            res = real_read_plugins(*args, **kwargs)
+            intruso = _game / "Data" / "Grass" / "intruso.cgid"
+            intruso.parent.mkdir(parents=True, exist_ok=True)
+            intruso.write_bytes(b"INTRUSO")
+            return res
+
+        monkeypatch.setattr(gcr_mod, "read_enabled_plugins", _read_plugins_con_data_grass)
+
+        with pytest.raises(OSError, match="grass|Data|proveedores|I-2"):
+            await runner._lanzar_ngio_brokered()
+        assert len(broker.aperturas) == 0, f"intento {intento}: no debió abrir open_session"

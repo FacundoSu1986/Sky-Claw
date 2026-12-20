@@ -46,6 +46,7 @@ import logging
 import os
 import pathlib
 import stat
+import sys
 import time
 import uuid
 from collections.abc import Iterable
@@ -96,7 +97,9 @@ from sky_claw.local.tools.grass_cache_runner import (
 from sky_claw.local.tools.grass_cache_safety import (
     APROBACION_REBUILD,
     GrassCacheMode,
+    GrassCacheSafetyError,
     preparar_arranque,
+    registrar_hold_usvfs_en_memoria,
     registrar_hold_usvfs_incidente,
 )
 from sky_claw.local.tools.grass_cache_verdict import (
@@ -584,6 +587,43 @@ def _registrar_incidente_si_aplica(
         archivos_afectados=incidente["archivos_afectados"],
         remediacion=str(incidente["remediacion"]),
     )
+
+
+def _persistir_incidente_fail_closed(
+    estado: pathlib.Path,
+    *,
+    perfil: str,
+    run_id: str,
+    incidente: dict[str, Any],
+    tx_id: int | None,
+) -> BaseException | None:
+    """Persiste el HOLD en disco; si falla, activa cerrojo fail-closed en memoria y loguea CRITICAL (#2)."""
+    try:
+        _registrar_incidente_si_aplica(
+            estado,
+            perfil=perfil,
+            run_id=run_id,
+            incidente=incidente,
+        )
+        return None
+    except (OSError, GrassCacheSafetyError) as exc:
+        registrar_hold_usvfs_en_memoria(
+            estado,
+            mod_afectado=str(incidente["mod_afectado"]),
+            detalle=str(incidente["detalle"]),
+            error_persistencia=str(exc),
+        )
+        incidente["hold_persistencia_error"] = str(exc)
+        incidente["hold_en_memoria"] = True
+        logger.critical(
+            "CRITICAL: no se pudo persistir %s para '%s' (%s); cerrojo fail-closed activado en memoria. Detalle: %s",
+            "hold_usvfs_incidente.json",
+            incidente["mod_afectado"],
+            exc,
+            incidente["detalle"],
+            extra={"pipeline_stage": 8, "tx_id": tx_id},
+        )
+        return exc
 
 
 class GrassCacheService:
@@ -1096,6 +1136,7 @@ class GrassCacheService:
         captura: ManifiestoGrass | None = None
         captura_error: str | None = None
         incidente_usvfs: dict[str, Any] | None = None
+        etapa_registrada = False
 
         async def _exigir_leases() -> None:
             await tx.assert_owned(verify_db=True)
@@ -1158,8 +1199,34 @@ class GrassCacheService:
                 clone_iniciado = False
                 clone_creado = False
                 lanzamiento_iniciado = False
-                integridad_verificada = False
                 snapshot_excluidos: dict[str, dict[str, tuple[int, str]]] = {}
+                estado_integridad: dict[str, Any] = {
+                    "verificada": False,
+                    "incidente": None,
+                    "error_persistencia": None,
+                }
+
+                def _verificar_y_registrar_integridad_sync(contexto: str) -> dict[str, Any] | None:
+                    """Unidad síncrona drenable: verifica snapshot + persiste HOLD antes de marcar verificada (#1/#2)."""
+                    inc = _verificar_snapshot_proveedores_excluidos(pm.mods_dir, snapshot_excluidos)
+                    if inc is not None:
+                        err_pers = _persistir_incidente_fail_closed(
+                            estado,
+                            perfil=pm.source_profile,
+                            run_id=run_id,
+                            incidente=inc,
+                            tx_id=journal_tx,
+                        )
+                        estado_integridad["error_persistencia"] = err_pers
+                        logger.error(
+                            "INCIDENTE DE SEGURIDAD USVFS %s: %s",
+                            contexto,
+                            inc["detalle"],
+                            extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                        )
+                    estado_integridad["incidente"] = inc
+                    estado_integridad["verificada"] = True
+                    return inc
 
                 async def _crear_clon() -> None:
                     nonlocal clone_creado
@@ -1258,6 +1325,7 @@ class GrassCacheService:
                             )
                             config = dataclasses.replace(config, evidencia_usvfs=evidencia_autenticada)
                     except Exception as exc:  # noqa: BLE001 — registrar antes del teardown en finally
+                        etapa_registrada = True
                         logger.warning(
                             "Stage 8 (I-2/GCH): %s",
                             exc,
@@ -1277,14 +1345,16 @@ class GrassCacheService:
                         incidente_usvfs = incidente_previo
                         await esperar_terminar(
                             asyncio.to_thread(
-                                _registrar_incidente_si_aplica,
+                                _persistir_incidente_fail_closed,
                                 estado,
                                 perfil=pm.source_profile,
                                 run_id=run_id,
                                 incidente=incidente_previo,
+                                tx_id=journal_tx,
                             ),
                             descripcion="registrar_hold_usvfs_incidente",
                         )
+                        etapa_registrada = True
                         logger.error(
                             "INCIDENTE DE SEGURIDAD USVFS previo al lanzamiento: %s",
                             incidente_previo["detalle"],
@@ -1308,32 +1378,12 @@ class GrassCacheService:
                         )
                     lanzamiento_iniciado = True
                     run_result = await runner.run()
-                    if snapshot_excluidos and not integridad_verificada:
-                        integridad_verificada = True
-                        incidente_usvfs = await esperar_terminar(
-                            asyncio.to_thread(
-                                _verificar_snapshot_proveedores_excluidos,
-                                pm.mods_dir,
-                                snapshot_excluidos,
-                            ),
+                    if snapshot_excluidos and not estado_integridad["verificada"]:
+                        await esperar_terminar(
+                            asyncio.to_thread(_verificar_y_registrar_integridad_sync, "post-corrida"),
                             descripcion="verificar_integridad_proveedores_excluidos",
                         )
-                        if incidente_usvfs is not None:
-                            await esperar_terminar(
-                                asyncio.to_thread(
-                                    _registrar_incidente_si_aplica,
-                                    estado,
-                                    perfil=pm.source_profile,
-                                    run_id=run_id,
-                                    incidente=incidente_usvfs,
-                                ),
-                                descripcion="registrar_hold_usvfs_incidente",
-                            )
-                            logger.error(
-                                "INCIDENTE DE SEGURIDAD USVFS post-corrida: %s",
-                                incidente_usvfs["detalle"],
-                                extra={"pipeline_stage": 8, "tx_id": journal_tx},
-                            )
+                        incidente_usvfs = estado_integridad["incidente"]
                     if run_result.certificado and incidente_usvfs is None:
                         try:
                             # Guardarraíl 2: inventario y SHA-256 de los .cgid en un hilo retenido hasta
@@ -1355,88 +1405,81 @@ class GrassCacheService:
                         except Exception as exc:  # noqa: BLE001 — la constancia nunca tumba el ritual
                             captura_error = str(exc)
                 finally:
-                    if lanzamiento_iniciado and snapshot_excluidos and not integridad_verificada:
-                        integridad_verificada = True
-                        try:
-                            incidente_usvfs = await esperar_terminar(
-                                asyncio.to_thread(
-                                    _verificar_snapshot_proveedores_excluidos,
-                                    pm.mods_dir,
-                                    snapshot_excluidos,
-                                ),
-                                descripcion="verificar_integridad_proveedores_excluidos",
-                            )
-                            if incidente_usvfs is not None:
+                    try:
+                        if lanzamiento_iniciado and snapshot_excluidos and not estado_integridad["verificada"]:
+                            try:
                                 await esperar_terminar(
-                                    asyncio.to_thread(
-                                        _registrar_incidente_si_aplica,
-                                        estado,
-                                        perfil=pm.source_profile,
-                                        run_id=run_id,
-                                        incidente=incidente_usvfs,
-                                    ),
-                                    descripcion="registrar_hold_usvfs_incidente",
+                                    asyncio.to_thread(_verificar_y_registrar_integridad_sync, "post-excepción"),
+                                    descripcion="verificar_integridad_proveedores_excluidos",
                                 )
-                                logger.error(
-                                    "INCIDENTE DE SEGURIDAD USVFS post-excepción: %s",
-                                    incidente_usvfs["detalle"],
+                            except Exception:  # noqa: BLE001 — no enmascarar la excepción original
+                                logger.exception(
+                                    "No se pudo completar la verificación post-corrida de proveedores excluidos",
                                     extra={"pipeline_stage": 8, "tx_id": journal_tx},
                                 )
-                        except Exception:  # noqa: BLE001 — no enmascarar la excepción original
-                            logger.exception(
-                                "No se pudo completar la verificación post-corrida de proveedores excluidos",
-                                extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                            finally:
+                                incidente_usvfs = estado_integridad["incidente"]
+                            err_pers = estado_integridad["error_persistencia"]
+                            if err_pers is not None and not isinstance(sys.exc_info()[1], asyncio.CancelledError):
+                                etapa_registrada = True
+                                raise GrassCacheSafetyError(
+                                    "usvfs_incidente_integridad",
+                                    "HOLD de seguridad USVFS activo en memoria: se detectó alteración en "
+                                    f"'{incidente_usvfs['mod_afectado'] if incidente_usvfs else 'proveedor excluido'}' "
+                                    f"y falló la persistencia en disco ({err_pers}).",
+                                ) from err_pers
+                    finally:
+                        if reserva is not None and reserva.ok:
+                            sin_verificar = self._terminalidad_no_verificada(run_result)
+                            if runner is not None and runner.terminalidad_integral is not True:
+                                sin_verificar = sin_verificar or "ausencia_integral_no_demostrada"
+                            limpieza = runner.neutralizacion if runner is not None else None
+                            flag_residual = (
+                                limpieza is not None and (not limpieza.borrado or limpieza.alternativo_residual)
+                            ) or (
+                                run_result is not None
+                                and (run_result.flag_residual or run_result.flag_alternativo_residual)
                             )
-                    if reserva is not None and reserva.ok:
-                        sin_verificar = self._terminalidad_no_verificada(run_result)
-                        if runner is not None and runner.terminalidad_integral is not True:
-                            sin_verificar = sin_verificar or "ausencia_integral_no_demostrada"
-                        limpieza = runner.neutralizacion if runner is not None else None
-                        flag_residual = (
-                            limpieza is not None and (not limpieza.borrado or limpieza.alternativo_residual)
-                        ) or (
-                            run_result is not None
-                            and (run_result.flag_residual or run_result.flag_alternativo_residual)
-                        )
-                        if lo_tx.io_indeterminada:
-                            sin_verificar = sin_verificar or "io_indeterminada"
-                        if sin_verificar is not None:
-                            if run_result is not None and run_result.success:
-                                error_msg = f"Terminalidad integral sin demostrar ({sin_verificar})."
-                            teardown_failures = [
-                                "teardown del clon/mod OMITIDO: terminalidad del juego NO demostrada "
-                                f"({sin_verificar}); se conservan el perfil temporal y su configuración"
-                            ]
-                        elif clone_iniciado and not clone_creado:
-                            teardown_failures = [
-                                "teardown del clon OMITIDO: esta ejecución no pudo acreditar la propiedad del clon"
-                            ]
-                        elif flag_residual:
-                            teardown_failures = ["Se conservan el perfil y el fence porque quedó un flag residual."]
-                        else:
-                            try:
-                                await _exigir_reserva()
-                                if clone_creado:
-                                    teardown_failures = await lo_tx.drenar_mutacion(self._teardown_best_effort())
-                                if not teardown_failures:
+                            if lo_tx.io_indeterminada:
+                                sin_verificar = sin_verificar or "io_indeterminada"
+                            if sin_verificar is not None:
+                                if run_result is not None and run_result.success:
+                                    error_msg = f"Terminalidad integral sin demostrar ({sin_verificar})."
+                                teardown_failures = [
+                                    "teardown del clon/mod OMITIDO: terminalidad del juego NO demostrada "
+                                    f"({sin_verificar}); se conservan el perfil temporal y su configuración"
+                                ]
+                            elif clone_iniciado and not clone_creado:
+                                teardown_failures = [
+                                    "teardown del clon OMITIDO: esta ejecución no pudo acreditar la propiedad del clon"
+                                ]
+                            elif flag_residual:
+                                teardown_failures = ["Se conservan el perfil y el fence porque quedó un flag residual."]
+                            else:
+                                try:
                                     await _exigir_reserva()
-                                    await lo_tx.retirar_fence(lambda: _retirar_fence_propio(estado, scope, run_id))
-                                    await _exigir_leases()
-                                    lo_tx.acreditar_cierre()
-                            except (LockError, FenceAdquisicionError) as exc:
-                                error_msg = f"Se perdió la exclusión del ritual: {exc}"
-                                teardown_failures.append(f"fence conservado: {exc}")
+                                    if clone_creado:
+                                        teardown_failures = await lo_tx.drenar_mutacion(self._teardown_best_effort())
+                                    if not teardown_failures:
+                                        await _exigir_reserva()
+                                        await lo_tx.retirar_fence(lambda: _retirar_fence_propio(estado, scope, run_id))
+                                        await _exigir_leases()
+                                        lo_tx.acreditar_cierre()
+                                except (LockError, FenceAdquisicionError) as exc:
+                                    error_msg = f"Se perdió la exclusión del ritual: {exc}"
+                                    teardown_failures.append(f"fence conservado: {exc}")
         except LockAcquisitionError as exc:
             # Sin lock no somos dueños de NINGÚN estado: ni Fase B ni teardown.
             return self._error(f"No se pudo tomar el lock del ritual de grass: {exc}", inicio)
         except Exception as exc:  # noqa: BLE001 — GrassProfileError y afines → contrato
-            # SOP §5 regla 5: el stage index es la señal primaria de debugging.
-            logger.warning(
-                "Stage 8 (No Grass In Objects): el ritual de grass falló",
-                exc_info=True,
-                # ``None`` sólo si la falla ocurrió antes de abrir la transacción.
-                extra={"pipeline_stage": 8, "tx_id": journal_tx},
-            )
+            # SOP §5 regla 5: el stage index es la señal primaria de debugging (una sola emisión por incidente).
+            if not etapa_registrada:
+                logger.warning(
+                    "Stage 8 (No Grass In Objects): el ritual de grass falló",
+                    exc_info=True,
+                    # ``None`` sólo si la falla ocurrió antes de abrir la transacción.
+                    extra={"pipeline_stage": 8, "tx_id": journal_tx},
+                )
             error_msg = str(exc)
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             # Estos tres NO heredan de Exception (CancelledError deriva directo
@@ -1518,9 +1561,15 @@ class GrassCacheService:
         if incidente_usvfs is not None:
             resultado["incidente_seguridad_usvfs"] = incidente_usvfs
             if error_msg is None:
+                nota_pers = (
+                    f" Fallo al persistir HOLD en disco ({incidente_usvfs['hold_persistencia_error']}); "
+                    "cerrojo fail-closed activo en memoria."
+                    if incidente_usvfs.get("hold_en_memoria")
+                    else ""
+                )
                 resultado["message"] = (
                     f"HOLD de seguridad USVFS: se detectó alteración en '{incidente_usvfs['mod_afectado']}' "
-                    f"({incidente_usvfs['detalle']}). {incidente_usvfs['remediacion']}"
+                    f"({incidente_usvfs['detalle']}).{nota_pers} {incidente_usvfs['remediacion']}"
                 )
         if limpieza_incompleta and error_msg is None:
             resultado["message"] = "El ritual terminó, pero la limpieza del flag quedó incompleta: " + "; ".join(

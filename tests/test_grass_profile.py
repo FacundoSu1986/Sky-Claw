@@ -1388,11 +1388,20 @@ async def test_autenticar_evidencia_i2_rechaza_modlist_bajo_junction(
 async def test_evidencia_i2_autenticada_distingue_strasse_de_strase_con_lower(
     activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
 ) -> None:
-    """Identidad canónica lower() y nunca casefold(): Straße != Strasse."""
-    root, juego, pm = activado
-    ajeno = "SkyClaw - Grass Cache [Straße]"
+    """Identidad canónica lower() y nunca casefold(): Straße != Strasse (falla si se cambiara a casefold())."""
+    root, juego, _ = activado
+    perfil_propio = "Straße"
+    (root / "profiles" / perfil_propio).mkdir(parents=True, exist_ok=True)
+    (root / "profiles" / perfil_propio / "modlist.txt").write_bytes(b"")
+    (root / "profiles" / perfil_propio / "plugins.txt").write_bytes(b"")
+    pm = GrassProfileManager(
+        mo2_root=root,
+        path_validator=PathValidator(roots=[root, juego]),
+        source_profile=perfil_propio,
+    )
+    ajeno = "SkyClaw - Grass Cache [Strasse]"
     _ini(root / "mods" / ajeno / "grass" / _CELDA, b"x")
-    _habilitar_arriba(root, ajeno)
+    (root / "profiles" / perfil_propio / "modlist.txt").write_bytes(f"+{ajeno}\n".encode())
     await pm.create_clone_profile()
 
     with pytest.raises(GrassProfileError, match="OTRO perfil"):

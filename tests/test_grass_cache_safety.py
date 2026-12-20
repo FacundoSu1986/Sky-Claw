@@ -1837,3 +1837,78 @@ def test_hold_usvfs_incidente_bloquea_valido_y_corrupto(tmp_path: pathlib.Path, 
             ack_usvfs_no_verificado=True,
         )
     assert exc_corrupto.value.codigo == "usvfs_incidente_integridad"
+
+
+def test_exigir_sin_hold_rechaza_raiz_estado_bajo_junction_y_permite_inexistente(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#5 (M15): raíz de estado inexistente bajo ancestros reales pasa; junction/symlink bloquea fail-closed."""
+    from sky_claw.local.tools.grass_cache_safety import exigir_sin_hold_usvfs_incidente
+    from tests._symlink_guard import crear_junction
+
+    # Raíz inexistente con ancestros físicos reales: debe pasar.
+    inexistente = tmp_path / "estado_nuevo" / "sub"
+    exigir_sin_hold_usvfs_incidente(inexistente)
+
+    # Junction NTFS real en Windows hacia un directorio vacío sin marcador: debe bloquear.
+    destino_real = tmp_path / "destino_vacio"
+    destino_real.mkdir()
+    enlace = tmp_path / "estado_junction"
+    if os.name == "nt":
+        motivo = crear_junction(enlace, destino_real)
+        assert motivo is None, motivo
+    else:
+        try:
+            enlace.symlink_to(destino_real, target_is_directory=True)
+        except OSError:
+            pytest.skip("La plataforma no permite crear enlaces.")
+
+    with pytest.raises(GrassCacheSafetyError) as excinfo:
+        exigir_sin_hold_usvfs_incidente(enlace)
+    assert excinfo.value.codigo == "usvfs_incidente_integridad"
+
+    # Ancestro enlazado también bloquea.
+    with pytest.raises(GrassCacheSafetyError) as exc_anc:
+        exigir_sin_hold_usvfs_incidente(enlace / "sub")
+    assert exc_anc.value.codigo == "usvfs_incidente_integridad"
+
+
+def test_hold_usvfs_en_memoria_bloquea_cuando_falla_persistencia_en_disco(
+    tmp_path: pathlib.Path, juego: pathlib.Path
+) -> None:
+    """#2 (M12): cerrojo fail-closed en memoria bloquea aunque no haya marcador en disco."""
+    from sky_claw.local.tools.grass_cache_safety import (
+        exigir_sin_hold_usvfs_incidente,
+        limpiar_holds_usvfs_en_memoria,
+        registrar_hold_usvfs_en_memoria,
+    )
+
+    estado = tmp_path / "estado_mem"
+    vacio = tmp_path / "overwrite" / "Grass"
+    registrar_hold_usvfs_en_memoria(
+        estado,
+        mod_afectado="SkyClaw - Grass Cache [Default]",
+        detalle="cgid alterado",
+        error_persistencia="ENOSPC",
+    )
+    try:
+        with pytest.raises(GrassCacheSafetyError) as exc_directo:
+            exigir_sin_hold_usvfs_incidente(estado)
+        assert exc_directo.value.codigo == "usvfs_incidente_integridad"
+        assert "memoria" in str(exc_directo.value).lower()
+        assert "ENOSPC" in str(exc_directo.value)
+
+        with pytest.raises(GrassCacheSafetyError) as exc_plan:
+            preparar_arranque(
+                modo="new",
+                game_path=juego,
+                grass_dir=vacio,
+                raiz_estado=estado,
+                ack_usvfs_no_verificado=True,
+            )
+        assert exc_plan.value.codigo == "usvfs_incidente_integridad"
+    finally:
+        limpiar_holds_usvfs_en_memoria(estado)
+
+    # Tras limpiar en tests, ya no bloquea.
+    exigir_sin_hold_usvfs_incidente(estado)
