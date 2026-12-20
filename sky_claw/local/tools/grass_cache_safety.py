@@ -36,29 +36,30 @@ hermano y no al otro—, así que ambos llaman a :func:`preparar_arranque`, que 
 idempotente y es la única implementación. :func:`aplicar_plan` es la única
 pieza que escribe el flag.
 
-**Cobertura USVFS: NO demostrada (HOLD explícito).** Este módulo inventaría y
-respalda ``<mo2>/overwrite/Grass`` — lo que Sky-Claw puede ver y lo que MO2
-escribe físicamente. NGIO, en cambio, enumera ``Data/Grass`` **a través de la
-USVFS**, que superpone el ``Grass/`` de todos los mods habilitados; el propio
-repo lo da por cierto en ``validators/etapas_previas_lods.py``, que busca
-``*.cgid`` tanto en ``overwrite/Grass`` como en el ``Grass/`` de cada mod
-habilitado. Consecuencias que no se pueden cerrar sin un rig Windows:
+**Cobertura USVFS y evidencia empírica (`D-E6` cerrado, PR-E).** Este módulo
+inventaría y respalda ``<mo2>/overwrite/Grass`` — lo que Sky-Claw puede ver y lo
+que MO2 escribe físicamente. NGIO, en cambio, enumera ``Data/Grass`` **a través
+de la USVFS**, que superpone el ``Grass/`` de todos los mods habilitados. La
+evidencia de rig en ``docs/validation/2026-12-19_usvfs_remove_pr_e.md`` (MO2
+``2.5.2`` / USVFS ``0.5.6.1``, experimento R1a) confirmó empíricamente que:
 
 1. Un ``.cgid`` que vive en un mod habilitado **no está en el respaldo**.
-2. No está demostrado si ``remove()`` sobre una ruta virtualizada borra
-   físicamente el archivo del mod o deja un tombstone en ``overwrite``
-   (``NO VERIFICADO``).
+2. ``remove()`` sobre una ruta virtualizada **borra físicamente** el archivo
+   del mod en disco cuando sólo existe en ese mod (sin tombstone ni CoW); si
+   está sombreado por ``overwrite``, borra la copia de ``overwrite`` y oculta
+   la ruta en esa sesión USVFS preservando la copia del mod (R1c).
 
 Por eso **todo arranque que escriba el flag vacío** (``new`` y ``rebuild``)
-está en **HOLD por defecto**: sin ``ack_usvfs_no_verificado=True`` no arranca,
-y el respaldo se declara "lo que se pudo ver", nunca "protección completa".
-Que el inventario local esté vacío prueba que no se pierde nada *de
-``overwrite/Grass``*; no dice nada del overlay. ``resume`` con progreso real no
-escribe vacío y no necesita el reconocimiento. El reconocimiento es explícito,
-trazado y visible en el prompt HITL. ``force_stage_guard`` es un campo
-LEGADO INERTE desde P0-C (ya no representa un bypass). Cerrar el HOLD exige
-evidencia de rig sobre qué hace
-USVFS al borrar, y es trabajo de P2 (USVFS), no de este módulo.
+sigue en **HOLD por defecto**: sólo se levanta cuando se cumplen conjuntamente
+``EvidenciaI2Autenticada`` + VFS Broker + atestación de ``modlist.txt`` +
+ausencia de ``hold_usvfs_incidente.json`` (``cobertura_usvfs="i2_broker_verificada"``).
+Sin esas condiciones el código falla cerrado con ``usvfs_no_demostrado`` salvo
+aceptación explícita ``ack_usvfs_no_verificado=True``. Que el inventario local
+esté vacío prueba que no se pierde nada *de ``overwrite/Grass``*; no dice nada
+del overlay. ``resume`` con progreso real no escribe vacío y no necesita el
+reconocimiento. El reconocimiento es explícito, trazado y visible en el prompt
+HITL. ``force_stage_guard`` es un campo LEGADO INERTE desde P0-C (ya no
+representa un bypass).
 
 **Qué significa ``ack_usvfs_no_verificado=True`` (y qué no).** Es **aceptación
 de un riesgo**, no certificación de cobertura: no mide, no enumera ni demuestra

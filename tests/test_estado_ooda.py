@@ -187,7 +187,7 @@ _ITEMS = frozenset(
         "Grass Cache: estado y activación por perfil (PR-L grass cache)",
         # PR-D del plan de Grass Cache: invariante I-2 (clon sin proveedores de grass/, PR_D_RIG_PASS).
         "Grass Cache: clon sin proveedores de `grass/` (PR-D grass cache)",
-        # PR-E del plan de Grass Cache: seguridad USVFS, EvidenciaI2Autenticada y HOLD por incidente (rig R1+R2 pendiente).
+        # PR-E del plan de Grass Cache: seguridad USVFS, EvidenciaI2Autenticada y HOLD por incidente (PR_E_RIG_PASS).
         "Grass Cache: seguridad de borrado USVFS y levantamiento de HOLD (PR-E grass cache)",
     }
 )
@@ -446,6 +446,8 @@ _FILAS_CON_EVIDENCIA_DE_RIG_EXTERNA = frozenset(
         "Contrato de veredicto de éxito",
         # PR-D rig smoke (rig G:, 14bc306b): el informe JSON vive en G:\Tests_Agentes\ fuera del repo.
         "Grass Cache: clon sin proveedores de `grass/` (PR-D grass cache)",
+        # PR-E rig R1+R2 (rig G:, a5696761c): el informe JSON vive en G:\Tests_Agentes\ fuera del repo.
+        "Grass Cache: seguridad de borrado USVFS y levantamiento de HOLD (PR-E grass cache)",
     }
 )
 
