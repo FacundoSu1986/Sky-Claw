@@ -1802,11 +1802,11 @@ class AppContext:
                     actual_model,
                 )
             except ProviderConfigError as exc:
-                logger.warning("LLM provider config error: %s — falling back to Ollama", exc)
-                from sky_claw.app.agent.providers import OllamaProvider
-
-                # Honor the configured Ollama model even on the fallback path.
-                provider = OllamaProvider(model=getattr(local_cfg, "ollama_model", "") or "")
+                # Sin fallback a Ollama: el usuario no lo eligió y hoy está bloqueado
+                # por el gateway (P6). El router arranca sin proveedor, el chat avisa
+                # que falta la API key y el hot-swap lo recupera sin reiniciar.
+                logger.error("LLM provider config error: %s — el chat queda sin proveedor hasta configurarlo", exc)
+                provider = None
 
             nexus_key = local_cfg.nexus_api_key or ""
             bot_token = local_cfg.telegram_bot_token or ""
@@ -2903,6 +2903,8 @@ class AppContext:
                 mo2_profile=str(mo2_profile_path),
                 gateway=self.network.gateway,
                 vault=credential_vault,
+                # Falta la API key → router sin proveedor (el chat lo avisa), nunca Ollama.
+                arrancar_sin_proveedor=True,
                 # Inyección y PII sobre el mensaje del usuario en vivo; sin el
                 # detector de rutas, que bloquearía respuestas con rutas de MO2.
                 guardrail=construir_guardrail_del_agente(),

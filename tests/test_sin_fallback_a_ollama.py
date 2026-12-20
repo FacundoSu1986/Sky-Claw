@@ -1,0 +1,146 @@
+"""Sky-Claw nunca elige Ollama si el usuario no lo eligió.
+
+Antes, si faltaba la API key del proveedor configurado, el arranque caía en
+silencio a ``OllamaProvider`` (``app_context``) y ``create_provider()`` sin
+nombre hacía lo mismo. Ollama hoy está bloqueado por el gateway (P6), así que
+el usuario terminaba con un chat roto y un "Error Critico" genérico, sin saber
+que lo que faltaba era su API key.
+
+Propiedades que ancla este archivo:
+
+1. *Ollama solo se construye cuando el usuario lo nombra*: el único
+   ``OllamaProvider(...)`` de todo ``sky_claw/`` vive en la rama
+   ``name == "ollama"`` de ``create_provider`` (enumerado por AST: un fallback
+   nuevo en cualquier módulo rompe el test).
+2. *Sin proveedor, el chat lo dice claro*: el router sin provider responde un
+   mensaje accionable, no ensucia el historial y el hot-swap lo recupera sin
+   reiniciar.
+"""
+
+from __future__ import annotations
+
+import ast
+import pathlib
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+from sky_claw.app.agent.providers import LLMProvider, ProviderConfigError, create_provider
+from sky_claw.app.agent.router import MENSAJE_SIN_PROVEEDOR, LLMRouter
+from sky_claw.app.security.network_gateway import NetworkGateway
+
+RAIZ = pathlib.Path(__file__).resolve().parent.parent / "sky_claw"
+
+
+# ------------------------------------------------------------------
+# 1. create_provider no adivina Ollama
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("nombre", [None, ""])
+def test_create_provider_sin_nombre_ni_key_no_cae_a_ollama(nombre: str | None) -> None:
+    with pytest.raises(ProviderConfigError):
+        create_provider(provider_name=nombre)
+
+
+def _construcciones_de_ollama() -> set[tuple[str, str]]:
+    """(archivo, función contenedora) de cada ``OllamaProvider(...)`` en sky_claw/."""
+    encontradas: set[tuple[str, str]] = set()
+    for archivo in sorted(RAIZ.rglob("*.py")):
+        arbol = ast.parse(archivo.read_text(encoding="utf-8"), filename=str(archivo))
+        for funcion in ast.walk(arbol):
+            if not isinstance(funcion, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for nodo in ast.walk(funcion):
+                if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "OllamaProvider":
+                    encontradas.add((archivo.relative_to(RAIZ.parent).as_posix(), funcion.name))
+    return encontradas
+
+
+def test_ollama_solo_se_construye_en_la_rama_explicita_de_la_fabrica() -> None:
+    assert _construcciones_de_ollama() == {("sky_claw/app/agent/providers.py", "create_provider")}
+
+
+def test_dentro_de_la_fabrica_ollama_solo_sale_de_su_rama_explicita() -> None:
+    fuente = (RAIZ / "app" / "agent" / "providers.py").read_text(encoding="utf-8")
+    fabrica = fuente.split("def create_provider(", 1)[1]
+    assert fabrica.count("OllamaProvider(") == 1
+    rama = fabrica.split('if name == "ollama":', 1)[1].split("raise ProviderConfigError", 1)[0]
+    assert "OllamaProvider(" in rama
+
+
+# ------------------------------------------------------------------
+# 2. Router sin proveedor
+# ------------------------------------------------------------------
+
+
+class _ProveedorFijo(LLMProvider):
+    async def chat(self, messages: Any, tools: Any, session: Any, gateway: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": "hola desde el proveedor"}]}
+
+
+@pytest.fixture()
+async def router_sin_proveedor(tmp_path: pathlib.Path) -> LLMRouter:
+    r = LLMRouter(
+        provider=None,
+        db_path=str(tmp_path / "chat_history.db"),
+        gateway=MagicMock(spec=NetworkGateway),
+        arrancar_sin_proveedor=True,
+    )
+    await r.open()
+    r._semantic_router.route = MagicMock(  # type: ignore[method-assign]
+        return_value={"intent": "CHAT_GENERAL", "confidence": 0.7, "parameters": {}}
+    )
+    yield r  # type: ignore[misc]
+    await r.close()
+
+
+def test_sin_el_permiso_explicito_el_router_sigue_exigiendo_proveedor() -> None:
+    # BUG-002 intacto: el permiso es opt-in y solo lo pide el arranque de la app.
+    with pytest.raises(ValueError):
+        LLMRouter(provider=None, gateway=MagicMock(spec=NetworkGateway))
+    with pytest.raises(ValueError):
+        LLMRouter(provider=None, gateway=MagicMock(spec=NetworkGateway), api_key="x", arrancar_sin_proveedor=True)
+
+
+def test_el_arranque_de_la_app_pide_router_sin_proveedor() -> None:
+    # Sin este permiso, quitar el fallback a Ollama tumbaría el arranque con
+    # ValueError cuando falta la API key (vault=None es el caso por defecto).
+    arbol = ast.parse((RAIZ / "app_context.py").read_text(encoding="utf-8"))
+    llamadas = [
+        nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "LLMRouter"
+    ]
+    assert len(llamadas) == 1
+    permiso = {k.arg: k.value for k in llamadas[0].keywords}.get("arrancar_sin_proveedor")
+    assert isinstance(permiso, ast.Constant) and permiso.value is True
+
+
+async def _filas_de_historial(router: LLMRouter, chat_id: str) -> int:
+    assert router._conn is not None
+    async with router._conn.execute("SELECT COUNT(*) FROM chat_history WHERE chat_id = ?", (chat_id,)) as cur:
+        fila = await cur.fetchone()
+    assert fila is not None
+    return int(fila[0])
+
+
+async def test_chat_sin_proveedor_responde_claro_y_no_ensucia_el_historial(router_sin_proveedor: LLMRouter) -> None:
+    respuesta = await router_sin_proveedor.chat("hola", MagicMock(), chat_id="sin-prov")
+    assert respuesta == MENSAJE_SIN_PROVEEDOR
+    assert "API key" in respuesta
+    assert await _filas_de_historial(router_sin_proveedor, "sin-prov") == 0
+
+
+async def test_el_hot_swap_recupera_el_chat_sin_reiniciar(router_sin_proveedor: LLMRouter) -> None:
+    assert await router_sin_proveedor.chat("hola", MagicMock(), chat_id="swap") == MENSAJE_SIN_PROVEEDOR
+    await router_sin_proveedor.set_provider(_ProveedorFijo())
+    assert await router_sin_proveedor.chat("hola", MagicMock(), chat_id="swap") == "hola desde el proveedor"
+
+
+async def test_complete_simple_sin_proveedor_sigue_fallando_cerrado(router_sin_proveedor: LLMRouter) -> None:
+    # El advisor de IA depende de este RuntimeError para degradar a manual_only:
+    # devolverle el mensaje como texto lo haría pasar por un consejo del modelo.
+    with pytest.raises(RuntimeError):
+        await router_sin_proveedor.complete_simple("sys", "user", MagicMock())
