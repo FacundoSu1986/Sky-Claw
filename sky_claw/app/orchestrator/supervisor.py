@@ -141,6 +141,7 @@ class SupervisorAgent:
         # la construye ni la inspecciona. Sin anotar por la misma frontera de
         # dominio que `stage9_coordination`/`dyndolod_workspace`.
         dyndolod_spawn_strategy=None,  # DynDOLODSpawnStrategy | None
+        stage6_service=None,  # El composition root conserva la frontera de dominio.
         # PR-4a (ADR 0019): cableado del backend de Synthesis que `AppContext` resolvió
         # desde la config. `None` conserva standalone. El supervisor sólo lo desarma en los
         # kwargs del composition root: no lo construye ni lo reinterpreta. Sin anotar por la
@@ -294,6 +295,7 @@ class SupervisorAgent:
             ),
             # PR-B: el masterlist de LOOT sale por el MISMO gateway del daemon.
             gateway=self.gateway,
+            wrye_bash_service=stage6_service,
             bodyslide_cableado=bodyslide_cableado,
             loot_service=loot_service,
         )

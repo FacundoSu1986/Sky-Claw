@@ -380,6 +380,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
+        # Opt-in VM-only: crea un perfil sintético nuevo; no interpreta prioridad.
+        "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/mo2/grass_profile.py",
         "sky_claw/app/agent/tools/system_tools.py",

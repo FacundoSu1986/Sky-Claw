@@ -299,6 +299,21 @@ async def test_el_modlist_invisible_pone_el_preflight_rojo(servicio: str, domini
 
 
 @pytest.mark.parametrize(("servicio", "dominio"), _pares_de_dominio("physical", sensor_requerido=True))
+async def test_resource_pack_no_oculta_un_mod_invisible(servicio: str, dominio: str, tmp_path: pathlib.Path) -> None:
+    skyrim, mo2 = _instancia(tmp_path)
+    (skyrim / "Data" / "_ResourcePack.esl").write_bytes(b"TES4")
+    with (mo2 / "profiles" / "Default" / "plugins.txt").open("ab") as fh:
+        fh.write(b"*_ResourcePack.esl\r\n")
+    svc = _construir(servicio, resolver=_resolver(skyrim=skyrim, mo2=mo2), mo2=mo2, dominio=dominio)
+    reporte = await svc._ensure_preflight().run()
+    visibilidad = _visibilidad_de(reporte)
+
+    assert visibilidad is not None and visibilidad.status is PreflightStatus.RED
+    assert any("MiMod.esp" in d for d in visibilidad.details)
+    assert reporte.blocks_mutations is True
+
+
+@pytest.mark.parametrize(("servicio", "dominio"), _pares_de_dominio("physical", sensor_requerido=True))
 async def test_el_modlist_visible_no_bloquea(servicio: str, dominio: str, tmp_path: pathlib.Path) -> None:
     """Contracara imprescindible: con los mods materializados el gate no
     estorba. Sin este test, 'siempre rojo' pasaría el test de arriba."""

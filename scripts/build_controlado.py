@@ -652,6 +652,8 @@ def _entorno_pip_controlado(build_venv: Path) -> dict[str, str]:
     env["PIP_CONFIG_FILE"] = os.devnull
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env["PIP_NO_INPUT"] = "1"
+    # En Windows, pip puede ubicar la caché personal fuera del perfil temporal del build.
+    env["PIP_NO_CACHE_DIR"] = "1"
     return env
 
 

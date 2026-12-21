@@ -323,3 +323,48 @@ under which they were first recorded (e.g. `vendored_xterm_5.5.0_LICENSE_*` also
   - `skyclaw-mo2-bridge-plugin` (`sky_claw/local/mo2/plugin_bundle/skyclaw_bridge`): runs in-process inside Mod Organizer 2 (GPL) without bundling `mobase` or `PyQt6`; not a redistribution blocker.
   - Microsoft Windows Runtime DLLs (`ucrtbase.dll`, `api-ms-win-*.dll`, `ext-ms-win-*.dll`, `VCRUNTIME140*.dll`, `MSVCP140*.dll`, `CONCRT140.dll`, `VCOMP140.dll`): standard Windows OS UCRT and MSVC compiler runtime libraries covered strictly by the **GPLv3 §1 System Library Exception** (`PR-LIC-06`), excluded from Corresponding Source; does not exempt any third-party library outside the OS/compiler toolchain.
 - **Remaining Pending Scope:** None in the `PR-LIC-01..07` compliance migration pipeline (`js:plotly` excluded from `SkyClawApp.exe` in `base` and `native-parallax` via `PKG-02C`; `GPL_MIGRATION_HOLD` closed in `PR-LIC-06`; `RELEASE_PUBLICATION_HOLD` closed in `PR-LIC-07`).
+
+---
+
+## 8. Wrye Bash 315 headless laboratory
+
+The experimental Stage 6 configuration uses a separately built Wrye Bash
+sidecar and a pinned Mod Organizer 2 runtime. These notices identify the
+components exercised by the laboratory.
+
+- **Wrye Bash 315 and the headless sidecar** use GPL-3.0-or-later. The
+  laboratory stages the Wrye Bash source, headless adapter, and license from
+  the separate GPL build. The sidecar source corresponding to an executable
+  must identify the exact revision, local changes, and build instructions.
+  [Wrye Bash license](https://github.com/wrye-bash/wrye-bash/blob/dev/LICENSE.md)
+- **Mod Organizer 2 2.5.2 and USVFS** use GPL-3.0. The laboratory pins the
+  actual MO2 executable and USVFS DLLs by SHA-256. Their source records must
+  identify the exact builds used, including any patches or build scripts.
+  [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2)
+  [USVFS](https://github.com/ModOrganizer2/usvfs)
+- **PyInstaller 6.10.0** uses GPL-2.0-or-later with a bootloader exception.
+  Its wheel includes the license and exception text.
+  [PyInstaller 6.10.0 license](https://pyinstaller.org/en/v6.10.0/license.html)
+- **CPython 3.11.9 for Windows** includes its PSF and bundled-component
+  notices in the embeddable archive.
+  [CPython 3.11.9 license](https://github.com/python/cpython/blob/v3.11.9/LICENSE)
+  [Official Windows archive](https://www.python.org/ftp/python/3.11.9/)
+
+The build records for the laboratory identify these source revisions.
+
+| Component | Recorded source revision |
+| --- | --- |
+| Wrye Bash headless sidecar | `0b180a7c8d08da0bed4aad64d0b248ff1e618b9a` |
+| Mod Organizer 2 | `5b6a443662320fb3788aefc045d7a5093c91abb8` |
+| USVFS | `2d77ca77964b14eede3c68067e245090e70e9592` |
+
+The sidecar source seal records a test resource submodule. The copy of the
+source included in the laboratory runtime has an empty submodule manifest.
+Keep the separate source seal with the build records when reviewing this
+component.
+
+The [Stage 6 ADR](docs/adr/0020-etapa-6-desatendida-headless.md) records the
+release boundary. Any proposed distribution requires a package-specific
+inventory, the applicable license texts, and a review of the corresponding
+source for the exact GPL binaries. This laboratory inventory is a draft for
+that review.

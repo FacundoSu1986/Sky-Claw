@@ -16,6 +16,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
+from .kernel_launch import NativeLaunchError
+from .protocol import LATE_ASSIGN_V1, PROVEEDORES_DE_LANZAMIENTO
+
 PROTOCOL_VERSION = 1
 #: Plazo para confirmar que el Job quedó VACÍO tras terminarlo, y cada cuánto se consulta. Los procesos terminados
 #: mueren en milisegundos; el plazo es una cota de fallo cerrado, no una espera esperada.
@@ -39,7 +42,7 @@ JOB_OBJECT_NAME_PATTERN = r"Local\\SkyClawVfs-[0-9a-f]{32}"
 _JOB_OBJECT_NAME = re.compile(JOB_OBJECT_NAME_PATTERN)
 
 
-def bridge_hello(*, instance_id: str, session_id: str, bundle_digest: str) -> dict[str, object]:
+def bridge_hello(*, instance_id: str, session_id: str, bundle_digest: str, launch_provider: str) -> dict[str, object]:
     """El ÚNICO ``hello`` del bridge: declara la identidad del bundle que está EJECUTANDO (H-5).
 
     ``PROTOCOL_VERSION`` no cambió con los fixes del bridge, así que no distingue un plugin viejo de uno nuevo; el digest
@@ -53,6 +56,7 @@ def bridge_hello(*, instance_id: str, session_id: str, bundle_digest: str) -> di
         "instance_id": instance_id,
         "session_id": session_id,
         "bundle_digest": bundle_digest,
+        "launch_provider": launch_provider,
     }
 
 
@@ -78,6 +82,7 @@ def bridge_error_event(
     *,
     command: object,
     job_id: object,
+    job_object: object,
     exc: Exception,
     kind: str | None = None,
 ) -> dict[str, object]:
@@ -98,23 +103,23 @@ def bridge_error_event(
         "event": "bridge_error",
         "command": command,
         "job_id": job_id,
+        "job_object": job_object,
         "message": str(exc),
         "kind": resolved_kind,
     }
 
 
 def bridge_error_event_for_command(message: Mapping[str, object], exc: Exception) -> dict[str, object]:
-    """``bridge_error`` de un comando fallido, con el ``command`` con el que el broker lo clasifica.
-
-    El broker pone la instancia en cuarentena solo ante ``cancel``/``terminate``; para un ``launch_worker`` fallido
-    asume «nada corrió» y libera todo. Un launch que falla porque quedó un descendiente vivo fuera del Job
-    (``BridgeTerminationError``) NO es un rechazo ordinario: se reporta como ``terminate``, la misma señal que emite el
-    monitor cuando el Job no se vacía, para que el broker conserve la terminalidad como desconocida.
-    """
+    """Acredita un rechazo antes del spawn o conserva la incertidumbre como error de terminación."""
     command: object = message.get("type")
     if command == "launch_worker" and isinstance(exc, BridgeTerminationError):
         command = "terminate"
-    return bridge_error_event(command=command, job_id=message.get("job_id"), exc=exc)
+    event = bridge_error_event(
+        command=command, job_id=message.get("job_id"), job_object=message.get("job_object"), exc=exc
+    )
+    if command == "launch_worker":
+        event["launch_not_started"] = True
+    return event
 
 
 class BridgeEventOutbox(queue.Queue[dict[str, object]]):
@@ -182,14 +187,10 @@ class OrganizerApi(Protocol):
 
 
 class JobObject(Protocol):
+    @property
+    def handle_for_native_launch(self) -> int: ...
+
     def assign(self, process_handle: int) -> None: ...
-
-    def adopt_descendants(self, process_handle: int) -> int:
-        """Asigna al Job a los descendientes VIVOS del proceso lanzado que no estén en él; devuelve cuántos adoptó.
-
-        Lanza ``BridgeCommandError`` si alguno no se pudo contener (auditoría independiente, H-01).
-        """
-        ...
 
     def terminate(self) -> None: ...
 
@@ -200,192 +201,37 @@ class JobObject(Protocol):
     def close(self) -> None: ...
 
 
-class AdoptionApi(Protocol):
-    """Lo que la adopción necesita del sistema operativo; un doble permite probar la lógica sin Windows."""
+class KernelLauncher(Protocol):
+    #: Contención que el ``launch_ack`` declara; el broker la compara con la anunciada en el hello.
+    containment: str
 
-    def processes(self) -> Sequence[tuple[int, int]]:
-        """``(pid, ppid)`` de los procesos vivos."""
-        ...
-
-    def process_id(self, handle: int) -> int: ...
-
-    def open_process(self, pid: int) -> int | None:
-        """Handle del proceso, ``None`` si ya no existe; ``BridgeCommandError`` si existe y no se pudo abrir."""
-        ...
-
-    def creation_time(self, handle: int) -> int: ...
-
-    def creation_time_by_pid(self, pid: int) -> int | None:
-        """Creación de ``pid`` leída del sistema SIN abrir el proceso; ``None`` si ya no figura.
-
-        Es la única forma de saber cuándo nació un proceso que no se puede abrir (``csrss``, ``wininit``, ``winlogon``...):
-        ``creation_time`` necesita un handle. Mismas unidades y reloj que ``creation_time``. ``BridgeCommandError`` si la
-        lectura falla.
-        """
-        ...
-
-    def has_exited(self, handle: int) -> bool: ...
-
-    def in_job(self, handle: int) -> bool:
-        """Pertenencia contra el handle del Job PROPIO. Nunca contra NULL: ``IsProcessInJob(p, NULL)`` responde por
-        cualquier Job y no prueba nada."""
-        ...
-
-    def assign(self, handle: int) -> None: ...
-
-    def terminate(self, handle: int) -> None: ...
-
-    def close(self, handle: int) -> None: ...
+    def launch(self, start: Callable[[], int], *, job_object: JobObject, executable: pathlib.Path) -> int: ...
 
 
-#: Pasadas máximas de la adopción. Un descendiente adoptado ya hereda el Job en lo que cree después, así que el
-#: punto fijo llega rápido; agotarlas es una señal (algo crea procesos más rápido de lo que se adoptan), no un caso normal.
-_ADOPTION_MAX_PASSES = 8
+_HANDLES_INVALIDOS = (0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF)
 
 
-def _salio_confirmado(api: AdoptionApi, handle: int) -> bool:
-    """``True`` solo si se CONFIRMA que el proceso salió; si no se puede consultar, se lo trata como vivo."""
-    try:
-        return api.has_exited(handle)
-    except BridgeCommandError:
-        return False
+class HandleAssignLauncher:
+    """Proveedor para MO2 stock (sin export JobList): asigna al Job, POR HANDLE, el proceso de ``startApplication``.
 
-
-def _nacio_antes_que_su_padre(api: AdoptionApi, pid: int, creacion_del_padre: int) -> bool:
-    """``True`` solo con evidencia POSITIVA de que ``pid`` es más viejo que su padre, y por lo tanto no es su hijo.
-
-    Un proceso nace después que su padre (el padre existía para crearlo, también cuando el padre se falsea), así que uno
-    MÁS VIEJO que el padre retenido solo comparte con él el PPID numérico: Windows no reasigna el PPID cuando el padre
-    muere y el sistema puede entregarle ese PID a otro proceso más tarde. Se lee la creación SIN abrir el proceso porque
-    justamente estos procesos suelen ser de sistema y no se abren; el mismo criterio aplica ``psutil.Process.children``
-    (con la misma lectura de reserva) en el lado del worker y del broker.
-
-    Si la lectura falla, o el proceso ya no figura, NO hay evidencia: ``False``, y el candidato sigue siendo un posible
-    descendiente vivo fuera del Job (fail-closed). Una creación IGUAL a la del padre tampoco descarta: un bootloader crea
-    a su hijo a los pocos milisegundos.
+    No hay censo, adopción ni terminación por PID/PPID. La pertenencia la cierra el worker: no abre sockets, no
+    configura logs ni crea procesos hasta verse dentro del Job (``vfs_job_identity.verificar_identidad_del_job``).
+    Si el proceso lanzado fuera un bootloader con un hijo nacido antes de la asignación, ese hijo se ve FUERA y
+    aborta. Si la asignación falla, ``Win32JobObject.assign`` ya intentó ``TerminateProcess`` sobre ESE handle;
+    el error transfiere el handle para que el bridge lo cierre sin acreditar terminalidad.
     """
-    try:
-        creacion = api.creation_time_by_pid(pid)
-    except BridgeCommandError:
-        return False
-    return creacion is not None and creacion < creacion_del_padre
 
+    containment = LATE_ASSIGN_V1
 
-def adopt_descendants(api: AdoptionApi, root_handle: int, *, max_passes: int = _ADOPTION_MAX_PASSES) -> int:
-    """Contiene a TODO el árbol del proceso lanzado (auditoría independiente, H-01).
-
-    En un ejecutable PyInstaller onefile el handle que devuelve ``startApplication`` es el del bootloader; el
-    intérprete es su hijo y puede haber nacido ANTES de la asignación al Job, que no adopta a quien ya existía.
-    Se recorre el árbol hasta un punto fijo y se asigna al Job a cada descendiente vivo que no esté en él.
-
-    Un proceso es hijo de otro solo si su PPID es el de uno ya RETENIDO y nació después que él. Los handles de los
-    procesos ya vistos quedan ABIERTOS hasta el final: mientras uno esté abierto su PID no puede reutilizarse, así que
-    un PPID numéricamente igual al de un proceso viejo no se confunde con un hijo. Eso también permite seguir a un
-    nieto cuyo padre ya murió.
-
-    «Nació después» se lee del handle del candidato; si no se pudo abrir (un proceso de sistema con el PPID reciclado:
-    ``csrss``, ``wininit`` o ``winlogon`` conservan el de un ``smss`` de sesión que ya salió) se lee del sistema sin abrirlo
-    (``creation_time_by_pid``). Solo la evidencia POSITIVA de que es más viejo que su padre lo descarta; sin ella un
-    candidato que no se pudo identificar sigue contando como descendiente vivo fuera del Job (ver ``_nacio_antes_que_su_padre``).
-
-    El error es por PID (como la limpieza de H-03): el fallo de uno no corta la ronda. Un descendiente vivo que no se
-    pudo adoptar se intenta terminar (no puede quedar suelto fuera del Job) y al final se lanza ``BridgeCommandError``
-    que los nombra a todos, cada uno con su PPID: el bridge no emite ``launch_ack``. Devuelve cuántos adoptó.
-
-    Dos clases de fallo, que el broker trata distinto: si todo lo que no se pudo adoptar se TERMINÓ, es un rechazo
-    ordinario (``BridgeCommandError``: nada quedó vivo). Si queda un descendiente vivo FUERA del Job (no se pudo abrir ni
-    terminar) o no se llegó a un punto fijo, la terminalidad es desconocida y el error es ``BridgeTerminationError``:
-    ``TerminateJobObject`` y ``KILL_ON_JOB_CLOSE`` no alcanzan a lo que no está en el Job.
-    """
-    root_pid = api.process_id(root_handle)
-    retenidos: dict[int, int] = {root_pid: api.creation_time(root_handle)}  # pid -> creación
-    abiertos: list[int] = []  # handles que abrió ESTA función (el de la raíz es del bridge: no se cierra)
-    ajenos: set[int] = set()
-    fallos: dict[int, str] = {}
-    # pid fallido -> su PPID: sin él, al leer el error un PID reciclado no se distingue de un hijo.
-    padres: dict[int, int] = {}
-    vivos_fuera: set[int] = set()  # fallaron y NO se pudieron terminar: siguen vivos fuera del Job
-    adoptados = 0
-    try:
-        for _ in range(max_passes):
-            hubo_nuevos = False
-            for pid, ppid in api.processes():
-                if pid in retenidos or pid in ajenos or pid in fallos or ppid not in retenidos:
-                    continue
-                handle: int | None = None
-                try:
-                    handle = api.open_process(pid)
-                    if handle is None:
-                        continue  # murió entre la enumeración y la apertura
-                    abiertos.append(handle)
-                    creacion = api.creation_time(handle)
-                    if creacion < retenidos[ppid]:
-                        ajenos.add(pid)  # PPID coincidente de un proceso viejo: no es hijo
-                        abiertos.remove(handle)
-                        api.close(handle)
-                        continue
-                    retenidos[pid] = creacion
-                    hubo_nuevos = True
-                    if api.has_exited(handle) or api.in_job(handle):
-                        continue
-                    try:
-                        api.assign(handle)
-                    except BridgeCommandError:
-                        if api.has_exited(handle):
-                            continue  # asignar a un proceso que ya salió falla con ACCESS_DENIED: no hay qué contener
-                        raise
-                    adoptados += 1
-                except BridgeCommandError as exc:
-                    # Todavía no se lo identificó como descendiente (la excepción saltó antes de retenerlo: no se pudo
-                    # abrir, o no se pudo leer su creación por handle) y tampoco como ajeno. Que no se pueda leer por
-                    # handle no lo vuelve un descendiente: si el sistema da su creación y es ANTERIOR a la de su padre,
-                    # su PPID es un PID reciclado. Un ajeno ya identificado NO pasa por acá: que falle cerrar su handle
-                    # sigue rechazando el launch (ver más abajo).
-                    if (
-                        pid not in retenidos
-                        and pid not in ajenos
-                        and _nacio_antes_que_su_padre(api, pid, retenidos[ppid])
-                    ):
-                        ajenos.add(pid)
-                        continue
-                    detalle = str(exc)
-                    # Sigue vivo salvo que terminarlo funcione: sin handle (no se pudo abrir) o con ``terminate`` fallido
-                    # queda un proceso fuera del Job que nada de lo que hace ``launch`` alcanza. Un PID ya identificado
-                    # como AJENO (PPID coincidente de un proceso viejo) no es un descendiente: que falle cerrar su handle
-                    # puede rechazar el launch, pero no es un sobreviviente que ponga la instancia en cuarentena.
-                    sigue_vivo = pid not in ajenos
-                    if handle is not None and pid in retenidos:
-                        try:
-                            api.terminate(handle)
-                            sigue_vivo = False
-                        except BridgeCommandError as term_exc:
-                            detalle += f"; no se pudo terminarlo: {term_exc}"
-                            # ``TerminateProcess`` sobre un proceso que ya salió también falla: si murió entre el
-                            # chequeo de ``has_exited`` y el ``terminate``, no queda nada vivo.
-                            sigue_vivo = not _salio_confirmado(api, handle)
-                    fallos[pid] = detalle
-                    padres[pid] = ppid
-                    if sigue_vivo:
-                        vivos_fuera.add(pid)
-            if not hubo_nuevos:
-                break
-        else:
-            raise BridgeTerminationError(
-                f"la adopción de descendientes no convergió en {max_passes} pasadas: algo sigue creando procesos"
-            )
-    finally:
-        for handle_abierto in abiertos:
-            with contextlib.suppress(BridgeCommandError):
-                api.close(handle_abierto)
-    if fallos:
-        detalle_total = "; ".join(f"pid {pid} (PPID {padres[pid]}): {motivo}" for pid, motivo in sorted(fallos.items()))
-        if vivos_fuera:
-            raise BridgeTerminationError(
-                "no se pudo contener a los descendientes del worker "
-                f"(quedan vivos fuera del Job: {sorted(vivos_fuera)}): {detalle_total}"
-            )
-        raise BridgeCommandError(f"no se pudo contener a los descendientes del worker: {detalle_total}")
-    return adoptados
+    def launch(self, start: Callable[[], int], *, job_object: JobObject, executable: pathlib.Path) -> int:
+        handle = start()
+        if type(handle) is not int or handle <= 0 or handle in _HANDLES_INVALIDOS:
+            raise NativeLaunchError("MO2 no entregó un handle válido para asignar al Job")
+        try:
+            job_object.assign(handle)
+        except BaseException as exc:  # ownership: el proceso ya existe y su HANDLE tiene un único dueño
+            raise NativeLaunchError(f"la asignación al Job falló: {exc}", process_handle=handle) from exc
+        return handle
 
 
 class CommandQueue(Protocol):
@@ -526,7 +372,7 @@ def encode_mo2_arguments(arguments: Sequence[str]) -> list[str]:
 
 
 def wait_for_process_handle(process_handle: int) -> tuple[bool, int]:
-    """Espera y cierra el HANDLE nativo sin entrar al runner Qt de MO2."""
+    """Espera el HANDLE prestado sin cerrarlo ni entrar al runner Qt de MO2."""
 
     if sys.platform != "win32":
         raise BridgeCommandError("la espera de procesos del bridge requiere Windows")
@@ -537,23 +383,28 @@ def wait_for_process_handle(process_handle: int) -> tuple[bool, int]:
     kernel32.WaitForSingleObject.restype = win_types.DWORD
     kernel32.GetExitCodeProcess.argtypes = [win_types.HANDLE, ctypes.POINTER(win_types.DWORD)]
     kernel32.GetExitCodeProcess.restype = win_types.BOOL
-    kernel32.CloseHandle.argtypes = [win_types.HANDLE]
-    kernel32.CloseHandle.restype = win_types.BOOL
     wait_object_0 = 0x00000000
     infinite = 0xFFFFFFFF
-    try:
-        wait_result = kernel32.WaitForSingleObject(process_handle, infinite)
-        if wait_result != wait_object_0:
-            raise BridgeCommandError(
-                f"WaitForSingleObject falló: result={wait_result}, error={ctypes.get_last_error()}"
-            )
-        exit_code = win_types.DWORD()
-        if not kernel32.GetExitCodeProcess(process_handle, ctypes.byref(exit_code)):
-            raise BridgeCommandError(f"GetExitCodeProcess falló: {ctypes.get_last_error()}")
-        return True, int(exit_code.value)
-    finally:
-        if not kernel32.CloseHandle(process_handle):
-            raise BridgeCommandError(f"CloseHandle falló: {ctypes.get_last_error()}")
+    wait_result = kernel32.WaitForSingleObject(process_handle, infinite)
+    if wait_result != wait_object_0:
+        raise BridgeCommandError(f"WaitForSingleObject falló: result={wait_result}, error={ctypes.get_last_error()}")
+    exit_code = win_types.DWORD()
+    if not kernel32.GetExitCodeProcess(process_handle, ctypes.byref(exit_code)):
+        raise BridgeCommandError(f"GetExitCodeProcess falló: {ctypes.get_last_error()}")
+    return True, int(exit_code.value)
+
+
+def close_process_handle(process_handle: int) -> None:
+    """Cierra el HANDLE propio; los dobles de espera deben inyectar también su cierre."""
+    if sys.platform != "win32":
+        raise BridgeTerminationError("el cierre de procesos del bridge requiere Windows")
+    from ctypes import wintypes as win_types
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.argtypes = [win_types.HANDLE]
+    kernel32.CloseHandle.restype = win_types.BOOL
+    if not kernel32.CloseHandle(process_handle):
+        raise BridgeTerminationError(f"CloseHandle del proceso falló: {ctypes.get_last_error()}")
 
 
 @dataclass(slots=True)
@@ -562,6 +413,11 @@ class _RunningJob:
     process_handle: int
     job_object: JobObject
     monitor: threading.Thread | None = None
+    monitor_handoff: bool = False
+    monitor_claimed: bool = False
+    process_handle_close_attempted: bool = False
+    process_handle_close_error: str | None = None
+    forced_termination_requested: bool = False
 
 
 class BridgeStartupGate:
@@ -606,11 +462,13 @@ class BridgeLaunchController:
         send_event: Callable[[dict[str, object]], None],
         job_factory: Callable[[str], JobObject] | None = None,
         process_waiter: Callable[[int], tuple[bool, int]] | None = None,
+        process_handle_closer: Callable[[int], None] | None = None,
         breakaway_checker: Callable[[], None] | None = None,
         ready_checker: Callable[[], None] | None = None,
         log_info: Callable[[str], None] | None = None,
         job_empty_timeout_s: float = _JOB_EMPTY_TIMEOUT_S,
         job_empty_poll_s: float = _JOB_EMPTY_POLL_S,
+        native_launcher: KernelLauncher | None = None,
     ) -> None:
         worker = worker_executable.resolve()
         if not worker.is_file() or worker.is_symlink():
@@ -622,7 +480,9 @@ class BridgeLaunchController:
         self._jobs_root = jobs_root.resolve()
         self._send_event = send_event
         self._job_factory = job_factory or Win32JobObject
+        self._native_launcher = native_launcher
         self._process_waiter = process_waiter or wait_for_process_handle
+        self._process_handle_closer = process_handle_closer or close_process_handle
         if breakaway_checker is not None:
             self._breakaway_checker = breakaway_checker
         elif job_factory is None and process_waiter is None and sys.platform == "win32":
@@ -634,14 +494,55 @@ class BridgeLaunchController:
         self._job_empty_timeout_s = job_empty_timeout_s
         self._job_empty_poll_s = job_empty_poll_s
         self._jobs: dict[str, _RunningJob] = {}
+        # Un job deja de estar activo antes de emitir su evento. El hilo sigue siendo nuestro hasta el join.
+        self._monitors: set[threading.Thread] = set()
+        self._stopping = False
         self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)
+        self._launching = 0
+        self._terminalidad_incierta = False
 
     def launch(self, message: Mapping[str, object]) -> None:
+        attempted_start = False
+        with self._idle:
+            if self._launching:
+                raise BridgeCommandError("la instancia MO2 ya tiene un lanzamiento en curso")
+            self._launching += 1
+
+        def before_start() -> None:
+            nonlocal attempted_start
+            attempted_start = True
+
+        try:
+            self._launch(message, before_start)
+        except BaseException as exc:
+            if not attempted_start:
+                raise
+            with self._lock:
+                self._terminalidad_incierta = True
+            # Toda excepción POSTERIOR a intentar spawn es distinta de un
+            # rechazo previo. Incluso startApplication puede fallar sin devolver
+            # el HANDLE de un proceso creado: sin prueba no se autoriza rollback.
+            raise BridgeTerminationError(f"launch con terminalidad no acreditada: {exc}") from exc
+        finally:
+            with self._idle:
+                self._launching -= 1
+                self._idle.notify_all()
+
+    def _launch(self, message: Mapping[str, object], before_start: Callable[[], None]) -> None:
         t0 = time.perf_counter()
         request = validate_launch_request(message, jobs_root=self._jobs_root)
+        if self._native_launcher is None:
+            raise BridgeCommandError("lanzamiento nativo JobList no configurado; no se admite adopción posterior")
+        containment = getattr(self._native_launcher, "containment", None)
+        if containment not in PROVEEDORES_DE_LANZAMIENTO:
+            raise BridgeCommandError(f"el lanzador no declara una contención admitida: {containment!r}")
         with self._lock:
+            if self._stopping:
+                raise BridgeCommandError("el bridge se está cerrando")
             if self._jobs:
                 raise BridgeCommandError("la instancia MO2 ya tiene un worker activo")
+            self._monitors = {monitor for monitor in self._monitors if monitor.is_alive()}
         self._ready_checker()
         self._breakaway_checker()
         if request.refresh_profile:
@@ -664,80 +565,132 @@ class BridgeLaunchController:
         job_object = self._job_factory(request.job_object)
         t_job = time.perf_counter()
         handle = 0
+        running: _RunningJob | None = None
         try:
-            handle = self._organizer.startApplication(
-                str(self._worker),
-                transport_arguments,
-                str(self._worker.parent),
-                request.profile,
-                overwrite,
-                False,
-            )
-            t_start = time.perf_counter()
+
+            def start_in_native_scope() -> int:
+                before_start()
+                return self._organizer.startApplication(
+                    str(self._worker),
+                    transport_arguments,
+                    str(self._worker.parent),
+                    request.profile,
+                    overwrite,
+                    False,
+                )
+
+            try:
+                handle = self._native_launcher.launch(
+                    start_in_native_scope, job_object=job_object, executable=self._worker
+                )
+            except NativeLaunchError as native_error:
+                if native_error.process_handle is not None:
+                    running = _RunningJob(
+                        request=request, process_handle=native_error.process_handle, job_object=job_object
+                    )
+                raise BridgeCommandError(str(native_error)) from native_error
             if type(handle) is not int or handle in (0, -1):
                 raise BridgeCommandError("MO2 no devolvió un HANDLE válido para el worker")
-            job_object.assign(handle)
-            t_assign = time.perf_counter()
-            # El handle es el del proceso que lanzó MO2 (en onefile, el bootloader): su hijo puede haber nacido antes
-            # de la asignación y quedar fuera. Se contiene a todo el árbol ANTES de confirmar nada al broker.
-            adopted = job_object.adopt_descendants(handle)
-            t_adopt = time.perf_counter()
-        except Exception:
-            if type(handle) is int and handle not in (0, -1):
-                with contextlib.suppress(Exception):
-                    job_object.terminate()
-                with contextlib.suppress(Exception):
-                    self._organizer.waitForApplication(handle, False)
-            job_object.close()
-            raise
-        running = _RunningJob(request=request, process_handle=handle, job_object=job_object)
-        with self._lock:
-            if self._jobs:
-                job_object.terminate()
-                with contextlib.suppress(Exception):
-                    self._organizer.waitForApplication(handle, False)
-                job_object.close()
-                raise BridgeCommandError("otro worker ganó la carrera de lanzamiento")
-            self._jobs[request.job_id] = running
-        self._send_event(
-            {
-                "protocol_version": PROTOCOL_VERSION,
-                "type": "launch_ack",
-                "job_id": request.job_id,
-                # El broker compara este nombre con el que pidió: sin él (o con otro) no autoriza al worker.
-                "job_object": request.job_object,
-            }
-        )
-        t_ack = time.perf_counter()
-        if self._log_info is not None:
-            # La telemetría nunca altera el flujo del protocolo: si ``log_info`` falla, el monitor igual arranca.
-            with contextlib.suppress(Exception):
-                ts_utc = datetime.now(UTC).isoformat()
-                self._log_info(
-                    f"Sky-Claw VFS Bridge launch timings ts={ts_utc} job_id={request.job_id} "
-                    f"job_object={request.job_object} "
-                    f"create_job_ms={(t_job - t0) * 1000.0:.3f} startApplication_ms={(t_start - t_job) * 1000.0:.3f} "
-                    f"assign_ms={(t_assign - t_start) * 1000.0:.3f} adopt_ms={(t_adopt - t_assign) * 1000.0:.3f} "
-                    f"adopted={adopted} total_to_ack_ms={(t_ack - t0) * 1000.0:.3f}"
-                )
-        monitor = threading.Thread(
-            target=self._monitor,
-            args=(running,),
-            name=f"skyclaw-vfs-{request.job_id}",
-            daemon=True,
-        )
-        running.monitor = monitor
-        try:
-            monitor.start()
-        except Exception:
+            # El launcher posee el HANDLE desde que MO2 lo entrega hasta que arranca el monitor.
+            running = _RunningJob(request=request, process_handle=handle, job_object=job_object)
+            t_start = time.perf_counter()
+            # El productor acredita JobList ANTES de la inyección y del primer resume.
             with self._lock:
-                self._jobs.pop(request.job_id, None)
-            with contextlib.suppress(Exception):
-                job_object.terminate()
-            with contextlib.suppress(Exception):
-                self._organizer.waitForApplication(handle, False)
-            job_object.close()
+                if self._jobs or self._stopping:
+                    raise BridgeCommandError("otro worker ganó la carrera de lanzamiento o el bridge se está cerrando")
+                self._jobs[request.job_id] = running
+            self._send_event(
+                {
+                    "protocol_version": PROTOCOL_VERSION,
+                    "type": "launch_ack",
+                    "job_id": request.job_id,
+                    # El broker compara este nombre con el que pidió: sin él (o con otro) no autoriza al worker.
+                    "job_object": request.job_object,
+                    "containment": containment,
+                }
+            )
+            t_ack = time.perf_counter()
+            if self._log_info is not None:
+                # La telemetría nunca altera el flujo del protocolo: si ``log_info`` falla, el monitor igual arranca.
+                with contextlib.suppress(Exception):
+                    ts_utc = datetime.now(UTC).isoformat()
+                    self._log_info(
+                        f"Sky-Claw VFS Bridge launch timings ts={ts_utc} job_id={request.job_id} "
+                        f"job_object={request.job_object} "
+                        f"create_job_ms={(t_job - t0) * 1000.0:.3f} startApplication_ms={(t_start - t_job) * 1000.0:.3f} "
+                        f"containment={containment} total_to_ack_ms={(t_ack - t0) * 1000.0:.3f}"
+                    )
+            monitor = threading.Thread(
+                target=self._run_monitor_if_owned,
+                args=(running,),
+                name=f"skyclaw-vfs-{request.job_id}",
+                daemon=True,
+            )
+            # El lock impide que drain vea un hilo todavía no arrancado. Tras start, sólo el monitor cierra el HANDLE.
+            with self._lock:
+                running.monitor = monitor
+                self._monitors.add(monitor)
+                try:
+                    monitor.start()
+                    running.monitor_handoff = True
+                except BaseException:
+                    self._monitors.discard(monitor)
+                    running.monitor = None
+                    raise
+        except BaseException as exc:
+            # El retorno del proveedor transfiere el original aun si la interrupción
+            # llega antes de construir el registro que luego poseerá el monitor.
+            if running is None and type(handle) is int and handle > 0:
+                running = _RunningJob(request=request, process_handle=handle, job_object=job_object)
+            if running is not None:
+                with self._lock:
+                    if running.monitor_claimed:
+                        # El monitor ya consumió el handoff y es el único dueño.
+                        # La frontera pública informa incertidumbre, sin doble cierre.
+                        raise
+                    running.monitor = None
+                    running.monitor_handoff = False
+            problems: list[str] = []
+            if running is not None:
+                with self._lock:
+                    if self._jobs.get(request.job_id) is running:
+                        self._jobs.pop(request.job_id, None)
+                try:
+                    job_object.terminate()
+                except Exception as cleanup_error:
+                    problems.append(f"terminate: {cleanup_error}")
+            try:
+                job_object.close()
+            except Exception as cleanup_error:
+                problems.append(f"close Job: {cleanup_error}")
+            if running is not None:
+                close_error = self._close_process_handle(running)
+                if close_error is not None:
+                    problems.append(close_error)
+            # Este camino corre en Qt: pide terminación y cierra recursos, pero NO espera ni acredita terminalidad.
+            if problems:
+                raise BridgeTerminationError(f"{exc}; limpieza de launch falló: {'; '.join(problems)}") from exc
             raise
+
+    def _close_process_handle(self, running: _RunningJob) -> str | None:
+        if running.process_handle_close_attempted:
+            return running.process_handle_close_error
+        # Una llamada fallida también consume la propiedad: reintentar podría cerrar un HANDLE reutilizado.
+        running.process_handle_close_attempted = True
+        try:
+            self._process_handle_closer(running.process_handle)
+        except Exception as exc:
+            running.process_handle_close_error = f"cierre del HANDLE del proceso falló: {exc}"
+        return running.process_handle_close_error
+
+    def _run_monitor_if_owned(self, running: _RunningJob) -> None:
+        # Thread.start puede crear el hilo y luego lanzar una excepción. El
+        # mismo lock impide usar recursos hasta decidir el handoff una sola vez.
+        with self._lock:
+            if not running.monitor_handoff or running.monitor is not threading.current_thread():
+                return
+            running.monitor_claimed = True
+        self._monitor(running)
 
     def _monitor(self, running: _RunningJob) -> None:
         wait_ok = False
@@ -750,10 +703,15 @@ class BridgeLaunchController:
             wait_error = f"espera Win32 del worker falló: {exc}"
         finally:
             t_exit = time.perf_counter()
+            close_error = self._close_process_handle(running)
             # Que el proceso lanzado salga NO es que el worker terminó: el broker toma ``worker_exit`` como
             # terminalidad confirmada (y con él libera la cuarentena). Solo se emite con el Job VACÍO confirmado.
-            survivors = self._terminate_and_confirm_empty(running.job_object)
+            survivors, empty_on_first_check = self._terminate_and_confirm_empty(running.job_object)
+            incierta = survivors is not None or not wait_ok or wait_error is not None or close_error is not None
             with self._lock:
+                if incierta:
+                    self._terminalidad_incierta = True
+                empty_without_termination = empty_on_first_check and not running.forced_termination_requested
                 self._jobs.pop(running.request.job_id, None)
         if self._log_info is not None:
             # El evento que sigue (``worker_exit`` o el error de terminación) es lo que el broker espera para decidir:
@@ -765,12 +723,16 @@ class BridgeLaunchController:
                     f"wait_ok={wait_ok} exit_code={exit_code} wait_ms={(t_exit - t_wait0) * 1000.0:.3f} "
                     f"job_empty={survivors is None}"
                 )
-        if survivors is not None:
+        if incierta:
             self._send_event(
                 bridge_error_event(
                     command="terminate",
                     job_id=running.request.job_id,
-                    exc=BridgeTerminationError(survivors),
+                    job_object=running.request.job_object,
+                    exc=BridgeTerminationError(
+                        "; ".join(error for error in (survivors, wait_error, close_error) if error)
+                        or "espera del worker no confirmada"
+                    ),
                     kind="termination_failed",
                 )
             )
@@ -782,13 +744,16 @@ class BridgeLaunchController:
             "job_id": running.request.job_id,
             "wait_ok": wait_ok,
             "exit_code": exit_code,
+            "job_empty": True,
+            "job_empty_without_termination": empty_without_termination,
+            "job_object": running.request.job_object,
         }
         if wait_error is not None:
             event["message"] = wait_error
         self._send_event(event)
 
-    def _terminate_and_confirm_empty(self, job_object: JobObject) -> str | None:
-        """Confirma que el Job quedó VACÍO (terminándolo si hace falta) y lo cierra. ``None`` = vacío; texto = por qué no.
+    def _terminate_and_confirm_empty(self, job_object: JobObject) -> tuple[str | None, bool]:
+        """Informa si hubo error y si el Job ya estaba vacío al consultarlo.
 
         Si el Job ya está vacío no se termina nada (ciclo de vida de siempre: salida natural → cerrar). Si conserva
         procesos —o no se puede consultar— se intenta terminarlo y se vuelve a confirmar. Lo que decide es lo que sigue
@@ -802,7 +767,8 @@ class BridgeLaunchController:
         except Exception as exc:  # sin poder consultar no se puede afirmar que no queda nada
             active = None
             problems.append(f"no se pudo consultar el Job: {exc}")
-        if active != 0:
+        empty_on_first_check = active == 0
+        if not empty_on_first_check:
             try:
                 job_object.terminate()
             except Exception as exc:  # se intenta confirmar igual
@@ -812,13 +778,15 @@ class BridgeLaunchController:
             except Exception as exc:
                 active = None
                 problems.append(f"no se pudo consultar el Job tras terminarlo: {exc}")
+        close_ok = True
         try:
             job_object.close()
         except Exception as exc:
+            close_ok = False
             problems.append(f"close: {exc}")
-        if active == 0:
-            return None
-        return f"el Job no quedó vacío (activos={active}): " + "; ".join(problems or ["sin más detalle"])
+        if active == 0 and close_ok:
+            return None, empty_on_first_check
+        return f"el Job no quedó vacío (activos={active}): " + "; ".join(problems or ["sin más detalle"]), False
 
     def _wait_for_empty_job(self, job_object: JobObject) -> int:
         deadline = time.monotonic() + self._job_empty_timeout_s
@@ -829,29 +797,73 @@ class BridgeLaunchController:
             time.sleep(self._job_empty_poll_s)
 
     def cancel(self, message: Mapping[str, object]) -> None:
-        allowed = {"protocol_version", "type", "job_id"}
+        allowed = {"protocol_version", "type", "job_id", "job_object"}
         if set(message) - allowed:
             raise BridgeCommandError("cancel contiene campos no permitidos")
         if message.get("protocol_version") != PROTOCOL_VERSION or message.get("type") != "cancel":
             raise BridgeCommandError("comando cancel incompatible")
         job_id = _safe_component(message.get("job_id"), field="job_id")
+        job_object = message.get("job_object")
+        if not isinstance(job_object, str) or _JOB_OBJECT_NAME.fullmatch(job_object) is None:
+            raise BridgeCommandError("cancel exige la identidad del Job")
         with self._lock:
             running = self._jobs.get(job_id)
-        if running is None:
-            raise BridgeJobUnknownError("cancel apunta a un job desconocido")
+            if running is None or running.request.job_object != job_object:
+                raise BridgeJobUnknownError("cancel apunta a un intento de Job desconocido")
+            running.forced_termination_requested = True
         running.job_object.terminate()
+
+    def preparar_salida_normal(self) -> bool:
+        """Reserva la salida del lanzador privado sólo si el último Job ya drenó."""
+        with self._lock:
+            if (
+                self._launching
+                or self._terminalidad_incierta
+                or self._jobs
+                or any(hilo.is_alive() for hilo in self._monitors)
+            ):
+                return False
+            self._stopping = True
+            return True
 
     def stop(self) -> None:
         with self._lock:
+            self._stopping = True
             running = tuple(self._jobs.values())
+            for job in running:
+                job.forced_termination_requested = True
+        problems = []
         for job in running:
-            job.job_object.terminate()
+            try:
+                job.job_object.terminate()
+            except Exception as exc:
+                problems.append(str(exc))
+        if problems:
+            raise BridgeTerminationError("; ".join(problems))
 
-    def wait_for_monitors(self, *, timeout: float) -> None:
-        with self._lock:
-            monitors = tuple(job.monitor for job in self._jobs.values() if job.monitor is not None)
-        for monitor in monitors:
-            monitor.join(timeout=timeout)
+    def wait_for_monitors(self, *, timeout: float) -> bool:
+        """Drena todos los monitores y sus eventos con un presupuesto TOTAL; llamar siempre fuera de Qt.
+
+        ``False`` conserva los hilos pendientes para un drenaje posterior. No confirma terminalidad ni libera la
+        cuarentena: eso sólo lo decide el evento emitido por el monitor tras verificar el Job y cerrar sus recursos.
+        """
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            with self._lock:
+                monitors = tuple(self._monitors)
+            for monitor in monitors:
+                if monitor is threading.current_thread():
+                    return False
+                monitor.join(timeout=max(0.0, deadline - time.monotonic()))
+            with self._idle:
+                self._monitors = {monitor for monitor in self._monitors if monitor.is_alive()}
+                if not self._monitors and not self._launching:
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                if self._launching:
+                    self._idle.wait(remaining)
 
 
 if sys.platform == "win32":
@@ -910,222 +922,6 @@ if sys.platform == "win32":
             ("ActiveProcesses", wintypes.DWORD),
             ("TotalTerminatedProcesses", wintypes.DWORD),
         ]
-
-    class _ProcessEntry32W(ctypes.Structure):
-        _fields_ = [
-            ("dwSize", wintypes.DWORD),
-            ("cntUsage", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t),
-            ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", wintypes.LONG),
-            ("dwFlags", wintypes.DWORD),
-            ("szExeFile", wintypes.WCHAR * 260),
-        ]
-
-    class _SystemProcessInformation(ctypes.Structure):
-        """Prefijo de ``SYSTEM_PROCESS_INFORMATION`` (``NtQuerySystemInformation``, clase 5) hasta el PPID.
-
-        ctypes alinea cada campo como el compilador de Windows, así que estas mismas definiciones valen en 32 y 64 bits
-        (``UNICODE_STRING`` mide 8 o 16 bytes según el puntero). Un test del kernel real compara ``CreateTime`` contra
-        ``GetProcessTimes``: si la disposición estuviera mal, no coincidirían.
-        """
-
-        _fields_ = [
-            ("NextEntryOffset", wintypes.ULONG),
-            ("NumberOfThreads", wintypes.ULONG),
-            ("WorkingSetPrivateSize", ctypes.c_longlong),
-            ("HardFaultCount", wintypes.ULONG),
-            ("NumberOfThreadsHighWatermark", wintypes.ULONG),
-            ("CycleTime", ctypes.c_ulonglong),
-            ("CreateTime", ctypes.c_longlong),
-            ("UserTime", ctypes.c_longlong),
-            ("KernelTime", ctypes.c_longlong),
-            ("ImageNameLength", wintypes.USHORT),
-            ("ImageNameMaximumLength", wintypes.USHORT),
-            ("ImageNameBuffer", ctypes.c_void_p),
-            ("BasePriority", wintypes.LONG),
-            ("UniqueProcessId", ctypes.c_void_p),
-            ("InheritedFromUniqueProcessId", ctypes.c_void_p),
-        ]
-
-    class _Win32AdoptionApi:
-        """``kernel32`` real para :func:`adopt_descendants`. Cada fallo es un ``BridgeCommandError`` con su ``GetLastError``.
-
-        El plugin corre dentro de MO2 y no tiene ``psutil``: el árbol de procesos se lee con ToolHelp32.
-        """
-
-        _PROCESS_TERMINATE = 0x0001
-        _PROCESS_SET_QUOTA = 0x0100  # AssignProcessToJobObject lo exige sobre el proceso
-        _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        _SYNCHRONIZE = 0x00100000
-        _TH32CS_SNAPPROCESS = 0x00000002
-        _ERROR_INVALID_PARAMETER = 87
-        _ERROR_NO_MORE_FILES = 18
-        _WAIT_OBJECT_0 = 0
-        _WAIT_TIMEOUT = 0x102
-        _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-        _SYSTEM_PROCESS_INFORMATION = 5  # clase de NtQuerySystemInformation
-        _STATUS_BUFFER_CORTO = frozenset({0xC0000004, 0xC0000023})  # INFO_LENGTH_MISMATCH, BUFFER_TOO_SMALL
-        _SYSTEM_PROCESS_LIST_INITIAL_BYTES = 1 << 20
-        _SYSTEM_PROCESS_LIST_SLACK_BYTES = 1 << 16
-        _SYSTEM_PROCESS_LIST_ATTEMPTS = 5
-
-        def __init__(self, kernel32: ctypes.WinDLL, job_handle: int) -> None:
-            k32 = kernel32
-            k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-            k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-            k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
-            k32.Process32FirstW.restype = wintypes.BOOL
-            k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry32W)]
-            k32.Process32NextW.restype = wintypes.BOOL
-            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-            k32.OpenProcess.restype = wintypes.HANDLE
-            k32.GetProcessId.argtypes = [wintypes.HANDLE]
-            k32.GetProcessId.restype = wintypes.DWORD
-            k32.GetProcessTimes.argtypes = [
-                wintypes.HANDLE,
-                ctypes.POINTER(wintypes.FILETIME),
-                ctypes.POINTER(wintypes.FILETIME),
-                ctypes.POINTER(wintypes.FILETIME),
-                ctypes.POINTER(wintypes.FILETIME),
-            ]
-            k32.GetProcessTimes.restype = wintypes.BOOL
-            k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-            k32.WaitForSingleObject.restype = wintypes.DWORD
-            k32.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
-            k32.IsProcessInJob.restype = wintypes.BOOL
-            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-            k32.AssignProcessToJobObject.restype = wintypes.BOOL
-            k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-            k32.TerminateProcess.restype = wintypes.BOOL
-            k32.CloseHandle.argtypes = [wintypes.HANDLE]
-            k32.CloseHandle.restype = wintypes.BOOL
-            self._k32 = k32
-            self._job = job_handle
-
-        @staticmethod
-        def _error(call: str) -> BridgeCommandError:
-            return BridgeCommandError(f"{call} falló (GetLastError={ctypes.get_last_error()})")
-
-        def processes(self) -> list[tuple[int, int]]:
-            snapshot = self._k32.CreateToolhelp32Snapshot(self._TH32CS_SNAPPROCESS, 0)
-            if not snapshot or snapshot == self._INVALID_HANDLE_VALUE:
-                raise self._error("CreateToolhelp32Snapshot")
-            try:
-                entry = _ProcessEntry32W()
-                entry.dwSize = ctypes.sizeof(entry)
-                found: list[tuple[int, int]] = []
-                ok = self._k32.Process32FirstW(snapshot, ctypes.byref(entry))
-                while ok:
-                    found.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID)))
-                    ok = self._k32.Process32NextW(snapshot, ctypes.byref(entry))
-                if ctypes.get_last_error() != self._ERROR_NO_MORE_FILES:
-                    raise self._error("Process32NextW")
-                return found
-            finally:
-                self._k32.CloseHandle(snapshot)
-
-        def process_id(self, handle: int) -> int:
-            pid = int(self._k32.GetProcessId(handle))
-            if pid == 0:
-                raise self._error("GetProcessId")
-            return pid
-
-        def open_process(self, pid: int) -> int | None:
-            rights = (
-                self._PROCESS_TERMINATE
-                | self._PROCESS_SET_QUOTA
-                | self._PROCESS_QUERY_LIMITED_INFORMATION
-                | self._SYNCHRONIZE
-            )
-            handle = self._k32.OpenProcess(rights, False, pid)
-            if not handle:
-                if ctypes.get_last_error() == self._ERROR_INVALID_PARAMETER:
-                    return None  # el proceso ya no existe
-                raise self._error(f"OpenProcess({pid})")
-            return int(handle)
-
-        def creation_time(self, handle: int) -> int:
-            creation, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
-            if not self._k32.GetProcessTimes(
-                handle, ctypes.byref(creation), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
-            ):
-                raise self._error("GetProcessTimes")
-            return (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
-
-        def creation_time_by_pid(self, pid: int) -> int | None:
-            """Creación (``FILETIME``, el mismo reloj que ``creation_time``) leída de la lista de procesos del sistema.
-
-            ``NtQuerySystemInformation(SystemProcessInformation)`` no abre ningún proceso, así que contesta también por los
-            que ``OpenProcess`` rechaza (``csrss``, ``wininit``...). Es la lectura de reserva que usa ``psutil`` cuando
-            ``GetProcessTimes`` no tiene acceso.
-            """
-            try:
-                ntdll = ctypes.WinDLL("ntdll")
-            except OSError as exc:
-                raise BridgeCommandError(f"no se pudo cargar ntdll: {exc}") from exc
-            consulta = ntdll.NtQuerySystemInformation
-            consulta.argtypes = [wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
-            consulta.restype = wintypes.LONG  # NTSTATUS
-            tamano = self._SYSTEM_PROCESS_LIST_INITIAL_BYTES
-            for _ in range(self._SYSTEM_PROCESS_LIST_ATTEMPTS):
-                buffer = ctypes.create_string_buffer(tamano)
-                necesarios = wintypes.ULONG(0)
-                estado = int(consulta(self._SYSTEM_PROCESS_INFORMATION, buffer, tamano, ctypes.byref(necesarios)))
-                if estado >= 0:
-                    return self._creacion_en_la_lista(buffer, tamano, pid)
-                if (estado & 0xFFFFFFFF) not in self._STATUS_BUFFER_CORTO:
-                    raise BridgeCommandError(f"NtQuerySystemInformation falló (NTSTATUS=0x{estado & 0xFFFFFFFF:08X})")
-                # La lista creció entre la medición y la lectura (nacen procesos): se reintenta con margen.
-                tamano = max(int(necesarios.value), tamano) + self._SYSTEM_PROCESS_LIST_SLACK_BYTES
-            raise BridgeCommandError("NtQuerySystemInformation: la lista de procesos siguió creciendo en cada intento")
-
-        @staticmethod
-        def _creacion_en_la_lista(buffer: ctypes.Array[ctypes.c_char], tamano: int, pid: int) -> int | None:
-            entrada = ctypes.sizeof(_SystemProcessInformation)
-            desplazamiento = 0
-            while True:
-                if desplazamiento + entrada > tamano:
-                    raise BridgeCommandError("NtQuerySystemInformation devolvió una lista de procesos truncada")
-                proceso = _SystemProcessInformation.from_buffer(buffer, desplazamiento)
-                if int(proceso.UniqueProcessId or 0) == pid:
-                    return int(proceso.CreateTime)
-                siguiente = int(proceso.NextEntryOffset)
-                if siguiente == 0:
-                    return None  # recorrida completa: el proceso ya no figura
-                if siguiente < entrada:
-                    raise BridgeCommandError("NtQuerySystemInformation devolvió una entrada de proceso inválida")
-                desplazamiento += siguiente
-
-        def has_exited(self, handle: int) -> bool:
-            result = self._k32.WaitForSingleObject(handle, 0)
-            if result == self._WAIT_OBJECT_0:
-                return True
-            if result == self._WAIT_TIMEOUT:
-                return False
-            raise self._error("WaitForSingleObject")
-
-        def in_job(self, handle: int) -> bool:
-            result = wintypes.BOOL(0)
-            # Contra el handle del Job PROPIO: con NULL respondería por CUALQUIER Job (un test lo prohíbe en producción).
-            if not self._k32.IsProcessInJob(handle, self._job, ctypes.byref(result)):
-                raise self._error("IsProcessInJob")
-            return bool(result.value)
-
-        def assign(self, handle: int) -> None:
-            if not self._k32.AssignProcessToJobObject(self._job, handle):
-                raise self._error("AssignProcessToJobObject")
-
-        def terminate(self, handle: int) -> None:
-            if not self._k32.TerminateProcess(handle, 1):
-                raise self._error("TerminateProcess")
-
-        def close(self, handle: int) -> None:
-            if not self._k32.CloseHandle(handle):
-                raise self._error("CloseHandle")
 
 
 class Win32JobObject:
@@ -1194,8 +990,10 @@ class Win32JobObject:
         )
         if not ok:
             error = ctypes.get_last_error()
-            self.close()
-            raise BridgeCommandError(f"SetInformationJobObject falló: {error}")
+            try:
+                raise BridgeCommandError(f"SetInformationJobObject falló: {error}")
+            finally:
+                self.close()
 
     def _crear_con_nombre_y_dacl(self, name: str) -> int:
         advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -1230,11 +1028,25 @@ class Win32JobObject:
         if error == self._ERROR_ALREADY_EXISTS:
             # CreateJobObjectW devuelve un handle al Job EXISTENTE: asignarle el worker sería meterlo en un
             # contenedor que no controlamos (quien lo creó puede quitarle KILL_ON_JOB_CLOSE o dejarlo vivir).
-            self._kernel32.CloseHandle(handle)
+            if not self._kernel32.CloseHandle(handle):
+                raise BridgeTerminationError(f"CloseHandle del Job preexistente falló: {ctypes.get_last_error()}")
             raise BridgeCommandError(f"el Job {name} ya existía: no se adopta (squatting o nombre reutilizado)")
         return int(handle)
 
+    @property
+    def handle_for_native_launch(self) -> int:
+        """Handle prestado al proveedor: no autoriza cerrar ni reabrir por PID."""
+        previous_error = getattr(self, "_close_error", None)
+        if previous_error is not None:
+            raise previous_error
+        if self._handle is None:
+            raise BridgeCommandError("Job Object ya cerrado")
+        return int(self._handle)
+
     def assign(self, process_handle: int) -> None:
+        previous_error = getattr(self, "_close_error", None)
+        if previous_error is not None:
+            raise previous_error
         if self._handle is None:
             raise BridgeCommandError("Job Object ya cerrado")
         if not self._kernel32.AssignProcessToJobObject(self._handle, process_handle):
@@ -1242,18 +1054,17 @@ class Win32JobObject:
             self._kernel32.TerminateProcess(process_handle, 1)
             raise BridgeCommandError(f"AssignProcessToJobObject falló: {error}")
 
-    def adopt_descendants(self, process_handle: int) -> int:
-        if sys.platform != "win32":
-            raise BridgeCommandError("Win32 Job Objects solo están disponibles en Windows")
-        if self._handle is None:
-            raise BridgeCommandError("Job Object ya cerrado")
-        return adopt_descendants(_Win32AdoptionApi(self._kernel32, self._handle), process_handle)
-
     def terminate(self) -> None:
+        previous_error = getattr(self, "_close_error", None)
+        if previous_error is not None:
+            raise previous_error
         if self._handle is not None and not self._kernel32.TerminateJobObject(self._handle, 1):
             raise BridgeTerminationError(f"TerminateJobObject falló: {ctypes.get_last_error()}")
 
     def active_processes(self) -> int:
+        previous_error = getattr(self, "_close_error", None)
+        if previous_error is not None:
+            raise previous_error
         if self._handle is None:
             raise BridgeCommandError("Job Object ya cerrado")
         info = _BasicAccountingInformation()
@@ -1271,10 +1082,23 @@ class Win32JobObject:
         return int(info.ActiveProcesses)
 
     def close(self) -> None:
+        previous_error = getattr(self, "_close_error", None)
+        if previous_error is not None:
+            raise previous_error
         handle = getattr(self, "_handle", None)
         if handle is not None:
-            self._kernel32.CloseHandle(handle)
+            # Consumir el intento antes de llamar al SO; un error no autoriza reintentar un valor reutilizable.
             self._handle = None
+            if not self._kernel32.CloseHandle(handle):
+                message = f"CloseHandle del Job {handle} falló: {ctypes.get_last_error()}"
+                primary = sys.exception()
+                if primary is not None:
+                    message = f"{primary}; además {message}"
+                self._close_error = BridgeTerminationError(message)
+                # Conservar identidad diagnóstica del recurso fallido, sin habilitar
+                # ningún operador ni otro intento de cierre sobre ese valor.
+                self._handle = handle
+                raise self._close_error from primary
 
 
 _JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800

@@ -341,6 +341,34 @@ class TestCheckpoint:
 
 
 class TestShutdown:
+    async def test_shutdown_identifica_drenaje_checkpoint_y_cierre(self, lifecycle, db_path, caplog) -> None:
+        await lifecycle.init_all()
+        conn = await lifecycle.get_connection(db_path)
+        await conn.execute("CREATE TABLE test (id INTEGER PRIMARY KEY)")
+        await conn.execute("INSERT INTO test VALUES (42)")
+        await conn.commit()
+
+        with caplog.at_level("INFO", logger="SkyClaw.DatabaseLifecycle"):
+            await lifecycle.shutdown_all()
+
+        fases = [
+            record
+            for record in caplog.records
+            if getattr(record, "event", "").startswith(("db_shutdown_", "db_checkpoint_"))
+        ]
+        assert [record.event for record in fases] == [
+            "db_shutdown_drain_started",
+            "db_checkpoint_started",
+            "db_checkpoint_finished",
+            "db_shutdown_connection_close_started",
+            "db_shutdown_connection_closed",
+        ]
+        assert fases[0].admitted_operations == 0
+        assert all(record.database_path == str(db_path.resolve()) for record in fases[1:])
+        assert fases[2].checkpoint_busy == 0
+        with contextlib.closing(sqlite3.connect(db_path)) as verificacion:
+            assert verificacion.execute("SELECT id FROM test").fetchone() == (42,)
+
     @pytest.mark.asyncio
     async def test_shutdown_conserva_fallida_cierra_vecina_y_reintenta(
         self,

@@ -1,4 +1,10 @@
-"""WryeBashPipelineService — las dos fases ASISTIDAS de la etapa 6 (ADR 0016).
+"""Etapa 6 asistida por defecto; selección experimental explícita de RC5.
+
+RC5 permite un backend separado, ligado por el composition root al sandbox VM.
+La configuración del operador se copia y valida antes de aceptar una solicitud;
+el agente necesita además consentimiento para su origen. Un build verificado
+e inactivo queda pendiente de activación independiente. El backend ausente se
+rechaza sin degradación. La historia siguiente describe el camino ASISTIDO.
 
 El servicio nació como el ritual mutante serializado de Wrye Bash: tomaba los locks
 ``bashed-patch`` + ``load-order``, emitía el ``ActionManifest``, abría una TX y corría
@@ -57,10 +63,11 @@ import enum
 import logging
 import pathlib
 import threading
-from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sky_claw.app.db.journal import OperationJournal
+from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools.etapa6_testigos import AlmacenDeTestigos, ClaveDeTestigo, TestigoDurable, clave_de_testigo
@@ -90,6 +97,46 @@ if TYPE_CHECKING:
     from sky_claw.local.validators.preflight import PreflightReport, PreflightService
 
 logger = logging.getLogger(__name__)
+
+
+class Stage6Mode(enum.StrEnum):
+    ASSISTED = "assisted"
+    HEADLESS_EXPERIMENTAL = "headless_experimental"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Stage6Options:
+    mode: Stage6Mode = Stage6Mode.ASSISTED
+    operator_opt_in: bool = False
+    profile: str = ""
+    agent_opt_in: bool = False
+
+
+class Stage6HeadlessBackend(Protocol):
+    async def __call__(self, *, profile: str, fase: str) -> dict[str, Any]: ...
+
+
+def _stage6_options(raw: Mapping[str, object] | None) -> Stage6Options:
+    if raw is None:
+        return Stage6Options()
+    if not isinstance(raw, Mapping) or set(raw) - {"mode", "operator_opt_in", "profile", "agent_opt_in"}:
+        raise ValueError("configuración stage6 inválida")
+    mode, profile = raw.get("mode", "assisted"), raw.get("profile", "")
+    operator, agent = raw.get("operator_opt_in", False), raw.get("agent_opt_in", False)
+    if (
+        not isinstance(mode, str)
+        or not isinstance(profile, str)
+        or type(operator) is not bool
+        or type(agent) is not bool
+    ):
+        raise ValueError("tipos de configuración stage6 inválidos")
+    selected = Stage6Mode(mode)
+    if profile:
+        assert_safe_component(profile, field="stage6.profile")
+    if selected is Stage6Mode.HEADLESS_EXPERIMENTAL and (operator is not True or not profile):
+        raise ValueError("headless requiere opt-in y perfil explícitos")
+    return Stage6Options(selected, operator, profile, agent)
+
 
 # Campos de auditoría de la etapa 6 asistida (#880 H-5). Lista BLANCA y de escalares: el
 # resultado completo trae rutas (``artefacto``, ``plugins_txt``) y un ``message`` libre
@@ -481,6 +528,8 @@ class WryeBashPipelineService:
         preflight: PreflightService | None = None,
         default_domain: str = DOMINIO_FISICO,
         testigo_store: AlmacenDeTestigos | None = None,
+        stage6_options: Mapping[str, object] | None = None,
+        headless_backend: Stage6HeadlessBackend | None = None,
         journal: Any | None = None,
     ) -> None:
         self._path_resolver = path_resolver
@@ -505,6 +554,14 @@ class WryeBashPipelineService:
         # NO es una dependencia del camino headless: no toma locks, no snapshotea y no
         # abre TX — persiste la observación previa (ausencia o SHA-256) en un archivo propio.
         self._testigo_store = testigo_store
+        self._stage6_invalid = False
+        try:
+            self._stage6_options = _stage6_options(stage6_options)
+        except (ValueError, PathViolationError):
+            self._stage6_options = Stage6Options()
+            self._stage6_invalid = True
+        self._headless_backend = headless_backend
+        # Solo lectura para el guard Stage 5→6 (#1169); nunca abre TX.
         self._journal = journal
 
     def _ensure_preflight(self, *, dominio: str | None = None, profile: str | None = None) -> PreflightService | None:
@@ -769,6 +826,7 @@ class WryeBashPipelineService:
         fase: str = FASE_PREPARAR,
         validate_limit: bool = True,
         testigo_previo: dict[str, object] | None = None,
+        from_agent: bool = False,
     ) -> dict[str, Any]:
         """Punto ÚNICO de enrutado de la etapa 6 asistida: elige fase y delega.
 
@@ -795,6 +853,12 @@ class WryeBashPipelineService:
             }
             _registrar_resultado_asistido(fase if isinstance(fase, str) else repr(fase), resultado)
             return resultado
+        if self._stage6_invalid:
+            return {
+                "success": False,
+                "reason": "Stage6ConfigInvalida",
+                "message": "Configuración de etapa 6 inválida; ejecución bloqueada.",
+            }
         if not _perfil_es_usable(profile):
             resultado = {
                 "success": False,
@@ -806,13 +870,9 @@ class WryeBashPipelineService:
             }
             _registrar_resultado_asistido(fase, resultado)
             return resultado
-        # P0-C: UNA sola evaluación en el punto único de enrutado, antes de
-        # delegar en la fase. ADR 0016 describe este camino como de SOLO
-        # LECTURA: no hay preflight ni lock distribuido/TX entre la consulta y
-        # la delegación, así que una segunda llamada consecutiva al MISMO helper
-        # sólo abriría el journal SQLite dos veces sin aportar anti-TOCTOU.
-        # (El patrón doble etapa sí se conserva en 5→8, donde hay preflight +
-        # adquisición de locks entre (a) y (b).)
+        # Stage 5→6. Una lectura común antes de delegar en cualquiera de las
+        # tres superficies. ADR 0016 no adquiere el lock ni abre una transacción.
+        # Sólo el backend experimental vuelve a validar bajo el lock de load-order.
         guard = await self._stage_guard(profile=profile)
         if guard is not None:
             resultado = {
@@ -823,6 +883,107 @@ class WryeBashPipelineService:
             }
             _registrar_resultado_asistido(fase, resultado)
             return resultado
+        options = self._stage6_options
+        if options.mode is Stage6Mode.HEADLESS_EXPERIMENTAL:
+            if from_agent and options.agent_opt_in is not True:
+                return {
+                    "success": False,
+                    "reason": "Stage6AgenteNoAutorizado",
+                    "message": "El operador no autorizó headless desde el agente.",
+                }
+            if profile != options.profile:
+                return {
+                    "success": False,
+                    "reason": "Stage6PerfilNoAutorizado",
+                    "message": "El perfil solicitado no coincide con el autorizado.",
+                }
+            if self._headless_backend is None:
+                return {
+                    "success": False,
+                    "reason": "Stage6HandlerNoDisponible",
+                    "message": "El backend experimental no está disponible para esta sesión.",
+                }
+            failure = {
+                "success": False,
+                "rollback_forbidden": True,
+                "terminal_state": "unknown",
+                "confirmed_terminal": False,
+                "terminality_unknown": True,
+            }
+            try:
+                result = await self._headless_backend(profile=profile, fase=fase)
+            except Exception:
+                # T11: el fallo conserva un resultado serializable; CancelledError
+                # atraviesa este límite y la supervisión sigue siendo del backend.
+                logger.exception("Falló el backend experimental de etapa 6", extra={"pipeline_stage": 6, "tx_id": None})
+                return {
+                    **failure,
+                    "reason": "Stage6BackendError",
+                    "message": "La ejecución experimental falló; no se acredita el parche.",
+                }
+            if (
+                not isinstance(result, dict)
+                or type(result.get("success")) is not bool
+                or not isinstance(result.get("message"), str)
+            ):
+                return {
+                    **failure,
+                    "reason": "Stage6ResultadoInvalido",
+                    "message": "El backend no devolvió evidencia válida.",
+                }
+            terminal_keys = {"rollback_forbidden", "terminal_state", "confirmed_terminal", "terminality_unknown"}
+            allowed = {
+                "success",
+                "message",
+                "reason",
+                "artifact_verified",
+                "patch_inactive",
+                "artefacto",
+                "run_id",
+            } | terminal_keys
+            if (
+                set(result) - allowed
+                or any(type(result[k]) is not bool for k in ("artifact_verified", "patch_inactive") if k in result)
+                or any(not isinstance(result[k], str) for k in ("reason", "artefacto", "run_id") if k in result)
+            ):
+                return {
+                    **failure,
+                    "reason": "Stage6ResultadoInvalido",
+                    "message": "Contrato del backend inválido.",
+                }
+            if result["success"] or terminal_keys.intersection(result):
+                tuples = {"confirmed": (True, False), "unknown": (False, True), "not_started": (False, False)}
+                actual = (result.get("confirmed_terminal"), result.get("terminality_unknown"))
+                if (
+                    terminal_keys - result.keys()
+                    or type(result.get("rollback_forbidden")) is not bool
+                    or any(type(v) is not bool for v in actual)
+                    or not isinstance(result.get("terminal_state"), str)
+                    or tuples.get(result["terminal_state"]) != actual
+                    or (result["terminal_state"] == "unknown" and result["rollback_forbidden"] is not True)
+                    or (result["success"] and (result["terminal_state"] != "confirmed" or result["rollback_forbidden"]))
+                ):
+                    return {
+                        **failure,
+                        "reason": "Stage6ResultadoInvalido",
+                        "message": "Terminalidad del backend inválida.",
+                    }
+            result = {**result, "stage6_mode": options.mode.value, "experimental": True, "profile": profile}
+            if result["success"]:
+                if result.get("artifact_verified") is not True or result.get("patch_inactive") is not True:
+                    return {
+                        **failure,
+                        "reason": "Stage6ResultadoInvalido",
+                        "message": "Falta prueba del artefacto verificado e inactivo.",
+                    }
+                result.update(
+                    success=False,
+                    build_success=True,
+                    pendiente=True,
+                    reason="Stage6ActivacionPendiente",
+                    message="Parche construido y verificado; permanece inactivo. La activación requiere una operación autorizada independiente.",
+                )
+            return result
         if fase == FASE_VERIFICAR:
             resultado = await self.verificar_etapa_asistida(profile=profile, testigo_previo=testigo_previo)
         else:
@@ -873,9 +1034,8 @@ class WryeBashPipelineService:
             perfil = (data_root / "profiles" / profile).resolve()
             # P0-C: capa compartida (gemelo 5→8 y etapa 9). Exige el informe
             # COMMITTED de la MISMA TX que el último manifiesto (#1177) Y la
-            # frescura vigente del perfil. Patrón doble etapa: este es el
-            # pre-lock de solo lectura; ``ejecutar_fase_asistida`` re-evalúa
-            # autoritativamente antes de delegar la fase.
+            # frescura vigente del perfil. El backend que construye repite
+            # la comprobación tras el preflight y la adquisición del lock.
             veredicto = await evaluar_guard_etapa5(
                 journal=journal,
                 agent_id="loot-sorting-service",

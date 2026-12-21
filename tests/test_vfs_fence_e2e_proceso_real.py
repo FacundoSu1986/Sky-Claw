@@ -39,10 +39,16 @@ import psutil
 import pytest
 
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
-from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import PROTOCOL_VERSION, BridgeLaunchController
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
+    PROTOCOL_VERSION,
+    BridgeLaunchController,
+    close_process_handle,
+    verify_mo2_breakaway_allowed,
+)
 from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.vfs_ipc import read_authenticated_message, write_authenticated_message
+from tests._native_launcher import LanzadorNativoFalso
 from tests.test_vfs_fence_de_supervision import _manifiesto
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -86,38 +92,110 @@ class _JobFalso:
 class _OrganizerQueLanzaElWorkerReal:
     """``startApplication`` como la API de MO2: el worker REAL nace corriendo y se devuelve su handle."""
 
-    def __init__(self, armar_argv: Callable[[str], list[str]], env: dict[str, str], *, retardo_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        armar_argv: Callable[[str], list[str]],
+        env: dict[str, str],
+        *,
+        retardo_s: float = 0.0,
+        esperar_salida_antes_assign: bool = False,
+        espera_salida_timeout_s: float = 60.0,
+    ) -> None:
         self._armar_argv = armar_argv
         self._env = env
         #: Tiempo que `startApplication` tarda en DEVOLVER el handle tras crear el proceso (= retardo del assign).
         self._retardo_s = retardo_s
+        self._esperar_salida_antes_assign = esperar_salida_antes_assign
+        self._espera_salida_timeout_s = espera_salida_timeout_s
         self.proceso: subprocess.Popen[bytes] | None = None
+        from tests._usvfs_native_fixture import UsvfsNativeFixture
+
+        self.native = UsvfsNativeFixture() if ES_WINDOWS else None
         self.t_popen: float | None = None  # `time.time()` apenas nace el worker (referencia para medir en relativo)
 
     def startApplication(self, _ejecutable: str, argumentos: list[str], *_resto: object) -> int:  # noqa: N802 - API de MO2
         # El nombre del Job llega por el camino REAL: el broker lo pide en `launch_worker`, el bridge lo pone en el argv
         # que MO2 recibe, y de ahí lo toma el worker. El test no lo conoce de antemano.
         nombre = argumentos[argumentos.index("--job-object") + 1]
-        self.proceso = subprocess.Popen(  # noqa: S603 - argv construido por el test
-            self._armar_argv(nombre),
-            cwd=REPO,
-            env=self._env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        argv = self._armar_argv(nombre)
+        if self.native is not None:
+            if self._esperar_salida_antes_assign and "--job-object" in argv:
+                # Negativo explícito de identidad; el productor sigue siendo JobList.
+                argv[argv.index("--job-object") + 1] = "Local\\SkyClawVfs-" + "00" * 16
+            self.proceso = self.native.spawn(argv, cwd=REPO, env=self._env)
+        else:
+            self.proceso = subprocess.Popen(  # noqa: S603 - argv fijo del arnés
+                argv,
+                cwd=REPO,
+                env=self._env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         self.t_popen = time.time()
+        if self._esperar_salida_antes_assign:
+            # El caso tardío exige que Python haya ejecutado su fence, no sólo
+            # que haya transcurrido un retardo mientras el bootloader extrae.
+            try:
+                self.proceso.wait(timeout=self._espera_salida_timeout_s)
+            except subprocess.TimeoutExpired:
+                self.proceso.kill()
+                self.proceso.wait(timeout=5)
+                raise
         if self._retardo_s > 0:
             time.sleep(self._retardo_s)
         if ES_WINDOWS:
-            from scripts import windows_job_probe
-
-            return windows_job_probe.abrir_proceso(self.proceso.pid)
+            return self.native.duplicate_original(self.proceso.handle)
         return self.proceso.pid
 
     def waitForApplication(self, handle: int, refresh: bool) -> tuple[bool, int]:  # noqa: N802 - API de MO2
         assert self.proceso is not None
         return True, int(self.proceso.wait())
+
+    def cerrar_handle(self, handle: int) -> None:
+        """En Windows se abrió un HANDLE propio; en POSIX el identificador ficticio es sólo un PID."""
+        if ES_WINDOWS:
+            close_process_handle(handle)
+
+
+@pytest.mark.skipif(not ES_WINDOWS, reason="cleanup real del árbol Windows del arnés")
+def test_timeout_del_arnes_tardio_no_deja_hijo_fuera_del_job(tmp_path):
+    """El deadline del arnés sólo limpia por originales y Job propio."""
+    from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.kernel_launch import NativeLaunchError
+    from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import Win32JobObject
+    from sky_claw.local.mo2.vfs_job_identity import generar_nombre_de_job
+
+    python = getattr(sys, "_base_executable", sys.executable)
+    marker = tmp_path / "child.pid"
+    code = (
+        "import subprocess,sys,time,pathlib; "
+        "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']); "
+        f"pathlib.Path({str(marker)!r}).write_text(str(p.pid)); time.sleep(60)"
+    )
+    organizer = _OrganizerQueLanzaElWorkerReal(
+        lambda _name: [python, "-c", code],
+        dict(os.environ),
+        esperar_salida_antes_assign=True,
+        espera_salida_timeout_s=2,
+    )
+    name = generar_nombre_de_job()
+    job = Win32JobObject(name)
+    try:
+        with pytest.raises(NativeLaunchError):
+            organizer.native.launcher.launch(
+                lambda: organizer.startApplication(python, ["--job-object", name]),
+                job_object=job,
+                executable=pathlib.Path(python),
+            )
+        assert marker.exists(), "el deadline debe ejercitar un hijo real"
+    finally:
+        job.terminate()
+        deadline = time.monotonic() + 10
+        while job.active_processes() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert job.active_processes() == 0
+        job.close()
+        organizer.native.cleanup()
 
 
 class _Observador:
@@ -254,8 +332,9 @@ async def test_el_worker_real_no_crea_descendientes_antes_del_ack_y_todos_quedan
             instante_del_ack.append(time.time())
         bucle.call_soon_threadsafe(cola.put_nowait, dict(evento))
 
-    worker_exe = tmp_path / "worker.exe"
-    worker_exe.write_bytes(b"MZ")
+    worker_exe = pathlib.Path(python_directo) if ES_WINDOWS else tmp_path / "worker.exe"
+    if not ES_WINDOWS:
+        worker_exe.write_bytes(b"MZ")
     controlador = BridgeLaunchController(
         organizer=organizer,
         worker_executable=worker_exe,
@@ -265,6 +344,9 @@ async def test_el_worker_real_no_crea_descendientes_antes_del_ack_y_todos_quedan
         send_event=enviar_evento,
         job_factory=None if ES_WINDOWS else _JobFalso,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=organizer.cerrar_handle,
+        native_launcher=organizer.native.launcher if ES_WINDOWS else LanzadorNativoFalso(),
+        breakaway_checker=verify_mo2_breakaway_allowed if ES_WINDOWS else lambda: None,
     )
     observador = _Observador(organizer, controlador, job_id)
     lector, escritor = await asyncio.open_connection(descriptor["host"], descriptor["port"])
@@ -279,6 +361,7 @@ async def test_el_worker_real_no_crea_descendientes_antes_del_ack_y_todos_quedan
                 "instance_id": "portable-main",
                 "session_id": descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
+                "launch_provider": "job_list_v1",
             },
             secreto,
         )
@@ -287,7 +370,11 @@ async def test_el_worker_real_no_crea_descendientes_antes_del_ack_y_todos_quedan
 
         async def emisor() -> None:
             while True:
-                await write_authenticated_message(escritor, await cola.get(), secreto)
+                evento = await cola.get()
+                try:
+                    await write_authenticated_message(escritor, evento, secreto)
+                finally:
+                    cola.task_done()
 
         async def receptor() -> None:
             while True:
@@ -368,22 +455,31 @@ async def test_el_worker_real_no_crea_descendientes_antes_del_ack_y_todos_quedan
         )
     finally:
         observador.detener()
+        # Primero se detiene el receptor: un to_thread de launch cancelado puede seguir haciendo spawn.
+        for tarea in tareas[1:]:
+            tarea.cancel()
+        for tarea in tareas[1:]:
+            with contextlib.suppress(BaseException):
+                await tarea
+        with contextlib.suppress(Exception):
+            controlador.stop()
+        # El monitor puede llamar call_soon_threadsafe hasta DESPUÉS de quitar el job del registro activo.
+        drenado = await asyncio.to_thread(controlador.wait_for_monitors, timeout=15)
+        if tareas and not tareas[0].done():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(cola.join(), timeout=2)
         for tarea in tareas:
             tarea.cancel()
         for tarea in tareas:
             with contextlib.suppress(BaseException):
                 await tarea
-        with contextlib.suppress(Exception):
-            controlador.stop()
-        if organizer.proceso is not None:
-            with contextlib.suppress(psutil.Error):
-                for hijo in psutil.Process(organizer.proceso.pid).children(recursive=True):
-                    hijo.kill()
-                psutil.Process(organizer.proceso.pid).kill()
         escritor.close()
         with contextlib.suppress(Exception):
             await escritor.wait_closed()
         await broker.close()
+        if organizer.native is not None:
+            organizer.native.cleanup()
+        assert drenado, "el loop no puede cerrarse mientras el bridge todavía publica eventos"
 
 
 class _HijoFalso:

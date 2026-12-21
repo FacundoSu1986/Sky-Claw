@@ -208,9 +208,12 @@ async def test_el_handler_no_emite_caja_negra(
     journal.commit_transaction.assert_not_awaited()
     journal.persist_action_manifest.assert_not_awaited()
     journal.persist_flight_report.assert_not_awaited()
-    # Se puede inyectar journal para compartir la conexión de AppContext; solo se consulta.
+    # DI admitida: el servicio compartido (RC6) y el journal de AppContext, que solo se
+    # consulta para el guard Stage 5→6 (#1169). Ninguno restaura runner/locks/TX.
     parametros = set(inspect.signature(generate_bashed_patch).parameters)
-    assert parametros == {"path_resolver", "profile", "fase", "testigo_previo", "journal"}, parametros
+    assert parametros == {"path_resolver", "profile", "fase", "testigo_previo", "service", "journal"}, parametros
+    assert inspect.signature(generate_bashed_patch).parameters["service"].default is None
+    assert inspect.signature(generate_bashed_patch).parameters["journal"].default is None
 
 
 async def test_un_lock_ajeno_ya_no_bloquea_la_etapa(

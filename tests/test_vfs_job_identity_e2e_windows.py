@@ -37,7 +37,8 @@ from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
     BridgeCommandError,
     BridgeLaunchController,
-    bridge_error_event,
+    bridge_error_event_for_command,
+    verify_mo2_breakaway_allowed,
 )
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION, VfsJobResult
@@ -80,6 +81,7 @@ async def _correr(
     cancelar_al_conectar: bool = False,
     retraso_del_ack_s: float = 0.0,
     arranque_lento_s: float = 0.0,
+    esperar_salida_antes_assign: bool = False,
     esperar_el_assign: bool = False,
 ) -> _Corrida:
     """Un launch completo del broker con el worker real; devuelve lo observable, sin interpretarlo."""
@@ -136,7 +138,9 @@ async def _correr(
             return argv_que_espera_el_assign(python_directo, "sky_claw.local.mo2.vfs_worker", base)
         return [python_directo, "-m", "sky_claw.local.mo2.vfs_worker", *base]
 
-    organizer = _OrganizerQueLanzaElWorkerReal(armar_argv, entorno, retardo_s=retardo_assign_s)
+    organizer = _OrganizerQueLanzaElWorkerReal(
+        armar_argv, entorno, retardo_s=retardo_assign_s, esperar_salida_antes_assign=esperar_salida_antes_assign
+    )
     bucle = asyncio.get_running_loop()
     cola: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
@@ -147,9 +151,7 @@ async def _correr(
             time.sleep(retraso_del_ack_s)
         bucle.call_soon_threadsafe(cola.put_nowait, dict(evento))
 
-    worker_exe = congelado if congelado is not None else tmp_path / "worker.exe"
-    if congelado is None:
-        worker_exe.write_bytes(b"MZ")
+    worker_exe = congelado if congelado is not None else pathlib.Path(python_directo)
     controlador = BridgeLaunchController(
         organizer=organizer,
         worker_executable=worker_exe,
@@ -158,6 +160,9 @@ async def _correr(
         jobs_root=broker._jobs_dir,
         send_event=enviar_evento,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=organizer.cerrar_handle,
+        native_launcher=organizer.native.launcher,
+        breakaway_checker=verify_mo2_breakaway_allowed,
     )
     observador = _Observador(organizer, controlador, job_id)
     corrida = _Corrida()
@@ -173,6 +178,7 @@ async def _correr(
                 "instance_id": "portable-main",
                 "session_id": descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
+                "launch_provider": "job_list_v1",
             },
             secreto,
         )
@@ -181,7 +187,11 @@ async def _correr(
 
         async def emisor() -> None:
             while True:
-                await write_authenticated_message(escritor, await cola.get(), secreto)
+                evento = await cola.get()
+                try:
+                    await write_authenticated_message(escritor, evento, secreto)
+                finally:
+                    cola.task_done()
 
         async def receptor() -> None:
             while True:
@@ -192,9 +202,7 @@ async def _correr(
                         await asyncio.to_thread(controlador.launch, mensaje)
                     except BridgeCommandError as exc:
                         # Lo mismo que hace el plugin real ante un launch rechazado (plugin.py): `bridge_error`.
-                        await cola.put(
-                            bridge_error_event(command=mensaje.get("type"), job_id=mensaje.get("job_id"), exc=exc)
-                        )
+                        await cola.put(bridge_error_event_for_command(mensaje, exc))
                 elif mensaje.get("type") == "cancel":
                     await asyncio.to_thread(controlador.cancel, mensaje)
 
@@ -251,22 +259,29 @@ async def _correr(
         return corrida
     finally:
         observador.detener()
+        for tarea in tareas[1:]:
+            tarea.cancel()
+        for tarea in tareas[1:]:
+            with contextlib.suppress(BaseException):
+                await tarea
+        with contextlib.suppress(Exception):
+            controlador.stop()
+        # Conserva el loop y el emisor vivos hasta que no queden launches/monitores que puedan publicar eventos.
+        drenado = await asyncio.to_thread(controlador.wait_for_monitors, timeout=15)
+        if tareas and not tareas[0].done():
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(cola.join(), timeout=2)
         for tarea in tareas:
             tarea.cancel()
         for tarea in tareas:
             with contextlib.suppress(BaseException):
                 await tarea
-        with contextlib.suppress(Exception):
-            controlador.stop()
-        if organizer.proceso is not None:
-            with contextlib.suppress(psutil.Error):
-                for hijo in psutil.Process(organizer.proceso.pid).children(recursive=True):
-                    hijo.kill()
-                psutil.Process(organizer.proceso.pid).kill()
         escritor.close()
         with contextlib.suppress(Exception):
             await escritor.wait_closed()
         await broker.close()
+        organizer.native.cleanup()
+        assert drenado, "el loop no puede cerrarse mientras el bridge todavía publica eventos"
 
 
 def _procesos_de_la_imagen_del_worker(desde: float, congelado: pathlib.Path | None) -> list[int]:
@@ -317,11 +332,11 @@ def _es_el_mismo(pid: int, corrida: _Corrida) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def test_con_el_assign_a_tiempo_el_worker_real_se_verifica_en_el_job_y_el_job_completa(
+async def test_joblist_acredita_worker_real_aunque_mo2_demore_el_retorno(
     tmp_path: pathlib.Path,
 ) -> None:
-    # Arrange / Act: assign inmediato, y el worker empieza a verificarse recién dentro del Job (envoltorio).
-    corrida = await _correr(tmp_path, retardo_assign_s=0.0, congelado=None, esperar_el_assign=True)
+    # Sin envoltorio de espera: el worker debe nacer contenido aunque MO2 tarde en devolver el handle.
+    corrida = await _correr(tmp_path, retardo_assign_s=0.3, congelado=None)
     # Assert
     assert corrida.error is None, corrida.error
     assert corrida.resultado is not None and corrida.resultado.success is True
@@ -333,11 +348,11 @@ async def test_con_el_assign_a_tiempo_el_worker_real_se_verifica_en_el_job_y_el_
     assert corrida.huerfanos == [], f"huérfanos de la imagen del worker: {corrida.huerfanos}"
 
 
-async def test_con_un_assign_tardio_el_worker_real_falla_cerrado_sin_nieto_ni_herramienta_ni_residuos(
+async def test_worker_real_con_nombre_ajeno_rechaza_sin_nieto_ni_herramienta(
     tmp_path: pathlib.Path,
 ) -> None:
-    # Arrange / Act: el handle llega 8 s tarde: el worker ya terminó de arrancar y se verificó FUERA del Job.
-    corrida = await _correr(tmp_path, retardo_assign_s=8.0, congelado=None)
+    # Arrange / Act: devolver el handle sólo cuando el worker ya salió sin recibir el Job.
+    corrida = await _correr(tmp_path, retardo_assign_s=0.0, congelado=None, esperar_salida_antes_assign=True)
     # Assert 1: el broker NO recibió un resultado del job.
     assert corrida.resultado is None
     assert isinstance(corrida.error, VfsBrokerError), corrida.error
@@ -364,7 +379,7 @@ def _congelado() -> pathlib.Path:
     return ruta
 
 
-async def test_congelado_con_el_assign_a_tiempo_el_worker_efectivo_se_verifica_y_el_job_completa(
+async def test_congelado_nace_en_joblist_y_verifica_el_worker_efectivo(
     tmp_path: pathlib.Path,
 ) -> None:
     # Arrange / Act: SkyClawApp.exe onefile = bootloader (el que el bridge asigna) + hijo Python (el que se verifica).
@@ -378,14 +393,16 @@ async def test_congelado_con_el_assign_a_tiempo_el_worker_efectivo_se_verifica_y
     assert corrida.huerfanos == [], f"huérfanos de la imagen del worker: {corrida.huerfanos}"
 
 
-async def test_congelado_con_un_assign_tardio_el_hijo_python_falla_cerrado_y_no_deja_residuos(
+async def test_congelado_con_nombre_ajeno_falla_cerrado_sin_residuos(
     tmp_path: pathlib.Path,
 ) -> None:
-    # Arrange / Act: 12 s de retardo >> extracción del onefile: el hijo Python nace y se verifica ANTES del assign.
-    corrida = await _correr(tmp_path, retardo_assign_s=12.0, congelado=_congelado())
+    # Arrange / Act: no asignar hasta observar la salida del worker efectivo.
+    # La extracción puede tardar más que cualquier retardo fijo bajo carga.
+    corrida = await _correr(tmp_path, retardo_assign_s=0.0, congelado=_congelado(), esperar_salida_antes_assign=True)
     # Assert 1
     assert corrida.resultado is None
     assert isinstance(corrida.error, VfsBrokerError), corrida.error
+    assert corrida.codigo_del_worker == _CODIGO_DE_IDENTIDAD
     # Assert 2: jamás se llegó a la attestation ni a la herramienta.
     assert corrida.nietos_de_attestation == []
     # Assert 3: el árbol completo (bootloader, hijo Python y sus auxiliares) terminó: nada vivo del árbol observado.

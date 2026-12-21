@@ -41,7 +41,6 @@ from typing import NoReturn
 
 from sky_claw.local.mo2.vfs_job_identity import (
     JobIdentityError,
-    terminar_descendientes_vivos,
     verificar_identidad_del_job,
 )
 
@@ -129,33 +128,17 @@ def _registro_de_la_falla(job_id: str | None) -> Iterator[None]:
 
 
 def abortar_por_identidad(job_id: str | None, causa: JobIdentityError) -> int:
-    """El worker no pudo probar su contención: intenta no dejar procesos propios corriendo y sale con 72.
-
-    Es la ÚNICA implementación del aborto: la usan el arranque liviano y ``worker_main`` (dos superficies, un
-    recurso). La terminación es un intento: si algún descendiente no muere se registra ``CRITICAL`` y se sale igual
-    con 72 (sin abrir un socket ni autorizar nada); ese proceso puede quedar vivo.
-    """
+    """Aborto único del entry liviano y worker_main; el bridge termina su Job propio."""
     with _registro_de_la_falla(job_id):
         logger.error(
             "VFS worker sin identidad de Job verificada: %s",
             causa,
             extra=_extra("vfs_worker_job_identity_failed", job_id),
         )
-        try:
-            terminados = terminar_descendientes_vivos()
-        except JobIdentityError as exc:
-            logger.critical(
-                "VFS worker no pudo terminar a sus descendientes tras fallar la identidad del Job: %s",
-                exc,
-                extra=_extra("vfs_worker_cleanup_failed", job_id),
-            )
-        else:
-            if terminados:
-                logger.warning(
-                    "VFS worker terminó descendientes propios sin contención: %s",
-                    list(terminados),
-                    extra=_extra("vfs_worker_descendants_terminated", job_id),
-                )
+        logger.critical(
+            "Terminación del árbol delegada al bridge dueño del Job; el worker no autoriza mutaciones por PID",
+            extra=_extra("vfs_worker_cleanup_delegated", job_id),
+        )
     return EXIT_IDENTIDAD_DEL_JOB
 
 

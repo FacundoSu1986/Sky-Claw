@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import ntpath
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -58,15 +59,32 @@ def _kill_tree_windows(pid: int) -> None:
     El ``timeout`` acotado evita que un ``taskkill`` colgado (AV, PID en estado
     raro) bloquee indefinidamente el flujo de cleanup, aun corriendo en thread.
     """
+    # Los PID Win32 son DWORD positivos; bool es int en Python, pero no un PID.
+    if type(pid) is not int or not 0 < pid <= 0xFFFFFFFF:
+        return
+    import ctypes
+    from ctypes import wintypes
+
     try:
+        # PATH, cwd y SystemRoot pueden ser controlados por el caller. La API
+        # del sistema es la única autoridad para elegir el binario de cleanup.
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+        kernel.GetSystemDirectoryW.restype = wintypes.UINT
+        capacity = 32768
+        buffer = ctypes.create_unicode_buffer(capacity)
+        length = kernel.GetSystemDirectoryW(buffer, capacity)
+        if not 0 < length < capacity or not ntpath.isabs(buffer.value):
+            raise OSError("GetSystemDirectoryW no devolvió un directorio absoluto completo")
+        executable = ntpath.join(buffer.value, "taskkill.exe")
         subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(pid)],
+            [executable, "/F", "/T", "/PID", str(pid)],
             check=False,
             capture_output=True,
             creationflags=_CREATE_NO_WINDOW,
             timeout=_TASKKILL_TIMEOUT,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, ctypes.ArgumentError, subprocess.SubprocessError) as exc:
         # subprocess.TimeoutExpired es subclase de SubprocessError → cubierto:
         # si taskkill se cuelga, se aborta y seguimos con proc.kill() + reap.
         logger.debug("taskkill best-effort falló/timeout para PID %s: %s", pid, exc)
@@ -94,10 +112,14 @@ async def kill_and_reap(
     if getattr(proc, "backend_managed", False) is True:
         await proc.terminate()
         return
-    if sys.platform == "win32" and isinstance(getattr(proc, "pid", None), int):
-        await asyncio.to_thread(_kill_tree_windows, proc.pid)
-    with contextlib.suppress(ProcessLookupError):
-        proc.kill()
+    # Tras la salida, el PID puede haberse reutilizado: recolectar sin tocarlo.
+    if proc.returncode is None:
+        if sys.platform == "win32" and isinstance(getattr(proc, "pid", None), int):
+            await asyncio.to_thread(_kill_tree_windows, proc.pid)
+        # taskkill pudo terminar el hijo y actualizar returncode durante el await.
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(proc.wait(), timeout=timeout)
 

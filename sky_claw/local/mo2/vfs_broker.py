@@ -14,10 +14,12 @@ import math
 import os
 import pathlib
 import secrets
+import stat
+import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -27,8 +29,11 @@ from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.app.security.file_permissions import restrict_to_owner
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import JOB_LIST_V1, PROVEEDORES_DE_LANZAMIENTO
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationChallenge
 from sky_claw.local.mo2.vfs_contracts import (
+    NGIO_BROKERED_UNAVAILABLE,
+    TOOL_IDS_QUE_EXIGEN_JOB_LIST,
     VFS_MANIFEST_PROTOCOL_VERSION,
     VFS_PROTOCOL_VERSION,
     VfsJob,
@@ -45,6 +50,7 @@ from sky_claw.local.mo2.vfs_ipc import (
 from sky_claw.local.mo2.vfs_job_identity import generar_nombre_de_job
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, write_worker_manifest
 from sky_claw.local.mo2.vfs_session import VfsProcessSession
+from sky_claw.local.mo2.wb315_transaction import fenced_io, fenced_task
 
 logger = logging.getLogger(__name__)
 
@@ -60,10 +66,10 @@ _DESCRIPTOR_RENEWAL_SECONDS = 60 * 60
 # Con un worker arrancando (lee el descriptor una vez, antes de su hello) la renovación se pospone y reintenta cada tanto.
 _DESCRIPTOR_RENEWAL_DEFER_SECONDS = 1.0
 _COOPERATIVE_CANCEL_GRACE_SECONDS = 0.5
-# Si el bridge (MO2) se desconecta con un job en vuelo, el fence terminal espera su reconexión para recibir el
-# worker_exit. Pasada esta ventana sin reconectar, el fence NO asume el worker muerto (F1): que el bridge no vuelva no
-# prueba que MO2 cayó ni que el Job quedó vacío. La instancia queda en CUARENTENA con terminalidad desconocida y el
-# rollback vetado; el fence tampoco cuelga reteniendo el lock. Un worker_exit tardío libera la cuarentena.
+# Si el bridge (MO2) se desconecta con un job en vuelo, el fence terminal espera
+# su reconexión para recibir el worker_exit; pasada esta ventana sin reconectar
+# se cierra el fence con terminalidad desconocida y cuarentena durable. La
+# desconexión por sí sola no demuestra que el Job esté vacío.
 _BRIDGE_LOSS_FENCE_GRACE_SECONDS = 30.0
 # Deadline hard para la confirmación de worker_exit cuando el bridge MO2 permanece conectado tras solicitar terminación.
 # Condición 4 del HOLD (política de teardown), decidida por el propietario el 2026-11-21: el rig real midió colas de
@@ -118,6 +124,29 @@ def job_no_remitido(exc: BaseException) -> bool:
     return getattr(exc, JOB_NO_REMITIDO_ATTR, False) is True
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _SesionFallidaConfirmada:
+    """Identidad del broker para el informe. No otorga control del proceso ni habilita el rollback."""
+
+    job_id: str
+    job_object: str
+
+
+_SESION_FALLIDA_ATTR = "_vfs_sesion_fallida_confirmada"
+
+
+def sesion_fallida_confirmada(exc: BaseException, *, job_id: str) -> _SesionFallidaConfirmada | None:
+    """Lee solo la identidad de esta apertura, con salida nativa confirmada y sin veto posterior."""
+    from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+
+    identidad = getattr(exc, _SESION_FALLIDA_ATTR, None)
+    if not isinstance(identidad, _SesionFallidaConfirmada) or identidad.job_id != job_id:
+        return None
+    if job_no_remitido(exc) or not exception_confirms_terminality(exc) or exception_forbids_rollback(exc):
+        return None
+    return identidad
+
+
 def vfs_instance_id(mo2_root: pathlib.Path) -> str:
     """Deriva un identificador estable sin filtrar la ruta local por IPC/logs."""
     normalized = os.path.normcase(str(mo2_root.resolve())).casefold()
@@ -159,6 +188,36 @@ class VfsBrokerError(RuntimeError):
     """Error de lifecycle o protocolo del broker VFS."""
 
 
+def adquirir_guardia_de_instancia(state_dir: pathlib.Path, instance_id: str) -> int:
+    """Toma la guardia exclusiva sin modificar la metadata de ownership."""
+    try:
+        nombre = assert_safe_component(instance_id, field="instance_id")
+    except PathViolationError as exc:
+        raise VfsBrokerError(str(exc)) from exc
+    guard = state_dir / f".{nombre}.guard"
+    for path in (guard, *guard.parents):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise VfsBrokerError("reparse point en guardia de instancia")
+    descriptor = os.open(guard, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(descriptor)
+        raise VfsBrokerError(f"la instancia {nombre} ya esta poseida por otro broker o no es verificable") from exc
+    return descriptor
+
+
 class VfsInstanceQuarantinedError(VfsBrokerError):
     """La instancia MO2 está en cuarentena por un trabajo previo con terminalidad desconocida."""
 
@@ -183,8 +242,16 @@ class VfsBridgeDisconnectedError(VfsBrokerError):
     """El bridge MO2 se desconectó con trabajos pendientes."""
 
 
+class _BridgeSinEscrituraError(VfsBridgeDisconnectedError):
+    """Sin transporte antes de intentar escribir la trama. Es seguro esperar otra conexión."""
+
+
 class VfsBridgeLaunchError(VfsBrokerError):
     """MO2 rechazó el launch antes de iniciar un worker utilizable."""
+
+
+class VfsBridgeProviderError(VfsBridgeLaunchError):
+    """El broker rechazó un launch antes de enviar la trama por falta de capacidad."""
 
 
 _MARCA_RECHAZO_BREAKAWAY = "sin permiso de breakaway"
@@ -254,6 +321,18 @@ class _RaicesEfectivas:
     install_root: pathlib.Path
 
 
+@dataclasses.dataclass(slots=True)
+class _CierreWb:
+    """Vínculo efímero del lanzamiento contenido con su único canal de cierre. Nunca prueba de terminalidad."""
+
+    bridge: asyncio.StreamWriter
+    salida: asyncio.Future[int | None]
+    objeto: str
+    worker: asyncio.StreamWriter | None = None
+    listo: asyncio.Event = dataclasses.field(default_factory=asyncio.Event)
+    token_confirmado: str | None = dataclasses.field(default=None, repr=False)
+
+
 class VfsExecutionBroker:
     """Servidor loopback autenticado y serializado por instancia de MO2."""
 
@@ -308,11 +387,14 @@ class VfsExecutionBroker:
         # solo para probar. ``_bridge_rechazado`` guarda el último motivo accionable para decírselo a quien espera.
         self._expected_bundle_digest = expected_bundle_digest
         self._bridge_rechazado: str | None = None
+        self._bridge_launch_provider: object = None
         # Raíz de la instancia MO2 (donde está ``plugins/skyclaw_bridge``): con ella, ``start()`` compara el descriptor
         # que el bridge instalado va a buscar con el que este broker publica. ``None`` = no se compara (tests).
         self._mo2_root = None if mo2_root is None else mo2_root.resolve()
         self._state_dir = state_dir.resolve()
-        self._jobs_dir = self._state_dir / "jobs"
+        self._session_id = str(uuid.uuid4())
+        self._jobs_root = self._state_dir / "jobs"
+        self._jobs_dir = self._jobs_root / self._session_id
         self._descriptor_path = self._state_dir / f"{self._instance_id}.json"
         self._instance_lock_path = self._state_dir / f".{self._instance_id}.lock"
         self._quarantine_path = self._state_dir / f".{self._instance_id}.quarantine"
@@ -328,9 +410,9 @@ class VfsExecutionBroker:
         self._job_replay_deadlines: dict[str, float] = {}
         self._quarantine_reason: str | None = None
         self._quarantined_job_id: str | None = None
+        self._quarantined_job_object: str | None = None
         self._quarantine_persistence_failed: bool = False
         self._reclaimed_orphan_lock: bool = False
-        self._session_id = str(uuid.uuid4())
         self._server: asyncio.AbstractServer | None = None
         self._bridge_writer: asyncio.StreamWriter | None = None
         self._bridge_task: asyncio.Task[None] | None = None
@@ -343,6 +425,7 @@ class VfsExecutionBroker:
         self._bridge_lost = asyncio.Event()
         self._instance_lock = asyncio.Lock()
         self._close_lock = asyncio.Lock()
+        self._manifest_admission_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._pending: dict[str, asyncio.Future[VfsJobResult]] = {}
         self._pending_context: dict[str, tuple[VfsJob, VfsAttestationChallenge]] = {}
@@ -351,30 +434,30 @@ class VfsExecutionBroker:
         # ``job_result``, ``worker_exit``). Solo sirven para atribuir la fase de un timeout; no deciden nada.
         self._hitos: dict[str, dict[str, float]] = {}
         self._termination_tasks: dict[str, asyncio.Task[None]] = {}
+        self._worker_cancel_tokens: dict[str, tuple[str, float]] = {}
+        self._cooperative_cancellations: set[str] = set()
+        self._cierres_wb: dict[str, _CierreWb] = {}
         # Routing de eventos mid-job por job: una sesión se suscribe ANTES de
         # enviar launch_worker, así que un tool_started jamás puede caer en una
         # ventana sin suscriptor ni despertar a la sesión de otro job.
         self._job_event_queues: dict[str, asyncio.Queue[VfsSessionEvent]] = {}
         self._session_drivers: dict[str, asyncio.Task[VfsJobResult]] = {}
         self._events: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=_MAX_BUFFERED_EVENTS)
+        self._bridge_events_dropped = 0
         self._closing = False
+        self._admissions_closed = False
         self._owns_instance_file_lock = False
-        # Fence de supervisión. El bridge hace `startApplication` (el worker nace
-        # CORRIENDO) y recién después `AssignProcessToJobObject`; su `launch_ack`
-        # sólo se emite si esa asignación tuvo éxito. Un descendiente creado antes
-        # de la asignación queda fuera del Job y sobrevive a su terminación, así que
-        # el worker no puede crear nada (ni el nieto de la attestation ni la
-        # herramienta) hasta que el broker le envíe `supervised`. El broker lo envía
-        # UNA vez, sólo tras un `launch_ack` del bridge para ESE job, mientras el job
-        # siga vivo y no esté siendo cancelado. Claves = job_id (se limpian con el job).
+        self._ownership_guard_fd: int | None = None
+        self._ownership_holds = 0
+        self._titular_etapa6: asyncio.Task[Any] | None = None
+        self._cerrado_por_app = False
+        # El bridge acredita JobList desde la creación. Tras el ack y el hello
+        # del mismo Job, el broker autoriza la attestation y la herramienta,
+        # siempre que el job siga vigente.
         self._launch_acked: set[str] = set()
         self._supervised_sent: set[str] = set()
-        # Identidad del Job (P2). El fence de arriba prueba «el bridge asignó el proceso que lanzó MO2»;
-        # en un ejecutable PyInstaller onefile ése es el bootloader, y el hijo Python que ejecuta la
-        # herramienta puede haber nacido antes del assign. Por eso el broker elige, por launch, el NOMBRE
-        # (inadivinable) del Job: lo pide en `launch_worker`, y solo da por supervisado a un worker cuyo
-        # `hello` declare ESE nombre tras haberse verificado dentro de él, con un `launch_ack` que también
-        # lo nombre. Claves = job_id; nace en `_registrar_job` y se limpia en todo camino que suelta el job.
+        # El worker efectivo puede ser hijo del bootloader. Abre y verifica el Job
+        # que el broker nombra en launch_worker y el bridge confirma en launch_ack.
         self._job_objects: dict[str, str] = {}
 
     @property
@@ -388,7 +471,7 @@ class VfsExecutionBroker:
         El lock de instancia se retiene durante todo el job y toda la sesión (ADR 0007), así que también cubre las
         corridas que el agente deja en segundo plano. Lo usa el cierre de la GUI (rig MVP P21) para no cortarlas.
         """
-        return self._instance_lock.locked()
+        return self._instance_lock.locked() or self._titular_etapa6 is not None
 
     @property
     def quarantine_reason(self) -> str | None:
@@ -406,19 +489,71 @@ class VfsExecutionBroker:
         return (
             self._quarantine_reason == RAZON_LOCK_HUERFANO_RECLAMADO
             and self._quarantined_job_id is None
+            and self._titular_etapa6 is None
             and not any(not salida.done() for salida in self._worker_exit.values())
         )
 
-    def _load_quarantine(self) -> None:
+    def _load_quarantine(self, *, reclamar: bool = False) -> None:
+        """Publicar el veto bajo la guardia del SO antes de retirar metadata huérfana."""
+        if reclamar:
+            if self._ownership_guard_fd is None:
+                raise VfsBrokerError("reclamación sin guardia de instancia")
+            path = self._quarantine_path
+            info = self._instance_lock_path.lstat()
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or getattr(info, "st_file_attributes", 0) & 0x400
+                or info.st_size > 65536
+            ):
+                raise VfsBrokerError("metadata de reclamación ambigua")
+            payload: dict[str, Any] = {
+                "job_id": None,
+                "session_id": self._session_id,
+                "pid": os.getpid(),
+                "reason": RAZON_LOCK_HUERFANO_RECLAMADO,
+                "timestamp": time.time(),
+            }
+            previo = json.loads(self._instance_lock_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(previo, dict)
+                or previo.get("quarantined")
+                or previo.get("job_id")
+                or previo.get("job_object")
+            ):
+                raise VfsInstanceQuarantinedError("el lock previo requiere reconciliación explícita")
+            try:
+                destino = path.open("xb")
+            except FileExistsError:
+                # Incluso un marcador ilegible debe conservarse. No seguir un alias.
+                meta = path.lstat()
+                if (
+                    not stat.S_ISREG(meta.st_mode)
+                    or meta.st_nlink != 1
+                    or getattr(meta, "st_file_attributes", 0) & 0x400
+                ):
+                    raise VfsBrokerError("marcador de cuarentena ambiguo") from None
+            else:
+                with destino:
+                    destino.write(json.dumps(payload, sort_keys=True).encode("utf-8"))
+                    destino.flush()
+                    os.fsync(destino.fileno())
+                self._hardener(path)
+            if not path.is_file() or not os.path.samestat(info, self._instance_lock_path.lstat()):
+                raise VfsBrokerError("cambió el testigo de reclamación")
+
         if self._quarantine_path.exists():
             try:
                 raw = json.loads(self._quarantine_path.read_text(encoding="utf-8"))
                 reason = raw.get("reason", "terminalidad indeterminada previa")
-                self._quarantine_reason = str(reason)
+                self._quarantine_reason = str(reason) or "cuarentena sin motivo legible"
                 self._quarantined_job_id = raw.get("job_id")
+                raw_job_object = raw.get("job_object")
+                self._quarantined_job_object = raw_job_object if isinstance(raw_job_object, str) else None
             except Exception:
                 self._quarantine_reason = "marcador de cuarentena presente pero ilegible (fail-closed)"
                 self._quarantined_job_id = None
+                self._quarantined_job_object = None
             return
 
         if self._instance_lock_path.exists():
@@ -427,32 +562,28 @@ class VfsExecutionBroker:
                 if isinstance(raw_lock, dict) and raw_lock.get("quarantined"):
                     self._quarantine_reason = str(raw_lock.get("quarantine_reason", "envenenamiento fail-closed"))
                     self._quarantined_job_id = raw_lock.get("job_id")
+                    raw_job_object = raw_lock.get("job_object")
+                    self._quarantined_job_object = raw_job_object if isinstance(raw_job_object, str) else None
                     self._quarantine_persistence_failed = True
                     return
             except Exception:
                 pass
 
-        if getattr(self, "_reclaimed_orphan_lock", False):
-            reason = RAZON_LOCK_HUERFANO_RECLAMADO
-            self._quarantine_reason = reason
-            self._quarantined_job_id = None
-            payload = {
-                "job_id": None,
-                "session_id": self._session_id,
-                "pid": os.getpid(),
-                "reason": reason,
-                "timestamp": time.time(),
-            }
-            try:
-                self._quarantine_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-                self._hardener(self._quarantine_path)
-            except Exception:
-                self._quarantine_persistence_failed = True
-            return
+        if reclamar or self._reclaimed_orphan_lock:
+            raise VfsInstanceQuarantinedError("desapareció el veto de un lock huérfano reclamado")
 
         self._quarantine_reason = None
         self._quarantined_job_id = None
         self._quarantine_persistence_failed = False
+
+    def _marcar_terminalidad_desconocida(self, job_id: str, reason: str) -> VfsBridgeTerminationError:
+        """Persiste el veto antes de despertar a quienes podrían restaurar archivos."""
+        error = VfsBridgeTerminationError(reason)
+        self._quarantine_instance(job_id, reason, exc=error)
+        for future in (self._worker_exit.get(job_id), self._pending.get(job_id)):
+            if future is not None and not future.done():
+                future.set_exception(error)
+        return error
 
     def _quarantine_instance(
         self,
@@ -462,9 +593,13 @@ class VfsExecutionBroker:
         exc: BaseException | None = None,
     ) -> None:
         self._quarantine_reason = reason
+        self._quarantined_job_object = self._job_objects.get(job_id) or (
+            self._quarantined_job_object if self._quarantined_job_id == job_id else None
+        )
         self._quarantined_job_id = job_id
         payload = {
             "job_id": job_id,
+            "job_object": self._quarantined_job_object,
             "session_id": self._session_id,
             "pid": os.getpid(),
             "reason": reason,
@@ -485,8 +620,9 @@ class VfsExecutionBroker:
                 extra={"instance_id": self._instance_id, "job_id": job_id, "quarantine_reason": reason},
             )
         except Exception:
-            tmp.unlink(missing_ok=True)
             self._quarantine_persistence_failed = True
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
             logger.critical("No se pudo persistir el marcador de cuarentena para %s", self._instance_id, exc_info=True)
             try:
                 poison_payload = json.dumps(
@@ -497,10 +633,11 @@ class VfsExecutionBroker:
                         "quarantined": True,
                         "quarantine_reason": f"emergencia fail-closed por falla de persistencia: {reason}",
                         "job_id": job_id,
+                        "job_object": self._quarantined_job_object,
                     },
                     sort_keys=True,
                 ).encode("utf-8")
-                self._instance_lock_path.write_bytes(poison_payload)
+                self._escribir_lock_propio(poison_payload)
             except Exception:
                 pass
 
@@ -532,80 +669,135 @@ class VfsExecutionBroker:
         """Reconcilia el lock de instancia en disco eliminando marcas de cuarentena si el broker es el dueño."""
         if not self._owns_instance_file_lock or not self._instance_lock_path.exists():
             return
-        clean_payload = self._crear_payload_de_identidad()
-        self._instance_lock_path.write_bytes(clean_payload)
+        self._escribir_lock_propio(self._crear_payload_de_identidad())
 
-    def _liberar_cuarentena_por_worker_exit(self, job_id: str) -> None:
-        if self._quarantine_path.exists():
-            try:
-                raw = json.loads(self._quarantine_path.read_text(encoding="utf-8"))
-            except Exception:
-                logger.warning(
-                    "Fallo de filesystem al leer marcador de cuarentena para job %s; la cuarentena permanece activa",
-                    job_id,
-                    exc_info=True,
-                )
+    def _escribir_lock_propio(self, payload: bytes) -> None:
+        """Todos los reescritores verifican la misma identidad, también en emergencia."""
+        if not self._owns_instance_file_lock:
+            raise VfsBrokerError("no se posee el lock de instancia")
+        try:
+            owner = json.loads(self._instance_lock_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise VfsBrokerError("no se pudo verificar el dueño del lock para reconciliar") from exc
+        if not isinstance(owner, dict) or owner.get("session_id") != self._session_id:
+            raise VfsBrokerError("el lock pertenece a otro dueño; no se reemplaza")
+        self._instance_lock_path.write_bytes(payload)
+
+    def _registrar_prueba_terminal_tardia(self, job_id: str, job_object: str, exit_code: int) -> None:
+        """Registra en el marcador, UNA vez, la prueba terminal tardía del Job en cuarentena. NO libera.
+
+        Decisión del dueño (RC6): la terminalidad confirmada no acredita integridad de inputs ni de perfil ni que el
+        rollback se haya hecho, y el broker no puede verificar esas cosas. Por eso un ``worker_exit`` tardío sólo
+        actualiza el conocimiento de terminalidad: el marcador (evidencia) se conserva con su motivo e identidad
+        originales y la instancia sigue bloqueada hasta que el operador la libere con evidencia (``release_quarantine``).
+        Sólo cuenta la identidad EXACTA (job_id + job_object de la cuarentena); un recibo repetido no reescribe la prueba.
+        """
+        if (job_id, job_object) != (self._quarantined_job_id, self._quarantined_job_object):
+            return
+        try:
+            raw = json.loads(self._quarantine_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(raw, dict)
+                or (raw.get("job_id"), raw.get("job_object")) != (job_id, job_object)
+                or "late_terminal_proof" in raw
+            ):
                 return
-            if raw.get("job_id") == job_id:
-                logger.info("Worker exit tardío confirmó salida para job %s; liberando cuarentena", job_id)
-                try:
-                    self._quarantine_path.unlink(missing_ok=True)
-                    self._reconciliar_lock_de_instancia_limpio()
-                except Exception:
-                    logger.warning(
-                        "Fallo de filesystem al liberar cuarentena para job %s; la cuarentena permanece activa",
-                        job_id,
-                        exc_info=True,
-                    )
-                    return
-                self._quarantine_reason = None
-                self._quarantined_job_id = None
-                self._quarantine_persistence_failed = False
-                self._reclaimed_orphan_lock = False
-        elif self._quarantine_reason is not None and self._quarantined_job_id == job_id:
-            logger.info(
-                "Worker exit tardío confirmó salida para job %s (sin marcador persistido); liberando cuarentena", job_id
-            )
+            raw["late_terminal_proof"] = {
+                "job_id": job_id,
+                "job_object": job_object,
+                "exit_code": exit_code,
+                "wait_ok": True,
+                "job_empty": True,
+                "session_id": self._session_id,
+                "timestamp": time.time(),
+            }
+            tmp = self._quarantine_path.with_name(f".{self._quarantine_path.name}.{uuid.uuid4().hex}.tmp")
             try:
-                self._reconciliar_lock_de_instancia_limpio()
-            except Exception:
-                logger.warning(
-                    "Fallo de filesystem al liberar cuarentena para job %s; la cuarentena permanece activa",
-                    job_id,
-                    exc_info=True,
-                )
-                return
-            self._quarantine_reason = None
-            self._quarantined_job_id = None
-            self._quarantine_persistence_failed = False
-            self._reclaimed_orphan_lock = False
-
-    async def release_quarantine(self, *, evidence: str) -> None:
-        """Libera la cuarentena de la instancia tras constatación del operador."""
-        if not isinstance(evidence, str) or not evidence.strip():
-            raise VfsBrokerError("se requiere evidencia explícita para levantar la cuarentena")
-
-        # Operaciones en disco primero (fail-closed si fallan)
-        await asyncio.to_thread(self._quarantine_path.unlink, missing_ok=True)
-        if self._owns_instance_file_lock and self._instance_lock_path.exists():
-            await asyncio.to_thread(self._reconciliar_lock_de_instancia_limpio)
-
+                tmp.write_text(json.dumps(raw, sort_keys=True), encoding="utf-8")
+                self._hardener(tmp)
+                os.replace(tmp, self._quarantine_path)
+            finally:
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            # Sin marcador legible (vía de emergencia: lock envenenado) no hay dónde registrar: la cuarentena sigue igual.
+            logger.warning("No se pudo registrar la prueba terminal tardía del job %s; la cuarentena sigue", job_id)
+            return
         logger.critical(
-            "Cuarentena de la instancia %s liberada por operador: %s",
+            "Prueba terminal tardía registrada para el job %s en cuarentena; la instancia %s SIGUE en cuarentena "
+            "hasta que el operador la libere con evidencia",
+            job_id,
             self._instance_id,
-            evidence,
-            extra={"instance_id": self._instance_id, "evidence": evidence},
         )
+
+    def _limpiar_estado_de_cuarentena(self) -> None:
         self._quarantine_reason = None
         self._quarantined_job_id = None
+        self._quarantined_job_object = None
         self._quarantine_persistence_failed = False
         self._reclaimed_orphan_lock = False
 
+    async def release_quarantine(self, *, evidence: str) -> None:
+        """Reconcilia la cuarentena mientras este broker conserva su guardia."""
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise VfsBrokerError("se requiere evidencia explícita para levantar la cuarentena")
+
+        async with self._close_lock, self._instance_lock:
+            self._exigir_titular()
+            if self._server is None:
+                raise VfsBrokerError("la reconciliación en vivo requiere la guardia de un broker iniciado")
+            # Mutación breve de metadata, en el mismo turno que la reconciliación
+            # por recibo tardío. El orden disco → memoria conserva la cuarentena ante fallo.
+            self.assert_instance_owned()
+            self._reconciliar_lock_de_instancia_limpio()
+            self._quarantine_path.unlink(missing_ok=True)
+            self._limpiar_estado_de_cuarentena()
+            logger.critical(
+                "Cuarentena de la instancia %s liberada por operador: %s",
+                self._instance_id,
+                evidence,
+                extra={"instance_id": self._instance_id, "evidence": evidence},
+            )
+
     async def start(self) -> None:
         """Publica una sesión nueva; es idempotente mientras siga activa."""
+        # El hilo de adquisición no se cancela con su await. Drenarlo bajo el
+        # mismo mutex de close impide soltar la guardia mientras puede publicar.
+        async with self._close_lock:
+            self._exigir_titular()
+            await self._iniciar_bajo_mutex()
+
+    async def _iniciar_bajo_mutex(self) -> None:
+        if self._server is not None:
+            return
+        startup = asyncio.ensure_future(self._start_unlocked())
+        cancelled = False
+        while not startup.done():
+            try:
+                await asyncio.shield(startup)
+            except asyncio.CancelledError:
+                cancelled = True
+            except BaseException:
+                break  # La excepción se recupera una vez con result().
+        try:
+            startup.result()
+            if cancelled:
+                raise asyncio.CancelledError
+        except BaseException:
+            cleanup = asyncio.ensure_future(self._close_unlocked())
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    continue
+            cleanup.result()
+            raise
+
+    async def _start_unlocked(self) -> None:
         if self._server is not None:
             return
         self._closing = False
+        self._admissions_closed = False
         await asyncio.to_thread(self._acquire_instance_file_lock)
         await asyncio.to_thread(self._load_quarantine)
         try:
@@ -698,7 +890,139 @@ class VfsExecutionBroker:
         )
 
     def _acquire_instance_file_lock(self) -> None:
+        """Serializa reclamación y vida del owner con una lease real del SO.
+
+        El archivo .guard permanece: borrarlo permitiría bloquear dos inodos.
+        La metadata .lock conserva las reglas de crash/cuarentena anteriores.
+        """
         self._state_dir.mkdir(parents=True, exist_ok=True)
+        if self._ownership_guard_fd is not None:
+            raise VfsBrokerError("el broker ya posee la guardia de instancia")
+        self._ownership_guard_fd = adquirir_guardia_de_instancia(self._state_dir, self._instance_id)
+        try:
+            self._acquire_instance_lock_metadata()
+        except BaseException:
+            self._release_ownership_guard()
+            raise
+
+    def _release_ownership_guard(self) -> None:
+        descriptor, self._ownership_guard_fd = self._ownership_guard_fd, None
+        if descriptor is not None:
+            # Cerrar el descriptor libera el lock del kernel incluso tras excepción.
+            os.close(descriptor)
+
+    def assert_instance_owned(self) -> None:
+        """Fence previo a snapshot/restauración; metadata ajena nunca autoriza."""
+        try:
+            if not self._owns_instance_file_lock or self._ownership_guard_fd is None:
+                raise VfsBrokerError("ownership de instancia no disponible")
+            guard = self._state_dir / f".{self._instance_id}.guard"
+            if not os.path.samestat(guard.lstat(), os.fstat(self._ownership_guard_fd)):
+                raise VfsBrokerError("cambió la identidad de la guardia de instancia")
+            info = self._instance_lock_path.lstat()
+            if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or info.st_size > 65536:
+                raise VfsBrokerError("metadata de ownership no es un archivo propio")
+            raw = json.loads(self._instance_lock_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(raw, dict)
+                or raw.get("session_id") != self._session_id
+                or raw.get("pid") != os.getpid()
+                or raw.get("create_time") != psutil.Process(os.getpid()).create_time()
+            ):
+                raise VfsBrokerError("cambió el owner de instancia")
+        except (OSError, ValueError, psutil.Error) as exc:
+            raise VfsBrokerError("no se pudo verificar ownership de instancia") from exc
+
+    def _exigir_titular(self) -> None:
+        if self._titular_etapa6 is not None and (
+            self._cerrado_por_app or self._titular_etapa6 is not asyncio.current_task()
+        ):
+            raise VfsBrokerError("la instancia está reservada por Stage 6 o en cierre")
+
+    @contextlib.asynccontextmanager
+    async def prestamo_etapa6(self, *, construir: bool) -> AsyncIterator[None]:
+        """Un único emisor. Otro submit no puede entrar entre el health y la recuperación."""
+        titular = asyncio.current_task()
+        async with self._close_lock:
+            if (
+                titular is None
+                or self._titular_etapa6 is not None
+                or self._ownership_holds
+                or self._instance_lock.locked()
+                or self._manifest_admission_lock.locked()
+                or self._pending
+                or self._session_drivers
+                or self._termination_tasks
+                or any(not salida.done() for salida in self._worker_exit.values())
+                or (construir and (self._bridge_writer is not None or self._client_tasks))
+            ):
+                raise VfsBrokerError("no se puede reservar un broker ocupado")
+            prestado = self._server is not None
+            self._titular_etapa6 = titular
+            self._cerrado_por_app = False
+        try:
+            yield
+        finally:
+            await fenced_task(self._devolver_etapa6(prestado))
+
+    async def _devolver_etapa6(self, prestado: bool) -> None:
+        async with self._close_lock:
+            try:
+                if prestado and not self._cerrado_por_app and self._server is None:
+                    # La recuperación necesita cerrar sockets. Reponer la sesión
+                    # del dueño vuelve a leer su cuarentena bajo la guardia del SO.
+                    await self._iniciar_bajo_mutex()
+            finally:
+                self._titular_etapa6 = None
+                self._cerrado_por_app = False
+
+    def cierre_para_recuperacion(self) -> Callable[[], Awaitable[None]]:
+        """Delega sólo el cierre del transporte a la tarea que drena el teardown."""
+        titular = self._titular_etapa6
+        if titular is None or titular is not asyncio.current_task() or not self._ownership_holds:
+            raise VfsBrokerError("cierre de recuperación sin titular")
+
+        async def cerrar() -> None:
+            async with self._close_lock:
+                if titular is not self._titular_etapa6 or not self._ownership_holds:
+                    raise VfsBrokerError("venció el préstamo para recuperación")
+                await fenced_task(self._close_unlocked())
+
+        return cerrar
+
+    @contextlib.asynccontextmanager
+    async def hold_instance_ownership(self) -> AsyncIterator[None]:
+        """Mantiene la guardia hasta finalizar recuperación, incluso tras close()."""
+        async with self._close_lock:
+            self._exigir_titular()
+            prestado = self._server is not None
+            if not prestado:
+                await self._iniciar_bajo_mutex()
+            try:
+                await asyncio.to_thread(self.assert_instance_owned)
+                if prestado and self._quarantine_path.exists():
+                    await asyncio.to_thread(self._load_quarantine)
+                self._ownership_holds += 1
+            except BaseException:
+                if not prestado:
+                    await fenced_task(self._close_unlocked())
+                raise
+        try:
+            yield
+        finally:
+            await fenced_task(self._finish_ownership_hold(prestado))
+
+    async def _finish_ownership_hold(self, prestado: bool) -> None:
+        async with self._close_lock:
+            try:
+                if not prestado:
+                    await self._close_unlocked()
+            finally:
+                self._ownership_holds -= 1
+                if self._server is None and self._ownership_holds == 0:
+                    await asyncio.to_thread(self._release_instance_file_lock)
+
+    def _acquire_instance_lock_metadata(self) -> None:
         for _attempt in range(2):
             try:
                 descriptor = os.open(
@@ -718,9 +1042,9 @@ class VfsExecutionBroker:
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         pass
                     raise VfsBrokerError(f"la instancia {self._instance_id} ya esta poseida por otro broker") from exc
+                self._load_quarantine(reclamar=True)
                 self._reclaimed_orphan_lock = True
-                with contextlib.suppress(FileNotFoundError):
-                    self._instance_lock_path.unlink()
+                self._instance_lock_path.unlink()
                 continue
             try:
                 payload = self._crear_payload_de_identidad()
@@ -740,6 +1064,14 @@ class VfsExecutionBroker:
         return lock_de_instancia_tiene_dueno_vivo(self._instance_lock_path)
 
     def _release_instance_file_lock(self) -> None:
+        if self._ownership_holds:
+            return
+        try:
+            self._release_instance_lock_metadata()
+        finally:
+            self._release_ownership_guard()
+
+    def _release_instance_lock_metadata(self) -> None:
         if not self._owns_instance_file_lock:
             return
         if self._quarantine_persistence_failed:
@@ -756,10 +1088,11 @@ class VfsExecutionBroker:
                         "quarantined": True,
                         "quarantine_reason": f"emergencia fail-closed retenida: {self._quarantine_reason}",
                         "job_id": self._quarantined_job_id,
+                        "job_object": self._quarantined_job_object,
                     },
                     sort_keys=True,
                 ).encode("utf-8")
-                self._instance_lock_path.write_bytes(poison_payload)
+                self._escribir_lock_propio(poison_payload)
             except Exception:
                 pass
             return
@@ -809,7 +1142,9 @@ class VfsExecutionBroker:
             "token": base64.urlsafe_b64encode(self._secret).decode("ascii"),
             "instance_id": self._instance_id,
             "session_id": self._session_id,
-            "jobs_root": str(self._jobs_dir),
+            # El bridge puede permanecer cargado al cambiar de broker.
+            # Sólo el directorio privado de publicación cambia de propietario.
+            "jobs_root": str(self._jobs_root),
             "expires_at": time.time() + _DESCRIPTOR_TTL_SECONDS,
         }
         tmp = self._descriptor_path.with_name(f".{self._descriptor_path.name}.{uuid.uuid4().hex}.tmp")
@@ -870,20 +1205,18 @@ class VfsExecutionBroker:
             for job_id, salida in self._worker_exit.items()
         )
 
-    async def _esperar_sin_renovacion_del_descriptor(self, manifest_path: pathlib.Path) -> None:
+    async def _esperar_sin_renovacion_del_descriptor(self, server: asyncio.AbstractServer) -> None:
         """Espera a que no haya una renovación del descriptor en vuelo.
 
         Quien llama registra el job en la sentencia SIGUIENTE, sin otro ``await`` en medio: así ninguna renovación
         empieza ni está en curso mientras el worker de ese job lee el descriptor (ancla AST en
         ``tests/test_vfs_teardown_deadline.py``). El manifiesto firmado ya está escrito y todavía no hay registro que
-        lo limpie: si cortan la espera, se borra acá.
+        lo limpie: si cortan la espera, el mismo camino de preparación lo borra.
         """
-        try:
-            while not self._sin_renovacion_en_vuelo.is_set():
-                await self._sin_renovacion_en_vuelo.wait()
-        except BaseException:
-            await asyncio.to_thread(manifest_path.unlink, missing_ok=True)
-            raise
+        while not self._sin_renovacion_en_vuelo.is_set():
+            await self._sin_renovacion_en_vuelo.wait()
+        self._verificar_admision_abierta(server)
+        self._exigir_proveedor()
 
     async def _detener_la_renovacion_del_descriptor(self) -> None:
         tarea = self._renovacion_del_descriptor
@@ -892,12 +1225,37 @@ class VfsExecutionBroker:
             await _cancel_and_join(tarea)
 
     async def wait_until_ready(self, *, timeout: float = _BRIDGE_CONNECT_TIMEOUT) -> None:
+        """Espera un bridge autenticado con proveedor declarado para lanzar jobs."""
         try:
             await asyncio.wait_for(self._bridge_ready.wait(), timeout=timeout)
         except TimeoutError as exc:
             # Sin motivo de rechazo, lo habitual es que MO2 esté cerrado (rig MVP 10/12, P23): se dice qué hacer.
             motivo = f": {self._bridge_rechazado}" if self._bridge_rechazado else _SIN_BRIDGE_ABRI_MO2
             raise VfsBrokerError(f"MO2 bridge no se conectó al broker{motivo}") from exc
+        self._exigir_proveedor()
+
+    def _exigir_proveedor(self, job: VfsJob | None = None) -> None:
+        """Exige un proveedor admitido y, si se conoce el job, el que su contención exige.
+
+        ``late_assign_v1`` (MO2 stock) alcanza para las herramientas comunes; las de ``TOOL_IDS_QUE_EXIGEN_JOB_LIST``
+        necesitan nacer dentro del Job. Lo que el bridge anuncie fuera del contrato falla cerrado.
+        """
+        proveedor = self._bridge_launch_provider
+        if isinstance(proveedor, str) and proveedor in PROVEEDORES_DE_LANZAMIENTO:
+            if job is not None and job.tool_id in TOOL_IDS_QUE_EXIGEN_JOB_LIST and proveedor != JOB_LIST_V1:
+                raise VfsBridgeProviderError(
+                    f"{job.tool_id} exige el proveedor JobList (creación dentro del Job); este MO2 sólo ofrece "
+                    "asignación por handle"
+                )
+            return
+        motivos = {
+            "unconfigured": "proveedor JobList sin configurar",
+            "incompatible": "proveedor JobList incompatible con esta instalación MO2",
+            "altered": "integridad del proveedor JobList rechazada",
+        }
+        falta_capacidad = "el bridge no declara una capacidad de lanzamiento compatible con JobList"
+        motivo = motivos.get(proveedor, falta_capacidad) if isinstance(proveedor, str) else falta_capacidad
+        raise VfsBridgeProviderError(motivo)
 
     async def _esperar_bridge_sin_remitir(self) -> None:
         """Espera al bridge; si no llega, el job no se remitió (ni manifiesto ni launch) y la excepción lo dice.
@@ -911,18 +1269,28 @@ class VfsExecutionBroker:
             marcar_job_no_remitido(exc)
             raise
 
-    def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> None:
+    def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> asyncio.AbstractServer:
         """Validaciones comunes de ``submit``/``open_session`` (una sola copia)."""
-        if self._server is None:
+        server = self._server
+        if server is None:
             raise VfsBrokerError("el broker no está iniciado")
-        if self._quarantine_reason is not None:
-            raise VfsInstanceQuarantinedError(
-                f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
-            )
+        self._verificar_admision_abierta(server)
         if job.instance_id != self._instance_id:
             raise VfsBrokerError("el job apunta a otra instancia MO2")
         if job.profile != challenge.profile or job.expected_fingerprint != challenge.profile_fingerprint:
             raise VfsBrokerError("job y attestation no comparten perfil/fingerprint")
+        if job.tool_id == "ngio":
+            raise VfsBrokerError(NGIO_BROKERED_UNAVAILABLE)
+        return server
+
+    def _verificar_admision_abierta(self, server: asyncio.AbstractServer) -> None:
+        self._exigir_titular()
+        if self._admissions_closed or self._server is not server:
+            raise VfsBrokerError("el broker cerró la admisión de jobs")
+        if self._quarantine_reason is not None:
+            raise VfsInstanceQuarantinedError(
+                f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
+            )
 
     @staticmethod
     def _raices_efectivas(
@@ -961,14 +1329,32 @@ class VfsExecutionBroker:
             virtual_data_dir=virtual_data_dir.resolve(),
             descriptor_path=self._descriptor_path,
         )
-        await asyncio.to_thread(
-            write_worker_manifest,
-            manifest_path,
-            manifest,
-            secret=self._secret,
-            hardener=self._hardener,
-        )
+        await fenced_io(write_worker_manifest, manifest_path, manifest, secret=self._secret, hardener=self._hardener)
         return manifest_path
+
+    async def _preparar_y_registrar_job(
+        self,
+        server: asyncio.AbstractServer,
+        job: VfsJob,
+        challenge: VfsAttestationChallenge,
+        raices: _RaicesEfectivas,
+        virtual_data_dir: pathlib.Path,
+    ) -> tuple[pathlib.Path, asyncio.Future[VfsJobResult], asyncio.Future[int | None]]:
+        async with self._manifest_admission_lock:
+            self._verificar_admision_abierta(server)
+            self._exigir_proveedor(job)
+            try:
+                manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
+                await self._esperar_sin_renovacion_del_descriptor(server)
+                result_future, exit_future = self._registrar_job(job, challenge)
+            except BaseException as exc:
+                try:
+                    await self._descartar_apertura_sin_driver(job.job_id)
+                except Exception as limpieza:  # noqa: BLE001 - conservar la causa anterior al launch
+                    logger.exception("no se pudo descartar la preparación del job %s", job.job_id)
+                    exc.add_note(f"limpieza de la apertura fallida: {limpieza!r}")
+                raise
+            return manifest_path, result_future, exit_future
 
     def _registrar_job(
         self,
@@ -1003,6 +1389,9 @@ class VfsExecutionBroker:
         self._pending_context.pop(job_id, None)
         self._worker_exit.pop(job_id, None)
         self._termination_tasks.pop(job_id, None)
+        self._worker_cancel_tokens.pop(job_id, None)
+        self._cooperative_cancellations.discard(job_id)
+        self._cierres_wb.pop(job_id, None)
         self._job_replay_deadlines.pop(job_id, None)
         self._launch_acked.discard(job_id)
         self._supervised_sent.discard(job_id)
@@ -1017,7 +1406,7 @@ class VfsExecutionBroker:
         else:
             with contextlib.suppress(BaseException):
                 result_future.exception()
-        await asyncio.to_thread(manifest_path.unlink, missing_ok=True)
+        await fenced_io(manifest_path.unlink, missing_ok=True)
 
     def _mensaje_de_launch(
         self,
@@ -1054,36 +1443,35 @@ class VfsExecutionBroker:
         refresh_profile: bool = False,
     ) -> VfsJobResult:
         """Serializa, lanza y espera un único job para esta instancia."""
-        if job.tool_id == "ngio":
-            raise VfsBrokerError("NGIO requiere open_session para supervisar Skyrim")
         try:
-            self._precondiciones(job, challenge)
+            server = self._precondiciones(job, challenge)
             raices = self._raices_efectivas(
                 mo2_root=mo2_root,
                 data_root=data_root,
                 mods_dir=mods_dir,
                 install_root=install_root,
             )
+            await self._instance_lock.acquire()
         except BaseException as exc:
             # Hermano de `open_session`: rechazo previo, ni manifiesto ni launch.
             marcar_job_no_remitido(exc)
             raise
 
-        async with self._instance_lock:
-            if self._quarantine_reason is not None:
-                raise VfsInstanceQuarantinedError(
-                    f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
-                )
-            await self._esperar_bridge_sin_remitir()
-            manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
-            await self._esperar_sin_renovacion_del_descriptor(manifest_path)
-            result_future, exit_future = self._registrar_job(job, challenge)
+        try:
             try:
-                await self._send_bridge(
-                    self._mensaje_de_launch(job, manifest_path, overwrite_mod, refresh_profile=refresh_profile)
+                self._verificar_admision_abierta(server)
+                await self._esperar_bridge_sin_remitir()
+                manifest_path, result_future, exit_future = await self._preparar_y_registrar_job(
+                    server, job, challenge, raices, virtual_data_dir
                 )
+            except BaseException as exc:
+                marcar_job_no_remitido(exc)
+                raise
+            try:
+                mensaje = self._mensaje_de_launch(job, manifest_path, overwrite_mod, refresh_profile=refresh_profile)
                 try:
-                    return await self._await_job_completion(
+                    return await self._lanzar_y_esperar_resultado(
+                        mensaje,
                         result_future,
                         exit_future,
                         job_id=job.job_id,
@@ -1091,10 +1479,10 @@ class VfsExecutionBroker:
                     )
                 except TimeoutError as exc:
                     hitos_al_vencer = self._instantanea_de_hitos(job.job_id)
-                    td_err: VfsTeardownError | None = None
+                    td_err: Exception | None = None
                     try:
                         await self._send_cancel(job.job_id)
-                    except VfsTeardownError as t_exc:
+                    except Exception as t_exc:  # noqa: BLE001 - todo fallo del fence veta rollback
                         td_err = t_exc
                     err = self._error_de_timeout(job.job_id, job.timeout_seconds, hitos_al_vencer)
                     err.__cause__ = exc
@@ -1107,7 +1495,7 @@ class VfsExecutionBroker:
                     td_err = None
                     try:
                         await self._send_cancel(job.job_id)
-                    except VfsTeardownError as t_exc:
+                    except Exception as t_exc:  # noqa: BLE001 - preservar cancelación y causa del teardown
                         td_err = t_exc
                     if td_err is not None:
                         from sky_claw.app.db.rollback_veto import mark_unknown_terminality
@@ -1120,13 +1508,16 @@ class VfsExecutionBroker:
 
                     mark_confirmed_terminality(exc)
                     raise
+                except VfsBridgeProviderError as exc:
+                    marcar_job_no_remitido(exc)
+                    raise
                 except Exception as exc:
                     # Un resultado inválido o un fallo de lifecycle tampoco
                     # habilita rollback mientras el árbol siga ejecutándose.
                     td_err = None
                     try:
                         await self._await_worker_exit(exit_future, job_id=job.job_id)
-                    except VfsTeardownError as t_exc:
+                    except Exception as t_exc:  # noqa: BLE001 - el error original conserva el veto
                         td_err = t_exc
                     if td_err is not None:
                         from sky_claw.app.db.rollback_veto import mark_unknown_terminality
@@ -1139,6 +1530,8 @@ class VfsExecutionBroker:
                     raise
             finally:
                 await self._limpiar_registro(job.job_id, manifest_path, result_future)
+        finally:
+            self._instance_lock.release()
 
     async def open_session(
         self,
@@ -1167,7 +1560,7 @@ class VfsExecutionBroker:
         Lo libera el ``finally`` del driver, que también limpia el tracking.
         """
         try:
-            self._precondiciones(job, challenge)
+            server = self._precondiciones(job, challenge)
             raices = self._raices_efectivas(
                 mo2_root=mo2_root,
                 data_root=data_root,
@@ -1188,16 +1581,15 @@ class VfsExecutionBroker:
             # no se escribió manifiesto ni se envió launch.
             marcar_job_no_remitido(exc)
             raise
+        job_registrado = False
         driver_creado = False
         try:
-            if self._quarantine_reason is not None:
-                raise VfsInstanceQuarantinedError(
-                    f"la instancia {self._instance_id} está en cuarentena por terminalidad indeterminada: {self._quarantine_reason}"
-                )
+            self._verificar_admision_abierta(server)
             await self._esperar_bridge_sin_remitir()
-            manifest_path = await self._escribir_manifiesto(job, challenge, raices, virtual_data_dir)
-            await self._esperar_sin_renovacion_del_descriptor(manifest_path)
-            result_future, exit_future = self._registrar_job(job, challenge)
+            manifest_path, result_future, exit_future = await self._preparar_y_registrar_job(
+                server, job, challenge, raices, virtual_data_dir
+            )
+            job_registrado = True
             # La suscripción existe ANTES de que el launch pueda crear un worker:
             # no hay ventana en la que un tool_started se pierda por llegar antes
             # que el suscriptor.
@@ -1205,6 +1597,7 @@ class VfsExecutionBroker:
             self._job_event_queues[job.job_id] = cola
             sesion = VfsProcessSession(
                 job_id=job.job_id,
+                job_object=self._job_objects[job.job_id],
                 result_future=result_future,
                 event_queue=cola,
                 cancelar=functools.partial(self._cancelar_job_de_sesion, job.job_id),
@@ -1237,6 +1630,17 @@ class VfsExecutionBroker:
                     from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
 
                     mark_confirmed_terminality(exc)
+                    # El driver ya pudo retirar el Job del registro. La sesión conserva la elección
+                    # local del broker. Sólo worker_exit validado completa este futuro con un entero.
+                    if (
+                        not job_no_remitido(exc)
+                        and exit_future.done()
+                        and not exit_future.cancelled()
+                        and exit_future.exception() is None
+                        and type(exit_future.result()) is int
+                    ):
+                        identidad = _SesionFallidaConfirmada(sesion.job_id, sesion.job_object)
+                        setattr(exc, _SESION_FALLIDA_ATTR, identidad)
                 raise
             return sesion
         except BaseException as exc_apertura:
@@ -1248,7 +1652,8 @@ class VfsExecutionBroker:
                 # El launch sólo lo envía el driver: sin driver no hubo worker.
                 marcar_job_no_remitido(exc_apertura)
                 try:
-                    await self._descartar_apertura_sin_driver(job.job_id)
+                    if job_registrado:
+                        await self._descartar_apertura_sin_driver(job.job_id)
                 except Exception as exc_limpieza:  # noqa: BLE001 - la causa original manda
                     # La limpieza fallida no tapa la causa ni retiene la instancia:
                     # queda visible en el log y como nota de la excepción original.
@@ -1279,11 +1684,9 @@ class VfsExecutionBroker:
     ) -> VfsJobResult:
         """Task dueña del desenlace de una sesión (espeja el lifecycle de submit)."""
         try:
-            lanzado = False
             try:
-                await self._send_bridge(mensaje_launch)
-                lanzado = True
-                return await self._await_job_completion(
+                return await self._lanzar_y_esperar_resultado(
+                    mensaje_launch,
                     result_future,
                     exit_future,
                     job_id=sesion.job_id,
@@ -1291,10 +1694,10 @@ class VfsExecutionBroker:
                 )
             except TimeoutError as exc:
                 hitos_al_vencer = self._instantanea_de_hitos(sesion.job_id)
-                td_err: VfsTeardownError | None = None
+                td_err: Exception | None = None
                 try:
                     await self._send_cancel(sesion.job_id)
-                except VfsTeardownError as t_exc:
+                except Exception as t_exc:  # noqa: BLE001 - todo fallo del fence veta rollback
                     td_err = t_exc
                 err = self._error_de_timeout(sesion.job_id, timeout, hitos_al_vencer)
                 err.__cause__ = exc
@@ -1302,12 +1705,13 @@ class VfsExecutionBroker:
                     from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 
                     mark_unknown_terminality(err, teardown_error=td_err)
+                    sesion._registrar_terminalidad_desconocida(err)
                 raise err from exc
             except asyncio.CancelledError:
                 td_err = None
                 try:
                     await self._send_cancel(sesion.job_id)
-                except VfsTeardownError as t_exc:
+                except Exception as t_exc:  # noqa: BLE001 - preservar cancelación y causa del teardown
                     td_err = t_exc
                 if td_err is not None:
                     from sky_claw.app.db.rollback_veto import mark_unknown_terminality
@@ -1315,22 +1719,25 @@ class VfsExecutionBroker:
                     canc = asyncio.CancelledError()
                     mark_unknown_terminality(canc, teardown_error=td_err)
                     canc.__cause__ = td_err
+                    sesion._registrar_terminalidad_desconocida(canc)
                     raise canc from td_err
+                sesion._confirmar_terminalidad()
+                raise
+            except VfsBridgeProviderError as exc:
+                marcar_job_no_remitido(exc)
                 raise
             except Exception as exc:
-                # Con el launch emitido, un resultado inválido o un fallo de
-                # lifecycle tampoco habilita rollback mientras el árbol siga
-                # ejecutándose. Sin launch no hay worker que esperar.
-                if lanzado:
-                    td_err = None
-                    try:
-                        await self._await_worker_exit(exit_future, job_id=sesion.job_id)
-                    except VfsTeardownError as t_exc:
-                        td_err = t_exc
-                    if td_err is not None:
-                        from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+                # Un error de envío todavía puede dejar un worker en ejecución.
+                try:
+                    await self._await_worker_exit(exit_future, job_id=sesion.job_id)
+                except Exception as td_err:  # noqa: BLE001 - el error original conserva el veto
+                    from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 
-                        mark_unknown_terminality(exc, teardown_error=td_err)
+                    mark_unknown_terminality(exc, teardown_error=td_err)
+                from sky_claw.app.db.rollback_veto import exception_forbids_rollback
+
+                if exception_forbids_rollback(exc):
+                    sesion._registrar_terminalidad_desconocida(exc)
                 raise
         finally:
             try:
@@ -1352,6 +1759,9 @@ class VfsExecutionBroker:
         self._pending_context.pop(job_id, None)
         self._worker_exit.pop(job_id, None)
         self._termination_tasks.pop(job_id, None)
+        self._worker_cancel_tokens.pop(job_id, None)
+        self._cooperative_cancellations.discard(job_id)
+        self._cierres_wb.pop(job_id, None)
         self._job_replay_deadlines.pop(job_id, None)
         self._job_event_queues.pop(job_id, None)
         self._session_drivers.pop(job_id, None)
@@ -1359,7 +1769,7 @@ class VfsExecutionBroker:
         self._supervised_sent.discard(job_id)
         self._job_objects.pop(job_id, None)
         self._hitos.pop(job_id, None)
-        await asyncio.to_thread((self._jobs_dir / f"{job_id}.json").unlink, missing_ok=True)
+        await fenced_io((self._jobs_dir / f"{job_id}.json").unlink, missing_ok=True)
 
     async def _cancelar_job_de_sesion(self, job_id: str) -> None:
         """Cancelación pedida por una sesión: idempotente y tolerante a terminal.
@@ -1397,6 +1807,32 @@ class VfsExecutionBroker:
         if cancelled_again:
             raise asyncio.CancelledError
 
+    async def _lanzar_y_esperar_resultado(
+        self,
+        mensaje: Mapping[str, object],
+        result_future: asyncio.Future[VfsJobResult],
+        exit_future: asyncio.Future[int | None],
+        *,
+        job_id: str,
+        timeout: float,
+    ) -> VfsJobResult:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        # La trama puede llegar al bridge aunque drain falle. El caller
+        # conserva el fence nativo si el envío acaba en error o timeout.
+        async with asyncio.timeout_at(deadline):
+            await self._send_bridge(mensaje, deadline=deadline)
+        restante = deadline - loop.time()
+        if restante <= 0:
+            raise TimeoutError("venció el plazo durante el envío al bridge")
+        return await self._await_job_completion(
+            result_future,
+            exit_future,
+            job_id=job_id,
+            timeout=restante,
+            result_deadline=deadline,
+        )
+
     async def _await_job_completion(
         self,
         result_future: asyncio.Future[VfsJobResult],
@@ -1404,14 +1840,23 @@ class VfsExecutionBroker:
         *,
         job_id: str | None = None,
         timeout: float,
+        result_deadline: float | None = None,
     ) -> VfsJobResult:
         result = await asyncio.wait_for(asyncio.shield(result_future), timeout=timeout)
+        if result_deadline is not None and asyncio.get_running_loop().time() >= result_deadline:
+            raise TimeoutError("venció el plazo de recepción del resultado")
         # El deadline duro es ABSOLUTO y se fija antes de la espera blanda: pedir el cierre no lo extiende.
-        deadline = asyncio.get_running_loop().time() + self._connected_worker_exit_deadline
+        now = asyncio.get_running_loop().time()
+        deadline = now + self._connected_worker_exit_deadline
+        loss_deadline = now + self._fence_grace
         await self._pedir_cierre_si_el_worker_exit_se_demora(exit_future, job_id=job_id, deadline=deadline)
         while not exit_future.done():
-            await self._await_exit_or_bridge_loss(exit_future, deadline, job_id=job_id)
-        exit_future.result()
+            await self._await_exit_or_bridge_loss(
+                exit_future, deadline, job_id=job_id, bridge_loss_deadline=loss_deadline
+            )
+        worker_exit_code = exit_future.result()
+        if result.success and worker_exit_code != 0:
+            raise VfsResultValidationError(f"resultado exitoso contradice salida real del worker: {worker_exit_code}")
         return result
 
     async def _pedir_cierre_si_el_worker_exit_se_demora(
@@ -1456,7 +1901,7 @@ class VfsExecutionBroker:
             extra={"event": "post_result_cancel_requested", "operation": "vfs_broker", "job_id": job_id},
         )
         envio = asyncio.create_task(
-            self._send_bridge({"protocol_version": VFS_PROTOCOL_VERSION, "type": "cancel", "job_id": job_id}),
+            self._send_bridge(self._mensaje_cancel_al_bridge(job_id)),
             name=f"vfs-post-result-cancel-{job_id}",
         )
         try:
@@ -1638,7 +2083,7 @@ class VfsExecutionBroker:
             grace = asyncio.create_task(asyncio.sleep(remaining_loss))
             try:
                 await asyncio.wait({exit_wait, ready_wait, grace}, return_when=asyncio.FIRST_COMPLETED)
-                if grace.done() and not ready_wait.done():
+                if grace.done() and not ready_wait.done() and not exit_future.done():
                     self._fallar_por_perdida_del_bridge(exit_future, resolved_job_id)
             finally:
                 await _cancel_and_join(ready_wait)
@@ -1653,7 +2098,7 @@ class VfsExecutionBroker:
         worker muerto por kill-on-close. La premisa no se sostiene: el bridge puede no volver con MO2 y el Job vivos
         (un descriptor vencido, un bundle rechazado). Espeja la rama hermana del plazo con el bridge conectado:
         cuarentena persistida y error tipado (un :class:`VfsTeardownError`, que veta el rollback). Un ``worker_exit``
-        tardío —el bridge reconecta y lo reenvía— libera la cuarentena (``_liberar_cuarentena_por_worker_exit``).
+        tardío —el bridge reconecta y lo reenvía— queda REGISTRADO en el marcador (``_registrar_prueba_terminal_tardia``) pero NO libera la cuarentena: eso lo hace el operador con evidencia.
         """
         if exit_future.done():
             return
@@ -1666,44 +2111,248 @@ class VfsExecutionBroker:
             motivo,
             extra={"event": "bridge_loss_terminality_unknown", "operation": "vfs_broker", "job_id": job_id},
         )
+        error = VfsBridgeLostTeardownError(f"el teardown del worker no se pudo confirmar: {motivo}")
         if job_id is not None:
-            self._quarantine_instance(job_id, f"teardown sin confirmación de worker_exit: {motivo}")
-        exit_future.set_exception(VfsBridgeLostTeardownError(f"el teardown del worker no se pudo confirmar: {motivo}"))
+            self._quarantine_instance(job_id, f"teardown sin confirmación de worker_exit: {motivo}", exc=error)
+        if not exit_future.done():
+            exit_future.set_exception(error)
+        pending = self._pending.get(job_id) if job_id is not None else None
+        if pending is not None and not pending.done():
+            pending.set_exception(error)
 
     async def _request_termination_and_wait(self, job_id: str) -> None:
+        exit_future = self._worker_exit.get(job_id)
+        if exit_future is None:
+            raise VfsBrokerError(f"no existe tracking terminal para job {job_id}")
         message = {
             "protocol_version": VFS_PROTOCOL_VERSION,
             "type": "cancel",
             "job_id": job_id,
         }
-        worker = self._worker_by_job.get(job_id)
-        if worker is not None and not worker.is_closing():
-            try:
-                async with self._write_lock:
-                    await write_authenticated_message(worker, message, self._secret)
-                coop_deadline = asyncio.get_running_loop().time() + _COOPERATIVE_CANCEL_GRACE_SECONDS
-                while job_id in self._worker_by_job and asyncio.get_running_loop().time() < coop_deadline:
-                    await asyncio.sleep(0.025)
-            except (ConnectionError, OSError, VfsFrameError):
-                logger.warning("No se pudo entregar cancel al worker %s", job_id, exc_info=True)
+        inicio = asyncio.get_running_loop().time()
+        deadline = inicio + self._connected_worker_exit_deadline
+        if exit_future.done():
+            # Un fallo previo conserva el intento acotado sobre el Job y su excepción original.
+            await self._dispatch_cancel(job_id, message, exit_future, deadline, inicio=inicio)
+            exit_future.result()
+            return
+        dispatch = asyncio.create_task(
+            self._dispatch_cancel(job_id, message, exit_future, deadline, inicio=inicio),
+            name=f"vfs-cancel-send-{job_id}",
+        )
+        # El fence observa la salida y pérdida de bridge aunque el transporte siga detenido.
         try:
-            # El bridge termina el Job Object despues de la ventana cooperativa.
-            await self._send_bridge(message)
-        except (VfsBrokerError, ConnectionError, OSError):
-            logger.warning("No se pudo entregar cancel para job %s", job_id, exc_info=True)
-        exit_future = self._worker_exit.get(job_id)
-        if exit_future is None:
-            raise VfsBrokerError(f"no existe tracking terminal para job {job_id}")
-        # No se permite rollback ni liberación del lock hasta que el monitor del
-        # bridge confirme que el Job Object completo dejó de ejecutar — o hasta
-        # que expire el deadline con fallo tipado o reconexión de bridge caído.
-        await self._await_worker_exit(exit_future, job_id=job_id)
+            await self._await_worker_exit(exit_future, job_id=job_id, deadline=deadline)
+        finally:
+            try:
+                await _cancel_and_join(dispatch)
+            except Exception:
+                logger.exception("Fallo inesperado al enviar cancel para job %s", job_id)
 
-    async def _send_bridge(self, message: Mapping[str, object]) -> None:
+    def _cierre_wb_vigente(self, job_id: str, cierre: _CierreWb) -> bool:
+        return (
+            self._cierres_wb.get(job_id) is cierre
+            and self._worker_exit.get(job_id) is cierre.salida
+            and not cierre.salida.done()
+            and self._job_objects.get(job_id) == cierre.objeto
+            and job_id in self._launch_acked
+            and self._bridge_writer is cierre.bridge
+            and not cierre.bridge.is_closing()
+            and self._bridge_launch_provider == JOB_LIST_V1
+        )
+
+    def _vincular_cierre_wb(self, job_id: str, writer: asyncio.StreamWriter) -> None:
+        cierre = self._cierres_wb.get(job_id)
+        if (
+            cierre is not None
+            and cierre.worker is None
+            and self._worker_by_job.get(job_id) is writer
+            and self._cierre_wb_vigente(job_id, cierre)
+        ):
+            cierre.worker = writer
+            cierre.listo.set()
+
+    async def _esperar_arranque_para_cancelar(
+        self, job_id: str, cierre: _CierreWb, limite: float
+    ) -> asyncio.StreamWriter | None:
+        """El plazo de ejecución ya venció. No se envía supervised ni se inicia una herramienta."""
+        # El JobList ya acreditó la creación contenida. Permitir terminar la extracción y
+        # recibir exclusivamente cancel. El observador de terminalidad sigue en paralelo.
+        listo = asyncio.create_task(cierre.listo.wait())
+        perdida = asyncio.create_task(self._bridge_lost.wait())
+        try:
+            esperas: set[asyncio.Future[Any]] = {listo, perdida, cierre.salida}
+            await asyncio.wait(
+                esperas,
+                timeout=max(0.0, limite - asyncio.get_running_loop().time()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            await _cancel_and_join(listo)
+            await _cancel_and_join(perdida)
+        if (
+            asyncio.get_running_loop().time() < limite
+            and self._cierre_wb_vigente(job_id, cierre)
+            and job_id not in self._supervised_sent
+            and cierre.worker is self._worker_by_job.get(job_id)
+        ):
+            return cierre.worker
+        return None
+
+    async def _enviar_cancel_diferido(self, job_id: str, cierre: _CierreWb, deadline: float) -> None:
+        """Conservar una orden pendiente únicamente mientras no se intentó escribir la trama."""
+        while asyncio.get_running_loop().time() < deadline and not cierre.salida.done():
+            # La misma sesión puede reconectar con otro socket. El observador cancela
+            # esta tarea si llega worker_exit o vence el plazo de pérdida del bridge.
+            await self._bridge_ready.wait()
+            if cierre.salida.done():
+                return
+            # Una conexión fugaz puede despertar esta tarea y cerrarse antes de que se reanude.
+            if not self._bridge_ready.is_set() or self._bridge_writer is None or self._bridge_writer.is_closing():
+                await asyncio.sleep(0.025)
+                continue
+            if (
+                self._cierres_wb.get(job_id) is not cierre
+                or self._worker_exit.get(job_id) is not cierre.salida
+                or self._job_objects.get(job_id) != cierre.objeto
+                or job_id not in self._launch_acked
+                or self._bridge_launch_provider != JOB_LIST_V1
+            ):
+                raise VfsBridgeDisconnectedError("se perdió la identidad del cierre WB315")
+            try:
+                await self._send_bridge(
+                    self._mensaje_cancel_al_bridge(job_id), deadline=deadline, exit_future=cierre.salida
+                )
+                return
+            except _BridgeSinEscrituraError:
+                # No repetir si writer.write o drain pudieron enviar datos.
+                await asyncio.sleep(0.025)
+
+    async def _dispatch_cancel(
+        self,
+        job_id: str,
+        message: Mapping[str, object],
+        exit_future: asyncio.Future[int | None],
+        deadline: float,
+        *,
+        inicio: float,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        mitad = inicio + (deadline - inicio) / 2
+        worker = self._worker_by_job.get(job_id)
+        # El bridge puede caer antes de terminar el acuse. Conservar la orden aún sin escribir.
+        arranque = self._cierres_wb.get(job_id) if not exit_future.done() else None
+        desde = inicio
+        if (
+            arranque is not None
+            and arranque.worker is None
+            and not self._closing
+            and job_id not in self._supervised_sent
+            and self._cierre_wb_vigente(job_id, arranque)
+        ):
+            # Como máximo un cuarto del presupuesto de cierre para el primer hello.
+            # Reservar la otra mitad completa para la orden al bridge y la salida nativa.
+            worker = await self._esperar_arranque_para_cancelar(job_id, arranque, inicio + (mitad - inicio) / 2)
+            desde = loop.time()
+
+        if worker is not None and not worker.is_closing():
+            now = loop.time()
+            # Si el presupuesto es corto, reservar parte para el bridge y la confirmación nativa.
+            coop_deadline = now + min((deadline - now) / 2, _COOPERATIVE_CANCEL_GRACE_SECONDS)
+            if arranque is not None:
+                coop_deadline = min(coop_deadline, mitad)
+            cierre: _CierreWb | None = None
+            token = ""
+            try:
+                async with asyncio.timeout_at(coop_deadline):
+                    async with self._write_lock:
+                        if (
+                            loop.time() < coop_deadline
+                            and not exit_future.done()
+                            and self._worker_by_job.get(job_id) is worker
+                            and not worker.is_closing()
+                        ):
+                            cierre = self._cierres_wb.get(job_id)
+                            token = secrets.token_hex(16)
+                            self._worker_cancel_tokens[job_id] = (token, coop_deadline)
+                            await write_authenticated_message(worker, {**message, "cancel_token": token}, self._secret)
+                            # Si se reservó supervised pero la cancelación impidió enviarlo bajo el lock,
+                            # la entrega de cancel identifica al único receptor del cierre.
+                            self._vincular_cierre_wb(job_id, worker)
+                while (
+                    (job_id in self._worker_by_job or job_id in self._cooperative_cancellations)
+                    and not exit_future.done()
+                    and (remaining := coop_deadline - loop.time()) > 0
+                ):
+                    await asyncio.sleep(min(0.025, remaining))
+            except (TimeoutError, ConnectionError, OSError, VfsFrameError):
+                logger.warning("No se pudo entregar cancel al worker %s", job_id, exc_info=True)
+            else:
+                # El handler cancelado ya respondió, pero el bootloader onefile puede seguir
+                # retirando su extracción. El acuse sólo difiere la orden de terminación.
+                # El arranque tardío consume parte de la misma primera mitad.
+                if (
+                    cierre is not None
+                    and cierre.worker is worker
+                    and cierre.token_confirmado == token
+                    and cierre.salida is exit_future
+                    and self._cierre_wb_vigente(job_id, cierre)
+                    and job_id in self._cooperative_cancellations
+                    and job_id not in self._worker_by_job
+                ):
+                    limite = min(desde + self._post_result_cancel_grace, mitad)
+                    if (restante := limite - loop.time()) > 0:
+                        await asyncio.wait({exit_future}, timeout=restante)
+            finally:
+                self._worker_cancel_tokens.pop(job_id, None)
+        if loop.time() < deadline and not (
+            exit_future.done() and not exit_future.cancelled() and exit_future.exception() is None
+        ):
+            try:
+                # El envío al bridge comparte el presupuesto del fence terminal.
+                async with asyncio.timeout_at(deadline):
+                    if arranque is not None:
+                        await self._enviar_cancel_diferido(job_id, arranque, deadline)
+                        return
+                    await self._send_bridge(
+                        self._mensaje_cancel_al_bridge(job_id), deadline=deadline, exit_future=exit_future
+                    )
+            except (TimeoutError, VfsBrokerError, ConnectionError, OSError):
+                logger.warning("No se pudo entregar cancel para job %s", job_id, exc_info=True)
+
+    def _mensaje_cancel_al_bridge(self, job_id: str) -> dict[str, object]:
+        return {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "type": "cancel",
+            "job_id": job_id,
+            "job_object": self._job_objects.get(job_id),
+        }
+
+    async def _send_bridge(
+        self,
+        message: Mapping[str, object],
+        *,
+        deadline: float | None = None,
+        exit_future: asyncio.Future[int | None] | None = None,
+    ) -> None:
         writer = self._bridge_writer
         if writer is None or writer.is_closing():
-            raise VfsBridgeDisconnectedError("MO2 bridge no está conectado")
+            raise _BridgeSinEscrituraError("MO2 bridge no está conectado")
         async with self._write_lock:
+            if (
+                exit_future is not None
+                and exit_future.done()
+                and not exit_future.cancelled()
+                and exit_future.exception() is None
+            ):
+                return
+            if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError("venció el presupuesto de envío al bridge")
+            if self._bridge_writer is not writer or writer.is_closing():
+                raise _BridgeSinEscrituraError("MO2 bridge cambió durante la espera de escritura")
+            if message.get("type") == "launch_worker":
+                contexto = self._pending_context.get(str(message.get("job_id")))
+                self._exigir_proveedor(contexto[0] if contexto is not None else None)
             try:
                 await write_authenticated_message(writer, message, self._secret)
             except (ConnectionError, OSError, VfsFrameError) as exc:
@@ -1732,8 +2381,10 @@ class VfsExecutionBroker:
             if role == "bridge":
                 if self._bridge_writer is not None and not self._bridge_writer.is_closing():
                     raise VfsBrokerError("ya existe un bridge conectado para la instancia")
+                self._bridge_ready.clear()
                 self._bridge_writer = writer
                 self._bridge_task = current
+                self._bridge_launch_provider = hello.get("launch_provider")
             else:
                 assert worker_job_id is not None
                 self._worker_writers.add(writer)
@@ -1757,25 +2408,44 @@ class VfsExecutionBroker:
                     message = await read_authenticated_message(reader, self._secret)
                     self._handle_bridge_message(message)
                     if message.get("type") == "launch_ack":
-                        await self._registrar_launch_ack(message.get("job_id"), message.get("job_object"))
+                        await self._registrar_launch_ack(
+                            message.get("job_id"), message.get("job_object"), containment=message.get("containment")
+                        )
             else:
                 assert worker_job_id is not None
                 # El ack pudo llegar ANTES que el hello del worker (el bridge asigna
                 # y confirma en el mismo callback que lanza): se autoriza ahora.
                 await self._autorizar_worker_si_corresponde(worker_job_id)
+                if worker_job_id in self._termination_tasks and worker_job_id not in self._supervised_sent:
+                    # Tras hello_ack, la única orden permitida durante el cierre es cancel.
+                    self._vincular_cierre_wb(worker_job_id, writer)
                 while not self._closing:
                     message = await read_authenticated_message(reader, self._secret)
+                    is_cancel = message.get("type") == "cancel_completed"
+                    pending_cancel = self._worker_cancel_tokens.get(worker_job_id) if is_cancel else None
                     if self._handle_worker_message(message, expected_job_id=worker_job_id):
-                        async with self._write_lock:
-                            await write_authenticated_message(
-                                writer,
-                                {
-                                    "protocol_version": VFS_PROTOCOL_VERSION,
-                                    "type": "job_result_ack",
-                                    "job_id": worker_job_id,
-                                },
-                                self._secret,
-                            )
+                        ack_deadline = pending_cancel[1] if pending_cancel is not None else None
+                        async with asyncio.timeout_at(ack_deadline):
+                            async with self._write_lock:
+                                if ack_deadline is not None and asyncio.get_running_loop().time() >= ack_deadline:
+                                    raise TimeoutError("venció el plazo para confirmar la cancelación al worker")
+                                await write_authenticated_message(
+                                    writer,
+                                    {
+                                        "protocol_version": VFS_PROTOCOL_VERSION,
+                                        "type": "cancel_completed_ack" if is_cancel else "job_result_ack",
+                                        "job_id": worker_job_id,
+                                    },
+                                    self._secret,
+                                )
+                                cierre = self._cierres_wb.get(worker_job_id)
+                                if (
+                                    cierre is not None
+                                    and cierre.worker is writer
+                                    and pending_cancel is not None
+                                    and asyncio.get_running_loop().time() < pending_cancel[1]
+                                ):
+                                    cierre.token_confirmado = pending_cancel[0]
                         break
         except (TimeoutError, VfsFrameError, VfsBrokerError, ConnectionError, OSError) as exc:
             if not self._closing:
@@ -1787,6 +2457,7 @@ class VfsExecutionBroker:
             if self._bridge_writer is writer:
                 self._bridge_writer = None
                 self._bridge_task = None
+                self._bridge_launch_provider = None
                 self._bridge_ready.clear()
                 self._bridge_lost.set()
                 # Una desconexión transitoria NO invalida jobs en vuelo: el
@@ -1853,7 +2524,9 @@ class VfsExecutionBroker:
             f"job {job_id} excedió {timeout:g}s en la fase de {fase} (hitos: {detalle})", fase=fase, hitos=offsets
         )
 
-    async def _registrar_launch_ack(self, job_id: object, job_object: object = None) -> None:
+    async def _registrar_launch_ack(
+        self, job_id: object, job_object: object = None, *, containment: object = None
+    ) -> None:
         """Registra la confirmación de supervisión del bridge y autoriza al worker de ESE job.
 
         Ignora —sin autorizar nada— un ack de un job desconocido o de otro job, de un
@@ -1874,7 +2547,15 @@ class VfsExecutionBroker:
         if job_id in self._termination_tasks:
             logger.warning("launch_ack tardío ignorado: el job %s está siendo cancelado", job_id)
             return
-        if job_object != self._job_objects.get(job_id):
+        esperado = self._job_objects.get(job_id)
+        if esperado is None or job_object != esperado:
+            if job_id in self._launch_acked:
+                # Ya hubo un ack con la identidad pedida: uno ajeno posterior es un reenvío de otro intento (el bridge
+                # reencola eventos al reconectar) y no cambia el job vigente (test_vfs_terminalidad_explicita).
+                logger.warning("launch_ack ignorado: identidad de otro intento para job %s ya confirmado", job_id)
+                return
+            # ANTES de una confirmación válida (contrato de main, test_vfs_job_identity_broker): lo asignado no es el
+            # Job que el worker va a verificar. No se autoriza y se corta al worker ya, en vez de esperar al timeout.
             logger.error(
                 "launch_ack del job %s sin la identidad de Job pedida (recibido=%r): no se autoriza al worker",
                 job_id,
@@ -1882,7 +2563,34 @@ class VfsExecutionBroker:
             )
             self._denegar_supervision(job_id)
             return
+        contexto = self._pending_context.get(job_id)
+        exige_job_list = contexto is not None and contexto[0].tool_id in TOOL_IDS_QUE_EXIGEN_JOB_LIST
+        if (
+            not isinstance(containment, str)
+            or containment not in PROVEEDORES_DE_LANZAMIENTO
+            or containment != self._bridge_launch_provider
+            or (exige_job_list and containment != JOB_LIST_V1)
+        ):
+            logger.error(
+                "launch_ack del job %s sin identidad y contención nativa acreditadas (recibido=%r): no se autoriza",
+                job_id,
+                job_object,
+            )
+            self._denegar_supervision(job_id)
+            return
         self._launch_acked.add(job_id)
+        bridge = self._bridge_writer
+        salida = self._worker_exit.get(job_id)
+        if (
+            contexto is not None
+            and contexto[0].tool_id == "wrye_bash"
+            and containment == JOB_LIST_V1
+            and bridge is not None
+            and not bridge.is_closing()
+            and salida is not None
+            and not salida.done()
+        ):
+            self._cierres_wb.setdefault(job_id, _CierreWb(bridge, salida, esperado))
         self._marcar_hito(job_id, "launch_ack")
         await self._autorizar_worker_si_corresponde(job_id)
 
@@ -1920,6 +2628,8 @@ class VfsExecutionBroker:
                     {"protocol_version": VFS_PROTOCOL_VERSION, "type": "supervised", "job_id": job_id},
                     self._secret,
                 )
+                # La reserva previa al lock no implica entrega.
+                self._vincular_cierre_wb(job_id, writer)
         except (ConnectionError, OSError, VfsFrameError):
             self._supervised_sent.discard(job_id)
             logger.warning("No se pudo entregar supervised al worker %s", job_id, exc_info=True)
@@ -1927,6 +2637,7 @@ class VfsExecutionBroker:
     def _denegar_supervision(self, job_id: str) -> None:
         """El launch falló: jamás se autoriza y el worker (si ya conectó) se corta al instante."""
         self._launch_acked.discard(job_id)
+        self._cierres_wb.pop(job_id, None)
         writer = self._worker_by_job.get(job_id)
         if writer is not None and not writer.is_closing():
             writer.close()
@@ -1960,6 +2671,9 @@ class VfsExecutionBroker:
             raise VfsBrokerError(
                 "worker sin la identidad de Job pedida para este launch: se rechaza (actualizá worker y daemon juntos)"
             )
+        cierre = self._cierres_wb.get(job_id)
+        if cierre is not None and (cierre.worker is not None or job_id in self._worker_by_job):
+            raise VfsBrokerError("WB315 ya tiene un canal de cierre para este lanzamiento")
         return role, job_id
 
     def _verificar_el_bundle_del_bridge(self, declarado: object) -> None:
@@ -2005,6 +2719,10 @@ class VfsExecutionBroker:
                 job_id = message.get("job_id")
                 if not isinstance(job_id, str) or not job_id:
                     raise VfsBrokerError(f"bridge_error con job_id no válido: {job_id!r}")
+                expected_job = self._job_objects.get(job_id)
+                if expected_job is None or message.get("job_object") != expected_job:
+                    logger.warning("bridge_error ignorado: identidad de otro intento para job %s", job_id)
+                    return
                 if message.get("command") == "launch_worker":
                     future = self._pending.get(job_id)
                     exit_future = self._worker_exit.get(job_id)
@@ -2017,11 +2735,22 @@ class VfsExecutionBroker:
                         or not detail
                     ):
                         raise VfsBrokerError("bridge_error de launch no corresponde a un job pendiente")
-                    future.set_exception(VfsBridgeLaunchError(pista_de_lanzamiento(detail)))
-                    if not exit_future.done():
-                        exit_future.set_result(None)
+                    if (
+                        message.get("launch_not_started") is True
+                        and job_id not in self._launch_acked
+                        and job_id not in self._worker_by_job
+                    ):
+                        future.set_exception(VfsBridgeLaunchError(pista_de_lanzamiento(detail)))
+                        if not exit_future.done():
+                            exit_future.set_result(None)
+                    else:
+                        self._marcar_terminalidad_desconocida(
+                            job_id, f"launch falló sin acreditar ausencia de proceso: {detail}"
+                        )
                     self._denegar_supervision(job_id)
                 elif message.get("command") in ("cancel", "terminate") or job_id in self._termination_tasks:
+                    if job_id not in self._worker_exit and job_id != self._quarantined_job_id:
+                        return
                     detail = message.get("message")
                     detail_str = detail if isinstance(detail, str) and detail else "error no especificado del bridge"
                     kind = message.get("kind")
@@ -2054,14 +2783,40 @@ class VfsExecutionBroker:
                     future = self._pending.get(job_id)
                     if future is not None and not future.done():
                         future.set_exception(err)
+                    self._denegar_supervision(job_id)
             elif event == "worker_exit":
                 job_id = message.get("job_id")
-                if isinstance(job_id, str):
-                    self._liberar_cuarentena_por_worker_exit(job_id)
-                exit_future = self._worker_exit.get(job_id) if isinstance(job_id, str) else None
+                if not isinstance(job_id, str):
+                    raise VfsBrokerError("worker_exit sin job_id válido")
+                expected_job = self._job_objects.get(job_id)
+                if expected_job is None and self._quarantined_job_id == job_id:
+                    expected_job = self._quarantined_job_object
+                if expected_job is None or message.get("job_object") != expected_job:
+                    return
                 exit_code = message.get("exit_code")
-                parsed_exit_code = exit_code if type(exit_code) is int else None
+                if (
+                    message.get("wait_ok") is not True
+                    or message.get("job_empty") is not True
+                    or type(exit_code) is not int
+                    or not 0 <= exit_code <= 0xFFFFFFFF
+                ):
+                    self._marcar_terminalidad_desconocida(
+                        job_id, "worker_exit sin prueba válida de espera, árbol vacío y código de salida"
+                    )
+                    return
+                self._registrar_prueba_terminal_tardia(job_id, expected_job, exit_code)
+                exit_future = self._worker_exit.get(job_id)
+                parsed_exit_code = exit_code
+                # La prueba viene del canal del worker. El bridge solo acredita la salida nativa.
+                if "cooperative_cancel_confirmed" in message:
+                    message = {k: v for k, v in message.items() if k != "cooperative_cancel_confirmed"}
                 if exit_future is not None and not exit_future.done():
+                    if (
+                        parsed_exit_code == 2
+                        and job_id in self._cooperative_cancellations
+                        and message.get("job_empty_without_termination") is True
+                    ):
+                        message = {**message, "cooperative_cancel_confirmed": True}
                     exit_future.set_result(parsed_exit_code)
                     if isinstance(job_id, str):
                         self._marcar_hito(job_id, "worker_exit")
@@ -2117,6 +2872,21 @@ class VfsExecutionBroker:
         if message.get("protocol_version") != VFS_PROTOCOL_VERSION:
             raise VfsBrokerError("versión incompatible en mensaje del worker")
         message_type = message.get("type")
+        if message_type == "cancel_completed":
+            pending_cancel = self._worker_cancel_tokens.get(expected_job_id)
+            terminal = self._worker_exit.get(expected_job_id)
+            if (
+                message.get("job_id") != expected_job_id
+                or pending_cancel is None
+                or message.get("cancel_token") != pending_cancel[0]
+                or asyncio.get_running_loop().time() >= pending_cancel[1]
+                or terminal is None
+                or terminal.done()
+            ):
+                raise VfsBrokerError("confirmación cooperativa sin cancelación vigente del mismo job")
+            self._worker_cancel_tokens.pop(expected_job_id)
+            self._cooperative_cancellations.add(expected_job_id)
+            return True
         if message_type == "event":
             if message.get("job_id") != expected_job_id:
                 raise VfsBrokerError("evento del worker atribuido a otro job")
@@ -2196,13 +2966,21 @@ class VfsExecutionBroker:
             if not future.done():
                 future.set_exception(error)
 
+    @property
+    def bridge_events_dropped(self) -> int:
+        """Pérdidas de la cola local de lifecycle durante la vida de este broker."""
+        return self._bridge_events_dropped
+
     def _emit_event(self, message: Mapping[str, object]) -> None:
-        """Encola un evento de lifecycle sin crecer sin límite (drop-oldest)."""
+        """La cola sigue acotada. Vaciarla no puede ocultar descartes al consumidor."""
         if self._events.full():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self._events.get_nowait()
-        with contextlib.suppress(asyncio.QueueFull):
+                self._bridge_events_dropped += 1
+        try:
             self._events.put_nowait(dict(message))
+        except asyncio.QueueFull:
+            self._bridge_events_dropped += 1
 
     def _publicar_evento_de_sesion(self, evento: VfsSessionEvent) -> None:
         """Enruta un evento mid-job a la cola de SU job (nunca a la de otro).
@@ -2226,6 +3004,8 @@ class VfsExecutionBroker:
     async def close(self) -> None:
         """Termina jobs activos y luego cierra sesión, sockets y descriptor."""
         async with self._close_lock:
+            if self._titular_etapa6 is not None and self._titular_etapa6 is not asyncio.current_task():
+                self._cerrado_por_app = True
             cleanup = asyncio.ensure_future(self._close_unlocked())
             cancelled = False
             while not cleanup.done():
@@ -2240,6 +3020,11 @@ class VfsExecutionBroker:
                 raise asyncio.CancelledError
 
     async def _close_unlocked(self) -> None:
+        self._admissions_closed = True
+        async with self._manifest_admission_lock:
+            # Una admisión anterior todavía puede escribir o borrar su manifiesto.
+            # Drenarla antes de inventariar jobs y antes de soltar la guardia de disco.
+            pass
         if self._server is None:
             await self._detener_la_renovacion_del_descriptor()
             await asyncio.to_thread(self._release_instance_file_lock)
@@ -2289,6 +3074,7 @@ class VfsExecutionBroker:
         await server.wait_closed()
         self._server = None
         self._worker_writers.clear()
+        self._cierres_wb.clear()
         self._worker_by_job.clear()
         self._client_tasks.clear()
         self._bridge_ready.clear()

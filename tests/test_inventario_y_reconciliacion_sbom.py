@@ -2118,7 +2118,7 @@ def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp
     inventario["exe"]["python_version_binary"] = "3.11.9"
 
     # Act
-    _sbom, reporte, codigo = rec.reconciliar(
+    sbom, reporte, codigo = rec.reconciliar(
         inventario,
         _entorno_limpio(),
         build_python_version="3.11.9",
@@ -2131,6 +2131,13 @@ def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp
         "OWNER_DECLARED_AI_ORIGIN"
     )
     assert not any("emblema_draconato" in b for b in reporte["blockers"]), reporte["blockers"]
+    assert codigo == 0, reporte
+    assert rec.validar_spdx_23(sbom) == []
+    emblema = next(p for p in sbom["packages"] if p["name"] == "sky_claw/app/gui/assets/emblema_draconato.webp")
+    assert "Grok Imagine" not in emblema["comment"]
+    assert "owner-generated" in emblema["comment"]
+    assert "OWNER_DECLARED_AI_ORIGIN" in emblema["comment"]
+    assert emblema["licenseDeclared"] == emblema["licenseConcluded"] == "NOASSERTION"
 
 
 def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:

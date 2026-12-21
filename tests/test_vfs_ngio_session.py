@@ -4,6 +4,7 @@ import dataclasses
 import os
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -55,20 +56,18 @@ def test_ngio_de_arranque_no_admite_destinos_de_mutacion(tmp_path):
         _job({}, (tmp_path,))
 
 
-def test_ngio_no_atribuye_skyrim_ajeno(monkeypatch, tmp_path):
-    class SkyrimAjeno:
-        pid = 123
-        info = {"name": "SkyrimSE.exe"}
+async def test_worker_ngio_rechaza_sin_lanzar_ni_atribuir_una_imagen(monkeypatch, tmp_path):
+    (tmp_path / "SkyrimSE.exe").touch()
+    (tmp_path / "skse64_loader.exe").touch()
+    manifest = SimpleNamespace(virtual_data_dir=tmp_path / "Data", job=_job({}))
+    launch = AsyncMock(side_effect=AssertionError("NGIO sin autoridad lanzó el loader"))
+    sink = SimpleNamespace(emit=AsyncMock())
+    monkeypatch.setattr(vfs_worker.asyncio, "create_subprocess_exec", launch)
 
-        def create_time(self):
-            return 3.0
-
-    ajeno = SkyrimAjeno()
-    monkeypatch.setattr(vfs_worker.psutil, "process_iter", lambda _: [ajeno])
-    monkeypatch.setattr(vfs_worker.psutil, "Process", lambda _: ajeno)
-    monkeypatch.setattr(vfs_worker, "proceso_atribuido_al_job", lambda *_: False)
-
-    assert vfs_worker._buscar_skyrim_en_job(tmp_path / "SkyrimSE.exe", 2.0, object()) is None
+    with pytest.raises(ValueError, match="NGIO.*B4"):
+        await vfs_worker._default_session_handlers()["ngio"](manifest, sink)
+    launch.assert_not_awaited()
+    sink.emit.assert_not_awaited()
 
 
 @pytest.mark.parametrize("flag", ["PrecacheGrass.txt", "PrecacheGrass.txt.txt"])

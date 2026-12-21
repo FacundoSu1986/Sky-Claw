@@ -262,14 +262,36 @@ async def test_quick_auto_clean_no_activa_el_monitor(
 # =============================================================================
 
 
+def _en_el_job(simular: Callable[..., Any]) -> Callable[..., Any]:
+    """En el worker la captura acotada hereda el Job. En el runner directo sigue run_capture."""
+
+    async def capturar(
+        args: list[str],
+        *,
+        herramienta: str,
+        timeout: float,
+        cwd: str,
+        env: dict[str, str],
+        require_job: bool,
+        max_output_bytes: int,
+        on_process_started: Callable[[int], None],
+    ) -> tuple[bytes, bytes, int]:
+        assert herramienta == "xEdit" and require_job is True
+        assert max_output_bytes == 16 * 1024 * 1024 and isinstance(env, dict)
+        assert callable(on_process_started)
+        return await simular(args, timeout=timeout, cwd=cwd, on_process_started=on_process_started)
+
+    return capturar
+
+
 async def test_grass_handler_activa_el_monitor_con_el_pid_y_lo_detiene(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, espia: type[_MonitorEspia]
 ) -> None:
     entorno = _crear_entorno_mo2(tmp_path)
     capturado: dict[str, Any] = {}
     monkeypatch.setattr(
-        "sky_claw.local.mo2.vfs_worker.run_capture",
-        _run_capture_que(capturado, log="[00:02] SUMMARY|grass_worldspaces=0|land_scanned=1\n"),
+        "sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker",
+        _en_el_job(_run_capture_que(capturado, log="[00:02] SUMMARY|grass_worldspaces=0|land_scanned=1\n")),
     )
 
     resultado = await execute_worker_manifest(
@@ -287,7 +309,10 @@ async def test_grass_handler_timeout_incluye_el_resumen_del_monitor_y_lo_detiene
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, espia: type[_MonitorEspia]
 ) -> None:
     entorno = _crear_entorno_mo2(tmp_path)
-    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker.run_capture", _run_capture_que({}, error=TimeoutError()))
+    monkeypatch.setattr(
+        "sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker",
+        _en_el_job(_run_capture_que({}, error=TimeoutError())),
+    )
 
     resultado = await execute_worker_manifest(
         _manifest_xedit(entorno), grandchild_probe=lambda _p, sha, _t: _return_sha(sha)
@@ -305,7 +330,8 @@ async def test_grass_handler_detiene_el_monitor_ante_error_de_ejecucion(
 ) -> None:
     entorno = _crear_entorno_mo2(tmp_path)
     monkeypatch.setattr(
-        "sky_claw.local.mo2.vfs_worker.run_capture", _run_capture_que({}, error=OSError("acceso denegado"))
+        "sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker",
+        _en_el_job(_run_capture_que({}, error=OSError("acceso denegado"))),
     )
 
     resultado = await execute_worker_manifest(
@@ -338,10 +364,13 @@ async def test_grass_handler_detiene_el_monitor_ante_cancelacion(
         await asyncio.sleep(3600)
         raise AssertionError("inalcanzable")
 
-    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker.run_capture", colgado)
+    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", _en_el_job(colgado))
     tarea = asyncio.create_task(_xedit_grass_handler(_manifest_xedit(entorno)))
-    await arranco.wait()
-    tarea.cancel()
+    try:
+        await asyncio.wait_for(arranco.wait(), timeout=2.0)
+    finally:
+        tarea.cancel()
+        await asyncio.gather(tarea, return_exceptions=True)
     with pytest.raises(asyncio.CancelledError):
         await tarea
 

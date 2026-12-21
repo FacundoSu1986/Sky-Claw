@@ -1806,6 +1806,7 @@ _SITIOS_CONSTRUCCION_PRODUCCION = frozenset(
     {
         "sky_claw/app/orchestrator/orchestration_composition.py",
         "sky_claw/app/agent/tools/system_tools.py",
+        "sky_claw/app_context.py",
     }
 )
 

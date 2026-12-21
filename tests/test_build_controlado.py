@@ -1217,3 +1217,20 @@ def test_lic05b_hermanos_pasan_license_manifest_y_profile_a_reconciliar_sbom() -
     assert len(ci_lineas) == 1, "Debe existir exactamente una invocación a scripts/reconciliar_sbom.py en ci.yml"
     assert "--license-manifest licenses/third_party/manifest.json" in ci_lineas[0]
     assert "--profile base" in ci_lineas[0]
+
+
+def test_b09_el_build_y_la_recombinacion_no_usan_la_cache_personal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from scripts import recombinar_lgpl
+
+    # La carpeta de caché de pip en Windows puede ignorar HOME y LOCALAPPDATA.
+    monkeypatch.setenv("PIP_CACHE_DIR", str(tmp_path / "del_operador"))
+    monkeypatch.setenv("PIP_NO_CACHE_DIR", "0")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://indice-del-operador.invalid")
+    venv = tmp_path / "venv"
+    for env in (bc._entorno_pip_controlado(venv), recombinar_lgpl._entorno_subproceso_limpio(venv)):
+        assert "PIP_INDEX_URL" not in env
+        assert "PIP_CACHE_DIR" not in env
+        assert env["PIP_NO_INPUT"] == "1"
+        assert env.get("PIP_NO_CACHE_DIR") == "1"

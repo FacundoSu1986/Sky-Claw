@@ -187,6 +187,7 @@ class AsyncToolRegistry:
         # decisión humana y copian hasta 900 s, más que el round del router). Lo arma el
         # AppContext con el aviso del guard y su cleanup; None = la admisión falla cerrada.
         admisiones_nativas: Any | None = None,
+        wrye_bash_service: Any | None = None,
         # PR 2c-2a (R-8): gestor de las corridas de BodySlide en segundo plano. El round del
         # router cancela a los 120 s, y desde 2c-1 cancelar con el proceso lanzado deja la
         # config en HOLD. Lo arma el AppContext con el aviso del guard y su cleanup;
@@ -233,6 +234,7 @@ class AsyncToolRegistry:
         # al registry. Misma primitiva que usa `app_context._resolve_mo2_profile`.
         self._mo2_profile = assert_safe_component(mo2_profile, field="mo2_profile")
         self._path_resolver = path_resolver
+        self._wrye_bash_service = wrye_bash_service
         self._tools: dict[str, ToolDescriptor] = {}
         self._register_builtins()
 
@@ -911,10 +913,11 @@ class AsyncToolRegistry:
         self._tools["generate_bashed_patch"] = ToolDescriptor(
             name="generate_bashed_patch",
             description=(
-                "Stage 6 (Bashed Patch) — ASSISTED: the patch is built by the human in the Wrye Bash GUI "
-                "launched from MO2; Sky-Claw never builds it headless. Pass fase='preparar' to get the "
-                "steps plus the previous fingerprint of the artifact, and fase='verificar' afterwards to "
-                "get the verdict derived from the artifact on disk and the profile's plugins.txt."
+                "Stage 6 (Bashed Patch): assisted by default. The operator can authorize experimental "
+                "WB315 headless in an isolated VM for this session and profile. The model cannot choose "
+                "mode, executable, paths or profile. fase='preparar' prepares the assisted steps, or builds "
+                "only when the operator explicitly authorized headless and agent access. A verified build "
+                "remains inactive and pending independent activation. fase='verificar' verifies existing evidence."
             ),
             # ADR 0016: `fase` es el único argumento que el LLM elige, y las dos fases son de
             # sólo lectura. El perfil lo fija el registry (mo2_profile), no el modelo.
@@ -927,6 +930,7 @@ class AsyncToolRegistry:
                 path_resolver=self._path_resolver,
                 profile=self._mo2_profile,
                 fase=fase,
+                service=self._wrye_bash_service,
                 journal=self._journal,
             ),
         )

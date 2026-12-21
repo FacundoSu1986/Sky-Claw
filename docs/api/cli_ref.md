@@ -24,7 +24,7 @@ ancla `tests/test_cli_help_defaults.py`.
 
 | Opción | Valores o default | Uso |
 |---|---|---|
-| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover` | Selecciona el modo |
+| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover`, `stage6` | Selecciona el modo |
 | `--provider` | `anthropic`, `deepseek`, `openai`, `ollama`; default: config o `deepseek` | Proveedor LLM |
 | `--mo2-root` | config o `C:\MO2Portable` | Instancia portable |
 | `--skyrim-path` | config o vacío | Instalación; obligatoria para `vfs-health` |
@@ -125,3 +125,7 @@ el próximo arranque, si los archivos siguen siendo los que dejó la corrida. De
 ningún archivo. `BodySlide.xml` y `BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1`
 y el motivo en el log, sin cambiar nada. Anclas: `tests/test_bodyslide_operador.py` y
 `tests/test_bodyslide_terminalidad_operador.py`.
+
+## `--mode stage6` (experimental, solo VM de laboratorio)
+
+`SkyClawApp.exe --mode stage6 [preparar|verificar]` ejecuta la etapa 6 (Wrye Bash 315 headless) por la misma receta que la GUI, sobre una instancia **preparada** de una raíz de laboratorio admitida (`wb315-rc-*`, sin variante instrumentada). Exige rutas explícitas (`--mo2-root`, `--profile WB315RC`, `--skyrim-path`, `--db-path`, `--staging-dir`, `--install-dir`), `cwd` y `HOME/APPDATA/LOCALAPPDATA/TEMP` dentro de `<raíz>/controller`, y el opt-in del operador en `[stage6]` del `config.toml` para el modo headless. `--stage6-audit-case` (`build` por defecto) inyecta un fallo controlado de la campaña. Sin opt-in responde `ESPERANDO_OPERADOR`. Nunca activa el Bashed Patch. Ver ADR 0020.

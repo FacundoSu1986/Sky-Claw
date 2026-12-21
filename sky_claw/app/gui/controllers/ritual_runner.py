@@ -1184,6 +1184,13 @@ def _accion_etapa6_asistida(result: dict[str, Any]) -> dict[str, Any] | None:
     """
     if not es_etapa_pendiente(result):
         return None
+    if result.get("stage6_mode") == "headless_experimental" and result.get("build_success") is True:
+        return {
+            "tool_key": "wrye_bash",
+            "label": "Verificar parche inactivo",
+            "detail": f"Perfil {result.get('profile', '')}: activación independiente requerida",
+            "payload": {"fase": FASE_VERIFICAR},
+        }
     payload: dict[str, Any] = {"fase": FASE_VERIFICAR}
     testigo = _testigo_utilizable(result.get("testigo_previo"))
     if testigo is not None:

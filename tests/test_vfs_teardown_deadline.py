@@ -6,7 +6,7 @@ Verifica que el teardown brokered:
 3. Despierta de inmediato ante bridge_error de terminación con VfsBridgeTerminationError.
 4. Impide que un rollback que requiere terminalidad demostrada proceda como seguro.
 5. Preserva el camino feliz cuando worker_exit real llega en tiempo.
-6. F1: perder el bridge sin reconexión NO confirma terminalidad: tras la gracia, cuarentena y veto de rollback.
+6. La desconexión sin prueba de Job vacío conserva la cuarentena tras la gracia.
 7. Resiste cancelaciones externas repetidas sin reiniciar el deadline absoluto ni perder la excepción.
 8. Tolera worker_exit tardío sin corromper el estado del broker ni reactivar el job.
 9. B1: Clasifica carrera benigna pop(job)->worker_exit en bridge sin falso VfsBridgeTerminationError.
@@ -61,6 +61,7 @@ from sky_claw.local.mo2.vfs_ipc import (
     write_authenticated_message,
 )
 from sky_claw.local.tools._process import kill_and_reap
+from tests._native_launcher import LanzadorNativoFalso
 
 
 def _kw_broker(tmp_path: pathlib.Path, **kwargs) -> VfsExecutionBroker:
@@ -125,7 +126,10 @@ def _leer_descriptor(broker: VfsExecutionBroker) -> dict[str, Any]:
 
 
 class _BridgeFalso:
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, secret: bytes) -> None:
+    def __init__(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, secret: bytes, broker: VfsExecutionBroker
+    ) -> None:
+        self.broker = broker
         self.reader = reader
         self.writer = writer
         self.secret = secret
@@ -144,13 +148,14 @@ class _BridgeFalso:
                 "instance_id": "portable-main",
                 "session_id": descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
+                "launch_provider": "job_list_v1",
             },
             secret,
         )
         ack = await read_authenticated_message(reader, secret)
         assert ack["type"] == "hello_ack"
         await broker.wait_until_ready(timeout=1)
-        return cls(reader, writer, secret)
+        return cls(reader, writer, secret, broker)
 
     async def recv(self, *, timeout: float = 3.0) -> dict[str, object]:
         return await asyncio.wait_for(read_authenticated_message(self.reader, self.secret), timeout=timeout)
@@ -164,6 +169,8 @@ class _BridgeFalso:
                 "event": "worker_exit",
                 "job_id": job_id,
                 "wait_ok": True,
+                "job_empty": True,
+                "job_object": self.broker._job_objects.get(job_id) or self.broker._quarantined_job_object,
                 "exit_code": exit_code,
             },
             self.secret,
@@ -176,6 +183,7 @@ class _BridgeFalso:
         command: str = "cancel",
         message: str = "error",
         kind: str | None = None,
+        launch_not_started: bool = False,
     ) -> None:
         payload: dict[str, object] = {
             "protocol_version": VFS_PROTOCOL_VERSION,
@@ -183,10 +191,13 @@ class _BridgeFalso:
             "event": "bridge_error",
             "command": command,
             "job_id": job_id,
+            "job_object": self.broker._job_objects.get(job_id),
             "message": message,
         }
         if kind is not None:
             payload["kind"] = kind
+        if launch_not_started:
+            payload["launch_not_started"] = True
         await write_authenticated_message(self.writer, payload, self.secret)
 
     async def cerrar(self) -> None:
@@ -400,7 +411,9 @@ async def test_un_launch_rechazado_sin_vivos_no_pone_la_instancia_en_cuarentena(
         launch = await bridge.recv()
         assert launch["type"] == "launch_worker"
 
-        await bridge.bridge_error(job.job_id, command="launch_worker", message="manifiesto inválido", kind="rejected")
+        await bridge.bridge_error(
+            job.job_id, command="launch_worker", message="manifiesto inválido", kind="rejected", launch_not_started=True
+        )
 
         with pytest.raises(VfsBridgeLaunchError, match="manifiesto inválido"):
             await asyncio.wait_for(apertura, timeout=3.0)
@@ -646,6 +659,8 @@ async def test_benign_cancel_race_with_real_bridge_launch_controller(tmp_path: p
         send_event=_send_bridge_event,
         job_factory=_JobObjectFake,
         process_waiter=_waiter,
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     bridge = await _BridgeFalso.conectar(broker)
@@ -950,32 +965,145 @@ async def test_quarantine_liberada_por_operador_con_evidencia(tmp_path: pathlib.
         await broker.close()
 
 
-@pytest.mark.asyncio
-async def test_quarantine_liberada_por_worker_exit_tardio(tmp_path: pathlib.Path) -> None:
-    """Quarantine: Si un worker_exit llega tardío para el job en cuarentena,
-
-    la terminalidad queda demostrada y la cuarentena se levanta automáticamente.
-    """
+async def _cuarentena_por_deadline(tmp_path: pathlib.Path, pid: int):  # noqa: ANN202
+    """Escenario real: el teardown no confirma worker_exit a tiempo y la instancia queda en cuarentena."""
     mo2, data, challenge, job = _entorno(tmp_path)
     state_dir = tmp_path / "state"
     broker = _kw_broker(tmp_path, state_dir=state_dir, deadline=0.2)
     await broker.start()
     bridge = await _BridgeFalso.conectar(broker)
-    worker = None
+    sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data, pid=pid)
+    with pytest.raises(VfsTeardownDeadlineError):
+        await sesion.cancel()
+    marcador = state_dir / f".{broker._instance_id}.quarantine"
+    assert marcador.exists()
+    return broker, bridge, worker, job, marcador
+
+
+async def _enviar_salida(bridge, job_id: str, **campos) -> None:  # noqa: ANN001
+    mensaje = {
+        "protocol_version": VFS_PROTOCOL_VERSION,
+        "type": "event",
+        "event": "worker_exit",
+        "job_id": job_id,
+        "wait_ok": True,
+        "job_empty": True,
+        "job_object": bridge.broker._quarantined_job_object,
+        "exit_code": 0,
+    }
+    mensaje.update(campos)
+    await write_authenticated_message(bridge.writer, mensaje, bridge.secret)
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_worker_exit_tardio_no_libera_la_cuarentena_y_registra_la_prueba_terminal(tmp_path: pathlib.Path) -> None:
+    """Decisión del dueño (RC6): una prueba terminal tardía ACTUALIZA el conocimiento de terminalidad, pero NO borra
+    evidencia ni rehabilita la instancia. La terminalidad no acredita integridad de inputs, perfil ni rollback: la
+    liberación sólo la hace el operador con evidencia (``release_quarantine``)."""
+    broker, bridge, worker, job, marcador = await _cuarentena_por_deadline(tmp_path, 4446)
     try:
-        sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data, pid=4446)
-        with pytest.raises(VfsTeardownDeadlineError):
-            await sesion.cancel()
+        antes = json.loads(marcador.read_text(encoding="utf-8"))
+        motivo = broker.quarantine_reason
 
-        quarantine_file = state_dir / f".{broker._instance_id}.quarantine"
-        assert quarantine_file.exists()
+        await _enviar_salida(bridge, job.job_id)
 
-        # worker_exit tardío
-        await bridge.worker_exit(job.job_id, exit_code=0)
-        await asyncio.sleep(0.05)
+        assert marcador.exists(), "la cuarentena es evidencia: un recibo tardío no la borra"
+        assert broker.quarantine_reason == motivo
+        despues = json.loads(marcador.read_text(encoding="utf-8"))
+        assert {k: despues[k] for k in antes} == antes, "el motivo y la identidad originales se conservan"
+        prueba = despues["late_terminal_proof"]
+        assert (prueba["job_id"], prueba["job_object"], prueba["exit_code"]) == (job.job_id, antes["job_object"], 0)
+        assert prueba["session_id"] == broker._session_id
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
 
-        assert not quarantine_file.exists()
-        assert getattr(broker, "quarantine_reason", None) is None
+
+@pytest.mark.asyncio
+async def test_un_recibo_terminal_duplicado_no_reescribe_la_prueba_registrada(tmp_path: pathlib.Path) -> None:
+    broker, bridge, worker, job, marcador = await _cuarentena_por_deadline(tmp_path, 4447)
+    try:
+        await _enviar_salida(bridge, job.job_id)
+        primera = marcador.read_bytes()
+        await _enviar_salida(bridge, job.job_id, exit_code=7)  # reenvío / recibo reutilizado
+        assert marcador.read_bytes() == primera
+        assert broker.quarantine_reason is not None
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
+
+
+@pytest.mark.parametrize(
+    "campos",
+    [
+        pytest.param({"job_object": "Local\\SkyClawVfs-" + "f" * 32}, id="job_ajeno"),
+        pytest.param({"job_id": "otro-job"}, id="otra_corrida"),
+        pytest.param({"wait_ok": False}, id="sin_espera"),
+        pytest.param({"job_empty": False}, id="arbol_vivo"),
+        pytest.param({"exit_code": None}, id="sin_codigo"),
+        pytest.param({"exit_code": True}, id="codigo_bool"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_un_recibo_ajeno_o_insuficiente_no_registra_prueba_ni_libera(
+    tmp_path: pathlib.Path, campos: dict[str, object]
+) -> None:
+    broker, bridge, worker, job, marcador = await _cuarentena_por_deadline(tmp_path, 4448)
+    try:
+        antes = marcador.read_bytes()
+        job_id = str(campos.pop("job_id", job.job_id))
+        await _enviar_salida(bridge, job_id, **campos)
+        assert marcador.exists()
+        assert "late_terminal_proof" not in json.loads(marcador.read_text(encoding="utf-8"))
+        assert broker.quarantine_reason is not None
+        assert marcador.read_bytes() == antes or b"late_terminal_proof" not in marcador.read_bytes()
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_si_el_marcador_y_la_memoria_divergen_un_recibo_del_job_del_marcador_no_registra_prueba(
+    tmp_path: pathlib.Path,
+) -> None:
+    """La identidad que cuenta es la de la cuarentena VIVA (memoria) Y la del marcador: si un marcador ajeno o viejo
+    (otro job) quedó en disco, un recibo que coincide sólo con ese marcador no escribe prueba sobre la cuarentena."""
+    state_dir = tmp_path / "vfs_state"
+    broker = VfsExecutionBroker(instance_id="inst-divergente", state_dir=state_dir)
+    await broker.start()
+    try:
+        broker._job_objects["job-A"] = "job-object-A"
+        broker._quarantine_instance("job-A", "terminalidad indeterminada job-A")
+        raw = json.loads(broker._quarantine_path.read_text(encoding="utf-8"))
+        raw.update(job_id="job-C", job_object="job-object-C")
+        broker._quarantine_path.write_text(json.dumps(raw), encoding="utf-8")
+        antes = broker._quarantine_path.read_bytes()
+
+        broker._registrar_prueba_terminal_tardia("job-C", "job-object-C", 0)
+
+        assert broker._quarantine_path.read_bytes() == antes
+        assert broker._quarantined_job_id == "job-A"
+        assert broker.quarantine_reason is not None
+    finally:
+        await broker.close()
+
+
+@pytest.mark.asyncio
+async def test_tras_la_prueba_tardia_la_liberacion_sigue_siendo_del_operador(tmp_path: pathlib.Path) -> None:
+    broker, bridge, worker, job, marcador = await _cuarentena_por_deadline(tmp_path, 4449)
+    try:
+        await _enviar_salida(bridge, job.job_id)
+        assert marcador.exists() and broker.quarantine_reason is not None
+        await broker.release_quarantine(evidence="prueba terminal tardía + verificación de integridad del operador")
+        assert not marcador.exists()
+        assert broker.quarantine_reason is None
     finally:
         if worker is not None:
             await worker.cerrar()
@@ -1120,6 +1248,7 @@ async def test_session_cancel_con_driver_terminado_con_timeout_marcado_unknown_f
     """
     from sky_claw.app.db.rollback_veto import mark_unknown_terminality
     from sky_claw.local.mo2.vfs_contracts import VfsJobResult
+    from sky_claw.local.mo2.vfs_job_identity import generar_nombre_de_job
     from sky_claw.local.mo2.vfs_session import VfsProcessSession
 
     loop = asyncio.get_running_loop()
@@ -1149,6 +1278,7 @@ async def test_session_cancel_con_driver_terminado_con_timeout_marcado_unknown_f
 
     sesion = VfsProcessSession(
         job_id="job-timeout",
+        job_object=generar_nombre_de_job(),
         result_future=resultado_fut,
         event_queue=event_q,
         cancelar=_dummy_cancel,
@@ -1194,19 +1324,19 @@ def test_bridge_error_classification_tipada_sin_substring_matching() -> None:
 
     # 1. Error ordinario que contiene 'termination' en el mensaje
     err_ordinario = BridgeCommandError("argumento termination_mode no soportado")
-    event_ord = bridge_error_event(command="cancel", job_id="job-1", exc=err_ordinario)
+    event_ord = bridge_error_event(command="cancel", job_id="job-1", job_object="job-object", exc=err_ordinario)
     assert event_ord["kind"] == "rejected", f"Se esperaba 'rejected', pero dio {event_ord['kind']}"
 
     # 2. Error tipado de terminación sin la palabra termination en el mensaje
     err_term = BridgeTerminationError("el proceso no cerro en Win32")
-    event_term = bridge_error_event(command="cancel", job_id="job-1", exc=err_term)
+    event_term = bridge_error_event(command="cancel", job_id="job-1", job_object="job-object", exc=err_term)
     assert event_term["kind"] == "termination_failed", (
         f"Se esperaba 'termination_failed', pero dio {event_term['kind']}"
     )
 
     # 3. Error tipado de job desconocido
     err_unknown = BridgeJobUnknownError("el identificador expiro")
-    event_unk = bridge_error_event(command="cancel", job_id="job-1", exc=err_unknown)
+    event_unk = bridge_error_event(command="cancel", job_id="job-1", job_object="job-object", exc=err_unknown)
     assert event_unk["kind"] == "job_unknown", f"Se esperaba 'job_unknown', pero dio {event_unk['kind']}"
 
 
@@ -1450,15 +1580,16 @@ async def test_release_quarantine_falla_closed_si_cleanup_de_disco_falla(
 
 
 @pytest.mark.asyncio
-async def test_worker_exit_de_otro_job_no_libera_cuarentena_sin_marcador(
+async def test_sin_marcador_ningun_worker_exit_libera_la_cuarentena_solo_el_operador(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Blocker B: Si la persistencia del marcador falló (poison lock activo),
 
-    un worker_exit para un job distinto (job-B) NO debe liberar la cuarentena
-    del job original (job-A). Solo el worker_exit del job-A puede liberarla,
-    y al hacerlo debe reconciliar el lock en disco.
+    un worker_exit para un job distinto (job-B) NO debe tocar la cuarentena
+    del job original (job-A). Desde RC6 (decisión del dueño) tampoco la libera el
+    worker_exit del job-A: sin marcador legible no hay dónde registrar la prueba,
+    la cuarentena sigue y sólo el operador la levanta y reconcilia el lock.
     """
     state_dir = tmp_path / "vfs_state"
     broker = VfsExecutionBroker(instance_id="inst-wrong-job", state_dir=state_dir)
@@ -1474,26 +1605,34 @@ async def test_worker_exit_de_otro_job_no_libera_cuarentena_sin_marcador(
         real_replace(src, dst)
 
     monkeypatch.setattr(os, "replace", _failing_replace)
+    broker._job_objects["job-A"] = "job-object-A"
     broker._quarantine_instance("job-A", "terminalidad indeterminada job-A")
     assert broker.quarantine_reason is not None
     assert broker._quarantine_persistence_failed is True
 
     # 1. Llega worker_exit para un job-B ajeno:
-    broker._liberar_cuarentena_por_worker_exit("job-B")
+    broker._registrar_prueba_terminal_tardia("job-B", "job-object-B", 0)
     # DEBE seguir en cuarentena!
     assert broker.quarantine_reason is not None
     assert broker._quarantined_job_id == "job-A"
     assert broker._quarantine_persistence_failed is True
 
-    # 2. Llega worker_exit para el job-A correcto:
-    broker._liberar_cuarentena_por_worker_exit("job-A")
+    # 2. Llega worker_exit para el job-A correcto: tampoco libera (no hay liberación automática).
+    broker._registrar_prueba_terminal_tardia("job-A", "job-object-A", 0)
+    assert broker.quarantine_reason is not None
+    assert broker._quarantined_job_id == "job-A"
+    assert broker._quarantine_persistence_failed is True
+
+    # 3. Sólo el operador, con evidencia, levanta la cuarentena y reconcilia el lock.
+    monkeypatch.undo()
+    await broker.release_quarantine(evidence="fixture descartable: operador verificó integridad")
     assert broker.quarantine_reason is None
     assert broker._quarantined_job_id is None
     assert broker._quarantine_persistence_failed is False
 
     await broker.close()
 
-    # Y tras close, broker_b puede iniciar limpiamente porque job-A reconcilió el lock:
+    # Y tras close, broker_b puede iniciar limpiamente porque el operador reconcilió el lock:
     broker_b = VfsExecutionBroker(instance_id="inst-wrong-job", state_dir=state_dir)
     await broker_b.start()
     try:
@@ -1609,31 +1748,32 @@ async def test_late_worker_exit_reconciliation_failure_retiene_cuarentena_y_emit
     broker = VfsExecutionBroker(instance_id="inst-late-fail", state_dir=state_dir)
     await broker.start()
 
+    broker._job_objects["job-late-1"] = "job-object-late-1"
     broker._quarantine_instance("job-late-1", "terminalidad desconocida previa")
     assert broker.quarantine_reason is not None
     assert broker._quarantined_job_id == "job-late-1"
 
-    # Provocar fallo en el unlink del archivo de cuarentena
-    real_unlink = pathlib.Path.unlink
+    # Provocar fallo al reescribir el marcador (registro de la prueba terminal tardía)
+    marcador_antes = broker._quarantine_path.read_bytes()
 
-    def _failing_unlink(path_obj: pathlib.Path, *args: Any, **kwargs: Any) -> None:
-        if path_obj.name == broker._quarantine_path.name:
-            raise OSError("Fallo simulado de disco al hacer unlink del marcador")
-        real_unlink(path_obj, *args, **kwargs)
+    def _failing_replace(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("Fallo simulado de disco al reemplazar el marcador")
 
-    monkeypatch.setattr(pathlib.Path, "unlink", _failing_unlink)
+    monkeypatch.setattr(vfs_broker.os, "replace", _failing_replace)
 
     import logging
 
     with caplog.at_level(logging.WARNING):
-        broker._liberar_cuarentena_por_worker_exit("job-late-1")
+        broker._registrar_prueba_terminal_tardia("job-late-1", "job-object-late-1", 0)
+    monkeypatch.undo()
+    assert broker._quarantine_path.read_bytes() == marcador_antes
 
     # Cuarentena DEBE permanecer activa
     assert broker.quarantine_reason is not None
     assert broker._quarantined_job_id == "job-late-1"
     # Log visible emitido
     assert any(
-        "la cuarentena permanece activa" in rec.message or "Fallo de filesystem" in rec.message
+        "la cuarentena sigue" in rec.message or "la cuarentena permanece activa" in rec.message
         for rec in caplog.records
     )
 
@@ -1746,9 +1886,10 @@ async def test_reconciliar_lock_limpio_preserva_create_time_y_detecta_pid_reusad
         expected_create_time = psutil.Process(os.getpid()).create_time()
         assert raw_lock_inicial["create_time"] == expected_create_time
 
-        # Poner en cuarentena y luego liberar para gatillar la reconciliación del lock
+        # Poner en cuarentena y liberar POR OPERADOR (único camino que reconcilia el lock desde RC6)
+        broker._job_objects["job-reconcile-test"] = "job-object-reconcile-test"
         broker._quarantine_instance("job-reconcile-test", "terminalidad indeterminada transitoria")
-        broker._liberar_cuarentena_por_worker_exit("job-reconcile-test")
+        await broker.release_quarantine(evidence="fixture descartable: reconciliación del lock")
 
         # Leer lock reconciliado
         raw_lock_reconciliado = json.loads(broker._instance_lock_path.read_text(encoding="utf-8"))
@@ -1961,8 +2102,7 @@ async def test_race_bridge_lost_between_snapshot_and_recheck_enters_bridge_loss_
 
     # Si se invoca con remaining <= 0 pero con el bridge caído:
     # No debe girar en busy loop ni levantar error de bridge conectado:
-    # debe esperar la gracia de pérdida de bridge (0.2s) y recién ahí resolver el fence. F1: lo resuelve con el
-    # error de pérdida (terminalidad desconocida), nunca asumiendo el worker muerto.
+    # debe esperar la gracia de pérdida de bridge (0.2s) y conservar la incertidumbre.
     start_time = asyncio.get_running_loop().time()
     await broker._await_exit_or_bridge_loss(exit_future, deadline=start_time - 1.0, job_id="race-job")
     elapsed = asyncio.get_running_loop().time() - start_time
@@ -2050,12 +2190,18 @@ async def test_tras_el_resultado_y_una_demora_el_broker_pide_cerrar_el_job_y_lib
         # Act: el worker ya reportó; el proceso lanzado (el bootloader) tarda en salir, así que no llega worker_exit.
         desenlace, worker, sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
         pedido = await bridge.recv(timeout=2.0)
+        nombre_job = broker._job_objects[job.job_id]
         # El bridge cierra el Job, lo confirma VACÍO y recién entonces emite worker_exit.
         await bridge.worker_exit(job.job_id, exit_code=0)
         resultado = await asyncio.wait_for(desenlace, timeout=3.0)
 
         # Assert: se pidió el cierre con el cancel de siempre, y el job termina bien SIN cuarentena.
-        assert pedido == {"protocol_version": VFS_PROTOCOL_VERSION, "type": "cancel", "job_id": job.job_id}
+        assert pedido == {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "type": "cancel",
+            "job_id": job.job_id,
+            "job_object": nombre_job,
+        }
         assert resultado.success is True
         assert broker.quarantine_reason is None
         if sesion is not None:
@@ -2124,6 +2270,8 @@ async def test_con_el_bridge_real_el_pedido_de_cierre_libera_a_un_proceso_lanzad
         send_event=_reenviar_al_broker,
         job_factory=lambda _nombre: job_del_bridge,
         process_waiter=lambda _handle: (destrabar_espera.wait(timeout=10.0), 0),
+        native_launcher=LanzadorNativoFalso(),  # RC6: la contención la abre el lanzador nativo JobList
+        process_handle_closer=lambda _handle: None,  # HANDLE ficticio del organizer falso: no es un handle Win32
     )
     desenlace = worker = None
     try:
@@ -2463,8 +2611,9 @@ def test_quien_espera_el_worker_exit_esta_congelado_para_que_ninguna_espera_se_s
     """Enumera, no muestrea: una espera nueva de ``worker_exit`` rompe este ancla hasta que se decida su política."""
     arbol = ast.parse(pathlib.Path(vfs_broker.__file__).read_text(encoding="utf-8"))
 
-    # La espera posterior al resultado: submit() y las sesiones (``_conducir_sesion``) pasan las dos por el mismo lugar.
-    assert _funciones_que_llaman_a(arbol, "_await_job_completion") == {"submit", "_conducir_sesion"}
+    # Ambas superficies comparten el plazo de envío y la espera posterior al resultado.
+    assert _funciones_que_llaman_a(arbol, "_lanzar_y_esperar_resultado") == {"submit", "_conducir_sesion"}
+    assert _funciones_que_llaman_a(arbol, "_await_job_completion") == {"_lanzar_y_esperar_resultado"}
     # Las únicas esperas de bajo nivel del worker_exit.
     assert _funciones_que_llaman_a(arbol, "_await_exit_or_bridge_loss") == {
         "_await_job_completion",
@@ -2614,7 +2763,9 @@ async def test_f1_sin_reconexion_del_bridge_hay_cuarentena_y_veto_de_rollback(
 
 
 @pytest.mark.asyncio
-async def test_f1_si_el_bridge_vuelve_y_reenvia_el_worker_exit_la_cuarentena_se_libera(tmp_path: pathlib.Path) -> None:
+async def test_f1_si_el_bridge_vuelve_y_reenvia_el_worker_exit_se_registra_la_prueba_y_sigue_la_cuarentena(
+    tmp_path: pathlib.Path,
+) -> None:
     # Arrange: el job quedó en cuarentena porque el bridge se fue tras el resultado.
     mo2, data, challenge, job = _entorno(tmp_path)
     broker = _kw_broker(tmp_path, deadline=2.0, fence_grace_seconds=0.2)
@@ -2632,10 +2783,12 @@ async def test_f1_si_el_bridge_vuelve_y_reenvia_el_worker_exit_la_cuarentena_se_
         # Act: el bridge reconecta (el descriptor sigue vigente) y reenvía el worker_exit, emitido con el Job VACÍO.
         vuelto = await _BridgeFalso.conectar(broker)
         await vuelto.worker_exit(job.job_id, exit_code=0)
-        await _hasta_que(lambda: broker.quarantine_reason is None)
+        await _hasta_que(lambda: b"late_terminal_proof" in broker._quarantine_path.read_bytes())
 
-        # Assert: la confirmación terminal llegó y la salida automática funciona.
-        assert not broker._quarantine_path.exists()
+        # Assert (decisión del dueño, RC6): la confirmación terminal queda REGISTRADA en el marcador, pero la instancia
+        # sigue en cuarentena hasta que el operador la libere con evidencia; antes de RC6 esto la liberaba sola.
+        assert broker._quarantine_path.exists()
+        assert broker.quarantine_reason is not None
     finally:
         if vuelto is not None:
             await vuelto.cerrar()
@@ -2814,7 +2967,8 @@ def test_f1_todo_registro_de_job_espera_que_no_haya_renovacion_en_vuelo_sin_otro
     """
     arbol = ast.parse(pathlib.Path(vfs_broker.__file__).read_text(encoding="utf-8"))
     registradores = _funciones_que_llaman_a(arbol, "_registrar_job")
-    assert registradores == {"submit", "open_session"}
+    assert registradores == {"_preparar_y_registrar_job"}
+    assert _funciones_que_llaman_a(arbol, "_preparar_y_registrar_job") == {"submit", "open_session"}
     assert _funciones_que_llaman_a(arbol, "_esperar_sin_renovacion_del_descriptor") == registradores
 
     registros = 0
@@ -2832,4 +2986,61 @@ def test_f1_todo_registro_de_job_espera_que_no_haya_renovacion_en_vuelo_sin_otro
                     and isinstance(previa.value, ast.Await)
                     and _es_llamada_a(previa.value.value, "_esperar_sin_renovacion_del_descriptor")
                 ), f"{funcion.name}: el registro del job no va inmediatamente después de esperar la renovación"
-    assert registros == 2
+    assert registros == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persistido", [None, "otro-job"])
+async def test_recibo_tardio_no_levanta_marcador_sin_identidad_coincidente(
+    tmp_path: pathlib.Path,
+    persistido: str | None,
+) -> None:
+    _, _, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=0.2)
+    await broker.start()
+    try:
+        result_future, exit_future = broker._registrar_job(job, challenge)
+        identidad = broker._job_objects[job.job_id]
+        broker._quarantine_instance(job.job_id, "zero active processes still unverified")
+        marker = broker._quarantine_path
+        payload = json.loads(marker.read_text(encoding="utf-8"))
+        payload["job_object"] = persistido
+        marker.write_text(json.dumps(payload), encoding="utf-8")
+
+        broker._handle_bridge_message(
+            {
+                "protocol_version": VFS_PROTOCOL_VERSION,
+                "type": "event",
+                "event": "worker_exit",
+                "job_id": job.job_id,
+                "job_object": identidad,
+                "wait_ok": True,
+                "job_empty": True,
+                "exit_code": 0,
+            }
+        )
+
+        assert exit_future.result() == 0
+        assert broker.quarantine_reason is not None
+        assert json.loads(marker.read_text(encoding="utf-8")) == payload
+        payload["job_object"] = identidad
+        marker.write_text(json.dumps(payload), encoding="utf-8")
+        broker._handle_bridge_message(
+            {
+                "protocol_version": VFS_PROTOCOL_VERSION,
+                "type": "event",
+                "event": "worker_exit",
+                "job_id": job.job_id,
+                "job_object": identidad,
+                "wait_ok": True,
+                "job_empty": True,
+                "exit_code": 0,
+            }
+        )
+        # Con la identidad coincidente se registra la prueba terminal, sin levantar el marcador (decisión RC6).
+        assert marker.exists()
+        assert broker.quarantine_reason is not None
+        assert json.loads(marker.read_text(encoding="utf-8"))["late_terminal_proof"]["job_object"] == identidad
+        result_future.cancel()
+    finally:
+        await broker.close()

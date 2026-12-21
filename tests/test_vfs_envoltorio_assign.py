@@ -74,6 +74,7 @@ def test_todo_e2e_de_identidad_con_el_assign_inmediato_construye_su_estado_de_pa
     «assign antes de verificarse» tiene que estar CONSTRUIDO (envoltorio o ``arranque_lento_s``), no apostado.
 
     Los de ``assign`` tardío (retardo > 0) prueban la carrera y no deben usar el envoltorio.
+    El caso de salida previa construye la ausencia del Job esperando que el worker salga antes de devolver el handle.
     """
     sin_construir: list[str] = []
     tardios_con_envoltorio: list[str] = []
@@ -85,6 +86,9 @@ def test_todo_e2e_de_identidad_con_el_assign_inmediato_construye_su_estado_de_pa
             lento = _kwarg(llamada, "arranque_lento_s") not in (None, "0", "0.0")
             if congelado != "None":
                 continue  # el ejecutable congelado no se puede envolver: lo cubre la auditoría §11.3
+            if _kwarg(llamada, "esperar_salida_antes_assign") == "True":
+                assert retardo == 0 and not espera and not lento
+                continue
             if retardo == 0 and not (espera or lento):
                 sin_construir.append(test)
             if retardo > 0 and espera:

@@ -37,8 +37,11 @@ from __future__ import annotations
 import asyncio
 import pathlib
 import shutil
+from contextlib import AsyncExitStack
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from sky_claw.app.core.event_bus import CoreEventBus
 from sky_claw.app.db.handoffs import DeploymentHandoff, HandoffState, clave_de_artifact
@@ -79,10 +82,9 @@ def _proceso_texgen_ok(config: DynDOLODConfig):  # noqa: ANN202
         (staging / "a.dds").write_bytes(b"GEN-OK")
         log_path = logs / "TexGen_SSE_log.txt"
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        log_path.write_text(
-            "[00:00:01] Using Output Path: C:\\out\\\n[00:10:00] TexGen completed successfully\n",
-            encoding="utf-8",
-        )
+        # Cada corrida aporta sus propios bytes y preserva el prefijo anterior.
+        with log_path.open("a", encoding="utf-8") as salida:
+            salida.write("[00:00:01] Using Output Path: C:\\out\\\n[00:10:00] TexGen completed successfully\n")
         return "", "", 0, 1.0
 
     return _run
@@ -132,6 +134,7 @@ def _servicio(
     proceso: object,
     dyn_falla: bool = False,
     dyn_gate: asyncio.Event | None = None,
+    en_etapa: asyncio.Event | None = None,
 ) -> DynDOLODPipelineService:
     snap_mgr = AsyncMock(spec=FileSnapshotManager)
     snap_mgr.create_snapshot = AsyncMock(
@@ -167,6 +170,8 @@ def _servicio(
         # que el test la libere para el teardown.
         async def _dyn_falla(**kw: object) -> ToolExecutionResult:
             if dyn_gate is not None:
+                if en_etapa is not None:
+                    en_etapa.set()
                 await asyncio.wait_for(dyn_gate.wait(), timeout=60)
             return ToolExecutionResult(False, "DynDOLOD", 1, "", "", errors=["DynDOLOD roto"])
 
@@ -196,20 +201,19 @@ async def test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(
     artifact = config.mo2_mods_path / DynDOLODRunner.TEXGEN_MOD_NAME
     clave = clave_de_artifact(artifact)
 
-    # Los managers por-corrida (con sus políticas de gating) se crean dentro
-    # del try, junto al intercalado.
+    # Abrir en serie evita competir por los PRAGMA sobre la misma DB.
+    # Registrar cada cierre antes de abrir cubre también una preparación parcial.
+    async with AsyncExitStack() as recursos:
+        journal_seed = OperationJournal(db_path)
+        recursos.push_async_callback(journal_seed.close)
+        await journal_seed.open()
+        journal_a = OperationJournal(db_path)
+        recursos.push_async_callback(journal_a.close)
+        await journal_a.open()
+        journal_b = OperationJournal(db_path)
+        recursos.push_async_callback(journal_b.close)
+        await journal_b.open()
 
-    # Aperturas SECUENCIALES: tres `open()` concurrentes sobre el mismo archivo
-    # colisionan en el setup de PRAGMA (database is locked) de forma
-    # nondeterminística. La conexión de seed se cierra ANTES del intercalado
-    # para dejar sólo a las dos corridas como contendientes.
-    journal_seed = OperationJournal(db_path)
-    await journal_seed.open()
-    journal_a = OperationJournal(db_path)
-    await journal_a.open()
-    journal_b = OperationJournal(db_path)
-    await journal_b.open()
-    try:
         # --- ownership previo: AWAITING viejo para que el handler de A tenga
         #     viejo != None (camino SUPERSEDING del handler post-release) ----
         (artifact / "textures").mkdir(parents=True, exist_ok=True)
@@ -271,12 +275,27 @@ async def test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(
         # paralelo pero su ADQUISICIÓN queda gated hasta el release de A, así
         # que cuando A sella, TX_B todavía NO existe — y jamás es absorbida.
         mgr_a = _LockManagerObservador(tmp_path / "locks.db", eventos)
+        recursos.push_async_callback(mgr_a.close)
         await mgr_a.initialize()
         mgr_b = _LockManagerObservador(tmp_path / "locks.db", eventos, esperar_release=eventos["liberado"])
+        recursos.push_async_callback(mgr_b.close)
         await mgr_b.initialize()
 
+        tareas: list[asyncio.Task] = []
+        ev_dyn_gate_b = asyncio.Event()
+        en_etapa_b = asyncio.Event()
+
+        async def drenar_tareas() -> None:
+            # Una aserción también puede fallar antes de abrir la barrera.
+            # B puede necesitar el journal y el lock para terminar su rollback.
+            ev_dyn_gate_b.set()
+            if tareas:
+                await asyncio.wait_for(asyncio.gather(*tareas, return_exceptions=True), timeout=60)
+
+        recursos.push_async_callback(drenar_tareas)
         svc_a = _servicio(config, game, journal_a, mgr_a, proceso=_proceso_texgen_ok(config))
         tarea_a = asyncio.create_task(svc_a.execute(preset="Medium", run_texgen=True, create_snapshot=True))
+        tareas.append(tarea_a)
         await asyncio.wait_for(eventos["sello_hecho"].wait(), timeout=30)
 
         # El gate de visibilidad de A ya cortó y preservó el mod: materializar
@@ -287,7 +306,6 @@ async def test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(
         for archivo in (artifact / "textures").iterdir():
             shutil.copy2(archivo, data_textures / archivo.name)
 
-        ev_dyn_gate_b = asyncio.Event()
         svc_b = _servicio(
             config,
             game,
@@ -296,6 +314,7 @@ async def test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(
             proceso=_proceso_texgen_ok(config),
             dyn_falla=True,
             dyn_gate=ev_dyn_gate_b,
+            en_etapa=en_etapa_b,
         )
 
         def _al_terminar_b(t: asyncio.Task) -> None:
@@ -310,11 +329,15 @@ async def test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(
                 )
 
         tarea_b = asyncio.create_task(svc_b.execute(preset="Medium", run_texgen=True, create_snapshot=True))
+        tareas.append(tarea_b)
         tarea_b.add_done_callback(_al_terminar_b)
         await asyncio.wait_for(eventos["manifestada_b"].wait(), timeout=30)
 
         # Esperar el release real de A antes de leer estado durable.
         await asyncio.wait_for(eventos["liberado"].wait(), timeout=30)
+        # Persistir el manifest no demuestra que B haya alcanzado DynDOLOD.
+        await asyncio.wait_for(en_etapa_b.wait(), timeout=30)
+        assert not tarea_b.done() and not ev_dyn_gate_b.is_set()
 
         # --- hecho: el sello de A ya corrió mientras B sigue VIVA, dueña del
         #     lease, bloqueada dentro del stage DynDOLOD -----------------------
@@ -350,6 +373,80 @@ async def test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(
 
         # Sanity del escenario A (válida hoy y tras el fix):
         assert res_a.get("needs_deployment") is True, res_a
+
+
+async def test_el_fixture_recoge_ambas_tareas_antes_del_cierre_si_falla_la_lectura(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El fallo de la observación no puede cerrar el journal debajo del rollback de B."""
+
+    class FalloDeLecturaError(Exception):
+        pass
+
+    supervisora = asyncio.current_task()
+    original = _servicio
+    ejecutar = DynDOLODPipelineService.execute
+    consultar = OperationJournal.transacciones_que_nombran
+    cerrar = OperationJournal.close
+    iniciales: list[OperationJournal] = []
+    gestores: list[DistributedLockManager] = []
+    tareas: list[asyncio.Task] = []
+    pendientes_en_cierre: list[int] = []
+    gates: list[asyncio.Event] = []
+    durante_b = asyncio.Event()
+
+    async def observado(self: DynDOLODPipelineService, *args, **kwargs):
+        propia = asyncio.current_task()
+        assert propia is not None and propia is not supervisora
+        tareas.append(propia)
+        return await ejecutar(self, *args, **kwargs)
+
+    def con_testigo(*args, **kwargs):
+        servicio = original(*args, **kwargs)
+        iniciales.append(args[2])
+        gestores.append(args[3])
+        if kwargs.get("dyn_falla"):
+            gates.append(kwargs["dyn_gate"])
+            etapa = servicio._runner.run_dyndolod
+
+            async def testigo(*a, **k):
+                durante_b.set()
+                return await etapa(*a, **k)
+
+            servicio._runner.run_dyndolod = testigo
+        return servicio
+
+    async def inyectar(self: OperationJournal, objetivo: str) -> list[int]:
+        if asyncio.current_task() is supervisora and len(iniciales) == 2 and self is iniciales[1]:
+            await asyncio.wait_for(durante_b.wait(), timeout=30)
+            assert len(tareas) == 2 and not tareas[1].done() and not gates[0].is_set()
+            raise FalloDeLecturaError("testigo de error durante la observación")
+        return await consultar(self, objetivo)
+
+    async def al_cerrar(self: OperationJournal) -> None:
+        if self in iniciales:
+            pendientes_en_cierre.append(sum(not t.done() for t in tareas))
+        await cerrar(self)
+
+    monkeypatch.setitem(globals(), "_servicio", con_testigo)
+    monkeypatch.setattr(DynDOLODPipelineService, "execute", observado)
+    monkeypatch.setattr(OperationJournal, "transacciones_que_nombran", inyectar)
+    monkeypatch.setattr(OperationJournal, "close", al_cerrar)
+    try:
+        with pytest.raises(FalloDeLecturaError, match="testigo de error"):
+            await test_sello_post_release_no_debe_absorber_tx_viva_de_otra_corrida(tmp_path)
+        assert len(iniciales) == 2 and len(tareas) == 2 and durante_b.is_set()
+        assert pendientes_en_cierre == [0, 0], "el fixture cerró sus conexiones con tareas vivas"
+        assert all(t.done() and not t.cancelled() and t.exception() is None for t in tareas)
+        assert gates[0].is_set() and all(j._db is None for j in iniciales)
+        assert all(m._conn is None for m in gestores)
     finally:
-        await asyncio.gather(journal_a.close(), journal_b.close())
-        await asyncio.gather(mgr_a.close(), mgr_b.close())
+        # El test de regresión también debe ser seguro sobre la versión defectuosa.
+        for gate in gates:
+            gate.set()
+        if tareas:
+            await asyncio.gather(*tareas, return_exceptions=True)
+        for journal in iniciales:
+            await cerrar(journal)
+        for gestor in gestores:
+            await gestor.close()
