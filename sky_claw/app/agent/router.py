@@ -154,7 +154,7 @@ def _check_tool_loop(
 #: silencio y el usuario recibía un "Error Critico" sin pista de la causa.
 MENSAJE_SIN_PROVEEDOR = (
     "\u26a0\ufe0f No hay un proveedor de IA configurado: falta la API key del proveedor elegido. "
-    "Cargala en Ajustes (o con first_run.py) y volvé a escribir; no hace falta reiniciar."
+    "Cargala en Ajustes y volvé a escribir; no hace falta reiniciar."
 )
 
 

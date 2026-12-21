@@ -174,6 +174,44 @@ _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
 
 
+def proveedor_exige_api_key(nombre: str) -> bool:
+    """Único lugar que decide si un proveedor LLM necesita API key.
+
+    Ollama es local y no usa secreto; los proveedores en la nube sí. Lo consultan
+    el arranque, el hot-reload y ``_is_configured``: antes cada uno comparaba
+    contra ``"ollama"`` a mano y el arranque se lo olvidaba (review Codex #1234).
+    """
+    return nombre.strip().lower() != "ollama"
+
+
+def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
+    """API key con la que arranca el proveedor elegido.
+
+    La específica del proveedor (``<proveedor>_api_key``) y, si está vacía, la
+    genérica ``llm_api_key``. Un proveedor que no exige key (Ollama) arranca con
+    ``""``; uno que la exige y no la tiene levanta ``ProviderConfigError``, y el
+    arranque deja el router sin proveedor (nunca cae a otro).
+    """
+    if not proveedor_exige_api_key(provider_name):
+        return ""
+    provider_key_name = f"{provider_name}_api_key"
+    api_key = getattr(local_cfg, provider_key_name, None)
+    if not api_key:
+        api_key = local_cfg.llm_api_key
+        if api_key:
+            logger.info(
+                "Using generic llm_api_key for provider '%s' (provider-specific key '%s' is empty).",
+                provider_name,
+                provider_key_name,
+            )
+    if not api_key:
+        raise ProviderConfigError(
+            f"No API key found for provider '{provider_name}'. "
+            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
+        )
+    return str(api_key)
+
+
 def _es_mock_externo(valor: object) -> bool:
     """Evita importar ``unittest.mock`` en tiempo de arranque o binarios congelados."""
     return type(valor).__module__.startswith("unittest.mock")
@@ -784,7 +822,7 @@ class AppContext:
         # que el arranque y el bridge): un provider recién elegido puede no tener
         # slot propio aún.
         key = api_key
-        if not key and provider != "ollama":
+        if not key and proveedor_exige_api_key(provider):
             key = (
                 leer_secreto_de_keyring(f"{provider}_api_key", logger=logger)
                 or leer_secreto_de_keyring("llm_api_key", logger=logger)
@@ -1766,25 +1804,12 @@ class AppContext:
                     logger.info("Zero-config: Skyrim detected at %s", detected_skyrim)
 
             provider_name = self._args.provider if self._args.provider else local_cfg.llm_provider
+            # Definida antes del try: si falta la key, el vault se provisiona más abajo con "".
+            api_key = ""
             try:
-                # Extraer llave dinámicamente sin tocar os.environ.
-                # Usamos keyring directamente para evitar el cortocircuito
-                # con cadenas vacías que enmascara fallos de credenciales.
-                provider_key_name = f"{provider_name}_api_key"
-                api_key = getattr(local_cfg, provider_key_name, None)
-                if not api_key:
-                    api_key = local_cfg.llm_api_key
-                    if api_key:
-                        logger.info(
-                            "Using generic llm_api_key for provider '%s' (provider-specific key '%s' is empty).",
-                            provider_name,
-                            provider_key_name,
-                        )
-                if not api_key:
-                    raise ProviderConfigError(
-                        f"No API key found for provider '{provider_name}'. "
-                        f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
-                    )
+                # Extraer llave dinámicamente sin tocar os.environ. Ollama no exige
+                # key (review Codex #1234); un cloud sin key levanta ProviderConfigError.
+                api_key = resolver_api_key_de_arranque(local_cfg, provider_name)
 
                 # Provider-scoped model: read THIS provider's configured model
                 # (never the global llm_model), so switching providers never
@@ -3457,7 +3482,7 @@ def _is_configured(config_path: pathlib.Path) -> bool:
         if cfg._data.get("first_run", True):
             return False
         provider = cfg._data.get("llm_provider", "ollama")
-        if provider == "ollama":
+        if not proveedor_exige_api_key(provider):
             return True
         nombre_de_clave = f"{provider}_api_key"
     except Exception:

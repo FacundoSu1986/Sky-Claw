@@ -144,3 +144,66 @@ async def test_complete_simple_sin_proveedor_sigue_fallando_cerrado(router_sin_p
     # devolverle el mensaje como texto lo haría pasar por un consejo del modelo.
     with pytest.raises(RuntimeError):
         await router_sin_proveedor.complete_simple("sys", "user", MagicMock())
+
+
+# ------------------------------------------------------------------
+# 3. Ollama elegido explícitamente no exige API key en NINGÚN camino
+# ------------------------------------------------------------------
+# Review Codex #1234: la verificación de key del arranque era incondicional, así que
+# quien eligió ollama caía en "falta la API key" (antes lo tapaba el fallback). Los tres
+# caminos que deciden si un proveedor exige key (arranque, hot-reload, _is_configured)
+# pasan ahora por el mismo helper.
+
+
+def test_ollama_no_exige_api_key_y_los_proveedores_cloud_si() -> None:
+    from sky_claw.app_context import proveedor_exige_api_key
+
+    assert proveedor_exige_api_key("ollama") is False
+    assert proveedor_exige_api_key(" Ollama ") is False
+    for nube in ("anthropic", "deepseek", "openai"):
+        assert proveedor_exige_api_key(nube) is True
+
+
+def test_arranque_con_ollama_elegido_y_sin_key_no_pide_key() -> None:
+    from types import SimpleNamespace
+
+    from sky_claw.app_context import resolver_api_key_de_arranque
+
+    cfg = SimpleNamespace(llm_api_key="", ollama_api_key="")
+    assert resolver_api_key_de_arranque(cfg, "ollama") == ""
+
+
+def test_arranque_con_nube_sin_key_sigue_fallando_de_configuracion() -> None:
+    from types import SimpleNamespace
+
+    from sky_claw.app_context import resolver_api_key_de_arranque
+
+    cfg = SimpleNamespace(llm_api_key="", deepseek_api_key="")
+    with pytest.raises(ProviderConfigError):
+        resolver_api_key_de_arranque(cfg, "deepseek")
+    cfg_generica = SimpleNamespace(llm_api_key="clave-generica", deepseek_api_key="")
+    assert resolver_api_key_de_arranque(cfg_generica, "deepseek") == "clave-generica"
+
+
+def test_ningun_camino_de_app_context_compara_ollama_a_mano() -> None:
+    # Ancla que enumera: toda decisión "¿exige key?" pasa por proveedor_exige_api_key.
+    # Una comparación nueva contra "ollama" en app_context.py rompe el test.
+    arbol = ast.parse((RAIZ / "app_context.py").read_text(encoding="utf-8"))
+    comparaciones = [
+        nodo.lineno
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Compare)
+        and any(isinstance(c, ast.Constant) and c.value == "ollama" for c in [nodo.left, *nodo.comparators])
+    ]
+    assert comparaciones == [_linea_del_helper()]
+
+
+def _linea_del_helper() -> int:
+    arbol = ast.parse((RAIZ / "app_context.py").read_text(encoding="utf-8"))
+    helper = next(n for n in arbol.body if isinstance(n, ast.FunctionDef) and n.name == "proveedor_exige_api_key")
+    return next(
+        n.lineno
+        for n in ast.walk(helper)
+        if isinstance(n, ast.Compare)
+        and any(isinstance(c, ast.Constant) and c.value == "ollama" for c in [n.left, *n.comparators])
+    )
