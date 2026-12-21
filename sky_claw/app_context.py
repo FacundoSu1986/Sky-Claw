@@ -174,6 +174,16 @@ _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
 
 
+def normalizar_nombre_de_proveedor(nombre: str | None) -> str:
+    """Nombre canónico del proveedor LLM: sin espacios y en minúsculas.
+
+    Lo usan el arranque y el hot-reload: un TOML editado a mano con
+    ``" DeepSeek "`` no debe buscar otra key ni otro modelo que ``"deepseek"``
+    (review CodeRabbit #1234).
+    """
+    return (nombre or "").strip().lower()
+
+
 def proveedor_exige_api_key(nombre: str) -> bool:
     """Único lugar que decide si un proveedor LLM necesita API key.
 
@@ -181,7 +191,7 @@ def proveedor_exige_api_key(nombre: str) -> bool:
     el arranque, el hot-reload y ``_is_configured``: antes cada uno comparaba
     contra ``"ollama"`` a mano y el arranque se lo olvidaba (review Codex #1234).
     """
-    return nombre.strip().lower() != "ollama"
+    return normalizar_nombre_de_proveedor(nombre) != "ollama"
 
 
 def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
@@ -814,7 +824,7 @@ class AppContext:
         """
         if self.router is None:
             return False
-        provider = provider_name.strip().lower()
+        provider = normalizar_nombre_de_proveedor(provider_name)
 
         # Ollama no usa secreto: ni siquiera sondeamos keyring (que puede lanzar
         # en headless/Linux sin backend) — Codex #225. Para los cloud probamos
@@ -1803,7 +1813,7 @@ class AppContext:
                     config_changed = True
                     logger.info("Zero-config: Skyrim detected at %s", detected_skyrim)
 
-            provider_name = self._args.provider if self._args.provider else local_cfg.llm_provider
+            provider_name = normalizar_nombre_de_proveedor(self._args.provider or local_cfg.llm_provider)
             # Definida antes del try: si falta la key, el vault se provisiona más abajo con "".
             api_key = ""
             try:

@@ -207,3 +207,57 @@ def _linea_del_helper() -> int:
         if isinstance(n, ast.Compare)
         and any(isinstance(c, ast.Constant) and c.value == "ollama" for c in [n.left, *n.comparators])
     )
+
+
+# --- Nombre del proveedor normalizado una sola vez (review CodeRabbit #1234) ---
+# Un TOML editado a mano con " DeepSeek " buscaba "  DeepSeek _api_key" y fallaba;
+# el hot-reload ya normalizaba y el arranque no. Ahora los dos pasan por el helper.
+
+
+@pytest.mark.parametrize(
+    ("crudo", "esperado"),
+    [(" DeepSeek ", "deepseek"), ("OLLAMA", "ollama"), ("anthropic", "anthropic"), ("", ""), (None, "")],
+)
+def test_normalizar_nombre_de_proveedor(crudo: str | None, esperado: str) -> None:
+    from sky_claw.app_context import normalizar_nombre_de_proveedor
+
+    assert normalizar_nombre_de_proveedor(crudo) == esperado
+
+
+def test_nombre_con_espacios_encuentra_su_key_especifica() -> None:
+    from types import SimpleNamespace
+
+    from sky_claw.app_context import normalizar_nombre_de_proveedor, resolver_api_key_de_arranque
+
+    cfg = SimpleNamespace(llm_api_key="", deepseek_api_key="clave-especifica")
+    nombre = normalizar_nombre_de_proveedor(" DeepSeek ")
+    assert resolver_api_key_de_arranque(cfg, nombre) == "clave-especifica"
+
+
+def _llamadas_a(funcion: ast.AST, nombre: str) -> int:
+    return sum(
+        1 for n in ast.walk(funcion) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == nombre
+    )
+
+
+def test_arranque_y_hot_reload_normalizan_con_el_mismo_helper() -> None:
+    # Ancla que enumera: los dos caminos que eligen proveedor (arranque y hot-reload)
+    # normalizan con el helper, y no queda ningún .strip().lower() suelto fuera de él.
+    arbol = ast.parse((RAIZ / "app_context.py").read_text(encoding="utf-8"))
+    funciones = {n.name: n for n in ast.walk(arbol) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for camino in ("_start_full_inner", "reload_llm_provider", "proveedor_exige_api_key"):
+        assert _llamadas_a(funciones[camino], "normalizar_nombre_de_proveedor") >= 1, camino
+
+    sueltos = [
+        n.lineno
+        for nombre, f in funciones.items()
+        if nombre != "normalizar_nombre_de_proveedor"
+        for n in ast.walk(f)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "lower"
+        and isinstance(n.func.value, ast.Call)
+        and isinstance(n.func.value.func, ast.Attribute)
+        and n.func.value.func.attr == "strip"
+    ]
+    assert sueltos == []
