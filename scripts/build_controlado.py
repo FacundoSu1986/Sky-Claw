@@ -106,6 +106,19 @@ _PERFIL_A_LOCK: dict[str, str] = {
     "native-parallax": "requirements-native-parallax.lock",
 }
 
+#: Modos de la CLI en el orden en que ``main`` los despacha: corre el primero que se pidió y sale. Un modo combinado
+#: con otro quedaría sin ejecutar en silencio (``--sanitize-toc`` tapaba a ``--verify-report --require-legal-gate`` y
+#: salía con 0 sin leer el reporte), así que ``modos_en_conflicto`` rechaza esas combinaciones.
+#: tests/test_build_controlado.py ata esta tupla, por AST, a las ramas reales de ``main``.
+_MODOS_CLI: tuple[str, ...] = ("sanitize_toc", "prepare_venv", "verify_report", "validate_venv")
+
+#: Modos que el modo principal usa como parámetro y por eso pueden acompañarlo: ``--validate-venv`` es el venv de
+#: ``--sanitize-toc`` y el venv que valida ``--verify-report`` (las dos combinaciones que usa ci.yml).
+_PARAMETROS_DE_MODO: dict[str, frozenset[str]] = {
+    "sanitize_toc": frozenset({"validate_venv"}),
+    "verify_report": frozenset({"validate_venv"}),
+}
+
 
 class BuildControladoError(ValueError):
     """Error fail-closed durante validación o ejecución del build controlado."""
@@ -1235,6 +1248,24 @@ def _cargar_identidad_fuente_previa(
     return dict(source_pre), blockers
 
 
+def modos_en_conflicto(pedidos: Sequence[str]) -> list[str]:
+    """Modos pedidos que el modo principal dejaría sin ejecutar; vacío si la combinación es válida.
+
+    El principal es el primero de ``_MODOS_CLI`` que se pidió, porque ``main`` lo despacha primero y sale. Otro modo
+    solo lo acompaña si el principal lo usa como parámetro (``_PARAMETROS_DE_MODO``).
+    """
+    ordenados = [modo for modo in _MODOS_CLI if modo in pedidos]
+    if not ordenados:
+        return []
+    principal, *resto = ordenados
+    admitidos = _PARAMETROS_DE_MODO.get(principal, frozenset())
+    return [modo for modo in resto if modo not in admitidos]
+
+
+def _flag_de_modo(modo: str) -> str:
+    return "--" + modo.replace("_", "-")
+
+
 def aprueba_gate_de_release(veredicto: Mapping[str, Any]) -> bool:
     """Mismo veredicto que release.yml exige antes de publicar: técnico, certificable y sin bloqueos jurídicos.
 
@@ -1477,6 +1508,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Modo CI: sanea rutas absolutas/personales in-place en un analysis_toc.json exportado (B13).",
     )
     args = parser.parse_args(argv)
+    pedidos = [modo for modo in _MODOS_CLI if getattr(args, modo) is not None]
+    conflicto = modos_en_conflicto(pedidos)
+    if conflicto:
+        parser.error(
+            f"{_flag_de_modo(pedidos[0])} no se combina con {', '.join(_flag_de_modo(m) for m in conflicto)}: "
+            "se corre un solo modo y el otro quedaría sin ejecutar"
+        )
     if args.require_legal_gate and args.verify_report is None:
         parser.error("--require-legal-gate solo se admite con --verify-report")
 

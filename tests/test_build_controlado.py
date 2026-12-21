@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
 import re
 import subprocess
@@ -1369,6 +1370,185 @@ def test_require_legal_gate_fuera_de_verify_report_falla_cerrado(capsys: pytest.
 
     assert exc.value.code == 2
     assert "--require-legal-gate solo se admite con --verify-report" in capsys.readouterr().err
+
+
+# Modos de la CLI: main corre uno solo y sale, así que ninguno puede quedar tapado en silencio por otro (hallazgo de
+# CodeRabbit en el PR #1239: `--sanitize-toc` corría antes que `--verify-report --require-legal-gate` y salía con 0).
+
+
+class _ModoEjecutadoError(Exception):
+    """La lanzan los espías: el modo que nombra llegó a correr."""
+
+
+def _flag(modo: str) -> str:
+    return "--" + modo.replace("_", "-")
+
+
+def _espiar_modos(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, list[str]]:
+    """Cambia la primera operación de cada modo por un espía y devuelve los argumentos de cada modo.
+
+    Un modo que corre se delata sin efectos: no crea venv, no llama a pip y no reescribe archivos.
+    """
+
+    def espia(modo: str) -> Any:
+        def _f(*_a: Any, **_k: Any) -> Any:
+            raise _ModoEjecutadoError(modo)
+
+        return _f
+
+    monkeypatch.setattr(bc, "sanear_analysis_toc", espia("sanitize_toc"))
+    monkeypatch.setattr(bc, "parsear_lockfile_con_hashes", espia("prepare_venv o validate_venv"))
+    monkeypatch.setattr(bc, "_verificar_reporte_ci", espia("verify_report"))
+    toc = tmp_path / "analysis_toc.json"
+    toc.write_text('{"pure": [], "binaries": [], "datas": []}', encoding="utf-8")
+    return {
+        "sanitize_toc": ["--sanitize-toc", str(toc)],
+        "prepare_venv": ["--prepare-venv", str(tmp_path / "venv-nuevo")],
+        "verify_report": ["--verify-report", str(tmp_path / "reporte.json")],
+        "validate_venv": ["--validate-venv", str(tmp_path / "venv")],
+    }
+
+
+def _correr_modos(argv: list[str]) -> str:
+    """``rechazado`` si argparse corta antes de correr un modo; si no, ``corre <modo>`` según el espía."""
+    try:
+        bc.main(argv)
+    except SystemExit as exc:
+        return f"rechazado (código {exc.code})"
+    except _ModoEjecutadoError as exc:
+        return f"corre {exc}"
+    return "terminó sin correr ningún modo"
+
+
+def test_require_legal_gate_no_queda_tapado_por_un_modo_anterior(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """El caso de CodeRabbit: un modo que main despacha antes que ``--verify-report`` salía con 0 sin leer el reporte.
+
+    Pasaba aunque el reporte no existiera y aunque se pidiera el gate legal: ``--require-legal-gate`` quedaba ignorado.
+    """
+    # Arrange
+    args = _espiar_modos(monkeypatch, tmp_path)
+    anteriores = ("sanitize_toc", "prepare_venv")
+
+    # Act
+    resultados = {}
+    for modo in anteriores:
+        resultados[modo] = _correr_modos([*args[modo], *args["verify_report"], "--require-legal-gate"])
+        resultados[f"{modo}_mensaje"] = "--verify-report" in capsys.readouterr().err
+
+    # Assert
+    assert resultados == {
+        "sanitize_toc": "rechazado (código 2)",
+        "sanitize_toc_mensaje": True,
+        "prepare_venv": "rechazado (código 2)",
+        "prepare_venv_mensaje": True,
+    }
+    assert anteriores == bc._MODOS_CLI[: bc._MODOS_CLI.index("verify_report")]
+
+
+def _ramas_de_modo_de_main() -> list[str]:
+    """Modos que ``main`` despacha, en orden: cada ``if`` del ``try`` que termina en ``return``.
+
+    Una rama con otra forma queda anotada como no reconocida, para que el ancla falle y alguien la clasifique.
+    """
+    arbol = ast.parse((RAIZ / "scripts" / "build_controlado.py").read_text(encoding="utf-8"))
+    funcion = next(n for n in arbol.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    bloque = next(n for n in funcion.body if isinstance(n, ast.Try))
+    modos: list[str] = []
+    for nodo in bloque.body:
+        if not (isinstance(nodo, ast.If) and isinstance(nodo.body[-1], ast.Return)):
+            continue
+        test = nodo.test
+        if (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Attribute)
+            and isinstance(test.left.value, ast.Name)
+            and test.left.value.id == "args"
+            and len(test.ops) == 1
+            and isinstance(test.ops[0], ast.IsNot)
+            and isinstance(test.comparators[0], ast.Constant)
+            and test.comparators[0].value is None
+        ):
+            modos.append(test.left.attr)
+        else:
+            modos.append(f"<rama no reconocida en la línea {nodo.lineno}>")
+    return modos
+
+
+def test_los_modos_de_la_cli_son_los_que_main_despacha_y_estan_congelados() -> None:
+    """Toda rama de ``main`` que corre un modo y sale está declarada en ``_MODOS_CLI``, en el mismo orden.
+
+    Un modo nuevo sin declarar rompe este test: sin declararlo, la validación de combinaciones no lo vería y podría
+    tapar en silencio a otro modo.
+    """
+    assert bc._MODOS_CLI == ("sanitize_toc", "prepare_venv", "verify_report", "validate_venv")
+    assert _ramas_de_modo_de_main() == list(bc._MODOS_CLI)
+    assert {
+        "sanitize_toc": frozenset({"validate_venv"}),
+        "verify_report": frozenset({"validate_venv"}),
+    } == bc._PARAMETROS_DE_MODO
+
+
+def test_cada_par_de_modos_corre_el_principal_o_se_rechaza(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Enumera todos los pares de modos: o el segundo es un parámetro del primero, o la combinación se rechaza.
+
+    ``--validate-venv`` es el venv de ``--sanitize-toc`` y el venv que valida ``--verify-report``: esos dos pares son
+    los que usa CI y siguen valiendo. Ningún par puede correr un modo y dejar el otro sin ejecutar.
+    """
+    # Arrange
+    args = _espiar_modos(monkeypatch, tmp_path)
+    esperado = {
+        ("sanitize_toc", "prepare_venv"): "rechazado (código 2)",
+        ("sanitize_toc", "verify_report"): "rechazado (código 2)",
+        ("sanitize_toc", "validate_venv"): "corre sanitize_toc",
+        ("prepare_venv", "verify_report"): "rechazado (código 2)",
+        ("prepare_venv", "validate_venv"): "rechazado (código 2)",
+        ("verify_report", "validate_venv"): "corre verify_report",
+    }
+
+    # Act
+    resultados = {}
+    for primero, segundo in itertools.combinations(bc._MODOS_CLI, 2):
+        resultados[(primero, segundo)] = _correr_modos([*args[primero], *args[segundo]])
+
+    # Assert
+    assert set(args) == set(bc._MODOS_CLI)
+    assert resultados == esperado
+
+
+def _llamadas_de_los_workflows() -> list[tuple[str, tuple[str, ...]]]:
+    """Cada llamada a ``scripts/build_controlado.py`` en los ``run:`` de los workflows, con los modos que pide."""
+    llamadas = []
+    for workflow in sorted((RAIZ / ".github" / "workflows").glob("*.yml")):
+        datos = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        for job in (datos.get("jobs") or {}).values():
+            for paso in job.get("steps") or []:
+                # Une las continuaciones de línea de PowerShell (backtick al final) antes de partir en líneas.
+                guion = re.sub(r"`[ \t]*\r?\n[ \t]*", " ", str(paso.get("run", "")))
+                for linea in guion.splitlines():
+                    tokens = linea.split()
+                    if "scripts/build_controlado.py" not in tokens or linea.lstrip().startswith("#"):
+                        continue
+                    pedidos = set(tokens[tokens.index("scripts/build_controlado.py") + 1 :])
+                    llamadas.append((workflow.name, tuple(m for m in bc._MODOS_CLI if _flag(m) in pedidos)))
+    return llamadas
+
+
+def test_las_llamadas_de_los_workflows_no_combinan_modos_que_se_tapan() -> None:
+    """Las llamadas reales de CI y release, enumeradas por igualdad, pasan la validación de combinaciones.
+
+    Una llamada nueva rompe el test hasta que se la registre acá, y la validación la revisa.
+    """
+    llamadas = _llamadas_de_los_workflows()
+
+    assert sorted(llamadas) == [
+        ("ci.yml", ("prepare_venv",)),
+        ("ci.yml", ("sanitize_toc", "validate_venv")),
+        ("ci.yml", ("verify_report", "validate_venv")),
+        ("release.yml", ()),
+    ]
+    assert {modos: bc.modos_en_conflicto(modos) for _, modos in llamadas} == {modos: [] for _, modos in llamadas}
 
 
 def test_ci_build_cubre_los_perfiles_de_release_y_exige_el_gate_legal() -> None:
