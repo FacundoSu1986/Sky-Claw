@@ -16,6 +16,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
+import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -363,7 +367,7 @@ def test_b15_ci_usa_locks_con_hashes_sin_ampliar_upload_artifact_y_release_perma
     # Assert — B02/B06/B09/B16: build delega instalación aislada/hash-enforced al mismo orquestador
     codigo_orquestador = (RAIZ / "scripts" / "build_controlado.py").read_text(encoding="utf-8")
     assert "--prepare-venv" in texto_build
-    assert "requirements.lock" in texto_build
+    assert "requirements.lock" in {i["lock"] for i in ci["jobs"]["build"]["strategy"]["matrix"]["include"]}
     assert "--require-hashes" in codigo_orquestador
     assert "--no-build-isolation" in codigo_orquestador
     assert "SKYCLAW_EXPORT_ANALYSIS_TOC" in str(build_steps)
@@ -1216,4 +1220,187 @@ def test_lic05b_hermanos_pasan_license_manifest_y_profile_a_reconciliar_sbom() -
     ]
     assert len(ci_lineas) == 1, "Debe existir exactamente una invocación a scripts/reconciliar_sbom.py en ci.yml"
     assert "--license-manifest licenses/third_party/manifest.json" in ci_lineas[0]
-    assert "--profile base" in ci_lineas[0]
+    assert "--profile ${{ matrix.profile }}" in ci_lineas[0]
+    assert "--lockfile ${{ matrix.lock }}" in ci_lineas[0]
+
+
+# ---------------------------------------------------------------------------
+# LIC-AUDIT-2026-12 (P1-C): CI aplica el mismo gate técnico y legal que release.yml, en todos los perfiles
+# ---------------------------------------------------------------------------
+
+
+def _codigo_del_gate_de_release() -> str:
+    release = yaml.safe_load((RAIZ / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    pasos = [
+        p
+        for p in release["jobs"]["build-profile"]["steps"]
+        if p.get("name") == "Enforce technical and legal release gate"
+    ]
+    assert len(pasos) == 1, "release.yml debe tener exactamente un paso de gate técnico y legal"
+    m = re.search(r'python -c "(?P<code>.*?)"\s+\$manifestPath', str(pasos[0]["run"]), re.DOTALL)
+    assert m is not None, 'el gate de release.yml debe invocar `python -c "..." $manifestPath`'
+    return m.group("code")
+
+
+def test_aprueba_gate_de_release_equivale_al_gate_de_release_yml(tmp_path: Path) -> None:
+    """El veredicto que exige CI es, clave por clave, el que release.yml exige antes de publicar.
+
+    Las claves salen del propio release.yml: si el gate de release suma una condición, este test rompe hasta que
+    ``aprueba_gate_de_release`` la incorpore. Cada clave se rompe de a una (valor malo y clave ausente).
+    """
+    # Arrange
+    codigo = _codigo_del_gate_de_release()
+    claves_release = frozenset(re.findall(r"v\.get\('(\w+)'\)", codigo))
+    ok: dict[str, Any] = {
+        "technical_build_valid": True,
+        "certifiable_controlled_build": True,
+        "legal_gate_passed": True,
+        "legal_blockers": [],
+        "technical_blockers": [],
+    }
+    malos: dict[str, Any] = {
+        "technical_build_valid": False,
+        "certifiable_controlled_build": False,
+        "legal_gate_passed": False,
+        "legal_blockers": ["license_uncertainties=1"],
+        "technical_blockers": ["smoke_frozen_executable_failed=1"],
+    }
+    casos: dict[str, dict[str, Any]] = {"ok": ok}
+    for clave in ok:
+        casos[f"{clave}_malo"] = {**ok, clave: malos[clave]}
+        casos[f"{clave}_ausente"] = {k: v for k, v in ok.items() if k != clave}
+
+    # Act
+    resultados = {}
+    for nombre, veredicto in casos.items():
+        ruta = tmp_path / f"{nombre}.json"
+        ruta.write_text(json.dumps({"profile": "base", "verdict": veredicto}), encoding="utf-8")
+        proc = subprocess.run([sys.executable, "-c", codigo, str(ruta)], capture_output=True, text=True, check=False)
+        resultados[nombre] = (proc.returncode == 0, bc.aprueba_gate_de_release(veredicto))
+
+    # Assert
+    assert claves_release == frozenset(ok) == bc.CLAVES_DEL_GATE_DE_RELEASE
+    assert resultados["ok"] == (True, True)
+    distintos = {nombre: r for nombre, r in resultados.items() if r[0] != r[1]}
+    assert not distintos, f"release.yml (izq.) y aprueba_gate_de_release (der.) difieren: {distintos}"
+
+
+def _arnes_verify_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Mismo arnés que B16: EXE real, venv falso validado e identidad fuente limpia; devuelve el armador de args."""
+    exe = tmp_path / "SkyClawApp.exe"
+    exe.write_bytes(b"MZ-ejecutable-del-gate-legal")
+    sha = hashlib.sha256(exe.read_bytes()).hexdigest()
+    venv = tmp_path / "venv"
+    py = venv / ("Scripts" if bc.os.name == "nt" else "bin") / ("python.exe" if bc.os.name == "nt" else "python")
+    py.parent.mkdir(parents=True)
+    py.write_bytes(b"")
+    identidad = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_tree_clean": True,
+        "dirty_entries_count": 0,
+        "inputs_sha256": {"sky_claw.spec": "1" * 64},
+    }
+    pre = tmp_path / "source_pre.json"
+    pre.write_text(
+        json.dumps({"schema_version": 1, "profile": "base", "run_id": None, "source_identity": identidad}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bc, "_obtener_mapa_instalados", lambda *_a, **_k: ("3.11.9", {}))
+    monkeypatch.setattr(bc, "validar_entorno_build", lambda *_a, **_k: [])
+    monkeypatch.setattr(bc, "capturar_identidad_fuente", lambda *_a, **_k: identidad)
+
+    def armar(nombre: str, reporte: dict[str, Any]) -> list[str]:
+        reporte = {**reporte, "exe": {"name": "SkyClawApp.exe", "sha256": sha, "bytes": exe.stat().st_size}}
+        ruta = tmp_path / f"{nombre}.json"
+        ruta.write_text(json.dumps(reporte), encoding="utf-8")
+        return [
+            "--verify-report",
+            str(ruta),
+            "--profile",
+            "base",
+            "--exe",
+            str(exe),
+            "--validate-venv",
+            str(venv),
+            "--source-pre",
+            str(pre),
+            "--smoke-outcome",
+            "success",
+        ]
+
+    return armar
+
+
+def test_verify_report_con_require_legal_gate_rechaza_lo_que_el_gate_tecnico_solo_aprueba(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un build técnicamente válido con bloqueos jurídicos pasa el gate técnico, pero no el de release.
+
+    Era el hueco de CI: toleraba el exit 1 del reconciliador y ``--verify-report`` miraba solo la validez técnica,
+    así que un bloqueo jurídico aparecía recién al empujar el tag.
+    """
+    # Arrange
+    armar = _arnes_verify_report(tmp_path, monkeypatch)
+    con_bloqueos_juridicos = _reporte_base_tecnico_valido()  # gate_passed=False y tres bloqueos jurídicos conocidos
+    limpio = {**_reporte_base_tecnico_valido(), "gate_passed": True, "blockers": []}
+    gate_caido_sin_bloqueos = {**limpio, "gate_passed": False}
+
+    # Act
+    rc_tecnico = bc.main(armar("juridico", con_bloqueos_juridicos))
+    rc_juridico = bc.main([*armar("juridico", con_bloqueos_juridicos), "--require-legal-gate"])
+    rc_limpio = bc.main([*armar("limpio", limpio), "--require-legal-gate"])
+    rc_gate_caido = bc.main([*armar("gate_caido", gate_caido_sin_bloqueos), "--require-legal-gate"])
+
+    # Assert
+    assert rc_tecnico == bc.EXIT_OK
+    assert rc_juridico == bc.EXIT_FAIL_CLOSED
+    assert rc_limpio == bc.EXIT_OK
+    assert rc_gate_caido == bc.EXIT_FAIL_CLOSED
+
+
+def test_require_legal_gate_fuera_de_verify_report_falla_cerrado(capsys: pytest.CaptureFixture[str]) -> None:
+    """El flag solo tiene sentido verificando un reporte: en otro modo no puede ignorarse en silencio.
+
+    El mensaje distingue este rechazo del de argparse ante un flag desconocido, que también sale con código 2.
+    """
+    with pytest.raises(SystemExit) as exc:
+        bc.main(["--require-legal-gate", "--profile", "base"])
+
+    assert exc.value.code == 2
+    assert "--require-legal-gate solo se admite con --verify-report" in capsys.readouterr().err
+
+
+def test_ci_build_cubre_los_perfiles_de_release_y_exige_el_gate_legal() -> None:
+    """El job build de CI construye y verifica cada perfil que release.yml publica, con el gate legal de release.
+
+    La matriz se compara por igualdad con ``_PERFIL_A_LOCK`` y con la matriz de release; ningún paso del job puede
+    quedar fijo a un perfil o a un lock (un perfil nuevo o un paso que se olvide del parámetro rompen el test).
+    """
+    # Arrange
+    ci = yaml.safe_load((RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    release = yaml.safe_load((RAIZ / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    build = ci["jobs"]["build"]
+    include = build["strategy"]["matrix"]["include"]
+    texto = "\n".join(str(s.get("run", "")) for s in build["steps"])
+    pasos = {s.get("name", ""): str(s.get("run", "")) for s in build["steps"]}
+
+    # Act
+    perfiles = re.findall(r"--profile\s+(\$\{\{[^}]*\}\}|\S+)", texto)
+    locks = re.findall(r"--lockfile\s+(\$\{\{[^}]*\}\}|\S+)", texto)
+    verify = [
+        linea
+        for linea in pasos["Inventory and reconcile frozen executable (PR-LIC-03A/B)"].splitlines()
+        if "--verify-report" in linea
+    ]
+
+    # Assert
+    assert sorted((i["profile"], i["lock"]) for i in include) == sorted(bc._PERFIL_A_LOCK.items())
+    assert sorted(i["profile"] for i in include) == sorted(
+        release["jobs"]["build-profile"]["strategy"]["matrix"]["profile"]
+    )
+    assert build["strategy"]["fail-fast"] is False
+    assert "matrix.profile" in build["name"]
+    assert perfiles and set(perfiles) == {"${{ matrix.profile }}"}
+    assert locks and set(locks) == {"${{ matrix.lock }}"}
+    assert len(verify) == 1 and "--require-legal-gate" in verify[0]
