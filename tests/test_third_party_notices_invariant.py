@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -1512,3 +1513,203 @@ def test_auto_parallax_regla_fija_el_commit_del_original_sin_cambiar_licencia_ni
     assert enlaces, "la atribución debe enlazar src/XSEPlugin.cpp en un commit de 40 caracteres hex"
     assert len(set(enlaces)) == 1, f"la atribución nombra commits distintos: {sorted(set(enlaces))}"
     assert "copyright" not in "".join(cabecera).lower()
+
+
+# ── Geometría de íconos de terceros incrustada en la GUI (Lucide ISC / Feather MIT) ──
+
+ICONS_PATH = REPO_ROOT / "sky_claw" / "app" / "gui" / "icons.py"
+
+_TEXTO_LUCIDE = "licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt"
+_TEXTO_FEATHER = "licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt"
+
+#: Componentes del manifiesto para la geometría SVG copiada de sets de íconos (igualdad literal del
+#: componente entero). No son ``vendored_frontend_asset``: no viajan como paquete sino como strings
+#: dentro del código propio, que va en el wheel, el sdist y ambos ``.exe``.
+_COMPONENTES_DE_ICONOS_ESPERADOS: dict[str, dict[str, Any]] = {
+    "icons:lucide": {
+        "component_id": "icons:lucide",
+        "name": "lucide-static",
+        "version": "0.565.0",
+        "type": "embedded_svg_icons",
+        "profiles": ["base", "native-parallax"],
+        "license_declared": "ISC",
+        # El LICENSE de Lucide deja las porciones derivadas de Feather bajo MIT y trae ese texto.
+        "license_concluded": "ISC AND MIT",
+        "source_obligation": "NO",
+        "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+        "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+        "remediation_phase": "LIC-AUDIT-2026-12",
+        "unresolved_questions": "",
+        "license_documents": [_TEXTO_LUCIDE],
+        "document_coverage": "FULL_TEXT_VERIFIED",
+    },
+    "icons:feather": {
+        "component_id": "icons:feather",
+        "name": "feather-icons",
+        "version": "4.29.2",
+        "type": "embedded_svg_icons",
+        "profiles": ["base", "native-parallax"],
+        "license_declared": "MIT",
+        "license_concluded": "MIT",
+        "source_obligation": "NO",
+        "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+        "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+        "remediation_phase": "LIC-AUDIT-2026-12",
+        "unresolved_questions": "",
+        "license_documents": [_TEXTO_FEATHER],
+        "document_coverage": "FULL_TEXT_VERIFIED",
+    },
+}
+
+#: Frases que distinguen el texto íntegro de cada licencia; el copyright va incluido porque ISC y MIT
+#: exigen conservar el aviso, no solo el permiso.
+_FRASES_DEL_TEXTO_DE_ICONOS: dict[str, tuple[str, ...]] = {
+    _TEXTO_LUCIDE: (
+        "ISC License",
+        "All other copyright (c) for Lucide are held by Lucide Contributors",
+        "The MIT License (MIT) (for portions derived from Feather)",
+        "Copyright (c) 2013-2026 Cole Bemis",
+    ),
+    _TEXTO_FEATHER: (
+        "The MIT License (MIT)",
+        "Copyright (c) 2013-2023 Cole Bemis",
+    ),
+}
+
+#: Constantes de ``icons.py`` cuyo valor es un SVG inline (igualdad literal). Todas copian geometría de
+#: Lucide (``lock`` y ``lock-open`` son, además, porciones de Feather) y se nombran en la §8 del aviso.
+_CONSTANTES_SVG_DE_ICONS_PY = frozenset(
+    {"_ICON_ROCKET", "_ICON_SHIELD_CHECK", "_ICON_SWORDS", "_ICON_LOCK", "_ICON_UNLOCK"}
+)
+
+#: Sitios de SVG inline (``<svg`` crudo o ``%3Csvg`` dentro de un data URI) por archivo trackeado bajo
+#: ``sky_claw/``, que es lo que viaja en el wheel y en ambos ``.exe``. Igualdad literal: un SVG nuevo
+#: rompe el test hasta que se decide su procedencia. Si copia geometría de Lucide o Feather, se nombra
+#: en la §8 de THIRD_PARTY_NOTICES.md y su archivo entra en ``_ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS``;
+#: si es un dibujo propio, alcanza con actualizar el conteo.
+_SITIOS_SVG_POR_ARCHIVO: dict[str, int] = {
+    # Las cinco constantes _ICON_* (Lucide / Feather).
+    "sky_claw/app/gui/icons.py": 5,
+    # Medallón rúnico de las tarjetas de ritual (propio).
+    "sky_claw/app/gui/ornaments.py": 1,
+    # Grano de ruido (feTurbulence) y los rombos del divisor en mask y -webkit-mask (propios).
+    "sky_claw/app/gui/styles.css": 3,
+    # Renderer de _NAV, lupa del buscador, engranaje y botón de enviar (Feather / Lucide); insignia del
+    # asistente y ornamento de esquina (propios).
+    "sky_claw/app/gui/views/forge_dashboard.py": 6,
+}
+
+#: Archivos con geometría copiada de Lucide o Feather (igualdad con los que nombran esos sets).
+_ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS = frozenset(
+    {
+        "sky_claw/app/gui/icons.py",
+        "sky_claw/app/gui/views/forge_dashboard.py",
+    }
+)
+
+_SITIO_SVG = re.compile(rb"<svg\b|%3Csvg\b", re.IGNORECASE)
+_MENCION_DE_SET_DE_ICONOS = re.compile(rb"\b(?:lucide|feather)\b", re.IGNORECASE)
+
+
+def _seccion_de_iconos_de_notices() -> str:
+    texto = NOTICES_PATH.read_text(encoding="utf-8")
+    seccion = re.search(r"^## 8\. Embedded GUI Icon Geometry.*?(?=^## |\Z)", texto, re.MULTILINE | re.DOTALL)
+    assert seccion is not None, "THIRD_PARTY_NOTICES.md no tiene la §8 de geometría de íconos"
+    return seccion.group(0)
+
+
+def _contenido_de_archivos_trackeados(prefijo: str) -> dict[str, bytes]:
+    """Bytes de cada archivo trackeado bajo ``prefijo``: la enumeración sale de git, no de una lista."""
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("distribución sin .git: no hay árbol trackeado que enumerar")
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", prefijo],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    rutas = [r for r in proc.stdout.decode("utf-8").split("\0") if r]
+    assert len(rutas) > 100, f"git ls-files devolvió un árbol sospechosamente chico bajo {prefijo}: {len(rutas)}"
+    return {rel: (REPO_ROOT / rel).read_bytes() for rel in rutas if (REPO_ROOT / rel).is_file()}
+
+
+def test_geometria_de_lucide_y_feather_declarada_con_texto_integro_en_el_manifiesto() -> None:
+    """Los íconos copiados de Lucide (ISC) y Feather (MIT) tienen componente, texto íntegro y aviso."""
+    manifiesto = _cargar_manifiesto()
+    docs_por_ruta = {d["path"]: d for d in manifiesto["documents"]}
+    seccion = _seccion_de_iconos_de_notices()
+
+    iconos = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "embedded_svg_icons"}
+
+    assert iconos == _COMPONENTES_DE_ICONOS_ESPERADOS
+    for cid, comp in iconos.items():
+        for ruta in comp["license_documents"]:
+            assert docs_por_ruta[ruta]["referenced_by"] == [cid]
+            assert f"`{ruta}`" in seccion, f"la §8 no nombra el texto de {cid}: {ruta}"
+            texto = (REPO_ROOT / ruta).read_text(encoding="utf-8")
+            faltantes = [f for f in _FRASES_DEL_TEXTO_DE_ICONOS[ruta] if f not in texto]
+            assert not faltantes, f"{ruta} no es el texto íntegro esperado; faltan: {faltantes}"
+
+
+def test_constantes_svg_de_icons_py_congeladas_y_nombradas_en_notices() -> None:
+    """Toda constante de ``icons.py`` con un SVG está congelada y la §8 del aviso la nombra."""
+    arbol = ast.parse(ICONS_PATH.read_text(encoding="utf-8"))
+    constantes: set[str] = set()
+    for nodo in arbol.body:
+        if isinstance(nodo, ast.Assign):
+            destinos, valor = list(nodo.targets), nodo.value
+        elif isinstance(nodo, ast.AnnAssign) and nodo.value is not None:
+            destinos, valor = [nodo.target], nodo.value
+        else:
+            continue
+        literales = [n.value for n in ast.walk(valor) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        if any(_SITIO_SVG.search(lit.encode("utf-8")) for lit in literales):
+            constantes.update(d.id for d in destinos if isinstance(d, ast.Name))
+
+    seccion = _seccion_de_iconos_de_notices()
+
+    assert constantes == _CONSTANTES_SVG_DE_ICONS_PY
+    sin_aviso = sorted(c for c in constantes if f"`{c}`" not in seccion)
+    assert not sin_aviso, f"constantes con geometría de terceros que la §8 no nombra: {sin_aviso}"
+
+
+def test_sitios_svg_de_lo_que_se_distribuye_enumerados_por_archivo() -> None:
+    """Cada SVG inline que viaja en el paquete está contado: uno nuevo obliga a declarar su procedencia."""
+    contenidos = _contenido_de_archivos_trackeados("sky_claw")
+
+    encontrados = {rel: len(_SITIO_SVG.findall(datos)) for rel, datos in contenidos.items()}
+
+    assert {rel: n for rel, n in encontrados.items() if n} == _SITIOS_SVG_POR_ARCHIVO
+
+
+def test_archivos_con_geometria_de_lucide_o_feather_nombrados_en_notices() -> None:
+    """Los archivos que nombran Lucide o Feather son exactamente los que la §8 del aviso atribuye."""
+    contenidos = _contenido_de_archivos_trackeados("sky_claw")
+    seccion = _seccion_de_iconos_de_notices()
+
+    mencionan = {rel for rel, datos in contenidos.items() if _MENCION_DE_SET_DE_ICONOS.search(datos)}
+
+    assert mencionan == _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS
+    assert _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS.issubset(_SITIOS_SVG_POR_ARCHIVO)
+    sin_aviso = sorted(rel for rel in _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS if f"`{rel}`" not in seccion)
+    assert not sin_aviso, f"archivos con geometría de terceros que la §8 no nombra: {sin_aviso}"
+
+
+def test_encabezado_de_notices_nombra_las_cuatro_superficies_de_distribucion() -> None:
+    """El encabezado dice dónde viaja la carga legal y que el «only» alcanza a toda distribución.
+
+    Antes solo nombraba ``SkyClawApp.exe``: ni el ejecutable ``native-parallax`` ni el wheel, que también
+    llevan ``sky_claw/legal/`` y la transcripción ``GPL-3.0-only``.
+    """
+    texto = NOTICES_PATH.read_text(encoding="utf-8")
+    encabezado = texto.split("\n## 1.", 1)[0]
+    oraciones = re.split(r"(?<=\.)\s+", encabezado)
+
+    oraciones_only = [o for o in oraciones if "**`GPL-3.0-only`**" in o]
+
+    for requerido in ("`sky_claw/legal/`", "`LICENSE`", "--export-licenses", "`SkyClawApp-native-parallax.exe`"):
+        assert requerido in encabezado, f"el encabezado no menciona {requerido}"
+    assert len(oraciones_only) == 1, f"se esperaba una sola oración con el «only»: {oraciones_only}"
+    for superficie in ("`SkyClawApp.exe`", "`SkyClawApp-native-parallax.exe`", "wheel", "sdist"):
+        assert superficie in oraciones_only[0], f"la oración del «only» no alcanza a {superficie}"
