@@ -8,7 +8,8 @@
 >
 > **Nota de estado:** Este documento describe el mecanismo técnico de **LGPL-2.1 §6(a)** y la
 > entrega de fuentes **MPL-2.0 §3.2(a)** (`bidict`, `certifi`, `grpcio`, `meteorjson`). No constituye
-> asesoramiento jurídico ni certificación legal (`B-LIC02-03` y `PR-LIC-04` pendientes). El binario
+> asesoramiento jurídico ni certificación legal (`legal_certification=False`; sin bloqueos jurídicos
+> retenidos en `PR-LIC-01..07`, ver §7 de `THIRD_PARTY_NOTICES.md`). El binario
 > reconstruido por el usuario se etiqueta `EXPERIMENTAL_USER_MODIFIED` (no es un build oficial
 > certificado ni firmado).
 
@@ -22,8 +23,9 @@ a `recombinar_lgpl.py`), el paquete contiene:
 - `compliance_manifest.json`: identidad exacta del commit, perfil (`base` o `native-parallax`),
   SHA-256 del EXE de referencia, lista de los 9 componentes copyleft, hashes y bloqueos jurídicos retenidos.
 - `SHA256SUMS.txt`: hashes binarios SHA-256 de todos los demás archivos del paquete.
-- `app_source/sky_claw_<commit12>.zip`: snapshot íntegro del código fuente de Sky-Claw (`MIT`, que
-  permite modificación para uso propio e ingeniería inversa para depurar dichas modificaciones),
+- `app_source/sky_claw_<commit12>.zip`: snapshot íntegro del código fuente de Sky-Claw
+  (`GPL-3.0-or-later` para el código propio y `GPL-3.0-only` para el `SkyClawApp.exe` combinado, que
+  permiten modificación para uso propio e ingeniería inversa para depurar dichas modificaciones),
   `sky_claw.spec`, `pyproject.toml`, `requirements-build.lock` y `requirements*.lock`.
 - `sources/lgpl/`: los 5 `sdist` exactos (`py7zr-1.1.3.tar.gz`, `multivolumefile-0.2.3.tar.gz`,
   `pybcj-1.0.7.tar.gz`, `inflate64-1.0.4.tar.gz`, `pyppmd-1.3.1.tar.gz`).
@@ -63,14 +65,14 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
    la publicación oficial (y pasalo luego vía `--expected-bundle-sha256 <SHA256>`):
 
    ```powershell
-   Get-FileHash .\SkyClawApp-0.2.4-base-compliance-sources.zip -Algorithm SHA256
+   Get-FileHash .\SkyClawApp-0.3.0-base-compliance-sources.zip -Algorithm SHA256
    ```
 
 2. **Extraer `app_source` y el `sdist` de la biblioteca LGPL que deseás modificar** en directorios de
    trabajo nuevos (sin modificar el paquete original):
 
    ```powershell
-   Expand-Archive .\SkyClawApp-0.2.4-base-compliance-sources.zip -DestinationPath .\paquete_extraido
+   Expand-Archive .\SkyClawApp-0.3.0-base-compliance-sources.zip -DestinationPath .\paquete_extraido
    Expand-Archive .\paquete_extraido\app_source\sky_claw_*.zip -DestinationPath .\app_src
    mkdir .\src_lgpl
    tar -xzf .\paquete_extraido\sources\lgpl\pybcj-1.0.7.tar.gz -C .\src_lgpl
@@ -106,7 +108,7 @@ de **1 a 5** opciones `--wheel` (con SHA-256 opcional `RUTA=SHA256`):
 
 ```powershell
 python .\paquete_extraido\recombinar_lgpl.py `
-  --bundle ".\SkyClawApp-0.2.4-base-compliance-sources.zip" `
+  --bundle ".\SkyClawApp-0.3.0-base-compliance-sources.zip" `
   --expected-bundle-sha256 "<SHA256_PUBLICADO_DEL_BUNDLE>" `
   --work-dir ".\recombinacion_salida" `
   --wheel ".\mis_wheels\pybcj-1.0.7-cp311-cp311-win_amd64.whl"
@@ -116,7 +118,7 @@ Para sustituir **varias** bibliotecas LGPL en una misma recombinación (composic
 
 ```powershell
 python .\paquete_extraido\recombinar_lgpl.py `
-  --bundle ".\SkyClawApp-0.2.4-base-compliance-sources.zip" `
+  --bundle ".\SkyClawApp-0.3.0-base-compliance-sources.zip" `
   --expected-bundle-sha256 "<SHA256_PUBLICADO_DEL_BUNDLE>" `
   --work-dir ".\recombinacion_multi" `
   --wheel ".\mis_wheels\py7zr-1.1.3-py3-none-any.whl" `

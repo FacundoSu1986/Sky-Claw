@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -1422,6 +1423,67 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
     assert "`RELEASE_PUBLICATION_HOLD` remains **ACTIVE**" not in notices_txt
     assert "`RELEASE_PUBLICATION_HOLD` is **CLOSED**" in notices_txt
     assert "PR-LIC-07" in notices_txt
+
+
+#: Afirmaciones de que la licencia PROPIA de Sky-Claw es MIT. Las menciones de terceros («texconv MIT»,
+#: «yyjson (MIT)», expresiones SPDX del manifiesto) no matchean.
+_AFIRMACION_MIT_PROPIA = re.compile(
+    r"sky[-_ ]?claw\W{0,3}(?:\(\W?MIT\b|es\s+MIT\b|is\s+MIT\b)"
+    r"|\bproyecto\s+MIT\b"
+    r"|\bde\s+\W?MIT\W?\s+a\s+\W?GPL"
+    r"|SPDX-License-Identifier:\s*MIT\b",
+    re.IGNORECASE,
+)
+
+#: Únicas menciones admitidas (igualdad con multiplicidad): registros fechados de antes de PR-LIC-06 o
+#: que describen la migración. Una afirmación vigente nueva rompe el test, y corregir una de estas
+#: obliga a sacarla de la lista.
+_MENCIONES_MIT_PROPIAS_HISTORICAS = sorted(
+    [
+        ("CHANGELOG.md", "de `MIT` a `GPL"),
+        ("docs/adr/0013-clean-room-native-parallax.md", "Sky-Claw (MIT"),
+        ("docs/design/research/2026-09-21-native-parallax-battle/30_architect_b_hibrida.md", "Sky-Claw (MIT"),
+        ("docs/design/research/2026-09-21-native-parallax-battle/40_critica_cruzada.md", "proyecto MIT"),
+        ("docs/pending_ooda_status.md", "de `MIT` a `GPL"),
+    ]
+)
+
+#: Fuera del barrido: los textos verbatim de terceros; las dos secciones en cuarentena de CLEAN_ROOM.md,
+#: que no se leen (un fallo citaría su contenido en el log); y este archivo, que contiene la lista.
+_EXCLUIDOS_DEL_BARRIDO_MIT = frozenset(
+    {
+        "docs/design/plans/2026-08-19-pre-lod-material-pipeline-v3.md",
+        "docs/design/research/2026-09-19-pre-lod-material-p0-evidence.md",
+        "tests/test_third_party_notices_invariant.py",
+    }
+)
+
+
+def test_ningun_archivo_trackeado_afirma_que_sky_claw_es_mit() -> None:
+    """Barre todos los archivos trackeados: la licencia propia es GPL, no MIT (residuos de PR-LIC-06).
+
+    Así quedaron ``tools_installer.py`` («Sky-Claw es MIT») y la guía de recombinación LGPL
+    («código fuente de Sky-Claw (`MIT`…»), que se distribuye dentro del paquete de cumplimiento.
+    """
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("distribución sin .git: no hay árbol trackeado que barrer")
+    proc = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-z"], capture_output=True, check=False, timeout=60)
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    rutas = [r for r in proc.stdout.decode("utf-8").split("\0") if r]
+    assert len(rutas) > 1000, f"git ls-files devolvió un árbol sospechosamente chico: {len(rutas)}"
+
+    encontradas = sorted(
+        (rel, coincidencia.group(0))
+        for rel in rutas
+        if rel not in _EXCLUIDOS_DEL_BARRIDO_MIT
+        and not rel.startswith("licenses/third_party/texts/")
+        and (REPO_ROOT / rel).is_file()
+        for coincidencia in _AFIRMACION_MIT_PROPIA.finditer(
+            (REPO_ROOT / rel).read_bytes().decode("utf-8", errors="replace")
+        )
+    )
+
+    assert encontradas == _MENCIONES_MIT_PROPIAS_HISTORICAS
 
 
 _REGLA_AUTO_PARALLAX = REPO_ROOT / "sky_claw" / "local" / "assets" / "auto_parallax_regla.py"
