@@ -117,6 +117,10 @@ datas = [
     ("sky_claw/local/tools/synthesis_shim_fuentes", "sky_claw/local/tools/synthesis_shim_fuentes"),
     ("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge", "sky_claw/local/mo2/plugin_bundle/skyclaw_bridge"),
     ("sky_claw/app/security/security_policy.yaml", "sky_claw/app/security"),
+    # Carga legal (GPLv3 §4/§6): el texto de la licencia viaja con el ejecutable y lo exporta
+    # --export-licenses. Cada entrada bajo sky_claw/legal está anclada por igualdad en
+    # test_third_party_notices_invariant.py y en PREFIJOS_DATAS_ESPERADOS_SPEC (--check-spec-datas).
+    ("LICENSE", "sky_claw/legal"),
     ("THIRD_PARTY_NOTICES.md", "sky_claw/legal"),
     ("licenses/third_party", "sky_claw/legal/licenses/third_party"),
 ]

@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from tests._spec_datas import leer_datas_del_spec, materializar_datas_en_bundle
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "licenses" / "third_party" / "manifest.json"
 NOTICES_PATH = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
@@ -20,6 +22,25 @@ FONTS_OFL_PATH = REPO_ROOT / "sky_claw" / "app" / "gui" / "assets" / "fonts" / "
 SPEC_PATH = REPO_ROOT / "sky_claw.spec"
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+#: Documentos que ``--export-licenses`` exige en todo paquete exportado (igualdad literal).
+#: ``LICENSE`` es el texto GPLv3 que §4/§6 obligan a entregar junto al ejecutable.
+_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS = frozenset(
+    {
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "sky_claw/app/gui/assets/fonts/OFL.txt",
+    }
+)
+
+#: Entradas de ``datas`` de ``sky_claw.spec`` cuyo destino es ``sky_claw/legal`` (igualdad literal).
+_DATAS_LEGALES_ESPERADAS_SPEC = frozenset(
+    {
+        ("LICENSE", "sky_claw/legal"),
+        ("THIRD_PARTY_NOTICES.md", "sky_claw/legal"),
+        ("licenses/third_party", "sky_claw/legal/licenses/third_party"),
+    }
+)
 
 #: Expresiones compuestas exactas (AND/OR) verificadas por bytes primarios (L01-04 / L01-11).
 _EXPRESIONES_COMPUESTAS_EXACTAS: dict[str, str] = {
@@ -102,7 +123,7 @@ def validar_manifiesto_contra_inventario_efectivo(
 
 def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
     """Cada archivo listado en manifest.json existe, es ruta autorizada y coincide byte a byte en SHA-256."""
-    from sky_claw.__main__ import _validar_ruta_relativa_manifiesto
+    from sky_claw.__main__ import _DOCUMENTOS_LEGALES_OBLIGATORIOS, _validar_ruta_relativa_manifiesto
 
     manifiesto = _cargar_manifiesto()
     assert manifiesto["schema_version"] == 1
@@ -126,9 +147,9 @@ def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
         assert len(datos) == doc["bytes"], f"Tamaño distinto para {rel}"
         assert hashlib.sha256(datos).hexdigest() == doc["sha256"], f"Hash alterado para {rel}"
 
-    # Documentos obligatorios presentes
-    assert "THIRD_PARTY_NOTICES.md" in rutas_exactas
-    assert "sky_claw/app/gui/assets/fonts/OFL.txt" in rutas_exactas
+    # Documentos obligatorios presentes: se enumeran desde el contrato del export, no a mano.
+    faltantes_obligatorios = _DOCUMENTOS_LEGALES_OBLIGATORIOS - rutas_exactas
+    assert not faltantes_obligatorios, f"Obligatorios ausentes del manifiesto: {sorted(faltantes_obligatorios)}"
 
     # No debe haber archivos huérfanos bajo licenses/third_party/texts/
     textos_en_disco = {
@@ -141,6 +162,23 @@ def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
         f"Desajuste entre disco y manifiesto: extra={textos_en_disco - textos_en_manifiesto}, "
         f"faltantes={textos_en_manifiesto - textos_en_disco}"
     )
+
+
+def test_documentos_legales_obligatorios_del_export_congelados_por_igualdad() -> None:
+    """El export exige LICENSE, NOTICES y OFL: agregar o quitar uno obliga a actualizar esta ancla."""
+    from sky_claw.__main__ import _DOCUMENTOS_LEGALES_OBLIGATORIOS
+
+    assert _DOCUMENTOS_LEGALES_OBLIGATORIOS == _DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS
+
+
+def test_license_del_manifiesto_es_el_license_gpl3_del_repo() -> None:
+    """El documento ``LICENSE`` que viaja y se exporta es exactamente el LICENSE GPLv3 de la raíz del repo."""
+    documentos = {doc["path"]: doc for doc in _cargar_manifiesto()["documents"]}
+    assert "LICENSE" in documentos, "manifest.json no lista LICENSE: el ejecutable saldría sin el texto GPLv3"
+    datos = (REPO_ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+    assert datos.startswith(b"                    GNU GENERAL PUBLIC LICENSE\n                       Version 3,")
+    assert documentos["LICENSE"]["sha256"] == hashlib.sha256(datos).hexdigest()
+    assert documentos["LICENSE"]["bytes"] == len(datos)
 
 
 def test_cobertura_efectiva_locks_expresiones_exactas_y_vendorizados() -> None:
@@ -270,10 +308,68 @@ def test_fuentes_ofl_txt_presente_con_cuatro_familias() -> None:
 
 
 def test_sky_claw_spec_empaqueta_avisos_y_licencias() -> None:
-    """sky_claw.spec incluye THIRD_PARTY_NOTICES.md y licenses/third_party en datas bajo sky_claw/legal."""
-    spec = SPEC_PATH.read_text(encoding="utf-8")
-    assert '("THIRD_PARTY_NOTICES.md", "sky_claw/legal")' in spec
-    assert '("licenses/third_party", "sky_claw/legal/licenses/third_party")' in spec
+    """Las datas del spec con destino sky_claw/legal son exactamente LICENSE, NOTICES y licenses/third_party."""
+    legales = {
+        (origen, destino)
+        for origen, destino in leer_datas_del_spec(SPEC_PATH)
+        if destino == "sky_claw/legal" or destino.startswith("sky_claw/legal/")
+    }
+    assert legales == _DATAS_LEGALES_ESPERADAS_SPEC
+
+
+def test_todo_documento_del_manifiesto_viaja_en_el_bundle_congelado(tmp_path: Path) -> None:
+    """Con las datas reales del spec copiadas como en sys._MEIPASS, el export sale íntegro y con el LICENSE GPLv3."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    bundle = tmp_path / "meipass"
+    materializar_datas_en_bundle(REPO_ROOT, leer_datas_del_spec(SPEC_PATH), bundle)
+    destino = tmp_path / "licencias_exportadas"
+
+    codigo = exportar_licencias_terceros(destino, origen_base=bundle)
+
+    assert codigo == 0
+    for doc in _cargar_manifiesto()["documents"]:
+        exportado = destino / doc["path"]
+        assert exportado.is_file(), f"Documento del manifiesto ausente del bundle congelado: {doc['path']}"
+        assert _sha256_archivo(exportado) == doc["sha256"]
+    licencia_repo = (REPO_ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+    assert (destino / "LICENSE").read_bytes() == licencia_repo
+
+
+def test_export_prefiere_sky_claw_legal_frente_a_documentos_ajenos_en_la_raiz(tmp_path: Path) -> None:
+    """En site-packages o _MEIPASS, un LICENSE/manifest/aviso ajeno en la raíz no desplaza a ``sky_claw/legal``.
+
+    Se enumeran todos los documentos que viajan bajo ``sky_claw/legal``: cada uno tiene un gemelo ajeno en
+    la raíz (el manifest ajeno ni siquiera es JSON). El OFL vive fuera de ``sky_claw/legal`` en el bundle
+    real, así que se resuelve por su ruta directa.
+    """
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    bundle = tmp_path / "site_packages"
+    legal = _crear_origen_minimo(bundle / "sky_claw" / "legal")
+    ofl_rel = Path("sky_claw/app/gui/assets/fonts/OFL.txt")
+    (bundle / ofl_rel).parent.mkdir(parents=True)
+    (legal / ofl_rel).rename(bundle / ofl_rel)
+    gemelos_ajenos = []
+    for archivo in sorted(p for p in legal.rglob("*") if p.is_file()):
+        ajeno = bundle / archivo.relative_to(legal)
+        ajeno.parent.mkdir(parents=True, exist_ok=True)
+        ajeno.write_bytes(b"contenido ajeno de otro paquete instalado\n")
+        gemelos_ajenos.append(archivo.relative_to(legal).as_posix())
+    assert set(gemelos_ajenos) == {
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "licenses/third_party/manifest.json",
+        "licenses/third_party/texts/demo.txt",
+    }
+    destino = tmp_path / "salida"
+
+    codigo = exportar_licencias_terceros(destino, origen_base=bundle)
+
+    assert codigo == 0
+    for rel in gemelos_ajenos:
+        if rel != "licenses/third_party/manifest.json":
+            assert (destino / rel).read_bytes() == (legal / rel).read_bytes(), rel
 
 
 # ── 3. Exportación CLI --export-licenses y negativos L01-10 / L01-11 ─────────
@@ -284,6 +380,7 @@ def _crear_origen_minimo(base: Path, docs_extra: list[dict[str, Any]] | None = N
     (base / "licenses" / "third_party" / "texts").mkdir(parents=True, exist_ok=True)
     (base / "sky_claw" / "app" / "gui" / "assets" / "fonts").mkdir(parents=True, exist_ok=True)
     pares = [
+        ("LICENSE", b"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n"),
         ("THIRD_PARTY_NOTICES.md", b"# Notices\n"),
         ("sky_claw/app/gui/assets/fonts/OFL.txt", b"SIL OPEN FONT LICENSE Version 1.1\n"),
         ("licenses/third_party/texts/demo.txt", b"MIT License\n"),
@@ -309,6 +406,20 @@ def _crear_origen_minimo(base: Path, docs_extra: list[dict[str, Any]] | None = N
         json.dumps({"schema_version": 1, "documents": docs, "components": componentes}), encoding="utf-8"
     )
     return base
+
+
+def test_export_licenses_origen_minimo_sin_mutar_exporta_integro(tmp_path: Path) -> None:
+    """Control positivo: cada negativo de abajo difiere de este origen válido en una sola mutación."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    origen = _crear_origen_minimo(tmp_path / "origen")
+    destino = tmp_path / "salida"
+
+    codigo = exportar_licencias_terceros(destino, origen_base=origen)
+
+    assert codigo == 0
+    for obligatorio in sorted(_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS):
+        assert (destino / obligatorio).read_bytes() == (origen / obligatorio).read_bytes(), obligatorio
 
 
 def test_export_licenses_falla_si_falta_documento_referenciado_por_componente_lgpl(tmp_path: Path) -> None:
@@ -368,7 +479,8 @@ def test_export_licenses_exporta_paquete_integro_incluso_sin_stdout_ni_stderr(
         codigo = exportar_licencias_terceros(destino, origen_base=REPO_ROOT)
 
         assert codigo == 0
-        assert (destino / "THIRD_PARTY_NOTICES.md").is_file()
+        for obligatorio in sorted(_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS):
+            assert (destino / obligatorio).is_file(), f"Falta documento obligatorio exportado: {obligatorio}"
         assert (destino / "licenses" / "third_party" / "manifest.json").is_file()
         manifiesto = _cargar_manifiesto()
         for doc in manifiesto["documents"]:
@@ -452,14 +564,15 @@ def test_export_licenses_rechaza_colision_case_insensitive_windows(tmp_path: Pat
     assert not destino.exists()
 
 
-def test_export_licenses_falla_si_falta_documento_obligatorio_en_manifiesto(tmp_path: Path) -> None:
-    """L01-10 / L01-11 (#4): eliminar un documento obligatorio (OFL.txt) del manifiesto falla cerrado."""
+@pytest.mark.parametrize("obligatorio", sorted(_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS))
+def test_export_licenses_falla_si_falta_documento_obligatorio_en_manifiesto(tmp_path: Path, obligatorio: str) -> None:
+    """L01-10 / L01-11 (#4): quitar del manifiesto cualquier documento obligatorio (enumerados) falla cerrado."""
     from sky_claw.__main__ import exportar_licencias_terceros
 
     origen = _crear_origen_minimo(tmp_path / "origen")
     mp = origen / "licenses" / "third_party" / "manifest.json"
     m = json.loads(mp.read_text(encoding="utf-8"))
-    m["documents"] = [d for d in m["documents"] if d["path"] != "sky_claw/app/gui/assets/fonts/OFL.txt"]
+    m["documents"] = [d for d in m["documents"] if d["path"] != obligatorio]
     mp.write_text(json.dumps(m), encoding="utf-8")
     destino = tmp_path / "salida_incompleta"
 
