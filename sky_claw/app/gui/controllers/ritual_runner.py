@@ -692,13 +692,16 @@ def modo_de_interaccion_o_defecto(valor: object) -> str:
     return MODO_DE_INTERACCION_POR_DEFECTO
 
 
-def payload_de_generar(tool_key: str, modo: object) -> dict[str, Any] | None:
+def payload_de_generar(tool_key: str, modo: object, *, solo_masterlist_local: bool = False) -> dict[str, Any] | None:
     """Payload del botón «Generar» de ``tool_key``: lleva el modo elegido, EXPLÍCITO, si el ritual lo admite.
 
+    En LOOT, la opción local viaja en el mismo pedido que se presenta para aprobación.
     ``None`` para los demás rituales conserva el contrato histórico (payload vacío, defaults del servicio). Para los que
     admiten modo, el asistido también viaja explícito: es lo que el servicio ya asumía por omisión, pero así el payload
     dice lo que el operador eligió y no lo que se infiere de una ausencia.
     """
+    if tool_key == "loot" and solo_masterlist_local:
+        return {"update_masterlist": False}
     if tool_key not in RITUALES_CON_MODO_DE_INTERACCION:
         return None
     return {"interaction_mode": modo_de_interaccion_o_defecto(modo)}

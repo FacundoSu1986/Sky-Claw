@@ -71,6 +71,18 @@ propósito: sin navegador propio, el watchdog apagaba la app a los 90 s o tras u
 sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8). Sin la variable, el `.exe` sigue cerrándose al
 cerrar la pestaña (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`, `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
 
+## Ordenar con las listas locales de LOOT
+
+Con `SKY_CLAW_GUI_LOOT_LOCAL=1` en el proceso de la GUI, «Ordenar Mods» pide usar la
+masterlist y el prelude ya descargados. Sky-Claw comprueba el contenido y el origen
+para la versión de LOOT. Si la copia válida está vencida, la conserva con un aviso.
+Si falta una lista o no es utilizable, la operación falla antes de lanzar LOOT.
+
+Sólo el valor exacto `1` elige esta opción. Por defecto la tarjeta solicita actualizar
+las listas. La elección figura en el pedido de aprobación y se limita a esta operación.
+El agente ya pide usar las listas locales. Esta opción no cambia las demás conexiones
+de Sky-Claw ni autoriza una operación.
+
 ## Precondiciones especiales
 
 `install-vfs-bridge` falla fuera de Windows. En producción exige un ejecutable

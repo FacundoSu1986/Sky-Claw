@@ -1300,7 +1300,9 @@ class LootSortingService:
                 # data root; sin masterlist lo haría SIN metadatos y en silencio. Se
                 # provee ANTES del manifiesto: sin él no hay corrida que registrar.
                 if loot_data_path is not None:
-                    informe_masterlist = await self._provisionar_masterlist(runner, loot_data_path)
+                    informe_masterlist = await self._provisionar_masterlist(
+                        runner, loot_data_path, update_masterlist=update_masterlist
+                    )
                 # T-28: el "antes" del informe se lee DENTRO del lock, en el mismo
                 # dominio de serialización que el "después" (review adversarial
                 # #495). Best-effort: si no se puede leer, el informe no lleva diff.
@@ -1902,7 +1904,9 @@ class LootSortingService:
             return None
         return await asyncio.to_thread(read_loot_log_findings, loot_data_path, desde=inicio_corrida)
 
-    async def _provisionar_masterlist(self, runner: object, loot_data_path: pathlib.Path) -> MasterlistProvisionReport:
+    async def _provisionar_masterlist(
+        self, runner: object, loot_data_path: pathlib.Path, *, update_masterlist: bool
+    ) -> MasterlistProvisionReport:
         """Provee masterlist + prelude de la rama del ``LOOT.exe`` del runner (PR-B), o falla cerrado."""
         loot_exe = _loot_exe_del_runner(runner)
         try:
@@ -1913,7 +1917,8 @@ class LootSortingService:
                 loot_data_path,
                 game_folder=to_loot_cli_game_id(_juego_del_runner(runner)),
                 loot_version=loot_version,
-                fetch=self._masterlist_fetcher,
+                # Sin actualización se valida la copia local incluso si el servicio tiene red.
+                fetch=self._masterlist_fetcher if update_masterlist else None,
             )
         except (LootMasterlistError, LootBinaryVersionError, LOOTGameIdError) as exc:
             raise _LootSortFailedError(
