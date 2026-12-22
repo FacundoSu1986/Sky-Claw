@@ -258,3 +258,201 @@ def test_lanzamiento_en_curso_o_fallido_tras_spawn_impide_salida_qt(
         control.launch({})
     assert not control.preparar_salida_normal()
     assert permisos == [False]
+
+
+@pytest.fixture
+def admision_fisica(copia: Path, monkeypatch: pytest.MonkeyPatch):
+    """Edición diminuta con manifiestos verificables. No ejecuta MO2 ni usa el perfil del operador."""
+    import hashlib
+    import json
+    import os
+    from types import SimpleNamespace
+
+    def guardar(ruta, contenido):
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_bytes(contenido)
+
+    paquete = copia / "candidate"
+    exe = paquete / "mit/SkyClawApp.exe"
+    guardar(exe, b"aplicacion")
+    guardar(paquete / "fixtures/wb315-primary.json", json.dumps({"variant": lab.representativa.VARIANTE}).encode())
+    aux = paquete / "gpl/SkyClawWB315LL"
+    guardar(aux / "motor", b"auxiliar")
+    indice = json.dumps(lab.hashes(aux), sort_keys=True, separators=(",", ":")).encode()
+    monkeypatch.setattr(port, "_AUXILIAR", hashlib.sha256(indice).hexdigest())
+    monkeypatch.setattr(portable, "verificar_instancia", lambda *a: ID)
+    home = copia / "controller/home"
+    home.mkdir(parents=True)
+    for nombre in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+        monkeypatch.setenv(nombre, str(home))
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setattr(port, "os", SimpleNamespace(name="nt", environ=os.environ, path=os.path))
+    monkeypatch.setattr(lab, "sys", SimpleNamespace(executable=str(exe), frozen=True))
+    mo = copia / "instances" / ID / "mo2"
+    for carpeta in ("profiles/WB315RC", "mods", "overwrite", "plugins/skyclaw_bridge"):
+        (mo / carpeta).mkdir(parents=True)
+    guardar(mo / "ModOrganizer.ini", b"[General]\n")
+    run = copia / "runs" / ID
+    guardar(run / "personal/My Games/Skyrim Special Edition/Skyrim.ini", b"[General]\n")
+    guardar(run / "game/Data/Skyrim.esm", b"base")
+    guardar(run / "manifest.json", b"{}")
+    (copia / "reports" / ID).mkdir(parents=True)
+
+    def sellar():
+        archivos = lab.hashes(paquete)
+        archivos.pop("manifest.json", None)
+        sello = paquete / "manifest.json"
+        guardar(sello, json.dumps({"schema": 1, "files": archivos}).encode())
+        datos = {"edition": "wb315-g43-v1", "run_id": ID, "manifest_sha256": lab.digest(sello)}
+        guardar(copia / "portable.json", json.dumps(datos).encode())
+
+    sellar()
+    with port.vincular(port.admitir(copia, ID, frozen=True, executable=exe)):
+        yield run, sellar
+
+
+def test_mo2_separa_su_perfil_de_los_cinco_destinos_del_motor(admision_fisica, monkeypatch):
+    run, _ = admision_fisica
+    padre = {"USERPROFILE": "controlador", "HOMEPATH": "origen", "TMPDIR": "otro", "SKYCLAW_ISOLATED": "1"}
+    ent = lab.mo2_environment(padre, run)
+    mo2 = run.parents[1] / "instances" / ID / "mo2"
+    perfil = mo2.parent / "launcher"
+    assert padre["USERPROFILE"] == "controlador" and ent["SKYCLAW_ISOLATED"] == "1"
+    inventario = lab.transaction.inventory(run)
+    cache = Path(ent["USERPROFILE"]) / "AppData/Local/Video/cache"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_bytes(b"uso exclusivo del lanzador")
+    abrir = Path.open
+
+    def acceso(ruta, *args, **kwargs):
+        if ruta == cache:
+            raise PermissionError("el lanzador conserva la caché abierta")
+        return abrir(ruta, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", acceso)
+    assert lab.transaction.inventory(run) == inventario
+    with pytest.raises(PermissionError):
+        lab.transaction.inventory(cache)
+    assert ent["HOMEDRIVE"] + ent["HOMEPATH"] == ent["HOME"] == ent["USERPROFILE"]
+    assert ent["TMPDIR"] == ent["TMP"] == ent["TEMP"]
+    for clave in ("HOME", "TEMP", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        assert Path(ent[clave]).is_dir() and Path(ent[clave]).is_relative_to(perfil)
+    for destino in lab.wrye_mutation_targets(run, mo2, "WB315RC"):
+        assert not perfil.is_relative_to(destino) and not destino.is_relative_to(perfil)
+    with pytest.raises((FileExistsError, ValueError)):
+        lab.mo2_environment(padre, run)
+
+
+def test_no_se_crea_el_perfil_para_otro_run_o_durante_la_preparacion(copia: Path):
+    with port.preparacion(copia, ID), pytest.raises(ValueError):
+        lab.mo2_environment({}, copia / "runs" / ID)
+    with port.vincular(port.Sesion(copia, ID, portable.Salida(copia, ID, OTRA))), pytest.raises(ValueError):
+        lab.mo2_environment({}, copia / "runs" / OTRA)
+    assert not (copia / "instances").exists()
+
+
+@pytest.mark.parametrize("cambio", ["sin_cambios", "sustitucion", "nuevo_manifiesto", "otro_run", "variante"])
+def test_cierre_revalida_la_misma_edicion_sin_solicitar_otra_sesion(admision_fisica, cambio):
+    run, sellar = admision_fisica
+    raiz = run.parents[1]
+    sesion = port.actual()
+    if cambio in {"sustitucion", "nuevo_manifiesto"}:
+        (raiz / "candidate/mit/SkyClawApp.exe").write_bytes(b"distinta")
+        if cambio == "nuevo_manifiesto":
+            sellar()
+    if cambio == "sin_cambios":
+        lab._revalidar_candidato(raiz, ID, variant=False)
+    else:
+        with pytest.raises(ValueError):
+            lab._revalidar_candidato(raiz, OTRA if cambio == "otro_run" else ID, variant=cambio == "variante")
+    assert port.actual() is sesion and not sesion.salida.solicitada()
+
+
+@pytest.mark.parametrize("caso", ["integro", "sin_salida", "perdida", "no_vacio", "forzado", "otro_job", "al_abrir"])
+async def test_error_de_captura_no_inicia_wb_ni_concede_rollback(admision_fisica, monkeypatch, caso):
+    import asyncio
+    import contextlib
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import psutil
+
+    from sky_claw.local.mo2 import vfs_attestation
+
+    run, _ = admision_fisica
+    raiz = run.parents[1]
+    receta = {
+        "scenario": "merge",
+        "baseline": {"path": "base", "sha256": "a" * 64},
+        "order": ["Skyrim.esm"],
+        "expected_inputs": {},
+    }
+    monkeypatch.setattr(lab, "resolve_prepared", lambda *a: receta)
+    monkeypatch.setattr(lab, "install_native_bridge", Mock())
+    monkeypatch.setattr(lab, "external_dll_search", contextlib.nullcontext)
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: ())
+    monkeypatch.setattr(
+        vfs_attestation, "build_attestation_challenge", lambda **k: SimpleNamespace(profile_fingerprint="a" * 64)
+    )
+    launcher, cerrar, restaurar = Mock(), Mock(), Mock()
+    monkeypatch.setattr(lab.subprocess, "Popen", Mock(return_value=launcher))
+    monkeypatch.setattr(port, "cerrar_lanzador", cerrar)
+    monkeypatch.setattr(lab.transaction, "restore", restaurar)
+    cola = asyncio.Queue()
+    ack = dict(type="launch_ack", job_object="job-health", containment=lab.JOB_LIST_V1)
+    salida = dict(
+        type="event",
+        event="worker_exit",
+        job_object="job-health",
+        exit_code=0,
+        job_empty=caso != "no_vacio",
+        wait_ok=True,
+        job_empty_without_termination=caso != "forzado",
+    )
+
+    async def responder(job, **_):
+        actual = job.job_id if caso != "otro_job" else OTRA
+        cola.put_nowait({**ack, "job_id": actual})
+        if caso != "sin_salida":
+            cola.put_nowait({**salida, "job_id": actual})
+        health = Mock(success=True)
+        health.to_dict.return_value = dict(job_id=job.job_id, success=True, exit_code=0)
+        return health
+
+    broker = Mock(
+        start=AsyncMock(),
+        wait_until_ready=AsyncMock(),
+        submit=responder,
+        open_session=AsyncMock(side_effect=ValueError("apertura rechazada")),
+        _events=cola,
+        _instance_lock_path=raiz / "sin-lock",
+        quarantine_reason=None,
+        bridge_events_dropped=int(caso == "perdida"),
+    )
+    broker.cierre_para_recuperacion.return_value = AsyncMock()
+    if caso == "al_abrir":
+        mo = raiz / "instances" / ID / "mo2"
+        mapa = {p: {} for p in lab.wrye_mutation_targets(run, mo, "WB315RC")}
+        captura = SimpleNamespace(before=mapa, copies={run: run})
+        monkeypatch.setattr(lab.transaction, "capture", Mock(return_value=captura))
+        monkeypatch.setattr(lab, "_exigir_captura_local", Mock())
+        monkeypatch.setattr(lab.transaction, "observe", Mock(return_value=mapa))
+    else:
+        monkeypatch.setattr(lab.transaction, "capture", Mock(side_effect=PermissionError("archivo en uso")))
+    informe = dict(success=False, passed=False, rollback_forbidden=False)
+    await lab._execute_owned(raiz, "merge", "build", ID, broker, informe, prepared=True)
+    if caso == "al_abrir":
+        assert informe.get("error") == "apertura rechazada"
+        broker.open_session.assert_awaited_once()
+    else:
+        assert informe.get("error_type") == "PermissionError", informe.get("error")
+        broker.open_session.assert_not_awaited()
+    if caso == "integro":
+        cerrar.assert_called_once_with(launcher, port.actual().salida)
+        assert informe["launcher_closed"] and informe["terminal_state"] == "not_started"
+    else:
+        cerrar.assert_not_called()
+        assert not informe["launcher_closed"]
+    assert informe["candidate_unchanged"] and not informe["passed"] and not informe["confirmed_terminal"]
+    assert not lab.can_restore(informe)
+    restaurar.assert_not_called()

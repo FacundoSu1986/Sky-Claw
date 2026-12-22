@@ -674,6 +674,20 @@ def restore_injected_drift(path: pathlib.Path, original: bytes, injected_sha256:
 
 def mo2_environment(parent: Mapping[str, str], run: pathlib.Path) -> dict[str, str]:
     env = dict(parent)
+    sesion = port.actual()
+    # El lanzador puede conservar cachés abiertas durante todo el build. El motor
+    # toma personal y local de su manifiesto y mantiene intacto el ámbito de captura.
+    base = run if sesion is None else port.perfil_del_lanzador(sesion, run)
+    if sesion is not None:
+        home = base / "home"
+        env.update(
+            HOMEDRIVE=home.drive,
+            HOMEPATH=str(home)[len(home.drive) :],
+            TMPDIR=str(base / "temp"),
+            XDG_CACHE_HOME=str(base / "cache"),
+            XDG_CONFIG_HOME=str(home),
+            XDG_DATA_HOME=str(home),
+        )
     for key, folder in {
         "USERPROFILE": "home",
         "HOME": "home",
@@ -682,12 +696,23 @@ def mo2_environment(parent: Mapping[str, str], run: pathlib.Path) -> dict[str, s
         "TEMP": "temp",
         "TMP": "temp",
     }.items():
-        env[key] = str(run / folder)
+        env[key] = str(base / folder)
     # PyInstaller >=6.10: cada worker necesita su propio runtime, independiente
     # del controlador. El bootloader consume este flag; su nieto sí puede reutilizar
     # el runtime del worker vivo, sin reextraer la aplicación dentro del deadline.
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     return env
+
+
+def _revalidar_candidato(root: pathlib.Path, run_id: str, *, variant: bool) -> None:
+    frozen = getattr(sys, "frozen", False)
+    executable = pathlib.Path(sys.executable)
+    if port.actual() is not None:
+        if variant:
+            raise ValueError("una edición física no admite variantes")
+        port.revalidar(root, run_id, frozen=frozen, executable=executable)
+    else:
+        admit(root, frozen=frozen, machine=socket.gethostname(), executable=executable, variant=variant)
 
 
 @contextlib.contextmanager
@@ -774,6 +799,42 @@ def salida_nativa(registros: object, *, run_id: str, job_object: object, descart
                 return None
             codigo = valor
     return codigo
+
+
+def _unico_health_cerrado(
+    report: Mapping[str, Any], eventos: list[dict[str, Any]], previo: str | None, run_id: str
+) -> bool:
+    """Sólo permite pedir salida Qt si WB ni siquiera intentó abrir y terminó el trabajo previo."""
+    pruebas = report.get("health_preflight")
+    if (
+        not previo
+        or previo == run_id
+        or "native_job_object" in report
+        or "close_error" in report
+        or report.get("rollback_forbidden") is not False
+        or report.get("success") is not False
+        or not isinstance(pruebas, list)
+        or len(pruebas) != 1
+        or not isinstance(pruebas[0], dict)
+        or len(eventos) != 2
+        or not all(isinstance(e, dict) for e in eventos)
+    ):
+        return False
+    prueba = pruebas[0]
+    return (
+        prueba.get("job_id") == previo
+        and prueba.get("success") is True
+        and type(prueba.get("exit_code")) is int
+        and prueba["exit_code"] == 0
+        and eventos[-1].get("job_empty_without_termination") is True
+        and salida_nativa(
+            eventos,
+            run_id=previo,
+            job_object=eventos[0].get("job_object"),
+            descartados=report.get("bridge_events_dropped"),
+        )
+        == 0
+    )
 
 
 def _sin_descartes(proof: Mapping[str, Any]) -> bool:
@@ -1640,6 +1701,7 @@ async def _execute_owned(
     relay = None
     cerrar = broker.cierre_para_recuperacion() if prepared else broker.close
     opened_session = None
+    health_sin_build = None
     phase_task = None
     phase_stop = None
     marker_path: pathlib.Path | None = None
@@ -1746,6 +1808,7 @@ async def _execute_owned(
             )
             report["health_preflight"].append(health_result.to_dict())
             if health_result.success:
+                health_sin_build = health.job_id
                 break
             if "fingerprint" not in health_result.message:
                 raise ValueError("health del candidato rechazado: " + health_result.message)
@@ -1814,6 +1877,8 @@ async def _execute_owned(
                 report["phase_floor_wall"] = report["phase_probe_wall"] + deadline
                 report["phase_floor_kind"] = "deadline"
         session = None
+        # A partir de aquí incluso una excepción al abrir puede corresponder a un lanzamiento.
+        health_sin_build = None
         try:
             session = await broker.open_session(
                 job,
@@ -1921,16 +1986,26 @@ async def _execute_owned(
             report["terminality_unknown"] = (
                 opened_session.terminality_unknown if opened_session is not None else bool(broker.quarantine_reason)
             )
+            events = []
             try:
                 sesion_fisica = port.actual()
                 if sesion_fisica is None:
                     await transaction.fenced_io(close_launcher, process)
                 else:
+                    # Con el broker cerrado, conservar los acuses para la validación final.
+                    # Cerrar sólo el lanzador en reposo no acredita WB ni autoriza restauración.
+                    if health_sin_build is not None:
+                        while not broker._events.empty():
+                            events.append(broker._events.get_nowait())
+                        report["bridge_events_dropped"] = broker.bridge_events_dropped
                     if (
                         report["terminality_unknown"]
                         or report["quarantine_reason"]
-                        or not report["confirmed_terminal"]
                         or broker.bridge_events_dropped
+                        or not (
+                            report["confirmed_terminal"]
+                            or _unico_health_cerrado(report, events, health_sin_build, run_id)
+                        )
                     ):
                         raise ValueError("no se puede solicitar la salida de MO2 sin terminalidad confirmada")
                     if sesion_fisica.salida is None:
@@ -1940,7 +2015,6 @@ async def _execute_owned(
                 report["launcher_closed"] = True
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 report.update(close_error="MO2 launcher: " + str(exc), success=False, launcher_closed=False)
-            events = []
             while not broker._events.empty():
                 events.append(broker._events.get_nowait())
             report["bridge_events"] = events
@@ -2088,14 +2162,7 @@ async def _execute_owned(
                 and report.get("profile_ini_inputs_unchanged") is True
             )
             try:
-                await transaction.fenced_io(
-                    admit,
-                    root,
-                    frozen=getattr(sys, "frozen", False),
-                    machine=socket.gethostname(),
-                    executable=pathlib.Path(sys.executable),
-                    variant=variant,
-                )
+                await transaction.fenced_io(_revalidar_candidato, root, run_id, variant=variant)
                 report["candidate_unchanged"] = True
             except (OSError, ValueError) as exc:
                 report.update(candidate_unchanged=False, passed=False, candidate_error=str(exc))

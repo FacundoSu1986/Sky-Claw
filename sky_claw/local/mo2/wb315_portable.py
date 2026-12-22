@@ -30,6 +30,18 @@ class Sesion:
     raiz: pathlib.Path
     run_id: str
     salida: portable.Salida | None = None
+    sello: str | None = None
+
+    def exigir_lanzamiento(self, raiz: pathlib.Path, run_id: str) -> None:
+        if (
+            self.salida is None
+            or not self.sello
+            or self.raiz != raiz
+            or self.run_id != run_id
+            or self.salida.raiz != raiz
+            or self.salida.instancia != run_id
+        ):
+            raise ValueError("lanzamiento ajeno a esta sesión física")
 
     def exigir(self, destino: pathlib.Path) -> pathlib.Path:
         if not destino.is_relative_to(self.raiz):
@@ -72,7 +84,7 @@ def preparacion(raiz: pathlib.Path, run_id: str) -> Iterator[None]:
         yield
 
 
-def admitir(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathlib.Path) -> Sesion:
+def _sello_de_instalacion(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathlib.Path) -> str:
     from sky_claw.local.mo2 import wb315_candidate_lab as lab
 
     exigir_operacion(raiz, run_id, "build", "WB315RC")
@@ -94,7 +106,9 @@ def admitir(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathli
     game = raiz / "runs" / run_id / "game"
     portable.verificar_instancia(raiz, mo2, game)
     archivos = lab.hashes(paquete)
-    sello = archivos.pop("manifest.json")
+    sello = archivos.pop("manifest.json", None)
+    if not sello:
+        raise ValueError("instalación física sin manifiesto")
     if lab.read(raiz / "portable.json") != {"edition": "wb315-g43-v1", "run_id": run_id, "manifest_sha256": sello}:
         raise ValueError("falta admisión de esta instalación física")
     manifiesto = lab.read(paquete / "manifest.json")
@@ -108,7 +122,47 @@ def admitir(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathli
         raise ValueError("auxiliar GPL ajeno a esta edición")
     if lab.read(paquete / "fixtures/wb315-primary.json") != {"variant": lab.representativa.VARIANTE}:
         raise ValueError("la edición física exige la lista representativa")
-    return Sesion(raiz, run_id, portable.Salida(raiz, run_id, str(uuid.uuid4())))
+    return sello
+
+
+def admitir(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathlib.Path) -> Sesion:
+    sello = _sello_de_instalacion(raiz, run_id, frozen=frozen, executable=executable)
+    return Sesion(raiz, run_id, portable.Salida(raiz, run_id, str(uuid.uuid4())), sello)
+
+
+def revalidar(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathlib.Path) -> None:
+    """Releer la edición original al cierre, sin emitir una segunda solicitud de lanzamiento."""
+    sesion = actual()
+    if sesion is None:
+        raise ValueError("falta la sesión física original")
+    sesion.exigir_lanzamiento(raiz, run_id)
+    if sesion.sello != _sello_de_instalacion(raiz, run_id, frozen=frozen, executable=executable):
+        raise ValueError("cambió el manifiesto de la edición física")
+
+
+def perfil_del_lanzador(sesion: Sesion, run: pathlib.Path) -> pathlib.Path:
+    """Perfil propio de MO2 y sus cachés, separado de los cinco destinos transaccionales de WB."""
+    sesion.exigir_lanzamiento(sesion.raiz, run.name)
+    if sesion is not actual() or run != sesion.raiz / "runs" / sesion.run_id:
+        raise ValueError("la corrida no pertenece al lanzador")
+    base = sesion.exigir(sesion.raiz / "instances" / sesion.run_id / "launcher")
+    base.mkdir(exist_ok=False)
+    for sub in (
+        "home",
+        "local",
+        "roaming",
+        "temp",
+        "cache",
+        "home/Documents",
+        "home/Desktop",
+        "home/Downloads",
+        "home/AppData",
+        "home/AppData/Local",
+        "home/AppData/Roaming",
+        "home/AppData/LocalLow",
+    ):
+        sesion.exigir(base / sub).mkdir(exist_ok=False)
+    return base
 
 
 def cerrar_lanzador(proceso: subprocess.Popen[bytes] | None, salida: portable.Salida) -> None:
