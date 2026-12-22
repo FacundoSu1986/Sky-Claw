@@ -752,7 +752,7 @@ def _exigir_aces_legibles(path: Path, icacls_output: str, *, solo_ascii: bool = 
     mira principales (incluido el de la línea de la ruta COMPLETO): un resumen
     localizado o una ruta ilegibles no afectan el veredicto.
 
-    ``solo_ascii``: el verificador degradado compara un nombre leído de la consola
+    ``solo_ascii``: el verificador estricto compara un nombre leído de la consola
     contra otro leído de la consola. Si la página real es OEM y se lee como ANSI,
     dos cuentas distintas pueden quedar iguales SIN U+FFFD (cp850 ``JÜ``/``Jè`` →
     ``Jš``/``JŠ`` → ``jš`` en minúsculas). Ahí un principal no ASCII no es
@@ -838,7 +838,7 @@ def _dacl_owner_has_inherited_full_control(
     require_inheritance: bool,
     current_logon_sid: str | None = None,
 ) -> bool:
-    """Strict owner-only check for the degrade (icacls-exception) path.
+    """Comprobación estricta del propietario cuando la concesión se hace por SID.
 
     Unlike :func:`_dacl_is_owner_only`, this requires the owner ACE to *prove the
     grant actually took effect* before a non-zero icacls exit is accepted:
@@ -914,6 +914,31 @@ def _effective_dacl_grants_inherited_owner_only(
     return True
 
 
+def _verificar_concesion_por_sid(path: Path, sid: str) -> bool:
+    """Exige la identidad exacta del propietario y el control total efectivo.
+
+    Sin nombre de entorno, icacls puede presentar el SID como DOMINIO\\usuario.
+    Sólo Windows puede aportar esa segunda representación. Nunca aceptar el
+    nombre corto por coincidencia de sufijo en esta ruta.
+    """
+    try:
+        es_directorio = path.is_dir()
+    except OSError:
+        return False
+    identificadores = [sid]
+    nombre = _get_current_user_name()
+    if nombre and nombre.isascii() and nombre.isprintable():
+        dominio, separador, usuario = nombre.partition("\\")
+        if separador and dominio.strip() and usuario.strip() and "\\" not in usuario:
+            identificadores.append(nombre)
+    return _effective_dacl_grants_inherited_owner_only(
+        path,
+        identificadores,
+        require_inheritance=es_directorio,
+        current_logon_sid=_get_current_logon_sid(),
+    )
+
+
 def _restrict_windows(path: Path) -> None:
     """Use icacls to set owner-only ACL on Windows, then post-validate.
 
@@ -959,7 +984,6 @@ def _restrict_windows(path: Path) -> None:
     # --- Attempt 2: SID-based grant + verify ---
     sid = _get_current_user_sid()
     if sid is not None:
-        allowed = [username, sid] if username else [sid]
         try:
             subprocess.run(
                 _build_harden_command(path, f"*{sid}"),
@@ -976,17 +1000,7 @@ def _restrict_windows(path: Path) -> None:
             # proves the *current* owner holds Full Control with the right
             # inheritance — exact qualified-name/SID match, no bare-name
             # fallback, owner rights + (OI)(CI) on dirs verified (Codex P1).
-            try:
-                is_dir = path.is_dir()
-            except OSError:
-                is_dir = False
-            strict_allowed = [a for a in (_get_current_user_name(), sid) if a]
-            if _effective_dacl_grants_inherited_owner_only(
-                path,
-                strict_allowed,
-                require_inheritance=is_dir,
-                current_logon_sid=_get_current_logon_sid(),
-            ):
+            if _verificar_concesion_por_sid(path, sid):
                 logger.warning(
                     "icacls (SID) exited non-zero for %s but the effective DACL "
                     "already grants owner-only Full Control — accepting (icacls "
@@ -1004,7 +1018,10 @@ def _restrict_windows(path: Path) -> None:
             )
             _fail_closed(path, f"{attempted} failed: {exc}")
         else:
-            _verify_dacl(path, allowed)
+            if username:
+                _verify_dacl(path, [username, sid])
+            elif not _verificar_concesion_por_sid(path, sid):
+                _fail_closed(path, "No se pudo verificar la concesión exclusiva al propietario por SID")
             return
 
     # SID resolution itself failed — no icacls possible
