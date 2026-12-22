@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **README: el `.exe` publicado es `v0.3.0`.** La fila de estado seguía diciendo que el último publicado era `v0.2.4` y que `v0.3.0` salía al empujar el tag. Ancla en `tests/test_readme_estado_release.py`: la fila debe ser coherente con los cortes del CHANGELOG (último corte publicado, o el anterior con el último anunciado como pendiente del tag) y el link debe apuntar a la versión declarada.
 - **SECURITY.md: la versión soportada es `v0.3.0`.** La tabla y el resumen en inglés seguían nombrando `v0.2.4`. `tests/test_readme_estado_release.py` exige ahora que SECURITY.md soporte la misma release que el README declara publicada.
 
+### Security
+
+- **`docutils` 0.22.4 → 0.23.1 (CVE-2026-144963 y CVE-2026-144966).** `pip-audit --strict` empezó a marcar estos avisos y dejó en rojo el gate «Security Scan» de `main` y de todos los PRs. Es transitiva vía `nicegui`: se declara el piso en `pyproject.toml` y se regeneran los tres locks; no se mueve ninguna otra dependencia. Los textos de licencia de la versión nueva son idénticos a los registrados. Ancla: `tests/test_project_config.py`.
+- **Excepción temporal para CVE-2026-137940 de `pillow` 13.0.0.** Afecta sólo al extra opcional `native-parallax` (división entera en `ImageMath`, que Sky-Claw no usa) y no hay versión corregida. CI ignora ese único aviso y `scripts/vigencia_excepcion_sca.py` obliga a retirar la excepción cuando salga el arreglo o, a más tardar, después del 2027-01-31. Ancla: `tests/test_excepcion_sca_pillow.py`.
+
 ## [0.3.0] - 2026-12-15
 
 ### Changed
