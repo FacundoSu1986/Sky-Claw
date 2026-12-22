@@ -733,6 +733,33 @@ def test_pillow_es_dependencia_dev_declarada_para_research_parallax() -> None:
     assert "pillow" not in runtime, "pillow es dev-only (research) o del extra opcional: no debe estar en runtime"
 
 
+def test_docutils_piso_de_seguridad_declarado_y_bloqueado() -> None:
+    """docutils mantiene el piso >=0.23.1 ante CVE-2026-144963 y CVE-2026-144966 (0.22.4 vulnerable).
+
+    Es transitiva vía nicegui (que sólo pide ``>=0.19.0``): sin el piso en ``pyproject.toml`` un
+    ``pip install -e .`` sobre un entorno existente queda satisfecho con la 0.22.4. Se verifican los TRES
+    locks que la pinean, como en el resto de los pisos de seguridad.
+    """
+    from packaging.version import Version
+
+    piso_minimo = Version("0.23.1")
+
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        pyproject = tomllib.load(file)
+    declarados = [r for d in pyproject["project"]["dependencies"] if (r := Requirement(d)).name == "docutils"]
+    assert len(declarados) == 1, f"se esperaba exactamente un docutils en runtime, hay {declarados}"
+    assert not declarados[0].specifier.contains(Version("0.22.4")), f"admite la versión vulnerable: {declarados[0]}"
+    assert declarados[0].specifier.contains(piso_minimo), f"no cubre el piso {piso_minimo}: {declarados[0]}"
+
+    with (REPO_ROOT / "uv.lock").open("rb") as file:
+        uv_data = tomllib.load(file)
+    versiones = {"uv.lock": next(p["version"] for p in uv_data["package"] if p["name"] == "docutils")}
+    for nombre in ("requirements.lock", "requirements-native-parallax.lock"):
+        versiones[nombre] = _versiones_pineadas((REPO_ROOT / nombre).read_text(encoding="utf-8"))["docutils"]
+    atrasados = {lock: version for lock, version in versiones.items() if Version(version) < piso_minimo}
+    assert atrasados == {}, f"locks con docutils por debajo de {piso_minimo}: {atrasados}"
+
+
 def test_lxml_html_clean_piso_de_seguridad_declarado_y_bloqueado() -> None:
     """lxml-html-clean debe mantener el piso seguro >=0.4.7 ante CVE-2026-141555 (0.4.5 vulnerable).
 
