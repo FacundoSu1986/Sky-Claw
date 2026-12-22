@@ -157,6 +157,7 @@ def test_uuid_o_perfil_fuera_del_binding_no_se_admiten(prepared):
         "rollback-ajeno",
         "rollback-sin-traza",
         "build",
+        "orden-cambio-antes-de-commit",
         "report-write-error",
         "rollback-report-write-error",
         "index-write-error",
@@ -276,6 +277,9 @@ async def test_backend_usa_run_seleccionado_y_finaliza_solo_con_recibo(prepared,
 
     def verify_saved(_self, root, verified_run_id, profile):
         assert (root, verified_run_id, profile) == (prepared, run_id, "WB315RC")
+        if outcome == "orden-cambio-antes-de-commit":
+            plugins = mo2 / "profiles/WB315RC/plugins.txt"
+            plugins.write_bytes(plugins.read_bytes() + b"Desconocido.esp\n")
         if outcome == "verify-error":
             raise ValueError("verificación falló")
         return {"success": True, "artifact_verified": True, "journal_transaction_id": 7}
@@ -288,7 +292,10 @@ async def test_backend_usa_run_seleccionado_y_finaliza_solo_con_recibo(prepared,
         backend = PreparedWryeBackend(
             mo2, mo2, mo2 / "mods", run / "game", "WB315RC", broker, locks, snapshots, journal
         )
-        if outcome in {
+        if outcome == "orden-cambio-antes-de-commit":
+            with pytest.raises(ValueError, match="LOOT"):
+                await backend(profile="WB315RC", fase="preparar")
+        elif outcome in {
             "report-write-error",
             "rollback-report-write-error",
             "index-write-error",
@@ -361,9 +368,10 @@ async def test_stage6_comparte_la_lease_y_el_journal_d01_con_la_gui(prepared, mo
         finally:
             held = False
 
-    async def execute_owned(_root, _scenario, _case, _run_id, _broker, report, *, prepared, owner_check):
+    async def execute_owned(_root, _scenario, _case, _run_id, _broker, report, *, prepared, owner_check, order_check):
         assert prepared and held
         await owner_check()
+        await order_check()
         report.update(
             passed=True,
             success=True,
@@ -2157,3 +2165,104 @@ def test_lista_representativa_comprueba_el_original_del_recibo(lista_privada_ord
     else:
         assert lab.receta_del_perfil(c.root, c.mo, c.base, copia_inicial=copia) == receta
     assert tx.inventory(c.root) == inventario
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cambio", ["primarios", "integrados", "orden", "cabecera"])
+async def test_health_de_mo2_no_invalida_a_escondidas_el_sort_de_loot(
+    lista_privada_ordenada, autoridad_etapa6, monkeypatch, cambio
+):
+    """Atravesar el binding, el health y la captura reales. No abrir procesos ni un motor."""
+    import asyncio
+
+    import psutil
+
+    from sky_claw.app.db.journal import OperationJournal
+    from sky_claw.app.db.load_order_coordination import estado_reserva
+    from sky_claw.app.db.locks import DistributedLockManager
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.mo2 import vfs_attestation
+    from sky_claw.local.mo2.vfs_broker import vfs_instance_id
+    from sky_claw.local.mo2.wrye_bash_binding import PreparedWryeBackend
+    from tests.test_wrye_bash_guard_loot import _emitir_flight_report_real_loot
+
+    c = lista_privada_ordenada
+    receta = lab.prepare(c.root, "merge", c.run, c.mo)
+    perfil = c.mo / "profiles/WB315RC"
+    plugins = perfil / "plugins.txt"
+    (c.mo / "plugins/skyclaw_bridge").mkdir(parents=True, exist_ok=True)
+    directorio = autoridad_etapa6 / "locks"
+    await _emitir_flight_report_real_loot(directorio / "journal.db", plugins)
+    journal = OperationJournal(directorio / "journal.db")
+    locks = DistributedLockManager(db_path=directorio / "locks.db")
+    snapshots = FileSnapshotManager(snapshot_dir=c.root / "controller/snapshots")
+
+    async def health(job, **kwargs):
+        assert job.tool_id == "health"
+        if cambio == "primarios":
+            plugins.write_bytes(_lineas_g36(["# MO2", *c.filas[10:]]))
+        elif cambio == "integrados":
+            nombres = ["+" + n for n in reversed(c.datos["mods"])]
+            (perfil / "modlist.txt").write_bytes(_lineas_g36([*nombres, *lab.ampliada._INTEGRADOS_MO2]))
+        elif cambio == "orden":
+            (perfil / "loadorder.txt").write_bytes(_lineas_g36([*c.orden[:-2], *reversed(c.orden[-2:])]))
+        else:
+            plugins.write_bytes(_lineas_g36(["# MO2", *c.filas]))
+        if cambio != "orden":
+            assert lab.resolve_prepared(c.root, c.uid, "WB315RC") == receta
+        return SimpleNamespace(success=True, to_dict=lambda: {"job_id": job.job_id, "success": True, "exit_code": 0})
+
+    ident = vfs_instance_id(c.mo)
+    broker = SimpleNamespace(
+        _instance_id=ident,
+        _state_dir=autoridad_etapa6.parent / "vfs_bridge" / ident,
+        _instance_lock_path=c.root / "sin-lock",
+        _events=asyncio.Queue(),
+        _quarantine_instance=Mock(),
+        quarantine_reason=None,
+        bridge_events_dropped=0,
+        hold_instance_ownership=nullcontext,
+        prestamo_etapa6=lambda **kw: nullcontext(),
+        cierre_para_recuperacion=lambda: AsyncMock(),
+        assert_instance_owned=Mock(),
+        start=AsyncMock(),
+        wait_until_ready=AsyncMock(),
+        submit=AsyncMock(side_effect=health),
+        open_session=AsyncMock(side_effect=ValueError("límite de la simulación")),
+    )
+    monkeypatch.setattr(lab, "admit", lambda root, **kw: root)
+    monkeypatch.setattr(lab, "install_native_bridge", Mock())
+    monkeypatch.setattr(lab, "external_dll_search", nullcontext)
+    monkeypatch.setattr(lab, "close_launcher", Mock())
+    monkeypatch.setattr(lab.subprocess, "Popen", Mock())
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: ())
+    monkeypatch.setattr(
+        vfs_attestation, "build_attestation_challenge", lambda **kw: SimpleNamespace(profile_fingerprint="b" * 64)
+    )
+    restaurar = Mock()
+    monkeypatch.setattr(lab.transaction, "restore", restaurar)
+    await locks.initialize()
+    try:
+        await snapshots.initialize()
+        await journal.open()
+        backend = PreparedWryeBackend(
+            c.mo, c.mo, c.mo / "mods", c.run / "game", "WB315RC", broker, locks, snapshots, journal
+        )
+        resultado = await backend(profile="WB315RC", fase="preparar")
+        informe = lab.read(c.root / "reports" / c.uid / "report.json")
+        broker.submit.assert_awaited_once()
+        assert informe.get("snapshot_complete"), informe.get("error")
+        assert not resultado["success"] and resultado["rollback_forbidden"]
+        assert (await estado_reserva()).token
+        restaurar.assert_not_called()
+        if cambio == "cabecera":
+            broker.open_session.assert_awaited_once()
+            assert informe["error"] == "límite de la simulación"
+        else:
+            broker.open_session.assert_not_awaited()
+            assert informe["terminal_state"] == "not_started"
+            if cambio != "orden":
+                assert "LOOT" in informe["error"]
+    finally:
+        await journal.close()
+        await locks.close()

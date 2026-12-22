@@ -440,11 +440,14 @@ async def test_error_de_captura_no_inicia_wb_ni_concede_rollback(admision_fisica
     else:
         monkeypatch.setattr(lab.transaction, "capture", Mock(side_effect=PermissionError("archivo en uso")))
     informe = dict(success=False, passed=False, rollback_forbidden=False)
-    await lab._execute_owned(raiz, "merge", "build", ID, broker, informe, prepared=True)
+    verificar_orden = AsyncMock()
+    await lab._execute_owned(raiz, "merge", "build", ID, broker, informe, prepared=True, order_check=verificar_orden)
     if caso == "al_abrir":
+        verificar_orden.assert_awaited_once()
         assert informe.get("error") == "apertura rechazada"
         broker.open_session.assert_awaited_once()
     else:
+        verificar_orden.assert_not_awaited()
         assert informe.get("error_type") == "PermissionError", informe.get("error")
         broker.open_session.assert_not_awaited()
     if caso == "integro":

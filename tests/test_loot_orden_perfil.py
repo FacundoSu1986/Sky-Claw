@@ -274,3 +274,100 @@ async def test_rechazo_antes_de_arrancar_no_se_atribuye_una_escritura_externa(tm
     assert proceso.plugins.read_bytes() == externo
     assert resultado["rollback_vetoed"] and not resultado["rolled_back"] and resultado["snapshots"]
     assert not informe or informe.get("transaction_status") != "committed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("con_preview", [True, False])
+@pytest.mark.parametrize("origen_valido", [True, False])
+async def test_rearmar_usa_el_mismo_perfil_y_fuente_que_el_runner_atestado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, con_preview: bool, origen_valido: bool
+) -> None:
+    """LOOT se registró tras el arranque. Sólo el broker sustituye al proceso."""
+    from pathlib import PurePosixPath
+
+    from sky_claw.local.mo2 import brokered_loot
+    from sky_claw.local.mo2.load_order import LoadOrderFileResolver
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationChallenge, VfsAttestationProof
+    from sky_claw.local.mo2.vfs_contracts import VfsJobResult
+    from tests._loot_masterlist import sembrar_masterlist
+    from tests._loot_pe import escribir_loot_exe
+
+    proceso = _Proceso(tmp_path)
+    datos = sembrar_masterlist(tmp_path / "loot")
+    if not origen_valido:
+        marca = next(datos.rglob("masterlist.yaml.skyclaw-source"))
+        marca.write_text(marca.read_text(encoding="utf-8").replace("v0.29", "v0.26"), encoding="utf-8")
+    canario = PurePosixPath("Mod00.esp")
+    desafio = VfsAttestationChallenge("Default", "Un mod", canario, "b" * 64, "a" * 64)
+    prueba = VfsAttestationProof("Default", "Un mod", canario, desafio.sha256, desafio.profile_fingerprint)
+    capturar = MagicMock(return_value=desafio)
+    monkeypatch.setattr(brokered_loot, "build_attestation_challenge", capturar)
+
+    async def responder(job, *, challenge, **kwargs):
+        assert challenge is desafio
+        assert job.profile == "Default" and job.payload["loot_data_path"] == str(datos.resolve())
+        ruta_log = str(proceso.game_data_dir.parent.resolve()).replace("\\", "\\\\")
+        (datos / "LOOTDebugLog.txt").write_text(
+            "[12:00:00.000000] [info]: Attempting to create a game handle for game type "
+            f'"Skyrim Special Edition" with game path "{ruta_log}"\n',
+            encoding="utf-8",
+        )
+        proceso.efecto()
+        return VfsJobResult(
+            protocol_version=job.protocol_version,
+            job_id=job.job_id,
+            message="",
+            attestation=prueba.to_dict(),
+            outputs=(),
+            rollback_state="not_required",
+            tool_result={"execution_witness": {"schema": 1, "state": "fresh"}},
+            success=True,
+            exit_code=0,
+            stdout="",
+            stderr="",
+        )
+
+    broker = MagicMock(submit=AsyncMock(side_effect=responder))
+    efectivo = brokered_loot.BrokeredLootRunner(
+        broker=broker,
+        instance_id="portable-main",
+        mo2_root=tmp_path / "mo2",
+        profile="Default",
+        game_data_dir=proceso.game_data_dir,
+        loot_exe=escribir_loot_exe(tmp_path / "LOOT" / "LOOT.exe"),
+        timeout=30,
+        mutation_targets=proceso.mutation_targets,
+        loot_data_path=datos,
+    )
+    reconstruir = MagicMock(return_value=efectivo)
+    guardia = brokered_loot.VfsRequiredLootRunner("Falta LOOT").rearmable(reconstruir, perfil="Inicial")
+    alternativo = MagicMock(wraps=LoadOrderFileResolver(explicit_dir=proceso.perfil))
+    snapshots = FileSnapshotManager(snapshot_dir=tmp_path / "snapshots")
+    await snapshots.initialize()
+    servicio = LootSortingService(
+        snapshot_manager=snapshots,
+        loot_runner=guardia,
+        load_order_resolver=alternativo,
+        preflight=MagicMock(run=AsyncMock(return_value=MagicMock(blocks_mutations=False)), loot_version=None),
+    )
+    if con_preview:
+        assert await servicio.prepare_vfs_attestation() is desafio
+    try:
+        resultado = await servicio.sort_load_order(update_masterlist=False)
+    finally:
+        servicio.clear_vfs_attestation()
+    reconstruir.assert_called_once_with("Default")
+    if origen_valido:
+        assert resultado["success"], resultado
+        assert proceso.orden.read_bytes() == _orden(_PERMUTACION)
+        assert proceso.plugins.read_bytes() == _plugins(_PERMUTACION)
+        assert "masterlist" in resultado
+        assert resultado["vfs_attestation"] == prueba.to_dict()
+        capturar.assert_called_once()
+        broker.submit.assert_awaited_once()
+    else:
+        assert not resultado["success"] and resultado["failure_reason"] == "precondition_failed", resultado
+        assert "Masterlist de LOOT no disponible" in resultado["outcome_detail"]
+        broker.submit.assert_not_awaited()
+        assert proceso.orden.read_bytes() == _orden(_ORDEN)
+    alternativo.resolve.assert_not_called()

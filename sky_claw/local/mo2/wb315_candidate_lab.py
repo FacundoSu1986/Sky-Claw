@@ -1490,6 +1490,7 @@ async def execute(
     prepared_run_id: str | None = None,
     broker: Any = None,
     owner_check: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    order_check: Callable[[], Coroutine[Any, Any, None]] | None = None,
     journal_transaction_id: int | None = None,
     deadline: float | None = None,
     instrumented: bool = False,
@@ -1520,6 +1521,8 @@ async def execute(
         raise ValueError(
             f"el escenario {heavy.HEAVY_SCENARIO} exige la variante instrumentada y no admite corridas preparadas"
         )
+    if prepared_run_id is not None and order_check is None:
+        raise ValueError("el build preparado exige revalidar LOOT después del health")
     run_id = str(uuid.uuid4()) if prepared_run_id is None else prepared_run_id
     if str(uuid.UUID(run_id)) != run_id:
         raise ValueError("UUID preparado inválido")
@@ -1579,6 +1582,7 @@ async def execute(
                         report,
                         prepared=prepared_run_id is not None,
                         owner_check=owner_check,
+                        order_check=order_check,
                         **options,
                     )
                 incomplete = bool(
@@ -1678,6 +1682,7 @@ async def _execute_owned(
     *,
     prepared: bool = False,
     owner_check: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    order_check: Callable[[], Coroutine[Any, Any, None]] | None = None,
     deadline: float | None = None,
     instrumented: bool = False,
     variant: bool = False,
@@ -1863,6 +1868,15 @@ async def _execute_owned(
         report["snapshot_complete"] = True
         write(proof / "before.json", before)
         await transaction.fenced_io(_exigir_captura_local, root, recipe, snapshot.copies[run])
+        if prepared:
+            # El nuevo desafío vincula al worker con el perfil tras el health.
+            # Comprobar además que ese perfil respeta la receta y el sort aprobado.
+            if order_check is None:
+                raise ValueError("falta la verificación de LOOT para el perfil estabilizado")
+            actual = await transaction.fenced_io(resolve_prepared, root, run_id, "WB315RC")
+            if actual != recipe:
+                raise ValueError("cambió la receta preparada durante el arranque de MO2")
+            await order_check()
         if case == "drift":
             drift = (bundle / "SkyClawWB315LL.exe").read_bytes()
             changed = bytearray(drift)

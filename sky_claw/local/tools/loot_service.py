@@ -1151,9 +1151,15 @@ class LootSortingService:
                     preflight=preflight_report.to_dict(),
                 )
 
+        from sky_claw.local.mo2.brokered_loot import VfsRequiredLootRunner
+
         try:
             profile = str(getattr(params, "profile_name", "Default"))
             runner = self._ensure_loot_runner(profile)
+            if isinstance(runner, VfsRequiredLootRunner):
+                # La guardia puede haberse rearmado en el preview. Tomar del mismo
+                # runner atestado los destinos del perfil, Data, EXE y listas de LOOT.
+                runner = await runner.runner_efectivo()
         except LOOTNotFoundError as exc:
             logger.error("LOOT runner unavailable: %s", exc)
             return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc))

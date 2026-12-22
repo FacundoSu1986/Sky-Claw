@@ -244,6 +244,12 @@ class PreparedWryeBackend:
                 "rollback_forbidden": True,
             }
 
+        async def exigir_orden() -> None:
+            # MO2 puede reescribir el perfil durante el health o al cerrar.
+            # No acreditar el cierre si LOOT ya no reconoce esas entradas.
+            if (fallo := await previo()) is not None:
+                raise ValueError(fallo["message"])
+
         await assert_owned()
         run = root / "runs" / run_id
         if fase == "verificar":
@@ -306,6 +312,7 @@ class PreparedWryeBackend:
             prepared_run_id=run_id,
             broker=self.broker,
             owner_check=assert_owned,
+            order_check=exigir_orden,
             journal_transaction_id=tx_id,
         )
         report = await transaction.fenced_io(lab.read, root / "reports" / run_id / "report.json")
@@ -378,6 +385,7 @@ class PreparedWryeBackend:
             ident = verified.pop("journal_transaction_id", None)
             if type(ident) is not int or ident != tx_id:
                 raise ValueError("identidad del recibo físico distinta de la transacción")
+            await exigir_orden()
         await finish(report, "committed")
         await assert_owned()
         orden.acreditar_cierre()
