@@ -137,9 +137,9 @@ CAMPOS_DE_LA_TARJETA: tuple[str, ...] = (
 #: igualdad contra lo que §3 cita y cada uno contra `pyproject.toml`: la política no puede
 #: nombrar una zona exenta que la configuración no exime.
 MODULOS_EXENTOS_DE_MYPY: tuple[str, ...] = (
-    "sky_claw.app.gui.*",
-    "sky_claw.app.web.*",
-    "sky_claw.local.tools.*",
+    "sky_claw.app.gui.sky_claw_gui",
+    "sky_claw.app_context",
+    "sky_claw.local.tools.dyndolod_runner",
     "sky_claw.local.tools_installer",
 )
 

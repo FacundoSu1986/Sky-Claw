@@ -71,6 +71,18 @@ PREFIJOS_BLOQUEOS_JURIDICOS_CONOCIDOS: tuple[str, ...] = (
     "mo2_integration_boundary_pending_legal=",
 )
 
+#: Claves del veredicto que release.yml («Enforce technical and legal release gate») exige antes de publicar.
+#: ``aprueba_gate_de_release`` aplica las mismas; tests/test_build_controlado.py ata ambas por igualdad.
+CLAVES_DEL_GATE_DE_RELEASE: frozenset[str] = frozenset(
+    {
+        "technical_build_valid",
+        "certifiable_controlled_build",
+        "legal_gate_passed",
+        "legal_blockers",
+        "technical_blockers",
+    }
+)
+
 #: Segmentos de ruta prohibidos como destino de build/limpieza (B11).
 _SEGMENTOS_PROHIBIDOS = frozenset(
     {
@@ -92,6 +104,19 @@ _SEGMENTOS_PROHIBIDOS = frozenset(
 _PERFIL_A_LOCK: dict[str, str] = {
     "base": "requirements.lock",
     "native-parallax": "requirements-native-parallax.lock",
+}
+
+#: Modos de la CLI en el orden en que ``main`` los despacha: corre el primero que se pidió y sale. Un modo combinado
+#: con otro quedaría sin ejecutar en silencio (``--sanitize-toc`` tapaba a ``--verify-report --require-legal-gate`` y
+#: salía con 0 sin leer el reporte), así que ``modos_en_conflicto`` rechaza esas combinaciones.
+#: tests/test_build_controlado.py ata esta tupla, por AST, a las ramas reales de ``main``.
+_MODOS_CLI: tuple[str, ...] = ("sanitize_toc", "prepare_venv", "verify_report", "validate_venv")
+
+#: Modos que el modo principal usa como parámetro y por eso pueden acompañarlo: ``--validate-venv`` es el venv de
+#: ``--sanitize-toc`` y el venv que valida ``--verify-report`` (las dos combinaciones que usa ci.yml).
+_PARAMETROS_DE_MODO: dict[str, frozenset[str]] = {
+    "sanitize_toc": frozenset({"validate_venv"}),
+    "verify_report": frozenset({"validate_venv"}),
 }
 
 
@@ -1225,6 +1250,38 @@ def _cargar_identidad_fuente_previa(
     return dict(source_pre), blockers
 
 
+def modos_en_conflicto(pedidos: Sequence[str]) -> list[str]:
+    """Modos pedidos que el modo principal dejaría sin ejecutar; vacío si la combinación es válida.
+
+    El principal es el primero de ``_MODOS_CLI`` que se pidió, porque ``main`` lo despacha primero y sale. Otro modo
+    solo lo acompaña si el principal lo usa como parámetro (``_PARAMETROS_DE_MODO``).
+    """
+    ordenados = [modo for modo in _MODOS_CLI if modo in pedidos]
+    if not ordenados:
+        return []
+    principal, *resto = ordenados
+    admitidos = _PARAMETROS_DE_MODO.get(principal, frozenset())
+    return [modo for modo in resto if modo not in admitidos]
+
+
+def _flag_de_modo(modo: str) -> str:
+    return "--" + modo.replace("_", "-")
+
+
+def aprueba_gate_de_release(veredicto: Mapping[str, Any]) -> bool:
+    """Mismo veredicto que release.yml exige antes de publicar: técnico, certificable y sin bloqueos jurídicos.
+
+    Una clave ausente o con otro tipo cuenta como no aprobada (falla cerrado), igual que en release.yml.
+    """
+    return (
+        veredicto.get("technical_build_valid") is True
+        and veredicto.get("certifiable_controlled_build") is True
+        and veredicto.get("legal_gate_passed") is True
+        and veredicto.get("legal_blockers") == []
+        and veredicto.get("technical_blockers") == []
+    )
+
+
 def _verificar_reporte_ci(
     *,
     repo_root: Path,
@@ -1240,8 +1297,13 @@ def _verificar_reporte_ci(
     source_pre_path: Path | None,
     run_id: str | None,
     allow_dirty: bool,
+    exigir_gate_legal: bool = False,
 ) -> tuple[dict[str, Any], int]:
-    """Evalúa el veredicto técnico en modo CI verificando EXE real, venv, smoke e identidad pre/post (B16/B18/B19)."""
+    """Evalúa el veredicto técnico en modo CI verificando EXE real, venv, smoke e identidad pre/post (B16/B18/B19).
+
+    Con ``exigir_gate_legal`` aprueba solo lo que aprobaría el gate de release.yml (``aprueba_gate_de_release``):
+    sin él, un bloqueo jurídico pasa CI en verde y aparece recién al empujar el tag.
+    """
     lock_runtime_path = repo_root / _PERFIL_A_LOCK[perfil]
     lock_build_path = repo_root / "requirements-build.lock"
     lock_rt = parsear_lockfile_con_hashes(lock_runtime_path)
@@ -1331,7 +1393,8 @@ def _verificar_reporte_ci(
         allow_dirty=allow_dirty,
         extra_technical_blockers=extra_blockers,
     )
-    return ver, (EXIT_OK if ver["technical_build_valid"] else EXIT_FAIL_CLOSED)
+    aprobado = aprueba_gate_de_release(ver) if exigir_gate_legal else bool(ver["technical_build_valid"])
+    return ver, (EXIT_OK if aprobado else EXIT_FAIL_CLOSED)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1433,12 +1496,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Identificador de ejecución para vincular --source-pre-out con --source-pre (B18).",
     )
     parser.add_argument(
+        "--require-legal-gate",
+        action="store_true",
+        help=(
+            "Modo --verify-report: exige además el gate legal de release.yml (legal_gate_passed y sin "
+            "legal_blockers). Sin este flag solo se exige la validez técnica."
+        ),
+    )
+    parser.add_argument(
         "--sanitize-toc",
         type=Path,
         default=None,
         help="Modo CI: sanea rutas absolutas/personales in-place en un analysis_toc.json exportado (B13).",
     )
     args = parser.parse_args(argv)
+    pedidos = [modo for modo in _MODOS_CLI if getattr(args, modo) is not None]
+    conflicto = modos_en_conflicto(pedidos)
+    if conflicto:
+        parser.error(
+            f"{_flag_de_modo(pedidos[0])} no se combina con {', '.join(_flag_de_modo(m) for m in conflicto)}: "
+            "se corre un solo modo y el otro quedaría sin ejecutar"
+        )
+    if args.require_legal_gate and args.verify_report is None:
+        parser.error("--require-legal-gate solo se admite con --verify-report")
 
     repo_root = _RAIZ_REPO
     try:
@@ -1514,12 +1594,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source_pre_path=args.source_pre,
                 run_id=args.run_id,
                 allow_dirty=args.allow_dirty,
+                exigir_gate_legal=args.require_legal_gate,
             )
             print(
                 f"build_controlado: technical_build_valid={ver['technical_build_valid']} "
                 f"certifiable={ver['certifiable_controlled_build']} "
                 f"spdx_official={ver['spdx_official_schema_validation']['status']} "
-                f"technical_blockers={ver['technical_blockers']} legal_blockers={ver['legal_blockers']}"
+                f"technical_blockers={ver['technical_blockers']} legal_blockers={ver['legal_blockers']} "
+                f"legal_gate_passed={ver['legal_gate_passed']} require_legal_gate={args.require_legal_gate}"
             )
             return rc
 

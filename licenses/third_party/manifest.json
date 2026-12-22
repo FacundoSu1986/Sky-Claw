@@ -10,9 +10,17 @@
   ],
   "documents": [
     {
+      "path": "LICENSE",
+      "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
+      "bytes": 35150,
+      "referenced_by": [
+        "root_license"
+      ]
+    },
+    {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "1f69d9730eb401a4d6e1254a346c125c1ac12ad8e552f6229db5ae4229209331",
-      "bytes": 29073,
+      "sha256": "3d5fcf76123977fe5ecdce3f3ca1dcfcb4ac9d1d95d3a1b5ec985877e2591e98",
+      "bytes": 31641,
       "referenced_by": [
         "root_notice"
       ]
@@ -241,7 +249,7 @@
       "sha256": "6ab4f27c76c74f96e5e692da5944a6f82968f3bddaac5660a4aa723e70eb5d8f",
       "bytes": 6075,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -249,7 +257,7 @@
       "sha256": "42ac50251ab8a6738f77d5707f2a788dbf3446a6ed68edecb6ac17489a78e163",
       "bytes": 644,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -257,7 +265,7 @@
       "sha256": "b8f3b31a2f4312401fe4122fe932a333ec0d7e47d849c02da0404e8048fe74d0",
       "bytes": 1318,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -265,7 +273,7 @@
       "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
       "bytes": 35150,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -306,6 +314,22 @@
       "bytes": 4403,
       "referenced_by": [
         "font:splinesansmono"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt",
+      "sha256": "668dcc52803480e0a026b31140a4cae668772663cd764e5991d252eef03f98db",
+      "bytes": 2004,
+      "referenced_by": [
+        "icons:lucide"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt",
+      "sha256": "308028e93fcf84972523cdf6e616f73168546b4953895f516d01287f16fe7bee",
+      "bytes": 1082,
+      "referenced_by": [
+        "icons:feather"
       ]
     },
     {
@@ -2159,9 +2183,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:docutils@0.22.4",
+      "component_id": "pypi:docutils@0.23.1",
       "name": "docutils",
-      "version": "0.22.4",
+      "version": "0.23.1",
       "type": "pypi_package",
       "profiles": [
         "base",
@@ -3847,6 +3871,48 @@
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/font_splinesansmono_OFL_4abb88162e4c.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED"
+    },
+    {
+      "component_id": "icons:lucide",
+      "name": "lucide-static",
+      "version": "0.565.0",
+      "type": "embedded_svg_icons",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "ISC",
+      "license_concluded": "ISC AND MIT",
+      "source_obligation": "NO",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "LIC-AUDIT-2026-12",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED"
+    },
+    {
+      "component_id": "icons:feather",
+      "name": "feather-icons",
+      "version": "4.29.2",
+      "type": "embedded_svg_icons",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "MIT",
+      "license_concluded": "MIT",
+      "source_obligation": "NO",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "LIC-AUDIT-2026-12",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },

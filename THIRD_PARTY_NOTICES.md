@@ -1,15 +1,20 @@
 # Third-Party Notices
 
 Sky-Claw incorporates or redistributes third-party open-source software, fonts,
-and frontend libraries. Original verbatim license texts, `NOTICE` files, and
-machine-verifiable SHA-256 hashes are stored in `licenses/third_party/` and
-bundled inside `SkyClawApp.exe` (exportable via `SkyClawApp.exe --export-licenses <DIR>`).
+frontend libraries and icon geometry. Original verbatim license texts, `NOTICE` files, and
+machine-verifiable SHA-256 hashes are stored in `licenses/third_party/`. Together with this file
+and Sky-Claw's own `LICENSE` (GPLv3), they travel under `sky_claw/legal/` inside both executables
+(`SkyClawApp.exe` and `SkyClawApp-native-parallax.exe`) and the wheel, and at the root of the sdist.
+Both executables and an installed wheel export them with `--export-licenses <DIR>`
+(`SkyClawApp.exe --export-licenses <DIR>` or `python -m sky_claw --export-licenses <DIR>`).
 
 > **Alcance legal y técnico de este documento:** Este archivo y `licenses/third_party/`
-> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-07` y re-verificados en
-> `P1-D` (`nicegui==4.2.0`). El código propio de Sky-Claw se distribuye bajo **`GPL-3.0-or-later`**
-> (ver `LICENSE`), y el ejecutable combinado `SkyClawApp.exe` bajo **`GPL-3.0-only`** por
-> incluir `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`).
+> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-07`, re-verificados en
+> `P1-D` (`nicegui==4.2.0`) y ampliados en `LIC-AUDIT-2026-12` (geometría de íconos, §8). El código
+> propio de Sky-Claw se distribuye bajo **`GPL-3.0-or-later`** (ver `LICENSE`). Toda distribución que
+> incluye `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`) se distribuye como conjunto
+> bajo **`GPL-3.0-only`**: los ejecutables `SkyClawApp.exe` y `SkyClawApp-native-parallax.exe`, el
+> wheel y el sdist.
 > **No constituye certificación jurídica externa** (`legal_certification=False`): tras
 > `PKG-02`, `PKG-02B`, `PKG-02C`, `PR-LIC-05`, `PR-LIC-05b`, `PR-LIC-06`, `PR-LIC-07` y `P1-D`, **las
 > 16 entradas frontend de NiceGUI efectivamente redistribuidas en `SkyClawApp.exe`** alcanzan
@@ -107,7 +112,7 @@ Original verbatim license/NOTICE texts for every package are indexed by SHA-256 
 | `comtypes` | `1.4.16` | `MIT` | NO |
 | `cryptography` | `50.0.0` | `Apache-2.0 OR BSD-3-Clause` | NO |
 | `defusedxml` | `0.7.1` | `PSF-2.0` | NO |
-| `docutils` | `0.22.4` | `Public-Domain AND BSD-2-Clause AND BSD-0-Clause AND PSF-2.0` | NO |
+| `docutils` | `0.23.1` | `Public-Domain AND BSD-2-Clause AND BSD-0-Clause AND PSF-2.0` | NO |
 | `fastapi` | `0.168.1` | `MIT` | NO |
 | `frozenlist` | `1.8.0` | `Apache-2.0` | NO |
 | `googleapis-common-protos` | `1.75.0` | `Apache-2.0` | NO |
@@ -326,7 +331,36 @@ under which they were first recorded (e.g. `vendored_xterm_5.5.0_LICENSE_*` also
 
 ---
 
-## 8. Wrye Bash 315 headless laboratory
+## 8. Embedded GUI Icon Geometry (Lucide `ISC` / Feather `MIT`)
+
+Some GUI icons are not shipped as an icon package: their SVG path geometry is embedded as inline
+strings in Sky-Claw source files, so it travels wherever that code does (both executables, the wheel
+and the sdist). Components `icons:lucide` and `icons:feather` of `licenses/third_party/manifest.json`
+register them; their verbatim license texts are listed below. Provenance was checked against the
+published npm packages (tarball integrity verified against the registry in `LIC-AUDIT-2026-12`).
+
+- **Lucide** (`lucide-static`, checked against `0.565.0`; `ISC`). Copyright (c) Lucide Contributors;
+  the portions of Lucide derived from Feather are Copyright (c) Cole Bemis and licensed under `MIT`.
+  Full text (`ISC` plus the `MIT` text for the Feather-derived portions):
+  `licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt`.
+  - `sky_claw/app/gui/icons.py`: `_ICON_ROCKET` (`rocket`), `_ICON_SWORDS` (`swords`),
+    `_ICON_SHIELD_CHECK` (`shield-check`, arc radius rounded), `_ICON_LOCK` (`lock`) and
+    `_ICON_UNLOCK` (`lock-open`). `lock` and `lock-open` are Feather-derived portions of Lucide.
+  - `sky_claw/app/gui/views/forge_dashboard.py`: the search-field magnifier (`search`, as published in
+    earlier releases such as `0.279.0` and `0.489.0`).
+- **Feather** (`feather-icons`, checked against `4.29.2`; `MIT`). Copyright (c) 2013-2023 Cole Bemis.
+  Full text: `licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt`.
+  - `sky_claw/app/gui/views/forge_dashboard.py`: the `_NAV` navigation icons (`box`, `alert-triangle`,
+    `download` and `sliders`, some with coordinates rounded; the house of `Panel` is redrawn), the
+    header gear (`settings`, with arcs merged) and the chat send button (`send`).
+
+The remaining inline SVGs are Sky-Claw's own drawings: the rune medallion of
+`sky_claw/app/gui/ornaments.py`, the corner ornament and the assistant badge of the dashboard, and the
+grain texture and divider diamonds of `sky_claw/app/gui/styles.css`.
+
+---
+
+## 9. Wrye Bash 315 headless laboratory
 
 The experimental Stage 6 configuration uses a separately built Wrye Bash
 sidecar and a pinned Mod Organizer 2 runtime. These notices identify the
