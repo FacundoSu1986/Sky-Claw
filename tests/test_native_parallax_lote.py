@@ -648,7 +648,7 @@ async def test_la_memoria_de_la_textura_que_no_entro_se_suelta_antes_de_seguir(
     por culpa de la anterior. Se mira con referencias débiles y SIN pedirle nada al recolector.
 
     El hilo que midió puede tardar en soltar la excepción que le pasó al bucle de eventos (con la máquina cargada, la siguiente
-    textura arrancaba antes). Acá ese peor caso es seguro y no una carrera: toda excepción que cruce queda retenida.
+    textura arrancaba antes). Acá ese peor caso es seguro y no una carrera: si el ``MemoryError`` cruza, queda retenido.
     """
     cruzaron: list[BaseException] = []
     a_un_hilo_de_verdad = asyncio.to_thread
@@ -659,7 +659,7 @@ async def test_la_memoria_de_la_textura_que_no_entro_se_suelta_antes_de_seguir(
     async def a_un_hilo(funcion: Any, *args: Any, **kwargs: Any) -> Any:
         try:
             return await a_un_hilo_de_verdad(funcion, *args, **kwargs)
-        except BaseException as exc:
+        except MemoryError as exc:
             cruzaron.append(exc)
             raise
 
@@ -800,6 +800,7 @@ async def test_un_corte_de_la_escritura_nunca_escapa_del_lote_y_deja_el_censo_de
         assert informe.completo and all(x.estado is EstadoDeArchivo.ESCRITA for x in informe.archivos)
     else:
         assert informe.interrupcion.startswith(f"{type(excepcion).__name__}: ")
+        assert ("no alcanzó la memoria" in informe.interrupcion) is isinstance(excepcion, MemoryError)
         assert not informe.completo
         assert {x.estado for x in informe.archivos} == {EstadoDeArchivo.SIN_CONFIRMAR}
         assert all(x.efecto is None and "volvé a correr" in x.detalle for x in informe.archivos)

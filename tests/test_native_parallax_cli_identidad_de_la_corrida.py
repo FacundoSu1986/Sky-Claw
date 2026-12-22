@@ -21,6 +21,7 @@ import ast
 import datetime
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -43,7 +44,9 @@ from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA
 from sky_claw.local.native_parallax.output_writer import SalidaOcupadaError
 from sky_claw.local.parallax_unattended import MotivoDelLote, VeredictoDelLote, codigo_de_salida, decidir_corrida
 from tests.test_native_parallax_cli import (  # noqa: F401  (``mundo`` es un fixture)
+    _CARPETA,
     _comando,
+    _escribir_normal,
     _exportador_falso,
     _exportador_que_cuenta,
     _fabrica,
@@ -56,6 +59,8 @@ pytest.importorskip("numpy")
 _RAIZ_DEL_REPO = pathlib.Path(__file__).resolve().parent.parent
 #: Los comandos que escriben el informe. El ancla por AST del final garantiza que no haya un tercero por otro camino.
 _COMANDOS = ("generar", "autoprueba")
+#: Lo que recién se sabe cuando la corrida terminó. Todo lo demás del informe ya está en la marca del principio.
+_SOLO_AL_FINAL = {"archivos", "conteos", "corrida", "encoder", "interrupcion", "otras_rutas"}
 
 
 def _correr(mundo: pathlib.Path, comando: str, exportador: Any = _exportador_falso) -> tuple[int, str]:  # noqa: F811
@@ -91,6 +96,8 @@ def test_el_informe_es_de_la_corrida_desde_antes_de_la_primera_textura_y_recien_
     mundo: pathlib.Path,  # noqa: F811
     comando: str,
 ) -> None:
+    _escribir_normal(mundo / "entrada" / _CARPETA / "autoral_n.dds")
+    (mundo / "entrada" / _CARPETA / "autoral_p.dds").write_bytes(b"de su autor")  # ``generar`` la omite, y lo dice
     durante: list[dict[str, Any]] = []
 
     async def exportador(altura: Any) -> Any:
@@ -101,10 +108,13 @@ def test_el_informe_es_de_la_corrida_desde_antes_de_la_primera_textura_y_recien_
 
     final = _informe(mundo)
     assert codigo == CODIGO_OK and len(durante) == final["conteos"]["ESCRITA"] >= 1
+    assert len(final["omitidas_al_enumerar"]) == (1 if comando == "generar" else 0)
+    ya_se_sabia = {clave: valor for clave, valor in final.items() if clave not in _SOLO_AL_FINAL}
     for informe in durante:
         assert informe["corrida"] == {**final["corrida"], "estado": "EN_CURSO", "fin": None}
         # La forma completa del informe, todavía sin texturas: quien lo lee no necesita un caso aparte.
         assert informe["archivos"] == [] and set(informe) == set(final)
+        assert {clave: informe[clave] for clave in ya_se_sabia} == ya_se_sabia
     assert set(final["corrida"]) == {"id", "estado", "inicio", "fin"} and final["corrida"]["estado"] == "TERMINADA"
     inicio, fin = (datetime.datetime.fromisoformat(final["corrida"][clave]) for clave in ("inicio", "fin"))
     assert inicio.utcoffset() == fin.utcoffset() == datetime.timedelta(0) and inicio <= fin
@@ -174,6 +184,10 @@ def test_la_muerte_del_proceso_tampoco_deja_el_informe_de_la_corrida_anterior(mu
     """Acá no hay excepción que atrapar: es lo que pasa cuando el sistema se queda sin memoria o alguien cierra la ventana."""
     assert _correr(mundo, "generar")[0] == CODIGO_OK
     anterior = _informe(mundo)
+    temporal = (
+        mundo / "temporal"
+    )  # al morir no borra su directorio de trabajo: que no quede en el temporal de la máquina
+    temporal.mkdir()
     guion = textwrap.dedent(
         """
         import os, pathlib, sys
@@ -194,6 +208,7 @@ def test_la_muerte_del_proceso_tampoco_deja_el_informe_de_la_corrida_anterior(mu
     proceso = subprocess.run(  # noqa: S603 - argv fijo y rutas de tmp_path, sin shell
         [sys.executable, "-c", guion, str(mundo / "estado"), *_comando("generar", mundo)],
         cwd=_RAIZ_DEL_REPO,
+        env={**os.environ, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporal))},
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -202,6 +217,7 @@ def test_la_muerte_del_proceso_tampoco_deja_el_informe_de_la_corrida_anterior(mu
     )
 
     assert proceso.returncode == 9, proceso.stderr
+    assert len(list(temporal.iterdir())) == 1  # murió de verdad a mitad: ni siquiera pudo limpiar lo suyo
     _exigir_que_el_informe_sea_de_una_corrida_sin_terminar(mundo, anterior)
 
 
