@@ -107,7 +107,7 @@ Original verbatim license/NOTICE texts for every package are indexed by SHA-256 
 | `comtypes` | `1.4.16` | `MIT` | NO |
 | `cryptography` | `50.0.0` | `Apache-2.0 OR BSD-3-Clause` | NO |
 | `defusedxml` | `0.7.1` | `PSF-2.0` | NO |
-| `docutils` | `0.22.4` | `Public-Domain AND BSD-2-Clause AND BSD-0-Clause AND PSF-2.0` | NO |
+| `docutils` | `0.23.2` | `Public-Domain AND BSD-2-Clause AND BSD-0-Clause AND PSF-2.0` | NO |
 | `fastapi` | `0.168.1` | `MIT` | NO |
 | `frozenlist` | `1.8.0` | `Apache-2.0` | NO |
 | `googleapis-common-protos` | `1.75.0` | `Apache-2.0` | NO |

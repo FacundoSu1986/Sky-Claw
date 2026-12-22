@@ -762,3 +762,42 @@ def test_lxml_html_clean_piso_de_seguridad_declarado_y_bloqueado() -> None:
     assert len(paquetes) == 1, f"se esperaba 1 paquete lxml-html-clean en uv.lock, hay {len(paquetes)}"
     version_uv = Version(paquetes[0]["version"])
     assert version_uv >= piso_minimo, f"uv.lock tiene lxml-html-clean {version_uv} < {piso_minimo}"
+
+
+def test_docutils_piso_de_seguridad_declarado_y_bloqueado() -> None:
+    """docutils debe mantener el piso seguro >=0.23.1 ante CVE-2026-144963 y CVE-2026-144966 (0.22.4 vulnerable).
+
+    Es transitiva vía nicegui (que solo pide ``>=0.19.0``): sin el piso en ``pyproject.toml`` un
+    ``pip install -e .`` sobre un entorno existente queda satisfecho con la 0.22.4. ``pip-audit --strict``
+    del job «Security Scan» la detectó y puso en rojo a los PRs. Se verifican los TRES
+    locks que la pinean (``requirements.lock``, ``requirements-native-parallax.lock`` y ``uv.lock``).
+    """
+    from packaging.version import Version
+
+    piso_minimo = Version("0.23.1")
+    vulnerable = Version("0.22.4")
+
+    # 1. pyproject.toml
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        pyproject = tomllib.load(file)
+    runtime_deps = [Requirement(d) for d in pyproject["project"]["dependencies"]]
+    candidatos = [d for d in runtime_deps if d.name == "docutils"]
+    assert len(candidatos) == 1, f"se esperaba exactamente un docutils en runtime, hay {candidatos}"
+    req = candidatos[0]
+    assert not req.specifier.contains(vulnerable), f"el rango de docutils admite la versión vulnerable: {req}"
+    assert req.specifier.contains(piso_minimo), f"el rango de docutils no cubre el piso {piso_minimo}: {req}"
+
+    # 2. los dos requirements*.lock
+    for nombre in ("requirements.lock", "requirements-native-parallax.lock"):
+        pines = _versiones_pineadas((REPO_ROOT / nombre).read_text(encoding="utf-8"))
+        assert "docutils" in pines, f"docutils no está pineado en {nombre}"
+        version = Version(pines["docutils"])
+        assert version >= piso_minimo, f"{nombre} tiene docutils {version} < {piso_minimo}"
+
+    # 3. uv.lock
+    with (REPO_ROOT / "uv.lock").open("rb") as file:
+        uv_data = tomllib.load(file)
+    paquetes = [p for p in uv_data.get("package", []) if p.get("name") == "docutils"]
+    assert len(paquetes) == 1, f"se esperaba 1 paquete docutils en uv.lock, hay {len(paquetes)}"
+    version_uv = Version(paquetes[0]["version"])
+    assert version_uv >= piso_minimo, f"uv.lock tiene docutils {version_uv} < {piso_minimo}"
