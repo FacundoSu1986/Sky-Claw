@@ -11,7 +11,7 @@
   "documents": [
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "637f7ed0e70cfd161974fac1d63260ab13c16f8633c53b57514d274e74877778",
+      "sha256": "45a75fcc88af548fd7d9090bb3b6fa9a8e42646085d96bcdff61fef1733123fb",
       "bytes": 27017,
       "referenced_by": [
         "root_notice"
@@ -241,7 +241,7 @@
       "sha256": "6ab4f27c76c74f96e5e692da5944a6f82968f3bddaac5660a4aa723e70eb5d8f",
       "bytes": 6075,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -249,7 +249,7 @@
       "sha256": "42ac50251ab8a6738f77d5707f2a788dbf3446a6ed68edecb6ac17489a78e163",
       "bytes": 644,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -257,7 +257,7 @@
       "sha256": "b8f3b31a2f4312401fe4122fe932a333ec0d7e47d849c02da0404e8048fe74d0",
       "bytes": 1318,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -265,7 +265,7 @@
       "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
       "bytes": 35150,
       "referenced_by": [
-        "docutils==0.22.4"
+        "docutils==0.23.1"
       ]
     },
     {
@@ -2159,9 +2159,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:docutils@0.22.4",
+      "component_id": "pypi:docutils@0.23.1",
       "name": "docutils",
-      "version": "0.22.4",
+      "version": "0.23.1",
       "type": "pypi_package",
       "profiles": [
         "base",
