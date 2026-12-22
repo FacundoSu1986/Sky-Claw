@@ -9,6 +9,11 @@ cuando ``plugins.txt`` existe pero produce lista vacía).
 Recibe el ``PathResolutionService`` explícitamente — NO el supervisor, NO un
 service locator. La lectura del archivo se delega a ``asyncio.to_thread``
 para no bloquear el event loop.
+
+El conteo usa los **flags reales** de los headers, igual que el preflight y el
+preview: un ESPFE (``.esp`` con flag light) no ocupa slot full. Contar por
+extensión bloqueaba la etapa 6 en listas grandes válidas, justo después de que
+el preflight las diera por buenas.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ import pathlib
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.orchestrator.active_plugins import PluginListSource, parse_active_plugins
+from sky_claw.local.mo2.plugin_sources import fuentes_de_plugins_del_entorno
 from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer
 
 if TYPE_CHECKING:
@@ -64,7 +70,7 @@ def _read_active_plugins_blocking(modlist_path: pathlib.Path) -> list[str]:
 
 
 class PluginLimitGuard:
-    """Gate M-04/M-05: valida que el load order activo no exceda 254 plugins.
+    """Gate M-04/M-05: valida que el load order activo no exceda 254 plugins full.
 
     Se inyecta al ``build_orchestration_composition`` como callable
     ``plugin_limit_guard=<instancia>.run``; se entrega así a la strategy
@@ -87,8 +93,8 @@ class PluginLimitGuard:
             # bloquear el event loop; el parseo con criterio L-1 vive en el helper.
             active_plugins = await asyncio.to_thread(_read_active_plugins_blocking, modlist_path)
 
-            analyzer = ConflictAnalyzer()
-            analyzer.validate_load_order_limit(active_plugins)
+            # Enumera mods/ y lee un header por plugin: también fuera del loop.
+            await asyncio.to_thread(self._validar_limites, active_plugins)
         except RuntimeError as exc:
             logger.critical(
                 "[M-04] Plugin limit EXCEEDED para perfil '%s': %s",
@@ -111,7 +117,7 @@ class PluginLimitGuard:
             return {"valid": False, "error": str(exc)}
 
         logger.info(
-            "[M-04] Plugin limit OK: %d / 254 activos en perfil '%s'.",
+            "[M-04] Plugin limit OK: %d plugins activos (full + light) en perfil '%s'.",
             len(active_plugins),
             profile,
         )
@@ -121,3 +127,14 @@ class PluginLimitGuard:
             "plugin_count": len(active_plugins),
             "limit": 254,
         }
+
+    def _validar_limites(self, active_plugins: list[str]) -> None:
+        """Cuenta los pools con los headers reales. Bloqueante; lanza ``RuntimeError`` si alguno se excede."""
+        fuentes = fuentes_de_plugins_del_entorno(
+            self._path_resolver,
+            validar=lambda carpeta: self._path_resolver.validate_env_path(str(carpeta), "carpeta de plugins"),
+        )
+        ConflictAnalyzer().validate_load_order_limit(
+            fuentes.con_oficiales_implicitos(active_plugins),
+            plugin_dirs=fuentes.plugin_dirs or None,
+        )

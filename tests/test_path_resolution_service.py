@@ -1537,8 +1537,9 @@ class TestAnclaConstructoresManualesDeMods:
         # GrassRuntimeDepsProvider: fallback legacy portable si
         # `get_mo2_mods_path_para_destino` devuelve None.
         ("sky_claw/app/orchestrator/grass_runtime_deps.py", "GrassRuntimeDepsProvider.__call__"): 1,
-        # Preview de la cadena (read-only) sobre la raíz MO2 cruda.
-        ("sky_claw/app/orchestrator/preview/chain_preview_service.py", "ChainPreviewService._plugin_dirs"): 1,
+        # Carpetas de plugins para contar el límite (read-only): un solo sitio para el
+        # preview, que antes lo construía por su cuenta, y el gate M-04, que no tenía ninguno.
+        ("sky_claw/local/mo2/plugin_sources.py", "fuentes_de_plugins_del_entorno"): 1,
         # Scanner de descubrimiento: detecta los mods instalados (detectores de estado
         # tipo Community Shaders). Concepto de **detección**, no de instancia.
         ("sky_claw/local/discovery/scanner.py", "EnvironmentScanner._resolve_mo2_instance_roots"): 1,
@@ -2238,8 +2239,9 @@ class TestAnclaSemanticaDeRaicesMo2:
     INSTANCE_DATA_ROOT (``get_mo2_instance_data_root``):
 
     - dispatcher_dependencies: ``ProfileSandbox`` clona profiles/overwrite.
-    - chain_preview_service: ``mods/``/``overwrite/`` del preview (+ señal
-      explícita antes de ``detect_mo2_path``).
+    - plugin_sources (``fuentes_de_plugins_del_entorno``): ``mods/``/``overwrite/`` para
+      contar el límite de plugins (+ señal explícita antes de ``detect_mo2_path``). Sitio
+      único del preview y del gate M-04; antes vivía en chain_preview_service.
     - dyndolod_service (preflight): overwrite + profile sources.
     - loot_service (2): preflight (sources/overwrite, + señal antes de
       detect) y ``LoadOrderFileResolver`` (profiles/<perfil>/).
@@ -2306,7 +2308,7 @@ class TestAnclaSemanticaDeRaicesMo2:
     _INSTANCE_DATA: dict[str, int] = {
         "sky_claw/__main__.py": 1,
         "sky_claw/app/orchestrator/dispatcher_dependencies.py": 1,
-        "sky_claw/app/orchestrator/preview/chain_preview_service.py": 1,
+        "sky_claw/local/mo2/plugin_sources.py": 1,
         "sky_claw/local/tools/dyndolod_service.py": 1,
         "sky_claw/local/tools/loot_service.py": 3,
         "sky_claw/local/tools/pandora_service.py": 1,
@@ -2339,7 +2341,7 @@ class TestAnclaSemanticaDeRaicesMo2:
     #: read-only donde "sin mods" = omitir el sensor (lección #250). NO es
     #: severidad válida para un destino de escritura (ver ``para_destino``).
     _MODS_BEST_EFFORT: dict[str, int] = {
-        "sky_claw/app/orchestrator/preview/chain_preview_service.py": 1,
+        "sky_claw/local/mo2/plugin_sources.py": 1,
         "sky_claw/local/tools/dyndolod_service.py": 1,
         "sky_claw/local/tools/loot_service.py": 2,
         "sky_claw/local/tools/pandora_service.py": 1,
@@ -2374,7 +2376,7 @@ class TestAnclaSemanticaDeRaicesMo2:
 
     #: Módulo → n.º de guards ``has_explicit_mo2_install_selection()``.
     _SENAL_EXPLICITA: dict[str, int] = {
-        "sky_claw/app/orchestrator/preview/chain_preview_service.py": 1,
+        "sky_claw/local/mo2/plugin_sources.py": 1,
         "sky_claw/local/tools/loot_service.py": 1,
     }
 
@@ -2635,7 +2637,7 @@ class TestConsumidoresGetMo2PathConComposicion:
     ) -> None:
         """Consumer READ-ONLY: preview de plugins sobre la instalación inyectada.
 
-        ``_plugin_dirs`` es best-effort y read-only (cuenta headers): con el
+        ``_fuentes_de_plugins`` es best-effort y read-only (cuenta headers): con el
         fix lee ``mods/``/``overwrite/`` de la instalación seleccionada sin
         ``MO2_PATH``; su fallback a ``detect_mo2_path()`` (contrato propio del
         preview, preexistente) queda intacto para el caso sin composición.
@@ -2646,7 +2648,7 @@ class TestConsumidoresGetMo2PathConComposicion:
         )
 
         selected = tmp_path / "selected"
-        # mods/ con un mod de verdad: _plugin_dirs agrega cada mod individual
+        # mods/ con un mod de verdad: _fuentes_de_plugins agrega cada mod individual
         # (precedencia del VFS), no la raíz mods/ — más overwrite/ completo.
         mod = selected / "mods" / "Mi Mod"
         mod.mkdir(parents=True)
@@ -2656,14 +2658,14 @@ class TestConsumidoresGetMo2PathConComposicion:
             profile_name="Default",
             mo2_install_dir=selected,
         )
-        # Construcción mínima (sólo lo que _plugin_dirs lee), patrón __new__
+        # Construcción mínima (sólo lo que _fuentes_de_plugins lee), patrón __new__
         # de los tests de wiring de supervisor.
         servicio = ChainPreviewService.__new__(ChainPreviewService)
         servicio._path_resolver = resolver
         servicio._path_validator = PathValidator(roots=[tmp_path])
 
         with patch.dict(os.environ, {}, clear=True):
-            dirs = servicio._plugin_dirs()
+            dirs = servicio._fuentes_de_plugins().plugin_dirs
 
         assert selected.resolve() / "overwrite" in dirs
         assert mod.resolve() in dirs
@@ -2813,7 +2815,7 @@ class TestRaizDeDatosDeInstanciaSeparada:
     ) -> None:
         """P2: hint A invalido + instalacion B detectable → B NO se usa.
 
-        ``ChainPreviewService._plugin_dirs`` interpretaba ``None`` como "nada
+        ``ChainPreviewService._fuentes_de_plugins`` interpretaba ``None`` como "nada
         configurado" y llamaba a ``detect_mo2_path()`` (caso prohibido:
         seleccion explicita A invalidada ≠ via libre para detectar B).
         """
@@ -2845,7 +2847,7 @@ class TestRaizDeDatosDeInstanciaSeparada:
             ),
         ):
             assert resolver.get_mo2_path() is None
-            dirs = servicio._plugin_dirs()
+            dirs = servicio._fuentes_de_plugins().plugin_dirs
 
         assert dirs == ()
         assert mod_b.resolve() not in dirs
@@ -3297,7 +3299,7 @@ class TestModsDirSeparadoEnConsumidoresDeDatos:
             patch.object(psrc, "resolve_plugin_sources", _esp),
         ):
             loot._ensure_preflight()
-            preview._plugin_dirs()
+            preview._fuentes_de_plugins()
 
         assert capturados, "ni LOOT ni el preview resolvieron fuentes de plugins"
         for kw in capturados:
@@ -3693,7 +3695,7 @@ class TestModsDeclaradoInvalidoSinFallbackADefault:
         preview._path_resolver = resolver
         preview._path_validator = PathValidator(roots=[tmp_path])
         with patch.dict(os.environ, {"SKYRIM_PATH": str(juego)}, clear=True):
-            preview_dirs = preview._plugin_dirs()
+            preview_dirs = preview._fuentes_de_plugins().plugin_dirs
             assert not any(str(p).startswith(str(data / "mods")) for p in preview_dirs), (
                 f"ChainPreview reconstruyó data/mods: {preview_dirs}"
             )

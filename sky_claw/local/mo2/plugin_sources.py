@@ -43,12 +43,23 @@ from __future__ import annotations
 
 import logging
 import pathlib
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from sky_claw.app.core.path_resolver import PathResolutionService
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["OFFICIAL_MASTERS", "ActivationSourceStatus", "PluginSources", "resolve_plugin_sources"]
+__all__ = [
+    "OFFICIAL_MASTERS",
+    "ActivationSourceStatus",
+    "PluginSources",
+    "fuentes_de_plugins_del_entorno",
+    "resolve_plugin_sources",
+]
 
 #: Estado de la fuente de activación del perfil (``plugins.txt``; en el
 #: fallback histórico, ``loadorder.txt``):
@@ -135,6 +146,71 @@ class PluginSources:
                 vistos.add(clave)
                 resultado.append(nombre)
         return tuple(resultado)
+
+    def con_oficiales_implicitos(self, plugins: Iterable[str]) -> list[str]:
+        """*plugins* más los oficiales implícitos que no liste, adelante y sin duplicar.
+
+        Para quien ya leyó la activación con su propia política (el gate M-04, el preview) y solo
+        necesita sumar lo que el motor carga por su cuenta: MO2 no marca los oficiales en
+        ``plugins.txt``, pero ocupan slot igual.
+        """
+        activos = list(plugins)
+        listados = {nombre.casefold() for nombre in activos}
+        return [*(o for o in self.implicit_official_masters if o.casefold() not in listados), *activos]
+
+
+def fuentes_de_plugins_del_entorno(
+    path_resolver: PathResolutionService,
+    *,
+    validar: Callable[[pathlib.Path], pathlib.Path | None],
+) -> PluginSources:
+    """Carpetas de plugins (y oficiales presentes) de la instancia MO2 que resuelve *path_resolver*.
+
+    La ÚNICA traducción entorno → carpetas para quien cuenta el límite de plugins sin tener a mano las
+    raíces ya resueltas: el preview la tenía propia y el gate M-04 no tenía ninguna, así que uno leía los
+    flags reales y el otro contaba por extensión.
+
+    Best-effort: sin rutas resolubles devuelve fuentes vacías y el validador degrada solo, con su warning.
+    No lee la activación (``plugins.txt``/``loadorder.txt``): cada consumidor tiene su política congelada.
+
+    Args:
+        path_resolver: El de la sesión. Los ``isinstance`` defienden de resolvers mockeados.
+        validar: Validación contra el sandbox de cada carpeta, antes de abrir headers ahí (zero-trust,
+            review Copilot #267). Una carpeta que devuelve ``None`` o lanza se descarta con log: sus
+            plugins pasan a contar como ausentes, que es el lado conservador.
+    """
+    from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE
+
+    skyrim = path_resolver.get_skyrim_path()
+    # Raíz de DATOS (no instalación): mods/overwrite cuelgan de la instancia.
+    mo2: pathlib.Path | None = path_resolver.get_mo2_instance_data_root()
+    if not isinstance(mo2, pathlib.Path):
+        # Auto-detección de MO2 (mismo fallback que el preflight de LOOT): sin MO2_PATH pero con
+        # instancia detectable se siguen leyendo headers reales (review Codex #267). Solo sin
+        # selección explícita: con un hint presente pero inválido, detectar otro árbol violaría el
+        # fail-closed.
+        detectado = None if path_resolver.has_explicit_mo2_install_selection() else path_resolver.detect_mo2_path()
+        mo2 = detectado if isinstance(detectado, pathlib.Path) else None
+    # El MODS_DIR declarado manda sobre <datos>/mods (``mod_directory`` custom).
+    declarado = path_resolver.get_mo2_mods_path_best_effort()
+    mods_dir: pathlib.Path | None = None
+    if mo2 is not None and declarado is not MODS_DIR_UNAVAILABLE:
+        mods_dir = declarado if isinstance(declarado, pathlib.Path) else mo2 / "mods"
+    fuentes = resolve_plugin_sources(
+        game_data_dir=skyrim / "Data" if isinstance(skyrim, pathlib.Path) else None,
+        mo2_mods_dir=mods_dir,
+        mo2_overwrite_dir=mo2 / "overwrite" if mo2 is not None else None,
+    )
+    validadas: list[pathlib.Path] = []
+    for carpeta in fuentes.plugin_dirs:
+        try:
+            validada = validar(carpeta)
+        except Exception as exc:  # boundary: descartar la carpeta insegura, no propagar
+            logger.debug("Carpeta de plugins descartada (fuera del sandbox): %s — %s", carpeta, exc)
+            continue
+        if validada is not None:
+            validadas.append(validada)
+    return replace(fuentes, plugin_dirs=tuple(validadas))
 
 
 def resolve_plugin_sources(

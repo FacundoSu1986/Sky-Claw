@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from sky_claw.app.core.path_resolver import PathResolutionService
     from sky_claw.app.db.journal import OperationJournal
     from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.plugin_sources import PluginSources
     from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer
     from sky_claw.local.xedit.patch_advisor import PatchRecommendation
     from sky_claw.local.xedit.runner import XEditRunner
@@ -302,68 +303,22 @@ class ChainPreviewService:
         va a un thread para no bloquear el event loop del preview (review Codex
         #267).
         """
-        dirs = await asyncio.to_thread(self._plugin_dirs)
+        fuentes = await asyncio.to_thread(self._fuentes_de_plugins)
         try:
             await asyncio.to_thread(
                 self._conflict_analyzer.validate_load_order_limit,
-                plugins,
-                plugin_dirs=dirs or None,
+                fuentes.con_oficiales_implicitos(plugins),
+                plugin_dirs=fuentes.plugin_dirs or None,
             )
         except RuntimeError as exc:
             return [str(exc)]
         return []
 
-    def _plugin_dirs(self) -> tuple[pathlib.Path, ...]:
-        """Dirs donde viven los plugins (Data + mods/overwrite de MO2), para
-        contar límites con flags reales (T-18). Best-effort: entorno sin rutas
-        resolubles → tupla vacía (isinstance defiende de resolvers mockeados)."""
-        from sky_claw.local.mo2.plugin_sources import resolve_plugin_sources
+    def _fuentes_de_plugins(self) -> PluginSources:
+        """Carpetas de plugins y oficiales presentes, por la misma vía que el gate M-04."""
+        from sky_claw.local.mo2.plugin_sources import fuentes_de_plugins_del_entorno
 
-        game_data_dir: pathlib.Path | None = None
-        skyrim = self._path_resolver.get_skyrim_path()
-        if isinstance(skyrim, pathlib.Path):
-            game_data_dir = skyrim / "Data"
-        # Raíz de DATOS (no instalación): mods/overwrite del preview cuelgan
-        # de la instancia.
-        mo2 = self._path_resolver.get_mo2_instance_data_root()
-        if not isinstance(mo2, pathlib.Path):
-            # Auto-detección de MO2 (mismo fallback que el preflight de LOOT):
-            # sin MO2_PATH pero instancia detectable, seguimos leyendo headers
-            # reales en vez de degradar a la heurística (review Codex #267).
-            # Solo sin selección explícita: con un hint presente pero inválido,
-            # detectar otro árbol violaría el fail-closed.
-            if self._path_resolver.has_explicit_mo2_install_selection():
-                mo2 = None
-            else:
-                detected = self._path_resolver.detect_mo2_path()
-                mo2 = detected if isinstance(detected, pathlib.Path) else None
-        mo2_ok = isinstance(mo2, pathlib.Path)
-        # El MODS_DIR declarado manda sobre <datos>/mods (mod_directory custom;
-        # isinstance defiende de resolvers mockeados → default histórico).
-        from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE
-
-        mods_declarado = self._path_resolver.get_mo2_mods_path_best_effort()
-        if mods_declarado is MODS_DIR_UNAVAILABLE:
-            mo2_mods_dir = None
-        elif mo2_ok and isinstance(mods_declarado, pathlib.Path):
-            mo2_mods_dir = mods_declarado
-        else:
-            mo2_mods_dir = mo2 / "mods" if mo2_ok else None
-        sources = resolve_plugin_sources(
-            game_data_dir=game_data_dir,
-            mo2_mods_dir=mo2_mods_dir,
-            mo2_overwrite_dir=mo2 / "overwrite" if mo2_ok else None,
-        )
-        # Zero-trust (review Copilot #267): validar cada dir contra el sandbox
-        # antes de leer headers ahí. Best-effort — una ruta fuera del sandbox
-        # (o un symlink que escapa) se descarta con log, no rompe el preview.
-        validated: list[pathlib.Path] = []
-        for directory in sources.plugin_dirs:
-            try:
-                validated.append(self._path_validator.validate(directory))
-            except Exception as exc:  # noqa: BLE001 — boundary: descartar ruta insegura, no propagar
-                logger.debug("Dir de plugins descartado (fuera del sandbox): %s — %s", directory, exc)
-        return tuple(validated)
+        return fuentes_de_plugins_del_entorno(self._path_resolver, validar=self._path_validator.validate)
 
     @staticmethod
     async def _read_plugin_order(path: pathlib.Path) -> list[str]:

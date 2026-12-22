@@ -437,7 +437,7 @@ class TestLimitesConFlagsReales:
             conflict_analyzer=analyzer,
         )
 
-        dirs = svc._plugin_dirs()
+        dirs = svc._fuentes_de_plugins().plugin_dirs
         nombres = {d.name for d in dirs}
         assert "Data" in nombres  # dentro del sandbox: OK
         assert "ModX" not in nombres  # fuera: descartado
