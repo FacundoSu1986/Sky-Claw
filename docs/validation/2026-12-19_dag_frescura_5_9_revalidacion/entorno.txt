@@ -1,0 +1,12 @@
+timestamp=2026-12-19T08:57:55.4606958-03:00
+worktree=G:\Tests_Agentes\skyclaw_rig_2026-12-19\etapa2_revalidacion\repo
+sha=290829ed0433ad9125306099819e7bf55fb5572a
+git_status_porcelain=
+python=Python 3.11.9
+uv=uv 0.12.5 (210d1f678 2026-08-14 x86_64-pc-windows-msvc)
+uv_sync_exit=0
+SKYCLAW_ISOLATED=1
+PYTHONDONTWRITEBYTECODE=1
+HOME=G:\Tests_Agentes\skyclaw_rig_2026-12-19\etapa2_revalidacion\home
+TEMP=G:\Tests_Agentes\skyclaw_rig_2026-12-19\etapa2_revalidacion\tmp
+UV_CACHE_DIR=G:\Tests_Agentes\skyclaw_rig_2026-12-19\etapa2_revalidacion\uv-cache
