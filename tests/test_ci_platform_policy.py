@@ -281,6 +281,7 @@ def test_cada_shard_corre_su_parte_con_cobertura_y_deja_su_manifiesto() -> None:
         "SKYCLAW_SHARD": f"${{{{ matrix.shard }}}}/{TOTAL_DE_SHARDS}",
         "SKYCLAW_SHARD_MANIFEST": "shard-out/shard-manifest.json",
         "COVERAGE_FILE": "shard-out/coverage.sqlite",
+        "SKYCLAW_CERTIFY_NICEGUI_MATCH": "1",
     }
     assert _lineas_de_run(paso) == [
         "New-Item -ItemType Directory -Force shard-out | Out-Null",
@@ -638,3 +639,47 @@ def test_la_alerta_no_interpola_expresiones_en_el_script_ni_deja_credenciales_en
     checkouts = [p for p in pasos if str(p.get("uses", "")).startswith("actions/checkout@")]
     assert len(checkouts) == 1
     assert checkouts[0]["with"] == {"persist-credentials": False}
+
+
+#: Instalación de un job que corre la suite completa: la nicegui es la que fija ``requirements.lock`` (la que viaja en el
+#: .exe), no la que pip resuelva por el rango de pyproject. Sin esa versión el paso falla en vez de instalar otra.
+INSTALACION_CON_NICEGUI_DEL_LOCK = [
+    "$pin = Select-String -Path requirements.lock -Pattern '^nicegui==(\\S+)' -CaseSensitive",
+    'if (-not $pin) { throw "requirements.lock no fija nicegui" }',
+    'pip install -e ".[dev]" "nicegui==$($pin.Matches[0].Groups[1].Value)"',
+]
+
+
+def _corre_la_suite_completa(paso: dict[str, Any]) -> bool:
+    """Un ``python -m pytest`` que recibe el directorio ``tests/`` entero (no una lista de archivos)."""
+    if "run" not in paso:
+        return False
+    for linea in _lineas_de_run(paso):
+        if linea.startswith("python -m pytest"):
+            argumentos = linea.rstrip("\\").split()
+            if "tests/" in argumentos or "tests" in argumentos:
+                return True
+    return False
+
+
+def test_todo_paso_que_corre_la_suite_completa_certifica_la_nicegui_del_lock() -> None:
+    """El oráculo de nicegui (PKG-02B y su hermano del SBOM) se saltea si la nicegui instalada no es la del lock.
+
+    En CI no puede pasar en silencio: todo paso que corre la suite completa activa el modo certificante
+    (``SKYCLAW_CERTIFY_NICEGUI_MATCH=1``, que convierte el skip en fallo) y su job instala la nicegui del lock. Así una
+    nicegui nueva en PyPI no apaga el oráculo, y subir la del lock sin re-verificar el manifest rompe el PR.
+    """
+    jobs = _jobs()
+    lock = (RAIZ / "requirements.lock").read_text(encoding="utf-8")
+
+    pasos = [(nombre, paso) for nombre, job in jobs.items() for paso in job["steps"] if _corre_la_suite_completa(paso)]
+
+    assert pasos, "ningún paso de ci.yml corre la suite completa: el detector quedó desactualizado"
+    assert len(re.findall(r"(?m)^nicegui==(\S+)", lock)) == 1, (
+        "requirements.lock debe fijar nicegui exactamente una vez"
+    )
+    for nombre, paso in pasos:
+        assert paso.get("env", {}).get("SKYCLAW_CERTIFY_NICEGUI_MATCH") == "1", nombre
+        instalacion = _paso_por_nombre(jobs[nombre], "Install dev dependencies")
+        assert "shell" not in instalacion, f"{nombre}: la instalación usa la sintaxis de PowerShell"
+        assert _lineas_de_run(instalacion) == INSTALACION_CON_NICEGUI_DEL_LOCK, nombre

@@ -361,7 +361,7 @@ confirmarlo contra código y tests.
 |---|---|---|---|---|
 | T-10 | Parcial | `local/tools/` | Retirar BLE001 incrementalmente del resto del árbol | `pyproject.toml` |
 | T-11 | Parcial | `local/xedit/` | Retirar BLE001 incrementalmente del resto del árbol | `pyproject.toml` |
-| T-12 | Parcial | `local/fomod/`, `local/loot/` | Migrar los módulos aún exentos a mypy estricto | `pyproject.toml` |
+| T-12 | Parcial | `local/fomod/`, `local/loot/`; exención invertida a lista explícita sin comodines (2026-12-20): de 220 módulos exentos quedan 78 y todo módulo nuevo nace chequeado | Sacar de la lista los 78 módulos que todavía tienen errores (425 con mypy 2.5.0 en win32) | `pyproject.toml`, `tests/test_mypy_exencion_explicita.py` |
 | T-16c | Cerrado | #288, #306, #323 | — | tests de preflight por ritual |
 | T-22 | Parcial | #522 para `prefers-reduced-motion` | Revisar/cerrar el resto del contrato de transiciones | `test_gui_theme_contracts.py` y humano |
 | T-23 | Abierto | — | Virtualizar listas grandes de mods | humano |

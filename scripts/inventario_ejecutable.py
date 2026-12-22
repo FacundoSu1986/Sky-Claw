@@ -65,7 +65,10 @@ _TOC_ENTRY_LENGTH = struct.calcsize(_TOC_ENTRY_FORMAT)
 _PYZ_MAGIC = b"PYZ\x00"
 _PYZ_HEADER_LENGTH = 16
 
-#: Prefijos exactos de ``datas`` declarados en ``sky_claw.spec`` (alineado con origin/main).
+#: Ruta que ocupa en el bundle cada entrada de ``datas`` de ``sky_claw.spec`` (un directorio bajo su
+#: destino; un archivo como ``destino/<nombre>``). Igualdad exacta con el spec anclada en
+#: ``test_ancla_datas_de_sky_claw_spec_cubiertos_por_clasificador``: una data sin su prefijo acá no la
+#: verifica ``--check-spec-datas`` y el ejecutable puede salir sin ella (p. ej. sin la carga legal).
 PREFIJOS_DATAS_ESPERADOS_SPEC: tuple[str, ...] = (
     "sky_claw/app/gui/styles.css",
     "sky_claw/app/gui/assets",
@@ -73,6 +76,9 @@ PREFIJOS_DATAS_ESPERADOS_SPEC: tuple[str, ...] = (
     "sky_claw/local/tools/synthesis_shim_fuentes",
     "sky_claw/local/mo2/plugin_bundle/skyclaw_bridge",
     "sky_claw/app/security/security_policy.yaml",
+    "sky_claw/legal/LICENSE",
+    "sky_claw/legal/THIRD_PARTY_NOTICES.md",
+    "sky_claw/legal/licenses/third_party",
 )
 
 #: Activos generados con IA declarados por el propietario (PR-LIC-05).
