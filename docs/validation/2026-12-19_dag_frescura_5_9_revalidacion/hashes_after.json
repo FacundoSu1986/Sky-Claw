@@ -1,0 +1,26 @@
+[
+    {
+        "Path":  "C:\\Users\\<usuario>\\.sky_claw\\config.toml",
+        "SHA256_Before":  "85A8D3CC19DFA22AE79B7E51B981E4108C69E04EEF7BABC07DF4A367CF5C0F80",
+        "SHA256_After":  "85A8D3CC19DFA22AE79B7E51B981E4108C69E04EEF7BABC07DF4A367CF5C0F80",
+        "Identical":  true
+    },
+    {
+        "Path":  "G:\\SkyClaw_R0_Rig_G\\home\\.sky_claw\\config.toml",
+        "SHA256_Before":  "4DB1D2B7585705C8EC1EF05BE2137A3C391BEF604B15CB2AC61CFFCF4F78786D",
+        "SHA256_After":  "4DB1D2B7585705C8EC1EF05BE2137A3C391BEF604B15CB2AC61CFFCF4F78786D",
+        "Identical":  true
+    },
+    {
+        "Path":  "C:\\Users\\<usuario>\\.sky_claw\\state\\.etapa6_testigos.json.lock",
+        "SHA256_Before":  "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+        "SHA256_After":  "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+        "Identical":  true
+    },
+    {
+        "Path":  "C:\\Users\\<usuario>\\.sky_claw\\state\\etapa6_testigos.json",
+        "SHA256_Before":  "44136FA355B3678A1146AD16F7E8649E94FB4FC21FE77E8310C060F61CAAFF8A",
+        "SHA256_After":  "44136FA355B3678A1146AD16F7E8649E94FB4FC21FE77E8310C060F61CAAFF8A",
+        "Identical":  true
+    }
+]
