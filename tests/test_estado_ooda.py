@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
+from scripts.vigencia_excepcion_sca import VENCE
 
 from tests.test_borrado_recursivo import MECANISMO_DE_BORRADO, MECANISMO_DE_MEDICION
 from tests.test_rollback_reconciler import (
@@ -177,8 +178,10 @@ _ITEMS = frozenset(
         # del 2026-12-19 sobre 290829ed; F-03 queda sujeta a Grass Cache (PR-N).
         "Frescura del DAG de etapas 5→9 (guards por evidencia, P0-B/P0-C/P1-C)",
         # P1-B abrió la fila de la excepción SCA de orjson (#1191); P1-D la cierra. La fila se cruza con el
-        # job `security` de CI (sin excepciones) y con los locks (sin `orjson`).
+        # job `security` de CI (sin su excepción) y con los locks (sin `orjson`).
         "Excepción SCA temporal de `orjson` (P1-A)",
+        # Pillow 13.0.0 (extra native-parallax) tiene un aviso sin versión corregida; la fila se cierra al retirarla.
+        "Excepción SCA temporal de `pillow` (CVE-2026-137940)",
         # P1-D: lo único que el lote no puede verificar desde CI es la GUI con NiceGUI 4.2.0 en Windows real.
         "GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)",
         # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
@@ -914,11 +917,23 @@ _TESTS_DE_LA_FILA_DEL_DAG = frozenset(
 _FILA_DE_ORJSON = "Excepción SCA temporal de `orjson` (P1-A)"
 _FILA_VISUAL_NICEGUI = "GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)"
 _WORKFLOWS = _RAIZ / ".github" / "workflows"
-_LOCKS_AUDITADOS = ("requirements.lock", "requirements-native-parallax.lock", "requirements-build.lock")
 _LOCKS_SIN_ORJSON = ("uv.lock", "requirements.lock", "requirements-native-parallax.lock")
 #: Los pasos de auditoría del job ``security``, enumerados por igualdad: un paso nuevo, uno perdido o uno
-#: que recupere una excepción (``--ignore-vuln``) rompe el ancla.
-_PASOS_PIP_AUDIT = frozenset(f"pip-audit --strict --skip-editable -r {lock}" for lock in _LOCKS_AUDITADOS)
+#: que sume una excepción (``--ignore-vuln``) rompe el ancla. La única autorizada es la de ``pillow`` en el
+#: lock del extra, y sólo junto al paso que controla su vigencia (tests/test_excepcion_sca_pillow.py).
+_PASOS_PIP_AUDIT = frozenset(
+    {
+        "pip-audit --strict --skip-editable -r requirements.lock",
+        "pip-audit --strict --skip-editable -r requirements-native-parallax.lock --ignore-vuln CVE-2026-137940",
+        "pip-audit --skip-editable -r requirements-native-parallax.lock --format json"
+        " --output sca-native-parallax.json"
+        " python scripts/vigencia_excepcion_sca.py sca-native-parallax.json",
+        "pip-audit --strict --skip-editable -r requirements-build.lock",
+    }
+)
+#: Toda mención de ``--ignore-vuln`` por workflow, con lo que ignora. El que no figura no admite ninguna.
+_IGNORADOS_AUTORIZADOS = {"ci.yml": ["--ignore-vuln CVE-2026-137940"]}
+_FILA_DE_PILLOW = "Excepción SCA temporal de `pillow` (CVE-2026-137940)"
 _TESTS_DE_LA_FILA_DE_ORJSON = frozenset(
     {"test_estado_ooda.py", "test_third_party_notices_invariant.py", "test_copyleft_compliance_bundle.py"}
 )
@@ -984,6 +999,7 @@ def _violaciones_del_cierre_de_orjson(
 
     La propiedad: *la excepción está retirada sólo si NINGÚN paso de auditoría la conserva*. Por eso los
     pasos se enumeran por igualdad y se revisa el texto de TODOS los workflows, no sólo el job ``security``.
+    La excepción de ``pillow`` es otra y está enumerada aparte: cualquier aviso distinto rompe el ancla.
     """
     errores: list[str] = []
     if fila["Estado"] != "Cerrado":
@@ -1004,8 +1020,9 @@ def _violaciones_del_cierre_de_orjson(
     if sorted(pasos) != sorted(_PASOS_PIP_AUDIT) or len(pasos) != len(_PASOS_PIP_AUDIT):
         errores.append(f"pasos de pip-audit distintos de los esperados: {pasos}")
     for nombre, texto in sorted(textos_de_workflows.items()):
-        if "--ignore-vuln" in texto or "ORJSON_SCA" in texto:
-            errores.append(f"{nombre} conserva una excepción SCA")
+        ignorados = re.findall(r"--ignore-vuln\S*(?:[ \t]+\S+)?", texto)
+        if ignorados != _IGNORADOS_AUTORIZADOS.get(nombre, []) or "ORJSON_SCA" in texto:
+            errores.append(f"{nombre} conserva una excepción SCA no autorizada: {ignorados}")
     return errores
 
 
@@ -1014,9 +1031,19 @@ def _textos_de_workflows() -> dict[str, str]:
 
 
 def test_la_excepcion_de_orjson_esta_cerrada_en_el_inventario_y_en_el_ci() -> None:
-    """P1-D: la fila dice Cerrado y el CI audita los tres locks con ``--strict`` y cero excepciones."""
+    """P1-D: la fila dice Cerrado y el CI audita los tres locks con ``--strict``, sin la excepción de orjson."""
     errores = _violaciones_del_cierre_de_orjson(_tabla()[_FILA_DE_ORJSON], _workflow_de_ci(), _textos_de_workflows())
     assert errores == []
+
+
+def test_la_excepcion_de_pillow_esta_abierta_en_el_inventario_mientras_el_ci_la_aplique() -> None:
+    """La fila declara el vencimiento que hace cumplir CI y cómo se cierra."""
+    fila = _tabla()[_FILA_DE_PILLOW]
+    assert fila["Estado"] == "Abierto"
+    assert VENCE.isoformat() in fila["Qué falta"]
+    assert (
+        _violacion_de_verificado_por(fila, frozenset({"test_excepcion_sca_pillow.py", "test_estado_ooda.py"})) is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -1030,7 +1057,11 @@ def test_la_excepcion_de_orjson_esta_cerrada_en_el_inventario_y_en_el_ci() -> No
         ("ci_con_ignore", "pasos de pip-audit"),
         ("ci_sin_un_lock", "pasos de pip-audit"),
         ("ci_paso_duplicado", "pasos de pip-audit"),
+        ("ci_otro_aviso_en_el_extra", "pasos de pip-audit"),
+        ("ci_sin_control_de_vigencia", "pasos de pip-audit"),
+        ("ci_texto_con_otro_ignore", "ci.yml conserva una excepción SCA"),
         ("otro_workflow_con_ignore", "conserva una excepción SCA"),
+        ("otro_workflow_con_el_ignore_de_pillow", "release.yml conserva una excepción SCA"),
     ],
 )
 def test_el_ancla_del_cierre_de_orjson_detecta_cada_desvio(mutacion: str, fragmento: str) -> None:
@@ -1058,6 +1089,15 @@ def test_el_ancla_del_cierre_de_orjson_detecta_cada_desvio(mutacion: str, fragme
         ]
     elif mutacion == "ci_paso_duplicado":
         pasos.append(copy.deepcopy(next(p for p in pasos if str(p.get("run", "")).endswith("-r requirements.lock"))))
+    elif mutacion == "ci_otro_aviso_en_el_extra":
+        paso = next(p for p in pasos if "--ignore-vuln" in str(p.get("run", "")))
+        paso["run"] = str(paso["run"]) + " --ignore-vuln CVE-2099-1"
+    elif mutacion == "ci_sin_control_de_vigencia":
+        workflow["jobs"]["security"]["steps"] = [p for p in pasos if "vigencia" not in str(p.get("run", ""))]
+    elif mutacion == "ci_texto_con_otro_ignore":
+        textos["ci.yml"] += "\n# --ignore-vuln CVE-2099-1\n"
+    elif mutacion == "otro_workflow_con_el_ignore_de_pillow":
+        textos["release.yml"] = "run: pip-audit --strict --ignore-vuln CVE-2026-137940"
     elif mutacion == "otro_workflow_con_ignore":
         textos["release.yml"] = "run: pip-audit --strict --ignore-vuln PYSEC-2026-4403"
 

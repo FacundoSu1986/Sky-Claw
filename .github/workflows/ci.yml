@@ -328,8 +328,17 @@ jobs:
           python -m venv .lock-venv-np
           .\.lock-venv-np\Scripts\python -m pip install --upgrade pip
           .\.lock-venv-np\Scripts\python -m pip install --require-hashes -r requirements-native-parallax.lock
+      # Excepción SCA temporal, autorizada por el propietario (2026-12-22): Pillow 13.0.0 tiene CVE-2026-137940 (división
+      # entera en ImageMath) sin versión corregida. Sky-Claw no usa ImageMath. Se ignora ese aviso y ninguno más; el paso
+      # siguiente falla cuando salga el arreglo o venza el plazo. Anclas: tests/test_excepcion_sca_pillow.py y
+      # tests/test_estado_ooda.py.
       - name: Pip-audit native-parallax extra (SCA — strict)
-        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock
+        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock --ignore-vuln CVE-2026-137940
+      # La primera línea termina en error a propósito (el aviso sigue ahí): decide el script, que va último.
+      - name: Vigencia de la excepción SCA de Pillow
+        run: |
+          pip-audit --skip-editable -r requirements-native-parallax.lock --format json --output sca-native-parallax.json
+          python scripts/vigencia_excepcion_sca.py sca-native-parallax.json
       # PR-LIC-03B (B09): el toolchain de build se fija con hashes y se audita en CI igual que runtime.
       - name: Verify build toolchain lockfile install (hash enforced)
         run: |
