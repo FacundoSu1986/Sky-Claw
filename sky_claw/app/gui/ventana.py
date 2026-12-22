@@ -31,11 +31,15 @@ from sky_claw.sin_consola import creationflags_sin_consola
 
 logger = logging.getLogger(__name__)
 
-#: En orden de preferencia: Edge viene con Windows 10 y 11.
-NAVEGADORES: tuple[str, ...] = ("msedge.exe", "chrome.exe")
+#: En orden de preferencia (Edge viene con Windows 10 y 11), con los argumentos que sólo conoce cada uno.
+NAVEGADORES: dict[str, tuple[str, ...]] = {
+    "msedge.exe": ("--disable-features=msForceBrowserSignIn",),
+    "chrome.exe": ("--no-default-browser-check",),
+}
 
 _CARPETA_DE_PERFILES: pathlib.Path = Config.DEFAULT_CONFIG_DIR / "ventana"
-_ANCHO_INICIAL, _ALTO_INICIAL = 1440, 900
+#: Con menos de unos 930 de alto, contando la barra de título, el menú lateral no entra entero.
+_ANCHO_INICIAL, _ALTO_INICIAL = 1440, 960
 _PASO_SEGUNDOS = 0.1
 _CONSULTA_SEGUNDOS = 5.0
 _IPV6_SEGUNDOS = 0.25
@@ -68,12 +72,12 @@ def abrir(puerto: int) -> bool:
 
 def abrir_ventana(puerto: int) -> bool:
     """Abre la GUI en Edge o Chrome sin pestañas; ``False`` si no hay ninguno o no arrancan."""
-    for ejecutable in NAVEGADORES:
+    for ejecutable, propios in NAVEGADORES.items():
         programa = programa_registrado(ejecutable)
         if programa is None:
             continue
         try:
-            _lanzar(programa, _url_de_la_ventana(puerto))
+            _lanzar(programa, _url_de_la_ventana(puerto), propios)
         except OSError:
             logger.warning("No se pudo abrir la ventana con %s", ejecutable, exc_info=True)
             continue
@@ -122,7 +126,7 @@ def _url_de_la_ventana(puerto: int) -> str:
         return f"http://localhost:{puerto}/"
 
 
-def _lanzar(programa: pathlib.Path, url: str) -> None:
+def _lanzar(programa: pathlib.Path, url: str, propios: tuple[str, ...]) -> None:
     perfil = _CARPETA_DE_PERFILES / programa.stem.lower()
     # Chromium recuerda en el perfil cómo quedó la ventana y estos argumentos lo pisan: sólo la primera vez.
     geometria = [] if perfil.exists() else _geometria_inicial()
@@ -132,13 +136,12 @@ def _lanzar(programa: pathlib.Path, url: str) -> None:
         f"--app={url}",
         f"--user-data-dir={perfil}",
         "--no-first-run",
-        "--no-default-browser-check",
         "--disable-extensions",
         "--disable-sync",
         # La ventana sólo muestra esta PC: no necesita red propia ni ofrecer una cuenta.
         "--disable-background-networking",
         "--disable-component-update",
-        "--disable-features=msForceBrowserSignIn",
+        *propios,
         *geometria,
     ]
     with _sin_dlls_del_exe():

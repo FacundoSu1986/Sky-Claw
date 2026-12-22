@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Sky-Claw se abre en su propia ventana.** Usa el Edge que trae Windows o, si no está, Chrome: sin pestañas ni barra de direcciones y con un perfil aparte, así las extensiones del usuario no ven la pantalla donde se cargan las claves. Sin ninguno de los dos, o si la ventana no se conecta en 30 s, abre el navegador por defecto. Recuerda tamaño y posición, un segundo doble clic muestra la sesión que ya está abierta y «Cerrar Sky-Claw» cierra también la ventana. Si otro programa ocupa el puerto 8080, avisa; antes el `.exe` moría en silencio. El modo web y `SKY_CLAW_GUI_NO_BROWSER=1` no abren nada, como hasta ahora. Ancla: `tests/test_ventana_propia.py`.
+- **Pantalla de carga y pantalla de error.** Mientras abre, la ventana muestra en qué etapa va. Si el arranque falla, dice la causa, qué hacer y dónde está el registro; antes quedaba para siempre en «Inicializando contexto…», por ejemplo cuando no encontraba MO2. Ancla: `tests/test_pantalla_de_arranque.py`.
+- **Ícono propio** en la ventana, en la barra de tareas y en el `.exe`. Lo genera `scripts/generar_icono.py` y está declarado como arte hecho con IA en `THIRD_PARTY_NOTICES.md`. Ancla: `tests/test_icono_de_la_app.py`.
+
 ### Fixed
 
 - **SBOM: sin copyright inventado para la transcripción de Auto Parallax.** `scripts/reconciliar_sbom.py` declaraba `Copyright (c) doodlum / hakasapl` para `auto_parallax_regla.py`, pero el original (`COPYING` y `src/XSEPlugin.cpp` de `doodlum/skyrim-auto-parallax`) no trae línea de copyright del autor. Ahora `copyrightText` es `NOASSERTION`, como el resto de paquetes sin copyright verificado; la atribución sigue en el comentario del paquete y la licencia sigue en `GPL-3.0-only`. Ancla en `tests/test_inventario_y_reconciliacion_sbom.py`.

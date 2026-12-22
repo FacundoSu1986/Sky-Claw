@@ -170,20 +170,38 @@ def test_edge_va_antes_que_chrome(
     assert [pathlib.PurePath(argv[0]).name for argv, _ in lanzados] == [elegido]
 
 
+#: Lo que recibe cada navegador además de los argumentos comunes.
+PROPIOS = {"msedge.exe": "--disable-features=msForceBrowserSignIn", "chrome.exe": "--no-default-browser-check"}
+
+
+@pytest.mark.parametrize(("ejecutable", "propio"), PROPIOS.items())
 def test_la_ventana_va_sin_pestanas_y_con_perfil_aparte(
-    lanzados: list[Any], monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    ejecutable: str, propio: str, lanzados: list[Any], monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    _hay(monkeypatch, "msedge.exe")
+    """Igualdad literal: Chromium ignora en silencio lo que no conoce, así que un argumento inventado no se nota.
+
+    De dónde sale cada uno está en ``PROCEDENCIA_DE_FLAGS`` (``test_contrato_argumentos_cli.py``).
+    """
+    assert ventana.NAVEGADORES.keys() == PROPIOS.keys(), "a un navegador nuevo hay que revisarle los argumentos"
+    _hay(monkeypatch, ejecutable)
+    monkeypatch.setattr(ventana, "_area_de_trabajo", lambda: None)
 
     ventana.abrir_ventana(PUERTO)
 
     ((argv, kwargs),) = lanzados
-    perfil = tmp_path / "perfiles" / "msedge"
-    # Con «127.0.0.1» Chromium guarda tamaño y posición, pero no los vuelve a encontrar.
-    assert f"--app=http://localhost:{PUERTO}/" in argv
-    assert f"--user-data-dir={perfil}" in argv
-    # Sin extensiones (ven la pantalla donde se cargan las claves), sin cuenta y sin carteles de bienvenida.
-    assert {"--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check"} <= set(argv)
+    perfil = tmp_path / "perfiles" / pathlib.PurePath(ejecutable).stem
+    assert argv[1:] == [
+        # Con «127.0.0.1» Chromium guarda tamaño y posición, pero no los vuelve a encontrar.
+        f"--app=http://localhost:{PUERTO}/",
+        f"--user-data-dir={perfil}",
+        "--no-first-run",
+        # Las extensiones ven la pantalla donde se cargan las claves.
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-component-update",
+        propio,
+    ]
     assert kwargs["cwd"] == perfil
     assert perfil.is_dir()
 
@@ -234,9 +252,9 @@ def test_el_tamano_se_fija_solo_la_primera_vez(lanzados: list[Any], monkeypatch:
 @pytest.mark.parametrize(
     ("area", "esperado"),
     [
-        # Pantalla grande: 1440×900 centrada.
-        ((0, 0, 2560, 1400), ["--window-size=1440,900", "--window-position=560,250"]),
-        # 1080p al 125 %: el alto útil no llega a 900 y la ventana no puede quedar tapada por la barra.
+        # Pantalla grande: 1440×960 centrada.
+        ((0, 0, 2560, 1400), ["--window-size=1440,960", "--window-position=560,220"]),
+        # 1080p al 125 %: el alto útil no llega a 960 y la ventana no puede quedar tapada por la barra.
         ((0, 0, 1536, 824), ["--window-size=1440,824", "--window-position=48,0"]),
         # Barra de tareas a la izquierda.
         ((60, 0, 1366, 768), ["--window-size=1306,768", "--window-position=60,0"]),
@@ -578,7 +596,7 @@ async def test_un_apagado_en_orden_llega_con_el_codigo_que_cierra_la_ventana() -
         await send({"type": "websocket.accept"})
         await receive()
 
-    servidor = uvicorn.Server(uvicorn.Config(_aplicacion, port=0, ws="wsproto", lifespan="off", log_level="critical"))
+    servidor = uvicorn.Server(uvicorn.Config(_aplicacion, port=0, ws="wsproto", lifespan="off", log_config=None))
     corrida = asyncio.create_task(servidor.serve())
     while not servidor.started:
         await asyncio.sleep(0.01)
