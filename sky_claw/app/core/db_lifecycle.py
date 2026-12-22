@@ -646,6 +646,28 @@ class DatabaseConnectionQuarantinedError(RuntimeError):
     """
 
 
+class DatabaseWalRecoveryError(sqlite3.OperationalError):
+    """No se pudo pasar a la base lo que la sesión anterior dejó en el ``-wal``.
+
+    Es un ``sqlite3.OperationalError`` para que los consumidores que ya envuelven
+    errores SQLite (``journal.open()`` → ``JournalConnectionError``) la sigan
+    envolviendo; el código original, si lo hay, viaja en ``sqlite_errorcode``. El
+    texto le habla al operador: qué pasó, qué base es y cómo salir.
+    """
+
+    def __init__(self, path_str: str, causa: Exception) -> None:
+        super().__init__(
+            f"No se pudo recuperar lo que la sesión anterior dejó pendiente en {path_str} ({causa}). "
+            "Liberá espacio en el disco, revisá que se pueda escribir en esa carpeta y volvé a abrir Sky-Claw: "
+            f"con eso lo pendiente se recupera solo. No borres ni renombres los archivos «{Path(path_str).name}*»."
+        )
+        self.path_str = path_str
+        if isinstance(causa, sqlite3.Error):
+            for atributo in ("sqlite_errorcode", "sqlite_errorname"):
+                if hasattr(causa, atributo):
+                    setattr(self, atributo, getattr(causa, atributo))
+
+
 class DatabaseConnectionReplacedError(RuntimeError):
     """La conexión que se pedía invalidar ya no es la vigente del path.
 
@@ -1080,29 +1102,10 @@ class DatabaseLifecycleManager:
                         wal_path.exists(),
                         shm_path.exists(),
                     )
-                    await self._recover_orphaned_wal(db_path, wal_path, shm_path)
-                    # Cierre NO confirmado dentro del recovery (clase C vía
-                    # ``_cerrar_conexion_de_recovery``; en clase A y B el error
-                    # propaga y nunca se llega acá): la conexión temporal quedó
-                    # registrada como única owner y el path fail-closed. Publicar
-                    # acá una conexión nueva PISA esa entrada y destruye el único
-                    # owner de una conexión posiblemente viva — exactamente lo que
-                    # la cuarentena existe para impedir. La señal es el REGISTRO,
-                    # no la membresía en ``_quarantined_paths``: en la ventana de
-                    # ``recover_connection()`` el path YA está cuarentenado por la
-                    # propia ventana (con el registro vacío), y ahí el reabrir es
-                    # legítimo. Al llegar acá el registro ESTABA vacío para este
-                    # path (``_resolve_connection`` sólo llama a ``_init_single``
-                    # tras el doble chequeo bajo ``_init_lock``), así que cualquier
-                    # entrada presente la puso el recovery. Fail-closed inmediato:
-                    # ninguna ruta de inicialización abre ni publica reemplazo; la
-                    # salida es reintentar ``shutdown_all()`` (contrato de la
-                    # cuarentena).
-                    if self._connections.get(path_str) is not None:
-                        raise DatabaseConnectionQuarantinedError(
-                            f"Recovery for {path_str} ended with an unconfirmed close; "
-                            "the temporary connection is retained and the path is quarantined"
-                        )
+                    await self._recover_orphaned_wal(db_path)
+                    # Si algo falla ahí adentro, PROPAGA y no se llega acá: nunca se abre
+                    # ni se publica una conexión nueva encima de una temporal cuyo cierre
+                    # no se confirmó (quedó registrada, con el path en cuarentena).
 
                 # Step 2: Open connection and apply pragmas. Until registration succeeds,
                 # this local scope is the connection's only owner.
@@ -1198,28 +1201,24 @@ class DatabaseLifecycleManager:
                     # reintenta.
             raise
 
-    async def _recover_orphaned_wal(
-        self,
-        db_path: Path,
-        wal_path: Path,
-        shm_path: Path,
-    ) -> None:
+    async def _recover_orphaned_wal(self, db_path: Path) -> None:
         """Recover data from orphaned WAL files before normal init.
 
-        Abre una conexión temporal, fuerza un checkpoint TRUNCATE y la
-        cierra. Clasificación de errores, de específico a general:
+        Abre una conexión temporal, fuerza un checkpoint TRUNCATE y la cierra. Ante
+        CUALQUIER fallo propaga y deja el ``-wal`` donde está:
 
-        - Contención (BUSY/LOCKED, clasificada por
-          ``_es_contencion_de_bloqueo``, NUNCA por la clase Python
-          sola): PROPAGA sin rename forense — la invariante de la
-          ronda (``CONTENCIÓN != CORRUPCIÓN``).
-        - Cancelación (``BaseException``): PROPAGA con su identidad,
-          sin rename.
-        - Cualquier otro error (``OperationalError`` no-contención —
-          I/O, permisos, malformed — o ``Exception`` genérica):
-          rename forense, mismo comportamiento histórico. El error se
-          TRAGA después del rename (el archivo queda a salvo del
-          próximo recovery; el siguiente intento puede fallar limpio).
+        - Contención (BUSY/LOCKED, clasificada por ``_es_contencion_de_bloqueo``,
+          NUNCA por la clase Python sola): propaga el error original.
+        - Cancelación (``BaseException``): propaga con su identidad.
+        - Cualquier otro error (disco lleno, I/O, permisos, malformed, ``Exception``
+          genérica): propaga ``DatabaseWalRecoveryError``, con la salida para el
+          operador y el error original como causa.
+
+        El WAL no se aparta nunca. Un checkpoint puede fallar a mitad de camino: la
+        base ya recibió algunas páginas y el resto sólo está en el WAL. Con el WAL en
+        su lugar, la apertura siguiente lo reaplica entero; sin él, la base queda
+        ``malformed`` y lo confirmado se pierde. Tampoco hace falta apartar uno
+        corrupto: SQLite lo descarta solo, por el checksum de cada frame.
         """
         path_str = str(db_path)
         conn: aiosqlite.Connection | None = None
@@ -1239,81 +1238,34 @@ class DatabaseLifecycleManager:
             await conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             await conn.close()
             conn = None
-        except sqlite3.OperationalError as error_sql:
-            # Clasificar por ``_es_contencion_de_bloqueo``, NO por la
-            # clase Python: un ``OperationalError`` de I/O o permisos
-            # no es contención y no debe propagar como si lo fuera.
-            if _es_contencion_de_bloqueo(error_sql):
-                # Clase A: contención. PROPAGA sin rename.
+        except Exception as error:
+            if conn is not None:
+                await self._cerrar_conexion_de_recovery(conn, db_path)
+            if isinstance(error, sqlite3.OperationalError) and _es_contencion_de_bloqueo(error):
                 logger.error(
                     "DatabaseLifecycle: WAL recovery encontró contención para %s: %s",
                     path_str,
-                    error_sql,
+                    error,
                 )
-                if conn is not None:
-                    await self._cerrar_conexion_de_recovery(conn, db_path)
                 raise
-            # ``OperationalError`` NO-contención → clase C.
-            await self._recovery_rename_forense(path_str, wal_path, conn)
-        except Exception:
-            # Clase C: error no-sqlite (OSError, RuntimeError...) → clase C.
-            await self._recovery_rename_forense(path_str, wal_path, conn)
+            logger.error(
+                "DatabaseLifecycle: WAL recovery FAILED para %s: %s (el WAL queda en su lugar)",
+                path_str,
+                error,
+            )
+            raise DatabaseWalRecoveryError(self._resolve_key(db_path), error) from error
         except BaseException:
-            # Clase B: cancelación (CancelledError) o cualquier
-            # ``BaseException`` no-sqlite (KeyboardInterrupt, SystemExit).
-            # PROPAGA con su identidad, sin rename.
+            # Cancelación (CancelledError) o cualquier ``BaseException`` no-sqlite
+            # (KeyboardInterrupt, SystemExit): PROPAGA con su identidad.
             if conn is not None:
                 await self._cerrar_conexion_de_recovery(conn, db_path)
             raise
 
-    async def _recovery_rename_forense(
-        self,
-        path_str: str,
-        wal_path: Path,
-        conn: aiosqlite.Connection | None,
-    ) -> None:
-        """Rename forense del WAL huérfano (clase C).
-
-        El error de recovery que justifica el rename NO se propaga:
-        el archivo queda a salvo del próximo recovery renombrado a
-        ``*.corrupted.*``, y el siguiente intento puede fallar limpio
-        (o tener éxito si el rename libera el sidecar).
-
-        Cierre NO confirmado => NO rename. Si el cierre de la conexión
-        temporal no se confirmó, el archivo sigue bajo una conexión
-        posiblemente viva: moverlo ahí destrozaría la integridad del inodo
-        bajo un writer activo. El WAL queda intacto en su nombre original y
-        el path cuarentena fail-closed lo cubre al siguiente init.
-        """
-        logger.error(
-            "DatabaseLifecycle: WAL recovery FAILED para %s (rename forense)",
-            path_str,
-        )
-        cierre_confirmado = True
-        if conn is not None:
-            cierre_confirmado = await self._cerrar_conexion_de_recovery(conn, Path(path_str))
-
-        timestamp = int(time.time())
-        if wal_path.exists() and cierre_confirmado:
-            corrupted_name = f"{path_str}-wal.corrupted.{timestamp}"
-            try:
-                import shutil
-
-                shutil.move(str(wal_path), corrupted_name)
-                logger.error(
-                    "Renamed corrupted WAL to %s for forensics",
-                    corrupted_name,
-                )
-            except OSError:
-                logger.error("Could not rename corrupted WAL file")
-
-    # Return: True si el cierre se confirmó, False si no (ownership
-    # retained dejado por la cuarentena, hasta que shutdown_all() reintente).
     async def _cerrar_conexion_de_recovery(
         self,
         conn: aiosqlite.Connection,
         db_path: Path,
-    ) -> bool:
+    ) -> None:
         """Cierra la conexión temporal del recovery preservando la cancelación.
 
         Usa ``_close_connection`` con ``shielded=True`` para que el
@@ -1326,18 +1278,10 @@ class DatabaseLifecycleManager:
         para que ``shutdown_all()`` pueda reintentar el cierre, y deja el path
         fail-closed (cuarentena). Sin el registro, el fallo de cierre quedaría
         oculto y la conexión filtraría para siempre.
-
-        Returns:
-            True si el cierre fue confirmado; False si se retuvo
-            ownership tras un cierre no confirmado. El recovery usa
-            este valor para decidir si es seguro renombrar el WAL
-            (cierre confirmado → sí; cierre no confirmado → no).
         """
         outcome = await self._close_connection(conn, shielded=True)
-        if outcome.closed:
-            return True
-        self._retener_ownership_tras_cierre_no_confirmado(db_path, conn, outcome)
-        return False
+        if not outcome.closed:
+            self._retener_ownership_tras_cierre_no_confirmado(db_path, conn, outcome)
 
     def _retener_ownership_tras_cierre_no_confirmado(
         self,

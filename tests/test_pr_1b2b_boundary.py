@@ -42,6 +42,7 @@ from sky_claw.app.core.db_lifecycle import (
     DatabaseLifecycleShuttingDownError,
     DatabaseShutdownIncompleteError,
     DatabaseTransactionAlreadyOpenError,
+    DatabaseWalRecoveryError,
 )
 from sky_claw.app.db import journal as journal_mod
 from sky_claw.app.db.async_registry import AsyncModRegistry, DatabaseError
@@ -1007,12 +1008,25 @@ async def _provocar_cuarentena(lifecycle: DatabaseLifecycleManager, db_path: Pat
     await _instalar_cuarentena_real(lifecycle, db_path)
 
 
+async def _provocar_recovery_fallido(lifecycle: DatabaseLifecycleManager, db_path: Path) -> None:
+    """Receta de DatabaseWalRecoveryError: hay que reabrir y SQLite no puede abrir el ``-wal`` que ve.
+
+    Una carpeta con ese nombre falla igual en cada intento; un ``-wal`` inválido lo
+    descartaría SQLite en el primero.
+    """
+    conn = await lifecycle.get_connection(db_path)
+    assert lifecycle.evict_connection(db_path, conn)
+    await conn.close()
+    Path(f"{db_path}-wal").mkdir()
+
+
 # Rechazos que SÍ pueden salir de `lifecycle.transaction().__aenter__`, cada uno
 # con la receta que lo provoca. Un rechazo nuevo entra acá y hereda por
 # construcción el test conductual parametrizado de más abajo.
 _RECHAZOS_DE_ADMISION: dict[type[BaseException], Callable[[DatabaseLifecycleManager, Path], Awaitable[None]]] = {
     DatabaseLifecycleShuttingDownError: _provocar_shutdown,
     DatabaseConnectionQuarantinedError: _provocar_cuarentena,
+    DatabaseWalRecoveryError: _provocar_recovery_fallido,
 }
 
 # Excepciones públicas del lifecycle que NO pueden aparecer al entrar a
@@ -1154,11 +1168,20 @@ async def test_ancla_cleanup_preserva_primaria_para_todo_rechazo_de_admision(
 _ARCHIVO_DB_LIFECYCLE = Path(db_lifecycle_mod.__file__)
 
 # Eslabones de db_lifecycle que se atraviesan al entrar a `transaction()`:
-# transaction → operation → _admit / get_write_lock / _resolve_connection → _init_single.
+# transaction → operation → _admit / get_write_lock / _resolve_connection → _init_single
+# → _recover_orphaned_wal.
 # Congelar estos nombres es deliberado y load-bearing: renombrar un eslabón
 # rompe el ancla y obliga a re-mirar qué puede levantar ahora ese camino.
 _CAMINO_DE_ADMISION = frozenset(
-    {"transaction", "operation", "_admit", "get_write_lock", "_resolve_connection", "_init_single"}
+    {
+        "transaction",
+        "operation",
+        "_admit",
+        "get_write_lock",
+        "_resolve_connection",
+        "_init_single",
+        "_recover_orphaned_wal",
+    }
 )
 
 # Todo `raise <ClaseDeExcepción>` de db_lifecycle, por (función, excepción).
@@ -1172,17 +1195,11 @@ _SITIOS_DE_RAISE_ESPERADOS = {
     # multiplicidad la gobierna ``_sitios_de_raise_del_lifecycle`` como conjunto.
     ("completar_operacion_db", "_DatabaseOperationCancelled"),
     ("completar_operacion_db", "_DatabaseOperationFailedAfterCancellation"),
-    # P1 ownership/quarantine: si el recovery retuvo ownership porque el
-    # cierre de la conexión temporal no se confirmó, ``_init_single`` falla
-    # cerrado con ``DatabaseConnectionQuarantinedError`` en vez de abrir
-    # una segunda conexión que pisaría la entrada retenida. La clase ya
-    # está en ``_RECHAZOS_DE_ADMISION`` y ``_FALLOS_DE_CLEANUP_ABSORBIBLES``
-    # desde ``_resolve_connection`` y ``recover_connection``; el cleanup
-    # parametrizado (``test_ancla_cleanup_preserva_primaria_para_todo_
-    # rechazo_de_admision``) cubre la misma clase en ``__aenter__``. El
-    # oráculo de comportamiento está en
+    # H-1: el recovery que falla propaga siempre, así que ``_init_single`` ya no
+    # tiene un raise propio para "volvió sin confirmar el cierre". El oráculo de esa
+    # conducta sigue en
     # ``test_init_no_publica_reemplazo_tras_close_no_confirmado_en_recovery``.
-    ("_init_single", "DatabaseConnectionQuarantinedError"),
+    ("_recover_orphaned_wal", "DatabaseWalRecoveryError"),
     ("_resolve_connection", "DatabaseConnectionQuarantinedError"),
     # E R1 (H-2): sitio NUEVO de una clase que ya existía. ``db_lifecycle.py``
     # pasó de 9 a 10 sitios de raise (medido, no supuesto). Este es el único

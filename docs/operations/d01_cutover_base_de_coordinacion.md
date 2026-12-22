@@ -131,7 +131,7 @@ Vocabulario cerrado de estado y qué significa para el cutover:
 | `AUSENTE` | no hay base en esa raíz | **Sí** |
 | `OK` | legible, sin trabajo en vuelo | **Sí** |
 | `PENDIENTE` | hay operación no terminal | **NO → HOLD** |
-| `ILEGIBLE` | existe y no se puede leer como SQLite | **NO → HOLD** |
+| `ILEGIBLE` | existe y no se puede leer como SQLite, o tiene al lado un `*-wal.corrupted.*` con transacciones (§2.1) | **NO → HOLD** |
 | `SIN_PERMISO` | existe y no se puede abrir | **NO → HOLD** |
 
 **El inventario no modifica el contenido:** abre por URI canónica en sólo lectura
@@ -147,6 +147,41 @@ para no leer un estado viejo, no una garantía de «cero rastro». Anclado por
 > **Si el inventario no es admisible: HOLD antes de mutar.** No se "repara" el
 > estado ilegible, no se convierte `PENDIENTE` en `rolled_back` por antigüedad, no
 > se fuerza el permiso. Se escala.
+
+### 2.1 Rescate de un `*-wal.corrupted.*`
+
+Hasta H-1, si el recovery de arranque no podía escribir (disco lleno, error de E/S), renombraba
+el `-wal` a `<base>-wal.corrupted.<fecha>` y seguía. Ese archivo puede tener operaciones
+confirmadas —incluso una pendiente— que la base no tiene, y la base puede abrir bien igual. Por eso
+el inventario la declara `ILEGIBLE`. Uno de hasta 32 bytes no guarda ninguna transacción y no bloquea.
+Las versiones nuevas ya no apartan el WAL: fallan con un mensaje y lo recuperan en el arranque siguiente.
+
+**Nunca le devuelvas el nombre al lado de la base original:** si algo escribió en ella después, ese WAL
+viejo la pisa. Se prueba sobre una copia, con Sky-Claw cerrado:
+
+```python
+import shutil, sqlite3
+from pathlib import Path
+from sky_claw.app.core.legacy_state import inventariar_raiz
+
+apartado = Path(r"<raíz>/journal.db-wal.corrupted.1700000000")
+copia = Path(r"<carpeta nueva y vacía>")
+nombre = apartado.name.split("-wal.corrupted.")[0]
+for origen, destino in ((apartado.with_name(nombre), nombre), (apartado, f"{nombre}-wal")):
+    shutil.copyfile(origen, copia / destino)
+conn = sqlite3.connect(copia / nombre)
+print("integridad:", conn.execute("PRAGMA integrity_check").fetchone()[0])
+conn.close()
+informe = inventariar_raiz(copia)
+print("estado:", {b.ruta.name: (b.estado, b.detalle) for b in informe.bases})
+```
+
+- `integridad: ok` y estado `OK`: no había trabajo en vuelo. Guardá la copia y el archivo apartado
+  **fuera** de la raíz, y repetí el inventario.
+- `integridad: ok` y `PENDIENTE`: esa operación quedó a medias. **HOLD**, igual que cualquier `PENDIENTE`.
+- Otra cosa (`malformed`, `ILEGIBLE`): **HOLD**, se escala con los dos archivos sin tocar.
+
+Con más de un archivo apartado, una carpeta por cada uno.
 
 ---
 
