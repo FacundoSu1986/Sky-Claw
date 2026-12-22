@@ -24,6 +24,7 @@ import ast
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import inspect
 import json
 import os
@@ -53,6 +54,7 @@ from sky_claw.local.mo2.vfs_broker import (
     VfsTeardownError,
 )
 from sky_claw.local.mo2.vfs_contracts import (
+    ALLOWED_VFS_TOOL_IDS,
     VFS_PROTOCOL_VERSION,
     VfsJob,
 )
@@ -2702,6 +2704,157 @@ def test_f1_ningun_camino_del_broker_resuelve_el_fence_asumiendo_el_worker_muert
     arbol = ast.parse(pathlib.Path(vfs_broker.__file__).read_text(encoding="utf-8"))
 
     assert _funciones_con_set_result_none(arbol) == ["_handle_bridge_message"]
+
+
+# ------------------------------------------------------------------------------
+# Corte por bridge perdido con el job EN VUELO (BodySlide Activación, PR B)
+# ------------------------------------------------------------------------------
+#
+# Hallazgo A2 del rig de BodySlide (2026-12-04): el fence F1 acota la espera del ``worker_exit``, pero la del RESULTADO
+# solo la acotaba el plazo del job. Con MO2 cerrado a mitad de un build, el HOLD tardaba hasta 600 s. Decisión del
+# propietario (2026-12-14): cortar a ~30 s (la gracia de siempre), SOLO en los jobs de BodySlide.
+
+
+def _job_de(job: VfsJob, tool_id: str, **cambios: Any) -> VfsJob:
+    """El job del entorno con otro ``tool_id``: el broker no mira el payload, que valida el worker."""
+    return dataclasses.replace(job, tool_id=tool_id, **cambios)
+
+
+def test_solo_bodyslide_corta_al_perder_el_bridge() -> None:
+    """Igualdad literal: sumar otra herramienta al corte es una decisión del propietario, no un efecto lateral."""
+    assert frozenset({"bodyslide"}) == vfs_broker.TOOLS_QUE_CORTAN_SIN_BRIDGE
+    assert vfs_broker.TOOLS_QUE_CORTAN_SIN_BRIDGE <= ALLOWED_VFS_TOOL_IDS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("superficie", _SUPERFICIES)
+async def test_bodyslide_corta_la_espera_del_resultado_al_vencer_la_gracia_sin_bridge(
+    tmp_path: pathlib.Path, superficie: str
+) -> None:
+    from sky_claw.app.db.rollback_veto import exception_forbids_rollback
+
+    # Arrange: el plazo del job (600 s, el de producción) no puede vencer dentro del presupuesto del test.
+    mo2, data, challenge, base = _entorno(tmp_path)
+    job = _job_de(base, "bodyslide", timeout_seconds=600.0)
+    broker = _kw_broker(tmp_path, deadline=2.0, fence_grace_seconds=0.2)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        # Act: MO2 se cierra con BodySlide construyendo y no vuelve.
+        desenlace, worker, _sesion = await _perder_el_bridge_en(
+            superficie, "en_vuelo", broker, bridge, job, challenge, mo2, data
+        )
+        exc = await _desenlace_de(desenlace)
+
+        # Assert: mismo desenlace que cualquier pérdida del bridge (F1), sin esperar el plazo del job.
+        assert type(exc).__name__ == "VfsBridgeLostTeardownError"
+        assert exception_forbids_rollback(exc), "nadie confirmó el Job vacío: el rollback queda vetado"
+        assert broker._quarantined_job_id == job.job_id
+        assert json.loads(broker._quarantine_path.read_text(encoding="utf-8"))["job_id"] == job.job_id
+        assert not broker._instance_lock.locked()
+        # El worker que siga vivo recibe el cancel de siempre: cortar la espera no lo deja construyendo sin dueño.
+        pedido = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=3.0)
+        while pedido.get("type") != "cancel":
+            pedido = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=3.0)
+        assert pedido["job_id"] == job.job_id
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_id", sorted(ALLOWED_VFS_TOOL_IDS - {"bodyslide"}))
+async def test_las_demas_herramientas_conservan_su_plazo_al_perder_el_bridge(
+    tmp_path: pathlib.Path, tool_id: str
+) -> None:
+    # Arrange: la gracia vence mucho antes que el plazo del job; si cortara, la clase del error sería otra.
+    mo2, data, challenge, base = _entorno(tmp_path)
+    job = _job_de(base, tool_id, timeout_seconds=1.0)
+    broker = _kw_broker(tmp_path, deadline=2.0, fence_grace_seconds=0.2)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    # ``ngio`` no admite ``submit``: sus jobs son sesiones.
+    superficie = "sesion" if tool_id == "ngio" else "submit"
+    try:
+        # Act
+        desenlace, worker, _sesion = await _perder_el_bridge_en(
+            superficie, "en_vuelo", broker, bridge, job, challenge, mo2, data
+        )
+        exc = await _desenlace_de(desenlace)
+        # Assert
+        assert type(exc).__name__ == "VfsJobTimeoutError"
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+async def test_bodyslide_con_un_plazo_menor_que_la_gracia_sigue_venciendo_por_plazo(tmp_path: pathlib.Path) -> None:
+    mo2, data, challenge, base = _entorno(tmp_path)
+    job = _job_de(base, "bodyslide", timeout_seconds=0.3)
+    broker = _kw_broker(tmp_path, deadline=2.0, fence_grace_seconds=1.5)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        desenlace, worker, _sesion = await _perder_el_bridge_en(
+            "submit", "en_vuelo", broker, bridge, job, challenge, mo2, data
+        )
+        exc = await _desenlace_de(desenlace)
+        assert type(exc).__name__ == "VfsJobTimeoutError"
+        assert broker.quarantine_reason is not None
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+async def test_bodyslide_no_corta_si_el_bridge_vuelve_dentro_de_la_gracia(tmp_path: pathlib.Path) -> None:
+    """Una desconexión transitoria no invalida el build: el resultado y el ``worker_exit`` valen como siempre."""
+    # Arrange
+    mo2, data, challenge, base = _entorno(tmp_path)
+    job = _job_de(base, "bodyslide", timeout_seconds=600.0)
+    broker = _kw_broker(tmp_path, deadline=5.0, fence_grace_seconds=1.0)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    vuelto: _BridgeFalso | None = None
+    try:
+        desenlace, worker, _sesion = await _perder_el_bridge_en(
+            "submit", "en_vuelo", broker, bridge, job, challenge, mo2, data
+        )
+        # Act: MO2 reconecta y el build sigue más allá de lo que duraba la gracia de esa pérdida.
+        vuelto = await _BridgeFalso.conectar(broker)
+        await asyncio.sleep(1.3)
+        assert not desenlace.done()
+        await worker.report_result(challenge=challenge)
+        await vuelto.worker_exit(job.job_id)
+        # Assert
+        resultado = await asyncio.wait_for(desenlace, timeout=_PRESUPUESTO_DEL_FENCE_S)
+        assert resultado.success is True
+        assert broker.quarantine_reason is None
+    finally:
+        await _cerrar_escenario(desenlace, worker, vuelto or bridge, broker)
+
+
+@pytest.mark.asyncio
+async def test_bodyslide_corta_tambien_en_la_segunda_perdida_del_bridge(tmp_path: pathlib.Path) -> None:
+    """Cada pérdida abre su propia gracia: haber vuelto una vez no apaga el corte."""
+    mo2, data, challenge, base = _entorno(tmp_path)
+    job = _job_de(base, "bodyslide", timeout_seconds=600.0)
+    broker = _kw_broker(tmp_path, deadline=2.0, fence_grace_seconds=1.0)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        desenlace, worker, _sesion = await _perder_el_bridge_en(
+            "submit", "en_vuelo", broker, bridge, job, challenge, mo2, data
+        )
+        vuelto = await _BridgeFalso.conectar(broker)
+        await vuelto.cerrar()
+        exc = await _desenlace_de(desenlace)
+        assert type(exc).__name__ == "VfsBridgeLostTeardownError"
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
 
 
 # ------------------------------------------------------------------------------

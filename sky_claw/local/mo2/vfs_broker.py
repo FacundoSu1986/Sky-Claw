@@ -19,7 +19,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 import psutil
 
@@ -65,6 +65,11 @@ _COOPERATIVE_CANCEL_GRACE_SECONDS = 0.5
 # prueba que MO2 cayó ni que el Job quedó vacío. La instancia queda en CUARENTENA con terminalidad desconocida y el
 # rollback vetado; el fence tampoco cuelga reteniendo el lock. Un worker_exit tardío libera la cuarentena.
 _BRIDGE_LOSS_FENCE_GRACE_SECONDS = 30.0
+#: Herramientas cuya espera del RESULTADO también corta al vencer esa gracia sin bridge. Sin el corte, un MO2 cerrado a
+#: mitad de la corrida deja la espera hasta el plazo del job (hasta 600 s en BodySlide: hallazgo A2 del rig 2026-12-04).
+#: Decisión del propietario (2026-12-14): solo BodySlide; las demás conservan su plazo. Ancla por igualdad literal en
+#: ``tests/test_vfs_teardown_deadline.py``.
+TOOLS_QUE_CORTAN_SIN_BRIDGE: Final[frozenset[str]] = frozenset({"bodyslide"})
 # Deadline hard para la confirmación de worker_exit cuando el bridge MO2 permanece conectado tras solicitar terminación.
 # Condición 4 del HOLD (política de teardown), decidida por el propietario el 2026-11-21: el rig real midió colas de
 # 35 s (R0 ronda 7, control) y 43 s (identidad del Job) con el worker ya terminado; con 30 s caían en cuarentena. 90 s
@@ -1405,7 +1410,7 @@ class VfsExecutionBroker:
         job_id: str | None = None,
         timeout: float,
     ) -> VfsJobResult:
-        result = await asyncio.wait_for(asyncio.shield(result_future), timeout=timeout)
+        result = await self._esperar_resultado(result_future, exit_future, job_id=job_id, timeout=timeout)
         # El deadline duro es ABSOLUTO y se fija antes de la espera blanda: pedir el cierre no lo extiende.
         deadline = asyncio.get_running_loop().time() + self._connected_worker_exit_deadline
         await self._pedir_cierre_si_el_worker_exit_se_demora(exit_future, job_id=job_id, deadline=deadline)
@@ -1413,6 +1418,48 @@ class VfsExecutionBroker:
             await self._await_exit_or_bridge_loss(exit_future, deadline, job_id=job_id)
         exit_future.result()
         return result
+
+    async def _esperar_resultado(
+        self,
+        result_future: asyncio.Future[VfsJobResult],
+        exit_future: asyncio.Future[int | None],
+        *,
+        job_id: str | None,
+        timeout: float,
+    ) -> VfsJobResult:
+        """Espera el resultado del worker hasta el plazo del job; ``TimeoutError`` si vence.
+
+        En :data:`TOOLS_QUE_CORTAN_SIN_BRIDGE` corta antes si el bridge se va y no vuelve dentro de la gracia. El
+        desenlace es el de F1, el mismo que tendría al vencer el plazo: cuarentena, terminalidad desconocida y veto de
+        rollback. El fence se falla ANTES de pedir el cancel para no abrir una segunda gracia; el cancel sale igual,
+        porque un worker que sobrevivió al bridge no puede quedar construyendo sin dueño.
+        """
+        contexto = self._pending_context.get(job_id) if job_id is not None else None
+        if job_id is None or contexto is None or contexto[0].tool_id not in TOOLS_QUE_CORTAN_SIN_BRIDGE:
+            return await asyncio.wait_for(asyncio.shield(result_future), timeout=timeout)
+        perdida = asyncio.create_task(self._esperar_perdida_definitiva_del_bridge())
+        esperados: set[asyncio.Future[Any]] = {result_future, perdida}
+        try:
+            await asyncio.wait(esperados, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            if result_future.done():
+                return result_future.result()
+            if not perdida.done():
+                raise TimeoutError
+        finally:
+            await _cancel_and_join(perdida)
+        self._fallar_por_perdida_del_bridge(exit_future, job_id)
+        await self._send_cancel(job_id)
+        # Solo se llega acá si el ``worker_exit`` ya estaba confirmado: el worker terminó y nunca reportó.
+        raise VfsWorkerDisconnectedError(f"worker {job_id} termino sin resultado y el bridge MO2 no volvió")
+
+    async def _esperar_perdida_definitiva_del_bridge(self) -> None:
+        """Retorna cuando el bridge se fue y no volvió en la gracia. Cada pérdida abre su propia gracia."""
+        while True:
+            await self._bridge_lost.wait()
+            try:
+                await asyncio.wait_for(self._bridge_ready.wait(), timeout=self._fence_grace)
+            except TimeoutError:
+                return
 
     async def _pedir_cierre_si_el_worker_exit_se_demora(
         self,

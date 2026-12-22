@@ -82,6 +82,12 @@ from sky_claw.local.tools.bodyslide_lanzador import (
     SalidaDelLanzamiento,
     TerminalidadDesconocidaError,
 )
+from sky_claw.local.tools.bodyslide_procesos import (
+    CensoIlegibleError,
+    ProcesoDeBodySlide,
+    describir,
+    procesos_de_bodyslide,
+)
 from sky_claw.local.tools.bodyslide_seleccion import (
     BuildSelectionIlegibleError,
     PlanDeSeleccion,
@@ -619,10 +625,11 @@ class BodySlideRunner:
 
         Orden transaccional (P0-1):
         1. Gates de staging y capacidad — staging determinado, argv (confinamiento
-           léxico), identidad física del staging — fail-closed, sin mutación.
+           léxico), identidad física del staging, ningún BodySlide ni Outfit Studio
+           abierto (D8) — fail-closed, sin mutación.
         2. Snapshot byte a byte del ORIGINAL — antes de cualquier mutación.
         3. Siembra — mutación de Config.xml.
-        4. Spawn — evidencia + veredicto.
+        4. Spawn — evidencia + veredicto; con otro BodySlide abierto al terminar no hay éxito (D8).
         5. Restore byte a byte del ORIGINAL — garantizado en todo caso
            (finally): exito, falla de seed, falla del spawn.
         """
@@ -791,6 +798,21 @@ class BodySlideRunner:
             )
             logger.error("BodySlide aborted before spawn: %s", message)
             return resultado_de_fallo("CONFIG_PRECONDITION_FAILED", message)
+        # D8: el último gate antes de escribir. Otro BodySlide abierto leería la siembra como si fuera la
+        # config del usuario y podría guardarla al cerrarse.
+        try:
+            abiertos = await asyncio.to_thread(procesos_de_bodyslide, self.config.bodyslide_exe)
+        except CensoIlegibleError as exc:
+            message = f"No se pudo comprobar que BodySlide esté cerrado ({exc}): no se lanza."
+            logger.error("BodySlide aborted before spawn: %s", message)
+            return resultado_de_fallo("PRECONDITION_FAILED", message)
+        if abiertos:
+            message = (
+                f"Cerrá {describir(abiertos)} y volvé a intentar: usa la misma configuración que esta "
+                "construcción. No se cambió nada."
+            )
+            logger.error("BodySlide aborted before spawn: %s", message)
+            return resultado_de_fallo("PRECONDITION_FAILED", message)
         abiertas: list[TransaccionDeConfig] = []
 
         def _abrir() -> TransaccionDeConfig:
@@ -961,6 +983,13 @@ class BodySlideRunner:
                 raise BodySlideExecutionError(f"Failed to execute BodySlide: {e}") from e
             terminal = True
             stdout, stderr, return_code = salida.stdout, salida.stderr, salida.return_code
+            # D8: el nuestro ya terminó, así que el que siga vivo se abrió durante la corrida.
+            ajenos: tuple[ProcesoDeBodySlide, ...] = ()
+            censo_ilegible = ""
+            try:
+                ajenos = await asyncio.to_thread(procesos_de_bodyslide, self.config.bodyslide_exe)
+            except CensoIlegibleError as exc:
+                censo_ilegible = str(exc)
 
             nuevos_nif, nuevos_tri, rutas_nif = await asyncio.to_thread(_contar_archivos_nuevos, destino, previos)
             log = await asyncio.to_thread(_atribuir_entre_candidatos, self.config.bodyslide_exe, pre_snapshot_log)
@@ -986,10 +1015,11 @@ class BodySlideRunner:
             veredicto = evaluar_veredicto(evidencia, manifest)
 
             artefactos = nuevos_nif + nuevos_tri
-            exitoso = veredicto.estado == "SUCCESS"
+            estado: str = veredicto.estado
+            exitoso = estado == "SUCCESS" and not ajenos and not censo_ilegible
 
             message = ""
-            if not exitoso:
+            if estado != "SUCCESS":
                 message = self._diagnostico(
                     return_code=return_code,
                     nuevos_nif=nuevos_nif,
@@ -999,6 +1029,21 @@ class BodySlideRunner:
                     veredicto=veredicto.estado,
                     razon=veredicto.razon,
                 )
+            elif censo_ilegible:
+                estado = "EVIDENCE_INCOMPLETE"
+                message = (
+                    f"No se pudo comprobar que nadie abriera BodySlide durante la construcción ({censo_ilegible})."
+                )
+            if ajenos:
+                # Va primero: con otro BodySlide abierto, el fallo que haya detrás suele ser su consecuencia
+                # (el log de los dos es el mismo archivo).
+                estado = "CONCURRENT_MODIFICATION"
+                aviso = (
+                    f"Se abrió {describir(ajenos)} durante la construcción, así que el resultado no se usa. "
+                    "Cerralo y volvé a intentar."
+                )
+                message = f"{aviso}\n{message}" if message else aviso
+            if not exitoso:
                 logger.error("[M-03] BodySlide no produjo un build válido: %s", message)
 
             resultado = BodySlideResult(
@@ -1010,7 +1055,7 @@ class BodySlideRunner:
                 message=message,
                 artifacts_built=artefactos,
                 config_restored=(),
-                estado=veredicto.estado,
+                estado=estado,
             )
             return resultado
         finally:
