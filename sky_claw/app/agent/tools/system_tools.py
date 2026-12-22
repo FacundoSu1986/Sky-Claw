@@ -21,9 +21,12 @@ from typing import Any
 
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.comandos import ordenar_loot
+from sky_claw.app.db.locks import LockAcquisitionError
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
+from sky_claw.local.mo2.papelera import resumir
+from sky_claw.local.mo2.vfs import ModADesinstalar
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
@@ -52,7 +55,7 @@ async def check_load_order(mo2: Any, *, profile: str) -> str:
     """Read the MO2 modlist for the session profile.
 
     ``profile`` es keyword-only y sin default, como toda la familia — ver
-    :func:`uninstall_mod`. La tool ya no lo expone al LLM.
+    :func:`toggle_mod`. La tool ya no lo expone al LLM.
     """
     entries: list[dict[str, Any]] = []
     idx = 0
@@ -66,7 +69,7 @@ async def detect_conflicts(registry: Any, mo2: Any, *, profile: str) -> str:
     """Detect missing-master conflicts among active ESPs.
 
     ``profile`` es keyword-only y sin default, como toda la familia — ver
-    :func:`uninstall_mod`. La tool ya no lo expone al LLM.
+    :func:`toggle_mod`. La tool ya no lo expone al LLM.
     """
     enabled_mods: list[str] = []
     async for mod_name, enabled in mo2.read_modlist(profile):
@@ -565,37 +568,142 @@ async def analyze_esp_conflicts(
     return json.dumps(result)
 
 
-async def uninstall_mod(mo2: Any, mod_name: str, *, profile: str) -> str:
-    """Uninstall a mod completely by deleting its files from MO2.
+_SIN_CANDADO = "No hay candado de instalación configurado: no se tocó ningún mod."
+_CANDADO_OCUPADO = "Hay otra instalación en curso: esperá a que termine y volvé a pedirlo. No se tocó ningún mod."
+
+
+def _fallo_de_papelera(exc: Exception | str) -> str:
+    mensaje = _CANDADO_OCUPADO if isinstance(exc, LockAcquisitionError) else str(exc)
+    return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje, max_length=512)})
+
+
+def _detalle_de_desinstalacion(mod: ModADesinstalar) -> str:
+    """Lo que el operador lee antes de aprobar: qué usa el mod, qué riesgo tiene y que se puede deshacer."""
+    lineas = [f"Activo en: {resumir(mod.activo_en)}." if mod.activo_en else "No está activo en ningún perfil."]
+    if mod.deshabilitado_en:
+        lineas.append(f"Deshabilitado en: {resumir(mod.deshabilitado_en)}.")
+    if mod.plugins:
+        lineas.append(f"Trae plugins: {resumir(mod.plugins)}. Una partida guardada con ellos puede fallar sin el mod.")
+    if mod.mo2_abierto:
+        lineas.append("Mod Organizer está abierto: al terminar, actualizalo con F5.")
+    lineas.append("No se borra nada: va a la papelera de Sky-Claw y se puede restaurar.")
+    return "\n".join(lineas)
+
+
+async def uninstall_mod(
+    mo2: Any,
+    mod_name: str,
+    *,
+    lock_manager: Any | None,
+    crear_aprobador_de: Callable[[str, str], Aprobador],
+) -> str:
+    """Aparta un mod en la papelera de Sky-Claw, con la aprobación del operador. No borra nada.
 
     Args are pre-validated by AsyncToolRegistry.execute() via UninstallModParams.
 
-    ``profile`` es keyword-only y SIN default a propósito: el default silencioso
-    `"Default"` era lo que hacía que esta tool quitara la entrada del perfil
-    equivocado mientras `delete_mod_files` borraba igual — dejando el modlist del
-    perfil de sesión apuntando a un directorio inexistente. El perfil sale de
-    ``AsyncToolRegistry(mo2_profile=…)``; un caller que no lo pase falla al invocar,
-    no en producción.
+    No recibe ``profile``: ``mods/`` es de la instancia, así que la entrada se quita de TODOS los
+    perfiles (quitarla solo del de la sesión dejaba a los demás apuntando a una carpeta inexistente).
+
+    ``crear_aprobador_de(motivo, detalle)`` arma el aprobador: el texto depende del disco (qué
+    perfiles lo usan, qué plugins trae), así que sale de la inspección y no de los argumentos del LLM.
+    El orden es el de la familia: precondiciones → aprobación → candado de instalación → mutación. Sin
+    ``lock_manager`` falla cerrado: el candado solo protege si TODOS los mutadores de ``mods/`` participan.
     """
+    if lock_manager is None:
+        return _fallo_de_papelera(_SIN_CANDADO)
     try:
-        await mo2.remove_mod_from_modlist(mod_name, profile)
-        await mo2.delete_mod_files(mod_name)
-        return json.dumps(
-            {
-                "mod_name": mod_name,
-                "status": "uninstalled",
-                "profile": profile,
-            }
-        )
-    except Exception as exc:
-        return json.dumps({"error": str(exc)})
+        mod = await mo2.inspeccionar_desinstalacion(mod_name)
+        rechazo = await crear_aprobador_de(f"Desinstalar el mod '{mod.nombre}'", _detalle_de_desinstalacion(mod))()
+        if rechazo is not None:
+            return rechazo
+
+        from sky_claw.local.tools_installer import bajo_lock_de_instalacion, install_lock_resource_id
+
+        async with bajo_lock_de_instalacion(lock_manager, install_lock_resource_id(mo2.mods_dir)):
+            resultado = await mo2.desinstalar_mod(mod.nombre)
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se desinstaló '%s': %s", mod_name, exc)
+        return _fallo_de_papelera(exc)
+
+    sin_actualizar = list(resultado.perfiles_sin_actualizar)
+    return json.dumps(
+        {
+            "success": not sin_actualizar,
+            "message": (
+                f"El mod está a salvo en la papelera, pero no se pudo quitar de estos perfiles: "
+                f"{resumir(sin_actualizar)}. Abrí Mod Organizer y actualizá con F5."
+                if sin_actualizar
+                else ""
+            ),
+            "status": "uninstalled_partial" if sin_actualizar else "uninstalled",
+            "mod_name": resultado.nombre,
+            "perfiles": list(resultado.perfiles),
+            "perfiles_sin_actualizar": sin_actualizar,
+            "papelera": str(resultado.papelera),
+            "como_deshacer": f"restore_mod con mod_name='{resultado.nombre}' lo devuelve como estaba.",
+            "avisos": (
+                ["Mod Organizer está abierto: apretá F5 para que deje de mostrar el mod."]
+                if resultado.mo2_abierto
+                else []
+            ),
+        }
+    )
+
+
+async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> str:
+    """Devuelve el último mod desinstalado con ese nombre, con su estado y prioridad en cada perfil.
+
+    Args are pre-validated by AsyncToolRegistry.execute() via RestoreModParams.
+
+    No pide aprobación: no borra ni pisa nada (si ya hay un mod con ese nombre, se rechaza) y deja las
+    cosas como el operador las tenía. Toma el mismo candado de instalación que :func:`uninstall_mod`.
+    """
+    if lock_manager is None:
+        return _fallo_de_papelera(_SIN_CANDADO)
+    try:
+        from sky_claw.local.tools_installer import bajo_lock_de_instalacion, install_lock_resource_id
+
+        async with bajo_lock_de_instalacion(lock_manager, install_lock_resource_id(mo2.mods_dir)):
+            resultado = await mo2.restaurar_mod(mod_name)
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se restauró '%s': %s", mod_name, exc)
+        return _fallo_de_papelera(exc)
+
+    sin_actualizar = list(resultado.perfiles_sin_actualizar)
+    apagado_en = list(resultado.perfiles_deshabilitado)
+    return json.dumps(
+        {
+            "success": not sin_actualizar,
+            "message": (
+                f"Los archivos del mod volvieron, pero no se pudo reponer en estos perfiles: "
+                f"{resumir(sin_actualizar)}. Activalo a mano en Mod Organizer."
+                if sin_actualizar
+                else ""
+            ),
+            "status": "restored_partial" if sin_actualizar else "restored",
+            "mod_name": resultado.nombre,
+            "perfiles": list(resultado.perfiles),
+            "perfiles_sin_actualizar": sin_actualizar,
+            "avisos": (
+                [
+                    f"Volvió deshabilitado en {resumir(apagado_en)}: activarlo ahora podría dejar a Skyrim sin "
+                    "pasto (Grass Cache Helper NG sin su caché)."
+                ]
+                if apagado_en
+                else []
+            ),
+        }
+    )
 
 
 async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str) -> str:
     """Enable or disable an installed mod in the session's MO2 profile load order.
 
     Args are pre-validated by AsyncToolRegistry.execute() via ToggleModParams.
-    ``profile`` es keyword-only y sin default — ver :func:`uninstall_mod`.
+
+    ``profile`` es keyword-only y SIN default a propósito: el default silencioso ``"Default"`` hacía que
+    estas tools editaran el perfil equivocado. El perfil sale de ``AsyncToolRegistry(mo2_profile=…)``; un
+    caller que no lo pase falla al invocar, no en producción.
     """
     try:
         await mo2.toggle_mod_in_modlist(mod_name, profile, enable)
@@ -614,7 +722,7 @@ async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str) -> 
 async def launch_game(mo2: Any, *, profile: str) -> str:
     """Launch Skyrim Special Edition via MO2 using SKSE.
 
-    ``profile`` es keyword-only y sin default — ver :func:`uninstall_mod`. La tool ya
+    ``profile`` es keyword-only y sin default — ver :func:`toggle_mod`. La tool ya
     no declara ``params_model``: no le queda ningún argumento que el LLM elija.
     """
     try:

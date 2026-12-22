@@ -65,6 +65,8 @@ handlers que inyectan `HITLGuard` solicitan aprobación propia: ciertas descarga
 e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Si se los
 pedís al agente desde el chat de esta ventana con «Modo local» prendido, corren sin
 preguntar; si los pedís por Telegram, o con «Modo local» apagado, aparece el modal.
+Desinstalar un mod pregunta siempre, también con «Modo local», y se puede deshacer: ver
+[desinstalar un mod y deshacer](safe_workflows.md#desinstalar-un-mod-y-deshacer).
 
 ## Estados de una tarjeta
 

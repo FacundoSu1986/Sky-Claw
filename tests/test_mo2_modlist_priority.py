@@ -441,6 +441,7 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/tools_installer.py",
         "sky_claw/local/local_config.py",
         "sky_claw/local/mo2/mod_effectivity.py",
+        "sky_claw/local/mo2/papelera.py",  # papelera de mods: guarda la entrada que le pasa `vfs`; solo nombra el modlist
         "sky_claw/local/mo2/ganadores.py",  # recibe `enabled` ya normalizado por read_enabled_mods; solo lo nombra en el docstring
         "sky_claw/local/native_parallax/cli.py",  # NP-A0g: solo nombra el modlist en docstrings y ayuda; lo lee diagnostico_perfil
         "sky_claw/local/validators/preflight.py",
@@ -467,15 +468,18 @@ MODLIST_MUTADORES = frozenset(
         "add_mod_to_modlist",
         "add_mod_to_modlist_highest_priority",
         "aplicar_transicion_grass",
+        # Mueven la carpeta a la papelera (o la devuelven) y editan la entrada en todos los perfiles.
+        "desinstalar_mod",
         "preparar_modlist_brokered",
         "remove_mod_from_modlist",
+        "restaurar_mod",
         "toggle_mod_in_modlist",
     }
 )
 MO2_API_PUBLICA_CLASIFICADA = {
     "mutadores_del_modlist": MODLIST_MUTADORES,
-    "lectores_del_modlist": frozenset({"read_modlist"}),
-    "sin_modlist": frozenset({"delete_mod_files", "launch_game", "close_game"}),
+    "lectores_del_modlist": frozenset({"inspeccionar_desinstalacion", "read_modlist"}),
+    "sin_modlist": frozenset({"launch_game", "close_game"}),
 }
 
 

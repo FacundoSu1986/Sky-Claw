@@ -1,0 +1,714 @@
+"""Desinstalar un mod no lo borra: lo mueve a la papelera de Sky-Claw y se puede deshacer.
+
+**La propiedad del mecanismo:** *desinstalar un mod nunca lo borra; lo aparta con un rename
+atómico, después de escribir lo que hace falta para devolverlo.* De ahí las
+tres familias de este archivo:
+
+- el ``MO2Controller`` sobre disco real: mover, quitar de TODOS los perfiles (``mods/`` es de la
+  instancia, no del perfil) y restaurar con el mismo estado y la misma prioridad;
+- las tools del agente (``uninstall_mod``/``restore_mod``) por el registry: candado de instalación,
+  texto del pedido y contrato ``success``/``message`` (la aprobación, por enumeración, vive en
+  ``tests/test_aprobacion_corridas_agente.py``);
+- las anclas: el borrado definitivo no existe y la papelera nunca borra un árbol.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import contextlib
+import json
+import pathlib
+from collections.abc import AsyncIterator
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+from sky_claw.app.agent.tools import AsyncToolRegistry
+from sky_claw.app.db.locks import DistributedLockManager
+from sky_claw.app.security.hitl import Decision, HITLGuard
+from sky_claw.app.security.path_validator import PathValidator, PathViolationError
+from sky_claw.local.mo2 import papelera
+from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError
+from sky_claw.local.mo2.papelera import PapeleraError
+from sky_claw.local.mo2.vfs import MO2Controller
+from sky_claw.local.tools import grass_publicacion
+from tests._symlink_guard import crear_junction, junction_guard, symlink_guard
+
+_RAIZ = pathlib.Path(__file__).resolve().parents[1]
+_PAQUETE = _RAIZ / "sky_claw"
+
+MODLIST_DEFAULT = "# Managed by Mod Organizer\n+Texturas\n+SkyUI\n-Viejo\n+USSEP\n*DLC: Dawnguard\n"
+MODLIST_OTRO = "# Managed by Mod Organizer\n+USSEP\n-SkyUI\n+Texturas\n"
+MODLIST_SIN_EL_MOD = "# Managed by Mod Organizer\n+USSEP\n"
+
+
+@pytest.fixture(autouse=True)
+def procesos(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """La lista de procesos que ve Sky-Claw: nunca la de la máquina que corre los tests."""
+    abiertos: list[str] = ["explorer.exe"]
+    monkeypatch.setattr(grass_publicacion, "listar_procesos", lambda: tuple(abiertos))
+    return abiertos
+
+
+@pytest.fixture()
+def raiz(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Instancia portable con tres perfiles; ``SkyUI`` figura en dos, con distinto estado y prioridad."""
+    mo2 = tmp_path / "MO2"
+    for perfil, contenido in (
+        ("Default", MODLIST_DEFAULT),
+        ("Otro", MODLIST_OTRO),
+        ("SinElMod", MODLIST_SIN_EL_MOD),
+    ):
+        carpeta = mo2 / "profiles" / perfil
+        carpeta.mkdir(parents=True)
+        (carpeta / "modlist.txt").write_bytes(contenido.encode("utf-8"))
+    mod = mo2 / "mods" / "SkyUI"
+    (mod / "interface").mkdir(parents=True)
+    (mod / "SkyUI_SE.esp").write_bytes(b"TES4-editado-a-mano")
+    (mod / "interface" / "menu.swf").write_bytes(b"\x00\x01")
+    (mod / "meta.ini").write_text("[General]\nmodid=12604\n", encoding="utf-8")
+    (mo2 / "mods" / "USSEP").mkdir()
+    return mo2
+
+
+@pytest.fixture()
+def mo2(raiz: pathlib.Path) -> MO2Controller:
+    return MO2Controller(raiz, path_validator=PathValidator(roots=[raiz]))
+
+
+def _modlist(raiz: pathlib.Path, perfil: str) -> str:
+    return (raiz / "profiles" / perfil / "modlist.txt").read_text(encoding="utf-8-sig")
+
+
+def _foto(carpeta: pathlib.Path) -> dict[str, bytes]:
+    return {p.relative_to(carpeta).as_posix(): p.read_bytes() for p in carpeta.rglob("*") if p.is_file()}
+
+
+def _foto_de_perfiles(raiz: pathlib.Path) -> dict[str, bytes]:
+    return _foto(raiz / "profiles")
+
+
+def _entradas(raiz: pathlib.Path) -> list[pathlib.Path]:
+    base = raiz / ".skyclaw" / "papelera"
+    return sorted(base.iterdir()) if base.is_dir() else []
+
+
+# ---------------------------------------------------------------------------
+# Desinstalar: apartar, no borrar
+# ---------------------------------------------------------------------------
+
+
+async def test_desinstalar_mueve_el_mod_entero_a_la_papelera(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    antes = _foto(raiz / "mods" / "SkyUI")
+
+    resultado = await mo2.desinstalar_mod("SkyUI")
+
+    assert not (raiz / "mods" / "SkyUI").exists()
+    [entrada] = _entradas(raiz)
+    assert resultado.papelera == entrada
+    assert _foto(entrada / papelera.NOMBRE_DEL_CONTENIDO) == antes
+    assert (raiz / "mods" / "USSEP").is_dir(), "los demás mods no se tocan"
+
+
+async def test_desinstalar_lo_quita_de_todos_los_perfiles(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    """``mods/`` es de la instancia: quitarlo de un solo perfil dejaba ``+SkyUI`` colgado en los otros."""
+    resultado = await mo2.desinstalar_mod("SkyUI")
+
+    assert _modlist(raiz, "Default") == MODLIST_DEFAULT.replace("+SkyUI\n", "")
+    assert _modlist(raiz, "Otro") == MODLIST_OTRO.replace("-SkyUI\n", "")
+    assert sorted(resultado.perfiles) == ["Default", "Otro"]
+    assert resultado.perfiles_sin_actualizar == ()
+
+
+async def test_un_perfil_que_no_tenia_el_mod_queda_byte_identico(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    antes = (raiz / "profiles" / "SinElMod" / "modlist.txt").read_bytes()
+    await mo2.desinstalar_mod("SkyUI")
+    assert (raiz / "profiles" / "SinElMod" / "modlist.txt").read_bytes() == antes
+
+
+async def test_la_ficha_se_escribe_antes_de_mover_el_mod(
+    mo2: MO2Controller, raiz: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un corte justo después del rename deja un mod recuperable: la ficha ya tiene estado y prioridad."""
+    real = pathlib.Path.rename
+    vistas: list[dict[str, Any]] = []
+
+    def _rename(self: pathlib.Path, destino: pathlib.Path) -> pathlib.Path:
+        if self.name == "SkyUI":
+            ficha = pathlib.Path(destino).parent / papelera.NOMBRE_DE_LA_FICHA
+            vistas.append(json.loads(ficha.read_text(encoding="utf-8")))
+        return real(self, destino)
+
+    monkeypatch.setattr(pathlib.Path, "rename", _rename)
+    await mo2.desinstalar_mod("SkyUI")
+
+    [ficha] = vistas
+    assert ficha["mod"] == "SkyUI"
+    assert {p["perfil"]: p["linea"] for p in ficha["perfiles"]} == {"Default": "+SkyUI", "Otro": "-SkyUI"}
+
+
+@pytest.mark.parametrize("pedido", ["skyui", "SKYUI", "SkyUI"])
+async def test_el_nombre_no_distingue_mayusculas(mo2: MO2Controller, raiz: pathlib.Path, pedido: str) -> None:
+    resultado = await mo2.desinstalar_mod(pedido)
+    assert resultado.nombre == "SkyUI"
+    assert not (raiz / "mods" / "SkyUI").exists()
+    assert "SkyUI" not in _modlist(raiz, "Default")
+
+
+async def test_un_mod_que_no_existe_no_toca_nada(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    antes = _foto_de_perfiles(raiz)
+    with pytest.raises(PapeleraError, match="No encontré"):
+        await mo2.desinstalar_mod("Fantasma")
+    assert _foto_de_perfiles(raiz) == antes
+    assert _entradas(raiz) == []
+
+
+async def test_si_el_mod_no_se_puede_mover_no_cambia_nada(
+    mo2: MO2Controller, raiz: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """En Windows un archivo abierto traba el rename de la carpeta: ni perfiles ni papelera a medias."""
+    perfiles, mod = _foto_de_perfiles(raiz), _foto(raiz / "mods" / "SkyUI")
+    real = pathlib.Path.rename
+
+    def _rename(self: pathlib.Path, destino: pathlib.Path) -> pathlib.Path:
+        if self.name == "SkyUI":
+            raise PermissionError(5, "Acceso denegado")
+        return real(self, destino)
+
+    monkeypatch.setattr(pathlib.Path, "rename", _rename)
+
+    with pytest.raises(PapeleraError, match="abiertos"):
+        await mo2.desinstalar_mod("SkyUI")
+
+    assert _foto_de_perfiles(raiz) == perfiles
+    assert _foto(raiz / "mods" / "SkyUI") == mod
+    assert _entradas(raiz) == []
+
+
+async def test_un_perfil_que_no_se_pudo_escribir_se_informa(
+    mo2: MO2Controller, raiz: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El mod ya está a salvo en la papelera: se dice qué perfil quedó sin actualizar, sin cantar éxito."""
+    real = MO2Controller._escribir_modlist
+
+    async def _falla_en_otro(self: MO2Controller, path: pathlib.Path, lines: list[str], **kwargs: Any) -> None:
+        if kwargs["perfil"] == "Otro":
+            raise PermissionError(13, "solo lectura")
+        await real(self, path, lines, **kwargs)
+
+    monkeypatch.setattr(MO2Controller, "_escribir_modlist", _falla_en_otro)
+
+    resultado = await mo2.desinstalar_mod("SkyUI")
+
+    assert resultado.perfiles == ("Default",)
+    assert resultado.perfiles_sin_actualizar == ("Otro",)
+    assert len(_entradas(raiz)) == 1
+
+
+async def test_un_perfil_ilegible_falla_antes_de_mover(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    (raiz / "profiles" / "Otro" / "modlist.txt").write_bytes(b"+Se\xf1or\n")  # cp1252, no UTF-8
+    with pytest.raises(PapeleraError, match="Otro"):
+        await mo2.desinstalar_mod("SkyUI")
+    assert (raiz / "mods" / "SkyUI").is_dir()
+    assert _entradas(raiz) == []
+
+
+async def test_cancelar_a_mitad_no_deja_la_desinstalacion_por_la_mitad(
+    mo2: MO2Controller, raiz: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El router corta por tiempo CANCELANDO: lo que empezó a mutar termina antes de soltar el candado."""
+    en_escritura, seguir = asyncio.Event(), asyncio.Event()
+    real = MO2Controller._escribir_modlist
+
+    async def _lento(self: MO2Controller, path: pathlib.Path, lines: list[str], **kwargs: Any) -> None:
+        en_escritura.set()
+        await seguir.wait()
+        await real(self, path, lines, **kwargs)
+
+    monkeypatch.setattr(MO2Controller, "_escribir_modlist", _lento)
+    tarea = asyncio.create_task(mo2.desinstalar_mod("SkyUI"))
+    await asyncio.wait_for(en_escritura.wait(), timeout=5)
+    tarea.cancel()
+    await asyncio.sleep(0)
+    assert not tarea.done(), "soltó al caller con la mutación en vuelo"
+    seguir.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(tarea, timeout=5)
+
+    assert "SkyUI" not in _modlist(raiz, "Default") + _modlist(raiz, "Otro")
+    assert len(_entradas(raiz)) == 1
+
+
+# ---------------------------------------------------------------------------
+# Enlaces: nunca se toca un árbol ajeno
+# ---------------------------------------------------------------------------
+
+
+@symlink_guard
+async def test_un_mod_que_es_un_enlace_se_rechaza(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    ajeno = raiz / "mods" / "USSEP"
+    (ajeno / "importante.esp").write_bytes(b"no-tocar")
+    enlace = raiz / "mods" / "ModEnlazado"
+    enlace.symlink_to(ajeno, target_is_directory=True)
+
+    with pytest.raises(PathViolationError, match="enlace"):
+        await mo2.desinstalar_mod("ModEnlazado")
+
+    assert (ajeno / "importante.esp").read_bytes() == b"no-tocar"
+    assert enlace.is_symlink()
+
+
+@junction_guard
+async def test_un_mod_que_es_un_junction_se_rechaza(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    ajeno = raiz / "mods" / "USSEP"
+    (ajeno / "importante.esp").write_bytes(b"no-tocar")
+    enlace = raiz / "mods" / "ModEnlazado"
+    if (motivo := crear_junction(enlace, ajeno)) is not None:
+        pytest.fail(f"no se pudo crear el junction que este test existe para ejercer: {motivo}")
+
+    with pytest.raises(PathViolationError, match="enlace"):
+        await mo2.desinstalar_mod("ModEnlazado")
+
+    assert (ajeno / "importante.esp").read_bytes() == b"no-tocar"
+
+
+@symlink_guard
+async def test_una_papelera_redirigida_por_un_enlace_se_rechaza(
+    mo2: MO2Controller, raiz: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    afuera = tmp_path / "afuera"
+    afuera.mkdir()
+    (raiz / ".skyclaw").symlink_to(afuera, target_is_directory=True)
+
+    with pytest.raises(PapeleraError):
+        await mo2.desinstalar_mod("SkyUI")
+
+    assert (raiz / "mods" / "SkyUI").is_dir()
+    assert list(afuera.iterdir()) == []
+
+
+@pytest.mark.parametrize("nombre", ["../../secreto", "..", "a/b", "legit\nevil"])
+async def test_un_nombre_inseguro_se_rechaza(mo2: MO2Controller, nombre: str) -> None:
+    with pytest.raises(PathViolationError):
+        await mo2.desinstalar_mod(nombre)
+    with pytest.raises(PathViolationError):
+        await mo2.restaurar_mod(nombre)
+
+
+# ---------------------------------------------------------------------------
+# Restaurar: el mismo mod, el mismo estado, la misma prioridad
+# ---------------------------------------------------------------------------
+
+
+async def test_deshacer_deja_todo_como_estaba(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    perfiles, mods = _foto_de_perfiles(raiz), _foto(raiz / "mods")
+
+    await mo2.desinstalar_mod("SkyUI")
+    resultado = await mo2.restaurar_mod("skyui")
+
+    assert _foto(raiz / "mods") == mods
+    assert {k: v.replace(b"\r\n", b"\n") for k, v in _foto_de_perfiles(raiz).items()} == perfiles
+    assert resultado.nombre == "SkyUI"
+    assert sorted(resultado.perfiles) == ["Default", "Otro"]
+    assert _entradas(raiz) == [], "la entrada restaurada sale de la papelera"
+
+
+async def test_restaurar_respeta_la_prioridad_aunque_falten_vecinos(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    """``SkyUI`` va debajo del vecino de arriba más cercano que siga en el perfil."""
+    ruta = raiz / "profiles" / "Default" / "modlist.txt"
+    ruta.write_text("# c\n+A\n+B\n+SkyUI\n+C\n", encoding="utf-8")
+    await mo2.desinstalar_mod("SkyUI")
+    ruta.write_text("# c\n+Nuevo\n+A\n+C\n", encoding="utf-8")
+
+    await mo2.restaurar_mod("SkyUI")
+
+    assert _modlist(raiz, "Default") == "# c\n+Nuevo\n+A\n+SkyUI\n+C\n"
+
+
+async def test_restaurar_el_de_maxima_prioridad_vuelve_arriba_de_todo(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    ruta = raiz / "profiles" / "Default" / "modlist.txt"
+    ruta.write_text("# c\n+SkyUI\n+A\n", encoding="utf-8")
+    await mo2.desinstalar_mod("SkyUI")
+    await mo2.restaurar_mod("SkyUI")
+    assert _modlist(raiz, "Default") == "# c\n+SkyUI\n+A\n"
+
+
+async def test_restaurar_no_pisa_un_mod_ya_instalado(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    await mo2.desinstalar_mod("SkyUI")
+    nuevo = raiz / "mods" / "SkyUI"
+    nuevo.mkdir()
+    (nuevo / "nuevo.esp").write_bytes(b"version-nueva")
+
+    with pytest.raises(PapeleraError, match="Ya hay"):
+        await mo2.restaurar_mod("SkyUI")
+
+    assert _foto(nuevo) == {"nuevo.esp": b"version-nueva"}
+    assert len(_entradas(raiz)) == 1
+
+
+async def test_restaurar_trae_la_ultima_desinstalada(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    await mo2.desinstalar_mod("SkyUI")
+    segunda = raiz / "mods" / "SkyUI"
+    segunda.mkdir()
+    (segunda / "v2.esp").write_bytes(b"v2")
+    await mo2.desinstalar_mod("SkyUI")
+
+    await mo2.restaurar_mod("SkyUI")
+
+    assert _foto(raiz / "mods" / "SkyUI") == {"v2.esp": b"v2"}
+    assert len(_entradas(raiz)) == 1, "la versión anterior sigue en la papelera"
+
+
+async def test_restaurar_algo_que_no_esta_dice_que_hay(mo2: MO2Controller) -> None:
+    with pytest.raises(PapeleraError, match="vacía"):
+        await mo2.restaurar_mod("SkyUI")
+    await mo2.desinstalar_mod("SkyUI")
+    with pytest.raises(PapeleraError, match="SkyUI"):
+        await mo2.restaurar_mod("Otro mod")
+
+
+async def test_un_perfil_borrado_despues_no_frena_la_restauracion(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    await mo2.desinstalar_mod("SkyUI")
+    (raiz / "profiles" / "Otro" / "modlist.txt").unlink()
+    (raiz / "profiles" / "Otro").rmdir()
+
+    resultado = await mo2.restaurar_mod("SkyUI")
+
+    assert resultado.perfiles == ("Default",)
+    assert resultado.perfiles_sin_actualizar == ("Otro",)
+    assert not (raiz / "profiles" / "Otro").exists()
+
+
+async def test_una_ficha_rota_no_tapa_a_las_demas_ni_se_borra(mo2: MO2Controller, raiz: pathlib.Path) -> None:
+    await mo2.desinstalar_mod("SkyUI")
+    rota = raiz / ".skyclaw" / "papelera" / "99999999-rota"
+    (rota / papelera.NOMBRE_DEL_CONTENIDO).mkdir(parents=True)
+    (rota / papelera.NOMBRE_DE_LA_FICHA).write_text("{no es json", encoding="utf-8")
+
+    await mo2.restaurar_mod("SkyUI")
+
+    assert (raiz / "mods" / "SkyUI" / "SkyUI_SE.esp").exists()
+    assert rota.is_dir()
+
+
+@pytest.mark.parametrize("nombre", ["../../fuera", "..", "a\\b"])
+async def test_una_ficha_adulterada_no_escribe_fuera_de_mods(
+    mo2: MO2Controller, raiz: pathlib.Path, nombre: str
+) -> None:
+    await mo2.desinstalar_mod("SkyUI")
+    [entrada] = _entradas(raiz)
+    ruta = entrada / papelera.NOMBRE_DE_LA_FICHA
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    ruta.write_text(json.dumps({**datos, "mod": nombre}), encoding="utf-8")
+
+    with pytest.raises(PapeleraError):
+        await mo2.restaurar_mod("SkyUI")
+
+    assert (entrada / papelera.NOMBRE_DEL_CONTENIDO).is_dir()
+
+
+# ---------------------------------------------------------------------------
+# MO2 y Skyrim abiertos
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("juego", ["SkyrimSE.exe", "skse64_loader.exe"])
+async def test_con_el_juego_abierto_no_se_desinstala_ni_se_restaura(
+    mo2: MO2Controller, raiz: pathlib.Path, procesos: list[str], juego: str
+) -> None:
+    procesos.append(juego)
+    with pytest.raises(PapeleraError, match="Skyrim"):
+        await mo2.desinstalar_mod("SkyUI")
+    assert (raiz / "mods" / "SkyUI").is_dir()
+
+    procesos.remove(juego)
+    await mo2.desinstalar_mod("SkyUI")
+    procesos.append(juego)
+    with pytest.raises(PapeleraError, match="Skyrim"):
+        await mo2.restaurar_mod("SkyUI")
+    assert len(_entradas(raiz)) == 1
+
+
+async def test_con_mo2_abierto_se_desinstala_pero_no_se_restaura(
+    mo2: MO2Controller, raiz: pathlib.Path, procesos: list[str]
+) -> None:
+    """Asimetría a propósito: MO2 abierto reescribe ``modlist.txt`` con lo que tiene en memoria.
+
+    Al desinstalar eso converge solo (MO2 suelta el mod que ya no está al actualizar); al restaurar
+    pisaría la posición y el estado que se acaban de devolver.
+    """
+    procesos.append("ModOrganizer.exe")
+    resultado = await mo2.desinstalar_mod("SkyUI")
+    assert resultado.mo2_abierto is True
+
+    with pytest.raises(PapeleraError, match="Mod Organizer"):
+        await mo2.restaurar_mod("SkyUI")
+    assert len(_entradas(raiz)) == 1
+
+    procesos.remove("ModOrganizer.exe")
+    await mo2.restaurar_mod("SkyUI")
+
+
+async def test_si_no_se_puede_saber_que_hay_abierto_no_se_toca_nada(
+    mo2: MO2Controller, raiz: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _roto() -> tuple[str, ...]:
+        raise OSError("sin acceso")
+
+    monkeypatch.setattr(grass_publicacion, "listar_procesos", _roto)
+    with pytest.raises(PapeleraError):
+        await mo2.desinstalar_mod("SkyUI")
+    assert (raiz / "mods" / "SkyUI").is_dir()
+
+
+# ---------------------------------------------------------------------------
+# La política de pasto sigue mandando sobre el modlist
+# ---------------------------------------------------------------------------
+
+
+def _poner_gch(raiz: pathlib.Path) -> None:
+    dll = raiz / "mods" / "SkyUI" / "SKSE" / "Plugins" / "GrassCacheHelperNG.dll"
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"MZ")
+
+
+async def test_restaurar_grass_cache_helper_sin_cache_vuelve_deshabilitado(
+    mo2: MO2Controller, raiz: pathlib.Path
+) -> None:
+    """El embudo no deja habilitar GCH sin caché (Skyrim sin pasto): vuelve apagado y se avisa."""
+    _poner_gch(raiz)
+    await mo2.desinstalar_mod("SkyUI")
+
+    resultado = await mo2.restaurar_mod("SkyUI")
+
+    assert _modlist(raiz, "Default") == MODLIST_DEFAULT.replace("+SkyUI", "-SkyUI")
+    assert resultado.perfiles_deshabilitado == ("Default",)
+
+
+async def test_un_rechazo_de_la_politica_llega_antes_de_mover(
+    mo2: MO2Controller, raiz: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si quitar el mod dejaría al juego sin pasto, se rechaza sin haber movido la carpeta."""
+    from sky_claw.local.mo2 import vfs
+
+    def _rechaza(**kwargs: Any) -> None:
+        raise GrassCacheHelperSinCacheError("Deshabilitá Grass Cache Helper NG primero", nombre="GCH")
+
+    monkeypatch.setattr(vfs, "exigir_transicion_permitida", _rechaza)
+    antes = _foto_de_perfiles(raiz)
+
+    with pytest.raises(GrassCacheHelperSinCacheError):
+        await mo2.desinstalar_mod("SkyUI")
+
+    assert (raiz / "mods" / "SkyUI").is_dir()
+    assert _foto_de_perfiles(raiz) == antes
+    assert _entradas(raiz) == []
+
+
+# ---------------------------------------------------------------------------
+# Las tools del agente
+# ---------------------------------------------------------------------------
+
+
+class _Guard:
+    def __init__(self, decision: Decision = Decision.APPROVED) -> None:
+        self.decision = decision
+        self.pedidos: list[dict[str, Any]] = []
+
+    async def request_approval(self, **kwargs: Any) -> Decision:
+        self.pedidos.append(kwargs)
+        return self.decision
+
+
+@pytest.fixture()
+def candados(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Registra los recursos del candado de instalación que toma cada tool."""
+    from sky_claw.local import tools_installer
+
+    tomados: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def _falso(lock_manager: Any, resource_id: str, ttl: float = 0.0) -> AsyncIterator[None]:
+        tomados.append(resource_id)
+        yield
+
+    monkeypatch.setattr(tools_installer, "bajo_lock_de_instalacion", _falso)
+    return tomados
+
+
+def _registry(mo2: MO2Controller, hitl: Any, **kwargs: Any) -> AsyncToolRegistry:
+    kwargs.setdefault("lock_manager", MagicMock())
+    return AsyncToolRegistry(registry=MagicMock(), mo2=mo2, sync_engine=MagicMock(), hitl=hitl, **kwargs)
+
+
+async def test_la_tool_pide_permiso_diciendo_que_se_pierde_y_que_se_puede_deshacer(
+    mo2: MO2Controller, raiz: pathlib.Path, candados: list[str]
+) -> None:
+    from sky_claw.local.tools_installer import install_lock_resource_id
+
+    guard = _Guard()
+    crudo = await _registry(mo2, guard).execute("uninstall_mod", {"mod_name": "skyui"})
+
+    [pedido] = guard.pedidos
+    assert "SkyUI" in pedido["reason"], "se nombra el mod real, no lo que escribió el modelo"
+    for dato in ("Default", "SkyUI_SE.esp", "papelera", "partida"):
+        assert dato in pedido["detail"]
+    resultado = json.loads(crudo)
+    assert resultado["success"] is True
+    assert resultado["message"] == ""
+    assert resultado["status"] == "uninstalled"
+    assert sorted(resultado["perfiles"]) == ["Default", "Otro"]
+    assert "restore_mod" in resultado["como_deshacer"]
+    # El mismo recurso que las instalaciones sobre mods/: el candado solo protege si TODOS participan.
+    assert candados == [install_lock_resource_id(raiz / "mods")]
+
+
+@pytest.mark.parametrize("decision", [Decision.DENIED, Decision.TIMEOUT])
+async def test_sin_aprobacion_el_mod_sigue_donde_estaba(
+    mo2: MO2Controller, raiz: pathlib.Path, candados: list[str], decision: Decision
+) -> None:
+    perfiles, mods = _foto_de_perfiles(raiz), _foto(raiz / "mods")
+    resultado = json.loads(await _registry(mo2, _Guard(decision)).execute("uninstall_mod", {"mod_name": "SkyUI"}))
+    assert resultado["success"] is False
+    assert resultado["status"] == "denied"
+    assert (_foto_de_perfiles(raiz), _foto(raiz / "mods")) == (perfiles, mods)
+    assert candados == []
+
+
+async def test_restaurar_por_la_tool_no_pide_permiso_y_toma_el_candado(
+    mo2: MO2Controller, raiz: pathlib.Path, candados: list[str]
+) -> None:
+    """Restaurar no pisa ni borra nada: devuelve lo que el operador ya tenía."""
+    guard = _Guard()
+    registry = _registry(mo2, guard)
+    await registry.execute("uninstall_mod", {"mod_name": "SkyUI"})
+    guard.pedidos.clear()
+    candados.clear()
+
+    resultado = json.loads(await registry.execute("restore_mod", {"mod_name": "SkyUI"}))
+
+    assert resultado["success"] is True
+    assert resultado["message"] == ""
+    assert resultado["status"] == "restored"
+    assert guard.pedidos == []
+    assert len(candados) == 1
+    assert (raiz / "mods" / "SkyUI").is_dir()
+
+
+@pytest.mark.parametrize("tool", ["uninstall_mod", "restore_mod"])
+async def test_sin_candado_no_se_toca_nada(mo2: MO2Controller, raiz: pathlib.Path, tool: str) -> None:
+    if tool == "restore_mod":
+        await mo2.desinstalar_mod("SkyUI")
+    antes = _foto(raiz)
+    guard = _Guard()
+
+    resultado = json.loads(await _registry(mo2, guard, lock_manager=None).execute(tool, {"mod_name": "SkyUI"}))
+
+    assert resultado["success"] is False
+    assert resultado["message"]
+    assert guard.pedidos == []
+    assert _foto(raiz) == antes
+
+
+async def test_con_el_candado_y_el_guard_reales(mo2: MO2Controller, raiz: pathlib.Path, tmp_path: pathlib.Path) -> None:
+    """Sin dobles del cableado: otra instalación en curso frena la desinstalación, y al terminar corre."""
+    from sky_claw.local.tools_installer import install_lock_resource_id
+
+    guard: HITLGuard
+
+    async def _aprobar(req: Any) -> None:
+        asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(guard.respond(req.request_id, True)))
+
+    guard = HITLGuard(notify_fn=_aprobar, timeout=5)
+    candado = DistributedLockManager(
+        tmp_path / "locks.db", default_ttl=30.0, max_retries=1, backoff_base=0.01, backoff_max=0.02
+    )
+    await candado.initialize()
+    try:
+        registry = _registry(mo2, guard, lock_manager=candado)
+        recurso = install_lock_resource_id(raiz / "mods")
+        ajeno = await candado.acquire_lock(recurso, "otra-instalacion")
+        ocupado = json.loads(await registry.execute("uninstall_mod", {"mod_name": "SkyUI"}))
+        assert ocupado["success"] is False
+        assert "otra instalación en curso" in ocupado["message"]
+        assert (raiz / "mods" / "SkyUI").is_dir()
+        assert _entradas(raiz) == []
+
+        await candado.release_lock(recurso, "otra-instalacion", acquired_at=ajeno.acquired_at)
+        libre = json.loads(await registry.execute("uninstall_mod", {"mod_name": "SkyUI"}))
+        assert libre["success"] is True, libre
+        assert not (raiz / "mods" / "SkyUI").exists()
+        vuelta = json.loads(await registry.execute("restore_mod", {"mod_name": "SkyUI"}))
+        assert vuelta["success"] is True, vuelta
+        assert _modlist(raiz, "Default") == MODLIST_DEFAULT
+    finally:
+        await candado.close()
+
+
+async def test_un_perfil_sin_actualizar_no_se_canta_como_exito(
+    mo2: MO2Controller, candados: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _falla(self: MO2Controller, *args: Any, **kwargs: Any) -> None:
+        raise PermissionError(13, "solo lectura")
+
+    monkeypatch.setattr(MO2Controller, "_escribir_modlist", _falla)
+    resultado = json.loads(await _registry(mo2, _Guard()).execute("uninstall_mod", {"mod_name": "SkyUI"}))
+
+    assert resultado["success"] is False
+    assert resultado["status"] == "uninstalled_partial"
+    assert "papelera" in resultado["message"]
+    assert sorted(resultado["perfiles_sin_actualizar"]) == ["Default", "Otro"]
+
+
+async def test_con_mo2_abierto_la_tool_avisa_que_hay_que_actualizar(
+    mo2: MO2Controller, candados: list[str], procesos: list[str]
+) -> None:
+    procesos.append("ModOrganizer.exe")
+    resultado = json.loads(await _registry(mo2, _Guard()).execute("uninstall_mod", {"mod_name": "SkyUI"}))
+    assert resultado["success"] is True
+    assert any("F5" in aviso for aviso in resultado["avisos"])
+
+
+# ---------------------------------------------------------------------------
+# Anclas
+# ---------------------------------------------------------------------------
+
+
+def test_no_existe_un_borrado_definitivo_de_mods() -> None:
+    """La primitiva que borraba ``mods/<X>`` no existe: nadie puede volver a cablearla sin reescribirla."""
+    assert not hasattr(MO2Controller, "delete_mod_files")
+    nombran = {
+        ruta.relative_to(_RAIZ).as_posix()
+        for ruta in _PAQUETE.rglob("*.py")
+        if any(
+            isinstance(nodo, ast.Attribute) and nodo.attr == "delete_mod_files"
+            for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8")))
+        )
+    }
+    assert nombran == set()
+
+
+def test_quien_desinstala_esta_enumerado() -> None:
+    """Igualdad literal: una superficie nueva que desinstale rompe el ancla hasta sumar su aprobación."""
+    llamadores = {
+        (ruta.relative_to(_RAIZ).as_posix(), funcion.name)
+        for ruta in _PAQUETE.rglob("*.py")
+        for funcion in ast.walk(ast.parse(ruta.read_text(encoding="utf-8")))
+        if isinstance(funcion, ast.FunctionDef | ast.AsyncFunctionDef)
+        and any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "desinstalar_mod"
+            for n in ast.walk(funcion)
+        )
+    }
+    assert llamadores == {("sky_claw/app/agent/tools/system_tools.py", "uninstall_mod")}
+
+
+def test_la_papelera_no_borra_arboles() -> None:
+    """``papelera.py`` solo quita su ficha y una carpeta VACÍA: ningún borrado recursivo ni ``replace``."""
+    arbol = ast.parse((_PAQUETE / "local" / "mo2" / "papelera.py").read_text(encoding="utf-8"))
+    usados = {n.attr for n in ast.walk(arbol) if isinstance(n, ast.Attribute)} | {
+        n.id for n in ast.walk(arbol) if isinstance(n, ast.Name)
+    }
+    assert usados & {"rmtree", "rmtree_link_aware", "_rmtree_force", "removedirs", "replace"} == set()

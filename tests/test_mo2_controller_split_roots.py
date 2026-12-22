@@ -189,10 +189,13 @@ class TestMO2ControllerSplitRootsContract:
         assert install_modlist_despues == install_modlist_antes
 
     @pytest.mark.asyncio
-    async def test_delete_mod_files_borra_en_mods_dir_y_no_toca_trampas(
-        self, split_topology: dict[str, pathlib.Path]
+    async def test_desinstalar_mod_aparta_de_mods_dir_y_no_toca_trampas(
+        self, split_topology: dict[str, pathlib.Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """delete_mod_files borra exclusivamente en mods_dir y no toca install/mods ni data/mods."""
+        """desinstalar_mod mueve exclusivamente desde mods_dir y no toca install/mods ni data/mods."""
+        from sky_claw.local.tools import grass_publicacion
+
+        monkeypatch.setattr(grass_publicacion, "listar_procesos", lambda: ())
         validator = PathValidator(roots=[split_topology["install"], split_topology["data"], split_topology["mods"]])
         ctrl = MO2Controller(
             install_root=split_topology["install"],
@@ -205,10 +208,12 @@ class TestMO2ControllerSplitRootsContract:
         assert split_topology["install_mod_trap"].exists()
         assert split_topology["data_mod_trap"].exists()
 
-        await ctrl.delete_mod_files("TestMod")
+        resultado = await ctrl.desinstalar_mod("TestMod")
 
-        # El mod legítimo en MODS_DIR fue eliminado
+        # El mod legítimo salió de MODS_DIR hacia la papelera, hermana de MODS_DIR (mismo volumen)
         assert not split_topology["legit_mod"].exists()
+        assert resultado.papelera.parent == split_topology["mods"].parent / ".skyclaw" / "papelera"
+        assert (resultado.papelera / "mod").is_dir()
 
         # Las trampas siguen intactas
         assert split_topology["install_mod_trap"].exists()
