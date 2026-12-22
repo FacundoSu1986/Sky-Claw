@@ -39,6 +39,7 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
+from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
 from sky_claw.app.gui.controllers.cutover_controller import (
@@ -103,6 +104,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     modo_de_interaccion_del_cliente,
     modo_local_enabled,
 )
+from sky_claw.app.gui.views.sections.arranque import contenido_del_arranque, pantalla_de_arranque
 from sky_claw.config import Config
 
 logger = logging.getLogger(__name__)
@@ -817,6 +819,21 @@ def _revisar_checklist_de_la_etapa9() -> None:
     )
 
 
+def _cerrar_sky_claw() -> None:
+    """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
+
+    Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual (``pedir_cierre`` se niega y dice por
+    qué). Si el arranque falló no hay runtime publicado al que consultarle.
+    """
+    contexto = getattr(get_runtime_context(), "app_context", None)
+    consulta = getattr(contexto, "operacion_externa_en_curso", None)
+    pedir_cierre(
+        store=get_store(),
+        apagar=app.shutdown,
+        operacion_en_curso=consulta if callable(consulta) else (lambda: None),
+    )
+
+
 @ui.refreshable
 def main_page() -> None:
     """Single page that gates between Wizard and Dashboard via the store."""
@@ -829,7 +846,7 @@ def main_page() -> None:
 
     runtime = get_runtime_context()
     if runtime is None:
-        ui.label("Inicializando contexto…").classes("p-8 text-lg")
+        pantalla_de_arranque(on_cerrar=_cerrar_sky_claw)
         return
 
     if _is_first_run(runtime.config_path):
@@ -1053,17 +1070,6 @@ def main_page() -> None:
         recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
         name="gui-reserva-recuperar",
     )
-
-    # P21 (rig MVP 11/12): «Cerrar Sky-Claw» del sidebar. Pide el MISMO apagado que el ExitWatchdog, pero nunca a
-    # mitad de un ritual (``pedir_cierre`` se niega y dice por qué).
-    def _cerrar_sky_claw() -> None:
-        contexto = runtime.app_context
-        consulta = getattr(contexto, "operacion_externa_en_curso", None)
-        pedir_cierre(
-            store=get_store(),
-            apagar=app.shutdown,
-            operacion_en_curso=consulta if callable(consulta) else (lambda: None),
-        )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 
@@ -1375,6 +1381,7 @@ def setup_app() -> None:
     store = get_store()
     store.subscribe(_FIRST_RUN_KEY, main_page.refresh)
     store.subscribe(_RUNTIME_KEY, main_page.refresh)
+    store.subscribe(STORE_KEY_ARRANQUE, contenido_del_arranque.refresh)
     # P20 (rig MVP 2026-12-10): el chat se repinta solo; refrescar la página entera llevaba el scroll arriba.
     store.subscribe("is_loading", _asistente_panel.refresh)
     store.subscribe("mods_list", main_page.refresh)

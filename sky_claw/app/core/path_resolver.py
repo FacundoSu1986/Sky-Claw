@@ -263,6 +263,19 @@ def resolver_mods_dir_de_instancia_mo2(
     return metadata.mods if metadata is not None else None
 
 
+class Mo2NoEncontradoError(RuntimeError):
+    """No hay ninguna instancia de MO2 con la que trabajar: ni instalación configurada o detectada, ni metadata."""
+
+
+class VariasInstanciasMo2Error(RuntimeError):
+    """Hay varias instancias globales de MO2 y ningún criterio para elegir la activa (fail-closed)."""
+
+    def __init__(self, mensaje: str, *, raiz: pathlib.Path, nombres: tuple[str, ...]) -> None:
+        super().__init__(mensaje)
+        self.raiz = raiz
+        self.nombres = nombres
+
+
 def _raiz_de_instancias_globales() -> pathlib.Path | None:
     """Raíz de instancias globales de MO2 (``%LOCALAPPDATA%/ModOrganizer``)."""
     local_app_data = os.environ.get("LOCALAPPDATA", "")
@@ -379,11 +392,13 @@ def descubrir_metadata_instancia_mo2(
     if not candidatas:
         return None
     if len(candidatas) > 1:
-        nombres = ", ".join(sorted(h.name for h in candidatas))
-        raise RuntimeError(
+        nombres = tuple(sorted(h.name for h in candidatas))
+        raise VariasInstanciasMo2Error(
             f"Hay {len(candidatas)} instancias globales de MO2 bajo {raiz} "
-            f"({nombres}) y ninguna forma de elegir la activa. Configure "
-            f"MO2_MODS_PATH o MO2_PATH apuntando a la instancia correcta."
+            f"({', '.join(nombres)}) y ninguna forma de elegir la activa. Configure "
+            f"MO2_MODS_PATH o MO2_PATH apuntando a la instancia correcta.",
+            raiz=raiz,
+            nombres=nombres,
         )
     ini_global = candidatas[0] / "ModOrganizer.ini"
     try:
@@ -935,7 +950,7 @@ class PathResolutionService:
                     "operation": "resolve_modlist_path",
                 },
             )
-            raise RuntimeError(
+            raise Mo2NoEncontradoError(
                 f"No se pudo resolver ni validar la ruta de modlist para el "
                 f"perfil '{profile}'. Configure MO2_PATH en las variables de "
                 f"entorno o verifique la instalación de MO2."

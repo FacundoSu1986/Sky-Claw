@@ -43,6 +43,23 @@ _ICON_UNLOCK = """<svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
     <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>
 </svg>"""
 
+# Pantalla de arranque: etapa lista, en curso y pendiente, y la alerta de «no pudo abrirse». Dibujos propios.
+_ICON_ETAPA_LISTA = """<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M1.5 6.5 4.5 9.5 10.5 2.5"/>
+</svg>"""
+
+_ICON_ETAPA_EN_CURSO = """<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6 1.5A4.5 4.5 0 1 1 1.5 6"/>
+</svg>"""
+
+_ICON_ETAPA_PENDIENTE = """<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M9.5 6a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z"/>
+</svg>"""
+
+_ICON_ALERTA = """<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3.5 21.5 20h-19zM12 10v4.5M12 17.2v.1"/>
+</svg>"""
+
 # Emblema de la marca (D4): el dragón alado sobre la espada, generado con IA por el
 # propietario (origen declarado en THIRD_PARTY_NOTICES.md y en el inventario del .exe).
 # Es una imagen del paquete (``assets/`` se empaqueta entero en ``sky_claw.spec``) y no

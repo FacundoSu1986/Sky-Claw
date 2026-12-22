@@ -159,6 +159,10 @@ class VfsBrokerError(RuntimeError):
     """Error de lifecycle o protocolo del broker VFS."""
 
 
+class VfsInstanceBusyError(VfsBrokerError):
+    """Otro proceso vivo de Sky-Claw ya tiene tomada la instancia MO2."""
+
+
 class VfsInstanceQuarantinedError(VfsBrokerError):
     """La instancia MO2 está en cuarentena por un trabajo previo con terminalidad desconocida."""
 
@@ -717,7 +721,9 @@ class VfsExecutionBroker:
                             ) from exc
                     except (OSError, UnicodeError, json.JSONDecodeError):
                         pass
-                    raise VfsBrokerError(f"la instancia {self._instance_id} ya esta poseida por otro broker") from exc
+                    raise VfsInstanceBusyError(
+                        f"la instancia {self._instance_id} ya esta poseida por otro broker"
+                    ) from exc
                 self._reclaimed_orphan_lock = True
                 with contextlib.suppress(FileNotFoundError):
                     self._instance_lock_path.unlink()

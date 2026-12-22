@@ -12,6 +12,12 @@ from typing import Any
 
 from sky_claw.app.core.cutover_admission import evaluar_admision
 from sky_claw.app.gui import sky_claw_gui, ventana
+from sky_claw.app.gui.controllers.arranque_controller import (
+    EtapaDeArranque,
+    PuertoNoDisponibleError,
+    publicar_etapa,
+    publicar_falla,
+)
 from sky_claw.app.gui.gui_event_adapter import EventType, SkyClawEvent
 from sky_claw.app.gui.gui_event_adapter import event_bus as gui_event_bus
 from sky_claw.app.gui.sky_claw_gui import get_state, set_runtime_context, setup_app
@@ -34,7 +40,7 @@ from sky_claw.local.discovery.registry import (
     build_snapshot_tool_env,
     build_tool_path_cfg_keys,
 )
-from sky_claw.logging_config import correlation_id_var, install_loop_exception_handler
+from sky_claw.logging_config import correlation_id_var, default_log_dir, install_loop_exception_handler
 
 logger = logging.getLogger("sky_claw")
 
@@ -48,6 +54,9 @@ _GUI_CHAT_TIMEOUT_SECONDS: float = 30.0
 _EXIT_WATCHDOG_GRACE_SECONDS: float = GUI_EXIT_WATCHDOG_GRACE_SECONDS
 _EXIT_WATCHDOG_FIRST_CONNECT_SECONDS: float = GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS
 _VENTANA_CONEXION_SECONDS: float = GUI_WINDOW_CONNECT_SECONDS
+
+#: Puerto local del chat (``/api/chat`` y ``/ws/ui``).
+_PUERTO_API = 8765
 
 
 def _make_telemetry_store_bridge(store: ReactiveStore):
@@ -515,6 +524,16 @@ async def _teardown_runtime(runtime: Mapping[str, Any]) -> None:
             logger.exception("Paso de apagado '%s' falló; se continúa con los siguientes", nombre)
 
 
+async def _abrir_api(runner) -> None:
+    """Escucha en :data:`_PUERTO_API`. Tomado por otro programa o reservado por Windows es la misma falla."""
+    from aiohttp import web as aiohttp_web
+
+    try:
+        await aiohttp_web.TCPSite(runner, "127.0.0.1", _PUERTO_API).start()
+    except OSError as exc:
+        raise PuertoNoDisponibleError(f"no se pudo escuchar en 127.0.0.1:{_PUERTO_API}") from exc
+
+
 def run_nicegui(
     args,
     *,
@@ -555,8 +574,11 @@ def run_nicegui(
         # para que las excepciones async no manejadas fluyan por el pipeline
         # JSON + redacción en vez del stderr por defecto de asyncio.
         install_loop_exception_handler()
-        ctx = await start_full(args)
+        ctx = await start_full(
+            args, al_completar_base=lambda: publicar_etapa(get_store(), EtapaDeArranque.HERRAMIENTAS)
+        )
         _runtime["ctx"] = ctx
+        publicar_etapa(get_store(), EtapaDeArranque.ASISTENTE)
 
         # D-01 R7: la admisión del cutover inventaría bases y snapshots (I/O que
         # puede colgarse). Se evalúa FUERA del event loop de NiceGUI y se le
@@ -662,7 +684,7 @@ def run_nicegui(
         ctx._track_task(_run_environment_scan(_build_environment_scanner(ctx), store), name="gui-env-scan")
 
         # aiohttp sub-server for /api/chat + /ws/ui (GUI↔daemon chat).
-        # Runs on 8765 so external scripts and AgentCommunicationClient
+        # Runs on _PUERTO_API so external scripts and AgentCommunicationClient
         # can reach the chat endpoint without conflicting with NiceGUI.
         from aiohttp import web as aiohttp_web
 
@@ -678,15 +700,22 @@ def run_nicegui(
         aiohttp_app = web_app_inst.create_app()
         runner = aiohttp_web.AppRunner(aiohttp_app)
         await runner.setup()
-        site = aiohttp_web.TCPSite(runner, "127.0.0.1", 8765)
-        await site.start()
+        await _abrir_api(runner)
         _runtime["aiohttp_runner"] = runner
-        logger.info("aiohttp API server started on 127.0.0.1:8765 (/api/chat)")
+        logger.info("aiohttp API server started on 127.0.0.1:%d (/api/chat)", _PUERTO_API)
 
         set_runtime_context(app_context=ctx, config_path=config_path, supervisor=supervisor)
         logger.info("Sky-Claw Daemon Core initialised; runtime context published.")
 
-    app.on_startup(_bootstrap)
+    async def _arrancar() -> None:
+        try:
+            await _bootstrap()
+        except Exception as exc:
+            # NiceGUI registra la excepción y sigue sirviendo la página, que quedaría esperando para siempre.
+            publicar_falla(get_store(), exc, config=config_path, registros=default_log_dir())
+            raise
+
+    app.on_startup(_arrancar)
 
     if exit_on_last_client:
         watchdog = ExitWatchdog(

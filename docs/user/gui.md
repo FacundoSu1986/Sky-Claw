@@ -16,8 +16,14 @@
 .\.venv\Scripts\python.exe -m sky_claw --mode gui
 ```
 
-El binario congelado selecciona GUI por defecto. El bootloader escanea el
-entorno, inicia servicios y publica el resultado en el store reactivo.
+El binario congelado selecciona GUI por defecto y abre Sky-Claw en su propia
+ventana, con Microsoft Edge o Google Chrome; si no están instalados, en el
+navegador de siempre. El bootloader escanea el entorno, inicia servicios y
+publica el resultado en el store reactivo.
+
+Mientras tanto la ventana muestra en qué etapa va. Si el arranque falla, dice
+la causa, qué hacer y dónde está el registro; los casos conocidos están en
+[Diagnóstico y resolución](troubleshooting.md).
 
 ## Secciones
 
