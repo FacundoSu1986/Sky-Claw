@@ -28,17 +28,24 @@ import platform
 import sys
 import tempfile
 import threading
-from collections.abc import AsyncIterator
+import weakref
+import zlib
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
 
 from sky_claw.app.db.locks import LockAcquisitionError, LockError, LockLeaseLostError
 from sky_claw.local.native_parallax import lote, provider
-from sky_claw.local.native_parallax.decode import ArchivoNormalInvalidoError, ConvencionNormal, NormalDecoder
+from sky_claw.local.native_parallax.decode import (
+    ArchivoNormalInvalidoError,
+    ConvencionNormal,
+    NormalDecodeError,
+    NormalDecoder,
+)
 from sky_claw.local.native_parallax.export import ExportError, generar_mips
-from sky_claw.local.native_parallax.gates import Decision, MetricasDeCalidad, Motivo, Veredicto
-from sky_claw.local.native_parallax.integrate import Bordes, Centrado, ModoNormalizacion
+from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Motivo, Veredicto
+from sky_claw.local.native_parallax.integrate import Bordes, Centrado, IntegracionError, ModoNormalizacion
 from sky_claw.local.native_parallax.lote import (
     EXPORTADOR_ID,
     EstadoDeArchivo,
@@ -54,6 +61,7 @@ from sky_claw.local.native_parallax.metrics import Amplitud, amplitud
 from sky_claw.local.native_parallax.output import (
     NOMBRE_DEL_MOD_DE_SALIDA,
     NivelDeReproducibilidad,
+    SalidaGestionadaError,
     clave_de_cache,
     leer_manifiesto,
 )
@@ -562,6 +570,116 @@ async def test_un_exportador_que_falla_falla_esa_ruta_y_el_lote_sigue(escenario:
     assert "código 1" in informe.archivos[0].detalle
 
 
+async def test_una_imagen_danada_despues_de_la_cabecera_no_frena_a_las_demas(escenario: Escenario) -> None:
+    """Pillow la abre bien y recién al leer los píxeles lanza ``IndexError``: antes escapaba y se perdía el lote entero."""
+    danada, buena = escenario.normal("muro01"), escenario.normal("muro02")
+    crudo = danada.ruta_absoluta.read_bytes()
+    trozo_vacio = b"\x00\x00\x00\x00iCCP" + zlib.crc32(b"iCCP").to_bytes(4, "big")
+    danada.ruta_absoluta.write_bytes(crudo[:-12] + trozo_vacio + crudo[-12:])  # justo antes del ``IEND``, que mide 12
+
+    informe = await escenario.lote([danada, buena])
+
+    assert _estados(informe) == {
+        danada.ruta_de_salida: EstadoDeArchivo.NO_PROCESADA,
+        buena.ruta_de_salida: EstadoDeArchivo.ESCRITA,
+    }
+    assert informe.archivos[0].detalle.startswith("ArchivoNormalInvalidoError: ")
+    assert not informe.completo
+
+
+def _sin_memoria_de_numpy() -> MemoryError:
+    """El error REAL de numpy al pedir más de lo que hay: una subclase privada de ``MemoryError`` que dice cuánto pidió."""
+    with pytest.raises(MemoryError) as capturado:
+        np.empty((1 << 50,), dtype=np.float64)  # 8 PiB: ningún sistema los da, y falla al instante sin tocar la memoria
+    return capturado.value
+
+
+@pytest.mark.parametrize("etapa", ["medir", "exportar"])
+@pytest.mark.parametrize(
+    ("fabricar", "motivo"),
+    [(MemoryError, "sin más detalle"), (_sin_memoria_de_numpy, "Unable to allocate 8.00 PiB")],
+    ids=["de-python", "de-numpy"],
+)
+async def test_quedarse_sin_memoria_con_una_textura_falla_esa_ruta_y_el_lote_sigue(
+    escenario: Escenario,
+    monkeypatch: pytest.MonkeyPatch,
+    etapa: str,
+    fabricar: Callable[[], MemoryError],
+    motivo: str,
+) -> None:
+    """Una 4096² pide varios GiB y la siguiente puede ser de 1024²: que la grande no entre no puede llevarse a las demás.
+
+    Se prueba en las DOS etapas que corren por textura (medir y exportar) y el detalle se entiende sin saber de Python:
+    ``str(MemoryError())`` es vacío y el informe diría «MemoryError: » y nada más.
+    """
+    grande, buena = escenario.normal("muro01", n=128), escenario.normal("muro02", fase=1.0)
+    integrar_de_verdad = lote.integrar
+
+    def integrar(normal: Any, **kwargs: Any) -> Any:
+        if etapa == "medir" and normal.shape[0] == 128:
+            raise fabricar()
+        return integrar_de_verdad(normal, **kwargs)
+
+    async def exportador(altura: Any) -> _ResultadoDelExportador:
+        if etapa == "exportar" and altura.shape[0] == 128:
+            raise fabricar()
+        return await escenario.exportador(altura)
+
+    monkeypatch.setattr(lote, "integrar", integrar)
+
+    informe = await escenario.lote([grande, buena], exportador=exportador)
+
+    assert _estados(informe) == {
+        grande.ruta_de_salida: EstadoDeArchivo.NO_PROCESADA,
+        buena.ruta_de_salida: EstadoDeArchivo.ESCRITA,
+    }
+    detalle = informe.archivos[0].detalle
+    assert detalle.startswith("MemoryError: no alcanzó la memoria") and motivo in detalle
+    # Y qué hacer, incluida la salida para la máquina que no llega ni cerrando todo.
+    assert "cerrá otros programas" in detalle and "menor resolución" in detalle
+    assert escenario.disco(buena.ruta_de_salida).is_file() and not escenario.disco(grande.ruta_de_salida).exists()
+    assert not informe.completo
+
+
+async def test_la_memoria_de_la_textura_que_no_entro_se_suelta_antes_de_seguir(
+    escenario: Escenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contener el error no alcanza si se queda con los arrays (los retiene su traceback): la que sigue se quedaría sin memoria
+    por culpa de la anterior. Se mira con referencias débiles y SIN pedirle nada al recolector.
+
+    El hilo que midió puede tardar en soltar la excepción que le pasó al bucle de eventos (con la máquina cargada, la siguiente
+    textura arrancaba antes). Acá ese peor caso es seguro y no una carrera: toda excepción que cruce queda retenida.
+    """
+    cruzaron: list[BaseException] = []
+    a_un_hilo_de_verdad = asyncio.to_thread
+    integrar_de_verdad = lote.integrar
+    de_la_que_fallo: list[weakref.ref[Any]] = []
+    seguian_vivos: list[bool] = []
+
+    async def a_un_hilo(funcion: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await a_un_hilo_de_verdad(funcion, *args, **kwargs)
+        except BaseException as exc:
+            cruzaron.append(exc)
+            raise
+
+    def integrar(normal: Any, **kwargs: Any) -> Any:
+        if not de_la_que_fallo:
+            intermedio = np.zeros((256, 256))
+            de_la_que_fallo.extend((weakref.ref(normal), weakref.ref(intermedio)))
+            raise MemoryError
+        seguian_vivos.append(any(referencia() is not None for referencia in de_la_que_fallo))
+        return integrar_de_verdad(normal, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", a_un_hilo)
+    monkeypatch.setattr(lote, "integrar", integrar)
+
+    informe = await escenario.lote([escenario.normal("muro01"), escenario.normal("muro02", fase=1.0)])
+
+    assert [x.estado for x in informe.archivos] == [EstadoDeArchivo.NO_PROCESADA, EstadoDeArchivo.ESCRITA]
+    assert cruzaron == [] and seguian_vivos == [False]
+
+
 async def test_un_archivo_ajeno_en_la_ruta_de_salida_no_se_pisa(escenario: Escenario) -> None:
     normal = escenario.normal("muro01")
     ajeno = escenario.disco(normal.ruta_de_salida)
@@ -632,9 +750,24 @@ async def test_los_puntos_de_corte_cubren_todas_las_llamadas_de_una_escritura_no
     )
 
 
-def test_los_errores_de_la_escritura_son_exactamente_el_candado_y_el_disco() -> None:
+def test_los_errores_de_una_textura_son_exactamente_estos() -> None:
+    """Congela la familia por igualdad literal, como la de la escritura: ampliarla o recortarla es una decisión."""
+    assert (
+        NormalDecodeError,
+        IntegracionError,
+        GateError,
+        ExportError,
+        SalidaGestionadaError,
+        lote.OrigenInvalidoError,
+        OSError,
+        MemoryError,
+    ) == lote.ERRORES_POR_ARCHIVO
+    assert "ERRORES_POR_ARCHIVO" in lote.__all__
+
+
+def test_los_errores_de_la_escritura_son_exactamente_el_candado_el_disco_y_la_memoria() -> None:
     """Congela la familia por igualdad literal: ampliarla o recortarla es una decisión, no un descuido."""
-    assert (LockError, OSError) == lote.ERRORES_DE_LA_ESCRITURA
+    assert (LockError, OSError, MemoryError) == lote.ERRORES_DE_LA_ESCRITURA
     assert "ERRORES_DE_LA_ESCRITURA" in lote.__all__
     # Lo que el escritor levanta SIN haber tocado nada sigue siendo un error de uso: no se disfraza de «sin confirmar».
     for uso in (SalidaOcupadaError, SalidaNoEscribibleError, LoteInvalidoError):
@@ -644,7 +777,12 @@ def test_los_errores_de_la_escritura_son_exactamente_el_candado_y_el_disco() -> 
 
 @pytest.mark.parametrize(
     "excepcion",
-    [LockLeaseLostError("lease perdida (simulada)"), LockError("candado (simulado)"), OSError("disco (simulado)")],
+    [
+        LockLeaseLostError("lease perdida (simulada)"),
+        LockError("candado (simulado)"),
+        OSError("disco (simulado)"),
+        MemoryError("memoria (simulada)"),
+    ],
     ids=lambda e: type(e).__name__,
 )
 @pytest.mark.parametrize("llamada", _PUNTOS_DE_CORTE)
@@ -1300,6 +1438,54 @@ async def test_el_progreso_informa_posicion_total_y_ruta_de_origen_antes_de_cada
     await escenario.lote([a, b], progreso=lambda i, n, ruta: vistos.append((i, n, ruta)))
 
     assert vistos == [(1, 2, a.ruta_de_origen), (2, 2, b.ruta_de_origen)]
+
+
+async def test_el_lote_avisa_que_empieza_una_sola_vez_y_antes_de_la_primera_textura(escenario: Escenario) -> None:
+    orden: list[str] = []
+
+    await escenario.lote(
+        [escenario.normal("muro01"), escenario.normal("muro02", fase=1.0)],
+        al_empezar=lambda: orden.append("empieza"),
+        progreso=lambda i, _n, _ruta: orden.append(f"textura {i}"),
+    )
+
+    assert orden == ["empieza", "textura 1", "textura 2"]
+
+
+async def test_lo_que_se_rechaza_de_entrada_no_llega_a_empezar(escenario: Escenario) -> None:
+    """``al_empezar`` es «desde acá hay una corrida»: con la entrada o la raíz inválidas no la hubo, y quien lo usa para marcar su
+    informe no debe pisar el de la corrida anterior."""
+    empezo: list[bool] = []
+    normal = escenario.normal("muro01")
+
+    with pytest.raises(LoteInvalidoError):
+        await escenario.lote([normal, normal], al_empezar=lambda: empezo.append(True))
+    with pytest.raises(SalidaNoEscribibleError):
+        await procesar_lote(
+            [normal],
+            raiz_de_salida=escenario.base / "no_existe" / NOMBRE_DEL_MOD_DE_SALIDA,
+            coordinacion=escenario.coordinacion,
+            exportador=escenario.exportador,
+            al_empezar=lambda: empezo.append(True),
+        )
+
+    assert empezo == []
+
+
+async def test_si_no_se_puede_empezar_no_se_procesa_nada_ni_queda_el_directorio_de_trabajo(
+    escenario: Escenario, tmp_path: pathlib.Path
+) -> None:
+    trabajo = tmp_path / "trabajo"
+    trabajo.mkdir()
+
+    def no_se_puede() -> None:
+        raise ValueError("no se pudo marcar el informe (simulado)")
+
+    with pytest.raises(ValueError, match="no se pudo marcar"):
+        await escenario.lote([escenario.normal("muro01")], al_empezar=no_se_puede, directorio_de_trabajo=trabajo)
+
+    assert escenario.exportador.alturas == [] and not escenario.raiz.exists()
+    assert list(trabajo.iterdir()) == []
 
 
 async def test_el_detalle_de_una_revision_no_escrita_dice_que_hay_que_pedirla(escenario: Escenario) -> None:

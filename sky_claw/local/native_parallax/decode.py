@@ -26,10 +26,11 @@ Contenedores y formatos (todo lo demás se RECHAZA con ``FormatoNoSoportadoError
 
 Entrada no confiable: los archivos vienen de mods. Las advertencias de descompresión-bomba de Pillow
 (entre ``MAX_IMAGE_PIXELS`` y el doble, que solo advierte) se elevan a error ANTES de reservar los arrays,
-y un formato que Pillow no implementa (``NotImplementedError`` al abrir) se traduce a un error tipado. El
-filtro de advertencias es global al proceso: no se llama a ``decode`` concurrentemente desde hilos. No se
-fija un tope de memoria propio: los arrays de salida ocupan 32 bytes por píxel (``normal`` 24 y
-``confidence`` 8), más temporales.
+y un formato que Pillow no implementa (``NotImplementedError`` al abrir) se traduce a un error tipado. Un archivo
+dañado también: Pillow solo revisa la cabecera al abrir, y lo roto más adelante aparece recién al leer los píxeles, con
+excepciones que no son ``OSError`` (``SyntaxError``, ``IndexError``). El filtro de advertencias es global al proceso: no se
+llama a ``decode`` concurrentemente desde hilos. No se fija un tope de memoria propio: los arrays de salida ocupan 32 bytes
+por píxel (``normal`` 24 y ``confidence`` 8), más temporales; si no alcanza, sube el ``MemoryError``.
 
 Convención: la salida es DirectX. Una fuente OpenGL se pasa a DirectX invirtiendo Y. Decidir cuál es la
 convención REAL de un asset (diagnóstico por signo, EXP-005) es de NP-X0: este módulo no la adivina. NP-X0a midió que
@@ -273,8 +274,17 @@ class NormalDecoder:
             raise FormatoNoSoportadoError(f"{ruta.name}: Pillow no implementa este formato ({exc})") from exc
         # Excepciones de Pillow: OSError (FileNotFoundError, UnidentifiedImageError y los fallos de
         # decodificación, verificado ejecutando), ValueError (documentada en Image.open),
-        # DecompressionBombError (NO es un OSError) y la advertencia de bomba elevada a error.
-        except (OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        # DecompressionBombError (NO es un OSError) y la advertencia de bomba elevada a error. SyntaxError e IndexError
+        # las traduce ``Image.open`` si lo roto es la cabecera, pero ``load()`` las deja subir si está después: es la
+        # familia que dieron todos los trozos de PNG que Pillow interpreta, dañados a mano (el test los enumera).
+        except (
+            OSError,
+            ValueError,
+            SyntaxError,
+            IndexError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+        ) as exc:
             raise ArchivoNormalInvalidoError(f"{ruta.name}: no se pudo leer como imagen ({exc})") from exc
 
         vector = pixeles[..., :3].astype(np.float64) / 255.0 * 2.0 - 1.0
