@@ -24,7 +24,7 @@
 | `b_sin_canal_aprobacion` | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
 | `c_checklist_bloqueado` | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
 | `d1_corrida_en_curso_servicio` | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
-| `d2_trabajo_remoto_activo` | `true` | `0` | `—` | `—` | — |
+| `d2_trabajo_remoto_activo` | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
 | `e_backend_no_listo` | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
 | `f_error_canal_aprobacion` | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
 | `g1_sin_servicio_gestor` (`#1225`) | `true` | `1` | `9` | `None` | `sky_claw.app.agent.tools.lod_tools` |
