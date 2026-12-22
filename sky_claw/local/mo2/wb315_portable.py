@@ -86,6 +86,7 @@ def preparacion(raiz: pathlib.Path, run_id: str) -> Iterator[None]:
 
 def _sello_de_instalacion(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathlib.Path) -> str:
     from sky_claw.local.mo2 import wb315_candidate_lab as lab
+    from sky_claw.local.mo2 import wb315_lista_representativa as representativa
 
     exigir_operacion(raiz, run_id, "build", "WB315RC")
     if not frozen or os.name != "nt":
@@ -120,7 +121,7 @@ def _sello_de_instalacion(raiz: pathlib.Path, run_id: str, *, frozen: bool, exec
     ).hexdigest()
     if huella != _AUXILIAR:
         raise ValueError("auxiliar GPL ajeno a esta edición")
-    if lab.read(paquete / "fixtures/wb315-primary.json") != {"variant": lab.representativa.VARIANTE}:
+    if lab.read(paquete / "fixtures/wb315-primary.json") != {"variant": representativa.VARIANTE}:
         raise ValueError("la edición física exige la lista representativa")
     return sello
 

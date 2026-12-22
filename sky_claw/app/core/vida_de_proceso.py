@@ -44,7 +44,7 @@ def proceso_dueno_sigue_vivo(pid: int, create_time_esperado: object) -> bool:
     # arranque tras un crash del broker). create_time da la identidad estable del
     # proceso, mismo patrón que vfs.MO2Controller._kill_process_tree (review #302).
     try:
-        create_time = psutil.Process(pid).create_time()
+        create_time: float = psutil.Process(pid).create_time()
     except psutil.NoSuchProcess:
         return False  # el dueño murió: PID libre
     except psutil.Error:

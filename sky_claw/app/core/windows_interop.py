@@ -19,6 +19,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from sky_claw.app.core.models import WSLInteropError
+from sky_claw.cierre_de_proceso import ProcesoParaCierre, cierre_delegado
 from sky_claw.sin_consola import creationflags_sin_consola
 
 #: Windows ``CREATE_NO_WINDOW`` — evita popups de consola al invocar taskkill.
@@ -188,12 +189,12 @@ def _kill_tree_windows(pid: int) -> None:
         logger.debug("taskkill best-effort falló/timeout para PID %s: %s", pid, exc)
 
 
-async def _kill_and_reap(proc: asyncio.subprocess.Process, timeout: float = 3.0) -> None:
+async def _kill_and_reap(proc: ProcesoParaCierre, timeout: float = 3.0) -> None:
     """Kill *proc* (y su árbol en Windows) and wait for it to exit.
 
     Logs a critical message if the process could not be reaped.
     """
-    if getattr(proc, "backend_managed", False) is True:
+    if cierre_delegado(proc):
         await proc.terminate()
         return
     # Un PID ya salido puede representar otro proceso: sólo recolectar.

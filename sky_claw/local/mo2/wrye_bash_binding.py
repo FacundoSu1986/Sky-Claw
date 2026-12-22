@@ -21,6 +21,7 @@ from sky_claw.config import SystemPaths
 from sky_claw.local.mo2 import wb315_candidate_lab as lab
 from sky_claw.local.mo2 import wb315_portable as port
 from sky_claw.local.mo2 import wb315_transaction as transaction
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import portable
 from sky_claw.local.mo2.vfs_broker import VfsInstanceQuarantinedError, vfs_instance_id
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.wrye_bash_contract import (
@@ -157,7 +158,7 @@ class PreparedWryeBackend:
         ):
             raise ValueError("perfil/rutas/broker no coinciden con la sesión seleccionada")
         sesion = None
-        if root.parent == port.portable.PADRE:
+        if root.parent == portable.PADRE:
             port.exigir_operacion(root, run_id, self.audit_case, profile)
             sesion = await transaction.fenced_io(
                 port.admitir,

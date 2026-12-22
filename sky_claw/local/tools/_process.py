@@ -28,6 +28,8 @@ import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from sky_claw.cierre_de_proceso import ProcesoParaCierre, cierre_delegado
+
 logger = logging.getLogger("SkyClaw.Process")
 
 #: Windows ``CREATE_NO_WINDOW`` — suppress console popups for GUI tools.
@@ -91,7 +93,7 @@ def _kill_tree_windows(pid: int) -> None:
 
 
 async def kill_and_reap(
-    proc: asyncio.subprocess.Process | None,
+    proc: ProcesoParaCierre | None,
     timeout: float = _REAP_TIMEOUT,
 ) -> None:
     """Kill *proc* (y su árbol en Windows) y reap para no dejar procesos huérfanos.
@@ -109,7 +111,7 @@ async def kill_and_reap(
     # Un proceso brokered ya está contenido por el worker/Job Object. La
     # abstracción del backend entrega el cancel protocolario; nunca aplicar
     # taskkill al PID del daemon sobre un proceso que vive en otro proceso.
-    if getattr(proc, "backend_managed", False) is True:
+    if cierre_delegado(proc):
         await proc.terminate()
         return
     # Tras la salida, el PID puede haberse reutilizado: recolectar sin tocarlo.

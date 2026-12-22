@@ -26,7 +26,7 @@ el worker PyInstaller onefile ni levanta F3/H-7; ver la sección
 [health nativo](../validation/2026-11-07_etapa6_wb_sidecar/11-continuacion-verificada.md#health-y-negativos-nativos).
 Tanto A como B siguen requiriendo un contrato y validador específicos en el
 worker VFS: añadir un ID a la allowlist de TexGen/DynDOLOD no alcanza.
-El componente GPL queda separado del paquete MIT. **El ADR sigue Propuesta y
+El motor de Wrye Bash se mantiene separado de Sky-Claw. **El ADR sigue Propuesta y
 no cambia el contrato vigente de la etapa 6.**
 **Contexto de origen:** fila «Etapa 6 (Wrye Bash) sin build headless» de
 [`docs/pending_ooda_status.md`](../pending_ooda_status.md); smoke de la etapa 6 en rig
@@ -78,8 +78,10 @@ criterios de reversión que este ADR **no** satisface),
    quedó en `overwrite/` y `Bashed Patch, 0.esp` se activó a mano desde MO2. Cualquier modo
    desatendido necesita resolver esa mutación (API del perfil/refresh o contrato con el
    broker), que hoy no existe.
-6. **Licencia.** Sky-Claw es MIT; Wrye Bash es GPL-3.0-or-later. El port mantiene el
-   motor y su adaptador en el checkout GPL separado; no copia ese motor al paquete MIT.
+6. **Licencia.** El código propio de Sky-Claw se declara [GPL-3.0-or-later](../../README.md).
+   El ejecutable combinado se declara [GPL-3.0-only](../../THIRD_PARTY_NOTICES.md).
+   Wrye Bash declara GPL-3.0-or-later. El motor y su adaptador permanecen en el
+   checkout de Wrye Bash, separados del paquete de Sky-Claw.
    La distribución concreta debe identificar componentes, fuentes correspondientes,
    licencias y atribuciones. Una frontera CLI o de procesos no demuestra por sí sola
    la compatibilidad de cualquier empaquetado; la distinción entre agregación y programa
@@ -149,15 +151,15 @@ criterios de reversión que este ADR **no** satisface),
 ## 2. La pregunta
 
 ¿Cómo puede Sky-Claw construir el Bashed Patch **sin intervención humana**, sin
-reimplementar el merge de leveled lists y sin contaminar el repo MIT?
+reimplementar el merge de leveled lists y sin incorporar el motor de Wrye Bash a Sky-Claw?
 
 ## 3. Opciones evaluadas
 
 | Opción | Qué implica | Esfuerzo | Riesgo principal | Licencia | Veredicto |
 |---|---|---|---|---|---|
 | **A. UIA sobre la GUI** | Reusar la arquitectura DynDOLOD desatendido: contrato por `(tool, exe_sha256)`, helper desechable, exactly-once, ledger, aprobación remota; manejar «Rebuild patch», marcar sólo Leveled Lists, Build patch, esperar y cerrar | Sonda: navegación OK; **pattern-only: build con config preaprobada OK (78 374 B, 56,1 s); config de patchers NO** | No hay `TogglePattern`/`CHECKED`; requiere config aprobada por humano y `Shift+F10` sintético (no hay patrón UIA para el menú) | Ninguna (WB sigue siendo ejecutable externo) | **Parcial: A estrecho candidato; A completo no** |
-| **B. Build headless nativo** | Consumir el CLI prototipado por upstream (o un binario GPL-3 pinneado de una rama propia) lanzado **bajo MO2**; Sky-Claw sólo aporta contrato de argv, gate de artefacto y activación | 1–2 semanas del lado Sky-Claw **+ upstream** (imports/error de boot/`-o`/salida), paridad de versión y extensión del bridge | Timeline upstream; paridad dev vs 315 no demostrada (seed); bridge worker fijo | Ninguna para el repo MIT (ejecutable externo) | **Largo plazo**; no cablear |
-| **C. Merger propio (clean-room)** | Reimplementar unión LVLI/LVLN/LVSP + Relev/Delev + Bash Tags + escritura TES4 + partes/ESL | 2–3 meses | Semántica y casos borde; ADR 0001 exige análisis por subrecord (T-17/T-19) y matriz de rig (T-25) que todavía no existen | Limpia (MIT) | **Diferido**; sólo con objetivo de producto explícito |
+| **B. Build headless nativo** | Consumir el CLI prototipado por upstream (o un binario GPL-3 pinneado de una rama propia) lanzado **bajo MO2**; Sky-Claw sólo aporta contrato de argv, gate de artefacto y activación | 1–2 semanas del lado Sky-Claw **+ upstream** (imports/error de boot/`-o`/salida), paridad de versión y extensión del bridge | Timeline upstream; paridad dev vs 315 no demostrada (seed); bridge worker fijo | Ejecutable externo con fuentes y avisos propios si se distribuye | **Largo plazo**; no cablear |
+| **C. Merger propio (clean-room)** | Reimplementar unión LVLI/LVLN/LVSP + Relev/Delev + Bash Tags + escritura TES4 + partes/ESL | 2–3 meses | Semántica y casos borde; ADR 0001 exige análisis por subrecord (T-17/T-19) y matriz de rig (T-25) que todavía no existen | Desarrollo independiente sujeto a revisión de procedencia | **Diferido**; sólo con objetivo de producto explícito |
 | **D. Patcher propio de Synthesis** | C#/Mutagen invocado por la integración existente de etapa 7 | 3–6 semanas | Toolchain .NET, DAG cambia (SOP: Synthesis después de WB), GPL de Synthesis/Mutagen | GPL-3 como dependencia | Descartado frente a A/B |
 
 ## 4. Decisión
@@ -337,8 +339,8 @@ Spike registrado en la rama `research/etapa6-headless-wb`
 - **Timeline, coordinación y licencia.** El commit no está mergeado; #600/#750 siguen abiertos
   y el trabajo upstream de #750 (`config_patchers.py`) puede chocar con un PR nuestro: hay que
   coordinar antes de abrir uno, no duplicar. Plan B: fork GPL-3 pinneado **como herramienta
-  externa**; si algún día se distribuyera un binario modificado, la GPL-3 obliga a publicar
-  fuente/avisos y el repo MIT no puede absorber ese código. Costo de mantenimiento bajo una vez
+  externa**. Antes de distribuir un binario modificado se deben comprobar las
+  fuentes correspondientes y los avisos del componente por separado. Costo de mantenimiento bajo una vez
   pinneado.
 - **Alcance real de «desatendido».** No significa «sin MO2»: el operador abre MO2 (F3) y el
   bridge tiene que estar instalado/validado; la automatización es del paso de Wrye Bash y de la
@@ -429,7 +431,7 @@ ejecutado**: se ofrece al usuario, no se invoca sin su OK. Hallazgos y disposici
 | R8 | El preflight no replica los `game_detect_excludes` de Wrye Bash por variante (Epic/GOG/Store): puede dar falso pase y dejar el fallback silencioso. | trade-off declarado | Se mantiene preflight mínimo por ser fail-closed para el caso común; queda follow-up: pasar el conjunto completo de marcadores de la variante detectada o exigir modo estricto upstream. |
 | R9 | El informe versionado no cumplía los metadatos mínimos de documentación ni estaba indexado en `docs/validation/README.md`. | válido + accionable | Encabezado con audiencia/estado/fuente/SHA; entrada en el índice (mismo PR). |
 | R10 | "5 corridas exit 0" sobrestimaba: run7 no tiene exit code capturado. | válido + accionable | Corregido a cuatro corridas con exit 0 capturado + run7 sin código. |
-| R11 | Distribuir un fork modificado de Wrye Bash tiene obligaciones GPL-3 (fuente/avisos) y el PR mínimo puede chocar con el trabajo de #750 (`config_patchers.py`). | trade-off documentado | ADR §7: coordinar con upstream antes de un PR, no duplicar; si se distribuye un binario modificado, GPL-3 aplica y el repo MIT no absorbe ese código. |
+| R11 | Distribuir un fork modificado de Wrye Bash tiene obligaciones GPL-3 (fuente/avisos) y el PR mínimo puede chocar con el trabajo de #750 (`config_patchers.py`). | trade-off documentado | ADR §7: coordinar con upstream antes de un PR, no duplicar; mantener el motor separado y comprobar las fuentes y los avisos del binario modificado antes de distribuirlo. |
 | R12 | `construir_argv` es público y puede usarse sin pasar por el builder (salteando preflight/timeout). | trade-off declarado | El módulo no está cableado; el wiring deberá usar `construir_parche_headless`. Se documenta como límite de la rama spike. |
 | R13 | El test de "no es un lanzador" no detectaba `subprocess.run` vía alias ni `import sky_claw.app` en un `Import` simple. | ruido / bajo | Endurecido (`1d353540`/`8fb46e35`): detecta alias de subprocess y `import sky_claw.*`; el ancla de escrituras del módulo ahora enumera operaciones. |
 | R14 | El known-folder real es OneDrive y el smoke dejó 3 `.bak` de 0 B; las snapshots miraban la ruta legacy y el informe decía «Documents no existe». | válido + accionable | Confirmado en el rig: residuo preservado en evidencia y removido; `.dat` intactos; el spike no escribió ahí (último mtime 14:37 < 15:54); informe/ADR corregidos; corregir la guía del smoke queda como cambio documental aparte. |

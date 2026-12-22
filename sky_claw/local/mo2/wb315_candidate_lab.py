@@ -32,6 +32,7 @@ from sky_claw.local.mo2 import wb315_lista_ampliada as ampliada
 from sky_claw.local.mo2 import wb315_lista_representativa as representativa
 from sky_claw.local.mo2 import wb315_portable as port
 from sky_claw.local.mo2 import wb315_transaction as transaction
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import portable
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import JOB_LIST_V1, WB315_PIN_NAME
 from sky_claw.local.mo2.wrye_bash_contract import _path, wrye_mutation_targets
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME as PATCH
@@ -114,7 +115,7 @@ def native_launch_config(root: pathlib.Path, mo2: pathlib.Path, game: pathlib.Pa
     if sesion is not None:
         if sesion.salida is None or sesion.raiz != root:
             raise ValueError("la preparación en frío no habilita el proveedor")
-        if port.portable.verificar_instancia(root, mo2, game) != sesion.run_id:
+        if portable.verificar_instancia(root, mo2, game) != sesion.run_id:
             raise ValueError("instancia ajena a esta sesión física")
         extra["portable_launch"] = sesion.salida.lanzamiento
     return {
