@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sky_claw.app.core.cutover_admission import evaluar_admision
-from sky_claw.app.gui import sky_claw_gui
+from sky_claw.app.gui import sky_claw_gui, ventana
 from sky_claw.app.gui.gui_event_adapter import EventType, SkyClawEvent
 from sky_claw.app.gui.gui_event_adapter import event_bus as gui_event_bus
 from sky_claw.app.gui.sky_claw_gui import get_state, set_runtime_context, setup_app
@@ -27,6 +27,7 @@ from sky_claw.app_context import AppContext, _resolve_config_path_static, start_
 from sky_claw.config import (
     GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS,
     GUI_EXIT_WATCHDOG_GRACE_SECONDS,
+    GUI_WINDOW_CONNECT_SECONDS,
 )
 from sky_claw.local.auto_detect import run_off_loop
 from sky_claw.local.discovery.registry import (
@@ -46,6 +47,7 @@ _GUI_CHAT_TIMEOUT_SECONDS: float = 30.0
 # reconnect legítimo tarda más de la cuenta.
 _EXIT_WATCHDOG_GRACE_SECONDS: float = GUI_EXIT_WATCHDOG_GRACE_SECONDS
 _EXIT_WATCHDOG_FIRST_CONNECT_SECONDS: float = GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS
+_VENTANA_CONEXION_SECONDS: float = GUI_WINDOW_CONNECT_SECONDS
 
 
 def _make_telemetry_store_bridge(store: ReactiveStore):
@@ -367,8 +369,9 @@ class ExitWatchdog:
     - ``sky_claw.spec`` compila con ``console=False`` (subsystem
       ``WINDOWS_GUI``): sin consola adjunta no existe ``CTRL_CLOSE_EVENT``, así
       que ``SetConsoleCtrlHandler`` no tiene a qué engancharse.
-    - ``ui.run`` corre con ``show=True`` y SIN ``native=True``: abre el
-      navegador del sistema, y cerrar esa pestaña no le manda nada al proceso.
+    - la GUI se ve en un navegador (``ventana.py``: Edge o Chrome sin pestañas,
+      o el navegador por defecto), que es otro proceso: cerrar su ventana no le
+      manda nada a éste.
 
     Sin este watchdog ``app.on_shutdown`` nunca corre en el ``.exe``: el
     proceso queda vivo reteniendo 8080/8765 y el arranque siguiente falla con
@@ -397,7 +400,7 @@ class ExitWatchdog:
     def iniciar(self, *, plazo_primera_conexion: float) -> None:
         """Arma el plazo para la PRIMERA conexión.
 
-        Si el usuario cierra el navegador mientras la página todavía carga —
+        Si el usuario cierra la ventana mientras la página todavía carga —
         antes de que complete el handshake de Socket.IO— nunca hubo socket, así
         que nunca hay ``on_disconnect`` y sin esto no se programaría NADA: el
         proceso quedaría vivo para siempre con 8080/8765 tomados. El plazo es
@@ -527,8 +530,16 @@ def run_nicegui(
     ``app.shutdown()``. Default ``False`` a propósito — el modo web es un
     SERVIDOR y no puede morirse porque se fue el último navegador; solo el
     modo GUI (el .exe de escritorio) lo activa.
+
+    ``show`` abre la ventana de Sky-Claw (:mod:`sky_claw.app.gui.ventana`) cuando
+    el servidor ya atiende. Si el puerto está ocupado no se arma una segunda
+    sesión: competiría por la base con la primera antes de morir por el puerto.
     """
-    from nicegui import app, ui
+    from nicegui import Client, app, ui
+
+    if show and not ventana.puerto_libre(port):
+        ventana.atender_puerto_ocupado(port)
+        return
 
     config_path = _resolve_config_path_static(args)
 
@@ -678,8 +689,6 @@ def run_nicegui(
     app.on_startup(_bootstrap)
 
     if exit_on_last_client:
-        from nicegui import Client
-
         watchdog = ExitWatchdog(
             grace_seconds=_EXIT_WATCHDOG_GRACE_SECONDS,
             contar_clientes=lambda: contar_clientes_con_socket_vivo(Client.instances),
@@ -712,4 +721,19 @@ def run_nicegui(
 
     app.on_shutdown(_shutdown)
 
-    ui.run(title=title, dark=True, show=show, reload=False, port=port, host="127.0.0.1")
+    if show:
+        from nicegui.server import Server
+
+        async def _abrir_ventana() -> None:
+            await ventana.abrir_al_arrancar(
+                port,
+                servidor_listo=lambda: Server.instance.started,
+                # Pedir la página ya crea un cliente: no hace falta esperar al socket.
+                alguien_llego=lambda: bool(Client.instances),
+                espera=_VENTANA_CONEXION_SECONDS,
+            )
+
+        app.on_startup(_abrir_ventana)
+
+    # ``show=False``: la ventana la abre ``ventana.py``, no NiceGUI.
+    ui.run(title=title, dark=True, language="es", show=False, reload=False, port=port, host="127.0.0.1")

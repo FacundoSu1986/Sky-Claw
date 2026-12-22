@@ -982,6 +982,9 @@ GUI_EXIT_WATCHDOG_GRACE_SECONDS: float = _umbral_env("SKY_CLAW_GUI_EXIT_GRACE_SE
 # Plazo para la PRIMERA conexión: cubre el arranque en frío del .exe + el
 # escaneo del antivirus + el lanzamiento del navegador, así que es generoso.
 GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS: float = _umbral_env("SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS", 90.0)
+# Cuánto se espera a que la ventana propia pida la página antes de abrir el navegador por defecto.
+# Menor que el plazo de arriba: el respaldo tiene que llegar a conectarse antes de que el watchdog cierre.
+GUI_WINDOW_CONNECT_SECONDS: float = _umbral_env("SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS", 30.0)
 
 
 def gui_sin_navegador() -> bool:

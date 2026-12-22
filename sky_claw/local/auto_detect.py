@@ -15,6 +15,7 @@ import contextlib
 import contextvars
 import functools
 import logging
+import os
 import pathlib
 import threading
 from collections.abc import Callable
@@ -128,6 +129,28 @@ def _read_registry_value(hive: int, subkey: str, value_name: str) -> str | None:
             return str(data)
     except OSError:
         return None
+
+
+#: Donde Windows anota la ruta de los programas que se pueden abrir por nombre.
+_APP_PATHS = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+
+
+def programa_registrado(ejecutable: str) -> pathlib.Path | None:
+    """Ruta de ``ejecutable`` según «App Paths» de Windows, o ``None`` si no está instalado.
+
+    Mira primero la instalación para todos los usuarios y después la del usuario. No devuelve lo que no
+    pueda lanzarse: la clave puede sobrevivir a una desinstalación. Con el perfil aislado no busca nada.
+    """
+    if perfil_aislado() or not _HAS_WINREG:
+        return None
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        valor = _read_registry_value(hive, rf"{_APP_PATHS}\{ejecutable}", "")
+        if not valor:
+            continue
+        ruta = pathlib.Path(os.path.expandvars(valor.strip().strip('"')))
+        if ruta.name.casefold() == ejecutable.casefold() and ruta.is_file():
+            return ruta
+    return None
 
 
 # ---------------------------------------------------------------------------
