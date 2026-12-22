@@ -21,7 +21,10 @@ def frozen_dll_api(monkeypatch, tmp_path):
     monkeypatch.setattr(lab.sys, "frozen", True, raising=False)
     monkeypatch.setattr(lab.sys, "_MEIPASS", str(tmp_path), raising=False)
     monkeypatch.setattr(lab.sys, "platform", "win32")
-    monkeypatch.setattr(lab.ctypes, "WinDLL", lambda *a, **k: SimpleNamespace(SetDllDirectoryW=setter))
+    # En POSIX ctypes no exporta WinDLL. En Windows seguimos exigiendo que exista.
+    monkeypatch.setattr(
+        lab.ctypes, "WinDLL", lambda *a, **k: SimpleNamespace(SetDllDirectoryW=setter), raising=os.name == "nt"
+    )
     return setter, str(tmp_path)
 
 

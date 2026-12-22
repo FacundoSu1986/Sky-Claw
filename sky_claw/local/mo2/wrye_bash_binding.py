@@ -185,38 +185,35 @@ class PreparedWryeBackend:
             raise ValueError("operación experimental desconocida")
         root, run_id, sesion = await self._destino(profile)
         with port.vincular(sesion):
-            return await self._ejecutar_en_destino(root, run_id, profile, fase)
+            lease = SnapshotTransactionLock(
+                lock_manager=self.lock_manager,
+                snapshot_manager=self.snapshot_manager,
+                resource_id="load-order",
+                agent_id=_AGENTE,
+                target_files=[],
+                metadata={"stage6_mode": "headless_experimental", "run_id": run_id},
+            )
 
-    async def _ejecutar_en_destino(self, root: pathlib.Path, run_id: str, profile: str, fase: str) -> dict[str, Any]:
-        lease = SnapshotTransactionLock(
-            lock_manager=self.lock_manager,
-            snapshot_manager=self.snapshot_manager,
-            resource_id="load-order",
-            agent_id=_AGENTE,
-            target_files=[],
-            metadata={"stage6_mode": "headless_experimental", "run_id": run_id},
-        )
-
-        state = root / "controller/home/.sky_claw/state"
-        if _path(SystemPaths.runtime_state_dir()) != state:
-            raise ValueError("la autoridad de orden de carga no es la del controlador")
-        # D-01 mantiene la exclusión con la GUI previa. LOOT y Grass ya
-        # coordinan en B4. Sin cutover o con reserva pendiente no se arranca.
-        try:
-            async with (
-                lease,
-                LoadOrderCoordination(state_root=state) as coord,
-                coord.transaccion(
-                    agent_id=_AGENTE,
-                    snapshot_manager=self.snapshot_manager,
-                    metadata={"stage6_mode": "headless_experimental", "run_id": run_id},
-                ) as orden,
-            ):
-                orden.acreditar_cierre()  # Hasta iniciar_mutacion sólo leemos.
-                async with self.broker.prestamo_etapa6(construir=fase == "preparar"):
-                    return await self._bajo_reserva(root, run_id, profile, fase, lease, orden)
-        except _ReservaRetenidaError as pendiente:
-            return pendiente.resultado
+            state = root / "controller/home/.sky_claw/state"
+            if _path(SystemPaths.runtime_state_dir()) != state:
+                raise ValueError("la autoridad de orden de carga no es la del controlador")
+            # D-01 mantiene la exclusión con la GUI previa. LOOT y Grass ya
+            # coordinan en B4. Sin cutover o con reserva pendiente no se arranca.
+            try:
+                async with (
+                    lease,
+                    LoadOrderCoordination(state_root=state) as coord,
+                    coord.transaccion(
+                        agent_id=_AGENTE,
+                        snapshot_manager=self.snapshot_manager,
+                        metadata={"stage6_mode": "headless_experimental", "run_id": run_id},
+                    ) as orden,
+                ):
+                    orden.acreditar_cierre()  # Hasta iniciar_mutacion sólo leemos.
+                    async with self.broker.prestamo_etapa6(construir=fase == "preparar"):
+                        return await self._bajo_reserva(root, run_id, profile, fase, lease, orden)
+            except _ReservaRetenidaError as pendiente:
+                return pendiente.resultado
 
     async def _bajo_reserva(
         self,

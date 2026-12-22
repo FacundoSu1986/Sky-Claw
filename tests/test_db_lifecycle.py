@@ -884,6 +884,16 @@ class _SostieneLockSQLite(threading.Thread):
         self.adquirido = threading.Event()
         self.liberar = threading.Event()
 
+    def iniciar_y_esperar(self) -> None:
+        self.start()
+        try:
+            assert self.adquirido.wait(5), "el holder real no consiguió su lock"
+        except BaseException:
+            # El finally de quien pidió el lock todavía no está en vigor.
+            self.liberar.set()
+            self.join(5)
+            raise
+
     def run(self) -> None:
         conn = sqlite3.connect(str(self._db_file), timeout=0.05)
         try:
@@ -917,6 +927,23 @@ def _sembrar_db_en_modo_delete(db_file: Path) -> None:
         conn.close()
 
 
+def test_si_vence_la_espera_del_lock_se_recoge_el_hilo(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Si el hilo arranca tarde no debe quedarse esperando la liberación durante 180 s."""
+    _sembrar_db_en_modo_delete(db_path)
+    holder = _SostieneLockSQLite(db_path)
+    espera = MagicMock(return_value=False)
+    monkeypatch.setattr(holder.adquirido, "wait", espera)
+    try:
+        with pytest.raises(AssertionError, match="no consiguió su lock"):
+            holder.iniciar_y_esperar()
+        espera.assert_called_once_with(5)
+        assert holder.liberar.is_set()
+        assert not holder.is_alive()
+    finally:
+        holder.liberar.set()
+        holder.join(5)
+
+
 async def test_conversion_wal_con_holder_reservado_transitorio_triunfa(db_path: Path) -> None:
     """H1-A/B: la conversión a WAL espera al holder de la carrera y progresa.
 
@@ -931,8 +958,7 @@ async def test_conversion_wal_con_holder_reservado_transitorio_triunfa(db_path: 
         config=DatabaseLifecycleConfig(busy_timeout_ms=5000),
     )
     holder = _SostieneLockSQLite(db_path)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
 
     async def liberar_tarde() -> None:
         await asyncio.sleep(0.3)
@@ -970,8 +996,7 @@ async def test_conversion_wal_con_holder_permanente_falla_acotada(db_path: Path)
         config=DatabaseLifecycleConfig(busy_timeout_ms=300),
     )
     holder = _SostieneLockSQLite(db_path)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
     try:
         inicio = time.monotonic()
         with pytest.raises(sqlite3.OperationalError, match="database is locked"):
@@ -1019,8 +1044,7 @@ async def test_busy_timeout_configurado_gobierna_la_conversion(
     monkeypatch.setattr(aiosqlite, "connect", conectar_con_default_corto)
 
     holder = _SostieneLockSQLite(db_path, escritura=False)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
 
     async def liberar_tarde() -> None:
         await asyncio.sleep(0.3)
@@ -1051,8 +1075,7 @@ async def test_paths_distintos_no_se_bloquean_entre_si(tmp_db_dir: Path) -> None
         config=DatabaseLifecycleConfig(busy_timeout_ms=500),
     )
     holder = _SostieneLockSQLite(path_a)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
     try:
         # B inicializa mientras A sigue bloqueado por el holder real.
         await manager._init_single(path_b)
@@ -1115,8 +1138,7 @@ async def test_cancelacion_durante_conversion_cierra_conexion_fisicamente(
         config=DatabaseLifecycleConfig(busy_timeout_ms=5000),
     )
     holder = _SostieneLockSQLite(db_path)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
     try:
         tarea = asyncio.create_task(manager._init_single(db_path))
         # Esperar a que la conexión haya sido abierta.
@@ -1170,8 +1192,7 @@ async def test_cancelacion_durante_conversion_no_deja_conexion_huerfana(
         config=DatabaseLifecycleConfig(busy_timeout_ms=5000),
     )
     holder = _SostieneLockSQLite(db_path)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
     try:
         tarea = asyncio.create_task(manager._init_single(db_path))
         await asyncio.sleep(0.1)  # dentro del primer sleep del reintento

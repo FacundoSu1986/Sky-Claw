@@ -64,7 +64,10 @@ def test_job_vacio_no_oculta_un_error_al_cerrar_handle(tmp_path):
     assert empty_on_first_check is False
 
 
-def test_closehandle_false_conserva_handle_y_reporta_error():
+def test_closehandle_false_conserva_handle_y_reporta_error(monkeypatch):
+    # El doble de CloseHandle también necesita el código de error de Win32 en POSIX.
+    if runtime.sys.platform != "win32":
+        monkeypatch.setattr(runtime.ctypes, "get_last_error", lambda: 6, raising=False)
     job = object.__new__(Win32JobObject)
     job._handle = 12
     job._kernel32 = SimpleNamespace(CloseHandle=Mock(return_value=False))
