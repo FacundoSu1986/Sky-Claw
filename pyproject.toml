@@ -595,9 +595,12 @@ source = "vcs"
 packages = ["sky_claw"]
 
 [tool.hatch.build.targets.wheel.force-include]
+# Los .pas de xEdit (PR-2) y las fuentes del shim de Synthesis (PR-3b) viajan por `packages`:
+# forzar un directorio que `packages` ya cubre duplica sus archivos y hatchling 1.33 aborta el
+# wheel ("A second file is being added"). Anclado en test_packaging.py.
 "sky_claw/app/security/security_policy.yaml" = "sky_claw/app/security/security_policy.yaml"
-# PR-2 grass cache: los .pas bundleados se stagean a "Edit Scripts" en runtime;
-# sin ellos run_script falla con script-not-found (anclado en test_packaging.py).
-"sky_claw/local/xedit/scripts" = "sky_claw/local/xedit/scripts"
-# PR-3b Synthesis: la Fase 1 compila el shim desde estas fuentes (anclado en test_packaging.py).
-"sky_claw/local/tools/synthesis_shim_fuentes" = "sky_claw/local/tools/synthesis_shim_fuentes"
+# Carga legal (GPLv3 §4/§6) con el mismo layout que las datas de sky_claw.spec: --export-licenses
+# la resuelve bajo sky_claw/legal también desde site-packages. Anclado en test_packaging.py.
+"LICENSE" = "sky_claw/legal/LICENSE"
+"THIRD_PARTY_NOTICES.md" = "sky_claw/legal/THIRD_PARTY_NOTICES.md"
+"licenses/third_party" = "sky_claw/legal/licenses/third_party"

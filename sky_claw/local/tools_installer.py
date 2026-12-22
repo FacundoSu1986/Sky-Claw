@@ -479,7 +479,7 @@ def _validar_artifact_skse_nexus(file_info: FileInfo) -> None:
 # Library y Grass Cache Helper NG desde Nexus. Los nombres son los directorios
 # que ensure_ngio crea bajo mods/ (el orquestador los activa en modlist.txt).
 #: Synthesis CLI (ADR 0019 §2.2, PR-3i): se compila LOCAL desde el tag pineado. No se redistribuye un
-#: binario (Synthesis es GPL-3.0; Sky-Claw es MIT y solo lo invoca como proceso externo).
+#: binario de Synthesis (GPL-3.0): Sky-Claw solo lo invoca como proceso externo.
 SYNTHESIS_CLI_REPOSITORIO = "https://github.com/Mutagen-Modding/Synthesis"
 SYNTHESIS_CLI_VERSION = "0.36.6"
 SYNTHESIS_CLI_COMMIT = "d8150fb29d544216081e37e2704e56e3b48460f7"
