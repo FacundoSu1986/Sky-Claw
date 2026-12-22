@@ -304,6 +304,8 @@ exe = EXE(
     a.datas,
     [],
     name="SkyClawApp",
+    # El de la ventana es el mismo archivo (anclado en test_icono_de_la_app.py).
+    icon="sky_claw/app/gui/assets/sky_claw.ico",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

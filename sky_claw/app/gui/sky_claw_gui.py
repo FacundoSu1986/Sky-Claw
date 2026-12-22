@@ -126,6 +126,9 @@ def _gui_dir() -> Path:
 
 _CSS_PATH = _gui_dir() / "styles.css"
 _ASSETS_PATH = _gui_dir() / "assets"
+#: El de la ventana y la barra de tareas; el ``.exe`` lleva el mismo (``sky_claw.spec``). Lo dibuja
+#: ``scripts/generar_icono.py``.
+RUTA_ICONO = _ASSETS_PATH / "sky_claw.ico"
 
 # Tipos que la tabla estricta de mimetypes no trae en Python 3.11. Sin esto, Starlette
 # sirve el emblema y las fuentes como application/octet-stream donde el sistema no los

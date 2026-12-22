@@ -27,7 +27,7 @@ import nicegui
 import pytest
 
 from sky_claw.aislamiento import ENV_PERFIL_AISLADO
-from sky_claw.app.gui import _bootloader, gui_helpers, ventana
+from sky_claw.app.gui import _bootloader, gui_helpers, sky_claw_gui, ventana
 from sky_claw.app.gui.icons import _ICON_EMBLEMA_SRC
 from sky_claw.local import auto_detect
 
@@ -521,6 +521,7 @@ async def test_la_gui_abre_su_ventana_y_nicegui_no_abre_otra(
     _arrancar(show=True)
 
     assert nicegui_falso.run["show"] is False
+    assert nicegui_falso.run["favicon"] == sky_claw_gui.RUTA_ICONO  # título de la ventana y barra de tareas
     await nicegui_falso.arranque["_abrir_ventana"]()
     assert pedidos == [(PUERTO, _bootloader._VENTANA_CONEXION_SECONDS)]
 

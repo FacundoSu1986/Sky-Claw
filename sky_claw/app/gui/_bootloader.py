@@ -765,4 +765,13 @@ def run_nicegui(
         app.on_startup(_abrir_ventana)
 
     # ``show=False``: la ventana la abre ``ventana.py``, no NiceGUI.
-    ui.run(title=title, dark=True, language="es", show=False, reload=False, port=port, host="127.0.0.1")
+    ui.run(
+        title=title,
+        favicon=sky_claw_gui.RUTA_ICONO,
+        dark=True,
+        language="es",
+        show=False,
+        reload=False,
+        port=port,
+        host="127.0.0.1",
+    )
