@@ -43,6 +43,16 @@ _IPV6_SEGUNDOS = 0.25
 #: Procesos lanzados. Sin la referencia, ``Popen`` avisa ``ResourceWarning`` al recolectarse.
 _VENTANAS: list[subprocess.Popen[bytes]] = []
 
+#: Con este código uvicorn corta las conexiones cuando se apaga en orden; si el proceso muere, llega 1006.
+CODIGO_DE_APAGADO = 1012
+
+#: Lo recibe cada ventana al conectarse. ``once``: cada reconexión vuelve a pedirlo y no se acumulan.
+JS_CERRARSE_CON_SKY_CLAW = f"""
+window.socket.once("disconnect", (_motivo, detalle) => {{
+  if (detalle?.context?.code === {CODIGO_DE_APAGADO}) window.close();
+}});
+"""
+
 
 # ── Abrir ─────────────────────────────────────────────────────────────────────
 

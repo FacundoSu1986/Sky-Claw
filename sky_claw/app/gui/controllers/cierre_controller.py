@@ -30,7 +30,7 @@ MENSAJE_CIERRE_CON_RITUAL = (
     "No se cerró Sky-Claw: hay un ritual en curso{detalle}. Esperá a que termine y volvé a tocar «Cerrar Sky-Claw»."
 )
 MENSAJE_CIERRE_YA_EN_CURSO = "Sky-Claw ya se está cerrando. Esperá unos segundos."
-MENSAJE_CERRANDO = "Cerrando Sky-Claw… Podés cerrar esta pestaña."
+MENSAJE_CERRANDO = "Cerrando Sky-Claw… Podés cerrar esta ventana."
 
 
 MENSAJE_CIERRE_CON_OPERACION = (

@@ -199,6 +199,16 @@ async def test_cada_causa_se_reconoce_y_dice_que_hacer(
     assert _describir(envuelta) == falla
 
 
+@pytest.mark.parametrize("nombre", ["_mo2_en_uso", "_puerto_ocupado"])
+async def test_a_quien_recien_cerro_se_le_pide_esperar(
+    nombre: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Al cerrar, la ventana se va antes que el proceso, que tarda un poco más en soltar MO2 y el puerto."""
+    producir, _causa = _CAUSAS_ESPERADAS[nombre]
+
+    assert "esperá unos segundos" in _describir(await producir(tmp_path, monkeypatch)).que_hacer
+
+
 async def test_un_error_que_no_conozco_no_inventa_la_causa(tmp_path: pathlib.Path) -> None:
     """Sin causa conocida: se dice qué tipo de error fue, sin su texto (puede traer rutas o claves)."""
     base = sqlite3.connect(tmp_path / "sana.db")

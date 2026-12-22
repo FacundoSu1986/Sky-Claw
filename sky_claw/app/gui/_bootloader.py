@@ -764,6 +764,11 @@ def run_nicegui(
 
         app.on_startup(_abrir_ventana)
 
+        def _cerrarse_con_sky_claw(cliente: Client) -> None:
+            cliente.run_javascript(ventana.JS_CERRARSE_CON_SKY_CLAW)
+
+        app.on_connect(_cerrarse_con_sky_claw)
+
     # ``show=False``: la ventana la abre ``ventana.py``, no NiceGUI.
     ui.run(
         title=title,

@@ -91,7 +91,8 @@ class EstadoDeArranque:
 
 _VOLVER_A_ABRIR = "Cerrá Sky-Claw y volvé a abrirlo. Si pasa de nuevo, el detalle completo está en esta carpeta:"
 _CERRAR_EL_OTRO = (
-    "Cerralo y volvé a abrir este. Si no lo ves, reiniciá la PC. El detalle completo está en esta carpeta:"
+    "Cerralo, esperá unos segundos y volvé a abrir este. Si sigue pasando, reiniciá la PC. "
+    "El detalle completo está en esta carpeta:"
 )
 #: Dos claves iguales también invalidan el archivo.
 _SI_YA_HAY_UNA = "Si ya hay una línea que empieza con mo2_root, reemplazala:"

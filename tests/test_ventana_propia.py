@@ -8,10 +8,13 @@ Lo que se protege, en orden de importancia para quien usa el ``.exe``:
   ventana sobre esa sesión; si es de otro programa, se avisa y se sale.
 * **El modo web y ``SKY_CLAW_GUI_NO_BROWSER=1`` no abren nada**, como antes.
 * **Las extensiones del usuario no llegan a la pantalla de las claves**: perfil aparte.
+* **La ventana se va con Sky-Claw.** Si se apagó en orden se cierra sola; si se cayó, queda con el aviso.
 """
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import contextlib
 import http.server
 import itertools
@@ -23,14 +26,17 @@ from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
+import aiohttp
 import nicegui
 import pytest
+import uvicorn
 
 from sky_claw.aislamiento import ENV_PERFIL_AISLADO
 from sky_claw.app.gui import _bootloader, gui_helpers, sky_claw_gui, ventana
 from sky_claw.app.gui.icons import _ICON_EMBLEMA_SRC
 from sky_claw.local import auto_detect
 
+RAIZ = pathlib.Path(__file__).resolve().parent.parent
 PUERTO = 8080
 _NUMERICA = f"http://127.0.0.1:{PUERTO}/"
 _HKLM, _HKCU = 1, 2
@@ -484,11 +490,11 @@ def test_un_programa_que_no_contesta_no_cuelga_el_arranque(monkeypatch: pytest.M
 @pytest.fixture
 def nicegui_falso(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """NiceGUI sin servidor: anota los handlers registrados y con qué se llamó ``ui.run``."""
-    anotado = SimpleNamespace(arranque={}, run=None, preparada=False)
+    anotado = SimpleNamespace(arranque={}, al_conectar=[], run=None, preparada=False)
     app = SimpleNamespace(
         on_startup=lambda handler: anotado.arranque.__setitem__(handler.__name__, handler),
         on_shutdown=lambda _handler: None,
-        on_connect=lambda _handler: None,
+        on_connect=anotado.al_conectar.append,
         on_disconnect=lambda _handler: None,
         shutdown=lambda: None,
     )
@@ -559,3 +565,62 @@ def test_la_espera_de_la_ventana_sale_de_config() -> None:
     assert _bootloader._VENTANA_CONEXION_SECONDS == config.GUI_WINDOW_CONNECT_SECONDS
     # Tiene que quedar tiempo para que el respaldo se conecte antes de que el watchdog cierre la app.
     assert config.GUI_WINDOW_CONNECT_SECONDS < config.GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS
+
+
+# ── Sky-Claw se apaga y su ventana se va con él ───────────────────────────────
+
+
+async def test_un_apagado_en_orden_llega_con_el_codigo_que_cierra_la_ventana() -> None:
+    """Contra un uvicorn de verdad: si cambiara el código, la ventana quedaría abierta sin nadie del otro lado."""
+
+    async def _aplicacion(_scope: Any, receive: Any, send: Any) -> None:
+        await receive()
+        await send({"type": "websocket.accept"})
+        await receive()
+
+    servidor = uvicorn.Server(uvicorn.Config(_aplicacion, port=0, ws="wsproto", lifespan="off", log_level="critical"))
+    corrida = asyncio.create_task(servidor.serve())
+    while not servidor.started:
+        await asyncio.sleep(0.01)
+    puerto = servidor.servers[0].sockets[0].getsockname()[1]
+    async with aiohttp.ClientSession() as sesion, sesion.ws_connect(f"http://127.0.0.1:{puerto}/") as conexion:
+        servidor.should_exit = True
+        mensaje = await conexion.receive(timeout=5)
+    await corrida
+
+    assert (mensaje.type, mensaje.data) == (aiohttp.WSMsgType.CLOSE, ventana.CODIGO_DE_APAGADO)
+
+
+def test_solo_se_cierra_sola_la_ventana_que_abrio_sky_claw(nicegui_falso: SimpleNamespace) -> None:
+    """En modo web la página está en el navegador de quien lanzó el servidor: reiniciarlo no se la cierra."""
+    enviado: list[str] = []
+
+    _arrancar(show=False)
+    assert nicegui_falso.al_conectar == []
+
+    _arrancar(show=True)
+    for handler in nicegui_falso.al_conectar:
+        handler(SimpleNamespace(run_javascript=enviado.append))
+    assert enviado == [ventana.JS_CERRARSE_CON_SKY_CLAW]
+
+
+def _textos(ruta: pathlib.Path) -> Iterator[str]:
+    """Literales de un módulo, sin docstrings."""
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    docstrings = {id(nodo.value) for nodo in ast.walk(arbol) if isinstance(nodo, ast.Expr)}
+    for nodo in ast.walk(arbol):
+        if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) and id(nodo) not in docstrings:
+            yield nodo.value
+
+
+def test_ningun_mensaje_dice_que_sky_claw_es_una_pestana() -> None:
+    """Recorre todo el paquete: la única pestaña que se le nombra al usuario es la de Wrye Bash."""
+    con_pestana = {
+        ruta.relative_to(RAIZ).as_posix()
+        for ruta in (RAIZ / "sky_claw").rglob("*.py")
+        if any("pestaña" in texto.lower() for texto in _textos(ruta))
+    }
+
+    assert con_pestana == {"sky_claw/local/tools/wrye_bash_asistida.py"}
+    assert "pestana" not in (RAIZ / "SkyClawApp.bat").read_text(encoding="utf-8")
+    assert "pestaña" not in (RAIZ / "docs" / "user" / "gui.md").read_text(encoding="utf-8")

@@ -25,6 +25,10 @@ Mientras tanto la ventana muestra en qué etapa va. Si el arranque falla, dice
 la causa, qué hacer y dónde está el registro; los casos conocidos están en
 [Diagnóstico y resolución](troubleshooting.md).
 
+Para salir, «Cerrar Sky-Claw» cierra también la ventana; con un ritual en curso
+avisa y no cierra nada. Si cerrás la ventana con la X, Sky-Claw termina solo a
+los 15 segundos.
+
 ## Secciones
 
 | Sección | Propósito |
@@ -47,7 +51,7 @@ Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
 - La solicitud aparece en «Solicitud pendiente» y hay que aprobarla. Desde acá
   nunca se aprueba sola, ni siquiera con la descarga automática de Ajustes,
   que es solo para las herramientas de los rituales.
-- La aprobación es de la pestaña que la pidió.
+- La aprobación es de la ventana que la pidió.
 - El resultado final, con la ruta validada o el aviso «sin validar», aparece en
   el «Registro de la Puerta».
 
@@ -91,7 +95,7 @@ ejecutar. No debe leerse como un fallo.
 ## Instalación desde una tarjeta
 
 Una tarjeta `No instalado` con auto-instalador descarga a través del instalador de
-herramientas. La aprobación de descarga abre el modal de la pestaña que apretó
+herramientas. La aprobación de descarga abre el modal de la ventana que apretó
 `Instalar` y no se autoaprueba con «Modo local». Una instalación y un ritual nunca se
 solapan: comparten el mismo cerrojo.
 
