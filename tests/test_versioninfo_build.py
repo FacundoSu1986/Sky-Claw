@@ -35,7 +35,19 @@ def test_sin_dist_info_usa_el_literal_del_arbol_de_la_spec(tmp_path: Path, monke
     assert _resolver(tmp_path, monkeypatch) == (1, 4, 6, 0)
 
 
-@pytest.mark.parametrize("version", [None, "", "ilegible", "0.0.0", "1.65536.2", "1.2.3no-valida", "2.0.1.9"])
+@pytest.mark.parametrize(
+    "version",
+    [
+        None,
+        "",
+        "ilegible",
+        "0.0.0",
+        pytest.param("0.1.dev1+g1234567", id="sin-historial-vcs"),
+        "1.65536.2",
+        "1.2.3no-valida",
+        "2.0.1.9",
+    ],
+)
 def test_falla_antes_de_congelar_version_ausente_o_invalida(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str | None
 ) -> None:
