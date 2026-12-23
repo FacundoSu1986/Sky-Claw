@@ -35,6 +35,7 @@ import pytest
 
 from sky_claw.local.parallax_unattended import (
     CODIGOS_DE_SALIDA,
+    CorridaDelInforme,
     DecisionDelLote,
     MotivoDelLote,
     VeredictoDelLote,
@@ -95,6 +96,12 @@ def _informe_pass(ruta: str = _RUTA) -> dict[str, object]:
         "omitidas_al_enumerar": [],
         "interrupcion": None,
         "encoder": {"texconv_version": "test", "texconv_sha256": "a" * 64},
+        "corrida": {
+            "id": "c" * 32,
+            "estado": "TERMINADA",
+            "inicio": "2026-12-22T10:00:00+00:00",
+            "fin": "2026-12-22T10:30:00+00:00",
+        },
     }
 
 
@@ -340,6 +347,39 @@ def test_main_de_un_lote_limpio_imprime_pass_y_devuelve_0(corrida: _Corrida) -> 
     assert error == ""
 
 
+def test_main_dice_de_que_corrida_es_el_informe(corrida: _Corrida) -> None:
+    """Con la fecha a la vista, un informe de ayer no se confunde con el de recién. También cuando ``combinar`` rearma la decisión."""
+
+    for artefacto in (_RELIEVE, _PLANO):
+        corrida.escribir_informe(_informe_pass())
+        corrida.escribir_artefacto(_RUTA, artefacto)
+
+        _, salida, _ = _correr([str(corrida.informe), str(corrida.raiz)])
+
+        assert (
+            f"corrida: {'c' * 32} (empezó 2026-12-22T10:00:00+00:00, terminó 2026-12-22T10:30:00+00:00)"
+            in salida.splitlines()
+        )
+
+
+def test_main_de_una_corrida_sin_terminar_sale_con_falla_aunque_no_haya_salida(corrida: _Corrida) -> None:
+    """Lo que ve el operador si la PRIMERA corrida se cortó: todavía no hay ni mod de salida, y el único motivo es ese."""
+
+    informe = _informe_pass()
+    informe["archivos"] = []
+    informe["conteos"] = dict.fromkeys(("EN_REVISION", "ESCRITA", "NO_ESCRITA", "NO_PROCESADA", "SIN_CONFIRMAR"), 0)
+    informe["encoder"] = None
+    informe["corrida"] = {"id": "c" * 32, "estado": "EN_CURSO", "inicio": "2026-12-22T10:00:00+00:00", "fin": None}
+    corrida.escribir_informe(informe)
+
+    codigo, salida, _ = _correr([str(corrida.informe), str(corrida.raiz / "no_existe")])
+
+    lineas = salida.splitlines()
+    assert codigo == CODIGOS_DE_SALIDA[VeredictoDelLote.FAIL]
+    assert lineas[:2] == ["veredicto: fail", "motivos: corrida_sin_terminar"]
+    assert f"corrida: {'c' * 32} (empezó 2026-12-22T10:00:00+00:00, sin terminar)" in lineas
+
+
 def test_main_de_un_lote_en_revision_imprime_motivos_y_rutas(corrida: _Corrida) -> None:
     # Arrange
     corrida.escribir_informe(_informe_pass())
@@ -399,7 +439,7 @@ def test_main_con_uso_incorrecto_no_se_confunde_con_ningun_veredicto(argv: list[
 def test_main_escapa_caracteres_de_control_de_un_informe_no_confiable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Rutas y detalle vienen de un archivo no confiable: una secuencia ANSI no debe llegar a la terminal del operador."""
+    """Rutas, detalle y corrida vienen de un archivo no confiable: una secuencia ANSI no debe llegar a la terminal del operador."""
 
     # Arrange
     decision = DecisionDelLote(
@@ -408,6 +448,7 @@ def test_main_escapa_caracteres_de_control_de_un_informe_no_confiable(
         rutas=("textures/\x1b[2Jborrada_p.dds",),
         conteos={},
         detalle="linea1\nveredicto: pass",
+        corrida=CorridaDelInforme(id="\x1b[2J", inicio="ayer\nveredicto: pass", fin="hoy\nveredicto: pass"),
     )
     monkeypatch.setattr(modulo_corrida, "decidir_corrida", lambda _informe, _raiz: decision)
 
