@@ -19,6 +19,7 @@ import aiosqlite
 import pydantic
 
 from sky_claw.app.agent.context_manager import ContextManager
+from sky_claw.app.agent.historial_valido import emparejar_herramientas
 from sky_claw.app.agent.plazo_de_aprobacion import (
     HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
     HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND,
@@ -153,6 +154,15 @@ def _check_tool_loop(
     return None
 
 
+#: Lo que ve el usuario cuando el chat no tiene proveedor de IA (falta la API key
+#: del proveedor configurado). Accionable a propósito: antes caía a Ollama en
+#: silencio y el usuario recibía un "Error Critico" sin pista de la causa.
+MENSAJE_SIN_PROVEEDOR = (
+    "\u26a0\ufe0f No hay un proveedor de IA configurado: falta la API key del proveedor elegido. "
+    "Cargala en Ajustes y volvé a escribir; no hace falta reiniciar."
+)
+
+
 def _provider_chat_timeout(provider: LLMProvider) -> float:
     """Presupuesto de tiempo para una llamada ``provider.chat(...)``.
 
@@ -284,8 +294,14 @@ class LLMRouter:
         lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
         xml_tool_calling: bool | None = None,
         hermes_mode: bool | None = None,
+        arrancar_sin_proveedor: bool = False,
     ) -> None:
-        if provider is None and not vault:
+        # arrancar_sin_proveedor: el arranque de la app (AppContext) prefiere un
+        # router vivo sin proveedor —el chat avisa que falta la API key y el
+        # hot-swap lo recupera— antes que caer a un proveedor que el usuario no
+        # eligió o tumbar el arranque. Solo con api_key vacía: una key inválida
+        # sigue siendo un error (BUG-002).
+        if provider is None and not vault and not (arrancar_sin_proveedor and not api_key):
             # BUG-002 FIX: Validar API key antes de instanciar provider
             if not _is_valid_api_key(api_key):
                 raise ValueError(
@@ -634,6 +650,15 @@ class LLMRouter:
                 "The integration layer must explicitly initialize the session context."
             )
 
+        # Sin proveedor (falta la API key) no hay nada que hacer: avisar claro y
+        # NO guardar el mensaje, para que el historial no quede con turnos sin
+        # respuesta. El hot-swap (set_provider) lo recupera sin reiniciar.
+        # complete_simple conserva su RuntimeError: el advisor degrada con él.
+        async with self._provider_lock:
+            sin_proveedor = self._provider is None
+        if sin_proveedor:
+            return MENSAJE_SIN_PROVEEDOR
+
         # 1. Semantic Routing con RouteClassification (LCEL Integration)
         routing_data = {"payload": {"text": user_message}, "metadata": metadata or {}}
         routed = self._semantic_router.route(routing_data)
@@ -716,6 +741,10 @@ class LLMRouter:
                     messages = self._token_budget.summarize_older_messages(messages)
                     logger.info("TokenBudget: summarized older context")
 
+                # Último paso que toca ``messages`` antes de enviar: cualquier recorte de
+                # arriba (carga, ventana, presupuesto) pudo separar una llamada de su resultado.
+                messages = emparejar_herramientas(messages)
+
                 # Re-estimate after potential summarization/truncation
                 # Construir effective_system ANTES del circuit-breaker para incluir su
                 # costo en pre_call_tokens. Evita bypass del límite cuando system_prompt
@@ -782,6 +811,12 @@ class LLMRouter:
 
                 stop_reason = response_data.get("stop_reason", "end_turn")
                 content_blocks: list[dict[str, Any]] = response_data.get("content", [])
+
+                # Una llamada sin id se ejecuta igual (L-2): se le pone uno antes de guardarla
+                # para que su resultado se pueda emparejar y el modelo no la repita.
+                for block in content_blocks:
+                    if block.get("type") == "tool_use" and not block.get("id"):
+                        block["id"] = uuid.uuid4().hex
 
                 # ── FASE 1.5.3: Record token usage after LLM response ──────
                 response_tokens = self._token_budget.estimate_tokens(json.dumps(content_blocks, default=str))
