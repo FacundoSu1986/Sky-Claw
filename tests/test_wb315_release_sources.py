@@ -35,8 +35,8 @@ def test_sello_usa_blobs_git_y_no_worktree_crlf_o_modificado(committed, tmp_path
     archive = tmp_path / "source.zip"
     seal = seal_sources(repo, revision, archive)
     with zipfile.ZipFile(archive) as z:
-        assert z.read("SkyClaw-MIT/entry.py") == b"value = 315\n"
-        assert z.read("SkyClaw-MIT/README.md") == b"fuente sintetica\n"
+        assert z.read("SkyClaw/entry.py") == b"value = 315\n"
+        assert z.read("SkyClaw/README.md") == b"fuente sintetica\n"
     assert seal["revision"] == revision
     assert seal["files"]["entry.py"] == hashlib.sha256(b"value = 315\n").hexdigest()
     source = tmp_path / "build-source"
@@ -111,4 +111,4 @@ def test_replacement_refs_no_cambian_los_bytes_del_commit_sellado(committed, tmp
     archive = tmp_path / "source.zip"
     seal_sources(repo, revision, archive)
     with zipfile.ZipFile(archive) as z:
-        assert z.read("SkyClaw-MIT/entry.py") == b"value = 315\n"
+        assert z.read("SkyClaw/entry.py") == b"value = 315\n"

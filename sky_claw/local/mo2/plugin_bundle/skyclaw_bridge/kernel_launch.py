@@ -1,4 +1,4 @@
-"""Contrato MIT del export JobList GPL; no contiene código del proveedor.
+"""Consumidor del export JobList del proveedor USVFS; no contiene código del proveedor.
 
 El proveedor conserva el lanzamiento MO2 completo y compara objetos de kernel.
 Este consumidor valida su recibo y transfiere exclusivamente el handle original

@@ -1,4 +1,4 @@
-"""Tests del comparador semántico TES4 (MIT)."""
+"""Tests del comparador semántico TES4."""
 
 from __future__ import annotations
 

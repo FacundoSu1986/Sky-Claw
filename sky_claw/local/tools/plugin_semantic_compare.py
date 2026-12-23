@@ -1,4 +1,4 @@
-"""Comparador semántico de plugins TES4 para paridad GUI/sidecar (MIT).
+"""Comparador semántico de plugins TES4 para paridad GUI/sidecar.
 
 No implementa merge ni interpreta leveled lists: compara estructura canónica
 (masters, header sin SNAM, grupos y registros por firma+FormID) para que E3 no

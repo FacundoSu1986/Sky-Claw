@@ -10,8 +10,8 @@ parche de salida de 3 registros con N = 2 000, 20 000 y 30 000 (generador real +
 reproducible; ``buildPatch`` y ``safeSave`` de milisegundos: la palanca fiable es solo ``scanLoadMods``). Por eso el escenario comparte baseline y matriz semántica con
 ``merge``. A N = 60 000 el motor se cayó (0xC0000005): ``HEAVY_MAX_PER_SIGNATURE`` es un techo duro.
 
-Este módulo es MIT y solo conoce el layout público del formato (``TES4``, ``GRUP``, subregistros); no importa ni copia
-código del motor GPL. El catálogo validado (``scripts/wb315_fixture_catalog.py``: ``record_count == 3``, 5 escenarios) NO se
+Este módulo solo conoce el layout público del formato (``TES4``, ``GRUP``, subregistros); no importa ni copia
+código del motor de Wrye Bash. El catálogo validado (``scripts/wb315_fixture_catalog.py``: ``record_count == 3``, 5 escenarios) NO se
 modifica: el pesado se deriva en memoria de la base del escenario ``merge`` y su identidad queda pineada por hash.
 """
 

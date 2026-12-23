@@ -11,7 +11,7 @@ from typing import TypedDict
 from sky_claw.local.mo2.wb315_transaction import inventory
 from sky_claw.local.mo2.wrye_bash_contract import _path
 
-PREFIX = "SkyClaw-MIT/"
+PREFIX = "SkyClaw/"
 
 
 class SourceSeal(TypedDict):
