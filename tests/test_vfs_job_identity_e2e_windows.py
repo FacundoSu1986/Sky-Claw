@@ -173,7 +173,10 @@ async def _correr(
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
         process_handle_closer=organizer.cerrar_handle,
         native_launcher=lanzador,
-        breakaway_checker=verify_mo2_breakaway_allowed,
+        # El preflight protege el ``CREATE_BREAKAWAY_FROM_JOB`` del MO2 real. El MO2 stock de este arnés lanza con un
+        # ``Popen`` común, que no lo pide: exigirlo sólo rechazaba el launch en un runner cuyo Job no permite breakaway.
+        # El preflight contra Jobs reales se prueba en ``test_mo2_bridge_breakaway_job_real_windows.py``.
+        breakaway_checker=verify_mo2_breakaway_allowed if not mo2_stock else lambda: None,
     )
     observador = _Observador(organizer, controlador, job_id)
     corrida = _Corrida()
