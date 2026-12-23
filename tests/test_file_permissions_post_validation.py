@@ -1026,7 +1026,7 @@ def _restringir_simulado(archivo: Path, *, cuenta: str, ace: str, salida_de_exit
         fp_mod._restrict_windows(archivo)
 
 
-def _secreto(tmp_path: Path, carpeta: str) -> Path:
+def _archivo_protegido(tmp_path: Path, carpeta: str) -> Path:
     archivo = tmp_path / carpeta / "vault_salt.bin"
     archivo.parent.mkdir()
     archivo.write_bytes(b"sal")
@@ -1037,7 +1037,7 @@ def _secreto(tmp_path: Path, carpeta: str) -> Path:
 @pytest.mark.parametrize("carpeta", _CARPETAS_CONFLICTIVAS)
 @pytest.mark.parametrize("cuenta", _CUENTAS_CONFLICTIVAS)
 def test_el_dueno_se_reconoce_entero_y_su_secreto_no_se_destruye(tmp_path, cuenta, carpeta, salida_de_exito):
-    archivo = _secreto(tmp_path, carpeta)
+    archivo = _archivo_protegido(tmp_path, carpeta)
 
     _restringir_simulado(archivo, cuenta=cuenta, ace=f"PC\\{cuenta}:(F)", salida_de_exito=salida_de_exito)
 
@@ -1049,7 +1049,7 @@ def test_el_dueno_se_reconoce_entero_y_su_secreto_no_se_destruye(tmp_path, cuent
 @pytest.mark.parametrize("ajena", ["OTRO\\Juan alice", "OTRO\\Ana (trabajo) alice"])
 def test_una_cuenta_ajena_que_termina_como_el_dueno_se_rechaza(tmp_path, ajena, carpeta, salida_de_exito):
     """Quedarse con la última palabra convertía ``OTRO\\Juan alice`` en ``alice``: un secreto legible por otro pasaba."""
-    archivo = _secreto(tmp_path, carpeta)
+    archivo = _archivo_protegido(tmp_path, carpeta)
 
     with pytest.raises(PermissionError):
         _restringir_simulado(archivo, cuenta="alice", ace=f"{ajena}:(F)", salida_de_exito=salida_de_exito)
@@ -1061,7 +1061,7 @@ def test_una_cuenta_ajena_que_termina_como_el_dueno_se_rechaza(tmp_path, ajena, 
 @pytest.mark.parametrize("ajena", ["OTRO\\Ana (trabajo)", "OTRO\\(x)", "OTRO\\Ana (trabajo) alice"])
 def test_una_cuenta_ajena_con_parentesis_no_se_saltea(tmp_path, ajena, salida_de_exito):
     """Con el dueño ya reconocido, una segunda ACE cuyo nombre termina en ``)`` se ignoraba en silencio."""
-    archivo = _secreto(tmp_path, "simple")
+    archivo = _archivo_protegido(tmp_path, "simple")
     ace = f"PC\\alice:(F)\n{' ' * len(str(archivo))} {ajena}:(R)"
 
     with pytest.raises(PermissionError):
