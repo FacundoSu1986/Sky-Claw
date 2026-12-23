@@ -1192,7 +1192,11 @@ def test_h1_el_wal_apartado_de_una_base_no_bloquea_a_la_otra(tmp_path: pathlib.P
 
 
 def _wal_para_rescatar(carpeta: pathlib.Path, base: pathlib.Path, caso: str) -> bytes:
-    """``-wal`` real, con una TX pendiente como último commit, en el estado que pide *caso*."""
+    """``-wal`` real en el estado que pide *caso*.
+
+    El último commit es una TX pendiente, salvo en ``restos_y_cola``: ahí todo lo confirmado
+    ya está en la base y el WAL sólo tiene restos viejos y una transacción sin confirmar.
+    """
     copia = carpeta / "origen.db"
     copia.write_bytes(base.read_bytes())
     alta = "INSERT INTO transactions (description, status) VALUES (?, ?)"
@@ -1200,15 +1204,16 @@ def _wal_para_rescatar(carpeta: pathlib.Path, base: pathlib.Path, caso: str) -> 
     try:
         escritor.execute("PRAGMA journal_mode=WAL")
         escritor.execute("PRAGMA wal_autocheckpoint=0")
-        if caso == "restos_de_antes":
+        if caso in ("restos_de_antes", "restos_y_cola"):
             # Un checkpoint completo hace que el commit siguiente reescriba el WAL desde el principio.
             for n in range(20):
                 escritor.execute(alta, (f"ya en la base {n}", "committed"))
             escritor.execute("PRAGMA wal_checkpoint(PASSIVE)")
             base.write_bytes(copia.read_bytes())
-        escritor.execute(alta, ("primera", "committed"))
-        escritor.execute(alta, ("en wal", "pending"))
-        if caso == "cola_sin_confirmar":
+        if caso != "restos_y_cola":
+            escritor.execute(alta, ("primera", "committed"))
+            escritor.execute(alta, ("en wal", "pending"))
+        if caso in ("cola_sin_confirmar", "restos_y_cola"):
             escritor.execute("PRAGMA cache_size=1")
             escritor.execute("BEGIN")
             for n in range(300):
@@ -1216,13 +1221,172 @@ def _wal_para_rescatar(carpeta: pathlib.Path, base: pathlib.Path, caso: str) -> 
         wal = bytearray(copia.with_name("origen.db-wal").read_bytes())
     finally:
         escritor.close()
-    if caso == "encabezado_danado":
-        wal[0] ^= 0xFF
-    elif caso == "marca_danada":
-        wal[16] ^= 0xFF
-    elif caso == "cuadro_danado":
-        wal[32 + 24 + 100] ^= 0xFF
-    return bytes(wal)
+    return _danar(wal, caso)
+
+
+def _danar(wal: bytes | bytearray, caso: str) -> bytes:
+    """*wal* con el daño que pide *caso* (un byte cambiado, o todo en ceros); igual si no es un daño."""
+    if caso == "todo_en_ceros":
+        # Corte de luz: el archivo creció y los datos no llegaron. Los ceros pasan el checksum.
+        return bytes(len(wal))
+    ultimo_cuadro = len(wal) - 24 - int.from_bytes(wal[8:12], "big")
+    posiciones = {
+        "encabezado_danado": 0,
+        "marca_danada": 16,
+        "cuadro_danado": 32 + 24 + 100,
+        "marca_del_ultimo_commit": ultimo_cuadro + 8,
+    }
+    danado = bytearray(wal)
+    if caso in posiciones:
+        danado[posiciones[caso]] ^= 0xFF
+    return bytes(danado)
+
+
+def _raiz_con_wal(tmp_path: pathlib.Path, caso: str) -> tuple[pathlib.Path, bytes]:
+    """Raíz legada con ``journal.db`` sin nada pendiente y, en su lugar, el ``-wal`` de *caso*."""
+    raiz = tmp_path / "raiz"
+    base = _journal_con_transaccion(raiz, commit=True)
+    wal = _wal_para_rescatar(tmp_path, base, caso)
+    (raiz / "journal.db-wal").write_bytes(wal)
+    return raiz, wal
+
+
+_WAL_DANADOS = ("encabezado_danado", "marca_danada", "cuadro_danado", "marca_del_ultimo_commit", "todo_en_ceros")
+
+
+@pytest.mark.parametrize("caso", _WAL_DANADOS)
+def test_wal_en_su_lugar_que_sqlite_descarta_bloquea(tmp_path: pathlib.Path, caso: str) -> None:
+    """SQLite descarta sin avisar lo que no pasa el checksum: leer bien la base no prueba nada.
+
+    Red pre-fix: ``OK`` en todos, con la TX pendiente perdida en el ``-wal``.
+    """
+    raiz, wal = _raiz_con_wal(tmp_path, caso)
+    base = (raiz / "journal.db").read_bytes()
+
+    admision = evaluar_admision((raiz,))
+
+    journal = next(b for b in admision.inventario.raices[0].bases if b.ruta.name == "journal.db")
+    assert journal.estado == legacy_state.ESTADO_ILEGIBLE, journal
+    with pytest.raises(CutoverNoAdmisibleError) as excinfo:
+        admision.exigir()
+    # El operador tiene que saber QUÉ archivo es, que no lo borre y dónde seguir.
+    for parte in ("journal.db-wal", "no lo borres", "§2.2"):
+        assert parte in str(excinfo.value)
+    assert {p.name: p.read_bytes() for p in raiz.iterdir()} == {"journal.db": base, "journal.db-wal": wal}
+
+
+@pytest.mark.parametrize(
+    ("caso", "estado"),
+    [
+        ("sano", legacy_state.ESTADO_PENDIENTE),
+        ("restos_de_antes", legacy_state.ESTADO_PENDIENTE),
+        ("cola_sin_confirmar", legacy_state.ESTADO_PENDIENTE),
+        ("restos_y_cola", legacy_state.ESTADO_OK),
+        ("vacio", legacy_state.ESTADO_OK),
+        ("solo_encabezado", legacy_state.ESTADO_OK),
+        ("solo_encabezado_danado", legacy_state.ESTADO_OK),
+    ],
+)
+def test_wal_en_su_lugar_que_sqlite_lee_entero_no_bloquea_por_eso(
+    tmp_path: pathlib.Path, caso: str, estado: str
+) -> None:
+    """Lo que nunca fue un commit perdido no frena: el veredicto sale de lo que hay en la base."""
+    recortes = {"vacio": ("sano", 0), "solo_encabezado": ("sano", 32), "solo_encabezado_danado": ("marca_danada", 32)}
+    origen, largo = recortes.get(caso, (caso, None))
+    raiz, wal = _raiz_con_wal(tmp_path, origen)
+    (raiz / "journal.db-wal").write_bytes(wal[:largo])
+
+    journal = _estado_journal(raiz)
+
+    assert journal.estado == estado, journal
+    assert (raiz / "journal.db-wal").read_bytes() == wal[:largo], "el inventario no toca el WAL"
+
+
+def _cuadros_que_lee_sqlite(carpeta: pathlib.Path, base: bytes, wal: bytes) -> int:
+    """Oráculo: hasta qué cuadro del WAL llega SQLite, sobre una copia (el checkpoint escribe)."""
+    copia = carpeta / "oraculo.db"
+    copia.write_bytes(base)
+    copia.with_name("oraculo.db-wal").write_bytes(wal)
+    conn = sqlite3.connect(copia)
+    try:
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        return int(conn.execute("PRAGMA wal_checkpoint").fetchone()[1])
+    finally:
+        conn.close()
+
+
+def test_wal_danado_en_cualquier_byte_de_control_bloquea(tmp_path: pathlib.Path) -> None:
+    """Enumera, no muestrea: cada byte del encabezado del WAL y del encabezado de cada cuadro.
+
+    El oráculo es SQLite: si con ese byte cambiado llega a menos cuadros que con el WAL
+    sano, el inventario no puede dar otra cosa que ``ILEGIBLE``.
+    """
+    raiz, sano = _raiz_con_wal(tmp_path, "sano")
+    ruta, ruta_wal = raiz / "journal.db", raiz / "journal.db-wal"
+    base = ruta.read_bytes()
+    largo = 24 + int.from_bytes(sano[8:12], "big")
+    cuadros = range(32, len(sano), largo)
+    assert _cuadros_que_lee_sqlite(tmp_path, base, sano) == len(cuadros) == 4, "precondición"
+
+    falsos_verdes = []
+    for posicion in (*range(32), *(i + n for i in cuadros for n in (*range(24), 24, largo - 1))):
+        wal = bytearray(sano)
+        wal[posicion] ^= 0xFF
+        assert _cuadros_que_lee_sqlite(tmp_path, base, bytes(wal)) < len(cuadros), f"byte {posicion}: el caso no daña"
+        ruta_wal.write_bytes(wal)
+        if legacy_state.inspeccionar_base(ruta).estado != legacy_state.ESTADO_ILEGIBLE:
+            falsos_verdes.append(posicion)
+    assert falsos_verdes == []
+
+
+def test_wal_danado_de_locks_no_bloquea_al_journal(tmp_path: pathlib.Path) -> None:
+    """``locks.db`` recibe el mismo control que ``journal.db``, y el veredicto es por base."""
+    raiz, wal = _raiz_con_wal(tmp_path, "cuadro_danado")
+    (raiz / "journal.db-wal").unlink()
+    _locks_con_lease(raiz, ttl=-60.0)
+    (raiz / "locks.db-wal").write_bytes(wal)
+
+    estados = {b.ruta.name: b.estado for b in legacy_state.inventariar_raiz(raiz).bases}
+
+    assert estados == {"locks.db": legacy_state.ESTADO_ILEGIBLE, "journal.db": legacy_state.ESTADO_OK}
+
+
+def test_base_vacia_con_wal_al_lado_no_pierde_el_wal(tmp_path: pathlib.Path) -> None:
+    """SQLite BORRA el ``-wal`` al abrir una base de 0 bytes, también en ``mode=ro``.
+
+    Red pre-fix: el inventario decía ``ILEGIBLE`` y se había llevado la única evidencia.
+    """
+    raiz, wal = _raiz_con_wal(tmp_path, "sano")
+    (raiz / "journal.db").write_bytes(b"")
+
+    journal = _estado_journal(raiz)
+
+    assert journal.estado == legacy_state.ESTADO_ILEGIBLE, journal
+    assert "journal.db-wal" in journal.detalle
+    assert {p.name: p.read_bytes() for p in raiz.iterdir()} == {"journal.db": b"", "journal.db-wal": wal}
+
+
+@pytest.mark.parametrize("caso", _WAL_DANADOS)
+def test_preservar_no_copia_a_medias_si_el_wal_se_dana_despues_del_inventario(
+    tmp_path: pathlib.Path, caso: str
+) -> None:
+    """El hermano: un backup sin lo que SQLite descartó parece prueba y no lo es.
+
+    Con el inventario al día la base es ``ILEGIBLE`` y no se copia; con uno anterior al
+    daño (``PENDIENTE``, que sí se copia) el backup tiene que fallar sin dejar nada.
+    """
+    raiz, sano = _raiz_con_wal(tmp_path, "sano")
+    inventario = legacy_state.inventariar_estado_legado((raiz,))
+    assert inventario.raices[0].bases[1].estado == legacy_state.ESTADO_PENDIENTE, "precondición"
+    (raiz / "journal.db-wal").write_bytes(_danar(sano, caso))
+    destino = tmp_path / "preservado"
+
+    with pytest.raises(sqlite3.DatabaseError, match="journal.db-wal"):
+        legacy_state.preservar_estado_legado(inventario, destino)
+    assert [p for p in destino.rglob("*") if p.is_file()] == []
+
+    al_dia = legacy_state.inventariar_estado_legado((raiz,))
+    assert legacy_state.preservar_estado_legado(al_dia, destino) == ()
 
 
 @pytest.mark.parametrize(
@@ -1234,6 +1398,7 @@ def _wal_para_rescatar(carpeta: pathlib.Path, base: pathlib.Path, caso: str) -> 
         ("encabezado_danado", False),
         ("marca_danada", False),
         ("cuadro_danado", False),
+        ("marca_del_ultimo_commit", False),
     ],
 )
 def test_h1_el_guion_de_rescate_no_da_por_bueno_un_wal_descartado(
@@ -1241,9 +1406,9 @@ def test_h1_el_guion_de_rescate_no_da_por_bueno_un_wal_descartado(
 ) -> None:
     """Corre el guion de §2.1 tal como está escrito, sobre WAL reales.
 
-    SQLite descarta en silencio lo que no pasa el checksum: la copia queda íntegra y
-    el inventario dice ``OK`` sin la TX pendiente. El guion tiene que avisarlo, y no
-    puede frenar por cuadros que nunca fueron parte de un commit perdido.
+    SQLite descarta en silencio lo que no pasa el checksum y la copia queda íntegra sin la
+    TX pendiente. El guion tiene que avisarlo, y no puede frenar por cuadros que nunca
+    fueron parte de un commit perdido. El aviso sale del inventario: un solo criterio.
     """
     raiz, copia = tmp_path / "raiz", tmp_path / "copia"
     copia.mkdir()
@@ -1264,8 +1429,7 @@ def test_h1_el_guion_de_rescate_no_da_por_bueno_un_wal_descartado(
 
     salida = capsys.readouterr().out
     assert "integridad: ok" in salida, "sin esto el caso no prueba nada: lo frenaría la integridad"
-    assert ("PENDIENTE" in salida) is entero, salida
-    assert f"recuperado entero: {entero}" in salida
+    assert f"'journal.db': ('{'PENDIENTE' if entero else 'ILEGIBLE'}'" in salida, salida
     assert (base.read_bytes(), apartado.read_bytes()) == (antes, wal), "el rescate no toca los originales"
 
 
