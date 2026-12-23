@@ -24,8 +24,8 @@ ancla `tests/test_cli_help_defaults.py`.
 
 | Opción | Valores o default | Uso |
 |---|---|---|
-| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover` | Selecciona el modo |
-| `--provider` | `anthropic`, `deepseek`, `openai`, `ollama`; default: config o `deepseek` | Proveedor LLM |
+| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover`, `stage6` | Selecciona el modo |
+| `--provider` | `anthropic`, `deepseek`, `openai`, `ollama` (hoy no funciona: pendiente P6); default: config o `deepseek` | Proveedor LLM |
 | `--mo2-root` | config o `C:\MO2Portable` | Instancia portable |
 | `--skyrim-path` | config o vacío | Instalación; obligatoria para `vfs-health` |
 | `--profile` | `MO2_PROFILE` o `Default` | Perfil MO2 de **toda** la sesión |
@@ -70,6 +70,18 @@ de cierre: el operador abre `http://localhost:8080` a mano y el proceso lo cierr
 propósito: sin navegador propio, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque
 sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8). Sin la variable, el `.exe` sigue cerrándose al
 cerrar la pestaña (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`, `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
+
+## Ordenar con las listas locales de LOOT
+
+Con `SKY_CLAW_GUI_LOOT_LOCAL=1` en el proceso de la GUI, «Ordenar Mods» pide usar la
+masterlist y el prelude ya descargados. Sky-Claw comprueba el contenido y el origen
+para la versión de LOOT. Si la copia válida está vencida, la conserva con un aviso.
+Si falta una lista o no es utilizable, la operación falla antes de lanzar LOOT.
+
+Sólo el valor exacto `1` elige esta opción. Por defecto la tarjeta solicita actualizar
+las listas. La elección figura en el pedido de aprobación y se limita a esta operación.
+El agente ya pide usar las listas locales. Esta opción no cambia las demás conexiones
+de Sky-Claw ni autoriza una operación.
 
 ## Precondiciones especiales
 
@@ -125,3 +137,7 @@ el próximo arranque, si los archivos siguen siendo los que dejó la corrida. De
 ningún archivo. `BodySlide.xml` y `BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1`
 y el motivo en el log, sin cambiar nada. Anclas: `tests/test_bodyslide_operador.py` y
 `tests/test_bodyslide_terminalidad_operador.py`.
+
+## `--mode stage6` (experimental, solo VM de laboratorio)
+
+`SkyClawApp.exe --mode stage6 [preparar|verificar]` ejecuta la etapa 6 (Wrye Bash 315 headless) por la misma receta que la GUI, sobre una instancia **preparada** de una raíz de laboratorio admitida (`wb315-rc-*`, sin variante instrumentada). Exige rutas explícitas (`--mo2-root`, `--profile WB315RC`, `--skyrim-path`, `--db-path`, `--staging-dir`, `--install-dir`), `cwd` y `HOME/APPDATA/LOCALAPPDATA/TEMP` dentro de `<raíz>/controller`, y el opt-in del operador en `[stage6]` del `config.toml` para el modo headless. `--stage6-audit-case` (`build` por defecto) inyecta un fallo controlado de la campaña. Sin opt-in responde `ESPERANDO_OPERADOR`. Nunca activa el Bashed Patch. Ver ADR 0020.

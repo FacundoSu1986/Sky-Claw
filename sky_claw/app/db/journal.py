@@ -1925,8 +1925,8 @@ class OperationJournal:
     ) -> int:
         """Marca ROLLED_BACK las transacciones PENDING más viejas que el umbral.
 
-        Una fila PENDING que sobrevive de una sesión anterior es una transacción
-        huérfana (crash o excepción sin rollback): nunca va a confirmarse.
+        El namespace wb315-native- conserva PENDING: ni la antigüedad ni un
+        reinicio acreditan terminalidad ni recuperación física del sidecar.
 
         F-001 (patch 0006): la conversión PENDING→ROLLED_BACK y el INSERT del
         receipt durable de CADA ID barrido ocurren en el MISMO boundary
@@ -1967,6 +1967,7 @@ class OperationJournal:
             UPDATE transactions
             SET status = ?, rolled_back_at = datetime('now')
             WHERE transaction_id = ? AND status = ? AND created_at < datetime('now', ?)
+              AND description NOT LIKE 'wb315-native-%'
             RETURNING transaction_id
         """
 

@@ -1450,6 +1450,14 @@ class DatabaseLifecycleManager:
         """Checkpoint de una sola conexión; el boundary lo decide el llamador."""
         if True:  # noqa: SIM103 — conserva la indentación del cuerpo original
             try:
+                iniciado = time.monotonic()
+                if mode == "TRUNCATE":
+                    logger.info(
+                        "WAL checkpoint iniciado (%s) para %s",
+                        mode,
+                        path_str,
+                        extra={"event": "db_checkpoint_started", "database_path": path_str, "checkpoint_mode": mode},
+                    )
                 # Log WAL size before checkpoint
                 wal_size_before = self._get_wal_size(path_str)
 
@@ -1466,12 +1474,20 @@ class DatabaseLifecycleManager:
                     results[path_str] = result
 
                     logger.info(
-                        "WAL checkpoint (%s) for %s: %d frames checkpointed, WAL size %d→%d bytes",
+                        "WAL checkpoint (%s) for %s: %d frames checkpointed, WAL size %d→%d bytes, busy=%d, %.3fs",
                         mode,
                         path_str,
                         result["checkpointed_frames"],
                         wal_size_before,
                         result["wal_size_after"],
+                        result["busy"],
+                        time.monotonic() - iniciado,
+                        extra={
+                            "event": "db_checkpoint_finished",
+                            "database_path": path_str,
+                            "checkpoint_mode": mode,
+                            "checkpoint_busy": result["busy"],
+                        },
                     )
 
                     # Exceptional TRUNCATE if WAL exceeds critical threshold
@@ -1526,6 +1542,11 @@ class DatabaseLifecycleManager:
         #    se declaró completo y queda abierta para siempre; y el cierre puede
         #    correr bajo una operación en vuelo. El drenaje termina porque la
         #    puerta ya está cerrada.
+        logger.info(
+            "DatabaseLifecycle: inicia drenaje de %d operaciones admitidas",
+            self._admitted,
+            extra={"event": "db_shutdown_drain_started", "admitted_operations": self._admitted},
+        )
         await self._drained.wait()
 
         if not self._connections:
@@ -1567,8 +1588,17 @@ class DatabaseLifecycleManager:
                 if self._connections.get(path_str) is not conn:
                     continue
                 try:
+                    logger.info(
+                        "DatabaseLifecycle: inicia cierre de %s",
+                        path_str,
+                        extra={"event": "db_shutdown_connection_close_started", "database_path": path_str},
+                    )
                     await conn.close()
-                    logger.info("DatabaseLifecycle: closed %s", path_str)
+                    logger.info(
+                        "DatabaseLifecycle: closed %s",
+                        path_str,
+                        extra={"event": "db_shutdown_connection_closed", "database_path": path_str},
+                    )
                 except Exception as e:
                     logger.error("Error closing %s: %s", path_str, e)
                     if first_close_error is None:

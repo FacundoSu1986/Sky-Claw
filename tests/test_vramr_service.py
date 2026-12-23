@@ -350,7 +350,8 @@ async def test_timeout_kills_process_and_cleans_up(
         event_bus=mock_event_bus,
         default_timeout=0.5,
     )
-    fake = make_fake_proc(exit_code=0)
+    fake = make_fake_proc(exit_code=-9, returncode_override=None)
+    fake.kill.side_effect = lambda: setattr(fake, "returncode", -9)
 
     # El primer wait_for (proc.wait) levanta TimeoutError. El segundo (kill-grace)
     # devuelve None limpiamente.

@@ -600,7 +600,7 @@ async def test_journal_sweep_uses_single_boundary(tmp_path: Path, lifecycle: Dat
 
     tx_id = await journal.begin_transaction("huerfana")
     await db.execute(
-        "UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
+        "UPDATE transactions SET owner_create_time = owner_create_time - 3600, created_at = datetime('now', '-48 hours') WHERE transaction_id = ?",
         (tx_id,),
     )
     await db.commit()

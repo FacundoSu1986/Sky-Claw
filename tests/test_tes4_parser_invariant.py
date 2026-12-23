@@ -38,6 +38,9 @@ PARSERS_TES4_ESPERADOS: dict[str, str] = {
         "Dueño canónico del parser TES4. Todo consumidor (missing_masters, "
         "plugin_limits, master_order) delega en read_plugin_header()."
     ),
+    "sky_claw/local/mo2/wb315_heavy_fixture.py": (
+        "Generador que reescribe HEDR y GRUP de una única base sintética fijada por SHA-256."
+    ),
 }
 
 #: Formas de desempaquetar bytes que delatan un parser binario.
@@ -69,7 +72,7 @@ def _menciona_firma_tes4(arbol: ast.AST) -> bool:
         valor = nodo.value
         if isinstance(valor, bytes) and _FIRMA.encode() in valor:
             return True
-        if isinstance(valor, str) and _FIRMA in valor:
+        if isinstance(valor, str) and valor == _FIRMA:
             return True
     return False
 
@@ -165,6 +168,7 @@ def test_detector_requiere_las_dos_señales() -> None:
     # TES4 sin desempaquetar: constantes, mensajes, nombres de archivo.
     assert not _es_parser_tes4("FIRMA = b'TES4'\n")
     assert not _es_parser_tes4("msg = 'no es un plugin TES4 válido'\n")
+    assert not _es_parser_tes4("mensaje = 'header TES4 inválido'\nimport struct\nstruct.unpack('<I', cuerpo)\n")
 
 
 def test_detector_reconoce_el_parser_canonico() -> None:
@@ -214,12 +218,13 @@ def test_los_parsers_tes4_estan_congelados() -> None:
 
 def test_los_consumidores_delegan_en_el_parser_canonico() -> None:
     """Los sensores que necesitan headers importan, no reimplementan."""
-    consumidores = [
-        "local/validators/missing_masters.py",
-        "local/validators/plugin_limits.py",
-        "local/validators/master_order.py",
-    ]
-    for relativo in consumidores:
+    consumidores = {
+        "local/validators/missing_masters.py": "read_plugin_header",
+        "local/validators/plugin_limits.py": "read_plugin_header",
+        "local/validators/master_order.py": "read_plugin_header",
+        "local/tools/plugin_semantic_compare.py": "read_tes4_record",
+    }
+    for relativo, lector in consumidores.items():
         fuente = (PAQUETE / relativo).read_text(encoding="utf-8")
-        assert "read_plugin_header" in fuente, f"{relativo} no delega en el parser canónico"
-        assert relativo not in _parsers_tes4_del_paquete()
+        assert lector in fuente, f"{relativo} no delega en el parser canónico"
+        assert not _es_parser_tes4(fuente)

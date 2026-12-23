@@ -509,19 +509,23 @@ class VfsRequiredLootRunner:
         if self._reconstruir is None:
             return self._message
         try:
-            runner = self._runner if self._runner is not None else await self._rearmar()
+            runner = await self.runner_efectivo()
         except LOOTNotFoundError as exc:
             return str(exc)
         return await runner.motivo_si_el_backend_no_puede_servir()
 
     async def prepare_attestation(self) -> VfsAttestationChallenge:
         """La atestación pre-HITL del runner rearmado: lo aprobado es lo que ejecuta ese mismo runner."""
-        runner = self._runner if self._runner is not None else await self._rearmar()
+        runner = await self.runner_efectivo()
         return await runner.prepare_attestation()
 
     def clear_prepared_attestation(self) -> None:
         if self._runner is not None:
             self._runner.clear_prepared_attestation()
+
+    async def runner_efectivo(self) -> BrokeredLootRunner:
+        """Comparte el runner del perfil entre el preview, el snapshot y la ejecución."""
+        return self._runner if self._runner is not None else await self._rearmar()
 
     async def _rearmar(self) -> BrokeredLootRunner:
         async with self._rearmando:
@@ -559,17 +563,13 @@ class VfsRequiredLootRunner:
         instaló después del arranque. Sin LOOT contesta ``None`` (versión desconocida) y no lanza: el motivo
         lo da ``sort``, que sigue fallando cerrado con :class:`LOOTNotFoundError`.
         """
-        if self._runner is not None:
-            return self._runner.loot_exe
-        if self._reconstruir is None or self._perfil is None:
-            return None
         try:
-            return (await self._rearmar()).loot_exe
+            return (await self.runner_efectivo()).loot_exe
         except LOOTNotFoundError:
             return None
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
-        runner = self._runner if self._runner is not None else await self._rearmar()
+        runner = await self.runner_efectivo()
         return await runner.sort(update_masterlist=update_masterlist)
 
 

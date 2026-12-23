@@ -178,7 +178,9 @@ def test_una_copia_que_no_coincide_con_la_fuente_aborta_la_instalacion_sin_dejar
 
 
 def test_el_hello_del_bridge_declara_el_digest() -> None:
-    hello = bridge_hello(instance_id="portable-main", session_id="s-1", bundle_digest="ab" * 32)
+    hello = bridge_hello(
+        instance_id="portable-main", session_id="s-1", bundle_digest="ab" * 32, launch_provider="unconfigured"
+    )
 
     assert hello == {
         "protocol_version": PROTOCOL_VERSION,
@@ -187,6 +189,7 @@ def test_el_hello_del_bridge_declara_el_digest() -> None:
         "instance_id": "portable-main",
         "session_id": "s-1",
         "bundle_digest": "ab" * 32,
+        "launch_provider": "unconfigured",
     }
 
 
@@ -271,6 +274,7 @@ def _hello_de_bridge(broker: VfsExecutionBroker, **cambios: object) -> dict[str,
         "instance_id": "portable-main",
         "session_id": broker._session_id,
         "bundle_digest": digest_del_bundle_del_producto(),
+        "launch_provider": "job_list_v1",
     }
     hello.update(cambios)
     for clave in [k for k, v in cambios.items() if v is _AUSENTE]:

@@ -33,6 +33,9 @@ _HERRAMIENTAS = sorted(set(ALLOWED_VFS_TOOL_IDS) | set(ALLOWED_VFS_SESSION_TOOL_
 async def test_toda_herramienta_pide_un_job_con_nombre_valido(tmp_path: pathlib.Path, tool_id: str) -> None:
     # Arrange / Act: ``submit`` (health, loot_sort) y ``open_session`` (texgen, dyndolod) por igual.
     async with _Arnes(tmp_path, tool_id=tool_id) as arnes:
+        if tool_id == "ngio":
+            await arnes.acreditar_ngio_no_remitido()
+            return
         lanzamiento = await arnes.lanzar_job()
 
         # Assert
@@ -168,6 +171,12 @@ async def test_tras_un_ack_con_identidad_ajena_el_job_termina_sin_dejar_estado_d
     """
     # Arrange
     async with _Arnes(tmp_path, tool_id=tool_id) as arnes:
+        if tool_id == "ngio":
+            await arnes.acreditar_ngio_no_remitido()
+            assert arnes.job_id not in arnes.broker._pending
+            assert arnes.job_id not in arnes.broker._launch_acked
+            assert arnes.job_id not in arnes.broker._supervised_sent
+            return
         await arnes.lanzar_job()
         crudo = await arnes.worker_crudo()
         assert (await crudo.leer(timeout=5))["type"] == "hello_ack"  # type: ignore[index]

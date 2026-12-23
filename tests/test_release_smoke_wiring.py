@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -65,6 +66,19 @@ def _indice_unico(steps: list[dict[str, Any]], predicado: Any, descripcion: str)
     indices = [indice for indice, step in enumerate(steps) if predicado(step)]
     assert len(indices) == 1, f"se esperaba exactamente un step {descripcion}; encontrados: {indices}"
     return indices[0]
+
+
+@pytest.mark.parametrize("workflow, job", sorted(PRODUCTORES_ESPERADOS | PRODUCTORES_SIN_PUBLICACION))
+def test_el_checkout_del_productor_conserva_el_historial_para_versioninfo(workflow: str, job: str) -> None:
+    """Sin la etiqueta alcanzable, hatch-vcs puede producir 0.1.dev1 y la spec rechaza VERSIONINFO."""
+    pasos = _productores_de_ejecutable(_cargar_workflows())[workflow, job]
+    indice = _indice_unico(
+        pasos,
+        lambda paso: paso.get("uses", "").startswith("actions/checkout@"),
+        f"de checkout en {workflow}/{job}",
+    )
+    profundidad = pasos[indice].get("with", {}).get("fetch-depth")
+    assert str(profundidad) == "0", f"{workflow}/{job} necesita el historial completo"
 
 
 def test_todos_y_solo_los_workflows_productores_smokean_antes_de_publicar() -> None:

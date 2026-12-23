@@ -282,6 +282,7 @@ FUNCIONES_QUE_NOMBRAN_UN_SIDECAR = {
     ("sky_claw/app/core/legacy_state.py", "_wal_apartados"),
     ("sky_claw/app/core/legacy_state.py", "inspeccionar_base"),
     ("sky_claw/app/db/load_order_coordination.py", "_verificar_autoridad"),
+    ("sky_claw/local/mo2/wrye_bash_contract.py", "stage6_sqlite_path"),
 }
 
 

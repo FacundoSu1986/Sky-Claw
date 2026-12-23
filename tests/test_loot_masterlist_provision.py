@@ -493,3 +493,82 @@ async def test_copia_incompleta_no_sirve_de_respaldo_sin_red(tmp_path: pathlib.P
 
     with pytest.raises(LootMasterlistError, match="masterlist"):
         await provision_masterlist(tmp_path, game_folder=JUEGO, loot_version=VERSION, fetch=_caido())
+
+
+def test_opcion_local_solo_afecta_a_la_tarjeta_de_loot() -> None:
+    from sky_claw.app.gui.controllers.ritual_runner import RITUAL_TOOL_MAP, payload_de_generar
+
+    assert "loot" in RITUAL_TOOL_MAP
+    assert payload_de_generar("loot", None) is None
+    assert payload_de_generar("loot", None, solo_masterlist_local=True) == {"update_masterlist": False}
+    for herramienta in RITUAL_TOOL_MAP.keys() - {"loot"}:
+        habitual = payload_de_generar(herramienta, "desatendido")
+        assert payload_de_generar(herramienta, "desatendido", solo_masterlist_local=True) == habitual
+
+
+@pytest.mark.parametrize("origen", ["gui", "agente", "argumento"])
+async def test_orden_local_usa_ambas_copias_vencidas_sin_intentar_descargar(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+    origen: str,
+) -> None:
+    from sky_claw.app.comandos import ordenar_loot
+    from sky_claw.app.gui.controllers.ritual_runner import payload_de_generar
+
+    runner = _runner_falso(tmp_path)
+    raiz = runner.loot_data_path
+    await provision_masterlist(raiz, game_folder=JUEGO, loot_version=VERSION, fetch=_ok())
+    for ruta in (masterlist_path(raiz, JUEGO), prelude_path(raiz)):
+        os.utime(ruta, (1_000_000_000, 1_000_000_000))
+    antes = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in raiz.rglob("*") if p.is_file()}
+    fetch = _ok()  # Con red disponible, tampoco debe consultarla.
+    servicio = _servicio(lock_manager, snapshot_manager, runner, tmp_path, fetch)
+    if origen == "argumento":
+        params = ordenar_loot.armar_parametros({}, lambda: "Ensayo")
+        assert params.update_masterlist is True
+        res = await servicio.sort_load_order(params, update_masterlist=False)
+    else:
+        if origen == "gui":
+            payload = payload_de_generar("loot", None, solo_masterlist_local=True)
+            params = ordenar_loot.armar_parametros(payload or {}, lambda: "Ensayo")
+        else:
+            params = ordenar_loot.parametros_del_agente("Ensayo")
+        assert "Usa la masterlist que ya está descargada." in ordenar_loot.texto_de_aprobacion(params).detalle
+        res = await servicio.sort_load_order(params)
+
+    assert fetch.pedidos == []
+    assert res["success"] is True, res
+    runner.sort.assert_awaited_once_with(update_masterlist=False)
+    assert res["masterlist"]["acciones"] == {"prelude": "copia_anterior", "masterlist": "copia_anterior"}
+    assert len(res["masterlist"]["avisos"]) == 2
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in raiz.rglob("*") if p.is_file()} == antes
+
+
+@pytest.mark.parametrize("estado", ["ausente", "incompleta", "otra_rama"])
+async def test_orden_local_sin_metadatos_utilizables_no_descarga_ni_ejecuta(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+    estado: str,
+) -> None:
+    runner = _runner_falso(tmp_path)
+    raiz = runner.loot_data_path
+    if estado == "incompleta":
+        _copia_truncada(raiz, vieja=False)
+    elif estado == "otra_rama":
+        await provision_masterlist(raiz, game_folder=JUEGO, loot_version=VERSION, fetch=_ok())
+        ruta = prelude_path(raiz)
+        ruta.with_name(ruta.name + ".skyclaw-source").write_text(
+            URL_PRELUDE.replace("v0.29", "v0.28"), encoding="utf-8"
+        )
+
+    fetch = _ok()
+    servicio = _servicio(lock_manager, snapshot_manager, runner, tmp_path, fetch)
+    res = await servicio.sort_load_order(update_masterlist=False)
+
+    assert fetch.pedidos == []
+    assert res["success"] is False
+    assert res["failure_reason"] == "precondition_failed"
+    runner.sort.assert_not_awaited()
+    assert (tmp_path / "load_order" / "plugins.txt").read_bytes() == _PLUGINS

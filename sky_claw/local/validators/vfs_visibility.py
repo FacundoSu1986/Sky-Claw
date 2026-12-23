@@ -63,6 +63,9 @@ _VANILLA_MASTERS: frozenset[str] = frozenset(
 #: Contarlo como mod sería el peor error posible acá: en un run standalone se
 #: vería visible y el sensor mentiría VERDE, que es justo lo que U-01 ataca.
 _CREATION_CLUB_PREFIX = "cc"
+# Contenido oficial sin el prefijo de Creation Club. No acredita visibilidad
+# de mods ni pertenece a los cinco masters base de activación implícita.
+_RESOURCE_PACK = "_resourcepack.esl"
 
 _REMEDIATION = (
     "El perfil MO2 activa mods que NO son visibles en el Data del juego. "
@@ -100,7 +103,7 @@ def _es_basename_simple(nombre: str) -> bool:
 def _es_plugin_de_mod(nombre: str) -> bool:
     """True si *nombre* es un plugin aportado por un mod (no contenido oficial)."""
     bajo = nombre.lower()
-    return bajo not in _VANILLA_MASTERS and not bajo.startswith(_CREATION_CLUB_PREFIX)
+    return bajo not in _VANILLA_MASTERS and bajo != _RESOURCE_PACK and not bajo.startswith(_CREATION_CLUB_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
