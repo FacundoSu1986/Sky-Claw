@@ -128,14 +128,15 @@ dev = [
     # (publicado 2026-11-05T18:51Z) y ese release agregó SIM102 para `elif` con
     # `if` anidado, reportando código PRE-EXISTENTE en clones.py:355/437. El gate
     # Lint pasó a fallar en cualquier rama nueva sin que nada del producto cambie.
-    # uv.lock ya fija 0.15.11; este pin alinea el install por pip con el lock.
+    # uv.lock ya fija 0.15.11; este pin alinea el install por pip con el lock. El hook
+    # `ruff-pre-commit` fija la misma versión. Ancla: tests/test_gates_version_fijada.py.
     "ruff==0.15.11",
     "pre-commit>=3.7,<5",
     # Pin EXACTO de mypy, por la misma razón que el de ruff: con `>=1.10`, CI (pip) resolvía 2.5.0 y
     # uv.lock fijaba 1.20.2, y no reportan los mismos errores. Desde #1236 todo módulo fuera de la lista
     # explícita de exentos se chequea con flags estrictos, así que un release nuevo podía poner el gate
     # en rojo sin cambio de código. uv.lock y el hook `mirrors-mypy` de .pre-commit-config.yaml fijan
-    # la misma versión. Ancla: tests/test_mypy_version_fijada.py.
+    # la misma versión. Ancla: tests/test_gates_version_fijada.py.
     "mypy==2.5.0",
     "types-aiofiles",
     "google-genai>=1.0,<2",
