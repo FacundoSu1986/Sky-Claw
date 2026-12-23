@@ -23,9 +23,10 @@ a `recombinar_lgpl.py`), el paquete contiene:
 - `compliance_manifest.json`: identidad exacta del commit, perfil (`base` o `native-parallax`),
   SHA-256 del EXE de referencia, lista de los 9 componentes copyleft, hashes y bloqueos jurídicos retenidos.
 - `SHA256SUMS.txt`: hashes binarios SHA-256 de todos los demás archivos del paquete.
-- `app_source/sky_claw_<commit12>.zip`: snapshot íntegro del código fuente de Sky-Claw
-  (`GPL-3.0-or-later` para el código propio y `GPL-3.0-only` para el `SkyClawApp.exe` combinado, que
-  permiten modificación para uso propio e ingeniería inversa para depurar dichas modificaciones),
+- `app_source/sky_claw_<commit12>.zip`: código fuente íntegro de Sky-Claw, con los avisos de cada componente.
+  El código propio se ofrece bajo `GPL-3.0-or-later`. El ejecutable combinado `SkyClawApp.exe` que incorpora
+  `auto_parallax_regla.py` se distribuye bajo `GPL-3.0-only`. Se conservan los permisos de modificación
+  para uso propio e ingeniería inversa para depurar dichas modificaciones. El archivo también contiene
   `sky_claw.spec`, `pyproject.toml`, `requirements-build.lock` y `requirements*.lock`.
 - `sources/lgpl/`: los 5 `sdist` exactos (`py7zr-1.1.3.tar.gz`, `multivolumefile-0.2.3.tar.gz`,
   `pybcj-1.0.7.tar.gz`, `inflate64-1.0.4.tar.gz`, `pyppmd-1.3.1.tar.gz`).

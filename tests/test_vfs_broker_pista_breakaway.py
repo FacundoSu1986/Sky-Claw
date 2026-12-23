@@ -16,6 +16,7 @@ import pytest
 
 from sky_claw.local.mo2.vfs_broker import VfsBridgeLaunchError, VfsExecutionBroker, pista_de_lanzamiento
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
+from sky_claw.local.mo2.vfs_job_identity import generar_nombre_de_job
 
 _RECHAZO_BREAKAWAY = (
     "ModOrganizer.exe corre dentro de un Job Object sin permiso de breakaway (LimitFlags=0x0); "
@@ -46,6 +47,7 @@ async def test_el_broker_entrega_la_pista_en_el_error_de_launch(tmp_path: pathli
     loop = asyncio.get_running_loop()
     broker._pending["job-1"] = loop.create_future()
     broker._worker_exit["job-1"] = loop.create_future()
+    broker._job_objects["job-1"] = generar_nombre_de_job()
 
     # Act
     broker._handle_bridge_message(
@@ -55,6 +57,8 @@ async def test_el_broker_entrega_la_pista_en_el_error_de_launch(tmp_path: pathli
             "event": "bridge_error",
             "command": "launch_worker",
             "job_id": "job-1",
+            "job_object": broker._job_objects["job-1"],
+            "launch_not_started": True,
             "message": _RECHAZO_BREAKAWAY,
         }
     )
@@ -64,3 +68,5 @@ async def test_el_broker_entrega_la_pista_en_el_error_de_launch(tmp_path: pathli
         broker._pending["job-1"].result()
     assert str(info.value) == pista_de_lanzamiento(_RECHAZO_BREAKAWAY)
     assert str(info.value) != _RECHAZO_BREAKAWAY
+    assert broker._worker_exit["job-1"].result() is None
+    assert broker.quarantine_reason is None

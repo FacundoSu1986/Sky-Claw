@@ -389,7 +389,8 @@ def build_orchestration_dispatcher(
 
     # ADR 0016 §7 + #726: tras el retiro de ``execute_pipeline`` (#862), ambas
     # fases asistidas de ``generate_bashed_patch`` (``preparar`` y ``verificar``)
-    # son no destructivas sobre el parche, el perfil y ``plugins.txt`` → sin
+    # son no destructivas sobre el parche, el perfil y ``plugins.txt``; el build
+    # headless experimental pide su aprobación en el punto único de enrutado → sin
     # ``HitlGateMiddleware`` (simétrico con ``AsyncToolRegistry``), conservando
     # ``ErrorWrappingMiddleware`` + ``DictResultGuardMiddleware`` como defensa en
     # profundidad del contrato de errores.

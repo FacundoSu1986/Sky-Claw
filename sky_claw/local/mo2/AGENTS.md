@@ -26,38 +26,25 @@ raíz.
 - Si falla el rollback, preservar el backup.
 - Timeout/cancelación termina y recolecta (`reap`) el worker y todo su árbol de
   procesos descendientes.
-- **Un PPID no prueba parentesco: el bridge adopta por PPID pero solo descarta con evidencia positiva** (H-01, #877).
-  Windows no reasigna el PPID cuando el padre muere, así que un proceso viejo —típicamente de sistema (`csrss`,
-  `wininit`, `winlogon`: sus padres, los `smss` de sesión, ya salieron), que `OpenProcess` rechaza con ACCESS_DENIED—
-  puede quedar como «hijo» del PID que el sistema le entregue después al worker, y antes nunca se podía leer su
-  creación (necesita handle) para descartarlo: el launch terminaba en `BridgeTerminationError` y la instancia en
-  cuarentena (flake de CI, run 42537421209: «quedan vivos fuera del Job: [720, 844] … GetLastError=5»).
-  `adopt_descendants` solo lo saca de la cuenta si su creación, leída SIN abrirlo
-  (`AdoptionApi.creation_time_by_pid` → `NtQuerySystemInformation`, la misma lectura de reserva de `psutil`), es
-  **anterior** a la de su padre retenido. Sin esa evidencia —lectura fallida, el PID ya no figura, creación IGUAL o
-  posterior— un candidato que no se pudo identificar sigue siendo un descendiente vivo fuera del Job
-  (`BridgeTerminationError`): no lo relajes. El error nombra el PPID de cada candidato. Todo implementador nuevo de
-  `AdoptionApi` aplica la misma regla; los consumidores con `psutil.Process.children` (`vfs_job_identity`, `vfs`,
-  `grass_cache_runner`) ya la tienen. Anclas: `tests/test_mo2_bridge_adopcion.py` (la tabla
-  `…solo_se_descarta_con_evidencia_positiva…` enumera los casos; `test_todo_implementador_…` y
-  `test_no_hay_otro_implementador_…` congelan la familia) y `tests/test_mo2_bridge_adopcion_windows.py` (kernel real:
-  reproduce el ACCESS_DENIED sobre un proceso de sistema real y compara `NtQuerySystemInformation` con
-  `GetProcessTimes`). **Sin medir:** que el PID reciclado ocurra en la práctica (el asignador de PIDs de Windows es
-  LIFO y no se pudo provocar a voluntad: la causa del flake de CI es una hipótesis consistente con la firma, no una
-  prueba) y la disposición de la estructura en Python de 32 bits.
+- **El bridge anuncia UNO de dos proveedores de contención** (`protocol.PROVEEDORES_DE_LANZAMIENTO`, conjunto cerrado).
+  `late_assign_v1` es el de MO2 stock, o sea toda instalación normal: asigna al Job, por HANDLE, el proceso que
+  devolvió `startApplication`. `job_list_v1` crea el proceso ya dentro del Job y hoy sólo existe en la pareja de
+  laboratorio WB315; `TOOL_IDS_QUE_EXIGEN_JOB_LIST` (`wrye_bash`) no corre sin él. Un JobList configurado y roto falla
+  cerrado: no degrada a `late_assign_v1`. La capacidad se acredita antes de lanzar, el ack identifica al Job por nombre
+  y tiene que declarar el mismo proveedor que el `hello`; sin uno admitido se rechaza el launch antes del spawn. Un PID
+  o PPID no autoriza adopción posterior. Ancla: `tests/test_vfs_proveedor_dual.py`. El análisis H-01 (#877) conserva su valor histórico para el código que
+  consultaba descendientes y para consumidores standalone de `psutil.Process.children` ajenos al lanzamiento VFS.
 - **El worker no crea el nieto de la attestation ni despacha la herramienta antes de estar
   supervisado.** Espera `supervised` (autenticado, ligado a su `job_id`) ANTES de la
-  attestation, que crea el proceso nieto; lo que el intérprete crea al arrancar (imports,
-  anterior al `hello`) NO está cubierto; el
-  broker lo envía una vez, solo tras el `launch_ack` del bridge para ese job. El plazo solo
+  attestation, que crea el proceso nieto. El broker lo envía una vez, solo tras el
+  `launch_ack` con el `containment` que anunció el bridge y el nombre del Job pedido. El plazo solo
   puede abortar, nunca habilitar; un worker sin `supervision_fence` en el `hello` se rechaza.
   Anclas: `tests/test_vfs_fence_de_supervision.py` (protocolo, enumera `ALLOWED_VFS_TOOL_IDS`),
   `tests/test_vfs_fence_e2e_proceso_real.py` (worker real) y
   `tests/test_vfs_job_containment_windows.py` (Job Objects reales). Un consumidor nuevo del
   broker hereda el fence: no lo reimplementes por herramienta.
-- **El worker EFECTIVO prueba que vive en el Job de ESTE launch antes de hablar con el broker** (P2). En un
-  `.exe` PyInstaller *onefile* el proceso que MO2 lanza y el bridge asigna es el bootloader; Python corre en un
-  HIJO que puede haber nacido antes del `assign` y quedar fuera. El broker elige por launch un nombre de Job
+- **El worker efectivo prueba que vive en el Job de ese launch antes de hablar con el broker** (P2). En un
+  `.exe` PyInstaller *onefile* Python puede correr en un hijo del bootloader. El broker elige por launch un nombre de Job
   inadivinable (`Local\SkyClawVfs-<128 bits>`, `_registrar_job`: el único punto por el que pasan `submit` y
   `open_session`); el bridge crea el Job con ese nombre (rechaza uno preexistente y concede solo consulta en su
   DACL) y lo confirma en el `launch_ack`; el worker lo abre con `JOB_OBJECT_QUERY`, pregunta
@@ -68,7 +55,7 @@ raíz.
   (un descendiente que no muere), se registra `CRITICAL` y ese proceso puede quedar vivo. Cualquier falla, incluida la de
   construir la API de Windows o la de la propia limpieza, es un `JobIdentityError` (no un error crudo); si la
   verificación y el cierre del handle fallan a la vez, viaja la causa de la verificación y el cierre se registra. El broker solo autoriza con el nombre pedido en el ack **y** en el
-  `hello`. Es contención, no autoría (la autenticidad sigue siendo el HMAC). Convive con el fence: no lo reemplaza.
+  `hello`. El HMAC acredita la autenticidad del canal y la consulta del Job acredita pertenencia.
   Anclas: `tests/test_vfs_job_identity.py` (lógica, API falsa), `tests/test_vfs_job_identity_anclas.py` (enumeran
   quién toca `job_object`, quién suelta un job y quién fabrica una prueba),
   `tests/test_vfs_job_identity_windows.py` y `tests/test_vfs_job_identity_e2e_windows.py` (procesos y Job reales;

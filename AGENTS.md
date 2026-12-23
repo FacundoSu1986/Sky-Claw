@@ -278,7 +278,8 @@ tocar el área.
   únicamente de su fallback. Anclas: `tests/test_tool_result.py` y
   `tests/test_tool_result_contract.py`.
 - **Capa del agente LLM.** Lock-only, **sin middleware HITL general** (#217). `run_loot_sort`,
-  `run_pandora` y `run_bodyslide` piden aprobación propia vía `crear_aprobador`; «Modo local»
+  `run_pandora`, `run_bodyslide` y el build headless de `generate_bashed_patch` (no su vía
+  asistida) piden aprobación propia vía `crear_aprobador`; «Modo local»
   solo las libera en el turno del chat de la GUI que lo trae, y el único que lo arma es
   `/ws/ui`. Anclas: `tests/test_aprobacion_corridas_agente.py` y
   `tests/test_modo_local_del_pedido.py`.

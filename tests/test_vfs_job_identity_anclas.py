@@ -47,14 +47,19 @@ def test_solo_cuatro_modulos_de_produccion_tocan_el_campo_job_object() -> None:
         "sky_claw/local/mo2/vfs_arranque.py",
         "sky_claw/local/mo2/vfs_broker.py",
         "sky_claw/local/mo2/vfs_worker.py",
+        # Revisados (RC6): LECTORES de la evidencia ya persistida, nunca piden, crean ni declaran un Job.
+        # El laboratorio acredita la salida cooperativa contra el Job del launch_ack (_timeout_exit_confirmed) y
+        # el lector del recibo exige que ack y salida nombren el Job que eligió el broker (exigir_salida_del_job_elegido).
+        "sky_claw/local/mo2/wb315_candidate_lab.py",
+        "sky_claw/local/mo2/wrye_bash_binding.py",
     }
 
 
-def test_los_llamadores_del_verificador_del_aborto_y_de_la_limpieza_son_exactamente_los_dos_arranques() -> None:
+def test_los_dos_arranques_verifican_y_abortan_sin_limpieza_por_pid() -> None:
     """Dos superficies, un recurso (H-02): el arranque liviano y ``worker_main`` verifican Y abortan igual.
 
     Si un tercer llamador verificara por su cuenta, o abortara sin pasar por ``abortar_por_identidad``, volvería la
-    clase de defecto «arreglar un hermano y no al otro»: el aborto (registro + limpieza + código 72) es UNO.
+    clase de defecto «arreglar un hermano y no al otro»: el aborto (registro + delegación al dueño del Job + código 72) es UNO.
     """
 
     def llamadores(nombre: str) -> set[tuple[str, str]]:
@@ -76,9 +81,7 @@ def test_los_llamadores_del_verificador_del_aborto_y_de_la_limpieza_son_exactame
     }
     assert llamadores("verificar_identidad_del_job") == arranques
     assert llamadores("abortar_por_identidad") == arranques
-    assert llamadores("terminar_descendientes_vivos") == {
-        ("sky_claw/local/mo2/vfs_arranque.py", "abortar_por_identidad")
-    }
+    assert llamadores("terminar_descendientes_vivos") == set()
 
 
 def test_todo_camino_del_broker_que_suelta_un_job_suelta_tambien_su_identidad_y_su_estado_de_fence() -> None:
@@ -246,7 +249,7 @@ def test_cada_metodo_de_la_api_de_jobs_tiene_su_modo_de_falla_probado() -> None:
 
     Se arregló la construcción de la API en los dos consumidores y la limpieza quedó con llamadas sin envolver: arreglar
     una mitad de la familia es el defecto dominante. Un método nuevo rompe esto hasta entrar en las matrices de
-    ``verificar_identidad_del_job`` y de ``terminar_descendientes_vivos`` (``tests/test_vfs_job_identity.py``).
+    ``verificar_identidad_del_job`` (``tests/test_vfs_job_identity.py``).
     """
     # Arrange / Act
     metodos = {
@@ -262,9 +265,6 @@ def test_cada_metodo_de_la_api_de_jobs_tiene_su_modo_de_falla_probado() -> None:
         "proceso_actual_en_job",  # verificar: ídem
         "banderas_de_limite",  # verificar: ídem
         "contabilidad",  # verificar: ídem
-        "descendientes_vivos",  # verificar: ídem + limpieza: «la_limpieza_de_descendientes_tambien_falla_cerrado»
-        "proceso_en_job",  # verificar: «un_error_al_preguntar_por_un_descendiente_falla_cerrado»
-        "terminar_proceso",  # limpieza: «la_limpieza_de_descendientes_tambien_falla_cerrado»
         "cerrar",  # verificar: matriz «cualquier_falla_al_consultar» + «la_verificacion_falla_y_el_cierre_tambien»
     }
 

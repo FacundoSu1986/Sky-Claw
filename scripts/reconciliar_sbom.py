@@ -1591,6 +1591,10 @@ def reconciliar(
     for idx_ai, item_ai in enumerate(sorted(owner_declared_ai_entries, key=lambda x: str(x["name"]))):
         ai_name = str(item_ai["name"])
         ai_sha = str(item_ai.get("extracted_sha256") or "")
+        # Sólo el fondo tiene una herramienta identificada en THIRD_PARTY_NOTICES.md.
+        origen_ia = "owner-generated"
+        if ai_name.replace("\\", "/").casefold() == "sky_claw/app/gui/assets/dragon_hero_bg.jpg":
+            origen_ia += ", Grok Imagine"
         pkg_ai: dict[str, Any] = {
             "SPDXID": _sanear_spdx_id(f"Package-OwnerAI-{idx_ai}-{Path(ai_name).name}"),
             "name": ai_name,
@@ -1601,7 +1605,7 @@ def reconciliar(
             "licenseConcluded": "NOASSERTION",
             "copyrightText": "Copyright (c) 2025-2026 FacundoSu1986",
             "comment": (
-                "owner-generated, Grok Imagine; "
+                f"{origen_ia}; "
                 f"technical_origin={item_ai['technical_origin']}; "
                 f"redistribution_rights_status={item_ai['redistribution_rights_status']}"
             ),

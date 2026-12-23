@@ -22,6 +22,7 @@ from __future__ import annotations
 import enum
 import json
 import logging
+import os
 import pathlib
 import sys
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ from sky_claw.app.core.vida_de_proceso import proceso_dueno_sigue_vivo
 from sky_claw.local.mo2.vfs_broker import (
     RAZON_LOCK_HUERFANO_RECLAMADO,
     VfsBrokerError,
+    adquirir_guardia_de_instancia,
     lock_de_instancia_tiene_dueno_vivo,
 )
 
@@ -260,9 +262,7 @@ def listar_instancias_con_cuarentena(base_dir: pathlib.Path) -> list[EstadoDeCua
 def _borrar_si_no_cambio(path: pathlib.Path, *, visto: bytes) -> bool:
     """Borra ``path`` solo si sigue teniendo el contenido que se juzgó huérfano.
 
-    Cierra la carrera con un arranque concurrente: si entre la lectura y el borrado otro broker tomó el lock, ya no
-    es el que se miró y NO se toca. Queda una ventana mínima entre esta relectura y el ``unlink``; por eso la
-    liberación pide cerrar Sky-Claw antes (es una acción manual del operador, no un camino automático).
+    Conserva la comprobación de contenido ante un cambio externo a la guardia del broker.
     """
     try:
         actual = path.read_bytes()
@@ -298,21 +298,27 @@ def liberar_cuarentena(state_dir: pathlib.Path, instance_id: str, *, evidencia: 
         )
     rutas = rutas_de_estado(state_dir, instance_id)
     try:
+        guard = adquirir_guardia_de_instancia(rutas.lock.parent, instance_id)
+    except (OSError, VfsBrokerError) as exc:
+        raise CuarentenaNoLiberableError(f"no se pudo tomar la guardia de la instancia {instance_id}: {exc}") from exc
+    try:
+        actual, lock_actual = _leer(state_dir, instance_id)
+        if actual != previo or lock_actual != lock:
+            raise CuarentenaNoLiberableError(f"la cuarentena de {instance_id} cambió antes de tomar la guardia")
         if (
             lock is not None
             and lock.contenido is not None
             and not _borrar_si_no_cambio(rutas.lock, visto=lock.contenido)
         ):
-            raise CuarentenaNoLiberableError(
-                f"el lock de la instancia {instance_id} cambió mientras se liberaba: otro proceso lo tomó; "
-                "no se borró nada, reintentá"
-            )
+            raise CuarentenaNoLiberableError(f"el lock de {instance_id} cambió mientras se liberaba la cuarentena")
         rutas.marcador.unlink(missing_ok=True)
     except OSError as exc:
         raise CuarentenaNoLiberableError(
             f"no se pudo borrar el estado de cuarentena de la instancia {instance_id}: {exc}. "
             "La instancia sigue en cuarentena"
         ) from exc
+    finally:
+        os.close(guard)
     logger.critical(
         "Cuarentena de la instancia %s liberada por el operador (origen=%s, job=%s, razón previa=%r). Evidencia: %s",
         instance_id,

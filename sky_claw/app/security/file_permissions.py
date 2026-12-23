@@ -458,15 +458,18 @@ def _iterar_aces_icacls(icacls_output: str) -> Iterator[_AceIcacls]:
     Todos los parsers del módulo pasan por acá, así que la separación de la línea de
     etiqueta de integridad no puede quedar en uno y faltar en su gemelo (el defecto
     del rig 2026-12-07 estaba en los dos). Se parte cada línea en ``:(`` para que
-    los principales con espacios (``NT AUTHORITY\\SYSTEM``, ``CREATOR OWNER``) se
-    extraigan enteros:
+    los principales con espacios o paréntesis (``NT AUTHORITY\\SYSTEM``,
+    ``PC\\Ana (trabajo)``) se extraigan enteros:
 
     * Caso 1 — tras una ACE previa en la misma línea: el identificador es lo que
-      sigue al último ``)`` (``"F) NT AUTHORITY\\SYSTEM"`` → ``NT AUTHORITY\\SYSTEM``).
+      sigue a los grupos de permisos (``"F) NT AUTHORITY\\SYSTEM"`` →
+      ``NT AUTHORITY\\SYSTEM``).
     * Caso 2 — primer segmento de una línea indentada: el segmento entero.
     * Caso 3 — primer segmento de la línea de la ruta (``C:\\ruta IDENTIFICADOR``):
-      el último token separado por espacios. Tras el ``/inheritance:r /grant:r`` del
-      endurecimiento solo el dueño aparece ahí, así que la heurística alcanza.
+      sin conocer la ruta no se sabe dónde termina, así que queda el último token
+      separado por espacios. Los dos verificadores la sacan antes
+      (:func:`_sin_la_ruta`) y nunca dependen de esta aproximación, salvo que icacls
+      haya mostrado una ruta que no se puede ubicar.
     """
     for line in icacls_output.splitlines():
         if ":(" not in line:
@@ -475,10 +478,10 @@ def _iterar_aces_icacls(icacls_output: str) -> Iterator[_AceIcacls]:
         is_path_line = bool(line) and not line[0].isspace()
         parts = line.split(":(")
         for i, segment in enumerate(parts[:-1]):
-            last_paren = segment.rfind(")")
-            if last_paren != -1:
-                candidate = segment[last_paren + 1 :].strip()  # Caso 1
-            elif i == 0 and not is_path_line:
+            if i > 0:
+                previos = _RE_GRUPOS_DE_PERMISOS.match("(" + segment)
+                candidate = segment[previos.end() - 1 if previos else 0 :].strip()  # Caso 1
+            elif not is_path_line:
                 candidate = segment.strip()  # Caso 2
             else:
                 candidate = segment.strip().split()[-1] if segment.strip() else ""  # Caso 3
@@ -725,8 +728,8 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
 def _principal_de_la_linea_de_ruta(path: Path, icacls_output: str) -> str | None:
     """Principal COMPLETO de la línea de la ruta: el texto entre la ruta y el primer ``:(``.
 
-    :func:`_iterar_aces_icacls` se queda con el último token (``PC\\JOSÉ Smith`` →
-    ``Smith``); la guarda necesita el principal entero. Con una página de un byte la
+    Sin la ruta, :func:`_iterar_aces_icacls` sólo puede quedarse con el último token
+    (``PC\\JOSÉ Smith`` → ``Smith``). Con una página de un byte la
     ruta leída tiene el mismo largo que la real aunque traiga mojibake o U+FFFD, así
     que se recorta por largo. Si no se puede ubicar la ruta, devuelve el segmento
     entero: la guarda queda del lado conservador (lanza sin destruir).
@@ -744,6 +747,26 @@ def _principal_de_la_linea_de_ruta(path: Path, icacls_output: str) -> str | None
     return None
 
 
+def _sin_la_ruta(path: Path, icacls_output: str) -> str:
+    """La misma salida con la línea de la ruta reducida a su ACE, indentada como las demás.
+
+    icacls imprime ``<ruta> <cuenta>:(F)`` sin separador. Cortar por espacios convertía
+    ``PC\\Juan Perez`` en ``perez``: destruía el secreto de su propio dueño y aceptaba el
+    de una cuenta ajena que terminara igual que la propia. Los DOS verificadores pasan la
+    salida por acá antes de comparar. Si la ruta no se puede ubicar, la línea queda igual.
+    """
+    lineas = icacls_output.splitlines(keepends=True)
+    for i, linea in enumerate(lineas):
+        if ":(" not in linea or linea[0].isspace():
+            continue
+        segmento = linea.split(":(", 1)[0]
+        principal = _principal_de_la_linea_de_ruta(path, linea)
+        if principal is not None and principal != segmento:
+            lineas[i] = " " + principal + linea[len(segmento) :]
+        break
+    return "".join(lineas)
+
+
 def _exigir_aces_legibles(path: Path, icacls_output: str, *, solo_ascii: bool = False) -> None:
     """Lanza :class:`SalidaIcaclsIlegibleError` si algún principal no se puede comparar.
 
@@ -752,7 +775,7 @@ def _exigir_aces_legibles(path: Path, icacls_output: str, *, solo_ascii: bool = 
     mira principales (incluido el de la línea de la ruta COMPLETO): un resumen
     localizado o una ruta ilegibles no afectan el veredicto.
 
-    ``solo_ascii``: el verificador degradado compara un nombre leído de la consola
+    ``solo_ascii``: el verificador estricto compara un nombre leído de la consola
     contra otro leído de la consola. Si la página real es OEM y se lee como ANSI,
     dos cuentas distintas pueden quedar iguales SIN U+FFFD (cp850 ``JÜ``/``Jè`` →
     ``Jš``/``JŠ`` → ``jš`` en minúsculas). Ahí un principal no ASCII no es
@@ -805,14 +828,15 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
         _fail_closed(path, f"icacls verification failed: {exc}")
 
     _exigir_aces_legibles(path, result.stdout)
-    if not _dacl_is_owner_only(result.stdout, allowed_identifiers, current_logon_sid=_get_current_logon_sid()):
+    aces = _sin_la_ruta(path, result.stdout)
+    if not _dacl_is_owner_only(aces, allowed_identifiers, current_logon_sid=_get_current_logon_sid()):
         _fail_closed(
             path,
             f"DACL contains non-owner ACEs after hardening: {result.stdout!r}",
         )
     # DACL owner-only confirmada. La etiqueta de integridad, si icacls la mostró, se
     # evalúa aparte y nunca destruye (no es una fuga a otro principal).
-    if _salida_declara_etiqueta_integridad(result.stdout):
+    if _salida_declara_etiqueta_integridad(aces):
         _exigir_etiqueta_integridad_segura(path)
 
 
@@ -838,7 +862,7 @@ def _dacl_owner_has_inherited_full_control(
     require_inheritance: bool,
     current_logon_sid: str | None = None,
 ) -> bool:
-    """Strict owner-only check for the degrade (icacls-exception) path.
+    """Comprobación estricta del propietario cuando la concesión se hace por SID.
 
     Unlike :func:`_dacl_is_owner_only`, this requires the owner ACE to *prove the
     grant actually took effect* before a non-zero icacls exit is accepted:
@@ -902,16 +926,42 @@ def _effective_dacl_grants_inherited_owner_only(
     except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
         return False
     _exigir_aces_legibles(path, result.stdout, solo_ascii=True)
+    aces = _sin_la_ruta(path, result.stdout)
     if not _dacl_owner_has_inherited_full_control(
-        result.stdout,
+        aces,
         allowed_identifiers,
         require_inheritance=require_inheritance,
         current_logon_sid=current_logon_sid,
     ):
         return False
-    if _salida_declara_etiqueta_integridad(result.stdout):
+    if _salida_declara_etiqueta_integridad(aces):
         _exigir_etiqueta_integridad_segura(path)
     return True
+
+
+def _verificar_concesion_por_sid(path: Path, sid: str) -> bool:
+    """Exige la identidad exacta del propietario y el control total efectivo.
+
+    Sin nombre de entorno, icacls puede presentar el SID como DOMINIO\\usuario.
+    Sólo Windows puede aportar esa segunda representación. Nunca aceptar el
+    nombre corto por coincidencia de sufijo en esta ruta.
+    """
+    try:
+        es_directorio = path.is_dir()
+    except OSError:
+        return False
+    identificadores = [sid]
+    nombre = _get_current_user_name()
+    if nombre and nombre.isascii() and nombre.isprintable():
+        dominio, separador, usuario = nombre.partition("\\")
+        if separador and dominio.strip() and usuario.strip() and "\\" not in usuario:
+            identificadores.append(nombre)
+    return _effective_dacl_grants_inherited_owner_only(
+        path,
+        identificadores,
+        require_inheritance=es_directorio,
+        current_logon_sid=_get_current_logon_sid(),
+    )
 
 
 def _restrict_windows(path: Path) -> None:
@@ -959,7 +1009,6 @@ def _restrict_windows(path: Path) -> None:
     # --- Attempt 2: SID-based grant + verify ---
     sid = _get_current_user_sid()
     if sid is not None:
-        allowed = [username, sid] if username else [sid]
         try:
             subprocess.run(
                 _build_harden_command(path, f"*{sid}"),
@@ -976,17 +1025,7 @@ def _restrict_windows(path: Path) -> None:
             # proves the *current* owner holds Full Control with the right
             # inheritance — exact qualified-name/SID match, no bare-name
             # fallback, owner rights + (OI)(CI) on dirs verified (Codex P1).
-            try:
-                is_dir = path.is_dir()
-            except OSError:
-                is_dir = False
-            strict_allowed = [a for a in (_get_current_user_name(), sid) if a]
-            if _effective_dacl_grants_inherited_owner_only(
-                path,
-                strict_allowed,
-                require_inheritance=is_dir,
-                current_logon_sid=_get_current_logon_sid(),
-            ):
+            if _verificar_concesion_por_sid(path, sid):
                 logger.warning(
                     "icacls (SID) exited non-zero for %s but the effective DACL "
                     "already grants owner-only Full Control — accepting (icacls "
@@ -1004,7 +1043,10 @@ def _restrict_windows(path: Path) -> None:
             )
             _fail_closed(path, f"{attempted} failed: {exc}")
         else:
-            _verify_dacl(path, allowed)
+            if username:
+                _verify_dacl(path, [username, sid])
+            elif not _verificar_concesion_por_sid(path, sid):
+                _fail_closed(path, "No se pudo verificar la concesión exclusiva al propietario por SID")
             return
 
     # SID resolution itself failed — no icacls possible

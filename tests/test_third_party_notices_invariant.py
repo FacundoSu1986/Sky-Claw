@@ -1430,6 +1430,7 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
 #: «yyjson (MIT)», expresiones SPDX del manifiesto) no matchean.
 _AFIRMACION_MIT_PROPIA = re.compile(
     r"sky[-_ ]?claw\W{0,3}(?:\(\W?MIT\b|es\s+MIT\b|is\s+MIT\b)"
+    r"|sky[-_ ]?claw[-_]MIT\b"
     r"|\bproyecto\s+MIT\b"
     r"|\bde\s+\W?MIT\W?\s+a\s+\W?GPL"
     r"|SPDX-License-Identifier:\s*MIT\b",
@@ -1446,6 +1447,8 @@ _MENCIONES_MIT_PROPIAS_HISTORICAS = sorted(
         ("docs/design/research/2026-09-21-native-parallax-battle/30_architect_b_hibrida.md", "Sky-Claw (MIT"),
         ("docs/design/research/2026-09-21-native-parallax-battle/40_critica_cruzada.md", "proyecto MIT"),
         ("docs/pending_ooda_status.md", "de `MIT` a `GPL"),
+        # Nombre de un ZIP ya entregado, en el informe fechado de ese RC.
+        ("docs/validation/2026-11-07_etapa6_wb_sidecar/18-release-candidate-report.md", "SkyClaw-MIT"),
     ]
 )
 
@@ -1485,6 +1488,29 @@ def test_ningun_archivo_trackeado_afirma_que_sky_claw_es_mit() -> None:
     )
 
     assert encontradas == _MENCIONES_MIT_PROPIAS_HISTORICAS
+
+
+def test_ningun_modulo_propio_se_presenta_como_mit() -> None:
+    """Ningún docstring de módulo trackeado se declara MIT: el código propio es GPL.
+
+    El barrido por nombre de arriba no ve «Este módulo es MIT» ni «Contrato MIT del export…», que fue como
+    entraron las etiquetas de WB315. El MIT de terceros va en sus avisos, no en la cabecera de un módulo propio.
+    """
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("distribución sin .git: no hay árbol trackeado que barrer")
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "*.py"], capture_output=True, check=True, timeout=60
+    )
+    modulos = [r for r in proc.stdout.decode("utf-8").split("\0") if r and (REPO_ROOT / r).is_file()]
+    assert len(modulos) > 1000, f"git ls-files devolvió un árbol sospechosamente chico: {len(modulos)}"
+
+    se_declaran_mit = []
+    for rel in modulos:
+        codigo = (REPO_ROOT / rel).read_text(encoding="utf-8-sig")
+        if "MIT" in codigo and re.search(r"\bMIT\b", ast.get_docstring(ast.parse(codigo)) or ""):
+            se_declaran_mit.append(rel)
+
+    assert se_declaran_mit == []
 
 
 _REGLA_AUTO_PARALLAX = REPO_ROOT / "sky_claw" / "local" / "assets" / "auto_parallax_regla.py"

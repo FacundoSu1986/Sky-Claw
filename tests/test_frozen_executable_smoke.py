@@ -201,3 +201,138 @@ def test_main_retorna_uno_y_muestra_fallo(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert main([str(tmp_path / "SkyClawApp.exe")]) == 1
     assert "causa de prueba" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="autoridad nativa del smoke de Windows")
+def test_smoke_espera_el_job_si_la_raiz_sale_antes(tmp_path: Path) -> None:
+    assert not hasattr(smoke, "_taskkill_arbol"), "prohibido ejecutar fuera del Job"
+    marca = tmp_path / "hijo-esperado.txt"
+    hijo = "import pathlib,sys,time;time.sleep(.25);pathlib.Path(sys.argv[1]).write_bytes(b'ok')"
+    padre = "import subprocess,sys;subprocess.Popen([sys.executable,'-c',*sys.argv[1:]])"
+    salida, error, crash_log = _rutas_de_salida(tmp_path)
+    _run_smoke_command(
+        [sys.executable, "-c", padre, hijo, str(marca)],
+        cwd=tmp_path,
+        env=os.environ.copy(),
+        timeout_s=DEFAULT_TIMEOUT_SECONDS,
+        stdout_path=salida,
+        stderr_path=error,
+        crash_log=crash_log,
+    )
+    assert marca.read_bytes() == b"ok"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="autoridad nativa del smoke de Windows")
+def test_smoke_vence_con_raiz_cerrada_y_descendiente_activo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not hasattr(smoke, "_taskkill_arbol"), "prohibido ejecutar fuera del Job"
+    cuentas = []
+    consultar = smoke._cuentas
+
+    def observar(api, job):
+        row = consultar(api, job)
+        cuentas.append((row.total, row.activos))
+        return row
+
+    monkeypatch.setattr(smoke, "_cuentas", observar)
+    listo = tmp_path / "nacio.txt"
+    tardio = tmp_path / "sobrevivio.txt"
+    hijo = (
+        "import pathlib,sys,time;pathlib.Path(sys.argv[1]).write_bytes(b'ok');"
+        "time.sleep(3);pathlib.Path(sys.argv[2]).write_bytes(b'fuera')"
+    )
+    padre = "import subprocess,sys;subprocess.Popen([sys.executable,'-c',*sys.argv[1:]])"
+    salida, error, crash_log = _rutas_de_salida(tmp_path)
+    with pytest.raises(FrozenExecutableSmokeError, match="superó el timeout") as exc:
+        _run_smoke_command(
+            [sys.executable, "-c", padre, hijo, str(listo), str(tardio)],
+            cwd=tmp_path,
+            env=os.environ.copy(),
+            timeout_s=2,
+            stdout_path=salida,
+            stderr_path=error,
+            crash_log=crash_log,
+        )
+    assert exc.value.cleanup_warning is None
+    assert listo.read_bytes() == b"ok"
+    assert cuentas[0] == (1, 1)
+    assert cuentas[-1][0] >= 2 and cuentas[-1][1] == 0
+    assert any(total >= 2 and activos > 0 for total, activos in cuentas[1:-1])
+    assert not tardio.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="autoridad nativa del smoke de Windows")
+@pytest.mark.parametrize("funcion", ["UpdateProcThreadAttribute", "IsProcessInJob", "QueryInformationJobObject"])
+def test_smoke_sin_pertenencia_no_llega_a_ejecutar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, funcion: str
+) -> None:
+    """Un fallo de la API jamás autoriza el modo sin Job o un segundo arranque."""
+    assert hasattr(smoke, "_kernel_smoke")
+    kernel = smoke._kernel_smoke()
+
+    def rechazar(*args):
+        raise OSError("prueba de contención")
+
+    monkeypatch.setattr(kernel, funcion, rechazar)
+    monkeypatch.setattr(smoke, "_kernel_smoke", lambda: kernel)
+    monkeypatch.setattr(smoke.subprocess, "Popen", lambda *a, **k: pytest.fail("intento fuera del Job"))
+    salida, error, crash_log = _rutas_de_salida(tmp_path)
+    punto = tmp_path / "inicio.txt"
+    with pytest.raises(FrozenExecutableSmokeError, match="prueba de contención"):
+        _run_smoke_command(
+            [sys.executable, "-c", "import pathlib,sys;pathlib.Path(sys.argv[1]).touch()", str(punto)],
+            cwd=tmp_path,
+            env=os.environ.copy(),
+            timeout_s=2,
+            stdout_path=salida,
+            stderr_path=error,
+            crash_log=crash_log,
+        )
+    assert not punto.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="autoridad nativa del smoke de Windows")
+def test_smoke_conserva_error_si_no_confirma_vaciado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert hasattr(smoke, "_kernel_smoke")
+    kernel = smoke._kernel_smoke()
+
+    def fallar(*args):
+        raise OSError("cierre no acreditado")
+
+    monkeypatch.setattr(kernel, "TerminateJobObject", fallar)
+    monkeypatch.setattr(smoke, "_kernel_smoke", lambda: kernel)
+    salida, error, crash_log = _rutas_de_salida(tmp_path)
+    with pytest.raises(FrozenExecutableSmokeError, match="superó el timeout") as exc:
+        _run_smoke_command(
+            [sys.executable, "-c", "import time; time.sleep(2)"],
+            cwd=tmp_path,
+            env=os.environ.copy(),
+            timeout_s=0.1,
+            stdout_path=salida,
+            stderr_path=error,
+            crash_log=crash_log,
+        )
+    assert "cierre no acreditado" in (exc.value.cleanup_warning or "")
+
+
+@pytest.mark.parametrize("externo", [None, "0", "1"])
+def test_la_ayuda_del_ejecutable_queda_aislada_del_llavero_del_operador(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, externo: str | None
+) -> None:
+    from sky_claw.aislamiento import BACKEND_QUE_FALLA, ENV_BACKEND_KEYRING, ENV_PERFIL_AISLADO
+
+    # El parser construye Config antes de mostrar --help. El llavero de Windows
+    # es global para la cuenta, aunque se reemplacen HOME y USERPROFILE.
+    if externo is None:
+        monkeypatch.delenv(ENV_PERFIL_AISLADO, raising=False)
+        monkeypatch.delenv(ENV_BACKEND_KEYRING, raising=False)
+    else:
+        monkeypatch.setenv(ENV_PERFIL_AISLADO, externo)
+        monkeypatch.setenv(ENV_BACKEND_KEYRING, "backend_ajeno.Keyring")
+    monkeypatch.setenv("SKYCLAW_SECRETO", "valor-sintetico")
+    originales = dict(os.environ)
+    entorno = _construir_entorno_aislado(tmp_path / "perfil", tmp_path / "temporal")
+    assert "SKYCLAW_SECRETO" not in entorno
+    assert os.environ == originales
+    assert entorno.get(ENV_PERFIL_AISLADO) == "1"
+    assert entorno.get(ENV_BACKEND_KEYRING) == BACKEND_QUE_FALLA
+    assert Path(entorno["TMPDIR"]) == tmp_path / "temporal"

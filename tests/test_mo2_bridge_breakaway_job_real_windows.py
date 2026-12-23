@@ -157,12 +157,9 @@ def _esperar_archivo(ruta: pathlib.Path, *, timeout: float = 60.0) -> None:
     raise AssertionError(f"el hijo sonda no creó {ruta.name} en {timeout}s")
 
 
-def _asignar_al_job(sondas, job: int, pid: int) -> None:
-    handle = sondas.abrir_proceso(pid)
-    try:
-        sondas.asignar_a_job(job, handle)
-    finally:
-        sondas.cerrar_handle(handle)
+def _asignar_al_job(sondas, job: int, proceso: subprocess.Popen[bytes]) -> None:
+    # Prestado del creador, sin reapertura de PID ni transferencia de propiedad.
+    sondas.asignar_a_job(job, int(proceso._handle))
 
 
 def _detener(proceso: subprocess.Popen[bytes]) -> None:
@@ -240,7 +237,7 @@ def test_preflight_breakaway_contra_job_real_por_combinacion_de_flags(
     try:
         proceso = _lanzar_sonda(sondas, tmp_path)
         try:
-            _asignar_al_job(sondas, job, proceso.pid)
+            _asignar_al_job(sondas, job, proceso)
             informe = _recolectar(proceso, tmp_path)
         finally:
             _detener(proceso)
@@ -273,8 +270,8 @@ def test_con_jobs_anidados_el_preflight_mira_el_job_inmediato_y_coincide_con_el_
     try:
         proceso = _lanzar_sonda(sondas, tmp_path)
         try:
-            _asignar_al_job(sondas, job_exterior, proceso.pid)
-            _asignar_al_job(sondas, job_interior, proceso.pid)
+            _asignar_al_job(sondas, job_exterior, proceso)
+            _asignar_al_job(sondas, job_interior, proceso)
             informe = _recolectar(proceso, tmp_path)
         finally:
             _detener(proceso)

@@ -1302,7 +1302,7 @@ def _servicio_con_preflight(
         overwrite_grass_dir=ctx.overwrite_efectivo / "Grass",
         runner_factory=runner_factory,
         lock_factory=_lock_fake,
-        vfs_broker=AsyncMock(),
+        vfs_broker=AsyncMock(admite_ngio=True),
         preflight_runner=preflight_runner,
     )
     return service, {"pm": pm, "runner_factory": runner_factory, "ctx": ctx}
