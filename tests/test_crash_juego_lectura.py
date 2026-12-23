@@ -438,14 +438,22 @@ def test_leer_skse_log_dice_por_que_no_pudo(tmp_path: pathlib.Path) -> None:
     assert otro.value.motivo is MotivoInconcluso.FORMATO_DESCONOCIDO
 
 
-@pytest.mark.parametrize(("largo", "recortado"), [(10, False), (5_000, True)])
-def test_leer_skse_log_avisa_si_recorto_una_linea(tmp_path: pathlib.Path, largo: int, recortado: bool) -> None:
+@pytest.mark.parametrize(
+    ("renglon", "dlls", "recortado"),
+    [
+        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1)", 1, False),
+        (f"plugin A.dll (00000001 {'x' * 5_000} 01000000) loaded correctly (handle 1)", 0, True),
+        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}", 1, True),
+        ("plugin A.dll (00000001 A 0100", 0, True),
+    ],
+    ids=["entero", "nombre_larguisimo", "estado_larguisimo", "ya_venia_cortado"],
+)
+def test_leer_skse_log_avisa_si_recorto_una_linea(
+    tmp_path: pathlib.Path, renglon: str, dlls: int, recortado: bool
+) -> None:
     """El renglón recortado pierde su final, y con él la DLL: que no figure no prueba que SKSE no la cargó."""
-    contenido = (
-        "SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n"
-        f"plugin A.dll (00000001 {'x' * largo} 01000000) loaded correctly (handle 1)\n"
-    )
+    contenido = f"SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n{renglon}\n"
 
     sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", contenido.encode()))
 
-    assert (len(sesion.plugins), sesion.recortado) == (0 if recortado else 1, recortado)
+    assert (len(sesion.plugins), sesion.recortado) == (dlls, recortado)

@@ -111,7 +111,7 @@ def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
         raise LogNoLeidoError(
             MotivoInconcluso.FORMATO_DESCONOCIDO, "El log de SKSE no dice qué versión corrió ni cuándo arrancó."
         )
-    return replace(sesion, recortado=texto.recortado)
+    return replace(sesion, recortado=sesion.recortado or texto.recortado)
 
 
 def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:

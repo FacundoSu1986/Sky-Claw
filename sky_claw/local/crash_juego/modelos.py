@@ -155,7 +155,8 @@ class CrashLog:
     dlls_de_skse: tuple[DllDeSkse, ...] | None  #: ``None`` si el log no las lista (.NET Script Framework).
     plugins: tuple[PluginDelJuego, ...]
     sistema: Sistema
-    recortado: bool  #: Quedó evidencia afuera, por tamaño o por no saber de quién era: que algo no figure no prueba que no estaba.
+    #: Quedó evidencia afuera, por tamaño, por estar rota o por no saber de quién era: que algo no figure no prueba que no estaba.
+    recortado: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +174,7 @@ class PluginDeSkse:
 
     linea: int
     dll: str
+    #: SKSE la aceptó. ``False`` no alcanza para culparla: puede no ser un plugin de SKSE. Lo dice ``estado``.
     cargado: bool
     estado: str  #: La frase de SKSE sin traducir: es la que el usuario encuentra si la busca.
 
@@ -186,4 +188,4 @@ class SesionDeSkse:
     vr: bool
     inicio: datetime  #: UTC. Es la hora que SKSE escribe en la cabecera, no la fecha del archivo.
     plugins: tuple[PluginDeSkse, ...]
-    recortado: bool = False  #: Alguna línea pasaba el tope de largo: que una DLL no figure no prueba que no estaba.
+    recortado: bool  #: Hubo algún renglón que no se pudo leer entero: que una DLL no figure no prueba que no estaba.

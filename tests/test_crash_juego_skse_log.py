@@ -15,6 +15,7 @@ from sky_claw.local.crash_juego.modelos import PluginDeSkse
 from sky_claw.local.crash_juego.skse_log import interpretar_skse_log
 
 _FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "crash_juego"
+_CABECERA = "SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))"
 
 
 def _lineas(nombre: str) -> list[str]:
@@ -56,8 +57,24 @@ def test_distingue_las_dll_que_cargaron_de_las_que_skse_rechazo() -> None:
 
 @pytest.mark.parametrize(
     "nombre",
-    ["Ejemplo (DEADBEEF) HUD", "00000001 runtime: initialize", "SKSE64 runtime: initialize (version = 2.2.6"],
-    ids=["parece_una_version", "parece_un_arranque", "parece_una_cabecera"],
+    [
+        "Ejemplo (DEADBEEF) HUD",
+        "Ejemplo DEADBEEF)",
+        "Otra.dll (00000001 Otra 01000000) no",
+        "00000001 runtime: initialize",
+        "SKSE64 runtime: initialize (version = 2.2.6",
+        'Ejemplo "DEADBEEF) SKSE64 runtime: initialize (version = 2.2.6',
+        "SKSE64",
+    ],
+    ids=[
+        "parece_una_version",
+        "termina_como_una_version",
+        "parece_otro_renglon",
+        "parece_un_arranque",
+        "parece_una_cabecera",
+        "parece_que_termina_y_sigue_una_cabecera",
+        "parece_una_cabecera_cortada",
+    ],
 )
 def test_el_nombre_que_elige_el_mod_no_cambia_lo_que_dijo_skse(nombre: str) -> None:
     lineas = [
@@ -70,6 +87,54 @@ def test_el_nombre_que_elige_el_mod_no_cambia_lo_que_dijo_skse(nombre: str) -> N
 
     assert sesion is not None
     assert sesion.plugins == (PluginDeSkse(3, "Raro.dll", True, "loaded correctly"),)
+    assert not sesion.recortado
+
+
+def test_el_nombre_del_archivo_puede_repetir_la_extension() -> None:
+    sesion = interpretar_skse_log([_CABECERA, "plugin A.dll (1).dll (00000001 A 01020010) loaded correctly (handle 1)"])
+
+    assert sesion is not None
+    assert sesion.plugins == (PluginDeSkse(2, "A.dll (1).dll", True, "loaded correctly"),)
+
+
+def test_una_dll_que_no_es_de_skse_figura_con_lo_que_dijo_skse() -> None:
+    """Es común en 1.5.97 y no es una falla, así que no se pierde ni se avisa que falte algo."""
+    renglon = "plugin D:\\Juegos\\Data\\SKSE\\Plugins\\\\msdia140.dll does not appear to be an SKSE plugin"
+
+    sesion = interpretar_skse_log([_CABECERA, renglon])
+
+    assert sesion is not None
+    assert sesion.plugins == (PluginDeSkse(2, "msdia140.dll", False, "does not appear to be an SKSE plugin"),)
+    assert not sesion.recortado
+
+
+@pytest.mark.parametrize(
+    ("renglon", "cargado"),
+    [
+        ("plugin Nueva.dll (00000001 Nueva 01000000) loaded correctly (handle 5)", True),
+        ("plugin Nueva.dll (00000001 Nueva 01000000) disabled, no compatible version 0 (handle 0)", False),
+        ("plugin D:\\Juegos\\Data\\SKSE\\Plugins\\Nueva.dll does not appear to be an SKSE plugin", False),
+        ("couldn't load plugin D:\\Juegos\\Data\\SKSE\\Plugins\\Nueva.dll (Error 193)", False),
+    ],
+    ids=["cargo", "rechazada", "no_es_un_plugin", "no_abrio"],
+)
+def test_una_dll_que_no_se_entiende_no_desaparece_sin_aviso(renglon: str, cargado: bool) -> None:
+    """Se corte donde se corte el renglón: o dice qué pasó con ella, o se avisa que falta. Nunca pasa por rechazada."""
+    desde = renglon.index("plugin ") + len("plugin N")
+    for n in range(desde, len(renglon) + 1):
+        sesion = interpretar_skse_log([_CABECERA, renglon[:n], "init complete"])
+
+        assert sesion is not None
+        leida = [(p.dll, p.cargado) for p in sesion.plugins]
+        assert (leida, sesion.recortado) in (([("Nueva.dll", cargado)], False), ([], True)), renglon[:n]
+
+
+@pytest.mark.parametrize("fixture", ["skse64_1_5_97", "skse64_1_6_1170"])
+def test_un_log_entero_no_avisa_que_falte_ninguna_dll(fixture: str) -> None:
+    sesion = interpretar_skse_log(_lineas(fixture))
+
+    assert sesion is not None
+    assert not sesion.recortado
 
 
 def test_las_versiones_viejas_traen_la_ruta_entera_y_solo_queda_el_nombre() -> None:
@@ -94,11 +159,12 @@ def test_reconoce_una_sesion_de_vr() -> None:
 
 def test_si_hay_varias_corridas_vale_la_ultima() -> None:
     """Sirve tanto si SKSE reescribe el archivo en cada arranque como si le agrega al final: no está confirmado cuál hace."""
-    sesion = interpretar_skse_log(_lineas("skse64_1_5_97") + _lineas("skse64_1_6_1170"))
+    sesion = interpretar_skse_log([*_lineas("skse64_1_5_97"), "plugin Cortada.dl", *_lineas("skse64_1_6_1170")])
 
     assert sesion is not None
     assert sesion.version_del_juego == "1.6.1170"
     assert "EngineFixes.dll" not in [p.dll for p in sesion.plugins]
+    assert not sesion.recortado, "lo que faltó es de la otra corrida"
 
 
 @pytest.mark.parametrize(
@@ -109,14 +175,41 @@ def test_si_hay_varias_corridas_vale_la_ultima() -> None:
         "SKSE64 runtime: initialize (version = 2.2.6 1.6.1170 01DC7B1627B5E000, os = 6.2 (9200))",
         "SKSE64 runtime: initialize (version = 2.2",
         "\0\0\0\0SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))",
+        f'loading plugin "Cort{_CABECERA}',
+        f"plugin Cortado.dll (00000001 Cort{_CABECERA}",
+        "plugin Cortado.dll (00000001 CortSKSE64 runtime: initialize",
+        f"plugin Cortado.dll (00000001 Cortado 01000000) loaded corr{_CABECERA}",
     ],
-    ids=["hora_cero", "sin_hora", "otra_forma", "cortada", "con_basura_adelante"],
+    ids=[
+        "hora_cero",
+        "sin_hora",
+        "otra_forma",
+        "cortada",
+        "con_basura_adelante",
+        "pegada_a_un_nombre_entre_comillas",
+        "pegada_a_un_nombre",
+        "pegada_a_un_nombre_y_cortada",
+        "pegada_a_un_estado",
+    ],
 )
 def test_si_la_ultima_cabecera_no_es_creible_no_vale_la_anterior(cabecera: str) -> None:
     """Contestar con la corrida anterior sería decir cuándo arrancó otra partida, y mezclar las DLL de las dos."""
     lineas = [*_lineas("skse64_1_5_97"), cabecera, "plugin Nueva.dll (00000001 Nueva 01000000) loaded correctly"]
 
     assert interpretar_skse_log(lineas) is None
+
+
+@pytest.mark.parametrize("resto", ["", "\0" * 30], ids=["fin_del_archivo", "lleno_de_nulos"])
+@pytest.mark.parametrize("cual", ["SKSE64", "SKSEVR"])
+def test_se_corte_donde_se_corte_la_ultima_cabecera_no_vale_la_anterior(cual: str, resto: str) -> None:
+    """Letra por letra: o se entiende la nueva, o no hay sesión. Contestar con la anterior sería hablar de otra partida."""
+    cabecera = _CABECERA.replace("SKSE64", cual)
+
+    leidas = [
+        interpretar_skse_log([*_lineas("skse64_1_5_97"), cabecera[:n] + resto]) for n in range(1, len(cabecera) + 1)
+    ]
+
+    assert {sesion.version_del_juego for sesion in leidas if sesion is not None} == {"1.6.1170"}
 
 
 @pytest.mark.parametrize(

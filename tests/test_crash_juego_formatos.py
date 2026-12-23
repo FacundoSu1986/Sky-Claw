@@ -247,6 +247,8 @@ def test_los_objetos_relevantes_se_completan_con_lo_que_dicen_los_registros() ->
         ("TESObjectSTAT", 0xFE000812, OrigenDeObjeto.RELEVANTE, 1),
         ("BSResource::`anonymous namespace'::LooseFileStream", None, OrigenDeObjeto.RELEVANTE, 1),
         ("TESObjectCELL", 0xFF000EDA, OrigenDeObjeto.RELEVANTE, 2),
+        # El registro no dice de qué personaje es: el FormID que trae es el del objeto de abajo.
+        ("PlayerCharacter", None, OrigenDeObjeto.REGISTRO, 1),
     ]
     assert objetos[0].plugins == ("Ejemplo - Frescos ESL patch.esp",)
     assert objetos[0].tipo_de_form == "Reference"
@@ -322,11 +324,20 @@ _EL_DE_LA_FIXTURE = "TESObjectSTAT(FormId: FE001F3E, File: `EjemploParche.esp`)"
             [("NiNode", None, ()), ("TESNPC", 0x0300AAAA, ("Base.esp",))],
         ),
         (
+            "NiNode(De: Character(Malla: NiNode(De: TESNPC(FormId: 0300AAAA, File: `Base.esp`))))",
+            [("NiNode", None, ()), ("TESNPC", 0x0300AAAA, ("Base.esp",))],
+        ),
+        (
             "NiNode(Name: `casco`, Padre: NiNode(De: Character(FormId: 0300AAAA, File: `Base.esp`)))",
             [("NiNode", 0x0300AAAA, ("Base.esp",))],
         ),
     ],
-    ids=["un_personaje", "una_malla_de_un_personaje_sin_id", "una_malla_con_duenio"],
+    ids=[
+        "un_personaje",
+        "una_malla_de_un_personaje_sin_id",
+        "una_malla_que_pasa_por_un_personaje",
+        "una_malla_con_duenio",
+    ],
 )
 def test_en_net_script_framework_solo_una_malla_toma_los_datos_de_su_duenio(
     renglon: str, objetos: list[tuple[str, int | None, tuple[str, ...]]]
@@ -345,8 +356,10 @@ def test_en_net_script_framework_solo_una_malla_toma_los_datos_de_su_duenio(
         ("TESObjectSTAT(Name: `literal FormId: 0300ABCD)", None, True),
         ("TESObjectSTAT(FormId: 0300AAAA, Name: `literal FormId: 0300ABCD)", 0x0300AAAA, True),
         ("TESObjectSTAT(Name: ``, FormId: 0300AAAA)", 0x0300AAAA, False),
+        (f"TESObjectSTAT(Name: `{'x' * 5000} FormId: 0300ABCD`)", None, True),
+        ("TESObjectSTAT(`texto) FormId: 0300ABCD`, FormId: 0300AAAA)", 0x0300AAAA, False),
     ],
-    ids=["sin_nada_antes", "con_un_dato_antes", "nombre_vacio"],
+    ids=["sin_nada_antes", "con_un_dato_antes", "nombre_vacio", "larguisimo", "sin_clave"],
 )
 def test_de_un_texto_sin_cerrar_no_se_saca_ningun_dato(renglon: str, form_id: int | None, recortado: bool) -> None:
     crash = _crash(_fixture(_NSF).replace(_EL_DE_LA_FIXTURE, renglon))
@@ -433,15 +446,46 @@ def test_el_duenio_de_una_malla_es_el_que_tiene_mas_cerca(fixture: str) -> None:
     assert 0x01000001 in [o.form_id for o in crash.objetos]
 
 
+def test_en_crash_logger_un_personaje_tampoco_toma_los_datos_de_su_objeto_base() -> None:
+    contenido = _con_en_la_pila('(Character*)\n\t\tObject Reference:\n\t\t\tFile: "Base.esp"\n\t\t\tFormID: 0x02000007')
+
+    assert [(o.tipo, o.form_id, o.plugins) for o in _crash(contenido).objetos[3:]] == [
+        ("Character", None, ()),
+        ("TESForm", 0x02000007, ("Base.esp",)),
+    ]
+
+
+def test_un_form_id_es_de_un_solo_objeto_lo_llame_como_lo_llame_el_log() -> None:
+    """Debajo de otro objeto, Crash Logger no dice la clase. Si en otra parte la dice, es la que queda."""
+    contenido = _con_en_la_pila(
+        "(TESObjectREFR*)\n\t\tFormID: 0x01000001\n\t\tObject Reference:\n\t\t\tFormID: 0x02000002",
+        '(TESNPC*)\n\t\tFormID: 0x02000002\n\t\tFile: "Uno.esp"',
+    )
+
+    assert [(o.tipo, o.form_id, o.plugins, o.repeticiones) for o in _crash(contenido).objetos[3:]] == [
+        ("TESObjectREFR", 0x01000001, (), 1),
+        ("TESNPC", 0x02000002, ("Uno.esp",), 2),
+    ]
+
+
+@pytest.mark.parametrize("clase", ["NiNode", "BSFadeNode", "bhkRigidBody", "hkpRigidBody"])
+def test_lo_que_no_tiene_form_id_propio_lleva_el_de_su_duenio(clase: str) -> None:
+    contenido = _con_en_la_pila(f"({clase}*)\n\t\tChecking User Data: 0x1\n\t\t\tFormID: 0x01000001")
+
+    assert [(o.tipo, o.form_id) for o in _crash(contenido).objetos[3:]] == [(clase, 0x01000001)]
+
+
 def test_una_malla_y_su_duenio_son_dos_objetos() -> None:
     contenido = _con_en_la_pila(
         "(NiNode*)\n\t\tChecking User Data: 0x1\n\t\t\tFormID: 0x01000001",
         '(Character*)\n\t\tFormID: 0x01000001\n\t\tChecking 3D: 0x2\n\t\t\tName: "un nodo"',
+        "(BSFadeNode*)\n\t\tChecking User Data: 0x1\n\t\t\tFormID: 0x01000001",
     )
 
     assert [(o.tipo, o.form_id) for o in _crash(contenido).objetos[3:]] == [
         ("NiNode", 0x01000001),
         ("Character", 0x01000001),
+        ("BSFadeNode", 0x01000001),
     ]
 
 
@@ -453,13 +497,21 @@ def test_la_primera_linea_de_un_objeto_puede_tener_mas_sangria_que_las_demas() -
     ]
 
 
-def test_con_la_primera_linea_corrida_lo_de_abajo_sigue_siendo_de_otro() -> None:
-    contenido = _con_en_la_pila(
-        "(Character*)\n\t\t\tFlags: 0x0\n\t\tFormID: 0x01000001"
-        '\n\t\tObject Reference:\n\t\t\tFile: "Dos.esp"\n\t\t\tFormID: 0x02000002'
-    )
+@pytest.mark.parametrize(
+    "renglones",
+    [
+        "\t\t\tFlags: 0x0\n\t\tFormID: 0x01000001\n\t\tObject Reference:\n{base}",
+        "\t\t\tObject Reference:\n{base}\n\t\tFormID: 0x01000001",
+    ],
+    ids=["un_dato", "un_titulo"],
+)
+def test_con_la_primera_linea_corrida_lo_de_abajo_sigue_siendo_de_otro(renglones: str) -> None:
+    """El objeto está en la menor sangría, venga donde venga esa línea: lo que tiene más es de otro."""
+    renglones = renglones.format(base='\t\t\tFile: "Dos.esp"\n\t\t\tFormID: 0x02000002')
 
-    assert [(o.tipo, o.form_id, o.plugins) for o in _crash(contenido).objetos[3:]] == [
+    assert [
+        (o.tipo, o.form_id, o.plugins) for o in _crash(_con_en_la_pila(f"(Character*)\n{renglones}")).objetos[3:]
+    ] == [
         ("Character", 0x01000001, ()),
         ("TESForm", 0x02000002, ("Dos.esp",)),
     ]
@@ -632,6 +684,23 @@ def test_lista_las_dll_de_skse_con_su_version() -> None:
     )
 
 
+def test_el_nombre_de_una_dll_puede_repetir_la_extension() -> None:
+    contenido = _fixture(_CL_15).replace("\tpo3_SinVersion.dll", "\tpo3.dll (1).dll v1.0")
+
+    assert _crash(contenido).dlls_de_skse[-1] == DllDeSkse("po3.dll (1).dll", "1.0")  # type: ignore[index]
+
+
+@pytest.mark.parametrize("fixture", [_CL_15, _CL_20, _TW])
+def test_una_dll_que_no_se_entiende_no_desaparece_sin_aviso(fixture: str) -> None:
+    contenido = _fixture(fixture)
+    una = _crash(contenido).dlls_de_skse[0]  # type: ignore[index]
+
+    crash = _crash(contenido.replace(f"\t{una.nombre} v", "\tEjemplo.d", 1))
+
+    assert crash.dlls_de_skse == _crash(contenido).dlls_de_skse[1:]  # type: ignore[index]
+    assert crash.recortado
+
+
 def test_los_plugins_de_net_script_framework_no_se_hacen_pasar_por_los_de_skse() -> None:
     """Su sección ``Plugins`` son módulos del propio framework: ``None`` es «este log no lo dice», no «no había»."""
     crash = _crash(_fixture(_NSF))
@@ -662,7 +731,9 @@ def test_lee_la_memoria_y_la_placa_de_video() -> None:
     [(_CL_20, datetime(2026, 2, 27, 12, 7, 45)), (_NSF, datetime(2024, 2, 7, 12, 7, 26))],
 )
 def test_la_fecha_que_trae_el_log_le_gana_a_la_del_nombre(fixture: str, fecha: datetime) -> None:
-    assert _crash(_fixture(fixture), nombre="crash-2020-01-01-01-01-01.log").fecha == fecha
+    """Haya lo que haya antes de la cabecera."""
+    for antes in ("", "\n", "un renglón de otra cosa\n"):
+        assert _crash(antes + _fixture(fixture), nombre="crash-2020-01-01-01-01-01.log").fecha == fecha
 
 
 @pytest.mark.parametrize(
@@ -720,7 +791,7 @@ def test_cortado_en_cualquier_punto_nunca_se_da_por_bueno(fixture: str) -> None:
 def test_dos_crashes_en_un_archivo_nunca_se_mezclan(primero: str, segundo: str) -> None:
     """Se corte donde se corte cualquiera de los dos: o se dice que no alcanza, o vale entero uno solo.
 
-    El primero se corta desde la quinta línea: antes no llega a decir qué logger es y qué falló.
+    El primero se corta desde la quinta línea. Antes, en la cabecera, lo mira letra por letra otro test.
     """
     uno, otro = (_fixture(f).rstrip("\n").split("\n") for f in (primero, segundo))
     solo = _crash("\n".join(uno))
@@ -741,6 +812,56 @@ def test_un_resto_que_solo_llego_a_decir_que_fallo_tambien_es_otro_crash(segundo
 
     assert (lectura.crash, lectura.motivo) == (None, MotivoInconcluso.FORMATO_DESCONOCIDO)
     assert "más de un crash" in lectura.detalle
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+@pytest.mark.parametrize(
+    "renglon",
+    [
+        "CrashLoggerSSE v1.20.0",
+        "trainwreck v1.4.0",
+        "FrameworkName: NetScriptFramework",
+        "Skyrim SSE v1.6.1170",
+        "SkyrimSE v1.6.1170",
+        "GameLibrary: SkyrimSE",
+        "Unhandled exception at 0x7FF612345678",
+        "Unhandled native exception occurred at 0x7FF612345678",
+    ],
+)
+def test_que_logger_que_juego_y_que_fallo_se_dicen_una_sola_vez(fixture: str, renglon: str) -> None:
+    """Alcanza con un renglón de otro crash, antes o después, para no saber de cuál es cada dato."""
+    for contenido in (f"{renglon}\n{_fixture(fixture)}", f"{_fixture(fixture)}{renglon}"):
+        lectura = _leer(contenido)
+
+        assert (lectura.crash, lectura.motivo) == (None, MotivoInconcluso.FORMATO_DESCONOCIDO)
+        assert "más de un crash" in lectura.detalle
+
+
+@pytest.mark.parametrize("primero", _TODOS)
+@pytest.mark.parametrize("segundo", _TODOS)
+def test_un_crash_cortado_en_la_cabecera_no_le_deja_nada_al_que_sigue(primero: str, segundo: str) -> None:
+    """Qué falló, en qué versión y cuándo también son de uno solo.
+
+    Letra por letra, con y sin un salto de línea entre los dos. Y también si no quedó más que un renglón, cualquiera.
+    """
+    # Con otros números: si fueran los del segundo, una mezcla no se notaría.
+    uno = _fixture(primero).translate(str.maketrans("125678", "216587"))
+    otro = _fixture(segundo)
+    cabecera = "\n".join(uno.split("\n")[:5])
+    restos = [cabecera[:n] + union for n in range(1, len(cabecera) + 1) for union in ("", "\n")]
+    restos += [f"{renglon}\n" for renglon in uno.split("\n")[:20]]
+
+    mezclados = set()
+    for resto in restos:
+        lectura = _leer(resto + otro)
+        # El segundo solo, en la misma línea. Si el resto no terminó la suya, el segundo tampoco queda al principio.
+        solo = _leer("\n" * resto.count("\n") + " " * (not resto.endswith("\n")) + otro)
+        if lectura.motivo is None and lectura.crash != solo.crash:
+            mezclados.add(resto)
+
+    # Una línea ``CRASH TIME`` entera, delante de un Crash Logger que no trae la suya, es igual a la de un log entero.
+    indistinguible = {uno.split("\n")[0] + "\n"} if (primero, segundo) == (_CL_20, _CL_15) else set()
+    assert mezclados == indistinguible
 
 
 def test_una_lista_de_plugins_salteada_no_se_da_por_buena() -> None:
@@ -805,6 +926,56 @@ def test_un_crash_antes_de_cargar_los_plugins_es_un_log_completo() -> None:
     vacia = contenido[: contenido.index("PLUGINS:\n\tLight")] + "PLUGINS:\n\tLight: 0\tRegular: 0\tTotal: 0\n"
 
     assert _crash(vacia).plugins == ()
+    assert _leer(vacia + "\t[ 0] Skyrim.e").motivo is MotivoInconcluso.TRUNCADO
+
+
+def test_la_llave_que_cierra_termina_la_seccion_y_no_es_un_renglon() -> None:
+    contenido = _fixture(_NSF)
+    vacia = contenido[: contenido.index("Game plugins (7)")] + "Game plugins (0)\n{\n}\n\nOtra cosa (1)\n{\n  Algo\n}\n"
+    con_sangria = contenido.replace("\n}", "\n  }")
+
+    assert _crash(vacia).plugins == ()
+    assert _crash(con_sangria).plugins == _crash(contenido).plugins
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_si_falta_un_pedazo_de_la_lista_no_pasa_por_una_mas_corta(fixture: str) -> None:
+    """Empiece donde empiece: el total está en las primeras dos líneas, y sin él parece una versión que no lo declara."""
+    contenido = _fixture(fixture)
+    enteros = _crash(contenido).plugins
+    encabezado = contenido.rindex("\nGame plugins" if fixture == _NSF else "\nPLUGINS") + 1
+    primero = contenido.rindex("\n", 0, contenido.rindex("Skyrim.esm"))
+    renglones = [n for n in range(primero, len(contenido) - 1) if contenido[n] == "\n"]
+
+    acortadas = []
+    for desde in range(encabezado, primero + 1):
+        # Se sigue desde el salto de línea, desde el margen o desde la misma columna, que es lo que arma un renglón creíble.
+        columna = desde - contenido.rindex("\n", 0, desde)
+        for hasta in (n + corrimiento for n in renglones for corrimiento in (0, 1, columna)):
+            lectura = _leer(contenido[:desde] + contenido[hasta:])
+            if lectura.motivo is None and lectura.crash is not None and lectura.crash.plugins != enteros:
+                acortadas.append(f"{contenido[encabezado:desde]}…{contenido[hasta:][:30]}")
+
+    assert acortadas == []
+
+
+@pytest.mark.parametrize(
+    ("fixture", "sano", "roto"),
+    [
+        (_CL_15, "PLUGINS:\n\tLight: 2", "PLUGINS:\tLight: 2"),
+        (_CL_20, "Total: 6\n", "Total: 6)\n"),
+        (_TW, "PLUGINS:\n\tLight", "PLUGINS:ight"),
+        (_NSF, "Game plugins (7)", "Game plugins (7x)"),
+        (_NSF, "Game plugins (7)", "Game plugins ()"),
+    ],
+)
+def test_el_encabezado_y_el_total_tambien_tienen_que_entenderse(fixture: str, sano: str, roto: str) -> None:
+    contenido = _fixture(fixture)
+    assert contenido.count(sano) >= 1
+
+    lectura = _leer(roto.join(contenido.rsplit(sano, 1)))
+
+    assert lectura.motivo is MotivoInconcluso.TRUNCADO
 
 
 @pytest.mark.parametrize("fixture", _TODOS)
@@ -836,6 +1007,23 @@ def test_una_seccion_desconocida_no_ensucia_a_las_conocidas(fixture: str, encabe
             assert [(o.tipo, o.form_id) for o in crash.objetos] == [(o.tipo, o.form_id) for o in esperado.objetos]
             assert [r.ruta for r in crash.rutas] == [r.ruta for r in esperado.rutas]
             assert crash.plugins == esperado.plugins
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_la_sangria_puede_tener_otro_ancho(fixture: str) -> None:
+    """De quién es cada dato lo dice cuál línea tiene más, no cuánto más."""
+    contenido = _fixture(fixture)
+    mas_ancha = "\n".join(linea[: -len(linea.lstrip()) or None] * 2 + linea for linea in contenido.split("\n"))
+
+    assert _crash(mas_ancha) == _crash(contenido)
+
+
+def test_un_texto_de_la_memoria_no_pasa_por_otro_crash() -> None:
+    """Puede decir cualquier cosa, y en un log sin sangría queda al margen, como la cabecera."""
+    contenido = _con_en_la_pila('(char*) "Unhandled exception at 0x1 en Skyrim SSE v1 con CrashLoggerSSE v1"')
+
+    assert _leer(contenido).motivo is None
+    assert _leer("\n".join(linea.lstrip("\t") for linea in contenido.split("\n"))).motivo is None
 
 
 def test_no_depende_de_la_sangria() -> None:

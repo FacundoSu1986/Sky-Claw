@@ -19,19 +19,25 @@ from sky_claw.local.crash_juego.modelos import PluginDeSkse, SesionDeSkse
 __all__ = ["interpretar_skse_log"]
 
 #: Con esto empieza cada corrida. Se busca aparte de la cabecera: aunque el resto no se entienda, lo anterior ya es de otra.
-#: Después de ``plugin `` no cuenta: ahí el texto lo elige un mod.
 _ARRANQUE: Final = "runtime: initialize"
+_COMIENZOS: Final = (f"SKSE64 {_ARRANQUE}", f"SKSEVR {_ARRANQUE}")
+#: El nombre que eligió un mod, entero: lo cierran la comilla o la versión. Adentro puede decir cualquier cosa, también un arranque.
+_NOMBRE_DE_UN_MOD: Final = re.compile(r'(?:loading )?plugin .*(?:"|[0-9A-Fa-f]{8}\) )')
 _CABECERA: Final = re.compile(
     r"SKSE(64|VR) runtime: initialize \(version = (\d{1,4}(?:\.\d{1,4}){1,3}) ([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{16}),"
 )
+#: Los renglones que dicen qué pasó con una DLL. ``plugin directory = …`` empieza igual y no es uno.
+_SOBRE_UNA_DLL: Final = re.compile(r"(?:couldn't load )?plugin (?!directory = )")
 #: ``plugin X.dll (00000001 Nombre 01020010) estado 0 (handle 4)``. El nombre lo elige el mod y puede traer paréntesis y hasta
 #: algo igual a una versión: por eso se busca dónde termina el DLL y dónde termina la **última** versión, en vez de describir la línea
 #: con una sola expresión.
-_FIN_DE_LA_DLL: Final = re.compile(r"\.dll \(", re.IGNORECASE)
-_FIN_DE_LA_VERSION: Final = re.compile(r"[0-9A-Fa-f]{8}\) ")
+_FIN_DE_LA_DLL: Final = re.compile(r"\.dll \((?=[0-9A-Fa-f]{8} )", re.IGNORECASE)
+_HASTA_LA_VERSION: Final = re.compile(r".*[0-9A-Fa-f]{8}\) ")
 #: El número antes de ``(handle N)`` es un código de error: el cero no dice nada, cualquier otro se conserva.
 _COLA: Final = re.compile(r"(?: 0)? \(handle \d{1,9}\)$")
 _NO_SE_PUDO_CARGAR: Final = re.compile(r"couldn't load plugin (.{1,400}?\.dll) (\(Error \d{1,10}\))", re.IGNORECASE)
+#: No es una falla: la DLL no usa SKSE, y Windows puede haberla cargado igual.
+_NO_ES_DE_SKSE: Final = re.compile(r"plugin (.{1,400}?\.dll) (does not appear to be an SKSE.*)", re.IGNORECASE)
 _CARGADO: Final = "loaded correctly"
 
 _EPOCA_DE_FILETIME: Final = datetime(1601, 1, 1, tzinfo=UTC)
@@ -49,13 +55,16 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
     """
     sesion: _Cabecera | None = None
     plugins: list[PluginDeSkse] = []
+    falta_algo = False
     for numero, cruda in enumerate(lineas, start=1):
         linea = cruda.strip()
-        if _ARRANQUE in linea.partition("plugin ")[0]:
-            sesion = _interpretar_cabecera(linea)
-            plugins = []
-        elif plugin := _interpretar_plugin(numero, linea):
-            plugins.append(plugin)
+        if _empieza_una_corrida(linea):
+            sesion, plugins, falta_algo = _interpretar_cabecera(linea), [], False
+        elif _SOBRE_UNA_DLL.match(linea):
+            if plugin := _interpretar_plugin(numero, linea):
+                plugins.append(plugin)
+            else:
+                falta_algo = True
     if sesion is None:
         return None
     version_de_skse, version_del_juego, vr, inicio = sesion
@@ -65,7 +74,16 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
         vr=vr,
         inicio=inicio,
         plugins=tuple(plugins),
+        recortado=falta_algo,
     )
+
+
+def _empieza_una_corrida(linea: str) -> bool:
+    """Aunque la cabecera esté cortada, en la letra que sea, o pegada a un renglón que quedó por la mitad."""
+    linea = linea.rstrip("\0")  # Los nulos con que un corte de luz puede dejar el final del archivo.
+    nombre = _NOMBRE_DE_UN_MOD.match(linea)
+    sin_el_nombre = linea if nombre is None else linea[nombre.end() :]
+    return _ARRANQUE in sin_el_nombre or (linea != "" and any(comienzo.startswith(linea) for comienzo in _COMIENZOS))
 
 
 def _interpretar_cabecera(linea: str) -> _Cabecera | None:
@@ -77,15 +95,19 @@ def _interpretar_cabecera(linea: str) -> _Cabecera | None:
 
 
 def _interpretar_plugin(numero: int, linea: str) -> PluginDeSkse | None:
+    """Qué dijo SKSE de una DLL; ``None`` si el renglón está roto."""
     if fallo := _NO_SE_PUDO_CARGAR.match(linea):
         return PluginDeSkse(numero, _nombre_de_archivo(fallo[1]), False, f"couldn't load plugin {fallo[2]}")
+    if ajena := _NO_ES_DE_SKSE.match(linea):
+        return PluginDeSkse(numero, _nombre_de_archivo(ajena[1]), False, ajena[2])
     if not linea.startswith("plugin ") or (fin := _FIN_DE_LA_DLL.search(linea)) is None:
         return None
-    versiones = list(_FIN_DE_LA_VERSION.finditer(linea, fin.end()))
-    if not versiones:
+    if (version := _HASTA_LA_VERSION.match(linea, fin.end())) is None:
         return None
     dll = _nombre_de_archivo(linea[len("plugin ") : fin.start() + len(".dll")])
-    estado = _COLA.sub("", linea[versiones[-1].end() :])
+    estado = _COLA.sub("", linea[version.end() :])
+    if estado != _CARGADO and _CARGADO.startswith(estado):
+        return None  # ``loaded corr``: está cortado. Darla por rechazada sería acusar a una DLL que cargó.
     return PluginDeSkse(numero, dll, estado.startswith(_CARGADO), estado)
 
 

@@ -39,13 +39,18 @@ motivo de una lista cerrada:
 | `demasiado_grande` | Más de 16 MB o de 250.000 líneas |
 | `en_escritura` | Cambió mientras se leía |
 | `formato_desconocido` | No es de un logger soportado, no dice qué falló, tiene más de un crash o la numeración de plugins no cierra |
-| `truncado` | La lista de plugins falta, tiene un renglón cortado o no llega al total que el log declara |
+| `truncado` | La lista de plugins falta, tiene un renglón roto o no llega al total que el log declara |
 
 ### 2.2 El formato se decide por la cabecera
 
 El nombre del archivo lo cambia cualquiera. Se exige que las primeras 40 líneas digan qué logger escribió,
 qué versión de Skyrim SE o AE corría y qué falló. Sin eso no hay interpretación: Trainwreck también escribe
 logs de Starfield, y Crash Logger también guarda volcados de hilos a pedido, sin que haya habido un crash.
+
+Las tres cosas tienen que salir del mismo log. Si alguna aparece repetida, en el archivo hay más de un crash, aunque
+del primero haya quedado un solo renglón, y no se interpreta ninguno. Hay un caso que no se distingue: si de un log de
+Crash Logger queda solo la línea `CRASH TIME:`, entera, y le sigue otro que no la escribe, el conjunto es igual a un
+log sano y da la hora del primero.
 
 El nombre sí se usa para **no perder** un crash: un archivo vacío o ilegible con nombre de crash log figura
 en la lista. Saltearlo haría pasar por «el último crash» a uno anterior.
@@ -55,9 +60,13 @@ en la lista. Saltearlo haría pasar por «el último crash» a uno anterior.
 Es lo último que se escribe. Si el log declara un total, tiene que coincidir con lo leído, y la numeración
 tiene que ser correlativa. Con un renglón de menos, todos los FormID siguientes apuntarían a otro mod.
 
-Las versiones que no declaran un total solo permiten comprobar que cada renglón termine en un plugin. Hay dos cortes
-que no se ven acá: justo al final de una línea, y dentro de un nombre como `Parche.esp - Otro.esp`, justo después del
-primer `.esp`. Los detecta la comparación con el perfil activo, que es parte de la correlación con MO2.
+Además, cada renglón se tiene que entender entero, también el encabezado y el del total. Un renglón roto no pasa aunque
+la cuenta cierre: es un plugin que el juego tenía cargado, así que la cuenta está mal.
+
+Las versiones que no declaran un total solo permiten comprobar que cada renglón termine en un plugin y que esté al
+menos `Skyrim.esm`. Hay dos cortes que no se ven acá: justo al final de una línea, y dentro de un nombre como
+`Parche.esp - Otro.esp`, justo después del primer `.esp`. Los detecta la comparación con el perfil activo, que es
+parte de la correlación con MO2.
 
 ### 2.4 Lo que no se conoce se saltea
 
@@ -68,12 +77,17 @@ ensucia lo que sí se sabe leer.
 
 Debajo de un objeto, el log también describe los que cuelgan de él: una referencia y su objeto base, una malla y su
 dueño. Mezclarlos culparía a un mod por el objeto de otro. Por eso el FormID, la clase y los plugins salen siempre de
-la misma descripción, y el objeto de abajo figura aparte con lo suyo. Una malla no tiene FormID: toma todo de su
-dueño, que es el que tiene más cerca. Un personaje no hace lo mismo con su objeto base: en .NET Script Framework, si el log
-no dice el FormID del personaje, queda sin FormID y la base figura aparte.
+la misma descripción, y el objeto de abajo figura aparte con lo suyo.
+
+La única que toma datos de otro es una malla, porque no tiene FormID: los toma todos de su dueño, que es el que tiene
+más cerca. Se la reconoce por cómo empieza su clase: `Ni` o `BS`, del motor gráfico, y `bhk` o `hk`, de la física. Un
+personaje sí tiene FormID. Si el log no lo dice, queda sin él, y la malla que cuelga de él también: lo que sigue abajo
+es su objeto base, que figura aparte.
+
+Un FormID es de un solo objeto. Lo que el log diga de él en distintas partes se junta, aunque lo llame de otra manera.
 
 De quién es cada dato lo dice la sangría o, en .NET Script Framework, el paréntesis. Un dato que no se sabe de quién
-es no se le adjudica a ninguno, y la lectura avisa que quedó evidencia afuera.
+es, o un renglón que no se entiende, no se le adjudica a ninguno, y la lectura avisa que quedó evidencia afuera.
 
 ### 2.6 La hora de la última partida sale de la cabecera de SKSE
 
@@ -82,8 +96,12 @@ No encontré dónde esté documentado: se dedujo de doce cabeceras publicadas. T
 y 2026, y cada versión del juego aparece después que la anterior.
 
 Se usa ese dato y no la fecha del archivo. Tampoco hace falta suponer que SKSE lo reescribe en cada arranque: si
-hay varias corridas, vale la última. Si su cabecera no se entiende o no da una hora posible, no hay sesión: contestar
-con la anterior sería decir cuándo arrancó otra partida.
+hay varias corridas, vale la última. Si su cabecera está cortada, no se entiende o no da una hora posible, no hay
+sesión: contestar con la anterior sería decir cuándo arrancó otra partida.
+
+De cada DLL queda la frase de SKSE, tal cual. Que no la haya aceptado no alcanza para culparla:
+`does not appear to be an SKSE plugin` quiere decir que no usa SKSE, y Windows puede haberla cargado igual. Un renglón
+roto no se da por un rechazo: la DLL no figura, y la lectura avisa que falta algo.
 
 ### 2.7 El texto del log no es confiable
 
@@ -124,6 +142,7 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 | .NET Script Framework: plugins light (`[FE 01C]`) | [foro de Nexus](https://forums.nexusmods.com/topic/10507268-help-reading-crash-log/) |
 | `skse64.log`: cabecera y estado de cada DLL | [LSMU2iXD](https://pastebin.com/LSMU2iXD), [cH5GFz5e](https://pastebin.com/cH5GFz5e) |
 | `skse64.log`: la versión del juego empaquetada (`01050170`) junto a la legible (`1.5.23.0`) | [mhnJX0qW](https://pastebin.com/mhnJX0qW) |
+| `skse64.log`: `does not appear to be an SKSE plugin`, y por qué no es una falla | [Nexus 31146](https://www.nexusmods.com/skyrimspecialedition/mods/31146) |
 | Volcado de hilos de Crash Logger | [Nexus 59818](https://www.nexusmods.com/skyrimspecialedition/mods/59818) |
 
 **Sin confirmar**, porque solo se pudieron leer extractos y no los archivos enteros:
