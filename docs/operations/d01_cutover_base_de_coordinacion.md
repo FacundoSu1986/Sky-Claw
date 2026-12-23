@@ -17,7 +17,7 @@ falsa sensación de seguridad.
 |---|---|
 | Inventaría las raíces legadas **conocidas** y clasifica cada base | Cerrar toda instancia y **demostrar terminalidad** |
 | **Bloquea** si puede leer el estado y encuentra trabajo en vuelo: TX abiertas en `transactions`/`journal_entries`, handoffs activos en `deployment_handoffs`, receipts `unresolved` en `stale_pending_sweep_receipts`, o leases con vencimiento futuro | No relanzar el binario viejo con operaciones inciertas |
-| **Bloquea también cuando NO puede leer**: tabla del esquema ausente, error de consulta, dato fuera de contrato (`NULL`/no finito), base que cambió durante la lectura, base ilegible o `-wal` que SQLite no lee hasta el último commit (§2.2) ⇒ `ILEGIBLE`; raíz que no se puede examinar ⇒ error de inventario. Ninguno es admisible | — |
+| **Bloquea también cuando NO puede leer**: tabla del esquema ausente, error de consulta, dato fuera de contrato (`NULL`/no finito), base que cambió durante la lectura, base ilegible o `-wal` que SQLite no lee hasta el último commit (con un límite: §2.2) ⇒ `ILEGIBLE`; raíz que no se puede examinar ⇒ error de inventario. Ninguno es admisible | — |
 | Inventaría en **cada** arranque las raíces declaradas en `d01_cutover/` | **Declarar** toda raíz desde la que se lanzó el binario viejo (§2) |
 | Backup consistente **a pedido explícito** (API de SQLite) | Conservar ese backup fuera de la máquina |
 | No borra, mueve, renombra, adopta ni fusiona estado legado | Decidir qué hacer con el journal histórico |
@@ -129,9 +129,9 @@ Vocabulario cerrado de estado y qué significa para el cutover:
 | Estado | Significado | ¿Admite seguir? |
 |---|---|---|
 | `AUSENTE` | no hay base en esa raíz | **Sí** |
-| `OK` | legible, sin trabajo en vuelo | **Sí** |
+| `OK` | legible, y el inventario no encontró trabajo en vuelo (límite: §2.2) | **Sí** |
 | `PENDIENTE` | hay operación no terminal | **NO → HOLD** |
-| `ILEGIBLE` | existe y no se puede leer como SQLite, tiene al lado un `*-wal.corrupted.*` con transacciones (§2.1), o SQLite perdería algo de su `-wal` (§2.2) | **NO → HOLD** |
+| `ILEGIBLE` | existe y no se puede leer como SQLite, tiene al lado un `*-wal.corrupted.*` con transacciones (§2.1), o el inventario detectó que SQLite perdería algo de su `-wal` (§2.2) | **NO → HOLD** |
 | `SIN_PERMISO` | existe y no se puede abrir | **NO → HOLD** |
 
 **El inventario no modifica el contenido:** abre por URI canónica en sólo lectura
@@ -179,8 +179,9 @@ conn.close()
 print("estado:", {b.ruta.name: (b.estado, b.detalle) for b in informe.bases})
 ```
 
-- `integridad: ok` y estado `OK`: no había trabajo en vuelo. Guardá la copia y
-  el archivo apartado **fuera** de la raíz, y repetí el inventario.
+- `integridad: ok` y estado `OK`: el inventario no encontró daño ni trabajo en vuelo. No es una prueba
+  absoluta: hay un daño que no puede detectar (ver **Límite** en §2.2). Guardá la copia y el archivo apartado
+  **fuera** de la raíz, sin borrarlos, y repetí el inventario.
 - `integridad: ok` y `PENDIENTE`: esa operación quedó a medias. **HOLD**, igual que cualquier `PENDIENTE`.
 - `ILEGIBLE`: el archivo apartado está dañado y SQLite descarta una parte **sin avisar**, así que
   `integridad: ok` no prueba nada. **HOLD**, se escala con los dos archivos sin tocar.
