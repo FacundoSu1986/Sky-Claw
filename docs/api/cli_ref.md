@@ -25,7 +25,7 @@ ancla `tests/test_cli_help_defaults.py`.
 | Opción | Valores o default | Uso |
 |---|---|---|
 | `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover`, `stage6` | Selecciona el modo |
-| `--provider` | `anthropic`, `deepseek`, `openai`, `ollama`; default: config o `deepseek` | Proveedor LLM |
+| `--provider` | `anthropic`, `deepseek`, `openai`, `ollama` (hoy no funciona: pendiente P6); default: config o `deepseek` | Proveedor LLM |
 | `--mo2-root` | config o `C:\MO2Portable` | Instancia portable |
 | `--skyrim-path` | config o vacío | Instalación; obligatoria para `vfs-health` |
 | `--profile` | `MO2_PROFILE` o `Default` | Perfil MO2 de **toda** la sesión |

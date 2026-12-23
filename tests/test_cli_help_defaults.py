@@ -181,3 +181,15 @@ def test_parse_args_conserva_el_default_de_modo_por_contexto(
 
     # Verificar
     assert args.mode == modo_esperado
+
+
+@pytest.mark.parametrize("opcion", ["--mode", "--provider"])
+def test_cli_ref_lista_exactamente_las_opciones_del_parser(opcion: str) -> None:
+    """La fila de ``docs/api/cli_ref.md`` y los ``choices`` del parser no pueden divergir (merge #1233 x #1246)."""
+    doc = pathlib.Path(__file__).resolve().parent.parent / "docs" / "api" / "cli_ref.md"
+    [fila] = [ln for ln in doc.read_text(encoding="utf-8").splitlines() if ln.startswith(f"| `{opcion}` |")]
+    # Solo la columna de valores y hasta el default, que repite una de las opciones.
+    documentadas = re.findall(r"`([^`]+)`", fila.split("|")[2].split("default:")[0])
+    choices = cli._build_parser()._option_string_actions[opcion].choices
+    assert choices is not None
+    assert sorted(documentadas) == sorted(choices)
