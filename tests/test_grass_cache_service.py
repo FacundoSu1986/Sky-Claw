@@ -3166,3 +3166,42 @@ async def test_falla_i2_emite_un_solo_log_estructurado_stage_8(
     _assert_error_de_contrato(resultado, "híbrido")
     registros_stage8 = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 8]
     assert len(registros_stage8) == 1, f"se esperaba 1 log stage=8, hubo {len(registros_stage8)}: {registros_stage8}"
+
+
+async def test_lectura_previa_fallida_no_deja_hold_y_el_reintento_genera(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sin lanzamiento no hay incidente: un archivo tomado por otro programa pide reintentar, no un HOLD manual."""
+    import sky_claw.local.tools.grass_cache_service as svc_mod
+    from sky_claw.local.tools.grass_cache_safety import exigir_sin_hold_usvfs_incidente, ruta_hold_usvfs_incidente
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    mod_p = tmp_path / "mo2" / "mods" / "SkyClaw - Grass Cache [Default]"
+    (mod_p / "grass").mkdir(parents=True)
+    (mod_p / "grass" / "Tamrielx0000y0000.cgid").write_bytes(b"INTACTO")
+
+    def _archivo_tomado(ruta: pathlib.Path) -> tuple[int, str]:
+        raise PermissionError(13, "usado por otro proceso", str(ruta))
+
+    with (
+        monkeypatch.context() as m,
+        caplog.at_level(logging.WARNING, logger="sky_claw.local.tools.grass_cache_service"),
+    ):
+        m.setattr(svc_mod, "_sha256_archivo_link_safe", _archivo_tomado)
+        primero = await service.generate(dict(_PAYLOAD))
+
+    _assert_error_de_contrato(primero, "volvé a intentar")
+    assert mod_p.name in primero["message"]
+    assert "incidente_seguridad_usvfs" not in primero
+    colab["runner_factory"].assert_not_called()
+    colab["profile_manager"].teardown.assert_awaited()
+    assert not ruta_hold_usvfs_incidente(estado).exists()
+    exigir_sin_hold_usvfs_incidente(estado)
+    assert len([r for r in caplog.records if getattr(r, "pipeline_stage", None) == 8]) == 1
+
+    segundo = await service.generate(dict(_PAYLOAD))
+
+    assert segundo["success"] is True, segundo["message"]

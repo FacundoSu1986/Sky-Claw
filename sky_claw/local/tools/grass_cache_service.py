@@ -487,8 +487,12 @@ def _capturar_snapshot_proveedores_excluidos(
     mods_dir: pathlib.Path,
     perfil_origen: str,
     mods_excluidos: Iterable[str],
-) -> tuple[dict[str, dict[str, tuple[int, str]]], dict[str, Any] | None]:
-    """Snapshot link-safe de `[P]` y todos los proveedores excluidos antes de lanzar NGIO (D-E4)."""
+) -> dict[str, dict[str, tuple[int, str]]]:
+    """Snapshot link-safe de `[P]` y todos los proveedores excluidos antes de lanzar NGIO (D-E4).
+
+    Si no se puede leer, corta la corrida sin registrar un HOLD: NGIO todavía no se lanzó, así que no hay daño
+    posible, y el próximo intento vuelve a comprobarlo desde cero.
+    """
     snapshot: dict[str, dict[str, tuple[int, str]]] = {}
     for nombre in _nombres_proveedores_a_vigilar(perfil_origen, mods_excluidos):
         try:
@@ -499,13 +503,12 @@ def _capturar_snapshot_proveedores_excluidos(
             if archivos:
                 snapshot[nombre] = archivos
         except OSError as exc:
-            return {}, {
-                "mod_afectado": nombre,
-                "detalle": f"No pude tomar el snapshot previo de integridad de '{nombre}': {exc}",
-                "archivos_afectados": [{"mod": nombre, "ruta_relativa": ".", "estado": "ilegible_previo"}],
-                "remediacion": "Revisá permisos y enlaces del mod antes de volver a generar.",
-            }
-    return snapshot, None
+            raise GrassCacheServiceError(
+                f"No se generó nada: no pude leer el mod '{nombre}' para protegerlo ({exc}). Puede que otro "
+                "programa (por ejemplo, el antivirus) lo esté usando: esperá un momento y volvé a intentar. Si se "
+                "repite, revisá los permisos y que la carpeta del mod no contenga enlaces."
+            ) from exc
+    return snapshot
 
 
 def _verificar_snapshot_proveedores_excluidos(
@@ -1335,6 +1338,15 @@ class GrassCacheService:
                                 plazo=900.0,
                             )
                             config = dataclasses.replace(config, evidencia_usvfs=evidencia_autenticada)
+                        snapshot_excluidos = await esperar_terminar(
+                            asyncio.to_thread(
+                                _capturar_snapshot_proveedores_excluidos,
+                                pm.mods_dir,
+                                pm.source_profile,
+                                evidencia_i2.mods_excluidos,
+                            ),
+                            descripcion="snapshot_proveedores_excluidos",
+                        )
                     except Exception as exc:  # noqa: BLE001 — registrar antes del teardown en finally
                         etapa_registrada = True
                         logger.warning(
@@ -1343,35 +1355,6 @@ class GrassCacheService:
                             extra={"pipeline_stage": 8, "tx_id": journal_tx},
                         )
                         raise
-                    snapshot_excluidos, incidente_previo = await esperar_terminar(
-                        asyncio.to_thread(
-                            _capturar_snapshot_proveedores_excluidos,
-                            pm.mods_dir,
-                            pm.source_profile,
-                            evidencia_i2.mods_excluidos,
-                        ),
-                        descripcion="snapshot_proveedores_excluidos",
-                    )
-                    if incidente_previo is not None:
-                        incidente_usvfs = incidente_previo
-                        await esperar_terminar(
-                            asyncio.to_thread(
-                                _persistir_incidente_fail_closed,
-                                estado,
-                                perfil=pm.source_profile,
-                                run_id=run_id,
-                                incidente=incidente_previo,
-                                tx_id=journal_tx,
-                            ),
-                            descripcion="registrar_hold_usvfs_incidente",
-                        )
-                        etapa_registrada = True
-                        logger.error(
-                            "INCIDENTE DE SEGURIDAD USVFS previo al lanzamiento: %s",
-                            incidente_previo["detalle"],
-                            extra={"pipeline_stage": 8, "tx_id": journal_tx},
-                        )
-                        raise GrassCacheServiceError(incidente_previo["detalle"])
                     if self._vfs_broker is not None:
                         runner = self._runner_factory(
                             config,

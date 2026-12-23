@@ -1,6 +1,9 @@
 # Validación empírica en rig Windows — PR-E: `remove()` bajo USVFS `0.5.6.1` y verificación brokered (`PR_E_RIG_PASS`)
 
 - **Estado:** `PR_E_RIG_PASS` (cierra puerta `D-E6` de PR-E)
+- **Vigencia (nota del 2026-12-23):** esta evidencia es del commit indicado abajo, anterior a #1246. Desde #1246 `main`
+  rechaza la generación NGIO vía broker (`NGIO_BROKERED_UNAVAILABLE`), así que PR-E no habilita todavía ninguna corrida.
+  Cuando el broker vuelva a admitir NGIO hay que repetir el rig, esta vez con Skyrim y NGIO reales.
 - **Fecha de ejecución:** 2026-12-19 (UTC 2026-12-20)
 - **Commit validado:** `a5696761c691782ec6a8c1b19a12ffd5d0c7330d` (rama `feat/grass-pr-e-seguridad-usvfs`, base `origin/main` `4757c60b`)
 - **Entorno real del rig:** `G:\SkyClaw_R0_Rig_G` (instancia portable aislada), **Mod Organizer 2 `2.5.2`**, **USVFS `0.5.6.1`**, `instance_id = mo2-e51d9782e19a167d`, `SKYCLAW_ISOLATED=1`, `HOME`/`USERPROFILE`/`state_dir` aislados dentro de la carpeta del run en `G:\Tests_Agentes\`, worker Python `3.11` nativo (no trampoline de venv).
