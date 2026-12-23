@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -9,10 +12,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from sky_claw.local.frozen_runtime import cofre_preparacion
-from sky_claw.local.frozen_runtime.cofre_preparacion import CofrePreparacion, PreparacionCofreError
+from sky_claw.local.frozen_runtime import cofre_preparacion, provisioning
+from sky_claw.local.frozen_runtime.cofre_preparacion import (
+    CofrePreparacion,
+    CopiaEnCursoError,
+    CopiaInterrumpidaError,
+    PreparacionCofreError,
+)
 from sky_claw.local.frozen_runtime.errors import IdentidadPropietarioNoVerificadaError, RuntimeSetupError
 from sky_claw.local.frozen_runtime.owner_consent import IdentidadPropietario, verificar_identidad_telegram
+from sky_claw.local.frozen_runtime.root_lock import participant_lock
 from tests.test_frozen_runtime_p7_provisioning import _escribir_arbol, parche_identidad  # noqa: F401
 
 _PASOS = ("A3", "A1", "A2", "A4a", "A4b")
@@ -223,3 +232,152 @@ def test_a3_rechaza_la_fuente_sin_lanzador(preparacion: CofrePreparacion, tmp_pa
         preparacion.proponer("A3")
     assert not preparacion.stock_reference_file.exists()
     assert not preparacion.storage_root.exists()
+
+
+#: Los pasos que copian Skyrim: tardan minutos y se pueden cortar.
+_PASOS_QUE_COPIAN = ("A4a", "A4b")
+_MORIR_CON_EL_LOCK = """
+import os, sys
+from pathlib import Path
+from sky_claw.local.frozen_runtime.root_lock import participant_lock
+raiz = Path(sys.argv[1])
+(raiz / "state").mkdir(parents=True, exist_ok=True)
+participant_lock(raiz).assert_owned()
+os._exit(9)
+"""
+
+
+class _Corte(BaseException):
+    """La copia se detiene como en un cierre: sin pasar por el manejo de errores del motor."""
+
+
+def _llegar_a(preparacion: CofrePreparacion, propietario: IdentidadPropietario, paso: str) -> None:
+    for previo in _PASOS[: _PASOS.index(paso)]:
+        preparacion.ejecutar(preparacion.proponer(previo), propietario)
+
+
+def _morir_con_el_lock(raiz: Path) -> None:
+    """Un proceso real toma el lock del cofre y muere sin soltarlo."""
+    repo = Path(__file__).resolve().parents[1]
+    hijo = subprocess.run([sys.executable, "-c", _MORIR_CON_EL_LOCK, str(raiz)], cwd=repo, timeout=60, check=False)
+    assert hijo.returncode == 9
+
+
+def _cortar_la_copia(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario, paso: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    propuesta = preparacion.proponer(paso)
+
+    def copiar_un_archivo(origen: Path, destino: Path, archivos, *_args, **_kwargs) -> None:
+        primero = destino / archivos[0].rel_path
+        primero.parent.mkdir(parents=True)
+        shutil.copy(origen / archivos[0].rel_path, primero)
+        raise _Corte
+
+    with monkeypatch.context() as parche:
+        parche.setattr(provisioning, "copiar_arbol_independiente", copiar_un_archivo)
+        with pytest.raises(_Corte):
+            preparacion.ejecutar(propuesta, propietario)
+
+
+@pytest.mark.parametrize("proceso_muerto", [False, True])
+@pytest.mark.parametrize("paso", _PASOS_QUE_COPIAN)
+def test_una_copia_cortada_dice_que_borrar_y_despues_se_puede_retomar(
+    preparacion: CofrePreparacion,
+    propietario: IdentidadPropietario,
+    paso: str,
+    proceso_muerto: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _llegar_a(preparacion, propietario, paso)
+    _cortar_la_copia(preparacion, propietario, paso, monkeypatch)
+    if proceso_muerto:
+        _morir_con_el_lock(preparacion.storage_root)
+    antes = _archivos(preparacion.storage_root.parent)
+
+    with pytest.raises(CopiaInterrumpidaError) as corte:
+        preparacion.siguiente_paso()
+
+    assert _archivos(preparacion.storage_root.parent) == antes
+    carpeta = preparacion.clone_parent if paso == "A4b" else preparacion.storage_root / "versions"
+    assert corte.value.restos == tuple(carpeta.iterdir())
+    assert all(str(resto) in str(corte.value) for resto in corte.value.restos)
+
+    for resto in corte.value.restos:
+        shutil.rmtree(resto)
+    for pendiente in _PASOS[_PASOS.index(paso) :]:
+        assert preparacion.siguiente_paso() == pendiente
+        preparacion.ejecutar(preparacion.proponer(pendiente), propietario)
+    assert preparacion.siguiente_paso() is None
+
+
+def test_un_corte_antes_de_publicar_la_version_tambien_nombra_su_procedencia(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _llegar_a(preparacion, propietario, "A4a")
+    propuesta = preparacion.proponer("A4a")
+
+    def cortar(*_args, **_kwargs) -> None:
+        raise _Corte
+
+    with monkeypatch.context() as parche:
+        parche.setattr(provisioning, "construir_generation_metadata_desde_identidad", cortar)
+        with pytest.raises(_Corte):
+            preparacion.ejecutar(propuesta, propietario)
+
+    with pytest.raises(CopiaInterrumpidaError) as corte:
+        preparacion.siguiente_paso()
+    assert [resto.is_dir() for resto in corte.value.restos] == [True, False]
+    for resto in corte.value.restos:
+        shutil.rmtree(resto) if resto.is_dir() else resto.unlink()
+    preparacion.ejecutar(preparacion.proponer("A4a"), propietario)
+    assert preparacion.siguiente_paso() == "A4b"
+
+
+def test_reservar_el_espacio_se_retoma_si_murio_el_proceso(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario
+) -> None:
+    _llegar_a(preparacion, propietario, "A2")
+    _morir_con_el_lock(preparacion.storage_root)
+
+    preparacion.ejecutar(preparacion.proponer("A2"), propietario)
+
+    assert preparacion.siguiente_paso() == "A4a"
+
+
+@pytest.mark.parametrize("paso", _PASOS_QUE_COPIAN)
+def test_mientras_copia_no_pide_borrar_nada(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario, paso: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _llegar_a(preparacion, propietario, paso)
+    propuesta = preparacion.proponer(paso)
+    copiar = provisioning.copiar_arbol_independiente
+    consultas = []
+
+    def copiar_y_consultar(*args, **kwargs):
+        resultado = copiar(*args, **kwargs)
+        with pytest.raises(CopiaEnCursoError):
+            preparacion.siguiente_paso()
+        consultas.append(paso)
+        return resultado
+
+    monkeypatch.setattr(provisioning, "copiar_arbol_independiente", copiar_y_consultar)
+    preparacion.ejecutar(propuesta, propietario)
+
+    assert consultas == [paso]
+
+
+@pytest.mark.parametrize("paso", ("A2", *_PASOS_QUE_COPIAN))
+def test_no_le_quita_el_lock_a_un_proceso_vivo(
+    preparacion: CofrePreparacion, propietario: IdentidadPropietario, paso: str
+) -> None:
+    _llegar_a(preparacion, propietario, paso)
+    propuesta = preparacion.proponer(paso)
+    (preparacion.storage_root / "state").mkdir(parents=True, exist_ok=True)
+
+    with participant_lock(preparacion.storage_root) as ajeno:
+        with pytest.raises(PreparacionCofreError):
+            preparacion.ejecutar(propuesta, propietario)
+        ajeno.assert_owned()
+
+    assert preparacion.siguiente_paso() == paso

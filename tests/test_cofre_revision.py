@@ -20,6 +20,7 @@ import pytest
 
 from sky_claw.app import cofre
 from sky_claw.app.comms.golden_master_hitl import ObjetivoTransicionGoldenMaster
+from sky_claw.local.frozen_runtime import cofre_preparacion
 from sky_claw.local.frozen_runtime.clones import cargar_runtime_clone_record
 from sky_claw.local.frozen_runtime.effective_runtime import desired_runtime_from_storage
 from sky_claw.local.frozen_runtime.state import save_frozen_runtime_state
@@ -260,3 +261,24 @@ def test_solo_la_tarjeta_lee_la_autoridad_sin_verificar_el_contenido():
         "sky_claw/local/frozen_runtime/pending_reconciliation.py",
         "sky_claw/local/frozen_runtime/runtime_clone_binder.py",
     }
+
+
+@pytest.mark.parametrize(
+    ("falla", "estado", "texto"),
+    [
+        (cofre_preparacion.CopiaInterrumpidaError((Path("D:/Cofre/a medias"),)), "Copia interrumpida", "a medias"),
+        (cofre_preparacion.CopiaEnCursoError("copiando"), "Copiando Skyrim", "No cierres Sky-Claw"),
+    ],
+)
+async def test_la_tarjeta_distingue_una_copia_cortada_de_una_en_curso(armado, monkeypatch, falla, estado, texto):
+    def siguiente_paso(_self):
+        raise falla
+
+    monkeypatch.setattr(cofre, "_version_copia", lambda *_: None)
+    monkeypatch.setattr(cofre_preparacion.CofrePreparacion, "siguiente_paso", siguiente_paso)
+
+    visual = await armado.controlador.estado()
+
+    assert visual.estado == estado
+    assert texto in visual.detalle
+    assert "preparar" not in visual.acciones

@@ -165,7 +165,7 @@ def crear_tarjeta_cofre(
             titulo = ui.label("Consultando el cofre…" if consultar is not None else "Cofre sin configurar").style(
                 "font-family:'Cinzel',serif; font-size:14px; color:#ecd9a8;"
             )
-            detalle = ui.label("").style("color:#d7c9ac; font-size:15px;")
+            detalle = ui.label("").style("color:#d7c9ac; font-size:15px; overflow-wrap:anywhere;")
             aviso = ui.label("").style("color:#d7c9ac; font-size:15px;")
         with ui.element("div").style(
             "display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));"

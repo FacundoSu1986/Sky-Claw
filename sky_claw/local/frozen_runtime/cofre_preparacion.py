@@ -8,6 +8,7 @@ import os
 import stat
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from sky_claw.local.frozen_runtime.provisioning import (
     CopiaStockVerificada,
     StockReference,
     _exigir_sin_transicion,
+    _sidecar_path,
     adoptar_copia_stock,
     cargar_digest_aprobado_stock,
     cargar_referencia_stock,
@@ -36,10 +38,16 @@ from sky_claw.local.frozen_runtime.provisioning import (
     verificar_procedencia_stock_generacion,
     verificar_runtime_setup,
 )
+from sky_claw.local.frozen_runtime.root_lock import (
+    LockDisposition,
+    inspect_frozen_runtime_root_lock,
+    participant_lock,
+)
 from sky_claw.local.frozen_runtime.state import load_frozen_runtime_state
 from sky_claw.local.frozen_runtime.storage import (
     active_state_path,
     admitir_storage_root,
+    generation_dir,
     generations_state_dir,
     initialize_frozen_runtime_storage,
 )
@@ -51,6 +59,18 @@ from sky_claw.local.runtime_vault.verification import tree_digest_from_files
 
 class PreparacionCofreError(FrozenRuntimeError):
     """No se puede continuar con una preparación incompleta o ambigua."""
+
+
+class CopiaEnCursoError(PreparacionCofreError):
+    """Skyrim se está copiando ahora, en este Sky-Claw o en otro."""
+
+
+class CopiaInterrumpidaError(PreparacionCofreError):
+    """Una copia se cortó antes de terminar y el motor no escribe sobre lo que quedó."""
+
+    def __init__(self, restos: tuple[Path, ...]) -> None:
+        self.restos = restos
+        super().__init__(f"Una copia de Skyrim quedó a medias en: {', '.join(map(str, restos))}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +197,28 @@ class CofrePreparacion:
         alcance = [paso, evidencia, self.clone_id, [os.path.normcase(ruta) for ruta in rutas]]
         return hashlib.sha256(json.dumps(alcance, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
+    def _exigir_sin_copia_a_medias(self, *destinos: Path, publicada: Callable[[], bool]) -> None:
+        """Antes de copiar no tiene que haber nada en el destino. Solo lee: qué se borra lo decide el propietario."""
+        restos = tuple(destino for destino in destinos if os.path.lexists(destino))
+        if not restos:
+            return
+        lock = inspect_frozen_runtime_root_lock(self.storage_root).disposition
+        # Pudo terminar entre la lectura del registro y la del lock.
+        if lock in (LockDisposition.HELD_BY_LIVE_OWNER, LockDisposition.ACQUIRING) or publicada():
+            raise CopiaEnCursoError("Skyrim se está copiando. Esperá a que termine.")
+        if lock not in (LockDisposition.FREE, LockDisposition.ORPHANED):
+            raise PreparacionCofreError("No se pudo confirmar si la copia de Skyrim sigue en curso.")
+        raise CopiaInterrumpidaError(restos)
+
+    def _soltar_lock_de_un_proceso_muerto(self) -> None:
+        """Un cierre brusco deja el lock tomado, y sin esto fallan todos los reintentos.
+
+        ``root_lock`` prueba que el dueño murió antes de reclamarlo. Se llama con el paso ya aprobado.
+        """
+        if inspect_frozen_runtime_root_lock(self.storage_root).disposition is LockDisposition.ORPHANED:
+            with participant_lock(self.storage_root, reclaim_orphaned=True) as lock:
+                lock.assert_owned()
+
     def _siguiente_paso(self, rutas: tuple[Path, ...]) -> str | None:
         inicializado = load_frozen_runtime_state(active_state_path(self.storage_root)).found
         if inicializado:
@@ -195,13 +237,23 @@ class CofrePreparacion:
         if not inicializado:
             return "A2"
         generacion = construir_generation_id(referencia.expected_runtime.game_version, referencia.expected_tree)
-        if not _archivo_presente(generations_state_dir(self.storage_root) / f"{generacion}.json"):
+        registro_version = generations_state_dir(self.storage_root) / f"{generacion}.json"
+        if not _archivo_presente(registro_version):
+            self._exigir_sin_copia_a_medias(
+                generation_dir(self.storage_root, generacion),
+                _sidecar_path(self.storage_root, generacion),
+                publicada=lambda: _archivo_presente(registro_version),
+            )
             return "A4a"
         metadata = leer_generation_metadata(self.storage_root, generacion)
         if metadata.tree_digest != referencia.expected_tree or metadata.runtime_identity != referencia.expected_runtime:
             raise PreparacionCofreError("El contenido guardado no coincide con la versión que se aprobó.")
         registro = cargar_runtime_clone_record(self.storage_root, self.clone_id)
         if registro is None:
+            self._exigir_sin_copia_a_medias(
+                self.clone_parent / self.clone_id,
+                publicada=lambda: cargar_runtime_clone_record(self.storage_root, self.clone_id) is not None,
+            )
             return "A4b"
         if registro.source_generation_id != generacion or Path(registro.root_path) != self.clone_parent / self.clone_id:
             raise PreparacionCofreError("El destino de juego ya se usa en otra preparación.")
@@ -335,7 +387,10 @@ class CofrePreparacion:
             # La referencia y el comprobante de autorización se publican primero.
             # El digest es el punto de compromiso que habilita A2.
             escribir_evidencia_cofre(archivo_aprobado, referencia.reference_digest + "\n")
-        elif actual.paso == "A2":
+            return
+
+        self._soltar_lock_de_un_proceso_muerto()
+        if actual.paso == "A2":
             resultado = initialize_frozen_runtime_storage(
                 self.storage_root, managed_source_root=self.managed_source_root
             )

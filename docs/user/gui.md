@@ -63,6 +63,10 @@ necesita Telegram. Si encuentra diferencias, la tarjeta lo muestra hasta que
 otra revisión salga bien o cierres Sky-Claw. **Sellar** siempre hace su propia
 comprobación completa antes de pedirte la aprobación.
 
+No cierres Sky-Claw mientras copia Skyrim. Si la copia se corta, la tarjeta dice
+qué carpeta quedó a medias. Fijate que no haya nada tuyo ahí, borrala y elegí
+**Actualizar estado** para retomar desde ese paso.
+
 Si se interrumpe el sellado, la tarjeta muestra el estado guardado y las
 acciones de recuperación disponibles. Las operaciones que requieren comprobar
 superficies se gestionan con el [procedimiento P7](../operations/p7_golden_master_runbook.md#126-transición-pendiente-recuperar-abortar-o-continuar).

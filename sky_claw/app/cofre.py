@@ -311,7 +311,25 @@ def _estado_en_disco(
                 detalle=f"Skyrim {version_candidata} está listo. Sellá el cofre para que MO2 arranque desde ahí.",
             )
 
-    paso = preparacion.siguiente_paso() if preparacion and deseado.clone_id != objetivo.clone_id else None
+    from sky_claw.local.frozen_runtime.cofre_preparacion import CopiaEnCursoError, CopiaInterrumpidaError
+
+    try:
+        paso = preparacion.siguiente_paso() if preparacion and deseado.clone_id != objetivo.clone_id else None
+    except CopiaEnCursoError:
+        return replace(
+            estado,
+            estado=estado.estado if version_guardada else "Copiando Skyrim",
+            detalle="Puede tardar varios minutos. No cierres Sky-Claw hasta que termine.",
+        )
+    except CopiaInterrumpidaError as exc:
+        return replace(
+            estado,
+            estado=estado.estado if version_guardada else "Copia interrumpida",
+            detalle=(
+                f"Una copia de Skyrim quedó a medias. Borrá esto y actualizá el estado para retomarla: "
+                f"{' y '.join(map(str, exc.restos))}. Antes fijate que no hayas guardado nada tuyo ahí."
+            ),
+        )
     if paso:
         return replace(
             estado,
