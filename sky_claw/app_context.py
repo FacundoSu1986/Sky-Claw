@@ -92,6 +92,7 @@ from sky_claw.local.tools.synthesis_cableado import (
 )
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.tools_installer import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, ToolsInstaller, scan_common_paths
+from sky_claw.rutas_db import ruta_derivada_de_db
 
 
 # Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
@@ -2928,14 +2929,14 @@ class AppContext:
             self.bodyslide_cableado = tool_registry.bodyslide_cableado
             self.tool_registry = tool_registry
 
-            history_db = str(self._args.db_path).replace(".db", "_history.db")
+            history_db = str(ruta_derivada_de_db(self._args.db_path, "_history"))
             mo2_profile_path = mo2.data_root / "profiles" / active_profile
 
             # F1: provisionar el vault (si SKYCLAW_VAULT_MASTER_KEY está seteada)
             # y cablearlo al router para habilitar el hot-swap Zero-Trust de
             # credenciales. Sin la env var, vault=None y el router se comporta
             # como hasta ahora (reload_provider → False).
-            vault_db = str(self._args.db_path).replace(".db", "_vault.db")
+            vault_db = str(ruta_derivada_de_db(self._args.db_path, "_vault"))
             credential_vault = await self._await_startup(
                 self._provision_credential_vault(provider_name, api_key or "", vault_db)
             )

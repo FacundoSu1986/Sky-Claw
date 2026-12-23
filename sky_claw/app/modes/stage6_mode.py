@@ -17,6 +17,7 @@ from sky_claw.local.mo2 import wb315_candidate_lab as lab
 from sky_claw.local.mo2.vfs_broker import vfs_instance_id
 from sky_claw.local.mo2.wb315_transaction import fenced_io
 from sky_claw.local.mo2.wrye_bash_contract import _path, stage6_coordination_databases, stage6_sqlite_path
+from sky_claw.rutas_db import SUFIJOS_DERIVADOS, ruta_derivada_de_db
 
 
 def validate_stage6_entry(argv: list[str]) -> None:
@@ -71,8 +72,8 @@ def validate_stage6_entry(argv: list[str]) -> None:
     if registry.suffix != ".db":
         raise ValueError("el registro Stage6 requiere extensión .db")
     # AppContext deriva history/vault del mismo argumento; validar los tres destinos antes de SQLite.
-    for suffix in (".db", "_history.db", "_vault.db"):
-        database = stage6_sqlite_path(pathlib.Path(str(registry).replace(".db", suffix)))
+    for candidata in (registry, *(ruta_derivada_de_db(registry, sufijo) for sufijo in SUFIJOS_DERIVADOS)):
+        database = stage6_sqlite_path(candidata)
         if (
             not database.is_relative_to(root)
             or database.is_relative_to(lock_db.parent)
