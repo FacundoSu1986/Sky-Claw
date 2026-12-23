@@ -63,6 +63,34 @@ def test_composicion_inyecta_el_juego_del_mismo_config_que_el_backend():
     )
 
 
+def test_todo_resolver_de_produccion_recibe_el_juego_elegido_o_declara_por_que_no():
+    """Un resolver sin la selección mira el entorno y puede operar sobre OTRO Skyrim: así falló la GUI.
+
+    Se enumeran todos los constructores: uno nuevo rompe el ancla hasta que pase ``skyrim_install_dir`` o se
+    lo exceptúe acá con su motivo.
+    """
+    # ``--mode vfs-health``: recibe el juego por ``--skyrim-path`` y sólo le pide a este resolver rutas de MO2.
+    sin_juego = {"sky_claw/__main__.py"}
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    constructores = {}
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        codigo = archivo.read_text(encoding="utf-8")
+        if "PathResolutionService(" not in codigo:
+            continue
+        for nodo in ast.walk(ast.parse(codigo)):
+            if isinstance(nodo, ast.Call) and ast.unparse(nodo.func).split(".")[-1] == "PathResolutionService":
+                claves = {clave.arg for clave in nodo.keywords}
+                constructores.setdefault(archivo.relative_to(raiz).as_posix(), []).append(
+                    "skyrim_install_dir" in claves
+                )
+    assert constructores == {
+        "sky_claw/__main__.py": [False],
+        "sky_claw/app/orchestrator/supervisor.py": [True],
+        "sky_claw/app_context.py": [True],
+    }
+    assert {archivo for archivo, pasan in constructores.items() if not all(pasan)} == sin_juego
+
+
 async def _componer_supervisor_gui(monkeypatch, ctx):
     """Captura el cableado real del arranque sin iniciar servidores ni daemons."""
     import nicegui
