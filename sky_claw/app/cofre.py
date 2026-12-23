@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from sky_claw.app.comms.golden_master_hitl import (
     EntregaPresentacionError,
     ObjetivoTransicionGoldenMaster,
+    _EjecutorDaemonUnico,
     resolver_objetivo_golden_master_desde_config,
 )
 from sky_claw.local.frozen_runtime.autorizacion_hitl_transicion import (
@@ -30,7 +32,7 @@ from sky_claw.local.frozen_runtime.effective_runtime import (
     desired_runtime_from_storage,
     leer_game_path_de_mo2,
 )
-from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError
+from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError, RuntimeSetupError
 from sky_claw.local.frozen_runtime.provisioning import verificar_runtime_setup
 from sky_claw.local.frozen_runtime.storage_models import GenerationVerificationState, RuntimeCloneLifecycle
 from sky_claw.local.runtime_vault.runtime_observation import RuntimeObservationError, observe_runtime_identity_from_root
@@ -41,6 +43,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_T = TypeVar("_T")
+
 _PASOS = {
     "A1": "Registrar la versión que vas a guardar",
     "A2": "Reservar el espacio del cofre",
@@ -50,6 +54,9 @@ _PASOS = {
 }
 _ESTADO_SIN_CONFIG = "Cofre sin configurar"
 _SIN_TELEGRAM = "Conectá Telegram y configurá al propietario para aprobar los cambios."
+_COPIA_CON_CAMBIOS = "La copia necesita revisión"
+#: No cambian nada en disco: no necesitan Telegram ni esperan a una solicitud abierta.
+_ACCIONES_DE_LECTURA = ("abrir", "verificar")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +70,16 @@ class EstadoCofre:
     detalle: str = ""
     puede_configurar: bool = False
     ruta_copia: str | None = None
+    revision: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _Revision:
+    """Resultado de la última relectura completa que se pidió en esta sesión."""
+
+    clone_id: str
+    intacta: bool
+    momento: str
 
 
 def resolver_preparacion_cofre(objetivo: ObjetivoTransicionGoldenMaster | None) -> CofrePreparacion | None:
@@ -119,7 +136,8 @@ def _opciones_del_cofre(
         or any(parte.casefold() == "steamapps" for parte in origen.parts)
     ):
         raise ConfiguracionCofreError(
-            "Elegí una instancia de MO2 que arranque Skyrim desde una carpeta existente y separada de Steam."
+            "Ese MO2 arranca Skyrim desde Steam o desde una carpeta que no existe. Por ahora el cofre necesita "
+            "un MO2 que ya use una carpeta separada de Steam."
         )
     if origen == copia.resolve():
         raise ConfiguracionCofreError("Indicá una copia de Skyrim con SKSE distinta de la carpeta que usa MO2.")
@@ -158,19 +176,45 @@ def _version_steam(objetivo: ObjetivoTransicionGoldenMaster) -> str | None:
         return None
 
 
-def _version_copia_verificada(objetivo: ObjetivoTransicionGoldenMaster, identificador: str) -> str | None:
+def _version_copia(objetivo: ObjetivoTransicionGoldenMaster, identificador: str) -> str | None:
+    """Versión de una copia terminada que conserva el ejecutable y el SKSE que se verificaron.
+
+    No relee el resto del juego: la tarjeta la consulta cada vez que se dibuja el Panel.
+    """
     registro = cargar_runtime_clone_record(objetivo.storage_root, identificador)
     if registro is None or registro.lifecycle is not RuntimeCloneLifecycle.PROVISIONED:
         return None
     setup = verificar_runtime_setup(Path(registro.root_path))
     if setup.setup_id != registro.verified_runtime_setup_id:
         return None
-    verificacion = verificar_runtime_clone(
-        objetivo.storage_root, identificador, managed_source_root=objetivo.managed_source_root
-    )
-    if verificacion.state is not GenerationVerificationState.VALID:
-        return None
     return setup.runtime_identity.game_version or None
+
+
+def _revisar_copia(objetivo: ObjetivoTransicionGoldenMaster) -> _Revision:
+    """Relee la versión guardada completa y comprueba la copia para jugar. Tarda minutos."""
+    deseado = desired_runtime_from_storage(objetivo.storage_root, verificar_contenido=False)
+    identificador = deseado.clone_id or objetivo.clone_id
+    try:
+        intacta = _version_copia(objetivo, identificador) is not None
+    except RuntimeSetupError:
+        logger.info("La copia para jugar no conserva su ejecutable o su SKSE", exc_info=True)
+        intacta = False
+    if intacta:
+        verificacion = verificar_runtime_clone(
+            objetivo.storage_root, identificador, managed_source_root=objetivo.managed_source_root
+        )
+        if verificacion.state is GenerationVerificationState.INDETERMINATE:
+            raise FrozenRuntimeError(verificacion.message)
+        intacta = verificacion.state is GenerationVerificationState.VALID
+        if not intacta:
+            logger.warning("La revisión del cofre encontró diferencias: %s", verificacion.message)
+    return _Revision(identificador, intacta, time.strftime("%d/%m a las %H:%M"))
+
+
+def _texto_revision(revision: _Revision | None, identificador: str) -> str:
+    if revision is not None and revision.clone_id == identificador:
+        return f"Cofre revisado completo el {revision.momento}."
+    return "Cofre sin revisar en esta sesión. Verificarlo relee todo Skyrim y puede tardar varios minutos."
 
 
 def _steam_avanzo(version_steam: str | None, version_cofre: str | None) -> bool | None:
@@ -190,6 +234,7 @@ def _steam_avanzo(version_steam: str | None, version_cofre: str | None) -> bool 
 def _estado_en_disco(
     objetivo: ObjetivoTransicionGoldenMaster,
     preparacion: CofrePreparacion | None,
+    revision: _Revision | None = None,
 ) -> EstadoCofre:
     ruta = leer_game_path_de_mo2(objetivo.mo2_instance_dir / "modorganizer.ini").path
     estado = EstadoCofre("Cofre por preparar", ruta_mo2=ruta, version_steam=_version_steam(objetivo))
@@ -219,9 +264,17 @@ def _estado_en_disco(
                 detalle="No se pudo confirmar cómo terminó el último cambio.",
             )
 
-    deseado = desired_runtime_from_storage(objetivo.storage_root)
-    version_guardada = _version_copia_verificada(objetivo, deseado.clone_id) if deseado.clone_id else None
-    if version_guardada:
+    deseado = desired_runtime_from_storage(objetivo.storage_root, verificar_contenido=False)
+    if revision is not None and not revision.intacta and revision.clone_id in (deseado.clone_id, objetivo.clone_id):
+        return replace(
+            estado,
+            estado=_COPIA_CON_CAMBIOS,
+            acciones=("verificar",),
+            detalle="No selles ni uses esta copia hasta revisarla.",
+            revision=f"La revisión del {revision.momento} encontró archivos distintos de los guardados.",
+        )
+    version_guardada = _version_copia(objetivo, deseado.clone_id) if deseado.clone_id else None
+    if deseado.clone_id and version_guardada:
         ruta_configurada = _leer_skyrim_path_persistido(objetivo.config_path)
         efectivo = assess_effective_runtime(
             mo2_instance_dir=objetivo.mo2_instance_dir,
@@ -240,19 +293,21 @@ def _estado_en_disco(
             ruta_copia=str(deseado.clone_root) if deseado.clone_root else None,
             version_cofre=version_guardada,
             steam_actualizado=_steam_avanzo(estado.version_steam, version_guardada),
-            acciones=("abrir",),
+            acciones=_ACCIONES_DE_LECTURA,
+            revision=_texto_revision(revision, deseado.clone_id),
             detalle="" if sellado else "Revisá desde dónde arranca Skyrim en MO2.",
         )
 
     if deseado.clone_id != objetivo.clone_id:
-        version_candidata = _version_copia_verificada(objetivo, objetivo.clone_id)
+        version_candidata = _version_copia(objetivo, objetivo.clone_id)
         if version_candidata:
             return replace(
                 estado,
                 estado=estado.estado if version_guardada else "Cofre listo para sellar",
                 version_cofre=version_guardada or version_candidata,
                 steam_actualizado=_steam_avanzo(estado.version_steam, version_guardada or version_candidata),
-                acciones=(*estado.acciones, "sellar"),
+                acciones=(*(estado.acciones or ("verificar",)), "sellar"),
+                revision=estado.revision or _texto_revision(revision, objetivo.clone_id),
                 detalle=f"Skyrim {version_candidata} está listo. Sellá el cofre para que MO2 arranque desde ahí.",
             )
 
@@ -264,7 +319,7 @@ def _estado_en_disco(
             detalle=f"{_PASOS[paso]}. Aprobá cada paso desde tu chat privado de Telegram.",
         )
     if deseado.clone_id and not version_guardada:
-        return replace(estado, estado="La copia necesita revisión", detalle="No se pudo verificar la copia guardada.")
+        return replace(estado, estado=_COPIA_CON_CAMBIOS, detalle="No se pudo verificar la copia guardada.")
     if not version_guardada:
         return replace(estado, detalle="Indicá dónde está tu copia de Skyrim con SKSE y dónde querés guardar el cofre.")
     return estado
@@ -286,6 +341,13 @@ class ControladorCofre:
         self._preparacion = preparacion or (lambda: resolver_preparacion_cofre(self._objetivo()))
         self._guardar_configuracion = configurar
         self._configuracion_lock = asyncio.Lock()
+        self._comprobaciones = _EjecutorDaemonUnico(thread_name="skyclaw-cofre")
+        self._revision: _Revision | None = None
+        self._revisando = False
+
+    async def _comprobar(self, trabajo: Callable[[], _T]) -> _T:
+        """Corre una lectura de varios minutos sin que cerrar Sky-Claw tenga que esperarla."""
+        return await asyncio.wrap_future(self._comprobaciones.submit(trabajo))
 
     async def estado(self) -> EstadoCofre:
         objetivo = self._objetivo()
@@ -296,18 +358,25 @@ class ControladorCofre:
                 puede_configurar=self._guardar_configuracion is not None,
             )
         try:
-            estado = await asyncio.to_thread(_estado_en_disco, objetivo, self._preparacion())
+            estado = await asyncio.to_thread(_estado_en_disco, objetivo, self._preparacion(), self._revision)
         except (FrozenRuntimeError, OSError):
             logger.info("No se pudo comprobar el estado del cofre", exc_info=True)
             return EstadoCofre("El cofre necesita revisión", detalle="No se pudo comprobar la copia en disco.")
 
-        coordinador = self._coordinador()
-        if estado.acciones and (coordinador is None or not coordinador.cofre_disponible):
-            return replace(estado, acciones=tuple(a for a in estado.acciones if a == "abrir"), detalle=_SIN_TELEGRAM)
-        if coordinador and coordinador.tiene_solicitud_abierta:
+        if self._revisando:
             return replace(
                 estado,
                 acciones=tuple(a for a in estado.acciones if a == "abrir"),
+                detalle="Se está revisando el cofre. Puede tardar varios minutos.",
+            )
+        coordinador = self._coordinador()
+        lecturas = tuple(a for a in estado.acciones if a in _ACCIONES_DE_LECTURA)
+        if estado.acciones and (coordinador is None or not coordinador.cofre_disponible):
+            return replace(estado, acciones=lecturas, detalle=_SIN_TELEGRAM)
+        if coordinador and coordinador.tiene_solicitud_abierta:
+            return replace(
+                estado,
+                acciones=lecturas,
                 detalle=(
                     "Hay una solicitud abierta. Revisá tu chat privado de Telegram. "
                     "Si borraste el mensaje, mandá /gm_cancelar en ese chat."
@@ -339,6 +408,21 @@ class ControladorCofre:
                 return "No se pudieron guardar las ubicaciones. Revisá las carpetas elegidas y sus permisos."
         return "Ubicaciones guardadas. Ya podés preparar el cofre."
 
+    async def _verificar(self, objetivo: ObjetivoTransicionGoldenMaster) -> str:
+        if self._revisando:
+            return "Ya se está revisando el cofre."
+        self._revisando = True
+        try:
+            self._revision = await self._comprobar(partial(_revisar_copia, objetivo))
+        except (FrozenRuntimeError, OSError):
+            logger.info("No se pudo terminar la revisión del cofre", exc_info=True)
+            return "No se pudo terminar la revisión. Cerrá Skyrim y MO2 y volvé a intentarlo."
+        finally:
+            self._revisando = False
+        if self._revision.intacta:
+            return "El cofre está intacto y la copia para jugar conserva su ejecutable y su SKSE."
+        return "La revisión encontró archivos distintos de los guardados."
+
     async def solicitar(self, accion: str) -> str:
         estado = await self.estado()
         if accion not in estado.acciones:
@@ -347,6 +431,8 @@ class ControladorCofre:
             return "La copia sigue guardada. Podés revisar su versión y la ruta de arranque en esta tarjeta."
 
         objetivo = self._objetivo()
+        if accion == "verificar" and objetivo is not None:
+            return await self._verificar(objetivo)
         coordinador = self._coordinador()
         if objetivo is None or coordinador is None or not coordinador.cofre_disponible:
             return _SIN_TELEGRAM
@@ -360,7 +446,7 @@ class ControladorCofre:
 
                 from sky_claw.app.comms.golden_master_hitl import PropuestaCofre
 
-                propuesta = await asyncio.to_thread(preparacion.proponer, paso)
+                propuesta = await self._comprobar(partial(preparacion.proponer, paso))
                 if self._objetivo() != objetivo or self._coordinador() is not coordinador:
                     return "La configuración cambió. Actualizá el estado del cofre."
                 return await coordinador.solicitar_desde_cofre(
@@ -368,7 +454,7 @@ class ControladorCofre:
                     propuesta=PropuestaCofre(_PASOS[paso], propuesta.resumen, partial(preparacion.ejecutar, propuesta)),
                 )
             if accion == "sellar":
-                await asyncio.to_thread(derivar_evidencia_transicion, **objetivo.to_sesion_kwargs())
+                await self._comprobar(partial(derivar_evidencia_transicion, **objetivo.to_sesion_kwargs()))
                 if self._objetivo() != objetivo or self._coordinador() is not coordinador:
                     return "La configuración cambió. Actualizá el estado del cofre."
             return await coordinador.solicitar_desde_cofre(accion)

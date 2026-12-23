@@ -304,7 +304,8 @@ GA de T-25**: la matriz de smoke real debe ejercitar el flujo must-have completo
 
 ### T-32 · Botón «Guardar en el cofre»: proteger la versión de Skyrim desde la GUI (L)
 - **Estado:** implementado y cubierto con dobles y pruebas de integración. Pendiente el recorrido
-  completo en un rig real. Ver [uso en la GUI](user/gui.md#guardar-skyrim-en-el-cofre) e
+  completo en un rig real, admitir un MO2 que todavía arranca desde Steam y aprobar desde la misma
+  tarjeta (hoy se aprueba por Telegram). Ver [uso en la GUI](user/gui.md#guardar-skyrim-en-el-cofre) e
   [inventario OODA](pending_ooda_status.md#estado-consolidado).
 - **Origen:** pedido del propietario (2026-12-19). El *Frozen Runtime* / Golden Master está
   certificado (`GOLDEN_MASTER_CERTIFIED`, 2026-11-28,

@@ -12,7 +12,16 @@ from sky_claw.app.gui.views.sections import cofre
 
 
 def _estado(
-    estado, acciones, *, version=None, ruta=None, steam=None, actualizado=None, puede_configurar=False, ruta_copia=None
+    estado,
+    acciones,
+    *,
+    version=None,
+    ruta=None,
+    steam=None,
+    actualizado=None,
+    puede_configurar=False,
+    ruta_copia=None,
+    revision="",
 ):
     return SimpleNamespace(
         estado=estado,
@@ -24,6 +33,7 @@ def _estado(
         steam_actualizado=actualizado,
         detalle="",
         puede_configurar=puede_configurar,
+        revision=revision,
     )
 
 
@@ -132,6 +142,34 @@ async def test_un_clic_solo_envia_la_accion_disponible_y_vuelve_a_leer_el_estado
     assert "Revisá la solicitud en Telegram." in [etiqueta.text for etiqueta in etiquetas]
     botones["Sellar"].set_visibility.assert_called_with(False)
     botones["Completar el sellado"].set_visibility.assert_called_with(True)
+
+
+async def test_verificar_avisa_que_tarda_y_despues_muestra_el_resultado(ui_cofre):
+    ui, etiquetas, botones = ui_cofre
+    leer = AsyncMock(
+        side_effect=[
+            _estado("Cofre sellado", ("abrir", "verificar"), revision="Cofre sin revisar en esta sesión."),
+            _estado("Cofre sellado", ("abrir", "verificar"), revision="Cofre revisado completo el 23/12."),
+        ]
+    )
+    durante = []
+
+    async def solicitar(accion):
+        assert accion == "verificar"
+        durante.extend(etiqueta.text for etiqueta in etiquetas)
+        return "El cofre está intacto."
+
+    cofre.crear_tarjeta_cofre(leer, solicitar)
+    await ui.timer.call_args.args[1]()
+    assert "Cofre sin revisar en esta sesión." in [etiqueta.text for etiqueta in etiquetas]
+
+    await botones["Verificar el cofre"].clic()
+
+    assert "Releyendo Skyrim. Puede tardar varios minutos." in durante
+    textos = [etiqueta.text for etiqueta in etiquetas]
+    assert "El cofre está intacto." in textos
+    assert "Cofre revisado completo el 23/12." in textos
+    assert "Cofre sin revisar en esta sesión." not in textos
 
 
 async def test_una_lectura_fallida_quita_las_acciones_y_no_muestra_detalles_internos(ui_cofre):

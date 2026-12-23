@@ -27,7 +27,7 @@ def tarjeta(tmp_path, monkeypatch):
     diagnostico = SimpleNamespace(estado=EstadoDurable.LIMPIO, transicion_en_curso="pendiente")
     monkeypatch.setattr(cofre, "diagnosticar_estado_durable", lambda _: diagnostico)
     monkeypatch.setattr(cofre, "_version_steam", lambda _: "1.7.104.0")
-    monkeypatch.setattr(cofre, "desired_runtime_from_storage", lambda _: DesiredRuntime())
+    monkeypatch.setattr(cofre, "desired_runtime_from_storage", lambda *args, **kwargs: DesiredRuntime())
     return objetivo, telegram, diagnostico, cofre.ControladorCofre(lambda: objetivo, lambda: telegram, lambda: None)
 
 
@@ -36,9 +36,9 @@ async def test_steam_actualiza_y_el_cofre_sigue_verificado(tarjeta, monkeypatch)
     monkeypatch.setattr(
         cofre,
         "desired_runtime_from_storage",
-        lambda _: DesiredRuntime(clone_id="guardada", clone_root=Path("E:/mi-skyrim")),
+        lambda *args, **kwargs: DesiredRuntime(clone_id="guardada", clone_root=Path("E:/mi-skyrim")),
     )
-    monkeypatch.setattr(cofre, "_version_copia_verificada", lambda *args: "1.6.1170.0")
+    monkeypatch.setattr(cofre, "_version_copia", lambda *args: "1.6.1170.0")
     evaluar = Mock(return_value=SimpleNamespace(effective_path="E:/mi-skyrim", authorizes_activation=True))
     monkeypatch.setattr(cofre, "assess_effective_runtime", evaluar)
 
@@ -51,7 +51,7 @@ async def test_steam_actualiza_y_el_cofre_sigue_verificado(tarjeta, monkeypatch)
     assert visual.ruta_mo2 == "E:/mi-skyrim"
     assert visual.ruta_copia == str(Path("E:/mi-skyrim"))
     assert evaluar.call_args.kwargs["config_skyrim_path"] == "E:/mi-skyrim"
-    assert visual.acciones == ("abrir",)
+    assert visual.acciones == ("abrir", "verificar")
     telegram.solicitar_desde_cofre.assert_not_awaited()
 
 
@@ -67,7 +67,7 @@ async def test_steam_actualiza_y_el_cofre_sigue_verificado(tarjeta, monkeypatch)
 async def test_corte_expone_solo_la_recuperacion_del_registro(tarjeta, monkeypatch, estado, accion):
     _, telegram, diagnostico, controlador = tarjeta
     diagnostico.estado = estado
-    monkeypatch.setattr(cofre, "_version_copia_verificada", lambda *args: "1.6.1170.0")
+    monkeypatch.setattr(cofre, "_version_copia", lambda *args: "1.6.1170.0")
 
     visual = await controlador.estado()
     assert visual.acciones == ((accion,) if accion else ())
@@ -82,7 +82,7 @@ async def test_sellar_solo_tras_verificar_copia_y_evidencia(tarjeta, monkeypatch
     objetivo, telegram, _, controlador = tarjeta
     verificar = Mock(return_value=None)
     evidencia = Mock()
-    monkeypatch.setattr(cofre, "_version_copia_verificada", verificar)
+    monkeypatch.setattr(cofre, "_version_copia", verificar)
     monkeypatch.setattr(cofre, "derivar_evidencia_transicion", evidencia)
 
     assert "sellar" not in (await controlador.estado()).acciones
@@ -120,7 +120,7 @@ async def test_configurar_cofre_solo_guarda_rutas_admitidas_y_no_provisiona(tarj
     assert (await controlador.estado()).puede_configurar
     mensaje = await controlador.configurar(**{campo: str(ruta) for campo, ruta in carpetas.items()})
     if origen != "manual":
-        assert "separada de Steam" in mensaje
+        assert "un MO2 que ya use una carpeta separada de Steam" in mensaje
         guardar.assert_not_awaited()
         validar.assert_not_called()
         assert not tuple(carpetas["carpeta_cofre"].iterdir())

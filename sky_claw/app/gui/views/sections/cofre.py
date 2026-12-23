@@ -20,7 +20,10 @@ _ACCIONES = {
     "sellar": "Sellar",
     "reanudar": "Reanudar el sellado",
     "completar": "Completar el sellado",
+    "verificar": "Verificar el cofre",
 }
+#: Acciones que releen el juego antes de contestar.
+_ACCIONES_LARGAS = ("preparar", "sellar", "verificar")
 _CARPETAS = {
     "copia_skyrim": "Copia de Skyrim con SKSE",
     "carpeta_cofre": "Carpeta vacía para el cofre",
@@ -76,10 +79,11 @@ def crear_tarjeta_cofre(
             titulo.text = "No se pudo consultar el cofre."
             detalle.text = ""
             version.text = ruta.text = steam.text = ruta_guardada.text = _SIN_LECTURA
-            actualizacion.text = ""
+            actualizacion.text = revision.text = ""
             return
         titulo.text = estado.estado
         detalle.text = estado.detalle
+        revision.text = estado.revision
         version.text = estado.version_cofre or _SIN_LECTURA
         ruta.text = estado.ruta_mo2 or _SIN_LECTURA
         ruta_guardada.text = estado.ruta_copia or _SIN_LECTURA
@@ -121,6 +125,8 @@ def crear_tarjeta_cofre(
 
     async def enviar(accion: str) -> None:
         if solicitar is not None and estado is not None and accion in estado.acciones:
+            if not ocupado and accion in _ACCIONES_LARGAS:
+                aviso.text = "Releyendo Skyrim. Puede tardar varios minutos."
             await pedir(partial(solicitar, accion))
 
     async def abrir_detalles() -> None:
@@ -174,9 +180,11 @@ def crear_tarjeta_cofre(
         ):
             ruta_guardada = _dato("Ruta de la copia guardada")
         actualizacion = ui.label("").style("color:#d7c9ac; font-size:15px;")
+        revision = ui.label("").style("color:#d7c9ac; font-size:15px;")
         with ui.column().classes("w-full gap-3") as formulario:
             ui.label(
-                "Indicá las rutas completas a las cinco carpetas. La instancia de MO2 contiene ModOrganizer.ini."
+                "Indicá las rutas completas a las cinco carpetas. La instancia de MO2 contiene ModOrganizer.ini. "
+                "Por ahora tiene que arrancar Skyrim desde una carpeta separada de Steam."
             ).style("color:#d7c9ac; font-size:15px;")
             with ui.element("div").style(
                 "display:grid; width:100%; gap:12px; "
@@ -195,7 +203,7 @@ def crear_tarjeta_cofre(
             for accion, texto in _ACCIONES.items():
                 botones[accion] = (
                     ui.button(texto, on_click=partial(enviar, accion))
-                    .classes("sc-btn sc-btn--gold")
+                    .classes("sc-btn sc-btn--ghost" if accion == "verificar" else "sc-btn sc-btn--gold")
                     .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
             abrir = (
