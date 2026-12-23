@@ -30,7 +30,10 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
   tiene `ignore_errors = true` para una **lista explícita** de módulos que todavía
   tienen errores. No usa comodines, así que un módulo nuevo nace chequeado, y con los
   flags estrictos: `strict = true` en un override se aplica a todo el proyecto. La lista
-  solo se achica (ancla: `tests/test_mypy_exencion_explicita.py`). `BLE001` de ruff,
+  solo se achica (ancla: `tests/test_mypy_exencion_explicita.py`). La versión de mypy
+  está fijada con `==` y es la misma en el extra `dev`, `uv.lock` y el hook de
+  pre-commit: para subirla se cambian los tres juntos (ancla:
+  `tests/test_mypy_version_fijada.py`). `BLE001` de ruff,
   en cambio, sigue exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te
   cubre, verificá que tu archivo no esté en la lista de exentos — si lo está, ese
   código sale a producción sin type-check.
