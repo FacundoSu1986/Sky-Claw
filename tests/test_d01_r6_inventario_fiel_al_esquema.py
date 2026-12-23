@@ -1239,6 +1239,10 @@ def _danar(wal: bytes | bytearray, caso: str) -> bytes:
         "marca_del_ultimo_commit": ultimo_cuadro + 8,
     }
     danado = bytearray(wal)
+    if caso == "ultimo_commit_en_sector_danado":
+        # Marcas, checksum y contenido a la vez. Cambiar el bit alto deja la marca lejísimos
+        # de la vigente, sea cual sea: con otra basura el caso dependería del azar.
+        danado[ultimo_cuadro : ultimo_cuadro + 512] = (b ^ 0x80 for b in danado[ultimo_cuadro : ultimo_cuadro + 512])
     if caso in posiciones:
         danado[posiciones[caso]] ^= 0xFF
     return bytes(danado)
@@ -1260,6 +1264,7 @@ _WAL_DANADOS = (
     "marca_del_ultimo_commit",
     "todo_en_ceros",
     "ultimo_commit_recortado",
+    "ultimo_commit_en_sector_danado",
 )
 
 
@@ -1380,6 +1385,41 @@ def test_wal_recortado_donde_no_habia_commit_no_bloquea(tmp_path: pathlib.Path, 
         assert journal.estado == legacy_state.ESTADO_PENDIENTE, (quedan, journal)
 
 
+def test_wal_con_restos_de_varias_generaciones_no_bloquea(tmp_path: pathlib.Path) -> None:
+    """Con dos conexiones, el contador del encabezado queda por debajo de la edad de los restos.
+
+    Es un WAL sano: usar ese contador para reconocer un resto frenaría a un usuario sin
+    nada perdido. Lo único fiable es que el resto es de una generación anterior.
+    """
+    base = _journal_con_transaccion(tmp_path / "viva", commit=True)
+    conexiones = [sqlite3.connect(base, isolation_level=None) for _ in range(2)]
+    try:
+        for conn in conexiones:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA wal_autocheckpoint=0")
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        primera, segunda = conexiones
+        for commits in (9, 6, 4):
+            for n in range(commits):
+                primera.execute(f"PRAGMA user_version = {n + 1}")
+            primera.execute("PRAGMA wal_checkpoint").fetchone()
+        segunda.execute("PRAGMA user_version = 77")
+        raiz = tmp_path / "raiz"
+        raiz.mkdir()
+        for nombre in ("journal.db", "journal.db-wal"):
+            (raiz / nombre).write_bytes(base.with_name(nombre).read_bytes())
+    finally:
+        for conn in conexiones:
+            conn.close()
+
+    wal = (raiz / "journal.db-wal").read_bytes()
+    vigente, contador = int.from_bytes(wal[16:20], "big"), int.from_bytes(wal[12:16], "big")
+    largo = 24 + int.from_bytes(wal[8:12], "big")
+    edades = {vigente - int.from_bytes(wal[i + 8 : i + 12], "big") for i in range(32, len(wal), largo)}
+    assert max(edades) > contador, f"precondición: {edades} contra {contador}"
+    assert _estado_journal(raiz).estado == legacy_state.ESTADO_OK
+
+
 def test_wal_danado_de_locks_no_bloquea_al_journal(tmp_path: pathlib.Path) -> None:
     """``locks.db`` recibe el mismo control que ``journal.db``, y el veredicto es por base."""
     raiz, wal = _raiz_con_wal(tmp_path, "cuadro_danado")
@@ -1441,6 +1481,7 @@ def test_preservar_no_copia_a_medias_si_el_wal_se_dana_despues_del_inventario(
         ("cuadro_danado", False),
         ("marca_del_ultimo_commit", False),
         ("ultimo_commit_recortado", False),
+        ("ultimo_commit_en_sector_danado", False),
     ],
 )
 def test_h1_el_guion_de_rescate_no_da_por_bueno_un_wal_descartado(

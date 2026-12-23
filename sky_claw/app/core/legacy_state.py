@@ -147,6 +147,10 @@ _BYTES_ENCABEZADO_WAL: Final[int] = 32
 #: orden de bytes con el que se calcularon los checksums.
 _BYTES_ENCABEZADO_CUADRO: Final[int] = 24
 _FIRMA_WAL: Final[int] = 0x377F0682
+#: Cada vez que el WAL vuelve a empezar, su primera marca sube en uno: un resto lleva la de una
+#: generación anterior. Es una cota holgada; el contador del encabezado no sirve, porque es de
+#: cada conexión y con más de una queda por debajo de la edad real de los restos.
+_GENERACIONES_DE_RESTOS: Final[int] = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -264,9 +268,10 @@ def _wal_se_lee_entero(ruta_wal: pathlib.Path) -> bool:
     checksums; en el primero que no cumple corta **sin avisar**. Acá se recorre la misma
     cadena y se mira si después del corte queda un commit de esta generación del WAL.
 
-    No cuentan los restos de antes de un checkpoint (llevan otras marcas) ni una
-    transacción sin confirmar (no tiene cuadro de commit). Límite: si el daño borró o
-    recortó justo el campo de commit del último cuadro, no queda rastro de que se confirmó.
+    No cuentan los restos de antes de un checkpoint (llevan la marca de una generación
+    anterior) ni una transacción sin confirmar (no tiene cuadro de commit). Límite: si el
+    daño borró o recortó justo el campo de commit del último cuadro, o le dejó la marca de
+    una generación anterior, no queda rastro de que se confirmó.
     """
     with ruta_wal.open("rb") as archivo:
         encabezado = archivo.read(_BYTES_ENCABEZADO_WAL)
@@ -278,23 +283,27 @@ def _wal_se_lee_entero(ruta_wal: pathlib.Path) -> bool:
         if firma & ~1 != _FIRMA_WAL or struct.pack(">II", *suma) != encabezado[24:]:
             return False  # SQLite ignora el archivo entero
         marcas = encabezado[16:24]
+        generacion = int.from_bytes(marcas[:4], "big")
         largo = _BYTES_ENCABEZADO_CUADRO + pagina
         sqlite_sigue = True
         while cuadro := archivo.read(largo):
-            es_commit, con_marcas = any(cuadro[4:8]), cuadro[8:16] == marcas
+            marca = cuadro[8:12]
+            if len(marca) == 4:
+                edad = (generacion - int.from_bytes(marca, "big")) % (1 << 32)
+                es_resto = 0 < edad <= _GENERACIONES_DE_RESTOS
+            else:
+                es_resto = not sqlite_sigue  # recortado antes de la marca: sólo si ya venían restos
             en_cadena = False
-            if sqlite_sigue and len(cuadro) < largo:
-                # Recortado: SQLite no lo lee, pero lo que quede de su encabezado todavía dice
-                # si cerraba una transacción. Era el que seguía: alcanza con las marcas que haya.
-                con_marcas = marcas.startswith(cuadro[8:16])
-                sqlite_sigue = False
+            if len(cuadro) < largo:
+                sqlite_sigue = False  # SQLite no lee un cuadro recortado
             elif sqlite_sigue:
                 suma = _suma_de_wal(cuadro[:8] + cuadro[_BYTES_ENCABEZADO_CUADRO:], orden, suma)
                 en_cadena = struct.pack(">II", *suma) == cuadro[16:24]
-                sqlite_sigue = en_cadena and con_marcas and any(cuadro[:4])
-            # ``en_cadena`` sin marcas: el checksum no las cubre, así que el cuadro es de
-            # esta generación y lo dañado son sus marcas; no es un resto viejo.
-            if not sqlite_sigue and es_commit and (con_marcas or en_cadena):
+                sqlite_sigue = en_cadena and cuadro[8:16] == marcas and any(cuadro[:4])
+            # ``en_cadena`` con otra marca: el checksum no la cubre, así que el cuadro es de
+            # esta generación y lo dañado es la marca; no es un resto.
+            es_commit = any(cuadro[4:8])
+            if not sqlite_sigue and es_commit and (en_cadena or not es_resto):
                 return False
     return True
 
