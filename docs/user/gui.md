@@ -40,8 +40,8 @@ cofre y otra para el Skyrim desde el que arrancará MO2. Completá las ubicacion
 de Skyrim en Steam y de tu instancia global de MO2 activa. La instancia debe
 arrancar desde una carpeta existente y separada de Steam, distinta de la copia
 que querés guardar. Esa ruta debe coincidir con la configuración de Sky-Claw.
-Elegí **Usar estas carpetas** para guardarlas. Dejá espacio para dos copias
-completas de Skyrim: la guardada y la que vas a jugar.
+Elegí **Usar estas carpetas** para guardarlas. Conviene tener 38 GB libres en el
+disco del cofre y 17 GB en el de la carpeta de arranque; si es el mismo disco, 55 GB.
 
 Si tu MO2 todavía arranca Skyrim desde la carpeta de Steam, el cofre no lo
 admite por ahora: primero tiene que usar una carpeta aparte.
@@ -59,10 +59,9 @@ La tarjeta comprueba los registros, el ejecutable y el SKSE de la copia cada vez
 que abrís el Panel, sin releer el resto del juego. **Verificar el cofre** relee
 completa la versión guardada y comprueba que la copia para jugar conserve su
 ejecutable y su SKSE. Puede tardar varios minutos, no cambia ningún archivo y no
-necesita Telegram. Si encuentra
-diferencias, la tarjeta lo muestra hasta que otra revisión salga bien o cierres
-Sky-Claw. **Sellar** siempre hace su propia comprobación completa antes de
-pedirte la aprobación.
+necesita Telegram. Si encuentra diferencias, la tarjeta lo muestra hasta que
+otra revisión salga bien o cierres Sky-Claw. **Sellar** siempre hace su propia
+comprobación completa antes de pedirte la aprobación.
 
 Si se interrumpe el sellado, la tarjeta muestra el estado guardado y las
 acciones de recuperación disponibles. Las operaciones que requieren comprobar
