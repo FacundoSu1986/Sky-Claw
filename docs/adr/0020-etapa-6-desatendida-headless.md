@@ -34,8 +34,10 @@ Windows ([`docs/operations/etapa6_smoke_rig.md`](../operations/etapa6_smoke_rig.
 hallazgos H-1/H-3/H-4 de ese smoke (issues #879, #880 y la nota F3 sobre el bridge); y los
 issues upstream [`wrye-bash/wrye-bash#600`](https://github.com/wrye-bash/wrye-bash/issues/600)
 («Headless mode») y [`#750`](https://github.com/wrye-bash/wrye-bash/issues/750) («Headless
-Bashed Patch builds»). La evidencia del spike está en
-[`docs/validation/2026-11-07_etapa6_headless_wb_spike/final-report.md`](../validation/2026-11-07_etapa6_headless_wb_spike/final-report.md).
+Bashed Patch builds»). El informe del spike (`final-report.md`, 2026-11-07) quedó en la rama local
+`research/etapa6-headless-wb` y **no está versionado en este repo**: lo que sigue lo resume, y no
+se puede verificar desde acá. La evidencia versionada es la del trabajo posterior con el sidecar:
+[`docs/validation/2026-11-07_etapa6_wb_sidecar/`](../validation/2026-11-07_etapa6_wb_sidecar/).
 **Relacionados:** [ADR 0001](0001-leveled-lists.md) (niveled lists delegadas a Wrye Bash;
 criterios de reversión que este ADR **no** satisface),
 [ADR 0016](0016-etapa-6-wrye-bash-asistida.md) (etapa asistida de dos fases),
@@ -94,9 +96,8 @@ criterios de reversión que este ADR **no** satisface),
    **reusa esa huella** y agrega su propio chequeo de frescura y TES4, pero `success` del build
    **no reemplaza** a `verificar_etapa_asistida`: el wiring debe pasar por él antes de publicar
    la etapa como completa.
-8. **El spike del 2026-11-07 midió el prototipo** (evidencia versionada:
-   [`docs/validation/2026-11-07_etapa6_headless_wb_spike/final-report.md`](../validation/2026-11-07_etapa6_headless_wb_spike/final-report.md);
-   informe externo con el detalle en `C:\SkyClaw_Spike_Sandbox\spike-headless-wb\INFORME.md`).
+8. **El spike del 2026-11-07 midió el prototipo** (`final-report.md`, no
+   versionado en este repo; informe externo con el detalle en `C:\SkyClaw_Spike_Sandbox\spike-headless-wb\INFORME.md`).
    Resumen: (a) **no arranca** out-of-the-box: `patch_cli` importa `bosh` antes de
    `detect_game`, y `bosh` desreferencia `bush.game` en el cuerpo de `ModInfo`
    (`AttributeError: 'NoneType' object has no attribute 'espm_extensions'`); (b) **su camino
@@ -137,7 +138,7 @@ criterios de reversión que este ADR **no** satisface),
     las 15:54+ **no escribió** en ese path (último mtime del árbol 14:37); el residuo del smoke
     se copió a evidencia y se removió, y las snapshots originales (que miraban la ruta legacy
     inexistente) se corrigen con un chequeo post-hoc del known-folder. Ver
-    [`final-report.md`](../validation/2026-11-07_etapa6_headless_wb_spike/final-report.md) §4.
+    `final-report.md` §4 (no versionado en este repo).
 11. **La sonda UIA del 2026-11-07 verificó accesibilidad, pero la falsación bloqueó A.** La
     ventana `Wrye Smash 315 (Standalone): Default` expone el listado de plugins
     (`ListItemControl "Bashed Patch, 0.esp"`), y con `SetFocus` + doble click + `Shift+F10` se
@@ -362,8 +363,7 @@ Spike registrado en la rama `research/etapa6-headless-wb`
   ejecutor inyectado; tests que enumeran (no muestrean) argv literal, no-lanzador, layering
   `local → app`, fuente única del nombre, vocabulario compartido con `MotivoAsistido`, ausencia
   de escrituras propias, frescura/stale, TES4/no-plugin/sin-masters, pin y preflight del juego.
-  ADR 0020 (Propuesta) + evidencia del spike en
-  [`docs/validation/2026-11-07_etapa6_headless_wb_spike/final-report.md`](../validation/2026-11-07_etapa6_headless_wb_spike/final-report.md)
+  ADR 0020 (Propuesta) + `final-report.md` del spike, que quedó en esa rama y no está en este repo
   (incluye el experimento de seed, el known-folder y la falsación UIA).
   Gates locales: **62 tests del contrato** + suites relacionadas en verde; `ruff check`/`format`
   limpios. La suite completa queda para CI (la rama no está pusheada) y no hay log persistido

@@ -705,7 +705,7 @@ class BridgeLaunchController:
             t_exit = time.perf_counter()
             close_error = self._close_process_handle(running)
             # Que el proceso lanzado salga NO es que el worker terminó: el broker toma ``worker_exit`` como
-            # terminalidad confirmada (y con él libera la cuarentena). Solo se emite con el Job VACÍO confirmado.
+            # terminalidad confirmada (y sin él pone cuarentena). Solo se emite con el Job VACÍO confirmado.
             survivors, empty_on_first_check = self._terminate_and_confirm_empty(running.job_object)
             incierta = survivors is not None or not wait_ok or wait_error is not None or close_error is not None
             with self._lock:

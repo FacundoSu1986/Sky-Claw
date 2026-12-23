@@ -26,14 +26,18 @@ raíz.
 - Si falla el rollback, preservar el backup.
 - Timeout/cancelación termina y recolecta (`reap`) el worker y todo su árbol de
   procesos descendientes.
-- **El bridge exige JobList desde la creación.** La capacidad del proveedor se acredita antes de lanzar y el ack
-  identifica al Job por nombre. La ausencia de un proveedor admitido rechaza el launch antes del spawn. Un PID o
-  PPID no autoriza adopción posterior. El análisis H-01 (#877) conserva su valor histórico para el código que
+- **El bridge anuncia UNO de dos proveedores de contención** (`protocol.PROVEEDORES_DE_LANZAMIENTO`, conjunto cerrado).
+  `late_assign_v1` es el de MO2 stock, o sea toda instalación normal: asigna al Job, por HANDLE, el proceso que
+  devolvió `startApplication`. `job_list_v1` crea el proceso ya dentro del Job y hoy sólo existe en la pareja de
+  laboratorio WB315; `TOOL_IDS_QUE_EXIGEN_JOB_LIST` (`wrye_bash`) no corre sin él. Un JobList configurado y roto falla
+  cerrado: no degrada a `late_assign_v1`. La capacidad se acredita antes de lanzar, el ack identifica al Job por nombre
+  y tiene que declarar el mismo proveedor que el `hello`; sin uno admitido se rechaza el launch antes del spawn. Un PID
+  o PPID no autoriza adopción posterior. Ancla: `tests/test_vfs_proveedor_dual.py`. El análisis H-01 (#877) conserva su valor histórico para el código que
   consultaba descendientes y para consumidores standalone de `psutil.Process.children` ajenos al lanzamiento VFS.
 - **El worker no crea el nieto de la attestation ni despacha la herramienta antes de estar
   supervisado.** Espera `supervised` (autenticado, ligado a su `job_id`) ANTES de la
   attestation, que crea el proceso nieto. El broker lo envía una vez, solo tras el
-  `launch_ack` con `containment: job_list_v1` y el nombre del Job pedido. El plazo solo
+  `launch_ack` con el `containment` que anunció el bridge y el nombre del Job pedido. El plazo solo
   puede abortar, nunca habilitar; un worker sin `supervision_fence` en el `hello` se rechaza.
   Anclas: `tests/test_vfs_fence_de_supervision.py` (protocolo, enumera `ALLOWED_VFS_TOOL_IDS`),
   `tests/test_vfs_fence_e2e_proceso_real.py` (worker real) y

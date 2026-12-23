@@ -202,7 +202,7 @@ def test_si_el_job_ya_esta_vacio_no_se_termina_nada(tmp_path: pathlib.Path) -> N
 def test_si_el_job_conserva_procesos_no_hay_worker_exit_sino_bridge_error_de_terminacion(
     tmp_path: pathlib.Path,
 ) -> None:
-    """El broker libera la cuarentena con CUALQUIER ``worker_exit``: emitirlo con procesos vivos sería mentir."""
+    """El broker toma ``worker_exit`` como terminalidad confirmada: emitirlo con procesos vivos sería mentir."""
     bitacora: list[str] = []
     eventos: list[dict[str, object]] = []
     controlador, _o, manifiesto = _controlador(
