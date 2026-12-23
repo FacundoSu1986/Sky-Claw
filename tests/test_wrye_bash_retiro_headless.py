@@ -97,6 +97,8 @@ _METODOS_DEL_SERVICIO_ASISTIDO = frozenset(
         "_artefacto_asistido",
         "_plugins_txt_path",
         "ejecutar_fase_asistida",
+        # ADR 0016 §2, excepción opt-in: rechazos y delegación al backend inyectado; no spawnea ni abre TX.
+        "_rechazo_o_construccion_headless",
         "_stage_guard",
         "preparar_etapa_asistida",
         "verificar_etapa_asistida",
