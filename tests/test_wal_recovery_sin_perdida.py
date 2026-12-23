@@ -259,6 +259,9 @@ async def test_el_error_que_ve_el_operador_dice_que_hacer(
     mensaje = str(excinfo.value)
     for parte in (str(ruta), "database or disk is full", "Liberá espacio", "volvé a abrir Sky-Claw", "No borres"):
         assert parte in mensaje, mensaje
+    # La misma excepción envuelve una base dañada: ahí liberar espacio no alcanza y no se promete.
+    assert "Si el error sigue" in mensaje, mensaje
+    assert "se recupera solo" not in mensaje, mensaje
 
 
 # ---------------------------------------------------------------------------

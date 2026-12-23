@@ -658,8 +658,9 @@ class DatabaseWalRecoveryError(sqlite3.OperationalError):
     def __init__(self, path_str: str, causa: Exception) -> None:
         super().__init__(
             f"No se pudo recuperar lo que la sesión anterior dejó pendiente en {path_str} ({causa}). "
-            "Liberá espacio en el disco, revisá que se pueda escribir en esa carpeta y volvé a abrir Sky-Claw: "
-            f"con eso lo pendiente se recupera solo. No borres ni renombres los archivos «{Path(path_str).name}*»."
+            "Liberá espacio en el disco, revisá que se pueda escribir en esa carpeta y volvé a abrir Sky-Claw. "
+            "Si el error sigue, la base puede estar dañada: pedí ayuda. "
+            f"No borres ni renombres los archivos «{Path(path_str).name}*», porque ahí está lo pendiente."
         )
         self.path_str = path_str
         if isinstance(causa, sqlite3.Error):

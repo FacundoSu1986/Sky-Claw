@@ -154,7 +154,8 @@ Hasta H-1, si el recovery de arranque no podía escribir (disco lleno, error de 
 el `-wal` a `<base>-wal.corrupted.<fecha>` y seguía. Ese archivo puede tener operaciones
 confirmadas —incluso una pendiente— que la base no tiene, y la base puede abrir bien igual. Por eso
 el inventario la declara `ILEGIBLE`. Uno de hasta 32 bytes no guarda ninguna transacción y no bloquea.
-Las versiones nuevas ya no apartan el WAL: fallan con un mensaje y lo recuperan en el arranque siguiente.
+Las versiones nuevas ya no apartan el WAL: fallan con un mensaje y, con la causa corregida, lo recuperan en el
+arranque siguiente.
 
 **Nunca le devuelvas el nombre al lado de la base original:** si algo escribió en ella después, ese WAL
 viejo la pisa. Se prueba sobre una copia, con Sky-Claw cerrado:
@@ -170,16 +171,26 @@ nombre = apartado.name.split("-wal.corrupted.")[0]
 for origen, destino in ((apartado.with_name(nombre), nombre), (apartado, f"{nombre}-wal")):
     shutil.copyfile(origen, copia / destino)
 conn = sqlite3.connect(copia / nombre)
+# Último cuadro del archivo que cierra una transacción: SQLite tiene que haber llegado hasta ahí.
+wal = apartado.read_bytes()
+largo = 24 + conn.execute("PRAGMA page_size").fetchone()[0]
+cuadros = enumerate(range(32, len(wal) - largo + 1, largo), start=1)
+commits = [n for n, i in cuadros if wal[i + 8 : i + 16] == wal[16:24] and any(wal[i + 4 : i + 8])]
+leidos = conn.execute("PRAGMA wal_checkpoint").fetchone()[1]
+print("recuperado entero:", bool(commits) and leidos == commits[-1])
 print("integridad:", conn.execute("PRAGMA integrity_check").fetchone()[0])
 conn.close()
 informe = inventariar_raiz(copia)
 print("estado:", {b.ruta.name: (b.estado, b.detalle) for b in informe.bases})
 ```
 
-- `integridad: ok` y estado `OK`: no había trabajo en vuelo. Guardá la copia y el archivo apartado
-  **fuera** de la raíz, y repetí el inventario.
-- `integridad: ok` y `PENDIENTE`: esa operación quedó a medias. **HOLD**, igual que cualquier `PENDIENTE`.
-- Otra cosa (`malformed`, `ILEGIBLE`): **HOLD**, se escala con los dos archivos sin tocar.
+- `recuperado entero: True`, `integridad: ok` y estado `OK`: no había trabajo en vuelo. Guardá la copia y
+  el archivo apartado **fuera** de la raíz, y repetí el inventario.
+- `recuperado entero: True`, `integridad: ok` y `PENDIENTE`: esa operación quedó a medias. **HOLD**, igual
+  que cualquier `PENDIENTE`.
+- `recuperado entero: False`: SQLite descartó una parte del archivo **sin avisar**, así que `integridad: ok` y
+  `OK` no prueban nada. **HOLD**, se escala con los dos archivos sin tocar.
+- Otra cosa (`malformed`, `ILEGIBLE`, un error al correr el guion): **HOLD**, se escala igual.
 
 Con más de un archivo apartado, una carpeta por cada uno.
 
