@@ -60,6 +60,8 @@ class TcpRelay:
         if task is None:
             raise RuntimeError("conexión sin task")
         self._tasks.add(task)
+        # La baja va atada al fin de la task y no al ``finally``: ``cut`` puede cancelarla mientras espera a los sockets.
+        task.add_done_callback(self._tasks.discard)
         # El bridge ya conectado sigue fluyendo; sólo los nuevos clientes
         # (worker real) esperan antes de recibir la autorización del broker.
         gate = self._downstream_ready if self._pause_new else None
@@ -83,15 +85,16 @@ class TcpRelay:
             # El corte intencional es pérdida de transporte, no un frame simulado.
             return
         finally:
+            # Todo lo que cierra va antes del primer ``await``: una cancelación ya no puede dejar un socket sin cerrar.
             for pipe in pipes:
                 pipe.cancel()
-            await asyncio.gather(*pipes, return_exceptions=True)
             for peer in peers:
                 self._writers.discard(peer)
                 peer.close()
+            await asyncio.gather(*pipes, return_exceptions=True)
+            for peer in peers:
                 with contextlib.suppress(ConnectionError, OSError):
                     await peer.wait_closed()
-            self._tasks.discard(task)
 
     async def cut(self) -> None:
         self._blocked = True
@@ -104,5 +107,7 @@ class TcpRelay:
     async def close(self) -> None:
         if self._server is not None:
             self._server.close()
-            await self._server.wait_closed()
+        # Desde Python 3.12 ``wait_closed`` espera a las conexiones vivas: sin cortarlas antes no termina nunca.
         await self.cut()
+        if self._server is not None:
+            await self._server.wait_closed()

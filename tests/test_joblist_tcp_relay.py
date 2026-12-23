@@ -68,6 +68,65 @@ async def test_cortar_cierra_socket_existente_y_rechaza_reconexion():
         await server.wait_closed()
 
 
+async def test_cortar_durante_la_limpieza_no_deja_la_conexion_registrada(monkeypatch):
+    """La limpieza espera a los sockets: una cancelación en ese punto no puede saltear la baja del registro.
+
+    En Python 3.12 ocurría siempre al cerrar el relay, porque ``Server.wait_closed`` cede el loop justo ahí. Acá se
+    fuerza el mismo punto en cualquier versión.
+    """
+    limpiando = asyncio.Event()
+
+    async def handler(reader, writer):
+        await reader.read()
+        writer.close()
+
+    async def espera_sin_fin(_writer):
+        limpiando.set()
+        await asyncio.Event().wait()
+
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    relay = TcpRelay("127.0.0.1", server.sockets[0].getsockname()[1])
+    try:
+        await relay.start()
+        _reader, writer = await asyncio.open_connection("127.0.0.1", relay.port)
+        with monkeypatch.context() as parche:
+            parche.setattr(asyncio.StreamWriter, "wait_closed", espera_sin_fin)
+            writer.close()
+            await asyncio.wait_for(limpiando.wait(), 2)
+            assert relay.pending_connections == 1
+            await asyncio.wait_for(relay.cut(), 2)
+        assert relay.pending_connections == 0
+    finally:
+        await relay.close()
+        server.close()
+        await server.wait_closed()
+
+
+async def test_cerrar_con_un_cliente_conectado_corta_y_termina():
+    """Desde Python 3.12 ``Server.wait_closed`` espera a las conexiones vivas: hay que cortarlas antes, no después."""
+
+    async def handler(reader, writer):
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    relay = TcpRelay("127.0.0.1", server.sockets[0].getsockname()[1])
+    writer = None
+    try:
+        await relay.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", relay.port)
+        while not relay.pending_connections:
+            await asyncio.sleep(0)
+        await asyncio.wait_for(relay.close(), 2)
+        assert relay.pending_connections == 0
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+    finally:
+        if writer is not None:
+            writer.close()
+        server.close()
+        await server.wait_closed()
+
+
 def test_relay_no_permite_upstream_remoto():
     with pytest.raises(ValueError, match="loopback"):
         TcpRelay("example.com", 443)
