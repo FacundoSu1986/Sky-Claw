@@ -17,8 +17,16 @@ PLAZO_APROBACION_EN_ROUND_S = 60.0
 #: Las tools que piden aprobación DENTRO del round (BodySlide pregunta en su trabajo en segundo plano y no
 #: está). Congelado por igualdad en ``tests/test_aprobacion_corridas_agente.py`` contra las recetas.
 HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND: frozenset[str] = frozenset(
-    {"run_loot_sort", "run_pandora", "uninstall_mod"}
+    {"run_loot_sort", "run_pandora", "generate_bashed_patch", "uninstall_mod"}
 )
+
+#: Límite del job que construye el Bashed Patch (``timeout_seconds`` del backend headless; igualdad anclada en
+#: ``tests/test_aprobacion_corridas_agente.py``). El router lo suma al round: con los 120 s de siempre cancelaba
+#: un build sano a mitad de camino. El arranque de MO2 y sus chequeos entran en el round base.
+PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S = 240.0
+
+#: Las tools que pueden construir dentro del round. En la vía asistida es sólo un techo: responde en segundos.
+HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND: frozenset[str] = frozenset({"generate_bashed_patch"})
 
 #: Plazo con el que las tools de abajo esperan, ANTES de preguntar, a que el backend pueda servir (H-6, #1204):
 #: LOOT espera al bridge de MO2 con el ``_BRIDGE_CONNECT_TIMEOUT`` del broker (igualdad anclada en
@@ -31,7 +39,9 @@ HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND: frozenset[str] = frozenset({
 
 __all__ = [
     "HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND",
+    "HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND",
     "HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND",
     "PLAZO_APROBACION_EN_ROUND_S",
+    "PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S",
     "PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S",
 ]

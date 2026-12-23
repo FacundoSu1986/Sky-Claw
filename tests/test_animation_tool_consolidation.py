@@ -335,10 +335,9 @@ def test_toda_tool_se_registra_en_una_sola_superficie() -> None:
 #: (``... import BodySlideRunner as R``) tampoco lo esquiva.
 MODULOS_QUE_IMPORTAN_BODYSLIDE_RUNNER: set[str] = {
     "sky_claw/app/agent/tools/__init__.py",
-    # PR 2c-2b: el handler del worker VFS reusa ``LanzadorStandalone`` (el mismo spawn del
-    # runner). No es una superficie: solo se llega a él por runner → lanzador brokered → broker.
-    # Ni instancia ni ejecuta ``BodySlideRunner`` (los otros dos censos no cambian).
-    "sky_claw/local/mo2/vfs_worker.py",
+    # RC6 (hermano de Synthesis): el handler del worker VFS ya NO importa ``bodyslide_runner``.
+    # Lanza con ``_capturar_en_el_job_del_worker`` (el hijo hereda el Job del worker, sin
+    # ``run_capture`` por PID); ancla ``tests/test_vfs_worker_sin_pid.py``.
 }
 MODULOS_QUE_INSTANCIAN_BODYSLIDE_RUNNER: set[str] = {"sky_claw/app/agent/tools/__init__.py"}
 #: PR 2a: la ejecución vive en el servicio compartido; la tool del agente (y la GUI

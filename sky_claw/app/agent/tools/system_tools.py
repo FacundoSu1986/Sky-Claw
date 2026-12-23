@@ -16,7 +16,7 @@ import logging
 import os
 import pathlib
 import posixpath
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
@@ -755,7 +755,9 @@ async def generate_bashed_patch(
     profile: str = "",
     fase: str = FASE_PREPARAR,
     testigo_previo: dict[str, object] | None = None,
+    service: Any | None = None,
     journal: Any | None = None,
+    aprobar_construccion: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> str:
     """Etapa 6 ASISTIDA desde la superficie del agente LLM (ADR 0016).
 
@@ -768,8 +770,10 @@ async def generate_bashed_patch(
     (el del Bashed Patch + ``load-order``), emitía el ``ActionManifest`` y abría una
     TX para que el runner fallara cerrado —``bash.py`` no expone build headless—. Ahora
     **no toma lock, no abre TX y no emite caja negra**, porque ninguna de las dos fases
-    muta: la caja negra existe para lo que puede mutar (ADR 0016 §2) y una etapa que
-    sólo lee y describe no debe dejar una TX ``rolled_back`` por ritual.
+    asistidas muta: la caja negra existe para lo que puede mutar (ADR 0016 §2) y una etapa que
+    sólo lee y describe no debe dejar una TX ``rolled_back`` por ritual. La excepción es el
+    build headless experimental (ADR 0020), que el operador habilita aparte: muta, lleva sus
+    locks y su TX en el backend, y arranca sólo si ``aprobar_construccion`` lo aprueba.
 
     ``path_resolver`` y ``profile`` son la precondición H-1 de ADR 0016 §7: hasta el PR B
     esta superficie construía el servicio **sin** resolver y llamaba con el perfil
@@ -808,24 +812,29 @@ async def generate_bashed_patch(
     # ``SupervisorAgent``. Antes esta superficie pasaba ``validate_limit=False`` con el
     # comentario "se valida a nivel Supervisor", pero el agente LLM no pasa por el
     # Supervisor: con >254 plugins la GUI abortaba y Telegram / ``/api/chat`` no.
-    service = WryeBashPipelineService(
-        path_resolver=path_resolver,
-        plugin_limit_guard=None if path_resolver is None else PluginLimitGuard(path_resolver=path_resolver).run,
-        testigo_store=almacen_por_defecto(),
-        journal=journal,
-    )
+    # Un ``service`` inyectado (RC6, el de ``AppContext``) ya trae su journal; ``journal``
+    # sólo alimenta al servicio construido acá.
+    if service is None:
+        service = WryeBashPipelineService(
+            path_resolver=path_resolver,
+            plugin_limit_guard=None if path_resolver is None else PluginLimitGuard(path_resolver=path_resolver).run,
+            testigo_store=almacen_por_defecto(),
+            journal=journal,
+        )
     resultado = await service.ejecutar_fase_asistida(
         profile=profile,
         fase=fase,
         validate_limit=True,
         testigo_previo=testigo_previo,
+        from_agent=True,
+        aprobar_construccion=aprobar_construccion,
     )
     return json.dumps(_sanear_rutas(resultado))
 
 
 #: Claves del contrato asistido que contienen una ruta del sistema de archivos. Las demás
 #: son enums, un hash, un booleano o textos constantes del módulo de dominio.
-_CLAVES_CON_RUTA: tuple[str, ...] = ("artefacto", "plugins_txt")
+_CLAVES_CON_RUTA: tuple[str, ...] = ("artefacto", "plugins_txt", "profile")
 
 
 def _sanear_rutas(resultado: dict[str, Any]) -> dict[str, Any]:

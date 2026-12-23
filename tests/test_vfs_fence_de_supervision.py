@@ -34,7 +34,14 @@ import pytest
 
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
 from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
-from sky_claw.local.mo2.vfs_broker import VfsBridgeLaunchError, VfsExecutionBroker, VfsWorkerDisconnectedError
+from sky_claw.local.mo2.vfs_broker import (
+    VfsBridgeLaunchError,
+    VfsBridgeTerminationError,
+    VfsBrokerError,
+    VfsExecutionBroker,
+    VfsWorkerDisconnectedError,
+    job_no_remitido,
+)
 from sky_claw.local.mo2.vfs_contracts import (
     ALLOWED_VFS_SESSION_TOOL_IDS,
     ALLOWED_VFS_TOOL_IDS,
@@ -76,7 +83,9 @@ def _manifiesto(tmp_path: pathlib.Path, *, tool_id: str = "health", timeout_seco
     (data_virtual / "canary.txt").write_bytes(b"canary")
     desafio = build_attestation_challenge(mo2_root=mo2, profile="Default", physical_data_dir=data_fisico)
     payload: dict[str, object] = {}
-    if tool_id in {"texgen", "dyndolod"}:
+    if tool_id == "wrye_bash":
+        payload = {"run_root": str(tmp_path), "request_sha256": "b" * 64, "expected_plugins": ["Skyrim.esm"]}
+    elif tool_id in {"texgen", "dyndolod"}:
         nombre = {"texgen": "TexGenx64.exe", "dyndolod": "DynDOLODx64.exe"}[tool_id]
         payload = {"executable": str(tmp_path / nombre), "argv": ["-sse"], "cwd": str(tmp_path)}
     elif tool_id == "xedit_grass":
@@ -202,6 +211,7 @@ class _Arnes:
                 "instance_id": "portable-main",
                 "session_id": self.descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
+                "launch_provider": "job_list_v1",
             },
             self.secreto,
         )
@@ -217,6 +227,23 @@ class _Arnes:
     async def reconectar_bridge(self) -> None:
         await self._conectar_bridge()
 
+    async def acreditar_ngio_no_remitido(self) -> None:
+        job_id = self.manifiesto.job.job_id
+        with pytest.raises(VfsBrokerError, match="NGIO.*B4") as rechazo:
+            await asyncio.wait_for(
+                self.broker.open_session(
+                    self.manifiesto.job,
+                    challenge=self.manifiesto.challenge,
+                    mo2_root=self.manifiesto.mo2_root,
+                    virtual_data_dir=self.manifiesto.virtual_data_dir,
+                ),
+                timeout=3,
+            )
+        assert job_no_remitido(rechazo.value)
+        assert job_id not in self.broker._job_objects
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(read_authenticated_message(self.lector_bridge, self.secreto), timeout=0.1)
+
     async def lanzar_job(self) -> dict[str, Any]:
         """Somete el job y devuelve el ``launch_worker`` que recibe el bridge (el worker aún no existe)."""
         job = self.manifiesto.job
@@ -230,7 +257,13 @@ class _Arnes:
         else:
             coro = self.broker.submit(job, **argumentos)
         self.tarea = asyncio.create_task(coro)
-        lanzamiento = await read_authenticated_message(self.lector_bridge, self.secreto)
+        lectura = asyncio.create_task(read_authenticated_message(self.lector_bridge, self.secreto))
+        self._auxiliares.append(lectura)
+        terminadas, _ = await asyncio.wait({lectura, self.tarea}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+        if self.tarea in terminadas:
+            self.tarea.result()
+        assert lectura in terminadas, "el bridge no recibió launch_worker"
+        lanzamiento = lectura.result()
         assert lanzamiento["type"] == "launch_worker"
         self.job_object: str = lanzamiento["job_object"]
         return dict(lanzamiento)
@@ -245,6 +278,7 @@ class _Arnes:
                 "protocol_version": VFS_PROTOCOL_VERSION,
                 "type": "launch_ack",
                 "job_id": job_id or self.job_id,
+                "containment": "job_list_v1",
             }
             identidad = self.job_object if job_object is _DEL_JOB else job_object
             if identidad is not None:
@@ -258,10 +292,11 @@ class _Arnes:
                 "protocol_version": VFS_PROTOCOL_VERSION,
                 "type": "event",
                 "event": "bridge_error",
-                "command": "launch_worker",
+                "command": "terminate",
                 "job_id": self.job_id,
+                "job_object": self.job_object,
                 "message": "AssignProcessToJobObject falló: simulado",
-                "kind": "rejected",
+                "kind": "termination_failed",
             }
         )
 
@@ -273,6 +308,8 @@ class _Arnes:
                 "event": "worker_exit",
                 "job_id": self.job_id,
                 "wait_ok": True,
+                "job_empty": True,
+                "job_object": self.job_object,
                 "exit_code": exit_code,
             }
         )
@@ -504,7 +541,7 @@ async def test_si_falla_la_asignacion_al_job_object_no_se_autoriza_la_ejecucion(
 
         # Act: el bridge informa el fallo del assign y, inconsistentemente, un ack posterior.
         await arnes.error_de_asignacion()
-        with pytest.raises(VfsBridgeLaunchError, match="AssignProcessToJobObject"):
+        with pytest.raises(VfsBridgeTerminationError, match="AssignProcessToJobObject"):
             await asyncio.wait_for(arnes.tarea, timeout=5)
         await arnes.launch_ack()
         with pytest.raises(VfsWorkerBootstrapError):
@@ -707,6 +744,9 @@ async def test_toda_herramienta_del_broker_espera_la_misma_confirmacion(tmp_path
     """Se enumera la familia COMPLETA de tool_ids: un cuarto consumidor del broker nace con el fence."""
     # Arrange: submit (health, loot_sort) y open_session (texgen, dyndolod) comparten el mismo fence.
     async with _Arnes(tmp_path, tool_id=tool_id) as arnes:
+        if tool_id == "ngio":
+            await arnes.acreditar_ngio_no_remitido()
+            return
         await arnes.lanzar_job()
         crudo = await arnes.worker_crudo()
         assert (await crudo.leer(timeout=5))["type"] == "hello_ack"  # type: ignore[index]
@@ -724,7 +764,9 @@ async def test_toda_herramienta_del_broker_espera_la_misma_confirmacion(tmp_path
 def test_la_familia_de_herramientas_no_cambio_sin_revisar_el_fence() -> None:
     # Arrange / Act / Assert: igualdad literal (enumerar, no muestrear).
     assert (
-        frozenset({"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "xedit_grass"})
+        frozenset(
+            {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "wrye_bash", "xedit_grass"}
+        )
         == ALLOWED_VFS_TOOL_IDS
     )
 

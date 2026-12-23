@@ -47,6 +47,7 @@ from sky_claw.app.db.load_order_coordination import (
     LOAD_ORDER_RESOURCE_ID,
     CutoverNoProvisionadoError,
     LoadOrderCoordination,
+    LoadOrderTransaction,
     ReservaPendienteError,
 )
 from sky_claw.app.db.locks import (
@@ -83,6 +84,7 @@ from sky_claw.local.loot.masterlist_telemetry import (
     TelemetriaMasterlist,
     analizar_telemetria_masterlist,
 )
+from sky_claw.local.loot.orden_perfil import OrdenIncompatibleError
 from sky_claw.local.loot.outcome import (
     ActivePluginsState,
     LoadOrderSemanticState,
@@ -96,6 +98,8 @@ from sky_claw.local.loot.outcome import (
 )
 from sky_claw.local.loot.parser import LOOTResult
 from sky_claw.local.mo2.load_order import LoadOrderFileResolver, LoadOrderPaths
+from sky_claw.local.tools.loot_perfil import PerfilLoot
+from sky_claw.local.tools.stage_readiness import capturar_perfil
 
 if TYPE_CHECKING:
     from sky_claw.app.core.models import LootExecutionParams
@@ -392,8 +396,11 @@ class _Recuperacion:
             intenta con el veto ni con la lease perdida: en ese caso otra
             operación pudo escribir el load order y restaurar a ciegas la pisaría.
         probada: el lock restauró TODOS los snapshots sin veto
-            (``SnapshotTransactionLock.rollback_completed``). Es lo único que
-            autoriza marcar la TX del journal como ROLLED_BACK.
+            (``SnapshotTransactionLock.rollback_completed``).
+        sin_mutacion: la operación frenó antes de lanzar LOOT y el lock comprobó
+            que el perfil sigue como al entrar: no había nada que restaurar. Solo
+            ``probada`` y ``sin_mutacion`` autorizan marcar la TX del journal como
+            ROLLED_BACK.
         snapshots: ``(original, snapshot)`` de cada archivo protegido, para la
             recuperación manual cuando ``probada`` es False.
     """
@@ -402,12 +409,17 @@ class _Recuperacion:
     intentado: bool
     probada: bool
     snapshots: tuple[tuple[str, str], ...]
+    deriva: bool = False
+    sin_mutacion: bool = False
 
     @classmethod
     def del_lock(cls, tx: SnapshotTransactionLock) -> _Recuperacion:
-        vetado = tx.rollback_vetoed_unknown_terminality
+        deriva = isinstance(tx, LoadOrderTransaction) and tx.rollback_vetado_por_deriva
+        vetado = tx.rollback_vetoed_unknown_terminality or deriva
         return cls(
             vetado=vetado,
+            deriva=deriva,
+            sin_mutacion=isinstance(tx, LoadOrderTransaction) and tx.rechazo_previo_cerrado,
             intentado=tx.rollback_attempted,
             probada=tx.rollback_completed and not vetado,
             snapshots=tuple((snap.original_path, snap.snapshot_path) for snap in tx.snapshots),
@@ -415,8 +427,13 @@ class _Recuperacion:
 
     def aviso(self) -> str:
         """Instrucción para el operador cuando la recuperación no quedó probada."""
-        if self.probada or not self.snapshots:
+        if self.probada or self.sin_mutacion or not self.snapshots:
             return ""
+        if self.deriva:
+            return (
+                "Se detectó un cambio externo o no se pudo acreditar el perfil. Se vetó la restauración "
+                "automática y se conservan los snapshots y la reserva. Revisá el perfil antes de recuperar."
+            )
         if self.vetado:
             return (
                 "El rollback automático se VETÓ: LOOT o su worker USVFS pudieron seguir vivos "
@@ -1140,9 +1157,15 @@ class LootSortingService:
                     preflight=preflight_report.to_dict(),
                 )
 
+        from sky_claw.local.mo2.brokered_loot import VfsRequiredLootRunner
+
         try:
             profile = str(getattr(params, "profile_name", "Default"))
             runner = self._ensure_loot_runner(profile)
+            if isinstance(runner, VfsRequiredLootRunner):
+                # La guardia puede haberse rearmado en el preview. Tomar del mismo
+                # runner atestado los destinos del perfil, Data, EXE y listas de LOOT.
+                runner = await runner.runner_efectivo()
         except LOOTNotFoundError as exc:
             logger.error("LOOT runner unavailable: %s", exc)
             return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc))
@@ -1170,6 +1193,7 @@ class LootSortingService:
         hallazgos_log: LootLogFindings | None = None
         informe_masterlist: MasterlistProvisionReport | None = None
         activos_despues: ActivePluginsState | None = None
+        perfil_vfs: PerfilLoot | None = None
 
         # Referencia al lock fuera del with: rolled_back se deriva del resultado
         # REAL del rollback (tx.rollback_completed) — un restore fallido en la
@@ -1197,6 +1221,22 @@ class LootSortingService:
         try:
             async with coordinacion, tx:
                 tx.acreditar_cierre()
+                raiz = self._perfil_de_targets(target_files)
+                if load_order.sources == ("vfs_profile",) and raiz is not None and game_data_dir is not None:
+                    # El snapshot ya existe. Hasta cotejarlo, ni una excepción
+                    # de lectura autoriza a reponerlo sobre una edición ajena.
+                    tx.exigir_perfil_para_restaurar(
+                        lambda restaurados: perfil_vfs is not None and perfil_vfs.admite_restaurar(restaurados)
+                    )
+                    try:
+                        inicial = await asyncio.to_thread(capturar_perfil, raiz)
+                        perfil_vfs = PerfilLoot(raiz, game_data_dir, inicial)
+                        perfil_vfs.cotejar_snapshots(tx, target_files)
+                    except (OSError, OrdenIncompatibleError) as exc:
+                        raise _LootSortFailedError(
+                            LOOTResult(return_code=-1, errors=[]),
+                            LootSortVerdict.fail(LootSortFailureReason.PRECONDITION_FAILED, str(exc)),
+                        ) from exc
                 # PRECONDICIONES ANTES DE MUTAR (review adversarial #495 ronda 3):
                 # toda incertidumbre conocida antes de ejecutar LOOT debe bloquear
                 # ANTES — correr LOOT igual dejaría una mutación sin red (cero
@@ -1266,15 +1306,28 @@ class LootSortingService:
                             "de correr LOOT: sin esa evidencia el sort no se ejecutó.",
                         ),
                     ) from exc
+                # MO2 interpreta loadorder.txt además del archivo de activación de Skyrim SE.
+                if perfil_vfs is not None:
+                    try:
+                        perfil_vfs.preparar(semantica_antes)
+                    except (OSError, OrdenIncompatibleError) as exc:
+                        raise _LootSortFailedError(
+                            LOOTResult(return_code=-1, errors=[]),
+                            LootSortVerdict.fail(LootSortFailureReason.PRECONDITION_FAILED, str(exc)),
+                        ) from exc
                 # PR-B: con updateMasterlist=false LOOT ordena con lo que haya en el
                 # data root; sin masterlist lo haría SIN metadatos y en silencio. Se
                 # provee ANTES del manifiesto: sin él no hay corrida que registrar.
                 if loot_data_path is not None:
-                    informe_masterlist = await self._provisionar_masterlist(runner, loot_data_path)
+                    informe_masterlist = await self._provisionar_masterlist(
+                        runner, loot_data_path, update_masterlist=update_masterlist
+                    )
                 # T-28: el "antes" del informe se lee DENTRO del lock, en el mismo
                 # dominio de serialización que el "después" (review adversarial
                 # #495). Best-effort: si no se puede leer, el informe no lleva diff.
-                before_order = _read_plugin_order(_primary_load_order_file(target_files))
+                before_order = (
+                    perfil_vfs.nombres() if perfil_vfs else _read_plugin_order(_primary_load_order_file(target_files))
+                )
                 # T-26 (ADR 0002): emitir la "caja negra de vuelo" ANTES de
                 # mutar. Si el journal está cableado y la emisión falla, el sort
                 # NO procede (se lanza dentro del lock → __aexit__ revierte).
@@ -1286,10 +1339,20 @@ class LootSortingService:
                 modlist_antes = self._leer_modlist_del_perfil(target_files)
                 inicio_corrida = time.time()
                 await tx.assert_owned()
+                if perfil_vfs:
+                    try:
+                        perfil_vfs.iniciar()
+                    except (OSError, OrdenIncompatibleError) as exc:
+                        raise _LootSortFailedError(
+                            LOOTResult(return_code=-1, errors=[]),
+                            LootSortVerdict.fail(LootSortFailureReason.STATE_UNOBSERVABLE, str(exc)),
+                        ) from exc
                 tx.iniciar_mutacion()
                 try:
                     result = await runner.sort(update_masterlist=update_masterlist)
                 except (Exception, asyncio.CancelledError) as exc:
+                    if perfil_vfs is not None and isinstance(exc, (LOOTNotFoundError, LOOTPreconditionError)):
+                        perfil_vfs.sin_lanzamiento()
                     terminalidad = exception_confirms_terminality(exc) or isinstance(
                         exc, (LOOTNotFoundError, LOOTPreconditionError, LOOTTimeoutError, LOOTWorkerProtocolError)
                     )
@@ -1297,6 +1360,13 @@ class LootSortingService:
                         tx.acreditar_cierre()
                     raise
                 tx.acreditar_cierre()
+                if perfil_vfs:
+                    try:
+                        perfil_vfs.observar_salida()
+                    except (OSError, OrdenIncompatibleError) as exc:
+                        raise _LootSortFailedError(
+                            result, LootSortVerdict.fail(LootSortFailureReason.STATE_UNOBSERVABLE, str(exc))
+                        ) from exc
                 # A4: sólo con testigo fresco el log es de ESTA corrida.
                 testigo = result.execution_witness
                 if loot_data_path is not None and testigo is not None and testigo.fresh:
@@ -1310,7 +1380,8 @@ class LootSortingService:
                 # participa del lock) hace diferir lo guardado del perfil vivo y el
                 # guard lo ve como STALE. Sin esta captura el informe sería legado y
                 # los guards cortarían.
-                evidencia_frescura = self._capturar_evidencia_frescura(target_files, modlist_antes=modlist_antes)
+                if perfil_vfs is None:
+                    evidencia_frescura = self._capturar_evidencia_frescura(target_files, modlist_antes=modlist_antes)
                 # PR-2: estado final, TODAVÍA dentro del lock. La telemetría física
                 # ya no clasifica (en 0.29.1 un NO_CHANGE legítimo no reescribe
                 # nada, ver _capturar_estado_de_archivos): sólo aporta
@@ -1361,13 +1432,31 @@ class LootSortingService:
                 # Misma fuente que `before_order` (loadorder.txt primero), así el
                 # diff compara archivo contra archivo. En NO_CHANGE no hay diff y no
                 # se inventa (from_orders + `diff.changed` en _emit_flight_report).
-                after_order = _read_plugin_order(_primary_load_order_file(target_files))
+                if perfil_vfs:
+                    await tx.assert_owned()
+                    try:
+                        perfil_vfs.publicar(semantica_despues)
+                        after_order = perfil_vfs.nombres()
+                    except (OSError, OrdenIncompatibleError) as exc:
+                        raise _LootSortFailedError(
+                            result, LootSortVerdict.fail(LootSortFailureReason.STATE_UNOBSERVABLE, str(exc))
+                        ) from exc
+                else:
+                    after_order = _read_plugin_order(_primary_load_order_file(target_files))
                 # T-21: validar DENTRO del lock — con el lock liberado, otro
                 # Ritual concurrente podría mutar el load order antes de la
                 # lectura y el reporte quedaría atribuido a este sort (review
                 # Copilot #264). El helper no lanza (best-effort), así que no
                 # puede disparar el rollback de un sort exitoso.
                 post_run_payload = await self._run_post_run_validation()
+                if perfil_vfs:
+                    await tx.assert_owned()
+                    try:
+                        evidencia_frescura = perfil_vfs.evidencia()
+                    except (OSError, ValueError) as exc:
+                        raise _LootSortFailedError(
+                            result, LootSortVerdict.fail(LootSortFailureReason.STATE_UNOBSERVABLE, str(exc))
+                        ) from exc
             if journal_tx_id is not None and self._journal is not None:
                 # CHANGED y NO_CHANGE son transacciones EXITOSAS (PR-2): ambas se
                 # commitean. El sort ya terminó y el lock se liberó; un fallo de
@@ -1745,7 +1834,7 @@ class LootSortingService:
         if modlist_antes is _MODLIST_ILEGIBLE:
             return None
         try:
-            from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
+            from sky_claw.local.tools.stage_readiness import construir_evidencia_frescura
 
             captura = capturar_perfil(perfil)
             if modlist_antes is not _SIN_BASE_DE_MODLIST and captura.get("modlist.txt") != modlist_antes:
@@ -1834,7 +1923,9 @@ class LootSortingService:
             return None
         return await asyncio.to_thread(read_loot_log_findings, loot_data_path, desde=inicio_corrida)
 
-    async def _provisionar_masterlist(self, runner: object, loot_data_path: pathlib.Path) -> MasterlistProvisionReport:
+    async def _provisionar_masterlist(
+        self, runner: object, loot_data_path: pathlib.Path, *, update_masterlist: bool
+    ) -> MasterlistProvisionReport:
         """Provee masterlist + prelude de la rama del ``LOOT.exe`` del runner (PR-B), o falla cerrado."""
         loot_exe = _loot_exe_del_runner(runner)
         try:
@@ -1845,7 +1936,8 @@ class LootSortingService:
                 loot_data_path,
                 game_folder=to_loot_cli_game_id(_juego_del_runner(runner)),
                 loot_version=loot_version,
-                fetch=self._masterlist_fetcher,
+                # Sin actualización se valida la copia local incluso si el servicio tiene red.
+                fetch=self._masterlist_fetcher if update_masterlist else None,
             )
         except (LootMasterlistError, LootBinaryVersionError, LOOTGameIdError) as exc:
             raise _LootSortFailedError(
@@ -1913,7 +2005,8 @@ class LootSortingService:
         """Cierra la TX del journal según lo que PROBÓ el restore (A1). Helper único.
 
         Propiedad: la TX sólo pasa a ROLLED_BACK si el lock restauró todos los
-        snapshots sin veto. Un restore VETADO por terminalidad desconocida (LOOT
+        snapshots sin veto, o si probó que la operación frenó antes de mutar y el
+        perfil sigue como al entrar (``sin_mutacion``). Un restore VETADO por terminalidad desconocida (LOOT
         o el worker pudieron seguir vivos) o INCOMPLETO deja la TX PENDIENTE con
         un ``critical`` correlacionable por ``tx_id`` — misma regla que
         ``synthesis_service`` y ``dyndolod_service``. Toda rama ``except`` de
@@ -1927,13 +2020,17 @@ class LootSortingService:
         recuperacion = _Recuperacion.del_lock(tx)
         if journal_tx_id is None or self._journal is None:
             return recuperacion
-        if not recuperacion.probada:
+        if not recuperacion.probada and not recuperacion.sin_mutacion:
             logger.critical(
                 "LOOT: la transacción %d del journal queda PENDIENTE tras %s: rollback %s; "
                 "recuperación manual desde los snapshots %s",
                 journal_tx_id,
                 contexto,
-                "VETADO por terminalidad desconocida" if recuperacion.vetado else "incompleto o no ejecutado",
+                "VETADO por deriva"
+                if recuperacion.deriva
+                else "VETADO por terminalidad desconocida"
+                if recuperacion.vetado
+                else "incompleto o no ejecutado",
                 [snapshot for _, snapshot in recuperacion.snapshots],
                 extra={"tx_id": journal_tx_id},
             )

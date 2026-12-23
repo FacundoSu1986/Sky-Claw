@@ -10,9 +10,9 @@ Traduce el entorno en el **snapshot** que necesitan los sensores de masters
 * ``explicit_enabled_plugins`` — lo que MO2 activa explícitamente en
   ``plugins.txt``: solo las líneas activas (marca ``*``), con el fallback
   histórico "listar == activar" cuando ninguna línea lleva ``*``.
-* ``implicit_official_masters`` — masters oficiales del juego
-  (:data:`OFFICIAL_MASTERS`) presentes en la ``Data`` del juego: el motor los
-  carga siempre y MO2 no los marca en ``plugins.txt``. La disponibilidad
+* ``implicit_official_masters`` — los masters base y el contenido de
+  ``Skyrim.ccc`` presentes en la ``Data`` del juego. El motor los carga
+  siempre y MO2 no los marca en ``plugins.txt``. La disponibilidad
   física manda (y solo ``Data`` es la autoridad): un oficial ausente del disco
   no se transforma en presente, y una copia dentro de un mod deshabilitado no
   lo vuelve implícito.
@@ -48,7 +48,13 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["OFFICIAL_MASTERS", "ActivationSourceStatus", "PluginSources", "resolve_plugin_sources"]
+__all__ = [
+    "OFFICIAL_MASTERS",
+    "ActivationSourceStatus",
+    "PluginSources",
+    "contenido_cc_declarado",
+    "resolve_plugin_sources",
+]
 
 #: Estado de la fuente de activación del perfil (``plugins.txt``; en el
 #: fallback histórico, ``loadorder.txt``):
@@ -216,8 +222,22 @@ def _resolve_plugin_dirs(
     return tuple(dirs)
 
 
+def contenido_cc_declarado(game_data_dir: pathlib.Path) -> tuple[bytes, ...]:
+    """Líneas de Skyrim.ccc en el orden que declara la instalación de MO2.
+
+    Mantener los bytes hasta el consumidor conserva la identidad del protocolo
+    USVFS. El preflight además exige un plugin físicamente presente en Data.
+    """
+    try:
+        data = (game_data_dir.parent / "Skyrim.ccc").read_bytes()
+    except OSError:
+        return ()
+    lineas = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+    return tuple(nombre for linea in lineas if (nombre := linea.strip(b" \t")))
+
+
 def _implicit_official_masters(game_data_dir: pathlib.Path | None) -> tuple[str, ...]:
-    """Oficiales de :data:`OFFICIAL_MASTERS` presentes en la ``Data`` del juego.
+    """Masters base y contenido declarado presentes en la ``Data`` del juego.
 
     Solo ``Data`` es la autoridad: el motor carga esos masters desde ahí, no
     desde ``mods/``. Buscar en todas las carpetas de mods (incluidas las
@@ -236,18 +256,27 @@ def _implicit_official_masters(game_data_dir: pathlib.Path | None) -> tuple[str,
         logger.debug("No se pudo inspeccionar %s: %s", game_data_dir, exc)
         return ()
 
-    buscados = {nombre.casefold() for nombre in OFFICIAL_MASTERS}
-    presentes: set[str] = set()
+    # No inferir activación a partir de un prefijo ni de un mod instalado.
+    # El filtro por el nombre de entrada evita interpretar una declaración como ruta.
+    declarados = tuple(n.decode("latin-1") for n in contenido_cc_declarado(game_data_dir))
+    oficiales = dict.fromkeys((*OFFICIAL_MASTERS, *declarados))
+    buscados = {n.lower() for n in oficiales if n.lower().endswith((".esm", ".esl", ".esp"))}
+    presentes: dict[str, str] = {}
     for entry in entries:
-        clave = entry.name.casefold()
+        clave = entry.name.lower()
         if clave not in buscados:
             continue
         try:
             if entry.is_file():
-                presentes.add(clave)
+                presentes[clave] = entry.name
         except OSError as exc:
             logger.debug("No se pudo inspeccionar %s: %s", entry, exc)
-    return tuple(nombre for nombre in OFFICIAL_MASTERS if nombre.casefold() in presentes)
+    resultado: list[str] = []
+    for nombre in oficiales:
+        instalado = presentes.pop(nombre.lower(), None)
+        if instalado is not None:
+            resultado.append(nombre if nombre in OFFICIAL_MASTERS else instalado)
+    return tuple(resultado)
 
 
 def _is_dir(path: pathlib.Path | None) -> bool:

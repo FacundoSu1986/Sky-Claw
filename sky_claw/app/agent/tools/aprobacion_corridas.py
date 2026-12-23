@@ -1,4 +1,5 @@
-"""Aprobación humana de lo que el agente LLM corre sobre el juego: LOOT, Pandora, BodySlide y desinstalar un mod.
+"""Aprobación humana de lo que el agente LLM corre sobre el juego: LOOT, Pandora, BodySlide, el build headless y
+desinstalar un mod.
 
 **La propiedad.** Cuando el agente LLM (chat de la GUI, Telegram, ``/api/chat``, CLI) corre una de las herramientas de
 :data:`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`, la corrida solo arranca si el operador la aprueba. Sin
@@ -10,8 +11,8 @@ serializa las corridas, pero no es una autorización humana.
 de protección) y ANTES de tomar el lock o mutar nada: no se le pide al operador aprobar algo que la tool
 va a rechazar igual (mismo criterio que la instalación de mods, review Codex #1150 P19).
 
-**El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT, Pandora y
-``uninstall_mod`` corren dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
+**El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT, Pandora,
+``uninstall_mod`` y el build headless corren dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
 envío del aviso incluido: una aprobación que no llega termina en un rechazo legible ("no se aprobó a
 tiempo"), nunca en una cancelación muda. El
 router les suma ese mismo plazo al round (``presupuesto_del_round``: 120 s + 60 s), así que aprobar
@@ -28,8 +29,8 @@ juego, que ya eligió no confirmar. La señal viaja en el frame del chat de ``/w
 y atado a ``127.0.0.1``) y ``/ws/ui`` la arma solo alrededor de ESE turno
 (``sky_claw.app.security.modo_local_del_pedido``). Es un ContextVar a propósito: Telegram, ``/api/chat`` y la
 CLI corren en otras tasks con el default ``False`` y siguen preguntando aunque la ventana tenga «Modo
-local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre LOOT, Pandora y BodySlide y nada más
-(la instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
+local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas tools, menos las que preguntan
+siempre, y nada más (la instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
 ``HITLGuard`` tampoco corre: el atajo no reemplaza el fail-closed.
 
 **Las que preguntan siempre** (:data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`). «Modo local» elige no confirmar
@@ -59,7 +60,14 @@ logger = logging.getLogger(__name__)
 #: literal en ``tests/test_aprobacion_corridas_agente.py``: sumar una tool acá sin su receta de
 #: comportamiento rompe el ancla.
 HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
-    {"run_loot_sort", "run_pandora", "run_bodyslide", "uninstall_mod"}
+    {
+        "run_loot_sort",
+        "run_pandora",
+        "run_bodyslide",
+        # Pregunta sólo cuando va a construir (``headless_experimental`` + ``preparar``): la vía asistida no muta.
+        "generate_bashed_patch",
+        "uninstall_mod",
+    }
 )
 
 #: Las de arriba que NO toman el atajo de «Modo local». Congelado en el mismo test.

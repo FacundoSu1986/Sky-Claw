@@ -269,8 +269,9 @@ _EXISTING_MOD_NAME_PATTERN = r"^[^/\\:*?\"<>|\x00-\x1f]+$"
 class GenerateBashedPatchParams(pydantic.BaseModel):
     """Parámetros de la tool ``generate_bashed_patch`` (etapa 6 asistida, ADR 0016).
 
-    ``fase`` es el ÚNICO argumento que el LLM elige, y a propósito: ninguna fase muta el
-    parche ni el perfil (``preparar`` entrega instrucciones y persiste el testigo previo en
+    ``fase`` es el ÚNICO argumento que el LLM elige, y a propósito: en la vía asistida ninguna
+    fase muta el parche ni el perfil, y si el operador habilitó el build headless ``preparar``
+    construye recién con su aprobación (``preparar`` entrega instrucciones y persiste el testigo previo en
     el estado por usuario; ``verificar`` emite el veredicto por evidencia en disco). El
     perfil NO se expone —lo fija el registry por sesión— y el ``testigo_previo`` tampoco
     (A-4): el servicio lee el testigo durable guardado por la fase 1 en disco (PR D de ADR
@@ -287,7 +288,8 @@ class GenerateBashedPatchParams(pydantic.BaseModel):
         default="preparar",
         description=(
             "preparar: devuelve los pasos que el operador debe hacer en la GUI de Wrye Bash "
-            "lanzado desde MO2, más el testigo previo del artefacto. "
+            "lanzado desde MO2, más el testigo previo del artefacto; si el operador habilitó el build "
+            "headless experimental, le pide su aprobación y construye. "
             "verificar: revisa el artefacto y el plugins.txt del perfil y emite el veredicto."
         ),
     )

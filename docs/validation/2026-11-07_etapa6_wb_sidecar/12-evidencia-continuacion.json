@@ -1,0 +1,302 @@
+{
+  "schema": 1,
+  "date": "2026-11-09",
+  "scope": "prototipo; sin paridad GUI ni USVFS; producción no verificada",
+  "cases": {
+    "continuation-20261109-e2": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-e2",
+      "process": {
+        "pid": 34648,
+        "exit_code": 4294967295,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      }
+    },
+    "continuation-20261109-e2-v2": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-e2-v2",
+      "process": {
+        "pid": 24840,
+        "exit_code": 1,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      }
+    },
+    "continuation-20261109-e2-v3": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-e2-v3",
+      "process": {
+        "pid": 11512,
+        "exit_code": 124,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      }
+    },
+    "continuation-20261109-e2-v4": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-e2-v4",
+      "process": {
+        "pid": 26688,
+        "exit_code": 0,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      },
+      "result": {
+        "schema": 1,
+        "engine": {
+          "name": "wrye-bash-headless-sidecar",
+          "base": "v315 (9b3e1c57) + ut-750-patcher-config-hierarchy",
+          "merge_commit": "d6590f895b",
+          "protocol": 1
+        },
+        "success": true,
+        "message": "Bashed Patch construido y verificado",
+        "exit_code": 0,
+        "elapsed_seconds": 1.344,
+        "artifact": {
+          "path": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-e2-v4\\game\\Data\\Bashed Patch, 0.esp",
+          "pre": null,
+          "post": {
+            "bytes": 598,
+            "sha256": "4B7CBE3F8317C0B6AB06B484FD94FE988526606E751D3502612E938DDE9180BC",
+            "masters": [
+              "Skyrim.esm",
+              "SkyClawListBase.esp"
+            ],
+            "groups": [
+              "LVLN",
+              "LVLI"
+            ]
+          }
+        },
+        "config": {
+          "patch_name": "Bashed Patch, 0.esp",
+          "sources": [
+            "SkyClawFixtureA.esp",
+            "SkyClawFixtureB.esp"
+          ],
+          "tags": {
+            "SkyClawFixtureA.esp": [
+              "Relev",
+              "Delev"
+            ],
+            "SkyClawFixtureB.esp": [
+              "Relev",
+              "Delev"
+            ]
+          },
+          "patcher": "Leveled Lists",
+          "activation": null
+        },
+        "activation": null,
+        "error": null
+      },
+      "semantic-check": {
+        "LVLN": {
+          "formid": 16779265,
+          "entries": [
+            3762,
+            3763,
+            3764
+          ]
+        },
+        "LVLI": {
+          "formid": 16779264,
+          "entries": [
+            1099618,
+            1100906,
+            1107019
+          ]
+        }
+      },
+      "verification": {
+        "verifier_success": true,
+        "new": [
+          "audit.json",
+          "before.json",
+          "imports.json",
+          "process.json",
+          "result.json",
+          "stderr.log",
+          "stdout.log",
+          "bash-data\\Table.dat",
+          "bash-data\\Backups\\Bashed Patch, 0.esp",
+          "bash-data\\Backups\\Bashed Patch, 0.espf",
+          "game\\Data\\Bashed Patch, 0.esp",
+          "game\\Data\\Docs\\Bashed Patch, 0.html",
+          "game\\Data\\Docs\\Bashed Patch, 0.txt",
+          "local\\Skyrim Special Edition\\plugins.txt.bak",
+          "Mopy\\BashBugDump.log",
+          "personal\\My Games\\Skyrim Special Edition\\BashSettings.dat",
+          "temp\\.wbtemp\\README.md",
+          "temp\\gen_py\\3.11\\dicts.dat",
+          "temp\\gen_py\\3.11\\__init__.py"
+        ],
+        "changed": [
+          "local\\Skyrim Special Edition\\plugins.txt"
+        ],
+        "removed": [],
+        "graphics_imports": [],
+        "audit_events": 81,
+        "all_audited_mutations_within_root": true
+      },
+      "graphics_imports": []
+    },
+    "continuation-20261109-boot-error": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-boot-error",
+      "process": {
+        "pid": 28892,
+        "exit_code": 3,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      },
+      "result": {
+        "schema": 1,
+        "engine": {
+          "name": "wrye-bash-headless-sidecar",
+          "base": "v315 (9b3e1c57) + ut-750-patcher-config-hierarchy",
+          "merge_commit": "d6590f895b",
+          "protocol": 1
+        },
+        "success": false,
+        "message": "Wrye Bash terminó con exit code 1",
+        "exit_code": 1,
+        "elapsed_seconds": 0.015,
+        "artifact": {
+          "path": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-boot-error\\game\\Data\\Bashed Patch, 0.esp",
+          "pre": null,
+          "post": null
+        },
+        "config": {
+          "patch_name": "Bashed Patch, 0.esp",
+          "sources": [
+            "SkyClawFixtureA.esp",
+            "SkyClawFixtureB.esp"
+          ],
+          "tags": {
+            "SkyClawFixtureA.esp": [
+              "Relev",
+              "Delev"
+            ],
+            "SkyClawFixtureB.esp": [
+              "Relev",
+              "Delev"
+            ]
+          },
+          "patcher": "Leveled Lists",
+          "activation": null
+        },
+        "activation": null,
+        "error": null
+      },
+      "graphics_imports": []
+    },
+    "continuation-20261109-invalid-game": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-invalid-game",
+      "process": {
+        "pid": 12636,
+        "exit_code": 3,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      },
+      "result": {
+        "schema": 1,
+        "engine": {
+          "name": "wrye-bash-headless-sidecar",
+          "base": "v315 (9b3e1c57) + ut-750-patcher-config-hierarchy",
+          "merge_commit": "d6590f895b",
+          "protocol": 1
+        },
+        "success": false,
+        "message": "Wrye Bash terminó con exit code 1",
+        "exit_code": 1,
+        "elapsed_seconds": 0.25,
+        "artifact": {
+          "path": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-invalid-game\\game\\Data\\Bashed Patch, 0.esp",
+          "pre": null,
+          "post": null
+        },
+        "config": {
+          "patch_name": "Bashed Patch, 0.esp",
+          "sources": [
+            "SkyClawFixtureA.esp",
+            "SkyClawFixtureB.esp"
+          ],
+          "tags": {
+            "SkyClawFixtureA.esp": [
+              "Relev",
+              "Delev"
+            ],
+            "SkyClawFixtureB.esp": [
+              "Relev",
+              "Delev"
+            ]
+          },
+          "patcher": "Leveled Lists",
+          "activation": null
+        },
+        "activation": null,
+        "error": null
+      },
+      "graphics_imports": []
+    },
+    "continuation-20261109-final": {
+      "root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-final",
+      "process": {
+        "pid": 19656,
+        "exit_code": 3,
+        "termination": "observed",
+        "rollback": "none; preserve disposable environment"
+      },
+      "result": {
+        "schema": 1,
+        "engine": {
+          "name": "wrye-bash-headless-sidecar",
+          "base": "v315 (9b3e1c57) + ut-750-patcher-config-hierarchy",
+          "merge_commit": "d6590f895b",
+          "protocol": 1
+        },
+        "success": false,
+        "message": "Wrye Bash terminó con exit code 2",
+        "exit_code": 2,
+        "elapsed_seconds": 0.079,
+        "artifact": {
+          "path": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\continuation-20261109-final\\game\\Data\\Bashed Patch, 0.esp",
+          "pre": null,
+          "post": null
+        },
+        "config": {
+          "patch_name": "Bashed Patch, 0.esp",
+          "sources": [
+            "SkyClawFixtureA.esp",
+            "SkyClawFixtureB.esp"
+          ],
+          "tags": {
+            "SkyClawFixtureA.esp": [
+              "Relev",
+              "Delev"
+            ],
+            "SkyClawFixtureB.esp": [
+              "Relev",
+              "Delev"
+            ]
+          },
+          "patcher": "Leveled Lists",
+          "activation": null
+        },
+        "activation": null,
+        "error": null
+      },
+      "graphics_imports": []
+    }
+  },
+  "tests": {
+    "sidecar": 49,
+    "skyclaw_related_passed": 73,
+    "skyclaw_related_skipped": 1
+  },
+  "protected_plugins_sha256": "967DB8C867492C03D1475071255FB839805E749C4BCD713B34149EC26AA3C13E",
+  "limitations": [
+    "Python audit no certifica APIs nativas",
+    "el primer intento detectó el juego registrado y fue terminado",
+    "frozen anterior a los fixes",
+    "última corrida rechazada por mutex de otra sesión"
+  ]
+}

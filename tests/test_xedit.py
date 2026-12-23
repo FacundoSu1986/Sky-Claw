@@ -199,7 +199,8 @@ class TestXEditRunnerExecution:
         # and surface a timeout the runner maps to XEditTimeoutError.
         mock_proc.communicate = AsyncMock(side_effect=TimeoutError)
         mock_proc.wait = AsyncMock(return_value=-1)
-        mock_proc.kill = MagicMock()
+        mock_proc.returncode = None
+        mock_proc.kill = MagicMock(side_effect=lambda: setattr(mock_proc, "returncode", -1))
 
         with (
             patch("asyncio.create_subprocess_exec", return_value=mock_proc),

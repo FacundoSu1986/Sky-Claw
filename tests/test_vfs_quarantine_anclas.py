@@ -35,7 +35,24 @@ def _funciones_que_mutan(
         if not isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         segmento = ast.get_source_segment(fuente, nodo) or ""
-        if (referencia is None or referencia in segmento) and any(m in segmento for m in mutadores):
+        # La creación exclusiva de archivos también es una mutación. No
+        # limitar la detección al azúcar write_text/write_bytes de pathlib.
+        escritura = any(
+            isinstance(call, ast.Call)
+            and (
+                (isinstance(call.func, ast.Attribute) and call.func.attr == "open")
+                or (isinstance(call.func, ast.Name) and call.func.id == "open")
+            )
+            and any(
+                isinstance(arg, ast.Constant)
+                and isinstance(arg.value, str)
+                and set(arg.value) <= set("rwxa+bt")
+                and any(ch in arg.value for ch in "wxa+")
+                for arg in [*call.args, *(kw.value for kw in call.keywords if kw.arg == "mode")]
+            )
+            for call in ast.walk(nodo)
+        )
+        if (referencia is None or referencia in segmento) and (escritura or any(m in segmento for m in mutadores)):
             encontradas.add(nodo.name)
     return encontradas
 
@@ -49,7 +66,7 @@ def test_los_caminos_que_mutan_el_marcador_de_cuarentena_estan_congelados() -> N
     assert en_el_broker == {
         "_load_quarantine",  # reclamación de lock huérfano: escribe el marcador
         "_quarantine_instance",  # pone la cuarentena (os.replace atómico)
-        "_liberar_cuarentena_por_worker_exit",  # el worker_exit tardío la libera solo
+        "_registrar_prueba_terminal_tardia",  # el worker_exit tardío la libera solo
         "release_quarantine",  # liberación con un broker vivo
     }
     assert en_la_superficie_de_operador == {"liberar_cuarentena"}  # liberación SIN broker vivo
@@ -69,14 +86,18 @@ def test_los_caminos_que_mutan_el_lock_de_instancia_estan_congelados() -> None:
     # Sin filtrar por nombre: ``_borrar_si_no_cambio`` borra el ``path`` que le pasan.
     en_la_superficie_de_operador = _funciones_que_mutan(RAIZ / "sky_claw/local/mo2/vfs_quarantine.py", referencia=None)
 
-    assert en_el_broker == {
-        "_acquire_instance_file_lock",  # crea el lock (O_EXCL) y reclama el huérfano
-        "_load_quarantine",  # reclamación de lock huérfano al arrancar
-        "_quarantine_instance",  # envenena el lock si no pudo escribir el marcador (escritor 1)
-        "_reconciliar_lock_de_instancia_limpio",  # reescribe la identidad limpia del dueño
-        "_release_instance_file_lock",  # lo retiene envenenado al cerrar (escritor 2) o lo borra
-        "release_quarantine",  # liberación con un broker vivo
-    }
+    # RC6: la escritura física se concentró en tres funciones que verifican la identidad del dueño; los llamadores de
+    # main (_acquire_instance_file_lock, _release_instance_file_lock, _quarantine_instance, release_quarantine,
+    # _reconciliar_lock_de_instancia_limpio) ya no tocan el archivo directamente, pasan por ellas.
+    assert (
+        en_el_broker
+        == {
+            "_acquire_instance_lock_metadata",  # crea el lock (O_EXCL) y reclama el huérfano (lo llama _acquire_instance_file_lock)
+            "_escribir_lock_propio",  # ÚNICO reescritor (envenenar, reconciliar, liberar): exige poseer el lock
+            "_load_quarantine",  # reclamación de lock huérfano al arrancar
+            "_release_instance_lock_metadata",  # retiene envenenado o borra al cerrar (lo llama _release_instance_file_lock)
+        }
+    )
     assert en_la_superficie_de_operador == {"_borrar_si_no_cambio", "liberar_cuarentena"}
 
 
@@ -198,3 +219,12 @@ def test_el_contexto_indica_la_raiz_de_mo2_de_la_sesion_en_el_comando_para_liber
 def test_el_contexto_sin_cuarentena_o_sin_broker_no_informa_nada() -> None:
     assert AppContext.estado_de_cuarentena_vfs(_contexto_con(types.SimpleNamespace(quarantine_reason=None))) is None  # type: ignore[arg-type]
     assert AppContext.estado_de_cuarentena_vfs(_contexto_con(None)) is None  # type: ignore[arg-type]
+
+
+def test_el_censo_incluye_creacion_exclusiva_y_no_lecturas(tmp_path):
+    archivo = tmp_path / "muestra.py"
+    archivo.write_text(
+        "def alta(p): return p.open('xb')\ndef salida(p): return open(p,mode='x')\ndef leer(p): return p.open('rb')\n",
+        encoding="utf-8",
+    )
+    assert _funciones_que_mutan(archivo, referencia=None) == {"alta", "salida"}

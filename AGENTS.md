@@ -27,10 +27,12 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
   `ruff check sky_claw/ scripts/ tests/` **y**
   `ruff format --check sky_claw/ scripts/ tests/`.
   `mypy sky_claw/ scripts/` corre bloqueante **pero no cubre todo**: `pyproject.toml`
-  tiene `ignore_errors = true` para ~30 módulos, incluidos `sky_claw.app.gui.*`,
-  `sky_claw.app.web.*` y `sky_claw.local.tools.*`. Lo mismo `BLE001` de ruff,
-  exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te cubre,
-  verificá que tu archivo no esté en la lista de exentos — si lo está, ese
+  tiene `ignore_errors = true` para una **lista explícita** de módulos que todavía
+  tienen errores. No usa comodines, así que un módulo nuevo nace chequeado, y con los
+  flags estrictos: `strict = true` en un override se aplica a todo el proyecto. La lista
+  solo se achica (ancla: `tests/test_mypy_exencion_explicita.py`). `BLE001` de ruff,
+  en cambio, sigue exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te
+  cubre, verificá que tu archivo no esté en la lista de exentos — si lo está, ese
   código sale a producción sin type-check.
 - Una rama + un PR por cambio; no commitear directo a `main`. El revisor
   automático (`qodo-merge-adversarial.yml`) corre **solo** en `pull_request`:
@@ -273,11 +275,12 @@ tocar el área.
   únicamente de su fallback. Anclas: `tests/test_tool_result.py` y
   `tests/test_tool_result_contract.py`.
 - **Capa del agente LLM.** Lock-only, **sin middleware HITL general** (#217). `run_loot_sort`,
-  `run_pandora`, `run_bodyslide` y `uninstall_mod` piden aprobación propia vía `crear_aprobador`;
-  «Modo local» solo libera a las tres primeras, en el turno del chat de la GUI que lo trae, y el
-  único que lo arma es `/ws/ui`. Desinstalar nunca borra: aparta el mod en la papelera
-  y `restore_mod` lo devuelve. Anclas: `tests/test_aprobacion_corridas_agente.py`,
-  `tests/test_modo_local_del_pedido.py` y `tests/test_desinstalar_mod_papelera.py`.
+  `run_pandora`, `run_bodyslide`, `uninstall_mod` y el build headless de `generate_bashed_patch`
+  (no su vía asistida) piden aprobación propia vía `crear_aprobador`; «Modo local» las libera, menos
+  a `uninstall_mod`, solo en el turno del chat de la GUI que lo trae, y el único que lo arma es
+  `/ws/ui`. Desinstalar nunca borra: aparta el mod en la papelera y `restore_mod` lo devuelve.
+  Anclas: `tests/test_aprobacion_corridas_agente.py`, `tests/test_modo_local_del_pedido.py` y
+  `tests/test_desinstalar_mod_papelera.py`.
 - **Persistencia de config.** `Config` (TOML) y `LocalConfig` (JSON legacy) **no** son
   intercambiables. Escribí con `escribir_campo` y persistí con `guardar_config` /
   `persistir_campo` (las variantes `_bloqueante` desde código nuevo); nunca `load`/`save`

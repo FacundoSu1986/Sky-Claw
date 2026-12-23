@@ -2734,7 +2734,7 @@ async def test_generate_con_gch_y_sin_broker_bloquea(tmp_path: pathlib.Path) -> 
 async def test_generate_con_gch_y_con_broker_sigue(tmp_path: pathlib.Path) -> None:
     journal = _journal_con_loot_completado()
     service, colab = _servicio(tmp_path, journal=journal)
-    service._vfs_broker = AsyncMock()
+    service._vfs_broker = AsyncMock(admite_ngio=True)
     colab["profile_manager"].excluir_proveedores_de_grass.return_value = _evidencia_i2(gch=True)
 
     resultado = await service.generate(_PAYLOAD)

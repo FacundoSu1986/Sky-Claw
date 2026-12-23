@@ -5,6 +5,7 @@ import logging
 import pathlib
 from typing import Any
 
+from sky_claw.app.comandos.construir_bashed_patch import aprobador_de_la_gui
 from sky_claw.app.comms.interface import InterfaceAgent
 from sky_claw.app.core.contracts import PathValidatorProtocol
 from sky_claw.app.core.cutover_admission import AdmisionCutover, evaluar_admision
@@ -111,6 +112,7 @@ class SupervisorAgent:
         # vía MO2_PATH/auto-detección (split-brain instalación-seleccionada !=
         # instalación-usada). None (standalone/tests) mantiene el legacy.
         mo2_install_dir: pathlib.Path | None = None,
+        skyrim_install_dir: pathlib.Path | None = None,
         # D-01 R7: admisión del cutover YA evaluada por un llamador async FUERA del
         # event loop (la GUI construye el supervisor dentro de `_bootstrap()`).
         # Con ella el ctor no vuelve a inventariar en el loop; sin ella (llamador
@@ -141,6 +143,7 @@ class SupervisorAgent:
         # la construye ni la inspecciona. Sin anotar por la misma frontera de
         # dominio que `stage9_coordination`/`dyndolod_workspace`.
         dyndolod_spawn_strategy=None,  # DynDOLODSpawnStrategy | None
+        stage6_service=None,  # El composition root conserva la frontera de dominio.
         # PR-4a (ADR 0019): cableado del backend de Synthesis que `AppContext` resolvió
         # desde la config. `None` conserva standalone. El supervisor sólo lo desarma en los
         # kwargs del composition root: no lo construye ni lo reinterpreta. Sin anotar por la
@@ -191,7 +194,9 @@ class SupervisorAgent:
         # La instalación MO2 seleccionada por AppContext se enhebra acá para que
         # el resolver no vuelva a decidir vía MO2_PATH/auto-detección.
         self._mo2_install_dir = mo2_install_dir
-        self._path_resolver = self._make_path_resolver(path_validator, mo2_install_dir)
+        self._path_resolver = self._make_path_resolver(
+            path_validator, mo2_install_dir=mo2_install_dir, skyrim_install_dir=skyrim_install_dir
+        )
 
         # Resolver ruta de modlist: MO2_PATH env var > auto-detección > fallback WSL2
         self.modlist_path = str(self._path_resolver.resolve_modlist_path(self.profile_name))
@@ -294,6 +299,7 @@ class SupervisorAgent:
             ),
             # PR-B: el masterlist de LOOT sale por el MISMO gateway del daemon.
             gateway=self.gateway,
+            wrye_bash_service=stage6_service,
             bodyslide_cableado=bodyslide_cableado,
             loot_service=loot_service,
         )
@@ -338,6 +344,7 @@ class SupervisorAgent:
         self,
         sandbox_validator: PathValidatorProtocol | None,
         mo2_install_dir: pathlib.Path | None = None,
+        skyrim_install_dir: pathlib.Path | None = None,
     ) -> PathResolutionService:
         """Build the MO2 path resolver.
 
@@ -349,9 +356,8 @@ class SupervisorAgent:
         Prefer the injected sandbox validator; fall back to the rollback
         validator only when none is provided (standalone / tests).
 
-        ``mo2_install_dir`` es la instalación MO2 que ``AppContext`` ya
-        seleccionó; se pasa al resolver para que reutilice esa decisión en vez
-        de re-elegir vía ``MO2_PATH``/auto-detección. ``None`` = legacy.
+        El resolver valida las instalaciones de MO2 y Skyrim elegidas por
+        ``AppContext``. Solo consulta el entorno si falta la selección.
         """
         resolution_validator = sandbox_validator if sandbox_validator is not None else self._path_validator
         # El ritual de grass escribe en <MO2>/profiles y <MO2>/mods, así que
@@ -362,6 +368,7 @@ class SupervisorAgent:
             path_validator=resolution_validator,
             profile_name=self.profile_name,
             mo2_install_dir=mo2_install_dir,
+            skyrim_install_dir=skyrim_install_dir,
         )
 
     def _init_rollback_components(self) -> None:
@@ -693,10 +700,11 @@ class SupervisorAgent:
         construir el parche, que tomaba los locks y abría una TX para fallar cerrado
         siempre.
 
-        La etapa **no muta el parche ni el perfil** desde este método: ``preparar`` deja
+        La vía asistida **no muta el parche ni el perfil** desde este método: ``preparar`` deja
         instrucciones y registra el testigo previo en el almacén por usuario (PR D), y
         ``verificar`` emite el veredicto por evidencia en disco. El preflight y el guard
-        M-04 corren dentro de la fase 1 cuando corresponde (sin locks ni TX).
+        M-04 corren dentro de la fase 1 cuando corresponde (sin locks ni TX). El build
+        headless experimental sí muta y pide aprobación por el ``HITLGuard`` del supervisor.
 
         Args:
             profile: Perfil MO2 a usar (default: self.profile_name).
@@ -714,6 +722,7 @@ class SupervisorAgent:
             fase=fase,
             validate_limit=validate_limit,
             testigo_previo=testigo_previo,
+            aprobar_construccion=aprobador_de_la_gui(self._hitl_guard),
         )
 
     # =========================================================================

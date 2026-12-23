@@ -65,7 +65,7 @@ NOMBRES_DE_EXIT_CODE = frozenset(
 VEREDICTO_SOLO_POR_EXIT_CODE: dict[str, list[str]] = {
     # Infra del VFS worker: transporta el exit code crudo del proceso; el
     # veredicto de dominio (artefactos/evidencia) lo decide cada runner/servicio.
-    "sky_claw/local/mo2/vfs_worker.py": ["proceso_ok", "exit_code == 0"],
+    "sky_claw/local/mo2/vfs_worker.py": ["proceso_ok"],
 }
 
 

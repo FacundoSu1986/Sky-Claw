@@ -316,8 +316,9 @@ LITERALES_ESPERADOS: dict[str, int] = {
     # de MO2 sino una etiqueta de identidad para el manifiesto del journal, y el PR B la
     # retiró junto con el cableado — la tool ahora compone `profiles/<perfil>/plugins.txt`
     # con el perfil de sesión, así que el literal habría resuelto rutas de un perfil
-    # inexistente (H-1). El censo se deja VACÍO y no se borra el test: la primera llamada
-    # nueva con perfil literal vuelve a romper acá.
+    # inexistente (H-1). La única excepción es Stage 6 en el perfil de la copia
+    # descartable, ligado a la receta, la atestación y el snapshot del laboratorio.
+    "sky_claw/local/mo2/wb315_candidate_lab.py": 5,
 }
 
 _KWARGS_DE_PERFIL = {"profile", "profile_name", "source_profile"}
@@ -352,6 +353,7 @@ def test_el_wiring_no_pasa_perfiles_literales() -> None:
         "cambió el conjunto de call sites con perfil literal; decidí si el nuevo "
         f"participa del perfil de sesión o es una exención consciente: {detalle}"
     )
+    assert {valor for _, _, valor in detalle["sky_claw/local/mo2/wb315_candidate_lab.py"]} == {"WB315RC"}
 
 
 def test_ninguna_linea_de_comando_fija_el_perfil() -> None:
