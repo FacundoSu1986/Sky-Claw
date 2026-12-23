@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import importlib
+import inspect
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -24,14 +26,182 @@ import pytest
 
 from sky_claw.local.tools._process import kill_and_reap, run_capture, spawn_detached
 
+_FAMILIA_CLEANUP = {
+    "sky_claw.local.tools._process": {"_kill_tree_windows", "kill_and_reap"},
+    "sky_claw.app.core.windows_interop": {"_kill_tree_windows", "_kill_and_reap"},
+}
 
-def _proc(*, communicate=None, returncode=0, wait_rc=-9) -> AsyncMock:
+
+@pytest.fixture(params=tuple(_FAMILIA_CLEANUP))
+def cleanup(request):
+    """Toda receta adversa alcanza a cada implementación de la familia."""
+    modulo = importlib.import_module(request.param)
+    nombre = (_FAMILIA_CLEANUP[request.param] - {"_kill_tree_windows"}).pop()
+    return modulo, getattr(modulo, nombre)
+
+
+def test_la_familia_de_cleanup_esta_enumerada_por_implementaciones():
+    """Una definición nueva exige agregar su receta a todos los tests comunes."""
+    detectados = {}
+    for nombre in _FAMILIA_CLEANUP:
+        modulo = importlib.import_module(nombre)
+        arbol = ast.parse(inspect.getsource(modulo))
+        detectados[nombre] = {
+            nodo.name
+            for nodo in ast.walk(arbol)
+            if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and ("kill_tree" in nodo.name or "kill_and_reap" in nodo.name)
+        }
+    assert detectados == _FAMILIA_CLEANUP
+
+
+def _proc(*, communicate=None, returncode=None, wait_rc=-9) -> AsyncMock:
     proc = AsyncMock()
     proc.communicate = communicate or AsyncMock(return_value=(b"out", b"err"))
     proc.wait = AsyncMock(return_value=wait_rc)
     proc.kill = MagicMock()  # asyncio subprocess .kill() is synchronous
     proc.returncode = returncode
     return proc
+
+
+@pytest.fixture(autouse=True)
+def _no_ejecutar_taskkill_del_host(monkeypatch, request):
+    """Ningún PID ficticio de esta suite puede llegar a un comando del host.
+
+    Excepción explícita: un test que pide ``kernel32_real`` hace sólo consultas reales de lectura (OpenProcess /
+    GetExitCodeProcess) y necesita el kernel32 verdadero; ``subprocess.run`` sigue bloqueado igual.
+    """
+    import ctypes
+
+    import sky_claw.local.tools._process as _process
+
+    monkeypatch.setattr(_process.subprocess, "run", MagicMock())
+    kernel = MagicMock()
+
+    def obtener_directorio(buffer, _capacidad):
+        buffer.value = r"C:\Windows\System32"
+        return len(buffer.value)
+
+    kernel.GetSystemDirectoryW.side_effect = obtener_directorio
+    if "kernel32_real" in request.fixturenames:
+        return
+    monkeypatch.setattr(ctypes, "WinDLL", MagicMock(return_value=kernel), raising=False)
+
+
+@pytest.fixture
+def kernel32_real():
+    """Marca: este test consulta kernel32 de verdad (sólo lectura); el autouse no lo reemplaza."""
+
+
+@pytest.mark.parametrize("plataforma", ["win32", "linux"])
+@pytest.mark.parametrize("codigo", [0, 1, -9])
+async def test_kill_and_reap_proceso_salido_solo_recolecta(monkeypatch, cleanup, plataforma, codigo):
+    """Un PID de un hijo ya salido puede pertenecer ahora a otro proceso."""
+    _process, cancelar = cleanup
+
+    monkeypatch.setattr(_process.sys, "platform", plataforma)
+    arbol = MagicMock()
+    monkeypatch.setattr(_process, "_kill_tree_windows", arbol)
+    proc = _proc(returncode=codigo)
+    proc.pid = 4321
+
+    await cancelar(proc)
+
+    arbol.assert_not_called()
+    proc.kill.assert_not_called()
+    proc.wait.assert_awaited_once()
+
+
+async def test_kill_and_reap_brokered_cancela_sin_consultar_pid_ni_returncode(monkeypatch, cleanup):
+    """La cancelación del backend tiene prioridad incluso sobre el estado local."""
+    _process, cancelar = cleanup
+
+    class ProcesoDelBackend:
+        backend_managed = True
+        terminate = AsyncMock()
+
+        @property
+        def pid(self):
+            pytest.fail("el PID del daemon no es un PID para cancelar")
+
+        @property
+        def returncode(self):
+            pytest.fail("el backend debe recibir la cancelación antes de consultar estado")
+
+    arbol = MagicMock()
+    monkeypatch.setattr(_process, "_kill_tree_windows", arbol)
+    proc = ProcesoDelBackend()
+
+    await cancelar(proc)
+
+    proc.terminate.assert_awaited_once()
+    arbol.assert_not_called()
+
+
+def test_taskkill_resuelve_system32_por_api_sin_confiar_en_entorno(monkeypatch, cleanup):
+    """Ni PATH, cwd ni SystemRoot pueden elegir el ejecutable de limpieza."""
+    import ctypes
+
+    _process, _cancelar = cleanup
+
+    monkeypatch.setenv("SystemRoot", r"C:\directorio-hostil")
+    monkeypatch.setenv("PATH", r"C:\directorio-hostil")
+    kernel = MagicMock()
+
+    def obtener_directorio(buffer, capacidad):
+        assert capacidad > len(r"C:\Windows\System32")
+        buffer.value = r"C:\Windows\System32"
+        return len(buffer.value)
+
+    kernel.GetSystemDirectoryW.side_effect = obtener_directorio
+    monkeypatch.setattr(ctypes, "WinDLL", MagicMock(return_value=kernel), raising=False)
+    ejecutar = MagicMock()
+    monkeypatch.setattr(_process.subprocess, "run", ejecutar)
+
+    _process._kill_tree_windows(4321)
+
+    kernel.GetSystemDirectoryW.assert_called_once()
+    ejecutar.assert_called_once()
+    args, opciones = ejecutar.call_args
+    assert args == ([r"C:\Windows\System32\taskkill.exe", "/F", "/T", "/PID", "4321"],)
+    assert opciones.get("shell", False) is False
+    assert opciones["timeout"] == _process._TASKKILL_TIMEOUT
+
+
+@pytest.mark.parametrize("pid", [None, True, False, 0, -1, "4321", 4.2, 2**32])
+def test_taskkill_rechaza_pid_invalido_sin_tocar_win32(monkeypatch, cleanup, pid):
+    """El formato de PID se valida antes de consultar APIs o ejecutar comandos."""
+    import ctypes
+
+    _process, _cancelar = cleanup
+
+    api = MagicMock()
+    ejecutar = MagicMock()
+    monkeypatch.setattr(ctypes, "WinDLL", api, raising=False)
+    monkeypatch.setattr(_process.subprocess, "run", ejecutar)
+
+    _process._kill_tree_windows(pid)
+
+    api.assert_not_called()
+    ejecutar.assert_not_called()
+
+
+@pytest.mark.parametrize("longitud", [0, 32768, 32769])
+def test_taskkill_no_busca_en_path_si_falla_directorio_del_sistema(monkeypatch, cleanup, longitud):
+    """Una API fallida o un buffer insuficiente impiden el taskkill best-effort."""
+    import ctypes
+
+    _process, _cancelar = cleanup
+
+    kernel = MagicMock()
+    kernel.GetSystemDirectoryW.return_value = longitud
+    monkeypatch.setattr(ctypes, "WinDLL", MagicMock(return_value=kernel), raising=False)
+    ejecutar = MagicMock()
+    monkeypatch.setattr(_process.subprocess, "run", ejecutar)
+
+    _process._kill_tree_windows(4321)
+
+    ejecutar.assert_not_called()
 
 
 # --- kill_and_reap ----------------------------------------------------------
@@ -487,7 +657,7 @@ def _pid_vivo_windows(pid: int) -> bool:
         k32.CloseHandle(handle)
 
 
-def test_pid_vivo_windows_reporta_proceso_actual_y_muerto():
+def test_pid_vivo_windows_reporta_proceso_actual_y_muerto(kernel32_real):
     """Control positivo/negativo para ``_pid_vivo_windows``: distingue proceso vivo de ya terminado."""
     if sys.platform != "win32":
         pytest.skip("específico de Windows")
@@ -506,7 +676,8 @@ async def test_run_capture_require_job_true_mata_y_falla_cerrado_si_job_es_none(
     import sky_claw.local.tools._process as _process
 
     monkeypatch.setattr(_process.sys, "platform", "win32")
-    proc = _proc(communicate=AsyncMock(return_value=(b"ok", b"")), returncode=0)
+    # Recién creado y sin Job: todavía corre (returncode None). kill_and_reap no toca un PID cuya salida ya se observó.
+    proc = _proc(communicate=AsyncMock(return_value=(b"ok", b"")), returncode=None)
     proc.pid = 4242
     close_spy = MagicMock()
     kill_tree_spy = MagicMock()  # taskkill /T sobre el PID falso: nunca el real

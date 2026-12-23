@@ -11,12 +11,22 @@ import select
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import mobase
 from PyQt6.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot, qInfo, qWarning
 
+from .kernel_launch import (
+    NativeJobListLauncher,
+    NativeLaunchError,
+    NativeProviderIntegrityError,
+    cargar_portatil,
+    load_lab_launcher,
+)
+from .portable import Salida
 from .protocol import (
+    JOB_LIST_V1,
+    LATE_ASSIGN_V1,
     VfsFrameError,
     bundle_digest,
     recv_authenticated_message,
@@ -29,6 +39,7 @@ from .runtime import (
     BridgeEventOutbox,
     BridgeLaunchController,
     BridgeStartupGate,
+    HandleAssignLauncher,
     ascii_safe_message,
     bridge_error_event_for_command,
     bridge_hello,
@@ -73,13 +84,19 @@ class _BridgeClient:
         *,
         descriptor_path: pathlib.Path,
         instance_id: str,
+        launch_provider: str,
         inbox: BridgeCommandInbox,
         outgoing: BridgeEventOutbox,
+        salida: Salida | None = None,
+        notificar: Callable[[], None] | None = None,
     ) -> None:
         self._descriptor_path = descriptor_path
         self._instance_id = instance_id
+        self._launch_provider = launch_provider
         self._inbox = inbox
         self._outgoing = outgoing
+        self._salida = salida
+        self._notificar = notificar
         self._stop = threading.Event()
         self._connection_lock = threading.Lock()
         self._connection: socket.socket | None = None
@@ -154,6 +171,12 @@ class _BridgeClient:
         delay = 0.25
         while not self._stop.is_set():
             try:
+                # Sólo fuera de la conexión y en una copia dedicada. Se despierta
+                # el mismo dispatcher Qt que procesa los demás eventos del bridge.
+                if self._salida is not None and self._notificar is not None and self._salida.solicitada():
+                    self._notificar()
+                    self._stop.wait(0.5)
+                    continue
                 host, port, secret, session_id, jobs_root = self._load_descriptor()
                 with (
                     socket.create_connection((host, port), timeout=3) as connection,
@@ -166,6 +189,7 @@ class _BridgeClient:
                             instance_id=self._instance_id,
                             session_id=session_id,
                             bundle_digest=_BUNDLE_DIGEST,
+                            launch_provider=self._launch_provider,
                         ),
                         secret,
                     )
@@ -205,8 +229,12 @@ class SkyClawBridgePlugin(mobase.IPlugin):
         self._client: _BridgeClient | None = None
         self._startup_gate: BridgeStartupGate | None = None
         self._controller: BridgeLaunchController | None = None
+        self._salida: Salida | None = None
+        self._saliendo = False
+        self._native_launcher: NativeJobListLauncher | HandleAssignLauncher | None = None
         self._commands: queue.Queue[dict[str, object]] = queue.Queue()
         self._outgoing = BridgeEventOutbox()
+        self._shutdown_thread: threading.Thread | None = None
 
     def init(self, organizer: mobase.IOrganizer) -> bool:
         self._organizer = organizer
@@ -234,15 +262,28 @@ class SkyClawBridgePlugin(mobase.IPlugin):
                 raise BridgeCommandError("configuración de rutas inválida")
             if not worker_prefix or any(not isinstance(arg, str) or not arg for arg in worker_prefix):
                 raise BridgeCommandError("worker_prefix inválido")
-        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError, BridgeCommandError) as exc:
+        except (
+            OSError,
+            KeyError,
+            TypeError,
+            ValueError,
+            json.JSONDecodeError,
+            BridgeCommandError,
+        ) as exc:
             _qt_warning(f"Sky-Claw VFS Bridge no pudo cargar bridge_config.json: {exc}")
             return False
 
+        launch_provider = self._configurar_proveedor(config, organizer)
         # jobs_root llega en el descriptor de sesión. Se actualiza en el primer
         # launch antes de crear el controller, siempre en el hilo Qt.
         app = QCoreApplication.instance()
         if app is None:
             _qt_warning("Sky-Claw VFS Bridge requiere una aplicación Qt activa")
+            return False
+        if self._salida is not None and (
+            worker != self._salida.raiz / "candidate/mit/SkyClawApp.exe" or worker_prefix != ("--vfs-worker",)
+        ):
+            _qt_warning("Sky-Claw VFS Bridge no admite este worker de la copia")
             return False
         self._dispatcher = _QtCommandDispatcher(self._drain_commands)
         self._dispatcher.moveToThread(app.thread())
@@ -254,8 +295,11 @@ class SkyClawBridgePlugin(mobase.IPlugin):
         self._client = _BridgeClient(
             descriptor_path=descriptor,
             instance_id=instance_id,
+            launch_provider=launch_provider,
             inbox=inbox,
             outgoing=self._outgoing,
+            salida=self._salida,
+            notificar=self._dispatcher.command_ready.emit,
         )
         self._startup_gate = BridgeStartupGate(self._start_client)
         app.aboutToQuit.connect(self._shutdown)
@@ -267,6 +311,38 @@ class SkyClawBridgePlugin(mobase.IPlugin):
         _qt_info("Sky-Claw VFS Bridge cargado; esperando inicializacion de la UI de MO2")
         return True
 
+    def _configurar_proveedor(self, config: dict[str, object], organizer: mobase.IOrganizer) -> str:
+        self._native_launcher = None
+        self._salida = None
+        if "native_launch" not in config:
+            # MO2 stock (instalación normal, sin el proveedor de laboratorio): asignación por HANDLE, sin PID. Sólo
+            # cuando NO hay configuración nativa: un JobList configurado y roto sigue fallando cerrado abajo.
+            self._native_launcher = HandleAssignLauncher()
+            return LATE_ASSIGN_V1
+        try:
+            native_config = config["native_launch"]
+            if not isinstance(native_config, dict):
+                raise NativeLaunchError("native_launch debe ser un objeto cerrado")
+            if "portable_launch" in native_config:
+                self._native_launcher, self._salida = cargar_portatil(
+                    native_config,
+                    mo2_root=pathlib.Path(__file__).resolve().parents[2],
+                    game_directory=lambda: pathlib.Path(organizer.managedGame().gameDirectory().absolutePath()),
+                )
+            else:
+                self._native_launcher = load_lab_launcher(
+                    native_config,
+                    mo2_root=pathlib.Path(__file__).resolve().parents[2],
+                    game_directory=lambda: pathlib.Path(organizer.managedGame().gameDirectory().absolutePath()),
+                )
+        except NativeProviderIntegrityError as exc:
+            _qt_warning(f"Sky-Claw VFS Bridge rechazó la integridad del proveedor: {exc}")
+            return "altered"
+        except (NativeLaunchError, OSError, TypeError, ValueError) as exc:
+            _qt_warning(f"Sky-Claw VFS Bridge no admite el proveedor: {exc}")
+            return "incompatible"
+        return JOB_LIST_V1
+
     def _on_ui_ready(self, main_window: object = None) -> None:
         if self._startup_gate is not None:
             self._startup_gate.mark_ui_ready(main_window)
@@ -276,7 +352,25 @@ class SkyClawBridgePlugin(mobase.IPlugin):
             self._client.start()
             _qt_info("Sky-Claw VFS Bridge iniciado tras inicializacion de la UI de MO2")
 
+    def _salir_si_inactivo(self) -> None:
+        """Exclusivo de la copia. Sólo el hilo Qt solicita la salida normal de su aplicación."""
+        if self._salida is None or not self._salida.solicitada() or not self._commands.empty():
+            return
+        if self._controller is not None and not self._controller.preparar_salida_normal():
+            return
+        try:
+            self._salida.confirmar()
+        except (OSError, ValueError) as exc:
+            _qt_warning(f"Sky-Claw bridge no pudo confirmar la salida de Qt: {exc}")
+            return
+        self._saliendo = True
+        QCoreApplication.quit()
+
     def _drain_commands(self) -> None:
+        if self._salida is not None and not self._saliendo:
+            self._salir_si_inactivo()
+        if self._saliendo:
+            return
         for _ in range(16):
             try:
                 message = self._commands.get_nowait()
@@ -296,6 +390,7 @@ class SkyClawBridgePlugin(mobase.IPlugin):
                         breakaway_checker=verify_mo2_breakaway_allowed,
                         ready_checker=self._startup_gate.require_ready if self._startup_gate is not None else None,
                         log_info=lambda msg: qInfo(ascii_safe_message(msg)),
+                        native_launcher=self._native_launcher,
                     )
                 message_type = message.get("type")
                 if message_type == "launch_worker":
@@ -317,11 +412,24 @@ class SkyClawBridgePlugin(mobase.IPlugin):
                 self._outgoing.put(bridge_error_event_for_command(message, exc))
 
     def _shutdown(self) -> None:
+        if self._shutdown_thread is not None:
+            return
         if self._controller is not None:
-            self._controller.stop()
-            self._controller.wait_for_monitors(timeout=2.0)
-        if self._client is not None:
-            self._client.stop(drain_timeout=2.0)
+            try:
+                self._controller.stop()
+            except (OSError, RuntimeError) as exc:
+                _qt_warning(f"Sky-Claw bridge no pudo pedir terminación al cerrar: {exc}")
+        # aboutToQuit corre en Qt: ni el join de procesos ni el drenaje de sockets pueden bloquear ese hilo.
+        self._shutdown_thread = threading.Thread(target=self._shutdown_drain, name="skyclaw-vfs-shutdown", daemon=True)
+        self._shutdown_thread.start()
+
+    def _shutdown_drain(self) -> None:
+        try:
+            if self._controller is not None and not self._controller.wait_for_monitors(timeout=2.0):
+                _qt_warning("Sky-Claw bridge cerró sin drenar todos los monitores; terminalidad no acreditada")
+        finally:
+            if self._client is not None:
+                self._client.stop(drain_timeout=2.0)
 
     def name(self) -> str:
         return "Sky-Claw VFS Bridge"

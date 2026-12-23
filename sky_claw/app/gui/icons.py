@@ -17,6 +17,11 @@ falta, el historial de git lo restaura.
 
 from __future__ import annotations
 
+# Procedencia de la geometría (§8 de THIRD_PARTY_NOTICES.md): los trazos de las constantes _ICON_*
+# con SVG vienen de Lucide (ISC, © Lucide Contributors); los de _ICON_LOCK y _ICON_UNLOCK son
+# porciones de Lucide derivadas de Feather (MIT, © Cole Bemis). Los textos íntegros viajan en
+# licenses/third_party/texts/ y se exportan con --export-licenses. Un ícono nuevo que copie geometría
+# de terceros se declara en esa sección: tests/test_third_party_notices_invariant.py lo exige.
 _ICON_ROCKET = """<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
     <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/>
     <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>

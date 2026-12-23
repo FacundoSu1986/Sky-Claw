@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import pathlib
 import threading
+from unittest.mock import Mock
 
 import pytest
 
@@ -37,6 +38,7 @@ async def test_scan_tool_paths_corre_en_hilo_daemon(tmp_path: pathlib.Path, monk
         return esperado
 
     monkeypatch.setattr("sky_claw.app_context.scan_common_paths", _fake_scan)
+    monkeypatch.setattr("sky_claw.app_context.perfil_aislado", lambda: False)
 
     result = await ctx._scan_tool_paths((tmp_path,), "loot.exe")
 
@@ -49,5 +51,8 @@ async def test_scan_tool_paths_corre_en_hilo_daemon(tmp_path: pathlib.Path, monk
 async def test_scan_tool_paths_propaga_none(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Sin match, el scan devuelve None (contrato de scan_common_paths)."""
     ctx = _ctx(tmp_path)
-    monkeypatch.setattr("sky_claw.app_context.scan_common_paths", lambda _paths, _exe: None)
+    scan = Mock(return_value=None)
+    monkeypatch.setattr("sky_claw.app_context.scan_common_paths", scan)
+    monkeypatch.setattr("sky_claw.app_context.perfil_aislado", lambda: False)
     assert await ctx._scan_tool_paths((tmp_path,), "SSEEdit.exe") is None
+    scan.assert_called_once_with((tmp_path,), "SSEEdit.exe")

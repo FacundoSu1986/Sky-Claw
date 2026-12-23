@@ -74,6 +74,7 @@ def test_todo_e2e_de_identidad_con_el_assign_inmediato_construye_su_estado_de_pa
     «assign antes de verificarse» tiene que estar CONSTRUIDO (envoltorio o ``arranque_lento_s``), no apostado.
 
     Los de ``assign`` tardío (retardo > 0) prueban la carrera y no deben usar el envoltorio.
+    El caso de salida previa construye la ausencia del Job esperando que el worker salga antes de devolver el handle.
     """
     sin_construir: list[str] = []
     tardios_con_envoltorio: list[str] = []
@@ -85,6 +86,9 @@ def test_todo_e2e_de_identidad_con_el_assign_inmediato_construye_su_estado_de_pa
             lento = _kwarg(llamada, "arranque_lento_s") not in (None, "0", "0.0")
             if congelado != "None":
                 continue  # el ejecutable congelado no se puede envolver: lo cubre la auditoría §11.3
+            if _kwarg(llamada, "esperar_salida_antes_assign") == "True":
+                assert retardo == 0 and not espera and not lento
+                continue
             if retardo == 0 and not (espera or lento):
                 sin_construir.append(test)
             if retardo > 0 and espera:
@@ -92,6 +96,22 @@ def test_todo_e2e_de_identidad_con_el_assign_inmediato_construye_su_estado_de_pa
 
     assert sin_construir == []
     assert tardios_con_envoltorio == []
+
+
+def test_todo_e2e_de_identidad_corre_tambien_con_mo2_stock() -> None:
+    """MO2 stock (``HandleAssignLauncher``) es lo que tiene instalado el usuario final y no necesita la DLL de laboratorio.
+
+    Un e2e que sólo se ejerza con JobList se saltea en el CI de Windows: sería un verde que no probó nada.
+    """
+    sin_stock = {
+        test
+        for test, llamadas in _llamadas_a_correr("test_vfs_job_identity_e2e_windows.py").items()
+        for llamada in llamadas
+        if _kwarg(llamada, "mo2_stock") not in ("True", "mo2_stock")
+    }
+
+    # Propiedad exclusiva de JobList: el worker NACE contenido, sin asignación que esperar.
+    assert sin_stock == {"test_joblist_acredita_worker_real_aunque_mo2_demore_el_retorno"}
 
 
 def test_el_e2e_del_fence_en_windows_lanza_el_worker_con_el_envoltorio() -> None:

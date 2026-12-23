@@ -7,6 +7,8 @@ import inspect
 import pathlib
 import queue
 import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -19,6 +21,7 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
     build_worker_arguments,
     validate_launch_request,
 )
+from tests._native_launcher import LanzadorNativoFalso
 
 JOB_OBJECT = "Local\\SkyClawVfs-" + "0123456789abcdef" * 2
 
@@ -95,6 +98,48 @@ def test_shutdown_drena_monitor_y_outbox_antes_de_cerrar_socket() -> None:
     stop_client = source.index("self._client.stop", drain_monitor)
 
     assert stop_job < drain_monitor < stop_client
+
+
+@pytest.mark.parametrize("drenado", [True, False])
+@pytest.mark.parametrize("error_stop", [None, OSError("TerminateJobObject falló")])
+def test_shutdown_de_qt_solo_pide_stop_y_drena_en_otro_hilo(drenado, error_stop) -> None:
+    """Se ejecutan los métodos reales sin importar mobase ni iniciar una aplicación Qt."""
+    plugin_path = pathlib.Path(bridge_runtime.__file__).with_name("plugin.py")
+    tree = ast.parse(plugin_path.read_text(encoding="utf-8"))
+    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "SkyClawBridgePlugin")
+    metodos = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name.startswith("_shutdown")]
+    entorno = {"threading": threading, "_qt_warning": Mock(), "BridgeCommandError": BridgeCommandError}
+    exec(compile(ast.Module(body=metodos, type_ignores=[]), str(plugin_path), "exec"), entorno)
+    hilo_qt = threading.get_ident()
+    drenando, liberar = threading.Event(), threading.Event()
+    bitacora = []
+
+    def drenar(**_kwargs):
+        assert threading.get_ident() != hilo_qt
+        drenando.set()
+        assert liberar.wait(2)
+        bitacora.append("monitor")
+        return drenado
+
+    plugin = SimpleNamespace(
+        _controller=SimpleNamespace(stop=Mock(side_effect=error_stop), wait_for_monitors=drenar),
+        _client=SimpleNamespace(stop=lambda **_kwargs: bitacora.append("socket")),
+        _shutdown_thread=None,
+    )
+    plugin._shutdown_drain = lambda: entorno["_shutdown_drain"](plugin)
+    try:
+        entorno["_shutdown"](plugin)
+        assert drenando.wait(1)
+        assert plugin._controller.stop.call_count == 1
+        assert bitacora == []
+        entorno["_shutdown"](plugin)
+        assert plugin._controller.stop.call_count == 1
+    finally:
+        liberar.set()
+        if plugin._shutdown_thread is not None:
+            plugin._shutdown_thread.join(1)
+    assert bitacora == ["monitor", "socket"]
+    assert entorno["_qt_warning"].call_count == int(not drenado) + int(error_stop is not None)
 
 
 def test_mensaje_qt_convierte_unicode_a_ascii_seguro() -> None:
@@ -307,6 +352,8 @@ def test_controller_lanza_worker_fijo_con_perfil_explicito(tmp_path: pathlib.Pat
         send_event=events.append,
         job_factory=lambda _nombre: job_object,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     controller.launch(
@@ -328,7 +375,8 @@ def test_controller_lanza_worker_fijo_con_perfil_explicito(tmp_path: pathlib.Pat
     assert profile == "ExplicitProfile"
     assert overwrite == ""
     assert ignore_overwrite is False
-    assert job_object.assigned == [123]
+    assert job_object.assigned == []
+    assert events[0]["containment"] == "job_list_v1"
     assert events[0]["type"] == "launch_ack"
 
     organizer.release.set()
@@ -360,6 +408,8 @@ def test_controller_monitor_usa_waiter_win32_y_no_api_mo2(tmp_path: pathlib.Path
         send_event=events.append,
         job_factory=_JobObject,
         process_waiter=waiter,
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     controller.launch(
@@ -404,6 +454,7 @@ def test_controller_no_lanza_si_no_puede_crear_job_object(tmp_path: pathlib.Path
         jobs_root=jobs,
         send_event=lambda _event: None,
         job_factory=_fallar_job_object,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     with pytest.raises(BridgeCommandError, match="indisponible"):
@@ -422,7 +473,7 @@ def test_controller_no_lanza_si_no_puede_crear_job_object(tmp_path: pathlib.Path
     assert organizer.calls == []
 
 
-def test_monitor_emite_worker_exit_si_espera_win32_falla(tmp_path: pathlib.Path) -> None:
+def test_monitor_reporta_terminalidad_desconocida_si_espera_win32_falla(tmp_path: pathlib.Path) -> None:
     jobs = tmp_path / "jobs"
     jobs.mkdir()
     manifest = jobs / "job-1.json"
@@ -445,6 +496,8 @@ def test_monitor_emite_worker_exit_si_espera_win32_falla(tmp_path: pathlib.Path)
         send_event=events.append,
         job_factory=_JobObject,
         process_waiter=_fallar_espera,
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     controller.launch(
@@ -460,8 +513,8 @@ def test_monitor_emite_worker_exit_si_espera_win32_falla(tmp_path: pathlib.Path)
     )
     controller.wait_for_monitors(timeout=1)
 
-    assert events[-1]["event"] == "worker_exit"
-    assert events[-1]["wait_ok"] is False
+    assert events[-1]["event"] == "bridge_error"
+    assert events[-1]["command"] == "terminate"
     assert "espera Win32" in str(events[-1]["message"])
 
 
@@ -485,6 +538,8 @@ def test_controller_cancel_termina_job_object_completo(tmp_path: pathlib.Path) -
         send_event=lambda _event: None,
         job_factory=lambda _nombre: job_object,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
     controller.launch(
         {
@@ -498,11 +553,19 @@ def test_controller_cancel_termina_job_object_completo(tmp_path: pathlib.Path) -
         }
     )
 
-    controller.cancel({"protocol_version": PROTOCOL_VERSION, "type": "cancel", "job_id": "job-1"})
+    cancelar = {"protocol_version": PROTOCOL_VERSION, "type": "cancel", "job_id": "job-1"}
+    try:
+        with pytest.raises(BridgeCommandError, match="identidad"):
+            controller.cancel(cancelar)
+        with pytest.raises(bridge_runtime.BridgeJobUnknownError):
+            controller.cancel({**cancelar, "job_object": "Local\\SkyClawVfs-" + "f" * 32})
+        assert job_object.terminated is False
 
-    assert job_object.terminated is True
-    organizer.release.set()
-    controller.wait_for_monitors(timeout=1)
+        controller.cancel({**cancelar, "job_object": JOB_OBJECT})
+        assert job_object.terminated is True
+    finally:
+        organizer.release.set()
+        controller.wait_for_monitors(timeout=1)
 
 
 def test_verify_mo2_breakaway_allowed_rechaza_job_sin_breakaway_y_acepta_con_breakaway_o_fuera_de_job() -> None:
@@ -581,7 +644,9 @@ def test_controller_ejecuta_breakaway_checker_antes_de_crear_job_ni_llamar_start
         send_event=eventos.append,
         job_factory=lambda nombre: (jobs_creados.append(nombre), _JobObject(nombre))[1],
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
         breakaway_checker=_rechazar_breakaway,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     with pytest.raises(BridgeCommandError, match="breakaway"):
@@ -602,7 +667,7 @@ def test_controller_ejecuta_breakaway_checker_antes_de_crear_job_ni_llamar_start
     assert eventos == []
 
 
-def test_controller_registra_tiempos_de_launch_start_application_assign_y_ack(
+def test_controller_registra_tiempos_de_launch_start_application_nativo_y_ack(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -634,7 +699,9 @@ def test_controller_registra_tiempos_de_launch_start_application_assign_y_ack(
         send_event=lambda _event: None,
         job_factory=_JobObject,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
         log_info=logs.append,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     controller.launch(
@@ -651,12 +718,12 @@ def test_controller_registra_tiempos_de_launch_start_application_assign_y_ack(
     organizer.release.set()
     controller.wait_for_monitors(timeout=1)
 
-    assert llamadas_perf_counter >= 7
+    assert llamadas_perf_counter == 6  # creación, retorno nativo, ack y dos extremos de espera
     assert len(logs) == 2
     assert "Sky-Claw VFS Bridge launch timings ts=" in logs[0]
     assert "job_id=job-1" in logs[0]
     assert "startApplication_ms=" in logs[0]
-    assert "assign_ms=" in logs[0]
+    assert "containment=job_list_v1" in logs[0]
     assert "total_to_ack_ms=" in logs[0]
     assert "Sky-Claw VFS Bridge worker_exit confirmed ts=" in logs[1]
     assert "job_id=job-1" in logs[1]
@@ -694,7 +761,9 @@ def _controlador_con_log_info(
         send_event=_enviar,
         job_factory=_JobObject,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
         log_info=log_info,
+        native_launcher=LanzadorNativoFalso(),
     )
     mensaje: dict[str, object] = {
         "protocol_version": PROTOCOL_VERSION,

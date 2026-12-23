@@ -10,9 +10,17 @@
   ],
   "documents": [
     {
+      "path": "LICENSE",
+      "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
+      "bytes": 35150,
+      "referenced_by": [
+        "root_license"
+      ]
+    },
+    {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "8d1809d94121c684d6c83f1f94e71740206af9304259919e3b23d5520174311d",
-      "bytes": 26750,
+      "sha256": "3d5fcf76123977fe5ecdce3f3ca1dcfcb4ac9d1d95d3a1b5ec985877e2591e98",
+      "bytes": 31641,
       "referenced_by": [
         "root_notice"
       ]
@@ -306,6 +314,22 @@
       "bytes": 4403,
       "referenced_by": [
         "font:splinesansmono"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt",
+      "sha256": "668dcc52803480e0a026b31140a4cae668772663cd764e5991d252eef03f98db",
+      "bytes": 2004,
+      "referenced_by": [
+        "icons:lucide"
+      ]
+    },
+    {
+      "path": "licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt",
+      "sha256": "308028e93fcf84972523cdf6e616f73168546b4953895f516d01287f16fe7bee",
+      "bytes": 1082,
+      "referenced_by": [
+        "icons:feather"
       ]
     },
     {
@@ -3847,6 +3871,48 @@
       "unresolved_questions": "",
       "license_documents": [
         "licenses/third_party/texts/font_splinesansmono_OFL_4abb88162e4c.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED"
+    },
+    {
+      "component_id": "icons:lucide",
+      "name": "lucide-static",
+      "version": "0.565.0",
+      "type": "embedded_svg_icons",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "ISC",
+      "license_concluded": "ISC AND MIT",
+      "source_obligation": "NO",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "LIC-AUDIT-2026-12",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt"
+      ],
+      "document_coverage": "FULL_TEXT_VERIFIED"
+    },
+    {
+      "component_id": "icons:feather",
+      "name": "feather-icons",
+      "version": "4.29.2",
+      "type": "embedded_svg_icons",
+      "profiles": [
+        "base",
+        "native-parallax"
+      ],
+      "license_declared": "MIT",
+      "license_concluded": "MIT",
+      "source_obligation": "NO",
+      "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+      "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+      "remediation_phase": "LIC-AUDIT-2026-12",
+      "unresolved_questions": "",
+      "license_documents": [
+        "licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },

@@ -227,7 +227,7 @@ async def test_worker_synthesis_ejecuta_y_valida_tes4_bajo_usvfs(tmp_path: pathl
             0,
         )
 
-    with patch("sky_claw.local.tools.synthesis_runner.run_capture", _fake_cli):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", _fake_cli):
         result = await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
 
     assert result.success is True
@@ -289,7 +289,7 @@ async def test_worker_synthesis_bloquea_si_falta_plugin_en_data_virtual(tmp_path
     )
     run_capture_mock = AsyncMock()
 
-    with patch("sky_claw.local.tools.synthesis_runner.run_capture", run_capture_mock):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", run_capture_mock):
         result = await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
 
     assert result.success is False
@@ -332,7 +332,7 @@ async def test_worker_synthesis_falla_si_esp_generado_es_invalido(
             0,
         )
 
-    with patch("sky_claw.local.tools.synthesis_runner.run_capture", _esp_invalido):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", _esp_invalido):
         result = await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
 
     assert result.success is False
@@ -653,7 +653,7 @@ async def test_rerun_brokered_excluye_outputs_propios_de_expected_plugins_sin_de
                     0,
                 )
 
-            with patch("sky_claw.local.tools.synthesis_runner.run_capture", _fake_cli):
+            with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", _fake_cli):
                 return await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
 
     try:
@@ -957,7 +957,7 @@ async def test_worker_exige_expected_plugins_politica_fase2_y_confina_rutas_sin_
         payload_overrides={"expected_plugins": ["Skyrim.esm", "MiModVirtual.esp"]},
     )
     run_capture_forjado = AsyncMock()
-    with patch("sky_claw.local.tools.synthesis_runner.run_capture", run_capture_forjado):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", run_capture_forjado):
         res2 = await execute_worker_manifest(manifest_forjado, grandchild_probe=_probe_ok)
     assert res2.success is False
     assert "Huerfano.esp" in res2.message
@@ -1532,7 +1532,7 @@ async def test_worker_synthesis_pasa_el_mapa_de_shims_al_traductor(
     monkeypatch.setattr(sr.PatcherPipeline, "prepare_synthesis_cli_settings", _espia)
     manifest = _manifiesto_synthesis(rutas, payload_overrides={"cli_executables": {"id-patcher-a": str(shim)}})
     run_capture_mock = AsyncMock()
-    with patch("sky_claw.local.tools.synthesis_runner.run_capture", run_capture_mock):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", run_capture_mock):
         res = await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
     assert res.success is False
     assert "corte del espía" in res.message
@@ -1592,7 +1592,7 @@ async def test_worker_synthesis_rechaza_mapa_de_shims_invalido_antes_de_lanzar(
     rutas = _escenario_mo2(tmp_path)
     manifest = _manifiesto_synthesis(rutas, payload_overrides={"cli_executables": _caso_mapa_invalido(rutas, caso)})
     run_capture_mock = AsyncMock()
-    with patch("sky_claw.local.tools.synthesis_runner.run_capture", run_capture_mock):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", run_capture_mock):
         res = await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
     assert res.success is False
     assert "cli_executables" in res.message
@@ -1883,7 +1883,7 @@ async def test_un_fallo_al_liberar_no_cambia_un_run_exitoso(
                     0,
                 )
 
-            with patch("sky_claw.local.tools.synthesis_runner.run_capture", _fake_cli):
+            with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", _fake_cli):
                 return await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
 
     class _LiberaMal(_PreparadorFalso):

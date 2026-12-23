@@ -74,8 +74,10 @@ def _despachar_sin_dialogo(punto_de_entrada: Callable[[], int | None]) -> NoRetu
 _FLAG_EXPORTAR_LICENCIAS = "--export-licenses"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _WIN_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+#: ``LICENSE`` es el texto GPLv3 que §4/§6 obligan a entregar con el ejecutable; sin él el export falla.
 _DOCUMENTOS_LEGALES_OBLIGATORIOS = frozenset(
     {
+        "LICENSE",
         "THIRD_PARTY_NOTICES.md",
         "sky_claw/app/gui/assets/fonts/OFL.txt",
     }
@@ -199,14 +201,16 @@ def _resolver_origen_licencias(origen_base: pathlib.Path | None) -> pathlib.Path
 
 
 def _resolver_archivo_origen_licencia(raiz_origen: pathlib.Path, rel_str: str) -> pathlib.Path:
-    """Resuelve un documento legal en árbol fuente o bajo ``sky_claw/legal`` en el bundle congelado."""
-    directo = raiz_origen / pathlib.Path(rel_str)
-    if directo.is_file():
-        return directo
+    """Resuelve un documento legal: primero bajo ``sky_claw/legal`` (bundle), después en el árbol fuente.
+
+    En el bundle congelado y en un wheel instalado la raíz es ``sys._MEIPASS`` o ``site-packages``,
+    donde otro paquete puede dejar su propio ``LICENSE``: la carga legal propia gana siempre. En el
+    árbol fuente no existe ``sky_claw/legal`` y cada documento se resuelve por su ruta directa.
+    """
     en_bundle = raiz_origen / "sky_claw" / "legal" / pathlib.Path(rel_str)
     if en_bundle.is_file():
         return en_bundle
-    return directo
+    return raiz_origen / pathlib.Path(rel_str)
 
 
 def exportar_licencias_terceros(
@@ -414,6 +418,22 @@ if len(sys.argv) >= 2 and sys.argv[1] in ("--vfs-worker", "--vfs-probe-child"):
 
     _despachar_sin_dialogo(lambda: arrancar_worker(sys.argv[1], sys.argv[2:]))
 
+if len(sys.argv) >= 2 and sys.argv[1] == "--wb315-lab":
+    from sky_claw.local.mo2.wb315_candidate_lab import CandidateVariantMismatchError
+    from sky_claw.local.mo2.wb315_candidate_lab import main as _wb315_lab_main
+
+    try:
+        lab_exit_code = _wb315_lab_main(sys.argv[2:])
+    except CandidateVariantMismatchError as exc:
+        # Un rechazo de admisión debe salir en headless sin abrir el diálogo del bootloader.
+        if sys.stderr is not None:
+            print(str(exc), file=sys.stderr)
+        else:
+            with contextlib.suppress(OSError):
+                os.write(2, (str(exc) + "\n").encode("utf-8"))
+        lab_exit_code = 2
+    raise SystemExit(lab_exit_code)
+
 # T5-v2.1: modo worker del ejecutable congelado. El gate UIA productivo corre en
 # un proceso descartable (una llamada COM que nunca retorna no se puede matar
 # desde un hilo), y en modo congelado el helper ES este ejecutable re-invocado
@@ -437,6 +457,15 @@ if len(sys.argv) >= 3 and sys.argv[1] == FLAG_HELPER_DRIVER_UIA:
     from sky_claw.local.tools.dyndolod_uia_driver_helper import main as _main_helper_driver  # noqa: PLC0415
 
     _despachar_sin_dialogo(lambda: _main_helper_driver(sys.argv[2:]))
+
+from sky_claw.app.modes.stage6_mode import validate_stage6_entry  # noqa: E402
+
+if __name__ == "__main__":
+    try:
+        validate_stage6_entry(sys.argv[1:])
+    except Exception:  # noqa: BLE001 - Límite de arranque antes de importar AppContext en el EXE sin consola.
+        _volcar_traceback_a_stderr()
+        raise SystemExit(EXIT_EXCEPCION_NO_MANEJADA) from None
 
 from sky_claw.app.comms.telegram_polling import normalizar_operador_telegram_estricto  # noqa: E402
 from sky_claw.app.modes.cli_mode import _run_cli, _run_oneshot  # noqa: E402
@@ -500,6 +529,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="sky_claw",
+        allow_abbrev=False,
         description="Sky-Claw — Autonomous Skyrim mod management agent",
     )
     parser.add_argument(
@@ -515,6 +545,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "vfs-quarantine",
             "bodyslide-recovery",
             "load-order-cutover",
+            "stage6",
         ],
         default=modo_por_defecto,
         help="Operation mode (default: %(default)s)",
@@ -524,6 +555,12 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["anthropic", "deepseek", "openai", "ollama"],
         default=config.llm_provider or "deepseek",
         help="LLM provider (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--stage6-audit-case",
+        choices=["build", "cancel", "timeout", "drift", "disconnect", "unexpected-write", "profile-drift"],
+        default="build",
+        help="Fallo controlado de la campaña Stage6 en VM (sin acceso del modelo)",
     )
     parser.add_argument(
         "command",
@@ -682,7 +719,7 @@ def _nombres_de_modo(parser: argparse.ArgumentParser) -> frozenset[str]:
 #: Modos cuyo despacho en ``_main`` consume el posicional ``command``: ``oneshot`` lo ejecuta y ``security`` se lo
 #: pasa a ``_run_security`` (``--mode security "scan <ruta>"``). En cualquier otro modo el posicional se ignoraba en
 #: silencio y la invocación caía al REPL. ``tests/test_main.py`` congela la clasificación contra los ``choices``.
-_MODOS_CON_COMANDO = frozenset({"oneshot", "security"})
+_MODOS_CON_COMANDO = frozenset({"oneshot", "security", "stage6"})
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -696,7 +733,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             else "¿quisiste ejecutarlo con `--mode oneshot`?"
         )
         parser.error(
-            f"el argumento posicional {args.command!r} solo se admite con `--mode oneshot` o `--mode security` "
+            f"el argumento posicional {args.command!r} solo se admite con `--mode oneshot`, `--mode security` o `--mode stage6` "
             f"({sugerencia})"
         )
     return args
@@ -999,7 +1036,14 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
 
     Accepts either raw argv strings (for testing) or a pre-parsed Namespace.
     """
+    if not isinstance(argv_or_args, argparse.Namespace):
+        validate_stage6_entry(list(sys.argv[1:] if argv_or_args is None else argv_or_args))
     args = argv_or_args if isinstance(argv_or_args, argparse.Namespace) else _parse_args(argv_or_args)
+    if args.mode == "stage6":
+        explicit = ["--mode", "stage6"]
+        for flag in ("mo2-root", "profile", "skyrim-path", "db-path", "staging-dir", "install-dir"):
+            explicit.extend(["--" + flag, str(getattr(args, flag.replace("-", "_"), ""))])
+        validate_stage6_entry(explicit)
     _install_loop_exception_handler()
 
     logger.info("Sky-Claw starting in %s mode", args.mode)
@@ -1064,6 +1108,12 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             await _run_telegram(ctx, args.webhook_host, args.webhook_port)
         elif args.mode == "security":
             await _run_security(ctx, args.command)
+        elif args.mode == "stage6":
+            from sky_claw.app.modes.stage6_mode import run_stage6
+
+            result = await run_stage6(ctx, args)
+            if result.get("success") is not True and result.get("build_success") is not True:
+                raise SystemExit(2)
     finally:
         await ctx.stop()
 
@@ -1110,6 +1160,8 @@ def main(argv: list[str] | None = None) -> None:
     # (ver ``_despachar_sin_dialogo``). Hasta tener ``args``, lo que pide el argv decide si hay un operador mirando.
     modo: str | None = _modo_declarado(effective_argv)
     try:
+        # Gate de Stage6 ANTES de Config/logging, pero DENTRO del try: un rechazo no puede abrir el diálogo de PyInstaller.
+        validate_stage6_entry(effective_argv)
         if effective_argv and effective_argv[0] == _FLAG_EXPORTAR_LICENCIAS:
             codigo_export = _despachar_export_licencias(effective_argv[1:])
             raise SystemExit(codigo_export)

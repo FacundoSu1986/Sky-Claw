@@ -22,8 +22,10 @@ from sky_claw.app.agent.context_manager import ContextManager
 from sky_claw.app.agent.historial_valido import emparejar_herramientas
 from sky_claw.app.agent.plazo_de_aprobacion import (
     HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
+    HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND,
     HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND,
     PLAZO_APROBACION_EN_ROUND_S,
+    PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S,
     PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
 )
 from sky_claw.app.agent.providers import LLMProvider, create_provider
@@ -112,6 +114,8 @@ def presupuesto_del_round(tool_name: str) -> float:
     if tool_name in HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND:
         # H-6 (#1204): la espera del bridge de MO2 antes de preguntar tampoco le come tiempo a la corrida.
         presupuesto += PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S
+    if tool_name in HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND:
+        presupuesto += PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S
     return presupuesto
 
 
@@ -148,6 +152,15 @@ def _check_tool_loop(
         )
         return _TOOL_LOOP_RESPONSE
     return None
+
+
+#: Lo que ve el usuario cuando el chat no tiene proveedor de IA (falta la API key
+#: del proveedor configurado). Accionable a propósito: antes caía a Ollama en
+#: silencio y el usuario recibía un "Error Critico" sin pista de la causa.
+MENSAJE_SIN_PROVEEDOR = (
+    "\u26a0\ufe0f No hay un proveedor de IA configurado: falta la API key del proveedor elegido. "
+    "Cargala en Ajustes y volvé a escribir; no hace falta reiniciar."
+)
 
 
 def _provider_chat_timeout(provider: LLMProvider) -> float:
@@ -281,8 +294,14 @@ class LLMRouter:
         lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
         xml_tool_calling: bool | None = None,
         hermes_mode: bool | None = None,
+        arrancar_sin_proveedor: bool = False,
     ) -> None:
-        if provider is None and not vault:
+        # arrancar_sin_proveedor: el arranque de la app (AppContext) prefiere un
+        # router vivo sin proveedor —el chat avisa que falta la API key y el
+        # hot-swap lo recupera— antes que caer a un proveedor que el usuario no
+        # eligió o tumbar el arranque. Solo con api_key vacía: una key inválida
+        # sigue siendo un error (BUG-002).
+        if provider is None and not vault and not (arrancar_sin_proveedor and not api_key):
             # BUG-002 FIX: Validar API key antes de instanciar provider
             if not _is_valid_api_key(api_key):
                 raise ValueError(
@@ -630,6 +649,15 @@ class LLMRouter:
                 "Strict session handling enforced. chat_id cannot be null. "
                 "The integration layer must explicitly initialize the session context."
             )
+
+        # Sin proveedor (falta la API key) no hay nada que hacer: avisar claro y
+        # NO guardar el mensaje, para que el historial no quede con turnos sin
+        # respuesta. El hot-swap (set_provider) lo recupera sin reiniciar.
+        # complete_simple conserva su RuntimeError: el advisor degrada con él.
+        async with self._provider_lock:
+            sin_proveedor = self._provider is None
+        if sin_proveedor:
+            return MENSAJE_SIN_PROVEEDOR
 
         # 1. Semantic Routing con RouteClassification (LCEL Integration)
         routing_data = {"payload": {"text": user_message}, "metadata": metadata or {}}

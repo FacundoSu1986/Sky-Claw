@@ -7,46 +7,48 @@ Build with::
 """
 
 import os
-import re
 import sys
 
 block_cipher = None
 
 
 def _resolve_version_tuple():
-    """Derive the Windows VERSIONINFO tuple ``(major, minor, patch, 0)`` at build time.
+    """Lee la versión instalada o el literal del mismo árbol de la spec, sin importar la aplicación."""
+    import ast
+    import pathlib
+    from importlib.metadata import PackageNotFoundError, version
 
-    The single source of truth is the installed package version (``hatch-vcs`` /
-    the git tag), so the exe's embedded properties never drift from the release.
-    Falls back to ``sky_claw.__version__`` (the frozen-exe literal in
-    ``sky_claw/__init__.py``) when dist metadata is unavailable, and to
-    ``(0, 0, 0, 0)`` if neither can be parsed. ``hatch-vcs`` dev/dirty suffixes
-    such as ``0.2.4.dev3+g1234567`` are tolerated -- only the first three
-    integers are used.
-    """
-    version_str = ""
+    from packaging.version import InvalidVersion, Version
+
     try:
-        from importlib.metadata import version as _pkg_version
-
-        version_str = _pkg_version("sky-claw")
-    except Exception:
+        value = version("sky-claw")
+    except PackageNotFoundError:
+        # PyInstaller define SPECPATH en vez de __file__. Un cwd diferente no debe
+        # decidir qué versión termina en el recurso de Windows.
         try:
-            # Read the literal directly from source to avoid importing the
-            # full package (which executes sky_claw/__init__.py and its
-            # transitive imports) during PyInstaller spec evaluation.
-            import pathlib
-
-            _src = (pathlib.Path(__file__).parent / "sky_claw" / "__init__.py").read_text(encoding="utf-8")
-            _m = re.search(r'__version__\s*=\s*["\'](\d[^"\']*)["\']', _src)
-            version_str = _m.group(1) if _m else ""
-        except Exception:
-            version_str = ""
-
-    match = re.match(r"(\d+)\.(\d+)\.(\d+)", version_str or "")
-    if match is None:
-        return (0, 0, 0, 0)
-    major, minor, patch = (int(part) for part in match.groups())
-    return (major, minor, patch, 0)
+            source = pathlib.Path(SPECPATH) / "sky_claw" / "__init__.py"
+            assignments = [
+                node.value.value
+                for node in ast.walk(ast.parse(source.read_bytes()))
+                if isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "__version__"
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ]
+        except (OSError, SyntaxError) as exc:
+            raise ValueError("VERSIONINFO sin fuente de versión válida") from exc
+        if len(assignments) != 1:
+            raise ValueError("VERSIONINFO exige un único literal de versión")
+        value = assignments[0]
+    try:
+        parsed = Version(value)
+    except (InvalidVersion, TypeError) as exc:
+        raise ValueError("VERSIONINFO requiere una versión válida") from exc
+    if parsed.epoch or len(parsed.release) != 3 or not any(parsed.release) or max(parsed.release) > 65535:
+        raise ValueError("VERSIONINFO fuera de rango o sin versión")
+    return (*parsed.release, 0)
 
 
 _VERSION_TUPLE = _resolve_version_tuple()
@@ -117,6 +119,10 @@ datas = [
     ("sky_claw/local/tools/synthesis_shim_fuentes", "sky_claw/local/tools/synthesis_shim_fuentes"),
     ("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge", "sky_claw/local/mo2/plugin_bundle/skyclaw_bridge"),
     ("sky_claw/app/security/security_policy.yaml", "sky_claw/app/security"),
+    # Carga legal (GPLv3 §4/§6): el texto de la licencia viaja con el ejecutable y lo exporta
+    # --export-licenses. Cada entrada bajo sky_claw/legal está anclada por igualdad en
+    # test_third_party_notices_invariant.py y en PREFIJOS_DATAS_ESPERADOS_SPEC (--check-spec-datas).
+    ("LICENSE", "sky_claw/legal"),
     ("THIRD_PARTY_NOTICES.md", "sky_claw/legal"),
     ("licenses/third_party", "sky_claw/legal/licenses/third_party"),
 ]
@@ -165,6 +171,8 @@ hiddenimports = [
     "sky_claw.local.mo2.vfs_arranque",  # H-02: arranque liviano del worker (única entrada de --vfs-worker)
     "sky_claw.local.mo2.vfs_worker",
     "sky_claw.local.mo2.vfs_broker",
+    "sky_claw.local.mo2.wb315_candidate_lab",
+    "sky_claw.local.mo2.wrye_bash_handler",
     "sky_claw.app.orchestrator.sync_engine",
     "sky_claw.app.scraper.masterlist",
     "sky_claw.app.scraper.nexus_downloader",
@@ -235,6 +243,9 @@ a = Analysis(
         "_pytest",
         "hypothesis",
         "test",
+        # El laboratorio ejecuta WB315 como proceso separado del PYZ de la aplicación.
+        "bash",
+        "ll315",
         # PR-LIC-03B (B08): impedir que herramientas exclusivas de build en el venv
         # se filtren accidentalmente al ejecutable congelado.
         "setuptools",

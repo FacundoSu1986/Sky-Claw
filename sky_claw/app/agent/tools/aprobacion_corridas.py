@@ -1,4 +1,4 @@
-"""Aprobación humana de las corridas que el agente LLM lanza sobre el juego: LOOT, Pandora y BodySlide.
+"""Aprobación humana de las corridas que el agente LLM lanza sobre el juego: LOOT, Pandora, BodySlide y el build headless.
 
 **La propiedad.** Cuando el agente LLM (chat de la GUI, Telegram, ``/api/chat``, CLI) corre una de las herramientas de
 :data:`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`, la corrida solo arranca si el operador la aprueba. Sin
@@ -28,7 +28,7 @@ juego, que ya eligió no confirmar. La señal viaja en el frame del chat de ``/w
 y atado a ``127.0.0.1``) y ``/ws/ui`` la arma solo alrededor de ESE turno
 (``sky_claw.app.security.modo_local_del_pedido``). Es un ContextVar a propósito: Telegram, ``/api/chat`` y la
 CLI corren en otras tasks con el default ``False`` y siguen preguntando aunque la ventana tenga «Modo
-local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas tres tools y nada más (la
+local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas tools y nada más (la
 instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
 ``HITLGuard`` tampoco corre: el atajo no reemplaza el fail-closed.
 
@@ -54,7 +54,15 @@ logger = logging.getLogger(__name__)
 #: Las tools del registry LLM que piden aprobación humana antes de correr. Congelado por igualdad
 #: literal en ``tests/test_aprobacion_corridas_agente.py``: sumar una tool acá sin su receta de
 #: comportamiento rompe el ancla.
-HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset({"run_loot_sort", "run_pandora", "run_bodyslide"})
+HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
+    {
+        "run_loot_sort",
+        "run_pandora",
+        "run_bodyslide",
+        # Pregunta sólo cuando va a construir (``headless_experimental`` + ``preparar``): la vía asistida no muta.
+        "generate_bashed_patch",
+    }
+)
 
 
 #: Lo que la tool espera antes de correr: ``None`` si el operador aprobó, o el JSON de rechazo que la

@@ -35,6 +35,7 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sky_claw.local.mo2.vfs_contracts import (
@@ -62,6 +63,14 @@ class VfsJobCancelledError(VfsSessionError):
     """La sesión fue cancelada antes de producir un resultado terminal."""
 
 
+class VfsTerminalState(StrEnum):
+    """Prueba del fin del árbol; ``pending`` todavía no es un desenlace."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    UNKNOWN = "unknown"
+
+
 @dataclass(slots=True)
 class _EstadoDeSesion:
     """Estado mínimo del stream: PID inmutable y código de salida único."""
@@ -70,8 +79,7 @@ class _EstadoDeSesion:
     create_time: float | None = None
     exit_code: int | None = None
     protocol_error: VfsSessionProtocolError | None = None
-    confirmed_terminal: bool = False
-    terminality_unknown: bool = False
+    terminal_state: VfsTerminalState = VfsTerminalState.PENDING
     teardown_error: BaseException | None = None
 
 
@@ -87,11 +95,13 @@ class VfsProcessSession:
         self,
         *,
         job_id: str,
+        job_object: str,
         result_future: Future[VfsJobResult],
         event_queue: asyncio.Queue[VfsSessionEvent],
         cancelar: Callable[[], Awaitable[None]],
     ) -> None:
         self._job_id = job_id
+        self._job_object = job_object
         self._resultado_futuro = result_future
         self._cola_eventos = event_queue
         self._cancelar_job = cancelar
@@ -107,18 +117,33 @@ class VfsProcessSession:
     # ------------------------------------------------------------------
 
     @property
+    def terminal_state(self) -> VfsTerminalState:
+        """Snapshot actual aunque el caller todavía no haya consumido el driver.
+
+        Sólo ``confirmed`` permite asumir que el árbol ya no puede mutar.
+        Los booleanos históricos son vistas de este único estado.
+        """
+        self._sincronizar_terminalidad()
+        return self._estado.terminal_state
+
+    @property
     def confirmed_terminal(self) -> bool:
         """Indica si la finalización del proceso fue demostrada contractualmente."""
-        return self._estado.confirmed_terminal
+        return self.terminal_state is VfsTerminalState.CONFIRMED
 
     @property
     def terminality_unknown(self) -> bool:
         """Indica si el teardown falló o la terminalidad no pudo ser verificada."""
-        return self._estado.terminality_unknown
+        return self.terminal_state is VfsTerminalState.UNKNOWN
 
     @property
     def job_id(self) -> str:
         return self._job_id
+
+    @property
+    def job_object(self) -> str:
+        """Nombre que el broker asignó a este lanzamiento, incluso después del cierre."""
+        return self._job_object
 
     @property
     def pid(self) -> int:
@@ -138,6 +163,8 @@ class VfsProcessSession:
         Un desenlace fallido, cancelado o incoherente no tiene código: devolver
         el del worker o un valor parcial sería el falso verde que el repo evita.
         """
+        if self.terminal_state is not VfsTerminalState.CONFIRMED:
+            return None
         driver = self._driver
         if driver is None or not driver.done() or driver.cancelled() or driver.exception() is not None:
             return None
@@ -180,7 +207,7 @@ class VfsProcessSession:
                 or (teardown_exc if isinstance(teardown_exc, Exception) else None)
             )
             is_unknown = (
-                self._estado.terminality_unknown
+                self.terminality_unknown
                 or getattr(teardown_exc, "terminality_unknown", False)
                 or teardown_error is not None
             )
@@ -196,47 +223,26 @@ class VfsProcessSession:
             # Un desenlace fallido no puede tapar una violación de stream que ya
             # esté encolada: se drena antes de decidir qué causa se propaga. La
             # violación manda (from None: no es consecuencia del fallo del worker).
+            self._sincronizar_terminalidad()
             self._drenar_eventos_pendientes()
             if self._estado.protocol_error is not None:
                 raise self._estado.protocol_error from None
             raise
+        self._sincronizar_terminalidad()
         self._drenar_eventos_pendientes()
         self._exigir_coherencia(resultado)
-        self._estado.confirmed_terminal = True
         return resultado
 
     async def cancel(self) -> None:
         """Cancela el job y espera el teardown causal completo (idempotente)."""
+        self._sincronizar_terminalidad()
+        if self._estado.teardown_error is not None:
+            raise self._estado.teardown_error
         if self._teardown_completo:
-            if self._estado.teardown_error is not None:
-                raise self._estado.teardown_error
             return
         driver = self._driver
-        if driver is not None and driver.done():
-            driver_exc = driver.exception() if not driver.cancelled() else None
-            from sky_claw.app.db.rollback_veto import exception_forbids_rollback
-
-            if driver_exc is not None and exception_forbids_rollback(driver_exc):
-                self._estado.teardown_error = driver_exc
-                self._estado.terminality_unknown = True
-                self._estado.confirmed_terminal = False
-                self._teardown_completo = True
-                raise driver_exc
-            if self._resultado_futuro.done():
-                if self._estado.teardown_error is not None:
-                    raise self._estado.teardown_error
-                if not driver.cancelled() and driver_exc is None:
-                    # El driver sólo retorna con éxito tras el resultado válido Y el
-                    # ``worker_exit``: esa es la prueba de cierre. Se acredita con la
-                    # misma coherencia que ``result()``; una incoherencia queda sin
-                    # acreditar (fail-closed) y su causa se lee por ``result()``.
-                    self._drenar_eventos_pendientes()
-                    try:
-                        self._exigir_coherencia(driver.result())
-                    except VfsSessionProtocolError:
-                        return
-                    self._estado.confirmed_terminal = True
-                return
+        if driver is not None and driver.done() and self._resultado_futuro.done():
+            return
         await self._fence_de_teardown()
 
     # ------------------------------------------------------------------
@@ -245,6 +251,50 @@ class VfsProcessSession:
 
     def _vincular_driver(self, driver: Task[VfsJobResult]) -> None:
         self._driver = driver
+        driver.add_done_callback(self._al_finalizar_driver)
+
+    def _al_finalizar_driver(self, _driver: Task[VfsJobResult]) -> None:
+        self._sincronizar_terminalidad()
+
+    def _confirmar_terminalidad(self) -> None:
+        # Un error ya observado no se borra por una cancelación posterior no-op.
+        if self._estado.terminal_state is not VfsTerminalState.UNKNOWN:
+            self._estado.terminal_state = VfsTerminalState.CONFIRMED
+
+    def _registrar_terminalidad_desconocida(self, error: BaseException) -> None:
+        from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+
+        self._estado.terminal_state = VfsTerminalState.UNKNOWN
+        if self._estado.teardown_error is None:
+            self._estado.teardown_error = error
+        mark_unknown_terminality(error)
+        if self._estado.protocol_error is not None:
+            mark_unknown_terminality(self._estado.protocol_error, teardown_error=self._estado.teardown_error)
+
+    def _sincronizar_terminalidad(self) -> None:
+        """El driver termina después del fence del broker, no al recibir tool_exit."""
+        driver = self._driver
+        if driver is None or not driver.done():
+            return
+        self._drenar_eventos_pendientes()
+        if driver.cancelled():
+            if self._estado.terminal_state is VfsTerminalState.PENDING:
+                self._registrar_terminalidad_desconocida(
+                    VfsSessionError(f"driver del job {self._job_id} cancelado sin prueba terminal")
+                )
+            return
+        from sky_claw.app.db.rollback_veto import exception_forbids_rollback
+
+        error = driver.exception()
+        if error is not None and exception_forbids_rollback(error):
+            self._registrar_terminalidad_desconocida(error)
+            return
+        if error is None:
+            try:
+                self._exigir_coherencia(driver.result())
+            except VfsSessionProtocolError:
+                return
+        self._confirmar_terminalidad()
 
     def _iniciar_recolector(self) -> None:
         if self._colector is None:
@@ -346,6 +396,8 @@ class VfsProcessSession:
     def _registrar_error_de_protocolo(self, error: VfsSessionProtocolError) -> None:
         if self._estado.protocol_error is None:
             self._estado.protocol_error = error
+        if self._estado.teardown_error is not None:
+            self._registrar_terminalidad_desconocida(self._estado.teardown_error)
         logger.error(
             "stream de sesión inválido; teardown del worker incoherente: %s",
             error,
@@ -358,6 +410,8 @@ class VfsProcessSession:
     def _exigir_coherencia(self, resultado: VfsJobResult) -> None:
         if self._estado.protocol_error is not None:
             raise self._estado.protocol_error
+        if self._estado.teardown_error is not None:
+            raise self._estado.teardown_error
         if (
             self._estado.exit_code is not None
             and resultado.exit_code is not None
@@ -391,12 +445,11 @@ class VfsProcessSession:
                 exc_info=True,
                 extra={"job_id": self._job_id},
             )
-            self._estado.terminality_unknown = True
-            self._estado.teardown_error = exc
+            self._registrar_terminalidad_desconocida(exc)
             if not self._resultado_futuro.done():
                 self._resultado_futuro.set_exception(exc)
             return
-        self._estado.confirmed_terminal = True
+        self._confirmar_terminalidad()
         if not self._resultado_futuro.done():
             self._resultado_futuro.set_exception(VfsJobCancelledError(f"job {self._job_id} cancelado"))
 
@@ -424,23 +477,11 @@ class VfsProcessSession:
             if not driver.cancelled():
                 driver.exception()  # recuperada: el desenlace va por result()
         self._teardown_completo = True
-        driver = self._driver
-        if driver is not None and driver.done() and not driver.cancelled():
-            driver_exc = driver.exception()
-            from sky_claw.app.db.rollback_veto import exception_forbids_rollback
-
-            if (
-                driver_exc is not None
-                and exception_forbids_rollback(driver_exc)
-                and self._estado.teardown_error is None
-            ):
-                self._estado.teardown_error = driver_exc
-                self._estado.terminality_unknown = True
-                self._estado.confirmed_terminal = False
+        self._sincronizar_terminalidad()
 
         if cancelada:
             canc = asyncio.CancelledError()
-            if self._estado.terminality_unknown or self._estado.teardown_error is not None:
+            if self.terminality_unknown or self._estado.teardown_error is not None:
                 from sky_claw.app.db.rollback_veto import mark_unknown_terminality
 
                 mark_unknown_terminality(canc, teardown_error=self._estado.teardown_error)
