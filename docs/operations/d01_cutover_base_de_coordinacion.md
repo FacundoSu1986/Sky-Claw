@@ -205,8 +205,10 @@ operación pendiente, así que no se puede afirmar que no hay trabajo en vuelo. 
 - si necesitás mirarla, copiá los dos archivos a otra carpeta y trabajá sobre la copia.
 
 No bloquean por esto un `-wal` vacío o con sólo el encabezado, los restos de antes de un checkpoint ni una
-operación que nunca se confirmó. **Límite:** si el daño borró justo la marca de confirmación de la última
-operación, el archivo es igual al de una operación sin confirmar y el inventario no puede distinguirlos.
+operación que nunca se confirmó. **Límite:** si el daño borró o recortó justo la marca de confirmación de la
+última operación, el archivo es igual al de una operación sin confirmar y el inventario no puede distinguirlos.
+Al revés, si Sky-Claw se cortó mientras escribía el final de una operación, **sí bloquea** aunque no haya llegado
+a confirmarse: el archivo es igual al de una confirmada a la que le faltan bytes, y ante la duda se frena.
 
 ---
 

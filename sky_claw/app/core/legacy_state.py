@@ -265,8 +265,8 @@ def _wal_se_lee_entero(ruta_wal: pathlib.Path) -> bool:
     cadena y se mira si después del corte queda un commit de esta generación del WAL.
 
     No cuentan los restos de antes de un checkpoint (llevan otras marcas) ni una
-    transacción sin confirmar (no tiene cuadro de commit). Límite: si el daño borró
-    justo el campo de commit del último cuadro, no queda rastro de que se confirmó.
+    transacción sin confirmar (no tiene cuadro de commit). Límite: si el daño borró o
+    recortó justo el campo de commit del último cuadro, no queda rastro de que se confirmó.
     """
     with ruta_wal.open("rb") as archivo:
         encabezado = archivo.read(_BYTES_ENCABEZADO_WAL)
@@ -280,10 +280,15 @@ def _wal_se_lee_entero(ruta_wal: pathlib.Path) -> bool:
         marcas = encabezado[16:24]
         largo = _BYTES_ENCABEZADO_CUADRO + pagina
         sqlite_sigue = True
-        while len(cuadro := archivo.read(largo)) == largo:
+        while cuadro := archivo.read(largo):
             es_commit, con_marcas = any(cuadro[4:8]), cuadro[8:16] == marcas
             en_cadena = False
-            if sqlite_sigue:
+            if sqlite_sigue and len(cuadro) < largo:
+                # Recortado: SQLite no lo lee, pero lo que quede de su encabezado todavía dice
+                # si cerraba una transacción. Era el que seguía: alcanza con las marcas que haya.
+                con_marcas = marcas.startswith(cuadro[8:16])
+                sqlite_sigue = False
+            elif sqlite_sigue:
                 suma = _suma_de_wal(cuadro[:8] + cuadro[_BYTES_ENCABEZADO_CUADRO:], orden, suma)
                 en_cadena = struct.pack(">II", *suma) == cuadro[16:24]
                 sqlite_sigue = en_cadena and con_marcas and any(cuadro[:4])

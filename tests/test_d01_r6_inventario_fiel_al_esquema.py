@@ -1225,10 +1225,12 @@ def _wal_para_rescatar(carpeta: pathlib.Path, base: pathlib.Path, caso: str) -> 
 
 
 def _danar(wal: bytes | bytearray, caso: str) -> bytes:
-    """*wal* con el daño que pide *caso* (un byte cambiado, o todo en ceros); igual si no es un daño."""
+    """*wal* con el daño que pide *caso* (un byte cambiado, recortado o en ceros); igual si no es un daño."""
     if caso == "todo_en_ceros":
         # Corte de luz: el archivo creció y los datos no llegaron. Los ceros pasan el checksum.
         return bytes(len(wal))
+    if caso == "ultimo_commit_recortado":
+        return bytes(wal[:-1])
     ultimo_cuadro = len(wal) - 24 - int.from_bytes(wal[8:12], "big")
     posiciones = {
         "encabezado_danado": 0,
@@ -1251,7 +1253,14 @@ def _raiz_con_wal(tmp_path: pathlib.Path, caso: str) -> tuple[pathlib.Path, byte
     return raiz, wal
 
 
-_WAL_DANADOS = ("encabezado_danado", "marca_danada", "cuadro_danado", "marca_del_ultimo_commit", "todo_en_ceros")
+_WAL_DANADOS = (
+    "encabezado_danado",
+    "marca_danada",
+    "cuadro_danado",
+    "marca_del_ultimo_commit",
+    "todo_en_ceros",
+    "ultimo_commit_recortado",
+)
 
 
 @pytest.mark.parametrize("caso", _WAL_DANADOS)
@@ -1339,6 +1348,38 @@ def test_wal_danado_en_cualquier_byte_de_control_bloquea(tmp_path: pathlib.Path)
     assert falsos_verdes == []
 
 
+def test_wal_recortado_bloquea_mientras_se_vea_que_habia_un_commit(tmp_path: pathlib.Path) -> None:
+    """Al último cuadro le faltan bytes: con 8 ya se lee que cerraba una transacción.
+
+    Recorre cada recorte dentro del encabezado del cuadro. Red pre-fix: ``OK`` en todos,
+    porque el cuadro incompleto se salteaba sin mirarlo. Con menos de 8 bytes no queda
+    rastro del commit: es el límite que declara §2.2, y acá se fija que es sólo ése.
+    """
+    raiz, sano = _raiz_con_wal(tmp_path, "sano")
+    ruta, ruta_wal = raiz / "journal.db", raiz / "journal.db-wal"
+    base = ruta.read_bytes()
+    largo = 24 + int.from_bytes(sano[8:12], "big")
+
+    bloquea = {}
+    for quedan in (*range(26), 500, largo - 8, largo - 1):
+        wal = sano[: len(sano) - largo + quedan]
+        assert _cuadros_que_lee_sqlite(tmp_path, base, wal) == 2, f"quedan {quedan}: el caso no pierde el commit"
+        ruta_wal.write_bytes(wal)
+        bloquea[quedan] = legacy_state.inspeccionar_base(ruta).estado == legacy_state.ESTADO_ILEGIBLE
+    assert bloquea == {quedan: quedan >= 8 for quedan in bloquea}
+
+
+@pytest.mark.parametrize("caso", ["cola_sin_confirmar", "restos_de_antes"])
+def test_wal_recortado_donde_no_habia_commit_no_bloquea(tmp_path: pathlib.Path, caso: str) -> None:
+    """Un corte a mitad de una transacción sin confirmar, o entre restos viejos, no pierde nada."""
+    raiz, wal = _raiz_con_wal(tmp_path, caso)
+    largo = 24 + int.from_bytes(wal[8:12], "big")
+    for quedan in (4, 8, 16, 24, 100, largo - 1):
+        (raiz / "journal.db-wal").write_bytes(wal[: len(wal) - largo + quedan])
+        journal = _estado_journal(raiz)
+        assert journal.estado == legacy_state.ESTADO_PENDIENTE, (quedan, journal)
+
+
 def test_wal_danado_de_locks_no_bloquea_al_journal(tmp_path: pathlib.Path) -> None:
     """``locks.db`` recibe el mismo control que ``journal.db``, y el veredicto es por base."""
     raiz, wal = _raiz_con_wal(tmp_path, "cuadro_danado")
@@ -1399,6 +1440,7 @@ def test_preservar_no_copia_a_medias_si_el_wal_se_dana_despues_del_inventario(
         ("marca_danada", False),
         ("cuadro_danado", False),
         ("marca_del_ultimo_commit", False),
+        ("ultimo_commit_recortado", False),
     ],
 )
 def test_h1_el_guion_de_rescate_no_da_por_bueno_un_wal_descartado(
