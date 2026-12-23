@@ -6,7 +6,8 @@ Lo que se protege:
   para siempre en «Inicializando contexto…»: NiceGUI registra la excepción del arranque y sigue sirviendo la página.
 * **La causa sale del TIPO del error.** El texto crudo de la excepción no llega a la pantalla.
 * **Las instrucciones sirven tal cual**: la línea que se le pide al usuario es TOML válido con rutas de Windows.
-* **Cerrar funciona sin runtime**: con el arranque caído es lo único que el usuario necesita.
+* **Cerrar funciona sin runtime**: con el arranque caído es lo único que el usuario necesita. Si el agente dejó una
+  corrida en curso no la corta, y dice por qué.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from sky_claw.app.gui.controllers.arranque_controller import (
     publicar_etapa,
     publicar_falla,
 )
+from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK
 from sky_claw.app.gui.state.reactive_store import ReactiveStore, get_store, reset_store_for_tests
 from sky_claw.app.gui.views.sections import arranque as vista
 from sky_claw.app.security.path_validator import PathValidator
@@ -259,12 +261,18 @@ def test_un_error_ya_atendido_no_se_toma_por_la_causa() -> None:
 async def test_la_linea_de_mo2_es_toml_valido_con_rutas_de_windows(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    r"""Entre comillas dobles, pegar ``D:\Juegos\MO2`` rompe el TOML y Sky-Claw lo ignora sin decir nada."""
+    r"""Pegar ``D:\Juegos\MO2`` entre comillas dobles rompe el TOML, y ``C:\Users\O'Brien`` entre simples también.
+
+    Sky-Claw ignora un archivo roto sin decir nada, así que el usuario volvería a la misma pantalla.
+    """
     sin_mo2 = _describir(await _mo2_no_encontrado(tmp_path, monkeypatch))
-    varias = _describir(await _varias_instancias_de_mo2(tmp_path, monkeypatch))
+    varias = _describir(await _varias_instancias_de_mo2(tmp_path / "O'Brien", monkeypatch))
 
     assert tomllib.loads(sin_mo2.linea) == {"mo2_root": r"D:\Juegos\MO2"}
-    assert tomllib.loads(varias.linea) == {"mo2_root": str(tmp_path / "ModOrganizer" / "NOMBRE")}
+    assert tomllib.loads(varias.linea) == {"mo2_root": str(tmp_path / "O'Brien" / "ModOrganizer" / "NOMBRE")}
+    # Lo que el usuario escribe encima también puede traer un apóstrofo.
+    propia = sin_mo2.linea.replace(r"D:\Juegos\MO2", r"C:\Users\O'Brien\MO2")
+    assert tomllib.loads(propia) == {"mo2_root": r"C:\Users\O'Brien\MO2"}
     assert "Fallout4" in varias.que_hacer and "SkyrimSE" in varias.que_hacer, "tiene que poder elegir la suya"
     assert "todavía no puede correr herramientas dentro de MO2" in varias.que_hacer, "así abre, pero no queda completo"
     for falla in (sin_mo2, varias):
@@ -516,15 +524,50 @@ async def test_cuando_falla_la_pagina_abierta_pasa_a_la_explicacion(monkeypatch:
     assert apagados == [None]
 
 
+async def test_cerrar_tras_la_falla_espera_a_la_corrida_del_agente(
+    arrancar: Callable[[], Awaitable[None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Telegram atiende desde antes de que haya menú: si después el arranque falla, su corrida sigue viva."""
+    apagados: list[None] = []
+    en_curso: list[str | None] = ["una corrida de BodySlide del agente"]
+
+    async def _start_full(_args: Any, **_k: Any) -> SimpleNamespace:
+        return SimpleNamespace(operacion_externa_en_curso=lambda: en_curso[0])
+
+    def _admision() -> None:
+        raise CutoverNoAdmisibleError("m", ())
+
+    monkeypatch.setattr(sky_claw_gui.app, "shutdown", lambda: apagados.append(None))
+    monkeypatch.setattr(_bootloader, "start_full", _start_full)
+    monkeypatch.setattr(_bootloader, "evaluar_admision", _admision)
+    get_store().subscribe(STORE_KEY_RITUAL_FEEDBACK, vista.aviso_del_cierre.refresh)
+    with pytest.raises(CutoverNoAdmisibleError):
+        await arrancar()
+
+    with _pagina(monkeypatch) as cliente:
+        await _clic(_boton(cliente, "Cerrar Sky-Claw"))
+        assert apagados == [], "cortó la corrida del agente"
+        await _hasta(lambda: "No se cerró Sky-Claw" in _contenido(cliente))
+        assert "una corrida de BodySlide del agente en curso" in _contenido(cliente), "el motivo tiene que verse"
+
+        en_curso[0] = None
+        await _clic(_boton(cliente, "Cerrar Sky-Claw"))
+
+    assert apagados == [None]
+
+
 def test_la_pantalla_se_repinta_sola_con_cada_cambio_del_arranque() -> None:
-    """La suscripción real de ``setup_app``: sin ella la ventana abierta se queda en la primera etapa."""
+    """Las suscripciones reales de ``setup_app``: sin ellas la ventana se queda en la primera etapa y «Cerrar» calla."""
     arbol = ast.parse(pathlib.Path(sky_claw_gui.__file__).read_text(encoding="utf-8"))
     suscripciones = {
         (ast.unparse(nodo.args[0]), ast.unparse(nodo.args[1]))
         for nodo in ast.walk(arbol)
         if isinstance(nodo, ast.Call) and ast.unparse(nodo.func) == "store.subscribe" and len(nodo.args) == 2
     }
-    assert ("STORE_KEY_ARRANQUE", "contenido_del_arranque.refresh") in suscripciones
+    assert {
+        ("STORE_KEY_ARRANQUE", "contenido_del_arranque.refresh"),
+        ("STORE_KEY_RITUAL_FEEDBACK", "aviso_del_cierre.refresh"),
+    } <= suscripciones
 
 
 @pytest.mark.parametrize(

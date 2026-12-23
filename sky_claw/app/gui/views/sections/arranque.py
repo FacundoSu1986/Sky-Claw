@@ -19,6 +19,7 @@ from sky_claw.app.gui.controllers.arranque_controller import (
     FallaDeArranque,
     estado_del_arranque,
 )
+from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK
 from sky_claw.app.gui.gui_helpers import _FRAGMENTO
 from sky_claw.app.gui.icons import (
     _ICON_ALERTA,
@@ -50,6 +51,15 @@ def contenido_del_arranque(*, on_cerrar: Callable[[], Any]) -> None:
         _boton("Cerrar Sky-Claw", "gold", on_cerrar)
         for rotulo, copiado, texto in estado.falla.para_copiar:
             _boton_de_copiar(rotulo, copiado, texto)
+    aviso_del_cierre()
+
+
+@ui.refreshable
+def aviso_del_cierre() -> None:
+    """Qué contestó «Cerrar Sky-Claw». El menú lo dice en su pila de avisos, que acá todavía no existe."""
+    aviso = get_store().get(STORE_KEY_RITUAL_FEEDBACK)
+    if aviso:
+        ui.html(escape(aviso["text"])).classes("sc-arranque-aviso").props('role="alert"')
 
 
 def _boton_de_copiar(rotulo: str, copiado: str, texto: str) -> None:

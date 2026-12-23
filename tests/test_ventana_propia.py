@@ -19,6 +19,7 @@ import contextlib
 import http.server
 import itertools
 import pathlib
+import runpy
 import socket
 import sys
 import threading
@@ -31,6 +32,7 @@ import nicegui
 import pytest
 import uvicorn
 
+from sky_claw import config
 from sky_claw.aislamiento import ENV_PERFIL_AISLADO
 from sky_claw.app.gui import _bootloader, gui_helpers, sky_claw_gui, ventana
 from sky_claw.app.gui.icons import _ICON_EMBLEMA_SRC
@@ -577,12 +579,24 @@ def test_con_el_puerto_ocupado_no_se_arma_otra_sesion(
 
 
 def test_la_espera_de_la_ventana_sale_de_config() -> None:
-    from sky_claw import config
-
     assert config.GUI_WINDOW_CONNECT_SECONDS > 0
     assert _bootloader._VENTANA_CONEXION_SECONDS == config.GUI_WINDOW_CONNECT_SECONDS
-    # Tiene que quedar tiempo para que el respaldo se conecte antes de que el watchdog cierre la app.
     assert config.GUI_WINDOW_CONNECT_SECONDS < config.GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("variable", "valor"),
+    [("SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS", "20"), ("SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS", "300")],
+)
+def test_el_navegador_de_respaldo_llega_antes_que_el_cierre(
+    monkeypatch: pytest.MonkeyPatch, variable: str, valor: str
+) -> None:
+    """Con los plazos cruzados por entorno, el watchdog cerraría la app sin que el usuario viera nada."""
+    monkeypatch.setenv(variable, valor)
+
+    plazos = runpy.run_path(str(config.__file__))
+
+    assert plazos["GUI_WINDOW_CONNECT_SECONDS"] <= plazos["GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS"] / 2
 
 
 # ── Sky-Claw se apaga y su ventana se va con él ───────────────────────────────

@@ -575,7 +575,9 @@ def test_reduced_motion_dirigido_a_las_decorativas_del_tema() -> None:
     assert uso_css == _ANIMACIONES_POR_CLASE_CSS, f"uso de animaciones en el stylesheet cambió: {uso_css}"
     for nombre, selectores in _ANIMACIONES_POR_CLASE_CSS.items():
         for sel in selectores:
-            assert sel in bloque, f"{nombre} ({sel}) sin política de movimiento reducido"
+            # Con ``!important``: la regla normal puede estar más abajo y, con la misma especificidad, ganaría.
+            apagada = rf"{re.escape(sel)}\s*\{{[^}}]*animation:\s*none\s*!important"
+            assert re.search(apagada, bloque), f"{nombre} ({sel}) sigue moviéndose con movimiento reducido"
 
     # (3) Aplicados inline por el shell: conjunto exacto de nombres; cada línea
     # emisora viaja con su marcadora y la marcadora está en la política.

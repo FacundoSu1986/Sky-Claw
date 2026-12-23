@@ -106,14 +106,18 @@ def _codigo_sqlite(exc: BaseException) -> int | None:
     return None if codigo is None else codigo & 0xFF
 
 
+def _linea_mo2_root(carpeta: object) -> str:
+    r"""Entre tres comillas simples la carpeta se pega como la copia Windows: ni ``\`` ni ``O'Brien`` rompen el TOML."""
+    return f"mo2_root = '''{carpeta}'''"
+
+
 def _mo2_no_encontrado(exc: BaseException) -> FallaDeArranque | None:
     if not isinstance(exc, Mo2NoEncontradoError):
         return None
-    # Comillas simples: TOML no interpreta las barras invertidas, así que la carpeta se pega como la copia Windows.
     return FallaDeArranque(
         causa="No encuentro Mod Organizer 2.",
         que_hacer=f"Poné arriba de todo esta línea, con la carpeta de tu MO2 entre las comillas. {_SI_YA_HAY_UNA}",
-        linea=r"mo2_root = 'D:\Juegos\MO2'",
+        linea=_linea_mo2_root(r"D:\Juegos\MO2"),
     )
 
 
@@ -127,7 +131,7 @@ def _varias_instancias_de_mo2(exc: BaseException) -> FallaDeArranque | None:
             f"({', '.join(exc.nombres)}). Así Sky-Claw abre, pero todavía no puede correr herramientas dentro de MO2. "
             f"{_SI_YA_HAY_UNA}"
         ),
-        linea=f"mo2_root = '{exc.raiz / 'NOMBRE'}'",
+        linea=_linea_mo2_root(exc.raiz / "NOMBRE"),
     )
 
 

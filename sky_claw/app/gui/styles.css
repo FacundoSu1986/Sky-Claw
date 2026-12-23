@@ -665,8 +665,8 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     }
     /* Carga (§17): el tramo en curso queda en un tono propio, distinto del hecho y del pendiente. */
     .sc-arranque-tramo--actual {
-        animation: none;
-        background: #8f7a45;
+        animation: none !important;
+        background: #8f7a45 !important;
     }
 }
 
@@ -1049,6 +1049,10 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
+}
+.sc-arranque-aviso {
+    max-width: 560px;
+    color: #f0b56b;
 }
 .sc-arranque .sc-btn {
     min-height: 46px;

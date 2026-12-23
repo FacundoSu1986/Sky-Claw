@@ -26,8 +26,8 @@ No repetir una operación mutante a ciegas. Guardar:
 
 | Síntoma | Evidencia | Acción reversible |
 |---|---|---|
-| Al abrir: «No encuentro Mod Organizer 2» | Pantalla de arranque y `sky_claw.log` | Poner `mo2_root = 'D:\ruta\a\MO2'` arriba de todo en `~/.sky_claw/config.toml`, con comillas simples, y volver a abrir |
-| Al abrir: «Hay más de una instancia de Mod Organizer 2» | Pantalla de arranque, que las nombra | Apuntar `mo2_root` a la carpeta de la instancia que se usa. Sky-Claw abre, pero sin el puente de MO2: no puede correr herramientas dentro de su VFS |
+| Al abrir: «No encuentro Mod Organizer 2» | Pantalla de arranque y `sky_claw.log` | Poner `mo2_root = '''D:\ruta\a\MO2'''` arriba de todo en `~/.sky_claw/config.toml`, con las tres comillas simples de cada lado, y volver a abrir. Si ya hay una línea `mo2_root`, reemplazarla: repetida, Sky-Claw no lee el archivo |
+| Al abrir: «Hay más de una instancia de Mod Organizer 2» | Pantalla de arranque, que las nombra | Lo mismo, con la carpeta de la instancia que se usa. Sky-Claw abre, pero sin el puente de MO2: no puede correr herramientas dentro de su VFS |
 | La tool no aparece | Resultado del escaneo y ruta configurada | Corregir la ruta y repetir sólo el preflight |
 | Credencial ausente | Error de proveedor o keyring | Guardar el secreto en keyring; no usar TOML plano |
 | VFS no autentica | Log del broker/plugin y descriptor de instancia | Detener la ejecución, comprobar MO2 y reinstalar el bridge |

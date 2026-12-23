@@ -20,7 +20,7 @@ from sky_claw.app.gui.controllers.arranque_controller import (
 )
 from sky_claw.app.gui.gui_event_adapter import EventType, SkyClawEvent
 from sky_claw.app.gui.gui_event_adapter import event_bus as gui_event_bus
-from sky_claw.app.gui.sky_claw_gui import get_state, set_runtime_context, setup_app
+from sky_claw.app.gui.sky_claw_gui import get_state, set_app_context, set_runtime_context, setup_app
 from sky_claw.app.gui.state import ReactiveStore, get_store
 from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_CPU,
@@ -578,6 +578,7 @@ def run_nicegui(
             args, al_completar_base=lambda: publicar_etapa(get_store(), EtapaDeArranque.HERRAMIENTAS)
         )
         _runtime["ctx"] = ctx
+        set_app_context(ctx)
         publicar_etapa(get_store(), EtapaDeArranque.ASISTENTE)
 
         # D-01 R7: la admisión del cutover inventaría bases y snapshots (I/O que

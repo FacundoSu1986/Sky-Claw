@@ -72,8 +72,9 @@ sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8).
 
 Sin la variable, `--mode gui` abre su propia ventana: Edge o Chrome sin pestañas, con un perfil aparte en
 `~/.sky_claw/ventana`. Si no encuentra ninguno de los dos, o si la ventana no pide la página en 30 s
-(`SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS`), abre el navegador por defecto. El `.exe` se cierra solo al cerrar la ventana
-(`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`, `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
+(`SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS`, a lo sumo la mitad de `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`), abre el
+navegador por defecto. El `.exe` se cierra solo al cerrar la ventana (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`) o si nadie se
+conecta (`SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
 
 ## Precondiciones especiales
 

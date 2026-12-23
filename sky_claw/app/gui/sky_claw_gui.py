@@ -104,7 +104,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     modo_de_interaccion_del_cliente,
     modo_local_enabled,
 )
-from sky_claw.app.gui.views.sections.arranque import contenido_del_arranque, pantalla_de_arranque
+from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
 from sky_claw.config import Config
 
 logger = logging.getLogger(__name__)
@@ -158,6 +158,7 @@ class RuntimeContext:
 
 
 _RUNTIME_KEY = "runtime"
+_APP_CONTEXT_KEY = "app_context"
 _FIRST_RUN_KEY = "first_run"
 
 
@@ -176,6 +177,14 @@ def set_runtime_context(
 
 def get_runtime_context() -> RuntimeContext | None:
     return get_store().get(_RUNTIME_KEY)
+
+
+def set_app_context(app_context: Any) -> None:
+    """Publica el ``AppContext`` apenas arranca, antes de que haya menú.
+
+    Desde ahí el agente atiende por Telegram y puede tener una corrida en curso, aunque el resto del arranque falle.
+    """
+    get_store().set(_APP_CONTEXT_KEY, app_context)
 
 
 # ── Database (UI-side seed agent) ─────────────────────────────────────────────
@@ -825,11 +834,10 @@ def _revisar_checklist_de_la_etapa9() -> None:
 def _cerrar_sky_claw() -> None:
     """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
 
-    Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual (``pedir_cierre`` se niega y dice por
-    qué). Si el arranque falló no hay runtime publicado al que consultarle.
+    Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual ni de una corrida del agente
+    (``pedir_cierre`` se niega y dice por qué).
     """
-    contexto = getattr(get_runtime_context(), "app_context", None)
-    consulta = getattr(contexto, "operacion_externa_en_curso", None)
+    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
     pedir_cierre(
         store=get_store(),
         apagar=app.shutdown,
@@ -1385,6 +1393,7 @@ def setup_app() -> None:
     store.subscribe(_FIRST_RUN_KEY, main_page.refresh)
     store.subscribe(_RUNTIME_KEY, main_page.refresh)
     store.subscribe(STORE_KEY_ARRANQUE, contenido_del_arranque.refresh)
+    store.subscribe(STORE_KEY_RITUAL_FEEDBACK, aviso_del_cierre.refresh)
     # P20 (rig MVP 2026-12-10): el chat se repinta solo; refrescar la página entera llevaba el scroll arriba.
     store.subscribe("is_loading", _asistente_panel.refresh)
     store.subscribe("mods_list", main_page.refresh)
