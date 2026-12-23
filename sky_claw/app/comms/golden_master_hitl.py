@@ -82,6 +82,7 @@ from sky_claw.local.frozen_runtime.owner_consent import (
     RegistroConsentimientos,
     verificar_identidad_telegram,
 )
+from sky_claw.local.frozen_runtime.root_lock import soltar_lock_de_un_proceso_muerto
 
 if TYPE_CHECKING:
     from sky_claw.local.frozen_runtime.approval import ConsentimientoAprobacion
@@ -444,6 +445,15 @@ class _SesionActiva:
     chat_id: int
     message_id: int
     fase: str = "ABIERTA"
+
+
+def _soltar_lock_huerfano(storage_root: pathlib.Path, esperado: EstadoDurable) -> None:
+    """Si Sky-Claw murió con el lock tomado, lo que el propietario acaba de aprobar no podría escribir.
+
+    Solo con el estado durable que la acción espera: con un ``PENDING`` publicado decide la recuperación.
+    """
+    if diagnosticar_estado_durable(storage_root).estado is esperado:
+        soltar_lock_de_un_proceso_muerto(storage_root)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -2049,6 +2059,8 @@ class CoordinadorTelegramGoldenMaster:
         identidad: IdentidadPropietario,
         callback_id: str | None = None,
     ) -> None:
+        objetivo = self._objetivo
+        assert objetivo is not None
         chat_id = sesion_activa.chat_id
         cancelacion_pedida = threading.Event()
 
@@ -2057,6 +2069,8 @@ class CoordinadorTelegramGoldenMaster:
         ):
             if self._debe_abortar_trabajo(cancelacion_pedida):
                 return _TRABAJO_ABORTADO_POR_CIERRE
+            if decision is DecisionConsentimiento.APROBAR:
+                _soltar_lock_huerfano(objetivo.storage_root, EstadoDurable.LIMPIO)
             consentimiento = sesion_activa.sesion.decidir_y_emitir(
                 solicitud=sesion_activa.solicitud,
                 decision=decision,
@@ -2128,6 +2142,7 @@ class CoordinadorTelegramGoldenMaster:
             if self._debe_abortar_trabajo(cancelacion_pedida):
                 return _TRABAJO_ABORTADO_POR_CIERRE
             sesion = SesionTransicionGoldenMaster(**objetivo.to_sesion_kwargs())
+            _soltar_lock_huerfano(objetivo.storage_root, EstadoDurable.REANUDABLE)
             return sesion.reanudar(transition_id=transition_id)
 
         try:
@@ -2169,6 +2184,7 @@ class CoordinadorTelegramGoldenMaster:
         def _trabajo_abandonar() -> RegistroAbandonoTransicion | _ResultadoAbortadoPorCierre:
             if self._debe_abortar_trabajo(cancelacion_pedida):
                 return _TRABAJO_ABORTADO_POR_CIERRE
+            _soltar_lock_huerfano(objetivo.storage_root, EstadoDurable.REANUDABLE)
             return abandonar_transicion_consumida(
                 objetivo.storage_root,
                 transition_id=transition_id,

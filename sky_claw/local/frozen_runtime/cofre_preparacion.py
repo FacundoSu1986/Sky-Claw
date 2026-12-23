@@ -41,7 +41,7 @@ from sky_claw.local.frozen_runtime.provisioning import (
 from sky_claw.local.frozen_runtime.root_lock import (
     LockDisposition,
     inspect_frozen_runtime_root_lock,
-    participant_lock,
+    soltar_lock_de_un_proceso_muerto,
 )
 from sky_claw.local.frozen_runtime.state import load_frozen_runtime_state
 from sky_claw.local.frozen_runtime.storage import (
@@ -209,15 +209,6 @@ class CofrePreparacion:
         if lock not in (LockDisposition.FREE, LockDisposition.ORPHANED):
             raise PreparacionCofreError("No se pudo confirmar si la copia de Skyrim sigue en curso.")
         raise CopiaInterrumpidaError(restos)
-
-    def _soltar_lock_de_un_proceso_muerto(self) -> None:
-        """Un cierre brusco deja el lock tomado, y sin esto fallan todos los reintentos.
-
-        ``root_lock`` prueba que el dueño murió antes de reclamarlo. Se llama con el paso ya aprobado.
-        """
-        if inspect_frozen_runtime_root_lock(self.storage_root).disposition is LockDisposition.ORPHANED:
-            with participant_lock(self.storage_root, reclaim_orphaned=True) as lock:
-                lock.assert_owned()
 
     def _siguiente_paso(self, rutas: tuple[Path, ...]) -> str | None:
         inicializado = load_frozen_runtime_state(active_state_path(self.storage_root)).found
@@ -389,7 +380,7 @@ class CofrePreparacion:
             escribir_evidencia_cofre(archivo_aprobado, referencia.reference_digest + "\n")
             return
 
-        self._soltar_lock_de_un_proceso_muerto()
+        soltar_lock_de_un_proceso_muerto(self.storage_root)
         if actual.paso == "A2":
             resultado = initialize_frozen_runtime_storage(
                 self.storage_root, managed_source_root=self.managed_source_root

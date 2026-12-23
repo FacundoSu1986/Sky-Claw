@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
-import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -22,6 +20,7 @@ from sky_claw.local.frozen_runtime.cofre_preparacion import (
 from sky_claw.local.frozen_runtime.errors import IdentidadPropietarioNoVerificadaError, RuntimeSetupError
 from sky_claw.local.frozen_runtime.owner_consent import IdentidadPropietario, verificar_identidad_telegram
 from sky_claw.local.frozen_runtime.root_lock import participant_lock
+from tests._rig_p7_a5 import morir_con_el_lock
 from tests.test_frozen_runtime_p7_provisioning import _escribir_arbol, parche_identidad  # noqa: F401
 
 _PASOS = ("A3", "A1", "A2", "A4a", "A4b")
@@ -236,15 +235,6 @@ def test_a3_rechaza_la_fuente_sin_lanzador(preparacion: CofrePreparacion, tmp_pa
 
 #: Los pasos que copian Skyrim: tardan minutos y se pueden cortar.
 _PASOS_QUE_COPIAN = ("A4a", "A4b")
-_MORIR_CON_EL_LOCK = """
-import os, sys
-from pathlib import Path
-from sky_claw.local.frozen_runtime.root_lock import participant_lock
-raiz = Path(sys.argv[1])
-(raiz / "state").mkdir(parents=True, exist_ok=True)
-participant_lock(raiz).assert_owned()
-os._exit(9)
-"""
 
 
 class _Corte(BaseException):
@@ -254,13 +244,6 @@ class _Corte(BaseException):
 def _llegar_a(preparacion: CofrePreparacion, propietario: IdentidadPropietario, paso: str) -> None:
     for previo in _PASOS[: _PASOS.index(paso)]:
         preparacion.ejecutar(preparacion.proponer(previo), propietario)
-
-
-def _morir_con_el_lock(raiz: Path) -> None:
-    """Un proceso real toma el lock del cofre y muere sin soltarlo."""
-    repo = Path(__file__).resolve().parents[1]
-    hijo = subprocess.run([sys.executable, "-c", _MORIR_CON_EL_LOCK, str(raiz)], cwd=repo, timeout=60, check=False)
-    assert hijo.returncode == 9
 
 
 def _cortar_la_copia(
@@ -292,7 +275,7 @@ def test_una_copia_cortada_dice_que_borrar_y_despues_se_puede_retomar(
     _llegar_a(preparacion, propietario, paso)
     _cortar_la_copia(preparacion, propietario, paso, monkeypatch)
     if proceso_muerto:
-        _morir_con_el_lock(preparacion.storage_root)
+        morir_con_el_lock(preparacion.storage_root)
     antes = _archivos(preparacion.storage_root.parent)
 
     with pytest.raises(CopiaInterrumpidaError) as corte:
@@ -338,7 +321,7 @@ def test_reservar_el_espacio_se_retoma_si_murio_el_proceso(
     preparacion: CofrePreparacion, propietario: IdentidadPropietario
 ) -> None:
     _llegar_a(preparacion, propietario, "A2")
-    _morir_con_el_lock(preparacion.storage_root)
+    morir_con_el_lock(preparacion.storage_root)
 
     preparacion.ejecutar(preparacion.proponer("A2"), propietario)
 
