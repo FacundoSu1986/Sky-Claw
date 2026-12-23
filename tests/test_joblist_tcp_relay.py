@@ -102,6 +102,36 @@ async def test_cortar_durante_la_limpieza_no_deja_la_conexion_registrada(monkeyp
         await server.wait_closed()
 
 
+async def test_una_conexion_terminada_no_cuenta_como_pendiente():
+    """Entre que la task termina y corre su callback de baja sigue registrada, pero ya no hay conexión que esperar.
+
+    En Python 3.12 ``cut`` puede volver sin ceder el loop en ese hueco, así que el contador no puede depender de él.
+    """
+
+    async def handler(reader, writer):
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    relay = TcpRelay("127.0.0.1", server.sockets[0].getsockname()[1])
+    try:
+        await relay.start()
+        _reader, writer = await asyncio.open_connection("127.0.0.1", relay.port)
+        while not relay.pending_connections:
+            await asyncio.sleep(0)
+        (conexion,) = relay._tasks
+        writer.close()
+        while not conexion.done():
+            await asyncio.sleep(0)
+        assert relay.pending_connections == 0
+        await relay.cut()
+        assert relay.pending_connections == 0
+    finally:
+        await relay.close()
+        server.close()
+        await server.wait_closed()
+
+
 async def test_cerrar_con_un_cliente_conectado_corta_y_termina():
     """Desde Python 3.12 ``Server.wait_closed`` espera a las conexiones vivas: hay que cortarlas antes, no después."""
 

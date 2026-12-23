@@ -28,7 +28,8 @@ class TcpRelay:
 
     @property
     def pending_connections(self) -> int:
-        return len(self._tasks)
+        # Una task terminada sigue registrada hasta que corre su callback de baja, y ``cut`` puede volver antes.
+        return sum(not task.done() for task in self._tasks)
 
     async def start(self) -> None:
         if self._server is not None:
