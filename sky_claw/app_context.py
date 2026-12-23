@@ -707,6 +707,8 @@ class AppContext:
         # MISMA instalación para que su PathResolutionService no vuelva a decidir
         # vía MO2_PATH/auto-detección (split-brain). None hasta que corra start_full.
         self.mo2_install_dir: pathlib.Path | None = None
+        # Selección de la sesión antes de validar. None deja que decida SKYRIM_PATH.
+        self.skyrim_install_dir: pathlib.Path | None = None
         # Perfil MO2 de la sesión (`--profile` / `MO2_PROFILE` / fallback), resuelto
         # por start_full. Se publica porque hay consumidores que NO se construyen
         # dentro de start_full y necesitan el mismo valor: el `SupervisorAgent` del
@@ -1090,6 +1092,7 @@ class AppContext:
         self.tool_registry = None
         self.install_dir = None
         self.mo2_install_dir = None
+        self.skyrim_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
         self.router = None
         self.polling = None
@@ -2992,6 +2995,7 @@ class AppContext:
             # de start_full y debe recibir esta MISMA instalación para que su
             # PathResolutionService no re-decida vía MO2_PATH/auto-detección.
             self.mo2_install_dir = mo2_root
+            self.skyrim_install_dir = skyrim_path
             self.sender = sender
             self.operator_chat_id = operator_chat_id
             self._operator_chat_id_resuelto = True

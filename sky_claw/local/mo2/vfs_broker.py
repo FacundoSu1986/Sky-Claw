@@ -465,6 +465,11 @@ class VfsExecutionBroker:
         return self._descriptor_path
 
     @property
+    def admite_ngio(self) -> bool:
+        """Ningún proveedor acredita la identidad y salida individual de Skyrim exigidas por B4."""
+        return False
+
+    @property
     def trabajo_en_curso(self) -> bool:
         """Si un job o una sesión de esta instancia tiene tomado el lock (cualquier superficie: GUI o agente LLM).
 

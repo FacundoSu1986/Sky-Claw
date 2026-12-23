@@ -111,6 +111,7 @@ class SupervisorAgent:
         # vía MO2_PATH/auto-detección (split-brain instalación-seleccionada !=
         # instalación-usada). None (standalone/tests) mantiene el legacy.
         mo2_install_dir: pathlib.Path | None = None,
+        skyrim_install_dir: pathlib.Path | None = None,
         # D-01 R7: admisión del cutover YA evaluada por un llamador async FUERA del
         # event loop (la GUI construye el supervisor dentro de `_bootstrap()`).
         # Con ella el ctor no vuelve a inventariar en el loop; sin ella (llamador
@@ -192,7 +193,9 @@ class SupervisorAgent:
         # La instalación MO2 seleccionada por AppContext se enhebra acá para que
         # el resolver no vuelva a decidir vía MO2_PATH/auto-detección.
         self._mo2_install_dir = mo2_install_dir
-        self._path_resolver = self._make_path_resolver(path_validator, mo2_install_dir)
+        self._path_resolver = self._make_path_resolver(
+            path_validator, mo2_install_dir=mo2_install_dir, skyrim_install_dir=skyrim_install_dir
+        )
 
         # Resolver ruta de modlist: MO2_PATH env var > auto-detección > fallback WSL2
         self.modlist_path = str(self._path_resolver.resolve_modlist_path(self.profile_name))
@@ -340,6 +343,7 @@ class SupervisorAgent:
         self,
         sandbox_validator: PathValidatorProtocol | None,
         mo2_install_dir: pathlib.Path | None = None,
+        skyrim_install_dir: pathlib.Path | None = None,
     ) -> PathResolutionService:
         """Build the MO2 path resolver.
 
@@ -351,9 +355,8 @@ class SupervisorAgent:
         Prefer the injected sandbox validator; fall back to the rollback
         validator only when none is provided (standalone / tests).
 
-        ``mo2_install_dir`` es la instalación MO2 que ``AppContext`` ya
-        seleccionó; se pasa al resolver para que reutilice esa decisión en vez
-        de re-elegir vía ``MO2_PATH``/auto-detección. ``None`` = legacy.
+        El resolver valida las instalaciones de MO2 y Skyrim elegidas por
+        ``AppContext``. Solo consulta el entorno si falta la selección.
         """
         resolution_validator = sandbox_validator if sandbox_validator is not None else self._path_validator
         # El ritual de grass escribe en <MO2>/profiles y <MO2>/mods, así que
@@ -364,6 +367,7 @@ class SupervisorAgent:
             path_validator=resolution_validator,
             profile_name=self.profile_name,
             mo2_install_dir=mo2_install_dir,
+            skyrim_install_dir=skyrim_install_dir,
         )
 
     def _init_rollback_components(self) -> None:

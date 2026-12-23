@@ -2,12 +2,18 @@
 
 import ast
 import inspect
+import os
 import pathlib
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from sky_claw.app.core.path_resolver import PathResolutionService
+from sky_claw.app.gui import _bootloader
+from sky_claw.app.orchestrator.grass_runtime_deps import GrassRuntimeDepsProvider
+from sky_claw.app.orchestrator.supervisor import SupervisorAgent
 from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.discovery.environment import EnvironmentSnapshot, SkyrimInfo
 
 
 def test_toda_la_familia_de_getters_skyrim_esta_enumerada():
@@ -49,3 +55,85 @@ def test_composicion_inyecta_el_juego_del_mismo_config_que_el_backend():
     ]
     assert len(calls) == 1
     assert {k.arg: ast.unparse(k.value) for k in calls[0].keywords}["skyrim_install_dir"] == "skyrim_path"
+    assert any(
+        isinstance(n, ast.Assign)
+        and any(ast.unparse(t) == "self.skyrim_install_dir" for t in n.targets)
+        and ast.unparse(n.value) == "skyrim_path"
+        for n in ast.walk(tree)
+    )
+
+
+async def _componer_supervisor_gui(monkeypatch, ctx):
+    """Captura el cableado real del arranque sin iniciar servidores ni daemons."""
+    import nicegui
+
+    class FinDelArranqueError(Exception):
+        pass
+
+    app = Mock()
+    constructor = Mock(side_effect=FinDelArranqueError)
+    monkeypatch.setattr(nicegui, "app", app)
+    monkeypatch.setattr(nicegui.ui, "run", Mock())
+    monkeypatch.setattr(_bootloader, "setup_app", Mock())
+    monkeypatch.setattr(_bootloader, "install_loop_exception_handler", Mock())
+    monkeypatch.setattr(_bootloader, "start_full", AsyncMock(return_value=ctx))
+    monkeypatch.setattr(_bootloader, "SupervisorAgent", constructor)
+    _bootloader.run_nicegui(None, port=0, title="prueba", show=False)
+    with pytest.raises(FinDelArranqueError):
+        await app.on_startup.call_args.args[0]()
+    return SupervisorAgent(**constructor.call_args.kwargs)
+
+
+@pytest.mark.parametrize(
+    ("seleccion", "previo", "admitir_otra"),
+    [
+        ("elegida", None, False),
+        ("elegida", "elegida", False),
+        ("elegida", "otra", True),
+        ("elegida", "otra", False),
+        ("elegida", "", False),
+        ("otra", "elegida", False),  # Selección inválida con entorno válido.
+        (None, "otra", True),  # Sin selección manda el entorno.
+        (None, None, False),  # Sin selección ni entorno vale el escaneo.
+    ],
+)
+async def test_contexto_supervisor_y_grass_tras_hidratacion_gui(tmp_path, monkeypatch, seleccion, previo, admitir_otra):
+    monkeypatch.chdir(tmp_path)
+    mo2 = tmp_path / "MO2"
+    (mo2 / "profiles" / "Default").mkdir(parents=True)
+    (mo2 / "mods").mkdir()
+    monkeypatch.delenv("MO2_MODS_PATH", raising=False)
+    elegida, otra = tmp_path / "elegida", tmp_path / "otra"
+    elegida.mkdir()
+    otra.mkdir()
+    validator = PathValidator(roots=[mo2, elegida, otra] if admitir_otra else [mo2, elegida])
+    juego = tmp_path / seleccion if seleccion else None
+    contexto = PathResolutionService(path_validator=validator, mo2_install_dir=mo2, skyrim_install_dir=juego)
+    ctx = Mock(
+        mo2_profile="Default",
+        mo2_install_dir=mo2,
+        skyrim_install_dir=juego,
+        sandbox_validator=validator,
+        dyndolod_spawn_strategy=None,
+        synthesis_cableado=None,
+        bodyslide_cableado=None,
+    )
+    valor = str(tmp_path / previo) if previo else previo
+    monkeypatch.setenv("SKYRIM_PATH", valor or "")
+    if valor is None:
+        monkeypatch.delenv("SKYRIM_PATH")
+    supervisor = await _componer_supervisor_gui(monkeypatch, ctx)
+    assert supervisor._loot_service is ctx.loot_service
+    assert supervisor._wrye_bash_service is ctx.wrye_bash_service
+    provider = supervisor._grass_cache_service._runtime_deps_provider
+    assert isinstance(provider, GrassRuntimeDepsProvider)
+    snap = EnvironmentSnapshot(skyrim=SkyrimInfo(path=elegida, exe_name="SkyrimSE.exe"))
+    _bootloader._hydrate_tool_env_from_snapshot(snap)
+    assert os.environ["SKYRIM_PATH"] == (str(elegida) if valor is None else valor)
+    cruda = juego if juego is not None else pathlib.Path(os.environ["SKYRIM_PATH"])
+    esperada = None if cruda == otra and not admitir_otra else cruda
+    deps = provider()
+    assert contexto.get_skyrim_path() == esperada
+    assert supervisor._path_resolver.get_skyrim_path() == esperada
+    assert (deps.game_path if deps is not None else None) == esperada
+    assert supervisor._path_resolver.get_skyrim_path_raw() == contexto.get_skyrim_path_raw() == cruda

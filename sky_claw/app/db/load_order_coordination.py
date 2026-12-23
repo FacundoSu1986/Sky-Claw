@@ -555,6 +555,8 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         self._coordinacion = coordinacion
         self._token: str | None = None
         self._cierre_acreditado = False
+        self._mutacion_iniciada = False
+        self._rechazo_sin_mutacion = False
         self._entrada_confirmada = False
         self.fence_retirado = False
         self.reserva_liberada = False
@@ -625,7 +627,18 @@ class LoadOrderTransaction(SnapshotTransactionLock):
 
     def iniciar_mutacion(self) -> None:
         """El consumidor va a iniciar trabajo cuya terminalidad debe acreditar."""
+        self._mutacion_iniciada = True
         self._cierre_acreditado = False
+
+    def registrar_rechazo_previo(self) -> None:
+        """Pide cerrar sin restaurar. Aún hay que revalidar titularidad y perfil al salir."""
+        if self._perfil_para_restaurar is None or self._mutacion_iniciada or self._force_rollback:
+            raise LockReleaseError("No se puede acreditar un rechazo previo a la mutación")
+        self._rechazo_sin_mutacion = True
+
+    @property
+    def rechazo_previo_cerrado(self) -> bool:
+        return self._rechazo_sin_mutacion and not self._mutacion_iniciada and self.reserva_liberada
 
     async def assert_owned(self, *, verify_db: bool = True) -> None:
         if self.io_indeterminada:
@@ -698,15 +711,25 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             )
 
     async def _rollback_snapshots(self, *, exc_val: BaseException | None = None) -> None:
-        if not self._cierre_acreditado:
+        if not self._cierre_acreditado or self.io_indeterminada:
             self.rollback_attempted = False
             self.rollback_vetoed_unknown_terminality = True
             return
+        # El finally de la clase base intenta liberar aun si se cancela la
+        # revalidación. Hasta terminarla no hay prueba de cierre ni de restore.
+        rechazo_previo = self._rechazo_sin_mutacion and not self._mutacion_iniciada
+        if rechazo_previo:
+            self.rollback_attempted = False
+            self._cierre_acreditado = False
         try:
             # Acotada: la comprobación espera el lock de escritura de la DB sin
             # plazo propio. Un vencimiento (TimeoutError ⊂ OSError) bloquea el
             # rollback igual que una lease perdida, sin restaurar nada.
             await asyncio.wait_for(self.assert_owned(), timeout=_PLAZO_MUTACION_S)
+        except asyncio.CancelledError:
+            self.rollback_attempted = False
+            self._cierre_acreditado = False
+            raise
         except (LockLeaseLostError, LockReleaseError, SQLiteError, RuntimeError, OSError) as exc:
             self.rollback_failures = [str(exc) or "comprobación de titularidad vencida"]
             self._fallo_de_cierre = LockReleaseError(f"Rollback de load-order bloqueado: {exc}")
@@ -714,6 +737,12 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         if not self._perfil_admite_restaurar():
             self.rollback_attempted = False
             self.rollback_failures = ["El perfil cambió fuera de la transacción. Se conserva la reserva."]
+            return
+        if rechazo_previo:
+            if hay_mutacion_de_load_order_en_vuelo():
+                self.rollback_vetoed_unknown_terminality = True
+            else:
+                self.acreditar_cierre()
             return
         # Cada restauración se drena POR SEPARADO (ver `_restaurar_snapshot`).
         # Drenar el bucle entero dejaba, al vencer el plazo, el bucle base

@@ -181,25 +181,17 @@ def _build_environment_scanner(ctx: AppContext):
     return EnvironmentScanner(skyrim_path=skyrim_path, tool_paths=tool_paths, mo2_path=mo2_path)
 
 
-# Map EnvironmentScanner snapshot fields → the env vars the supervisor's
-# PathResolutionService reads (it is env-only by design). Mirrors the resolver's
-# exact names, including the existing ``DYNDLOD_EXE`` spelling.
+# Variables del resolver para las herramientas descubiertas, incluida ``DYNDLOD_EXE``.
 _SNAPSHOT_TOOL_ENV: dict[str, str] = build_snapshot_tool_env()
 
 
 def _hydrate_tool_env_from_snapshot(snapshot) -> None:
-    """Export the scan's resolved tool paths into ``os.environ`` for the dispatcher.
+    """Completa las rutas que el dispatcher consulta en el entorno.
 
-    The Rituales dispatch through the supervisor, whose ``PathResolutionService``
-    resolves Skyrim/LOOT/Wrye Bash/DynDOLOD **only** from ``os.environ`` — nothing
-    hydrates those from the wizard/TOML config. Without this bridge a Ritual marked
-    "Disponible" (from a config/auto-detected path) would dispatch and then fail
-    with a missing-path error (Codex P1 on #211). The ``EnvironmentScanner`` already
-    resolved these exes, so seed the env from the same source of truth.
-
-    Uses ``setdefault`` so an explicit operator-set env var always wins, and only
-    non-secret tool paths are written (H-04 removed ``os.environ`` mutation for
-    *secrets*, not for tool locations).
+    El resolver usa el entorno para las herramientas y para Skyrim y MO2
+    cuando el contexto no eligió una instalación. Así un ritual disponible
+    por escaneo puede encontrar su ejecutable (#211). ``setdefault`` conserva
+    los valores previos del operador. Solo se publican rutas, nunca secretos.
     """
     if snapshot is None:
         return
@@ -572,6 +564,7 @@ def run_nicegui(
             # podía leer la metadata de una instancia distinta a la del sandbox
             # (split-brain instalación-seleccionada != instalación-usada).
             mo2_install_dir=ctx.mo2_install_dir,
+            skyrim_install_dir=ctx.skyrim_install_dir,
             # C2: compartir el único NetworkGateway del AppContext (misma caché DNS
             # pinning + reglas de egress que el router/tools), sin duplicar política.
             gateway=ctx.network.gateway,

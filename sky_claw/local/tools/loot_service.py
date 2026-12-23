@@ -99,6 +99,7 @@ from sky_claw.local.loot.outcome import (
 from sky_claw.local.loot.parser import LOOTResult
 from sky_claw.local.mo2.load_order import LoadOrderFileResolver, LoadOrderPaths
 from sky_claw.local.tools.loot_perfil import PerfilLoot
+from sky_claw.local.tools.stage_readiness import capturar_perfil
 
 if TYPE_CHECKING:
     from sky_claw.app.core.models import LootExecutionParams
@@ -406,6 +407,7 @@ class _Recuperacion:
     probada: bool
     snapshots: tuple[tuple[str, str], ...]
     deriva: bool = False
+    sin_mutacion: bool = False
 
     @classmethod
     def del_lock(cls, tx: SnapshotTransactionLock) -> _Recuperacion:
@@ -414,6 +416,7 @@ class _Recuperacion:
         return cls(
             vetado=vetado,
             deriva=deriva,
+            sin_mutacion=isinstance(tx, LoadOrderTransaction) and tx.rechazo_previo_cerrado,
             intentado=tx.rollback_attempted,
             probada=tx.rollback_completed and not vetado,
             snapshots=tuple((snap.original_path, snap.snapshot_path) for snap in tx.snapshots),
@@ -421,7 +424,7 @@ class _Recuperacion:
 
     def aviso(self) -> str:
         """Instrucción para el operador cuando la recuperación no quedó probada."""
-        if self.probada or not self.snapshots:
+        if self.probada or self.sin_mutacion or not self.snapshots:
             return ""
         if self.deriva:
             return (
@@ -1216,12 +1219,22 @@ class LootSortingService:
             async with coordinacion, tx:
                 tx.acreditar_cierre()
                 raiz = self._perfil_de_targets(target_files)
+                candidato = None
                 if load_order.sources == ("vfs_profile",) and raiz is not None and game_data_dir is not None:
                     # El snapshot ya existe. Hasta cotejarlo, ni una excepción
                     # de lectura autoriza a reponerlo sobre una edición ajena.
                     tx.exigir_perfil_para_restaurar(
                         lambda restaurados: perfil_vfs is not None and perfil_vfs.admite_restaurar(restaurados)
                     )
+                    try:
+                        inicial = await asyncio.to_thread(capturar_perfil, raiz)
+                        candidato = PerfilLoot(raiz, game_data_dir, inicial)
+                        candidato.cotejar_snapshots(tx, target_files)
+                    except (OSError, OrdenIncompatibleError) as exc:
+                        raise _LootSortFailedError(
+                            LOOTResult(return_code=-1, errors=[]),
+                            LootSortVerdict.fail(LootSortFailureReason.PRECONDITION_FAILED, str(exc)),
+                        ) from exc
                 # PRECONDICIONES ANTES DE MUTAR (review adversarial #495 ronda 3):
                 # toda incertidumbre conocida antes de ejecutar LOOT debe bloquear
                 # ANTES — correr LOOT igual dejaría una mutación sin red (cero
@@ -1283,6 +1296,9 @@ class LootSortingService:
                         target_files, game_data_dir=game_data_dir
                     )
                 except LoadOrderUnobservableError as exc:
+                    if candidato is not None and candidato.activacion_invalida(exc, semantica_antes):
+                        tx.registrar_rechazo_previo()
+                        perfil_vfs = candidato
                     raise _LootSortFailedError(
                         LOOTResult(return_code=-1, errors=[]),
                         LootSortVerdict.fail(
@@ -1292,12 +1308,14 @@ class LootSortingService:
                         ),
                     ) from exc
                 # MO2 interpreta loadorder.txt además del archivo de activación de Skyrim SE.
-                if load_order.sources == ("vfs_profile",) and raiz is not None and game_data_dir is not None:
+                if candidato is not None:
                     try:
-                        candidato = PerfilLoot(raiz, game_data_dir)
-                        candidato.preparar(tx, semantica_antes, target_files)
+                        candidato.preparar(semantica_antes)
                         perfil_vfs = candidato
                     except (OSError, OrdenIncompatibleError) as exc:
+                        if isinstance(exc, OrdenIncompatibleError):
+                            tx.registrar_rechazo_previo()
+                            perfil_vfs = candidato
                         raise _LootSortFailedError(
                             LOOTResult(return_code=-1, errors=[]),
                             LootSortVerdict.fail(LootSortFailureReason.PRECONDITION_FAILED, str(exc)),
@@ -1821,7 +1839,7 @@ class LootSortingService:
         if modlist_antes is _MODLIST_ILEGIBLE:
             return None
         try:
-            from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
+            from sky_claw.local.tools.stage_readiness import construir_evidencia_frescura
 
             captura = capturar_perfil(perfil)
             if modlist_antes is not _SIN_BASE_DE_MODLIST and captura.get("modlist.txt") != modlist_antes:
