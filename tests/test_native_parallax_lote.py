@@ -680,6 +680,50 @@ async def test_la_memoria_de_la_textura_que_no_entro_se_suelta_antes_de_seguir(
     assert cruzaron == [] and seguian_vivos == [False]
 
 
+@pytest.mark.parametrize("como_termina", ["escrita", "falla-al-exportar", "en-revision", "sin-contenido"])
+async def test_la_altura_de_una_textura_no_sigue_viva_mientras_se_mide_la_siguiente(
+    escenario: Escenario, monkeypatch: pytest.MonkeyPatch, como_termina: str
+) -> None:
+    """Son 128 MiB en una 4096², y se suman al pico de la que sigue. Los casos son TODAS las formas en que una textura medida
+    termina la fase de cálculo: soltarla solo cuando falla dejaría a las otras tres reteniéndola.
+
+    Se mide en el hilo del bucle a propósito: el de ``to_thread`` retiene un instante más lo que ya entregó, y con la máquina
+    cargada la siguiente textura arrancaba antes de que lo soltara. Así solo puede retenerla la fase de cálculo.
+    """
+    medir_de_verdad = lote._medir
+    anterior: list[weakref.ref[Any]] = []
+    seguia_viva: list[bool] = []
+
+    def medir(*args: Any, **kwargs: Any) -> Any:
+        seguia_viva.extend(referencia() is not None for referencia in anterior)
+        medida = medir_de_verdad(*args, **kwargs)
+        anterior.append(weakref.ref(medida.altura))
+        return medida
+
+    async def en_este_hilo(funcion: Any, *args: Any, **kwargs: Any) -> Any:
+        return funcion(*args, **kwargs)
+
+    async def exportador(altura: Any) -> Any:  # el doble de siempre guarda las alturas, y acá se mira quién las retiene
+        if como_termina == "falla-al-exportar":
+            raise MemoryError
+        return _ResultadoDelExportador(datos=b"BC4:" + hashlib.sha256(altura.tobytes()).digest())
+
+    monkeypatch.setattr(asyncio, "to_thread", en_este_hilo)
+    monkeypatch.setattr(lote, "_medir", medir)
+    if como_termina == "sin-contenido":
+        monkeypatch.setattr(lote, "tiene_contenido", lambda _amplitud: False)
+
+    informe = await escenario.lote(
+        [escenario.normal("muro01"), escenario.normal("muro02", fase=1.0)],
+        exportador=exportador,
+        parametros=ParametrosDelLote(escribir_revision=como_termina != "en-revision"),
+    )
+
+    esperado = {"escrita": EstadoDeArchivo.ESCRITA, "falla-al-exportar": EstadoDeArchivo.NO_PROCESADA}
+    assert {x.estado for x in informe.archivos} == {esperado.get(como_termina, EstadoDeArchivo.EN_REVISION)}
+    assert seguia_viva == [False]
+
+
 async def test_un_archivo_ajeno_en_la_ruta_de_salida_no_se_pisa(escenario: Escenario) -> None:
     normal = escenario.normal("muro01")
     ajeno = escenario.disco(normal.ruta_de_salida)

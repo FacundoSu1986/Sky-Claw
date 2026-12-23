@@ -614,9 +614,12 @@ async def _fase_de_calculo(
     encoder_visto: tuple[str, str] | None = None
     entorno = _entorno()
     texto_de_parametros = parametros_canonicos(parametros.a_parametros_de_procedencia())
+    medida: _Medida | str | None = None
     for indice, entrada in enumerate(normales):
         if progreso is not None:
             progreso(indice + 1, len(normales), entrada.ruta_de_origen)
+        # Suelta la altura de la anterior, haya terminado como haya terminado: si no, se suma al pico de memoria de esta.
+        medida = None
         medida = await asyncio.to_thread(_intentar_medir, entrada.ruta_absoluta, parametros, decisor)
         if isinstance(medida, str):
             parciales.append(_Parcial(entrada, EstadoDeArchivo.NO_PROCESADA, medida))
