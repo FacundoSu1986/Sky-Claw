@@ -19,6 +19,7 @@ hallazgos desde archivos reales lo verifica ``test_parallax_unattended_auditor.p
 
 from __future__ import annotations
 
+import dataclasses
 import pathlib
 
 import pytest
@@ -36,6 +37,7 @@ from sky_claw.local.parallax_unattended.composicion import combinar
 from sky_claw.local.parallax_unattended.veredicto import (
     EFECTOS_CONOCIDOS,
     ESTADOS_CONOCIDOS,
+    CorridaDelInforme,
     DecisionDelLote,
     MotivoDelLote,
     VeredictoDelLote,
@@ -200,6 +202,22 @@ def test_los_motivos_y_rutas_del_informe_se_conservan() -> None:
     assert final.conteos == original.conteos
 
 
+def test_combinar_conserva_todo_lo_que_no_decide() -> None:
+    """Enumera los campos de la decisión: uno nuevo que ``combinar`` pierda al rearmarla rompe acá y no en la terminal."""
+
+    lo_que_decide = {"veredicto", "motivos", "rutas", "detalle"}
+    original = dataclasses.replace(
+        _decision(VeredictoDelLote.PASS), corrida=CorridaDelInforme(id="c" * 32, inicio="ayer", fin="hoy")
+    )
+
+    final = combinar(original, _auditoria(hallazgos=(Hallazgo("textures/a_p.dds", CodigoDeHallazgo.ALTURA_PLANA, ""),)))
+
+    conservados = {campo.name for campo in dataclasses.fields(DecisionDelLote)} - lo_que_decide
+    assert conservados == {"conteos", "corrida"}
+    for campo in conservados:
+        assert getattr(final, campo) == getattr(original, campo)
+
+
 def test_el_motivo_no_se_duplica() -> None:
     ya_marcada = _decision(VeredictoDelLote.REVIEW, MotivoDelLote.ARTEFACTO_NO_CONFIABLE)
 
@@ -258,6 +276,12 @@ def _informe_de_una_combinacion(estado: str, efecto: str | None) -> dict[str, ob
         "otras_rutas": [],
         "omitidas_al_enumerar": [],
         "interrupcion": "LockLeaseLostError: lease perdida" if estado == "SIN_CONFIRMAR" else None,
+        "corrida": {
+            "id": "c" * 32,
+            "estado": "TERMINADA",
+            "inicio": "2026-12-22T10:00:00Z",
+            "fin": "2026-12-22T10:30:00Z",
+        },
     }
 
 

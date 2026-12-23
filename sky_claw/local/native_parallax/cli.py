@@ -23,9 +23,16 @@ Es un borde delgado sobre ``lote.procesar_lote``: parsea, valida, arma el export
 entrada la enumera ``provider.py`` (NP-A0b): no sigue enlaces, ignora lo que no es ``*_n.dds`` y omite (y dice) lo que ya
 tiene un ``*_p.dds`` autoral con la misma ruta de salida. Acá solo se traducen sus errores y sus omisiones a mensajes.
 
-Códigos de salida: 0 todo bien; 1 alguna textura falló; 2 uso o configuración incorrectos; 3 otra instancia está
-escribiendo esa salida; 4 (solo ``perfil``) hay texturas tapadas o la salida no está habilitada; 130 interrumpido. ``elegibilidad`` sale
-en 0 cuando el informe se produjo (sea cual sea su contenido) y en 2 si no se pudo afirmar nada del perfil.
+El informe es de la corrida desde que empieza. Antes de la primera textura ``generar`` y ``autoprueba`` lo escriben con
+``corrida.estado`` en ``EN_CURSO``, y al terminar lo reemplazan por el definitivo (``TERMINADA``) con el mismo ``corrida.id``. Si el
+proceso muere a mitad (sin memoria, la ventana cerrada, un corte de luz) lo que queda en disco dice que esa corrida no terminó,
+y no el resultado de la anterior. Lo que se rechaza antes de empezar (una carpeta mal puesta) no lo toca. Dos corridas a la vez
+con el mismo ``--informe`` se pisan: queda la última que escribió.
+
+Códigos de salida: 0 todo bien; 1 alguna textura falló; 2 uso o configuración incorrectos (también si el informe no se puede
+escribir: se dice al empezar, sin procesar nada); 3 otra instancia está escribiendo esa salida; 4 (solo ``perfil``) hay
+texturas tapadas o la salida no está habilitada; 130 interrumpido. ``elegibilidad`` sale en 0 cuando el informe se produjo (sea
+cual sea su contenido) y en 2 si no se pudo afirmar nada del perfil.
 
 No hay gate validado todavía (``gates.py`` es fail-closed): TODA salida queda en revisión y solo se escribe con
 ``--incluir-revision``. Los parámetros por defecto (DirectX, escalas 1, bordes periódicos, min-max) son los de la referencia
@@ -38,6 +45,7 @@ import argparse
 import asyncio
 import contextlib
 import dataclasses
+import enum
 import io
 import json
 import os
@@ -45,8 +53,10 @@ import pathlib
 import struct
 import sys
 import tempfile
+import uuid
 import zlib
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
 
 from sky_claw.app.security.links import rmtree_link_aware
@@ -83,6 +93,7 @@ from sky_claw.local.native_parallax.lote import (
     ExportadorDeAltura,
     InformeDelLote,
     LoteError,
+    NormalAProcesar,
     ParametrosDelLote,
     ResultadoDeArchivo,
     ResultadoDelExportador,
@@ -113,6 +124,7 @@ __all__ = [
     "CODIGO_CON_TAPADOS",
     "CODIGO_SALIDA_OCUPADA",
     "ENTORNO_TEXCONV",
+    "EstadoDeLaCorrida",
     "FabricaDeExportador",
     "NormalDeCarpeta",
     "construir_parser",
@@ -138,6 +150,13 @@ FabricaDeExportador = Callable[[pathlib.Path], ExportadorDeAltura]
 
 class UsoIncorrectoError(Exception):
     """Algo que el operador pasó mal o que falta en su máquina: se muestra su mensaje, sin traceback."""
+
+
+class EstadoDeLaCorrida(enum.Enum):
+    """Si el informe es ya el resultado de su corrida. Vocabulario CERRADO: ``parallax_unattended`` lo espeja y un test los compara."""
+
+    EN_CURSO = "EN_CURSO"  # empezó: o sigue calculando, o se cortó. No describe ningún resultado
+    TERMINADA = "TERMINADA"  # el informe es el resultado de la corrida, haya salido bien o mal
 
 
 # ---------------------------------------------------------------------------
@@ -469,8 +488,9 @@ def _esta_dentro_de(destino: pathlib.PurePath, contenedor: pathlib.PurePath) -> 
 
 
 def _exigir_informe_fuera_de_la_salida(informe: str, raiz: pathlib.Path, carpeta: pathlib.Path) -> None:
-    """El informe se escribe DESPUÉS de cerrar la sesión: dentro del mod saltearía el lock, la procedencia y la recuperación
-    (``output_writer`` es el único que toca el mod), y dentro de las texturas de entrada pisaría algo del operador.
+    """El informe se escribe FUERA de la sesión del escritor (antes de abrirla y después de cerrarla): dentro del mod saltearía el
+    lock, la procedencia y la recuperación (``output_writer`` es el único que toca el mod), y dentro de las texturas de entrada
+    pisaría algo del operador.
 
     Se prohíbe TODO el árbol ``textures`` de la entrada y no solo las normales a procesar: una textura omitida (por tener un
     ``*_p.dds`` autoral al lado, por ejemplo) o el propio ``*_p.dds`` autoral siguen siendo del operador.
@@ -488,17 +508,45 @@ def _exigir_informe_fuera_de_la_salida(informe: str, raiz: pathlib.Path, carpeta
         )
 
 
-def _escribir_informe(informe: InformeDelLote, omitidas: Sequence[str], destino: str, salida: TextIO) -> bool:
-    """Escribe el informe de forma ATÓMICA y dice si quedó: ``True`` si el archivo final es el nuevo.
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Corrida:
+    """La identidad de UNA corrida: la misma en la marca del principio y en el informe final."""
+
+    id: str
+    inicio: str
+
+    def a_diccionario(self, *, fin: str | None) -> dict[str, str | None]:
+        estado = EstadoDeLaCorrida.EN_CURSO if fin is None else EstadoDeLaCorrida.TERMINADA
+        return {"id": self.id, "estado": estado.value, "inicio": self.inicio, "fin": fin}
+
+
+def _ahora() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _nueva_corrida() -> _Corrida:
+    return _Corrida(id=uuid.uuid4().hex, inicio=_ahora())
+
+
+def _guardar_informe(
+    informe: InformeDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str, *, fin: str | None
+) -> pathlib.Path:
+    """Escribe el informe de forma ATÓMICA y devuelve su ruta. ``fin=None`` es la marca de una corrida que todavía no terminó.
 
     Temporal en la misma carpeta + ``os.replace``: un corte a mitad de la escritura no deja un JSON truncado que el consumidor
-    desatendido leería como informe. Un fallo se avisa a la consola y se devuelve ``False``; quien llama NO puede salir con 0,
-    porque sin el informe el resultado de la corrida no es auditable.
+    desatendido leería como informe.
+
+    Raises:
+        OSError: no se pudo escribir. Lo que había en *destino* queda intacto, y no queda ningún temporal.
     """
     ruta = pathlib.Path(destino)
     contenido = (
         json.dumps(
-            {**informe.a_diccionario(), "omitidas_al_enumerar": list(omitidas)},
+            {
+                **informe.a_diccionario(),
+                "omitidas_al_enumerar": list(omitidas),
+                "corrida": corrida.a_diccionario(fin=fin),
+            },
             indent=2,
             sort_keys=True,
             ensure_ascii=False,
@@ -510,22 +558,54 @@ def _escribir_informe(informe: InformeDelLote, omitidas: Sequence[str], destino:
         ruta.parent.mkdir(parents=True, exist_ok=True)
         temporal.write_text(contenido, encoding="utf-8")
         os.replace(temporal, ruta)
-    except OSError as exc:
+    except OSError:
         with contextlib.suppress(OSError):
             temporal.unlink(missing_ok=True)
-        print(f"No se pudo escribir el informe en {ruta}: {exc}", file=salida)
+        raise
+    return ruta
+
+
+def _marcar_en_curso(parametros: ParametrosDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str) -> None:
+    """Deja en *destino* el informe de esta corrida, todavía sin texturas: desde acá ya no está el de la anterior.
+
+    Si no se puede escribir se corta acá, como error de uso: enterarse después de horas de cálculo no le sirve a nadie, y sin
+    informe el resultado no se podría auditar.
+    """
+    try:
+        _guardar_informe(InformeDelLote(parametros, (), (), None), omitidas, corrida, destino, fin=None)
+    except OSError as exc:
+        raise UsoIncorrectoError(
+            f"no se puede escribir el informe en {destino}: {exc}. No se procesó ninguna textura: si el archivo está abierto en "
+            "otro programa cerralo, o elegí otra ubicación con --informe"
+        ) from exc
+
+
+def _escribir_informe(
+    informe: InformeDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str, salida: TextIO
+) -> bool:
+    """Reemplaza la marca por el informe definitivo y dice si quedó: ``True`` si el archivo final es el nuevo.
+
+    Un fallo se avisa a la consola y se devuelve ``False``; quien llama NO puede salir con 0, porque sin el informe el resultado de
+    la corrida no es auditable. Lo que queda en disco sigue diciendo ``EN_CURSO``.
+    """
+    try:
+        ruta = _guardar_informe(informe, omitidas, corrida, destino, fin=_ahora())
+    except OSError as exc:
+        print(f"No se pudo escribir el informe en {destino}: {exc}", file=salida)
         return False
     print(f"Informe: {ruta.resolve()}", file=salida)
     return True
 
 
-def _informar(informe: InformeDelLote, omitidas: Sequence[str], destino: str, salida: TextIO) -> bool:
+def _informar(
+    informe: InformeDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str, salida: TextIO
+) -> bool:
     """El informe primero y el resumen después: mostrar es lo último que puede fallar y no se lleva la evidencia.
 
     Es la ÚNICA salida de los dos comandos (``generar`` y ``autoprueba``): antes cada uno mostraba el resumen y recién
     después escribía el informe, y un fallo de la consola lo perdía (rig 2026-10-24). Devuelve si el informe quedó escrito.
     """
-    escrito = _escribir_informe(informe, omitidas, destino, salida)
+    escrito = _escribir_informe(informe, omitidas, corrida, destino, salida)
     _resumen(informe, omitidas, salida)
     return escrito
 
@@ -540,6 +620,35 @@ def _progreso(salida: TextIO) -> Callable[[int, int, str], None]:
 def _codigo(informe: InformeDelLote, *, informe_escrito: bool) -> int:
     """0 solo si el lote está completo Y su informe quedó escrito: sin informe el resultado no se puede auditar."""
     return CODIGO_OK if informe.completo and informe_escrito else CODIGO_CON_FALLOS
+
+
+async def _correr_lote(
+    normales: Sequence[NormalAProcesar],
+    *,
+    raiz_de_salida: pathlib.Path,
+    coordinacion: CoordinacionDeSalida,
+    exportador: ExportadorDeAltura,
+    parametros: ParametrosDelLote,
+    omitidas: Sequence[str],
+    destino: str,
+    salida: TextIO,
+) -> tuple[InformeDelLote, bool]:
+    """Corre el lote y deja su informe en *destino*; devuelve el informe y si el definitivo quedó escrito.
+
+    Es el ÚNICO camino de los comandos a ``procesar_lote`` (ancla por AST en los tests): así, el informe en disco es el de la corrida
+    vigente desde antes de la primera textura en todos ellos, y no solo en el que se acordó de marcarlo.
+    """
+    corrida = _nueva_corrida()
+    informe = await procesar_lote(
+        normales,
+        raiz_de_salida=raiz_de_salida,
+        coordinacion=coordinacion,
+        exportador=exportador,
+        parametros=parametros,
+        progreso=_progreso(salida),
+        al_empezar=lambda: _marcar_en_curso(parametros, omitidas, corrida, destino),
+    )
+    return informe, _informar(informe, omitidas, corrida, destino, salida)
 
 
 # ---------------------------------------------------------------------------
@@ -705,15 +814,16 @@ async def _generar(
     for aviso in avisos:  # ANTES de procesar y de escribir: el operador ve si la salida va a quedar tapada
         print(linea_de_hallazgo(aviso), file=salida)
     print(f"{len(normales)} texturas por procesar; salida: {mods / NOMBRE_DEL_MOD_DE_SALIDA}", file=salida)
-    informe = await procesar_lote(
+    informe, escrito = await _correr_lote(
         normales,
         raiz_de_salida=raiz_de_salida,
         coordinacion=coordinacion,
         exportador=exportador,
         parametros=parametros,
-        progreso=_progreso(salida),
+        omitidas=omitidas,
+        destino=args.informe,
+        salida=salida,
     )
-    escrito = _informar(informe, omitidas, args.informe, salida)
     return _codigo(informe, informe_escrito=escrito)
 
 
@@ -747,15 +857,16 @@ async def _autoprueba(
             f"Autoprueba sobre una textura sintética de {_LADO_DE_LA_AUTOPRUEBA}x{_LADO_DE_LA_AUTOPRUEBA} (mod temporal).",
             file=salida,
         )
-        informe = await procesar_lote(
+        informe, escrito = await _correr_lote(
             [NormalDeCarpeta("textures/skyclaw_autoprueba/prueba_n.dds", ruta_de_salida, origen)],
             raiz_de_salida=raiz,
             coordinacion=coordinacion,
             exportador=exportador,
             parametros=ParametrosDelLote(escribir_revision=True),
-            progreso=_progreso(salida),
+            omitidas=[],
+            destino=args.informe,
+            salida=salida,
         )
-        escrito = _informar(informe, [], args.informe, salida)
         fallos = _verificar_autoprueba(raiz, ruta_de_salida, informe)
         if not escrito:
             fallos.append("el informe no se pudo escribir (ver arriba)")
