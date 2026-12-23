@@ -92,6 +92,7 @@ from sky_claw.local.tools.synthesis_cableado import (
 )
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.tools_installer import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, ToolsInstaller, scan_common_paths
+from sky_claw.rutas_db import ruta_derivada_de_db
 
 
 # Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
@@ -174,19 +175,6 @@ _SONDEO_DE_ADMISION_S = 0.1
 
 _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
-
-
-def ruta_derivada_de_db(db_path: str | os.PathLike[str], sufijo: str) -> pathlib.Path:
-    """Ruta de una base hermana de ``--db-path`` (``_history``, ``_vault``).
-
-    Solo cambia el NOMBRE del archivo y la deja en el mismo directorio:
-    ``datos/mod_registry.db`` -> ``datos/mod_registry_history.db`` (el mismo
-    archivo de siempre). Antes se hacía ``str(db_path).replace(".db", ...)``,
-    que también reescribía directorios con ".db" en el nombre y, si el archivo
-    no terminaba en ".db", devolvía la MISMA base del registro.
-    """
-    base = pathlib.Path(db_path)
-    return base.with_name(f"{base.stem}{sufijo}{base.suffix}")
 
 
 def _es_mock_externo(valor: object) -> bool:

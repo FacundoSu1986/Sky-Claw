@@ -15,14 +15,13 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import subprocess
+import sys
 
 import pytest
 
-from sky_claw.app_context import ruta_derivada_de_db
-
-# Todas las bases que se derivan de --db-path. Agregar una nueva base sin
-# pasar por ruta_derivada_de_db rompe el ancla de abajo.
-SUFIJOS = ("_history", "_vault")
+from sky_claw.rutas_db import SUFIJOS_DERIVADOS as SUFIJOS
+from sky_claw.rutas_db import ruta_derivada_de_db
 
 
 @pytest.mark.parametrize("sufijo", SUFIJOS)
@@ -72,3 +71,21 @@ def test_ningun_modulo_deriva_rutas_de_db_reemplazando_texto() -> None:
             ):
                 ofensores.append(f"{archivo.relative_to(raiz.parent)}:{nodo.lineno}")
     assert ofensores == []
+
+
+def test_app_context_solo_deriva_sufijos_declarados() -> None:
+    """Ancla: Stage6 valida ``SUFIJOS_DERIVADOS``; una base derivada fuera de esa lista se abriría sin validar."""
+    raiz = pathlib.Path(__file__).resolve().parent.parent / "sky_claw"
+    arbol = ast.parse((raiz / "app_context.py").read_text(encoding="utf-8"))
+    usados = {
+        ast.literal_eval(nodo.args[1])
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "ruta_derivada_de_db"
+    }
+    assert usados == set(SUFIJOS)
+
+
+def test_el_modulo_no_carga_config() -> None:
+    # Stage6 lo importa antes de validar la base de Config.
+    codigo = "import sys, sky_claw.rutas_db; sys.exit('sky_claw.config' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", codigo], check=False).returncode == 0
