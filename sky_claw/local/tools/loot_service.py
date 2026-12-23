@@ -396,8 +396,11 @@ class _Recuperacion:
             intenta con el veto ni con la lease perdida: en ese caso otra
             operación pudo escribir el load order y restaurar a ciegas la pisaría.
         probada: el lock restauró TODOS los snapshots sin veto
-            (``SnapshotTransactionLock.rollback_completed``). Es lo único que
-            autoriza marcar la TX del journal como ROLLED_BACK.
+            (``SnapshotTransactionLock.rollback_completed``).
+        sin_mutacion: la operación frenó antes de lanzar LOOT y el lock comprobó
+            que el perfil sigue como al entrar: no había nada que restaurar. Solo
+            ``probada`` y ``sin_mutacion`` autorizan marcar la TX del journal como
+            ROLLED_BACK.
         snapshots: ``(original, snapshot)`` de cada archivo protegido, para la
             recuperación manual cuando ``probada`` es False.
     """
@@ -1219,7 +1222,6 @@ class LootSortingService:
             async with coordinacion, tx:
                 tx.acreditar_cierre()
                 raiz = self._perfil_de_targets(target_files)
-                candidato = None
                 if load_order.sources == ("vfs_profile",) and raiz is not None and game_data_dir is not None:
                     # El snapshot ya existe. Hasta cotejarlo, ni una excepción
                     # de lectura autoriza a reponerlo sobre una edición ajena.
@@ -1228,8 +1230,8 @@ class LootSortingService:
                     )
                     try:
                         inicial = await asyncio.to_thread(capturar_perfil, raiz)
-                        candidato = PerfilLoot(raiz, game_data_dir, inicial)
-                        candidato.cotejar_snapshots(tx, target_files)
+                        perfil_vfs = PerfilLoot(raiz, game_data_dir, inicial)
+                        perfil_vfs.cotejar_snapshots(tx, target_files)
                     except (OSError, OrdenIncompatibleError) as exc:
                         raise _LootSortFailedError(
                             LOOTResult(return_code=-1, errors=[]),
@@ -1296,9 +1298,6 @@ class LootSortingService:
                         target_files, game_data_dir=game_data_dir
                     )
                 except LoadOrderUnobservableError as exc:
-                    if candidato is not None and candidato.activacion_invalida(exc, semantica_antes):
-                        tx.registrar_rechazo_previo()
-                        perfil_vfs = candidato
                     raise _LootSortFailedError(
                         LOOTResult(return_code=-1, errors=[]),
                         LootSortVerdict.fail(
@@ -1308,14 +1307,10 @@ class LootSortingService:
                         ),
                     ) from exc
                 # MO2 interpreta loadorder.txt además del archivo de activación de Skyrim SE.
-                if candidato is not None:
+                if perfil_vfs is not None:
                     try:
-                        candidato.preparar(semantica_antes)
-                        perfil_vfs = candidato
+                        perfil_vfs.preparar(semantica_antes)
                     except (OSError, OrdenIncompatibleError) as exc:
-                        if isinstance(exc, OrdenIncompatibleError):
-                            tx.registrar_rechazo_previo()
-                            perfil_vfs = candidato
                         raise _LootSortFailedError(
                             LOOTResult(return_code=-1, errors=[]),
                             LootSortVerdict.fail(LootSortFailureReason.PRECONDITION_FAILED, str(exc)),
@@ -2010,7 +2005,8 @@ class LootSortingService:
         """Cierra la TX del journal según lo que PROBÓ el restore (A1). Helper único.
 
         Propiedad: la TX sólo pasa a ROLLED_BACK si el lock restauró todos los
-        snapshots sin veto. Un restore VETADO por terminalidad desconocida (LOOT
+        snapshots sin veto, o si probó que la operación frenó antes de mutar y el
+        perfil sigue como al entrar (``sin_mutacion``). Un restore VETADO por terminalidad desconocida (LOOT
         o el worker pudieron seguir vivos) o INCOMPLETO deja la TX PENDIENTE con
         un ``critical`` correlacionable por ``tx_id`` — misma regla que
         ``synthesis_service`` y ``dyndolod_service``. Toda rama ``except`` de
@@ -2024,7 +2020,7 @@ class LootSortingService:
         recuperacion = _Recuperacion.del_lock(tx)
         if journal_tx_id is None or self._journal is None:
             return recuperacion
-        if not recuperacion.probada:
+        if not recuperacion.probada and not recuperacion.sin_mutacion:
             logger.critical(
                 "LOOT: la transacción %d del journal queda PENDIENTE tras %s: rollback %s; "
                 "recuperación manual desde los snapshots %s",

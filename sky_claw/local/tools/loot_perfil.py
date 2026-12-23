@@ -10,8 +10,8 @@ from typing import Any
 
 from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
 from sky_claw.local.loot.orden_perfil import OrdenIncompatibleError, OrdenPerfil
-from sky_claw.local.loot.outcome import LoadOrderSemanticState, LoadOrderUnobservableError, parse_load_order_bytes
-from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, _always_active_plugins, _canonical_plugins_state
+from sky_claw.local.loot.outcome import LoadOrderSemanticState, parse_load_order_bytes
+from sky_claw.local.mo2.vfs_attestation import _always_active_plugins
 from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
 
 _ARCHIVOS = ("plugins.txt", "loadorder.txt")
@@ -81,28 +81,13 @@ class PerfilLoot:
             or set(destinos) != {self.raiz / n for n in self.archivos}
             or len(tx.snapshots) != len(destinos)
         ):
+            self._deriva = True
             raise OrdenIncompatibleError("Los archivos declarados no concuerdan con el perfil de MO2.")
         for nombre in self.archivos:
             dato = _contenido(self.inicial, nombre)
             if protegidos.get(self.raiz / nombre) != hashlib.sha256(dato).hexdigest():
                 self._deriva = True
                 raise OrdenIncompatibleError(f"El snapshot de {nombre} no coincide con el perfil.")
-
-    def activacion_invalida(self, error: LoadOrderUnobservableError, semantica: LoadOrderSemanticState) -> bool:
-        """Exige un rechazo de contenido reproducible, sin una lectura fallida subyacente."""
-        # read_enabled_plugins también envuelve errores de E/S en VfsAttestationError.
-        causa = error.__cause__
-        if not isinstance(causa, VfsAttestationError) or causa.__cause__ is not None:
-            return False
-        try:
-            self.comprobar_semantica(semantica)
-        except (OSError, OrdenIncompatibleError):
-            return False
-        try:
-            _canonical_plugins_state(_contenido(self.inicial, "plugins.txt"), always_active=self.primarios)
-        except VfsAttestationError:
-            return True
-        return False
 
     def preparar(self, semantica: LoadOrderSemanticState) -> None:
         self.comprobar_semantica(semantica)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,7 +13,10 @@ import pytest
 from sky_claw.app.db.journal import OperationJournal, OperationStatus, TransactionStatus
 from sky_claw.app.db.load_order_coordination import estado_reserva, hay_mutacion_de_load_order_en_vuelo
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.local.loot.outcome import LoadOrderUnobservableError
 from sky_claw.local.loot.parser import LOOTResult
+from sky_claw.local.tools import loot_service
+from sky_claw.local.tools.loot_perfil import PerfilLoot
 from sky_claw.local.tools.loot_service import LootSortingService
 from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_frescura_de_informe
 from tests._loot_witness import TESTIGO_FRESCO, TESTIGO_INTACTO
@@ -80,7 +84,7 @@ class _Proceso:
                     resultado = await servicio.sort_load_order(update_masterlist=False)
                 finally:
                     self.restauraciones += restaurar.call_count
-            self.pendientes = len(await journal.list_recent_transactions(status=TransactionStatus.PENDING))
+                    self.pendientes = len(await journal.list_recent_transactions(status=TransactionStatus.PENDING))
             entrada = await journal.get_last_operation(
                 LootSortingService.AGENT_ID, statuses=[OperationStatus.COMPLETED], bajo_raiz=self.perfil
             )
@@ -161,21 +165,16 @@ async def test_reintento_sobre_la_misma_reserva_tras_reparar_solo_el_perfil(tmp_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "caso", ["lectura", "lectura_con_duplicado", "edicion", "titularidad", "en_vuelo", "cierre_desconocido"]
-)
+@pytest.mark.parametrize("caso", ["lectura_con_edicion", "edicion", "titularidad", "en_vuelo", "cierre_desconocido"])
 async def test_rechazo_con_evidencia_incompleta_retiene_la_reserva(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caso: str
 ) -> None:
     from sky_claw.app.db import load_order_coordination as coordinacion
     from sky_claw.app.db.locks import LockLeaseLostError
     from sky_claw.app.db.rollback_veto import mark_unknown_terminality
-    from sky_claw.local.tools import loot_service
 
     proceso = _Proceso(tmp_path)
     proceso.orden.write_bytes(_orden(_PERMUTACION))
-    if caso == "lectura_con_duplicado":
-        proceso.plugins.write_bytes(_plugins(_ORDEN) + b"*Mod00.esp\n")
     originales = proceso.plugins.read_bytes()
     ajena = b"# otra edicion\n" + originales
     verificar = coordinacion.LoadOrderTransaction.assert_owned
@@ -184,7 +183,7 @@ async def test_rechazo_con_evidencia_incompleta_retiene_la_reserva(
         if caso == "titularidad":
             raise LockLeaseLostError("titularidad perdida")
         await verificar(tx, **kwargs)
-        if caso == "edicion":
+        if caso.endswith("edicion"):
             proceso.plugins.write_bytes(ajena)
 
     def interrumpir(*args, **kwargs):
@@ -194,7 +193,7 @@ async def test_rechazo_con_evidencia_incompleta_retiene_la_reserva(
         raise error
 
     monkeypatch.setattr(coordinacion.LoadOrderTransaction, "assert_owned", titularidad)
-    if caso in {"lectura", "lectura_con_duplicado", "cierre_desconocido"}:
+    if caso in {"lectura_con_edicion", "cierre_desconocido"}:
         monkeypatch.setattr(loot_service, "read_active_plugins_state", interrumpir)
     if caso == "en_vuelo":
         monkeypatch.setattr(coordinacion, "hay_mutacion_de_load_order_en_vuelo", lambda: True)
@@ -202,9 +201,93 @@ async def test_rechazo_con_evidencia_incompleta_retiene_la_reserva(
     resultado, _ = await proceso.ejecutar(tmp_path)
     assert not resultado["success"] and not resultado["rolled_back"]
     assert proceso.llamadas == proceso.restauraciones == 0
-    assert proceso.plugins.read_bytes() == (ajena if caso == "edicion" else originales)
+    assert proceso.plugins.read_bytes() == (ajena if caso.endswith("edicion") else originales)
     assert proceso.orden.read_bytes() == _orden(_PERMUTACION)
     assert (await estado_reserva()).token is not None
+
+
+def _interrumpir_en(modulo: object, nombre: str, error: BaseException) -> Callable[[pytest.MonkeyPatch], None]:
+    def instalar(parche: pytest.MonkeyPatch) -> None:
+        def fallar(*args: object, **kwargs: object) -> None:
+            raise error
+
+        async def fallar_async(*args: object, **kwargs: object) -> None:
+            raise error
+
+        original = getattr(modulo, nombre)
+        parche.setattr(modulo, nombre, fallar_async if inspect.iscoroutinefunction(original) else fallar)
+
+    return instalar
+
+
+#: Cada punto en el que el sort puede frenar entre tomar la reserva y lanzar LOOT.
+_FRENOS_ANTES_DE_LOOT: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
+    "lee_semantica": _interrumpir_en(
+        loot_service,
+        "read_load_order_semantics",
+        LoadOrderUnobservableError(Path("plugins.txt"), PermissionError("en uso")),
+    ),
+    "lee_activos": _interrumpir_en(
+        loot_service,
+        "read_active_plugins_state",
+        LoadOrderUnobservableError(Path("plugins.txt"), PermissionError("en uso")),
+    ),
+    "preparar": _interrumpir_en(PerfilLoot, "preparar", PermissionError("en uso")),
+    "manifiesto": _interrumpir_en(
+        LootSortingService, "_emit_action_manifest", loot_service._ActionManifestError("sin disco")
+    ),
+    "iniciar": _interrumpir_en(PerfilLoot, "iniciar", PermissionError("en uso")),
+    "inesperado": _interrumpir_en(LootSortingService, "_leer_modlist_del_perfil", RuntimeError("fallo sin clasificar")),
+    "cancelado": _interrumpir_en(LootSortingService, "_leer_modlist_del_perfil", asyncio.CancelledError()),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("freno", sorted(_FRENOS_ANTES_DE_LOOT))
+async def test_frenar_antes_de_lanzar_loot_no_deja_reservado_el_orden(tmp_path: Path, freno: str) -> None:
+    """La propiedad es del cierre, no de cada ``raise``: sin mutación y con el perfil intacto, se libera."""
+    proceso = _Proceso(tmp_path)
+    proceso.efecto = lambda: None
+    antes = {ruta: ruta.read_bytes() for ruta in proceso.perfil.iterdir()}
+
+    with pytest.MonkeyPatch.context() as parche:
+        _FRENOS_ANTES_DE_LOOT[freno](parche)
+        if freno == "cancelado":
+            with pytest.raises(asyncio.CancelledError):
+                await proceso.ejecutar(tmp_path)
+        else:
+            resultado, _ = await proceso.ejecutar(tmp_path)
+            assert not resultado["success"] and not resultado["rolled_back"]
+            assert not resultado["rollback_vetoed"] and "snapshots" not in resultado
+
+    assert proceso.llamadas == proceso.restauraciones == 0
+    assert proceso.pendientes == 0, "no se aplicó nada: el diario no puede pedir una recuperación"
+    assert {ruta: ruta.read_bytes() for ruta in proceso.perfil.iterdir()} == antes
+    assert (await estado_reserva()).token is None
+    reintento, _ = await proceso.ejecutar(tmp_path)
+    assert reintento["success"] and proceso.llamadas == 1
+
+
+@pytest.mark.asyncio
+async def test_sin_plugins_txt_no_deja_reservado_el_orden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    proceso = _Proceso(tmp_path)
+    # El runner real declara sólo los archivos que existen (``LoadOrderPathResolver.resolve``).
+    monkeypatch.setattr(
+        _Proceso, "mutation_targets", lambda self: tuple(r for r in (self.plugins, self.orden) if r.exists())
+    )
+    proceso.efecto = lambda: None
+    sano = proceso.plugins.read_bytes()
+    proceso.plugins.unlink()
+
+    resultado, _ = await proceso.ejecutar(tmp_path)
+
+    assert not resultado["success"] and resultado["failure_reason"] == "state_unobservable"
+    assert "plugins.txt" in resultado["message"]
+    assert proceso.llamadas == proceso.pendientes == 0
+    assert (await estado_reserva()).token is None
+    proceso.plugins.write_bytes(sano)
+    reintento, _ = await proceso.ejecutar(tmp_path)
+    assert reintento["success"] and proceso.llamadas == 1
 
 
 @pytest.mark.asyncio
@@ -347,7 +430,7 @@ def test_conserva_primarios_bom_codificacion_comentarios_y_separadores() -> None
 async def test_cambio_ajeno_antes_de_preparar_no_autoriza_restauracion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caso: str
 ) -> None:
-    from sky_claw.local.tools import loot_perfil, loot_service
+    from sky_claw.local.tools import loot_perfil
 
     proceso = _Proceso(tmp_path)
     externo = b"# edicion ajena\n" + _plugins(_PERMUTACION)

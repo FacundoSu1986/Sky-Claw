@@ -556,7 +556,6 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         self._token: str | None = None
         self._cierre_acreditado = False
         self._mutacion_iniciada = False
-        self._rechazo_sin_mutacion = False
         self._entrada_confirmada = False
         self.fence_retirado = False
         self.reserva_liberada = False
@@ -630,15 +629,15 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         self._mutacion_iniciada = True
         self._cierre_acreditado = False
 
-    def registrar_rechazo_previo(self) -> None:
-        """Pide cerrar sin restaurar. Aún hay que revalidar titularidad y perfil al salir."""
-        if self._perfil_para_restaurar is None or self._mutacion_iniciada or self._force_rollback:
-            raise LockReleaseError("No se puede acreditar un rechazo previo a la mutación")
-        self._rechazo_sin_mutacion = True
+    @property
+    def _nada_que_restaurar(self) -> bool:
+        """Con un editor externo vigilado, lo que no mutamos no se repone: se comprueba y se libera."""
+        return self._perfil_para_restaurar is not None and not self._mutacion_iniciada and not self._force_rollback
 
     @property
     def rechazo_previo_cerrado(self) -> bool:
-        return self._rechazo_sin_mutacion and not self._mutacion_iniciada and self.reserva_liberada
+        """La operación frenó antes de mutar y se probó que el perfil sigue como al entrar."""
+        return self._nada_que_restaurar and self.reserva_liberada
 
     async def assert_owned(self, *, verify_db: bool = True) -> None:
         if self.io_indeterminada:
@@ -715,10 +714,13 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             self.rollback_attempted = False
             self.rollback_vetoed_unknown_terminality = True
             return
-        # El finally de la clase base intenta liberar aun si se cancela la
-        # revalidación. Hasta terminarla no hay prueba de cierre ni de restore.
-        rechazo_previo = self._rechazo_sin_mutacion and not self._mutacion_iniciada
-        if rechazo_previo:
+        # Propiedad del cierre, no de cada `raise` del consumidor: sin mutación
+        # iniciada no hay nada que reponer. Se decide acá para que un rechazo
+        # nuevo no pueda olvidarse de declararlo y dejar la reserva retenida.
+        sin_mutacion = self._nada_que_restaurar
+        if sin_mutacion:
+            # El finally de la clase base intenta liberar aun si se cancela la
+            # revalidación. Hasta terminarla no hay prueba de cierre.
             self.rollback_attempted = False
             self._cierre_acreditado = False
         try:
@@ -738,7 +740,7 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             self.rollback_attempted = False
             self.rollback_failures = ["El perfil cambió fuera de la transacción. Se conserva la reserva."]
             return
-        if rechazo_previo:
+        if sin_mutacion:
             if hay_mutacion_de_load_order_en_vuelo():
                 self.rollback_vetoed_unknown_terminality = True
             else:
