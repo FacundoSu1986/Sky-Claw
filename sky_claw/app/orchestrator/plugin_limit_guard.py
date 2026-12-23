@@ -94,7 +94,7 @@ class PluginLimitGuard:
             active_plugins = await asyncio.to_thread(_read_active_plugins_blocking, modlist_path)
 
             # Enumera mods/ y lee un header por plugin: también fuera del loop.
-            await asyncio.to_thread(self._validar_limites, active_plugins)
+            await asyncio.to_thread(self._validar_limites, active_plugins, modlist_path)
         except RuntimeError as exc:
             logger.critical(
                 "[M-04] Plugin limit EXCEEDED para perfil '%s': %s",
@@ -128,13 +128,19 @@ class PluginLimitGuard:
             "limit": 254,
         }
 
-    def _validar_limites(self, active_plugins: list[str]) -> None:
-        """Cuenta los pools con los headers reales. Bloqueante; lanza ``RuntimeError`` si alguno se excede."""
+    def _validar_limites(self, active_plugins: list[str], modlist_path: pathlib.Path) -> None:
+        """Cuenta los pools con los headers reales. Bloqueante; lanza ``RuntimeError`` si alguno se excede.
+
+        El flag que vale es el de la copia que el juego carga, así que solo se leen las capas del perfil.
+        Sin un ``modlist.txt`` legible no se sabe cuál es y se cuenta por extensión: puede bloquear de más,
+        nunca aprobar una lista excedida.
+        """
         fuentes = fuentes_de_plugins_del_entorno(
             self._path_resolver,
             validar=lambda carpeta: self._path_resolver.validate_env_path(str(carpeta), "carpeta de plugins"),
+            modlist_file=modlist_path,
         )
         ConflictAnalyzer().validate_load_order_limit(
             fuentes.con_oficiales_implicitos(active_plugins),
-            plugin_dirs=fuentes.plugin_dirs or None,
+            plugin_dirs=fuentes.capas_del_perfil or None,
         )

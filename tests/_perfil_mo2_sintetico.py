@@ -73,6 +73,19 @@ class PerfilSintetico:
             "".join(f"{p}\n" for p in (*OFFICIAL_MASTERS, *plugins)), encoding="utf-8"
         )
 
+    def agregar_mod(self, nombre: str, plugins: tuple[str, ...], *, light: bool, habilitado: bool) -> None:
+        """Suma una carpeta de mod con copias de *plugins*, con la prioridad MÁS ALTA de la lista.
+
+        MO2 escribe ``modlist.txt`` de mayor a menor prioridad: la primera línea es la que gana.
+        """
+        carpeta = self.mods / nombre
+        carpeta.mkdir()
+        for plugin in plugins:
+            escribir_plugin(carpeta / plugin, light=light)
+        modlist = self.dir_perfil / "modlist.txt"
+        previo = modlist.read_text(encoding="utf-8")
+        modlist.write_text(f"{'+' if habilitado else '-'}{nombre}\n{previo}", encoding="utf-8")
+
 
 def escribir_plugin(ruta: pathlib.Path, *, light: bool = False, master: bool = False) -> None:
     """Plugin con header TES4 válido, los oficiales como masters y los flags pedidos."""

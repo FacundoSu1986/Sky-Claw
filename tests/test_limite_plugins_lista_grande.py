@@ -85,7 +85,7 @@ async def _segun_preview(perfil: PerfilSintetico) -> bool:
         conflict_analyzer=ConflictAnalyzer(),
     )
     orden = await servicio._read_plugin_order(perfil.dir_perfil / "plugins.txt")
-    return await servicio._plugin_limit_warnings(orden) == []
+    return await servicio._plugin_limit_warnings(orden, modlist_file=perfil.dir_perfil / "modlist.txt") == []
 
 
 async def _segun_preflight(perfil: PerfilSintetico) -> bool:
@@ -162,6 +162,51 @@ async def test_un_plugin_sin_archivo_no_devuelve_toda_la_lista_al_conteo_por_ext
     perfil.reescribir_plugins_txt((*perfil.plugins, "Mod Desinstalado.esp"))
 
     assert await CONSUMIDORES[consumidor](perfil) is True
+
+
+@pytest.mark.parametrize("consumidor", CONSUMIDORES)
+async def test_una_copia_light_deshabilitada_no_aprueba_una_lista_excedida(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico], consumidor: str
+) -> None:
+    """Tener las dos versiones de un mod y usar la full es normal (review Codex #1243).
+
+    El flag que vale es el de la copia que el juego carga. El nombre ``AAA`` la pone primera en orden
+    alfabético, que era como se elegía la copia.
+    """
+    perfil = usar(crear_perfil(tmp_path, full=255))
+    perfil.agregar_mod("AAA version ESPFE", perfil.plugins, light=True, habilitado=False)
+
+    assert await CONSUMIDORES[consumidor](perfil) is False
+
+
+@pytest.mark.parametrize("consumidor", CONSUMIDORES)
+@pytest.mark.parametrize("nombre", ["AAA reemplazo", "zzz reemplazo"])
+async def test_entre_dos_copias_habilitadas_manda_la_de_mayor_prioridad(
+    tmp_path: pathlib.Path,
+    usar: Callable[[PerfilSintetico], PerfilSintetico],
+    consumidor: str,
+    nombre: str,
+) -> None:
+    """El reemplazo ESPFE gana en MO2: la lista arranca, se llame como se llame la carpeta."""
+    perfil = usar(crear_perfil(tmp_path, full=255))
+    perfil.agregar_mod(nombre, perfil.plugins, light=True, habilitado=True)
+
+    assert await CONSUMIDORES[consumidor](perfil) is True
+
+
+@pytest.mark.parametrize("modlist", [None, b"esto no es un modlist\n", b"+Mod 0000\n+mod 0000\n"])
+async def test_sin_un_modlist_confiable_el_gate_cuenta_por_extension(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico], modlist: bytes | None
+) -> None:
+    """Sin saber qué copia gana no se puede creer en ningún flag: el gate falla cerrado."""
+    perfil = usar(crear_perfil(tmp_path, full=255))
+    perfil.agregar_mod("AAA version ESPFE", perfil.plugins, light=True, habilitado=False)
+    if modlist is None:
+        (perfil.dir_perfil / "modlist.txt").unlink()
+    else:
+        (perfil.dir_perfil / "modlist.txt").write_bytes(modlist)
+
+    assert await _segun_guard(perfil) is False
 
 
 async def test_los_plugins_sin_archivo_cuentan_para_el_limite(

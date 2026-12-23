@@ -208,7 +208,9 @@ class ChainPreviewService:
             sorted_order = loot_stage.load_order_diff.after if loot_stage.load_order_diff else []
 
             # Read-only 255-plugin guard against the LOOT-sorted order.
-            manifest_warnings.extend(await self._plugin_limit_warnings(sorted_order))
+            manifest_warnings.extend(
+                await self._plugin_limit_warnings(sorted_order, modlist_file=safe_load_order.parent / "modlist.txt")
+            )
 
             # xEdit reads the freshly LOOT-sorted order (the chain dependency).
             scan_plugins = plugins_for_scan if plugins_for_scan is not None else sorted_order
@@ -294,7 +296,7 @@ class ChainPreviewService:
     # Helpers
     # ------------------------------------------------------------------
 
-    async def _plugin_limit_warnings(self, plugins: list[str]) -> list[str]:
+    async def _plugin_limit_warnings(self, plugins: list[str], *, modlist_file: pathlib.Path | None) -> list[str]:
         """Read-only 254/4096 plugin-pool check; returns warnings, never raises.
 
         T-18: con dirs resolubles el conteo usa los flags reales del header (un
@@ -303,22 +305,24 @@ class ChainPreviewService:
         va a un thread para no bloquear el event loop del preview (review Codex
         #267).
         """
-        fuentes = await asyncio.to_thread(self._fuentes_de_plugins)
+        fuentes = await asyncio.to_thread(self._fuentes_de_plugins, modlist_file)
         try:
             await asyncio.to_thread(
                 self._conflict_analyzer.validate_load_order_limit,
                 fuentes.con_oficiales_implicitos(plugins),
-                plugin_dirs=fuentes.plugin_dirs or None,
+                plugin_dirs=fuentes.dirs_para_flags or None,
             )
         except RuntimeError as exc:
             return [str(exc)]
         return []
 
-    def _fuentes_de_plugins(self) -> PluginSources:
+    def _fuentes_de_plugins(self, modlist_file: pathlib.Path | None = None) -> PluginSources:
         """Carpetas de plugins y oficiales presentes, por la misma vía que el gate M-04."""
         from sky_claw.local.mo2.plugin_sources import fuentes_de_plugins_del_entorno
 
-        return fuentes_de_plugins_del_entorno(self._path_resolver, validar=self._path_validator.validate)
+        return fuentes_de_plugins_del_entorno(
+            self._path_resolver, validar=self._path_validator.validate, modlist_file=modlist_file
+        )
 
     @staticmethod
     async def _read_plugin_order(path: pathlib.Path) -> list[str]:
