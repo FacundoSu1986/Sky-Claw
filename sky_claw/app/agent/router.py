@@ -153,6 +153,15 @@ def _check_tool_loop(
     return None
 
 
+#: Lo que ve el usuario cuando el chat no tiene proveedor de IA (falta la API key
+#: del proveedor configurado). Accionable a propósito: antes caía a Ollama en
+#: silencio y el usuario recibía un "Error Critico" sin pista de la causa.
+MENSAJE_SIN_PROVEEDOR = (
+    "\u26a0\ufe0f No hay un proveedor de IA configurado: falta la API key del proveedor elegido. "
+    "Cargala en Ajustes y volvé a escribir; no hace falta reiniciar."
+)
+
+
 def _provider_chat_timeout(provider: LLMProvider) -> float:
     """Presupuesto de tiempo para una llamada ``provider.chat(...)``.
 
@@ -284,8 +293,14 @@ class LLMRouter:
         lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
         xml_tool_calling: bool | None = None,
         hermes_mode: bool | None = None,
+        arrancar_sin_proveedor: bool = False,
     ) -> None:
-        if provider is None and not vault:
+        # arrancar_sin_proveedor: el arranque de la app (AppContext) prefiere un
+        # router vivo sin proveedor —el chat avisa que falta la API key y el
+        # hot-swap lo recupera— antes que caer a un proveedor que el usuario no
+        # eligió o tumbar el arranque. Solo con api_key vacía: una key inválida
+        # sigue siendo un error (BUG-002).
+        if provider is None and not vault and not (arrancar_sin_proveedor and not api_key):
             # BUG-002 FIX: Validar API key antes de instanciar provider
             if not _is_valid_api_key(api_key):
                 raise ValueError(
@@ -633,6 +648,15 @@ class LLMRouter:
                 "Strict session handling enforced. chat_id cannot be null. "
                 "The integration layer must explicitly initialize the session context."
             )
+
+        # Sin proveedor (falta la API key) no hay nada que hacer: avisar claro y
+        # NO guardar el mensaje, para que el historial no quede con turnos sin
+        # respuesta. El hot-swap (set_provider) lo recupera sin reiniciar.
+        # complete_simple conserva su RuntimeError: el advisor degrada con él.
+        async with self._provider_lock:
+            sin_proveedor = self._provider is None
+        if sin_proveedor:
+            return MENSAJE_SIN_PROVEEDOR
 
         # 1. Semantic Routing con RouteClassification (LCEL Integration)
         routing_data = {"payload": {"text": user_message}, "metadata": metadata or {}}

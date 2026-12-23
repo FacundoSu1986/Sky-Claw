@@ -447,7 +447,7 @@ def create_provider(*, provider_name=None, api_key=None, model=None):
 
     Explicit provider_name and api_key take precedence. Following security
     hardening (April 2026), this factory does NOT mutate os.environ.
-    Final fallback is Ollama.
+    Without a provider name or api_key it raises ProviderConfigError (no Ollama fallback).
     """
     if provider_name:
         name = provider_name.lower()
@@ -478,5 +478,6 @@ def create_provider(*, provider_name=None, api_key=None, model=None):
 
     # Zero-Trust: DeepSeek key must be injected explicitly via CredentialVault or caller.
 
-    logger.info("No API keys found — falling back to Ollama")
-    return OllamaProvider(model=model or "")
+    # Sin nombre ni key no se adivina Ollama: el usuario no lo eligió y hoy está
+    # bloqueado por el gateway (P6). Quien llama decide qué hacer sin proveedor.
+    raise ProviderConfigError("No LLM provider configured. Choose one in the setup wizard or config.toml.")
