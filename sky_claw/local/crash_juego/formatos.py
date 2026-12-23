@@ -1,0 +1,581 @@
+"""De las líneas de un crash log a datos: Crash Logger, Trainwreck y .NET Script Framework, para Skyrim SE y AE.
+
+Los tres escriben lo mismo con otra forma: una cabecera, qué falló, y secciones. El formato se decide por la **cabecera** —el nombre del
+archivo lo cambia cualquiera— y las formas aceptadas salen de logs públicos citados en el ADR 0021.
+
+**Falla cerrado.** La lista de plugins es lo último que se escribe, así que es la prueba de que el log está entero: si falta o no cierra
+con el total que el propio log declara, la lectura sale con ``motivo``. Una sección que no se conoce se saltea completa.
+
+**Expresiones regulares.** El texto lo eligen los mods, así que la única repetición sin tope es la que cierra la expresión: ahí no hay
+nada después que la obligue a probar de nuevo.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from enum import Enum, auto
+from types import MappingProxyType
+from typing import Final
+
+from sky_claw.local.crash_juego.modelos import (
+    CrashLog,
+    DllDeSkse,
+    Excepcion,
+    LecturaDeCrash,
+    Logger,
+    Marco,
+    MotivoInconcluso,
+    ObjetoDelJuego,
+    OrigenDeObjeto,
+    PluginDelJuego,
+    RutaDeArchivo,
+    Sistema,
+    TextoDeLog,
+)
+
+__all__ = ["fecha_del_nombre", "interpretar_crash", "parece_crash_log"]
+
+TOPE_DE_MARCOS: Final = 10
+TOPE_DE_OBJETOS: Final = 64
+TOPE_DE_RUTAS: Final = 64
+_LINEAS_DE_CABECERA: Final = 40
+_LARGO_DE_DETALLE: Final = 160
+_LARGO_DE_NOMBRE: Final = 200
+
+
+# --- Los tres formatos -----------------------------------------------------------------------------------------------
+
+
+class _Parte(Enum):
+    SISTEMA = auto()
+    LLAMADAS = auto()
+    RELEVANTES = auto()
+    REGISTROS = auto()
+    PILA = auto()
+    DLLS = auto()
+    PLUGINS = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class _Formato:
+    logger: Logger
+    version_del_logger: re.Pattern[str]
+    version_del_juego: re.Pattern[str]
+    #: Solo las secciones que se usan. ``MODULES`` y, en .NET Script Framework, ``Plugins`` (los suyos, no los de SKSE) no figuran.
+    secciones: Mapping[str, _Parte]
+
+
+_SECCIONES_DE_CRASH_LOGGER: Final = MappingProxyType(
+    {
+        "SYSTEM SPECS": _Parte.SISTEMA,
+        "PROBABLE CALL STACK": _Parte.LLAMADAS,
+        "POSSIBLE RELEVANT OBJECTS": _Parte.RELEVANTES,
+        "REGISTERS": _Parte.REGISTROS,
+        "STACK": _Parte.PILA,
+        "SKSE PLUGINS": _Parte.DLLS,
+        "PLUGINS": _Parte.PLUGINS,
+    }
+)
+_VERSION: Final = r"(\d{1,5}(?:[.-]\d{1,5}){0,3})"
+_FORMATOS: Final = (
+    _Formato(
+        logger=Logger.CRASH_LOGGER,
+        version_del_logger=re.compile(rf"\bCrashLoggerSSE v{_VERSION}"),
+        version_del_juego=re.compile(rf"\bSkyrim SSE v{_VERSION}"),
+        secciones=_SECCIONES_DE_CRASH_LOGGER,
+    ),
+    _Formato(
+        logger=Logger.TRAINWRECK,
+        version_del_logger=re.compile(rf"\btrainwreck v{_VERSION}"),
+        version_del_juego=re.compile(rf"\bSkyrimSE v{_VERSION}"),
+        secciones=_SECCIONES_DE_CRASH_LOGGER,
+    ),
+    _Formato(
+        logger=Logger.NET_SCRIPT_FRAMEWORK,
+        version_del_logger=re.compile(
+            rf"^FrameworkName: NetScriptFramework\n(?:.{{0,200}}\n){{0,5}}?FrameworkVersion: {_VERSION}", re.MULTILINE
+        ),
+        version_del_juego=re.compile(
+            rf"^GameLibrary: SkyrimSE\n(?:.{{0,200}}\n){{0,5}}?ApplicationVersion: {_VERSION}", re.MULTILINE
+        ),
+        secciones=MappingProxyType(
+            {
+                "Possible relevant objects": _Parte.RELEVANTES,
+                "Probable callstack": _Parte.LLAMADAS,
+                "Registers": _Parte.REGISTROS,
+                "Stack": _Parte.PILA,
+                "Game plugins": _Parte.PLUGINS,
+            }
+        ),
+    ),
+)
+
+_EXCEPCION: Final = re.compile(
+    r'^Unhandled (?:native )?exception (?:"([^"\n]{1,80})" )?(?:occurred )?at (?:0x)?([0-9A-Fa-f]{1,16})\b(.*)',
+    re.MULTILINE,
+)
+#: ``SkyrimSE.exe+0734A96``. Se exige la extensión: sin ella, la suma de una instrucción (``rcx+10``) parecería un módulo.
+_MODULO: Final = re.compile(
+    r'\(?([^\s"(][^"\t]{0,250}?\.[A-Za-z0-9_]{1,8})\+(?:0x)?([0-9A-Fa-f]{1,16})(?:\)|(?=\s)|$)(.*)'
+)
+_FECHA_DE_CRASH_LOGGER: Final = re.compile(
+    r"^CRASH TIME: (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)", re.MULTILINE | re.ASCII
+)
+_FECHA_DE_NSF: Final = re.compile(
+    r"^Time: (\d{1,2}) ([A-Z][a-z]{2}) (\d{4}) (\d\d):(\d\d):(\d\d)", re.MULTILINE | re.ASCII
+)
+_MESES: Final = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+#: ``crash-2026-01-10-21-30-05.log``, ``2025-09-09-20-30-27.log`` y ``Crash_2025_7_13_21-35-17.txt``.
+_NOMBRE_CON_FECHA: Final = re.compile(
+    r"(?:crash[-_])?(\d{4})[-_](\d{1,2})[-_](\d{1,2})[-_](\d{1,2})-(\d{1,2})-(\d{1,2})\.(?:log|txt)",
+    re.IGNORECASE | re.ASCII,
+)
+
+_NO_LO_RECONOZCO: Final = (
+    "No reconozco el formato. Sé leer los logs de Crash Logger, Trainwreck y .NET Script Framework para Skyrim SE y AE."
+)
+_NO_DICE_QUE_FALLO: Final = (
+    "Lo escribió un logger conocido, pero no dice qué falló: está cortado o no es el log de un crash."
+)
+_SIN_PLUGINS: Final = (
+    "No pude leer entera la lista de plugins, que es lo último que se escribe: "
+    "el log está cortado o es de una versión que todavía no conozco."
+)
+_PLUGINS_DESORDENADOS: Final = (
+    "La numeración de la lista de plugins no es la que espero: así no sé de qué mod es cada objeto."
+)
+
+
+def parece_crash_log(lineas: Sequence[str]) -> bool:
+    """¿Es un crash de Skyrim SE/AE escrito por un logger conocido? Alcanza con las primeras líneas."""
+    cabeza = "\n".join(lineas[:_LINEAS_DE_CABECERA])
+    return _reconocer(cabeza) is not None and _EXCEPCION.search(cabeza) is not None
+
+
+def fecha_del_nombre(nombre: str) -> datetime | None:
+    """La fecha que el logger puso en el nombre del archivo; ``None`` si no es un nombre de crash log."""
+    hallado = _NOMBRE_CON_FECHA.fullmatch(nombre)
+    return None if hallado is None else _fecha(*map(int, hallado.groups()))
+
+
+def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
+    """Todo lo que se puede afirmar del crash. Con ``motivo``, ``crash`` puede venir igual como evidencia parcial."""
+    cabeza = "\n".join(texto.lineas[:_LINEAS_DE_CABECERA])
+    reconocido = _reconocer(cabeza)
+    if reconocido is None:
+        return LecturaDeCrash(None, MotivoInconcluso.FORMATO_DESCONOCIDO, _NO_LO_RECONOZCO)
+    excepcion = _leer_excepcion(cabeza)
+    if excepcion is None:
+        return LecturaDeCrash(None, MotivoInconcluso.FORMATO_DESCONOCIDO, _NO_DICE_QUE_FALLO)
+
+    formato, version_del_logger, version_del_juego = reconocido
+    secciones = _partir_en_secciones(texto.lineas, formato.secciones)
+    objetos, faltan_objetos = _leer_objetos(secciones)
+    rutas, faltan_rutas = _leer_rutas(secciones)
+    plugins, motivo, detalle = _leer_plugins(secciones.get(_Parte.PLUGINS))
+    crash = CrashLog(
+        nombre_de_archivo=texto.nombre,
+        huella=texto.huella,
+        modificado_ns=texto.modificado_ns,
+        logger=formato.logger,
+        version_del_logger=version_del_logger,
+        version_del_juego=version_del_juego,
+        fecha=_leer_fecha(cabeza) or fecha_del_nombre(texto.nombre),
+        excepcion=excepcion,
+        pila=_leer_llamadas(_lineas(secciones, _Parte.LLAMADAS)),
+        objetos=objetos,
+        rutas=rutas,
+        dlls_de_skse=_leer_dlls(secciones[_Parte.DLLS].lineas) if _Parte.DLLS in secciones else None,
+        plugins=plugins,
+        sistema=_leer_sistema(_lineas(secciones, _Parte.SISTEMA)),
+        recortado=texto.recortado or faltan_objetos or faltan_rutas,
+    )
+    return LecturaDeCrash(crash, motivo, detalle)
+
+
+# --- Cabecera --------------------------------------------------------------------------------------------------------
+
+
+def _reconocer(cabeza: str) -> tuple[_Formato, str, str] | None:
+    for formato in _FORMATOS:
+        del_logger = formato.version_del_logger.search(cabeza)
+        del_juego = formato.version_del_juego.search(cabeza)
+        if del_logger is not None and del_juego is not None:
+            return formato, _version(del_logger[1]), _version(del_juego[1])
+    return None
+
+
+def _version(cruda: str) -> str:
+    """``1-15-0-0`` → ``1.15.0`` y ``1.5.97.0`` → ``1.5.97``: la cuarta parte sobra cuando es cero."""
+    partes = cruda.replace("-", ".").split(".")
+    return ".".join(partes[:3] if len(partes) == 4 and int(partes[3]) == 0 else partes)
+
+
+def _leer_excepcion(cabeza: str) -> Excepcion | None:
+    hallada = _EXCEPCION.search(cabeza)
+    if hallada is None:
+        return None
+    modulo, offset, _ = _separar_modulo(hallada[3])
+    return Excepcion(
+        linea=cabeza.count("\n", 0, hallada.start()) + 1,
+        nombre=hallada[1],
+        direccion=int(hallada[2], 16),
+        modulo=modulo,
+        offset=offset,
+    )
+
+
+def _separar_modulo(texto: str) -> tuple[str | None, int | None, str]:
+    """``(módulo, offset, resto)``; sin módulo si la dirección no cae en ninguno."""
+    texto = texto.strip()
+    hallado = _MODULO.match(texto)
+    return (None, None, texto) if hallado is None else (hallado[1], int(hallado[2], 16), hallado[3])
+
+
+def _leer_fecha(cabeza: str) -> datetime | None:
+    if hallada := _FECHA_DE_CRASH_LOGGER.search(cabeza):
+        return _fecha(*map(int, hallada.groups()))
+    if (hallada := _FECHA_DE_NSF.search(cabeza)) and hallada[2] in _MESES:
+        dia, mes, anio, hora, minuto, segundo = hallada.groups()
+        return _fecha(int(anio), _MESES.index(mes) + 1, int(dia), int(hora), int(minuto), int(segundo))
+    return None
+
+
+def _fecha(anio: int, mes: int, dia: int, hora: int, minuto: int, segundo: int) -> datetime | None:
+    try:
+        return datetime(anio, mes, dia, hora, minuto, segundo)
+    except ValueError:
+        return None
+
+
+# --- Secciones -------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _Linea:
+    numero: int
+    sangria: int
+    texto: str
+
+
+@dataclass(slots=True)
+class _Seccion:
+    encabezado: str
+    lineas: list[_Linea] = field(default_factory=list)
+
+
+_Secciones = Mapping[_Parte, _Seccion]
+
+_ENCABEZADO: Final = re.compile(r"([A-Za-z][A-Za-z ]{2,40}?) {0,4}(?:[:(]|$)")
+_ENCABEZADO_NUEVO: Final = re.compile(r"[A-Z][A-Z0-9 #&()/_+.,'-]{2,80}:$")
+
+
+def _partir_en_secciones(lineas: Sequence[str], conocidas: Mapping[str, _Parte]) -> _Secciones:
+    """Reparte las líneas entre las secciones conocidas y descarta el resto.
+
+    Una sección termina donde empieza otra, aunque no se la conozca: por nombre conocido, por estar toda en mayúsculas con dos puntos
+    al final, o porque el texto vuelve al margen en una sección que venía con sangría.
+    """
+    secciones: dict[_Parte, _Seccion] = {}
+    actual: _Seccion | None = None
+    for numero, cruda in enumerate(lineas, start=1):
+        texto = cruda.strip()
+        if not texto or texto == "{":
+            continue
+        sangria = len(cruda) - len(cruda.lstrip())
+        if sangria == 0:
+            encabezado = _ENCABEZADO.match(texto)
+            parte = None if encabezado is None else conocidas.get(encabezado[1])
+            if parte is not None:
+                actual = secciones.setdefault(parte, _Seccion(texto))
+                continue
+            if _ENCABEZADO_NUEVO.match(texto) or (actual is not None and actual.lineas and actual.lineas[0].sangria):
+                actual = None
+        if actual is not None:
+            actual.lineas.append(_Linea(numero, sangria, texto))
+    return secciones
+
+
+def _lineas(secciones: _Secciones, parte: _Parte) -> Sequence[_Linea]:
+    return secciones[parte].lineas if parte in secciones else ()
+
+
+# --- Pila de llamadas, DLL y sistema ---------------------------------------------------------------------------------
+
+_MARCO: Final = re.compile(r"\[ {0,8}\d{1,5}\]\s{0,8}(?:\[[A-Z]{1,4}\]\s{0,8})?0x[0-9A-Fa-f]{1,16}\b(.*)")
+_DLL: Final = re.compile(r"(.{1,250}?\.dll)(?:\s{1,80}v([0-9][\w.-]{0,40}))?(?:\s|$)", re.IGNORECASE)
+_RAM: Final = re.compile(
+    r"PHYSICAL MEMORY:\s{0,8}(\d{1,6}(?:\.\d{1,4})?)\s?(?:GB)?\s?/\s?(\d{1,6}(?:\.\d{1,4})?)\s?GB", re.ASCII
+)
+_GPU: Final = "GPU #1:"
+
+
+def _leer_llamadas(lineas: Iterable[_Linea]) -> tuple[Marco, ...]:
+    marcos: list[Marco] = []
+    for linea in lineas:
+        if hallado := _MARCO.match(linea.texto):
+            modulo, offset, resto = _separar_modulo(hallado[1])
+            marcos.append(Marco(linea.numero, modulo, offset, " ".join(resto.split())[:_LARGO_DE_DETALLE]))
+            if len(marcos) == TOPE_DE_MARCOS:
+                break
+    return tuple(marcos)
+
+
+def _leer_dlls(lineas: Iterable[_Linea]) -> tuple[DllDeSkse, ...]:
+    return tuple(DllDeSkse(hallada[1], hallada[2]) for linea in lineas if (hallada := _DLL.match(linea.texto)))
+
+
+def _leer_sistema(lineas: Iterable[_Linea]) -> Sistema:
+    usada = total = gpu = None
+    for linea in lineas:
+        if ram := _RAM.match(linea.texto):
+            usada, total = float(ram[1]), float(ram[2])
+        elif linea.texto.startswith(_GPU):
+            gpu = linea.texto.removeprefix(_GPU).strip()[:_LARGO_DE_NOMBRE]
+    return Sistema(ram_usada_gb=usada, ram_total_gb=total, gpu=gpu)
+
+
+# --- Objetos del juego -----------------------------------------------------------------------------------------------
+
+_ORIGENES: Final = (
+    (_Parte.RELEVANTES, OrigenDeObjeto.RELEVANTE),
+    (_Parte.REGISTROS, OrigenDeObjeto.REGISTRO),
+    (_Parte.PILA, OrigenDeObjeto.PILA),
+)
+#: Dónde estaba el valor (``[RSP+1F8 ] 0x…``, ``RAX 0x…``, ``RSP+428:``, ``AX: 0x…`` o ``[  12]``) y, después, qué era.
+_ENTRADA: Final = re.compile(
+    r"(?:\[ {0,8}(?:R?SP\+[0-9A-Fa-f]{1,8}|\d{1,8}) {0,16}\]"
+    r"|R?SP\+[0-9A-Fa-f]{1,8}:"
+    r"|(?:R?(?:[ABCD]X|[SD]I|[BSI]P)|R\d{1,2}):?)"
+    r"\s{1,80}(?:0x[0-9A-Fa-f]{1,16}\s{1,80})?(\S.*)"
+)
+#: ``(TESObjectREFR*) [0x00107D6F] (Parche.esp)``; las propiedades, si hay, vienen en las líneas de abajo.
+_PUNTERO: Final = re.compile(r"\(([^()]{1,200}?)\*{1,2}\)(?:\s{0,8}\[0x([0-9A-Fa-f]{1,8})\])?(.*)")
+_NO_SON_OBJETOS: Final = frozenset({"void", "char", "wchar_t"})
+#: ``TESObjectSTAT(FormId: FE001F3E, File: `Parche.esp`)``: .NET Script Framework pone todo en la misma línea.
+_OBJETO_DE_NSF: Final = re.compile(r"([A-Za-z_][\w:<>~]{1,100})\((.*)", re.ASCII)
+_FORM_ID_DE_NSF: Final = re.compile(r"FormId: ([0-9A-Fa-f]{1,8})\b")
+_NOMBRE_DE_NSF: Final = re.compile(r"Name: `([^`]{1,200})`")
+_ARCHIVOS_DE_NSF: Final = re.compile(r"File: `([^`]{1,4000})`")
+_FORM_ID: Final = re.compile(r"(?:0x)?([0-9A-Fa-f]{1,8})")
+
+_NOMBRE, _ID, _TIPO, _ARCHIVO, _CADENA = "nombre", "form_id", "tipo_de_form", "archivo", "cadena"
+_PROPIEDADES: Final = MappingProxyType(
+    {
+        "Name": _NOMBRE,
+        "GetFullName": _NOMBRE,
+        "FormID": _ID,
+        "FormType": _TIPO,
+        "File": _ARCHIVO,
+        "Modified by": _CADENA,
+    }
+)
+
+
+@dataclass(slots=True)
+class _Entrada:
+    """Un valor de un registro o de la pila que apunta a un objeto, mientras se juntan sus propiedades."""
+
+    linea: int
+    origen: OrigenDeObjeto
+    tipo: str
+    #: Propiedad → (sangría, valor). Debajo de un objeto también se listan los que cuelgan de él, con más sangría.
+    propiedades: dict[str, tuple[int, str]] = field(default_factory=dict)
+
+    def anotar(self, propiedad: str, valor: str, sangria: int = 0) -> None:
+        valor = valor.strip().strip('"')
+        previa = self.propiedades.get(propiedad)
+        if valor and (previa is None or sangria < previa[0]):
+            self.propiedades[propiedad] = (sangria, valor)
+
+    def como_objeto(self) -> ObjetoDelJuego:
+        valores = {propiedad: valor for propiedad, (_, valor) in self.propiedades.items()}
+        form_id = _FORM_ID.fullmatch(valores.get(_ID, ""))
+        archivos = valores[_CADENA].split("->") if _CADENA in valores else [valores.get(_ARCHIVO, "")]
+        return ObjetoDelJuego(
+            linea=self.linea,
+            origen=self.origen,
+            tipo=self.tipo,
+            nombre=valores.get(_NOMBRE, "")[:_LARGO_DE_NOMBRE] or None,
+            # 00000000 es «sin FormID», no el primer objeto de Skyrim.esm.
+            form_id=int(form_id[1], 16) or None if form_id else None,
+            tipo_de_form=valores.get(_TIPO, "").partition(" (")[0][:_LARGO_DE_NOMBRE] or None,
+            plugins=tuple(archivo.strip() for archivo in archivos if _es_plugin(archivo.strip())),
+            repeticiones=1,
+        )
+
+
+def _es_plugin(nombre: str) -> bool:
+    return nombre.lower().endswith((".esp", ".esm", ".esl"))
+
+
+def _leer_objetos(secciones: _Secciones) -> tuple[tuple[ObjetoDelJuego, ...], bool]:
+    """Los objetos sin repetir, en orden de aparición, y si alguno quedó afuera por el tope."""
+    vistos: dict[tuple[str, int | str | None], ObjetoDelJuego] = {}
+    faltan = False
+    for entrada in _entradas(secciones):
+        nuevo = entrada.como_objeto()
+        clave = (nuevo.tipo, nuevo.nombre if nuevo.form_id is None else nuevo.form_id)
+        if previo := vistos.get(clave):
+            vistos[clave] = replace(
+                previo,
+                nombre=previo.nombre or nuevo.nombre,
+                tipo_de_form=previo.tipo_de_form or nuevo.tipo_de_form,
+                # La cadena más larga: una aparición puede nombrar solo al que creó el objeto y otra, al que gana.
+                plugins=max(previo.plugins, nuevo.plugins, key=len),
+                repeticiones=previo.repeticiones + 1,
+            )
+        elif len(vistos) < TOPE_DE_OBJETOS:
+            vistos[clave] = nuevo
+        else:
+            faltan = True
+    return tuple(vistos.values()), faltan
+
+
+def _entradas(secciones: _Secciones) -> Iterator[_Entrada]:
+    for parte, origen in _ORIGENES:
+        entrada: _Entrada | None = None
+        for linea in _lineas(secciones, parte):
+            if hallada := _ENTRADA.match(linea.texto):
+                if entrada is not None:
+                    yield entrada
+                entrada = _abrir_entrada(linea.numero, origen, hallada[1])
+            elif entrada is not None:
+                clave, _, valor = linea.texto.partition(":")
+                if clave in _PROPIEDADES:
+                    entrada.anotar(_PROPIEDADES[clave], valor, linea.sangria)
+        if entrada is not None:
+            yield entrada
+
+
+def _abrir_entrada(numero: int, origen: OrigenDeObjeto, descripcion: str) -> _Entrada | None:
+    """La entrada que empieza en esta línea; ``None`` si el valor es un número, un texto o código y no un objeto."""
+    if puntero := _PUNTERO.match(descripcion):
+        tipo = puntero[1].strip()
+        if tipo in _NO_SON_OBJETOS:
+            return None
+        entrada = _Entrada(numero, origen, tipo)
+        entrada.anotar(_ID, puntero[2] or "")
+        # Solo si es un plugin: cualquier otro texto taparía el ``File:`` que puede venir abajo.
+        if _es_plugin(archivo := puntero[3].strip().removeprefix("(").removesuffix(")")):
+            entrada.anotar(_ARCHIVO, archivo)
+        return entrada
+    if objeto := _OBJETO_DE_NSF.match(descripcion):
+        entrada = _Entrada(numero, origen, objeto[1])
+        if form_id := _FORM_ID_DE_NSF.search(objeto[2]):
+            entrada.anotar(_ID, form_id[1])
+        if nombre := _NOMBRE_DE_NSF.search(objeto[2]):
+            entrada.anotar(_NOMBRE, nombre[1])
+        if archivos := _ARCHIVOS_DE_NSF.search(objeto[2]):
+            # ``gana <- lo crea``: se da vuelta para que el orden sea el mismo que en Crash Logger.
+            entrada.anotar(_CADENA, "->".join(reversed(archivos[1].split("<-"))))
+        return entrada
+    return None
+
+
+# --- Rutas de archivos -----------------------------------------------------------------------------------------------
+
+_FUERA_DE_UNA_RUTA: Final = re.compile(r'["`<>|*?\t]')
+_EXTENSION_DE_ASSET: Final = re.compile(r"[^\\/.\s]\.(?:nif|dds|hkx|tri)(?!\w)", re.IGNORECASE)
+_SEPARADORES: Final = re.compile(r"[\\/]+")
+_RAICES: Final = frozenset({"meshes", "textures"})
+
+
+def _leer_rutas(secciones: _Secciones) -> tuple[tuple[RutaDeArchivo, ...], bool]:
+    """Los archivos nombrados sin repetir, en orden de aparición, y si alguno quedó afuera por el tope."""
+    vistas: dict[str, RutaDeArchivo] = {}
+    faltan = False
+    for parte, _ in _ORIGENES:
+        for linea in _lineas(secciones, parte):
+            for trozo in _FUERA_DE_UNA_RUTA.split(linea.texto):
+                if (hallada := _EXTENSION_DE_ASSET.search(trozo)) is None:
+                    continue
+                ruta, exacta = _normalizar_ruta(trozo[: hallada.end()])
+                if previa := vistas.get(ruta):
+                    vistas[ruta] = replace(previa, repeticiones=previa.repeticiones + 1)
+                elif len(vistas) < TOPE_DE_RUTAS:
+                    vistas[ruta] = RutaDeArchivo(linea.numero, ruta, exacta, repeticiones=1)
+                else:
+                    faltan = True
+    return tuple(vistas.values()), faltan
+
+
+def _normalizar_ruta(cruda: str) -> tuple[str, bool]:
+    """``(ruta, exacta)``: relativa a ``Data``. Si sube con ``..`` o está en otra carpeta del disco, queda solo el nombre.
+
+    La memoria puede traer el principio cortado: ``ta\\MESHES\\x.nif`` todavía identifica el archivo, ``HES\\x.nif`` ya no.
+    """
+    partes = [parte for parte in _SEPARADORES.split(cruda.lower()) if parte not in ("", ".")]
+    # La unidad de disco solo puede ir al principio: ``textures\\C:\\…`` (una malla mal exportada) no es un archivo de ``Data``.
+    if ".." not in partes and not any(":" in parte for parte in partes[1:]):
+        for i, parte in enumerate(partes):
+            if parte in _RAICES and (i == 0 or partes[i - 1] == "data" or (i == 1 and "data".endswith(partes[0]))):
+                return "/".join(partes[i:]), True
+        if ":" not in cruda:
+            return "/".join(partes), False
+    return partes[-1].rpartition(":")[2], False
+
+
+# --- Plugins ---------------------------------------------------------------------------------------------------------
+
+_PLUGIN: Final = re.compile(r"\[ {0,8}(?:FE[ :]{0,8}([0-9A-Fa-f]{1,3})|([0-9A-Fa-f]{1,3})) {0,8}\]\s{0,80}(\S.*)")
+_FIN_DE_PLUGIN: Final = re.compile(r"\.es[pml](?!\w)", re.IGNORECASE)
+_TOTAL: Final = re.compile(
+    r"Light:\s{0,8}\d{1,5}\s{1,80}Regular:\s{0,8}\d{1,5}\s{1,80}Total:\s{0,8}(\d{1,5})", re.ASCII
+)
+_TOTAL_EN_EL_ENCABEZADO: Final = re.compile(r"[A-Za-z ]{1,40}\((\d{1,5})\)", re.ASCII)
+
+
+def _leer_plugins(
+    seccion: _Seccion | None,
+) -> tuple[tuple[PluginDelJuego, ...], MotivoInconcluso | None, str]:
+    """``(plugins, motivo, detalle)``: con ``motivo``, la lista no sirve para saber de qué mod es un FormID."""
+    if seccion is None:
+        return (), MotivoInconcluso.TRUNCADO, _SIN_PLUGINS
+    en_el_encabezado = _TOTAL_EN_EL_ENCABEZADO.match(seccion.encabezado)
+    declarados = int(en_el_encabezado[1]) if en_el_encabezado else None
+    plugins: list[PluginDelJuego] = []
+    normales = light = 0
+    en_orden = todas_enteras = True
+    for linea in seccion.lineas:
+        if total := _TOTAL.match(linea.texto):
+            declarados = int(total[1])
+            continue
+        hallado = _PLUGIN.match(linea.texto)
+        nombre = _nombre_de_plugin(hallado[3]) if hallado else None
+        if hallado is None or nombre is None:
+            todas_enteras = False
+            continue
+        es_light = hallado[1] is not None
+        posicion = light if es_light else normales
+        en_orden = en_orden and _es_la_posicion(hallado[1] or hallado[2], posicion)
+        plugins.append(PluginDelJuego(nombre, posicion, es_light))
+        light, normales = light + es_light, normales + (not es_light)
+
+    completa = todas_enteras and bool(plugins) if declarados is None else declarados == len(plugins)
+    if not completa:
+        detalle = (
+            _SIN_PLUGINS
+            if declarados is None
+            else f"El log declara {declarados} plugins y pude leer {len(plugins)}: así no sé de qué mod es cada objeto."
+        )
+        return tuple(plugins), MotivoInconcluso.TRUNCADO, detalle
+    if not en_orden:
+        return tuple(plugins), MotivoInconcluso.FORMATO_DESCONOCIDO, _PLUGINS_DESORDENADOS
+    return tuple(plugins), None, ""
+
+
+def _nombre_de_plugin(texto: str) -> str | None:
+    """El nombre con su extensión; ``None`` si la línea está cortada. Un nombre puede traer ``.esp`` en el medio."""
+    if _es_plugin(texto):
+        return texto
+    fin = _FIN_DE_PLUGIN.search(texto)
+    return None if fin is None else texto[: fin.end()]
+
+
+def _es_la_posicion(indice: str, posicion: int) -> bool:
+    """Los logs que se vieron numeran en hexadecimal, como un FormID; un decimal que coincide dice lo mismo."""
+    return int(indice, 16) == posicion or (indice.isdecimal() and int(indice) == posicion)

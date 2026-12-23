@@ -1,0 +1,142 @@
+# ADR 0021 — Lectura de los crash logs de Skyrim
+
+**Fecha:** 2026-12-23
+**Estado:** Aceptada el 2026-12-23 por el operador en sesión («Si autorizo», sobre el diseño de la tool de
+diagnóstico de crashes y su PR-1). Está implementada la lectura (`sky_claw/local/crash_juego/`). La
+correlación con MO2, las tools y la remediación van en PRs aparte.
+**Base:** `origin/main` `981acf5f`.
+**Rama:** `claude/optimistic-fermi-58rn08`
+
+## 1. Contexto
+
+Cuando Skyrim se cierra solo, lo único que explica qué pasó es el log que deja un mod: Crash Logger,
+Trainwreck o .NET Script Framework. Sky-Claw no leía ninguno, así que el agente solo podía opinar sobre
+lo que el usuario le pegara en el chat.
+
+Esos logs tienen tres problemas para quien los lee con un programa:
+
+- **No hay especificación.** Cada logger escribe a su manera y agrega secciones en cada versión.
+- **Pueden estar cortados.** Se escriben mientras el proceso se muere.
+- **El texto lo eligen terceros.** Los nombres de objetos, plugins y DLL los decide cada mod.
+
+Además están en `Documentos\My Games\…`, fuera de MO2. `path_resolver.py` ya advertía que derivar esa
+carpeta exige un ADR, porque Documentos puede estar redirigida y el nombre depende de la edición del juego.
+
+No confundir con `~/.sky_claw/logs/crash.log`, que es el registro de errores **de Sky-Claw**. Por eso el
+paquete se llama `crash_juego`.
+
+## 2. Decisión
+
+### 2.1 Un log se lee entero, o se dice por qué no
+
+La lectura es determinista y sin LLM. Devuelve lo que se pudo leer y, si no alcanza para diagnosticar, un
+motivo de una lista cerrada:
+
+| Motivo | Cuándo |
+| --- | --- |
+| `ilegible` | No existe, es una carpeta o un enlace, o Windows no deja leerlo |
+| `vacio` | Sin contenido, o lleno de nulos |
+| `demasiado_grande` | Más de 16 MB o de 250.000 líneas |
+| `en_escritura` | Cambió mientras se leía |
+| `formato_desconocido` | No es de un logger soportado, no dice qué falló o la numeración de plugins no cierra |
+| `truncado` | La lista de plugins falta, tiene un renglón cortado o no llega al total que el log declara |
+
+### 2.2 El formato se decide por la cabecera
+
+El nombre del archivo lo cambia cualquiera. Se exige que las primeras 40 líneas digan qué logger escribió,
+qué versión de Skyrim SE o AE corría y qué falló. Sin eso no hay interpretación: Trainwreck también escribe
+logs de Starfield, y Crash Logger también guarda volcados de hilos a pedido, sin que haya habido un crash.
+
+El nombre sí se usa para **no perder** un crash: un archivo vacío o ilegible con nombre de crash log figura
+en la lista. Saltearlo haría pasar por «el último crash» a uno anterior.
+
+### 2.3 La lista de plugins es la prueba de que el log está entero
+
+Es lo último que se escribe. Si el log declara un total, tiene que coincidir con lo leído, y la numeración
+tiene que ser correlativa. Con un renglón de menos, todos los FormID siguientes apuntarían a otro mod.
+
+Las versiones que no declaran un total solo permiten comprobar que cada renglón sea un plugin entero. Un corte
+justo al final de una línea no se ve acá: lo detecta la comparación con el perfil activo, que es parte de la
+correlación con MO2.
+
+### 2.4 Lo que no se conoce se saltea
+
+Una sección desconocida se descarta completa, hasta la siguiente. Así una versión nueva del logger no
+ensucia lo que sí se sabe leer.
+
+### 2.5 La hora de la última partida sale de la cabecera de SKSE
+
+`skse64.log` guarda en su primera línea la hora de arranque como `FILETIME` de Windows, que por definición es UTC.
+No encontré dónde esté documentado: se dedujo de doce cabeceras publicadas. Todas dan una fecha posible, entre 2018
+y 2026, y cada versión del juego aparece después que la anterior.
+
+Se usa ese dato y no la fecha del archivo. Tampoco hace falta suponer que SKSE lo reescribe en cada arranque: si
+hay varias corridas, vale la última. Si no es una hora posible, no hay sesión.
+
+### 2.6 El texto del log no es confiable
+
+Los modelos guardan nombres y rutas **crudos**, porque la correlación los compara letra por letra. Quien los
+muestre o se los mande a un LLM los pasa antes por `sanitize_for_prompt`. Las rutas quedan relativas a `Data`; de
+una que suba con `..`, o que esté en otra carpeta del disco, queda solo el nombre del archivo. Las repeticiones de
+las expresiones regulares tienen tope, para que un nombre armado a propósito no cuelgue al lector.
+
+### 2.7 Diagnosticar no puede escribir
+
+Ningún módulo del paquete cambia nada en el disco. No es una recomendación:
+`tests/test_crash_juego_solo_lectura.py` enumera qué importa cada módulo y qué usa de `os`, y falla ante cualquier
+agregado y ante cualquier llamada que escriba.
+
+### 2.8 De `My Games` solo se lee
+
+La carpeta se va a resolver por la identidad que da Windows (`app/security/known_folders`) y no armando el
+nombre a mano. Ese permiso vale solo para leer logs: no cambia la política de `DYNDLOD_INI_DIR`, que sigue
+exigiendo una carpeta declarada por el operador.
+
+## 3. Evidencia de los formatos
+
+Las formas salen de logs que usuarios publicaron. No se leyó el código de ningún logger: esto es lo que se ve en
+los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` son sintéticas y sus mods no existen.
+
+| Qué | Dónde se vio |
+| --- | --- |
+| Cabecera de Crash Logger, excepción y módulo con offset | [tTzCSQEW](https://pastebin.com/tTzCSQEW) (1.15) |
+| `CRASH TIME:` como primera línea | [5M0DNpsQ](https://pastebin.com/5M0DNpsQ) |
+| Orden de las secciones, con los plugins al final | [guía de Steam](https://steamcommunity.com/sharedfiles/filedetails/?id=3243076806) |
+| Marcos de la pila con `[P]` | [eTG5dDwi](https://pastebin.com/eTG5dDwi) |
+| Propiedades de un objeto (`FormID`, `File`, `Modified by`) | [2GexqTZr](https://pastebin.com/2GexqTZr), [eLYCT0iF](https://pastebin.com/eLYCT0iF) |
+| `Light: 55 Regular: 63 Total: 118` | [SPmzyuri](https://pastebin.com/SPmzyuri) |
+| Índices de los plugins | [gVsudYmn](https://pastebin.com/gVsudYmn) |
+| Trainwreck: cabecera, pila y registros | [A8pftfur](https://pastebin.com/A8pftfur), [9Miqu9GR](https://pastebin.com/9Miqu9GR) |
+| Trainwreck: lista de DLL de SKSE | [foro de Nexus](https://forums.nexusmods.com/topic/13521788-crashlog-skyrim/) |
+| .NET Script Framework: cabecera, objetos y `Game plugins (903)` | [vh5y4rNm](https://pastebin.com/vh5y4rNm), [Z41aGBrN](https://pastebin.com/Z41aGBrN) |
+| .NET Script Framework: plugins light (`[FE 01C]`) | [foro de Nexus](https://forums.nexusmods.com/topic/10507268-help-reading-crash-log/) |
+| `skse64.log`: cabecera y estado de cada DLL | [LSMU2iXD](https://pastebin.com/LSMU2iXD), [cH5GFz5e](https://pastebin.com/cH5GFz5e) |
+| `skse64.log`: la versión del juego empaquetada (`01050170`) junto a la legible (`1.5.23.0`) | [mhnJX0qW](https://pastebin.com/mhnJX0qW) |
+| Volcado de hilos de Crash Logger | [Nexus 59818](https://www.nexusmods.com/skyrimspecialedition/mods/59818) |
+
+**Sin confirmar**, porque solo se pudieron leer extractos y no los archivos enteros:
+
+- La sangría exacta de cada sección. El lector funciona con y sin ella.
+- Si Trainwreck escribe la lista de plugins del juego. Si no la escribe, todos sus logs salen `truncado`.
+- Cómo se numeran los plugins comunes a partir del décimo. Se acepta hexadecimal o decimal.
+- El nombre de las secciones que Crash Logger agregó desde la 1.26, entre ellas la de los últimos modelos
+  pedidos. Hoy se saltean, y sería la evidencia más directa de una malla dañada.
+- Que la hora de `skse64.log` sea UTC y no la local. Importa al compararla con la del crash, que no dice su zona.
+
+Dos o tres logs reales del operador alcanzan para cerrarlo.
+
+## 4. Alternativas descartadas
+
+- **Que el LLM lea el log crudo.** Un log pesa cientos de KB, y su texto lo escriben los mods.
+- **Decidir por la fecha del archivo.** Copiarlo, sincronizarlo o restaurarlo la cambia.
+- **Usar `Papyrus.0.log`.** Registra scripts, no crashes: casi siempre tiene errores que no cerraron el juego.
+- **Leer lo que se pueda de un log cortado y diagnosticar igual.** El dato que falta es, justamente, el que
+  dice de qué mod es cada objeto.
+
+## 5. Límites
+
+- Skyrim VR queda para después: cambian las carpetas, los offsets y SKSE. Sus logs salen
+  `formato_desconocido`. `skse64.log` de VR sí se reconoce, para poder decirlo.
+- «Crash Log SE» tiene otro formato y no está soportado.
+- Los cierres sin excepción (congelamientos, cargas infinitas) no dejan crash log.
+- Falta probarlo en una PC con Windows, MO2 y logs reales.
