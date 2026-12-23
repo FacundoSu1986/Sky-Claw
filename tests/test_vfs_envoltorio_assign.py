@@ -98,6 +98,22 @@ def test_todo_e2e_de_identidad_con_el_assign_inmediato_construye_su_estado_de_pa
     assert tardios_con_envoltorio == []
 
 
+def test_todo_e2e_de_identidad_corre_tambien_con_mo2_stock() -> None:
+    """MO2 stock (``HandleAssignLauncher``) es lo que tiene instalado el usuario final y no necesita la DLL de laboratorio.
+
+    Un e2e que sólo se ejerza con JobList se saltea en el CI de Windows: sería un verde que no probó nada.
+    """
+    sin_stock = {
+        test
+        for test, llamadas in _llamadas_a_correr("test_vfs_job_identity_e2e_windows.py").items()
+        for llamada in llamadas
+        if _kwarg(llamada, "mo2_stock") not in ("True", "mo2_stock")
+    }
+
+    # Propiedad exclusiva de JobList: el worker NACE contenido, sin asignación que esperar.
+    assert sin_stock == {"test_joblist_acredita_worker_real_aunque_mo2_demore_el_retorno"}
+
+
 def test_el_e2e_del_fence_en_windows_lanza_el_worker_con_el_envoltorio() -> None:
     texto = (_RAIZ / "tests" / "test_vfs_fence_e2e_proceso_real.py").read_text(encoding="utf-8")
 

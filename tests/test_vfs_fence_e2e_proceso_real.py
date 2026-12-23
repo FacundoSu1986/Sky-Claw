@@ -100,6 +100,7 @@ class _OrganizerQueLanzaElWorkerReal:
         retardo_s: float = 0.0,
         esperar_salida_antes_assign: bool = False,
         espera_salida_timeout_s: float = 60.0,
+        mo2_stock: bool = False,
     ) -> None:
         self._armar_argv = armar_argv
         self._env = env
@@ -110,7 +111,8 @@ class _OrganizerQueLanzaElWorkerReal:
         self.proceso: subprocess.Popen[bytes] | None = None
         from tests._usvfs_native_fixture import UsvfsNativeFixture
 
-        self.native = UsvfsNativeFixture() if ES_WINDOWS else None
+        #: ``None`` con MO2 stock: el proceso nace suelto y el bridge lo asigna por HANDLE; no hace falta la DLL.
+        self.native = UsvfsNativeFixture() if ES_WINDOWS and not mo2_stock else None
         self.t_popen: float | None = None  # `time.time()` apenas nace el worker (referencia para medir en relativo)
 
     def startApplication(self, _ejecutable: str, argumentos: list[str], *_resto: object) -> int:  # noqa: N802 - API de MO2
@@ -144,13 +146,27 @@ class _OrganizerQueLanzaElWorkerReal:
                 raise
         if self._retardo_s > 0:
             time.sleep(self._retardo_s)
-        if ES_WINDOWS:
+        if self.native is not None:
             return self.native.duplicate_original(self.proceso.handle)
+        if ES_WINDOWS:
+            import _winapi
+
+            yo = _winapi.GetCurrentProcess()
+            # Duplicado del original, nunca ``OpenProcess(pid)``: el bridge cierra el suyo y el arnés conserva el propio.
+            return _winapi.DuplicateHandle(yo, int(self.proceso._handle), yo, 0, False, _winapi.DUPLICATE_SAME_ACCESS)
         return self.proceso.pid
 
     def waitForApplication(self, handle: int, refresh: bool) -> tuple[bool, int]:  # noqa: N802 - API de MO2
         assert self.proceso is not None
         return True, int(self.proceso.wait())
+
+    def limpiar(self) -> None:
+        """Teardown del arnés, llamado con los monitores del bridge ya drenados (Job cerrado)."""
+        if self.native is not None:
+            self.native.cleanup()
+        elif self.proceso is not None and self.proceso.poll() is None:
+            self.proceso.kill()
+            self.proceso.wait(timeout=10)
 
     def cerrar_handle(self, handle: int) -> None:
         """En Windows se abrió un HANDLE propio; en POSIX el identificador ficticio es sólo un PID."""
