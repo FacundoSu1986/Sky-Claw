@@ -5,7 +5,7 @@ operativo responde:
 
 * el verificador, dentro de un proceso real, acepta SOLO el Job con el nombre pedido: no uno ajeno (donde
   ``IsProcessInJob(p, NULL)`` respondería ``TRUE``), no ninguno;
-* un descendiente vivo fuera del Job hace fallar la verificación y el limpiador lo mata de verdad;
+* el verificador sólo acredita su propia pertenencia; la herencia pertenece al productor JobList;
 * el worker NO retiene su handle: ``KILL_ON_JOB_CLOSE`` solo dispara al cerrarse el ÚLTIMO handle, y el control
   negativo de este módulo mide que un handle retenido lo impide;
 * el Job nativo se crea con su nombre, rechaza un nombre preexistente (squatting, otro tipo de objeto) y su ACL
@@ -18,7 +18,6 @@ un skip es «no verificado», nunca un PASS (el workflow del sandbox corre con `
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import pathlib
@@ -30,7 +29,6 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-import psutil
 import pytest
 
 from scripts import windows_job_probe as sonda  # importable en cualquier plataforma; sus llamadas exigen Windows
@@ -82,7 +80,6 @@ try:
     prueba = vji.verificar_identidad_del_job(nombre)
 except vji.JobIdentityError as exc:
     print("FALLO", str(exc).replace("\n", " "), flush=True)
-    print("LIMPIADOS", sorted(vji.terminar_descendientes_vivos()), flush=True)
     sys.exit(72)
 print("OK", json.dumps({"nombre": prueba.nombre, "totales": prueba.procesos_totales, "activos": prueba.procesos_activos}), flush=True)
 if modo == "dormir":
@@ -132,11 +129,8 @@ class _Hijo:
         return [self.proceso.pid, *([self.nieto] if self.nieto else [])]
 
     def asignar_a(self, job: Any) -> None:
-        handle = sonda.abrir_proceso(self.proceso.pid)
-        try:
-            job.assign(handle)
-        finally:
-            sonda.cerrar_handle(handle)
+        # Prestado del creador: nunca se reabre el PID ni se cierra el prestado.
+        job.assign(int(self.proceso._handle))
 
     def soltar(self) -> None:
         self.bandera.write_text("go", encoding="utf-8")
@@ -154,13 +148,9 @@ def hijos(tmp_path: pathlib.Path) -> Iterator[list[_Hijo]]:
     creados: list[_Hijo] = []
     yield creados
     for hijo in creados:
-        for pid in hijo.pids():
-            with contextlib.suppress(psutil.Error):
-                for descendiente in psutil.Process(pid).children(recursive=True):
-                    descendiente.kill()
-                psutil.Process(pid).kill()
-        with contextlib.suppress(Exception):
-            hijo.proceso.wait(timeout=10)
+        if hijo.proceso.poll() is None:
+            hijo.proceso.kill()
+        hijo.proceso.wait(timeout=10)
         hijo.cerrar()
 
 
@@ -218,13 +208,13 @@ def test_estar_en_un_job_ajeno_no_basta_aunque_is_process_in_job_con_null_diga_q
     ajeno = sonda.crear_job()
     try:
         hijo = _hijo(hijos, tmp_path, nombre)
-        handle = sonda.abrir_proceso(hijo.proceso.pid)
+        handle = int(hijo.proceso._handle)
         try:
             sonda.asignar_a_job(ajeno, handle)
             # Premisa medida (#856 §4.1): contra NULL, pertenecer a CUALQUIER Job da TRUE. Es la trampa.
             assert sonda.proceso_en_job(handle, None) is True
         finally:
-            sonda.cerrar_handle(handle)
+            pass  # handle prestado; su dueño Popen lo conserva
         # Act
         hijo.soltar()
         fallo = hijo.esperar("FALLO")
@@ -245,11 +235,11 @@ def test_un_worker_en_un_job_anidado_dentro_de_uno_ajeno_si_se_verifica(
     ajeno = sonda.crear_job()
     try:
         hijo = _hijo(hijos, tmp_path, nombre)
-        handle = sonda.abrir_proceso(hijo.proceso.pid)
+        handle = int(hijo.proceso._handle)
         try:
             sonda.asignar_a_job(ajeno, handle)
         finally:
-            sonda.cerrar_handle(handle)
+            pass  # handle prestado; su dueño Popen lo conserva
         hijo.asignar_a(job)
         # Act
         hijo.soltar()
@@ -261,30 +251,11 @@ def test_un_worker_en_un_job_anidado_dentro_de_uno_ajeno_si_se_verifica(
         job.close()
 
 
-def test_un_descendiente_previo_fuera_del_job_falla_y_el_limpiador_lo_mata(
-    tmp_path: pathlib.Path, hijos: list[_Hijo]
-) -> None:
-    # Arrange: el nieto nace ANTES de que el padre entre al Job (lo que el assign tardío deja fuera).
-    nombre = generar_nombre_de_job()
-    job = Win32JobObject(nombre)
-    try:
-        hijo = _hijo(hijos, tmp_path, nombre, "hijo_previo")
-        assert hijo.nieto is not None
-        nieto = psutil.Process(hijo.nieto)
-        hijo.asignar_a(job)
-        assert nieto.is_running()
-        # Act
-        hijo.soltar()
-        fallo = hijo.esperar("FALLO")
-        limpiados = hijo.esperar("LIMPIADOS")
-        # Assert: el padre SÍ está en el Job, pero su nieto no: se detecta, se mata y el worker no sigue.
-        assert str(hijo.nieto) in fallo
-        assert str(hijo.nieto) in limpiados
-        assert hijo.proceso.wait(timeout=30) == 72
-        time.sleep(0.5)
-        assert not psutil.pid_exists(hijo.nieto) or not nieto.is_running(), "el nieto fuera del Job debía morir"
-    finally:
-        job.close()
+def test_la_identidad_self_only_no_dispone_de_mutadores_de_procesos() -> None:
+    """La herencia se prueba con el productor; esta API no puede limpiar PIDs."""
+    assert not hasattr(vfs_job_identity, "terminar_descendientes_vivos")
+    for name in ("descendientes_vivos", "proceso_en_job", "terminar_proceso"):
+        assert not hasattr(vfs_job_identity._ApiWin32, name)
 
 
 def test_un_nombre_valido_de_un_job_que_no_existe_falla_cerrado_con_el_error_de_win32() -> None:

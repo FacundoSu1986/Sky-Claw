@@ -549,6 +549,8 @@ class PathResolutionService:
             la instalación es la que localiza el ``ModOrganizer.ini`` portable).
             ``None`` mantiene el comportamiento legacy (standalone, tests, y
             callers sin composition root).
+        skyrim_install_dir: Juego ya seleccionado por la composición. Gobierna
+            ambos getters de Skyrim y no cae al entorno si la validación falla.
     """
 
     def __init__(
@@ -557,10 +559,12 @@ class PathResolutionService:
         profile_name: str | None = None,
         *,
         mo2_install_dir: pathlib.Path | None = None,
+        skyrim_install_dir: pathlib.Path | None = None,
     ) -> None:
         self._path_validator = path_validator
         self._profile_name = profile_name
         self._mo2_install_dir = mo2_install_dir
+        self._skyrim_install_dir = skyrim_install_dir
 
     def validate_env_path(self, path_str: str, var_name: str) -> pathlib.Path | None:
         """Valida un path de variable de entorno con PathValidator.
@@ -1161,7 +1165,9 @@ class PathResolutionService:
     # ------------------------------------------------------------------
 
     def get_skyrim_path(self) -> pathlib.Path | None:
-        """Resuelve SKYRIM_PATH desde entorno validado."""
+        """El juego seleccionado por composición manda sobre el entorno, también si falla."""
+        if self._skyrim_install_dir is not None:
+            return self.validate_env_path(str(self._skyrim_install_dir), "Skyrim seleccionado")
         return self.validate_env_path(os.environ.get("SKYRIM_PATH", ""), "SKYRIM_PATH")
 
     def get_mo2_path(self) -> pathlib.Path | None:
@@ -1374,6 +1380,8 @@ class PathResolutionService:
 
     def get_skyrim_path_raw(self) -> pathlib.Path | None:
         """SKYRIM_PATH tal como está configurado, sin resolver symlinks."""
+        if self._skyrim_install_dir is not None:
+            return self._sanitizar_raw(str(self._skyrim_install_dir), "Skyrim seleccionado")
         return self._raw_env_path("SKYRIM_PATH")
 
     def get_mo2_path_raw(self) -> pathlib.Path | None:

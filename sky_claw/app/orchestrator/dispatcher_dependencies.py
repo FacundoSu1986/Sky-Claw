@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from sky_claw.local.tools.pandora_service import PandoraPipelineService
     from sky_claw.local.tools.synthesis_fase1 import PreparadorFase1Protocol
     from sky_claw.local.tools.synthesis_service import SynthesisPipelineService
-    from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+    from sky_claw.local.tools.wrye_bash_service import AprobarConstruccion, WryeBashPipelineService
     from sky_claw.local.tools.xedit_bridge_service import XEditBridgeService
     from sky_claw.local.tools.xedit_service import XEditPipelineService
 
@@ -209,6 +209,7 @@ def build_wrye_bash_pipeline(
     *,
     service: WryeBashPipelineService,
     default_profile: str,
+    aprobar_construccion: AprobarConstruccion | None = None,
 ) -> WryeBashPipeline:
     """Adapta servicio+perfil al callable estrecho que consume la estrategia.
 
@@ -217,6 +218,9 @@ def build_wrye_bash_pipeline(
     parche— y por eso la etapa 6 de la GUI fallaba cerrado siempre, después de tomar los
     locks. Ahora delega en ``ejecutar_fase_asistida``, el punto ÚNICO de enrutado: si
     esta función eligiera la fase por su cuenta habría tres copias de esa decisión.
+
+    ``aprobar_construccion`` es el canal de aprobación del build headless; sin él, esa
+    vía falla cerrada (la asistida no lo usa).
     """
 
     async def execute(
@@ -230,6 +234,7 @@ def build_wrye_bash_pipeline(
             fase=fase,
             validate_limit=validate_limit,
             testigo_previo=testigo_previo,
+            aprobar_construccion=aprobar_construccion,
         )
 
     return execute

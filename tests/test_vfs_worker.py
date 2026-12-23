@@ -239,6 +239,7 @@ async def test_worker_reporta_resultado_por_su_canal_autenticado(tmp_path: pathl
             "instance_id": "portable-main",
             "session_id": descriptor["session_id"],
             "bundle_digest": digest_del_bundle_del_producto(),
+            "launch_provider": "job_list_v1",
         },
         secret,
     )
@@ -262,6 +263,7 @@ async def test_worker_reporta_resultado_por_su_canal_autenticado(tmp_path: pathl
                 "type": "launch_ack",
                 "job_id": manifest.job.job_id,
                 "job_object": launch["job_object"],
+                "containment": "job_list_v1",
             },
             secret,
         )
@@ -284,6 +286,8 @@ async def test_worker_reporta_resultado_por_su_canal_autenticado(tmp_path: pathl
                 "event": "worker_exit",
                 "job_id": manifest.job.job_id,
                 "wait_ok": True,
+                "job_empty": True,
+                "job_object": launch["job_object"],
                 "exit_code": 0,
             },
             secret,
@@ -299,6 +303,102 @@ async def test_worker_reporta_resultado_por_su_canal_autenticado(tmp_path: pathl
 
 async def _return_sha(sha256: str) -> str:
     return sha256
+
+
+@pytest.mark.parametrize("absorbe_cancelacion", [False, True])
+async def test_cancelacion_en_ejecucion_acredita_el_exit_dos_del_mismo_job(tmp_path, monkeypatch, absorbe_cancelacion):
+    from sky_claw.local.mo2 import vfs_broker
+
+    monkeypatch.setattr(vfs_broker, "_COOPERATIVE_CANCEL_GRACE_SECONDS", 2)
+    manifest, _ = _manifest(tmp_path, virtual=True)
+    entro = asyncio.Event()
+    termino = asyncio.Event()
+
+    async def handler(_manifest):
+        entro.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if absorbe_cancelacion:
+                return VfsToolExecution.ok()
+            raise
+        finally:
+            termino.set()
+
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", secret=b"x" * 32, descriptor_hardener=lambda _: None
+    )
+    await broker.start()
+    desc = load_broker_descriptor(broker.descriptor_path)
+    reader, writer = await asyncio.open_connection(desc.host, desc.port)
+    job = manifest.job
+
+    async def enviar(**body):
+        await write_authenticated_message(writer, {"protocol_version": VFS_PROTOCOL_VERSION, **body}, desc.secret)
+
+    try:
+        await enviar(
+            type="hello",
+            role="bridge",
+            instance_id=desc.instance_id,
+            session_id=desc.session_id,
+            bundle_digest=digest_del_bundle_del_producto(),
+            launch_provider="job_list_v1",
+        )
+        await read_authenticated_message(reader, desc.secret)
+        await broker.wait_until_ready(timeout=2)
+        pending = asyncio.create_task(
+            broker.submit(
+                job,
+                challenge=manifest.challenge,
+                mo2_root=manifest.mo2_root,
+                virtual_data_dir=manifest.virtual_data_dir,
+            )
+        )
+        launch = await read_authenticated_message(reader, desc.secret)
+        await enviar(type="launch_ack", job_id=job.job_id, job_object=launch["job_object"], containment="job_list_v1")
+        worker = asyncio.create_task(
+            run_worker_session(
+                manifest_path=pathlib.Path(launch["manifest_path"]),
+                descriptor_path=broker.descriptor_path,
+                expected_job_id=job.job_id,
+                job_identity=PruebaDeJob(nombre=launch["job_object"], pid=1, procesos_totales=1, procesos_activos=1),
+                handlers={"health": handler},
+                grandchild_probe=lambda _p, sha, _t: _return_sha(sha),
+            )
+        )
+        await asyncio.wait_for(entro.wait(), timeout=2)
+        pending.cancel()
+        resultado = await asyncio.wait_for(worker, timeout=2)
+        if absorbe_cancelacion:
+            assert resultado is not None and resultado.success is True
+        else:
+            assert resultado is None
+        assert termino.is_set()
+        await enviar(
+            type="event",
+            event="worker_exit",
+            job_id=job.job_id,
+            job_object=launch["job_object"],
+            job_empty=True,
+            wait_ok=True,
+            exit_code=0 if absorbe_cancelacion else 2,
+            job_empty_without_termination=True,
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(pending, timeout=2)
+        events = []
+        while not broker._events.empty():
+            events.append(broker._events.get_nowait())
+        (exit_event,) = [event for event in events if event.get("event") == "worker_exit"]
+        assert (exit_event.get("cooperative_cancel_confirmed") is True) is not absorbe_cancelacion
+        if not absorbe_cancelacion:
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(read_authenticated_message(reader, desc.secret), timeout=0.04)
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
 
 
 # ---------------------------------------------------------------------------
@@ -579,17 +679,8 @@ async def test_dispatch_sin_interseccion_no_se_ve_afectado(tmp_path: pathlib.Pat
     assert llamado == ["plano"]
 
 
-def test_pr_586b_registra_solo_los_dos_tool_ids_gui_cerrados() -> None:
-    """TexGen/DynDOLOD son handlers de sesión específicos; synthesis y xedit_grass se suman al mapa plano."""
-    assert set(_default_session_handlers()) == {"texgen", "dyndolod"}
+def test_registra_handlers_de_sesion_y_submit_sin_exec_generico() -> None:
+    """xEdit Grass usa submit; TexGen, DynDOLOD, NGIO y Wrye Bash usan sesiones."""
+    assert set(_default_session_handlers()) == {"texgen", "dyndolod", "ngio", "wrye_bash"}
     assert set(_default_handlers()) == {"health", "loot_sort", "synthesis", "bodyslide", "xedit_grass"}
-    assert {
-        "health",
-        "loot_sort",
-        "texgen",
-        "dyndolod",
-        "synthesis",
-        "bodyslide",
-        "ngio",
-        "xedit_grass",
-    } == ALLOWED_VFS_TOOL_IDS
+    assert set(_default_session_handlers()) | set(_default_handlers()) == ALLOWED_VFS_TOOL_IDS

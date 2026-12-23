@@ -69,6 +69,15 @@ DAG) y §2.6 (reglas de Wrye Bash), U-06 (contrato de veredicto), T-27 / F8 USVF
 8. **La fase 2 es read-only.** No requiere HITL ni lock: solo lee. La lectura del artefacto
    (huella completa por chunks de 1 MiB) va a un hilo para no bloquear el event loop del daemon.
 
+> **Excepción opt-in (2026-12-23, [ADR 0020](0020-etapa-6-desatendida-headless.md)).** Con
+> `headless_experimental` elegido por el operador, `preparar` construye el parche en vez de
+> describirlo, y por eso pide una aprobación propia (`aprobar_construccion`): sin canal o sin
+> respuesta, no construye. `ejecutar_fase_asistida` separa esa decisión en
+> `_rechazo_o_construccion_headless` para que todo resultado —rechazo, build o vía asistida— salga
+> por una única línea que lo registra. No es un ejecutor nuevo: el servicio sigue sin spawnear, sin
+> locks y sin TX; quien muta es el backend inyectado. La vía asistida no cambia ni pide aprobación.
+> Anclas: `tests/test_stage6_aprobacion_headless.py` y `tests/test_wrye_bash_retiro_headless.py`.
+
 ## 3. Por qué asistida y no retiro del dispatcher
 
 | | Asistida | Retiro |

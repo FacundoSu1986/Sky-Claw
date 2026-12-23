@@ -22,7 +22,7 @@ import pathlib
 from collections.abc import Callable
 from typing import Any
 
-from sky_claw.app.comandos import ordenar_loot
+from sky_claw.app.comandos import construir_bashed_patch, ordenar_loot
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
@@ -187,6 +187,7 @@ class AsyncToolRegistry:
         # decisión humana y copian hasta 900 s, más que el round del router). Lo arma el
         # AppContext con el aviso del guard y su cleanup; None = la admisión falla cerrada.
         admisiones_nativas: Any | None = None,
+        wrye_bash_service: Any | None = None,
         # PR 2c-2a (R-8): gestor de las corridas de BodySlide en segundo plano. El round del
         # router cancela a los 120 s, y desde 2c-1 cancelar con el proceso lanzado deja la
         # config en HOLD. Lo arma el AppContext con el aviso del guard y su cleanup;
@@ -233,6 +234,7 @@ class AsyncToolRegistry:
         # al registry. Misma primitiva que usa `app_context._resolve_mo2_profile`.
         self._mo2_profile = assert_safe_component(mo2_profile, field="mo2_profile")
         self._path_resolver = path_resolver
+        self._wrye_bash_service = wrye_bash_service
         self._tools: dict[str, ToolDescriptor] = {}
         self._register_builtins()
 
@@ -558,6 +560,17 @@ class AsyncToolRegistry:
             ordenar_loot.NOMBRE_AGENTE, motivo=texto.motivo, detalle=texto.detalle, plazo=PLAZO_APROBACION_EN_ROUND_S
         )
 
+    async def _aprobar_construccion_de_etapa6(self, perfil: str) -> str | None:
+        """Canal del build headless de la etapa 6: ``None`` si el operador aprueba, o el motivo del rechazo."""
+        texto = construir_bashed_patch.texto_de_aprobacion(perfil)
+        rechazo = await self._aprobador_de_corrida(
+            construir_bashed_patch.NOMBRE,
+            motivo=texto.motivo,
+            detalle=texto.detalle,
+            plazo=PLAZO_APROBACION_EN_ROUND_S,
+        )()
+        return None if rechazo is None else str(json.loads(rechazo)["message"])
+
     async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         """Execute a registered tool with centralized Pydantic validation.
 
@@ -771,9 +784,9 @@ class AsyncToolRegistry:
         # run_bodyslide piden la aprobación del operador antes de correr, además del lock distribuido
         # que las serializa contra la GUI. Antes la capa del agente era lock-only (#217); el lock
         # serializa, pero no autoriza: un modelo puede llamar una tool porque se lo pidió un texto que
-        # leyó, no el operador. `generate_bashed_patch` (#862 + ADR 0016 §7) y `run_xedit_script`
-        # siguen fuera: el primero solo ejecuta las fases asistidas no destructivas (`preparar` /
-        # `verificar`) y el segundo está limitado a diagnósticos read-only bundleados. La GUI no pasa
+        # leyó, no el operador. `generate_bashed_patch` pregunta sólo cuando va a construir (build headless
+        # experimental, ADR 0020): sus fases asistidas no mutan (ADR 0016 §7). `run_xedit_script` sigue
+        # fuera: está limitado a diagnósticos read-only bundleados. La GUI no pasa
         # por acá: sus Rituales ya tienen el HitlGateMiddleware.
         self._tools["run_pandora"] = ToolDescriptor(
             name="run_pandora",
@@ -911,13 +924,14 @@ class AsyncToolRegistry:
         self._tools["generate_bashed_patch"] = ToolDescriptor(
             name="generate_bashed_patch",
             description=(
-                "Stage 6 (Bashed Patch) — ASSISTED: the patch is built by the human in the Wrye Bash GUI "
-                "launched from MO2; Sky-Claw never builds it headless. Pass fase='preparar' to get the "
-                "steps plus the previous fingerprint of the artifact, and fase='verificar' afterwards to "
-                "get the verdict derived from the artifact on disk and the profile's plugins.txt."
+                "Stage 6 (Bashed Patch): assisted by default. The operator can authorize experimental "
+                "WB315 headless in an isolated VM for this session and profile. The model cannot choose "
+                "mode, executable, paths or profile. fase='preparar' prepares the assisted steps, or builds "
+                "only when the operator explicitly authorized headless and agent access. A verified build "
+                "remains inactive and pending independent activation. fase='verificar' verifies existing evidence."
             ),
-            # ADR 0016: `fase` es el único argumento que el LLM elige, y las dos fases son de
-            # sólo lectura. El perfil lo fija el registry (mo2_profile), no el modelo.
+            # ADR 0016: `fase` es el único argumento que el LLM elige. Las dos fases asistidas son de
+            # sólo lectura; el build headless pide aprobación. El perfil lo fija el registry (mo2_profile), no el modelo.
             params_model=GenerateBashedPatchParams,
             # #315 → ADR 0016 (PR B): mismo servicio que el Ritual de la GUI y el
             # SupervisorAgent, y la MISMA ruta de enrutado (`ejecutar_fase_asistida`).
@@ -927,7 +941,9 @@ class AsyncToolRegistry:
                 path_resolver=self._path_resolver,
                 profile=self._mo2_profile,
                 fase=fase,
+                service=self._wrye_bash_service,
                 journal=self._journal,
+                aprobar_construccion=self._aprobar_construccion_de_etapa6,
             ),
         )
         # #661: etapa 9 desde la superficie remota. Lanza un TRABAJO en segundo

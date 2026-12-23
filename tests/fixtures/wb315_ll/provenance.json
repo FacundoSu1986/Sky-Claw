@@ -1,0 +1,237 @@
+{
+  "schema": 1,
+  "fecha": "2026-11-11",
+  "evidencia_historica": "docs/validation/2026-11-07_etapa6_wb_sidecar/13-evidencia-port-v315.json",
+  "evidencia_historica_sha256": "fbe0f0c97f7ecf0af73be1599289a9a8cc34ee017f0fd0486253047e6aee70ff",
+  "alcance_oraculo": "PatchDialog.PatchExecute instrumentado v315; lanzamiento stock y USVFS no verificados por la evidencia histÃ³rica",
+  "archivos": [
+    {
+      "path": "merge/SkyClawListBase.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-06ab2eee3ee3413d95aa1bccf4f2de60\\game\\Data\\SkyClawListBase.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+      "bytes": 527,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "merge/SkyClawFixtureA.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-06ab2eee3ee3413d95aa1bccf4f2de60\\game\\Data\\SkyClawFixtureA.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+      "bytes": 621,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "merge/SkyClawFixtureB.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-06ab2eee3ee3413d95aa1bccf4f2de60\\game\\Data\\SkyClawFixtureB.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "a5de29dddf06ec151258a461995feb3091d57d12bf8477e027beb802bec5664f",
+      "bytes": 621,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "merge/Bashed Patch, 0.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-06ab2eee3ee3413d95aa1bccf4f2de60\\game\\Data\\Bashed Patch, 0.esp",
+      "rol": "baseline_gui_v315",
+      "sha256": "f4872ef3d76398369255db60e632d0177b08e7bb63dac0a67b7569acf6fb04b0",
+      "bytes": 762,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev/SkyClawListBase.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-5933f9f9d3d64dbdafd19db0785e89cc\\game\\Data\\SkyClawListBase.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "53b74cd3fdf4825729094c40ba0b78ce4f7fb24c53c1f48f53b00d6529577e8a",
+      "bytes": 581,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev/SkyClawFixtureA.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-5933f9f9d3d64dbdafd19db0785e89cc\\game\\Data\\SkyClawFixtureA.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "b58bc4ef4d748223cad9ced46e122edbb383236e138a84b4926467f47f9a6deb",
+      "bytes": 675,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev/SkyClawFixtureB.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-5933f9f9d3d64dbdafd19db0785e89cc\\game\\Data\\SkyClawFixtureB.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "b8b3bf4398c51d521b32b43555d0406adc959b0d46310e7d5f5b588681c46981",
+      "bytes": 551,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev/Bashed Patch, 0.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-5933f9f9d3d64dbdafd19db0785e89cc\\game\\Data\\Bashed Patch, 0.esp",
+      "rol": "baseline_gui_v315",
+      "sha256": "ae2eaa080c07ceee0dfa5bc0e69e804a007b11213d06fe485a96380c34d3cb58",
+      "bytes": 708,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev-control/SkyClawListBase.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-bf0d6e0c37594651aa052cf8d445eb23\\game\\Data\\SkyClawListBase.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "53b74cd3fdf4825729094c40ba0b78ce4f7fb24c53c1f48f53b00d6529577e8a",
+      "bytes": 581,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev-control/SkyClawFixtureA.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-bf0d6e0c37594651aa052cf8d445eb23\\game\\Data\\SkyClawFixtureA.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "b58bc4ef4d748223cad9ced46e122edbb383236e138a84b4926467f47f9a6deb",
+      "bytes": 675,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev-control/SkyClawFixtureB.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-bf0d6e0c37594651aa052cf8d445eb23\\game\\Data\\SkyClawFixtureB.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "cf3bd8c8896399833d0d14ca26d2007e382ad86e25a6224d30b4b5910cc01553",
+      "bytes": 567,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "delev-control/Bashed Patch, 0.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-bf0d6e0c37594651aa052cf8d445eb23\\game\\Data\\Bashed Patch, 0.esp",
+      "rol": "baseline_gui_v315",
+      "sha256": "fe46aa559ef1c1f3b3ecb027955d17b5e99fc44d9571921b46c5b521633593a7",
+      "bytes": 762,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev/SkyClawListBase.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-4376a9ac591141c09bb6abdb95ee620b\\game\\Data\\SkyClawListBase.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+      "bytes": 527,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev/SkyClawFixtureA.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-4376a9ac591141c09bb6abdb95ee620b\\game\\Data\\SkyClawFixtureA.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+      "bytes": 621,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev/SkyClawFixtureB.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-4376a9ac591141c09bb6abdb95ee620b\\game\\Data\\SkyClawFixtureB.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "277a8598cce0c50defdd685fe7ca78df3023290ce84d8507d1c3359af90275ea",
+      "bytes": 605,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev/Bashed Patch, 0.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-4376a9ac591141c09bb6abdb95ee620b\\game\\Data\\Bashed Patch, 0.esp",
+      "rol": "baseline_gui_v315",
+      "sha256": "3f3bbdcd12a90f0386f6f7f883e8520b25a1ba114e9a75f4dbcda5800cc66498",
+      "bytes": 762,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev-control/SkyClawListBase.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-3142d4818f584f85b32b4dc04f2f6f2a\\game\\Data\\SkyClawListBase.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+      "bytes": 527,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev-control/SkyClawFixtureA.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-3142d4818f584f85b32b4dc04f2f6f2a\\game\\Data\\SkyClawFixtureA.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+      "bytes": 621,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev-control/SkyClawFixtureB.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-3142d4818f584f85b32b4dc04f2f6f2a\\game\\Data\\SkyClawFixtureB.esp",
+      "rol": "entrada_sintetica_generada",
+      "sha256": "c86c472597a28eb17b37106cfe7716430896a0da022bfdd5eeb329742f855e2c",
+      "bytes": 621,
+      "registros_bethesda_copiados": 0
+    },
+    {
+      "path": "relev-control/Bashed Patch, 0.esp",
+      "origen": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-3142d4818f584f85b32b4dc04f2f6f2a\\game\\Data\\Bashed Patch, 0.esp",
+      "rol": "baseline_gui_v315",
+      "sha256": "a9978dfaf68f9c984243af46341c8c6cc7d459bb87aab1078c261388d4203044",
+      "bytes": 762,
+      "registros_bethesda_copiados": 0
+    }
+  ],
+  "corridas": [
+    {
+      "scenario": "merge",
+      "root_gui": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-06ab2eee3ee3413d95aa1bccf4f2de60",
+      "manifest_sha256": "136379b1263cd3d4693a08662c163bb2866af8d1d3103e296fe4b67242e4bfd5",
+      "semantic_check_sha256": "23dfca823ef02a1c09094902b9cb025582328b045c4abee82cb5481243873879",
+      "load_order_historico": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp",
+        "Bashed Patch, 0.esp"
+      ]
+    },
+    {
+      "scenario": "delev",
+      "root_gui": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-5933f9f9d3d64dbdafd19db0785e89cc",
+      "manifest_sha256": "afe8f4f9a6574eadb12bc4756fe127648f852336fd8715b35a6ecb42ab1218d7",
+      "semantic_check_sha256": "e150ed4abb4dcdd42525e749179287456cb6f0d041ac103530a5aa7513be6ba3",
+      "load_order_historico": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp",
+        "Bashed Patch, 0.esp"
+      ]
+    },
+    {
+      "scenario": "delev-control",
+      "root_gui": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-bf0d6e0c37594651aa052cf8d445eb23",
+      "manifest_sha256": "0e09663043c33d35542a59b861db5a28b717e23ea35670b37b75f1c2a0469c2c",
+      "semantic_check_sha256": "23dfca823ef02a1c09094902b9cb025582328b045c4abee82cb5481243873879",
+      "load_order_historico": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp",
+        "Bashed Patch, 0.esp"
+      ]
+    },
+    {
+      "scenario": "relev",
+      "root_gui": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-4376a9ac591141c09bb6abdb95ee620b",
+      "manifest_sha256": "38b1c2dec59b757544f129da9381058ecfbfe63fa531dd139a618e78a5a211d8",
+      "semantic_check_sha256": "f80c553585bfe4833fd14285ee9b121cc67821a90e08025ba388bbcd958d1bc9",
+      "load_order_historico": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp",
+        "Bashed Patch, 0.esp"
+      ]
+    },
+    {
+      "scenario": "relev-control",
+      "root_gui": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-3142d4818f584f85b32b4dc04f2f6f2a",
+      "manifest_sha256": "ea0289f9961123093d8c343f14987c7ea3eceb6c88bbfbe00b1f002c19d11ddf",
+      "semantic_check_sha256": "23dfca823ef02a1c09094902b9cb025582328b045c4abee82cb5481243873879",
+      "load_order_historico": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp",
+        "Bashed Patch, 0.esp"
+      ]
+    }
+  ],
+  "evidencia_historica_sha256_normalizacion": "UTF-8 con saltos LF; contenido del blob Git, independiente de CRLF del checkout"
+}

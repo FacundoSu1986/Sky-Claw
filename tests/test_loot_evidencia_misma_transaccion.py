@@ -26,6 +26,7 @@ import pytest
 from sky_claw.app.db.journal import OperationJournal, OperationStatus, OperationType
 from sky_claw.app.orchestrator.preview.action_manifest import build_action_manifest
 from sky_claw.app.orchestrator.preview.flight_report import compose_flight_report_from_journal
+from sky_claw.local.mo2.wrye_bash_binding import _guard_orden_bajo_lease
 from sky_claw.local.tools.grass_cache_service import GrassCacheService
 from sky_claw.local.tools.loot_service import LootSortingService
 from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
@@ -55,6 +56,7 @@ async def _guard_grass(journal: OperationJournal, instancia: pathlib.Path, perfi
 #: La familia de guards que consumen el informe de LOOT, por ``archivo:Clase.método``.
 #: El censo AST de abajo debe coincidir con estas claves por igualdad literal.
 _GUARDS: dict[str, _Guard] = {
+    "sky_claw/local/mo2/wrye_bash_binding.py:_guard_orden_bajo_lease": _guard_orden_bajo_lease,
     "sky_claw/local/tools/wrye_bash_service.py:WryeBashPipelineService._stage_guard": _guard_wrye_bash,
     "sky_claw/local/tools/grass_cache_service.py:GrassCacheService._stage_guard": _guard_grass,
 }
@@ -219,6 +221,8 @@ def _funciones_que_nombran(nombre: str) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
+# RC6 suma la revalidación dentro del bloqueo de orden de carga del backend WB315.
+# Se somete a los mismos casos con journal real que los dos guards de entrada.
 # Re-pin P0-C (§11.4): los 3 censos siguen siendo IGUALDAD LITERAL, sin
 # ``<=``/``issubset`` ni conteos tolerantes. Racional: la primitiva ÚNICA
 # ``evaluar_evidencia_loot_con_informe`` devuelve ``(EvidenciaLoot, entrada)``;
@@ -232,8 +236,9 @@ def _funciones_que_nombran(nombre: str) -> set[str]:
 
 
 def test_la_familia_de_guards_consumidores_esta_congelada() -> None:
-    """Censo 1/3: exactamente los dos guards de ``_GUARDS`` usan la capa compartida."""
+    """Censo 1/3: exactamente los tres guards de ``_GUARDS`` usan la capa compartida."""
     assert _funciones_que_nombran("evaluar_guard_etapa5") == {
+        "sky_claw/local/mo2/wrye_bash_binding.py:_guard_orden_bajo_lease",
         "sky_claw/local/tools/wrye_bash_service.py:WryeBashPipelineService._stage_guard",
         "sky_claw/local/tools/grass_cache_service.py:GrassCacheService._stage_guard",
     }
