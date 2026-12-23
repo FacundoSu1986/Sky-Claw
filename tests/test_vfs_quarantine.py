@@ -292,6 +292,25 @@ async def test_liberar_se_niega_si_un_broker_vivo_es_dueno_del_lock(tmp_path: pa
         await broker.close()
 
 
+async def test_liberar_respeta_la_guardia_antes_de_que_el_broker_publique_su_lock(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state_dir = tmp_path / "estado"
+    await _con_marcador(state_dir)
+    broker = _broker(state_dir)
+    rutas = rutas_de_estado(state_dir, _INSTANCIA)
+    original = rutas.marcador.read_bytes()
+    monkeypatch.setattr(broker, "_acquire_instance_lock_metadata", lambda: None)
+    broker._acquire_instance_file_lock()
+    try:
+        assert not rutas.lock.exists()
+        with pytest.raises(CuarentenaNoLiberableError, match="guardia"):
+            liberar_cuarentena(state_dir, _INSTANCIA, evidencia="fixture descartable")
+        assert rutas.marcador.read_bytes() == original
+    finally:
+        broker._release_instance_file_lock()
+
+
 async def test_liberar_se_niega_si_el_dueno_del_lock_envenenado_sigue_vivo(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -486,7 +505,7 @@ def test_el_pid_de_este_proceso_con_otra_identidad_no_es_el_dueno_del_lock_enven
 def test_el_pid_de_este_proceso_con_su_identidad_o_sin_ella_sigue_siendo_conservador(tmp_path: pathlib.Path) -> None:
     """Control positivo del test de arriba: misma identidad → dueño vivo; lock antiguo sin ``create_time`` → conservador."""
     propio = psutil.Process(os.getpid()).create_time()
-    con_identidad = tmp_path / "con"
+    con_identidad = tmp_path / "con-identidad"
     sin_identidad = tmp_path / "sin"
     _envenenar_a_mano(con_identidad, pid=os.getpid(), create_time=propio)
     _envenenar_a_mano(sin_identidad, pid=os.getpid())

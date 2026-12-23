@@ -126,6 +126,7 @@
 - [0017 — Exclusión de mutación de `modorganizer.ini` (P5-C2)](0017-mo2-exclusion-gate.md)
 - [0018 — Auditoría nativa de plugins con el xEdit Bridge](0018-auditoria-nativa-xedit-bridge.md)
 - [0019 — Operación de Synthesis en dos fases bajo MO2 USVFS (Etapa 7)](0019-synthesis-two-phase-usvfs.md)
+- [0020 — Etapa 6 desatendida headless (Propuesta)](0020-etapa-6-desatendida-headless.md)
 
 Un ADR explica una decisión. Para saber cuánto está implementado, contrastarlo
 con código, tests y la sección de alcance del propio ADR.

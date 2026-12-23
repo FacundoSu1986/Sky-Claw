@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import mimetypes
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -909,7 +910,11 @@ def main_page() -> None:
             auto_approve=modo_local_enabled(),
             tab_id=current_tab_id(),
             # H-12: el modo de la etapa 9 lo elige el operador en la tarjeta; se lee ACÁ, con contexto de cliente.
-            payload=payload_de_generar(tool_key, modo_de_interaccion_del_cliente()),
+            payload=payload_de_generar(
+                tool_key,
+                modo_de_interaccion_del_cliente(),
+                solo_masterlist_local=os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1",
+            ),
         ),
         name="gui-ritual-run",
     )

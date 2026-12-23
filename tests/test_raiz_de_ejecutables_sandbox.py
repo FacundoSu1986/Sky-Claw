@@ -24,7 +24,9 @@ from sky_claw.app_context import _VARIABLES_DE_EJECUTABLES, _construir_raices_sa
 RAIZ_REPO = pathlib.Path(__file__).resolve().parents[1]
 
 #: Variables que el resolver valida y que NO son ejecutables: son raíces por sí mismas.
-_VARIABLES_DE_RAIZ = frozenset({"SKYRIM_PATH", "MO2_PATH", "MO2_MODS_PATH", "mo2_install_dir", "XEDIT_BRIDGE_ROOT"})
+_VARIABLES_DE_RAIZ = frozenset(
+    {"SKYRIM_PATH", "MO2_PATH", "MO2_MODS_PATH", "mo2_install_dir", "XEDIT_BRIDGE_ROOT", "Skyrim seleccionado"}
+)
 
 
 def _raices(tmp_path: pathlib.Path) -> list[pathlib.Path]:

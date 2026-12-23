@@ -369,7 +369,7 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
   Authenticode. El workflow incluye `Cosign sign-blob`, pero no un paso de
   Authenticode ni `signtool`; esta tarea no inspeccionó la firma PE histórica.
   Los cambios actuales siguen en `[Unreleased]`.
-- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` cubre **prácticamente todo `sky_claw.*` / `sky_claw.app.*`**, con re-habilitación puntual de checks en un subconjunto de `core.*` y en `orchestrator.sync_engine`. El grueso del código no está type-checked aún.
+- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 78 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. Ancla: `tests/test_mypy_exencion_explicita.py`.
 - **Estado vivo** — consultar `docs/pending_ooda_status.md` y reverificar cada
   ítem contra el árbol actual; un roadmap o auditoría fechada no sustituye esa
   comprobación.
