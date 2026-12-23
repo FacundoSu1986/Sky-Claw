@@ -486,8 +486,7 @@ async def test_la_apertura_standalone_espera_a_la_conversion_rival(tmp_path: pat
     db = tmp_path / "base.db"
     _sembrar_db_en_modo_delete(db)
     holder = _SostieneLockSQLite(db)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no consiguió su lock"
+    holder.iniciar_y_esperar()
 
     async def _liberar_tarde() -> None:
         await asyncio.sleep(0.3)

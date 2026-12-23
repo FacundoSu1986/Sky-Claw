@@ -8,6 +8,7 @@ copias de la misma regla terminan desalineadas; por eso vive acá.
 
 from __future__ import annotations
 
+import math
 import os
 
 import psutil
@@ -43,7 +44,7 @@ def proceso_dueno_sigue_vivo(pid: int, create_time_esperado: object) -> bool:
     # arranque tras un crash del broker). create_time da la identidad estable del
     # proceso, mismo patrón que vfs.MO2Controller._kill_process_tree (review #302).
     try:
-        create_time = psutil.Process(pid).create_time()
+        create_time: float = psutil.Process(pid).create_time()
     except psutil.NoSuchProcess:
         return False  # el dueño murió: PID libre
     except psutil.Error:
@@ -51,4 +52,10 @@ def proceso_dueno_sigue_vivo(pid: int, create_time_esperado: object) -> bool:
     # Vivo salvo que el create_time registrado no coincida (PID reusado por otro
     # proceso ⇒ el dueño original ya murió). Un registro sin create_time (None)
     # no dispara la reclamación: se trata como vivo (conservador).
-    return not (isinstance(create_time_esperado, (int, float)) and create_time != create_time_esperado)
+    if (
+        isinstance(create_time_esperado, bool)
+        or not isinstance(create_time_esperado, (int, float))
+        or not 0 < create_time_esperado < math.inf
+    ):
+        return True
+    return create_time == create_time_esperado

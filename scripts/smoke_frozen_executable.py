@@ -12,18 +12,17 @@ import locale
 import math
 import os
 import pathlib
-import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
-from contextlib import suppress
+from contextlib import ExitStack
 from typing import Any, Final
 
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 60.0
 _DIAGNOSTIC_LIMIT: Final[int] = 4_000
-_TASKKILL_TIMEOUT_SECONDS: Final[float] = 5.0
 _PROCESS_REAP_TIMEOUT_SECONDS: Final[float] = 2.0
 _SIGNAL_KILL: Final[int] = int(getattr(signal, "SIGKILL", signal.SIGTERM))
 _SENSITIVE_ENV_MARKERS: Final[tuple[str, ...]] = (
@@ -85,6 +84,11 @@ def _construir_entorno_aislado(perfil: pathlib.Path, temporal: pathlib.Path) -> 
             "LOCALAPPDATA": str(local_appdata),
             "TEMP": str(temporal),
             "TMP": str(temporal),
+            "TMPDIR": str(temporal),
+            # Hasta --help construye Config. El llavero pertenece a la cuenta y
+            # sigue disponible aunque se reemplacen HOME y USERPROFILE.
+            "SKYCLAW_ISOLATED": "1",
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring",
         }
     )
     return entorno
@@ -143,73 +147,252 @@ def _formatear_evidencia(
     return "\n\n".join(secciones)
 
 
-def _taskkill_arbol(pid: int) -> str | None:
-    taskkill = shutil.which("taskkill")
-    if taskkill is None:
-        system_root = os.environ.get("SYSTEMROOT", r"C:\Windows")
-        candidato = pathlib.Path(system_root) / "System32" / "taskkill.exe"
-        if candidato.is_file():
-            taskkill = str(candidato)
-    if taskkill is None:
-        return "no se encontró taskkill para terminar el árbol de procesos"
+if sys.platform == "win32":
+    import ctypes as ct
+    import msvcrt
+    from ctypes import wintypes as wt
 
-    opciones: dict[str, Any] = {}
-    if hasattr(subprocess, "CREATE_NO_WINDOW"):
-        opciones["creationflags"] = subprocess.CREATE_NO_WINDOW
-    try:
-        taskkill_process = subprocess.Popen(
-            [taskkill, "/T", "/F", "/PID", str(pid)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-            shell=False,
-            **opciones,
-        )
-    except OSError as exc:
-        return f"no se pudo iniciar taskkill: {exc}"
+    _ATTRIBUTE_HANDLE_LIST = 0x00020002
+    _ATTRIBUTE_JOB_LIST = 0x0002000D
+    _KILL_ON_JOB_CLOSE = 0x2000
+    _JOB_ACCOUNTING = 1
+    _JOB_EXTENDED_LIMIT = 9
+    _CREATE_SUSPENDED = 0x00000004
+    _CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    _STARTF_USESTDHANDLES = 0x00000100
 
-    try:
-        taskkill_process.wait(timeout=_TASKKILL_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        with suppress(OSError):
-            taskkill_process.kill()
+    class _StartupInfoEx(ct.Structure):
+        # STARTUPINFOEXW. Se omiten las opciones de ventana.
+        _fields_ = [
+            ("cb", wt.DWORD),
+            ("lpReserved", wt.LPWSTR),
+            ("lpDesktop", wt.LPWSTR),
+            ("lpTitle", wt.LPWSTR),
+            ("geometria", wt.DWORD * 7),
+            ("dwFlags", wt.DWORD),
+            ("wShowWindow", wt.WORD),
+            ("cbReserved2", wt.WORD),
+            ("lpReserved2", ct.c_void_p),
+            ("hStdInput", wt.HANDLE),
+            ("hStdOutput", wt.HANDLE),
+            ("hStdError", wt.HANDLE),
+            ("lpAttributeList", ct.c_void_p),
+        ]
+
+    class _ProcessInfo(ct.Structure):
+        _fields_ = [("process", wt.HANDLE), ("thread", wt.HANDLE), ("_ids", wt.DWORD * 2)]
+
+    class _JobLimits(ct.Structure):
+        _fields_ = [
+            ("tiempos", ct.c_int64 * 2),
+            ("flags", wt.DWORD),
+            ("minimo", ct.c_size_t),
+            ("maximo", ct.c_size_t),
+            ("procesos", wt.DWORD),
+            ("afinidad", ct.c_size_t),
+            ("prioridad", wt.DWORD),
+            ("clase", wt.DWORD),
+            ("io", ct.c_uint64 * 6),
+            ("memoria", ct.c_size_t * 4),
+        ]
+
+    class _JobAccounting(ct.Structure):
+        _fields_ = [
+            ("tiempos", ct.c_int64 * 4),
+            ("fallos", wt.DWORD),
+            ("total", wt.DWORD),
+            ("activos", wt.DWORD),
+            ("terminados", wt.DWORD),
+        ]
+
+    def _kernel_smoke() -> ct.WinDLL:
+        api = ct.WinDLL("kernel32.dll", use_last_error=True)
+        h, d, v, s, b = wt.HANDLE, wt.DWORD, ct.c_void_p, ct.c_size_t, wt.BOOL
+        firmas: dict[str, tuple[Any, ...]] = {
+            "CreateJobObjectW": (h, v, wt.LPCWSTR),
+            "SetInformationJobObject": (b, h, d, v, d),
+            "QueryInformationJobObject": (b, h, d, v, d, v),
+            "InitializeProcThreadAttributeList": (b, v, d, d, v),
+            "UpdateProcThreadAttribute": (b, v, d, s, v, s, v, v),
+            "DeleteProcThreadAttributeList": (None, v),
+            "CreateProcessW": (b, wt.LPCWSTR, wt.LPWSTR, v, v, b, d, v, wt.LPCWSTR, v, v),
+            "IsProcessInJob": (b, h, h, v),
+            "ResumeThread": (d, h),
+            "WaitForSingleObject": (d, h, d),
+            "GetExitCodeProcess": (b, h, v),
+            "TerminateJobObject": (b, h, d),
+            "CloseHandle": (b, h),
+        }
+        for nombre, (tipo, *argumentos) in firmas.items():
+            funcion = getattr(api, nombre)
+            funcion.restype = tipo
+            funcion.argtypes = argumentos
+        return api
+
+    def _comprobar_win32(resultado: object) -> None:
+        if not resultado:
+            raise ct.WinError(ct.get_last_error())
+
+    def _cuentas(api: ct.WinDLL, job: int) -> _JobAccounting:
+        datos = _JobAccounting()
+        _comprobar_win32(api.QueryInformationJobObject(job, _JOB_ACCOUNTING, ct.byref(datos), ct.sizeof(datos), None))
+        return datos
+
+    def _esperar_cierre(api: ct.WinDLL, job: int, proceso: int, plazo: float) -> bool:
+        """La salida de la raíz sólo habilita la espera del último descendiente."""
+        limite = time.monotonic() + plazo
+        while True:
+            restante = max(0.0, limite - time.monotonic())
+            espera = api.WaitForSingleObject(proceso, math.ceil(min(restante, 60) * 1000))
+            if espera == 0:
+                if _cuentas(api, job).activos == 0:
+                    return True
+                time.sleep(min(0.01, restante))
+            elif espera != 258:  # WAIT_TIMEOUT
+                raise ct.WinError(ct.get_last_error())
+            if time.monotonic() >= limite:
+                return False
+
+    def _cerrar_job(api: ct.WinDLL, job: int, proceso: int) -> str | None:
         try:
-            taskkill_process.wait(timeout=_PROCESS_REAP_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            return "taskkill excedió su límite y no se pudo recolectar a tiempo"
-        return "taskkill excedió su límite; se forzó el cierre de taskkill"
+            _comprobar_win32(api.TerminateJobObject(job, 1))
+            if not _esperar_cierre(api, job, proceso, _PROCESS_REAP_TIMEOUT_SECONDS):
+                return "no se acreditó el vaciado del Job del smoke"
+        except OSError as exc:
+            return f"error al vaciar el Job del smoke: {exc}"
+        return None
 
-    if taskkill_process.returncode not in (0, 128):
-        return f"taskkill terminó con código {taskkill_process.returncode}"
-    # 128 = ERROR_WAIT_NO_CHILDREN / no running instance: el PID ya no existe.
-    # Es un éxito para la intención de cleanup (el proceso no está vivo).
-    return None
+    def _crear_suspendido(
+        api: ct.WinDLL,
+        job: int,
+        comando: Sequence[str],
+        cwd: pathlib.Path,
+        env: dict[str, str],
+        salida: int,
+        error: int,
+        recursos: ExitStack,
+    ) -> _ProcessInfo:
+        """Asocia el Job al crear la raíz. Sólo los tres descriptores de E/S son heredables."""
+        imagen = comando[0]
+        if not pathlib.Path(imagen).is_absolute() or any("\0" in s for s in comando):
+            raise OSError("el smoke exige una ruta absoluta y argumentos válidos")
+        if any(not k or "=" in k or "\0" in k or "\0" in v for k, v in env.items()):
+            raise OSError("entorno inválido para el smoke")
+        bloque = ct.create_unicode_buffer(
+            "\0".join(f"{k}={v}" for k, v in sorted(env.items(), key=lambda p: p[0].upper())) + "\0"
+        )
+        linea = subprocess.list2cmdline(comando)
+        sys.audit("subprocess.Popen", imagen, linea, cwd, env)
+        memoria = ct.c_size_t()
+        if (
+            api.InitializeProcThreadAttributeList(None, 2, 0, ct.byref(memoria))
+            or ct.get_last_error() != 122
+            or not memoria.value
+        ):
+            raise OSError("no se pudo dimensionar la lista de atributos")
+        atributos = ct.create_string_buffer(memoria.value)
+        with ExitStack() as temporal:
+            entrada = temporal.enter_context(open(os.devnull, "rb"))
+            heredados = (wt.HANDLE * 3)()
+            for i, fd in enumerate((entrada.fileno(), salida, error)):
+                dup = os.dup(fd)
+                temporal.callback(os.close, dup)
+                os.set_inheritable(dup, True)
+                heredados[i] = msvcrt.get_osfhandle(dup)
+            lista = (wt.HANDLE * 1)(job)
+            _comprobar_win32(api.InitializeProcThreadAttributeList(atributos, 2, 0, ct.byref(memoria)))
+            temporal.callback(api.DeleteProcThreadAttributeList, atributos)
+            for clave, datos in ((_ATTRIBUTE_JOB_LIST, lista), (_ATTRIBUTE_HANDLE_LIST, heredados)):
+                _comprobar_win32(
+                    api.UpdateProcThreadAttribute(atributos, 0, clave, datos, ct.sizeof(datos), None, None)
+                )
+            inicio = _StartupInfoEx()
+            inicio.cb = ct.sizeof(inicio)
+            inicio.dwFlags = _STARTF_USESTDHANDLES
+            inicio.hStdInput, inicio.hStdOutput, inicio.hStdError = heredados
+            inicio.lpAttributeList = ct.addressof(atributos)
+            flags = (
+                subprocess.CREATE_NO_WINDOW
+                | _CREATE_SUSPENDED
+                | _CREATE_UNICODE_ENVIRONMENT
+                | _EXTENDED_STARTUPINFO_PRESENT
+            )
+            proc = _ProcessInfo()
+            _comprobar_win32(
+                api.CreateProcessW(
+                    imagen,
+                    ct.create_unicode_buffer(linea),
+                    None,
+                    None,
+                    True,
+                    flags,
+                    bloque,
+                    str(cwd),
+                    ct.byref(inicio),
+                    ct.byref(proc),
+                )
+            )
+            recursos.callback(_cerrar_handle, api, proc.process)
+            recursos.callback(_cerrar_handle, api, proc.thread)
+        return proc
+
+    def _cerrar_handle(api: ct.WinDLL, handle: int) -> None:
+        _comprobar_win32(api.CloseHandle(handle))
+
+    def _ejecutar_windows(
+        comando: Sequence[str], cwd: pathlib.Path, env: dict[str, str], timeout_s: float, salida: int, error: int
+    ) -> int:
+        """Job exclusivo desde creación. Sin permiso de breakaway ni segunda vía de lanzamiento."""
+        api = _kernel_smoke()
+        with ExitStack() as recursos:
+            job = api.CreateJobObjectW(None, None)
+            _comprobar_win32(job)
+            recursos.callback(_cerrar_handle, api, job)
+            limites = _JobLimits()
+            limites.flags = _KILL_ON_JOB_CLOSE
+            _comprobar_win32(
+                api.SetInformationJobObject(job, _JOB_EXTENDED_LIMIT, ct.byref(limites), ct.sizeof(limites))
+            )
+            efectivos = _JobLimits()
+            _comprobar_win32(
+                api.QueryInformationJobObject(job, _JOB_EXTENDED_LIMIT, ct.byref(efectivos), ct.sizeof(efectivos), None)
+            )
+            if efectivos.flags != _KILL_ON_JOB_CLOSE:
+                raise OSError("contención de Job incompatible")
+            proc = _crear_suspendido(api, job, comando, cwd, env, salida, error, recursos)
+            dentro = wt.BOOL()
+            _comprobar_win32(api.IsProcessInJob(proc.process, job, ct.byref(dentro)))
+            cuentas = _cuentas(api, job)
+            if not dentro.value or cuentas.activos != 1 or cuentas.total != 1:
+                raise OSError("la raíz del smoke no pertenece al Job exclusivo")
+            if api.ResumeThread(proc.thread) != 1:
+                raise OSError("no se pudo reanudar la raíz del smoke")
+            if not _esperar_cierre(api, job, proc.process, timeout_s):
+                raise _ProcessTimeoutError(cleanup_warning=_cerrar_job(api, job, proc.process))
+            codigo = wt.DWORD()
+            _comprobar_win32(api.GetExitCodeProcess(proc.process, ct.byref(codigo)))
+            return int(codigo.value)
 
 
-def _terminar_arbol(proceso: subprocess.Popen[bytes]) -> str | None:
+def _terminar_grupo_posix(proceso: subprocess.Popen[bytes]) -> str | None:
     advertencias: list[str] = []
-    if os.name == "nt":
-        advertencia = _taskkill_arbol(proceso.pid)
-        if advertencia:
-            advertencias.append(advertencia)
+    kill_group = getattr(os, "killpg", None)
+    if kill_group is None:
+        advertencias.append("os.killpg no está disponible para terminar el grupo de procesos")
     else:
-        kill_group = getattr(os, "killpg", None)
-        if kill_group is None:
-            advertencias.append("os.killpg no está disponible para terminar el grupo de procesos")
-        else:
-            try:
-                kill_group(proceso.pid, _SIGNAL_KILL)
-            except ProcessLookupError:
-                pass
-            except OSError as exc:
-                advertencias.append(f"no se pudo terminar el grupo de procesos: {exc}")
+        try:
+            kill_group(proceso.pid, _SIGNAL_KILL)
+        except ProcessLookupError:
+            pass
+        except OSError as exc:
+            advertencias.append(f"no se pudo terminar el grupo de procesos: {exc}")
 
-        if advertencias:
-            try:
-                proceso.kill()
-            except OSError as kill_exc:
-                advertencias.append(f"tampoco se pudo terminar el proceso padre: {kill_exc}")
+    if advertencias:
+        try:
+            proceso.kill()
+        except OSError as kill_exc:
+            advertencias.append(f"tampoco se pudo terminar el proceso padre: {kill_exc}")
 
     try:
         proceso.wait(timeout=_PROCESS_REAP_TIMEOUT_SECONDS)
@@ -236,13 +419,11 @@ def _ejecutar_proceso(
     stdout_path: pathlib.Path,
     stderr_path: pathlib.Path,
 ) -> int:
-    opciones: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
-    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
-        opciones["creationflags"] = subprocess.CREATE_NO_WINDOW
-
     proceso: subprocess.Popen[bytes] | None = None
     limpieza_intentada = False
     with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
+        if sys.platform == "win32":
+            return _ejecutar_windows(comando, cwd, env, timeout_s, stdout_file.fileno(), stderr_file.fileno())
         try:
             proceso = subprocess.Popen(
                 list(comando),
@@ -253,17 +434,17 @@ def _ejecutar_proceso(
                 stderr=stderr_file,
                 close_fds=True,
                 shell=False,
-                **opciones,
+                start_new_session=True,
             )
             try:
                 return proceso.wait(timeout=timeout_s)
             except subprocess.TimeoutExpired as exc:
                 limpieza_intentada = True
-                advertencia = _terminar_arbol(proceso)
+                advertencia = _terminar_grupo_posix(proceso)
                 raise _ProcessTimeoutError(cleanup_warning=advertencia) from exc
         finally:
             if proceso is not None and proceso.poll() is None and not limpieza_intentada:
-                _terminar_arbol(proceso)
+                _terminar_grupo_posix(proceso)
 
 
 def _run_smoke_command(

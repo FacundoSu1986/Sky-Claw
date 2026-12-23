@@ -25,6 +25,7 @@ from sky_claw.local.mo2 import vfs_broker as vfs_broker_module
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
 from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
+    VfsBridgeTerminationError,
     VfsBrokerError,
     VfsExecutionBroker,
     VfsInstanceQuarantinedError,
@@ -159,6 +160,7 @@ class _BridgeFalso:
                 "instance_id": "portable-main",
                 "session_id": descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
+                "launch_provider": "job_list_v1",
             },
             secret,
         )
@@ -179,11 +181,12 @@ class _BridgeFalso:
                 "type": "launch_ack",
                 "job_id": job_id,
                 "job_object": self.broker._job_objects[job_id],
+                "containment": "job_list_v1",
             },
             self.secret,
         )
 
-    async def worker_exit(self, job_id: str, *, exit_code: int = 0) -> None:
+    async def worker_exit(self, job_id: str, *, exit_code: int = 0, job_empty: bool = True) -> None:
         await write_authenticated_message(
             self.writer,
             {
@@ -192,6 +195,8 @@ class _BridgeFalso:
                 "event": "worker_exit",
                 "job_id": job_id,
                 "wait_ok": True,
+                "job_empty": job_empty,
+                "job_object": self.broker._job_objects.get(job_id) or self.broker._quarantined_job_object,
                 "exit_code": exit_code,
             },
             self.secret,
@@ -344,6 +349,42 @@ async def test_open_session_entrega_pid_antes_del_resultado(tmp_path: pathlib.Pa
             await worker.cerrar()
         await bridge.cerrar()
         await broker.close()
+
+
+async def test_sesion_conserva_el_job_nativo_si_el_driver_termina_antes_de_entregarla(tmp_path, monkeypatch):
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    esperar_tool_started = VfsProcessSession._esperar_tool_started
+
+    async def esperar_hasta_el_cierre(session):
+        await esperar_tool_started(session)
+        assert (await session.result()).success
+
+    monkeypatch.setattr(VfsProcessSession, "_esperar_tool_started", esperar_hasta_el_cierre)
+    apertura = asyncio.create_task(broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    worker = None
+    try:
+        launch = await bridge.recv()
+        worker = await _WorkerFalso.conectar(broker, job.job_id)
+        await bridge.launch_ack(job.job_id)
+        supervised = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=2)
+        assert supervised["type"] == "supervised"
+        await worker.started(4242)
+        await worker.exited(0)
+        await worker.resultado(_resultado(job.job_id, challenge))
+        await bridge.worker_exit(job.job_id)
+
+        session = await asyncio.wait_for(apertura, timeout=3)
+        assert session.confirmed_terminal
+        assert job.job_id not in broker._job_objects
+        assert session.job_object == launch["job_object"]
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
+        await asyncio.gather(apertura, return_exceptions=True)
 
 
 # ---------------------------------------------------------------------------
@@ -762,6 +803,7 @@ async def test_cancel_detiene_el_job_y_espera_el_fence_de_worker_exit(tmp_path: 
             "protocol_version": VFS_PROTOCOL_VERSION,
             "type": "cancel",
             "job_id": job.job_id,
+            "job_object": broker._job_objects[job.job_id],
         }
         await asyncio.sleep(0.05)
         assert not cancelacion.done(), "cancel no puede resolverse antes del worker_exit causal"
@@ -796,9 +838,10 @@ async def test_cancel_tras_un_driver_exitoso_acredita_la_terminalidad(tmp_path: 
         sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data, pid=7171)
         await worker.exited(0)
         await worker.resultado(_resultado(job.job_id, challenge))
+        assert not sesion.confirmed_terminal
         await bridge.worker_exit(job.job_id)
         await _esperar_driver_terminado(sesion)
-        assert not sesion.confirmed_terminal
+        assert sesion.confirmed_terminal
 
         await asyncio.wait_for(sesion.cancel(), timeout=3)
         assert sesion.confirmed_terminal
@@ -810,20 +853,29 @@ async def test_cancel_tras_un_driver_exitoso_acredita_la_terminalidad(tmp_path: 
         await broker.close()
 
 
-async def test_cancel_tras_un_driver_fallido_no_acredita_la_terminalidad(tmp_path: pathlib.Path) -> None:
-    """Un driver que terminó con error no aporta prueba de cierre por esta vía (fail-closed)."""
+@pytest.mark.parametrize("job_empty", [True, False])
+async def test_cancel_tras_un_driver_fallido_depende_de_la_prueba_terminal(
+    tmp_path: pathlib.Path, job_empty: bool
+) -> None:
+    """El fallo del tool persiste y sólo un recibo válido permite restaurar."""
     mo2, data, challenge, job = _entorno(tmp_path)
     broker = await _broker(tmp_path)
     bridge = await _BridgeFalso.conectar(broker)
     worker = None
     try:
         sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data, pid=7272)
-        await bridge.worker_exit(job.job_id, exit_code=1)  # sin resultado
+        await bridge.worker_exit(job.job_id, exit_code=1, job_empty=job_empty)  # sin resultado
         await _esperar_driver_terminado(sesion)
 
-        with contextlib.suppress(Exception):
+        if job_empty:
             await asyncio.wait_for(sesion.cancel(), timeout=3)
-        assert not sesion.confirmed_terminal
+            with pytest.raises(VfsWorkerDisconnectedError):
+                await sesion.result()
+        else:
+            with pytest.raises(VfsBridgeTerminationError):
+                await asyncio.wait_for(sesion.cancel(), timeout=3)
+        assert sesion.confirmed_terminal is job_empty
+        assert sesion.terminality_unknown is not job_empty
     finally:
         if worker is not None:
             await worker.cerrar()
@@ -1331,3 +1383,82 @@ async def test_cancelar_mientras_se_espera_al_bridge_tambien_es_no_remitido(
 
     assert job_no_remitido(fallo.value)
     assert not list((tmp_path / "state" / "jobs").glob("*.json"))
+
+
+@pytest.mark.parametrize("causa", ["timeout", "timeout-corto", "drift", "inconclusa"])
+async def test_identidad_de_apertura_fallida_exige_salida_y_no_entrega_sesion_viva(tmp_path, causa):
+    """El acuse repite el nombre pero nunca es la fuente del recibo de apertura."""
+    from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+
+    vence = causa.startswith("timeout")
+    plazo = {"timeout-corto": 0.5, "timeout": 0.6}.get(causa, 10.0)
+    mo2, data, challenge, job = _entorno(tmp_path, timeout=plazo)
+    broker = await _broker(tmp_path)
+    bridge = await _BridgeFalso.conectar(broker)
+    worker = None
+    apertura = asyncio.create_task(broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    try:
+        launch = await bridge.recv()
+        assert launch["type"] == "launch_worker"
+        nombre = launch["job_object"]
+        assert nombre == broker._job_objects[job.job_id]
+        worker = await _WorkerFalso.conectar(broker, job.job_id)
+        await bridge.launch_ack(job.job_id)
+        autorizado = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=2)
+        assert autorizado["type"] == "supervised"
+        # Descartar el registro diagnóstico antes de que el broker devuelva la causa.
+        while not broker._events.empty():
+            broker._events.get_nowait()
+        if vence:
+            cancel = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=3)
+            assert cancel["type"] == "cancel" and cancel["job_id"] == job.job_id
+            codigo = 2
+        else:
+            await worker.resultado(
+                _resultado(job.job_id, challenge, success=False, message="drift de bundle/inventory", exit_code=None)
+            )
+            codigo = 1
+        await bridge.worker_exit(job.job_id, exit_code=codigo, job_empty=causa != "inconclusa")
+        with pytest.raises((VfsSessionProtocolError, VfsBrokerError)) as fallo:
+            await asyncio.wait_for(apertura, timeout=4)
+        error = fallo.value
+        assert not isinstance(error, TimeoutError)
+        assert not broker._instance_lock.locked()
+        assert job.job_id not in broker._job_objects
+        assert hasattr(vfs_broker_module, "sesion_fallida_confirmada")
+        leer = vfs_broker_module.sesion_fallida_confirmada
+        if causa == "inconclusa":
+            assert exception_forbids_rollback(error)
+            assert leer(error, job_id=job.job_id) is None
+            return
+        assert isinstance(error, VfsJobTimeoutError if vence else VfsSessionProtocolError)
+        assert exception_confirms_terminality(error)
+        assert not exception_forbids_rollback(error)
+        identidad = leer(error, job_id=job.job_id)
+        assert identidad is not None
+        assert (identidad.job_id, identidad.job_object) == (job.job_id, nombre)
+        assert not any(hasattr(identidad, atributo) for atributo in ("pid", "cancel", "result", "wait"))
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            identidad.job_object = "falso"
+        assert leer(error, job_id="otra-corrida") is None
+        assert leer(RuntimeError(str(error)), job_id=job.job_id) is None
+        # Una prueba válida que más tarde recibe veto tampoco puede reutilizarse.
+        from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+
+        mark_unknown_terminality(error)
+        assert leer(error, job_id=job.job_id) is None
+    finally:
+        if worker is not None:
+            await worker.cerrar()
+        await bridge.cerrar()
+        await broker.close()
+        await asyncio.gather(apertura, return_exceptions=True)
+
+
+def test_identidad_de_apertura_fallida_no_nace_de_una_excepcion_con_marca_terminal():
+    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality
+
+    error = VfsSessionProtocolError("antes de tool_started")
+    mark_confirmed_terminality(error)
+    assert hasattr(vfs_broker_module, "sesion_fallida_confirmada")
+    assert vfs_broker_module.sesion_fallida_confirmada(error, job_id="run") is None

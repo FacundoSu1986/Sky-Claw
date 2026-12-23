@@ -1,15 +1,20 @@
 # Third-Party Notices
 
 Sky-Claw incorporates or redistributes third-party open-source software, fonts,
-and frontend libraries. Original verbatim license texts, `NOTICE` files, and
-machine-verifiable SHA-256 hashes are stored in `licenses/third_party/` and
-bundled inside `SkyClawApp.exe` (exportable via `SkyClawApp.exe --export-licenses <DIR>`).
+frontend libraries and icon geometry. Original verbatim license texts, `NOTICE` files, and
+machine-verifiable SHA-256 hashes are stored in `licenses/third_party/`. Together with this file
+and Sky-Claw's own `LICENSE` (GPLv3), they travel under `sky_claw/legal/` inside both executables
+(`SkyClawApp.exe` and `SkyClawApp-native-parallax.exe`) and the wheel, and at the root of the sdist.
+Both executables and an installed wheel export them with `--export-licenses <DIR>`
+(`SkyClawApp.exe --export-licenses <DIR>` or `python -m sky_claw --export-licenses <DIR>`).
 
 > **Alcance legal y técnico de este documento:** Este archivo y `licenses/third_party/`
-> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-07` y re-verificados en
-> `P1-D` (`nicegui==4.2.0`). El código propio de Sky-Claw se distribuye bajo **`GPL-3.0-or-later`**
-> (ver `LICENSE`), y el ejecutable combinado `SkyClawApp.exe` bajo **`GPL-3.0-only`** por
-> incluir `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`).
+> documentan las atribuciones y textos verbatim verificados hasta `PR-LIC-07`, re-verificados en
+> `P1-D` (`nicegui==4.2.0`) y ampliados en `LIC-AUDIT-2026-12` (geometría de íconos, §8). El código
+> propio de Sky-Claw se distribuye bajo **`GPL-3.0-or-later`** (ver `LICENSE`). Toda distribución que
+> incluye `sky_claw/local/assets/auto_parallax_regla.py` (`GPL-3.0-only`) se distribuye como conjunto
+> bajo **`GPL-3.0-only`**: los ejecutables `SkyClawApp.exe` y `SkyClawApp-native-parallax.exe`, el
+> wheel y el sdist.
 > **No constituye certificación jurídica externa** (`legal_certification=False`): tras
 > `PKG-02`, `PKG-02B`, `PKG-02C`, `PR-LIC-05`, `PR-LIC-05b`, `PR-LIC-06`, `PR-LIC-07` y `P1-D`, **las
 > 16 entradas frontend de NiceGUI efectivamente redistribuidas en `SkyClawApp.exe`** alcanzan
@@ -323,3 +328,77 @@ under which they were first recorded (e.g. `vendored_xterm_5.5.0_LICENSE_*` also
   - `skyclaw-mo2-bridge-plugin` (`sky_claw/local/mo2/plugin_bundle/skyclaw_bridge`): runs in-process inside Mod Organizer 2 (GPL) without bundling `mobase` or `PyQt6`; not a redistribution blocker.
   - Microsoft Windows Runtime DLLs (`ucrtbase.dll`, `api-ms-win-*.dll`, `ext-ms-win-*.dll`, `VCRUNTIME140*.dll`, `MSVCP140*.dll`, `CONCRT140.dll`, `VCOMP140.dll`): standard Windows OS UCRT and MSVC compiler runtime libraries covered strictly by the **GPLv3 §1 System Library Exception** (`PR-LIC-06`), excluded from Corresponding Source; does not exempt any third-party library outside the OS/compiler toolchain.
 - **Remaining Pending Scope:** None in the `PR-LIC-01..07` compliance migration pipeline (`js:plotly` excluded from `SkyClawApp.exe` in `base` and `native-parallax` via `PKG-02C`; `GPL_MIGRATION_HOLD` closed in `PR-LIC-06`; `RELEASE_PUBLICATION_HOLD` closed in `PR-LIC-07`).
+
+---
+
+## 8. Embedded GUI Icon Geometry (Lucide `ISC` / Feather `MIT`)
+
+Some GUI icons are not shipped as an icon package: their SVG path geometry is embedded as inline
+strings in Sky-Claw source files, so it travels wherever that code does (both executables, the wheel
+and the sdist). Components `icons:lucide` and `icons:feather` of `licenses/third_party/manifest.json`
+register them; their verbatim license texts are listed below. Provenance was checked against the
+published npm packages (tarball integrity verified against the registry in `LIC-AUDIT-2026-12`).
+
+- **Lucide** (`lucide-static`, checked against `0.565.0`; `ISC`). Copyright (c) Lucide Contributors;
+  the portions of Lucide derived from Feather are Copyright (c) Cole Bemis and licensed under `MIT`.
+  Full text (`ISC` plus the `MIT` text for the Feather-derived portions):
+  `licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt`.
+  - `sky_claw/app/gui/icons.py`: `_ICON_ROCKET` (`rocket`), `_ICON_SWORDS` (`swords`),
+    `_ICON_SHIELD_CHECK` (`shield-check`, arc radius rounded), `_ICON_LOCK` (`lock`) and
+    `_ICON_UNLOCK` (`lock-open`). `lock` and `lock-open` are Feather-derived portions of Lucide.
+  - `sky_claw/app/gui/views/forge_dashboard.py`: the search-field magnifier (`search`, as published in
+    earlier releases such as `0.279.0` and `0.489.0`).
+- **Feather** (`feather-icons`, checked against `4.29.2`; `MIT`). Copyright (c) 2013-2023 Cole Bemis.
+  Full text: `licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt`.
+  - `sky_claw/app/gui/views/forge_dashboard.py`: the `_NAV` navigation icons (`box`, `alert-triangle`,
+    `download` and `sliders`, some with coordinates rounded; the house of `Panel` is redrawn), the
+    header gear (`settings`, with arcs merged) and the chat send button (`send`).
+
+The remaining inline SVGs are Sky-Claw's own drawings: the rune medallion of
+`sky_claw/app/gui/ornaments.py`, the corner ornament and the assistant badge of the dashboard, and the
+grain texture and divider diamonds of `sky_claw/app/gui/styles.css`.
+
+---
+
+## 9. Wrye Bash 315 headless laboratory
+
+The experimental Stage 6 configuration uses a separately built Wrye Bash
+sidecar and a pinned Mod Organizer 2 runtime. These notices identify the
+components exercised by the laboratory.
+
+- **Wrye Bash 315 and the headless sidecar** use GPL-3.0-or-later. The
+  laboratory stages the Wrye Bash source, headless adapter, and license from
+  the separate GPL build. The sidecar source corresponding to an executable
+  must identify the exact revision, local changes, and build instructions.
+  [Wrye Bash license](https://github.com/wrye-bash/wrye-bash/blob/dev/LICENSE.md)
+- **Mod Organizer 2 2.5.2 and USVFS** use GPL-3.0. The laboratory pins the
+  actual MO2 executable and USVFS DLLs by SHA-256. Their source records must
+  identify the exact builds used, including any patches or build scripts.
+  [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2)
+  [USVFS](https://github.com/ModOrganizer2/usvfs)
+- **PyInstaller 6.10.0** uses GPL-2.0-or-later with a bootloader exception.
+  Its wheel includes the license and exception text.
+  [PyInstaller 6.10.0 license](https://pyinstaller.org/en/v6.10.0/license.html)
+- **CPython 3.11.9 for Windows** includes its PSF and bundled-component
+  notices in the embeddable archive.
+  [CPython 3.11.9 license](https://github.com/python/cpython/blob/v3.11.9/LICENSE)
+  [Official Windows archive](https://www.python.org/ftp/python/3.11.9/)
+
+The build records for the laboratory identify these source revisions.
+
+| Component | Recorded source revision |
+| --- | --- |
+| Wrye Bash headless sidecar | `0b180a7c8d08da0bed4aad64d0b248ff1e618b9a` |
+| Mod Organizer 2 | `5b6a443662320fb3788aefc045d7a5093c91abb8` |
+| USVFS | `2d77ca77964b14eede3c68067e245090e70e9592` |
+
+The sidecar source seal records a test resource submodule. The copy of the
+source included in the laboratory runtime has an empty submodule manifest.
+Keep the separate source seal with the build records when reviewing this
+component.
+
+The [Stage 6 ADR](docs/adr/0020-etapa-6-desatendida-headless.md) records the
+release boundary. Any proposed distribution requires a package-specific
+inventory, the applicable license texts, and a review of the corresponding
+source for the exact GPL binaries. This laboratory inventory is a draft for
+that review.

@@ -58,7 +58,7 @@ from sky_claw.local.mo2.vfs_contracts import (
     VfsJobResult,
 )
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
-from sky_claw.local.mo2.vfs_session import VfsProcessSession
+from sky_claw.local.mo2.vfs_session import VfsProcessSession, VfsTerminalState
 from sky_claw.local.tools.artifact_digest import digest_arbol
 from sky_claw.local.tools.output_targets import HerramientaDynDOLOD, derivar_layout_de_dyndolod
 from sky_claw.local.tools.texgen_handoff import (
@@ -133,6 +133,10 @@ class BrokeredDynDOLODProcess:
     @property
     def confirmed_terminal(self) -> bool:
         return self._session.confirmed_terminal
+
+    @property
+    def terminal_state(self) -> VfsTerminalState:
+        return self._session.terminal_state
 
     @property
     def terminality_unknown(self) -> bool:

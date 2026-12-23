@@ -89,7 +89,8 @@ se desconecta y **no reconecta** dentro de `fence_grace_seconds` (30 s por defec
 que el Job quedó vacío, así que el broker no asume el worker muerto (F1, auditoría
 de código sobre `3f8547c8`). El descriptor del broker se renueva cada hora mientras
 el broker vive, así que un bridge que reconecta más tarde (MO2 vivo) puede traer el
-`worker_exit` y liberar la cuarentena sola (ver «Recuperación automática tardía»).
+`worker_exit`. Eso **no libera la cuarentena**: deja registrada la prueba de que el
+worker terminó, y la libera el operador (ver «Prueba terminal tardía»).
 Cerrar Sky-Claw con un job en vuelo y MO2 caído deja la cuarentena persistida para
 el próximo arranque. En este escenario:
 
@@ -115,11 +116,13 @@ Si se detecta `VfsInstanceQuarantinedError`:
    ```powershell
    Get-Process -Name "*DynDOLOD*", "*xEdit*", "*LOOT*", "*usvfs*" -ErrorAction SilentlyContinue
    ```
-2. **Recuperación automática tardía:**
-   Si el broker o bridge sigue en ejecución y el worker del job cuarentenado finalmente sale, el evento
-   tardío `worker_exit` para ese `job_id` coincidente ejecuta una reconciliación interna de cuarentena
-   (`_liberar_cuarentena_por_worker_exit`), removiendo el marcador y saneando el lock en disco.
-   Eventos `worker_exit` de jobs ajenos no alteran la cuarentena.
+2. **Prueba terminal tardía:**
+   Si el broker sigue en ejecución y el worker del job en cuarentena finalmente sale, su `worker_exit`
+   tardío queda anotado en el marcador como `late_terminal_proof` (sólo si coinciden `job_id` y
+   `job_object`; un evento de otro job no cambia nada). **La instancia sigue bloqueada:** que el worker haya
+   terminado no prueba que el perfil y los archivos hayan quedado bien, y eso el broker no lo puede
+   comprobar. Con esa prueba ya no hace falta buscar el proceso: revisá el perfil y los archivos del job,
+   y liberá con evidencia por el paso 4 (o `--mode vfs-quarantine` con Sky-Claw cerrado).
 3. **Lock huérfano sin trabajos (GUI):**
    Si un Sky-Claw anterior se cerró sin limpiar, el arranque siguiente reclama su lock y deja la instancia
    en cuarentena **sin job registrado** (razón «reclamación de lock huérfano…»). Si el broker nuevo no tiene

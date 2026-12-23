@@ -1560,6 +1560,23 @@ class TestAnclaConstructoresManualesDeMods:
         ("sky_claw/local/mo2/vfs_broker.py", "VfsExecutionBroker._raices_efectivas"): 1,
         # VfsWorkerManifest: única construcción cuando no se pasa `mods_dir`.
         ("sky_claw/local/mo2/vfs_manifest.py", "VfsWorkerManifest.__init__"): 1,
+        # Stage 6 compara raíces explícitas del candidato, no descubre la instancia
+        # habitual. Las rutas bajo la receta, el snapshot y el manifiesto deben
+        # referirse al mismo árbol portable y descartable.
+        ("sky_claw/app/modes/stage6_mode.py", "validate_stage6_roots"): 1,
+        # Control del worker común a los dos destinos admitidos. Sigue siendo exactamente mo2_root / "mods".
+        ("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/kernel_launch.py", "_cargar_verificado.execute"): 1,
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "prepare"): 1,
+        # Origen privado del anexo de datos, sin instalación ni perfil de MO2.
+        # El destino y la relectura se obtienen de wrye_mutation_targets.
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "_instalar_entradas_ampliadas"): 1,
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "resolve_prepared"): 1,
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "execute"): 2,
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "_execute_owned"): 6,
+        # La selección del destino comprueba la raíz explícita data / "mods" antes de admitir el paquete.
+        ("sky_claw/local/mo2/wrye_bash_binding.py", "PreparedWryeBackend._destino"): 1,
+        ("sky_claw/local/mo2/wrye_bash_contract.py", "wrye_mutation_targets"): 1,
+        ("sky_claw/local/mo2/wrye_bash_contract.py", "_validate"): 1,
         # Preflight/preview/checkers read-only sobre la raíz MO2 cruda/validada: cada
         # uno es el DEFAULT histórico que sólo aplica si el caller no declaró
         # `mods_dir=` (con `mod_directory` custom manda el declarado).

@@ -585,6 +585,7 @@ CENSO_DE_LECTORES = {
     # PR-B grass cache: el lector único del overlay de grass/ enumera las capas habilitadas.
     "sky_claw/local/mo2/grass_overlay.py": 1,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
+    "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
     # #997: la guía de la etapa 9 lista las capas de Data donde buscar el DLL de DynDOLOD DLL NG.
     "sky_claw/local/tools/dyndolod_guia.py": 1,
@@ -620,6 +621,7 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/mo2/grass_overlay.py": "enumera_capas",
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
+    "sky_claw/local/mo2/wb315_candidate_lab.py": "resuelve_indice",
     "sky_claw/local/native_parallax/diagnostico_perfil.py": "delega_a_indexar_ganadores",
     # #997: enumera capas (Data, overwrite, mods habilitados) para buscar un archivo; no resuelve identidad de mods.
     "sky_claw/local/tools/dyndolod_guia.py": "enumera_capas",
@@ -771,6 +773,7 @@ def test_los_resolutores_de_identidad_estan_enumerados() -> None:
         "sky_claw/local/mo2/mod_effectivity.py",
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
+        "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/tools/synthesis_activacion.py",
         # PR-L grass cache: política del embudo y verificación de la activación.
         "sky_claw/local/mo2/grass_consumo.py",
@@ -1000,7 +1003,11 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         # PR-L grass cache: la reversión mira la captura PREVIA (bytes ya leídos) para saber si el mod de caché
         # estaba habilitado antes de la transición; identidad por `_coincidencias_de_mod`.
         "sky_claw/local/tools/grass_activacion.py": 1,
+        # WB315 comprueba los 65 proveedores y sus filas físicas sobre la misma captura.
+        # El fixture mínimo conserva su única lectura por ruta y la resolución de identidad.
+        "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     }
+    assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/wb315_candidate_lab.py"] == "resuelve_indice"
     assert (
         CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"
     )
