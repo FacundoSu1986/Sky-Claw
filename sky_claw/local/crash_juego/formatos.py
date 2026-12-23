@@ -170,7 +170,10 @@ def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
     reconocido = _reconocer(cabeza)
     if reconocido is None:
         return LecturaDeCrash(None, MotivoInconcluso.FORMATO_DESCONOCIDO, _NO_LO_RECONOZCO)
-    if sum(linea.startswith(_FIRMAS) for linea in texto.lineas) > 1:
+    # .NET Script Framework dice qué falló antes de firmar: un resto de otro crash puede traer una cosa sin la otra.
+    firmas = sum(linea.startswith(_FIRMAS) for linea in texto.lineas)
+    fallos = sum(_EXCEPCION.match(linea) is not None for linea in texto.lineas)
+    if max(firmas, fallos) > 1:
         return LecturaDeCrash(None, MotivoInconcluso.FORMATO_DESCONOCIDO, _MAS_DE_UN_CRASH)
     excepcion = _leer_excepcion(cabeza)
     if excepcion is None:
@@ -363,9 +366,14 @@ _NO_SON_OBJETOS: Final = frozenset({"void", "char", "wchar_t"})
 #: .NET Script Framework pone todo en la misma línea: ``PlayerCharacter(FormId: 00000014, BaseForm: TESNPC(File: `Parche.esp`))``.
 _OBJETO_DE_NSF: Final = re.compile(r"[A-Za-z_][\w:<>~]{1,100}\(", re.ASCII)
 #: Un dato (``clave``, y texto o número), un paréntesis que se abre, con su ``tipo`` si es un objeto, o uno que se cierra.
+#: Primero, el texto que se abre y no se cierra: lo que sigue es parte de él, aunque parezca un dato.
 _PIEZA_DE_NSF: Final = re.compile(
-    r"(\w{1,40}): (?:`([^`]{1,4000})`|([0-9A-Fa-f]{1,8})\b)|([A-Za-z_][\w:<>~]{1,100}|)\(|\)", re.ASCII
+    r"\w{1,40}: (`)(?![^`]{0,4000}`)"
+    r"|(\w{1,40}): (?:`([^`]{0,4000})`|([0-9A-Fa-f]{1,8})\b)|([A-Za-z_][\w:<>~]{1,100}|)\(|\)",
+    re.ASCII,
 )
+#: Las clases del motor gráfico y de la física: no son un ``TESForm``, así que nunca tienen FormID propio.
+_CLASES_DE_MALLA: Final = ("Ni", "BS", "bhk", "hk")
 _FORM_ID: Final = re.compile(r"(?:0x)?([0-9A-Fa-f]{1,8})")
 
 _NOMBRE, _ID, _TIPO, _ARCHIVO, _CADENA = "nombre", "form_id", "tipo_de_form", "archivo", "cadena"
@@ -395,6 +403,8 @@ class _Descripcion:
     propiedades: dict[str, str] = field(default_factory=dict)
     #: El nombre de una malla, que es lo suyo cuando el resto lo toma de su dueño.
     malla: str | None = None
+    #: Si lo de arriba puede tomar estos datos cuando no tiene propios. La base de un personaje no es su dueño.
+    puede_ser_duenio: bool = True
 
     @property
     def form_id(self) -> int | None:
@@ -410,6 +420,10 @@ class _Descripcion:
         if valor := valor.strip().strip('"'):
             self.propiedades.setdefault(propiedad, valor)
 
+    @property
+    def clase_de_form(self) -> str:
+        return self.propiedades.get(_TIPO, "").partition(" (")[0]
+
     def como_objeto(self) -> ObjetoDelJuego:
         valores = self.propiedades
         archivos = valores[_CADENA].split("->") if _CADENA in valores else [valores.get(_ARCHIVO, "")]
@@ -419,7 +433,7 @@ class _Descripcion:
             tipo=self.tipo,
             nombre=valores.get(_NOMBRE, "")[:_LARGO_DE_NOMBRE] or None,
             form_id=self.form_id,
-            tipo_de_form=valores.get(_TIPO, "").partition(" (")[0][:_LARGO_DE_NOMBRE] or None,
+            tipo_de_form=self.clase_de_form[:_LARGO_DE_NOMBRE] or None,
             plugins=tuple(archivo.strip() for archivo in archivos if _es_plugin(archivo.strip())),
             repeticiones=1,
         )
@@ -431,7 +445,7 @@ class _Entrada:
 
     margen: int
     objetos: list[_Descripcion]
-    #: Hubo datos que no se sabe de qué objeto eran.
+    #: Hubo datos que no se sabe de qué objeto eran, o un texto sin cerrar.
     hay_sin_duenio: bool = False
     abiertos: list[_Descripcion] = field(init=False)
 
@@ -450,10 +464,11 @@ class _Entrada:
             self.hay_sin_duenio |= clave in _PROPIEDADES
             return
         propio = self.objetos[0]
-        if propio.sangria == self.margen:
-            propio.sangria = linea.sangria
         while len(self.abiertos) > 1 and linea.sangria < self.abiertos[-1].sangria:
             self.abiertos.pop()
+        # La primera línea puede venir más adentro que las demás: lo suyo es lo que está más cerca del margen.
+        if propio.sangria == self.margen or linea.sangria < propio.sangria:
+            propio.sangria = linea.sangria
         if linea.sangria > self.abiertos[-1].sangria:
             self.abiertos.append(_Descripcion(linea.numero, propio.origen, _CLASE_SIN_NOMBRAR, linea.sangria))
             self.objetos.append(self.abiertos[-1])
@@ -473,7 +488,8 @@ class _Entrada:
             propio.malla = propio.propiedades.get(_NOMBRE)
         aparte = []
         for otro in sorted((d for d in de_abajo if d.se_identifica), key=lambda d: d.sangria):
-            if not propio.se_identifica or (propio.form_id is not None and otro.form_id == propio.form_id):
+            toma_de_su_duenio = otro.puede_ser_duenio and not propio.se_identifica
+            if toma_de_su_duenio or (propio.form_id is not None and otro.form_id == propio.form_id):
                 propio.propiedades = otro.propiedades | propio.propiedades
             else:
                 aparte.append(otro)
@@ -492,9 +508,10 @@ def _leer_objetos(secciones: _Secciones) -> tuple[tuple[ObjetoDelJuego, ...], bo
         faltan |= entrada.hay_sin_duenio
         for descripcion in entrada.sin_mezclar():
             nuevo = descripcion.como_objeto()
-            # Dos mallas del mismo personaje son dos objetos. Sin FormID, es el mismo solo si el log dice lo mismo de los dos.
+            # Dos mallas del mismo personaje son dos objetos. Sin FormID, es el mismo solo si el log dice lo mismo de los dos,
+            # con los textos enteros: los de ``nuevo`` están acortados.
             clave = (
-                (nuevo.tipo, nuevo.nombre, nuevo.tipo_de_form, nuevo.plugins)
+                (nuevo.tipo, descripcion.propiedades.get(_NOMBRE), descripcion.clase_de_form, nuevo.plugins)
                 if nuevo.form_id is None
                 else (nuevo.tipo, nuevo.form_id, descripcion.malla)
             )
@@ -538,19 +555,24 @@ def _abrir_entrada(linea: _Linea, origen: OrigenDeObjeto, descripcion: str) -> _
         if _es_plugin(archivo := puntero[3].strip().removeprefix("(").removesuffix(")")):
             objeto.anotar(_ARCHIVO, archivo)
         return _Entrada(linea.sangria, [objeto])
-    de_nsf = _objetos_de_nsf(linea, origen, descripcion) if _OBJETO_DE_NSF.match(descripcion) else []
-    return _Entrada(linea.sangria, de_nsf)
+    if _OBJETO_DE_NSF.match(descripcion):
+        return _Entrada(linea.sangria, *_objetos_de_nsf(linea, origen, descripcion))
+    return _Entrada(linea.sangria, [])
 
 
-def _objetos_de_nsf(linea: _Linea, origen: OrigenDeObjeto, descripcion: str) -> list[_Descripcion]:
-    """El objeto de la línea y los que trae adentro, cada uno con sus datos."""
+def _objetos_de_nsf(linea: _Linea, origen: OrigenDeObjeto, descripcion: str) -> tuple[list[_Descripcion], bool]:
+    """El objeto de la línea y los que trae adentro, cada uno con sus datos, y si un texto sin cerrar dejó algo afuera."""
     objetos: list[_Descripcion] = []
     abiertos: list[_Descripcion] = []
     for pieza in _PIEZA_DE_NSF.finditer(descripcion):
-        clave, texto, numero, tipo = pieza.groups()
+        sin_cerrar, clave, texto, numero, tipo = pieza.groups()
+        if sin_cerrar:
+            return objetos, True
         if tipo is not None:
             tipo = tipo or _CLASE_SIN_NOMBRAR
-            abiertos.append(_Descripcion(linea.numero, origen, tipo, linea.sangria + len(abiertos)))
+            objeto = _Descripcion(linea.numero, origen, tipo, linea.sangria + len(abiertos))
+            objeto.puede_ser_duenio = all(arriba.tipo.startswith(_CLASES_DE_MALLA) for arriba in abiertos)
+            abiertos.append(objeto)
             objetos.append(abiertos[-1])
         elif clave is None:
             abiertos.pop()
@@ -558,9 +580,9 @@ def _objetos_de_nsf(linea: _Linea, origen: OrigenDeObjeto, descripcion: str) -> 
                 break
         elif clave in _PROPIEDADES_DE_NSF:
             # ``gana <- lo crea``: se da vuelta para que el orden sea el mismo que en Crash Logger.
-            valor = "->".join(reversed(texto.split("<-"))) if clave == "File" and texto else texto or numero
+            valor = "->".join(reversed(texto.split("<-"))) if clave == "File" and texto else texto or numero or ""
             abiertos[-1].anotar(_PROPIEDADES_DE_NSF[clave], valor)
-    return objetos
+    return objetos, False
 
 
 # --- Rutas de archivos -----------------------------------------------------------------------------------------------
@@ -630,6 +652,8 @@ def _leer_plugins(
         if total := _TOTAL.match(linea.texto):
             declarados = int(total[1])
             continue
+        if linea.texto == "}":
+            continue
         hallado = _PLUGIN.match(linea.texto)
         # El nombre es todo lo que queda de la línea: ``Parche.esp - Otro.e`` está cortado, no es ``Parche.esp``.
         if hallado is None or not _es_plugin(hallado[3]):
@@ -641,11 +665,11 @@ def _leer_plugins(
         plugins.append(PluginDelJuego(hallado[3], posicion, es_light))
         light, normales = light + es_light, normales + (not es_light)
 
-    completa = todas_enteras and bool(plugins) if declarados is None else declarados == len(plugins)
-    if not completa:
+    coincide = bool(plugins) if declarados is None else declarados == len(plugins)
+    if not (coincide and todas_enteras):
         detalle = (
             _SIN_PLUGINS
-            if declarados is None
+            if declarados is None or coincide
             else f"El log declara {declarados} plugins y pude leer {len(plugins)}: así no sé de qué mod es cada objeto."
         )
         return tuple(plugins), MotivoInconcluso.TRUNCADO, detalle

@@ -13,7 +13,7 @@ import hashlib
 import os
 import pathlib
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from sky_claw.app.security.links import link_kind_and_identity_or_raise, same_file_identity
@@ -105,12 +105,13 @@ def leer_crash_log(ruta: pathlib.Path) -> LecturaDeCrash:
 
 def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
     """La última corrida que registró ``skse64.log``. Levanta ``LogNoLeidoError`` si no hay ninguna creíble."""
-    sesion = interpretar_skse_log(leer_texto_de_log(ruta).lineas)
+    texto = leer_texto_de_log(ruta)
+    sesion = interpretar_skse_log(texto.lineas)
     if sesion is None:
         raise LogNoLeidoError(
             MotivoInconcluso.FORMATO_DESCONOCIDO, "El log de SKSE no dice qué versión corrió ni cuándo arrancó."
         )
-    return sesion
+    return replace(sesion, recortado=texto.recortado)
 
 
 def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:

@@ -69,7 +69,8 @@ ensucia lo que sí se sabe leer.
 Debajo de un objeto, el log también describe los que cuelgan de él: una referencia y su objeto base, una malla y su
 dueño. Mezclarlos culparía a un mod por el objeto de otro. Por eso el FormID, la clase y los plugins salen siempre de
 la misma descripción, y el objeto de abajo figura aparte con lo suyo. Una malla no tiene FormID: toma todo de su
-dueño, que es el que tiene más cerca.
+dueño, que es el que tiene más cerca. Un personaje no hace lo mismo con su objeto base: en .NET Script Framework, si el log
+no dice el FormID del personaje, queda sin FormID y la base figura aparte.
 
 De quién es cada dato lo dice la sangría o, en .NET Script Framework, el paréntesis. Un dato que no se sabe de quién
 es no se le adjudica a ninguno, y la lectura avisa que quedó evidencia afuera.

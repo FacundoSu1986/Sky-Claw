@@ -436,3 +436,16 @@ def test_leer_skse_log_dice_por_que_no_pudo(tmp_path: pathlib.Path) -> None:
 
     assert ausente.value.motivo is MotivoInconcluso.ILEGIBLE
     assert otro.value.motivo is MotivoInconcluso.FORMATO_DESCONOCIDO
+
+
+@pytest.mark.parametrize(("largo", "recortado"), [(10, False), (5_000, True)])
+def test_leer_skse_log_avisa_si_recorto_una_linea(tmp_path: pathlib.Path, largo: int, recortado: bool) -> None:
+    """El renglón recortado pierde su final, y con él la DLL: que no figure no prueba que SKSE no la cargó."""
+    contenido = (
+        "SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n"
+        f"plugin A.dll (00000001 {'x' * largo} 01000000) loaded correctly (handle 1)\n"
+    )
+
+    sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", contenido.encode()))
+
+    assert (len(sesion.plugins), sesion.recortado) == (0 if recortado else 1, recortado)

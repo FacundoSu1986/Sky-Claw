@@ -54,6 +54,24 @@ def test_distingue_las_dll_que_cargaron_de_las_que_skse_rechazo() -> None:
     assert "EjemploHUD.dll" in lineas[13]
 
 
+@pytest.mark.parametrize(
+    "nombre",
+    ["Ejemplo (DEADBEEF) HUD", "00000001 runtime: initialize", "SKSE64 runtime: initialize (version = 2.2.6"],
+    ids=["parece_una_version", "parece_un_arranque", "parece_una_cabecera"],
+)
+def test_el_nombre_que_elige_el_mod_no_cambia_lo_que_dijo_skse(nombre: str) -> None:
+    lineas = [
+        *_lineas("skse64_1_6_1170")[:1],
+        f'loading plugin "{nombre}"',
+        f"plugin Raro.dll (00000001 {nombre} 01020010) loaded correctly (handle 1)",
+    ]
+
+    sesion = interpretar_skse_log(lineas)
+
+    assert sesion is not None
+    assert sesion.plugins == (PluginDeSkse(3, "Raro.dll", True, "loaded correctly"),)
+
+
 def test_las_versiones_viejas_traen_la_ruta_entera_y_solo_queda_el_nombre() -> None:
     sesion = interpretar_skse_log(_lineas("skse64_1_5_97"))
 

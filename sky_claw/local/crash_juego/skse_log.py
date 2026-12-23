@@ -19,12 +19,14 @@ from sky_claw.local.crash_juego.modelos import PluginDeSkse, SesionDeSkse
 __all__ = ["interpretar_skse_log"]
 
 #: Con esto empieza cada corrida. Se busca aparte de la cabecera: aunque el resto no se entienda, lo anterior ya es de otra.
+#: Después de ``plugin `` no cuenta: ahí el texto lo elige un mod.
 _ARRANQUE: Final = "runtime: initialize"
 _CABECERA: Final = re.compile(
     r"SKSE(64|VR) runtime: initialize \(version = (\d{1,4}(?:\.\d{1,4}){1,3}) ([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{16}),"
 )
-#: ``plugin X.dll (00000001 Nombre 01020010) estado 0 (handle 4)``. El nombre lo elige el mod y puede traer paréntesis: por eso se
-#: busca dónde termina el DLL y dónde termina la versión, en vez de describir la línea con una sola expresión.
+#: ``plugin X.dll (00000001 Nombre 01020010) estado 0 (handle 4)``. El nombre lo elige el mod y puede traer paréntesis y hasta
+#: algo igual a una versión: por eso se busca dónde termina el DLL y dónde termina la **última** versión, en vez de describir la línea
+#: con una sola expresión.
 _FIN_DE_LA_DLL: Final = re.compile(r"\.dll \(", re.IGNORECASE)
 _FIN_DE_LA_VERSION: Final = re.compile(r"[0-9A-Fa-f]{8}\) ")
 #: El número antes de ``(handle N)`` es un código de error: el cero no dice nada, cualquier otro se conserva.
@@ -49,7 +51,7 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
     plugins: list[PluginDeSkse] = []
     for numero, cruda in enumerate(lineas, start=1):
         linea = cruda.strip()
-        if _ARRANQUE in linea:
+        if _ARRANQUE in linea.partition("plugin ")[0]:
             sesion = _interpretar_cabecera(linea)
             plugins = []
         elif plugin := _interpretar_plugin(numero, linea):
@@ -79,10 +81,11 @@ def _interpretar_plugin(numero: int, linea: str) -> PluginDeSkse | None:
         return PluginDeSkse(numero, _nombre_de_archivo(fallo[1]), False, f"couldn't load plugin {fallo[2]}")
     if not linea.startswith("plugin ") or (fin := _FIN_DE_LA_DLL.search(linea)) is None:
         return None
-    if (version := _FIN_DE_LA_VERSION.search(linea, fin.end())) is None:
+    versiones = list(_FIN_DE_LA_VERSION.finditer(linea, fin.end()))
+    if not versiones:
         return None
     dll = _nombre_de_archivo(linea[len("plugin ") : fin.start() + len(".dll")])
-    estado = _COLA.sub("", linea[version.end() :])
+    estado = _COLA.sub("", linea[versiones[-1].end() :])
     return PluginDeSkse(numero, dll, estado.startswith(_CARGADO), estado)
 
 

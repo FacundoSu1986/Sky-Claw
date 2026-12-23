@@ -186,3 +186,4 @@ class SesionDeSkse:
     vr: bool
     inicio: datetime  #: UTC. Es la hora que SKSE escribe en la cabecera, no la fecha del archivo.
     plugins: tuple[PluginDeSkse, ...]
+    recortado: bool = False  #: Alguna línea pasaba el tope de largo: que una DLL no figure no prueba que no estaba.
