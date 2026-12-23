@@ -24,12 +24,13 @@ significa "listo".
 
 Reglas, en orden de precedencia (la primera que aplica gana)
 -----------------------------------------------------------
-1. ``INCONSISTENTE`` — el informe no se puede creer: forma inválida, ``conteos`` que no
-   cuadran con ``archivos``, archivo escrito sin veredicto, o artefacto publicado sin
-   registro del codificador. Un informe que se contradice no certifica nada, ni siquiera
-   un fallo: por eso va por encima de ``FAIL``.
+1. ``INCONSISTENTE`` — el informe no se puede creer: forma inválida (también si no dice de qué
+   ``corrida`` es), ``conteos`` que no cuadran con ``archivos``, archivo escrito sin veredicto, o
+   artefacto publicado sin registro del codificador. Un informe que se contradice no certifica
+   nada, ni siquiera un fallo: por eso va por encima de ``FAIL``.
 2. ``FAIL`` — hay trabajo perdido o en duda: ``NO_PROCESADA``, ``NO_ESCRITA``, ``SIN_CONFIRMAR`` (la escritura se cortó y no
-   se sabe si quedó en el mod), una ``interrupcion`` declarada, o lote vacío.
+   se sabe si quedó en el mod), una ``interrupcion`` declarada, lote vacío, o una corrida que no terminó (``EN_CURSO``: el
+   generador marca el informe al empezar, y si muere a mitad eso es lo que queda).
 3. ``REVIEW`` — todo se escribió, pero algo quedó en revisión. **Aunque esté en disco.**
 4. ``PASS`` — sólo si ningún archivo quedó en revisión.
 
@@ -79,6 +80,7 @@ class MotivoDelLote(enum.StrEnum):
     ARCHIVO_NO_ESCRITO = "archivo_no_escrito"
     ARCHIVO_SIN_CONFIRMAR = "archivo_sin_confirmar"
     LOTE_INTERRUMPIDO = "lote_interrumpido"
+    CORRIDA_SIN_TERMINAR = "corrida_sin_terminar"
     ARCHIVO_EN_REVISION = "archivo_en_revision"
     RUTAS_OMITIDAS = "rutas_omitidas"
 
@@ -102,6 +104,7 @@ MOTIVOS_DE_FALLA: Final[frozenset[MotivoDelLote]] = frozenset(
         MotivoDelLote.ARCHIVO_NO_ESCRITO,
         MotivoDelLote.ARCHIVO_SIN_CONFIRMAR,
         MotivoDelLote.LOTE_INTERRUMPIDO,
+        MotivoDelLote.CORRIDA_SIN_TERMINAR,
         MotivoDelLote.ARTEFACTO_INVALIDO,
     }
 )
@@ -125,6 +128,9 @@ VERSIONES_DEL_LOTE_CONOCIDAS: Final[frozenset[str]] = frozenset({"np-a0a.v1"})
 ESTADOS_CONOCIDOS: Final[frozenset[str]] = frozenset(
     {"ESCRITA", "EN_REVISION", "NO_PROCESADA", "NO_ESCRITA", "SIN_CONFIRMAR"}
 )
+
+#: Si la corrida que escribió el informe terminó. Vocabulario cerrado (``cli.EstadoDeLaCorrida``).
+ESTADOS_DE_CORRIDA_CONOCIDOS: Final[frozenset[str]] = frozenset({"EN_CURSO", "TERMINADA"})
 
 #: Veredictos que declara el generador. Vocabulario cerrado (``gates.Veredicto``).
 VEREDICTOS_CONOCIDOS: Final[frozenset[str]] = frozenset({"AUTO_ACCEPT", "REVIEW"})
@@ -177,6 +183,19 @@ class _OtraRuta:
 
 
 @dataclass(frozen=True, slots=True)
+class CorridaDelInforme:
+    """Qué corrida escribió el informe, como la declaró el generador. ``fin`` es ``None`` si no terminó.
+
+    Las fechas son texto y no se comparan (el reloj de la máquina puede cambiar): están para que el operador reconozca un
+    informe viejo.
+    """
+
+    id: str
+    inicio: str
+    fin: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class DecisionDelLote:
     """Veredicto + todo lo que lo sostiene, para que el operador no tenga que re-derivarlo."""
 
@@ -185,6 +204,7 @@ class DecisionDelLote:
     rutas: tuple[str, ...]
     conteos: Mapping[str, int]
     detalle: str = ""
+    corrida: CorridaDelInforme | None = None  # ``None`` si el informe no se pudo leer
 
     @property
     def es_exito(self) -> bool:
@@ -298,6 +318,29 @@ def _leer_interrupcion(informe: Mapping[str, object]) -> str | None:
     return _opcional(informe.get("interrupcion"), "interrupcion")
 
 
+def _leer_corrida(informe: Mapping[str, object]) -> CorridaDelInforme:
+    """De qué corrida es el informe. Obligatorio como ``interrupcion``: sin la clave no se prueba que esa corrida haya terminado."""
+
+    crudo = informe.get("corrida")
+    if not isinstance(crudo, Mapping):
+        raise InformeInvalidoError(
+            "falta 'corrida' o no es un objeto: no se sabe si la corrida terminó. Si el informe es de una versión anterior del "
+            "generador, volvé a correr el lote"
+        )
+    faltan = {"id", "estado", "inicio", "fin"} - set(crudo)
+    if faltan:
+        raise InformeInvalidoError(f"a 'corrida' le falta {sorted(faltan)}")
+    estado = _texto(crudo["estado"], "corrida.estado")
+    if estado not in ESTADOS_DE_CORRIDA_CONOCIDOS:
+        raise InformeInvalidoError(f"corrida.estado = {estado!r} no está en {sorted(ESTADOS_DE_CORRIDA_CONOCIDOS)}")
+    fin = _opcional(crudo["fin"], "corrida.fin")
+    if (fin is None) is not (estado == "EN_CURSO"):
+        raise InformeInvalidoError(f"corrida.estado = {estado!r} se contradice con corrida.fin = {fin!r}")
+    return CorridaDelInforme(
+        id=_texto(crudo["id"], "corrida.id"), inicio=_texto(crudo["inicio"], "corrida.inicio"), fin=fin
+    )
+
+
 def _leer_conteos(informe: Mapping[str, object]) -> Mapping[str, int]:
     crudo = informe.get("conteos")
     if not isinstance(crudo, Mapping):
@@ -365,6 +408,7 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
         declarados = _leer_conteos(informe)
         omitidas = _leer_omitidas(informe)
         interrupcion = _leer_interrupcion(informe)
+        corrida = _leer_corrida(informe)
     except InformeInvalidoError as exc:
         return DecisionDelLote(
             veredicto=VeredictoDelLote.INCONSISTENTE,
@@ -377,8 +421,16 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
     motivos: list[MotivoDelLote] = []
     rutas: list[str] = []
     conteos = _contar(archivos)
+    detalle = ""
 
-    if not archivos:
+    if corrida.fin is None:
+        # La marca del principio no trae texturas: agregar ``LOTE_VACIO`` mandaría al operador a revisar una entrada que está bien.
+        _agregar(motivos, MotivoDelLote.CORRIDA_SIN_TERMINAR)
+        detalle = (
+            "la corrida no terminó: sigue en curso, o se cortó antes de escribir su informe final. "
+            "Si no hay ninguna corriendo, volvé a correr el lote"
+        )
+    elif not archivos:
         _agregar(motivos, MotivoDelLote.LOTE_VACIO)
     if dict(declarados) != conteos:
         _agregar(motivos, MotivoDelLote.CONTEO_DIVERGENTE)
@@ -454,6 +506,8 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
         motivos=tuple(motivos),
         rutas=tuple(rutas),
         conteos=conteos,
+        detalle=detalle,
+        corrida=corrida,
     )
 
 

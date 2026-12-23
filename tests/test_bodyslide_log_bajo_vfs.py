@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import pathlib
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -135,14 +136,16 @@ def _runner(tmp_path: pathlib.Path, rutas: dict[str, pathlib.Path], lanzador: An
 async def _correr(tmp_path: pathlib.Path, rutas: dict[str, pathlib.Path], lanzador: Any) -> Any:
     staging = crear_staging(rutas["mods"], RUN_ID, endurecer=lambda _p: None)
     runner = _runner(tmp_path, rutas, lanzador)
-    return await runner.run_batch(
-        "SkyClaw N1",
-        str(staging.salida),
-        manifest=_MANIFIESTO,
-        preset="SkyClaw N1",
-        preset_verified=True,
-        staging=staging,
-    )
+    # La prueba de atribución necesita un journal recuperable sin consultar la máquina real.
+    with patch("sky_claw.local.tools.bodyslide_journal.identidad_de_maquina", return_value="maquina-de-prueba"):
+        return await runner.run_batch(
+            "SkyClaw N1",
+            str(staging.salida),
+            manifest=_MANIFIESTO,
+            preset="SkyClaw N1",
+            preset_verified=True,
+            staging=staging,
+        )
 
 
 # --------------------------------------------------------------------- corridas brokered

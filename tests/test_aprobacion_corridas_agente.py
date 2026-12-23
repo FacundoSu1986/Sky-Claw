@@ -1,4 +1,4 @@
-"""El agente LLM pide la aprobación del operador antes de correr LOOT, Pandora y BodySlide.
+"""El agente LLM pide la aprobación del operador antes de correr LOOT, Pandora, BodySlide y el build headless.
 
 Propiedad: *una corrida que el agente lanza sobre el juego solo arranca con ``APPROVED``*. Sin guard,
 rechazada, vencida o con el canal caído, no corre nada (fail-closed). El pedido va después de las
@@ -25,7 +25,9 @@ import pytest
 
 from sky_claw.app.agent.plazo_de_aprobacion import (
     HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
+    HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND,
     HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND,
+    PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S,
     PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
 )
 from sky_claw.app.agent.router import DEFAULT_TOOL_ROUND_TIMEOUT, presupuesto_del_round
@@ -39,6 +41,7 @@ from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
+from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 
 
 class _Guard:
@@ -80,6 +83,8 @@ PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
     "run_loot_sort": ("loot_service",),
     "run_pandora": ("lock_manager", "snapshot_manager"),
     "run_bodyslide": ("lock_manager", "snapshot_manager"),
+    # El lock y los snapshots son del backend headless, que cuelga del servicio de la etapa 6.
+    "generate_bashed_patch": ("wrye_bash_service",),
 }
 
 
@@ -169,10 +174,45 @@ async def _receta_bodyslide(
     return _Corrida(trabajo.resultado or {}, corrida.called)
 
 
+async def _receta_bashed_patch(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    """Build headless habilitado por el operador: la única vía de esta tool que muta."""
+    backend = AsyncMock(
+        return_value={
+            "success": True,
+            "message": "",
+            "confirmed_terminal": True,
+            "terminality_unknown": False,
+            "terminal_state": "confirmed",
+            "rollback_forbidden": False,
+            "artifact_verified": True,
+            "patch_inactive": True,
+        }
+    )
+    servicio = WryeBashPipelineService(
+        stage6_options={
+            "mode": "headless_experimental",
+            "operator_opt_in": True,
+            "agent_opt_in": True,
+            "profile": "LAB",
+        },
+        headless_backend=backend if precondiciones else None,
+    )
+    reg = _registry(tmp_path, hitl, quitar=quitar, wrye_bash_service=servicio, mo2_profile="LAB")
+    # El guard LOOT → Wrye Bash tiene su suite (test_wrye_bash_guard_loot).
+    with patch.object(WryeBashPipelineService, "_stage_guard", AsyncMock(return_value=None)):
+        resultado = json.loads(await reg.execute("generate_bashed_patch", {"fase": "preparar"}))
+    # Un build bueno queda pendiente de activación: su éxito viaja en ``build_success``.
+    resultado["success"] = resultado["success"] or resultado.get("build_success") is True
+    return _Corrida(resultado, backend.called)
+
+
 RECETAS: dict[str, Receta] = {
     "run_loot_sort": _receta_loot,
     "run_pandora": _receta_pandora,
     "run_bodyslide": _receta_bodyslide,
+    "generate_bashed_patch": _receta_bashed_patch,
 }
 
 #: Plazo que cada tool pasa al guard: las que corren dentro del round vencen antes que él.
@@ -180,6 +220,7 @@ PLAZOS_ESPERADOS: dict[str, float | None] = {
     "run_loot_sort": PLAZO_APROBACION_EN_ROUND_S,
     "run_pandora": PLAZO_APROBACION_EN_ROUND_S,
     "run_bodyslide": None,
+    "generate_bashed_patch": PLAZO_APROBACION_EN_ROUND_S,
 }
 
 HERRAMIENTAS = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
@@ -191,7 +232,10 @@ HERRAMIENTAS = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
 
 
 def test_el_conjunto_de_tools_con_aprobacion_esta_congelado() -> None:
-    assert frozenset({"run_loot_sort", "run_pandora", "run_bodyslide"}) == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
+    assert (
+        frozenset({"run_loot_sort", "run_pandora", "run_bodyslide", "generate_bashed_patch"})
+        == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
+    )
 
 
 def test_cada_tool_con_aprobacion_tiene_su_receta() -> None:
@@ -210,7 +254,10 @@ def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrid
 
 
 def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
-    assert frozenset({"run_loot_sort", "run_pandora"}) == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+    assert (
+        frozenset({"run_loot_sort", "run_pandora", "generate_bashed_patch"})
+        == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
+    )
     # Enumera desde las recetas: una tool nueva que pida con plazo propio tiene que sumarse al presupuesto.
     assert {h for h, plazo in PLAZOS_ESPERADOS.items() if plazo is not None} == set(
         HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
@@ -221,6 +268,9 @@ def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
 #: LOOT espera al bridge de MO2 con el plazo corto del broker.
 PREFLIGHT_EN_EL_ROUND: dict[str, float] = {"run_loot_sort": PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S}
 
+#: Tools cuya corrida dura más que el round de siempre: el build del Bashed Patch tiene su propio límite.
+CONSTRUCCION_EN_EL_ROUND: dict[str, float] = {"generate_bashed_patch": PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S}
+
 
 @pytest.mark.parametrize("herramienta", HERRAMIENTAS)
 def test_la_espera_de_la_aprobacion_no_le_recorta_tiempo_a_la_corrida(herramienta: str) -> None:
@@ -230,7 +280,24 @@ def test_la_espera_de_la_aprobacion_no_le_recorta_tiempo_a_la_corrida(herramient
     """
     plazo = PLAZOS_ESPERADOS[herramienta]
     esperado = DEFAULT_TOOL_ROUND_TIMEOUT + (plazo or 0.0) + PREFLIGHT_EN_EL_ROUND.get(herramienta, 0.0)
+    esperado += CONSTRUCCION_EN_EL_ROUND.get(herramienta, 0.0)
     assert presupuesto_del_round(herramienta) == esperado
+
+
+def test_el_round_le_da_al_build_del_bashed_patch_el_limite_que_exige_su_backend() -> None:
+    """Con los 120 s de siempre, el router cancelaba un build sano que el backend deja correr 240 s."""
+    from sky_claw.local.mo2 import wrye_bash_binding
+
+    assert frozenset(CONSTRUCCION_EN_EL_ROUND) == HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND
+    fuente = pathlib.Path(wrye_bash_binding.__file__).read_text(encoding="utf-8")
+    limites = [
+        comparado.value
+        for nodo in ast.walk(ast.parse(fuente))
+        if isinstance(nodo, ast.Compare) and "timeout_seconds" in ast.unparse(nodo.left)
+        for comparado in nodo.comparators
+        if isinstance(comparado, ast.Constant)
+    ]
+    assert limites == [PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S]
 
 
 def test_el_preflight_en_el_round_es_el_de_las_tools_que_lo_hacen_y_dura_lo_que_espera_el_broker() -> None:

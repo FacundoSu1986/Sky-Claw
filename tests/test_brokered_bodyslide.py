@@ -190,7 +190,7 @@ async def test_el_worker_reconstruye_el_argv_del_contrato_y_lanza(tmp_path: path
     falso = _RunCaptureFalso((b"stdout", b"", 0))
 
     # Act
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, payload))
 
     # Assert
@@ -225,7 +225,10 @@ async def test_un_campo_de_mas_se_rechaza(tmp_path: pathlib.Path, cambio: dict[s
     rutas = _escenario(tmp_path)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError, match="contrato"):
+    with (
+        patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso),
+        pytest.raises(ValueError, match="contrato"),
+    ):
         await _bodyslide_handler(_manifiesto(rutas, _payload(rutas, **cambio)))
 
     assert falso.llamadas == []
@@ -239,7 +242,10 @@ async def test_cada_campo_faltante_se_rechaza(tmp_path: pathlib.Path, faltante: 
     del payload[faltante]
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError, match="contrato"):
+    with (
+        patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso),
+        pytest.raises(ValueError, match="contrato"),
+    ):
         await _bodyslide_handler(_manifiesto(rutas, payload, mutation_targets=destino))
 
     assert falso.llamadas == []
@@ -264,7 +270,7 @@ async def test_tipos_invalidos_se_rechazan(tmp_path: pathlib.Path, campo: str, v
     rutas = _escenario(tmp_path)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso), pytest.raises(ValueError):
         await _bodyslide_handler(_manifiesto(rutas, _payload(rutas, **{campo: valor})))
 
     assert falso.llamadas == []
@@ -276,7 +282,10 @@ async def test_otro_ejecutable_se_rechaza(tmp_path: pathlib.Path) -> None:
     outfit.write_bytes(EXE_BYTES)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError, match="incompat"):
+    with (
+        patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso),
+        pytest.raises(ValueError, match="incompat"),
+    ):
         await _bodyslide_handler(_manifiesto(rutas, _payload(rutas, bodyslide_exe=str(outfit))))
 
     assert falso.llamadas == []
@@ -288,7 +297,10 @@ async def test_un_target_distinto_del_mutation_target_se_rechaza(tmp_path: pathl
     otro = salida_de_corrida(rutas["mo2"] / "mods", "f" * 32)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError, match="mutation"):
+    with (
+        patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso),
+        pytest.raises(ValueError, match="mutation"),
+    ):
         await _bodyslide_handler(_manifiesto(rutas, payload, mutation_targets=(otro,)))
 
     assert falso.llamadas == []
@@ -302,7 +314,7 @@ async def test_un_target_que_no_es_el_staging_de_la_corrida_no_lanza(tmp_path: p
     payload = _payload(rutas, target=str(otro))
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, payload))
 
     assert ejecucion.success is False
@@ -314,7 +326,7 @@ async def test_sin_quiet_verificado_el_contrato_no_arma_argv(tmp_path: pathlib.P
     rutas = _escenario(tmp_path)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, _payload(rutas, quiet_verified=False)))
 
     assert ejecucion.tool_result == {"bodyslide_failure_kind": "args_invalid"}
@@ -327,7 +339,7 @@ async def test_un_exe_con_otro_hash_no_se_ejecuta(tmp_path: pathlib.Path) -> Non
     payload = _payload(rutas, exe_sha256=_sha(b"el binario que hasheo el daemon"))
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, payload))
 
     assert ejecucion.success is False
@@ -346,7 +358,7 @@ async def test_el_exe_queda_retenido_mientras_corre(tmp_path: pathlib.Path) -> N
             return await super().__call__(argv, **kwargs)
 
     with (
-        patch("sky_claw.local.tools.bodyslide_runner.run_capture", _Espia()),
+        patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", _Espia()),
         patch(
             "sky_claw.local.tools.exe_retenido.retener_exe_verificado",
             _contexto_que_registra(eventos),
@@ -385,7 +397,7 @@ async def test_los_fallos_del_spawn_son_tipados(
     rutas = _escenario(tmp_path)
     payload = _payload(rutas)
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", _RunCaptureFalso(error)):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", _RunCaptureFalso(error)):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, payload))
 
     assert ejecucion.success is False

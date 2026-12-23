@@ -66,7 +66,7 @@ from sky_claw.local.mo2.vfs_attestation import (
     read_enabled_plugins,
     ruta_modlist_del_perfil,
 )
-from sky_claw.local.mo2.vfs_contracts import VfsJob
+from sky_claw.local.mo2.vfs_contracts import NGIO_BROKERED_UNAVAILABLE, VfsJob
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
     FenceAdquisicionError,
@@ -171,6 +171,13 @@ _RAZONES_LEGIBLES: Final[dict[str, str]] = {
 #: porque el servicio y los tests la importan de acá desde PR-5.
 #: ``GrassCacheOutcome`` se importa arriba.
 GrassCachePhase = Literal["launching", "scanning", "crashed", "relaunching", "finished"]
+
+
+def bloqueo_ngio(broker: VfsExecutionBroker | None) -> str | None:
+    """Consulta local antes de preparar el perfil o el flag. Un broker sin capacidad explícita falla cerrado."""
+    if broker is not None and getattr(broker, "admite_ngio", False) is not True:
+        return NGIO_BROKERED_UNAVAILABLE
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -750,6 +757,9 @@ class GrassCacheRunner:
         # -- Pre-vuelo: sin side effects hasta pasar estos guards --
         if cancel.is_set():
             return self._resultado("cancelled", "Cancelado antes de iniciar.", crash_count, (0, 0))
+        bloqueo = bloqueo_ngio(self._vfs_broker)
+        if bloqueo is not None:
+            return self._resultado("spawn_failed", bloqueo, crash_count, (0, 0))
         if await self._free_disk_bytes() < self._config.min_free_bytes:
             return self._resultado(
                 "disk_full",

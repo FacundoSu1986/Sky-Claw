@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from typing import BinaryIO
 
 #: Extensiones de plugin que el juego carga. Vive acá —junto al parser— porque
 #: los tres sensores que indexan plugins necesitan exactamente el mismo criterio.
@@ -68,32 +69,52 @@ class PluginHeader:
     form_version: int
 
 
-def read_plugin_header(plugin: pathlib.Path) -> PluginHeader:
-    """Lee el header TES4 de ``plugin`` (masters + flags), sin abrir el cuerpo.
+@dataclass(frozen=True, slots=True)
+class Tes4Record:
+    """Campos del primer record leídos por el parser canónico."""
 
-    Raises:
-        PluginHeaderError: Si el archivo está truncado o no es un plugin TES4.
-    """
+    flags: int
+    form_version: int
+    subrecords: tuple[tuple[bytes, bytes], ...]
+
+    @property
+    def masters(self) -> tuple[str, ...]:
+        return tuple(
+            field.rstrip(b"\x00").decode("cp1252", errors="replace") for sig, field in self.subrecords if sig == b"MAST"
+        )
+
+
+def read_tes4_record(stream: BinaryIO, name: str) -> Tes4Record:
+    """Lee el record TES4 y deja el stream al comienzo del cuerpo."""
+    head = stream.read(_TES4_HEADER_SIZE)
+    if len(head) < _TES4_HEADER_SIZE or head[:4] != b"TES4":
+        raise PluginHeaderError(f"{name}: no tiene un header TES4 válido.")
+    data_size = int.from_bytes(head[4:8], "little")
+    if data_size > _MAX_TES4_DATA_SIZE:
+        raise PluginHeaderError(f"{name}: header TES4 demasiado grande ({data_size} bytes).")
+    data = stream.read(data_size)
+    if len(data) < data_size:
+        raise PluginHeaderError(f"{name}: header TES4 truncado.")
+    return Tes4Record(
+        flags=int.from_bytes(head[8:12], "little"),
+        form_version=int.from_bytes(head[20:22], "little"),
+        subrecords=_parse_subrecords(name, data),
+    )
+
+
+def read_plugin_header(plugin: pathlib.Path) -> PluginHeader:
+    """Lee los masters y flags sin abrir el cuerpo del plugin."""
     try:
         with plugin.open("rb") as fh:
-            head = fh.read(_TES4_HEADER_SIZE)
-            if len(head) < _TES4_HEADER_SIZE or head[:4] != b"TES4":
-                raise PluginHeaderError(f"{plugin.name}: no tiene un header TES4 válido.")
-            data_size = int.from_bytes(head[4:8], "little")
-            flags = int.from_bytes(head[8:12], "little")
-            if data_size > _MAX_TES4_DATA_SIZE:
-                raise PluginHeaderError(f"{plugin.name}: header TES4 demasiado grande ({data_size} bytes).")
-            data = fh.read(data_size)
+            record = read_tes4_record(fh, plugin.name)
     except OSError as exc:
         raise PluginHeaderError(f"{plugin.name}: no se pudo leer ({exc}).") from exc
-    if len(data) < data_size:
-        raise PluginHeaderError(f"{plugin.name}: header TES4 truncado.")
 
     return PluginHeader(
-        masters=_parse_masters(plugin.name, data),
-        is_master=bool(flags & _FLAG_MASTER),
-        is_light=bool(flags & _FLAG_LIGHT),
-        form_version=int.from_bytes(head[20:22], "little"),
+        masters=record.masters,
+        is_master=bool(record.flags & _FLAG_MASTER),
+        is_light=bool(record.flags & _FLAG_LIGHT),
+        form_version=record.form_version,
     )
 
 
@@ -138,9 +159,9 @@ def index_plugin_files(
     return available
 
 
-def _parse_masters(name: str, data: bytes) -> tuple[str, ...]:
-    """Recorre los subrecords del header y extrae los ``MAST`` (zstring cp1252)."""
-    masters: list[str] = []
+def _parse_subrecords(name: str, data: bytes) -> tuple[tuple[bytes, bytes], ...]:
+    """Lee los subrecords del header, resolviendo sus tamaños extendidos."""
+    subrecords: list[tuple[bytes, bytes]] = []
     offset = 0
     xxxx_size: int | None = None
     while offset < len(data):
@@ -163,11 +184,8 @@ def _parse_masters(name: str, data: bytes) -> tuple[str, ...]:
         xxxx_size = None
         if offset + real_size > len(data):
             raise PluginHeaderError(f"{name}: subrecord TES4 truncado.")
-        field = data[offset : offset + real_size]
+        subrecords.append((sig, data[offset : offset + real_size]))
         offset += real_size
-        if sig == b"MAST":
-            # zstring en windows-1252 (encoding clásico de los plugins).
-            masters.append(field.rstrip(b"\x00").decode("cp1252", errors="replace"))
     if xxxx_size is not None:
         raise PluginHeaderError(f"{name}: subrecord XXXX sin campo siguiente.")
-    return tuple(masters)
+    return tuple(subrecords)

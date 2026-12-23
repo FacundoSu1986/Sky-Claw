@@ -105,7 +105,7 @@ def decidir_corrida(ruta_informe: pathlib.Path, raiz_de_salida: pathlib.Path) ->
 
 
 def _seguro(texto: str) -> str:
-    """Escapa lo no imprimible: rutas y detalle vienen de un archivo no confiable y van a la terminal del operador."""
+    """Escapa lo no imprimible: rutas, detalle y corrida vienen de un archivo no confiable y van a la terminal del operador."""
 
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in texto)
 
@@ -117,6 +117,9 @@ def _formatear(decision: DecisionDelLote) -> str:
     lineas.extend(f"  ruta: {_seguro(ruta)}" for ruta in decision.rutas)
     if decision.detalle:
         lineas.append(f"detalle: {_seguro(decision.detalle)}")
+    if decision.corrida is not None:
+        fin = "sin terminar" if decision.corrida.fin is None else f"terminó {decision.corrida.fin}"
+        lineas.append(_seguro(f"corrida: {decision.corrida.id} (empezó {decision.corrida.inicio}, {fin})"))
     if decision.conteos:
         lineas.append("conteos: " + ", ".join(f"{_seguro(k)}={v}" for k, v in sorted(decision.conteos.items())))
     return "\n".join(lineas) + "\n"

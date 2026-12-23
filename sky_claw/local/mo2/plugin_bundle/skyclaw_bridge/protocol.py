@@ -17,6 +17,18 @@ LENGTH_BYTES = 4
 #: Config por instancia que el instalador escribe DENTRO del bundle: no es código y difiere entre instancias, así que
 #: queda fuera de la identidad del bundle (si no, el mismo código tendría un digest distinto por instancia).
 BRIDGE_CONFIG_NAME = "bridge_config.json"
+#: Pin del laboratorio WB315 (datos por instancia que escribe ``wb315_candidate_lab`` y lee ``wrye_bash_contract``).
+WB315_PIN_NAME = "wb315-pin.json"
+#: Archivos de DATOS por instancia en la raíz del bundle: no son código y no cambian su identidad. Lista CERRADA
+#: (ancla ``tests/test_bridge_bundle_archivos_por_instancia.py``); fuera de la raíz, cualquier archivo cuenta.
+ARCHIVOS_POR_INSTANCIA = frozenset({BRIDGE_CONFIG_NAME, WB315_PIN_NAME})
+#: Contención por CREACIÓN dentro del Job (export ``usvfsRunWithJobV1``; hoy sólo la pareja de laboratorio).
+JOB_LIST_V1 = "job_list_v1"
+#: Contención por ASIGNACIÓN POR HANDLE del proceso que devolvió ``startApplication`` (MO2 stock). Sin censo, adopción
+#: ni kill por PID/PPID: el worker no actúa hasta verse dentro del Job (``vfs_job_identity``).
+LATE_ASSIGN_V1 = "late_assign_v1"
+#: Proveedores que el broker admite. Lo que el bridge anuncie fuera de este conjunto falla cerrado.
+PROVEEDORES_DE_LANZAMIENTO = frozenset({JOB_LIST_V1, LATE_ASSIGN_V1})
 _BYTECODE_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 
@@ -29,7 +41,7 @@ def _archivos_del_bundle(carpeta: pathlib.Path, base: pathlib.Path) -> list[path
     for path in sorted(carpeta.iterdir()):
         if path.name == "__pycache__" or path.suffix in _BYTECODE_SUFFIXES:
             continue
-        if carpeta == base and path.name == BRIDGE_CONFIG_NAME:
+        if carpeta == base and path.name in ARCHIVOS_POR_INSTANCIA:
             continue
         if path.is_symlink():
             raise ValueError(f"el bundle del bridge no admite enlaces: {path.name}")

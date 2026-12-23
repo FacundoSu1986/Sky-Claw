@@ -20,7 +20,7 @@ from sky_claw.local.mo2.ganadores import (
     _exigir_sin_repetidos,
 )
 from sky_claw.local.mo2.mod_effectivity import _ocupante_de_la_capa
-from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
+from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS, contenido_cc_declarado
 from sky_claw.local.mo2.vfs_contracts import JsonValue
 
 #: Dominio del digest del estado del perfil.
@@ -65,19 +65,13 @@ _UTF8_BOM = b"\xef\xbb\xbf"
 #: :func:`_validated_plugin_name`).
 _PLUGIN_NAME_FORBIDDEN_BYTES = frozenset(b'*"<>:|?/\\')
 
-#: Listado de contenido de Creation Club del juego: vive en el *game root* (al
-#: lado del ejecutable) y `GameSkyrimSE::CCPlugins()` lo lee para armar
-#: `primaryPlugins()`. Ausente o ilegible = "este juego no declara CC"; el
-#: digest no se rompe, sólo cambia si el archivo aparece/desaparece/cambia.
-_CC_PLUGINS_FILENAME = "Skyrim.ccc"
-
 #: Masters base que el motor carga siempre, se listen o no en `plugins.txt`: se
 #: fuerzan `ACTIVE` en el lector de MO2 (`CreationGamePlugins::readPluginList`)
 #: y su escritor los omite por completo (`primaryPlugins()`), así que su línea no
 #: aporta estado. Se reutiliza la política ya congelada de `plugin_sources` (un
 #: solo hecho, una sola fuente) y el ancla de tests de este módulo vuelve a
 #: congelar el conjunto efectivo. `primaryPlugins()` **no** es sólo esto:
-#: `GameSkyrimSE::primaryPlugins()` agrega `CCPlugins()` (::data:`_CC_PLUGINS_FILENAME`);
+#: `GameSkyrimSE::primaryPlugins()` agrega `CCPlugins()` (:func:`contenido_cc_declarado`);
 #: el conjunto efectivo se arma en :func:`_always_active_plugins` con el game
 #: root que cada lado ya recibe.
 _ALWAYS_ACTIVE_PLUGINS = frozenset(name.lower() for name in OFFICIAL_MASTERS)
@@ -557,15 +551,8 @@ def _iter_cc_plugin_keys(game_data_dir: pathlib.Path) -> Iterator[str]:
     tampoco aportan estado. Un archivo ausente o ilegible no es un error: es un
     juego sin contenido CC declarado.
     """
-    try:
-        data = (game_data_dir.parent / _CC_PLUGINS_FILENAME).read_bytes()
-    except OSError:
-        return
     seen: set[str] = set()
-    for raw_line in _iter_plugins_lines(data):
-        line = raw_line.strip(b" \t")
-        if not line:
-            continue
+    for line in contenido_cc_declarado(game_data_dir):
         key = _case_insensitive_key(line)
         if key not in seen:
             seen.add(key)

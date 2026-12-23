@@ -14,6 +14,8 @@ Qué se verifica y con qué:
 - **Cada motivo pertenece a exactamente un grupo.** Un motivo nuevo rompe la enumeración
   hasta que se decida si es de inconsistencia, de falla o de revisión.
 - **Los códigos de salida son distintos y sólo ``PASS`` es 0.**
+- **Un informe que no dice que su corrida terminó no certifica nada.** Sin ``corrida`` es ``INCONSISTENTE``;
+  ``EN_CURSO`` (la marca que el generador deja al empezar) es ``FAIL``.
 
 Límite declarado: este módulo no abre archivos. Que el artefacto exista y tenga relieve lo
 verifica ``test_parallax_unattended_auditor.py``.
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import pytest
 
+from sky_claw.local.native_parallax.cli import EstadoDeLaCorrida
 from sky_claw.local.native_parallax.gates import Veredicto as VeredictoDelGenerador
 from sky_claw.local.native_parallax.lote import (
     VERSION_DEL_LOTE,
@@ -39,11 +42,13 @@ from sky_claw.local.parallax_unattended.veredicto import (
     EFECTOS_FALLIDOS,
     EFECTOS_QUE_DEJAN_ARCHIVO,
     ESTADOS_CONOCIDOS,
+    ESTADOS_DE_CORRIDA_CONOCIDOS,
     MOTIVOS_DE_FALLA,
     MOTIVOS_DE_INCONSISTENCIA,
     MOTIVOS_DE_REVISION,
     VEREDICTOS_CONOCIDOS,
     VERSIONES_DEL_LOTE_CONOCIDAS,
+    CorridaDelInforme,
     MotivoDelLote,
     VeredictoDelLote,
     codigo_de_salida,
@@ -52,6 +57,13 @@ from sky_claw.local.parallax_unattended.veredicto import (
 
 _HUELLA = "d" * 64
 _ENCODER = {"texconv_version": "may2026", "texconv_sha256": _HUELLA}
+_CORRIDA = {
+    "id": "c" * 32,
+    "estado": "TERMINADA",
+    "inicio": "2026-12-22T10:00:00+00:00",
+    "fin": "2026-12-22T10:30:00+00:00",
+}
+_CORRIDA_EN_CURSO = {**_CORRIDA, "estado": "EN_CURSO", "fin": None}
 
 
 def _archivo(
@@ -88,6 +100,7 @@ def _informe(
     encoder: dict[str, str] | None = _ENCODER,
     omitidas: list[str] | None = None,
     interrupcion: str | None = None,
+    corrida: object = _CORRIDA,
 ) -> dict[str, object]:
     return {
         "version_del_lote": "np-a0a.v1",
@@ -98,6 +111,7 @@ def _informe(
         "otras_rutas": [] if otras_rutas is None else otras_rutas,
         "omitidas_al_enumerar": [] if omitidas is None else omitidas,
         "interrupcion": interrupcion,
+        "corrida": corrida,
     }
 
 
@@ -559,7 +573,7 @@ def test_el_generador_y_el_validador_juzgan_igual_cada_efecto_de_otras_rutas(efe
         ("may2026", _HUELLA),
     )
 
-    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": []})
+    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA})
 
     if efecto in efectos_que_no_aplican_a_otras_rutas:
         assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
@@ -657,7 +671,111 @@ def test_el_generador_y_el_validador_juzgan_igual_cada_estado_y_la_interrupcion(
         interrupcion=_INTERRUPCION if interrumpido or estado is EstadoDeArchivo.SIN_CONFIRMAR else None,
     )
 
-    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": []})
+    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA})
 
     assert decision.veredicto is not VeredictoDelLote.INCONSISTENTE, decision.detalle or decision.motivos
     assert informe.completo is (decision.veredicto in {VeredictoDelLote.PASS, VeredictoDelLote.REVIEW})
+
+
+# ---------------------------------------------------------------------------
+# De qué corrida es el informe y si esa corrida terminó
+# ---------------------------------------------------------------------------
+
+
+def _marca_inicial() -> dict[str, object]:
+    """Lo que el generador deja en disco al empezar: la forma completa del informe, sin ninguna textura todavía."""
+
+    vacio = InformeDelLote(ParametrosDelLote(), (), (), None)
+    return {**vacio.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA_EN_CURSO}
+
+
+def test_una_corrida_sin_terminar_es_falla_y_el_detalle_dice_que_paso_y_que_hacer() -> None:
+    decision = dictar(_marca_inicial())
+
+    assert decision.veredicto is VeredictoDelLote.FAIL
+    # Sin ``LOTE_VACIO``: mandaría al operador a revisar una carpeta de entrada que está bien.
+    assert decision.motivos == (MotivoDelLote.CORRIDA_SIN_TERMINAR,)
+    assert MotivoDelLote.CORRIDA_SIN_TERMINAR in MOTIVOS_DE_FALLA
+    assert "no terminó" in decision.detalle and "volvé a correr el lote" in decision.detalle
+    assert codigo_de_salida(decision) == CODIGOS_DE_SALIDA[VeredictoDelLote.FAIL]
+
+
+def test_una_corrida_sin_terminar_no_se_rescata_porque_sus_archivos_se_vean_bien() -> None:
+    decision = dictar(_informe([_archivo("textures/a_p.dds")], corrida=_CORRIDA_EN_CURSO))
+
+    assert decision.veredicto is VeredictoDelLote.FAIL
+    assert decision.motivos == (MotivoDelLote.CORRIDA_SIN_TERMINAR,)
+
+
+def test_una_corrida_terminada_sin_texturas_sigue_siendo_un_lote_vacio() -> None:
+    assert dictar(_informe([])).motivos == (MotivoDelLote.LOTE_VACIO,)
+
+
+def test_un_informe_sin_corrida_es_inconsistente_y_dice_como_se_arregla() -> None:
+    """Como el censo de omitidas: un informe del contrato viejo no puede probar que su corrida terminó."""
+
+    informe = _informe([_archivo_escrito_ok()])
+    del informe["corrida"]
+
+    decision = dictar(informe)
+
+    assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+    assert decision.motivos == (MotivoDelLote.FORMA_INVALIDA,)
+    assert "falta 'corrida'" in decision.detalle and "volvé a correr el lote" in decision.detalle
+
+
+@pytest.mark.parametrize("falta", sorted(_CORRIDA))
+def test_a_la_corrida_no_le_puede_faltar_ningun_campo(falta: str) -> None:
+    """``fin`` ausente no es ``fin: null``: lo primero es un informe mal formado, lo segundo una corrida sin terminar."""
+
+    for base in (_CORRIDA, _CORRIDA_EN_CURSO):
+        recortada = {clave: valor for clave, valor in base.items() if clave != falta}
+
+        assert dictar(_informe([_archivo_escrito_ok()], corrida=recortada)).veredicto is VeredictoDelLote.INCONSISTENTE
+
+
+@pytest.mark.parametrize(
+    "corrida",
+    [
+        None,
+        "x",
+        3,
+        [],
+        {},
+        {**_CORRIDA, "id": ""},
+        {**_CORRIDA, "id": 7},
+        {**_CORRIDA, "inicio": None},
+        {**_CORRIDA, "fin": 3},
+        {**_CORRIDA, "estado": "TERMINÓ"},
+        {**_CORRIDA, "estado": None},
+        {**_CORRIDA, "estado": ["TERMINADA"]},
+        {**_CORRIDA, "fin": None},  # terminada sin fin
+        {**_CORRIDA_EN_CURSO, "fin": _CORRIDA["fin"]},  # en curso y con fin
+    ],
+)
+def test_una_corrida_con_forma_invalida_o_que_se_contradice_es_inconsistente(corrida: object) -> None:
+    decision = dictar(_informe([_archivo_escrito_ok()], corrida=corrida))
+
+    assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+    assert decision.motivos == (MotivoDelLote.FORMA_INVALIDA,)
+
+
+def test_los_estados_de_la_corrida_son_los_que_escribe_el_generador() -> None:
+    """Paridad: un estado nuevo en el generador que esta capa no conozca sería ``INCONSISTENTE`` en todas las corridas."""
+
+    assert {estado.value for estado in EstadoDeLaCorrida} == ESTADOS_DE_CORRIDA_CONOCIDOS == {"EN_CURSO", "TERMINADA"}
+
+
+@pytest.mark.parametrize("corrida", [_CORRIDA, _CORRIDA_EN_CURSO], ids=["terminada", "en-curso"])
+def test_la_decision_dice_de_que_corrida_es(corrida: dict[str, str | None]) -> None:
+    """El operador reconoce un informe viejo por la fecha: la decisión tiene que llevarla."""
+
+    decision = dictar(_informe([_archivo_escrito_ok()], corrida=corrida))
+
+    assert decision.corrida == CorridaDelInforme(
+        id=str(corrida["id"]), inicio=str(corrida["inicio"]), fin=corrida["fin"]
+    )
+
+
+def test_un_informe_que_no_se_puede_creer_no_tiene_corrida_que_mostrar() -> None:
+    assert dictar({"version_del_lote": "otra"}).corrida is None

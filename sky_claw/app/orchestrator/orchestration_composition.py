@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.app.comandos.construir_bashed_patch import aprobador_de_la_gui
 from sky_claw.app.orchestrator.dispatcher_dependencies import (
     OrchestrationDispatcherDependencies,
     build_preview_chain_service_provider,
@@ -170,6 +171,7 @@ def build_orchestration_composition(
     # PR-B: egress del daemon para el masterlist de LOOT (updateMasterlist=false).
     # ``None`` = sin red: el sort sólo corre con una copia previa vigente.
     gateway: NetworkGateway | None = None,
+    wrye_bash_service: WryeBashPipelineService | None = None,
     # PR-2b3 (ADR 0019): backend de Synthesis elegido EXPLÍCITAMENTE por el llamador (nunca por la
     # presencia del broker). Llega igual al servicio base, a la factory por corrida y a la strategy.
     # ``brokered`` pasa por la barrera ``_CONTENCION_SYNTHESIS_VERIFICADA`` (levantada con evidencia de
@@ -355,12 +357,14 @@ def build_orchestration_composition(
     # el perfil, así que NO recibe lock ni snapshot manager. El journal se lee únicamente
     # para el guard fail-closed LOOT→Wrye Bash; no se abre ninguna TX. El guard M-04
     # compartido y el almacén por usuario del testigo previo también se inyectan acá.
-    wrye_bash_service = WryeBashPipelineService(
-        path_resolver=path_resolver,
-        plugin_limit_guard=plugin_limit_guard,
-        testigo_store=almacen_por_defecto(),
-        journal=journal,
-    )
+    # Un servicio inyectado (RC6: el de ``AppContext``) ya trae su propio journal.
+    if wrye_bash_service is None:
+        wrye_bash_service = WryeBashPipelineService(
+            path_resolver=path_resolver,
+            plugin_limit_guard=plugin_limit_guard,
+            testigo_store=almacen_por_defecto(),
+            journal=journal,
+        )
 
     # ------------------------------------------------------------------
     # 3. Middleware y máquina de estados
@@ -421,6 +425,7 @@ def build_orchestration_composition(
         wrye_bash_pipeline=build_wrye_bash_pipeline(
             service=wrye_bash_service,
             default_profile=default_profile,
+            aprobar_construccion=aprobador_de_la_gui(hitl_guard),
         ),
         plugin_limit_guard=plugin_limit_guard,
         default_profile_getter=lambda: default_profile,

@@ -44,6 +44,7 @@ import pytest
 
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import runtime as bridge
 from sky_claw.local.mo2.vfs_worker import _parse_worker_args
+from tests._native_launcher import LanzadorNativoFalso
 
 RUTA_DE_RIG_CON_ESPACIOS = "A209 F1"
 JOB_ID_DE_REFERENCIA = "c0ee146e-159f-49f0-95c2-5bfd58e8018f"
@@ -221,6 +222,8 @@ def _lanzar(
         send_event=eventos.append,
         job_factory=lambda _nombre: job_object,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
     controlador.launch(
         {
@@ -473,13 +476,15 @@ def test_d1_07_el_controlador_lanza_una_sola_vez_y_conserva_el_lifecycle(tmp_pat
     assert perfil == "A209RigStandalone"
     assert overwrite == ""
     assert ignore_overwrite is False
-    assert job_object.assigned == [123]
+    assert job_object.assigned == []
+    assert eventos[0]["containment"] == "job_list_v1"
 
     assert eventos[0] == {
         "protocol_version": bridge.PROTOCOL_VERSION,
         "type": "launch_ack",
         "job_id": JOB_ID_DE_REFERENCIA,
         "job_object": JOB_OBJECT,
+        "containment": "job_list_v1",
     }
 
     organizer.release.set()

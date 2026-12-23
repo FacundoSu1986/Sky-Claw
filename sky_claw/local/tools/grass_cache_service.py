@@ -92,6 +92,7 @@ from sky_claw.local.tools.grass_cache_runner import (
     GrassCacheProgress,
     GrassCacheRunner,
     GrassCacheRunResult,
+    bloqueo_ngio,
     esperar_terminar,
 )
 from sky_claw.local.tools.grass_cache_safety import (
@@ -1024,6 +1025,12 @@ class GrassCacheService:
     # Fases B→D — el ritual mutante (lock + journal + HITL vía strategy)
     # ------------------------------------------------------------------
 
+    def rechazo_de_generacion(self) -> dict[str, Any] | None:
+        """El mismo rechazo antes del HITL y en llamadas directas. La Fase A usa xEdit y sigue disponible."""
+        inicio = time.monotonic()
+        motivo = bloqueo_ngio(self._vfs_broker)
+        return self._error(motivo, inicio) if motivo is not None else None
+
     async def generate(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Ejecuta el precache completo; siempre devuelve el dict del contrato.
 
@@ -1042,6 +1049,10 @@ class GrassCacheService:
             params = GenerateGrassCacheParams(**payload)
         except Exception as exc:  # noqa: BLE001 — ValidationError y afines → contrato
             return self._error(f"Payload inválido para generate_grass_cache: {exc}", inicio)
+
+        rechazo = self.rechazo_de_generacion()
+        if rechazo is not None:
+            return rechazo
 
         try:
             self._ensure_runtime_deps()  # resuelve MO2/paths lazy (post-hidratación)

@@ -2734,7 +2734,7 @@ async def test_generate_con_gch_y_sin_broker_bloquea(tmp_path: pathlib.Path) -> 
 async def test_generate_con_gch_y_con_broker_sigue(tmp_path: pathlib.Path) -> None:
     journal = _journal_con_loot_completado()
     service, colab = _servicio(tmp_path, journal=journal)
-    service._vfs_broker = AsyncMock()
+    service._vfs_broker = AsyncMock(admite_ngio=True)
     colab["profile_manager"].excluir_proveedores_de_grass.return_value = _evidencia_i2(gch=True)
     colab["profile_manager"].autenticar_evidencia_i2.return_value = _autenticada_fake(gch=True)
 
@@ -2822,7 +2822,7 @@ async def test_generate_new_con_broker_y_sin_ack_usa_doble_puerta_y_evidencia(
     service, colab = _servicio(tmp_path, journal=journal)
     estado = tmp_path / "estado"
     monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
-    service._vfs_broker = AsyncMock()
+    service._vfs_broker = AsyncMock(admite_ngio=True)
     pm = colab["profile_manager"]
     pm.autenticar_evidencia_i2.return_value = _autenticada_fake()
 
@@ -2843,7 +2843,7 @@ async def test_generate_bloquea_si_reverificacion_post_brokered_falla(
     service, colab = _servicio(tmp_path, journal=journal)
     estado = tmp_path / "estado"
     monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
-    service._vfs_broker = AsyncMock()
+    service._vfs_broker = AsyncMock(admite_ngio=True)
     pm = colab["profile_manager"]
     pm.autenticar_evidencia_i2.side_effect = GrassProfileError("modlist post-brokered reintrodujo proveedor")
 

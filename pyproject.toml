@@ -78,6 +78,10 @@ dependencies = [
     # CVE-2026-141555 (0.4.5 reportada por pip-audit). Ancla:
     # tests/test_project_config.py::test_lxml_html_clean_piso_de_seguridad_declarado_y_bloqueado.
     "lxml-html-clean>=0.4.7",
+    # Transitiva (vía nicegui, que pide >=0.19.0); piso >=0.23.1 para corregir CVE-2026-144963 y
+    # CVE-2026-144966 (0.22.4 reportada por pip-audit). Ancla:
+    # tests/test_project_config.py::test_docutils_piso_de_seguridad_declarado_y_bloqueado.
+    "docutils>=0.23.1",
     # T5-v2: backend real de UI Automation puro-Python/COM para el rig Windows.
     # MIT. NO se carga en CIs Linux (import perezoso en
     # ``dyndolod_uia_windows.construir_observador_windows``); esto es
@@ -127,7 +131,12 @@ dev = [
     # uv.lock ya fija 0.15.11; este pin alinea el install por pip con el lock.
     "ruff==0.15.11",
     "pre-commit>=3.7,<5",
-    "mypy>=1.10",
+    # Pin EXACTO de mypy, por la misma razón que el de ruff: con `>=1.10`, CI (pip) resolvía 2.5.0 y
+    # uv.lock fijaba 1.20.2, y no reportan los mismos errores. Desde #1236 todo módulo fuera de la lista
+    # explícita de exentos se chequea con flags estrictos, así que un release nuevo podía poner el gate
+    # en rojo sin cambio de código. uv.lock y el hook `mirrors-mypy` de .pre-commit-config.yaml fijan
+    # la misma versión. Ancla: tests/test_mypy_version_fijada.py.
+    "mypy==2.5.0",
     "types-aiofiles",
     "google-genai>=1.0,<2",
     # NP-M0 (research/native_parallax) importa numpy de forma directa y no estaba
@@ -281,31 +290,100 @@ exclude = [
     '^\.agents/',
 ]
 
-# Modules with unresolved type errors — ignore until annotated
+# Exención de mypy: lista EXPLÍCITA de los módulos que todavía tienen errores. Sin comodines
+# a propósito: todo módulo que no figure acá —incluido cualquier módulo nuevo— nace chequeado.
+# Antes eran comodines de paquete (`sky_claw.app.gui.*`, `sky_claw.local.tools.*`…) que tapaban
+# 220 módulos, y cada módulo nuevo salía sin type-check salvo opt-in manual; los comentarios
+# «nace estricto» de abajo son de esa época.
+# OJO: `strict = true` en un override NO es per-module: mypy lo aplica a TODO el proyecto
+# (mypy/config_parser.py, rama `key == "strict"` → set_strict_flags() global). Por eso salir
+# de esta lista significa quedar bajo los flags estrictos, no bajo los de por defecto.
+# Medido el 2026-12-20 con --platform win32 y esta misma config: mypy 2.5.0 (la versión fijada
+# en el extra dev, uv.lock y pre-commit) da 425 errores en 77 módulos en py3.11 y py3.12. La
+# lista tenía 78 mientras CI y uv.lock usaban versiones distintas: `sanitize` solo fallaba con
+# mypy 1.20.2 y salió al fijar 2.5.0. La lista solo se achica: arreglá un módulo y sacalo de
+# acá y de tests/test_mypy_exencion_explicita.py (T-12).
 [[tool.mypy.overrides]]
 module = [
-    "sky_claw.app.gui.*",
-    "sky_claw.app.comms.*",
-    "sky_claw.app.agent.*",
-    "sky_claw.app.modes.*",
-    "sky_claw.app.orchestrator.*",
-    "sky_claw.app.scraper.*",
-    "sky_claw.app.web.*",
-    "sky_claw.app.db.*",
-    "sky_claw.app.security.*",
-    "sky_claw.app.core.*",
-    "sky_claw.local.tools.*",
-    "sky_claw.local.xedit.*",
-    "sky_claw.local.mo2.*",
-    "sky_claw.local.validators.*",
-    "sky_claw.local.auto_detect",
-    "sky_claw.local.local_config",
-    "sky_claw.local.discovery.*",
+    "sky_claw.app.agent.context_manager",
+    "sky_claw.app.agent.executor",
+    "sky_claw.app.agent.providers",
+    "sky_claw.app.agent.purple_security_agent",
+    "sky_claw.app.agent.router",
+    "sky_claw.app.agent.semantic_router",
+    "sky_claw.app.agent.tools",
+    "sky_claw.app.agent.tools.descriptor",
+    "sky_claw.app.agent.tools.nexus_tools",
+    "sky_claw.app.agent.tools.schemas",
+    "sky_claw.app.agent.tools.system_tools",
+    "sky_claw.app.comms.frontend_bridge",
+    "sky_claw.app.comms.interface",
+    "sky_claw.app.comms.telegram",
+    "sky_claw.app.comms.ws_daemon",
+    "sky_claw.app.core.bootstrap_lock",
+    "sky_claw.app.core.database",
+    "sky_claw.app.core.event_bus",
+    "sky_claw.app.core.validators.ssrf",
+    "sky_claw.app.db.async_registry",
+    "sky_claw.app.db.handoffs",
+    "sky_claw.app.db.journal",
+    "sky_claw.app.db.load_order_coordination",
+    "sky_claw.app.db.locks",
+    "sky_claw.app.db.registry",
+    "sky_claw.app.db.snapshot_manager",
+    "sky_claw.app.gui._bootloader",
+    "sky_claw.app.gui.agent_communication",
+    "sky_claw.app.gui.controllers.chat_controller",
+    "sky_claw.app.gui.controllers.ritual_runner",
+    "sky_claw.app.gui.gui_event_adapter",
+    "sky_claw.app.gui.gui_helpers",
+    "sky_claw.app.gui.setup_wizard",
+    "sky_claw.app.gui.sky_claw_gui",
+    "sky_claw.app.gui.views.components.buttons",
+    "sky_claw.app.gui.views.forge_dashboard",
+    "sky_claw.app.gui.views.mod_list",
+    "sky_claw.app.gui.views.pages.dashboard_page",
+    "sky_claw.app.gui.views.sections.preview_manifest_panel",
+    "sky_claw.app.modes.gui_mode",
+    "sky_claw.app.modes.telegram_mode",
+    "sky_claw.app.modes.web_mode",
+    "sky_claw.app.orchestrator.preview.chain_preview_service",
+    "sky_claw.app.orchestrator.rollback_factory",
+    "sky_claw.app.orchestrator.supervisor",
+    "sky_claw.app.orchestrator.telemetry_daemon",
+    "sky_claw.app.orchestrator.tool_strategies.middleware",
+    "sky_claw.app.scraper.nexus_downloader",
+    "sky_claw.app.scraper.reddit_client",
+    "sky_claw.app.scraper.scraper_agent",
+    "sky_claw.app.security.auth_token_manager",
+    "sky_claw.app.security.credential_vault",
+    "sky_claw.app.security.file_permissions",
+    "sky_claw.app.security.governance",
+    "sky_claw.app.security.metacognitive_logic",
+    "sky_claw.app.security.network_gateway",
+    "sky_claw.app.security.path_validator",
+    "sky_claw.app.security.purple_scanner",
     "sky_claw.app_context",
     "sky_claw.config",
+    "sky_claw.local.auto_detect",
+    "sky_claw.local.discovery.scanner",
+    "sky_claw.local.local_config",
+    "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge",
+    "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.plugin",
+    "sky_claw.local.tools._dir_rollback",
+    "sky_claw.local.tools._process",
+    "sky_claw.local.tools.bodyslide_config",
+    "sky_claw.local.tools.dyndolod_runner",
+    "sky_claw.local.tools.dyndolod_service",
+    "sky_claw.local.tools.loot_service",
+    "sky_claw.local.tools.stage_readiness",
+    "sky_claw.local.tools.synthesis_service",
+    "sky_claw.local.tools.vramr_service",
+    "sky_claw.local.tools.xedit_service",
     "sky_claw.local.tools_installer",
+    "sky_claw.local.validators.vfs_health",
 ]
-ignore_errors = true  # TODO: Remove after type-coverage sprint. Currently 1,684 mypy errors across ~30 modules; re-enable incrementally per-module.
+ignore_errors = true
 
 # Wave-1 mypy sprint: core/ foundational modules enabled for checking.
 # These override the broad sky_claw.app.core.* ignore above.
@@ -359,6 +437,7 @@ module = [
     "sky_claw.local.mo2.bridge_installer",
     "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol",
     "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime",
+    "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.kernel_launch",  # JobList: frontera nueva, estricta
     "sky_claw.local.mo2.ini_editor",  # PR-1 grass cache: módulo nuevo, nace estricto
     "sky_claw.local.mo2.grass_profile",  # PR-3 grass cache: módulo nuevo, nace estricto
     "sky_claw.local.mo2.grass_consumo",  # PR-A grass cache: política de consumo de GCH, nace estricto
@@ -522,9 +601,12 @@ source = "vcs"
 packages = ["sky_claw"]
 
 [tool.hatch.build.targets.wheel.force-include]
+# Los .pas de xEdit (PR-2) y las fuentes del shim de Synthesis (PR-3b) viajan por `packages`:
+# forzar un directorio que `packages` ya cubre duplica sus archivos y hatchling 1.33 aborta el
+# wheel ("A second file is being added"). Anclado en test_packaging.py.
 "sky_claw/app/security/security_policy.yaml" = "sky_claw/app/security/security_policy.yaml"
-# PR-2 grass cache: los .pas bundleados se stagean a "Edit Scripts" en runtime;
-# sin ellos run_script falla con script-not-found (anclado en test_packaging.py).
-"sky_claw/local/xedit/scripts" = "sky_claw/local/xedit/scripts"
-# PR-3b Synthesis: la Fase 1 compila el shim desde estas fuentes (anclado en test_packaging.py).
-"sky_claw/local/tools/synthesis_shim_fuentes" = "sky_claw/local/tools/synthesis_shim_fuentes"
+# Carga legal (GPLv3 §4/§6) con el mismo layout que las datas de sky_claw.spec: --export-licenses
+# la resuelve bajo sky_claw/legal también desde site-packages. Anclado en test_packaging.py.
+"LICENSE" = "sky_claw/legal/LICENSE"
+"THIRD_PARTY_NOTICES.md" = "sky_claw/legal/THIRD_PARTY_NOTICES.md"
+"licenses/third_party" = "sky_claw/legal/licenses/third_party"
