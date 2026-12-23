@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import pathlib
 from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock
@@ -24,8 +25,8 @@ from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.core.path_resolver import PathResolutionService
 from sky_claw.app.orchestrator.plugin_limit_guard import PluginLimitGuard
 from sky_claw.app.orchestrator.preview.chain_preview_service import ChainPreviewService
-from sky_claw.app.security.path_validator import PathValidator
-from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
+from sky_claw.app.security.path_validator import PathValidator, PathViolationError
+from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS, fuentes_de_plugins_del_entorno
 from sky_claw.local.validators import plugin_limits
 from sky_claw.local.validators.plugin_header import PluginHeader, read_plugin_header
 from sky_claw.local.validators.preflight_sensors import build_mo2_profile_sources_resolver, build_modlist_sensors
@@ -240,6 +241,45 @@ async def test_dos_mods_que_windows_distingue_no_se_confunden(
     perfil.agregar_mod(en_uso, perfil.plugins, light=False, habilitado=True)
 
     assert await _segun_guard(perfil) is False
+
+
+async def test_una_capa_que_no_se_puede_listar_no_cede_el_flag_a_la_de_abajo(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin permiso para leer el mod que gana no se sabe si pisa la copia light (review CodeRabbit #1243)."""
+    perfil = usar(crear_perfil(tmp_path, espfe=255))
+    perfil.agregar_mod("Sin permiso", perfil.plugins, light=False, habilitado=True)
+    for nombre in ("listdir", "scandir"):
+        original = getattr(os, nombre)
+
+        def sin_permiso(ruta: str | pathlib.Path = ".", _original: Callable[..., object] = original) -> object:
+            if pathlib.Path(ruta).name == "Sin permiso":
+                raise PermissionError(13, "acceso denegado", str(ruta))
+            return _original(ruta)
+
+        monkeypatch.setattr(os, nombre, sin_permiso)
+
+    assert await _segun_guard(perfil) is False
+
+
+def test_un_modlist_fuera_del_sandbox_no_se_lee(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico]
+) -> None:
+    """El preview valida ``plugins.txt``; el ``modlist.txt`` de al lado también (review CodeRabbit #1243)."""
+    perfil = usar(crear_perfil(tmp_path, full=1))
+    modlist = perfil.dir_perfil / "modlist.txt"
+
+    def rechazar_modlist(ruta: pathlib.Path) -> pathlib.Path:
+        if ruta == modlist:
+            raise PathViolationError("fuera del sandbox")
+        return ruta
+
+    con_permiso = fuentes_de_plugins_del_entorno(perfil.resolver(), validar=lambda ruta: ruta, modlist_file=modlist)
+    rechazado = fuentes_de_plugins_del_entorno(perfil.resolver(), validar=rechazar_modlist, modlist_file=modlist)
+
+    assert con_permiso.capas_del_perfil is not None
+    assert rechazado.capas_del_perfil is None
+    assert rechazado.plugin_dirs == con_permiso.plugin_dirs
 
 
 async def test_los_plugins_sin_archivo_cuentan_para_el_limite(

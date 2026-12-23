@@ -42,6 +42,7 @@ un fixture MO2 en tmp.
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
@@ -106,8 +107,8 @@ class PluginSources:
             mods HABILITADOS del ``modlist.txt`` (mayor prioridad primero) y
             ``Data``. Es lo que decide qué copia de un plugin carga cuando hay
             más de una; ``plugin_dirs`` también trae las deshabilitadas. ``None``
-            si no hay un ``modlist.txt`` legible o el sandbox rechazó una capa: no
-            se sabe qué copia gana.
+            si no hay un ``modlist.txt`` legible, o si una capa no se pudo listar o la
+            rechazó el sandbox: no se sabe qué copia gana.
     """
 
     plugin_dirs: tuple[pathlib.Path, ...]
@@ -215,6 +216,12 @@ def fuentes_de_plugins_del_entorno(
     mods_dir: pathlib.Path | None = None
     if mo2 is not None and declarado is not MODS_DIR_UNAVAILABLE:
         mods_dir = declarado if isinstance(declarado, pathlib.Path) else mo2 / "mods"
+    if modlist_file is not None:
+        try:
+            modlist_file = validar(modlist_file)
+        except Exception as exc:  # boundary: sin modlist confiable no se afirma qué copia gana
+            logger.debug("modlist.txt descartado (fuera del sandbox): %s — %s", modlist_file, exc)
+            modlist_file = None
     fuentes = resolve_plugin_sources(
         game_data_dir=skyrim / "Data" if isinstance(skyrim, pathlib.Path) else None,
         mo2_mods_dir=mods_dir,
@@ -339,8 +346,20 @@ def _capas_del_perfil(
         return None
     # read_enabled_mods da prioridad creciente; acá gana el primero.
     mods = (carpetas.get(_clave_de_mod(nombre)) for nombre in reversed(habilitados))
-    candidatas = (mo2_overwrite_dir, *mods, game_data_dir)
-    return tuple(carpeta for carpeta in candidatas if carpeta is not None and _is_dir(carpeta))
+    capas: list[pathlib.Path] = []
+    for carpeta in (mo2_overwrite_dir, *mods, game_data_dir):
+        if carpeta is None:
+            continue
+        try:
+            with os.scandir(carpeta):
+                capas.append(carpeta)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # ausencia probada: no aporta plugins
+        except OSError as exc:
+            # Saltearla le cedería el flag a la copia de abajo.
+            logger.warning("No se sabe qué copia de cada plugin gana en el perfil (%s): %s", carpeta, exc)
+            return None
+    return tuple(capas)
 
 
 def _resolve_plugin_dirs(
