@@ -22,6 +22,7 @@
   temporal propia que borra al terminar (si no puede, te avisa) y el estado del bloqueo que evita que dos instancias escriban a
   la vez, en la carpeta de datos de tu usuario.
 - **El informe** (`--informe`) se escribe fuera del mod: la herramienta se niega si lo apuntás adentro del mod de salida o adentro de la carpeta `textures` de tu entrada.
+  Cada corrida lo reemplaza **al empezar** (queda marcado `EN_CURSO`) y otra vez al terminar. Si corrés dos lotes a la vez, dales un `--informe` distinto.
 - **Para deshacer todo**: desactivá ese mod en MO2 o borrá su carpeta. No toca tus otros mods ni la carpeta `Data`.
 - **No crea `meta.ini` ni lo habilita en MO2**: tenés que refrescar MO2 (F5) y activarlo a mano. No verifiqué cómo lo
   muestra MO2; si no aparece, avisá.
@@ -66,7 +67,8 @@ Conviene variar: piedra, madera, tierra, algo con relieve fuerte y algo suave. P
 
 - Lados **potencia de 2** (256, 512, 1024, 2048, 4096). Los otros se rechazan y el informe lo dice.
 - Sin un `*_p.dds` al lado: si ya hay uno (puede ser autoral) esa textura se omite a propósito.
-- Las de 4096×4096 tardan del orden de 30 s y usan varios GiB de RAM; empezá con 1024 o 2048.
+- Las de 4096×4096 tardan del orden de 30 s y usan varios GiB de RAM (medido en Linux: unos 4 GiB; con `--bordes neumann`, casi 9 GiB y unos 4 minutos); empezá con 1024 o 2048.
+  Si a una textura no le alcanza la memoria, esa queda `NO_PROCESADA` con el motivo y el lote sigue con las demás.
 
 ## Paso 3 — Generar
 
@@ -93,12 +95,18 @@ todas las texturas a revisión y solo las deja en la salida si se lo pedís. Es 
 
 ### Cómo leer el informe
 
-El informe describe cada textura con tres campos que se confunden fácil. Son cosas distintas:
+Primero mirá `corrida.estado`:
+
+- `TERMINADA`: el informe es el resultado de esa corrida (`inicio` y `fin` dicen cuándo, en hora UTC).
+- `EN_CURSO`: todavía está corriendo **o se cortó** (Ctrl+C, la ventana cerrada, un corte de luz, el sistema sin memoria). No describe ningún resultado: si no hay ninguna
+  corriendo, volvé a correr el lote.
+
+Después, el informe describe cada textura con tres campos que se confunden fácil. Son cosas distintas:
 
 | Campo | Qué dice |
 |---|---|
 | `veredicto` | lo que decidió el gate con las métricas: `REVIEW` mientras no haya umbrales validados |
-| `estado` | qué pasó con el archivo: `ESCRITA` (quedó en la salida: publicada, reemplazada **o con la caché vigente**), `EN_REVISION` (el gate la mandó a revisión y no pediste escribirla), `NO_PROCESADA` (falló antes de tener algo que escribir), `NO_ESCRITA` (el escritor no dejó la salida: ruta preservada, en conflicto o fallida; `interrupcion` es `null`) o `SIN_CONFIRMAR` (la escritura se cortó —candado perdido o fallo del disco— y **no se sabe** si quedó en el mod: solo acá aplica `interrupcion`) |
+| `estado` | qué pasó con el archivo: `ESCRITA` (quedó en la salida: publicada, reemplazada **o con la caché vigente**), `EN_REVISION` (el gate la mandó a revisión y no pediste escribirla), `NO_PROCESADA` (falló antes de tener algo que escribir), `NO_ESCRITA` (el escritor no dejó la salida: ruta preservada, en conflicto o fallida; `interrupcion` es `null`) o `SIN_CONFIRMAR` (la escritura se cortó —candado perdido, fallo del disco o falta de memoria— y **no se sabe** si quedó en el mod: solo acá aplica `interrupcion`) |
 | `efecto` | qué hizo el escritor con esa ruta: `PUBLICADA`, `REEMPLAZADA`, `OMITIDA` (la caché estaba vigente), `PRESERVADA`, `CONFLICTO`, `FALLIDA`… |
 
 Por eso una textura puede tener `veredicto: REVIEW`, `estado: ESCRITA` y `efecto: OMITIDA` sin que nada se contradiga, y `conteos` se calcula de la misma lista de archivos.
@@ -187,9 +195,9 @@ entrada; si no pudo leer alguna carpeta de la entrada se niega a correr (código
 - La carpeta se enumera con el proveedor endurecido: solo `*_n.dds` bajo `textures\`, sin seguir enlaces. Una textura que ya tiene un `*_p.dds` con la misma
   ruta de salida en la carpeta de entrada (en cualquier subcarpeta) se omite a propósito. Los `*_p.dds` de **otros mods** (los que MO2 ve por su sistema virtual de
   archivos) no se consultan: la herramienta lee solo la carpeta que le indicás.
-- Códigos de salida: `0` bien, `1` el lote no quedó completo (una textura falló o no se pudo escribir, una salida anterior no se pudo retirar, o la escritura se interrumpió) **o el informe no se pudo escribir**, `2` mala configuración (falta el `texconv`, carpeta inválida…),
+- Códigos de salida: `0` bien, `1` el lote no quedó completo (una textura falló o no se pudo escribir, una salida anterior no se pudo retirar, o la escritura se interrumpió) **o el informe final no se pudo escribir**, `2` mala configuración (falta el `texconv`, carpeta inválida, el informe no se puede escribir…: se dice al empezar, sin procesar nada),
   `3` otra instancia está escribiendo esa misma salida, `130` interrumpido.
-- Si la escritura se corta a mitad (otro proceso toma el candado, falla el disco), el generador **intenta** escribir el informe con
+- Si la escritura se corta a mitad (otro proceso toma el candado, falla el disco, no alcanza la memoria), el generador **intenta** escribir el informe con
   `interrupcion` (el motivo) y las texturas en duda como `SIN_CONFIRMAR`, y sale con `1`; no termina con un error sin informe. Si además falla la escritura del informe
-  (el mismo disco), el informe puede no existir: la consola lo avisa y el código sigue siendo `1`. Volvé a correr el mismo lote: al abrir la salida se recupera lo que haya quedado a medias.
+  (el mismo disco), queda el que se marcó al empezar (`EN_CURSO`), no el de la corrida anterior: la consola lo avisa y el código sigue siendo `1`. Volvé a correr el mismo lote: al abrir la salida se recupera lo que haya quedado a medias.
   El informe se escribe de forma atómica (archivo temporal + reemplazo): un corte no deja un JSON truncado.

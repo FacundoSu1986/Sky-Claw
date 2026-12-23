@@ -98,4 +98,5 @@ def combinar(decision: DecisionDelLote, auditoria: InformeDeAuditoria) -> Decisi
         rutas=tuple(rutas),
         conteos=decision.conteos,
         detalle=detalle,
+        corrida=decision.corrida,
     )
