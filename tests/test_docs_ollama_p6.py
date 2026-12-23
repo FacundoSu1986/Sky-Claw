@@ -31,8 +31,17 @@ GLOBS_DE_DOCS = (
 )
 
 
-def _p6_abierto() -> bool:
-    return "**P6 — Ollama local.**" in PENDIENTES.read_text(encoding="utf-8")
+def _p6_abierto(texto: str | None = None) -> bool:
+    """¿El inventario lista P6 de Ollama? Tolera cambios de formato (negritas, guion, salto de línea):
+    con la cadena literal, reformatear la línea apagaba este test en silencio."""
+    if texto is None:
+        texto = PENDIENTES.read_text(encoding="utf-8")
+    return re.search(r"\bP6\b\W+Ollama\b", texto, re.IGNORECASE) is not None
+
+
+def _avisa_de_ollama(texto: str) -> bool:
+    """El aviso tiene que estar en un párrafo que hable de Ollama: un "P6" de otro tema no cuenta."""
+    return any(re.search(r"\bP6\b", p) and re.search(r"ollama", p, re.IGNORECASE) for p in re.split(r"\n\s*\n", texto))
 
 
 def _docs_que_nombran_ollama() -> list[pathlib.Path]:
@@ -49,13 +58,29 @@ def test_la_familia_no_esta_vacia() -> None:
     assert len(_docs_que_nombran_ollama()) >= 5
 
 
+def test_p6_se_detecta_aunque_cambie_el_formato() -> None:
+    for linea in (
+        "1. **P6 — Ollama local.** Bloqueado",
+        "- P6: Ollama local",
+        "| P6 | Ollama |",
+        "**P6** —\nOllama local",
+    ):
+        assert _p6_abierto(linea), linea
+    assert not _p6_abierto("P6a y P6b no ejecutadas. Ollama sigue igual.")
+
+
+def test_un_p6_de_otro_tema_no_cuenta_como_aviso() -> None:
+    assert _avisa_de_ollama("`ollama` (hoy no funciona: pendiente P6)")
+    assert not _avisa_de_ollama("Usá Ollama sin API key.\n\nP6: aviso de versión de Steam.")
+
+
 def test_todo_doc_que_nombra_ollama_avisa_p6_mientras_este_abierto() -> None:
     if not _p6_abierto():
         return
     sin_aviso = [
         str(ruta.relative_to(RAIZ))
         for ruta in _docs_que_nombran_ollama()
-        if "P6" not in ruta.read_text(encoding="utf-8")
+        if not _avisa_de_ollama(ruta.read_text(encoding="utf-8"))
     ]
     assert sin_aviso == []
 
