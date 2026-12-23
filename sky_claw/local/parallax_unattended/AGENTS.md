@@ -57,12 +57,17 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
 
 ## Lo que el informe tiene que traer (y qué pasa si falta)
 
+- `corrida` (`id`, `estado`, `inicio`, `fin`): de qué corrida es el informe y si terminó. **Obligatorio**: sin la clave no se
+  prueba que esa corrida haya terminado, así que su ausencia, un estado desconocido o uno que se contradice con `fin` es
+  `INCONSISTENTE`. El generador lo escribe al empezar (`EN_CURSO`, `fin: null`) y lo reemplaza al terminar (`TERMINADA`): si el
+  proceso muere a mitad queda lo primero, y no el informe de la corrida anterior. `EN_CURSO` es `FAIL` (`CORRIDA_SIN_TERMINAR`, sin
+  sumar `LOTE_VACIO`: la entrada está bien). Las fechas se muestran, no se comparan. Tampoco se subió `VERSION_DEL_LOTE` por esto.
 - `omitidas_al_enumerar` (lista de textos): lo que la enumeración dejó afuera. **Obligatorio**:
   sin el censo no se puede probar que no se omitió nada, así que su ausencia o una forma
   inválida es `INCONSISTENTE`, y un censo no vacío es `REVIEW` (`RUTAS_OMITIDAS`). Lo escribe
   `native_parallax/cli.py`; no se subió `VERSION_DEL_LOTE` porque entra a la procedencia e
   invalidaría todas las cachés.
-- `interrupcion` (texto no vacío o `null`): por qué se cortó la escritura del lote (candado perdido, disco). **Obligatorio**, como el censo anterior: sin la clave no se
+- `interrupcion` (texto no vacío o `null`): por qué se cortó la escritura del lote (candado perdido, disco, memoria). **Obligatorio**, como el censo anterior: sin la clave no se
   prueba que no hubo corte. Un texto es `FAIL` (`LOTE_INTERRUMPIDO`) aunque ninguna textura figure en duda; el estado `SIN_CONFIRMAR` (no se sabe si quedó en el mod) es `FAIL`
   y solo es legal dentro de una interrupción declarada y sin `efecto`. Tampoco se subió `VERSION_DEL_LOTE` por esto.
 - `otras_rutas` con efecto `RETIRADA`: el auditor exige **ausencia** en disco
