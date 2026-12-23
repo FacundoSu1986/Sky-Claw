@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from sky_claw.app.agent.tools import AsyncToolRegistry
+from sky_claw.app.core.path_resolver import PathResolutionService
 from sky_claw.app.orchestrator.plugin_limit_guard import PluginLimitGuard
 from sky_claw.app.orchestrator.preview.chain_preview_service import ChainPreviewService
 from sky_claw.app.security.path_validator import PathValidator
@@ -205,6 +206,26 @@ async def test_sin_un_modlist_confiable_el_gate_cuenta_por_extension(
         (perfil.dir_perfil / "modlist.txt").unlink()
     else:
         (perfil.dir_perfil / "modlist.txt").write_bytes(modlist)
+
+    assert await _segun_guard(perfil) is False
+
+
+async def test_una_capa_que_el_sandbox_rechaza_no_cede_el_flag_a_la_de_abajo(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un mod enlazado a otro disco sigue ganando en MO2 aunque el gate no pueda leerlo.
+
+    Si la capa se descartara sin más, el flag saldría de la copia light tapada y aprobaría una lista
+    de 260 plugins full.
+    """
+    perfil = usar(crear_perfil(tmp_path, espfe=255))
+    perfil.agregar_mod("Enlazado", perfil.plugins, light=False, habilitado=True)
+    original = PathResolutionService.validate_env_path
+
+    def rechazar_enlazado(self: PathResolutionService, path_str: str, var_name: str) -> pathlib.Path | None:
+        return None if pathlib.Path(path_str).name == "Enlazado" else original(self, path_str, var_name)
+
+    monkeypatch.setattr(PathResolutionService, "validate_env_path", rechazar_enlazado)
 
     assert await _segun_guard(perfil) is False
 

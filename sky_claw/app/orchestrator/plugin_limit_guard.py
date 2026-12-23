@@ -132,8 +132,8 @@ class PluginLimitGuard:
         """Cuenta los pools con los headers reales. Bloqueante; lanza ``RuntimeError`` si alguno se excede.
 
         El flag que vale es el de la copia que el juego carga, así que solo se leen las capas del perfil.
-        Sin un ``modlist.txt`` legible no se sabe cuál es y se cuenta por extensión: puede bloquear de más,
-        nunca aprobar una lista excedida.
+        Si no se sabe cuál es (sin un ``modlist.txt`` legible, o con una capa que el sandbox rechaza) se
+        cuenta por extensión: puede bloquear de más, no aprobar por el flag de una copia tapada.
         """
         fuentes = fuentes_de_plugins_del_entorno(
             self._path_resolver,

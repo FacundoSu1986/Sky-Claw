@@ -106,7 +106,8 @@ class PluginSources:
             mods HABILITADOS del ``modlist.txt`` (mayor prioridad primero) y
             ``Data``. Es lo que decide qué copia de un plugin carga cuando hay
             más de una; ``plugin_dirs`` también trae las deshabilitadas. ``None``
-            si no hay un ``modlist.txt`` legible: no se sabe qué copia gana.
+            si no hay un ``modlist.txt`` legible o el sandbox rechazó una capa: no
+            se sabe qué copia gana.
     """
 
     plugin_dirs: tuple[pathlib.Path, ...]
@@ -193,8 +194,8 @@ def fuentes_de_plugins_del_entorno(
     Args:
         path_resolver: El de la sesión. Los ``isinstance`` defienden de resolvers mockeados.
         validar: Validación contra el sandbox de cada carpeta, antes de abrir headers ahí (zero-trust,
-            review Copilot #267). Una carpeta que devuelve ``None`` o lanza se descarta con log: sus
-            plugins pasan a contar como ausentes, que es el lado conservador.
+            review Copilot #267). Una carpeta que devuelve ``None`` o lanza se descarta con log; si era
+            una capa del perfil, ``capas_del_perfil`` queda en ``None``.
         modlist_file: ``modlist.txt`` del perfil consultado, para ``capas_del_perfil``.
     """
     from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE
@@ -233,8 +234,11 @@ def fuentes_de_plugins_del_entorno(
     return replace(
         fuentes,
         plugin_dirs=tuple(validadas.values()),
-        # Las capas son un subconjunto de plugin_dirs: se validan una sola vez.
-        capas_del_perfil=None if capas is None else tuple(validadas[c] for c in capas if c in validadas),
+        # Las capas son un subconjunto de plugin_dirs: se validan una sola vez. Si falta una, no se sabe
+        # qué copia gana: saltearla le cedería el flag a la de abajo.
+        capas_del_perfil=(
+            None if capas is None or any(c not in validadas for c in capas) else tuple(validadas[c] for c in capas)
+        ),
     )
 
 
