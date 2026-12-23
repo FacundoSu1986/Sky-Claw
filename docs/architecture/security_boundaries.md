@@ -38,13 +38,14 @@ HITL es una propiedad de un camino concreto:
 
 La capa de tools del LLM no tiene HITL general: su política base es lock-only,
 pero un handler puede recibir un gate explícito, como ocurre con
-`download_mod`. `run_loot_sort`, `run_pandora` y `run_bodyslide` también lo
-tienen: piden aprobación (categoría `tool_execution`, prefijo `agente-corrida`)
+`download_mod`. `run_loot_sort`, `run_pandora`, `run_bodyslide` y el build headless
+de `generate_bashed_patch` (ADR 0020; su vía asistida no muta y no pregunta) también lo tienen: piden aprobación (categoría `tool_execution`, prefijo `agente-corrida`)
 después de sus precondiciones y antes del lock, y fallan cerrado sin guard, ante
-un rechazo, un timeout o un error del canal. LOOT y Pandora esperan la aprobación
+un rechazo, un timeout o un error del canal. LOOT, Pandora y el build headless esperan la aprobación
 como máximo 60 s, contando también el envío del aviso, y el router les suma esos
 60 s a su ronda de tools (120 s + 60 s,
-`presupuesto_del_round`), así que aprobar tarde no le recorta tiempo a la corrida;
+`presupuesto_del_round`), así que aprobar tarde no le recorta tiempo a la corrida
+(el build headless suma además los 240 s de su propio límite);
 BodySlide pregunta
 dentro de su trabajo en segundo plano. «Modo local» los deja correr sin preguntar
 solo cuando el pedido sale del chat de la GUI con el toggle prendido: la GUI manda el

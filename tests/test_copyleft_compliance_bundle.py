@@ -1657,3 +1657,18 @@ def test_lic07_resolver_version_dinamica_acepta_app_version_y_bloquea_discrepanc
     assert emp._resolver_version_app_desde_pyproject(pyproj_estatico, app_version="0.2.4") == "0.2.4"
     with pytest.raises(emp.EmpaquetadoCopyleftError, match="discrepa"):
         emp._resolver_version_app_desde_pyproject(pyproj_estatico, app_version="0.3.0")
+
+
+def test_guia_identifica_la_licencia_de_la_aplicacion_y_del_binario_combinado() -> None:
+    """El usuario que recompila debe poder distinguir la aplicación de las bibliotecas de terceros."""
+    import tomllib
+
+    declaration = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["license"]
+    source, combined = declaration.split(" AND ")
+    assert (source, combined) == ("GPL-3.0-or-later", "GPL-3.0-only")
+    notices = WORK_NOTICES.read_text(encoding="utf-8")
+    guide = GUIDE_PATH.read_text(encoding="utf-8")
+    own = guide.split("app_source/sky_claw_", 1)[1].split("sources/lgpl/", 1)[0]
+    for identifier in (source, combined, "auto_parallax_regla.py"):
+        assert identifier in notices and identifier in own
+    assert "`MIT`" not in own

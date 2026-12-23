@@ -827,6 +827,7 @@ class TestAppContextPartialFullAcquisition:
             patch("sky_claw.app_context.LLMRouter", FakeRouter),
             patch("sky_claw.app_context.TelegramPolling", FakePolling),
             patch("sky_claw.app_context._LOCK_STAGING_DIR", tmp_path / "locks"),
+            patch("sky_claw.app_context._SNAPSHOT_STAGING_DIR", tmp_path / "snapshots"),
         ]
         with ExitStack() as stack:
             for active_patch in patches:
@@ -851,8 +852,8 @@ class TestAppContextPartialFullAcquisition:
         ctx.config_path = tmp_path / "config.toml"
         ctx._resolve_config_path = MagicMock()
         ctx._migrate_legacy_json = MagicMock()
-        ctx.lifecycle.initialize = AsyncMock()
-        ctx.lifecycle.close = AsyncMock()
+        # Aunque el registro sea un doble, el arranque puede pedir conexiones al
+        # manager real. Dejarle también el cierre de sus conexiones prestadas.
         ctx.network.initialize = AsyncMock()
         ctx.network.close = AsyncMock()
         ctx.network.gateway = MagicMock()
@@ -914,7 +915,9 @@ class TestAppContextPartialFullAcquisition:
                 return manager
             raise RuntimeError("stop after scan")
 
+        cierre = AsyncMock(wraps=ctx.lifecycle.manager.shutdown_all)
         patches = [
+            patch.object(ctx.lifecycle.manager, "shutdown_all", cierre),
             patch("sky_claw.app_context.Config", return_value=local_cfg),
             patch("sky_claw.app_context.MO2Controller"),
             patch("sky_claw.app_context.MasterlistClient"),
@@ -930,12 +933,17 @@ class TestAppContextPartialFullAcquisition:
             patch("sky_claw.app_context.stop_metrics_server", new=AsyncMock()),
             patch("sky_claw.app_context.SyncEngine"),
             patch("sky_claw.app_context.ToolsInstaller"),
+            # Sólo el punto de entrada del scan usa este doble. El perfil de la máquina sigue aislado.
+            patch("sky_claw.app_context.LOOT_COMMON_PATHS", (tmp_path,)),
+            patch("sky_claw.app_context.XEDIT_COMMON_PATHS", (tmp_path,)),
             patch("sky_claw.app_context.scan_common_paths", side_effect=scan_lento),
+            patch("sky_claw.app_context.perfil_aislado", return_value=False),
             patch(
                 "sky_claw.app_context.DistributedLockManager",
                 side_effect=fallar_despues_del_scan,
             ),
             patch("sky_claw.app_context._LOCK_STAGING_DIR", tmp_path / "locks"),
+            patch("sky_claw.app_context._SNAPSHOT_STAGING_DIR", tmp_path / "snapshots"),
         ]
 
         with ExitStack() as stack:
@@ -956,7 +964,13 @@ class TestAppContextPartialFullAcquisition:
                 assert loop.time() - started_at < 1.0
             finally:
                 release_scan.set()
-                result = await asyncio.gather(startup, return_exceptions=True)
+                try:
+                    result = await asyncio.gather(startup, return_exceptions=True)
+                finally:
+                    # Si el scan no se alcanzó, pudo completarse el arranque. El dueño
+                    # de la tarea debe cerrar también esa generación antes de salir.
+                    await ctx.stop()
+                    cierre.assert_awaited_once_with()
 
         assert isinstance(result[0], RuntimeError)
         assert str(result[0]) == "stop after scan"

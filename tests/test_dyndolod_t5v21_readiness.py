@@ -639,8 +639,8 @@ async def test_w14c_confirmador_rapido_que_mata_el_proceso_igual_falla_cerrado(t
 
     Si gana la vigilia, el protocolo corta con ``PROCESO_TERMINO``; si gana la
     confirmación rápida, el final gate ve la instancia muerta y corta igual. En
-    los dos casos el proceso se mata y el veredicto es tipado — no hay camino en
-    el que la corrida continúe sobre un binario inexistente.
+    los dos casos el proceso ya terminó por su cuenta. Se lo recolecta y
+    la corrida falla con un veredicto tipado.
     """
     layout = _layout_windows()
     # El final gate nunca va a leer un MATCH: la observación no puede concluir
@@ -657,7 +657,9 @@ async def test_w14c_confirmador_rapido_que_mata_el_proceso_igual_falla_cerrado(t
     with pytest.raises((DynDOLODReadinessProtocolError, DynDOLODPreflightUIAError)):
         await _correr(runner, proc)
 
-    assert proc.kill_llamado
+    assert proc.returncode == 1
+    assert proc.esperas >= 1
+    assert not proc.kill_llamado
 
 
 # ---------------------------------------------------------------------------

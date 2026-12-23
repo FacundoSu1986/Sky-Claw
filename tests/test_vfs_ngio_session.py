@@ -4,13 +4,14 @@ import dataclasses
 import os
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.mo2 import vfs_worker
 from sky_claw.local.mo2.vfs import MO2Controller
-from sky_claw.local.mo2.vfs_contracts import VfsJob, VfsProtocolError
+from sky_claw.local.mo2.vfs_contracts import NGIO_BROKERED_UNAVAILABLE, VfsJob, VfsProtocolError
 
 
 def _job(payload, mutation_targets=()):
@@ -27,6 +28,90 @@ def _job(payload, mutation_targets=()):
 
 def test_ngio_admite_arranque_sin_una_linea_de_comandos():
     assert _job({}).tool_id == "ngio"
+
+
+@pytest.fixture(params=["late_assign_v1", "job_list_v1"])
+async def broker_sin_atribucion_ngio(tmp_path, monkeypatch, request):
+    """Admisión real y transporte simulado. Ni siquiera se debe preparar un launch."""
+    from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, job_no_remitido
+
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path)
+    monkeypatch.setattr(broker, "_server", Mock())
+    monkeypatch.setattr(broker, "_bridge_launch_provider", request.param)
+    preparar = AsyncMock(side_effect=AssertionError("Se intentó lanzar un worker"))
+    monkeypatch.setattr(broker, "_preparar_y_registrar_job", preparar)
+    job = _job({})
+    challenge = SimpleNamespace(profile=job.profile, profile_fingerprint=job.expected_fingerprint)
+    with pytest.raises(VfsBrokerError) as error:
+        await broker.open_session(job, challenge=challenge, mo2_root=tmp_path, virtual_data_dir=tmp_path / "Data")
+    assert job_no_remitido(error.value)
+    assert str(error.value) == NGIO_BROKERED_UNAVAILABLE
+    monkeypatch.setattr(broker, "wait_until_ready", AsyncMock())
+    monkeypatch.setattr(broker, "submit", AsyncMock(wraps=broker.submit))
+    monkeypatch.setattr(broker, "open_session", AsyncMock(wraps=broker.open_session))
+    yield broker
+    broker.wait_until_ready.assert_not_awaited()
+    broker.submit.assert_not_awaited()
+    broker.open_session.assert_not_awaited()
+    preparar.assert_not_awaited()
+
+
+async def test_generacion_ngio_rechaza_antes_de_aprobar_o_preparar_el_perfil(broker_sin_atribucion_ngio):
+    from sky_claw.app.orchestrator.tool_dispatcher import build_orchestration_dispatcher
+    from sky_claw.app.orchestrator.tool_strategies.middleware import HitlGateMiddleware
+    from sky_claw.app.security.hitl import Decision
+    from sky_claw.local.tools.grass_cache_service import GrassCacheService
+    from tests._orchestration_dispatcher_dependencies import crear_dependencias_dispatcher
+
+    deps = Mock(return_value=None)
+    runner = Mock()
+    servicio = GrassCacheService(
+        lock_manager=Mock(),
+        snapshot_manager=Mock(),
+        runtime_deps_provider=deps,
+        runner_factory=runner,
+        vfs_broker=broker_sin_atribucion_ngio,
+    )
+    guard = AsyncMock()
+    guard.request_approval.return_value = Decision.APPROVED
+    dispatcher = build_orchestration_dispatcher(
+        crear_dependencias_dispatcher(grass_cache_service=servicio), hitl_gate=HitlGateMiddleware(guard)
+    )
+    payload = {"worldspaces": ["Tamriel"]}
+    resultado = await dispatcher.dispatch("generate_grass_cache", payload)
+    guard.request_approval.assert_not_awaited()
+    for rechazo in (resultado, await servicio.generate(payload)):
+        assert rechazo["success"] is False
+        assert rechazo["message"] == NGIO_BROKERED_UNAVAILABLE
+    deps.assert_not_called()
+    runner.assert_not_called()
+
+    # La Fase A conserva su diagnóstico independiente, aquí sin xEdit configurado.
+    analisis = await dispatcher.dispatch("analyze_grass_prerequisites", {"plugins": ["Skyrim.esm"]})
+    assert "xEdit" in analisis["message"]
+    guard.request_approval.assert_not_awaited()
+
+
+async def test_broker_sin_capacidad_ngio_explicita_falla_cerrado():
+    from sky_claw.local.tools.grass_cache_service import GrassCacheService
+
+    servicio = GrassCacheService(lock_manager=Mock(), snapshot_manager=Mock(), vfs_broker=SimpleNamespace())
+    rechazo = await servicio.generate({"worldspaces": ["Tamriel"]})
+    assert rechazo["success"] is False
+    assert rechazo["message"] == NGIO_BROKERED_UNAVAILABLE
+
+
+async def test_runner_ngio_directo_conserva_el_motivo_del_broker(tmp_path, broker_sin_atribucion_ngio):
+    from sky_claw.local.tools.grass_cache_runner import GrassCacheConfig, GrassCacheRunner
+
+    (tmp_path / "SkyrimSE.exe").touch()
+    config = GrassCacheConfig(game_path=tmp_path, overwrite_grass_dir=tmp_path / "Grass")
+    mo2 = AsyncMock()
+    resultado = await GrassCacheRunner(config, mo2=mo2, vfs_broker=broker_sin_atribucion_ngio).run()
+    assert resultado.success is False
+    assert resultado.message == NGIO_BROKERED_UNAVAILABLE
+    assert not (tmp_path / "PrecacheGrass.txt").exists()
+    mo2.launch_game.assert_not_awaited()
 
 
 async def test_modlist_brokered_quita_bom_sin_cambiar_prioridad_ni_estado(tmp_path):
@@ -55,20 +140,18 @@ def test_ngio_de_arranque_no_admite_destinos_de_mutacion(tmp_path):
         _job({}, (tmp_path,))
 
 
-def test_ngio_no_atribuye_skyrim_ajeno(monkeypatch, tmp_path):
-    class SkyrimAjeno:
-        pid = 123
-        info = {"name": "SkyrimSE.exe"}
+async def test_worker_ngio_rechaza_sin_lanzar_ni_atribuir_una_imagen(monkeypatch, tmp_path):
+    (tmp_path / "SkyrimSE.exe").touch()
+    (tmp_path / "skse64_loader.exe").touch()
+    manifest = SimpleNamespace(virtual_data_dir=tmp_path / "Data", job=_job({}))
+    launch = AsyncMock(side_effect=AssertionError("NGIO sin autoridad lanzó el loader"))
+    sink = SimpleNamespace(emit=AsyncMock())
+    monkeypatch.setattr(vfs_worker.asyncio, "create_subprocess_exec", launch)
 
-        def create_time(self):
-            return 3.0
-
-    ajeno = SkyrimAjeno()
-    monkeypatch.setattr(vfs_worker.psutil, "process_iter", lambda _: [ajeno])
-    monkeypatch.setattr(vfs_worker.psutil, "Process", lambda _: ajeno)
-    monkeypatch.setattr(vfs_worker, "proceso_atribuido_al_job", lambda *_: False)
-
-    assert vfs_worker._buscar_skyrim_en_job(tmp_path / "SkyrimSE.exe", 2.0, object()) is None
+    with pytest.raises(ValueError, match="NGIO.*B4"):
+        await vfs_worker._default_session_handlers()["ngio"](manifest, sink)
+    launch.assert_not_awaited()
+    sink.emit.assert_not_awaited()
 
 
 @pytest.mark.parametrize("flag", ["PrecacheGrass.txt", "PrecacheGrass.txt.txt"])
@@ -515,6 +598,8 @@ async def test_servicio_distingue_fallo_previo_al_envio_vs_cierre_incierto_post_
         monkeypatch.setattr("sky_claw.local.tools.grass_cache_service.SystemPaths.runtime_state_dir", lambda: state)
 
         class _BrokerFallo:
+            admite_ngio = True  # Simula la apertura para ejercitar la terminalidad antes y después del envío.
+
             async def wait_until_ready(self, *, timeout: float) -> None:
                 if fallo_en == "previo_al_envio":
                     raise VfsBrokerError("bridge no conectado antes de emitir job")

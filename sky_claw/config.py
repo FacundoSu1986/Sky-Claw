@@ -500,6 +500,7 @@ class Config:
             # BodySlide PR 4c-1 (D-N3): {grupo: {clave: outfit}}; mismo dueño y receta que los presets.
             "bodyslide_ganadores": {},
             "wrye_bash_exe": "",
+            "stage6": {"mode": "assisted"},
             "skyrim_path": "",
             # ADR 0011 §2.1 — raíz de trabajo externa del pipeline DynDOLOD/TexGen.
             # Vacía = DynDOLOD administrado NO CONFIGURADO: el resto de Sky-Claw

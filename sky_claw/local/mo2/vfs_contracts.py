@@ -22,9 +22,16 @@ VFS_MANIFEST_PROTOCOL_VERSION = 2
 # específico, una familia de ejecutable y pruebas adversariales: el broker no
 # es una puerta para ejecutar procesos arbitrarios.
 ALLOWED_VFS_TOOL_IDS = frozenset(
-    {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "xedit_grass"}
+    {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "wrye_bash", "xedit_grass"}
 )
-ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod", "ngio"})
+ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod", "ngio", "wrye_bash"})
+#: Herramientas que sólo se admiten con contención por CREACIÓN dentro del Job (``job_list_v1``): Wrye Bash headless
+#: (RC6, laboratorio). El resto admite también la asignación por handle de MO2 stock (``late_assign_v1``).
+TOOL_IDS_QUE_EXIGEN_JOB_LIST = frozenset({"wrye_bash"})
+NGIO_BROKERED_UNAVAILABLE = (
+    "NGIO brokered no está disponible: no se puede acreditar para B4 la identidad ni la salida de Skyrim "
+    "a través del loader SKSE bajo el Job."
+)
 VFS_TOOL_EXECUTABLE_NAMES = {
     "texgen": "texgenx64.exe",
     "dyndolod": "dyndolodx64.exe",
@@ -180,6 +187,14 @@ def _validate_session_tool_payload(tool_id: str, payload: dict[str, JsonValue]) 
         _validate_expected_plugins(payload.get("expected_plugins"))
         return
     if tool_id not in ALLOWED_VFS_SESSION_TOOL_IDS:
+        return
+    if tool_id == "wrye_bash":
+        from sky_claw.local.mo2.wrye_bash_contract import validate_wrye_payload
+
+        try:
+            validate_wrye_payload(payload)
+        except ValueError as exc:
+            raise VfsProtocolError(str(exc)) from exc
         return
     expected_name = VFS_TOOL_EXECUTABLE_NAMES[tool_id]
     required = {"executable", "argv", "cwd"}

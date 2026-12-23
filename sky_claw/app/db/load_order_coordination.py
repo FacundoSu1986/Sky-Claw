@@ -111,16 +111,22 @@ def _raiz_de_estado(state_root: pathlib.Path | None) -> pathlib.Path:
     return (state_root if state_root is not None else SystemPaths.runtime_state_dir()).resolve()
 
 
+def rutas_autoridad_load_order(state_root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """Devuelve las rutas de la DB y la marca sin abrir, provisionar ni resolver enlaces."""
+    directorio = state_root / "load_order"
+    return directorio / "locks.db", directorio / _NOMBRE_MARCA
+
+
 def _verificar_autoridad(raiz: pathlib.Path) -> None:
     """Gate de admisión: la autoridad está completa, sin enlaces y sin fences legacy. Lanza ``OSError`` si no."""
-    directorio = raiz / "load_order"
-    db_path = directorio / "locks.db"
+    db_path, marca = rutas_autoridad_load_order(raiz)
+    directorio = db_path.parent
     for ruta in (
         directorio,
         db_path,
         db_path.with_suffix(".db-wal"),
         db_path.with_suffix(".db-shm"),
-        directorio / _NOMBRE_MARCA,
+        marca,
     ):
         enlace, identidad = link_kind_and_identity_or_raise(ruta)
         if enlace is not None:
@@ -134,7 +140,7 @@ def _verificar_autoridad(raiz: pathlib.Path) -> None:
     if not db_path.is_file():
         raise OSError("Falta la DB durable de load-order; cutover no provisionado o estado retirado")
     try:
-        with (directorio / _NOMBRE_MARCA).open("rb") as archivo:
+        with marca.open("rb") as archivo:
             if archivo.read(len(_CORTE_HABILITADO) + 1) != _CORTE_HABILITADO:
                 raise OSError("Marcador de cutover de load-order inválido")
     except FileNotFoundError as exc:
@@ -158,7 +164,8 @@ def _verificar_autoridad(raiz: pathlib.Path) -> None:
 def _rastros_de_una_autoridad(raiz: pathlib.Path) -> list[str]:
     """Todo lo que impide tratar al usuario como nuevo: contenido del dominio, enlaces o fences de Grass."""
     rastros: list[str] = []
-    directorio = raiz / "load_order"
+    db_path, _ = rutas_autoridad_load_order(raiz)
+    directorio = db_path.parent
     enlace, identidad = link_kind_and_identity_or_raise(directorio)
     if enlace is not None or (identidad is not None and not stat.S_ISDIR(identidad.st_mode)):
         rastros.append(f"{directorio} no es un directorio propio")
@@ -256,16 +263,16 @@ async def provisionar_cutover(evidencia: str, *, state_root: pathlib.Path | None
             f"No se habilita el orden de carga: hay un estado previo que hay que revisar a mano ({previo.detalle}). "
             f"Seguí el runbook {RUNBOOK_CUTOVER}."
         )
-    directorio = raiz / "load_order"
+    db_path, marca = rutas_autoridad_load_order(raiz)
+    directorio = db_path.parent
     await asyncio.to_thread(directorio.mkdir, parents=True, exist_ok=True)
-    db_path = directorio / "locks.db"
     logger.critical("Cutover de load-order: se habilita la autoridad durable en %s. Evidencia: %s", db_path, evidencia)
     # El gestor y el lifecycle son los de la coordinación: ningún sitio nuevo arma un DistributedLockManager
     # (censos de `test_m011_lifecycle_migration` y `test_d01_r5_base_canonica_y_cutover`).
     async with LoadOrderCoordination(raiz) as coordinacion:
         await coordinacion._crear_autoridad()
     try:
-        await asyncio.to_thread(_crear_marca, directorio / _NOMBRE_MARCA)
+        await asyncio.to_thread(_crear_marca, marca)
     except FileExistsError:
         # Otra habilitación (otra pestaña u otro proceso) escribió la marca entre la lectura y acá. No se reemplaza:
         # decide el gate de admisión de abajo, igual que si la hubiera escrito esta llamada.
@@ -401,8 +408,7 @@ class LoadOrderCoordination:
     def __init__(self, state_root: pathlib.Path | None = None) -> None:
         raiz = state_root if state_root is not None else SystemPaths.runtime_state_dir()
         self._raiz = raiz.resolve()
-        self._directorio = self._raiz / "load_order"
-        self.db_path = self._directorio / "locks.db"
+        self.db_path, _ = rutas_autoridad_load_order(self._raiz)
         self._lifecycle = DatabaseLifecycleManager(
             config=DatabaseLifecycleConfig(
                 enable_auto_checkpoint=False,
@@ -549,11 +555,34 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         self._coordinacion = coordinacion
         self._token: str | None = None
         self._cierre_acreditado = False
+        self._mutacion_iniciada = False
         self._entrada_confirmada = False
         self.fence_retirado = False
         self.reserva_liberada = False
         self.io_indeterminada = False
         self._fallo_de_cierre: LockReleaseError | None = None
+        self._perfil_para_restaurar: Callable[[frozenset[str]], bool] | None = None
+        self._restaurados: set[str] = set()
+        self.rollback_vetado_por_deriva = False
+
+    def exigir_perfil_para_restaurar(self, admite: Callable[[frozenset[str]], bool]) -> None:
+        """Restringe la restauración si hay un editor externo que no participa del lock."""
+        if not self._entrada_confirmada or self._perfil_para_restaurar is not None:
+            raise LockReleaseError("La condición de restauración sólo se instala una vez bajo reserva")
+        self._perfil_para_restaurar = admite
+
+    def _perfil_admite_restaurar(self) -> bool:
+        if self.rollback_vetado_por_deriva:
+            return False
+        if self._perfil_para_restaurar is None:
+            return True
+        try:
+            if self._perfil_para_restaurar(frozenset(self._restaurados)):
+                return True
+        except Exception:
+            logger.exception("No se pudo probar la identidad del perfil antes de restaurar")
+        self.rollback_vetado_por_deriva = True
+        return False
 
     async def __aenter__(self) -> Self:
         if self._token is not None:
@@ -597,7 +626,18 @@ class LoadOrderTransaction(SnapshotTransactionLock):
 
     def iniciar_mutacion(self) -> None:
         """El consumidor va a iniciar trabajo cuya terminalidad debe acreditar."""
+        self._mutacion_iniciada = True
         self._cierre_acreditado = False
+
+    @property
+    def _nada_que_restaurar(self) -> bool:
+        """Con un editor externo vigilado, lo que no mutamos no se repone: se comprueba y se libera."""
+        return self._perfil_para_restaurar is not None and not self._mutacion_iniciada and not self._force_rollback
+
+    @property
+    def rechazo_previo_cerrado(self) -> bool:
+        """La operación frenó antes de mutar y se probó que el perfil sigue como al entrar."""
+        return self._nada_que_restaurar and self.reserva_liberada
 
     async def assert_owned(self, *, verify_db: bool = True) -> None:
         if self.io_indeterminada:
@@ -670,18 +710,41 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             )
 
     async def _rollback_snapshots(self, *, exc_val: BaseException | None = None) -> None:
-        if not self._cierre_acreditado:
+        if not self._cierre_acreditado or self.io_indeterminada:
             self.rollback_attempted = False
             self.rollback_vetoed_unknown_terminality = True
             return
+        # Propiedad del cierre, no de cada `raise` del consumidor: sin mutación
+        # iniciada no hay nada que reponer. Se decide acá para que un rechazo
+        # nuevo no pueda olvidarse de declararlo y dejar la reserva retenida.
+        sin_mutacion = self._nada_que_restaurar
+        if sin_mutacion:
+            # El finally de la clase base intenta liberar aun si se cancela la
+            # revalidación. Hasta terminarla no hay prueba de cierre.
+            self.rollback_attempted = False
+            self._cierre_acreditado = False
         try:
             # Acotada: la comprobación espera el lock de escritura de la DB sin
             # plazo propio. Un vencimiento (TimeoutError ⊂ OSError) bloquea el
             # rollback igual que una lease perdida, sin restaurar nada.
             await asyncio.wait_for(self.assert_owned(), timeout=_PLAZO_MUTACION_S)
+        except asyncio.CancelledError:
+            self.rollback_attempted = False
+            self._cierre_acreditado = False
+            raise
         except (LockLeaseLostError, LockReleaseError, SQLiteError, RuntimeError, OSError) as exc:
             self.rollback_failures = [str(exc) or "comprobación de titularidad vencida"]
             self._fallo_de_cierre = LockReleaseError(f"Rollback de load-order bloqueado: {exc}")
+            return
+        if not self._perfil_admite_restaurar():
+            self.rollback_attempted = False
+            self.rollback_failures = ["El perfil cambió fuera de la transacción. Se conserva la reserva."]
+            return
+        if sin_mutacion:
+            if hay_mutacion_de_load_order_en_vuelo():
+                self.rollback_vetoed_unknown_terminality = True
+            else:
+                self.acreditar_cierre()
             return
         # Cada restauración se drena POR SEPARADO (ver `_restaurar_snapshot`).
         # Drenar el bucle entero dejaba, al vencer el plazo, el bucle base
@@ -711,7 +774,10 @@ class LoadOrderTransaction(SnapshotTransactionLock):
                 raise DrenajeLoadOrderIndeterminadoError(
                     "El drenaje venció durante la comprobación de titularidad; no se restaura"
                 )
+            if not self._perfil_admite_restaurar():
+                raise LockReleaseError("Se detectó otra escritura durante la restauración del perfil")
             await restaurar(snap)
+            self._restaurados.add(snap.original_path)
 
         await self.drenar_mutacion(_autorizada())
 
@@ -721,6 +787,7 @@ class LoadOrderTransaction(SnapshotTransactionLock):
             and not self.lease_lost
             and not self.rollback_failures
             and not self.rollback_vetoed_unknown_terminality
+            and not self.rollback_vetado_por_deriva
             and self._token is not None
             and self.lock_info is not None
         ):

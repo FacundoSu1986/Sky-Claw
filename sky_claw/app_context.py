@@ -84,11 +84,13 @@ from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, vf
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
+from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
 from sky_claw.local.tools.synthesis_cableado import (
     CableadoDeSynthesis,
     raiz_de_cache_de_synthesis,
     resolver_cableado_de_synthesis,
 )
+from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.tools_installer import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, ToolsInstaller, scan_common_paths
 
 
@@ -662,6 +664,7 @@ class AppContext:
         #: = se pidió brokered y no se pudo cumplir (falla cerrado, no degrada).
         #: Retiene el broker, así que vive y muere con él (ver `_close_vfs_broker`).
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
+        self.wrye_bash_service: WryeBashPipelineService | None = None
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
@@ -704,6 +707,8 @@ class AppContext:
         # MISMA instalación para que su PathResolutionService no vuelva a decidir
         # vía MO2_PATH/auto-detección (split-brain). None hasta que corra start_full.
         self.mo2_install_dir: pathlib.Path | None = None
+        # Selección de la sesión antes de validar. None deja que decida SKYRIM_PATH.
+        self.skyrim_install_dir: pathlib.Path | None = None
         # Perfil MO2 de la sesión (`--profile` / `MO2_PROFILE` / fallback), resuelto
         # por start_full. Se publica porque hay consumidores que NO se construyen
         # dentro de start_full y necesitan el mismo valor: el `SupervisorAgent` del
@@ -1081,11 +1086,13 @@ class AppContext:
         self.vfs_loot_runner = None
         self.loot_service = None
         self.dyndolod_spawn_strategy = None
+        self.wrye_bash_service = None
         self.synthesis_cableado = None
         self.bodyslide_cableado = None
         self.tool_registry = None
         self.install_dir = None
         self.mo2_install_dir = None
+        self.skyrim_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
         self.router = None
         self.polling = None
@@ -1730,6 +1737,9 @@ class AppContext:
             )
 
             local_cfg = Config(config_path)
+            from sky_claw.app.modes.stage6_mode import validate_stage6_config
+
+            validate_stage6_config(local_cfg, config_path, self._args)
             # H-04: Eliminada mutación de os.environ. Los secretos se pasan explícitamente.
             active_profile = _resolve_mo2_profile(self._args)
 
@@ -1748,6 +1758,8 @@ class AppContext:
                     logger.info("Using mo2_root from config (exists): %s", mo2_root)
 
             if not mo2_root.exists():
+                if getattr(self._args, "mode", None) == "stage6":
+                    raise ValueError("la instancia Stage6 seleccionada desapareció; autodetección bloqueada")
                 detected_mo2 = await self._await_startup(AutoDetector.find_mo2())
                 if detected_mo2 is not None:
                     mo2_root = detected_mo2
@@ -1865,9 +1877,15 @@ class AppContext:
                 path_validator=validator,
                 profile_name=active_profile,
                 mo2_install_dir=mo2_root,
+                skyrim_install_dir=skyrim_path,
             )
+            from sky_claw.app.orchestrator.plugin_limit_guard import PluginLimitGuard
+
             # Las raíces las deriva el resolver (una sola vez): la GUI pide las mismas al armar su dispatcher.
             raices_mo2 = path_service.raices_de_instancia_mo2(install_de_respaldo=mo2_root)
+            from sky_claw.app.modes.stage6_mode import validate_stage6_roots
+
+            validate_stage6_roots(raices_mo2, self._args)
 
             mo2 = MO2Controller(
                 install_root=raices_mo2.install_root,
@@ -2371,6 +2389,33 @@ class AppContext:
             )
             self._push_startup_cleanup(journal.close)
             await self._await_startup(journal.open())
+
+            # Todas las superficies reciben el mismo servicio y la misma coordinación.
+            from sky_claw.local.mo2.wrye_bash_binding import PreparedWryeBackend
+
+            headless_backend = None
+            if broker is not None and configured_game is not None:
+                headless_backend = PreparedWryeBackend(
+                    install_root=mo2.install_root,
+                    data_root=mo2.data_root,
+                    mods_dir=mo2.mods_dir,
+                    game_path=configured_game,
+                    selected_profile=active_profile,
+                    broker=broker,
+                    lock_manager=lock_manager,
+                    snapshot_manager=snapshot_manager,
+                    journal=journal,
+                    audit_case=getattr(self._args, "stage6_audit_case", "build"),
+                )
+            self.wrye_bash_service = WryeBashPipelineService(
+                path_resolver=path_service,
+                plugin_limit_guard=PluginLimitGuard(path_resolver=path_service).run,
+                testigo_store=almacen_por_defecto(),
+                stage6_options=getattr(local_cfg, "stage6", None),
+                headless_backend=headless_backend,
+                # Guard Stage 5→6 (#1169): lee el MISMO journal canónico del arranque.
+                journal=journal,
+            )
 
             # D2 (PR #493): reconciliar el handoff durable de deployment contra el
             # filesystem ANTES de que cualquier resume lo consulte. El orden del
@@ -2877,6 +2922,7 @@ class AppContext:
                 # GUI. Sin esto la etapa 6 asistida del agente LLM no puede ubicar el
                 # `plugins.txt` del perfil ni la superposición del artefacto.
                 path_resolver=path_service,
+                wrye_bash_service=self.wrye_bash_service,
             )
             # PR 4b2a (D-L): la GUI usa los MISMOS resolvedores de BodySlide que este registry.
             self.bodyslide_cableado = tool_registry.bodyslide_cableado
@@ -2949,6 +2995,7 @@ class AppContext:
             # de start_full y debe recibir esta MISMA instalación para que su
             # PathResolutionService no re-decida vía MO2_PATH/auto-detección.
             self.mo2_install_dir = mo2_root
+            self.skyrim_install_dir = skyrim_path
             self.sender = sender
             self.operator_chat_id = operator_chat_id
             self._operator_chat_id_resuelto = True

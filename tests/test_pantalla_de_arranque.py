@@ -16,10 +16,12 @@ import ast
 import asyncio
 import contextlib
 import errno
+import json
 import pathlib
 import re
 import socket
 import sqlite3
+import sys
 import tomllib
 from collections.abc import Awaitable, Callable, Iterator
 from types import SimpleNamespace
@@ -27,6 +29,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import nicegui
+import psutil
 import pytest
 from aiohttp import web
 from nicegui import Client, core, ui
@@ -209,6 +212,33 @@ async def test_a_quien_recien_cerro_se_le_pide_esperar(
     producir, _causa = _CAUSAS_ESPERADAS[nombre]
 
     assert "esperá unos segundos" in _describir(await producir(tmp_path, monkeypatch)).que_hacer
+
+
+async def test_una_version_anterior_que_sigue_abierta_se_explica_igual(tmp_path: pathlib.Path) -> None:
+    """Una versión sin guardia solo deja el ``.lock`` con su dueño: si ese proceso vive, también es otro Sky-Claw."""
+    dueno = psutil.Process()
+    (tmp_path / ".la-misma.lock").write_text(
+        json.dumps({"pid": dueno.pid, "create_time": dueno.create_time(), "session_id": "otra"}), encoding="utf-8"
+    )
+
+    with pytest.raises(VfsBrokerError) as falla:
+        await VfsExecutionBroker(instance_id="la-misma", state_dir=tmp_path).start()
+
+    assert _describir(falla.value).causa == _CAUSAS_ESPERADAS["_mo2_en_uso"][1]
+
+
+async def test_si_la_guardia_falla_por_otra_cosa_no_se_culpa_a_otro_sky_claw(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _sin_bloqueos(*_args: object) -> None:
+        raise OSError(errno.ENOLCK, "el disco no admite bloqueos")
+
+    monkeypatch.setattr("msvcrt.locking" if sys.platform == "win32" else "fcntl.flock", _sin_bloqueos)
+
+    with pytest.raises(VfsBrokerError) as falla:
+        await VfsExecutionBroker(instance_id="la-misma", state_dir=tmp_path).start()
+
+    assert _describir(falla.value).causa == "Algo falló mientras se abría (VfsBrokerError)."
 
 
 async def test_un_error_que_no_conozco_no_inventa_la_causa(tmp_path: pathlib.Path) -> None:

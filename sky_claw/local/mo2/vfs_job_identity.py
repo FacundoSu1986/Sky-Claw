@@ -1,34 +1,14 @@
-"""Identidad del Job Object que contiene al worker: el worker EFECTIVO se verifica a sí mismo.
+"""Identidad propia del worker bajo lanzamiento nativo JobList.
 
-Problema (#856, informe §4.2/§6). En un ejecutable PyInstaller *onefile* el proceso que MO2 lanza y que
-el bridge asigna al Job es el *bootloader*; Python corre en un HIJO. Si ese hijo nace antes del
-``AssignProcessToJobObject`` queda FUERA del Job, y el fence de supervisión se cumple igual (el
-``launch_ack`` llega) mientras la herramienta corre sin contención.
+El bridge asocia el Job durante CreateProcess y acredita el objeto original antes
+de confirmar launch. Este módulo sólo consulta su pseudo-handle y el Job query
+del nombre autenticado, exige KILL_ON_JOB_CLOSE sin breakaway y cierra su handle.
+No reconstruye un árbol mediante PPID/PID. La herencia se acredita en el productor
+nativo; esta consulta propia, por sí sola, no prueba contención desde nacimiento.
 
-Mecanismo (P2). El broker elige, por launch, un nombre de Job inadivinable (``Local\\SkyClawVfs-<128 bits>``);
-el bridge crea el Job con ese nombre (rechazando uno preexistente) y se lo pasa al worker; ANTES de hablar con
-el broker, el worker efectivo:
-
-1. abre el Job por nombre con ``JOB_OBJECT_QUERY`` (mínimo privilegio: no puede terminarlo ni asignar);
-2. pregunta ``IsProcessInJob(<este proceso>, <ESE handle>)`` —nunca ``NULL``: con ``NULL`` el SO responde
-   ``TRUE`` para pertenencia a CUALQUIER Job, también uno ajeno (#856 §4.1)—;
-3. exige ``KILL_ON_JOB_CLOSE`` y ninguna forma de *breakaway* en los límites de ESE Job;
-4. recorre sus descendientes vivos y exige que TODOS estén en el Job;
-5. cierra el handle: ``KILL_ON_JOB_CLOSE`` solo dispara cuando se cierra el ÚLTIMO handle, así que un
-   worker que conservara el suyo impediría que el cierre del Job del bridge matara el árbol.
-
-Cualquier falla es un ``JobIdentityError`` (fail-closed), también la de construir la API de Windows y la de la
-limpieza (``terminar_descendientes_vivos``). Si la verificación y el cierre del handle fallan a la vez, viaja la causa
-de la verificación y el fallo de cierre solo se registra. Quien lo
-captura debe llamar a ``terminar_descendientes_vivos`` antes de salir: un worker que no puede demostrar su
-contención INTENTA no dejar procesos propios corriendo. La terminación es un intento, no una garantía: si algún
-descendiente no muere tras los intentos, ``terminar_descendientes_vivos`` falla y ese proceso puede quedar vivo.
-
-Qué NO prueba. La autenticidad del worker frente al broker sigue siendo el HMAC del descriptor; este módulo
-prueba CONTENCIÓN, no autoría. Un descendiente huérfano cuyo padre ya murió no es alcanzable por la relación
-padre→hijo y queda fuera de este barrido (límite documentado en la auditoría).
-
-Se importa muy temprano en el arranque del worker: solo stdlib, ``ctypes`` y ``psutil``; nada de ``sky_claw.*``.
+Ante fallo, el aborto común sale con 72 y el bridge dueño termina su Job. Nunca
+se intenta limpiar procesos de identidad desconocida. N3 conserva ambos errores
+si fallan verificación y cierre, incluso antes de configurar logging.
 """
 
 from __future__ import annotations
@@ -40,11 +20,9 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
-
-import psutil
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +39,6 @@ _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _LIMITE_KILL_ON_JOB_CLOSE = 0x00002000
 _LIMITE_BREAKAWAY_OK = 0x00000800
 _LIMITE_SILENT_BREAKAWAY_OK = 0x00001000
-_PROCESS_TERMINATE = 0x0001
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_SYNCHRONIZE = 0x00100000
-_WAIT_OBJECT_0 = 0
-_ERROR_INVALID_PARAMETER = 87
-_ESPERA_DE_MUERTE_MS = 3000
 
 #: ``ctypes`` expone ``WinDLL``/``get_last_error`` solo en Windows; vía ``Any`` el módulo se tipa igual en ambas plataformas.
 _ctypes_win: Any = ctypes
@@ -74,6 +46,10 @@ _ctypes_win: Any = ctypes
 
 class JobIdentityError(RuntimeError):
     """El worker no pudo demostrar que vive dentro del Job que el bridge creó para este launch."""
+
+
+class JobHandleCloseError(JobIdentityError):
+    """El cierre propio falló; la muerte del proceso no vuelve exitoso ese cierre."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,12 +73,6 @@ class ApiDeJobs(Protocol):
     def banderas_de_limite(self, job: int) -> int: ...
 
     def contabilidad(self, job: int) -> tuple[int, int]: ...
-
-    def descendientes_vivos(self) -> Sequence[int]: ...
-
-    def proceso_en_job(self, pid: int, job: int) -> bool | None: ...
-
-    def terminar_proceso(self, pid: int) -> None: ...
 
     def cerrar(self, handle: int) -> None: ...
 
@@ -136,8 +106,25 @@ def _abrir_motor(api: ApiDeJobs | None) -> ApiDeJobs:
         raise JobIdentityError(f"no se pudo preparar la API de Jobs de Windows: {exc}") from exc
 
 
-def verificar_identidad_del_job(nombre: object, *, api: ApiDeJobs | None = None) -> PruebaDeJob:
-    """Demuestra que ESTE proceso y todos sus descendientes vivos están en el Job ``nombre``, o falla cerrado."""
+#: Cota de la espera a la asignación por handle (``late_assign_v1``): MO2 stock devuelve el handle cuando el proceso
+#: ya corre y el bridge lo asigna recién entonces. Esperar es inocuo: hasta verse dentro el worker no hace nada más.
+_ESPERA_DE_ASIGNACION_S = 30.0
+_SONDEO_DE_ASIGNACION_S = 0.01
+
+
+def verificar_identidad_del_job(
+    nombre: object,
+    *,
+    api: ApiDeJobs | None = None,
+    espera_s: float = _ESPERA_DE_ASIGNACION_S,
+    sondeo_s: float = _SONDEO_DE_ASIGNACION_S,
+) -> PruebaDeJob:
+    """Demuestra que ESTE proceso pertenece al Job ``nombre``, o falla cerrado.
+
+    Con JobList el proceso ya nace dentro. Con la asignación por handle (MO2 stock) entra un instante después: se
+    espera, sólo consultando, hasta ``espera_s``. Un proceso que nunca entra (p. ej. el hijo de un bootloader cuyo
+    padre fue el asignado) falla cerrado al vencer la espera.
+    """
     nombre_valido = validar_nombre_de_job(nombre)
     motor = _abrir_motor(api)
     try:
@@ -146,11 +133,12 @@ def verificar_identidad_del_job(nombre: object, *, api: ApiDeJobs | None = None)
         raise
     except Exception as exc:  # frontera de verificación: toda falla se vuelve un error de identidad
         raise JobIdentityError(f"no se pudo abrir el Job: {exc}") from exc
-    # Con una verificación exitosa, un handle que no se cierra invalida la prueba (``_cerrar`` lanza). Con un fallo
-    # previo, el error que viaja es la CAUSA: el del cierre no la reemplaza (``_cerrar_sin_enmascarar`` lo registra).
+    # Con verificación exitosa, cerrar mal invalida la prueba. Con fallo previo,
+    # la excepción compuesta conserva ambas causas; no depende del logger temprano.
     cerrar: Callable[[ApiDeJobs, int], None] = _cerrar
     try:
-        return _comprobar(motor, handle, nombre_valido)
+        en_job = _esperar_pertenencia(motor, handle, espera_s=espera_s, sondeo_s=sondeo_s)
+        return _comprobar(motor, handle, nombre_valido, en_job=en_job)
     except JobIdentityError:
         cerrar = _cerrar_sin_enmascarar
         raise
@@ -161,20 +149,21 @@ def verificar_identidad_del_job(nombre: object, *, api: ApiDeJobs | None = None)
         cerrar(motor, handle)
 
 
-def proceso_atribuido_al_job(pid: int, prueba: PruebaDeJob) -> bool:
-    """Consulta el Job exacto del worker, sin retener un handle entre observaciones."""
-    motor = _abrir_motor(None)
-    handle = motor.abrir_job(validar_nombre_de_job(prueba.nombre))
-    try:
-        if not motor.proceso_actual_en_job(handle):
-            raise JobIdentityError("el worker perdió la atribución a su Job")
-        return motor.proceso_en_job(pid, handle) is True
-    finally:
-        _cerrar(motor, handle)
+def _esperar_pertenencia(motor: ApiDeJobs, handle: int, *, espera_s: float, sondeo_s: float) -> bool:
+    """Sólo consulta (siempre contra el handle abierto): no abre sockets, no escribe ni crea procesos mientras espera.
+
+    Con JobList la primera consulta ya da ``True``: una sola pregunta, como antes de la asignación por handle.
+    """
+    limite = time.monotonic() + espera_s
+    while not motor.proceso_actual_en_job(handle):
+        if time.monotonic() >= limite:
+            return False
+        time.sleep(sondeo_s)
+    return True
 
 
-def _comprobar(motor: ApiDeJobs, handle: int, nombre: str) -> PruebaDeJob:
-    if not motor.proceso_actual_en_job(handle):
+def _comprobar(motor: ApiDeJobs, handle: int, nombre: str, *, en_job: bool) -> PruebaDeJob:
+    if not en_job:
         raise JobIdentityError("el proceso del worker no pertenece al Job creado para este launch")
     banderas = motor.banderas_de_limite(handle)
     if not banderas & _LIMITE_KILL_ON_JOB_CLOSE:
@@ -182,13 +171,8 @@ def _comprobar(motor: ApiDeJobs, handle: int, nombre: str) -> PruebaDeJob:
     if banderas & (_LIMITE_BREAKAWAY_OK | _LIMITE_SILENT_BREAKAWAY_OK):
         raise JobIdentityError("el Job permite breakaway: un descendiente podría salirse de la contención")
     totales, activos = motor.contabilidad(handle)
-    fuera: list[int] = []
-    for pid in motor.descendientes_vivos():
-        pertenece = motor.proceso_en_job(pid, handle)
-        if pertenece is False:  # ``None`` = murió entre la enumeración y la consulta: ya no es un problema
-            fuera.append(pid)
-    if fuera:
-        raise JobIdentityError(f"hay descendientes vivos fuera del Job: {sorted(fuera)}")
+    if type(totales) is not int or type(activos) is not int or activos < 1 or totales < activos:
+        raise JobIdentityError("contabilidad del Job incompatible con la pertenencia propia")
     return PruebaDeJob(nombre=nombre, pid=os.getpid(), procesos_totales=totales, procesos_activos=activos)
 
 
@@ -202,69 +186,17 @@ def _cerrar(motor: ApiDeJobs, handle: int) -> None:
 
 
 def _cerrar_sin_enmascarar(motor: ApiDeJobs, handle: int) -> None:
-    """Cierra el handle cuando YA hay un fallo de verificación: si el cierre también falla, solo se registra.
-
-    Reemplazar la causa real («no pertenece al Job…») por «no se pudo cerrar» deja el log sin el diagnóstico útil.
-    El resultado sigue siendo fail-closed: viaja el error de la verificación.
-    """
+    """Conserva ambas causas en la excepción, incluso antes de configurar logging."""
+    primary = sys.exception()
     try:
         _cerrar(motor, handle)
     except JobIdentityError as exc:
-        logger.error("además del fallo de verificación, no se pudo cerrar el handle del Job: %s", exc)
-
-
-def terminar_descendientes_vivos(
-    *,
-    api: ApiDeJobs | None = None,
-    intentos: int = 5,
-    pausa_s: float = 0.1,
-) -> tuple[int, ...]:
-    """Intenta terminar TODOS los descendientes vivos de este proceso y devuelve sus pids.
-
-    Es lo que hace el worker cuando no puede probar su contención: antes de salir intenta no dejar procesos propios
-    corriendo. Si alguno sigue vivo tras ``intentos`` rondas, falla: no se afirma «sin residuos» sin haberlo
-    comprobado (y ese proceso puede quedar vivo). Un proceso que ya murió al intentar terminarlo no es un error.
-
-    Cumple el mismo contrato que la verificación: toda falla de la API (``psutil.Error`` al enumerar, un error de
-    ``ctypes`` al terminar) es un ``JobIdentityError``. ``worker_main`` solo captura ese tipo: un error crudo se saldría
-    de ahí sin el código 72 y sin cerrar el logging.
-
-    **La terminación es por PID** (auditoría independiente, H-03): que un proceso se niegue a morir
-    (``ACCESS_DENIED`` sobre uno de mayor integridad, una espera vencida) NO impide intentar con sus hermanos. El
-    error de cada PID se guarda y viaja en el mensaje final; lo único que decide si hay residuo es lo que sigue vivo
-    después de las rondas. Solo una falla al ENUMERAR aborta la limpieza: sin lista no hay a quién terminar.
-    """
-    motor = _abrir_motor(api)
-    intentados: list[int] = []
-    errores: dict[int, Exception] = {}
-    try:
-        for _ in range(intentos):
-            vivos = list(motor.descendientes_vivos())
-            if not vivos:
-                return tuple(intentados)
-            for pid in vivos:
-                if pid not in intentados:
-                    intentados.append(pid)
-                try:
-                    motor.terminar_proceso(pid)
-                except Exception as exc:  # aislar por PID: el error de uno no salva a los demás
-                    errores[pid] = exc
-            time.sleep(pausa_s)
-        restantes = sorted(motor.descendientes_vivos())
-    except JobIdentityError:
-        raise
-    except Exception as exc:  # frontera de limpieza: toda falla se vuelve un error de identidad
-        raise JobIdentityError(f"falló la limpieza de los descendientes: {exc}") from exc
-    if restantes:
-        detalle = "; ".join(f"pid {pid}: {errores[pid]}" for pid in restantes if pid in errores)
-        sufijo = f" ({detalle})" if detalle else ""
-        raise JobIdentityError(f"no se pudo terminar a los descendientes: {restantes}{sufijo}")
-    return tuple(intentados)
-
-
-# ---------------------------------------------------------------------------
-# Implementación real (Windows)
-# ---------------------------------------------------------------------------
+        message = f"{primary}; además, no se pudo cerrar el handle del Job: {exc}" if primary else str(exc)
+        # El log temprano es auxiliar: el aborto noconsole persiste str(exc) después.
+        try:
+            logger.error("además del fallo de verificación, no se pudo cerrar el handle del Job: %s", exc)
+        finally:
+            raise JobHandleCloseError(message) from (primary or exc)
 
 
 def _api_por_defecto() -> ApiDeJobs:
@@ -296,12 +228,6 @@ class _ApiWin32:
         k32.QueryInformationJobObject.restype = wintypes.BOOL
         k32.GetCurrentProcess.argtypes = []
         k32.GetCurrentProcess.restype = wintypes.HANDLE
-        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        k32.OpenProcess.restype = wintypes.HANDLE
-        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-        k32.TerminateProcess.restype = wintypes.BOOL
-        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        k32.WaitForSingleObject.restype = wintypes.DWORD
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
         k32.CloseHandle.restype = wintypes.BOOL
         self._k32 = k32
@@ -353,42 +279,13 @@ class _ApiWin32:
             raise self._fallo("QueryInformationJobObject(BasicAccountingInformation)")
         return int(info.TotalProcesses), int(info.ActiveProcesses)
 
-    def descendientes_vivos(self) -> Sequence[int]:
-        return tuple(hijo.pid for hijo in psutil.Process().children(recursive=True))
-
-    def proceso_en_job(self, pid: int, job: int) -> bool | None:
-        handle = self._k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            if _ctypes_win.get_last_error() == _ERROR_INVALID_PARAMETER:
-                return None  # el proceso ya no existe
-            # No se puede abrir (p. ej. ACCESS_DENIED): no se puede probar que esté en el Job → no se asume que sí.
-            raise self._fallo(f"OpenProcess({pid})")
-        try:
-            resultado = self._wintypes.BOOL(0)
-            if not self._k32.IsProcessInJob(handle, job, ctypes.byref(resultado)):
-                raise self._fallo(f"IsProcessInJob({pid})")
-            return bool(resultado.value)
-        finally:
-            self._k32.CloseHandle(handle)
-
-    def terminar_proceso(self, pid: int) -> None:
-        handle = self._k32.OpenProcess(
-            _PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE, False, pid
-        )
-        if not handle:
-            if _ctypes_win.get_last_error() == _ERROR_INVALID_PARAMETER:
-                return  # ya murió
-            raise self._fallo(f"OpenProcess({pid}, terminar)")
-        try:
-            self._k32.TerminateProcess(handle, 1)
-            if self._k32.WaitForSingleObject(handle, _ESPERA_DE_MUERTE_MS) != _WAIT_OBJECT_0:
-                raise JobIdentityError(f"el proceso {pid} no terminó tras TerminateProcess")
-        finally:
-            self._k32.CloseHandle(handle)
-
     def cerrar(self, handle: int) -> None:
         if not self._k32.CloseHandle(handle):
-            raise self._fallo("CloseHandle")
+            error = self._fallo(f"CloseHandle({handle})")
+            primary = sys.exception()
+            if primary is not None:
+                raise JobHandleCloseError(f"{primary}; además {error}") from primary
+            raise JobHandleCloseError(str(error))
 
 
 def _estructura_de_limites() -> Any:

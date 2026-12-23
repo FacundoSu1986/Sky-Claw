@@ -106,6 +106,25 @@ def test_contenido_creation_club_no_cuenta_como_mod(tmp_path: pathlib.Path) -> N
     assert visibility_preflight_check(scan).status is PreflightStatus.RED
 
 
+def test_resource_pack_no_acredita_visibilidad_de_mods(tmp_path: pathlib.Path) -> None:
+    """El paquete oficial vive en Data aunque los plugins del perfil solo existan en MO2."""
+    oficiales = (*_VANILLA, "ccBGSSSE001-Fish.esm", "_ResourcePack.esl")
+    scan = _entorno(tmp_path, habilitados=(*oficiales, "SoloEnMO2.esp"), en_data=oficiales).check()
+
+    assert visibility_preflight_check(scan).status is PreflightStatus.RED
+    assert scan.mod_plugins == ("SoloEnMO2.esp",)
+    assert scan.visible == ()
+
+
+def test_solo_se_excluye_el_nombre_oficial_sin_distinguir_mayusculas(tmp_path: pathlib.Path) -> None:
+    """Un mod de nombre parecido sí cuenta como visible."""
+    activos = ("_RESOURCEPACK.ESL", "_ResourcePackExtra.esl", "_ResourcePack.esp")
+    scan = _entorno(tmp_path, habilitados=activos, en_data=activos).check()
+
+    assert scan.mod_plugins == scan.visible == ("_ResourcePackExtra.esl", "_ResourcePack.esp")
+    assert visibility_preflight_check(scan).status is PreflightStatus.GREEN
+
+
 def test_visibilidad_parcial_no_bloquea(tmp_path: pathlib.Path) -> None:
     """Decisión de diseño anclada: 1 de 3 visibles NO bloquea. Solo el caso
     inequívoco (cero visibles) prueba que la VFS no se heredó; frenar una

@@ -21,11 +21,13 @@ import pathlib
 import tomllib
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import patch
 
 import keyring
 import keyring.errors
 import pytest
 
+from sky_claw.aislamiento import ENV_PERFIL_AISLADO, mensaje_de_claves_con_perfil_aislado, perfil_aislado
 from sky_claw.app.gui import setup_wizard as sw
 from sky_claw.config import Config
 
@@ -178,7 +180,19 @@ class _Escenario:
         telegram_token: str = "",
         telegram_chatid: str = "",
     ) -> _Run:
-        await self.wizard._validate_and_save("ollama", api_key, nexus_key, search_key, telegram_token, telegram_chatid)
+        """Simula el asistente normal con el llavero en memoria y el TOML de tmp_path."""
+        if (
+            keyring.get_password != self.backend.get_password
+            or keyring.set_password != self.backend.set_password
+            or keyring.delete_password != self.backend.delete_password
+        ):
+            raise RuntimeError("llavero simulado incompleto")
+
+        # Sólo la vista simula un perfil normal. Config y el proceso conservan el aislamiento.
+        with patch.object(sw, "perfil_aislado", return_value=False):
+            await self.wizard._validate_and_save(
+                "ollama", api_key, nexus_key, search_key, telegram_token, telegram_chatid
+            )
         return _Run(
             self.backend,
             self.notifications,
@@ -257,7 +271,14 @@ class _Harness:
 
         notificaciones: list[tuple[str, str | None]] = []
 
-        def notify(mensaje: str, type: str | None = None) -> None:  # noqa: A002
+        def notify(
+            mensaje: str,
+            type: str | None = None,  # noqa: A002
+            *,
+            multi_line: bool = False,
+            close_button: bool = False,
+            timeout: int | None = None,
+        ) -> None:
             notificaciones.append((mensaje, type))
 
         async def js(*_args: Any, **_kwargs: Any) -> str:
@@ -299,6 +320,59 @@ class _Harness:
 @pytest.fixture
 def harness(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> _Harness:
     return _Harness(tmp_path, monkeypatch)
+
+
+async def test_h08_distingue_el_rechazo_por_aislamiento_del_fallo_de_borrado(
+    harness: _Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ENV_PERFIL_AISLADO, "1")
+    esc = harness.build(
+        toml={"first_run": True},
+        stored={"search_api_key": SYN_OLD},
+        delete_error=keyring.errors.KeyringError("fallo simulado"),
+    )
+    antes = esc.config_path.read_bytes()
+
+    with patch.object(sw.ui, "notify", wraps=sw.ui.notify) as aviso:
+        await esc.wizard._validate_and_save("ollama", "", "", "", "", "")
+
+    aviso.assert_called_once_with(
+        mensaje_de_claves_con_perfil_aislado("el asistente", esc.config_path),
+        type="negative",
+        multi_line=True,
+        close_button=True,
+        timeout=0,
+    )
+    assert esc.backend.gets == esc.backend.sets == esc.backend.deletes == []
+    assert esc.backend.store == {"search_api_key": SYN_OLD}
+    assert esc.config_path.read_bytes() == antes and esc.save_control.llamadas == 0
+    assert not esc.completed and not esc.store.values
+    assert not esc.overlay.deleted and not esc.timer.deactivated
+
+    # Con la misma entrada, sólo el escenario normal llega al borrado. El error
+    # ocurre antes de que Config pueda reinstalar el backend global del proceso.
+    with patch.object(keyring, "set_keyring", wraps=keyring.set_keyring) as instalar:
+        await esc.ejecutar(search_key="")
+    instalar.assert_not_called()
+    assert esc.backend.deletes == ["search_api_key"]
+    assert not esc.completed and esc.config_path.read_bytes() == antes
+    assert sw.perfil_aislado is perfil_aislado and perfil_aislado()
+
+
+@pytest.mark.parametrize("metodo", ["get_password", "set_password", "delete_password"])
+async def test_h08_exige_que_todo_el_llavero_sea_del_escenario(
+    harness: _Harness, monkeypatch: pytest.MonkeyPatch, metodo: str
+) -> None:
+    esc = harness.build()
+    otro = _Backend()
+    monkeypatch.setattr(keyring, metodo, getattr(otro, metodo))
+
+    with pytest.raises(RuntimeError, match="llavero simulado incompleto"):
+        await esc.ejecutar(search_key=SYN_NEW)
+
+    assert esc.backend.gets == esc.backend.sets == esc.backend.deletes == []
+    assert otro.gets == otro.sets == otro.deletes == []
+    assert not esc.config_path.exists()
 
 
 def _valor_toml(valor: Any) -> str:
