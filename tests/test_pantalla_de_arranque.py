@@ -227,6 +227,18 @@ async def test_una_version_anterior_que_sigue_abierta_se_explica_igual(tmp_path:
     assert _describir(falla.value).causa == _CAUSAS_ESPERADAS["_mo2_en_uso"][1]
 
 
+@pytest.mark.parametrize("contenido", ["", '{"pid": 12', "[]", '{"session_id": "otra"}', '{"pid": 0}'])
+async def test_un_lock_danado_no_se_explica_como_otro_sky_claw(tmp_path: pathlib.Path, contenido: str) -> None:
+    """Un corte de luz puede dejarlo a medio escribir: no hay otro que cerrar, y reiniciar no lo arregla."""
+    (tmp_path / ".la-misma.lock").write_text(contenido, encoding="utf-8")
+
+    with pytest.raises(VfsBrokerError) as falla:
+        await VfsExecutionBroker(instance_id="la-misma", state_dir=tmp_path).start()
+
+    assert _describir(falla.value).causa == "Algo falló mientras se abría (VfsBrokerError)."
+    assert (tmp_path / ".la-misma.lock").read_text(encoding="utf-8") == contenido, "sin saber de quién es, no se toca"
+
+
 async def test_si_la_guardia_falla_por_otra_cosa_no_se_culpa_a_otro_sky_claw(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

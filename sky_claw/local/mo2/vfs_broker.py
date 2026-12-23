@@ -1056,7 +1056,13 @@ class VfsExecutionBroker:
                                 f"la instancia {self._instance_id} está en cuarentena fail-closed: {reason}"
                             ) from exc
                     except (OSError, UnicodeError, json.JSONDecodeError):
-                        pass
+                        raw_existing = None
+                    pid = raw_existing.get("pid") if isinstance(raw_existing, dict) else None
+                    if type(pid) is not int or pid <= 0:
+                        # Dañado (un corte de luz, por ejemplo): se niega igual, pero no se afirma que haya otro abierto.
+                        raise VfsBrokerError(
+                            f"el lock de la instancia {self._instance_id} no dice de quién es: {self._instance_lock_path}"
+                        ) from exc
                     raise VfsInstanceBusyError(
                         f"la instancia {self._instance_id} ya esta poseida por otro broker"
                     ) from exc
