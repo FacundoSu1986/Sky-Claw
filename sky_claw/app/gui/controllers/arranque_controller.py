@@ -10,6 +10,7 @@ traer rutas internas. El detalle completo queda en ese log, y la pantalla dice e
 from __future__ import annotations
 
 import errno
+import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -108,7 +109,10 @@ def _codigo_sqlite(exc: BaseException) -> int | None:
 
 def _linea_mo2_root(carpeta: object) -> str:
     r"""Entre tres comillas simples la carpeta se pega como la copia Windows: ni ``\`` ni ``O'Brien`` rompen el TOML."""
-    return f"mo2_root = '''{carpeta}'''"
+    ruta = str(carpeta)
+    if "'''" in ruta:  # Cerraría las comillas antes de tiempo: va entre dobles, con las barras escapadas.
+        return f"mo2_root = {json.dumps(ruta, ensure_ascii=False)}"
+    return f"mo2_root = '''{ruta}'''"
 
 
 def _mo2_no_encontrado(exc: BaseException) -> FallaDeArranque | None:

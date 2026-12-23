@@ -311,6 +311,12 @@ async def test_la_linea_de_mo2_es_toml_valido_con_rutas_de_windows(
         assert "mo2_root" in falla.que_hacer, "una segunda línea mo2_root también rompe el archivo"
 
 
+@pytest.mark.parametrize("carpeta", [r"D:\Juegos\MO2", r"C:\Users\O'Brien\MO2", r"C:\Users\O'''Brien\MO2"])
+def test_la_linea_de_mo2_admite_apostrofos_en_la_carpeta(carpeta: str) -> None:
+    """Tres seguidos cierran las comillas triples: es un nombre de carpeta raro, pero Windows lo permite."""
+    assert tomllib.loads(arranque._linea_mo2_root(carpeta)) == {"mo2_root": carpeta}
+
+
 def test_sin_arreglo_en_la_configuracion_se_copia_la_carpeta_del_registro() -> None:
     falla = _describir(OSError(errno.ENOSPC, "lleno"))
 
