@@ -1,0 +1,30 @@
+[
+    {
+        "Path":  "C:\\Users\\<usuario>\\.sky_claw\\config.toml",
+        "Exists":  true,
+        "SizeBytes":  850,
+        "LastWriteTimeUtc":  "2026-11-23T11:30:04.8117679Z",
+        "SHA256":  "85A8D3CC19DFA22AE79B7E51B981E4108C69E04EEF7BABC07DF4A367CF5C0F80"
+    },
+    {
+        "Path":  "G:\\SkyClaw_R0_Rig_G\\home\\.sky_claw\\config.toml",
+        "Exists":  true,
+        "SizeBytes":  180,
+        "LastWriteTimeUtc":  "2026-11-22T19:28:47.4269014Z",
+        "SHA256":  "4DB1D2B7585705C8EC1EF05BE2137A3C391BEF604B15CB2AC61CFFCF4F78786D"
+    },
+    {
+        "Path":  "C:\\Users\\<usuario>\\.sky_claw\\state\\.etapa6_testigos.json.lock",
+        "Exists":  true,
+        "SizeBytes":  0,
+        "LastWriteTimeUtc":  "2026-11-09T17:49:08.7430546Z",
+        "SHA256":  "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+        "Path":  "C:\\Users\\<usuario>\\.sky_claw\\state\\etapa6_testigos.json",
+        "Exists":  true,
+        "SizeBytes":  2,
+        "LastWriteTimeUtc":  "2026-11-09T18:36:11.0198010Z",
+        "SHA256":  "44136FA355B3678A1146AD16F7E8649E94FB4FC21FE77E8310C060F61CAAFF8A"
+    }
+]

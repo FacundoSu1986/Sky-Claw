@@ -74,8 +74,10 @@ def _despachar_sin_dialogo(punto_de_entrada: Callable[[], int | None]) -> NoRetu
 _FLAG_EXPORTAR_LICENCIAS = "--export-licenses"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _WIN_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+#: ``LICENSE`` es el texto GPLv3 que §4/§6 obligan a entregar con el ejecutable; sin él el export falla.
 _DOCUMENTOS_LEGALES_OBLIGATORIOS = frozenset(
     {
+        "LICENSE",
         "THIRD_PARTY_NOTICES.md",
         "sky_claw/app/gui/assets/fonts/OFL.txt",
     }
@@ -199,14 +201,16 @@ def _resolver_origen_licencias(origen_base: pathlib.Path | None) -> pathlib.Path
 
 
 def _resolver_archivo_origen_licencia(raiz_origen: pathlib.Path, rel_str: str) -> pathlib.Path:
-    """Resuelve un documento legal en árbol fuente o bajo ``sky_claw/legal`` en el bundle congelado."""
-    directo = raiz_origen / pathlib.Path(rel_str)
-    if directo.is_file():
-        return directo
+    """Resuelve un documento legal: primero bajo ``sky_claw/legal`` (bundle), después en el árbol fuente.
+
+    En el bundle congelado y en un wheel instalado la raíz es ``sys._MEIPASS`` o ``site-packages``,
+    donde otro paquete puede dejar su propio ``LICENSE``: la carga legal propia gana siempre. En el
+    árbol fuente no existe ``sky_claw/legal`` y cada documento se resuelve por su ruta directa.
+    """
     en_bundle = raiz_origen / "sky_claw" / "legal" / pathlib.Path(rel_str)
     if en_bundle.is_file():
         return en_bundle
-    return directo
+    return raiz_origen / pathlib.Path(rel_str)
 
 
 def exportar_licencias_terceros(
