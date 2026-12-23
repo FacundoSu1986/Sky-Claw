@@ -585,7 +585,9 @@ def _journal_con_receipt_sin_resolver(raiz: pathlib.Path) -> pathlib.Path:
     ruta = _journal_con_transaccion(raiz, commit=False)
     conn = sqlite3.connect(ruta)
     try:
-        conn.execute("UPDATE transactions SET owner_create_time = -1, created_at = datetime('now', '-3 days')")
+        conn.execute(
+            "UPDATE transactions SET owner_create_time = owner_create_time - 3600, created_at = datetime('now', '-3 days')"
+        )
         conn.commit()
     finally:
         conn.close()

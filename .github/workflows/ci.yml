@@ -160,8 +160,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+      # nicegui es la que fija requirements.lock (la que viaja en el .exe), no la que resuelva pip por el rango de
+      # pyproject: el oráculo de nicegui del manifest de licencias (PKG-02B y su hermano del SBOM) compara contra ella y,
+      # con SKYCLAW_CERTIFY_NICEGUI_MATCH=1 en el paso de tests, un desfase es un fallo y no un skip silencioso.
+      # Ancla: tests/test_ci_platform_policy.py (INSTALACION_CON_NICEGUI_DEL_LOCK).
       - name: Install dev dependencies
-        run: pip install -e ".[dev]"
+        run: |
+          $pin = Select-String -Path requirements.lock -Pattern '^nicegui==(\S+)' -CaseSensitive
+          if (-not $pin) { throw "requirements.lock no fija nicegui" }
+          pip install -e ".[dev]" "nicegui==$($pin.Matches[0].Groups[1].Value)"
       # La cobertura se mide aca y se EXIGE en el job `test` sobre los datos combinados de todos los shards:
       # un shard solo cubre una parte de la suite y no puede cumplir el umbral por su cuenta.
       # SIN `shell:`: usa el shell por defecto de Windows (PowerShell), el MISMO que usaba el job unico. La primera
@@ -175,6 +182,7 @@ jobs:
           SKYCLAW_SHARD: ${{ matrix.shard }}/6
           SKYCLAW_SHARD_MANIFEST: shard-out/shard-manifest.json
           COVERAGE_FILE: shard-out/coverage.sqlite
+          SKYCLAW_CERTIFY_NICEGUI_MATCH: "1"
         run: |
           New-Item -ItemType Directory -Force shard-out | Out-Null
           python -m pytest -p scripts.ci_particion --cov=sky_claw --cov=scripts --cov-report= tests/
@@ -328,8 +336,17 @@ jobs:
           python -m venv .lock-venv-np
           .\.lock-venv-np\Scripts\python -m pip install --upgrade pip
           .\.lock-venv-np\Scripts\python -m pip install --require-hashes -r requirements-native-parallax.lock
+      # Excepción SCA temporal, autorizada por el propietario (2026-12-22): Pillow 13.0.0 tiene CVE-2026-137940 (división
+      # entera en ImageMath) sin versión corregida. Sky-Claw no usa ImageMath. Se ignora ese aviso y ninguno más; el paso
+      # siguiente falla cuando salga el arreglo o venza el plazo. Anclas: tests/test_excepcion_sca_pillow.py y
+      # tests/test_estado_ooda.py.
       - name: Pip-audit native-parallax extra (SCA — strict)
-        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock
+        run: pip-audit --strict --skip-editable -r requirements-native-parallax.lock --ignore-vuln CVE-2026-137940
+      # La primera línea termina en error a propósito (el aviso sigue ahí): decide el script, que va último.
+      - name: Vigencia de la excepción SCA de Pillow
+        run: |
+          pip-audit --skip-editable -r requirements-native-parallax.lock --format json --output sca-native-parallax.json
+          python scripts/vigencia_excepcion_sca.py sca-native-parallax.json
       # PR-LIC-03B (B09): el toolchain de build se fija con hashes y se audita en CI igual que runtime.
       - name: Verify build toolchain lockfile install (hash enforced)
         run: |
@@ -401,12 +418,26 @@ jobs:
   # suspendida) ni es un check obligatorio de main, así que esperar a los gates solo le sumaba ~3 min al final de cada
   # corrida. Sigue detectando un empaquetado roto, y fuera de un PR su rojo lo avisa `alerta-main`, que depende de él.
   # Ancla: tests/test_ci_platform_policy.py.
+  # Construye y verifica CADA perfil que release.yml publica (la matriz es igual a _PERFIL_A_LOCK de
+  # scripts/build_controlado.py) con el MISMO gate que release.yml exige antes de publicar (`--require-legal-gate`): un
+  # bloqueo jurídico o una rotura de native-parallax aparece en el PR y no recién al empujar el tag. Medido en Actions
+  # (2026-12): el build base tarda ~2.5 min y el native-parallax ~3 min. Ancla: tests/test_build_controlado.py.
   build:
-    name: "📦 Build"
+    name: "📦 Build (${{ matrix.profile }})"
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: base
+            lock: requirements.lock
+          - profile: native-parallax
+            lock: requirements-native-parallax.lock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # hatch-vcs necesita la etiqueta y su historial para VERSIONINFO.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -417,7 +448,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $venvDir = Join-Path $env:RUNNER_TEMP 'skyclaw-build-venv'
-          python scripts/build_controlado.py --prepare-venv $venvDir --profile base --env-out dist/build-evidence/build_env.json --source-pre-out dist/build-evidence/source_identity_pre.json --run-id "${{ github.run_id }}-${{ github.run_attempt }}"
+          python scripts/build_controlado.py --prepare-venv $venvDir --profile ${{ matrix.profile }} --env-out dist/build-evidence/build_env.json --source-pre-out dist/build-evidence/source_identity_pre.json --run-id "${{ github.run_id }}-${{ github.run_attempt }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build executable
         id: build_executable
@@ -454,11 +485,11 @@ jobs:
           & $venvPy scripts/inventario_ejecutable.py dist/SkyClawApp.exe --out dist/build-evidence/inventory.json --registro-sha256 dist/build-evidence/exe_sha256.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $PSNativeCommandUseErrorActionPreference = $false
-          & $venvPy scripts/reconciliar_sbom.py --inventory dist/build-evidence/inventory.json --env-json dist/build-evidence/build_env.json --analysis-toc-json dist/build-evidence/analysis_toc.json --build-python-version $pyVer --lockfile requirements.lock --license-manifest licenses/third_party/manifest.json --profile base --check-spec-datas --sbom-out dist/build-evidence/sbom.spdx.json --report-out dist/build-evidence/reconciliation_report.json
+          & $venvPy scripts/reconciliar_sbom.py --inventory dist/build-evidence/inventory.json --env-json dist/build-evidence/build_env.json --analysis-toc-json dist/build-evidence/analysis_toc.json --build-python-version $pyVer --lockfile ${{ matrix.lock }} --license-manifest licenses/third_party/manifest.json --profile ${{ matrix.profile }} --check-spec-datas --sbom-out dist/build-evidence/sbom.spdx.json --report-out dist/build-evidence/reconciliation_report.json
           $recExit = $LASTEXITCODE
           $PSNativeCommandUseErrorActionPreference = $true
           if ($recExit -ne 0 -and $recExit -ne 1) { exit $recExit }
-          python scripts/build_controlado.py --verify-report dist/build-evidence/reconciliation_report.json --profile base --exe dist/SkyClawApp.exe --exe-sha256-json dist/build-evidence/exe_sha256.json --validate-venv $venvDir --analysis-toc dist/build-evidence/analysis_toc.json --sbom dist/build-evidence/sbom.spdx.json --source-pre dist/build-evidence/source_identity_pre.json --run-id "${{ github.run_id }}-${{ github.run_attempt }}" --smoke-outcome "${{ steps.smoke_frozen_executable.outcome }}"
+          python scripts/build_controlado.py --verify-report dist/build-evidence/reconciliation_report.json --profile ${{ matrix.profile }} --require-legal-gate --exe dist/SkyClawApp.exe --exe-sha256-json dist/build-evidence/exe_sha256.json --validate-venv $venvDir --analysis-toc dist/build-evidence/analysis_toc.json --sbom dist/build-evidence/sbom.spdx.json --source-pre dist/build-evidence/source_identity_pre.json --run-id "${{ github.run_id }}-${{ github.run_attempt }}" --smoke-outcome "${{ steps.smoke_frozen_executable.outcome }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # PR-LIC-03B (B15 — Opción B ampliada): publicación de SkyClawApp.exe vía Actions suspendida
       # temporalmente en TODOS los eventos (pull_request, push, schedule, workflow_dispatch) mientras
@@ -468,7 +499,7 @@ jobs:
         if: ${{ false }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SkyClawApp-exe
+          name: SkyClawApp-exe-${{ matrix.profile }}
           path: dist/SkyClawApp.exe
 
   # ── Alerta: main roto ────────────────────────────────────────────

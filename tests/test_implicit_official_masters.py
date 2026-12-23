@@ -438,3 +438,46 @@ def test_f3_sin_plugins_txt_el_loadorder_legible_mantiene_el_fallback(tmp_path: 
     masters, limits = build_modlist_sensors(resolver)
     assert masters is not None and limits is not None
     assert masters() == []
+
+
+def test_cc_declarado_y_fisico_cuenta_sin_asterisco_y_se_relee(tmp_path: pathlib.Path) -> None:
+    """MO2 omite también las líneas que derivan del Skyrim.ccc de esta instalación."""
+    cc = "ccBGSSSE001-Fish.esm"
+    game, mo2 = _perfil_mo2(
+        tmp_path,
+        oficiales=(*_OFICIALES, cc),
+        plugins_txt="*Depende.esp\n",
+        loadorder_txt="\n".join([*_OFICIALES, cc, "Depende.esp"]) + "\n",
+        mods={"Mod": {"Depende.esp": [cc]}},
+    )
+    masters, limits, order = _sensores(game, mo2)
+    assert len(masters()) == 1
+    (game / "Skyrim.ccc").write_bytes(f"{cc}\r\n{cc.upper()}\r\n".encode("ascii"))
+    assert masters() == []
+    assert order() == []
+    assert limits().full_count == len(_OFICIALES) + 2
+    (game / "Skyrim.ccc").write_bytes(b"")
+    assert len(masters()) == 1
+    assert limits().full_count == len(_OFICIALES) + 1
+
+
+def test_cc_implicito_respeta_directorio_presencia_y_orden_declarado(tmp_path: pathlib.Path) -> None:
+    game, mo2 = _perfil_mo2(
+        tmp_path,
+        oficiales=("Skyrim.esm", "ccUno.esm", "ccDos.esl", "_ResourcePack.esl", "ccSinDeclarar.esm"),
+        plugins_txt="*Activo.esp\n*ccUno.esm\n",
+        loadorder_txt="Inactivo.esp\nActivo.esp\n",
+        mods={"Mod": {"Activo.esp": [], "Inactivo.esp": [], "ccSoloMod.esm": []}},
+    )
+    (game / "Skyrim.ccc").write_bytes(
+        b" ccDos.esl \rccSoloMod.esm\nccFalta.esl\n_ResourcePack.esl\nccUno.esm\nccDos.esl\nSkyrim.esm\n"
+        b"../ccSinDeclarar.esm\ncarpeta.esm\ntexto.txt\n"
+    )
+    (game / "Data/carpeta.esm").mkdir()
+    (game / "Data/texto.txt").write_bytes(b"no es un plugin")
+    resolver = build_mo2_profile_sources_resolver(game=game, mo2=mo2, profile="Default")
+    assert resolver is not None
+    snapshot = resolver()
+    assert snapshot.implicit_official_masters == ("Skyrim.esm", "ccDos.esl", "_ResourcePack.esl", "ccUno.esm")
+    assert snapshot.effective_enabled_plugins == (*snapshot.implicit_official_masters, "Activo.esp")
+    assert snapshot.explicit_enabled_plugins == ("Activo.esp", "ccUno.esm")

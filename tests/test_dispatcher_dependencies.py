@@ -331,9 +331,11 @@ async def test_wrye_bash_callable_acepta_cero_args_y_preserva_fallback() -> None
         return {"success": True}
 
     service.ejecutar_fase_asistida.side_effect = ejecutar
+    aprobar = AsyncMock()  # el canal del operador viaja intacto en las cuatro llamadas
     pipeline = build_wrye_bash_pipeline(
         service=service,
         default_profile="PerfilSesion",
+        aprobar_construccion=aprobar,
     )
 
     assert await pipeline() == {"success": True}
@@ -342,6 +344,7 @@ async def test_wrye_bash_callable_acepta_cero_args_y_preserva_fallback() -> None
         "fase": "preparar",
         "validate_limit": True,
         "testigo_previo": None,
+        "aprobar_construccion": aprobar,
     }
     await pipeline(profile="", validate_limit=False)
     assert service.kwargs == {
@@ -349,6 +352,7 @@ async def test_wrye_bash_callable_acepta_cero_args_y_preserva_fallback() -> None
         "fase": "preparar",
         "validate_limit": False,
         "testigo_previo": None,
+        "aprobar_construccion": aprobar,
     }
     await pipeline(profile="Explicito", validate_limit=False)
     assert service.kwargs == {
@@ -356,6 +360,7 @@ async def test_wrye_bash_callable_acepta_cero_args_y_preserva_fallback() -> None
         "fase": "preparar",
         "validate_limit": False,
         "testigo_previo": None,
+        "aprobar_construccion": aprobar,
     }
     await pipeline(fase="verificar", testigo_previo={"sha256": "a" * 64})
     assert service.kwargs == {
@@ -363,4 +368,5 @@ async def test_wrye_bash_callable_acepta_cero_args_y_preserva_fallback() -> None
         "fase": "verificar",
         "validate_limit": True,
         "testigo_previo": {"sha256": "a" * 64},
+        "aprobar_construccion": aprobar,
     }

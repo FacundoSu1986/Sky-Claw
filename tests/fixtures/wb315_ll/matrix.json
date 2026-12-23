@@ -1,0 +1,1524 @@
+{
+  "schema": 1,
+  "scenarios": [
+    {
+      "scenario": "merge",
+      "order": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp"
+      ],
+      "sources": [
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "tags": []
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "tags": []
+        }
+      ],
+      "expected_inputs": {
+        "SkyClawListBase.esp": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+        "SkyClawFixtureA.esp": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+        "SkyClawFixtureB.esp": "a5de29dddf06ec151258a461995feb3091d57d12bf8477e027beb802bec5664f"
+      },
+      "inputs": [
+        {
+          "plugin": "SkyClawListBase.esp",
+          "path": "merge/SkyClawListBase.esp",
+          "sha256": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+          "bytes": 527,
+          "masters": [
+            "Skyrim.esm"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "path": "merge/SkyClawFixtureA.esp",
+          "sha256": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+          "bytes": 621,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "path": "merge/SkyClawFixtureB.esp",
+          "sha256": "a5de29dddf06ec151258a461995feb3091d57d12bf8477e027beb802bec5664f",
+          "bytes": 621,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1099618,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3762,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94498,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        }
+      ],
+      "baseline": {
+        "plugin": "Bashed Patch, 0.esp",
+        "path": "merge/Bashed Patch, 0.esp",
+        "sha256": "f4872ef3d76398369255db60e632d0177b08e7bb63dac0a67b7569acf6fb04b0",
+        "bytes": 762,
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "record_count": 3,
+        "records": {
+          "LVLI": {
+            "form_id": "01000800",
+            "editor_id": "SkyClawProbeLVLI",
+            "entries": [
+              [
+                1,
+                1099618,
+                1
+              ],
+              [
+                1,
+                1100906,
+                1
+              ],
+              [
+                1,
+                1107019,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVLN": {
+            "form_id": "01000801",
+            "editor_id": "SkyClawProbeLVLN",
+            "entries": [
+              [
+                1,
+                3762,
+                1
+              ],
+              [
+                1,
+                3763,
+                1
+              ],
+              [
+                1,
+                3764,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVSP": {
+            "form_id": "01000802",
+            "editor_id": "SkyClawProbeLVSP",
+            "entries": [
+              [
+                1,
+                3666,
+                1
+              ],
+              [
+                1,
+                94498,
+                1
+              ],
+              [
+                1,
+                94874,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          }
+        }
+      },
+      "prerequisites": [
+        {
+          "plugin": "Skyrim.esm",
+          "sha256": "2bbc77fdec35a70ef96b710f8c525e50a1db9e63e11a391a0eb9ee8f56d36107",
+          "bundled": false
+        }
+      ]
+    },
+    {
+      "scenario": "delev",
+      "order": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp"
+      ],
+      "sources": [
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "tags": []
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "tags": [
+            "Delev"
+          ]
+        }
+      ],
+      "expected_inputs": {
+        "SkyClawListBase.esp": "53b74cd3fdf4825729094c40ba0b78ce4f7fb24c53c1f48f53b00d6529577e8a",
+        "SkyClawFixtureA.esp": "b58bc4ef4d748223cad9ced46e122edbb383236e138a84b4926467f47f9a6deb",
+        "SkyClawFixtureB.esp": "b8b3bf4398c51d521b32b43555d0406adc959b0d46310e7d5f5b588681c46981"
+      },
+      "inputs": [
+        {
+          "plugin": "SkyClawListBase.esp",
+          "path": "delev/SkyClawListBase.esp",
+          "sha256": "53b74cd3fdf4825729094c40ba0b78ce4f7fb24c53c1f48f53b00d6529577e8a",
+          "bytes": 581,
+          "masters": [
+            "Skyrim.esm"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "path": "delev/SkyClawFixtureA.esp",
+          "sha256": "b58bc4ef4d748223cad9ced46e122edbb383236e138a84b4926467f47f9a6deb",
+          "bytes": 675,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1099618,
+                  1
+                ],
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3762,
+                  1
+                ],
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94498,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "path": "delev/SkyClawFixtureB.esp",
+          "sha256": "b8b3bf4398c51d521b32b43555d0406adc959b0d46310e7d5f5b588681c46981",
+          "bytes": 551,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        }
+      ],
+      "baseline": {
+        "plugin": "Bashed Patch, 0.esp",
+        "path": "delev/Bashed Patch, 0.esp",
+        "sha256": "ae2eaa080c07ceee0dfa5bc0e69e804a007b11213d06fe485a96380c34d3cb58",
+        "bytes": 708,
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "record_count": 3,
+        "records": {
+          "LVLI": {
+            "form_id": "01000800",
+            "editor_id": "SkyClawProbeLVLI",
+            "entries": [
+              [
+                1,
+                1099618,
+                1
+              ],
+              [
+                1,
+                1100906,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVLN": {
+            "form_id": "01000801",
+            "editor_id": "SkyClawProbeLVLN",
+            "entries": [
+              [
+                1,
+                3762,
+                1
+              ],
+              [
+                1,
+                3763,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVSP": {
+            "form_id": "01000802",
+            "editor_id": "SkyClawProbeLVSP",
+            "entries": [
+              [
+                1,
+                94498,
+                1
+              ],
+              [
+                1,
+                94874,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          }
+        }
+      },
+      "prerequisites": [
+        {
+          "plugin": "Skyrim.esm",
+          "sha256": "2bbc77fdec35a70ef96b710f8c525e50a1db9e63e11a391a0eb9ee8f56d36107",
+          "bundled": false
+        }
+      ]
+    },
+    {
+      "scenario": "delev-control",
+      "order": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp"
+      ],
+      "sources": [
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "tags": []
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "tags": []
+        }
+      ],
+      "expected_inputs": {
+        "SkyClawListBase.esp": "53b74cd3fdf4825729094c40ba0b78ce4f7fb24c53c1f48f53b00d6529577e8a",
+        "SkyClawFixtureA.esp": "b58bc4ef4d748223cad9ced46e122edbb383236e138a84b4926467f47f9a6deb",
+        "SkyClawFixtureB.esp": "cf3bd8c8896399833d0d14ca26d2007e382ad86e25a6224d30b4b5910cc01553"
+      },
+      "inputs": [
+        {
+          "plugin": "SkyClawListBase.esp",
+          "path": "delev-control/SkyClawListBase.esp",
+          "sha256": "53b74cd3fdf4825729094c40ba0b78ce4f7fb24c53c1f48f53b00d6529577e8a",
+          "bytes": 581,
+          "masters": [
+            "Skyrim.esm"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "path": "delev-control/SkyClawFixtureA.esp",
+          "sha256": "b58bc4ef4d748223cad9ced46e122edbb383236e138a84b4926467f47f9a6deb",
+          "bytes": 675,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1099618,
+                  1
+                ],
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3762,
+                  1
+                ],
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94498,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "path": "delev-control/SkyClawFixtureB.esp",
+          "sha256": "cf3bd8c8896399833d0d14ca26d2007e382ad86e25a6224d30b4b5910cc01553",
+          "bytes": 567,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        }
+      ],
+      "baseline": {
+        "plugin": "Bashed Patch, 0.esp",
+        "path": "delev-control/Bashed Patch, 0.esp",
+        "sha256": "fe46aa559ef1c1f3b3ecb027955d17b5e99fc44d9571921b46c5b521633593a7",
+        "bytes": 762,
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "record_count": 3,
+        "records": {
+          "LVLI": {
+            "form_id": "01000800",
+            "editor_id": "SkyClawProbeLVLI",
+            "entries": [
+              [
+                1,
+                1099618,
+                1
+              ],
+              [
+                1,
+                1100906,
+                1
+              ],
+              [
+                1,
+                1107019,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVLN": {
+            "form_id": "01000801",
+            "editor_id": "SkyClawProbeLVLN",
+            "entries": [
+              [
+                1,
+                3762,
+                1
+              ],
+              [
+                1,
+                3763,
+                1
+              ],
+              [
+                1,
+                3764,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVSP": {
+            "form_id": "01000802",
+            "editor_id": "SkyClawProbeLVSP",
+            "entries": [
+              [
+                1,
+                3666,
+                1
+              ],
+              [
+                1,
+                94498,
+                1
+              ],
+              [
+                1,
+                94874,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          }
+        }
+      },
+      "prerequisites": [
+        {
+          "plugin": "Skyrim.esm",
+          "sha256": "2bbc77fdec35a70ef96b710f8c525e50a1db9e63e11a391a0eb9ee8f56d36107",
+          "bundled": false
+        }
+      ]
+    },
+    {
+      "scenario": "relev",
+      "order": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp"
+      ],
+      "sources": [
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "tags": []
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "tags": [
+            "Relev"
+          ]
+        }
+      ],
+      "expected_inputs": {
+        "SkyClawListBase.esp": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+        "SkyClawFixtureA.esp": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+        "SkyClawFixtureB.esp": "277a8598cce0c50defdd685fe7ca78df3023290ce84d8507d1c3359af90275ea"
+      },
+      "inputs": [
+        {
+          "plugin": "SkyClawListBase.esp",
+          "path": "relev/SkyClawListBase.esp",
+          "sha256": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+          "bytes": 527,
+          "masters": [
+            "Skyrim.esm"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "path": "relev/SkyClawFixtureA.esp",
+          "sha256": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+          "bytes": 621,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "path": "relev/SkyClawFixtureB.esp",
+          "sha256": "277a8598cce0c50defdd685fe7ca78df3023290ce84d8507d1c3359af90275ea",
+          "bytes": 605,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1099618,
+                  1
+                ],
+                [
+                  9,
+                  1107019,
+                  2
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3762,
+                  1
+                ],
+                [
+                  9,
+                  3764,
+                  2
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  94498,
+                  1
+                ],
+                [
+                  9,
+                  3666,
+                  2
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        }
+      ],
+      "baseline": {
+        "plugin": "Bashed Patch, 0.esp",
+        "path": "relev/Bashed Patch, 0.esp",
+        "sha256": "3f3bbdcd12a90f0386f6f7f883e8520b25a1ba114e9a75f4dbcda5800cc66498",
+        "bytes": 762,
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "record_count": 3,
+        "records": {
+          "LVLI": {
+            "form_id": "01000800",
+            "editor_id": "SkyClawProbeLVLI",
+            "entries": [
+              [
+                1,
+                1099618,
+                1
+              ],
+              [
+                1,
+                1100906,
+                1
+              ],
+              [
+                9,
+                1107019,
+                2
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVLN": {
+            "form_id": "01000801",
+            "editor_id": "SkyClawProbeLVLN",
+            "entries": [
+              [
+                1,
+                3762,
+                1
+              ],
+              [
+                1,
+                3763,
+                1
+              ],
+              [
+                9,
+                3764,
+                2
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVSP": {
+            "form_id": "01000802",
+            "editor_id": "SkyClawProbeLVSP",
+            "entries": [
+              [
+                1,
+                94498,
+                1
+              ],
+              [
+                1,
+                94874,
+                1
+              ],
+              [
+                9,
+                3666,
+                2
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          }
+        }
+      },
+      "prerequisites": [
+        {
+          "plugin": "Skyrim.esm",
+          "sha256": "2bbc77fdec35a70ef96b710f8c525e50a1db9e63e11a391a0eb9ee8f56d36107",
+          "bundled": false
+        }
+      ]
+    },
+    {
+      "scenario": "relev-control",
+      "order": [
+        "Skyrim.esm",
+        "SkyClawListBase.esp",
+        "SkyClawFixtureA.esp",
+        "SkyClawFixtureB.esp"
+      ],
+      "sources": [
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "tags": []
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "tags": []
+        }
+      ],
+      "expected_inputs": {
+        "SkyClawListBase.esp": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+        "SkyClawFixtureA.esp": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+        "SkyClawFixtureB.esp": "c86c472597a28eb17b37106cfe7716430896a0da022bfdd5eeb329742f855e2c"
+      },
+      "inputs": [
+        {
+          "plugin": "SkyClawListBase.esp",
+          "path": "relev-control/SkyClawListBase.esp",
+          "sha256": "6025d3f67f9015bd56a1dc695446b673b7f43354a2295981a19f0e83a590e19e",
+          "bytes": 527,
+          "masters": [
+            "Skyrim.esm"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureA.esp",
+          "path": "relev-control/SkyClawFixtureA.esp",
+          "sha256": "e8a18f7b88c5da916ec6c2eb11b579ba35702d31eedd90f24a479fa51193c756",
+          "bytes": 621,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1100906,
+                  1
+                ],
+                [
+                  1,
+                  1107019,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3763,
+                  1
+                ],
+                [
+                  1,
+                  3764,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  3666,
+                  1
+                ],
+                [
+                  1,
+                  94874,
+                  1
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        },
+        {
+          "plugin": "SkyClawFixtureB.esp",
+          "path": "relev-control/SkyClawFixtureB.esp",
+          "sha256": "c86c472597a28eb17b37106cfe7716430896a0da022bfdd5eeb329742f855e2c",
+          "bytes": 621,
+          "masters": [
+            "Skyrim.esm",
+            "SkyClawListBase.esp"
+          ],
+          "record_count": 3,
+          "records": {
+            "LVLI": {
+              "form_id": "01000800",
+              "editor_id": "SkyClawProbeLVLI",
+              "entries": [
+                [
+                  1,
+                  1099618,
+                  1
+                ],
+                [
+                  9,
+                  1107019,
+                  2
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVLN": {
+              "form_id": "01000801",
+              "editor_id": "SkyClawProbeLVLN",
+              "entries": [
+                [
+                  1,
+                  3762,
+                  1
+                ],
+                [
+                  9,
+                  3764,
+                  2
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            },
+            "LVSP": {
+              "form_id": "01000802",
+              "editor_id": "SkyClawProbeLVSP",
+              "entries": [
+                [
+                  1,
+                  94498,
+                  1
+                ],
+                [
+                  9,
+                  3666,
+                  2
+                ]
+              ],
+              "chance_none": 0,
+              "list_flags": 0
+            }
+          }
+        }
+      ],
+      "baseline": {
+        "plugin": "Bashed Patch, 0.esp",
+        "path": "relev-control/Bashed Patch, 0.esp",
+        "sha256": "a9978dfaf68f9c984243af46341c8c6cc7d459bb87aab1078c261388d4203044",
+        "bytes": 762,
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "record_count": 3,
+        "records": {
+          "LVLI": {
+            "form_id": "01000800",
+            "editor_id": "SkyClawProbeLVLI",
+            "entries": [
+              [
+                1,
+                1099618,
+                1
+              ],
+              [
+                1,
+                1100906,
+                1
+              ],
+              [
+                1,
+                1107019,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVLN": {
+            "form_id": "01000801",
+            "editor_id": "SkyClawProbeLVLN",
+            "entries": [
+              [
+                1,
+                3762,
+                1
+              ],
+              [
+                1,
+                3763,
+                1
+              ],
+              [
+                1,
+                3764,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          },
+          "LVSP": {
+            "form_id": "01000802",
+            "editor_id": "SkyClawProbeLVSP",
+            "entries": [
+              [
+                1,
+                3666,
+                1
+              ],
+              [
+                1,
+                94498,
+                1
+              ],
+              [
+                1,
+                94874,
+                1
+              ]
+            ],
+            "chance_none": 0,
+            "list_flags": 0
+          }
+        }
+      },
+      "prerequisites": [
+        {
+          "plugin": "Skyrim.esm",
+          "sha256": "2bbc77fdec35a70ef96b710f8c525e50a1db9e63e11a391a0eb9ee8f56d36107",
+          "bundled": false
+        }
+      ]
+    }
+  ]
+}

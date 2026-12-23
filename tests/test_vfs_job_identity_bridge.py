@@ -30,6 +30,7 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
     build_worker_arguments,
     validate_launch_request,
 )
+from tests._native_launcher import LanzadorNativoFalso
 
 NOMBRE = "Local\\SkyClawVfs-" + "ab" * 16
 
@@ -117,6 +118,8 @@ def _controlador(
         send_event=eventos.append,
         job_factory=fabrica or (lambda nombre: _Job(nombre, bitacora)),  # type: ignore[arg-type]
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=lambda _handle: None,
+        native_launcher=LanzadorNativoFalso(),
     )
     return controlador, organizer, manifiesto
 
@@ -305,6 +308,24 @@ def test_refresh_profile_falla_cerrado_si_organizer_no_soporta_refresh(tmp_path:
     assert bitacora == [] and eventos == []
 
 
+def test_refresh_reentrante_no_puede_reservar_un_segundo_launch(tmp_path: pathlib.Path) -> None:
+    bitacora: list[str] = []
+    eventos: list[dict[str, object]] = []
+    controlador, organizer, manifiesto = _controlador(tmp_path, bitacora, eventos)
+
+    def refrescar(_save_changes: bool) -> None:
+        with pytest.raises(BridgeCommandError, match="lanzamiento en curso"):
+            controlador.launch(_mensaje(manifiesto))
+
+    organizer.refresh = refrescar
+    try:
+        controlador.launch({**_mensaje(manifiesto), "refresh_profile": True})
+        assert bitacora == [f"job:{NOMBRE}", "startApplication"]
+    finally:
+        organizer.liberar.set()
+        controlador.wait_for_monitors(timeout=1)
+
+
 def test_solicitud_temprana_no_ejecuta_refresh_ni_start_application_y_cliente_arranca_una_vez(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -333,8 +354,10 @@ def test_solicitud_temprana_no_ejecuta_refresh_ni_start_application_y_cliente_ar
         send_event=eventos.append,
         job_factory=lambda nombre: _Job(nombre, bitacora),
         process_waiter=lambda _h: (True, 0),
+        process_handle_closer=lambda _h: None,
         breakaway_checker=lambda: None,
         ready_checker=gate.require_ready,
+        native_launcher=LanzadorNativoFalso(),
     )
 
     msg = dict(_mensaje(manifiesto))

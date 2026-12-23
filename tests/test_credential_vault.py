@@ -17,7 +17,7 @@ import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import aiosqlite
 import pytest
@@ -139,6 +139,26 @@ class TestCredentialVaultDynamicSalt:
         )
 
 
+async def _ejercitar_lecturas_concurrentes(vault: CredentialVault) -> None:
+    try:
+        await vault.initialize()
+        await vault.set_secret("svc", "value")
+        lectores = []
+        try:
+            for _ in range(10):
+                lectores.append(asyncio.create_task(vault.get_secret("svc")))
+            results = await asyncio.gather(*lectores)
+            assert all(r == "value" for r in results)
+        finally:
+            # gather propaga el primer error sin esperar a los demás. Devolver
+            # todos los préstamos antes de cerrar, conservando el error original.
+            for tarea in lectores:
+                tarea.cancel()
+            await asyncio.gather(*lectores, return_exceptions=True)
+    finally:
+        await vault.close()
+
+
 class TestCredentialVaultConnectionPool:
     """M-03: Verify SQLite async connection pool behaviour."""
 
@@ -147,15 +167,36 @@ class TestCredentialVaultConnectionPool:
         """Multiple concurrent get_secret calls must not deadlock or raise."""
         with patch("sky_claw.app.security.credential_vault.restrict_to_owner"):
             vault = vault_factory(pool_size=3)
-        await vault.initialize()
-        await vault.set_secret("svc", "value")
+        await _ejercitar_lecturas_concurrentes(vault)
 
-        async def reader() -> str | None:
-            return await vault.get_secret("svc")
+    @pytest.mark.parametrize("fallo", [VaultStorageError("timeout al crear conexión"), asyncio.CancelledError()])
+    async def test_fallo_de_lectura_drena_los_otros_lectores_antes_del_cierre(self, fallo) -> None:
+        vault = AsyncMock(spec=CredentialVault)
+        lectores = []
+        pendientes_al_cerrar = []
 
-        results = await asyncio.gather(*[reader() for _ in range(10)])
-        assert all(r == "value" for r in results)
-        await vault.close()
+        async def leer(_servicio):
+            lectores.append(asyncio.current_task())
+            if len(lectores) == 10:
+                raise fallo
+            await asyncio.Event().wait()
+
+        async def cerrar():
+            pendientes_al_cerrar.extend(t for t in lectores if not t.done())
+
+        vault.get_secret.side_effect = leer
+        vault.close.side_effect = cerrar
+        try:
+            with pytest.raises(type(fallo)) as error:
+                await _ejercitar_lecturas_concurrentes(vault)
+            assert error.value is fallo
+            vault.close.assert_awaited_once_with()
+            assert not pendientes_al_cerrar
+        finally:
+            # También al detectar la regresión el doble debe soltar todas las tareas.
+            for tarea in lectores:
+                tarea.cancel()
+            await asyncio.gather(*lectores, return_exceptions=True)
 
     @pytest.mark.asyncio
     async def test_pool_timeout_raises_storage_error(self, tmp_path) -> None:
@@ -733,8 +774,7 @@ async def test_agotamiento_wal_conserva_diagnostico_sqlite(tmp_path: Path) -> No
     db = tmp_path / "agotamiento.db"
     _sembrar_db_en_modo_delete(db)
     holder = _SostieneLockSQLite(db)
-    holder.start()
-    assert holder.adquirido.wait(5), "el holder real no tomó el lock"
+    holder.iniciar_y_esperar()
 
     async def liberar_tarde() -> None:
         await asyncio.sleep(0.3)

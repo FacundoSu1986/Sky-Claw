@@ -1,0 +1,624 @@
+{
+  "date": "2026-11-09",
+  "skyclaw_base": "3fddad2bcaaf5577addc1adcf429fe8e5cf2dfad",
+  "main_preserved": "6f10b31b6e9af47b80516e1d7d8e28d7ac86635f",
+  "gpl_upstream": "9b3e1c57a28f60580a6f15a7c0f5650a91781c89",
+  "gpl_commits": [
+    "17bdd30a6b",
+    "a54c6c6c3bf4891be4645988b7edaf84f0158340",
+    "ac714ec444"
+  ],
+  "tests": {
+    "inherited_sidecar": "49 passed",
+    "skyclaw_relevant": "73 passed, 1 skipped",
+    "ll315_windows": "42 passed, 1 skipped in 150.10s",
+    "skipped": "real symlink, Windows WinError 1314",
+    "ruff": "check and format passed",
+    "global_skyclaw_pytest": "not executed",
+    "skyclaw_ruff": "check passed; format 1055 files passed",
+    "skyclaw_mypy": "437 files passed; existing ignore_errors exemptions apply",
+    "skyclaw_final_test_seconds": 1.39,
+    "vm_media": "5 passed in 0.17s; isolated Ruff check/format passed",
+    "vm_native_health": "PASS: real MO2 bridge, dev worker and grandchild; five physical masters unchanged; canary absent physically",
+    "vm_native_negative": "4 passed: attestation function physical-view/wrong-profile; second real-process broker excluded; worker without named Job exits 72"
+  },
+  "parity": {
+    "status": "PASS_INSTRUMENTED_DIALOG",
+    "stock_launcher": "NOT VERIFIED",
+    "usvfs": "NOT VERIFIED",
+    "os_sandbox": "NOT CLAIMED",
+    "adapter_source_sha256": {
+      "ll315/build.py": "a9117e2d6663324a417f3000aa86feed6d69cd2a6b8ca2b25db1faa013cfaa4c",
+      "ll315/config.py": "6fa3f5334bc315cae84feebdf2495aac90d972ccf06e69b22d23bae05fb1ee72",
+      "ll315/gui_oracle.py": "398a33cea67ba2e46ef3e40a8356ea854831d3348ad1195062979c299a468e94",
+      "ll315/lab.py": "8b88baab4643485497d4d264937f6300551d1a5b2c4b4ac9ba8b463ab21eb919",
+      "ll315/safety.py": "0e553c7ac651f45d9f68d361014247687647fcff3bdf016f83f3ea794e9895ce",
+      "ll315/__init__.py": "bbcaf9f9100e319543cba4697420de67597272897a708eca718ca44ac8657306"
+    },
+    "pairs": [
+      {
+        "scenario": "merge",
+        "roots": [
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-port-509088931d184262bf6136b078bba806",
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-06ab2eee3ee3413d95aa1bccf4f2de60"
+        ],
+        "comparison": {
+          "equivalentes": true,
+          "diferencias": [],
+          "solo_en_a": [],
+          "solo_en_b": [],
+          "registros_distintos": []
+        },
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "records": [
+          "LVLI:01000800",
+          "LVLN:01000801",
+          "LVSP:01000802"
+        ],
+        "artifact_sha256": [
+          "25c005e784e69d6db80e3b521b99f160f23bd4d7b8285b0c051f0a4c2bddc328",
+          "f4872ef3d76398369255db60e632d0177b08e7bb63dac0a67b7569acf6fb04b0"
+        ],
+        "artifact_bytes": [
+          762,
+          762
+        ],
+        "audited_mutations": [
+          53,
+          58
+        ],
+        "inputs_equal": true
+      },
+      {
+        "scenario": "delev",
+        "roots": [
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-port-aafc2b9d8b484c77805763ff7a9cb23c",
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-5933f9f9d3d64dbdafd19db0785e89cc"
+        ],
+        "comparison": {
+          "equivalentes": true,
+          "diferencias": [],
+          "solo_en_a": [],
+          "solo_en_b": [],
+          "registros_distintos": []
+        },
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "records": [
+          "LVLI:01000800",
+          "LVLN:01000801",
+          "LVSP:01000802"
+        ],
+        "artifact_sha256": [
+          "b49672a53fbccfca6fd2ac1b5abccad974713de2c74d3dcb4f83c6fcc28d48a6",
+          "ae2eaa080c07ceee0dfa5bc0e69e804a007b11213d06fe485a96380c34d3cb58"
+        ],
+        "artifact_bytes": [
+          708,
+          708
+        ],
+        "audited_mutations": [
+          53,
+          58
+        ],
+        "inputs_equal": true
+      },
+      {
+        "scenario": "delev-control",
+        "roots": [
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-port-3a297d2c018f4cf582069ee2c636d02c",
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-bf0d6e0c37594651aa052cf8d445eb23"
+        ],
+        "comparison": {
+          "equivalentes": true,
+          "diferencias": [],
+          "solo_en_a": [],
+          "solo_en_b": [],
+          "registros_distintos": []
+        },
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "records": [
+          "LVLI:01000800",
+          "LVLN:01000801",
+          "LVSP:01000802"
+        ],
+        "artifact_sha256": [
+          "77643ecc6db6dae7bc02ffb83ebe9b313baa7adc6ad04d2c2a6ab372bacf85f0",
+          "fe46aa559ef1c1f3b3ecb027955d17b5e99fc44d9571921b46c5b521633593a7"
+        ],
+        "artifact_bytes": [
+          762,
+          762
+        ],
+        "audited_mutations": [
+          53,
+          58
+        ],
+        "inputs_equal": true
+      },
+      {
+        "scenario": "relev",
+        "roots": [
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-port-0bdadd7fb63b4e2a95ec4e3c35981cad",
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-4376a9ac591141c09bb6abdb95ee620b"
+        ],
+        "comparison": {
+          "equivalentes": true,
+          "diferencias": [],
+          "solo_en_a": [],
+          "solo_en_b": [],
+          "registros_distintos": []
+        },
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "records": [
+          "LVLI:01000800",
+          "LVLN:01000801",
+          "LVSP:01000802"
+        ],
+        "artifact_sha256": [
+          "102a8b33d26f7f38e5bab0707c475b67ab899e85e190224732c69c87f3b63e3a",
+          "3f3bbdcd12a90f0386f6f7f883e8520b25a1ba114e9a75f4dbcda5800cc66498"
+        ],
+        "artifact_bytes": [
+          762,
+          762
+        ],
+        "audited_mutations": [
+          53,
+          58
+        ],
+        "inputs_equal": true
+      },
+      {
+        "scenario": "relev-control",
+        "roots": [
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-port-194d90906bac4e84b402388923d5d6d5",
+          "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-gui-3142d4818f584f85b32b4dc04f2f6f2a"
+        ],
+        "comparison": {
+          "equivalentes": true,
+          "diferencias": [],
+          "solo_en_a": [],
+          "solo_en_b": [],
+          "registros_distintos": []
+        },
+        "masters": [
+          "Skyrim.esm",
+          "SkyClawListBase.esp"
+        ],
+        "records": [
+          "LVLI:01000800",
+          "LVLN:01000801",
+          "LVSP:01000802"
+        ],
+        "artifact_sha256": [
+          "c9cce5c99ad2d11ff2b657abb8cf77d72725e893a47eef0f17f447b66f9f5a4a",
+          "a9978dfaf68f9c984243af46341c8c6cc7d459bb87aab1078c261388d4203044"
+        ],
+        "artifact_bytes": [
+          762,
+          762
+        ],
+        "audited_mutations": [
+          53,
+          58
+        ],
+        "inputs_equal": true
+      }
+    ]
+  },
+  "mutations": {
+    "source_sha256": "8b88baab4643485497d4d264937f6300551d1a5b2c4b4ac9ba8b463ab21eb919",
+    "proof": [
+      {
+        "case": "baseline",
+        "exit_code": 0,
+        "failed_tests": [],
+        "errors": []
+      },
+      {
+        "case": "M1-owner-identity",
+        "exit_code": 1,
+        "failed_tests": [
+          "test_el_oraculo_rechaza_listas_con_entradas_correctas_y_dueno_incorrecto[owner-master]",
+          "test_el_oraculo_rechaza_listas_con_entradas_correctas_y_dueno_incorrecto[owner-patch]",
+          "test_el_oraculo_rechaza_listas_con_entradas_correctas_y_dueno_incorrecto[object]",
+          "test_el_oraculo_rechaza_listas_con_entradas_correctas_y_dueno_incorrecto[duplicate]"
+        ],
+        "errors": []
+      },
+      {
+        "case": "M2-false-success",
+        "exit_code": 1,
+        "failed_tests": [
+          "test_fallo_semantico_no_deja_veredicto_final_exitoso"
+        ],
+        "errors": []
+      }
+    ]
+  },
+  "invalid_game": {
+    "root": "C:/SkyClaw_Spike_Sandbox/spike-headless-wb/evidence/v315-invalid-game-20261109-01",
+    "worker_exit_code": 3,
+    "autodetection": "disabled",
+    "gui_imports": "none"
+  },
+  "vm": {
+    "preflight": {
+      "vmx_sha256": "F37CE81FE0797F229A170A7941428361E72979F3E672799360B7A83CC6991286",
+      "disk_sha256": "2DE6DD23C5919327F52D3A1ED20DD3EC64CCA24ED497E28B0453303053290296",
+      "isolated": true,
+      "network": false,
+      "host_service": "Running/Manual; no modificado",
+      "derived_iso_verified": true,
+      "guest_os_before": "not installed",
+      "snapshot_name": "codex-etapa6-pretest-20261109"
+    },
+    "power_state_observed": "powered off cleanly after native tests; vmrun list 0",
+    "tools_state": "Running verified in guest before clean shutdown",
+    "windows_installed": "VERIFIED; guest setup image state IMAGE_STATE_COMPLETE",
+    "console_capture": "Historical failed capture; operator prohibited further Computer Use. CLI only.",
+    "bridge": "PASS_NATIVE_DEV_HEALTH; WB and frozen onefile not verified",
+    "cli_continuation": {
+      "evidence_root": "C:\\SkyClaw_Spike_Sandbox\\spike-headless-wb\\evidence\\v315-vm-cli-20261109-01",
+      "guest_preflight": {
+        "captured_utc": "2026-11-09T22:56:09.5820183Z",
+        "computer": "MO2-AUDIT",
+        "account": "MO2-AUDIT\\Audit",
+        "administrator": false,
+        "os": "Microsoft Windows 10 Enterprise LTSC Evaluation",
+        "version": "10.0.19044",
+        "build": "19044",
+        "home": "C:\\Users\\Audit",
+        "setup_image_state": "IMAGE_STATE_COMPLETE",
+        "network": [],
+        "processes": [
+          {
+            "Id": 6216,
+            "ProcessName": "explorer",
+            "SessionId": 2
+          },
+          {
+            "Id": 4920,
+            "ProcessName": "vmtoolsd",
+            "SessionId": 0
+          }
+        ],
+        "tools": "Running",
+        "volumes": [
+          {
+            "DriveLetter": "C",
+            "FileSystemLabel": "Windows",
+            "FileSystem": "NTFS",
+            "DriveType": "Fixed"
+          },
+          {
+            "DriveLetter": "D",
+            "FileSystemLabel": "CDROM",
+            "FileSystem": "UDF",
+            "DriveType": "CD-ROM"
+          },
+          {
+            "DriveLetter": "E",
+            "FileSystemLabel": "VMware Tools",
+            "FileSystem": "CDFS",
+            "DriveType": "CD-ROM"
+          },
+          {
+            "DriveLetter": null,
+            "FileSystemLabel": "Recovery",
+            "FileSystem": "NTFS",
+            "DriveType": "Fixed"
+          }
+        ],
+        "defender": {
+          "AMServiceEnabled": true,
+          "AntivirusEnabled": true,
+          "RealTimeProtectionEnabled": true
+        }
+      },
+      "hardware_fix": "lsisas1068 plus PCIe root port; no network, shares, USB, clipboard or drag/drop enabled",
+      "first_sas_launch": "FAILED: no PCIe slot; terminal attempt preserved in launch.json",
+      "pcie_launch": "PASS: vmrun start nogui; Windows installed afterward",
+      "private_media": {
+        "source_sha256": "25624ec3483416ce149bad45381f32b93db3c9f30fb2ef54446bd77b7a52eea9",
+        "output_sha256": "5ca3cec4b93a23a104d4e465820f437410304ae3e34e0929fee80fb49469e32d",
+        "bytes_compared": 4898324480,
+        "changed_files": [
+          "/Autounattend.xml"
+        ],
+        "only_xml_bytes_changed": true,
+        "credentials_rotated": true,
+        "source_preserved": true,
+        "script_sha256": "56847cf958540d2050af90035efb815525ad7d444ab1ca0c789b1f38e2efaed7",
+        "copied_iso_bytes": 4898324480
+      },
+      "credential_incident": "Old disposable account value exposed by overly broad XML output. Both values rotated before installation in private ISO copy; new values not logged.",
+      "health_kit": {
+        "source_commit": "b3bf5e626f23df53380ddd4d2f13696a3d1ae368",
+        "mo2": "2.5.2 official archive",
+        "python": "3.11.9 official embeddable; Authenticode Valid",
+        "worker_frozen": false,
+        "profile": "Etapa6CLI",
+        "archive_sha256": "949c63558e4a59449dbb1d30e398074f092c6448b85ef97f91c1cae9ea1b331c",
+        "downloads": [
+          {
+            "url": "https://github.com/ModOrganizer2/modorganizer/releases/download/v2.5.2/Mod.Organizer-2.5.2.7z",
+            "sha256": "e6376efd87fd5ddd95aee959405e8f067afa526ea6c2c0c5aa03c5108bf4a815",
+            "bytes": 149660212
+          },
+          {
+            "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
+            "sha256": "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b",
+            "bytes": 11249023
+          }
+        ]
+      },
+      "windows_ready_snapshot": {
+        "captured_utc": "2026-11-09T23:05:12.9533770Z",
+        "name": "codex-etapa6-windows-ready-cli-20261109",
+        "exit_code": 0
+      },
+      "health": {
+        "success": true,
+        "worker_frozen": false,
+        "profile": "Etapa6CLI",
+        "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+        "physical_data_before": {
+          "Dawnguard.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Dragonborn.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "HearthFires.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Skyrim.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Update.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887"
+        },
+        "mo2_pid": 4580,
+        "reused_existing_mo2": true,
+        "profile_before": {
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "9649c8722c0debf46f205e706d45bd50cc40cb9abbc1aad249988e7c0cd22292",
+          "modlist.txt": "affd516378704d9a1990c7b8d2b34f3532c6d90c5576b12847b899f5a4750789",
+          "plugins.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "Skyrim.ini": "9d6d562f6e81620d5b3804a6bd622b2f0e64050b0607fc313d1530d7a64c601b",
+          "skyrimcustom.ini": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "SkyrimPrefs.ini": "db91d665c331e6c8e771ceb0ca58fafd3c4ebbf3523d60b1bc0801e1cb6f4f6e"
+        },
+        "canary": "meshes/SkyClawAudit/only-in-overlay.txt",
+        "profile_fingerprint": "ad367b88fd732904dd4cf46b4e01342b9c732cb83d5361f00e9f4d3253882d48",
+        "result": {
+          "protocol_version": 1,
+          "job_id": "e8797e20-c01e-48a8-b878-0b66e0e907bb",
+          "success": true,
+          "message": "",
+          "exit_code": 0,
+          "stdout": "VFS health attestation succeeded",
+          "stderr": "",
+          "outputs": [],
+          "rollback_state": "not_required",
+          "attestation": {
+            "grandchild_sha256": "453bc5058c7bcb536c31b5dbf9e0686a95e83c5facdc32403b7ee08d77732e17",
+            "profile": "Etapa6CLI",
+            "profile_fingerprint": "ad367b88fd732904dd4cf46b4e01342b9c732cb83d5361f00e9f4d3253882d48",
+            "relative_path": "meshes/SkyClawAudit/only-in-overlay.txt",
+            "source_mod": "AuditCanary",
+            "visible_sha256": "453bc5058c7bcb536c31b5dbf9e0686a95e83c5facdc32403b7ee08d77732e17"
+          },
+          "tool_result": {}
+        },
+        "profile_after": {
+          "initweaks.ini": "c35e72b526cf46723f3559435de33c388f431966e48f66dfb6556283609cd27c",
+          "loadorder.txt": "9649c8722c0debf46f205e706d45bd50cc40cb9abbc1aad249988e7c0cd22292",
+          "lockedorder.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "modlist.txt": "affd516378704d9a1990c7b8d2b34f3532c6d90c5576b12847b899f5a4750789",
+          "plugins.txt": "9962fbb07e4c40c4c39b6fe7cedf3f1527cdda5ad0a60d7d53a872b5ae52812d",
+          "settings.ini": "254cb0319c188dff24ed91d7b6e99adfa2264e7ce1e04127970d404d6ae8deb6",
+          "Skyrim.ini": "9d6d562f6e81620d5b3804a6bd622b2f0e64050b0607fc313d1530d7a64c601b",
+          "skyrimcustom.ini": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "SkyrimPrefs.ini": "db91d665c331e6c8e771ceb0ca58fafd3c4ebbf3523d60b1bc0801e1cb6f4f6e"
+        },
+        "physical_data_after": {
+          "Dawnguard.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Dragonborn.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "HearthFires.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Skyrim.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Update.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887"
+        },
+        "physical_data_unchanged": true,
+        "physical_canary_absent": true,
+        "quarantine_reason": null
+      },
+      "native_negative_tests": {
+        "physical_data_without_usvfs": {
+          "rejected": true,
+          "message": "canary no visible bajo USVFS: meshes/SkyClawAudit/only-in-overlay.txt",
+          "scope": "función real de atestación fuera de MO2; no es un lanzamiento por el bridge"
+        },
+        "wrong_profile": {
+          "rejected": true,
+          "message": "perfil incorrecto: worker='PerfilIncorrecto', challenge='Etapa6CLI'",
+          "scope": "función real de atestación fuera de MO2; no es un lanzamiento por el bridge"
+        },
+        "second_broker_real_process": {
+          "pid": 2512,
+          "exit_code": 3,
+          "stdout": "{\"rejected\": true, \"reason\": \"la instancia mo2-5475706486f13ef7 ya esta poseida por otro broker\"}\r\n",
+          "stderr": "",
+          "rejected": true
+        },
+        "worker_without_named_job": {
+          "pid": 1372,
+          "exit_code": 72,
+          "stdout": "",
+          "stderr": "",
+          "rejected": true
+        },
+        "success": true
+      },
+      "guest_final_state": {
+        "captured_utc": "2026-11-09T23:29:07.2335934Z",
+        "processes": [
+          {
+            "Id": 4580,
+            "ProcessName": "ModOrganizer",
+            "Path": "C:\\Users\\Audit\\SkyClawLab\\health-kit\\mo2\\ModOrganizer.exe",
+            "SessionId": 2
+          }
+        ],
+        "physical_data": {
+          "Dawnguard.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Dragonborn.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "HearthFires.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Skyrim.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887",
+          "Update.esm": "71244440927384c189b48580fab79e5d596c51a4ebfe945f6648fbe4ce7c1887"
+        },
+        "canary_physical_absent": true,
+        "network_adapter_count": 0,
+        "defender": {
+          "AntivirusEnabled": true,
+          "RealTimeProtectionEnabled": true
+        },
+        "lock_present": false,
+        "loadcheck_present": false
+      },
+      "shutdown": {
+        "requested_utc": "2026-11-09T23:29:26.4379212Z",
+        "mode": "soft",
+        "exit_code": 0,
+        "running_vms_after": 0,
+        "vmx_clean_shutdown": true,
+        "vmx_process_exited": true
+      },
+      "crt_app_local": {
+        "source": "C:\\Program Files (x86)\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Redist\\MSVC\\14.51.36231\\x64\\Microsoft.VC145.CRT",
+        "deployment": "app-local solo en la carpeta MO2 de la VM; no System32",
+        "guest_previous_version": "14.36.32532.0",
+        "mo2_minimum_version": "14.40.33810.0",
+        "files": [
+          {
+            "name": "concrt140.dll",
+            "version": "14.51.36247.0",
+            "sha256": "54716F0738AF891F283D213B5C8D11B25896BB8EE3097D301EAE718560CF974E",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "msvcp140_1.dll",
+            "version": "14.51.36247.0",
+            "sha256": "206C931BF90FDAD8816DE3B5E2EF80B2BCAA9406C89ECC05FE6FDDFFE251E982",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "msvcp140_2.dll",
+            "version": "14.51.36247.0",
+            "sha256": "D50D7883F20D1DC6191768D3746F52DD9CAC89C346FFAED5BE1F110C2F34A838",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "msvcp140_atomic_wait.dll",
+            "version": "14.51.36247.0",
+            "sha256": "3D0CBFAA1BF3EECF5A3F4491D2960EE803CB994F30292C6ADC4A07C498F60E2B",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "msvcp140_codecvt_ids.dll",
+            "version": "14.51.36247.0",
+            "sha256": "8A65C7596EF2E6938731F5A1058E7E40145B6D97967CC649231A076B9A608D78",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "msvcp140.dll",
+            "version": "14.51.36247.0",
+            "sha256": "7C26614E1D733892C2DEAC7E245CE115504B1D80592DD0A01B08E3E5A55F89CA",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "vccorlib140.dll",
+            "version": "14.51.36247.0",
+            "sha256": "09F93D5FF96AE09767F3E1AF3CDD43A5A58F2598654FC63089429BB6F9F4737F",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "vcruntime140_1.dll",
+            "version": "14.51.36247.0",
+            "sha256": "A7146C08F89FE5B04541AB507CDB59FF7B44534D4BA3C668A426C6450A03434E",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "vcruntime140_threads.dll",
+            "version": "14.51.36247.0",
+            "sha256": "40F39E8CEE5F5A531B4010E18B807E8FE265B908DC58F959ECB7EBC6EA6CB11A",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          },
+          {
+            "name": "vcruntime140.dll",
+            "version": "14.51.36247.0",
+            "sha256": "D1F4225DF2CD877DBF130D5668A021DCE3F94118455FF5EC952061C30AFC9CE7",
+            "signature": "Valid",
+            "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+          }
+        ]
+      },
+      "attempts": {
+        "r1": "FAIL: ModOrganizer access violation c0000005 before bridge; old system CRT 14.36",
+        "r2": "FAIL: fixed CRT loaded, fixture tryInit=true caused Python Proxy confirmation",
+        "r3": "FAIL: pending loadcheck guard from interrupted attempt; log preserved; fixture marker corrected",
+        "r4": "FAIL_CLOSED: worker reached attestation; profile fingerprint changed during first MO2 startup",
+        "r5": "PASS: reuses already opened MO2 PID 4580; worker and grandchild observe virtual canary"
+      },
+      "script_sha256": {
+        "guest-final-state.ps1": "32e7259f9a0078d99ebc137950aab2dd0aed7d87cff923bff48da05ecaa3fea2",
+        "guest-fix-python-marker.ps1": "3139169ef971bc1633b464198ce31098258d11543de1e3c9398d3116e2a30c63",
+        "guest-mo2-debug-settings.ps1": "732905520dc3412fdd779c380b3e475e0396c028671a285752b168fb8458336e",
+        "guest-mo2-diagnostic.ps1": "642d8f6881c02f9792446560c4c63aab122f899a0146360bfd0a9647e7951be7",
+        "guest-mo2-r2-status.ps1": "30795c11d5ecb1bcdf816b25116a8dc39aead0e8a20835c1551c101948057f9a",
+        "guest-preflight.ps1": "453d980eb21279826906620f67d5fc2485c41e7f4f0b95a46f58b15c6befe785",
+        "guest-preserve-loadcheck-fixed.ps1": "f915d8c87f590624422a528a100bbe33e74087f717ba6c71633508e5c754f296",
+        "guest-preserve-loadcheck.ps1": "461cf4c989c88f397018c003193197e8f9b10badf0646e4289b8b312fc4d8932",
+        "guest-unpack-kit.ps1": "89f5908de5ac961472bdded8946f65e20e2fa04d723504b6a7b09fb31578322c",
+        "health_driver_r2.py": "3ccbb8eb8b5dba440ff0ffaf438dfc8db262226ff62059aa721f9572de4f5441",
+        "health_driver_r3.py": "7926f431a06bcf1c45133356bb6b1102bfde95ed5d5331acaf4f6f77fba3b16a",
+        "health_driver_r4.py": "187d23563945946b0cc4a5c0131a6e7417bb9f773bf1087238cb63a76c2fdf8a",
+        "health_driver_r5.py": "2c8cd88050e94ad0ee772a620ce4d49d8cb1a1eeec043aba7ff1ec3b44ac2163",
+        "native_negative.py": "4f6a7387e6b8942401aa8beab04d9d93645194092362697fa4f27d6cad652b49"
+      },
+      "sources": {
+        "mo2_release": "https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2",
+        "python_release": "https://www.python.org/downloads/release/python-3119/",
+        "python_proxy_marker": "https://github.com/ModOrganizer2/modorganizer-plugin_python/blob/e11d5ec00d45d971f65d13b1d48b08397a2b4ff9/src/proxy/proxypython.cpp",
+        "mo2_run_exit_semantics": "https://github.com/ModOrganizer2/modorganizer/blob/9c130cbf2fc7225fb2916e46419af50671772aa0/src/commandline.cpp",
+        "crt_local_deployment": "https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp?view=msvc-170"
+      }
+    }
+  },
+  "production": "stage 6 assisted; no wiring, no activation, no promotion",
+  "bounds": [
+    "instrumented dialog, not stock launcher smoke",
+    "Python audit, not OS sandbox",
+    "synthetic conflicting plugins on sandbox copy of Skyrim master",
+    "no WB-under-USVFS build, arbitrary modlists, cancellation or production rollback proof; native dev-worker VFS health passed separately"
+  ],
+  "git_later_observation": {
+    "main_and_origin_main": "a60ab4c3198f46bfb5d61b756c90053bc7d154aa",
+    "previous_observation": "6f10b31b6e9af47b80516e1d7d8e28d7ac86635f",
+    "change": "External fast-forward to documentation PR #897 observed in reflogs; this session did not mutate main. Test kit remains pinned to b3bf5e62."
+  }
+}
