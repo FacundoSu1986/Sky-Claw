@@ -249,7 +249,7 @@ async def test_sin_identidad_de_pestana_no_hay_slot_y_se_avisa_sin_perder_el_mot
 
     assert store.get(STORE_KEY_DIAGNOSTICO_PARALLAX) is None
     feedback = store.get(STORE_KEY_RITUAL_FEEDBACK)
-    assert feedback["type"] == "warning" and "pestaña" in feedback["text"]
+    assert feedback["type"] == "warning" and "No pude identificar esta ventana" in feedback["text"]
 
 
 async def test_la_identidad_de_pestana_no_se_filtra_al_contexto_del_llamador(store: ReactiveStore) -> None:
