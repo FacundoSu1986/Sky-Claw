@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.app.comandos.construir_bashed_patch import aprobador_de_la_gui
 from sky_claw.app.orchestrator.dispatcher_dependencies import (
     OrchestrationDispatcherDependencies,
     build_preview_chain_service_provider,
@@ -424,6 +425,7 @@ def build_orchestration_composition(
         wrye_bash_pipeline=build_wrye_bash_pipeline(
             service=wrye_bash_service,
             default_profile=default_profile,
+            aprobar_construccion=aprobador_de_la_gui(hitl_guard),
         ),
         plugin_limit_guard=plugin_limit_guard,
         default_profile_getter=lambda: default_profile,

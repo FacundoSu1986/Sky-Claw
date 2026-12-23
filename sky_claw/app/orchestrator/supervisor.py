@@ -5,6 +5,7 @@ import logging
 import pathlib
 from typing import Any
 
+from sky_claw.app.comandos.construir_bashed_patch import aprobador_de_la_gui
 from sky_claw.app.comms.interface import InterfaceAgent
 from sky_claw.app.core.contracts import PathValidatorProtocol
 from sky_claw.app.core.cutover_admission import AdmisionCutover, evaluar_admision
@@ -699,10 +700,11 @@ class SupervisorAgent:
         construir el parche, que tomaba los locks y abría una TX para fallar cerrado
         siempre.
 
-        La etapa **no muta el parche ni el perfil** desde este método: ``preparar`` deja
+        La vía asistida **no muta el parche ni el perfil** desde este método: ``preparar`` deja
         instrucciones y registra el testigo previo en el almacén por usuario (PR D), y
         ``verificar`` emite el veredicto por evidencia en disco. El preflight y el guard
-        M-04 corren dentro de la fase 1 cuando corresponde (sin locks ni TX).
+        M-04 corren dentro de la fase 1 cuando corresponde (sin locks ni TX). El build
+        headless experimental sí muta y pide aprobación por el ``HITLGuard`` del supervisor.
 
         Args:
             profile: Perfil MO2 a usar (default: self.profile_name).
@@ -720,6 +722,7 @@ class SupervisorAgent:
             fase=fase,
             validate_limit=validate_limit,
             testigo_previo=testigo_previo,
+            aprobar_construccion=aprobador_de_la_gui(self._hitl_guard),
         )
 
     # =========================================================================

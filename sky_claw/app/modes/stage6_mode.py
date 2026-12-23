@@ -174,6 +174,10 @@ def _publish_operator_receipt(receipt: pathlib.Path, history: pathlib.Path, resu
     os.replace(temporary, receipt)
 
 
+async def _orden_directa_del_operador(_perfil: str) -> None:
+    """``--mode stage6`` lo escribe el operador, a mano, en la VM que ``lab.admit`` acaba de admitir: ésa es la aprobación."""
+
+
 async def run_stage6(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
     """Invoca la misma receta de la GUI con el servicio abierto por AppContext."""
     from sky_claw.app.orchestrator.dispatcher_dependencies import build_wrye_bash_pipeline
@@ -203,7 +207,11 @@ async def run_stage6(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
     request_id = uuid.uuid4().hex
     history = root / "operator-history" / run_id
     await fenced_io(_archive_operator_receipt, receipt, history / (request_id + "-before.json"))
-    execute = build_wrye_bash_pipeline(service=ctx.wrye_bash_service, default_profile=ctx.mo2_profile)
+    execute = build_wrye_bash_pipeline(
+        service=ctx.wrye_bash_service,
+        default_profile=ctx.mo2_profile,
+        aprobar_construccion=_orden_directa_del_operador,
+    )
     result = await execute(fase=fase)
     lab.scoped(receipt)
     await fenced_io(_publish_operator_receipt, receipt, history / (request_id + "-response.json"), result)

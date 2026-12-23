@@ -443,6 +443,7 @@ async def test_la_primera_superficie_no_reimplementa_la_decision() -> None:
         fase="verificar",
         validate_limit=True,
         testigo_previo={"sha256": "b" * 64},
+        aprobar_construccion=None,
     )
 
 

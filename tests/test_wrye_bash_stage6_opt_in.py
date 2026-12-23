@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +18,7 @@ from sky_claw.app.orchestrator.dispatcher_dependencies import build_wrye_bash_pi
 from sky_claw.app.orchestrator.supervisor import SupervisorAgent
 from sky_claw.app.orchestrator.tool_state_machine import ToolStateMachine
 from sky_claw.app.orchestrator.tool_strategies.middleware import IdempotencyMiddleware
+from sky_claw.app.security.hitl import Decision
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 
 _GUARD_STAGE5_REAL = WryeBashPipelineService._stage_guard
@@ -47,11 +49,16 @@ async def test_sin_loot_commiteado_el_headless_no_llega_al_backend(monkeypatch, 
     service = WryeBashPipelineService(
         path_resolver=resolver, stage6_options=grant(), headless_backend=backend, journal=journal
     )
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["success"] is False
     assert result["reason"] == "EtapaPreviaFaltante"
     backend.assert_not_awaited()
     journal.begin_transaction.assert_not_awaited()
+
+
+async def aprobado(_perfil):
+    """El permiso del operador tiene su suite (test_stage6_aprobacion_headless); acá se da por concedido."""
+    return None
 
 
 def grant(**overrides):
@@ -76,7 +83,7 @@ async def test_ausencia_o_default_conserva_preparacion_asistida(options):
     backend = AsyncMock()
     service = WryeBashPipelineService(stage6_options=options, headless_backend=backend)
     service.preparar_etapa_asistida = AsyncMock(return_value={"success": False, "message": "asistida"})
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["message"] == "asistida"
     backend.assert_not_awaited()
     service.preparar_etapa_asistida.assert_awaited_once_with(profile="LAB", validate_limit=True)
@@ -87,11 +94,12 @@ async def test_opt_in_explicito_llega_al_backend_por_superficie_legitima(surface
     backend = AsyncMock(return_value=verified())
     service = WryeBashPipelineService(stage6_options=grant(), headless_backend=backend)
     if surface == "dispatcher":
-        invoke = build_wrye_bash_pipeline(service=service, default_profile="LAB")
+        invoke = build_wrye_bash_pipeline(service=service, default_profile="LAB", aprobar_construccion=aprobado)
     else:
         supervisor = SupervisorAgent.__new__(SupervisorAgent)
         supervisor._wrye_bash_service = service
         supervisor.profile_name = "LAB"
+        supervisor._hitl_guard = MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED))
         invoke = supervisor.execute_wrye_bash_pipeline
     result = await invoke()
     assert result["success"] is False
@@ -116,7 +124,7 @@ async def test_configuracion_invalida_no_ejecuta_ningun_camino(options):
     backend = AsyncMock()
     service = WryeBashPipelineService(stage6_options=options, headless_backend=backend)
     service.preparar_etapa_asistida = AsyncMock()
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["success"] is False
     assert result["reason"] == "Stage6ConfigInvalida"
     backend.assert_not_awaited()
@@ -127,7 +135,7 @@ async def test_configuracion_invalida_no_ejecuta_ningun_camino(options):
 async def test_origen_agente_exige_consentimiento_adicional(agent_opt_in):
     backend = AsyncMock(return_value=verified())
     service = WryeBashPipelineService(stage6_options=grant(agent_opt_in=agent_opt_in), headless_backend=backend)
-    result = await service.ejecutar_fase_asistida(profile="LAB", from_agent=True)
+    result = await service.ejecutar_fase_asistida(profile="LAB", from_agent=True, aprobar_construccion=aprobado)
     assert bool(result.get("build_success")) is agent_opt_in
     assert backend.await_count == int(agent_opt_in)
 
@@ -144,7 +152,7 @@ async def test_perfil_distinto_del_autorizado_no_lanza():
 async def test_backend_ausente_no_degrada_a_otro_ejecutor():
     service = WryeBashPipelineService(stage6_options=grant())
     service.preparar_etapa_asistida = AsyncMock()
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["reason"] == "Stage6HandlerNoDisponible"
     service.preparar_etapa_asistida.assert_not_awaited()
 
@@ -154,7 +162,7 @@ async def test_seleccion_no_cambia_si_se_muta_el_dict_original():
     backend = AsyncMock(return_value=verified())
     service = WryeBashPipelineService(stage6_options=options, headless_backend=backend)
     options["profile"] = "OTHER"
-    assert (await service.ejecutar_fase_asistida(profile="LAB"))["build_success"] is True
+    assert (await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado))["build_success"] is True
 
 
 async def test_verificar_no_se_convierte_en_otra_construccion():
@@ -168,7 +176,7 @@ async def test_verificar_no_se_convierte_en_otra_construccion():
 async def test_handler_llm_respeta_el_mismo_servicio_sin_poder_elegir_modo(agent_opt_in):
     backend = AsyncMock(return_value=verified())
     service = WryeBashPipelineService(stage6_options=grant(agent_opt_in=agent_opt_in), headless_backend=backend)
-    result = json.loads(await generate_bashed_patch(profile="LAB", service=service))
+    result = json.loads(await generate_bashed_patch(profile="LAB", service=service, aprobar_construccion=aprobado))
     assert bool(result.get("build_success")) is agent_opt_in
     assert backend.await_count == int(agent_opt_in)
     assert set(GenerateBashedPatchParams.model_fields) == {"fase"}
@@ -177,7 +185,7 @@ async def test_handler_llm_respeta_el_mismo_servicio_sin_poder_elegir_modo(agent
 async def test_exit_success_sin_prueba_del_artefacto_no_es_un_build_valido():
     backend = AsyncMock(return_value={"success": True, "message": "exit 0"})
     service = WryeBashPipelineService(stage6_options=grant(), headless_backend=backend)
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["success"] is False
     assert result["reason"] == "Stage6ResultadoInvalido"
 
@@ -187,7 +195,12 @@ async def test_registry_real_inyecta_servicio_y_no_acepta_modo_desde_el_modelo(a
     backend = AsyncMock(return_value=verified())
     service = WryeBashPipelineService(stage6_options=grant(agent_opt_in=agent_opt_in), headless_backend=backend)
     registry = AsyncToolRegistry(
-        registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), mo2_profile="LAB", wrye_bash_service=service
+        registry=MagicMock(),
+        mo2=MagicMock(),
+        sync_engine=MagicMock(),
+        mo2_profile="LAB",
+        wrye_bash_service=service,
+        hitl=MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED)),
     )
     result = json.loads(await registry.execute("generate_bashed_patch", {"fase": "preparar"}))
     assert bool(result.get("build_success")) is agent_opt_in
@@ -205,7 +218,9 @@ async def test_build_inactivo_no_completa_el_ritual_ni_deja_idempotencia_bloquea
     state = ToolStateMachine()
     middleware = IdempotencyMiddleware(state_machine=state)
     await middleware(
-        SimpleNamespace(name="generate_bashed_patch"), {}, lambda: service.ejecutar_fase_asistida(profile="LAB")
+        SimpleNamespace(name="generate_bashed_patch"),
+        {},
+        lambda: service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado),
     )
     task = next(iter(state._tasks.values()))
     assert task.state == "AWAITING_OPERATOR"
@@ -258,7 +273,7 @@ def test_accion_gui_no_pide_reconstruir_manualmente_un_build_headless():
 )
 async def test_resultado_no_acreditado_o_no_json_no_fabrica_estado_pendiente(payload):
     service = WryeBashPipelineService(stage6_options=grant(), headless_backend=AsyncMock(return_value=payload))
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["success"] is False
     assert result["reason"] == "Stage6ResultadoInvalido"
     assert result["rollback_forbidden"] is True
@@ -272,11 +287,12 @@ async def test_resultado_no_acreditado_o_no_json_no_fabrica_estado_pendiente(pay
 async def test_error_de_backend_preserva_resultado_publico_sin_exito(error, surface):
     service = WryeBashPipelineService(stage6_options=grant(), headless_backend=AsyncMock(side_effect=error))
     if surface == "service":
-        invoke = service.ejecutar_fase_asistida
+        invoke = functools.partial(service.ejecutar_fase_asistida, aprobar_construccion=aprobado)
     else:
         supervisor = SupervisorAgent.__new__(SupervisorAgent)
         supervisor._wrye_bash_service = service
         supervisor.profile_name = "LAB"
+        supervisor._hitl_guard = MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED))
         invoke = supervisor.execute_wrye_bash_pipeline
     result = await invoke(profile="LAB")
     assert result["success"] is False
@@ -290,7 +306,7 @@ async def test_cancelacion_de_backend_se_propaga():
         stage6_options=grant(), headless_backend=AsyncMock(side_effect=asyncio.CancelledError)
     )
     with pytest.raises(asyncio.CancelledError):
-        await service.ejecutar_fase_asistida(profile="LAB")
+        await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
 
 
 @pytest.mark.parametrize(
@@ -306,7 +322,7 @@ async def test_estado_terminal_y_veto_del_backend_llegan_al_consumidor(state, co
         "terminality_unknown": unknown,
     }
     service = WryeBashPipelineService(stage6_options=grant(), headless_backend=AsyncMock(return_value=payload))
-    result = await service.ejecutar_fase_asistida(profile="LAB")
+    result = await service.ejecutar_fase_asistida(profile="LAB", aprobar_construccion=aprobado)
     assert result["rollback_forbidden"] is True
     assert result["terminal_state"] == state
     assert result["confirmed_terminal"] is confirmed
@@ -324,12 +340,20 @@ async def test_un_exito_sin_terminalidad_no_acredita_construccion(superficie, fa
         supervisor = SupervisorAgent.__new__(SupervisorAgent)
         supervisor._wrye_bash_service = service
         supervisor.profile_name = "LAB"
+        supervisor._hitl_guard = MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED))
         result = await supervisor.execute_wrye_bash_pipeline(fase=fase)
     elif superficie == "dispatcher":
-        result = await build_wrye_bash_pipeline(service=service, default_profile="LAB")(fase=fase)
+        result = await build_wrye_bash_pipeline(service=service, default_profile="LAB", aprobar_construccion=aprobado)(
+            fase=fase
+        )
     else:
         registry = AsyncToolRegistry(
-            registry=MagicMock(), mo2=MagicMock(), sync_engine=MagicMock(), mo2_profile="LAB", wrye_bash_service=service
+            registry=MagicMock(),
+            mo2=MagicMock(),
+            sync_engine=MagicMock(),
+            mo2_profile="LAB",
+            wrye_bash_service=service,
+            hitl=MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED)),
         )
         result = json.loads(await registry.execute("generate_bashed_patch", {"fase": fase}))
     backend.assert_awaited_once_with(profile="LAB", fase=fase)

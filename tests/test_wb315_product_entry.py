@@ -241,7 +241,7 @@ def test_las_dos_aperturas_de_locks_de_appcontext_usan_el_descriptor_d01(tmp_pat
 
 
 async def test_entrada_operativa_reutiliza_pipeline_y_no_cambia_perfil(tmp_path, monkeypatch):
-    from sky_claw.app.modes.stage6_mode import run_stage6
+    from sky_claw.app.modes.stage6_mode import _orden_directa_del_operador, run_stage6
 
     root = tmp_path / "wb315-rc-private"
     monkeypatch.setattr(lab, "EVIDENCE", tmp_path)
@@ -264,8 +264,14 @@ async def test_entrada_operativa_reutiliza_pipeline_y_no_cambia_perfil(tmp_path,
     monkeypatch.setattr(lab, "admit", lambda root, **kwargs: root)
     result = await run_stage6(ctx, args)
     service.ejecutar_fase_asistida.assert_awaited_once_with(
-        profile="WB315RC", fase="preparar", validate_limit=True, testigo_previo=None
+        profile="WB315RC",
+        fase="preparar",
+        validate_limit=True,
+        testigo_previo=None,
+        # El modo se escribe a mano en la VM admitida: esa orden ES la aprobación, no hay a quién preguntarle.
+        aprobar_construccion=_orden_directa_del_operador,
     )
+    assert await _orden_directa_del_operador("WB315RC") is None
     assert result["build_success"] is True and result["success"] is False
     assert json.loads((root / "reports" / run_id / "operator-result.json").read_bytes()) == result
 

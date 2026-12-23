@@ -116,6 +116,10 @@ class Stage6HeadlessBackend(Protocol):
     async def __call__(self, *, profile: str, fase: str) -> dict[str, Any]: ...
 
 
+#: Pide permiso para construir el parche del perfil que recibe. ``None`` = aprobado; si no, el motivo del rechazo.
+AprobarConstruccion = Callable[[str], Awaitable[str | None]]
+
+
 def _stage6_options(raw: Mapping[str, object] | None) -> Stage6Options:
     if raw is None:
         return Stage6Options()
@@ -150,6 +154,11 @@ _CAMPOS_AUDITORIA_ASISTIDA: tuple[str, ...] = (
     "testigo_contexto",
     "testigo_durable",
     "estado_en_plugins",
+    # Vía headless: qué se construyó y si es seguro volver atrás.
+    "stage6_mode",
+    "build_success",
+    "terminal_state",
+    "rollback_forbidden",
 )
 
 
@@ -512,9 +521,10 @@ class WryeBashPipelineService:
     cierre de la GUI y a las llamadas sin estado del agente LLM; y ``journal`` para
     comprobar la arista LOOT (etapa 5) → Wrye Bash (etapa 6).
 
-    **Sin locks ni snapshot manager, a propósito.** Las dos fases no mutan el artefacto
+    **Sin locks ni snapshot manager, a propósito.** Las dos fases ASISTIDAS no mutan el artefacto
     ni el estado del juego, así que no hay nada que serializar ni transacción que abrir;
-    el PR C retiró esas dependencias junto con ``execute_pipeline``. El journal se lee
+    el PR C retiró esas dependencias junto con ``execute_pipeline``. El build headless experimental SÍ muta: toma
+    sus locks y abre su TX en ``headless_backend``, y exige aprobación humana. El journal se lee
     únicamente para el guard fail-closed, sin abrir una TX. Las escrituras siguen siendo
     ajenas al parche (write-probe y registro JSON del testigo durable): ver el docstring
     del módulo.
@@ -827,6 +837,7 @@ class WryeBashPipelineService:
         validate_limit: bool = True,
         testigo_previo: dict[str, object] | None = None,
         from_agent: bool = False,
+        aprobar_construccion: AprobarConstruccion | None = None,
     ) -> dict[str, Any]:
         """Punto ÚNICO de enrutado de la etapa 6 asistida: elige fase y delega.
 
@@ -842,17 +853,40 @@ class WryeBashPipelineService:
         dict de error en vez de caer en un default silencioso. La validación ocurre
         ANTES de tocar el perfil o de correr el preflight, así que una llamada mal
         formada no cuesta I/O ni bloquea al operador con un semáforo que no aplica.
+
+        ``aprobar_construccion`` es el canal por el que la superficie le pide permiso al
+        operador. Sólo se usa con ``headless_experimental`` + ``preparar``, la única
+        combinación que muta (construye el parche y lanza MO2): sin canal, falla cerrado.
         """
+        resultado = await self._rechazo_o_construccion_headless(
+            profile=profile, fase=fase, from_agent=from_agent, aprobar_construccion=aprobar_construccion
+        )
+        if resultado is None:
+            if fase == FASE_VERIFICAR:
+                resultado = await self.verificar_etapa_asistida(profile=profile, testigo_previo=testigo_previo)
+            else:
+                resultado = await self.preparar_etapa_asistida(profile=profile, validate_limit=validate_limit)
+        # ÚNICA salida: rechazos, build headless y vía asistida dejan su registro acá. Un ``return`` antes de
+        # esta línea es un resultado que no queda en el log.
+        _registrar_resultado_asistido(fase if isinstance(fase, str) else repr(fase), resultado)
+        return resultado
+
+    async def _rechazo_o_construccion_headless(
+        self,
+        *,
+        profile: str,
+        fase: str,
+        from_agent: bool,
+        aprobar_construccion: AprobarConstruccion | None,
+    ) -> dict[str, Any] | None:
+        """El rechazo o el resultado headless de la fase; ``None`` si le toca a la vía asistida."""
         # `isinstance` primero: `[] in frozenset` lanza TypeError (no hashable) en vez de caer acá.
-        # Todo retorno temprano deja UN registro estructurado (mismo punto de enrutado).
         if not isinstance(fase, str) or fase not in FASES_ASISTIDAS:
-            resultado = {
+            return {
                 "success": False,
                 "reason": "FaseInvalida",
                 "message": (f"Fase asistida desconocida: {fase!r}. Las fases válidas son {sorted(FASES_ASISTIDAS)}."),
             }
-            _registrar_resultado_asistido(fase if isinstance(fase, str) else repr(fase), resultado)
-            return resultado
         if self._stage6_invalid:
             return {
                 "success": False,
@@ -860,7 +894,7 @@ class WryeBashPipelineService:
                 "message": "Configuración de etapa 6 inválida; ejecución bloqueada.",
             }
         if not _perfil_es_usable(profile):
-            resultado = {
+            return {
                 "success": False,
                 "reason": "PerfilInvalido",
                 "message": (
@@ -868,21 +902,17 @@ class WryeBashPipelineService:
                     "No puede estar vacío ni contener separadores de ruta."
                 ),
             }
-            _registrar_resultado_asistido(fase, resultado)
-            return resultado
         # Stage 5→6. Una lectura común antes de delegar en cualquiera de las
         # tres superficies. ADR 0016 no adquiere el lock ni abre una transacción.
         # Sólo el backend experimental vuelve a validar bajo el lock de load-order.
         guard = await self._stage_guard(profile=profile)
         if guard is not None:
-            resultado = {
+            return {
                 "success": False,
                 "reason": "EtapaPreviaFaltante",
                 "message": guard,
                 "etapa": _ETAPA_WRYE_BASH,
             }
-            _registrar_resultado_asistido(fase, resultado)
-            return resultado
         options = self._stage6_options
         if options.mode is Stage6Mode.HEADLESS_EXPERIMENTAL:
             if from_agent and options.agent_opt_in is not True:
@@ -903,6 +933,21 @@ class WryeBashPipelineService:
                     "reason": "Stage6HandlerNoDisponible",
                     "message": "El backend experimental no está disponible para esta sesión.",
                 }
+            if fase == FASE_PREPARAR:
+                # Construir muta: escribe el parche y lanza MO2. Se pregunta después de las precondiciones (no se
+                # aprueba lo que se va a rechazar) y sin canal no se construye. Verificar sólo lee.
+                rechazo = (
+                    "no hay canal de aprobación configurado"
+                    if aprobar_construccion is None
+                    else await aprobar_construccion(profile)
+                )
+                if rechazo is not None:
+                    return {
+                        "success": False,
+                        "status": "denied",
+                        "reason": "HITLApprovalDenied",
+                        "message": f"No se construyó el Bashed Patch: {rechazo}",
+                    }
             failure = {
                 "success": False,
                 "rollback_forbidden": True,
@@ -984,12 +1029,7 @@ class WryeBashPipelineService:
                     message="Parche construido y verificado; permanece inactivo. La activación requiere una operación autorizada independiente.",
                 )
             return result
-        if fase == FASE_VERIFICAR:
-            resultado = await self.verificar_etapa_asistida(profile=profile, testigo_previo=testigo_previo)
-        else:
-            resultado = await self.preparar_etapa_asistida(profile=profile, validate_limit=validate_limit)
-        _registrar_resultado_asistido(fase, resultado)
-        return resultado
+        return None
 
     async def _stage_guard(self, *, profile: str) -> str | None:
         """Guard Stage 5→6: exige FlightReport de LOOT commiteado para este perfil.

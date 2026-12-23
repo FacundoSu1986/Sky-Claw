@@ -16,7 +16,7 @@ import logging
 import os
 import pathlib
 import posixpath
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
@@ -649,6 +649,7 @@ async def generate_bashed_patch(
     testigo_previo: dict[str, object] | None = None,
     service: Any | None = None,
     journal: Any | None = None,
+    aprobar_construccion: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> str:
     """Etapa 6 ASISTIDA desde la superficie del agente LLM (ADR 0016).
 
@@ -661,8 +662,10 @@ async def generate_bashed_patch(
     (el del Bashed Patch + ``load-order``), emitía el ``ActionManifest`` y abría una
     TX para que el runner fallara cerrado —``bash.py`` no expone build headless—. Ahora
     **no toma lock, no abre TX y no emite caja negra**, porque ninguna de las dos fases
-    muta: la caja negra existe para lo que puede mutar (ADR 0016 §2) y una etapa que
-    sólo lee y describe no debe dejar una TX ``rolled_back`` por ritual.
+    asistidas muta: la caja negra existe para lo que puede mutar (ADR 0016 §2) y una etapa que
+    sólo lee y describe no debe dejar una TX ``rolled_back`` por ritual. La excepción es el
+    build headless experimental (ADR 0020), que el operador habilita aparte: muta, lleva sus
+    locks y su TX en el backend, y arranca sólo si ``aprobar_construccion`` lo aprueba.
 
     ``path_resolver`` y ``profile`` son la precondición H-1 de ADR 0016 §7: hasta el PR B
     esta superficie construía el servicio **sin** resolver y llamaba con el perfil
@@ -716,6 +719,7 @@ async def generate_bashed_patch(
         validate_limit=True,
         testigo_previo=testigo_previo,
         from_agent=True,
+        aprobar_construccion=aprobar_construccion,
     )
     return json.dumps(_sanear_rutas(resultado))
 

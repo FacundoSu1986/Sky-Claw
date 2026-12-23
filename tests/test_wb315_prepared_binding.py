@@ -463,7 +463,9 @@ async def test_stage6_comparte_la_lease_y_el_journal_d01_con_la_gui(prepared, mo
                 headless_backend=backend,
                 journal=journal,
             )
-            respuesta = await servicio.ejecutar_fase_asistida(profile="WB315RC")
+            respuesta = await servicio.ejecutar_fase_asistida(
+                profile="WB315RC", aprobar_construccion=AsyncMock(return_value=None)
+            )
             assert len(intercalados) == 1, respuesta
             worker.assert_not_awaited()
             assert respuesta["success"] is False and respuesta["reason"] == "EtapaPreviaFaltante"

@@ -25,9 +25,12 @@ veces (#214, #216) antes del fix de raíz.*
 **Capa del agente LLM**: política base lock-only, **sin middleware HITL
 general** (decisión documentada en #217). Los handlers que reciben un
 `HITLGuard` explícito, como `download_mod`, conservan su aprobación específica.
-`run_loot_sort`, `run_pandora` y `run_bodyslide` piden aprobación propia vía
-`crear_aprobador` (`aprobacion_corridas.py`); el conjunto está congelado por
-igualdad en `tests/test_aprobacion_corridas_agente.py`. «Modo local» las deja correr
+`run_loot_sort`, `run_pandora`, `run_bodyslide` y `generate_bashed_patch` piden
+aprobación propia vía `crear_aprobador` (`aprobacion_corridas.py`); el conjunto está
+congelado por igualdad en `tests/test_aprobacion_corridas_agente.py`.
+`generate_bashed_patch` pregunta sólo cuando va a construir (`headless_experimental` +
+`preparar`, ADR 0020): lo exige el punto único `ejecutar_fase_asistida`, para la GUI, el
+supervisor y el agente, y sin canal falla cerrado (`tests/test_stage6_aprobacion_headless.py`). «Modo local» las deja correr
 sin preguntar solo en el turno del chat de la GUI que lo trae prendido (ContextVar de
 `sky_claw/app/security/modo_local_del_pedido.py`); el único que lo arma es `/ws/ui`,
 congelado por AST en `tests/test_modo_local_del_pedido.py`.
