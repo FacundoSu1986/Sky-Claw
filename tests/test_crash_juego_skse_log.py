@@ -83,11 +83,22 @@ def test_si_hay_varias_corridas_vale_la_ultima() -> None:
     assert "EngineFixes.dll" not in [p.dll for p in sesion.plugins]
 
 
-def test_si_la_ultima_cabecera_no_es_creible_no_vale_la_anterior() -> None:
-    """Contestar con la corrida anterior sería decir cuándo arrancó otra partida."""
-    sin_hora = "SKSE64 runtime: initialize (version = 2.2.6 01064920 0000000000000000, os = 6.2 (9200))"
+@pytest.mark.parametrize(
+    "cabecera",
+    [
+        "SKSE64 runtime: initialize (version = 2.2.6 01064920 0000000000000000, os = 6.2 (9200))",
+        "SKSE64 runtime: initialize (version = 2.2.6 01064920)",
+        "SKSE64 runtime: initialize (version = 2.2.6 1.6.1170 01DC7B1627B5E000, os = 6.2 (9200))",
+        "SKSE64 runtime: initialize (version = 2.2",
+        "\0\0\0\0SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))",
+    ],
+    ids=["hora_cero", "sin_hora", "otra_forma", "cortada", "con_basura_adelante"],
+)
+def test_si_la_ultima_cabecera_no_es_creible_no_vale_la_anterior(cabecera: str) -> None:
+    """Contestar con la corrida anterior sería decir cuándo arrancó otra partida, y mezclar las DLL de las dos."""
+    lineas = [*_lineas("skse64_1_5_97"), cabecera, "plugin Nueva.dll (00000001 Nueva 01000000) loaded correctly"]
 
-    assert interpretar_skse_log([*_lineas("skse64_1_6_1170"), sin_hora]) is None
+    assert interpretar_skse_log(lineas) is None
 
 
 @pytest.mark.parametrize(

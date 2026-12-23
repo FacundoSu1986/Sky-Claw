@@ -275,9 +275,35 @@ def test_net_script_framework_nombra_primero_al_ganador_y_se_da_vuelta() -> None
     objetos = _crash(_fixture(_NSF)).objetos
 
     assert [(o.tipo, o.nombre, o.form_id, o.plugins, o.repeticiones) for o in objetos] == [
-        ("PlayerCharacter", "Prisionera", 0x00000014, ("Skyrim.esm", "EjemploNPC.esp"), 3),
+        ("PlayerCharacter", None, 0x00000014, (), 3),
+        ("TESNPC", "Prisionera", 0x00000007, ("Skyrim.esm", "EjemploNPC.esp"), 2),
         ("TESObjectSTAT", None, 0xFE001F3E, ("EjemploParche.esp",), 1),
         ("BSFadeNode", "skeleton.nif", None, (), 1),
+    ]
+
+
+def test_en_net_script_framework_cada_objeto_tambien_queda_con_lo_suyo() -> None:
+    """Un nombre con paréntesis no abre ni cierra nada, y un dato que no conozco tampoco cambia de quién es lo que sigue."""
+    contenido = _fixture(_NSF).replace(
+        "TESObjectSTAT(FormId: FE001F3E, File: `EjemploParche.esp`)",
+        "TESObjectREFR(FormId: 0300AAAA, BaseForm: BGSMovableStatic(Name: `Barril (roto), Base: X(`, "
+        "Otro: (FormId: 0300BBBB, 2), FormId: FE001F3E), "
+        "File: `EjemploParche.esp`)",
+    )
+
+    assert [(o.tipo, o.nombre, o.form_id, o.plugins) for o in _crash(contenido).objetos[2:5]] == [
+        ("TESObjectREFR", None, 0x0300AAAA, ("EjemploParche.esp",)),
+        ("BGSMovableStatic", "Barril (roto), Base: X(", 0xFE001F3E, ()),
+        ("TESForm", None, 0x0300BBBB, ()),
+    ]
+
+
+@pytest.mark.parametrize("resto", ["))", ", File: 12)", ""])
+def test_un_renglon_roto_de_net_script_framework_se_lee_hasta_donde_se_entiende(resto: str) -> None:
+    contenido = _fixture(_NSF).replace("FormId: FE001F3E, File: `EjemploParche.esp`)", f"FormId: FE001F3E{resto}")
+
+    assert [(o.form_id, o.plugins) for o in _crash(contenido).objetos if o.tipo == "TESObjectSTAT"] == [
+        (0xFE001F3E, ())
     ]
 
 
@@ -288,6 +314,106 @@ def test_la_propiedad_mas_cercana_al_objeto_le_gana_a_la_de_un_objeto_anidado() 
     )
 
     assert _crash(contenido).objetos[0].nombre == "skeleton.nif"
+
+
+_BASE_DE_OTRO_MOD = (
+    '\t\tObject Reference:\n\t\t\tFile: "Skyrim.esm"\n\t\t\tModified by: Skyrim.esm -> Otro.esp\n'
+    "\t\t\tFormID: 0x000123AB\n\t\t\tFormType: Static (34)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("archivo", "plugins"),
+    [('\t\tFile: "Referencia.esp"\n', ("Referencia.esp",)), ('\t\tFile: ""\n', ()), ("", ())],
+    ids=["con_archivo", "archivo_vacio", "sin_archivo"],
+)
+def test_un_objeto_no_se_queda_con_los_plugins_del_que_cuelga_de_el(archivo: str, plugins: tuple[str, ...]) -> None:
+    """Mezclarlos culparía a un mod por el objeto de otro. El de abajo no se pierde: figura aparte, con lo suyo."""
+    contenido = _fixture(_CL_15).replace("\t\tObject Reference: None\n", archivo + _BASE_DE_OTRO_MOD)
+
+    assert [(o.tipo, o.form_id, o.tipo_de_form, o.plugins) for o in _crash(contenido).objetos[2:]] == [
+        ("TESObjectREFR", 0x0005118F, "Activator", plugins),
+        ("TESForm", 0x000123AB, "Static", ("Skyrim.esm", "Otro.esp")),
+    ]
+
+
+def test_dos_objetos_sin_form_id_no_son_el_mismo_por_no_tenerlo() -> None:
+    contenido = _con_en_la_pila(
+        '(Character*)\n\t\tFile: "Uno.esp"\n\t\tObject Reference:\n\t\t\tModified by: Skyrim.esm -> Dos.esp'
+    )
+
+    assert [(o.tipo, o.plugins) for o in _crash(contenido).objetos[3:]] == [
+        ("Character", ("Uno.esp",)),
+        ("TESForm", ("Skyrim.esm", "Dos.esp")),
+    ]
+
+
+def test_una_malla_toma_un_solo_duenio_aunque_abajo_haya_dos() -> None:
+    contenido = _fixture(_CL_15).replace(
+        "\t\t\t\tModified by: Skyrim.esm -> EjemploNPC.esp\n",
+        "",
+    )
+    contenido = contenido.replace(
+        "\t\t\t\tFormType: Character (62)\n",
+        "\t\t\t\tFormType: Character (62)\n\t\tChecking Parent: 0x1E5A0700008\n"
+        + _BASE_DE_OTRO_MOD.replace("\t\tO", "\t\t\tO").replace("\t\t\tF", "\t\t\t\tF").replace("\t\t\tM", "\t\t\t\tM"),
+    )
+
+    assert [(o.tipo, o.nombre, o.form_id, o.plugins) for o in _crash(contenido).objetos[:2]] == [
+        ("BSFadeNode", "skeleton.nif", 0x0600ABCD, ("EjemploNPC.esp",)),
+        ("TESForm", None, 0x000123AB, ("Skyrim.esm", "Otro.esp")),
+    ]
+
+
+def _con_el_duenio_mas_lejos_primero(fixture: str) -> str:
+    if fixture == _NSF:
+        return _fixture(_NSF).replace(
+            "TESObjectSTAT(FormId: FE001F3E, File: `EjemploParche.esp`)",
+            "NiNode(Name: `casco`, Padre: NiNode(De: TESObjectREFR(FormId: 01000001)), De: TESObjectREFR(FormId: 01000002))",
+        )
+    return _con_en_la_pila(
+        "(NiNode*)\n\t\tChecking Parent: 0x1\n\t\t\tChecking User Data: 0x2\n\t\t\t\tFormID: 0x01000001"
+        '\n\t\tName: "casco"\n\t\tChecking User Data: 0x3\n\t\t\tFormID: 0x01000002'
+    )
+
+
+@pytest.mark.parametrize("fixture", [_CL_15, _NSF])
+def test_el_duenio_de_una_malla_es_el_que_tiene_mas_cerca(fixture: str) -> None:
+    crash = _crash(_con_el_duenio_mas_lejos_primero(fixture))
+
+    assert [o.form_id for o in crash.objetos if (o.tipo, o.nombre) == ("NiNode", "casco")] == [0x01000002]
+    assert 0x01000001 in [o.form_id for o in crash.objetos]
+
+
+def test_una_malla_y_su_duenio_son_dos_objetos() -> None:
+    contenido = _con_en_la_pila(
+        "(NiNode*)\n\t\tChecking User Data: 0x1\n\t\t\tFormID: 0x01000001",
+        '(Character*)\n\t\tFormID: 0x01000001\n\t\tChecking 3D: 0x2\n\t\t\tName: "un nodo"',
+    )
+
+    assert [(o.tipo, o.form_id) for o in _crash(contenido).objetos[3:]] == [
+        ("NiNode", 0x01000001),
+        ("Character", 0x01000001),
+    ]
+
+
+def test_la_primera_linea_de_un_objeto_puede_tener_mas_sangria_que_las_demas() -> None:
+    contenido = _con_en_la_pila('(Character*)\n\t\t\tFlags: 0x0\n\t\tFormID: 0x01000001\n\t\tFile: "Uno.esp"')
+
+    assert [(o.tipo, o.form_id, o.plugins) for o in _crash(contenido).objetos[3:]] == [
+        ("Character", 0x01000001, ("Uno.esp",))
+    ]
+
+
+def test_un_objeto_descripto_dos_veces_es_uno_solo() -> None:
+    """``Object Reference`` puede repetir al mismo objeto de la línea de arriba: ahí sí se completan."""
+    contenido = _fixture(_CL_20).replace("(PlayerCharacter*)\n", "(PlayerCharacter*) [0x00000014]\n")
+
+    jugador = [o for o in _crash(contenido).objetos if o.form_id == 0x00000014]
+
+    assert [(o.tipo, o.nombre, o.plugins, o.repeticiones) for o in jugador] == [
+        ("PlayerCharacter", "Prisionera", ("Skyrim.esm",), 2)
+    ]
 
 
 def test_un_texto_al_lado_del_objeto_no_tapa_el_plugin_que_viene_abajo() -> None:
@@ -305,15 +431,44 @@ def test_el_que_pisa_un_objeto_puede_ser_cualquier_tipo_de_plugin(plugin: str) -
     assert _crash(contenido).objetos[0].plugins == ("Skyrim.esm", plugin)
 
 
-def test_dos_nodos_del_mismo_tipo_y_distinto_nombre_no_se_mezclan() -> None:
-    contenido = _fixture(_CL_15).replace(
-        "\nMODULES:",
-        '\t[RSP+300 ] 0x1E5A0D00000 (NiNode*)\n\t\tName: "uno"\n\t[RSP+308 ] 0x1E5A0E00000 (NiNode*)\n\t\tName: "dos: el regreso"\n\nMODULES:',
+def _con_en_la_pila(*entradas: str) -> str:
+    """La fixture de Crash Logger con estos objetos agregados al final de la pila."""
+    return _fixture(_CL_15).replace(
+        "\nMODULES:", "".join(f"\t[RSP+{300 + i} ] 0x1E5A0D00000 {e}\n" for i, e in enumerate(entradas)) + "\nMODULES:"
     )
 
-    assert [(o.nombre, o.repeticiones) for o in _crash(contenido).objetos if o.tipo == "NiNode"] == [
-        ("uno", 1),
-        ("dos: el regreso", 1),
+
+@pytest.mark.parametrize("duenio", [None, 0x00000014])
+def test_dos_nodos_del_mismo_tipo_y_distinto_nombre_no_se_mezclan(duenio: int | None) -> None:
+    """Aunque cuelguen del mismo personaje: la que está dañada puede ser la segunda."""
+    de_quien = "" if duenio is None else f"\n\t\tChecking User Data: 0x1\n\t\t\tFormID: 0x{duenio:08X}"
+    contenido = _con_en_la_pila(
+        f'(NiNode*)\n\t\tName: "uno"{de_quien}',
+        f'(NiNode*)\n\t\tName: "dos: el regreso"{de_quien}',
+        f'(NiNode*)\n\t\tName: "uno"{de_quien}',
+    )
+
+    assert [(o.nombre, o.form_id, o.repeticiones) for o in _crash(contenido).objetos if o.tipo == "NiNode"] == [
+        ("uno", duenio, 2),
+        ("dos: el regreso", duenio, 1),
+    ]
+
+
+def test_sin_form_id_solo_es_el_mismo_objeto_si_el_log_dice_lo_mismo() -> None:
+    """Sumarlos por la clase armaría uno que no existe, con el tipo de uno y el plugin de otro."""
+    contenido = _con_en_la_pila(
+        "(TESForm*)\n\t\tFormType: Static (34)",
+        "(TESForm*)\n\t\tFormType: Tree (38)",
+        '(TESForm*)\n\t\tFile: "Uno.esp"',
+        '(TESForm*)\n\t\tFile: "Uno.esp"',
+        '(TESForm*)\n\t\tFile: "Dos.esp"',
+    )
+
+    assert [(o.tipo_de_form, o.plugins, o.repeticiones) for o in _crash(contenido).objetos if o.tipo == "TESForm"] == [
+        ("Static", (), 1),
+        ("Tree", (), 1),
+        (None, ("Uno.esp",), 2),
+        (None, ("Dos.esp",), 1),
     ]
 
 
@@ -489,6 +644,25 @@ def test_cortado_en_cualquier_punto_nunca_se_da_por_bueno(fixture: str) -> None:
     assert [corte[-40:] for corte in cortes if _leer(corte).motivo is None] == []
 
 
+@pytest.mark.parametrize("primero", _TODOS)
+@pytest.mark.parametrize("segundo", _TODOS)
+def test_dos_crashes_en_un_archivo_nunca_se_mezclan(primero: str, segundo: str) -> None:
+    """Se corte donde se corte cualquiera de los dos: o se dice que no alcanza, o vale entero uno solo.
+
+    El primero se corta desde la quinta línea: antes no llega a decir qué logger es y qué falló.
+    """
+    uno, otro = (_fixture(f).rstrip("\n").split("\n") for f in (primero, segundo))
+    solo = _crash("\n".join(uno))
+
+    mezclados = [n for n in range(1, len(otro) + 1) if _leer("\n".join([*uno, *otro[:n]])).crash not in (None, solo)]
+    cortados = [n for n in range(5, len(uno)) if _leer("\n".join([*uno[:n], *otro])).motivo is None]
+
+    assert (mezclados, cortados) == ([], [])
+    enteros = _leer("\n".join([*uno, *otro]))
+    assert (enteros.crash, enteros.motivo) == (None, MotivoInconcluso.FORMATO_DESCONOCIDO)
+    assert "más de un crash" in enteros.detalle
+
+
 def test_una_lista_de_plugins_salteada_no_se_da_por_buena() -> None:
     """Con un renglón de menos, todos los FormID siguientes apuntarían al mod equivocado."""
     sin_uno = _fixture(_CL_15).replace("\t[ 7] Siete.esp\n", "")
@@ -515,6 +689,13 @@ def test_sin_una_cuenta_legible_cada_renglon_tiene_que_ser_un_plugin() -> None:
     assert _leer(contenido).motivo is MotivoInconcluso.TRUNCADO
 
 
+def test_una_cuenta_rota_no_se_lee_como_cero() -> None:
+    """``Total: 0x7FF…`` y ningún renglón no es un juego sin plugins: es un log dañado."""
+    contenido = _fixture(_CL_15).replace("Total: 14\n", "Total: 0x7FF7674B9000\n")
+
+    assert _leer(contenido[: contenido.index("\t[ 0] Skyrim.esm")]).motivo is MotivoInconcluso.TRUNCADO
+
+
 def test_acepta_la_lista_de_plugins_numerada_en_decimal() -> None:
     """De los plugins comunes solo vi los primeros diez, donde las dos bases dicen lo mismo."""
     contenido = _fixture(_CL_15).replace("[ A]", "[10]").replace("[ B]", "[11]")
@@ -522,11 +703,21 @@ def test_acepta_la_lista_de_plugins_numerada_en_decimal() -> None:
     assert [p.indice for p in _crash(contenido).plugins[10:12]] == [10, 11]
 
 
-def test_el_nombre_del_plugin_no_arrastra_lo_que_siga_en_la_linea() -> None:
-    contenido = _fixture(_CL_15)
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_un_nombre_cortado_que_ya_tenia_otra_extension_no_pasa_por_entero(fixture: str) -> None:
+    """``Parche.esp - Otro.e`` no es ``Parche.esp``: sería otro mod."""
+    contenido = _fixture(fixture).rstrip("}\n")
+    contenido = contenido[: contenido.rindex("]") + 1] + " Parche.esp - Otro.esp"
 
-    assert _crash(contenido.replace("Siete.esp", "Siete.esp [falta un master]")).plugins[7].nombre == "Siete.esp"
-    assert _leer(contenido.replace("Siete.esp", "Siete.espada")).motivo is MotivoInconcluso.TRUNCADO
+    assert _crash(contenido).plugins[-1].nombre == "Parche.esp - Otro.esp"
+    assert [_leer(contenido[:-n]).motivo for n in range(1, len(" - Otro.esp") - 1)] == [MotivoInconcluso.TRUNCADO] * 9
+
+
+@pytest.mark.parametrize("renglon", ["Siete.espada", "Siete.esp [falta un master]"])
+def test_un_renglon_que_no_termina_en_un_plugin_no_se_adivina(renglon: str) -> None:
+    contenido = _fixture(_CL_15).replace("Siete.esp", renglon)
+
+    assert _leer(contenido).motivo is MotivoInconcluso.TRUNCADO
 
 
 def test_un_crash_antes_de_cargar_los_plugins_es_un_log_completo() -> None:
@@ -558,7 +749,10 @@ def test_una_seccion_desconocida_no_ensucia_a_las_conocidas(fixture: str, encabe
 
 
 def test_no_depende_de_la_sangria() -> None:
-    """No pude ver un log real byte a byte: si la sangría no es la que espero, las secciones se leen igual."""
+    """No pude ver un log real byte a byte: sin sangría las secciones se leen igual.
+
+    Lo que no se sabe es de qué objeto es cada propiedad: no se le adjudica a ninguno, y se avisa que quedó afuera.
+    """
     contenido = _fixture(_CL_15)
     sin_sangria = "\n".join(linea.lstrip("\t") for linea in contenido.split("\n"))
     esperado = _crash(contenido)
@@ -568,7 +762,9 @@ def test_no_depende_de_la_sangria() -> None:
     assert crash.plugins == esperado.plugins
     assert crash.dlls_de_skse == esperado.dlls_de_skse
     assert crash.pila == esperado.pila
-    assert [(o.tipo, o.form_id) for o in crash.objetos] == [(o.tipo, o.form_id) for o in esperado.objetos]
+    assert [o.tipo for o in crash.objetos] == [o.tipo for o in esperado.objetos]
+    assert {(o.form_id, o.plugins) for o in crash.objetos} == {(None, ())}
+    assert (crash.recortado, esperado.recortado) == (True, False)
 
 
 def test_avisa_cuando_deja_evidencia_afuera(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -581,3 +777,25 @@ def test_avisa_cuando_deja_evidencia_afuera(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert (len(con_menos_objetos.objetos), con_menos_objetos.recortado) == (2, True)
     assert (len(con_menos_rutas.rutas), con_menos_rutas.recortado) == (1, True)
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_un_log_entero_no_avisa_que_falte_nada(fixture: str) -> None:
+    assert not _crash(_fixture(fixture)).recortado
+
+
+@pytest.mark.parametrize(
+    ("renglones", "se_avisa"),
+    [
+        ("\tFlags: 0x0", False),
+        ("\tFormID: 0x01000001\n\tFlags: 0x0", True),
+        ('\tXMM0 0x1 (Otro*)\n\t\tFormID: 0x01000001\n\t\tFile: "Ajeno.esp"', True),
+        ('\tRBX 0x1 <Otro>\n\t\tFormID: 0x01000001\n\t\tFile: "Ajeno.esp"', True),
+    ],
+    ids=["nada_que_perder", "sin_sangria", "de_un_registro_desconocido", "de_un_valor_desconocido"],
+)
+def test_un_dato_que_no_se_sabe_de_quien_es_no_se_adjudica_y_se_avisa(renglones: str, se_avisa: bool) -> None:
+    crash = _crash(_con_en_la_pila(f"(Character*)\n{renglones}"))
+
+    assert [(o.tipo, o.form_id, o.plugins) for o in crash.objetos[3:]] == [("Character", None, ())]
+    assert crash.recortado is se_avisa

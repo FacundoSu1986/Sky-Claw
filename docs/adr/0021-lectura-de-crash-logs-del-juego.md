@@ -38,7 +38,7 @@ motivo de una lista cerrada:
 | `vacio` | Sin contenido, o lleno de nulos |
 | `demasiado_grande` | Más de 16 MB o de 250.000 líneas |
 | `en_escritura` | Cambió mientras se leía |
-| `formato_desconocido` | No es de un logger soportado, no dice qué falló o la numeración de plugins no cierra |
+| `formato_desconocido` | No es de un logger soportado, no dice qué falló, tiene más de un crash o la numeración de plugins no cierra |
 | `truncado` | La lista de plugins falta, tiene un renglón cortado o no llega al total que el log declara |
 
 ### 2.2 El formato se decide por la cabecera
@@ -55,38 +55,49 @@ en la lista. Saltearlo haría pasar por «el último crash» a uno anterior.
 Es lo último que se escribe. Si el log declara un total, tiene que coincidir con lo leído, y la numeración
 tiene que ser correlativa. Con un renglón de menos, todos los FormID siguientes apuntarían a otro mod.
 
-Las versiones que no declaran un total solo permiten comprobar que cada renglón sea un plugin entero. Un corte
-justo al final de una línea no se ve acá: lo detecta la comparación con el perfil activo, que es parte de la
-correlación con MO2.
+Las versiones que no declaran un total solo permiten comprobar que cada renglón termine en un plugin. Hay dos cortes
+que no se ven acá: justo al final de una línea, y dentro de un nombre como `Parche.esp - Otro.esp`, justo después del
+primer `.esp`. Los detecta la comparación con el perfil activo, que es parte de la correlación con MO2.
 
 ### 2.4 Lo que no se conoce se saltea
 
 Una sección desconocida se descarta completa, hasta la siguiente. Así una versión nueva del logger no
 ensucia lo que sí se sabe leer.
 
-### 2.5 La hora de la última partida sale de la cabecera de SKSE
+### 2.5 Cada dato queda con su objeto
+
+Debajo de un objeto, el log también describe los que cuelgan de él: una referencia y su objeto base, una malla y su
+dueño. Mezclarlos culparía a un mod por el objeto de otro. Por eso el FormID, la clase y los plugins salen siempre de
+la misma descripción, y el objeto de abajo figura aparte con lo suyo. Una malla no tiene FormID: toma todo de su
+dueño, que es el que tiene más cerca.
+
+De quién es cada dato lo dice la sangría o, en .NET Script Framework, el paréntesis. Un dato que no se sabe de quién
+es no se le adjudica a ninguno, y la lectura avisa que quedó evidencia afuera.
+
+### 2.6 La hora de la última partida sale de la cabecera de SKSE
 
 `skse64.log` guarda en su primera línea la hora de arranque como `FILETIME` de Windows, que por definición es UTC.
 No encontré dónde esté documentado: se dedujo de doce cabeceras publicadas. Todas dan una fecha posible, entre 2018
 y 2026, y cada versión del juego aparece después que la anterior.
 
 Se usa ese dato y no la fecha del archivo. Tampoco hace falta suponer que SKSE lo reescribe en cada arranque: si
-hay varias corridas, vale la última. Si no es una hora posible, no hay sesión.
+hay varias corridas, vale la última. Si su cabecera no se entiende o no da una hora posible, no hay sesión: contestar
+con la anterior sería decir cuándo arrancó otra partida.
 
-### 2.6 El texto del log no es confiable
+### 2.7 El texto del log no es confiable
 
 Los modelos guardan nombres y rutas **crudos**, porque la correlación los compara letra por letra. Quien los
 muestre o se los mande a un LLM los pasa antes por `sanitize_for_prompt`. Las rutas quedan relativas a `Data`; de
 una que suba con `..`, o que esté en otra carpeta del disco, queda solo el nombre del archivo. Las repeticiones de
 las expresiones regulares tienen tope, para que un nombre armado a propósito no cuelgue al lector.
 
-### 2.7 Diagnosticar no puede escribir
+### 2.8 Diagnosticar no puede escribir
 
 Ningún módulo del paquete cambia nada en el disco. No es una recomendación:
 `tests/test_crash_juego_solo_lectura.py` enumera qué importa cada módulo y qué usa de `os`, y falla ante cualquier
 agregado y ante cualquier llamada que escriba.
 
-### 2.8 De `My Games` solo se lee
+### 2.9 De `My Games` solo se lee
 
 La carpeta se va a resolver por la identidad que da Windows (`app/security/known_folders`) y no armando el
 nombre a mano. Ese permiso vale solo para leer logs: no cambia la política de `DYNDLOD_INI_DIR`, que sigue
@@ -116,7 +127,8 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 
 **Sin confirmar**, porque solo se pudieron leer extractos y no los archivos enteros:
 
-- La sangría exacta de cada sección. El lector funciona con y sin ella.
+- La sangría exacta de cada sección. Sin ella, el lector reconoce las secciones pero no de qué objeto es cada dato, y
+  lo avisa.
 - Si Trainwreck escribe la lista de plugins del juego. Si no la escribe, todos sus logs salen `truncado`.
 - Cómo se numeran los plugins comunes a partir del décimo. Se acepta hexadecimal o decimal.
 - El nombre de las secciones que Crash Logger agregó desde la 1.26, entre ellas la de los últimos modelos

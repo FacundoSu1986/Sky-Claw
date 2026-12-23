@@ -94,7 +94,10 @@ class Marco:
 
 @dataclass(frozen=True, slots=True)
 class ObjetoDelJuego:
-    """Un objeto del motor que estaba en juego al momento del crash, con sus apariciones sumadas."""
+    """Un objeto del motor que estaba en juego al momento del crash, con sus apariciones sumadas.
+
+    Una malla no tiene FormID: lleva el de su dueño, con la clase y los plugins de él.
+    """
 
     linea: int  #: Primera aparición.
     origen: OrigenDeObjeto
@@ -152,7 +155,7 @@ class CrashLog:
     dlls_de_skse: tuple[DllDeSkse, ...] | None  #: ``None`` si el log no las lista (.NET Script Framework).
     plugins: tuple[PluginDelJuego, ...]
     sistema: Sistema
-    recortado: bool  #: Se dejó evidencia afuera por tamaño: que algo no figure no prueba que no estaba.
+    recortado: bool  #: Quedó evidencia afuera, por tamaño o por no saber de quién era: que algo no figure no prueba que no estaba.
 
 
 @dataclass(frozen=True, slots=True)

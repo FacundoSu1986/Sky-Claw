@@ -18,6 +18,8 @@ from sky_claw.local.crash_juego.modelos import PluginDeSkse, SesionDeSkse
 
 __all__ = ["interpretar_skse_log"]
 
+#: Con esto empieza cada corrida. Se busca aparte de la cabecera: aunque el resto no se entienda, lo anterior ya es de otra.
+_ARRANQUE: Final = "runtime: initialize"
 _CABECERA: Final = re.compile(
     r"SKSE(64|VR) runtime: initialize \(version = (\d{1,4}(?:\.\d{1,4}){1,3}) ([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{16}),"
 )
@@ -34,23 +36,21 @@ _EPOCA_DE_FILETIME: Final = datetime(1601, 1, 1, tzinfo=UTC)
 #: Salida de Skyrim SE: una hora anterior no es una hora, es otro dato leído como si lo fuera.
 _PRIMER_INICIO_POSIBLE: Final = datetime(2016, 10, 28, tzinfo=UTC)
 
+#: Versión de SKSE, versión del juego, si es VR e inicio.
+_Cabecera = tuple[str, str, bool, datetime]
+
 
 def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
     """La **última** corrida registrada, o ``None`` si ninguna cabecera es creíble.
 
     No está confirmado si SKSE reescribe el archivo en cada arranque o le agrega al final: tomar la última sirve en los dos casos.
     """
-    sesion: tuple[str, str, bool, datetime] | None = None
+    sesion: _Cabecera | None = None
     plugins: list[PluginDeSkse] = []
     for numero, cruda in enumerate(lineas, start=1):
         linea = cruda.strip()
-        if cabecera := _CABECERA.match(linea):
-            inicio = _hora_de_inicio(int(cabecera[4], 16))
-            sesion = (
-                None
-                if inicio is None
-                else (cabecera[2], _version_del_juego(int(cabecera[3], 16)), cabecera[1] == "VR", inicio)
-            )
+        if _ARRANQUE in linea:
+            sesion = _interpretar_cabecera(linea)
             plugins = []
         elif plugin := _interpretar_plugin(numero, linea):
             plugins.append(plugin)
@@ -64,6 +64,14 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
         inicio=inicio,
         plugins=tuple(plugins),
     )
+
+
+def _interpretar_cabecera(linea: str) -> _Cabecera | None:
+    if (cabecera := _CABECERA.match(linea)) is None:
+        return None
+    if (inicio := _hora_de_inicio(int(cabecera[4], 16))) is None:
+        return None
+    return cabecera[2], _version_del_juego(int(cabecera[3], 16)), cabecera[1] == "VR", inicio
 
 
 def _interpretar_plugin(numero: int, linea: str) -> PluginDeSkse | None:
