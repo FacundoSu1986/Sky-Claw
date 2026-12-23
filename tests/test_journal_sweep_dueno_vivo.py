@@ -79,10 +79,15 @@ async def test_una_tx_vieja_de_dueno_vivo_no_se_barre(journal: OperationJournal)
     assert (await journal.get_transaction(tx)).status is TransactionStatus.PENDING
 
 
+def _create_time_anterior_al_dueño_vivo() -> float:
+    """Un timestamp válido y distinto, como el de un PID reciclado."""
+    return psutil.Process(os.getpid()).create_time() - 60
+
+
 async def test_una_tx_vieja_de_dueno_muerto_se_barre(journal: OperationJournal) -> None:
     """PID reciclado: el ``create_time`` registrado no coincide ⇒ el dueño original murió."""
     tx = await journal.begin_transaction("huérfana")
-    await _envejecer(journal, tx, owner_create_time=-1.0)
+    await _envejecer(journal, tx, owner_create_time=_create_time_anterior_al_dueño_vivo())
 
     barridas = await journal.sweep_stale_pending(max_age_hours=24.0)
 
@@ -90,11 +95,22 @@ async def test_una_tx_vieja_de_dueno_muerto_se_barre(journal: OperationJournal) 
     assert (await journal.get_transaction(tx)).status is TransactionStatus.ROLLED_BACK
 
 
+async def test_timestamp_de_dueño_inválido_no_acredita_que_el_pid_se_recicló(journal: OperationJournal) -> None:
+    tx = await journal.begin_transaction("identidad inválida")
+    await _envejecer(journal, tx, owner_create_time=-1.0)
+
+    assert await journal.sweep_stale_pending(max_age_hours=24.0) == 0
+    assert (await journal.get_transaction(tx)).status is TransactionStatus.PENDING
+
+
 async def test_una_tx_reciente_de_dueno_muerto_no_se_barre(journal: OperationJournal) -> None:
     """La guarda de antigüedad sigue vigente: dueño muerto no alcanza solo."""
     tx = await journal.begin_transaction("reciente")
     assert journal._db is not None
-    await journal._db.execute("UPDATE transactions SET owner_create_time = -1.0 WHERE transaction_id = ?", (tx,))
+    await journal._db.execute(
+        "UPDATE transactions SET owner_create_time = ? WHERE transaction_id = ?",
+        (_create_time_anterior_al_dueño_vivo(), tx),
+    )
     await journal._db.commit()
 
     assert await journal.sweep_stale_pending(max_age_hours=24.0) == 0
@@ -104,7 +120,7 @@ async def test_dueno_no_verificable_se_trata_como_vivo(
     journal: OperationJournal, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tx = await journal.begin_transaction("no verificable")
-    await _envejecer(journal, tx, owner_create_time=-1.0)
+    await _envejecer(journal, tx, owner_create_time=_create_time_anterior_al_dueño_vivo())
 
     def _sin_permiso(_pid: int) -> psutil.Process:
         raise psutil.AccessDenied(_pid)
@@ -328,8 +344,8 @@ async def test_open_barre_la_pending_de_dueno_muerto_de_7_horas(tmp_path: pathli
     assert j._db is not None
     for tx, horas in ((vieja, 7), (nueva, 5)):
         await j._db.execute(
-            "UPDATE transactions SET created_at = datetime('now', ?), owner_create_time = -1 WHERE transaction_id = ?",
-            (f"-{horas} hours", tx),
+            "UPDATE transactions SET created_at = datetime('now', ?), owner_create_time = ? WHERE transaction_id = ?",
+            (f"-{horas} hours", _create_time_anterior_al_dueño_vivo(), tx),
         )
     await j._db.commit()
     await j.close()
@@ -351,7 +367,7 @@ async def test_un_sweep_cancelado_no_deja_un_rolled_back_sin_receipt(
     import asyncio
 
     tx = await journal.begin_transaction("muerta")
-    await _envejecer(journal, tx, owner_create_time=-1)
+    await _envejecer(journal, tx, owner_create_time=_create_time_anterior_al_dueño_vivo())
 
     async def _cancelar(*_a: object, **_k: object) -> None:
         raise asyncio.CancelledError

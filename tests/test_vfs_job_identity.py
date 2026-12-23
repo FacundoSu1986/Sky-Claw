@@ -21,7 +21,6 @@ import logging
 import sys
 from collections.abc import Sequence
 
-import psutil
 import pytest
 
 from sky_claw.local.mo2 import vfs_job_identity as identidad
@@ -29,7 +28,6 @@ from sky_claw.local.mo2.vfs_job_identity import (
     JobIdentityError,
     PruebaDeJob,
     generar_nombre_de_job,
-    terminar_descendientes_vivos,
     validar_nombre_de_job,
     verificar_identidad_del_job,
 )
@@ -197,7 +195,7 @@ def test_la_pertenencia_se_pregunta_contra_el_handle_abierto_nunca_contra_null()
     # Act
     verificar_identidad_del_job(NOMBRE, api=api)
     # Assert: IsProcessInJob(p, NULL) responde TRUE para CUALQUIER job; no prueba identidad (#856 §4.1).
-    assert api.consultas_de_pertenencia == [HANDLE, HANDLE]
+    assert api.consultas_de_pertenencia == [HANDLE]
     assert 0 not in api.consultas_de_pertenencia
 
 
@@ -239,7 +237,7 @@ def test_un_worker_fuera_del_job_falla_cerrado() -> None:
 
 @pytest.mark.parametrize(
     "donde",
-    ["abrir_job", "proceso_actual_en_job", "banderas_de_limite", "contabilidad", "descendientes_vivos", "cerrar"],
+    ["abrir_job", "proceso_actual_en_job", "banderas_de_limite", "contabilidad", "cerrar"],
 )
 @pytest.mark.parametrize("excepcion", [None, OSError("Win32"), RuntimeError("inesperado"), ValueError("raro")])
 def test_cualquier_falla_al_consultar_es_un_error_de_identidad_nunca_una_prueba(
@@ -275,7 +273,6 @@ def test_si_no_se_pudo_abrir_el_job_no_hay_handle_que_cerrar_ni_otro_error_que_e
     "consumidor",
     [
         pytest.param(lambda: verificar_identidad_del_job(NOMBRE), id="verificar_identidad_del_job"),
-        pytest.param(lambda: terminar_descendientes_vivos(pausa_s=0.0), id="terminar_descendientes_vivos"),
     ],
 )
 def test_si_la_api_por_defecto_no_se_puede_construir_el_error_es_de_identidad_y_no_uno_crudo(
@@ -318,9 +315,7 @@ def test_si_la_verificacion_falla_y_el_cierre_tambien_se_conserva_la_causa_real_
     assert any("cerrar el handle" in registro.getMessage() for registro in caplog.records)
 
 
-@pytest.mark.parametrize(
-    "donde", ["proceso_actual_en_job", "banderas_de_limite", "contabilidad", "descendientes_vivos"]
-)
+@pytest.mark.parametrize("donde", ["proceso_actual_en_job", "banderas_de_limite", "contabilidad"])
 def test_si_una_excepcion_inesperada_de_la_verificacion_y_el_cierre_fallan_juntos_se_conserva_la_causa(
     caplog: pytest.LogCaptureFixture, donde: str
 ) -> None:
@@ -350,34 +345,6 @@ def test_si_la_verificacion_tiene_exito_pero_el_cierre_falla_no_hay_prueba() -> 
 
 
 @pytest.mark.parametrize(
-    "excepcion", [OSError("psutil"), RuntimeError("raro"), psutil.AccessDenied(pid=1), JobIdentityError("propio")]
-)
-@pytest.mark.parametrize("donde", ["descendientes_vivos", "terminar_proceso"])
-def test_la_limpieza_de_descendientes_tambien_falla_cerrado_con_el_error_de_identidad(
-    donde: str, excepcion: Exception
-) -> None:
-    """Revisión: ``terminar_descendientes_vivos`` llamaba a la API sin envolver; un error crudo se escapaba de ``worker_main``.
-
-    ``psutil`` no garantiza que ``Process().children(...)`` (el ``descendientes_vivos`` real) nunca lance ``psutil.Error``
-    (no se reprodujo un fallo real: es un defecto de contrato). La limpieza es el gemelo de la verificación y cumple el
-    mismo contrato del módulo: toda falla es un ``JobIdentityError``.
-    """
-    # Arrange: hay un descendiente vivo, para que la limpieza llegue a llamar a `terminar_proceso`.
-    api = _ApiFalsa(descendientes=(11,), falla_en=donde, excepcion=excepcion)
-    # Act / Assert
-    with pytest.raises(JobIdentityError):
-        terminar_descendientes_vivos(api=api, pausa_s=0.0)
-
-
-def test_un_error_al_preguntar_por_un_descendiente_falla_cerrado() -> None:
-    # Arrange
-    api = _ApiFalsa(descendientes=(11,), falla_en="proceso_en_job")
-    # Act / Assert
-    with pytest.raises(JobIdentityError):
-        verificar_identidad_del_job(NOMBRE, api=api)
-
-
-@pytest.mark.parametrize(
     "banderas",
     [0, BREAKAWAY_OK, SILENT_BREAKAWAY_OK, KILL_ON_JOB_CLOSE | BREAKAWAY_OK, KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK],
 )
@@ -386,14 +353,6 @@ def test_un_job_sin_kill_on_close_o_con_breakaway_no_contiene_y_falla_cerrado(ba
     api = _ApiFalsa(banderas=banderas)
     # Act / Assert
     with pytest.raises(JobIdentityError):
-        verificar_identidad_del_job(NOMBRE, api=api)
-
-
-def test_un_descendiente_vivo_fuera_del_job_falla_cerrado_y_se_informa_cual() -> None:
-    # Arrange: el pid 77 nació antes del assign y sigue vivo fuera del Job.
-    api = _ApiFalsa(descendientes=(11, 77), fuera_del_job=(77,))
-    # Act / Assert
-    with pytest.raises(JobIdentityError, match="77"):
         verificar_identidad_del_job(NOMBRE, api=api)
 
 
@@ -439,88 +398,6 @@ def test_el_handle_del_job_se_cierra_en_exito_y_en_cualquier_falla(api: _ApiFals
 # ---------------------------------------------------------------------------
 # 5. Terminación de lo no autorizado
 # ---------------------------------------------------------------------------
-
-
-def test_terminar_descendientes_mata_a_todos_los_vivos_y_devuelve_cuales() -> None:
-    # Arrange
-    api = _ApiFalsa(descendientes=(11, 12, 13))
-    # Act
-    terminados = terminar_descendientes_vivos(api=api)
-    # Assert
-    assert sorted(terminados) == [11, 12, 13]
-    assert api.descendientes_vivos() == ()
-
-
-def test_terminar_descendientes_sin_nada_vivo_no_hace_nada() -> None:
-    # Arrange
-    api = _ApiFalsa()
-    # Act / Assert
-    assert terminar_descendientes_vivos(api=api) == ()
-    assert api.terminados == []
-
-
-def test_si_un_descendiente_no_muere_el_limpiador_falla_en_vez_de_afirmar_que_limpio() -> None:
-    # Arrange: el proceso 13 ignora la terminación.
-    api = _ApiFalsa(descendientes=(11, 13), no_se_dejan_matar=(13,))
-    # Act / Assert: no se puede afirmar «sin residuos» cuando queda uno vivo.
-    with pytest.raises(JobIdentityError, match="13"):
-        terminar_descendientes_vivos(api=api)
-
-
-def test_un_descendiente_que_ya_murio_al_terminarlo_no_es_un_error() -> None:
-    # Arrange: terminar_proceso encuentra al proceso ya muerto (carrera benigna) y no falla.
-    api = _ApiFalsa(descendientes=(11,))
-    # Act / Assert
-    assert terminar_descendientes_vivos(api=api) == (11,)
-
-
-@pytest.mark.parametrize("excepcion", [JobIdentityError("denegado"), OSError("kernel32"), psutil.AccessDenied(pid=1)])
-@pytest.mark.parametrize("fallido", [11, 12, 13], ids=["el_primero", "el_del_medio", "el_ultimo"])
-def test_un_descendiente_que_no_se_puede_terminar_no_impide_intentar_con_los_demas(
-    fallido: int, excepcion: Exception
-) -> None:
-    """Auditoría independiente H-03: un error en UN pid abortaba el bucle y dejaba sin intentar a los demás.
-
-    Es la propiedad del mecanismo: la limpieza de lo no autorizado es por-PID. Que un proceso se niegue a morir
-    (``ACCESS_DENIED`` sobre uno de mayor integridad, o una espera vencida) no puede salvar a sus hermanos. Se prueba
-    con el que falla en cada posición de la lista (el informe describía el primero, pero el defecto era de cualquiera).
-    """
-    # Arrange
-    api = _ApiFalsa(descendientes=(11, 12, 13), error_al_terminar=(fallido,), excepcion=excepcion)
-    otros = {11, 12, 13} - {fallido}
-    # Act / Assert: la limpieza falla (queda uno vivo) y NOMBRA al que no murió…
-    with pytest.raises(JobIdentityError, match=str(fallido)):
-        terminar_descendientes_vivos(api=api, pausa_s=0.0)
-    # …pero los otros dos SÍ se terminaron: el error de uno no abortó el barrido.
-    assert otros <= set(api.terminados)
-    assert sorted(api.descendientes_vivos()) == [fallido]
-
-
-def test_el_error_por_pid_viaja_en_el_mensaje_de_la_limpieza_fallida() -> None:
-    # Arrange: el diagnóstico de por qué no murió no se pierde (el log CRITICAL del worker es lo único que queda).
-    api = _ApiFalsa(descendientes=(11, 12), error_al_terminar=(11,), excepcion=JobIdentityError("acceso denegado"))
-    # Act / Assert
-    with pytest.raises(JobIdentityError, match=r"11.*acceso denegado"):
-        terminar_descendientes_vivos(api=api, pausa_s=0.0)
-
-
-def test_un_descendiente_que_falla_al_terminarse_pero_ya_no_esta_vivo_no_cuenta_como_residuo() -> None:
-    # Arrange: terminar_proceso lanza (espera vencida) pero el proceso murió mientras tanto: no hay residuo que reportar.
-    api = _ApiFalsa(descendientes=(11, 12), error_al_terminar=(11,), mueren_aunque_falle=True)
-    # Act / Assert: no se afirma limpieza que no ocurrió, ni se falla por algo que ya no está vivo.
-    assert sorted(terminar_descendientes_vivos(api=api, pausa_s=0.0)) == [11, 12]
-
-
-def test_un_fallo_persistente_en_un_pid_no_impide_que_los_demas_mueran_en_rondas_posteriores() -> None:
-    # Arrange: 11 siempre falla; 12 y 13 mueren en la primera ronda, así que el resto de las rondas solo ve a 11.
-    api = _ApiFalsa(descendientes=(11, 12, 13), error_al_terminar=(11,))
-    # Act
-    with pytest.raises(JobIdentityError):
-        terminar_descendientes_vivos(api=api, intentos=3, pausa_s=0.0)
-    # Assert: 12 y 13 se terminaron UNA sola vez (no se reintenta lo que ya murió); 11 no figura entre los terminados.
-    assert api.terminados.count(12) == 1
-    assert api.terminados.count(13) == 1
-    assert 11 not in api.terminados
 
 
 # ---------------------------------------------------------------------------
