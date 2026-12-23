@@ -21,6 +21,9 @@ RESULTADO_NO_REGISTRADO = (
     "completarse. Verificá el estado actual antes de repetirla."
 )
 
+#: En modo XML el router devuelve el resultado de la herramienta como texto de usuario.
+_PREFIJOS_DE_HERRAMIENTA_XML = ("[Tool Result]", "[Tool Error]")
+
 
 def _es_tipo(bloque: Any, tipo: str) -> bool:
     return isinstance(bloque, dict) and bloque.get("type") == tipo
@@ -29,9 +32,11 @@ def _es_tipo(bloque: Any, tipo: str) -> bool:
 def _es_pregunta(mensaje: dict[str, Any]) -> bool:
     """Mensaje de usuario que no es (solo) la respuesta de una herramienta."""
     contenido = mensaje["content"]
-    return mensaje["role"] == "user" and not (
-        isinstance(contenido, list) and any(_es_tipo(b, "tool_result") for b in contenido)
-    )
+    if mensaje["role"] != "user":
+        return False
+    if isinstance(contenido, str):
+        return not contenido.startswith(_PREFIJOS_DE_HERRAMIENTA_XML)
+    return not any(_es_tipo(b, "tool_result") for b in contenido)
 
 
 def _desde_la_primera_pregunta(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

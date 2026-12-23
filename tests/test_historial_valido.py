@@ -247,6 +247,22 @@ async def test_llamada_sin_id_se_ejecuta_y_el_modelo_ve_su_resultado(router: LLM
     assert "success" in json.dumps(router._provider.enviados[-1][-1])
 
 
+@pytest.mark.parametrize("falla", [False, True])
+async def test_modo_xml_conserva_la_llamada_junto_a_su_respuesta(router: LLMRouter, falla: bool) -> None:
+    """En modo XML la respuesta de la herramienta es texto de usuario, pero no es una pregunta."""
+    llamada = '<tool_call>{"name": "search_mod", "arguments": {"n": 1}}</tool_call>'
+    router._xml_tool_calling = True
+    router._max_context = 2
+    router._tools.xml_tool_prompt_block.return_value = ""
+    if falla:
+        router._tools.execute = AsyncMock(side_effect=ValueError("no anda"))
+    router._provider.guion = [{"stop_reason": "end_turn", "content": [{"type": "text", "text": llamada}]}]
+    assert await router.chat("buscá", MagicMock(), chat_id="c") == "listo"
+    asistente, respuesta = router._provider.enviados[-1]
+    assert asistente["content"][0]["text"] == llamada
+    assert respuesta["content"].startswith("[Tool Error]" if falla else "[Tool Result]")
+
+
 def test_todo_envio_del_loop_pasa_por_el_emparejador() -> None:
     """Ancla: ``chat_kwargs`` sale del emparejador y nada recorta ``messages`` en el medio."""
     arbol = ast.parse(pathlib.Path(router_mod.__file__).read_text(encoding="utf-8"))
