@@ -1136,7 +1136,9 @@ def test_el_informe_json_queda_legible_ordenado_y_con_acentos(tmp_path: pathlib.
     destino = tmp_path / "carpeta nueva" / "anidada" / "informe.json"
     salida = io.StringIO()
 
-    cli._escribir_informe(_informe_de_muestra(), ["textures/x_n.dds: ilegible"], str(destino), salida)
+    cli._escribir_informe(
+        _informe_de_muestra(), ["textures/x_n.dds: ilegible"], cli._nueva_corrida(), str(destino), salida
+    )
 
     texto = destino.read_text(encoding="utf-8")
     assert texto.endswith("}\n") and not texto.endswith("\n\n")
@@ -1151,7 +1153,8 @@ def test_el_informe_json_queda_legible_ordenado_y_con_acentos(tmp_path: pathlib.
 def test_si_el_informe_no_se_puede_escribir_se_avisa_y_no_se_pierde_el_resultado(tmp_path: pathlib.Path) -> None:
     salida = io.StringIO()
 
-    cli._escribir_informe(_informe_de_muestra(), [], str(tmp_path), salida)  # un directorio, no un archivo
+    # El destino es un directorio, no un archivo.
+    cli._escribir_informe(_informe_de_muestra(), [], cli._nueva_corrida(), str(tmp_path), salida)
 
     assert salida.getvalue().startswith(f"No se pudo escribir el informe en {tmp_path}:")
 
