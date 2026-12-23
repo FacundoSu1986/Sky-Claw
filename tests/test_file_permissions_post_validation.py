@@ -491,6 +491,11 @@ _VEREDICTO_CON_ETIQUETA: dict[str, Callable[[str, str], bool]] = {
     "_principal_de_la_linea_de_ruta": lambda salida, _p: (
         fp_mod._principal_de_la_linea_de_ruta(Path("C:/rig/.sky_claw"), salida) == _PRINCIPAL_DUENO
     ),
+    # Sacar la ruta no pierde ni inventa ACE: las mismas dos, dueño y etiqueta.
+    "_sin_la_ruta": lambda salida, _p: (
+        list(fp_mod._iterar_aces_icacls(fp_mod._sin_la_ruta(Path("C:/rig/.sky_claw"), salida)))
+        == list(fp_mod._iterar_aces_icacls(salida))
+    ),
 }
 
 
@@ -512,6 +517,7 @@ def test_la_familia_de_parsers_de_icacls_esta_congelada():
             "_salida_declara_etiqueta_integridad",
             "_exigir_aces_legibles",
             "_principal_de_la_linea_de_ruta",
+            "_sin_la_ruta",
         }
     )
 
@@ -629,6 +635,8 @@ def test_todo_verificador_de_la_dacl_evalua_la_etiqueta():
             nodo.func.id for nodo in ast.walk(funcion) if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name)
         }
         assert "_exigir_etiqueta_integridad_segura" in llamadas, nombre
+        # Hermano: la que comparara la salida cruda volvería a partir las cuentas con espacios.
+        assert "_sin_la_ruta" in llamadas, nombre
 
 
 # --- Comportamiento end-to-end por cada salida de éxito de _restrict_windows -------
@@ -992,3 +1000,71 @@ def test_herencia_a_hijos_inmediatos_cuenta_aunque_tenga_np(tmp_path, monkeypatc
         assert res.status is MicEvaluationStatus.INCOMPATIBLE_LOW
     else:
         assert res.status is MicEvaluationStatus.UNLABELED_DEFAULT_MEDIUM
+
+
+# --- Principal completo: la línea de la ruta trae ``<ruta> <cuenta>`` sin separador ------------------------------------
+
+#: Rutas y cuentas reales de Windows que un corte por espacios o por paréntesis parte mal.
+_CARPETAS_CONFLICTIVAS = ("simple", "Mis datos", "Program Files (x86)", "copia (1) final")
+_CUENTAS_CONFLICTIVAS = ("alice", "Juan Perez", "Ana (trabajo)", "Ana (trabajo) Diaz")
+
+
+def _restringir_simulado(archivo: Path, *, cuenta: str, ace: str, salida_de_exito: str) -> None:
+    """Corre ``_restrict_windows`` real con la cuenta *cuenta* y un ``icacls <ruta>`` que muestra *ace*."""
+    base = _fake_run_para(salida_de_exito, f"{archivo} {ace}\n\nSe procesaron 1 archivos\n")
+
+    def fake_run(cmd, **kwargs):
+        resultado = base(cmd, **kwargs)
+        if "powershell" in cmd[0].lower() and "User.Value" not in " ".join(cmd):
+            resultado.stdout = f"PC\\{cuenta}\n"
+        return resultado
+
+    with (
+        patch.object(fp_mod.getpass, "getuser", return_value=cuenta),
+        patch.object(fp_mod.subprocess, "run", side_effect=fake_run),
+    ):
+        fp_mod._restrict_windows(archivo)
+
+
+def _secreto(tmp_path: Path, carpeta: str) -> Path:
+    archivo = tmp_path / carpeta / "vault_salt.bin"
+    archivo.parent.mkdir()
+    archivo.write_bytes(b"sal")
+    return archivo
+
+
+@pytest.mark.parametrize("salida_de_exito", _SALIDAS_DE_EXITO)
+@pytest.mark.parametrize("carpeta", _CARPETAS_CONFLICTIVAS)
+@pytest.mark.parametrize("cuenta", _CUENTAS_CONFLICTIVAS)
+def test_el_dueno_se_reconoce_entero_y_su_secreto_no_se_destruye(tmp_path, cuenta, carpeta, salida_de_exito):
+    archivo = _secreto(tmp_path, carpeta)
+
+    _restringir_simulado(archivo, cuenta=cuenta, ace=f"PC\\{cuenta}:(F)", salida_de_exito=salida_de_exito)
+
+    assert archivo.read_bytes() == b"sal"
+
+
+@pytest.mark.parametrize("salida_de_exito", _SALIDAS_DE_EXITO)
+@pytest.mark.parametrize("carpeta", _CARPETAS_CONFLICTIVAS)
+@pytest.mark.parametrize("ajena", ["OTRO\\Juan alice", "OTRO\\Ana (trabajo) alice"])
+def test_una_cuenta_ajena_que_termina_como_el_dueno_se_rechaza(tmp_path, ajena, carpeta, salida_de_exito):
+    """Quedarse con la última palabra convertía ``OTRO\\Juan alice`` en ``alice``: un secreto legible por otro pasaba."""
+    archivo = _secreto(tmp_path, carpeta)
+
+    with pytest.raises(PermissionError):
+        _restringir_simulado(archivo, cuenta="alice", ace=f"{ajena}:(F)", salida_de_exito=salida_de_exito)
+
+    assert not archivo.exists()
+
+
+@pytest.mark.parametrize("salida_de_exito", _SALIDAS_DE_EXITO)
+@pytest.mark.parametrize("ajena", ["OTRO\\Ana (trabajo)", "OTRO\\(x)", "OTRO\\Ana (trabajo) alice"])
+def test_una_cuenta_ajena_con_parentesis_no_se_saltea(tmp_path, ajena, salida_de_exito):
+    """Con el dueño ya reconocido, una segunda ACE cuyo nombre termina en ``)`` se ignoraba en silencio."""
+    archivo = _secreto(tmp_path, "simple")
+    ace = f"PC\\alice:(F)\n{' ' * len(str(archivo))} {ajena}:(R)"
+
+    with pytest.raises(PermissionError):
+        _restringir_simulado(archivo, cuenta="alice", ace=ace, salida_de_exito=salida_de_exito)
+
+    assert not archivo.exists()
