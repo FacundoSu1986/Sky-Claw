@@ -37,7 +37,10 @@ Corré el siguiente comando y seguí las instrucciones:
 ```bash
 python local_scripts/scripts/first_run.py
 ```
-*Aquí podrás elegir tu proveedor de IA (Claude/Anthropic, DeepSeek, OpenAI u Ollama) e ingresar tus API Keys.*
+*Aquí podrás elegir tu proveedor de IA (Claude/Anthropic, DeepSeek u OpenAI) e ingresar tu API Key.*
+
+> **Ollama todavía no funciona.** El asistente lo ofrece, pero el gateway de red de Sky-Claw bloquea
+> `localhost` y el chat falla. Está registrado como pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md). Mientras tanto, elegí un proveedor con API key.
 
 ## 4. Modos de Ejecución
 
