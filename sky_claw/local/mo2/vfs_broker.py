@@ -406,6 +406,8 @@ class VfsExecutionBroker:
         self._connected_worker_exit_deadline = connected_worker_exit_deadline_seconds
         self._bridge_reconnect_replay_grace = bridge_reconnect_replay_grace_seconds
         self._bridge_connected_at: float | None = None
+        # Instante (loop clock) de la última pérdida: desde ahí corre la gracia de reconexión.
+        self._bridge_lost_at: float | None = None
         self._bridge_connect_count: int = 0
         self._job_replay_deadlines: dict[str, float] = {}
         self._quarantine_reason: str | None = None
@@ -1946,8 +1948,9 @@ class VfsExecutionBroker:
         :class:`VfsTeardownDeadlineError`; si el bridge se fue y no reconectó,
         :class:`VfsBridgeLostTeardownError` (F1: nunca se asume el worker muerto).
 
-        La ventana de gracia es un deadline ABSOLUTO fijado antes del loop: una
-        ``CancelledError`` absorbida no lo reinicia, así que ni siquiera
+        La ventana de gracia es un deadline ABSOLUTO: corre desde que el bridge se
+        perdió (o desde la entrada al fence, si ya faltaba). Una ``CancelledError``
+        absorbida no mueve ninguno de los dos instantes, así que ni siquiera
         cancelaciones repetidas extienden el fence más allá del límite absoluto
         (review CodeRabbit PR #352).
         """
@@ -2074,12 +2077,16 @@ class VfsExecutionBroker:
                         await _cancel_and_join(lost_wait)
                         await _cancel_and_join(grace)
                     return
-            # Bridge caído: sólo el tiempo que reste hasta el deadline de pérdida de bridge.
+            # Bridge caído: sólo el tiempo que reste hasta el deadline de pérdida de bridge. La gracia mide su
+            # AUSENCIA: si se perdió DESPUÉS de empezar la espera corre desde el corte. Contada sólo desde la entrada,
+            # un corte breve posterior a la gracia ponía cuarentena en el acto, sin darle a MO2 ocasión de volver.
             effective_loss_deadline = (
                 bridge_loss_deadline
                 if bridge_loss_deadline is not None
                 else (asyncio.get_running_loop().time() + self._fence_grace)
             )
+            if self._bridge_lost_at is not None:
+                effective_loss_deadline = max(effective_loss_deadline, self._bridge_lost_at + self._fence_grace)
             remaining_loss = effective_loss_deadline - asyncio.get_running_loop().time()
             if remaining_loss <= 0:
                 self._fallar_por_perdida_del_bridge(exit_future, resolved_job_id)
@@ -2464,6 +2471,7 @@ class VfsExecutionBroker:
                 self._bridge_task = None
                 self._bridge_launch_provider = None
                 self._bridge_ready.clear()
+                self._bridge_lost_at = asyncio.get_running_loop().time()
                 self._bridge_lost.set()
                 # Una desconexión transitoria NO invalida jobs en vuelo: el
                 # resultado llega por el socket del worker (independiente) y el

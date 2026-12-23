@@ -45,6 +45,7 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
 from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
     VfsBridgeLaunchError,
+    VfsBridgeLostTeardownError,
     VfsBridgeTerminationError,
     VfsBrokerError,
     VfsExecutionBroker,
@@ -2720,6 +2721,104 @@ def test_los_casos_f1_cubren_cada_superficie_por_cada_entrada_al_fence() -> None
         entradas = {entrada for s, entrada, _clase in _CASOS_F1 if s == superficie}
         assert {"timeout", "resultado"} <= entradas
         assert any(entrada.startswith("cancel") for entrada in entradas)
+
+
+async def _entrar_al_fence_con_bridge(
+    superficie: str,
+    entrada: str,
+    broker: VfsExecutionBroker,
+    bridge: _BridgeFalso,
+    job: VfsJob,
+    challenge,
+    mo2: pathlib.Path,
+    data: pathlib.Path,
+):
+    """Hermana de ``_perder_el_bridge_en``: mismas entradas, pero el bridge sigue conectado al entrar al fence."""
+    if entrada == "resultado":
+        desenlace, worker, _sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
+        assert (await bridge.recv())["type"] == "cancel", "el broker debía haber pasado a la espera dura"
+        return desenlace, worker
+    if superficie == "submit":
+        desenlace = asyncio.create_task(broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+        assert (await bridge.recv())["type"] == "launch_worker"
+        worker = await _WorkerFalso.conectar(broker, job.job_id)
+    else:
+        sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data)
+        desenlace = asyncio.create_task(sesion.cancel() if entrada == "cancel_de_la_sesion" else sesion.result())
+    if entrada == "cancelacion_externa":
+        await asyncio.sleep(0.05)
+        desenlace.cancel()
+    assert (await bridge.recv())["type"] == "cancel", "el broker debía estar esperando el worker_exit"
+    return desenlace, worker
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("superficie", "entrada"), [(s, e) for s, e, _clase in _CASOS_F1])
+async def test_un_corte_tardio_del_bridge_conserva_toda_la_gracia_de_reconexion(
+    tmp_path: pathlib.Path, superficie: str, entrada: str
+) -> None:
+    """La gracia mide la AUSENCIA del bridge: empieza cuando se pierde, no cuando empezó la espera.
+
+    Contada desde el resultado, un corte posterior a la gracia ponía la instancia en cuarentena en el acto, aunque
+    MO2 volviera al instante con el ``worker_exit``.
+    """
+    gracia = 1.0
+    mo2, data, challenge, job = _entorno(tmp_path, timeout=0.8 if entrada == "timeout" else 10.0)
+    # Pedido de cierre casi inmediato: el corte tiene que caer en la espera DURA, que es la que pone cuarentena.
+    broker = _kw_broker(tmp_path, deadline=15.0, fence_grace_seconds=gracia, post_result_cancel_grace_seconds=0.05)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        # Arrange: el fence lleva esperando, con el bridge conectado, más que la gracia entera.
+        desenlace, worker = await _entrar_al_fence_con_bridge(
+            superficie, entrada, broker, bridge, job, challenge, mo2, data
+        )
+        await asyncio.sleep(gracia * 1.2)
+        assert not desenlace.done()
+
+        # Act: un corte breve, y el bridge vuelve con la confirmación.
+        await bridge.cerrar()
+        await _hasta_que(broker._bridge_lost.is_set)
+        await asyncio.sleep(0.05)
+        bridge = await _BridgeFalso.conectar(broker)
+        await bridge.worker_exit(job.job_id, exit_code=0)
+        exc = await _desenlace_de(desenlace)
+
+        # Assert
+        assert broker.quarantine_reason is None
+        assert not broker._quarantine_path.exists()
+        assert not isinstance(exc, VfsBridgeLostTeardownError)
+        assert (exc is None) == (entrada in {"resultado", "cancel_de_la_sesion"}), repr(exc)
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+async def test_cancelar_muchas_veces_tras_un_corte_tardio_no_extiende_la_gracia(tmp_path: pathlib.Path) -> None:
+    gracia = 0.5
+    broker = _kw_broker(tmp_path, deadline=30.0, fence_grace_seconds=gracia)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    salida: asyncio.Future[int | None] = asyncio.get_running_loop().create_future()
+    espera = asyncio.create_task(broker._await_worker_exit(salida, job_id="job"))
+    try:
+        await asyncio.sleep(gracia * 1.2)
+        await bridge.cerrar()
+        await _hasta_que(broker._bridge_lost.is_set)
+        corte = asyncio.get_running_loop().time()
+        while not espera.done() and asyncio.get_running_loop().time() - corte < gracia * 6:
+            espera.cancel()
+            await asyncio.sleep(0.02)
+        transcurrido = asyncio.get_running_loop().time() - corte
+        assert espera.done(), "las cancelaciones absorbidas extendieron el fence"
+        assert gracia * 0.8 <= transcurrido < gracia * 4
+        assert isinstance(espera.exception(), VfsBridgeLostTeardownError)
+        assert broker.quarantine_reason is not None
+    finally:
+        espera.cancel()
+        await asyncio.gather(espera, return_exceptions=True)
+        await broker.close()
 
 
 @pytest.mark.asyncio
