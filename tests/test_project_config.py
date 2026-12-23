@@ -291,8 +291,9 @@ def test_seams_pr5_pr6_orchestrator_bajo_mypy_strict() -> None:
     Guardrail hermético para el P1 de #540: ``active_plugins``,
     ``plugin_limit_guard`` y ``record_conflict_scan`` viven bajo
     ``sky_claw/app/orchestrator/``, que el override amplio
-    ``sky_claw.app.orchestrator.*`` marca con ``ignore_errors = true``. Sin una
-    entrada estricta *explícita* por módulo, ``mypy sky_claw/ scripts/`` los tapa: el gate
+    ``sky_claw.app.orchestrator.*`` marcaba con ``ignore_errors = true`` (hasta que la
+    exención pasó a ser una lista explícita). Sin una
+    entrada estricta *explícita* por módulo, ``mypy sky_claw/ scripts/`` los tapaba: el gate
     bloqueante saldría verde aunque estos módulos de producción tuvieran errores
     de tipos reales (exactamente lo que reprodujo el P1: ``source`` inferido como
     ``str`` en vez del ``Literal`` ``PluginListSource`` — el mismo patrón que
@@ -326,10 +327,17 @@ def test_seams_pr5_pr6_orchestrator_bajo_mypy_strict() -> None:
             # contradictorio con su membresía estricta).
             assert target_modules.isdisjoint(modules)
 
-    # El riesgo es real: el wildcard que los taparía existe y está en modo
-    # exención. Si esto deja de ser cierto, el guardrail pierde su motivo — pero
-    # entonces tampoco habría exención silenciosa que atajar.
-    assert "sky_claw.app.orchestrator.*" in ignore_modules
+    # El wildcard ``sky_claw.app.orchestrator.*`` ya no existe: la exención es una
+    # lista explícita sin comodines (tests/test_mypy_exencion_explicita.py). Igual se
+    # verifica que ningún patrón de exención —exacto o con comodín, si alguien vuelve
+    # a agregar uno— cubra a estos módulos.
+    def _cubre(patron: str, modulo: str) -> bool:
+        if patron.endswith(".*"):
+            return modulo == patron[:-2] or modulo.startswith(patron[:-1])
+        return patron == modulo
+
+    tapados = sorted(m for m in target_modules for p in ignore_modules if _cubre(p, m))
+    assert not tapados, f"un override con ignore_errors = true tapa a: {tapados}"
 
     # Núcleo del guardrail: todos los seams PR5/PR6 bajo mypy estricto.
     assert target_modules <= strict_modules
@@ -723,6 +731,33 @@ def test_pillow_es_dependencia_dev_declarada_para_research_parallax() -> None:
 
     runtime = [Requirement(d).name for d in pyproject["project"]["dependencies"]]
     assert "pillow" not in runtime, "pillow es dev-only (research) o del extra opcional: no debe estar en runtime"
+
+
+def test_docutils_piso_de_seguridad_declarado_y_bloqueado() -> None:
+    """docutils mantiene el piso >=0.23.1 ante CVE-2026-144963 y CVE-2026-144966 (0.22.4 vulnerable).
+
+    Es transitiva vía nicegui (que sólo pide ``>=0.19.0``): sin el piso en ``pyproject.toml`` un
+    ``pip install -e .`` sobre un entorno existente queda satisfecho con la 0.22.4. Se verifican los TRES
+    locks que la pinean, como en el resto de los pisos de seguridad.
+    """
+    from packaging.version import Version
+
+    piso_minimo = Version("0.23.1")
+
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        pyproject = tomllib.load(file)
+    declarados = [r for d in pyproject["project"]["dependencies"] if (r := Requirement(d)).name == "docutils"]
+    assert len(declarados) == 1, f"se esperaba exactamente un docutils en runtime, hay {declarados}"
+    assert not declarados[0].specifier.contains(Version("0.22.4")), f"admite la versión vulnerable: {declarados[0]}"
+    assert declarados[0].specifier.contains(piso_minimo), f"no cubre el piso {piso_minimo}: {declarados[0]}"
+
+    with (REPO_ROOT / "uv.lock").open("rb") as file:
+        uv_data = tomllib.load(file)
+    versiones = {"uv.lock": next(p["version"] for p in uv_data["package"] if p["name"] == "docutils")}
+    for nombre in ("requirements.lock", "requirements-native-parallax.lock"):
+        versiones[nombre] = _versiones_pineadas((REPO_ROOT / nombre).read_text(encoding="utf-8"))["docutils"]
+    atrasados = {lock: version for lock, version in versiones.items() if Version(version) < piso_minimo}
+    assert atrasados == {}, f"locks con docutils por debajo de {piso_minimo}: {atrasados}"
 
 
 def test_lxml_html_clean_piso_de_seguridad_declarado_y_bloqueado() -> None:

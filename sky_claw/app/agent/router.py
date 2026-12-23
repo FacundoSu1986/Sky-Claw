@@ -21,8 +21,10 @@ import pydantic
 from sky_claw.app.agent.context_manager import ContextManager
 from sky_claw.app.agent.plazo_de_aprobacion import (
     HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
+    HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND,
     HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND,
     PLAZO_APROBACION_EN_ROUND_S,
+    PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S,
     PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
 )
 from sky_claw.app.agent.providers import LLMProvider, create_provider
@@ -111,6 +113,8 @@ def presupuesto_del_round(tool_name: str) -> float:
     if tool_name in HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND:
         # H-6 (#1204): la espera del bridge de MO2 antes de preguntar tampoco le come tiempo a la corrida.
         presupuesto += PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S
+    if tool_name in HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND:
+        presupuesto += PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S
     return presupuesto
 
 

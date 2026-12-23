@@ -97,6 +97,8 @@ _METODOS_DEL_SERVICIO_ASISTIDO = frozenset(
         "_artefacto_asistido",
         "_plugins_txt_path",
         "ejecutar_fase_asistida",
+        # ADR 0016 §2, excepción opt-in: rechazos y delegación al backend inyectado; no spawnea ni abre TX.
+        "_rechazo_o_construccion_headless",
         "_stage_guard",
         "preparar_etapa_asistida",
         "verificar_etapa_asistida",
@@ -152,14 +154,23 @@ def test_la_firma_no_pide_las_dependencias_del_camino_muerto() -> None:
     assert dep_muertas == set(), f"la firma todavía pide dependencias del camino headless: {sorted(dep_muertas)}"
     # ``testigo_store`` entró en el PR D (ADR 0016 §6/§7): persiste el testigo previo de
     # la fase 1 (ausencia o SHA-256) en el estado por usuario; no toma locks ni abre TX.
+    # RC5 incorpora un opt-in separado, sin restaurar runner/locks/TX del ejecutor
+    # retirado. El default sigue asistido (matriz de opt-in ejecutada). ``journal``
+    # (#1169) es sólo lector del guard Stage 5→6.
     assert parametros == {
         "path_resolver",
         "plugin_limit_guard",
         "preflight",
         "default_domain",
         "testigo_store",
+        "stage6_options",
+        "headless_backend",
         "journal",
     }
+    firma = inspect.signature(WryeBashPipelineService.__init__)
+    assert firma.parameters["stage6_options"].default is None
+    assert firma.parameters["headless_backend"].default is None
+    assert firma.parameters["journal"].default is None
 
 
 def test_ningun_modulo_de_produccion_construye_el_servicio_con_dependencias_muertas() -> None:
@@ -377,6 +388,8 @@ _FUNCIONES_DE_MODULO_DEL_SERVICIO = frozenset(
         # #880, H-5: auditoría del resultado de cada fase (solo log, lista blanca sin rutas;
         # no spawnea ni muta nada).
         "_registrar_resultado_asistido",
+        # RC5: parser puro de selección del operador; no ejecuta herramientas.
+        "_stage6_options",
     }
 )
 

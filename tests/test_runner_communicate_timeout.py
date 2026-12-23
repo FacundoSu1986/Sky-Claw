@@ -37,8 +37,8 @@ def _proc_stuck_in_communicate() -> AsyncMock:
     proc.stderr = MagicMock()
     proc.stderr.read = AsyncMock(side_effect=_hang)
     proc.wait = AsyncMock(return_value=-9)
-    proc.kill = MagicMock()
-    proc.returncode = -9
+    proc.returncode = None
+    proc.kill = MagicMock(side_effect=lambda: setattr(proc, "returncode", -9))
     return proc
 
 
