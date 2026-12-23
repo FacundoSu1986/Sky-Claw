@@ -74,9 +74,11 @@ def _puertos_bindeados_por_la_gui() -> set[int]:
     assert nicegui, "gui_mode.py no llama a run_nicegui(args, port=N)"
     puertos.add(int(nicegui.group(1)))
 
-    api = re.findall(r'TCPSite\(\s*runner\s*,\s*"[^"]+"\s*,\s*(\d+)\s*\)', bootloader)
+    api = re.findall(r'TCPSite\(\s*runner\s*,\s*"[^"]+"\s*,\s*(\w+)\s*\)', bootloader)
     assert api, "_bootloader.py no bindea el API con TCPSite(runner, host, puerto)"
-    puertos.update(int(p) for p in api)
+    for puerto in api:
+        constante = re.search(rf"^{puerto} = (\d+)$", bootloader, re.MULTILINE)
+        puertos.add(int(constante.group(1) if constante else puerto))
 
     return puertos
 

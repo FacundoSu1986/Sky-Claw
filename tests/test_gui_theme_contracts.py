@@ -505,12 +505,10 @@ def test_ninguna_pisa_important_unlayered_la_tapa_quasar_en_silencio() -> None:
 # lo que hace que una animación nueva sin política de movimiento reducido rompa
 # el test en CI (AGENTS.md: anclar con enumeración, no con ejemplos).
 #
-# Animaciones aplicadas por reglas del stylesheet: NINGUNA hoy — las tres v3
-# (sky-pulse-amber/soft, sky-fade-up) solo las emitían el sidebar/header legacy
-# y murieron con la isla pre-Forge. El mapa queda VACÍO a propósito: cualquier
-# `animation:` nueva en styles.css rompe el ancla hasta que reciba su política
-# de movimiento reducido.
-_ANIMACIONES_POR_CLASE_CSS: dict[str, set[str]] = {}
+# Animaciones aplicadas por reglas del stylesheet: sólo el tramo en curso de la
+# pantalla de carga (§17). Cualquier `animation:` nueva en styles.css rompe el
+# ancla hasta que reciba su política de movimiento reducido.
+_ANIMACIONES_POR_CLASE_CSS: dict[str, set[str]] = {"scPulse": {".sc-arranque-tramo--actual"}}
 
 _ANIMACIONES_INLINE: dict[str, str] = {
     # keyframes emitidos por forge_dashboard.py en estilos inline → clase
@@ -577,7 +575,9 @@ def test_reduced_motion_dirigido_a_las_decorativas_del_tema() -> None:
     assert uso_css == _ANIMACIONES_POR_CLASE_CSS, f"uso de animaciones en el stylesheet cambió: {uso_css}"
     for nombre, selectores in _ANIMACIONES_POR_CLASE_CSS.items():
         for sel in selectores:
-            assert sel in bloque, f"{nombre} ({sel}) sin política de movimiento reducido"
+            # Con ``!important``: la regla normal puede estar más abajo y, con la misma especificidad, ganaría.
+            apagada = rf"{re.escape(sel)}\s*\{{[^}}]*animation:\s*none\s*!important"
+            assert re.search(apagada, bloque), f"{nombre} ({sel}) sigue moviéndose con movimiento reducido"
 
     # (3) Aplicados inline por el shell: conjunto exacto de nombres; cada línea
     # emisora viaja con su marcadora y la marcadora está en la política.
@@ -917,6 +917,7 @@ def test_censo_del_emblema_reconoce_todas_las_formas_de_llamada() -> None:
 #: consumidor nuevo entra agregándolo una sola vez acá.
 _CONSUMIDORES_DRAGON_EYE: dict[str, str] = {
     "views/forge_dashboard.py": "100",
+    "views/sections/arranque.py": "112",
     "setup_wizard.py": "46",
 }
 
@@ -924,8 +925,9 @@ _RUTA_EMBLEMA = "/assets/emblema_draconato.webp"
 
 
 def test_emblema_dragon_unico_y_compartido() -> None:
-    """D4: la marca es UN recurso (``_icon_emblema`` en icons.py) en los dos
-    lugares donde aparece: el sidebar del shell y la cabecera del wizard.
+    """D4: la marca es UN recurso (``_icon_emblema`` en icons.py) en los tres
+    lugares donde aparece: la pantalla de arranque, el sidebar del shell y la
+    cabecera del wizard.
 
     Verificación por introspección AST, no por texto (revisiones #579): los
     imports huérfanos no cuentan — se enumeran las LLAMADAS reales a la fábrica
@@ -982,6 +984,10 @@ _REGISTRO_ICONOS_VIVO = frozenset(
         "_ICON_SWORDS",
         "_ICON_LOCK",
         "_ICON_UNLOCK",
+        "_ICON_ETAPA_LISTA",
+        "_ICON_ETAPA_EN_CURSO",
+        "_ICON_ETAPA_PENDIENTE",
+        "_ICON_ALERTA",
         "_ICON_EMBLEMA_SRC",
     }
 )
@@ -989,9 +995,9 @@ _REGISTRO_ICONOS_VIVO = frozenset(
 
 def test_registro_iconos_congelado_y_sin_muertos() -> None:
     """icons.py define EXACTAMENTE el registro vivo. Cada constante definida se
-    puede consumir de dos maneras: desde un archivo distinto (rocket y los cuatro
-    del shell) o desde la fábrica del propio archivo (la ruta del emblema la
-    carga ``_icon_emblema``). Por eso se cuentan las cargas en TODO el árbol,
+    puede consumir de dos maneras: desde un archivo distinto (rocket, los cuatro
+    del shell y los del arranque) o desde la fábrica del propio archivo (la ruta del
+    emblema la carga ``_icon_emblema``). Por eso se cuentan las cargas en TODO el árbol,
     icons.py incluido; una constante sin ninguna carga sigue fallando."""
     fuentes = _fuentes_gui()
     tree_icons = ast.parse(fuentes["icons.py"])
