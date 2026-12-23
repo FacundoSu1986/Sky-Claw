@@ -30,7 +30,7 @@ from sky_claw.local.validators.plugin_header import PluginHeader, read_plugin_he
 from sky_claw.local.validators.preflight_sensors import build_mo2_profile_sources_resolver, build_modlist_sensors
 from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer
 from tests._loot_evidencia import simular_loot_vigente
-from tests._perfil_mo2_sintetico import NOMBRES_RAROS, PERFIL, PerfilSintetico, crear_perfil
+from tests._perfil_mo2_sintetico import NOMBRES_RAROS, PERFIL, PerfilSintetico, crear_perfil, escribir_plugin
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
@@ -126,6 +126,28 @@ async def test_el_borde_cuenta_los_masters_oficiales(
     arranca pasaría en verde.
     """
     perfil = usar(crear_perfil(tmp_path, full=full, espfe=20))
+
+    assert await CONSUMIDORES[consumidor](perfil) is entra
+
+
+@pytest.mark.parametrize("consumidor", CONSUMIDORES)
+@pytest.mark.parametrize(("full", "entra"), [(247, True), (248, False)])
+async def test_el_borde_cuenta_el_contenido_de_creation_club(
+    tmp_path: pathlib.Path,
+    usar: Callable[[PerfilSintetico], PerfilSintetico],
+    consumidor: str,
+    full: int,
+    entra: bool,
+) -> None:
+    """247 + 5 oficiales + 2 de ``Skyrim.ccc`` = 254 arranca; con 248 ya no.
+
+    Tampoco figuran en ``plugins.txt``: el motor los carga porque la instalación los declara.
+    """
+    perfil = usar(crear_perfil(tmp_path, full=full, espfe=20))
+    declarados = ("ccBGSSSE001-Fish.esm", "ccBGSSSE025-AdvDSGS.esm")
+    for nombre in declarados:
+        escribir_plugin(perfil.game / "Data" / nombre, master=True)
+    (perfil.game / "Skyrim.ccc").write_text("\n".join(declarados), encoding="utf-8")
 
     assert await CONSUMIDORES[consumidor](perfil) is entra
 
