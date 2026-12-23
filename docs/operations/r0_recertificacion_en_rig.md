@@ -72,7 +72,7 @@ Salen del rig anterior (§8-bis y §11 de su informe) y de [la validación base]
    # Perfil aislado del rig (SKYCLAW_ISOLATED=1). Tiene claves: NO va a la evidencia (regla 5) y se borra al cerrar el rig.
    first_run = false          # sin esto aparece el asistente, que no puede guardar claves con el perfil aislado
    llm_provider = "deepseek"  # "deepseek", "anthropic", "openai" u "ollama"
-   deepseek_api_key = "<clave de prueba del proveedor>"  # se llama <proveedor>_api_key; con ollama no hace falta
+   deepseek_api_key = "<clave de prueba del proveedor>"  # se llama <proveedor>_api_key; con ollama no hace falta (pero Ollama hoy no funciona: pendiente P6)
    # Rutas de Windows entre comillas simples: así TOML no interpreta las barras invertidas.
    skyrim_path = 'D:\Rig\Skyrim Special Edition'
    mo2_root = 'D:\Rig\MO2Portable'

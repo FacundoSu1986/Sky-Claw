@@ -203,7 +203,8 @@ Cargá cada uno con el wizard (`first_run.py`) o `keyring.set_password("sky_claw
 `{provider}_model` en `config.toml` (`anthropic_model`, `deepseek_model`,
 `openai_model`, `ollama_model`), seteado por el wizard CLi; vacío → el
 `DEFAULT_MODEL` del provider (p.ej. `gpt-5` para OpenAI). Así cambiar de
-provider nunca arrastra un modelo incompatible. El `llm_model` global es legacy
+provider nunca arrastra un modelo incompatible. **`ollama` hoy no funciona**: el gateway
+de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)). El `llm_model` global es legacy
 (se migra al `{provider}_model` activo al cargar). No existe flag `--model` en
 la CLI. Si el modelo no está disponible en tu cuenta, la API devuelve un 4xx
 claro (se loguea) y elegís otro.
@@ -344,7 +345,7 @@ MO2 descartable la primera vez):
 
 - [ ] `~/.sky_claw/config.toml` creado; `SKYRIM_PATH` y `XEDIT_PATH` válidos (los exige el chequeo de paths en runtime), `MO2_PATH` dentro del sandbox.
 - [ ] Secretos en **keyring** (`service="sky_claw"`): `llm_api_key` o `<provider>_api_key`; `nexus_api_key`; `telegram_bot_token` si usás Telegram. Esa es la fuente de bootstrap. Si habilitás `SKYCLAW_VAULT_MASTER_KEY`, el provider activo puede sembrarse en `CredentialVault` para la ruta vault-backed de `LLMRouter.reload_provider()`; el reload de configuración viva mediante `AppContext.reload_llm_provider()` sigue usando clave explícita/keyring.
-- [ ] Proveedor LLM elegido entre los soportados: `anthropic` / `deepseek` / `openai` / `ollama`.
+- [ ] Proveedor LLM elegido entre los soportados: `anthropic` / `deepseek` / `openai`. `ollama` se acepta en la config pero hoy no funciona: el gateway bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)).
 - [ ] Suite local en verde: `pytest -q`.
 - [ ] Gates: `ruff check sky_claw/ scripts/ tests/`, `ruff format --check sky_claw/ scripts/ tests/` y `mypy sky_claw/ scripts/`.
 - [ ] `~/.sky_claw/logs/` escribible; correr con `-v` la primera vez. Si no lo
@@ -368,7 +369,7 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
   Authenticode. El workflow incluye `Cosign sign-blob`, pero no un paso de
   Authenticode ni `signtool`; esta tarea no inspeccionó la firma PE histórica.
   Los cambios actuales siguen en `[Unreleased]`.
-- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 78 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. Ancla: `tests/test_mypy_exencion_explicita.py`.
+- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 77 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy está fijado en una versión exacta (2.5.0), igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_mypy_version_fijada.py`.
 - **Estado vivo** — consultar `docs/pending_ooda_status.md` y reverificar cada
   ítem contra el árbol actual; un roadmap o auditoría fechada no sustituye esa
   comprobación.

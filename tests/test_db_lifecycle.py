@@ -30,6 +30,7 @@ from sky_claw.app.core.db_lifecycle import (
     DatabaseLifecycleConfig,
     DatabaseLifecycleManager,
     DatabaseShutdownIncompleteError,
+    DatabaseWalRecoveryError,
     WALHealth,
     convertir_a_wal,
 )
@@ -1306,67 +1307,6 @@ async def test_busy_timeout_cero_ejecuta_un_intento(
             await manager.shutdown_all()
 
 
-async def test_recovery_operational_error_no_busy_no_se_clasifica_contencion(
-    db_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Un ``OperationalError`` no-BUSY en recovery va a clase C (rename forense).
-
-    La clase A actual atrapa TODO ``sqlite3.OperationalError`` como
-    contención, pero un ``OperationalError`` de I/O, permisos o schema
-    NO es contención. El fix debe clasificar dentro del except con
-    ``_es_contencion_de_bloqueo()``: si no es contención, no debe
-    propagar como si lo fuera — debe ir a la clase C (rename forense +
-    log + return sin raise).
-
-    Spy inyecta un ``OperationalError("disk I/O error")`` sin
-    ``sqlite_errorcode`` poblado (el camino del fallback textual: el
-    mensaje NO es "database is locked" ni "database table is locked",
-    así que ``_es_contencion_de_bloqueo`` devuelve False).
-
-    Red pre-fix: la clase A lo atrapa y propaga (raise) sin rename.
-    """
-
-    class _SpyIOError:
-        def __init__(self, conn: aiosqlite.Connection) -> None:
-            self._conn = conn
-            self._disparado = False
-
-        def execute(self, sql: object, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
-            if isinstance(sql, str) and "PRAGMA journal_mode=WAL" in sql and not self._disparado:
-                self._disparado = True
-                return _RaiseAsyncCtx(sqlite3.OperationalError("disk I/O error"))
-            return self._conn.execute(sql, *args, **kwargs)  # type: ignore[arg-type]
-
-        def __getattr__(self, item: str) -> object:
-            return getattr(self._conn, item)
-
-    conectar_real = aiosqlite.connect
-
-    async def conectar_spy(database: object, **kwargs: object) -> aiosqlite.Connection:
-        conn = await conectar_real(database, **kwargs)  # type: ignore[arg-type]
-        return _SpyIOError(conn)  # type: ignore[return-value]
-
-    monkeypatch.setattr(aiosqlite, "connect", conectar_spy)
-    _sembrar_db_en_modo_delete(db_path)
-    wal_path = Path(str(db_path) + "-wal")
-    shm_path = Path(str(db_path) + "-shm")
-    wal_path.write_bytes(b"orphan")
-    shm_path.write_bytes(b"orphan")
-    manager = DatabaseLifecycleManager(
-        db_paths=[db_path],
-        config=DatabaseLifecycleConfig(busy_timeout_ms=200),
-    )
-    try:
-        # Clase C traga el error y renombra — NO debe propagar.
-        await manager._recover_orphaned_wal(db_path, wal_path, shm_path)
-        # Post-fix: rename forense existe.
-        assert _sidecars_renombrados(db_path), "un OperationalError no-BUSY debe ir a clase C (rename forense)"
-    finally:
-        with contextlib.suppress(Exception):
-            await manager.shutdown_all()
-
-
 async def test_recovery_close_no_confirmado_conserva_ownership(
     db_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1380,7 +1320,7 @@ async def test_recovery_close_no_confirmado_conserva_ownership(
     path nunca vuelve a servir sin que antes se cierre la conexión.
 
     Spy: la conexión capturada por ``aiosqlite.connect`` falla al
-    ``close()``. El recovery debe propagar la contención (clase A) y la
+    ``close()``. El recovery debe propagar la contención y la
     conexión debe quedar registrada + path cuarentenado.
 
     Red pre-fix: ``_cerrar_conexion_de_recovery`` sólo loguea
@@ -1436,7 +1376,7 @@ async def test_recovery_close_no_confirmado_conserva_ownership(
     )
     try:
         with pytest.raises(sqlite3.OperationalError, match="database is locked"):
-            await manager._recover_orphaned_wal(db_path, wal_path, shm_path)
+            await manager._recover_orphaned_wal(db_path)
         assert spys, "el spy debió capturar la conexión"
         assert spys[0]._cerrada, "el close de la conexión temporal se intentó"
         # Ownership retenido: la conexión quedó registrada para que
@@ -1463,39 +1403,30 @@ async def test_init_no_publica_reemplazo_tras_close_no_confirmado_en_recovery(
     db_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Interleaving adversarial: recovery clase C + close NO confirmado.
+    """Interleaving adversarial: recovery fallido + close NO confirmado.
 
     Secuencia reproducida (determinista, SQLite real, sin sleeps):
 
         _init_single()
           → detecta orphan WAL/SHM
           → _recover_orphaned_wal()
-          → clase C (OSError en el pragma WAL, error TRAGADO tras el rename)
-          → _recovery_rename_forense()
+          → OSError en el pragma WAL
           → _cerrar_conexion_de_recovery() con close() FALLIDO
           → registra la conexión temporal + cuarentena del path
-          → el recovery RETORNA (la clase C no propaga)
-          → _init_single continúa Step 2
-          → abre una segunda conexión y PISA _connections[path]
 
-    Ese pisón destruye el único owner registrado de una conexión temporal
-    posiblemente viva: la cuarentena queda vacía de contenido, porque
-    ``shutdown_all()`` ya no encuentra en el registro la conexión que debía
-    reintentar cerrar.
+    Cuando el recovery se tragaba ese error, _init_single seguía con el Step 2, abría
+    una segunda conexión y PISABA _connections[path]: destruía el único owner
+    registrado de una conexión posiblemente viva, y ``shutdown_all()`` ya no la
+    encontraba para reintentar el cierre.
 
-    Propiedad bajo test: si el recovery retuvo ownership porque el cierre
-    no se confirmó, NINGUNA ruta de inicialización puede abrir ni publicar
-    una conexión de reemplazo. El init falla cerrado con
-    ``DatabaseConnectionQuarantinedError`` (no con la OSError tragada por
-    la clase C, ni con éxito silencioso).
-
-    Red pre-fix: Step 2 corría, ``aiosqlite.connect`` se llamaba DOS veces
-    y ``_connections[path]`` apuntaba a la segunda conexión — el test
-    fallaba en los tres oráculos (excepción, identidad y conteo).
+    Propiedad bajo test: si el recovery retuvo ownership porque el cierre no se
+    confirmó, NINGUNA ruta de inicialización puede abrir ni publicar una conexión de
+    reemplazo. El primer intento falla con el error del recovery y los siguientes con
+    la cuarentena.
     """
 
-    class _SpyCloseFallaClaseC:
-        """Delega execute; OSError en el pragma WAL (clase C) y close fallido."""
+    class _SpyCloseFalla:
+        """Delega execute; OSError en el pragma WAL y close fallido."""
 
         def __init__(self, conn: aiosqlite.Connection) -> None:
             self._conn = conn
@@ -1514,15 +1445,15 @@ async def test_init_no_publica_reemplazo_tras_close_no_confirmado_en_recovery(
             return getattr(self._conn, item)
 
     conectar_real = aiosqlite.connect
-    spys: list[_SpyCloseFallaClaseC] = []
+    spys: list[_SpyCloseFalla] = []
     conexiones_reales: list[aiosqlite.Connection] = []
 
     async def conectar_spy(database: object, **kwargs: object) -> aiosqlite.Connection:
         conn = await conectar_real(database, **kwargs)  # type: ignore[arg-type]
         conexiones_reales.append(conn)
         if not spys:
-            # La conexión TEMPORAL del recovery: clase C + close fallido.
-            spy = _SpyCloseFallaClaseC(conn)  # type: ignore[arg-type]
+            # La conexión TEMPORAL del recovery: error + close fallido.
+            spy = _SpyCloseFalla(conn)  # type: ignore[arg-type]
             spys.append(spy)
             return spy  # type: ignore[return-value]
         # Cualquier conexión posterior delega limpia: post-fix NO debe
@@ -1541,9 +1472,10 @@ async def test_init_no_publica_reemplazo_tras_close_no_confirmado_en_recovery(
     )
     path_str = str(db_path.resolve())
     try:
-        # El init completo NO puede publicar una conexión de reemplazo:
-        # falla cerrado con la excepción del lifecycle, no con la OSError
-        # que la clase C tragó, ni con éxito silencioso.
+        # El init completo NO puede publicar una conexión de reemplazo: falla con
+        # el error del recovery y, si alguien insiste, con la cuarentena.
+        with pytest.raises(DatabaseWalRecoveryError):
+            await manager.get_connection(db_path)
         with pytest.raises(DatabaseConnectionQuarantinedError):
             await manager.get_connection(db_path)
 
@@ -1576,25 +1508,22 @@ async def test_recovery_close_no_confirmado_no_renombra_wal(
     db_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Close no confirmado del recovery => WAL intacto, sin rename.
+    """Close no confirmado del recovery => WAL intacto, path en cuarentena y error visible.
 
-    Propiedad: si el cierre de la conexión temporal del recovery NO se
-    confirma, el archivo sigue bajo una conexión posiblemente viva.
-    Renombrar el WAL en ese estado rompe la integridad del archivo bajo
-    un handler activo. Por eso ``_recovery_rename_forense`` sólo puede
-    renombrar si el cierre está CONFIRMADO (``_cerrar_conexion_de_recovery``
-    retorna True).
+    Si el cierre de la conexión temporal NO se confirma, el archivo sigue bajo una
+    conexión posiblemente viva: tocar el WAL ahí rompería la base bajo un handler
+    activo.
 
     Escenario determinista:
     1. Orphan WAL/SHM (post-crash).
-    2. Clase C (``OSError`` en el execute del pragma WAL).
-    3. El close de la temp connection está forzado a fallar.
+    2. ``OSError`` en el execute del pragma WAL.
+    3. El close de la conexión temporal está forzado a fallar.
     4. ``_cerrar_conexion_de_recovery`` registra y monta cuarentena.
-    5. El rename NO debe correr: el WAL permanece en ``<path>-wal``.
+    5. El error se propaga y el WAL permanece en ``<path>-wal``.
     """
 
     class _SpyCloseFallaWal:
-        """Clase C en execute + close deliberadamente fallido."""
+        """Error de E/S en execute + close deliberadamente fallido."""
 
         def __init__(self, conn: aiosqlite.Connection) -> None:
             self._conn = conn
@@ -1629,11 +1558,10 @@ async def test_recovery_close_no_confirmado_no_renombra_wal(
         config=DatabaseLifecycleConfig(busy_timeout_ms=50),
     )
     try:
-        # Clase C traga el error --- no debe renombrar el WAL porque
-        # el close de la conexión temporal NO se confirmó.
-        await manager._recover_orphaned_wal(db_path, wal_path, shm_path)
+        with pytest.raises(DatabaseWalRecoveryError):
+            await manager._recover_orphaned_wal(db_path)
         assert wal_path.exists(), (
-            "el close no se confirmó y el WAL fue renombrado igualmente: "
+            "el close no se confirmó y el WAL se movió igualmente: "
             "esto viola la integridad del archivo bajo una conexión potencialmente viva"
         )
         path_str = str(db_path.resolve())
@@ -1641,68 +1569,6 @@ async def test_recovery_close_no_confirmado_no_renombra_wal(
         assert manager._connections.get(path_str) is not None, (
             "ownership debe quedar registrado para que shutdown_all() lo cierre"
         )
-    finally:
-        with contextlib.suppress(Exception):
-            await manager.shutdown_all()
-        for real in conexiones_reales:
-            with contextlib.suppress(Exception):
-                await real.close()
-
-
-async def test_recovery_exception_generica_va_a_clase_c_rename(
-    db_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``Exception`` genérica (no-sqlite) en recovery va a clase C (rename).
-
-    Ancla el ORDEN de los excepts: ``sqlite3.OperationalError`` →
-    ``Exception`` → ``BaseException``. Si ``BaseException`` queda antes
-    de ``Exception`` (bug de reorden), una ``OSError`` genérica caería
-    en clase B (propagar sin rename) en vez de clase C (rename forense).
-
-    El spy inyecta una ``OSError`` en el execute del WAL pragma. Clase C
-    debe tragar el error y renombrar.
-
-    Red pre-fix (con orden invertido): ``OSError`` cae en
-    ``except BaseException`` → PROPAGA sin rename.
-    """
-
-    class _SpyOSError:
-        def __init__(self, conn: aiosqlite.Connection) -> None:
-            self._conn = conn
-            self._disparado = False
-
-        def execute(self, sql: object, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
-            if isinstance(sql, str) and "PRAGMA journal_mode=WAL" in sql and not self._disparado:
-                self._disparado = True
-                return _RaiseAsyncCtx(OSError("fallo de E/S deliberado"))
-            return self._conn.execute(sql, *args, **kwargs)  # type: ignore[arg-type]
-
-        def __getattr__(self, item: str) -> object:
-            return getattr(self._conn, item)
-
-    conectar_real = aiosqlite.connect
-    conexiones_reales: list[aiosqlite.Connection] = []
-
-    async def conectar_spy(database: object, **kwargs: object) -> aiosqlite.Connection:
-        conn = await conectar_real(database, **kwargs)  # type: ignore[arg-type]
-        conexiones_reales.append(conn)
-        return _SpyOSError(conn)  # type: ignore[return-value]
-
-    monkeypatch.setattr(aiosqlite, "connect", conectar_spy)
-    _sembrar_db_en_modo_delete(db_path)
-    wal_path = Path(str(db_path) + "-wal")
-    shm_path = Path(str(db_path) + "-shm")
-    wal_path.write_bytes(b"orphan")
-    shm_path.write_bytes(b"orphan")
-    manager = DatabaseLifecycleManager(
-        db_paths=[db_path],
-        config=DatabaseLifecycleConfig(busy_timeout_ms=200),
-    )
-    try:
-        # Clase C traga el error y renombra — NO debe propagar.
-        await manager._recover_orphaned_wal(db_path, wal_path, shm_path)
-        assert _sidecars_renombrados(db_path), "una Exception genérica debe ir a clase C (rename forense)"
     finally:
         with contextlib.suppress(Exception):
             await manager.shutdown_all()
@@ -1722,14 +1588,14 @@ async def test_recovery_contencion_propagada_sin_renombrar_wal(
     inyecta BUSY (``sqlite_errorcode=5``, la MISMA forma que el bypass
     real del busy handler en la promoción SHARED→EXCLUSIVE). Con
     ``busy_timeout_ms=50`` el loop de reintento agota la ventana en
-    ~50ms y propaga el último error real. La clase A del recovery debe
+    ~50ms y propaga el último error real. El recovery debe
     propagarlo SIN renombrar el WAL (CONTENCIÓN != CORRUPCIÓN).
 
     A diferencia del test previo, aquí no se sustituye ``_enter_wal_mode``:
     la decisión de retry y deadline la toma el código de producción real;
     el spy sólo modela la fuente de BUSY que un holder real dispararía.
 
-    Red pre-fix: la clase A renombra el WAL como evidencia forense.
+    Red pre-fix: la contención renombraba el WAL como evidencia forense.
     """
     import sky_claw.app.core.db_lifecycle as db_lifecycle
 
@@ -1774,12 +1640,10 @@ async def test_recovery_contencion_propagada_sin_renombrar_wal(
         config=DatabaseLifecycleConfig(busy_timeout_ms=50),
     )
     try:
-        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
-            await manager._recover_orphaned_wal(
-                db_path,
-                wal_path,
-                shm_path,
-            )
+        with pytest.raises(sqlite3.OperationalError, match="database is locked") as excinfo:
+            await manager._recover_orphaned_wal(db_path)
+        # Otra instancia abierta no es un disco lleno: el operador no debe leer «liberá espacio».
+        assert not isinstance(excinfo.value, DatabaseWalRecoveryError)
         # INVARIANTE: no hay forensic rename. La contención no corrompió el archivo.
         assert not _sidecars_renombrados(db_path), (
             "contención NO es corrupción: el WAL original debe seguir existiendo sin rename forense"
@@ -2191,7 +2055,7 @@ async def test_recovery_cierra_conexion_temporal_al_cancelar(
         config=DatabaseLifecycleConfig(busy_timeout_ms=5000),
     )
     try:
-        tarea = asyncio.create_task(manager._recover_orphaned_wal(db_path, wal_path, shm_path))
+        tarea = asyncio.create_task(manager._recover_orphaned_wal(db_path))
         # Esperar a que el recovery haya abierto la conexión y entrado al sleep.
         for _ in range(50):
             await asyncio.sleep(0.02)

@@ -36,7 +36,9 @@ Contrato de estado (vocabulario cerrado)
 ``AUSENTE``      no hay base en esa raíz (nada que inventariar).
 ``OK``           base legible y sin señales de trabajo en vuelo.
 ``PENDIENTE``    hay al menos una operación ``pending``/no terminal.
-``ILEGIBLE``     el archivo existe pero no se puede leer como base SQLite.
+``ILEGIBLE``     el archivo existe pero no se puede leer como base SQLite, o se
+                 lee pero no se puede afirmar qué contiene (p. ej. hay un
+                 ``*-wal.corrupted.*`` apartado al lado).
 ``SIN_PERMISO``  existe pero el proceso no puede abrirlo.
 
 Sólo ``OK``/``AUSENTE`` permiten avanzar. El resto ⇒ HOLD (no mutar).
@@ -132,6 +134,11 @@ _TABLAS_JOURNAL: Final[tuple[str, ...]] = tuple(_CONTRATO_JOURNAL)
 #: lease vieja en un HOLD perpetuo.
 _TABLA_LOCKS: Final[str] = "resource_locks"
 _COLUMNA_VENCIMIENTO: Final[str] = "expires_at"
+
+#: Sufijo con el que el recovery anterior a H-1 apartaba el ``-wal`` ante cualquier
+#: error, y bytes del encabezado de un WAL: hasta ahí no hay ninguna transacción.
+_SUFIJO_WAL_APARTADO: Final[str] = "-wal.corrupted."
+_BYTES_ENCABEZADO_WAL: Final[int] = 32
 
 
 @dataclass(frozen=True)
@@ -398,9 +405,40 @@ def _indice_de_la_columna(cursor: sqlite3.Cursor) -> int | None:
     return None
 
 
+def _wal_apartados(ruta: pathlib.Path) -> list[str]:
+    """Nombres de los ``-wal`` de *ruta* que una versión anterior apartó con transacciones adentro.
+
+    Uno vacío o con sólo el encabezado no guarda nada y no cuenta: frenar el arranque
+    por él sería un bloqueo sin nada que rescatar. Sólo la carpeta inexistente es
+    ausencia: un apartado que no se puede medir propaga y el llamador bloquea.
+    """
+    try:
+        nombres = os.listdir(ruta.parent)
+    except FileNotFoundError:
+        return []
+    return sorted(
+        nombre
+        for nombre in nombres
+        if nombre.startswith(ruta.name + _SUFIJO_WAL_APARTADO)
+        and os.stat(ruta.with_name(nombre)).st_size > _BYTES_ENCABEZADO_WAL
+    )
+
+
 def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
     """Inspecciona UNA base sin modificarla. Nunca lanza: clasifica."""
     try:
+        apartados = _wal_apartados(ruta)
+        if apartados:
+            # La base puede abrir bien y no tener lo que se confirmó en ese WAL
+            # (incluida una TX pendiente): ``OK`` o ``AUSENTE`` serían falsos verdes.
+            return InformeDeBase(
+                ruta=ruta,
+                estado=ESTADO_ILEGIBLE,
+                detalle=(
+                    f"una versión anterior apartó trabajo en {', '.join(apartados)}; no lo borres: "
+                    "se rescata con §2.1 de docs/operations/d01_cutover_base_de_coordinacion.md"
+                ),
+            )
         if not _presente(ruta):
             # Un ``-wal`` huérfano (restauración incompleta) puede contener commits
             # que nadie compuso todavía: no es «no hay base».

@@ -43,6 +43,8 @@ from sky_claw.local.parallax_unattended.auditor import (
 )
 
 _NIVELES_DE_255_A_0 = (255, 0, 218, 182, 145, 109, 72, 36)
+#: Lo mínimo que ``dictar`` pide de la corrida (el auditor no la mira): solo la usan los casos que pasan por los dos.
+_CORRIDA = {"id": "c" * 32, "estado": "TERMINADA", "inicio": "2026-12-22T10:00:00Z", "fin": "2026-12-22T10:30:00Z"}
 
 
 def _bloque(extremo_alto: int, extremo_bajo: int, indices: Sequence[int] | int = 0) -> bytes:
@@ -613,6 +615,7 @@ def test_una_retirada_presente_se_audita_aunque_no_quede_ningun_artefacto_escrit
     informe["encoder"] = {"texconv_version": "may2026", "texconv_sha256": "a" * 64}
     informe["omitidas_al_enumerar"] = []
     informe["interrupcion"] = None
+    informe["corrida"] = dict(_CORRIDA)
     informe["conteos"] = {"EN_REVISION": 1, "ESCRITA": 0, "NO_ESCRITA": 0, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0}
     assert combinar(dictar(informe), auditoria).veredicto is VeredictoDelLote.FAIL
 
@@ -629,6 +632,7 @@ def test_una_retirada_que_sigue_en_disco_degrada_el_veredicto_final_a_fail(tmp_p
     informe["encoder"] = {"texconv_version": "may2026", "texconv_sha256": "a" * 64}
     informe["omitidas_al_enumerar"] = []
     informe["interrupcion"] = None
+    informe["corrida"] = dict(_CORRIDA)
     informe["conteos"] = {"EN_REVISION": 0, "ESCRITA": 1, "NO_ESCRITA": 0, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0}
 
     final = combinar(dictar(informe), auditar(informe, tmp_path))
@@ -779,6 +783,7 @@ def test_un_informe_solo_con_retiradas_ausentes_no_se_vuelve_falla_por_no_tener_
     informe["encoder"] = {"texconv_version": "may2026", "texconv_sha256": "a" * 64}
     informe["omitidas_al_enumerar"] = []
     informe["interrupcion"] = None
+    informe["corrida"] = dict(_CORRIDA)
     informe["conteos"] = {"EN_REVISION": 1, "ESCRITA": 0, "NO_ESCRITA": 0, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0}
 
     final = combinar(dictar(informe), auditar(informe, tmp_path))

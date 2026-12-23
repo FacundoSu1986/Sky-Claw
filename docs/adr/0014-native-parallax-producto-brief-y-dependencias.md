@@ -1126,9 +1126,9 @@ el exportador y el escritor. No es NP-A0 completo: ver «Qué falta».
   pudo inspeccionar aborta la corrida con código 2 (sin ver no se sabe si está). Las omisiones deliberadas (un enlace, un `*_p.dds` autoral al
   lado, una ruta inadmisible, un duplicado) no son errores de lectura y cuentan como «no incluidas».
 - **Errores tipados.** `ERRORES_POR_ARCHIVO` enumera lo que hace fallar UNA ruta (los de decodificación, integración, gate, exportación, procedencia,
-  origen y `OSError`); un test por AST prohíbe cualquier `except` desnudo o de `Exception`. Lo demás es un bug y sube. Una entrada que viola el
+  origen, `OSError` y, desde el 2026-12-22, `MemoryError`); un test por AST prohíbe cualquier `except` desnudo o de `Exception`. Lo demás es un bug y sube. Una entrada que viola el
   contrato (dos rutas de salida iguales sin distinguir mayúsculas) se rechaza entera antes de tocar nada (`LoteInvalidoError`).
-- **Vocabulario cerrado de estados** (`EstadoDeArchivo`: `ESCRITA`, `EN_REVISION`, `NO_PROCESADA`, `NO_ESCRITA`, `SIN_CONFIRMAR`): un test falla si se agrega uno sin caso. `SIN_CONFIRMAR` y el campo `interrupcion` del informe (#834) declaran una escritura cortada por el candado o el disco; se agregaron SIN subir `VERSION_DEL_LOTE` (entra a la procedencia e invalidaría las cachés) y la capa desatendida los trata como falla.
+- **Vocabulario cerrado de estados** (`EstadoDeArchivo`: `ESCRITA`, `EN_REVISION`, `NO_PROCESADA`, `NO_ESCRITA`, `SIN_CONFIRMAR`): un test falla si se agrega uno sin caso. `SIN_CONFIRMAR` y el campo `interrupcion` del informe (#834) declaran una escritura cortada por el candado, el disco o la memoria; se agregaron SIN subir `VERSION_DEL_LOTE` (entra a la procedencia e invalidaría las cachés) y la capa desatendida los trata como falla.
 - **La línea de comandos es un borde delgado.** Los códigos de salida están anclados (0 bien, 1 alguna textura falló, 2 uso o configuración, 3 salida
   ocupada por otra instancia, 130 interrumpido). El test del 3 **encontró un defecto real** al escribirlo: `SalidaOcupadaError` es subclase de
   `SalidaNoEscribibleError` y su `except` estaba detrás, así que una salida ocupada salía como error de configuración (código 2). Orden corregido.
@@ -1706,3 +1706,34 @@ no sobre la exportada: no cambian. La `amplitud` del informe describe la exporta
 `test_todo_miembro_de_centrado_produce_una_altura_valida` y `test_todo_centrado_tiene_una_procedencia_definida` (enumeran `Centrado`), y `test_centrado_ninguno_es_el_valor_por_defecto_y_no_cambia_un_solo_valor`.
 
 **No verificado.** Cuánto se corren las texturas reales (los campos medidos son sintéticos y extremos); si el juego toma 0,5 como nivel neutro; cuál de las dos salidas se ve mejor. Queda la prueba A/B en el rig.
+
+### Actualización: una textura no tumba el lote y el informe dice de qué corrida es (2026-12-22)
+
+**Contexto.** Una auditoría propia encontró que una sola textura podía llevarse la corrida entera. **Medido con la CLI** (Linux, proceso limitado a 2,5 GiB, cuatro texturas de 512² y una de 4096²
+en el medio, `--bordes neumann`, doble solo de `texconv`): un `MemoryError` sin atrapar, ningún informe y ninguna salida, con dos texturas ya calculadas. Lo mismo hacía una imagen dañada después de
+la cabecera: `Image.open` traduce sus errores, pero `load()` no. De 8.617 PNG dañados a mano (Pillow 13.0.0, los 17 tipos de trozo que interpreta) escapaban 873: 865 con `SyntaxError` y 8 con
+`IndexError`. Y como el informe se escribía recién al final, una corrida que moría dejaba en disco el de la **anterior**, que se leía como el resultado de la última.
+
+**Decisión.**
+
+- **`MemoryError` es un fallo por archivo** (`ERRORES_POR_ARCHIVO`) y un corte declarado si ocurre al escribir (`ERRORES_DE_LA_ESCRITURA`): cuánta memoria hace falta depende del tamaño de cada
+  textura. El error de medir se convierte en texto dentro del hilo que lo sufrió: su traceback retiene los arrays, y al cruzar al bucle de eventos podían seguir vivos cuando ya empezaba la siguiente.
+- **`decode.py` traduce `SyntaxError` e `IndexError`**, solo lo demostrado. El test enumera los tipos de trozo de Pillow: una versión que deje escapar otra cosa lo rompe.
+- **El informe lleva `corrida`** (`id`, `estado`, `inicio`, `fin`). Se escribe al empezar (`EN_CURSO`) y se reemplaza al terminar (`TERMINADA`). `cli._correr_lote` es el único camino de los comandos a
+  `procesar_lote`, así que ninguno puede olvidarse de marcarlo.
+- **La capa desatendida lo exige**: `EN_CURSO` es `FAIL` (`CORRIDA_SIN_TERMINAR`) y un informe sin la clave es `INCONSISTENTE`.
+
+**Consecuencias.** (1) El mismo escenario publica 4 de 5, sale con 1 y el informe dice qué textura no entró y por qué. (2) **Cambia un comportamiento:** si el informe no se puede escribir se dice al empezar,
+con código 2 y sin procesar nada; antes se procesaba todo y se avisaba al final con código 1. (3) Lo que se rechaza antes de empezar (una carpeta mal puesta) no toca el informe anterior. (4) No se subió
+`VERSION_DEL_LOTE` (entra a la procedencia e invalidaría todas las cachés): un informe de una versión anterior es `INCONSISTENTE` hasta volver a correr el lote. (5) Dos corridas a la vez con el mismo
+`--informe` se pisan, como antes.
+
+**Descartado.** Atrapar `Exception` por archivo: taparía bugs. Estimar la memoria y saltear la textura antes de intentar: depende de los bordes y de lo que el operador tenga abierto, y un umbral nuestro
+rechazaría texturas que entran. Un archivo de marca aparte del informe: serían dos que se pueden contradecir. Comparar la fecha del informe con la de las texturas: depende del reloj.
+
+**Ancla.** `test_los_errores_de_una_textura_son_exactamente_estos` y `test_los_errores_de_la_escritura_son_exactamente_el_candado_el_disco_y_la_memoria` (igualdad literal), `test_ningun_trozo_danado_de_un_png_escapa_sin_tipar`
+(enumera), `test_la_memoria_de_la_textura_que_no_entro_se_suelta_antes_de_seguir`, `test_el_producto_llega_al_lote_por_un_solo_camino_que_es_el_que_marca_el_informe` (censo por AST) y
+`test_los_estados_de_la_corrida_son_los_que_escribe_el_generador` (paridad con la capa desatendida).
+
+**No verificado.** Quedarse sin memoria en Windows: se midió en Linux, limitando el proceso. Si el sistema lo mata en vez de negarle la memoria, queda la marca `EN_CURSO` (probado matando el proceso, sin el
+sistema real sin memoria). Nada de esto se corrió en el rig con el `texconv` real.
