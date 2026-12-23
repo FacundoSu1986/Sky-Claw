@@ -37,7 +37,18 @@ _MODOS_Y_SU_POSICIONAL: dict[str, bool] = {
     "vfs-quarantine": False,
     "bodyslide-recovery": False,
     "load-order-cutover": False,
+    "stage6": True,
 }
+
+
+@pytest.fixture(autouse=True)
+def _gate_stage6_neutro_en_main(monkeypatch):
+    """El gate de stage6 (rutas privadas de la VM) tiene su propia suite (test_wb315_product_entry); aquí ``main()`` se
+    prueba como despachador de modos, así que el gate se neutraliza para que cada falla inyectada llegue a su punto."""
+    from sky_claw import __main__ as main_module
+
+    monkeypatch.setattr(main_module, "validate_stage6_entry", lambda _argv: None)
+
 
 # ------------------------------------------------------------------
 # Argument parsing
@@ -675,6 +686,7 @@ _MODOS_Y_SI_SU_FALLO_ABRE_EL_DIALOGO: dict[str, bool] = {
     "vfs-quarantine": False,
     "bodyslide-recovery": False,
     "load-order-cutover": False,
+    "stage6": False,  # campaña desatendida de laboratorio: sin operador mirando, sale con código y traceback
 }
 
 

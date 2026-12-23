@@ -69,7 +69,9 @@ class _BrokerConCli:
             virtual_data_dir=self._rutas["data_virtual"],
             descriptor_path=self._rutas["mo2"] / "descriptor.json",
         )
-        with patch("sky_claw.local.tools.synthesis_runner.run_capture", self._cli):
+        # RC6: en el worker brokered el CLI hereda el Job del worker por `_capturar_synthesis_en_job` (sin
+        # reasignar por PID); ése es el punto de captura real, no `synthesis_runner.run_capture`.
+        with patch("sky_claw.local.mo2.vfs_worker._capturar_synthesis_en_job", self._cli):
             return await execute_worker_manifest(manifest, grandchild_probe=_probe_ok)
 
 

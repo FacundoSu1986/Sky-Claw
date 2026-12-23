@@ -47,10 +47,12 @@ from dataclasses import dataclass
 import pytest
 
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import JOB_LIST_V1
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
     PROTOCOL_VERSION,
     BridgeCommandError,
     BridgeLaunchController,
+    BridgeTerminationError,
     JobObject,
 )
 from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
@@ -60,6 +62,7 @@ from sky_claw.local.mo2.vfs_ipc import read_authenticated_message, write_authent
 from sky_claw.local.mo2.vfs_job_identity import PruebaDeJob
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest
 from sky_claw.local.mo2.vfs_worker import VfsToolExecution, run_worker_session
+from tests._native_launcher import LanzadorNativoFalso
 
 #: Formato que el bridge acepta para ``job_object`` (``Local\SkyClawVfs-<32 hex>``); el broker lo genera en producción.
 _NOMBRE_DEL_JOB = "Local\\SkyClawVfs-" + "ab" * 16
@@ -88,25 +91,23 @@ class _OrganizerConLinea:
 
 
 class _JobConLinea:
-    """Doble del Job: anota en ``linea`` cada paso del bridge y puede fallar en la asignación o en la adopción."""
+    """Doble del Job: anota en ``linea`` cada paso del bridge; ``falla_nativa`` hace fallar al lanzador nativo DESPUÉS del
+    arranque (el proceso ya existe). RC6 no tiene adopción posterior: la contención la da el lanzador nativo JobList."""
 
-    def __init__(self, linea: list[str], *, fallar_en: str | None = None) -> None:
+    def __init__(self, linea: list[str], *, falla_nativa: Exception | None = None) -> None:
         self._linea = linea
-        self._fallar_en = fallar_en
+        self.bitacora = linea  # LanzadorNativoFalso anota aquí "job_list" antes de arrancar el proceso
+        self.falla_nativa = falla_nativa
         self.nombre: str | None = None
         self.terminado = False
         self.cerrado = False
 
-    def assign(self, process_handle: int) -> None:
-        if self._fallar_en == "assign":
-            raise BridgeCommandError("AssignProcessToJobObject falló: simulado")
-        self._linea.append("assign")
+    @property
+    def handle_for_native_launch(self) -> int:
+        return 456
 
-    def adopt_descendants(self, process_handle: int) -> int:
-        if self._fallar_en == "adopt":
-            raise BridgeCommandError("no se pudo adoptar a un descendiente: simulado")
-        self._linea.append("adopt")
-        return 0
+    def assign(self, process_handle: int) -> None:
+        self._linea.append("assign")
 
     def active_processes(self) -> int:
         return 0  # el Job queda vacío al salir el worker: el monitor confirma y emite ``worker_exit`` sin terminar nada
@@ -124,7 +125,7 @@ def test_el_doble_del_job_implementa_todo_el_protocolo_del_bridge() -> None:
     protocolo = {nombre for nombre in vars(JobObject) if not nombre.startswith("_")}
 
     # Assert: el protocolo congelado por igualdad literal, y el doble lo cubre entero.
-    assert protocolo == {"assign", "adopt_descendants", "active_processes", "terminate", "close"}
+    assert protocolo == {"handle_for_native_launch", "assign", "active_processes", "terminate", "close"}
     assert protocolo <= {nombre for nombre in dir(_JobConLinea) if not nombre.startswith("_")}
 
 
@@ -132,7 +133,9 @@ def _controlador(
     tmp_path: pathlib.Path,
     linea: list[str],
     *,
-    fallar_en: str | None = None,
+    falla_nativa: Exception | None = None,
+    nativo: bool = True,
+    handles_cerrados: list[int] | None = None,
 ) -> tuple[BridgeLaunchController, _OrganizerConLinea, _JobConLinea, dict[str, object]]:
     jobs = tmp_path / "jobs"
     jobs.mkdir()
@@ -143,7 +146,7 @@ def _controlador(
     descriptor = tmp_path / "descriptor.json"
     descriptor.write_text("{}", encoding="utf-8")
     organizer = _OrganizerConLinea(linea)
-    job = _JobConLinea(linea, fallar_en=fallar_en)
+    job = _JobConLinea(linea, falla_nativa=falla_nativa)
 
     def crear_job(nombre: str) -> _JobConLinea:
         # El Job nace ANTES que el proceso y con el nombre que pidió el broker (el worker lo abre por ese nombre).
@@ -160,6 +163,8 @@ def _controlador(
         send_event=lambda evento: linea.append(str(evento.get("type") or evento.get("event"))),
         job_factory=crear_job,
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
+        process_handle_closer=(handles_cerrados.append if handles_cerrados is not None else (lambda _h: None)),
+        native_launcher=LanzadorNativoFalso() if nativo else None,
     )
     mensaje: dict[str, object] = {
         "protocol_version": PROTOCOL_VERSION,
@@ -173,7 +178,7 @@ def _controlador(
     return controlador, organizer, job, mensaje
 
 
-def test_el_bridge_asigna_y_adopta_en_el_job_object_antes_de_emitir_launch_ack(tmp_path: pathlib.Path) -> None:
+def test_el_bridge_lanza_dentro_del_job_nativo_antes_de_emitir_launch_ack(tmp_path: pathlib.Path) -> None:
     # Arrange
     linea: list[str] = []
     controlador, organizer, job, mensaje = _controlador(tmp_path, linea)
@@ -183,35 +188,48 @@ def test_el_bridge_asigna_y_adopta_en_el_job_object_antes_de_emitir_launch_ack(t
     organizer.liberar.set()
     controlador.wait_for_monitors(timeout=1)
 
-    # Assert: el Job nace primero con el nombre pedido; el worker ya CORRÍA al asignarse (ventana inherente) y el ack
-    # va DESPUÉS de la asignación Y de la adopción de los descendientes que hubieran nacido antes.
-    assert linea[:5] == ["job", "startApplication", "assign", "adopt", "launch_ack"]
+    # Assert: el Job nace primero con el nombre pedido, el lanzador nativo JobList abre la contención ANTES de que exista
+    # el proceso (sin ventana de adopción) y el ack va DESPUÉS. Ni asignación ni adopción posteriores.
+    assert linea[:4] == ["job", "job_list", "startApplication", "launch_ack"]
+    assert "assign" not in linea
     assert job.nombre == _NOMBRE_DEL_JOB
 
 
-@pytest.mark.parametrize(
-    ("fallo", "texto_del_error"),
-    [
-        ("assign", "AssignProcessToJobObject"),
-        ("adopt", "adoptar a un descendiente"),
-    ],
-)
-def test_si_la_contencion_en_el_job_falla_no_hay_launch_ack_y_se_termina_al_worker(
-    tmp_path: pathlib.Path, fallo: str, texto_del_error: str
+def test_si_la_contencion_nativa_falla_tras_arrancar_no_hay_launch_ack_y_no_se_acredita_terminalidad(
+    tmp_path: pathlib.Path,
 ) -> None:
-    # Arrange
+    # Arrange: el proceso ya arrancó cuando falla el lanzador nativo.
     linea: list[str] = []
-    controlador, organizer, job, mensaje = _controlador(tmp_path, linea, fallar_en=fallo)
+    cerrados: list[int] = []
+    controlador, organizer, job, mensaje = _controlador(
+        tmp_path, linea, falla_nativa=RuntimeError("contención JobList falló: simulado"), handles_cerrados=cerrados
+    )
 
     # Act
-    with pytest.raises(BridgeCommandError, match=texto_del_error):
+    with pytest.raises(BridgeTerminationError, match="terminalidad no acreditada"):
         controlador.launch(mensaje)
 
-    # Assert: ningún ack de supervisión, y el worker sin supervisar se termina y se espera.
+    # Assert: ningún ack; el Job se termina y se cierra y el HANDLE se libera, pero el hilo Qt NO espera: la
+    # terminalidad queda sin acreditar (la decide el broker, que veta el rollback).
     assert "launch_ack" not in linea
     assert job.terminado is True
     assert job.cerrado is True
-    assert organizer.esperas == 1
+    assert cerrados == [123]
+    assert organizer.esperas == 0
+
+
+def test_sin_lanzador_nativo_joblist_el_bridge_falla_cerrado_antes_de_crear_el_job(tmp_path: pathlib.Path) -> None:
+    # Arrange: bridge sin proveedor nativo (USVFS stock): no hay forma segura de contener el árbol.
+    linea: list[str] = []
+    controlador, organizer, _job, mensaje = _controlador(tmp_path, linea, nativo=False)
+
+    # Act
+    with pytest.raises(BridgeCommandError, match="no se admite adopción posterior"):
+        controlador.launch(mensaje)
+
+    # Assert: no se creó el Job, no se lanzó nada y no hay ack (incompatibilidad explícita, sin degradar a adopción).
+    assert linea == []
+    assert organizer.esperas == 0
 
 
 # ---------------------------------------------------------------------------
@@ -310,6 +328,7 @@ async def _observar_al_worker_ante_la_confirmacion_de_supervision(
                 "instance_id": "portable-main",
                 "session_id": descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
+                "launch_provider": "job_list_v1",
             },
             secreto,
         )
@@ -350,6 +369,7 @@ async def _observar_al_worker_ante_la_confirmacion_de_supervision(
                 "type": "launch_ack",
                 "job_id": manifiesto.job.job_id,
                 "job_object": nombre_del_job,
+                "containment": JOB_LIST_V1,  # lo que acredita el bridge real; sin esto el broker niega y corta
             },
             secreto,
         )
@@ -378,6 +398,8 @@ async def _observar_al_worker_ante_la_confirmacion_de_supervision(
                     "type": "event",
                     "event": "worker_exit",
                     "job_id": manifiesto.job.job_id,
+                    "job_object": nombre_del_job,
+                    "job_empty": True,
                     "wait_ok": True,
                     "exit_code": 0,
                 },

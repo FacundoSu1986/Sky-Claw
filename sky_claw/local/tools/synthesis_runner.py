@@ -24,7 +24,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, Protocol
 
 from sky_claw.app.security.links import rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
@@ -433,6 +433,19 @@ class SynthesisResult:
 # =============================================================================
 
 
+class _SynthesisCapture(Protocol):
+    async def __call__(
+        self,
+        args: list[str],
+        *,
+        timeout: float,
+        cwd: str | None,
+        env: Mapping[str, str],
+        require_job: bool,
+        max_output_bytes: int,
+    ) -> tuple[bytes, bytes, int]: ...
+
+
 class SynthesisRunner:
     """
     Ejecuta pipelines de Mutagen Synthesis en modo CLI headless.
@@ -486,7 +499,7 @@ class SynthesisRunner:
         re.IGNORECASE,
     )
 
-    def __init__(self, config: SynthesisConfig) -> None:
+    def __init__(self, config: SynthesisConfig, *, process_capture: _SynthesisCapture | None = None) -> None:
         """
         Inicializa el runner de Synthesis.
 
@@ -494,6 +507,7 @@ class SynthesisRunner:
             config: Configuración con paths y timeout.
         """
         self._config = config
+        self._process_capture = process_capture
         logger.info(
             "SynthesisRunner inicializado: exe=%s, timeout=%ds",
             config.synthesis_exe,
@@ -1078,14 +1092,27 @@ class SynthesisRunner:
         """
         cwd = str(self._config.working_dir) if self._config.working_dir is not None else None
         try:
-            stdout, stderr, returncode = await run_capture(
-                args,
-                timeout=self._config.timeout_seconds,
-                cwd=cwd,
-                env=self._build_subprocess_env(temp_dir_override=temp_dir_override),
-                require_job=True,
-                max_output_bytes=self._config.max_output_bytes,
-            )
+            env = self._build_subprocess_env(temp_dir_override=temp_dir_override)
+            if self._process_capture is None:
+                # Llamada DIRECTA a run_capture: el inventario de lanzadores (test_contrato_argumentos_cli) la ve por AST.
+                stdout, stderr, returncode = await run_capture(
+                    args,
+                    timeout=self._config.timeout_seconds,
+                    cwd=cwd,
+                    env=env,
+                    require_job=True,
+                    max_output_bytes=self._config.max_output_bytes,
+                )
+            else:
+                # Captura inyectada (ruta brokered: el CLI hereda el Job del worker); mismos argumentos que la directa.
+                stdout, stderr, returncode = await self._process_capture(
+                    args,
+                    timeout=self._config.timeout_seconds,
+                    cwd=cwd,
+                    env=env,
+                    require_job=True,
+                    max_output_bytes=self._config.max_output_bytes,
+                )
         except FileNotFoundError:
             raise SynthesisNotFoundError(self._config.synthesis_exe) from None
         except TimeoutError:

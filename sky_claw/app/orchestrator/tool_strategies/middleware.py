@@ -87,7 +87,9 @@ DESTRUCTIVE_TOOL_PATTERNS: frozenset[str] = frozenset(
         # retirar ``execute_pipeline`` (#862): tanto ``preparar`` como ``verificar``
         # son no destructivas (capturan/contrastan testigo durable sin escribir sobre
         # el parche, el perfil ni ``plugins.txt``) y la construcción manual en Wrye Bash
-        # GUI ya requiere acción explícita del operador.
+        # GUI ya requiere acción explícita del operador. El build headless experimental (ADR 0020)
+        # SÍ muta: su aprobación la exige ``ejecutar_fase_asistida``, no este gate, para no abrir
+        # un modal en la vía asistida.
     }
 )
 

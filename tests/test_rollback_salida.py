@@ -92,6 +92,9 @@ _LO_CONSTRUYEN_POR_ENCARGO: dict[str, str] = {
 #:                     vuelve; la que falla queda nombrada en el resultado (no hay
 #:                     "salida limpia" que esconda un fallo) y tras un corte la
 #:                     recuperación (``reconciliar_tras_corte``) devuelve lo apartado.
+#: ``"snapshot-de-corrida"`` — RC6: delega en ``lab.execute`` con la corrida preparada, que captura el snapshot
+#:                     de esa corrida antes de lanzar y lo restaura sólo con terminalidad confirmada (si no, veta y
+#:                     preserva la postimagen en cuarentena).
 #: ``"apartado"``    — move-aside POR ARCHIVO con journal propio en la raíz de la instancia
 #:                     (PR-L de Grass Cache, D-L2): el journal se escribe ANTES de mover, la
 #:                     operación revierte al fallar y, tras un corte, el barrido de arranque
@@ -122,6 +125,9 @@ MECANISMO_DE_ROLLBACK: dict[str, str] = {
     # lock con target_files=[] porque su rollback no es el snapshot: es el
     # protocolo propio de papelera + pendiente, que el lote no puede saltear.
     "sky_claw/local/native_parallax/output_writer.py": "papelera",
+    # RC6: la etapa 6 headless toma el lock con target_files=[] porque su rollback es el snapshot ESPECÍFICO de la
+    # corrida (reports/<run_id>/snapshot.json) que restaura el laboratorio, vetado si la terminalidad no se confirmó.
+    "sky_claw/local/mo2/wrye_bash_binding.py": "snapshot-de-corrida",
 }
 
 #: Motivo, para los que no revierten su salida. Escribir el racional NO cuenta como
@@ -233,3 +239,22 @@ def test_quien_construye_el_move_aside_por_encargo_nombra_su_motivo() -> None:
     """
     assert all(motivo.strip() for motivo in _LO_CONSTRUYEN_POR_ENCARGO.values())
     assert not set(_LO_CONSTRUYEN_POR_ENCARGO) & _modulos_que_toman_el_lock()
+
+
+def test_quien_revierte_por_snapshot_de_corrida_delega_en_la_transaccion_del_laboratorio() -> None:
+    """``"snapshot-de-corrida"`` no es prosa: quien figura así llama a ``lab.execute`` con ``prepared_run_id``
+    (el que captura y restaura el snapshot de ESA corrida), y quien lo hace tiene que estar clasificado así."""
+    declarados = {m for m, mecanismo in MECANISMO_DE_ROLLBACK.items() if mecanismo == "snapshot-de-corrida"}
+    reales = {
+        ruta.relative_to(_PAQUETE.parent).as_posix()
+        for ruta in _PAQUETE.rglob("*.py")
+        if "lab.execute(" in (texto := ruta.read_text(encoding="utf-8")) and "prepared_run_id=" in texto
+    }
+
+    assert declarados == reales
+
+
+def test_grass_y_stage6_conservan_sus_dos_protocolos_de_recuperacion() -> None:
+    """La tabla AST distingue el apartado por archivo de la instantánea de corrida."""
+    assert MECANISMO_DE_ROLLBACK["sky_claw/local/tools/grass_activacion.py"] == "apartado"
+    assert MECANISMO_DE_ROLLBACK["sky_claw/local/mo2/wrye_bash_binding.py"] == "snapshot-de-corrida"

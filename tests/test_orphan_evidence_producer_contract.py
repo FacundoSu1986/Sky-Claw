@@ -120,6 +120,12 @@ _PRODUCTORES_CONGELADOS: dict[str, list[str]] = {
         "XEditPipelineService._emit_action_manifest",
         "XEditPipelineService._emit_flight_report",
     ],
+    # WB315 mantiene ambas emisiones dentro del préstamo del broker y de las dos reservas.
+    # El ancla inferior comprueba el único punto de despacho y las revalidaciones.
+    "local/mo2/wrye_bash_binding.py": [
+        "PreparedWryeBackend._bajo_reserva",
+        "PreparedWryeBackend._bajo_reserva.finish",
+    ],
 }
 
 _METODOS_DE_EMISION = ("persist_action_manifest", "persist_flight_report")
@@ -157,6 +163,43 @@ def _call_sites_de_emision(ruta: pathlib.Path, arbol: ast.AST) -> dict[str, set[
 
     V().visit(arbol)
     return sitios
+
+
+def test_wb315_emite_solo_bajo_ambas_autoridades_y_el_prestamo() -> None:
+    """Un único despacho bajo D-01 y B4. La igualdad por qualname sola no detecta otra emisión en la misma función."""
+    ruta = _RAIZ_SKY_CLAW / "local/mo2/wrye_bash_binding.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    (clase,) = [n for n in arbol.body if isinstance(n, ast.ClassDef) and n.name == "PreparedWryeBackend"]
+    metodos = {n.name: n for n in clase.body if isinstance(n, ast.AsyncFunctionDef)}
+    (despacho,) = [
+        n for n in ast.walk(arbol) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "_bajo_reserva"
+    ]
+    assert ast.unparse(despacho.func) == "self._bajo_reserva"
+    assert [ast.unparse(a) for a in despacho.args[-2:]] == ["lease", "orden"]
+    reservas, prestamo = [
+        n for n in ast.walk(metodos["__call__"]) if isinstance(n, ast.AsyncWith) and despacho in ast.walk(n)
+    ]
+    assert [ast.unparse(i.context_expr).split("(")[0] for i in reservas.items] == [
+        "lease",
+        "LoadOrderCoordination",
+        "coord.transaccion",
+    ]
+    assert [ast.unparse(i.optional_vars) for i in reservas.items if i.optional_vars] == ["coord", "orden"]
+    assert [ast.unparse(i.context_expr).split("(")[0] for i in prestamo.items] == ["self.broker.prestamo_etapa6"]
+
+    protegida = metodos["_bajo_reserva"]
+    (verificar,) = [n for n in protegida.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "assert_owned"]
+    assert [ast.unparse(n) for n in verificar.body] == ["await lease.assert_owned()", "await orden.assert_owned()"]
+    (cierre,) = [n for n in protegida.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "finish"]
+    emisiones = [
+        n for n in ast.walk(arbol) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) in _METODOS_DE_EMISION
+    ]
+    assert len(emisiones) == 2
+    for metodo, funcion in [("persist_action_manifest", protegida), ("persist_flight_report", cierre)]:
+        (llamada,) = [n for n in emisiones if ast.unparse(n.func) == "self.journal." + metodo]
+        (indice,) = [i for i, sentencia in enumerate(funcion.body) if llamada in ast.walk(sentencia)]
+        esperas = [n for sentencia in funcion.body[:indice] for n in ast.walk(sentencia) if isinstance(n, ast.Await)]
+        assert ast.unparse(esperas[-1]) == "await assert_owned()"
 
 
 def test_inventario_de_productores_congelado_por_igualdad_literal() -> None:

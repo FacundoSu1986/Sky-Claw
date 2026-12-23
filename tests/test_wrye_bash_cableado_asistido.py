@@ -354,7 +354,7 @@ def _parametros_de(funcion: Any) -> tuple[str, ...]:
 # ==============================================================================
 
 
-def _servicio(**kwargs: Any) -> WryeBashPipelineService:
+def _servicio(tmp_path: pathlib.Path, **kwargs: Any) -> WryeBashPipelineService:
     """Servicio de prueba con el pre-requisito LOOT satisfecho salvo override explícito."""
     if "journal" not in kwargs:
         journal = AsyncMock()
@@ -362,15 +362,15 @@ def _servicio(**kwargs: Any) -> WryeBashPipelineService:
         kwargs["journal"] = journal
     if "path_resolver" not in kwargs:
         resolver = MagicMock()
-        resolver.get_mo2_instance_data_root.return_value = pathlib.Path("/tmp/mo2-instance")
+        resolver.get_mo2_instance_data_root.return_value = tmp_path / "mo2-instance"
         kwargs["path_resolver"] = resolver
     return WryeBashPipelineService(**kwargs)
 
 
 @pytest.mark.asyncio
-async def test_el_enrutado_delega_en_la_fase_correcta() -> None:
+async def test_el_enrutado_delega_en_la_fase_correcta(tmp_path: pathlib.Path) -> None:
     """``preparar`` y ``verificar`` van a métodos distintos, con el testigo solo en la 2."""
-    servicio = _servicio()
+    servicio = _servicio(tmp_path)
     servicio.preparar_etapa_asistida = AsyncMock(return_value={"fase": "uno"})
     servicio.verificar_etapa_asistida = AsyncMock(return_value={"fase": "dos"})
     testigo = {"existia": True, "sha256": "a" * 64}
@@ -388,9 +388,9 @@ async def test_el_enrutado_delega_en_la_fase_correcta() -> None:
 
 
 @pytest.mark.asyncio
-async def test_la_fase_invalida_falla_cerrado_antes_de_cualquier_io() -> None:
+async def test_la_fase_invalida_falla_cerrado_antes_de_cualquier_io(tmp_path: pathlib.Path) -> None:
     """Un ``fase`` desconocido no cae en un default silencioso ni corre el preflight."""
-    servicio = _servicio()
+    servicio = _servicio(tmp_path)
     servicio._ensure_preflight = MagicMock()  # type: ignore[method-assign]
     servicio.preparar_etapa_asistida = AsyncMock()
     servicio.verificar_etapa_asistida = AsyncMock()
@@ -407,13 +407,15 @@ async def test_la_fase_invalida_falla_cerrado_antes_de_cualquier_io() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fase_invalida", [[], {}, ["preparar"], 1, b"preparar"])
-async def test_una_fase_no_hashable_o_no_str_falla_cerrado_sin_excepcion(fase_invalida: Any) -> None:
+async def test_una_fase_no_hashable_o_no_str_falla_cerrado_sin_excepcion(
+    tmp_path: pathlib.Path, fase_invalida: Any
+) -> None:
     """``[] not in frozenset`` lanza ``TypeError``: la validación debe devolver el dict, no explotar.
 
     La estrategia reenvía ``fase`` tal cual (solo descarta ``None``) y el supervisor no
     atrapa excepciones, así que un valor no hashable cruzaba la frontera como traceback.
     """
-    servicio = _servicio()
+    servicio = _servicio(tmp_path)
     servicio._ensure_preflight = MagicMock()  # type: ignore[method-assign]
     servicio.preparar_etapa_asistida = AsyncMock()
     servicio.verificar_etapa_asistida = AsyncMock()
@@ -441,6 +443,7 @@ async def test_la_primera_superficie_no_reimplementa_la_decision() -> None:
         fase="verificar",
         validate_limit=True,
         testigo_previo={"sha256": "b" * 64},
+        aprobar_construccion=None,
     )
 
 
@@ -952,7 +955,7 @@ _RUTA_SENSIBLE = "C:\\Users\\operador\\SkyrimSE\\Data\\Bashed Patch, 0.esp"
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fase", ["preparar", "verificar"])
 async def test_el_enrutado_registra_el_resultado_de_cada_fase_sin_rutas(
-    fase: str, caplog: pytest.LogCaptureFixture
+    tmp_path: pathlib.Path, fase: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """El punto único loguea los campos de auditoría y NUNCA rutas ni mensajes libres.
 
@@ -960,7 +963,7 @@ async def test_el_enrutado_registra_el_resultado_de_cada_fase_sin_rutas(
     por GUI no dejaba evidencia. Como las tres superficies pasan por
     ``ejecutar_fase_asistida``, loguear ahí cubre a todas a la vez (no un camino y su gemelo).
     """
-    servicio = _servicio()
+    servicio = _servicio(tmp_path)
     resultado = {
         "success": False,
         "message": f"No se encontró {_RUTA_SENSIBLE}",
@@ -1006,11 +1009,12 @@ async def test_el_enrutado_registra_el_resultado_de_cada_fase_sin_rutas(
 
 @pytest.mark.asyncio
 async def test_retornos_tempranos_por_forma_dejan_registro_estructurado(
+    tmp_path: pathlib.Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Fase/perfil inválidos (hermanos del rechazo del guard) dejan UN registro
     estructurado cada uno, con ``pipeline_stage`` y ``reason``."""
-    servicio = _servicio()
+    servicio = _servicio(tmp_path)
     with caplog.at_level(logging.INFO, logger="sky_claw.local.tools.wrye_bash_service"):
         await servicio.ejecutar_fase_asistida(profile="P", fase="nada")
         await servicio.ejecutar_fase_asistida(profile="", fase="preparar")

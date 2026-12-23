@@ -168,6 +168,14 @@ def test_el_guard_vive_en_servicio_y_no_en_strategy() -> None:
         for nodo in ast.walk(servicio)
         if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef)) and nodo.name == "ejecutar_fase_asistida"
     )
+    # Los rechazos previos viven en un método propio para que el enrutado tenga una sola salida (la que registra):
+    # tiene que ser lo PRIMERO que hace, y es ese método el que corre el guard.
+    rechazos = "_rechazo_o_construccion_headless"
+    primera = next(nodo for nodo in enrutador.body if isinstance(nodo, ast.Assign))
+    assert f"self.{rechazos}(" in ast.unparse(primera.value)
+    enrutador = next(
+        nodo for nodo in ast.walk(servicio) if isinstance(nodo, ast.AsyncFunctionDef) and nodo.name == rechazos
+    )
     assert any(
         isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "_stage_guard"
         for nodo in ast.walk(enrutador)

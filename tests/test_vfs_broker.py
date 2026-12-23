@@ -11,8 +11,10 @@ import logging
 import pathlib
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
+from unittest.mock import AsyncMock
 
 import psutil
 import pytest
@@ -24,9 +26,10 @@ from sky_claw.local.mo2.vfs_broker import (
     VfsExecutionBroker,
     VfsJobTimeoutError,
     VfsWorkerDisconnectedError,
+    job_no_remitido,
     vfs_instance_id,
 )
-from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION, VfsJob
+from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION, VfsJob, VfsJobResult
 from sky_claw.local.mo2.vfs_ipc import read_authenticated_message, write_authenticated_message
 from sky_claw.local.mo2.vfs_manifest import VfsManifestError, read_worker_manifest
 
@@ -183,7 +186,7 @@ def _leer_descriptor(broker: VfsExecutionBroker) -> dict[str, Any]:
     raise AssertionError("el descriptor siguió ilegible: no es una colisión transitoria con la renovación")
 
 
-async def _conectar_bridge(broker: VfsExecutionBroker):
+async def _conectar_bridge(broker: VfsExecutionBroker, *, proveedor: str | None = "job_list_v1", listo: bool = True):
     descriptor = _leer_descriptor(broker)
     secret = base64.urlsafe_b64decode(descriptor["token"])
     reader, writer = await asyncio.open_connection(descriptor["host"], descriptor["port"])
@@ -196,13 +199,86 @@ async def _conectar_bridge(broker: VfsExecutionBroker):
             "instance_id": "portable-main",
             "session_id": descriptor["session_id"],
             "bundle_digest": digest_del_bundle_del_producto(),
+            **({"launch_provider": proveedor} if proveedor is not None else {}),
         },
         secret,
     )
     ack = await read_authenticated_message(reader, secret)
     assert ack["type"] == "hello_ack"
-    await broker.wait_until_ready(timeout=1)
+    if listo:
+        await broker.wait_until_ready(timeout=1)
     return reader, writer, secret
+
+
+@pytest.mark.parametrize("proveedor", ["late_assign_v1", "job_list_v1"])
+@pytest.mark.parametrize("payload", [{}, {"run_id": "a" * 32, "mode": "resume", "flag_sha256": "b" * 64}])
+async def test_ngio_sin_atribucion_b4_se_rechaza_antes_de_remitir(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, proveedor: str, payload: dict[str, str]
+) -> None:
+    mo2, data, challenge, _ = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _p: None
+    )
+    job = VfsJob.create(
+        instance_id="portable-main",
+        profile="Default",
+        tool_id="ngio",
+        payload=payload,
+        timeout_seconds=10,
+        expected_fingerprint=challenge.profile_fingerprint,
+        mutation_targets=(),
+    )
+    preparar = AsyncMock(side_effect=AssertionError("NGIO sin autoridad B4 llegó a la publicación"))
+    monkeypatch.setattr(broker, "_preparar_y_registrar_job", preparar)
+    await broker.start()
+    _, writer, _ = await _conectar_bridge(broker, proveedor=proveedor)
+    try:
+        with pytest.raises(VfsBrokerError, match="NGIO.*B4") as error:
+            await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+        assert job_no_remitido(error.value)
+        preparar.assert_not_awaited()
+        assert job.job_id not in broker._job_objects
+        assert broker.quarantine_reason is None
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+@pytest.mark.parametrize(
+    ("proveedor", "motivo"),
+    [
+        ("unconfigured", "sin configurar"),
+        ("incompatible", "incompatible"),
+        ("altered", "integridad"),
+        ("job_list_v2", "capacidad"),
+        (None, "capacidad"),
+    ],
+)
+async def test_capacidad_del_proveedor_se_exige_antes_de_admitir(
+    tmp_path: pathlib.Path, proveedor: str | None, motivo: str
+) -> None:
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _p: None
+    )
+    await broker.start()
+    reader, writer, secret = await _conectar_bridge(broker, proveedor=proveedor, listo=False)
+    try:
+        with pytest.raises(VfsBrokerError, match=motivo):
+            await broker.wait_until_ready(timeout=1)
+        for admitir in (broker.submit, broker.open_session):
+            with pytest.raises(VfsBrokerError, match=motivo):
+                await admitir(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(read_authenticated_message(reader, secret), timeout=0.05)
+        assert not broker._job_objects
+        assert not list(broker._jobs_dir.glob("*.json"))
+        assert broker.quarantine_reason is None
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
 
 
 async def _reportar_como_worker(
@@ -257,6 +333,7 @@ async def _reportar_salida_bridge(
     secret: bytes,
     *,
     job_id: str,
+    broker: VfsExecutionBroker,
     exit_code: int = 0,
 ) -> None:
     await write_authenticated_message(
@@ -267,6 +344,8 @@ async def _reportar_salida_bridge(
             "event": "worker_exit",
             "job_id": job_id,
             "wait_ok": True,
+            "job_empty": True,
+            "job_object": broker._job_objects.get(job_id) or broker._quarantined_job_object,
             "exit_code": exit_code,
         },
         secret,
@@ -325,7 +404,7 @@ async def test_broker_envia_manifest_sin_executable_arbitrario(tmp_path: pathlib
         assert manifest.challenge == challenge
 
         await _reportar_como_worker(broker, job_id=job.job_id, result=_resultado(job.job_id, challenge))
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id)
         result = await asyncio.wait_for(pending, timeout=1)
         assert result.success is True
         assert result.stdout == "ok"
@@ -357,7 +436,7 @@ async def test_broker_rechaza_resultado_con_attestation_ajena_al_job(tmp_path: p
             result=wrong,
             expect_ack=False,
         )
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id)
 
         with pytest.raises(VfsBrokerError, match="attestation"):
             await asyncio.wait_for(pending, timeout=1)
@@ -393,7 +472,7 @@ async def test_manifest_firma_detecta_manipulacion(tmp_path: pathlib.Path) -> No
             job_id=job.job_id,
             result=_resultado(job.job_id, challenge),
         )
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id)
         await pending
     finally:
         writer.close()
@@ -431,7 +510,7 @@ async def test_broker_serializa_dos_jobs_de_la_misma_instancia(tmp_path: pathlib
             job_id=str(first_launch["job_id"]),
             result=_resultado(str(first_launch["job_id"]), challenge),
         )
-        await _reportar_salida_bridge(writer, secret, job_id=str(first_launch["job_id"]))
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=str(first_launch["job_id"]))
         await one
         second_launch = await asyncio.wait_for(read_authenticated_message(reader, secret), timeout=1)
         await _reportar_como_worker(
@@ -439,7 +518,7 @@ async def test_broker_serializa_dos_jobs_de_la_misma_instancia(tmp_path: pathlib
             job_id=str(second_launch["job_id"]),
             result=_resultado(str(second_launch["job_id"]), challenge),
         )
-        await _reportar_salida_bridge(writer, secret, job_id=str(second_launch["job_id"]))
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=str(second_launch["job_id"]))
         await two
         assert first_launch["job_id"] != second_launch["job_id"]
     finally:
@@ -465,6 +544,7 @@ async def test_cancelacion_envia_cancel_al_bridge(tmp_path: pathlib.Path) -> Non
         cancel = await asyncio.wait_for(read_authenticated_message(reader, secret), timeout=1)
         assert cancel == {
             "job_id": job.job_id,
+            "job_object": broker._job_objects[job.job_id],
             "protocol_version": VFS_PROTOCOL_VERSION,
             "type": "cancel",
         }
@@ -479,6 +559,8 @@ async def test_cancelacion_envia_cancel_al_bridge(tmp_path: pathlib.Path) -> Non
                 "type": "event",
                 "event": "worker_exit",
                 "job_id": job.job_id,
+                "job_empty": True,
+                "job_object": broker._job_objects[job.job_id],
                 "wait_ok": True,
                 "exit_code": 1,
             },
@@ -490,6 +572,115 @@ async def test_cancelacion_envia_cancel_al_bridge(tmp_path: pathlib.Path) -> Non
         writer.close()
         await writer.wait_closed()
         await broker.close()
+
+
+async def test_bridge_no_puede_certificar_la_cancelacion_cooperativa(tmp_path: pathlib.Path) -> None:
+    _mo2, _data, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(instance_id=job.instance_id, state_dir=tmp_path / "state")
+    broker._registrar_job(job, challenge)
+    broker._worker_cancel_tokens[job.job_id] = "correcto"
+    for campo, valor in (("cancel_token", "incorrecto"), ("job_id", "ajeno")):
+        mensaje = {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "type": "cancel_completed",
+            "job_id": job.job_id,
+            "cancel_token": "correcto",
+            campo: valor,
+        }
+        with pytest.raises(VfsBrokerError, match="cancelación vigente"):
+            broker._handle_worker_message(mensaje, expected_job_id=job.job_id)
+    broker._handle_bridge_message(
+        {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "type": "event",
+            "event": "worker_exit",
+            "job_id": job.job_id,
+            "job_object": broker._job_objects[job.job_id],
+            "job_empty": True,
+            "wait_ok": True,
+            "exit_code": 2,
+            "cooperative_cancel_confirmed": True,
+        }
+    )
+    assert "cooperative_cancel_confirmed" not in await broker.next_event()
+    assert not broker._cooperative_cancellations
+
+
+@pytest.mark.parametrize("superficie", ["submit", "open_session"])
+async def test_timeout_del_launch_con_drain_trabado_espera_prueba_del_mismo_job(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, superficie: str
+) -> None:
+    mo2, data, challenge, _ = _entorno(tmp_path)
+    job = VfsJob.create(
+        instance_id="portable-main",
+        profile="Default",
+        tool_id="health",
+        payload={},
+        timeout_seconds=0.15,
+        expected_fingerprint=challenge.profile_fingerprint,
+        mutation_targets=(),
+    )
+    broker = VfsExecutionBroker(
+        instance_id="portable-main",
+        state_dir=tmp_path / "state",
+        descriptor_hardener=lambda _: None,
+        connected_worker_exit_deadline_seconds=3,
+    )
+    await broker.start()
+    _, writer, secret = await _conectar_bridge(broker)
+    cancel_pedido = asyncio.Event()
+    lanzamiento_emitido = asyncio.Event()
+    liberar_drain = asyncio.Event()
+
+    async def trabar_drain(message, **_kwargs):
+        if message["type"] == "launch_worker":
+            lanzamiento_emitido.set()
+            await liberar_drain.wait()
+        else:
+            assert message["type"] == "cancel"
+            cancel_pedido.set()
+
+    monkeypatch.setattr(broker, "_send_bridge", trabar_drain)
+    lanzar = getattr(broker, superficie)
+    pendiente = asyncio.create_task(lanzar(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    try:
+        await asyncio.wait_for(lanzamiento_emitido.wait(), timeout=3)
+        await asyncio.wait_for(cancel_pedido.wait(), timeout=1.5)
+        assert not pendiente.done()
+        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, broker=broker, exit_code=1)
+        with pytest.raises(VfsJobTimeoutError, match="fase de lanzamiento"):
+            await asyncio.wait_for(pendiente, timeout=3)
+        assert broker.quarantine_reason is None
+    finally:
+        liberar_drain.set()
+        if not pendiente.done():
+            await _reportar_salida_bridge(writer, secret, job_id=job.job_id, broker=broker, exit_code=1)
+        await asyncio.gather(pendiente, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+async def test_resultado_ya_resuelto_no_extiende_el_plazo_del_envio(tmp_path: pathlib.Path, monkeypatch) -> None:
+    _, _, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(instance_id="portable-main", state_dir=tmp_path / "state")
+    loop = asyncio.get_running_loop()
+    tiempo = loop.time
+    avance = 0.0
+    result = loop.create_future()
+    terminal = loop.create_future()
+
+    async def envio_tardio(*_args, **_kwargs):
+        nonlocal avance
+        avance = 2.0
+        result.set_result(VfsJobResult.from_dict(_resultado(job.job_id, challenge)))
+        terminal.set_result(0)
+
+    monkeypatch.setattr(broker, "_send_bridge", envio_tardio)
+    with monkeypatch.context() as reloj:
+        reloj.setattr(loop, "time", lambda: tiempo() + avance)
+        with pytest.raises(TimeoutError):
+            await broker._lanzar_y_esperar_resultado({}, result, terminal, job_id=job.job_id, timeout=1)
 
 
 async def test_health_fallido_no_entrega_resultado_mientras_falta_el_cierre(tmp_path: pathlib.Path) -> None:
@@ -519,7 +710,7 @@ async def test_health_fallido_no_entrega_resultado_mientras_falta_el_cierre(tmp_
         await _reportar_como_worker(broker, job_id=job.job_id, result=result)
         assert not pending.done()
         assert broker._instance_lock.locked()
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, exit_code=1)
+        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, broker=broker, exit_code=1)
         assert not (await asyncio.wait_for(pending, timeout=5)).success
     finally:
         writer.close()
@@ -554,7 +745,7 @@ async def test_timeout_espera_worker_exit_antes_de_propagarse(tmp_path: pathlib.
         await asyncio.sleep(0.1)
         assert not pending.done()
 
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, exit_code=1)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id, exit_code=1)
         with pytest.raises(VfsJobTimeoutError):
             await asyncio.wait_for(pending, timeout=1)
     finally:
@@ -643,7 +834,7 @@ async def test_cancelacion_despues_del_resultado_preserva_confirmacion_terminal(
         await asyncio.sleep(0.1)
         assert not pending.done()
 
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id)
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(pending, timeout=1)
     finally:
@@ -676,6 +867,8 @@ async def test_worker_exit_sin_resultado_falla_sin_esperar_timeout(
                     "type": "event",
                     "event": "worker_exit",
                     "job_id": job.job_id,
+                    "job_empty": True,
+                    "job_object": broker._job_objects[job.job_id],
                     "wait_ok": True,
                     "exit_code": 70,
                 },
@@ -708,7 +901,7 @@ async def test_worker_exit_sin_ack_rechaza_resultado_tardio(tmp_path: pathlib.Pa
     try:
         pending = asyncio.create_task(broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
         await read_authenticated_message(reader, secret)
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id)
 
         with pytest.raises(VfsWorkerDisconnectedError):
             await asyncio.wait_for(pending, timeout=1)
@@ -739,6 +932,10 @@ async def test_bridge_error_de_launch_falla_sin_esperar_timeout(tmp_path: pathli
                 "event": "bridge_error",
                 "command": "launch_worker",
                 "job_id": job.job_id,
+                # Protocolo vigente del bridge (bridge_error_event_for_command): nombra el Job del intento y
+                # acredita que el rechazo fue antes del spawn; sólo así se puede fallar sin esperar terminalidad.
+                "job_object": broker._job_objects[job.job_id],
+                "launch_not_started": True,
                 "message": "MO2 rechazó el launch",
             },
             secret,
@@ -747,6 +944,50 @@ async def test_bridge_error_de_launch_falla_sin_esperar_timeout(tmp_path: pathli
         with pytest.raises(VfsBrokerError, match="rechazó"):
             await asyncio.wait_for(pending, timeout=1)
     finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+@pytest.mark.parametrize(
+    "campos", [{}, {"launch_not_started": True}, {"job_object": "ajeno"}], ids=["legado", "sin_job", "job_ajeno"]
+)
+async def test_bridge_error_de_launch_sin_identidad_del_intento_no_acredita_que_no_se_lanzo(
+    tmp_path: pathlib.Path, campos: dict[str, object]
+) -> None:
+    # Un rechazo que no nombra el Job de ESTE intento no prueba que no haya proceso: no se falla al instante.
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main",
+        state_dir=tmp_path / "state",
+        secret=b"x" * 32,
+        descriptor_hardener=lambda _path: None,
+        connected_worker_exit_deadline_seconds=0.5,  # el teardown fail-safe del cierre no alarga el test
+    )
+    await broker.start()
+    reader, writer, secret = await _conectar_bridge(broker)
+    pending = asyncio.create_task(broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    try:
+        await read_authenticated_message(reader, secret)
+        await write_authenticated_message(
+            writer,
+            {
+                "protocol_version": VFS_PROTOCOL_VERSION,
+                "type": "event",
+                "event": "bridge_error",
+                "command": "launch_worker",
+                "job_id": job.job_id,
+                "message": "MO2 rechazó el launch",
+                **campos,
+            },
+            secret,
+        )
+        await asyncio.sleep(0.5)
+        assert not pending.done()
+    finally:
+        pending.cancel()
+        with contextlib.suppress(BaseException):
+            await pending
         writer.close()
         await writer.wait_closed()
         await broker.close()
@@ -795,7 +1036,9 @@ async def test_cancelacion_durante_fence_de_error_no_libera_antes_de_worker_exit
 
     replacement_reader, replacement_writer, replacement_secret = await _conectar_bridge(broker)
     try:
-        await _reportar_salida_bridge(replacement_writer, replacement_secret, job_id=job.job_id, exit_code=1)
+        await _reportar_salida_bridge(
+            replacement_writer, replacement_secret, broker=broker, job_id=job.job_id, exit_code=1
+        )
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(pending, timeout=1)
     finally:
@@ -862,7 +1105,7 @@ async def test_close_con_job_activo_espera_terminacion_y_resuelve_submit(tmp_pat
         assert not closing.done()
         assert not pending.done()
 
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, exit_code=1)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id, exit_code=1)
         await asyncio.wait_for(closing, timeout=1)
         with pytest.raises(VfsBrokerError):
             await asyncio.wait_for(pending, timeout=1)
@@ -902,7 +1145,7 @@ async def test_close_cancelado_durante_fence_limpia_antes_de_propagar(tmp_path: 
         await asyncio.sleep(0)
         assert not closing.done()
 
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, exit_code=1)
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id, exit_code=1)
         with pytest.raises(asyncio.CancelledError):
             await closing
 
@@ -926,6 +1169,132 @@ async def test_close_cancelado_durante_fence_limpia_antes_de_propagar(tmp_path: 
                 await pending
 
 
+@pytest.mark.parametrize("superficie", ["submit", "open_session"])
+async def test_close_rechaza_admision_anterior_a_un_reinicio(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, superficie: str
+) -> None:
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _: None
+    )
+    await broker.start()
+    _, writer, _ = await _conectar_bridge(broker)
+    manifest_listo = asyncio.Event()
+    continuar = asyncio.Event()
+    escribir = broker._escribir_manifiesto
+
+    async def escribir_y_esperar(*args):
+        manifest = await escribir(*args)
+        manifest_listo.set()
+        await continuar.wait()
+        return manifest
+
+    def no_registrar(*_args):
+        pytest.fail("un manifiesto de la instancia cerrada intentó registrar un job tras el reinicio")
+
+    monkeypatch.setattr(broker, "_escribir_manifiesto", escribir_y_esperar)
+    monkeypatch.setattr(broker, "_registrar_job", no_registrar)
+    admision = getattr(broker, superficie)
+    pendiente = asyncio.create_task(admision(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    try:
+        await asyncio.wait_for(manifest_listo.wait(), timeout=3)
+        cierre = asyncio.create_task(broker.close())
+        while not broker._admissions_closed:
+            await asyncio.sleep(0)
+        continuar.set()
+        await cierre
+        await broker.start()
+        with pytest.raises(VfsBrokerError, match="cerró la admisión"):
+            await asyncio.wait_for(pendiente, timeout=3)
+        assert not tuple(broker._jobs_dir.glob("*.json"))
+    finally:
+        continuar.set()
+        await asyncio.gather(pendiente, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+async def test_close_retiene_la_guardia_hasta_drenar_el_manifiesto(tmp_path: pathlib.Path, monkeypatch) -> None:
+    mo2, data, challenge, job = _entorno(tmp_path)
+    state = tmp_path / "state"
+    broker = VfsExecutionBroker(instance_id="portable-main", state_dir=state, descriptor_hardener=lambda _: None)
+    segundo = VfsExecutionBroker(instance_id="portable-main", state_dir=state, descriptor_hardener=lambda _: None)
+    await broker.start()
+    assert broker._jobs_dir != segundo._jobs_dir
+    assert broker._jobs_root == segundo._jobs_root
+    _, writer, _ = await _conectar_bridge(broker)
+    publicando = asyncio.Event()
+    continuar = asyncio.Event()
+    publicar = broker._escribir_manifiesto
+
+    async def publicar_tarde(*args):
+        publicando.set()
+        await continuar.wait()
+        return await publicar(*args)
+
+    monkeypatch.setattr(broker, "_escribir_manifiesto", publicar_tarde)
+    admision = asyncio.create_task(broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    await asyncio.wait_for(publicando.wait(), timeout=3)
+    cierre = asyncio.create_task(broker.close())
+    try:
+        terminadas, _ = await asyncio.wait({cierre}, timeout=0.25)
+        assert not terminadas
+        with pytest.raises(VfsBrokerError, match="poseida"):
+            await segundo.start()
+    finally:
+        continuar.set()
+        await asyncio.gather(admision, cierre, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
+        await segundo.close()
+    with pytest.raises(VfsBrokerError, match="cerró la admisión"):
+        await admision
+    await segundo.start()
+    await segundo.close()
+
+
+@pytest.mark.parametrize("superficie", ["submit", "open_session"])
+async def test_cancelar_publicacion_drena_el_hilo_y_recolecta_el_manifiesto(tmp_path, monkeypatch, superficie):
+    from sky_claw.local.mo2 import vfs_broker
+
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _: None
+    )
+    await broker.start()
+    _, writer, _ = await _conectar_bridge(broker)
+    loop = asyncio.get_running_loop()
+    publicando = asyncio.Event()
+    publicar = vfs_broker.write_worker_manifest
+    continuar = threading.Event()
+
+    def publicar_tarde(*args, **kwargs):
+        loop.call_soon_threadsafe(publicando.set)
+        assert continuar.wait(5)
+        publicar(*args, **kwargs)
+
+    monkeypatch.setattr(vfs_broker, "write_worker_manifest", publicar_tarde)
+    admitir = getattr(broker, superficie)
+    admision = asyncio.create_task(admitir(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
+    try:
+        await asyncio.wait_for(publicando.wait(), timeout=3)
+        admision.cancel()
+        terminadas, _ = await asyncio.wait({admision}, timeout=0.05)
+        assert not terminadas
+        continuar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await admision
+        assert not list(broker._jobs_dir.glob("*.json"))
+        assert not broker._job_objects
+    finally:
+        continuar.set()
+        await asyncio.gather(admision, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
 async def test_close_concurrente_es_idempotente(tmp_path: pathlib.Path) -> None:
     broker = VfsExecutionBroker(
         instance_id="portable-main",
@@ -941,12 +1310,7 @@ async def test_close_concurrente_es_idempotente(tmp_path: pathlib.Path) -> None:
 
 
 async def test_fence_se_rompe_si_el_bridge_no_reconecta(tmp_path: pathlib.Path) -> None:
-    """F-1: si el bridge MO2 muere y no reconecta, el fence terminal no puede
-    colgar para siempre reteniendo el lock — degrada tras la ventana de gracia.
-
-    F1 (auditoría sobre 3f8547c8): degradar NO es asumir el worker muerto. Nadie
-    confirmó el Job vacío, así que el timeout sale con el rollback vetado y la
-    instancia en cuarentena."""
+    """Perder el socket vence con veto de rollback; no demuestra que MO2 murió."""
     from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 
     mo2, data, challenge, _job = _entorno(tmp_path)
@@ -971,13 +1335,12 @@ async def test_fence_se_rompe_si_el_bridge_no_reconecta(tmp_path: pathlib.Path) 
     try:
         pending = asyncio.create_task(broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data))
         await asyncio.wait_for(read_authenticated_message(reader, secret), timeout=1)
-        # MO2 muere: cerramos el socket del bridge y nunca reconectamos. Sin
-        # worker_exit, el diseño previo esperaba exit_future sin cota (hang).
+        # Se pierde el socket sin confirmar salida del proceso ni del Job.
         writer.close()
         await writer.wait_closed()
-        with pytest.raises(VfsJobTimeoutError) as exc_info:
-            await asyncio.wait_for(pending, timeout=30)
-        assert exception_forbids_rollback(exc_info.value)
+        with pytest.raises(VfsJobTimeoutError) as captured:
+            await asyncio.wait_for(pending, timeout=3)
+        assert exception_forbids_rollback(captured.value)
         assert broker.quarantine_reason is not None
     finally:
         await broker.close()
@@ -1008,7 +1371,7 @@ async def test_resultado_sobrevive_desconexion_transitoria_del_bridge(tmp_path: 
         # El bridge reconecta (misma sesión) y confirma worker_exit.
         reader2, writer2, secret2 = await _conectar_bridge(broker)
         try:
-            await _reportar_salida_bridge(writer2, secret2, job_id=job.job_id)
+            await _reportar_salida_bridge(writer2, secret2, broker=broker, job_id=job.job_id)
             result = await asyncio.wait_for(pending, timeout=3)
             assert result.success is True
         finally:
@@ -1084,6 +1447,7 @@ async def _provocar_timeout(
                     "type": "launch_ack",
                     "job_id": job.job_id,
                     "job_object": launch["job_object"],
+                    "containment": "job_list_v1",
                 },
                 secret,
             )
@@ -1117,7 +1481,7 @@ async def _provocar_timeout(
             # El plazo ya venció y el broker espera el cierre: un worker lento que recién ahora se conecta NO cambia
             # la fase en la que el job se quedó.
             worker_writer = await _hello_del_worker()
-        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, exit_code=1)
+        await _reportar_salida_bridge(writer, secret, job_id=job.job_id, broker=broker, exit_code=1)
         with pytest.raises(VfsJobTimeoutError) as excinfo:
             await asyncio.wait_for(pending, timeout=2)
         return excinfo.value, broker
@@ -1628,7 +1992,12 @@ async def test_el_instalador_y_el_broker_comparten_el_contrato_del_descriptor(
 
 #: Sitios de producción que construyen el broker. Un sitio nuevo rompe la igualdad hasta que se decide si pasa
 #: ``mo2_root`` (sin él, el broker no puede comparar el descriptor del bridge instalado y vuelve el "no se conectó" mudo).
-_SITIOS_QUE_CONSTRUYEN_EL_BROKER = {"sky_claw/__main__.py", "sky_claw/app_context.py"}
+_SITIOS_QUE_CONSTRUYEN_EL_BROKER = {
+    "sky_claw/__main__.py",
+    "sky_claw/app_context.py",
+    # Laboratorio WB315 (RC6): instancia MO2 portátil propia de la corrida.
+    "sky_claw/local/mo2/wb315_candidate_lab.py",
+}
 
 
 def test_todo_sitio_de_produccion_que_construye_el_broker_le_pasa_mo2_root() -> None:
