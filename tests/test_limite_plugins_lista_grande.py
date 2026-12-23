@@ -230,6 +230,18 @@ async def test_una_capa_que_el_sandbox_rechaza_no_cede_el_flag_a_la_de_abajo(
     assert await _segun_guard(perfil) is False
 
 
+@pytest.mark.parametrize(("en_uso", "sin_usar"), [("Straße", "Strasse"), ("Strasse", "Straße")])
+async def test_dos_mods_que_windows_distingue_no_se_confunden(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico], en_uso: str, sin_usar: str
+) -> None:
+    """La identidad de un mod es ``lower()``: ``casefold()`` los unifica y leería la carpeta equivocada (#838)."""
+    perfil = usar(crear_perfil(tmp_path, espfe=255))
+    perfil.agregar_mod(sin_usar, perfil.plugins, light=True, habilitado=False)
+    perfil.agregar_mod(en_uso, perfil.plugins, light=False, habilitado=True)
+
+    assert await _segun_guard(perfil) is False
+
+
 async def test_los_plugins_sin_archivo_cuentan_para_el_limite(
     tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico]
 ) -> None:

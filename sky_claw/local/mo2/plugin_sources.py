@@ -327,17 +327,18 @@ def _capas_del_perfil(
     if modlist_file is None or mo2_mods_dir is None:
         return None
     # Import perezoso: vfs_attestation importa este módulo.
+    from sky_claw.local.mo2.ganadores import _clave_de_mod
     from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 
     try:
         habilitados = read_enabled_mods(modlist_file)
         # Por enumeración y no por concatenación: el nombre del modlist nunca arma una ruta.
-        carpetas = {entry.name.casefold(): entry for entry in mo2_mods_dir.iterdir()}
+        carpetas = {_clave_de_mod(entry.name): entry for entry in mo2_mods_dir.iterdir()}
     except (VfsAttestationError, OSError) as exc:
         logger.warning("No se sabe qué copia de cada plugin gana en el perfil (%s): %s", modlist_file, exc)
         return None
     # read_enabled_mods da prioridad creciente; acá gana el primero.
-    mods = (carpetas.get(nombre.casefold()) for nombre in reversed(habilitados))
+    mods = (carpetas.get(_clave_de_mod(nombre)) for nombre in reversed(habilitados))
     candidatas = (mo2_overwrite_dir, *mods, game_data_dir)
     return tuple(carpeta for carpeta in candidatas if carpeta is not None and _is_dir(carpeta))
 
