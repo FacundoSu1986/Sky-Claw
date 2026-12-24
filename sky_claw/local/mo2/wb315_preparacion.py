@@ -613,12 +613,19 @@ def _configurar(raiz: Path, mo: Path, run: Path, perfil: str, sid: str) -> None:
         raise ValueError("Falló la instalación del bridge en la copia. Queda sin admitir.") from ex
 
 
+def _modlist_copia(datos: bytes) -> bytes:
+    """Elimina entradas deshabilitadas (-...) no copiadas para evitar reescritura de MO2."""
+    bom = b"\xef\xbb\xbf" if datos.startswith(b"\xef\xbb\xbf") else b""
+    cuerpo = datos[len(bom) :]
+    return bom + b"".join(linea for linea in cuerpo.splitlines(keepends=True) if not linea.startswith(b"-"))
+
+
 def _validar_copia(mo: Path, archivos: dict[str, str], esperados: dict[Path, str]) -> None:
     """Releer el destino completo de los mods, las listas y el equipo aprobado."""
     mods = {k.removeprefix("mods/"): v for k, v in archivos.items() if k.startswith("mods/")}
     listas = {mo / k: v for k, v in archivos.items() if k.startswith("profiles/")}
     if tx.inventory(mo / "mods") != mods or any(
-        lab.digest(portable.regular(p)) != h for p, h in {**esperados, **listas}.items()
+        lab.digest(portable.regular(p)) != h for p, h in {**listas, **esperados}.items()
     ):
         raise ValueError("El destino cambió después de la copia. No se habilitó la edición.")
 
@@ -668,8 +675,17 @@ def _materializar(plan: Plan) -> None:
             if rel.startswith(("base/cache/", "base/LOOT/")):
                 marca = portable.regular(kit / rel).stat().st_mtime_ns
                 os.utime(portable.regular(destino), ns=(marca, marca))
+        modlist_rel = f"profiles/{perfil}/modlist.txt"
         for rel, h in archivos.items():
-            _copiar(origen / rel, mo / rel, h)
+            if rel == modlist_rel:
+                datos_modlist = portable.regular(origen / rel).read_bytes()
+                if hashlib.sha256(datos_modlist).hexdigest() != h:
+                    raise ValueError("El archivo de origen cambió durante la copia.")
+                filtrado = _modlist_copia(datos_modlist)
+                _nuevo(mo / rel, filtrado)
+                esperados[mo / rel] = hashlib.sha256(filtrado).hexdigest()
+            else:
+                _copiar(origen / rel, mo / rel, h)
         for sub in ("overwrite", "downloads", "logs", "crashDumps", "webcache"):
             portable.regular(mo / sub).mkdir()
         datos = portable.regular(kit / "base/ModOrganizer.ini").read_bytes()
