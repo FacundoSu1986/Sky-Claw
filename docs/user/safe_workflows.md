@@ -42,6 +42,10 @@ perfiles está activo y qué plugins trae, y espera tu aprobación.
   y la misma prioridad. Si ya instalaste otro mod con ese nombre, no lo pisa: te avisa.
 - **Cerrá Skyrim antes.** Con el juego abierto no se desinstala ni se restaura.
 - **Si LOOT está ordenando,** Sky-Claw te avisa y no toca nada: pedilo de nuevo cuando termine.
+- **Si el mod cambia mientras esperás para aprobar** (lo reinstalaste o lo activaste en otro perfil), no lo toca y
+  te pide que lo intentes de nuevo.
+- **Si al restaurar un perfil no se deja escribir,** el mod vuelve igual y Sky-Claw recuerda cómo estaba ahí: volvé a
+  pedir que lo restaure antes de abrir Mod Organizer.
 - **Partidas guardadas:** si el mod trae plugins, una partida creada con ellos puede fallar sin el mod.
 - **Espacio en disco:** la papelera no se vacía sola. Está al lado de tu carpeta `mods`, en
   `.skyclaw\papelera\mods` (el último nombre es el de tu carpeta de mods). Cada mod es una subcarpeta con

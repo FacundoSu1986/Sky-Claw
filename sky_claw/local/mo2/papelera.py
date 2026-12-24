@@ -16,6 +16,9 @@ aparezca ahí (mismo criterio que el staging de BodySlide y el caché de pasto).
 papelera en común, restaurar en una devolvía el mod de la otra. El nombre alcanza —dos hermanas no lo
 repiten— y, a diferencia de una ruta absoluta, sigue valiendo si se mueve la instancia entera.
 
+**La ficha dura hasta usarse entera.** Si el mod volvió a ``mods/`` pero un perfil no se dejó escribir, la
+entrada queda solo con su ficha (``ModApartado.solo_perfiles``): restaurar de nuevo completa lo que falta.
+
 **Este módulo nunca borra un árbol.** Solo quita su propia ficha y la carpeta de la entrada cuando ya
 quedó vacía (``rmdir`` falla si no lo está). Vaciar la papelera es del operador: borrar la carpeta.
 
@@ -25,7 +28,6 @@ abiertos lo decide ``MO2Controller`` (``desinstalar_mod``/``restaurar_mod``).
 
 from __future__ import annotations
 
-import datetime
 import logging
 import os
 import pathlib
@@ -71,7 +73,8 @@ class Ficha(pydantic.BaseModel):
 
     version: Literal[1] = 1
     mod: str
-    desinstalado_en: datetime.datetime
+    #: Con zona: una sola fecha sin ella no se puede ordenar contra las demás y rompía la lista entera.
+    desinstalado_en: pydantic.AwareDatetime
     perfiles: tuple[EntradaEnPerfil, ...] = ()
 
 
@@ -81,6 +84,8 @@ class ModApartado:
 
     carpeta: pathlib.Path
     ficha: Ficha
+    #: El mod ya volvió a ``mods/`` y falta reponerlo en algún perfil: queda la ficha, sin contenido.
+    solo_perfiles: bool = False
 
     @property
     def contenido(self) -> pathlib.Path:
@@ -148,18 +153,22 @@ def quitar_entrada_vacia(apartado: ModApartado) -> None:
         logger.warning("Quedó una entrada vacía en la papelera ('%s'): %s", apartado.carpeta, exc)
 
 
-def _leer_entrada(carpeta: pathlib.Path) -> ModApartado | None:
-    """La entrada de ``carpeta``, o ``None`` si no tiene contenido. ``OSError``/``ValueError`` si no es confiable."""
+def _leer_entrada(carpeta: pathlib.Path, mods_dir: pathlib.Path) -> ModApartado | None:
+    """La entrada de ``carpeta``, o ``None`` si no hay nada que devolver: ni el mod, ni perfiles de uno instalado.
+
+    ``OSError``/``ValueError`` si no es confiable.
+    """
     contenido, ruta_ficha = carpeta / NOMBRE_DEL_CONTENIDO, carpeta / NOMBRE_DE_LA_FICHA
     for ruta in (carpeta, contenido, ruta_ficha):
         if link_kind_or_raise(ruta) is not None:
             raise OSError(f"'{ruta}' es un enlace")
-    if not contenido.is_dir():
-        return None
     ficha = Ficha.model_validate_json(ruta_ficha.read_bytes())
     # El nombre vuelve a componer una ruta: un archivo del disco no elige dónde se escribe.
     assert_safe_component(ficha.mod, field="mod")
-    return ModApartado(carpeta=carpeta, ficha=ficha)
+    solo_perfiles = not contenido.is_dir()
+    if solo_perfiles and not (mods_dir / ficha.mod).is_dir():
+        return None
+    return ModApartado(carpeta=carpeta, ficha=ficha, solo_perfiles=solo_perfiles)
 
 
 def listar(mods_dir: pathlib.Path) -> list[ModApartado]:
@@ -178,7 +187,7 @@ def listar(mods_dir: pathlib.Path) -> list[ModApartado]:
         raise PapeleraError(f"No pude leer la papelera '{raiz}': {exc}") from exc
     for carpeta in carpetas:
         try:
-            apartado = _leer_entrada(carpeta)
+            apartado = _leer_entrada(carpeta, mods_dir)
         except (OSError, ValueError, PathViolationError) as exc:
             logger.warning("Se saltea una entrada ilegible de la papelera ('%s'): %s", carpeta, exc)
             continue

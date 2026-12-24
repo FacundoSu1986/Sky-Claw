@@ -133,7 +133,7 @@ async def escenario(tmp_path: pathlib.Path) -> AsyncIterator[_Escenario]:
         lock_manager=de_loot, snapshot_manager=snapshots, loot_runner=loot, preflight=preflight
     )
     mo2 = MO2Controller(tmp_path / "mo2", path_validator=PathValidator(roots=[tmp_path]))
-    await mo2.desinstalar_mod(EN_LA_PAPELERA)
+    await mo2.desinstalar_mod(await mo2.inspeccionar_desinstalacion(EN_LA_PAPELERA))
     try:
         yield _Escenario(loot, _Fomod(), mo2, servicio, de_mods, tmp_path)
     finally:

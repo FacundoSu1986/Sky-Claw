@@ -422,7 +422,7 @@ def test_la_papelera_identifica_el_mod_con_la_misma_clave() -> None:
     assert _compara_por_clave(funciones["_separar_mod"])
     metodos = _metodos_de_mo2controller()
     usan = {n for n, nodo in metodos.items() if _llamadas_del_nodo(nodo) & FUNCIONES_DE_LA_PAPELERA}
-    assert usan == {"_perfiles_con_el_mod", "_reponer_en_perfil"}
+    assert usan == {"_apagar_antes_de_devolver", "_perfiles_con_el_mod", "_reponer_en_perfil"}
 
 
 def test_los_metodos_que_leen_el_modlist_estan_enumerados() -> None:

@@ -188,7 +188,12 @@ async def _receta_desinstalar(
     mo2.mods_dir = tmp_path / "mods"
     mo2.inspeccionar_desinstalacion = AsyncMock(
         return_value=ModADesinstalar(
-            nombre="SkyUI", activo_en=("Default",), deshabilitado_en=(), plugins=("SkyUI_SE.esp",), mo2_abierto=False
+            nombre="SkyUI",
+            activo_en=("Default",),
+            deshabilitado_en=(),
+            plugins=("SkyUI_SE.esp",),
+            identidad=(1, 1),
+            mo2_abierto=False,
         ),
         # Un mod que no existe se rechaza ANTES de pedir aprobación.
         side_effect=None if precondiciones else PapeleraError("No encontré ningún mod 'SkyUI'."),

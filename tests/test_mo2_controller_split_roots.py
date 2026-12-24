@@ -208,7 +208,7 @@ class TestMO2ControllerSplitRootsContract:
         assert split_topology["install_mod_trap"].exists()
         assert split_topology["data_mod_trap"].exists()
 
-        resultado = await ctrl.desinstalar_mod("TestMod")
+        resultado = await ctrl.desinstalar_mod(await ctrl.inspeccionar_desinstalacion("TestMod"))
 
         # El mod legítimo salió de MODS_DIR hacia la papelera, hermana de MODS_DIR (mismo volumen)
         assert not split_topology["legit_mod"].exists()

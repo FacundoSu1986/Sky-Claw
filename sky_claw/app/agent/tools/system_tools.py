@@ -613,7 +613,7 @@ async def uninstall_mod(
             return rechazo
 
         async with candado_de_mods(lock_manager, mo2.mods_dir):
-            resultado = await mo2.desinstalar_mod(mod.nombre)
+            resultado = await mo2.desinstalar_mod(mod)
     except CandadoDeModsError as exc:
         return _sin_cambios(exc)
     except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
@@ -664,12 +664,18 @@ async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> s
 
     sin_actualizar = list(resultado.perfiles_sin_actualizar)
     apagado_en = list(resultado.perfiles_deshabilitado)
+    como_seguir = (
+        "Guardé cómo estaba: cerrá lo que esté usando esos perfiles y volvé a pedir que lo restaure, antes de "
+        "abrir Mod Organizer."
+        if resultado.se_puede_completar
+        else "Activalo a mano en Mod Organizer."
+    )
     return json.dumps(
         {
             "success": not sin_actualizar,
             "message": (
                 f"Los archivos del mod volvieron, pero no se pudo reponer en estos perfiles: "
-                f"{resumir(sin_actualizar)}. Activalo a mano en Mod Organizer."
+                f"{resumir(sin_actualizar)}. {como_seguir}"
                 if sin_actualizar
                 else ""
             ),

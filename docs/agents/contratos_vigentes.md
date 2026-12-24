@@ -41,7 +41,9 @@ carpeta con un rename a `<padre de mods>/.skyclaw/papelera/<carpeta de mods>/` (
 `restore_mod` la devuelve con su estado y prioridad por perfil. Las dos toman `candado_de_mods`, el que LOOT
 también toma mientras ordena (sin él fallan cerrado), y editan TODOS los perfiles, porque `mods/` es de la
 instancia: por eso no reciben `profile`. Con Skyrim abierto se rechazan; con MO2 abierto se desinstala con aviso, pero no se restaura
-(MO2 reescribiría el `modlist.txt`). `papelera.py` no borra árboles y nada vacía la papelera solo. Ancla:
+(MO2 reescribiría el `modlist.txt`). Se mueve solo lo que se aprobó: `desinstalar_mod` recibe la inspección, no un
+nombre, y la compara bajo el candado. La ficha dura hasta usarse en cada perfil: una restauración incompleta se termina
+pidiéndola de nuevo. `papelera.py` no borra árboles y nada vacía la papelera solo. Ancla:
 `tests/test_desinstalar_mod_papelera.py`.
 
 **Persistencia de config.** Hay **dos** clases de config y no son
