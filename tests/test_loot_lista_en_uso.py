@@ -183,7 +183,7 @@ def test_dentro_de_mo2_los_activos_son_los_del_perfil(armar: Callable[..., Perfi
 def test_dentro_de_mo2_un_perfil_sin_lista_no_se_reemplaza_por_la_del_host(
     armar: Callable[..., PerfilSintetico],
 ) -> None:
-    """Sin la lista del perfil el sensor queda «no configurado»: no da por buena la de otro."""
+    """Sin la lista del perfil no se da por buena la de otro."""
     perfil = armar()
     for nombre in ("plugins.txt", "loadorder.txt"):
         (perfil.dir_perfil / nombre).unlink()
@@ -295,6 +295,22 @@ async def test_un_master_faltante_del_perfil_bloquea_la_corrida(
     masters = next(c for c in resultado["preflight"]["checks"] if c["name"] == "masters")
     assert masters["status"] == "red"
     assert any("NoInstalado.esm" in detalle for detalle in masters["details"])
+    assert runner.corridas == []
+
+
+async def test_sin_la_lista_del_perfil_loot_no_arranca(
+    armar: Callable[..., PerfilSintetico], tmp_path: pathlib.Path
+) -> None:
+    """Sin ella los sensores sólo ven los masters oficiales y dan verde: lo que protege es el rechazo."""
+    perfil = armar()
+    for nombre in ("plugins.txt", "loadorder.txt"):
+        (perfil.dir_perfil / nombre).unlink()
+    runner = _LootEnMo2(perfil)
+
+    resultado = await _ordenar(perfil, runner, tmp_path)
+
+    assert resultado["outcome"] == "fail" and "plugins.txt" in resultado["message"], resultado
+    assert VIEJO not in str(resultado)
     assert runner.corridas == []
 
 

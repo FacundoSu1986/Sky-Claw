@@ -924,8 +924,8 @@ class LootSortingService:
         """Los archivos de load order que LOOT lee en ESTA corrida: lo que se juzga, no lo que se cubre.
 
         * Dentro de MO2: sólo el perfil de la corrida. El worker se lo pasa a LOOT como ``local_path``, así
-          que ni ``%LOCALAPPDATA%`` ni un ``explicit_dir`` participan. Si falta, los sensores quedan «no
-          configurado» en vez de dar por buena otra lista.
+          que ni ``%LOCALAPPDATA%`` ni un ``explicit_dir`` participan. Si falta no se juzga otra en su
+          lugar: los sensores ven a lo sumo los masters oficiales y la corrida se rechaza antes de LOOT.
         * Standalone: la primera carpeta de la unión, que ya viene en ese orden: el ``explicit_dir``
           declarado, ``%LOCALAPPDATA%`` (lo que lee un LOOT sin ``local_path``) y al final el perfil.
         """
