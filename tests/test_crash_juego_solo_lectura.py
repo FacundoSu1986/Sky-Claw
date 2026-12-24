@@ -39,6 +39,7 @@ _IMPORTS = {
         "hashlib",
         "os",
         "pathlib",
+        "re",
         "stat",
         "typing",
         "sky_claw.app.security.links.link_kind_and_identity_or_raise",

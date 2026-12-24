@@ -157,6 +157,34 @@ def test_los_nulos_de_un_corte_de_luz_dicen_que_falta_texto(tmp_path: pathlib.Pa
     assert avisan == [(False, False), (True, True)]
 
 
+_ANTERIOR = (_FIXTURES / "skse64_1_5_97.txt").read_bytes()
+_ULTIMA = (_FIXTURES / "skse64_1_6_1170.txt").read_bytes()
+
+
+@pytest.mark.parametrize(
+    "dano",
+    [b"\0" * 30 + b"\n", b"\0" * 30, b"\0" * 5_000, b"x" * 5_000 + b"\n"],
+    ids=["nulos", "nulos_pegados_a_la_cabecera", "miles_pegados_a_la_cabecera", "larguisimo"],
+)
+def test_lo_que_se_rompio_en_otra_corrida_no_ensucia_la_ultima(tmp_path: pathlib.Path, dano: bytes) -> None:
+    """La última está entera: avisar que le falta algo haría dudar de una lista de DLL completa."""
+    sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + dano + _ULTIMA))
+
+    assert (sesion.version_del_juego, len(sesion.plugins), sesion.recortado) == ("1.6.1170", 5, False)
+
+
+@pytest.mark.parametrize(
+    "dano", [b"\0" * 30, b"\0" * 5_000, b"x" * 5_000], ids=["nulos", "miles_de_nulos", "larguisimo"]
+)
+def test_lo_que_se_rompio_en_la_ultima_corrida_se_avisa(tmp_path: pathlib.Path, dano: bytes) -> None:
+    """También en el renglón de la cabecera, que se entiende igual: lo que seguía no está."""
+    cabecera, resto = _ULTIMA.split(b"\n", 1)
+
+    for contenido in (_ULTIMA + dano, _ULTIMA + dano + b"\n", cabecera + dano + b"\n" + resto):
+        sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + contenido))
+        assert (sesion.version_del_juego, sesion.recortado) == ("1.6.1170", True)
+
+
 def test_si_se_recorto_una_linea_el_crash_lo_dice(tmp_path: pathlib.Path) -> None:
     con_linea_gigante = _CRASH.replace(b"MODULES:", b"MODULES:\n\t" + b"z" * 5_000)
 
@@ -464,7 +492,7 @@ def test_leer_skse_log_dice_por_que_no_pudo(tmp_path: pathlib.Path) -> None:
     [
         ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1)\n", 1, False),
         (f"plugin A.dll (00000001 {'x' * 5_000} 01000000) loaded correctly (handle 1)\n", 0, True),
-        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}\n", 1, True),
+        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}\n", 0, True),
         ("plugin A.dll (00000001 A 0100\n", 0, True),
         ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1", 0, True),
     ],

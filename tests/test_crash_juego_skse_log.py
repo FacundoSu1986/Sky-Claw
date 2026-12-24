@@ -122,8 +122,11 @@ _SOBRE_NUEVA = pytest.mark.parametrize(
     ],
     ids=["cargo", "rechazada", "no_es_un_plugin", "no_abrio"],
 )
-#: Lo que hay donde se cortó: nada o, si se fue la luz, los nulos de lo que Windows no llegó a escribir.
-_DONDE_SE_CORTO = pytest.mark.parametrize("nulos", ["", "\0" * 30], ids=["nada", "nulos"])
+#: Lo que hay donde se cortó: nada o, si se fue la luz, los nulos de lo que Windows no llegó a escribir. Lo que venía más adelante sí
+#: puede estar.
+_DONDE_SE_CORTO = pytest.mark.parametrize(
+    "nulos", ["", "\0" * 30, "\0" * 30 + "rrectly (handle 7)"], ids=["nada", "nulos", "nulos_y_mas_texto"]
+)
 #: Al lado de la que se corta: si el aviso saliera por no nombrar ninguna DLL, no probaría nada.
 _SANA = "plugin Sana.dll (00000001 Sana 01000000) loaded correctly (handle 1)"
 
@@ -198,6 +201,16 @@ def test_las_versiones_viejas_traen_la_ruta_entera_y_solo_queda_el_nombre() -> N
     ]
 
 
+def test_los_espacios_alrededor_de_un_renglon_no_cambian_lo_que_dice() -> None:
+    sesion = interpretar_skse_log([f"\t{_CABECERA} \r", f"  {_SANA}\t", ""])
+
+    assert sesion is not None
+    assert ([(p.dll, p.estado) for p in sesion.plugins], sesion.recortado) == (
+        [("Sana.dll", "loaded correctly")],
+        False,
+    )
+
+
 def test_reconoce_una_sesion_de_vr() -> None:
     lineas = ["SKSEVR runtime: initialize (version = 2.0.12 010400F1 01DAA2D65B692B14, os = 6.2 (9200))"]
 
@@ -215,6 +228,20 @@ def test_si_hay_varias_corridas_vale_la_ultima() -> None:
     assert sesion.version_del_juego == "1.6.1170"
     assert "EngineFixes.dll" not in [p.dll for p in sesion.plugins]
     assert not sesion.recortado, "lo que faltó es de la otra corrida"
+
+
+def test_un_corte_de_luz_en_la_corrida_anterior_no_toca_a_la_ultima() -> None:
+    """Letra por letra: aunque quede pegada a lo que se salvó de la otra, la última se entiende y está entera."""
+    anterior, ultima = "\n".join(_lineas("skse64_1_5_97")), "\n".join(_lineas("skse64_1_6_1170"))
+    sola = interpretar_skse_log(ultima.split("\n"))
+    assert sola is not None
+
+    for n in range(len(anterior) + 1):
+        sesion = interpretar_skse_log((anterior[:n] + "\0" * 30 + ultima).split("\n"))
+
+        assert sesion is not None, anterior[:n]
+        assert (sesion.inicio, sesion.recortado) == (sola.inicio, False), anterior[:n]
+        assert [p.dll for p in sesion.plugins] == [p.dll for p in sola.plugins], anterior[:n]
 
 
 @pytest.mark.parametrize(

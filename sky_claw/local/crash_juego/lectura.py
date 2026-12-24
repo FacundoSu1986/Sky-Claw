@@ -12,8 +12,9 @@ from __future__ import annotations
 import hashlib
 import os
 import pathlib
+import re
 import stat
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Final
 
 from sky_claw.app.security.links import link_kind_and_identity_or_raise, same_file_identity
@@ -43,6 +44,7 @@ TOPE_DE_ARCHIVOS: Final = 2_000
 _BYTES_DE_CABECERA: Final = 64 * 1024
 
 _EXTENSIONES: Final = (".log", ".txt")
+_NULOS_SEGUIDOS: Final = re.compile("\0+")
 
 
 class LogNoLeidoError(Exception):
@@ -105,13 +107,13 @@ def leer_crash_log(ruta: pathlib.Path) -> LecturaDeCrash:
 
 def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
     """La última corrida que registró ``skse64.log``. Levanta ``LogNoLeidoError`` si no hay ninguna creíble."""
-    texto = leer_texto_de_log(ruta)
-    sesion = interpretar_skse_log(texto.lineas)
+    # Al avisar que falta algo no se mira ``TextoDeLog.recortado``: habla del archivo entero, y puede haber corridas anteriores.
+    sesion = interpretar_skse_log(leer_texto_de_log(ruta).lineas)
     if sesion is None:
         raise LogNoLeidoError(
             MotivoInconcluso.FORMATO_DESCONOCIDO, "El log de SKSE no dice qué versión corrió ni cuándo arrancó."
         )
-    return replace(sesion, recortado=sesion.recortado or texto.recortado)
+    return sesion
 
 
 def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
@@ -126,13 +128,13 @@ def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
         raise LogNoLeidoError(
             MotivoInconcluso.VACIO, "El archivo está vacío: el juego se cerró sin llegar a escribirlo."
         )
-    enteras = _partir_en_lineas(datos)
+    lineas = tuple(map(_hasta_el_tope, _partir_en_lineas(datos)))
     return TextoDeLog(
         nombre=ruta.name,
         huella=hashlib.sha256(datos).hexdigest(),
         modificado_ns=info.st_mtime_ns,
-        lineas=tuple(linea[:TOPE_DE_LARGO_DE_LINEA] for linea in enteras),
-        recortado=b"\0" in datos or any(len(linea) > TOPE_DE_LARGO_DE_LINEA for linea in enteras),
+        lineas=lineas,
+        recortado=any("\0" in linea for linea in lineas),
     )
 
 
@@ -147,6 +149,16 @@ def _tiene_cabecera_de_crash(ruta: pathlib.Path) -> bool:
 def _partir_en_lineas(datos: bytes) -> list[str]:
     # ``splitlines`` corta también en ``\x0b``, ``\x85`` o ``\u2028``: la línea citada no sería la que muestra el Bloc de notas.
     return [linea.removesuffix("\r") for linea in datos.decode("utf-8-sig", errors="replace").split("\n")]
+
+
+def _hasta_el_tope(linea: str) -> str:
+    """La línea, o lo que entra de ella: si queda texto afuera, termina en un nulo."""
+    if len(linea) > TOPE_DE_LARGO_DE_LINEA:
+        # Miles de nulos seguidos no dicen más que uno, y dejarían afuera lo que se escribió después.
+        linea = _NULOS_SEGUIDOS.sub("\0", linea)
+    if len(linea) > TOPE_DE_LARGO_DE_LINEA:
+        linea = linea[: TOPE_DE_LARGO_DE_LINEA - 1] + "\0"
+    return linea
 
 
 def _leer_bytes(ruta: pathlib.Path, tope: int) -> tuple[bytes, os.stat_result]:

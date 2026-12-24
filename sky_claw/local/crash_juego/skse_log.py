@@ -10,7 +10,7 @@ Esa hora es la que permite saber si un crash es de la última partida, sin supon
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
@@ -31,8 +31,8 @@ _ANUNCIOS: Final = ("checking plugin ", "loading plugin ")
 _RESULTADOS: Final = ("plugin ", "couldn't load plugin ")
 #: Empieza como un resultado y no es uno.
 _LA_CARPETA: Final = "plugin directory = "
-#: Los nulos son lo que deja un corte de luz donde no se llegó a escribir.
-_BORDES: Final = "\0 \t\r"
+#: Uno o miles dicen lo mismo: ahí falta texto. Es lo que deja un corte de luz donde no se llegó a escribir.
+_NULOS: Final = re.compile("(\0)\0*")
 #: ``plugin X.dll (00000001 Nombre 01020010) estado 0 (handle 4)``. El nombre lo elige el mod y puede traer paréntesis y hasta
 #: algo igual a una versión: por eso se busca dónde termina el DLL y dónde termina la **última** versión, en vez de describir la línea
 #: con una sola expresión.
@@ -65,14 +65,14 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
     falta_algo = False
     # SKSE recién arrancó, o anunció una DLL, y todavía no dijo qué pasó con ninguna: si el log termina así, puede faltarle el final.
     pendiente = False
-    for numero, cruda in enumerate(lineas, start=1):
-        linea = cruda.strip(_BORDES)
-        if _empieza_una_corrida(linea):
+    for numero, linea, esta_entera in _partes(lineas):
+        if linea == "\0":
+            falta_algo = True
+        elif _empieza_una_corrida(linea):
             sesion, plugins, falta_algo, pendiente = _interpretar_cabecera(linea), [], False, True
         elif _empieza_con(linea, _RESULTADOS) and not linea.startswith(_LA_CARPETA):
             pendiente = False
-            esta_entero = numero < len(lineas)
-            if esta_entero and (plugin := _interpretar_plugin(numero, linea)):
+            if esta_entera and (plugin := _interpretar_plugin(numero, linea)):
                 plugins.append(plugin)
             else:
                 falta_algo = True
@@ -89,6 +89,17 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
         plugins=tuple(plugins),
         recortado=falta_algo or pendiente,
     )
+
+
+def _partes(lineas: Sequence[str]) -> Iterator[tuple[int, str, bool]]:
+    """Cada línea con su número y si está entera. Donde falta texto la corta, y en ese lugar da un nulo.
+
+    Lo que sigue a los nulos se escribió después: puede ser otra corrida, pegada a lo que quedó de la anterior.
+    """
+    for numero, linea in enumerate(lineas, start=1):
+        esta_entera = "\0" not in linea and numero < len(lineas)
+        for parte in _NULOS.split(linea):
+            yield numero, parte.strip(" \t\r"), esta_entera
 
 
 def _empieza_una_corrida(linea: str) -> bool:

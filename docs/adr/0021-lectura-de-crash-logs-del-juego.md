@@ -109,6 +109,9 @@ Se usa ese dato y no la fecha del archivo. Tampoco hace falta suponer que SKSE l
 hay varias corridas, vale la última. Si su cabecera está cortada, no se entiende o no da una hora posible, no hay
 sesión: contestar con la anterior sería decir cuándo arrancó otra partida.
 
+Un corte de luz puede dejar dos corridas en un mismo renglón, con nulos en el medio. Lo que sigue a los nulos se lee
+aparte, y lo que le falta a una corrida no se avisa en la otra.
+
 De cada DLL queda la frase de SKSE, tal cual. Que no la haya aceptado no alcanza para culparla:
 `does not appear to be an SKSE plugin` quiere decir que no usa SKSE, y Windows puede haberla cargado igual. Un renglón
 roto no se da por un rechazo: la DLL no figura, y la lectura avisa que falta algo. Lo mismo el último, si no termina en
