@@ -262,6 +262,23 @@ async def test_una_capa_que_no_se_puede_listar_no_cede_el_flag_a_la_de_abajo(
     assert await _segun_guard(perfil) is False
 
 
+@pytest.mark.parametrize("ausencia", ["mod_borrado", "archivo_suelto", "sin_overwrite"])
+async def test_una_capa_ausente_no_bloquea_una_lista_valida(
+    tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico], ausencia: str
+) -> None:
+    """Lo que no existe no aporta plugins: se siguen leyendo los flags de las otras capas (review CodeRabbit #1243)."""
+    perfil = usar(crear_perfil(tmp_path, espfe=255))
+    if ausencia == "sin_overwrite":
+        (perfil.mo2 / "overwrite").rmdir()
+    else:
+        modlist = perfil.dir_perfil / "modlist.txt"
+        modlist.write_text("+Ausente\n" + modlist.read_text(encoding="utf-8"), encoding="utf-8")
+        if ausencia == "archivo_suelto":
+            (perfil.mods / "Ausente").write_bytes(b"")
+
+    assert await _segun_guard(perfil) is True
+
+
 def test_un_modlist_fuera_del_sandbox_no_se_lee(
     tmp_path: pathlib.Path, usar: Callable[[PerfilSintetico], PerfilSintetico]
 ) -> None:
@@ -395,3 +412,18 @@ def test_ancla_todo_sitio_productivo_pasa_las_carpetas_de_plugins() -> None:
         "sky_claw/app/orchestrator/plugin_limit_guard.py",
         "sky_claw/app/orchestrator/preview/chain_preview_service.py",
     }, "cambió el conjunto de consumidores: sumalo a CONSUMIDORES y a este ancla"
+
+
+def test_ancla_quien_usa_el_contador_directamente() -> None:
+    """El preflight llega al límite sin pasar por ``validate_load_order_limit`` (review PR-Agent #1243)."""
+    usuarios = {
+        py.relative_to(RAIZ).as_posix()
+        for py in (RAIZ / "sky_claw").rglob("*.py")
+        for nodo in ast.walk(ast.parse(py.read_text(encoding="utf-8")))
+        if isinstance(nodo, ast.ImportFrom) and any(alias.name == "PluginLimitsChecker" for alias in nodo.names)
+    }
+
+    assert usuarios == {
+        "sky_claw/local/validators/preflight_sensors.py",
+        "sky_claw/local/xedit/conflict_analyzer.py",
+    }, "cambió quién cuenta el límite por su cuenta: sumalo a CONSUMIDORES y a este ancla"
