@@ -584,6 +584,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/mo2/brokered_dyndolod.py": 2,
     # PR-B grass cache: el lector único del overlay de grass/ enumera las capas habilitadas.
     "sky_claw/local/mo2/grass_overlay.py": 1,
+    # Límite de plugins (#1243): las capas del perfil deciden de qué copia de cada plugin vale el flag light.
+    "sky_claw/local/mo2/plugin_sources.py": 1,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
@@ -619,6 +621,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/mo2/ganadores.py": "exige_unico",
     # PR-B grass cache: enumera capas (mods habilitados y overwrite) para resolver el .cgid ganador por ruta.
     "sky_claw/local/mo2/grass_overlay.py": "enumera_capas",
+    # Límite de plugins (#1243): enumera capas (overwrite, mods habilitados, Data) para ubicar la copia que carga.
+    "sky_claw/local/mo2/plugin_sources.py": "enumera_capas",
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
     "sky_claw/local/mo2/wb315_candidate_lab.py": "resuelve_indice",
