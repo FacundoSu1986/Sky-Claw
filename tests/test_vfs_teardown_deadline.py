@@ -3094,6 +3094,10 @@ async def test_bodyslide_no_corta_si_el_bridge_vuelve_dentro_de_la_gracia(tmp_pa
         await asyncio.sleep(1.3)
         assert not desenlace.done()
         await worker.report_result(challenge=challenge)
+        # El resultado y el ``worker_exit`` van por sockets distintos: sin esperar el acuse podrían llegar al revés.
+        acuse = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=3.0)
+        while acuse.get("type") != "job_result_ack":
+            acuse = await asyncio.wait_for(read_authenticated_message(worker.reader, worker.secret), timeout=3.0)
         await vuelto.worker_exit(job.job_id)
         # Assert
         resultado = await asyncio.wait_for(desenlace, timeout=_PRESUPUESTO_DEL_FENCE_S)

@@ -266,14 +266,17 @@ def bodyslide_abierto(tmp_path: pathlib.Path) -> Iterator[Callable[[], subproces
 
 async def test_a9_con_un_proceso_real_abierto_se_rechaza_y_al_cerrarlo_corre(
     tmp_path: pathlib.Path,
-    procesos_vivos_reales: Callable[[], object],
+    procesos_vivos_reales: Callable[[], list[dict[str, Any]]],
     monkeypatch: pytest.MonkeyPatch,
     bodyslide_abierto: Callable[[], subprocess.Popen[bytes]],
 ) -> None:
-    # Arrange: el censo de producción, sobre la tabla de procesos de verdad.
-    monkeypatch.setattr(bp, "_procesos_vivos", procesos_vivos_reales)
+    # Arrange: el censo de producción sobre la tabla de procesos de verdad. Se deja solo el proceso de este test:
+    # un BodySlide abierto en la máquina del desarrollador haría fallar la segunda corrida.
     escena = _Escena(tmp_path)
     proceso = bodyslide_abierto()
+    monkeypatch.setattr(
+        bp, "_procesos_vivos", lambda: [info for info in procesos_vivos_reales() if info["pid"] == proceso.pid]
+    )
     assert proceso.poll() is None, "el proceso sustituto no arrancó: el test no probaría nada"
     # Act + Assert 1: con el proceso vivo no se toca nada.
     primera = await escena.correr()
