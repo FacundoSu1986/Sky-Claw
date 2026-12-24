@@ -41,6 +41,7 @@ from sky_claw.app.agent.tools import AsyncToolRegistry, system_tools
 from sky_claw.app.security.path_validator import PathViolationError
 from sky_claw.local.fomod.installer import InstallResult
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._candado_libre import GestorQueConcede
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PAQUETE = RAIZ / "sky_claw"
@@ -235,6 +236,7 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
         fomod_installer=_FakeFomodInstaller(),
         loot_service=_FakeLootService(mo2),
         xedit_runner=_FakeXEditRunner(),
+        lock_manager=GestorQueConcede(),
         mo2_profile=PERFIL,
     )
 
@@ -266,6 +268,8 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
     )
     equivocados = [(op, visto) for op, visto in mo2.perfiles_vistos if visto != PERFIL]
     assert not equivocados, f"{tool} operó sobre otro perfil: {equivocados}"
+    # Una tool que rechaza antes de llegar a MO2 (sin candado de mods, sin HITL) no prueba nada de su perfil.
+    assert mo2.perfiles_vistos or perfiles_del_servicio, f"{tool} no llegó a operar: {salida}"
     # Los tools que devuelven el perfil en su payload también tienen que nombrar el
     # de la sesión: es lo que el LLM lee y repite al operador.
     payload = json.loads(salida)

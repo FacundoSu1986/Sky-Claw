@@ -104,6 +104,7 @@ from sky_claw.local.loot.outcome import (
     read_load_order_semantics,
 )
 from sky_claw.local.loot.parser import LOOTResult
+from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.load_order import LoadOrderFileResolver, LoadOrderPaths
 from sky_claw.local.tools.loot_perfil import PerfilLoot
 from sky_claw.local.tools.stage_readiness import capturar_perfil
@@ -247,6 +248,16 @@ def _loot_data_path_del_runner(runner: object) -> pathlib.Path | None:
 def _loot_exe_del_runner(runner: object) -> pathlib.Path | None:
     """``LOOT.exe`` del runner (``LOOTRunner``/``BrokeredLootRunner.loot_exe``); ``Path`` real o ``None``."""
     valor = getattr(runner, "loot_exe", None)
+    return valor if isinstance(valor, pathlib.Path) else None
+
+
+def _mods_dir_del_runner(runner: object) -> pathlib.Path | None:
+    """``mods/`` que el runner le monta a LOOT, o ``None`` si LOOT lee el ``Data`` físico, sin MO2.
+
+    ``BrokeredLootRunner.mods_dir`` es la carpeta que el worker monta; ``Path`` real (un ``MagicMock``
+    fabrica atributos).
+    """
+    valor = getattr(runner, "mods_dir", None)
     return valor if isinstance(valor, pathlib.Path) else None
 
 
@@ -613,6 +624,7 @@ class LootSortingService:
         # PR-B: egress del daemon para proveer masterlist/prelude (updateMasterlist=false).
         # None = superficie sin red cableada: sólo vale una copia previa vigente.
         self._masterlist_fetcher = masterlist_fetcher
+        self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._path_resolver = path_resolver
         self._path_validator = path_validator
@@ -1167,6 +1179,15 @@ class LootSortingService:
             )
         return self._ensure_load_order_resolver().resolve()
 
+    def _mods_quietos(self, runner: LootRunnerProtocol) -> contextlib.AbstractAsyncContextManager[None]:
+        """Mientras LOOT ordena, nadie cambia los mods que está leyendo.
+
+        Se toma por la carpeta que el runner monta. Si no declara ninguna, LOOT lee el ``Data`` físico y
+        los mods de MO2 no intervienen: no hay nada que cuidar.
+        """
+        mods_dir = _mods_dir_del_runner(runner)
+        return contextlib.nullcontext() if mods_dir is None else candado_de_mods(self._lock_manager, mods_dir)
+
     async def sort_load_order(
         self,
         params: LootExecutionParams | None = None,
@@ -1287,7 +1308,7 @@ class LootSortingService:
         # (mark_transaction_rolled_back no valida el estado) — review Codex #249.
         journal_committed = False
         try:
-            async with coordinacion, tx:
+            async with self._mods_quietos(runner), coordinacion, tx:
                 tx.acreditar_cierre()
                 raiz = self._perfil_de_targets(target_files)
                 if load_order.sources == ("vfs_profile",) and raiz is not None and game_data_dir is not None:
@@ -1565,6 +1586,9 @@ class LootSortingService:
                 MENSAJE_RESERVA_PENDIENTE,
                 reserva_pendiente=True,
             )
+        except CandadoDeModsError as exc:
+            logger.warning("LOOT no arrancó: no se pudo tomar el candado de mods/ (%s)", exc)
+            return _respuesta_de_fallo(LootSortFailureReason.PRECONDITION_FAILED, str(exc))
         except LockAcquisitionError as exc:
             logger.warning("No se pudo entrar al dominio de load-order '%s': %s", self.RESOURCE_ID, exc)
             detail = f"Could not acquire load-order lock '{self.RESOURCE_ID}': {exc}"
