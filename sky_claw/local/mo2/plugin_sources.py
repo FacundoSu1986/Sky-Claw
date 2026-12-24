@@ -42,9 +42,15 @@ un fixture MO2 en tmp.
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from sky_claw.app.core.path_resolver import PathResolutionService
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +58,7 @@ __all__ = [
     "OFFICIAL_MASTERS",
     "ActivationSourceStatus",
     "PluginSources",
+    "fuentes_de_plugins_del_entorno",
     "contenido_cc_declarado",
     "resolve_plugin_sources",
 ]
@@ -96,6 +103,12 @@ class PluginSources:
             lectura falló. Con ``"unreadable"`` el estado de activación es
             desconocido y los sensores no se cablean (fail-closed). El default
             ``"ok"`` es para snapshots construidos a mano con datos conocidos.
+        capas_del_perfil: Las carpetas que el juego ve de verdad: ``overwrite``, los
+            mods HABILITADOS del ``modlist.txt`` (mayor prioridad primero) y
+            ``Data``. Es lo que decide qué copia de un plugin carga cuando hay
+            más de una; ``plugin_dirs`` también trae las deshabilitadas. ``None``
+            si no hay un ``modlist.txt`` legible, o si una capa no se pudo listar o la
+            rechazó el sandbox: no se sabe qué copia gana.
     """
 
     plugin_dirs: tuple[pathlib.Path, ...]
@@ -103,6 +116,16 @@ class PluginSources:
     implicit_official_masters: tuple[str, ...] = ()
     ordered_plugins: tuple[str, ...] = ()
     activation_source_status: ActivationSourceStatus = "ok"
+    capas_del_perfil: tuple[pathlib.Path, ...] | None = None
+
+    @property
+    def dirs_para_flags(self) -> tuple[pathlib.Path, ...]:
+        """Dónde leer los flags de un plugin: las capas del perfil o, si no se conocen, ``plugin_dirs``.
+
+        El fallback es de los sensores informativos (preflight, preview). Un gate que decide solo no lo
+        usa: una copia de un mod deshabilitado podría aprobarle una lista excedida (review Codex #1243).
+        """
+        return self.plugin_dirs if self.capas_del_perfil is None else self.capas_del_perfil
 
     @property
     def effective_enabled_plugins(self) -> tuple[str, ...]:
@@ -142,6 +165,89 @@ class PluginSources:
                 resultado.append(nombre)
         return tuple(resultado)
 
+    def con_oficiales_implicitos(self, plugins: Iterable[str]) -> list[str]:
+        """*plugins* más los oficiales implícitos que no liste, adelante y sin duplicar.
+
+        Para quien ya leyó la activación con su propia política (el gate M-04, el preview) y solo
+        necesita sumar lo que el motor carga por su cuenta: MO2 no marca los oficiales en
+        ``plugins.txt``, pero ocupan slot igual.
+        """
+        activos = list(plugins)
+        listados = {nombre.casefold() for nombre in activos}
+        return [*(o for o in self.implicit_official_masters if o.casefold() not in listados), *activos]
+
+
+def fuentes_de_plugins_del_entorno(
+    path_resolver: PathResolutionService,
+    *,
+    validar: Callable[[pathlib.Path], pathlib.Path | None],
+    modlist_file: pathlib.Path | None = None,
+) -> PluginSources:
+    """Carpetas de plugins (y oficiales presentes) de la instancia MO2 que resuelve *path_resolver*.
+
+    La ÚNICA traducción entorno → carpetas para quien cuenta el límite de plugins sin tener a mano las
+    raíces ya resueltas: el preview la tenía propia y el gate M-04 no tenía ninguna, así que uno leía los
+    flags reales y el otro contaba por extensión.
+
+    Best-effort: sin rutas resolubles devuelve fuentes vacías y el validador degrada solo, con su warning.
+    No lee la activación (``plugins.txt``/``loadorder.txt``): cada consumidor tiene su política congelada.
+
+    Args:
+        path_resolver: El de la sesión. Los ``isinstance`` defienden de resolvers mockeados.
+        validar: Validación contra el sandbox de cada carpeta, antes de abrir headers ahí (zero-trust,
+            review Copilot #267). Una carpeta que devuelve ``None`` o lanza se descarta con log; si era
+            una capa del perfil, ``capas_del_perfil`` queda en ``None``.
+        modlist_file: ``modlist.txt`` del perfil consultado, para ``capas_del_perfil``.
+    """
+    from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE
+
+    skyrim = path_resolver.get_skyrim_path()
+    # Raíz de DATOS (no instalación): mods/overwrite cuelgan de la instancia.
+    mo2: pathlib.Path | None = path_resolver.get_mo2_instance_data_root()
+    if not isinstance(mo2, pathlib.Path):
+        # Auto-detección de MO2 (mismo fallback que el preflight de LOOT): sin MO2_PATH pero con
+        # instancia detectable se siguen leyendo headers reales (review Codex #267). Solo sin
+        # selección explícita: con un hint presente pero inválido, detectar otro árbol violaría el
+        # fail-closed.
+        detectado = None if path_resolver.has_explicit_mo2_install_selection() else path_resolver.detect_mo2_path()
+        mo2 = detectado if isinstance(detectado, pathlib.Path) else None
+    # El MODS_DIR declarado manda sobre <datos>/mods (``mod_directory`` custom).
+    declarado = path_resolver.get_mo2_mods_path_best_effort()
+    mods_dir: pathlib.Path | None = None
+    if mo2 is not None and declarado is not MODS_DIR_UNAVAILABLE:
+        mods_dir = declarado if isinstance(declarado, pathlib.Path) else mo2 / "mods"
+    if modlist_file is not None:
+        try:
+            modlist_file = validar(modlist_file)
+        except Exception as exc:  # boundary: sin modlist confiable no se afirma qué copia gana
+            logger.debug("modlist.txt descartado (fuera del sandbox): %s — %s", modlist_file, exc)
+            modlist_file = None
+    fuentes = resolve_plugin_sources(
+        game_data_dir=skyrim / "Data" if isinstance(skyrim, pathlib.Path) else None,
+        mo2_mods_dir=mods_dir,
+        mo2_overwrite_dir=mo2 / "overwrite" if mo2 is not None else None,
+        modlist_file=modlist_file,
+    )
+    validadas: dict[pathlib.Path, pathlib.Path] = {}
+    for carpeta in fuentes.plugin_dirs:
+        try:
+            validada = validar(carpeta)
+        except Exception as exc:  # boundary: descartar la carpeta insegura, no propagar
+            logger.debug("Carpeta de plugins descartada (fuera del sandbox): %s — %s", carpeta, exc)
+            continue
+        if validada is not None:
+            validadas[carpeta] = validada
+    capas = fuentes.capas_del_perfil
+    return replace(
+        fuentes,
+        plugin_dirs=tuple(validadas.values()),
+        # Las capas son un subconjunto de plugin_dirs: se validan una sola vez. Si falta una, no se sabe
+        # qué copia gana: saltearla le cedería el flag a la de abajo.
+        capas_del_perfil=(
+            None if capas is None or any(c not in validadas for c in capas) else tuple(validadas[c] for c in capas)
+        ),
+    )
+
 
 def resolve_plugin_sources(
     *,
@@ -150,6 +256,7 @@ def resolve_plugin_sources(
     mo2_overwrite_dir: pathlib.Path | None = None,
     plugins_file: pathlib.Path | None = None,
     order_file: pathlib.Path | None = None,
+    modlist_file: pathlib.Path | None = None,
 ) -> PluginSources:
     """Arma el snapshot de plugins/load order desde el entorno (best-effort).
 
@@ -169,6 +276,9 @@ def resolve_plugin_sources(
             "listar == activar".
         order_file: ``loadorder.txt`` del perfil (orden). ``None`` si no existe;
             el orden queda vacío y el efectivo se deriva con oficiales primero.
+        modlist_file: ``modlist.txt`` del perfil. Sin pasarlo se busca al lado de
+            ``plugins_file`` / ``order_file``: MO2 guarda los tres juntos, y así
+            ningún caller puede olvidarse de cablearlo.
 
     Returns:
         :class:`PluginSources` (tuplas vacías ante fuentes ausentes/ilegibles).
@@ -191,7 +301,65 @@ def resolve_plugin_sources(
         implicit_official_masters=_implicit_official_masters(game_data_dir),
         ordered_plugins=ordered,
         activation_source_status=activation_source_status,
+        capas_del_perfil=_capas_del_perfil(
+            modlist_file if modlist_file is not None else _modlist_junto_a(plugins_file, order_file),
+            game_data_dir,
+            mo2_mods_dir,
+            mo2_overwrite_dir,
+        ),
     )
+
+
+def _modlist_junto_a(*archivos: pathlib.Path | None) -> pathlib.Path | None:
+    """``modlist.txt`` del perfil al que pertenecen *archivos*, o ``None`` (p. ej. ``%LOCALAPPDATA%``)."""
+    for archivo in archivos:
+        if archivo is None:
+            continue
+        candidato = archivo.parent / "modlist.txt"
+        try:
+            if candidato.is_file():
+                return candidato
+        except OSError as exc:
+            logger.debug("No se pudo inspeccionar %s: %s", candidato, exc)
+    return None
+
+
+def _capas_del_perfil(
+    modlist_file: pathlib.Path | None,
+    game_data_dir: pathlib.Path | None,
+    mo2_mods_dir: pathlib.Path | None,
+    mo2_overwrite_dir: pathlib.Path | None,
+) -> tuple[pathlib.Path, ...] | None:
+    """Overlay del perfil para resolver qué copia de un plugin gana; ``None`` si no se puede afirmar."""
+    if modlist_file is None or mo2_mods_dir is None:
+        return None
+    # Import perezoso: vfs_attestation importa este módulo.
+    from sky_claw.local.mo2.ganadores import _clave_de_mod
+    from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
+
+    try:
+        habilitados = read_enabled_mods(modlist_file)
+        # Por enumeración y no por concatenación: el nombre del modlist nunca arma una ruta.
+        carpetas = {_clave_de_mod(entry.name): entry for entry in mo2_mods_dir.iterdir()}
+    except (VfsAttestationError, OSError) as exc:
+        logger.warning("No se sabe qué copia de cada plugin gana en el perfil (%s): %s", modlist_file, exc)
+        return None
+    # read_enabled_mods da prioridad creciente; acá gana el primero.
+    mods = (carpetas.get(_clave_de_mod(nombre)) for nombre in reversed(habilitados))
+    capas: list[pathlib.Path] = []
+    for carpeta in (mo2_overwrite_dir, *mods, game_data_dir):
+        if carpeta is None:
+            continue
+        try:
+            with os.scandir(carpeta):
+                capas.append(carpeta)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # ausencia probada: no aporta plugins
+        except OSError as exc:
+            # Saltearla le cedería el flag a la copia de abajo.
+            logger.warning("No se sabe qué copia de cada plugin gana en el perfil (%s): %s", carpeta, exc)
+            return None
+    return tuple(capas)
 
 
 def _resolve_plugin_dirs(
@@ -200,9 +368,9 @@ def _resolve_plugin_dirs(
     mo2_overwrite_dir: pathlib.Path | None,
 ) -> tuple[pathlib.Path, ...]:
     # Orden = precedencia del VFS de MO2 (los checkers hacen first-match):
-    # overwrite gana sobre los mods, y los mods sobre la Data base. La
-    # ordenación por prioridad de modlist.txt entre mods es una mejora futura;
-    # acá el conjunto activo lo determina plugins.txt, no la enumeración.
+    # overwrite gana sobre los mods, y los mods sobre la Data base. Entre mods
+    # el orden es alfabético e incluye los deshabilitados: sirve para saber si un
+    # plugin EXISTE, no qué copia gana (para eso, ``capas_del_perfil``).
     dirs: list[pathlib.Path] = []
     if _is_dir(mo2_overwrite_dir):
         assert mo2_overwrite_dir is not None

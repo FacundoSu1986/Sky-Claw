@@ -525,8 +525,12 @@ class LoadOrderCoordination:
 
     async def close(self) -> None:
         async with self._guardia:
-            await self._manager.close()
-            await self._lifecycle.shutdown_all()
+            try:
+                await self._manager.close()
+            finally:
+                # El dueño de la conexión es el lifecycle: si el gestor falla o lo
+                # cancelan, saltearlo dejaba vivo su hilo y el proceso no terminaba.
+                await self._lifecycle.shutdown_all()
             self._inicializado = False
 
 

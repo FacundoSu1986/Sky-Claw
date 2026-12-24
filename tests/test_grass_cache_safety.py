@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import stat
+from typing import Any
 
 import pytest
 
@@ -1613,3 +1614,301 @@ def test_el_respaldo_rechaza_un_renombrado_entre_inventario_y_copia(
 
     assert excinfo.value.codigo == "respaldo_de_otro_conjunto"
     assert not (tmp_path / "respaldo").exists(), "no se escribe un respaldo con identidad ajena"
+
+
+# ---------------------------------------------------------------------------
+# PR-E: consumo de EvidenciaI2Autenticada, doble puerta y HOLD por incidente
+# ---------------------------------------------------------------------------
+
+
+def _evidencia_usvfs_valida(
+    *,
+    perfil_origen: str = "Default",
+    perfil_clon: str = "SkyClaw-GrassCache",
+    broker_activo: bool = True,
+    modlist_bytes: bytes = b"+SkyClaw - Grass Precache Config\n",
+) -> Any:
+    from sky_claw.local.mo2.grass_profile import EvidenciaI2Autenticada
+    from sky_claw.local.mo2.vfs_attestation import digest_seccion_modlist
+
+    return EvidenciaI2Autenticada(
+        perfil_origen=perfil_origen,
+        perfil_clon=perfil_clon,
+        mods_excluidos=(),
+        proveedores=(),
+        gch_habilitado=False,
+        set_grass_load_create=None,
+        modlist_bytes=modlist_bytes,
+        modlist_digest=digest_seccion_modlist(modlist_bytes),
+        broker_activo=broker_activo,
+    )
+
+
+def test_new_y_rebuild_sin_ack_pasan_con_evidencia_i2_broker_valida(
+    tmp_path: pathlib.Path, grass: pathlib.Path, juego: pathlib.Path
+) -> None:
+    evidencia = _evidencia_usvfs_valida()
+    vacio = tmp_path / "overwrite_vacio" / "Grass"
+    plan_new = preparar_arranque(
+        modo="new",
+        game_path=juego,
+        grass_dir=vacio,
+        ack_usvfs_no_verificado=False,
+        evidencia_usvfs=evidencia,
+        perfil="Default",
+        perfil_clon="SkyClaw-GrassCache",
+    )
+    assert plan_new.a_dict()["cobertura_usvfs"] == "i2_broker_verificada"
+
+    plan_rebuild = preparar_arranque(
+        modo="rebuild",
+        game_path=juego,
+        grass_dir=grass,
+        aprobacion=APROBACION_REBUILD,
+        raiz_estado=tmp_path / "estado",
+        ack_usvfs_no_verificado=False,
+        evidencia_usvfs=evidencia,
+        perfil="Default",
+        perfil_clon="SkyClaw-GrassCache",
+    )
+    assert plan_rebuild.a_dict()["cobertura_usvfs"] == "i2_broker_verificada"
+
+
+def test_evidencia_i2_sin_broker_o_de_otro_perfil_no_levanta_hold(tmp_path: pathlib.Path, juego: pathlib.Path) -> None:
+    vacio = tmp_path / "overwrite" / "Grass"
+    # M1: broker_activo=False no levanta HOLD.
+    with pytest.raises(GrassCacheSafetyError) as exc_broker:
+        preparar_arranque(
+            modo="new",
+            game_path=juego,
+            grass_dir=vacio,
+            ack_usvfs_no_verificado=False,
+            evidencia_usvfs=_evidencia_usvfs_valida(broker_activo=False),
+            perfil="Default",
+            perfil_clon="SkyClaw-GrassCache",
+        )
+    assert exc_broker.value.codigo == "usvfs_no_demostrado"
+
+    # M2: perfil_origen o perfil_clon distinto no levanta HOLD.
+    with pytest.raises(GrassCacheSafetyError) as exc_origen:
+        preparar_arranque(
+            modo="new",
+            game_path=juego,
+            grass_dir=vacio,
+            ack_usvfs_no_verificado=False,
+            evidencia_usvfs=_evidencia_usvfs_valida(perfil_origen="OtroPerfil"),
+            perfil="Default",
+            perfil_clon="SkyClaw-GrassCache",
+        )
+    assert exc_origen.value.codigo == "usvfs_no_demostrado"
+
+    with pytest.raises(GrassCacheSafetyError) as exc_clon:
+        preparar_arranque(
+            modo="new",
+            game_path=juego,
+            grass_dir=vacio,
+            ack_usvfs_no_verificado=False,
+            evidencia_usvfs=_evidencia_usvfs_valida(perfil_clon="OtroClon"),
+            perfil="Default",
+            perfil_clon="SkyClaw-GrassCache",
+        )
+    assert exc_clon.value.codigo == "usvfs_no_demostrado"
+
+    # Fail-closed también si falta perfil o perfil_clon en el llamador.
+    with pytest.raises(GrassCacheSafetyError) as exc_sin_origen:
+        preparar_arranque(
+            modo="new",
+            game_path=juego,
+            grass_dir=vacio,
+            ack_usvfs_no_verificado=False,
+            evidencia_usvfs=_evidencia_usvfs_valida(),
+            perfil="",
+            perfil_clon="SkyClaw-GrassCache",
+        )
+    assert exc_sin_origen.value.codigo == "usvfs_no_demostrado"
+
+    with pytest.raises(GrassCacheSafetyError) as exc_sin_clon:
+        preparar_arranque(
+            modo="new",
+            game_path=juego,
+            grass_dir=vacio,
+            ack_usvfs_no_verificado=False,
+            evidencia_usvfs=_evidencia_usvfs_valida(),
+            perfil="Default",
+            perfil_clon="",
+        )
+    assert exc_sin_clon.value.codigo == "usvfs_no_demostrado"
+
+
+def test_rebuild_con_evidencia_i2_sigue_exigiendo_token_y_respaldo(
+    tmp_path: pathlib.Path, grass: pathlib.Path, juego: pathlib.Path
+) -> None:
+    # M6: REBUILD nunca omite token ni respaldo verificado.
+    evidencia = _evidencia_usvfs_valida()
+    with pytest.raises(GrassCacheSafetyError) as exc_tok:
+        preparar_arranque(
+            modo="rebuild",
+            game_path=juego,
+            grass_dir=grass,
+            aprobacion=None,
+            raiz_estado=tmp_path / "estado",
+            evidencia_usvfs=evidencia,
+            perfil="Default",
+            perfil_clon="SkyClaw-GrassCache",
+        )
+    assert exc_tok.value.codigo == "rebuild_sin_aprobacion"
+
+    with pytest.raises(GrassCacheSafetyError) as exc_resp:
+        preparar_arranque(
+            modo="rebuild",
+            game_path=juego,
+            grass_dir=grass,
+            aprobacion=APROBACION_REBUILD,
+            raiz_estado=None,
+            evidencia_usvfs=evidencia,
+            perfil="Default",
+            perfil_clon="SkyClaw-GrassCache",
+        )
+    assert exc_resp.value.codigo == "rebuild_sin_respaldo"
+
+
+def test_plan_con_cobertura_diferida_no_se_puede_aplicar(tmp_path: pathlib.Path, juego: pathlib.Path) -> None:
+    vacio = tmp_path / "overwrite" / "Grass"
+    plan = preparar_arranque(
+        modo="new",
+        game_path=juego,
+        grass_dir=vacio,
+        ack_usvfs_no_verificado=False,
+        diferir_cobertura_usvfs=True,
+    )
+    assert plan.usvfs_diferido is True
+    with pytest.raises(GrassCacheSafetyError) as excinfo:
+        aplicar_plan(plan, ruta_del_flag(juego))
+    assert excinfo.value.codigo == "usvfs_no_demostrado"
+    assert not ruta_del_flag(juego).exists()
+
+
+def test_hold_usvfs_incidente_bloquea_valido_y_corrupto(tmp_path: pathlib.Path, juego: pathlib.Path) -> None:
+    from sky_claw.local.tools.grass_cache_safety import (
+        registrar_hold_usvfs_incidente,
+        ruta_hold_usvfs_incidente,
+    )
+
+    estado = tmp_path / "estado"
+    vacio = tmp_path / "overwrite" / "Grass"
+    evidencia = _evidencia_usvfs_valida()
+
+    ruta = registrar_hold_usvfs_incidente(
+        estado,
+        perfil="Default",
+        run_id="run-123",
+        mod_afectado="SkyClaw - Grass Cache [Default]",
+        detalle="cgid alterado",
+        archivos_afectados=[{"mod": "SkyClaw - Grass Cache [Default]", "ruta_relativa": "grass/a.cgid"}],
+        remediacion="verificar respaldo",
+    )
+    assert ruta == ruta_hold_usvfs_incidente(estado)
+    assert ruta.is_file()
+
+    # M7: bloquea incluso con ack=True y evidencia I-2 válida.
+    for modo in ("new", "resume", "rebuild"):
+        with pytest.raises(GrassCacheSafetyError) as exc_hold:
+            preparar_arranque(
+                modo=modo,  # type: ignore[arg-type]
+                game_path=juego,
+                grass_dir=vacio,
+                aprobacion=APROBACION_REBUILD if modo == "rebuild" else None,
+                raiz_estado=estado,
+                ack_usvfs_no_verificado=True,
+                evidencia_usvfs=evidencia,
+                perfil="Default",
+                perfil_clon="SkyClaw-GrassCache",
+            )
+        assert exc_hold.value.codigo == "usvfs_incidente_integridad"
+
+    # M9: corrupto/ilegible también bloquea fail-closed.
+    ruta.write_bytes(b"{corrupto")
+    with pytest.raises(GrassCacheSafetyError) as exc_corrupto:
+        preparar_arranque(
+            modo="new",
+            game_path=juego,
+            grass_dir=vacio,
+            raiz_estado=estado,
+            ack_usvfs_no_verificado=True,
+        )
+    assert exc_corrupto.value.codigo == "usvfs_incidente_integridad"
+
+
+def test_exigir_sin_hold_rechaza_raiz_estado_bajo_junction_y_permite_inexistente(
+    tmp_path: pathlib.Path,
+) -> None:
+    """#5 (M15): raíz de estado inexistente bajo ancestros reales pasa; junction/symlink bloquea fail-closed."""
+    from sky_claw.local.tools.grass_cache_safety import exigir_sin_hold_usvfs_incidente
+    from tests._symlink_guard import crear_junction
+
+    # Raíz inexistente con ancestros físicos reales: debe pasar.
+    inexistente = tmp_path / "estado_nuevo" / "sub"
+    exigir_sin_hold_usvfs_incidente(inexistente)
+
+    # Junction NTFS real en Windows hacia un directorio vacío sin marcador: debe bloquear.
+    destino_real = tmp_path / "destino_vacio"
+    destino_real.mkdir()
+    enlace = tmp_path / "estado_junction"
+    if os.name == "nt":
+        motivo = crear_junction(enlace, destino_real)
+        assert motivo is None, motivo
+    else:
+        try:
+            enlace.symlink_to(destino_real, target_is_directory=True)
+        except OSError:
+            pytest.skip("La plataforma no permite crear enlaces.")
+
+    with pytest.raises(GrassCacheSafetyError) as excinfo:
+        exigir_sin_hold_usvfs_incidente(enlace)
+    assert excinfo.value.codigo == "usvfs_incidente_integridad"
+
+    # Ancestro enlazado también bloquea.
+    with pytest.raises(GrassCacheSafetyError) as exc_anc:
+        exigir_sin_hold_usvfs_incidente(enlace / "sub")
+    assert exc_anc.value.codigo == "usvfs_incidente_integridad"
+
+
+def test_hold_usvfs_en_memoria_bloquea_cuando_falla_persistencia_en_disco(
+    tmp_path: pathlib.Path, juego: pathlib.Path
+) -> None:
+    """#2 (M12): cerrojo fail-closed en memoria bloquea aunque no haya marcador en disco."""
+    from sky_claw.local.tools.grass_cache_safety import (
+        exigir_sin_hold_usvfs_incidente,
+        limpiar_holds_usvfs_en_memoria,
+        registrar_hold_usvfs_en_memoria,
+    )
+
+    estado = tmp_path / "estado_mem"
+    vacio = tmp_path / "overwrite" / "Grass"
+    registrar_hold_usvfs_en_memoria(
+        estado,
+        mod_afectado="SkyClaw - Grass Cache [Default]",
+        detalle="cgid alterado",
+        error_persistencia="ENOSPC",
+    )
+    try:
+        with pytest.raises(GrassCacheSafetyError) as exc_directo:
+            exigir_sin_hold_usvfs_incidente(estado)
+        assert exc_directo.value.codigo == "usvfs_incidente_integridad"
+        assert "memoria" in str(exc_directo.value).lower()
+        assert "ENOSPC" in str(exc_directo.value)
+
+        with pytest.raises(GrassCacheSafetyError) as exc_plan:
+            preparar_arranque(
+                modo="new",
+                game_path=juego,
+                grass_dir=vacio,
+                raiz_estado=estado,
+                ack_usvfs_no_verificado=True,
+            )
+        assert exc_plan.value.codigo == "usvfs_incidente_integridad"
+    finally:
+        limpiar_holds_usvfs_en_memoria(estado)
+
+    # Tras limpiar en tests, ya no bloquea.
+    exigir_sin_hold_usvfs_incidente(estado)
