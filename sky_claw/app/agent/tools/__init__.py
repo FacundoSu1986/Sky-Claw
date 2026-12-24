@@ -985,13 +985,17 @@ class AsyncToolRegistry:
             name="uninstall_mod",
             description="Uninstall a mod completely.",
             params_model=UninstallModParams,
-            fn=lambda mod_name: uninstall_mod(self._mo2, mod_name, profile=self._mo2_profile),
+            fn=lambda mod_name: uninstall_mod(
+                self._mo2, mod_name, profile=self._mo2_profile, lock_manager=self._lock_manager
+            ),
         )
         self._tools["toggle_mod"] = ToolDescriptor(
             name="toggle_mod",
             description="Enable or disable an installed mod.",
             params_model=ToggleModParams,
-            fn=lambda mod_name, enable: toggle_mod(self._mo2, mod_name, enable, profile=self._mo2_profile),
+            fn=lambda mod_name, enable: toggle_mod(
+                self._mo2, mod_name, enable, profile=self._mo2_profile, lock_manager=self._lock_manager
+            ),
         )
         self._tools["launch_game"] = ToolDescriptor(
             name="launch_game",
@@ -1051,6 +1055,7 @@ class AsyncToolRegistry:
                 mods_dir=getattr(self._mo2, "mods_dir", None),
                 mo2=self._mo2,
                 profile=self._mo2_profile,
+                lock_manager=self._lock_manager,
                 # PR-4b2: `synthesis` se instala como trabajo en el MISMO gestor de run_synthesis.
                 synthesis_jobs=self._synthesis_jobs,
             ),

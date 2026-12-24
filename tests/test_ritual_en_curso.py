@@ -23,6 +23,7 @@ import pytest
 from sky_claw.app.gui.controllers import ritual_runner as rr
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.gui.views import forge_dashboard as fd
+from tests._candado_libre import GestorQueConcede
 
 _GUI = pathlib.Path(rr.__file__).resolve().parent.parent
 
@@ -287,7 +288,12 @@ class _Mo2(SimpleNamespace):
     """``add_mod_to_modlist`` que se puede pausar a mitad de la activación."""
 
     def __init__(self, *, pausar: bool) -> None:
-        super().__init__(pausar=pausar, dentro=asyncio.Event(), soltar=asyncio.Event(), mods_dir=None)
+        super().__init__(
+            pausar=pausar,
+            dentro=asyncio.Event(),
+            soltar=asyncio.Event(),
+            mods_dir=pathlib.Path("D:/Modding/MO2/mods"),
+        )
 
     async def add_mod_to_modlist(self, nombre: str, *, profile: str) -> None:
         if self.pausar:
@@ -341,6 +347,7 @@ def _escenario_community_shaders(
         config_path=config_path,
         mo2=mo2,
         mo2_profile="Default",
+        lock_manager=GestorQueConcede(),
     )
     if donde == "persistencia":
         return contexto, store, dentro_persistencia, soltar_persistencia
