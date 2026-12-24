@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import errno
 import functools
 import hashlib
 import json
@@ -188,6 +189,10 @@ class VfsBrokerError(RuntimeError):
     """Error de lifecycle o protocolo del broker VFS."""
 
 
+class VfsInstanceBusyError(VfsBrokerError):
+    """Otro proceso vivo de Sky-Claw ya tiene tomada la instancia MO2."""
+
+
 def adquirir_guardia_de_instancia(state_dir: pathlib.Path, instance_id: str) -> int:
     """Toma la guardia exclusiva sin modificar la metadata de ownership."""
     try:
@@ -214,7 +219,11 @@ def adquirir_guardia_de_instancia(state_dir: pathlib.Path, instance_id: str) -> 
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         os.close(descriptor)
-        raise VfsBrokerError(f"la instancia {nombre} ya esta poseida por otro broker o no es verificable") from exc
+        # Con la guardia tomada, ``locking`` da EACCES y ``flock`` da EAGAIN. Otro errno no dice que la tenga alguien.
+        tomada = exc.errno in (errno.EACCES, errno.EAGAIN)
+        raise (VfsInstanceBusyError if tomada else VfsBrokerError)(
+            f"la instancia {nombre} ya esta poseida por otro broker o no es verificable"
+        ) from exc
     return descriptor
 
 
@@ -1047,8 +1056,16 @@ class VfsExecutionBroker:
                                 f"la instancia {self._instance_id} está en cuarentena fail-closed: {reason}"
                             ) from exc
                     except (OSError, UnicodeError, json.JSONDecodeError):
-                        pass
-                    raise VfsBrokerError(f"la instancia {self._instance_id} ya esta poseida por otro broker") from exc
+                        raw_existing = None
+                    pid = raw_existing.get("pid") if isinstance(raw_existing, dict) else None
+                    if type(pid) is not int or pid <= 0:
+                        # Dañado (un corte de luz, por ejemplo): se niega igual, pero no se afirma que haya otro abierto.
+                        raise VfsBrokerError(
+                            f"el lock de la instancia {self._instance_id} no dice de quién es: {self._instance_lock_path}"
+                        ) from exc
+                    raise VfsInstanceBusyError(
+                        f"la instancia {self._instance_id} ya esta poseida por otro broker"
+                    ) from exc
                 self._load_quarantine(reclamar=True)
                 self._reclaimed_orphan_lock = True
                 self._instance_lock_path.unlink()

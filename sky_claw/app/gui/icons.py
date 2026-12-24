@@ -18,7 +18,8 @@ falta, el historial de git lo restaura.
 from __future__ import annotations
 
 # Procedencia de la geometría (§8 de THIRD_PARTY_NOTICES.md): los trazos de las constantes _ICON_*
-# con SVG vienen de Lucide (ISC, © Lucide Contributors); los de _ICON_LOCK y _ICON_UNLOCK son
+# con SVG vienen de Lucide (ISC, © Lucide Contributors), salvo los de la pantalla de arranque
+# (_ICON_ETAPA_* y _ICON_ALERTA), que son dibujos propios; los de _ICON_LOCK y _ICON_UNLOCK son
 # porciones de Lucide derivadas de Feather (MIT, © Cole Bemis). Los textos íntegros viajan en
 # licenses/third_party/texts/ y se exportan con --export-licenses. Un ícono nuevo que copie geometría
 # de terceros se declara en esa sección: tests/test_third_party_notices_invariant.py lo exige.
@@ -46,6 +47,23 @@ _ICON_LOCK = """<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stro
 
 _ICON_UNLOCK = """<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>
+</svg>"""
+
+# Pantalla de arranque: etapa lista, en curso y pendiente, y la alerta de «no pudo abrirse».
+_ICON_ETAPA_LISTA = """<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M1.5 6.5 4.5 9.5 10.5 2.5"/>
+</svg>"""
+
+_ICON_ETAPA_EN_CURSO = """<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6 1.5A4.5 4.5 0 1 1 1.5 6"/>
+</svg>"""
+
+_ICON_ETAPA_PENDIENTE = """<svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M9.5 6a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0z"/>
+</svg>"""
+
+_ICON_ALERTA = """<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3.5 21.5 20h-19zM12 10v4.5M12 17.2v.1"/>
 </svg>"""
 
 # Emblema de la marca (D4): el dragón alado sobre la espada, generado con IA por el

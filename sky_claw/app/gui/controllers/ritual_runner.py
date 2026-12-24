@@ -1629,7 +1629,7 @@ async def run_diagnostico_parallax(
         if tab_id is None:
             store.set(
                 STORE_KEY_RITUAL_FEEDBACK,
-                {"text": "No pude identificar la pestaña: recargá la página y probá de nuevo.", "type": "warning"},
+                {"text": "No pude identificar esta ventana: recargala con F5 y probá de nuevo.", "type": "warning"},
             )
             return
         if entrada_anterior and entrada_anterior.get("evaluando"):
@@ -1682,7 +1682,7 @@ async def run_diagnostico_parallax(
         # Sin identidad de pestaña no hay slot al que publicar: se avisa en vez de dejar el resultado huérfano.
         store.set(
             STORE_KEY_RITUAL_FEEDBACK,
-            {"text": "No pude identificar la pestaña: recargá la página y probá de nuevo.", "type": "warning"},
+            {"text": "No pude identificar esta ventana: recargala con F5 y probá de nuevo.", "type": "warning"},
         )
         return
     actual = diagnostico_parallax_de(store, tab_id)
@@ -1823,7 +1823,7 @@ def _precondiciones_de_lanzamiento(supervisor: Any, store: ReactiveStore, tab_id
         _aviso(store, "El daemon todavía no está listo. Probá de nuevo en un momento.", "negative")
         return False
     if tab_id is None:
-        _aviso(store, "No pude identificar la pestaña: recargá la página y probá de nuevo.", "warning")
+        _aviso(store, "No pude identificar esta ventana: recargala con F5 y probá de nuevo.", "warning")
         return False
     return True
 

@@ -54,6 +54,10 @@ def _load_css() -> None:
     # empaquetada y nunca aplicada — A3 del roadmap GUI.)
     ui.add_head_html('<link rel="stylesheet" href="/assets/fonts/fonts.css">')
 
+    # Con Windows en otro idioma, el navegador abre su cartel de traducir encima de la app. Aceptarlo la
+    # congela: el traductor reemplaza los nodos de texto y Vue sigue escribiendo en los que ya no están.
+    ui.add_head_html('<meta name="google" content="notranslate">')
+
     # Seam global de sonido: los botones CTA lo invocan en click
     # (`playSkyrimSound('click')` en views/components/buttons.py); sin él cada
     # interacción lanzaba ReferenceError en consola. No-op silencioso por defecto

@@ -65,11 +65,16 @@ filesystem.
 
 ## GUI sin navegador (rigs y agentes)
 
-Con `SKY_CLAW_GUI_NO_BROWSER=1` (sólo `1`, ignorando espacios alrededor), `--mode gui` no abre el navegador **ni** arma el watchdog
+Con `SKY_CLAW_GUI_NO_BROWSER=1` (sólo `1`, ignorando espacios alrededor), `--mode gui` no abre la ventana **ni** arma el watchdog
 de cierre: el operador abre `http://localhost:8080` a mano y el proceso lo cierra quien lo lanzó. Van juntos a
-propósito: sin navegador propio, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque
-sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8). Sin la variable, el `.exe` sigue cerrándose al
-cerrar la pestaña (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`, `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
+propósito: sin ventana propia, el watchdog apagaba la app a los 90 s o tras una consulta HTTP de un agente, porque
+sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8).
+
+Sin la variable, `--mode gui` abre su propia ventana: Edge o Chrome sin pestañas, con un perfil aparte en
+`~/.sky_claw/ventana`. Si no encuentra ninguno de los dos, o si la ventana no pide la página en 30 s
+(`SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS`, a lo sumo la mitad de `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`), abre el
+navegador por defecto. El `.exe` se cierra solo al cerrar la ventana (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`) o si nadie se
+conecta (`SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
 
 ## Ordenar con las listas locales de LOOT
 

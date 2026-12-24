@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Sky-Claw se abre en su propia ventana.** Usa el Edge que trae Windows o, si no está, Chrome: sin pestañas ni barra de direcciones y con un perfil aparte, así las extensiones del usuario no ven la pantalla donde se cargan las claves. Sin ninguno de los dos, o si la ventana no se conecta en 30 s, abre el navegador por defecto. Recuerda tamaño y posición, un segundo doble clic muestra la sesión que ya está abierta y «Cerrar Sky-Claw» cierra también la ventana. Si otro programa ocupa el puerto 8080, avisa; antes el `.exe` moría en silencio. El modo web y `SKY_CLAW_GUI_NO_BROWSER=1` no abren nada, como hasta ahora. Ancla: `tests/test_ventana_propia.py`.
+- **Pantalla de carga y pantalla de error.** Mientras abre, la ventana muestra en qué etapa va. Si el arranque falla, dice la causa, qué hacer y dónde está el registro; antes quedaba para siempre en «Inicializando contexto…», por ejemplo cuando no encontraba MO2. Ancla: `tests/test_pantalla_de_arranque.py`.
+- **Ícono propio** en la ventana, en la barra de tareas y en el `.exe`. Lo genera `scripts/generar_icono.py` y está declarado como arte hecho con IA en `THIRD_PARTY_NOTICES.md`. Ancla: `tests/test_icono_de_la_app.py`.
+
 ### Fixed
 
 - **La etapa 6 ya no se bloquea en listas grandes que el juego sí arranca.** El gate M-04 (`PluginLimitGuard`) contaba el límite de 254 plugins por extensión, así que cada `.esp` con flag light (ESPFE) ocupaba un lugar que en el juego no ocupa: una lista válida de 2000 mods abortaba con «1540/254» justo después de que el preflight la aprobara. Ahora el gate y el preview resuelven las carpetas por la misma función (`fuentes_de_plugins_del_entorno`) y leen el header de cada plugin; el preview ya lo hacía (T-18) y el gate era el hermano que faltaba. Además, los dos suman los masters oficiales, que MO2 no lista en `plugins.txt` pero ocupan lugar, y un plugin sin archivo se cuenta solo él por extensión, sin arrastrar a toda la lista. Si hay dos copias de un plugin (la full en uso y una ESPFE deshabilitada), el gate, el preview y el límite del preflight leen la que carga el juego según `modlist.txt`; si no se puede saber cuál es, el gate cuenta por extensión. Ancla: `tests/test_limite_plugins_lista_grande.py` (gate, preview y preflight sobre el mismo perfil sintético de 2000 mods, y censo por AST de quién llama al validador).

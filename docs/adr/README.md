@@ -127,6 +127,7 @@
 - [0018 — Auditoría nativa de plugins con el xEdit Bridge](0018-auditoria-nativa-xedit-bridge.md)
 - [0019 — Operación de Synthesis en dos fases bajo MO2 USVFS (Etapa 7)](0019-synthesis-two-phase-usvfs.md)
 - [0020 — Etapa 6 desatendida headless (Propuesta)](0020-etapa-6-desatendida-headless.md)
+- [0021 — Lectura de los crash logs de Skyrim](0021-lectura-de-crash-logs-del-juego.md)
 
 Un ADR explica una decisión. Para saber cuánto está implementado, contrastarlo
 con código, tests y la sección de alcance del propio ADR.
