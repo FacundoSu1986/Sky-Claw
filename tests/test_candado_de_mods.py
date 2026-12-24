@@ -34,7 +34,7 @@ import aiohttp
 import pytest
 
 from sky_claw.app.agent.tools import AsyncToolRegistry
-from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, estado_reserva
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, estado_reserva, recuperar_reserva
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.gui.controllers.ritual_runner import run_ritual_install
@@ -321,6 +321,27 @@ async def test_una_reserva_pendiente_se_sigue_informando_como_tal(escenario: _Es
     assert resultado["reserva_pendiente"] is True
     assert escenario.loot.llamadas == 0
     assert (await CAMINOS["toggle_mod"](escenario)).exito
+
+
+async def test_si_no_consta_que_loot_termino_recuperar_el_orden_alcanza_para_volver_a_ordenar(
+    escenario: _Escenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un LOOT que quizás sigue vivo deja reservado el orden, no los mods. Ese resultado ya se descartó: retener
+    además el candado no protegería nada y haría esperar 10 minutos después de «Ya podés volver a usar «Ordenar
+    Mods»», que es lo que la GUI promete al recuperar."""
+    with monkeypatch.context() as sin_contacto:
+        sin_contacto.setattr(escenario.loot, "sort", AsyncMock(side_effect=RuntimeError("se perdió el contacto")))
+        perdido = await escenario.servicio.sort_load_order(update_masterlist=False)
+    assert (perdido["success"], perdido["rollback_vetoed"]) == (False, True)
+
+    rechazado = await escenario.servicio.sort_load_order(update_masterlist=False)
+    assert rechazado["reserva_pendiente"] is True, rechazado["message"]
+    assert escenario.loot.llamadas == 0
+
+    pendiente = await estado_reserva()
+    await recuperar_reserva(pendiente.token, "LOOT cerrado y perfil revisado")
+    recuperado = await escenario.servicio.sort_load_order(update_masterlist=False)
+    assert recuperado["success"], recuperado["message"]
 
 
 async def test_el_candado_vence_cuando_dice_el_mensaje(escenario: _Escenario) -> None:

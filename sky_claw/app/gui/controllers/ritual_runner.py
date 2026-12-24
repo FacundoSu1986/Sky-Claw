@@ -1468,7 +1468,8 @@ async def run_ritual_install(
             elif mo2 is not None and profile:
                 try:
                     # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
-                    async with candado_de_mods(getattr(app_context, "lock_manager", None), mo2.mods_dir):
+                    # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
+                    async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
                         for m in mods:
                             await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
                             activados.append(m.mod_name)

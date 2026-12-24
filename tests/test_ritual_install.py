@@ -104,8 +104,7 @@ class _FakeInstaller:
 class _FakeMO2:
     """Doble mínimo de MO2Controller para activación en modlist."""
 
-    def __init__(self, mods_dir: pathlib.Path | None = None) -> None:
-        self.mods_dir = mods_dir
+    def __init__(self) -> None:
         self.activated: list[tuple[str, str]] = []
 
     async def add_mod_to_modlist(self, mod_name: str, profile: str = "Default") -> None:
@@ -541,8 +540,7 @@ async def test_install_community_shaders_usa_mo2_y_juego_del_snapshot(tmp_path: 
     installer = _FakeInstaller(cs_result=mods)
     from types import SimpleNamespace
 
-    mo2 = _FakeMO2(mods_dir=mo2_root / "mods")
-    ctx = _FakeAppContext(installer, network=SimpleNamespace(downloader="dl"), config_path=config_path, mo2=mo2)
+    ctx = _FakeAppContext(installer, network=SimpleNamespace(downloader="dl"), config_path=config_path)
 
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
 
@@ -602,6 +600,7 @@ async def test_install_community_shaders_persiste_mods_en_config(tmp_path: pathl
 
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
 
+    assert ctx.mo2.activated == [("Address Library for SKSE Plugins", "Default")]
     persistido = tomllib.loads(config_path.read_text(encoding="utf-8"))
     assert persistido["community_shaders_mods"] == ["Address Library for SKSE Plugins"]
     # La config que ya existía sobrevive: persistir un campo no es reescribir todo.
@@ -846,8 +845,9 @@ async def test_install_community_shaders_usa_custom_mods_dir_con_trampas(tmp_pat
 
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
 
-    # 1. GUI instala en MODS (custom_mods), NO en install/mods ni data/mods
+    # 1. GUI instala en MODS (custom_mods), NO en install/mods ni data/mods, y lo activa
     assert installer.calls == [("ensure_community_shaders", custom_mods, "sess")]
+    assert store.get("ritual_feedback")["type"] == "positive", store.get("ritual_feedback")["text"]
 
     # Simular que el instalador dejó el mod en custom_mods
     cs_skse = cs_mod_dir / "SKSE" / "Plugins"

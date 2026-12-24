@@ -80,10 +80,11 @@ nombre se valida al construir el registry, que es el único punto por el que ent
 Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
 
 `install_mod_from_archive`, `uninstall_mod`, `toggle_mod` y la activación de `setup_tools`
-cambian los mods bajo un candado que LOOT también toma: mientras LOOT ordena responden
-`success: false` con el motivo y no tocan nada, y LOOT no arranca con una instalación a medio
-copiar. Sin gestor de candados fallan cerradas. Quien agregue otra forma de cambiar mods toma
-`candado_de_mods` (`sky_claw/local/mo2/candado_de_mods.py`). Ancla: `tests/test_candado_de_mods.py`.
+cambian los mods bajo un candado que LOOT también toma. Mientras LOOT ordena, o sin gestor de
+candados, responden `success: false` con el motivo y no cambian nada; `setup_tools` deja lo que
+ya instaló en disco, sin activar. Al revés, LOOT no arranca con una instalación a medio copiar.
+Quien agregue otra forma de cambiar mods toma `candado_de_mods`
+(`sky_claw/local/mo2/candado_de_mods.py`). Ancla: `tests/test_candado_de_mods.py`.
 
 `setup_tools` acepta `loot`, `xedit`, `pandora`, `bodyslide`, `ngio` y
 `community_shaders`. Su lista por defecto contiene los cinco primeros:
