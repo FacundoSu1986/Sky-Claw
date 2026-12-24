@@ -581,10 +581,47 @@ def test_el_contenido_de_creation_club_declarado_por_el_juego_no_es_un_cambio(in
     assert (cambios.ya_no_estan, cambios.nuevos) == ((), ())
 
 
-def test_lo_que_el_juego_carga_solo_de_su_carpeta_no_es_un_cambio(instancia: _Instancia) -> None:
-    instancia.poner(instancia.carpetas.juego / "Data", "_ResourcePack.esl")
+@pytest.mark.parametrize("donde", ["nadie", "juego", "overwrite", "mod_activado", "mod_apagado"])
+@pytest.mark.parametrize("linea", ["*Ejemplo.esp", "Ejemplo.esp", None], ids=["activado", "apagado", "sin_listar"])
+@pytest.mark.parametrize("oficial", [False, True], ids=["comun", "de_creation_club"])
+def test_compara_con_lo_que_el_juego_cargaria_ahora(
+    instancia: _Instancia, donde: str, linea: str | None, oficial: bool
+) -> None:
+    """Carga los activados que están en el disco, y sin preguntar los que declara ``Skyrim.ccc``. Estar en ``Data`` no alcanza.
 
-    assert instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", "_ResourcePack.esl")).ya_no_estan == ()
+    Un mod apagado deja a su plugin activado en ``plugins.txt`` hasta que MO2 lo reescribe: ``toggle_mod`` toca solo el modlist.
+    """
+    carpetas = instancia.carpetas
+    instancia.mod("Encendido")
+    instancia.mod("Apagado")
+    instancia.modlist("+Encendido", "-Apagado")
+    raices = {
+        "juego": carpetas.juego / "Data",
+        "overwrite": carpetas.overwrite,
+        "mod_activado": carpetas.mods / "Encendido",
+        "mod_apagado": carpetas.mods / "Apagado",
+    }
+    if donde in raices:
+        instancia.poner(raices[donde], "Ejemplo.esp")
+    if oficial:
+        (carpetas.juego / "Skyrim.ccc").write_text("Ejemplo.esp\n")
+    instancia.plugins(*([linea] if linea else []))
+    lo_carga = (oficial or linea == "*Ejemplo.esp") and donde not in ("nadie", "mod_apagado")
+
+    si_estaba = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", "Ejemplo.esp"))
+    si_no_estaba = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm"))
+
+    assert (si_estaba.ya_no_estan, si_estaba.nuevos) == (() if lo_carga else ("Ejemplo.esp",), ())
+    assert (si_no_estaba.ya_no_estan, si_no_estaba.nuevos) == ((), ("ejemplo.esp",) if lo_carga else ())
+
+
+def test_si_no_pudo_mirar_en_todos_lados_no_dice_que_falta(instancia: _Instancia) -> None:
+    instancia.carpetas.overwrite.rmdir()
+    instancia.plugins("*Ejemplo.esp")
+
+    cambios = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", "Ejemplo.esp"))
+
+    assert (cambios.ya_no_estan, cambios.nuevos) == ((), ())
 
 
 def test_un_nombre_con_acentos_no_parece_un_cambio(instancia: _Instancia) -> None:
@@ -594,6 +631,17 @@ def test_un_nombre_con_acentos_no_parece_un_cambio(instancia: _Instancia) -> Non
     instancia.plugins("*Traducción.esp")
 
     cambios = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", "Traducci\ufffdn.esp"))
+
+    assert (cambios.ya_no_estan, cambios.nuevos) == ((), ())
+
+
+def test_si_el_nombre_no_es_de_este_idioma_de_windows_no_dice_que_falta(instancia: _Instancia) -> None:
+    """``plugins.txt`` en ruso se lee con otras letras y no se encuentra en el disco: no se sabe si está."""
+    instancia.mod("Ruso", "Перевод.esp")
+    instancia.modlist("+Ruso")
+    (instancia.carpetas.perfil / "plugins.txt").write_bytes("*Перевод.esp\n".encode("cp1251"))
+
+    cambios = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", "\ufffd\ufffd\ufffd.esp"))
 
     assert (cambios.ya_no_estan, cambios.nuevos) == ((), ())
 

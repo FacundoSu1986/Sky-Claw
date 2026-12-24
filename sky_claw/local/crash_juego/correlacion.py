@@ -143,10 +143,10 @@ class VistaDelPerfil:
         return Ubicacion(proveedores=(juego,), sin_revisar=ubicacion.sin_revisar)
 
     def cambios_desde(self, crash: CrashLog) -> CambiosDelPerfil:
-        """Compara los plugins activados con los del crash.
+        """Compara los plugins que el juego cargaría ahora con los que tenía cargados cuando se cerró.
 
-        No cuenta como cambio lo que el juego no podía cargar, porque no está en el disco, ni lo que carga solo desde su carpeta.
-        Si se cerró al arrancar, antes de cargar ninguno, no hay con qué comparar los plugins.
+        Carga los activados que están en el disco. Los masters oficiales y los que declara ``Skyrim.ccc`` están siempre activados,
+        aunque MO2 no los escriba en ``plugins.txt``. Si se cerró antes de cargar ninguno, no hay con qué comparar.
         """
         try:
             if "plugins.txt" not in (self._listar(self._perfil) or {}):
@@ -154,19 +154,21 @@ class VistaDelPerfil:
             activos = read_enabled_plugins(self._perfil / "plugins.txt", game_data_dir=self._juego / "Data")
         except VfsAttestationError:
             raise PerfilNoLeidoError("No pude leer la lista de plugins del perfil de MO2.") from None
+        capas = [self._listar(raiz) for _, raiz in self._capas]
+        en_el_disco = {nombre for capa in capas for nombre in capa or ()}
+        # Si no se pudo mirar en todos lados, o el nombre se guardó en otro idioma, no se sabe si falta: no es un cambio.
+        de_ahora = {
+            _comparable(nombre)
+            for nombre in activos
+            if nombre.lower() in en_el_disco or None in capas or not nombre.isascii()
+        }
         del_crash = {_comparable(plugin.nombre) for plugin in crash.plugins}
-        de_ahora = {_comparable(nombre) for nombre in activos}
         return CambiosDelPerfil(
-            ya_no_estan=tuple(
-                plugin.nombre
-                for plugin in crash.plugins
-                if _comparable(plugin.nombre) not in de_ahora
-                and self.ubicar_plugin(plugin.nombre).proveedores[:1] != (Proveedor(Capa.JUEGO),)
-            ),
+            ya_no_estan=tuple(plugin.nombre for plugin in crash.plugins if _comparable(plugin.nombre) not in de_ahora),
             nuevos=tuple(
                 nombre
                 for nombre in activos
-                if del_crash and _comparable(nombre) not in del_crash and self.ubicar_plugin(nombre).proveedores
+                if del_crash and _comparable(nombre) not in del_crash and nombre.lower() in en_el_disco
             ),
         )
 

@@ -158,10 +158,14 @@ siguiente.
 De qué plugin es un objeto lo dice el FormID, con la numeración del propio log y no con la del perfil, que pudo cambiar.
 Los que empiezan con `FF` se crearon durante la partida y no son de ninguno.
 
-También se comparan los plugins del log con los activados ahora. Si difieren, el perfil cambió, es otro o al log le
-faltan renglones. No cuentan los activados que no están en el disco, porque el juego no los pudo cargar, ni los que el
-juego carga solo desde su carpeta. Si el log no tiene ninguno, el juego se cerró al arrancar, antes de cargarlos, y no
-hay con qué comparar.
+También se comparan los plugins del log con los que el juego cargaría ahora, que son los activados que están en el disco.
+Si difieren, el perfil cambió, es otro o al log le faltan renglones.
+
+- `plugins.txt` solo no alcanza: si un mod se apaga desde afuera de MO2, su plugin sigue figurando como activado.
+- Los masters oficiales y los que declara `Skyrim.ccc` cuentan como activados aunque MO2 no los escriba ahí. Los demás
+  que estén en la carpeta del juego, no: que estén no quiere decir que se carguen.
+- Si no se pudo mirar en todos lados, no se dice que falte ninguno.
+- Si el log no tiene ninguno, el juego se cerró al arrancar, antes de cargarlos, y no hay con qué comparar.
 
 ## 3. Evidencia de los formatos
 
