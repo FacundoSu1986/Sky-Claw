@@ -842,7 +842,7 @@ class LootSortingService:
         primer sort, las corridas siguientes ven el estado nuevo (review
         Codex #252).
         """
-        from sky_claw.local.mo2.plugin_sources import resolve_plugin_sources
+        from sky_claw.local.mo2.plugin_sources import modlist_junto_a, resolve_plugin_sources
 
         game_data_dir: pathlib.Path | None = None
         if self._path_resolver is not None:
@@ -886,6 +886,9 @@ class LootSortingService:
                 mo2_overwrite_dir=mo2_overwrite_dir,
                 plugins_file=plugins_file,
                 order_file=order_file,
+                # La unión pone primero a %LOCALAPPDATA%, que no tiene modlist.txt: sin
+                # buscarlo también en el perfil no se sabría qué copia de un plugin gana.
+                modlist_file=modlist_junto_a(*load_order_files),
             )
 
         return _resolve
