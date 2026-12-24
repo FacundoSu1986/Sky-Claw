@@ -1,0 +1,88 @@
+"""Censo de BodySlide y Outfit Studio abiertos (Activación PR B; brief de PR 2, D8, caso A9).
+
+Propiedad: *Sky-Claw no siembra la config con otro BodySlide abierto, y una corrida que termina con uno
+abierto nunca es un éxito*. BodySlide y Outfit Studio comparten ``Config.xml``: uno abierto pudo leer la
+siembra —con la salida apuntando al staging— y guardarla al cerrarse, después de la restauración.
+
+Lo llama solo ``BodySlideRunner.run_batch``, por donde pasan la GUI y el agente. Una instancia externa que se
+abra y se cierre DENTRO de la corrida no se ve en ninguno de los dos censos (residual declarado).
+Ancla: ``tests/test_bodyslide_censo_de_procesos.py``.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import pathlib
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+import psutil
+
+#: Nombres de imagen, en minúscula: cualquier edición (``x64`` o no) de los dos programas.
+_PATRONES: Final[tuple[str, ...]] = ("bodyslide*.exe", "outfitstudio*.exe")
+
+
+class CensoIlegibleError(Exception):
+    """No se pudo leer la tabla de procesos: «no sé» no es «no hay ninguno»."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProcesoDeBodySlide:
+    """Un BodySlide u Outfit Studio vivo."""
+
+    pid: int
+    nombre: str
+
+
+def _procesos_vivos() -> Iterable[Mapping[str, Any]]:
+    """La medición. Un proceso que muere durante el barrido se saltea; un campo sin permiso llega en ``None``."""
+    return [proceso.info for proceso in psutil.process_iter(["pid", "name", "exe"])]
+
+
+def _identidad(ruta: str | pathlib.Path | None) -> tuple[int, int] | None:
+    """Volumen y archivo de *ruta*, o ``None`` si no se puede saber."""
+    if not ruta:
+        return None
+    try:
+        estado = os.stat(ruta)
+    except (OSError, ValueError):
+        return None
+    return estado.st_dev, estado.st_ino
+
+
+def procesos_de_bodyslide(exe: pathlib.Path) -> tuple[ProcesoDeBodySlide, ...]:
+    """Los BodySlide y Outfit Studio abiertos: por nombre, o por ser la misma imagen que *exe*. Bloqueante.
+
+    Un proceso del que el sistema no da ni nombre ni ruta (los protegidos de Windows) no se puede atribuir y
+    no cuenta: exigirlo dejaría a BodySlide sin poder correr nunca.
+
+    Raises:
+        CensoIlegibleError: la tabla de procesos no se pudo leer.
+    """
+    propia = _identidad(exe)
+    abiertos: list[ProcesoDeBodySlide] = []
+    try:
+        for info in _procesos_vivos():
+            imagen = info.get("exe")
+            nombre = str(info.get("name") or (pathlib.PurePath(imagen).name if imagen else ""))
+            por_nombre = any(fnmatch.fnmatchcase(nombre.casefold(), patron) for patron in _PATRONES)
+            if por_nombre or (propia is not None and _identidad(imagen) == propia):
+                abiertos.append(ProcesoDeBodySlide(int(info["pid"]), nombre))
+    except Exception as exc:  # noqa: BLE001 — psutil lanza tipos propios; cualquier fallo del observador es «no sé»
+        raise CensoIlegibleError(f"no se pudo leer la lista de procesos: {exc}") from exc
+    return tuple(abiertos)
+
+
+def describir(procesos: Iterable[ProcesoDeBodySlide]) -> str:
+    """Los procesos como los busca el usuario en el administrador de tareas."""
+    return ", ".join(f"{proceso.nombre} (pid {proceso.pid})" for proceso in procesos)
+
+
+__all__ = [
+    "CensoIlegibleError",
+    "ProcesoDeBodySlide",
+    "describir",
+    "procesos_de_bodyslide",
+]

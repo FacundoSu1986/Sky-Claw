@@ -2223,6 +2223,7 @@ def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     assert graficos == {
         "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
         "sky_claw/app/gui/assets/emblema_draconato.webp",
+        "sky_claw/app/gui/assets/sky_claw.ico",
     }
     assert graficos == set(inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO)
     for ruta in graficos:

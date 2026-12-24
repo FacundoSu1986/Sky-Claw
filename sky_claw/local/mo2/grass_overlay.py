@@ -787,17 +787,19 @@ def ganador_del_overlay(
     mods_dir: pathlib.Path,
     overwrite_dir: pathlib.Path,
     game_path: pathlib.Path | None,
+    modlist_bytes: bytes | None | object = _SIN_MODLIST,
 ) -> pathlib.Path | None:
     """El archivo ``rel`` que gana en el overlay: ``overwrite``, mods de mayor a menor prioridad y ``Data``.
 
     Sin distinguir mayúsculas y sin seguir enlaces: un enlace en la cadena o un perfil ambiguo LANZAN
     (``OSError``/``VfsAttestationError``) para que el caller falle cerrado. ``None``: nadie lo provee.
+    Cuando se provee ``modlist_bytes`` (captura autenticada), no se relee ``modlist_txt`` de disco.
     """
     partes = rel.parts
     ganador = _resolver_sin_enlaces(overwrite_dir, partes)
     if ganador is not None:
         return ganador
-    for nombre in reversed(_mods_habilitados(modlist_txt, _SIN_MODLIST)):
+    for nombre in reversed(_mods_habilitados(modlist_txt, modlist_bytes)):
         carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
         if carpeta is None:
             continue

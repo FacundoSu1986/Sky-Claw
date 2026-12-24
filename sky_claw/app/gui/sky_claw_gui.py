@@ -40,6 +40,7 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
+from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
 from sky_claw.app.gui.controllers.cutover_controller import (
@@ -104,6 +105,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     modo_de_interaccion_del_cliente,
     modo_local_enabled,
 )
+from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
 from sky_claw.config import Config
 
 logger = logging.getLogger(__name__)
@@ -125,6 +127,9 @@ def _gui_dir() -> Path:
 
 _CSS_PATH = _gui_dir() / "styles.css"
 _ASSETS_PATH = _gui_dir() / "assets"
+#: El de la ventana y la barra de tareas; el ``.exe`` lleva el mismo (``sky_claw.spec``). Lo dibuja
+#: ``scripts/generar_icono.py``.
+RUTA_ICONO = _ASSETS_PATH / "sky_claw.ico"
 
 # Tipos que la tabla estricta de mimetypes no trae en Python 3.11. Sin esto, Starlette
 # sirve el emblema y las fuentes como application/octet-stream donde el sistema no los
@@ -154,6 +159,7 @@ class RuntimeContext:
 
 
 _RUNTIME_KEY = "runtime"
+_APP_CONTEXT_KEY = "app_context"
 _FIRST_RUN_KEY = "first_run"
 
 
@@ -172,6 +178,14 @@ def set_runtime_context(
 
 def get_runtime_context() -> RuntimeContext | None:
     return get_store().get(_RUNTIME_KEY)
+
+
+def set_app_context(app_context: Any) -> None:
+    """Publica el ``AppContext`` apenas arranca, antes de que haya menú.
+
+    Desde ahí el agente atiende por Telegram y puede tener una corrida en curso, aunque el resto del arranque falle.
+    """
+    get_store().set(_APP_CONTEXT_KEY, app_context)
 
 
 # ── Database (UI-side seed agent) ─────────────────────────────────────────────
@@ -818,6 +832,20 @@ def _revisar_checklist_de_la_etapa9() -> None:
     )
 
 
+def _cerrar_sky_claw() -> None:
+    """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
+
+    Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual ni de una corrida del agente
+    (``pedir_cierre`` se niega y dice por qué).
+    """
+    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
+    pedir_cierre(
+        store=get_store(),
+        apagar=app.shutdown,
+        operacion_en_curso=consulta if callable(consulta) else (lambda: None),
+    )
+
+
 @ui.refreshable
 def main_page() -> None:
     """Single page that gates between Wizard and Dashboard via the store."""
@@ -830,7 +858,7 @@ def main_page() -> None:
 
     runtime = get_runtime_context()
     if runtime is None:
-        ui.label("Inicializando contexto…").classes("p-8 text-lg")
+        pantalla_de_arranque(on_cerrar=_cerrar_sky_claw)
         return
 
     if _is_first_run(runtime.config_path):
@@ -860,6 +888,12 @@ def main_page() -> None:
     )
 
     callbacks: dict[str, Any] = {}
+
+    cofre = getattr(runtime.app_context, "cofre", None)
+    if cofre is not None:
+        callbacks["on_cofre_estado"] = cofre.estado
+        callbacks["on_cofre_accion"] = cofre.solicitar
+        callbacks["on_cofre_configurar"] = cofre.configurar
 
     def _leer_chat() -> tuple[list[dict[str, Any]], bool]:
         # P20: el panel del chat lee los mensajes frescos en cada refresco propio.
@@ -1058,17 +1092,6 @@ def main_page() -> None:
         recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
         name="gui-reserva-recuperar",
     )
-
-    # P21 (rig MVP 11/12): «Cerrar Sky-Claw» del sidebar. Pide el MISMO apagado que el ExitWatchdog, pero nunca a
-    # mitad de un ritual (``pedir_cierre`` se niega y dice por qué).
-    def _cerrar_sky_claw() -> None:
-        contexto = runtime.app_context
-        consulta = getattr(contexto, "operacion_externa_en_curso", None)
-        pedir_cierre(
-            store=get_store(),
-            apagar=app.shutdown,
-            operacion_en_curso=consulta if callable(consulta) else (lambda: None),
-        )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 
@@ -1380,6 +1403,8 @@ def setup_app() -> None:
     store = get_store()
     store.subscribe(_FIRST_RUN_KEY, main_page.refresh)
     store.subscribe(_RUNTIME_KEY, main_page.refresh)
+    store.subscribe(STORE_KEY_ARRANQUE, contenido_del_arranque.refresh)
+    store.subscribe(STORE_KEY_RITUAL_FEEDBACK, aviso_del_cierre.refresh)
     # P20 (rig MVP 2026-12-10): el chat se repinta solo; refrescar la página entera llevaba el scroll arriba.
     store.subscribe("is_loading", _asistente_panel.refresh)
     store.subscribe("mods_list", main_page.refresh)

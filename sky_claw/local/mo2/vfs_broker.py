@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import errno
 import functools
 import hashlib
 import json
@@ -21,7 +22,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Final
 
 import psutil
 
@@ -71,6 +72,11 @@ _COOPERATIVE_CANCEL_GRACE_SECONDS = 0.5
 # se cierra el fence con terminalidad desconocida y cuarentena durable. La
 # desconexión por sí sola no demuestra que el Job esté vacío.
 _BRIDGE_LOSS_FENCE_GRACE_SECONDS = 30.0
+#: Herramientas cuya espera del RESULTADO también corta al vencer esa gracia sin bridge. Sin el corte, un MO2 cerrado a
+#: mitad de la corrida deja la espera hasta el plazo del job (hasta 600 s en BodySlide: hallazgo A2 del rig 2026-12-04).
+#: Decisión del propietario (2026-12-14): solo BodySlide; las demás conservan su plazo. Ancla por igualdad literal en
+#: ``tests/test_vfs_teardown_deadline.py``.
+TOOLS_QUE_CORTAN_SIN_BRIDGE: Final[frozenset[str]] = frozenset({"bodyslide"})
 # Deadline hard para la confirmación de worker_exit cuando el bridge MO2 permanece conectado tras solicitar terminación.
 # Condición 4 del HOLD (política de teardown), decidida por el propietario el 2026-11-21: el rig real midió colas de
 # 35 s (R0 ronda 7, control) y 43 s (identidad del Job) con el worker ya terminado; con 30 s caían en cuarentena. 90 s
@@ -188,6 +194,10 @@ class VfsBrokerError(RuntimeError):
     """Error de lifecycle o protocolo del broker VFS."""
 
 
+class VfsInstanceBusyError(VfsBrokerError):
+    """Otro proceso vivo de Sky-Claw ya tiene tomada la instancia MO2."""
+
+
 def adquirir_guardia_de_instancia(state_dir: pathlib.Path, instance_id: str) -> int:
     """Toma la guardia exclusiva sin modificar la metadata de ownership."""
     try:
@@ -214,7 +224,11 @@ def adquirir_guardia_de_instancia(state_dir: pathlib.Path, instance_id: str) -> 
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         os.close(descriptor)
-        raise VfsBrokerError(f"la instancia {nombre} ya esta poseida por otro broker o no es verificable") from exc
+        # Con la guardia tomada, ``locking`` da EACCES y ``flock`` da EAGAIN. Otro errno no dice que la tenga alguien.
+        tomada = exc.errno in (errno.EACCES, errno.EAGAIN)
+        raise (VfsInstanceBusyError if tomada else VfsBrokerError)(
+            f"la instancia {nombre} ya esta poseida por otro broker o no es verificable"
+        ) from exc
     return descriptor
 
 
@@ -1047,8 +1061,16 @@ class VfsExecutionBroker:
                                 f"la instancia {self._instance_id} está en cuarentena fail-closed: {reason}"
                             ) from exc
                     except (OSError, UnicodeError, json.JSONDecodeError):
-                        pass
-                    raise VfsBrokerError(f"la instancia {self._instance_id} ya esta poseida por otro broker") from exc
+                        raw_existing = None
+                    pid = raw_existing.get("pid") if isinstance(raw_existing, dict) else None
+                    if type(pid) is not int or pid <= 0:
+                        # Dañado (un corte de luz, por ejemplo): se niega igual, pero no se afirma que haya otro abierto.
+                        raise VfsBrokerError(
+                            f"el lock de la instancia {self._instance_id} no dice de quién es: {self._instance_lock_path}"
+                        ) from exc
+                    raise VfsInstanceBusyError(
+                        f"la instancia {self._instance_id} ya esta poseida por otro broker"
+                    ) from exc
                 self._load_quarantine(reclamar=True)
                 self._reclaimed_orphan_lock = True
                 self._instance_lock_path.unlink()
@@ -1849,7 +1871,7 @@ class VfsExecutionBroker:
         timeout: float,
         result_deadline: float | None = None,
     ) -> VfsJobResult:
-        result = await asyncio.wait_for(asyncio.shield(result_future), timeout=timeout)
+        result = await self._esperar_resultado(result_future, exit_future, job_id=job_id, timeout=timeout)
         if result_deadline is not None and asyncio.get_running_loop().time() >= result_deadline:
             raise TimeoutError("venció el plazo de recepción del resultado")
         # El deadline duro es ABSOLUTO y se fija antes de la espera blanda: pedir el cierre no lo extiende.
@@ -1865,6 +1887,57 @@ class VfsExecutionBroker:
         if result.success and worker_exit_code != 0:
             raise VfsResultValidationError(f"resultado exitoso contradice salida real del worker: {worker_exit_code}")
         return result
+
+    async def _esperar_resultado(
+        self,
+        result_future: asyncio.Future[VfsJobResult],
+        exit_future: asyncio.Future[int | None],
+        *,
+        job_id: str | None,
+        timeout: float,
+    ) -> VfsJobResult:
+        """Espera el resultado del worker hasta el plazo del job; ``TimeoutError`` si vence.
+
+        En :data:`TOOLS_QUE_CORTAN_SIN_BRIDGE` corta antes si el bridge se va y no vuelve dentro de la gracia. El
+        desenlace es el de F1, el mismo que tendría al vencer el plazo: cuarentena, terminalidad desconocida y veto de
+        rollback. Antes de fallar el fence sale el cancel al worker: uno que sobrevivió al bridge no puede quedar
+        construyendo sin dueño, y con el fence ya fallado ``_dispatch_cancel`` no le escribe. No pasa por
+        ``_send_cancel``, que con el fence abierto esperaría una segunda gracia.
+        """
+        contexto = self._pending_context.get(job_id) if job_id is not None else None
+        if job_id is None or contexto is None or contexto[0].tool_id not in TOOLS_QUE_CORTAN_SIN_BRIDGE:
+            return await asyncio.wait_for(asyncio.shield(result_future), timeout=timeout)
+        perdida = asyncio.create_task(self._esperar_perdida_definitiva_del_bridge())
+        esperados: set[asyncio.Future[Any]] = {result_future, perdida}
+        try:
+            await asyncio.wait(esperados, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            if result_future.done():
+                return result_future.result()
+            if not perdida.done():
+                raise TimeoutError
+        finally:
+            await _cancel_and_join(perdida)
+        inicio = asyncio.get_running_loop().time()
+        await self._dispatch_cancel(
+            job_id,
+            {"protocol_version": VFS_PROTOCOL_VERSION, "type": "cancel", "job_id": job_id},
+            exit_future,
+            inicio + 2 * _COOPERATIVE_CANCEL_GRACE_SECONDS,
+            inicio=inicio,
+        )
+        self._fallar_por_perdida_del_bridge(exit_future, job_id)
+        exit_future.result()
+        # Solo se llega acá si el ``worker_exit`` ya estaba confirmado: el worker terminó y nunca reportó.
+        raise VfsWorkerDisconnectedError(f"worker {job_id} termino sin resultado y el bridge MO2 no volvió")
+
+    async def _esperar_perdida_definitiva_del_bridge(self) -> None:
+        """Retorna cuando el bridge se fue y no volvió en la gracia. Cada pérdida abre su propia gracia."""
+        while True:
+            await self._bridge_lost.wait()
+            try:
+                await asyncio.wait_for(self._bridge_ready.wait(), timeout=self._fence_grace)
+            except TimeoutError:
+                return
 
     async def _pedir_cierre_si_el_worker_exit_se_demora(
         self,

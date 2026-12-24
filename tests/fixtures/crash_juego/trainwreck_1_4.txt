@@ -1,0 +1,37 @@
+SkyrimSE v1.6.1170
+trainwreck v1.4.0
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF7674B1F22 SkyrimSE.exe+0CE9843	mov rax, [rcx]
+
+SYSTEM SPECS:
+	OS: Microsoft Windows 10 Pro v10.0.19045
+	CPU: AuthenticAMD AMD Ryzen 7 5700X 8-Core Processor
+	GPU #1: AMD Navi 31 [Radeon RX 7900 XT/7900 XTX]
+	PHYSICAL MEMORY: 18.89 GB/31.91 GB
+
+PROBABLE CALL STACK:
+	[0] 0x7FF7674B1F22 SkyrimSE.exe+0CE9843	mov rax, [rcx]
+	[1] 0x7FFB30022222 EjemploIconos.dll+0022222
+
+REGISTERS:
+	RAX 0x0                (size_t)
+	R13 0x14315CFC0        (void* -> SkyrimSE.exe+315CFC0)
+
+STACK:
+	[RSP+0  ] 0x0                (size_t)
+	[RSP+138] 0x14315CFD0        (char*) "\x07"
+
+MODULES:
+	SkyrimSE.exe 0x7FF7667C8000
+
+SKSE PLUGINS:
+	EjemploIconos.dll v3.1.0
+	trainwreck.dll v1.4.0
+
+PLUGINS:
+	Light: 0	Regular: 5	Total: 5
+	[ 0] Skyrim.esm
+	[ 1] Update.esm
+	[ 2] Dawnguard.esm
+	[ 3] HearthFires.esm
+	[ 4] Dragonborn.esm
