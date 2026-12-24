@@ -87,15 +87,26 @@ class PerfilSintetico:
         modlist.write_text(f"{'+' if habilitado else '-'}{nombre}\n{previo}", encoding="utf-8")
 
 
-def escribir_plugin(ruta: pathlib.Path, *, light: bool = False, master: bool = False) -> None:
-    """Plugin con header TES4 válido, los oficiales como masters y los flags pedidos."""
+def escribir_plugin(
+    ruta: pathlib.Path,
+    *,
+    light: bool = False,
+    master: bool = False,
+    masters_extra: tuple[str, ...] = (),
+    form_version: int = 44,
+) -> None:
+    """Plugin con header TES4 válido, los oficiales como masters y los flags pedidos.
+
+    ``masters_extra`` y ``form_version`` sirven para sembrar un defecto (un master que falta o que carga
+    tarde, un header 43 de Skyrim LE).
+    """
     datos = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fiI", 1.7, 0, 0x800)
-    for nombre in () if master else OFFICIAL_MASTERS:
+    for nombre in (*(() if master else OFFICIAL_MASTERS), *masters_extra):
         zstring = nombre.encode("cp1252") + b"\x00"
         datos += b"MAST" + struct.pack("<H", len(zstring)) + zstring
         datos += b"DATA" + struct.pack("<H", 8) + b"\x00" * 8
     flags = (_FLAG_LIGHT if light else 0) | (_FLAG_MASTER if master else 0)
-    ruta.write_bytes(b"TES4" + struct.pack("<IIIIHH", len(datos), flags, 0, 0, 44, 0) + datos)
+    ruta.write_bytes(b"TES4" + struct.pack("<IIIIHH", len(datos), flags, 0, 0, form_version, 0) + datos)
 
 
 def crear_perfil(

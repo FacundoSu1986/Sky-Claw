@@ -12,6 +12,11 @@ serializes against:
 * the dry-run preview chain (which snapshots and force-reverts the same load
   order) — both share :data:`LOAD_ORDER_RESOURCE_ID`.
 
+**La lista que se juzga no es la unión.** El preflight y la validación post-run
+miran los plugins activos de UNA carpeta, la que LOOT lee en esa corrida
+(:meth:`LootSortingService._load_order_en_uso`). La unión de abajo existe para
+cubrir: snapshot, rollback y permisos.
+
 **Snapshot rollback (T-06):** los ``target_files`` se resuelven con
 :class:`LoadOrderFileResolver` — la unión de ``plugins.txt``/``loadorder.txt``
 existentes en LOCALAPPDATA (LOOT corre fuera del VFS con ``--game-path``), el
@@ -35,6 +40,7 @@ load order leída antes y después dentro del mismo lock.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import pathlib
@@ -56,6 +62,7 @@ from sky_claw.app.db.locks import (
     SnapshotTransactionLock,
 )
 from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
+from sky_claw.app.security.path_validator import PathViolationError
 from sky_claw.local.loot.binary_version import LootBinaryVersionError, read_loot_binary_version
 from sky_claw.local.loot.cli import (
     DEFAULT_LOOT_INTERNAL_GAME_ID,
@@ -102,6 +109,8 @@ from sky_claw.local.tools.loot_perfil import PerfilLoot
 from sky_claw.local.tools.stage_readiness import capturar_perfil
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from sky_claw.app.core.models import LootExecutionParams
     from sky_claw.app.core.path_resolver import PathResolutionService
     from sky_claw.app.db.journal import OperationJournal
@@ -179,12 +188,23 @@ def _is_per_profile_runner(runner: object) -> bool:
 # desfasaje que el docstring de arriba existe para hacer imposible.
 es_runner_por_perfil = _is_per_profile_runner
 
-#: Perfil de la corrida en curso mientras corre su preflight: el binario que se mide es el del runner de
-#: ESE perfil. ``ContextVar`` y no atributo: la GUI y el agente comparten la instancia del servicio y una
-#: corrida no puede pisar el perfil de la otra.
+#: Perfil de la corrida en curso mientras corren su preflight y su post-run: el binario que se mide y los
+#: plugins que se juzgan son los de ESE perfil. ``ContextVar`` y no atributo: la GUI y el agente comparten
+#: la instancia del servicio y una corrida no puede pisar el perfil de la otra.
 _PERFIL_DE_LA_CORRIDA: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "loot_perfil_de_la_corrida", default=None
 )
+
+
+@contextlib.contextmanager
+def _en_la_corrida_de(perfil: str) -> Iterator[None]:
+    """Deja *perfil* a la vista de los sensores mientras dure el bloque."""
+    token = _PERFIL_DE_LA_CORRIDA.set(perfil)
+    try:
+        yield
+    finally:
+        _PERFIL_DE_LA_CORRIDA.reset(token)
+
 
 #: Identidad de un ``LOOT.exe`` para la caché de versión: ruta, tamaño y fecha. Instalar o actualizar LOOT
 #: cambia la identidad aunque la ruta sea la misma, y entonces se vuelve a medir.
@@ -248,12 +268,26 @@ def _tiene_archivo_de_activacion(paths: list[pathlib.Path]) -> bool:
     return any(path.name.lower() == "plugins.txt" for path in paths)
 
 
+def _de_una_sola_carpeta(paths: list[pathlib.Path]) -> list[pathlib.Path]:
+    """Los archivos de la primera carpeta con ``plugins.txt`` (o, sin ninguna, de la primera a secas).
+
+    LOOT lee y escribe en una sola carpeta. Elegir cada archivo por separado sobre la unión podía juntar la
+    activación del host con el ``loadorder.txt`` del perfil: una pareja que no existe en ningún lado.
+    """
+    if not paths:
+        return []
+    elegido = next((path for path in paths if path.name.lower() == "plugins.txt"), paths[0])
+    return [path for path in paths if path.parent == elegido.parent]
+
+
 def _primary_load_order_file(paths: list[pathlib.Path]) -> pathlib.Path | None:
     """Elige el archivo de load order que mejor refleja el orden de plugins.
 
+    Dentro de la carpeta que usa la corrida (:func:`_de_una_sola_carpeta`):
     ``loadorder.txt`` primero (orden completo), luego ``plugins.txt``, y como
     último recurso el primer candidato. ``None`` si no hay ninguno.
     """
+    paths = _de_una_sola_carpeta(paths)
     for preferido in _LOAD_ORDER_FILE_PRIORITY:
         for path in paths:
             if path.name.lower() == preferido:
@@ -788,14 +822,6 @@ class LootSortingService:
             self._versiones_de_loot[identidad] = version
         return version
 
-    async def _correr_preflight(self, preflight: PreflightService, profile: str) -> PreflightReport:
-        """Corre el gate con el perfil de la corrida a la vista del detector de versión."""
-        token = _PERFIL_DE_LA_CORRIDA.set(profile)
-        try:
-            return await preflight.run()
-        finally:
-            _PERFIL_DE_LA_CORRIDA.reset(token)
-
     def _build_permissions_check(self) -> PermissionsCheck | None:
         """Construye el closure del sensor de permisos de escritura (T-30·4).
 
@@ -874,7 +900,7 @@ class LootSortingService:
         # (vigencia): archivos que aparecen/desaparecen tras construir el
         # preflight cacheado se reflejan en la corrida siguiente.
         def _resolve():
-            load_order_files = list(self._ensure_load_order_resolver().resolve().files)
+            load_order_files = self._load_order_en_uso(raw_mo2 if mo2_ok else None)
             plugins_file = next((f for f in load_order_files if f.name.lower() == "plugins.txt"), None)
             order_file = next((f for f in load_order_files if f.name.lower() == "loadorder.txt"), None)
             if plugins_file is None and order_file is None:
@@ -890,9 +916,40 @@ class LootSortingService:
 
         return _resolve
 
+    def _load_order_en_uso(self, mo2_root: pathlib.Path | None) -> list[pathlib.Path]:
+        """Los archivos de load order que LOOT lee en ESTA corrida: lo que se juzga, no lo que se cubre.
+
+        * Dentro de MO2: sólo el perfil de la corrida. El worker se lo pasa a LOOT como ``local_path``, así
+          que ni ``%LOCALAPPDATA%`` ni un ``explicit_dir`` participan. Se busca igual que lo buscan los
+          runners (``solo_perfil=True``). Si falta, los sensores quedan «no configurado» en vez de dar por
+          buena otra lista.
+        * Standalone: la primera carpeta de la unión, que ya viene en ese orden: el ``explicit_dir``
+          declarado, ``%LOCALAPPDATA%`` (lo que lee un LOOT sin ``local_path``) y al final el perfil.
+
+        ``mo2_root`` es la MISMA raíz de datos de la que cuelgan los ``mods`` que se revisan.
+        """
+        if self._routes_through_physical_data():
+            return _de_una_sola_carpeta(list(self._ensure_load_order_resolver().resolve().files))
+        try:
+            resolver = LoadOrderFileResolver(mo2_root=mo2_root, profile=self._perfil_a_juzgar(), solo_perfil=True)
+        except PathViolationError:
+            logger.warning("LOOT: el nombre del perfil no es válido; sus plugins no se revisan.")
+            return []
+        return list(resolver.resolve().files)
+
+    def _perfil_a_juzgar(self) -> str:
+        """El perfil del pedido en curso; fuera de una corrida, el de la sesión."""
+        perfil = _PERFIL_DE_LA_CORRIDA.get() or self._profile
+        if perfil is None and self._path_resolver is not None:
+            perfil = self._path_resolver.get_active_profile()
+        # isinstance defiende de resolvers mockeados que devuelven no-str.
+        return perfil if isinstance(perfil, str) else "Default"
+
     def _ensure_load_order_resolver(self) -> LoadOrderFileResolver:
-        """Construye perezosamente el resolver de load order (mismo patrón que
-        ``_ensure_loot_runner``): MO2 root/profile del path resolver si están
+        """Construye perezosamente el resolver de la UNIÓN de load order: lo que se cubre con snapshot,
+        rollback y permisos. Para juzgar los plugins activos va :meth:`_load_order_en_uso`.
+
+        Mismo patrón que ``_ensure_loot_runner``: MO2 root/profile del path resolver si están
         configurados; LOCALAPPDATA lo toma el resolver de su entorno.
 
         Precedencia del perfil (A3, #1176): el hint ``profile`` de la corrida
@@ -1142,9 +1199,13 @@ class LootSortingService:
         # sin relanzar el binario (review Codex PR #243). None si no corrió.
         loot_version: tuple[int, int, int] | None = None
         preflight_report: PreflightReport | None = None
-        preflight = None if override_preflight else self._ensure_preflight()
-        if preflight is not None:
-            preflight_report = await self._correr_preflight(preflight, str(getattr(params, "profile_name", "Default")))
+        profile = str(getattr(params, "profile_name", "Default"))
+        # Armarlo también va adentro: ahí se decide si hay fuentes que revisar, y son las de este perfil.
+        with _en_la_corrida_de(profile):
+            preflight = None if override_preflight else self._ensure_preflight()
+            if preflight is not None:
+                preflight_report = await preflight.run()
+        if preflight is not None and preflight_report is not None:
             loot_version = preflight.loot_version
             if preflight_report.blocks_mutations:
                 detail = "Preflight en rojo: el sort de LOOT quedó bloqueado. " + "; ".join(
@@ -1160,7 +1221,6 @@ class LootSortingService:
         from sky_claw.local.mo2.brokered_loot import VfsRequiredLootRunner
 
         try:
-            profile = str(getattr(params, "profile_name", "Default"))
             runner = self._ensure_loot_runner(profile)
             if isinstance(runner, VfsRequiredLootRunner):
                 # La guardia puede haberse rearmado en el preview. Tomar del mismo
@@ -1448,7 +1508,8 @@ class LootSortingService:
                 # lectura y el reporte quedaría atribuido a este sort (review
                 # Copilot #264). El helper no lanza (best-effort), así que no
                 # puede disparar el rollback de un sort exitoso.
-                post_run_payload = await self._run_post_run_validation()
+                with _en_la_corrida_de(profile):
+                    post_run_payload = await self._run_post_run_validation()
                 if perfil_vfs:
                     await tx.assert_owned()
                     try:

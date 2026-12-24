@@ -131,12 +131,23 @@ rearmable) y cachea la versión por identidad del binario (ruta, tamaño y fecha
 Una versión desconocida no se cachea. Instalar o actualizar LOOT a mitad de sesión
 se refleja en la corrida siguiente, sin reiniciar.
 
+La misma regla vale para los plugins activos. La propiedad: *el preflight y el post-run
+juzgan la lista que LOOT lee en esa corrida; la unión de listas es para cubrir, no para
+juzgar*. Dentro de MO2 es sólo el perfil del pedido (el que el worker le pasa a LOOT como
+`local_path`): ni `%LOCALAPPDATA%` ni un `explicit_dir` participan. Fuera de MO2 es la
+carpeta declarada en `explicit_dir`, si no `%LOCALAPPDATA%`, y el perfil sólo si no hay
+otra; siempre una sola carpeta. Lo que se cubre no cambia: el sensor de permisos usa la
+unión de `LoadOrderFileResolver`, y el snapshot y el rollback también, salvo dentro de MO2,
+donde cubren los archivos que declara el runner.
+
 Anclas: `tests/test_loot_servicio_unico.py` (censo AST de constructores congelado por
 igualdad, cableado de `AppContext` y del bootloader, y comportamiento de cada costura),
 `tests/test_loot_preflight_exe_del_runner.py` (el binario medido es el del runner,
 instalación y actualización a mitad de sesión, las dos superficies sobre la misma
 instancia y censo de los runners VFS-aware),
-`tests/test_loot_masterlist_provision.py` y `tests/test_loot_exe_sandbox.py`.
+`tests/test_loot_lista_en_uso.py` (los sensores contra cada forma de correr LOOT y censo AST de
+quiénes consultan la unión), `tests/test_loot_masterlist_provision.py` y
+`tests/test_loot_exe_sandbox.py`.
 
 ## Contratos que no deben mezclarse
 
