@@ -37,7 +37,7 @@ from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.loot.parser import LOOTResult
 from sky_claw.local.mo2.brokered_loot import BrokeredLootRunner, VfsRequiredLootRunner
 from sky_claw.local.mo2.load_order import LoadOrderFileResolver
-from sky_claw.local.mo2.plugin_sources import PluginSources
+from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS, PluginSources
 from sky_claw.local.tools import loot_service
 from sky_claw.local.tools.loot_service import LootSortingService
 from sky_claw.local.validators.post_run import PostRunValidator
@@ -150,8 +150,8 @@ async def _ve_header(fuentes: Fuentes) -> bool:
 
 #: sensor -> (plugins full del perfil, defecto a sembrar, quién lo ve).
 SENSORES: dict[str, tuple[int, Callable[[PerfilSintetico], None], Callable[[Fuentes], Awaitable[bool]]]] = {
-    "masters": (3, lambda p: _sembrar(p, 0, masters_extra=("NoInstalado.esm",)), _ve_masters),
-    "orden": (3, lambda p: _sembrar(p, 0, masters_extra=(p.plugins[2],)), _ve_orden),
+    "masters": (3, lambda p: _sembrar(p, 0, masters=(*OFFICIAL_MASTERS, "NoInstalado.esm")), _ve_masters),
+    "orden": (3, lambda p: _sembrar(p, 0, masters=(*OFFICIAL_MASTERS, p.plugins[2])), _ve_orden),
     "limite": (250, lambda _p: None, _ve_limite),
     "header": (3, lambda p: _sembrar(p, 0, form_version=43), _ve_header),
 }
@@ -286,7 +286,7 @@ async def test_un_master_faltante_del_perfil_bloquea_la_corrida(
     armar: Callable[..., PerfilSintetico], tmp_path: pathlib.Path
 ) -> None:
     perfil = armar()
-    _sembrar(perfil, 0, masters_extra=("NoInstalado.esm",))
+    _sembrar(perfil, 0, masters=(*OFFICIAL_MASTERS, "NoInstalado.esm"))
     runner = _LootEnMo2(perfil)
 
     resultado = await _ordenar(perfil, runner, tmp_path)
@@ -333,7 +333,7 @@ async def test_se_juzga_el_perfil_de_la_corrida_y_no_el_de_la_sesion(
     _otro_perfil(perfil, "Otro", ("Con43.esp",))
     escribir_plugin(perfil.mods / "Mod 0000" / "Con43.esp", form_version=43)
     _otro_perfil(perfil, "Roto", ("Roto.esp",))
-    escribir_plugin(perfil.mods / "Mod 0000" / "Roto.esp", masters_extra=("NoInstalado.esm",))
+    escribir_plugin(perfil.mods / "Mod 0000" / "Roto.esp", masters=(*OFFICIAL_MASTERS, "NoInstalado.esm"))
     runner = _LootEnMo2(perfil)
 
     otro = await _ordenar(perfil, runner, tmp_path, profile_name="Otro")
@@ -351,7 +351,7 @@ async def test_un_perfil_pedido_sin_revisar_en_la_primera_corrida_se_revisa_igua
     """El preflight se arma una vez y decide ahí si hay fuentes: tiene que mirar el perfil del pedido."""
     perfil = armar()
     _otro_perfil(perfil, "Roto", ("Roto.esp",))
-    escribir_plugin(perfil.mods / "Mod 0000" / "Roto.esp", masters_extra=("NoInstalado.esm",))
+    escribir_plugin(perfil.mods / "Mod 0000" / "Roto.esp", masters=(*OFFICIAL_MASTERS, "NoInstalado.esm"))
     for nombre in ("plugins.txt", "loadorder.txt"):
         (perfil.dir_perfil / nombre).unlink()
     for oficial in (perfil.game / "Data").iterdir():

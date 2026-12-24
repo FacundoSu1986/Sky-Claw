@@ -136,7 +136,8 @@ juzgan la lista que LOOT lee en esa corrida; la unión de listas es para cubrir,
 juzgar*. Dentro de MO2 es sólo el perfil del pedido (el que el worker le pasa a LOOT como
 `local_path`): ni `%LOCALAPPDATA%` ni un `explicit_dir` participan. Fuera de MO2 es la
 carpeta declarada en `explicit_dir`, si no `%LOCALAPPDATA%`, y el perfil sólo si no hay
-otra; siempre una sola carpeta. Lo que se cubre no cambia: el sensor de permisos usa la
+otra; siempre una sola carpeta. Qué copia de cada plugin gana lo dice el `modlist.txt` del
+perfil en los dos casos: `%LOCALAPPDATA%` no tiene uno. Lo que se cubre no cambia: el sensor de permisos usa la
 unión de `LoadOrderFileResolver`, y el snapshot y el rollback también, salvo dentro de MO2,
 donde cubren los archivos que declara el runner.
 

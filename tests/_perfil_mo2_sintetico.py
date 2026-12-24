@@ -73,15 +73,25 @@ class PerfilSintetico:
             "".join(f"{p}\n" for p in (*OFFICIAL_MASTERS, *plugins)), encoding="utf-8"
         )
 
-    def agregar_mod(self, nombre: str, plugins: tuple[str, ...], *, light: bool, habilitado: bool) -> None:
+    def agregar_mod(
+        self,
+        nombre: str,
+        plugins: tuple[str, ...],
+        *,
+        habilitado: bool,
+        light: bool = False,
+        masters: tuple[str, ...] | None = None,
+        form_version: int = 44,
+    ) -> None:
         """Suma una carpeta de mod con copias de *plugins*, con la prioridad MÁS ALTA de la lista.
 
         MO2 escribe ``modlist.txt`` de mayor a menor prioridad: la primera línea es la que gana.
+        *masters* y *form_version* van a :func:`escribir_plugin`.
         """
         carpeta = self.mods / nombre
         carpeta.mkdir()
         for plugin in plugins:
-            escribir_plugin(carpeta / plugin, light=light)
+            escribir_plugin(carpeta / plugin, light=light, masters=masters, form_version=form_version)
         modlist = self.dir_perfil / "modlist.txt"
         previo = modlist.read_text(encoding="utf-8")
         modlist.write_text(f"{'+' if habilitado else '-'}{nombre}\n{previo}", encoding="utf-8")
@@ -92,16 +102,19 @@ def escribir_plugin(
     *,
     light: bool = False,
     master: bool = False,
-    masters_extra: tuple[str, ...] = (),
+    masters: tuple[str, ...] | None = None,
     form_version: int = 44,
 ) -> None:
-    """Plugin con header TES4 válido, los oficiales como masters y los flags pedidos.
+    """Plugin con header TES4 válido y los flags pedidos.
 
-    ``masters_extra`` y ``form_version`` sirven para sembrar un defecto (un master que falta o que carga
-    tarde, un header 43 de Skyrim LE).
+    Args:
+        masters: Los que declara. Sin pasarlos, los oficiales (o ninguno si es *master*).
+        form_version: 44 es Skyrim SE; 43, un plugin de LE sin portear.
     """
+    if masters is None:
+        masters = () if master else OFFICIAL_MASTERS
     datos = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fiI", 1.7, 0, 0x800)
-    for nombre in (*(() if master else OFFICIAL_MASTERS), *masters_extra):
+    for nombre in masters:
         zstring = nombre.encode("cp1252") + b"\x00"
         datos += b"MAST" + struct.pack("<H", len(zstring)) + zstring
         datos += b"DATA" + struct.pack("<H", 8) + b"\x00" * 8

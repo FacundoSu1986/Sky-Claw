@@ -868,7 +868,7 @@ class LootSortingService:
         primer sort, las corridas siguientes ven el estado nuevo (review
         Codex #252).
         """
-        from sky_claw.local.mo2.plugin_sources import resolve_plugin_sources
+        from sky_claw.local.mo2.plugin_sources import modlist_junto_a, resolve_plugin_sources
 
         game_data_dir: pathlib.Path | None = None
         if self._path_resolver is not None:
@@ -900,7 +900,8 @@ class LootSortingService:
         # (vigencia): archivos que aparecen/desaparecen tras construir el
         # preflight cacheado se reflejan en la corrida siguiente.
         def _resolve():
-            load_order_files = self._load_order_en_uso(raw_mo2 if mo2_ok else None)
+            mo2_root = raw_mo2 if mo2_ok else None
+            load_order_files = self._load_order_en_uso(mo2_root)
             plugins_file = next((f for f in load_order_files if f.name.lower() == "plugins.txt"), None)
             order_file = next((f for f in load_order_files if f.name.lower() == "loadorder.txt"), None)
             if plugins_file is None and order_file is None:
@@ -912,6 +913,9 @@ class LootSortingService:
                 mo2_overwrite_dir=mo2_overwrite_dir,
                 plugins_file=plugins_file,
                 order_file=order_file,
+                # Fuera de MO2 la lista sale de %LOCALAPPDATA%, que no tiene modlist.txt: sin
+                # buscarlo también en el perfil no se sabría qué copia de un plugin gana.
+                modlist_file=modlist_junto_a(*load_order_files, *self._load_order_del_perfil(mo2_root)),
             )
 
         return _resolve
@@ -920,16 +924,20 @@ class LootSortingService:
         """Los archivos de load order que LOOT lee en ESTA corrida: lo que se juzga, no lo que se cubre.
 
         * Dentro de MO2: sólo el perfil de la corrida. El worker se lo pasa a LOOT como ``local_path``, así
-          que ni ``%LOCALAPPDATA%`` ni un ``explicit_dir`` participan. Se busca igual que lo buscan los
-          runners (``solo_perfil=True``). Si falta, los sensores quedan «no configurado» en vez de dar por
-          buena otra lista.
+          que ni ``%LOCALAPPDATA%`` ni un ``explicit_dir`` participan. Si falta, los sensores quedan «no
+          configurado» en vez de dar por buena otra lista.
         * Standalone: la primera carpeta de la unión, que ya viene en ese orden: el ``explicit_dir``
           declarado, ``%LOCALAPPDATA%`` (lo que lee un LOOT sin ``local_path``) y al final el perfil.
-
-        ``mo2_root`` es la MISMA raíz de datos de la que cuelgan los ``mods`` que se revisan.
         """
         if self._routes_through_physical_data():
             return _de_una_sola_carpeta(list(self._ensure_load_order_resolver().resolve().files))
+        return self._load_order_del_perfil(mo2_root)
+
+    def _load_order_del_perfil(self, mo2_root: pathlib.Path | None) -> list[pathlib.Path]:
+        """Los archivos del perfil de la corrida, buscados igual que los buscan los runners.
+
+        ``mo2_root`` es la MISMA raíz de datos de la que cuelgan los ``mods`` que se revisan.
+        """
         try:
             resolver = LoadOrderFileResolver(mo2_root=mo2_root, profile=self._perfil_a_juzgar(), solo_perfil=True)
         except PathViolationError:
