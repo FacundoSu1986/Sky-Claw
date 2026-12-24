@@ -25,7 +25,7 @@ docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md, en la rama c
    entorno de driver/entorno.cmd. Dejá el mod "Sky-Claw BodySlide Scratch" deshabilitado y el de salida habilitado.
 3. Escribí el config.toml del laboratorio con mo2_root, skyrim_path, bodyslide_exe y first_run = false.
    La clave de IA la pongo yo: decime en qué archivo y en qué línea.
-4. Hacé el ensayo en seco (punto 8 del preregistro). Los scripts de driver/ nunca corrieron en Windows: si alguno
+4. Hacé el ensayo en seco (punto 8 del preregistro), cerrar_mo2.ps1 incluido. Los scripts de driver/ nunca corrieron en Windows: si alguno
    falla, corregilo. Después mostrame qué cambió, sellá el preregistro y avisame que puedo empezar.
 No mergees nada, no cambies código de sky_claw/ y no toques mi MO2 ni mi Skyrim reales.
 ```

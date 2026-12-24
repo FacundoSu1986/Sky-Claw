@@ -98,9 +98,10 @@ quedan vacíos, `BodySlide.exe` y los tres XML con su SHA-256 inicial, cero jour
 
 ## 8. Seco, sello y firma
 
-1. **Seco:** probar los `.cmd`, el puente conectado, la captura de evidencia y AC-3a. Los scripts de `driver/` se
-   escribieron sin una máquina Windows a mano: **el seco es su primera ejecución**. Lo que se corrija va al
-   preregistro antes de sellar.
+1. **Seco:** probar los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura de evidencia y AC-3a. Los scripts
+   de `driver/` se escribieron sin una máquina Windows a mano: **el seco es su primera ejecución**. Para
+   `cerrar_mo2.ps1`: correrlo con el MO2 del rig abierto y abrir BodySlide desde ese MO2; tiene que cerrar ese MO2 y
+   ningún otro programa. Lo que se corrija va al preregistro antes de sellar.
 2. **Sello:** completar §2 y guardar el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no se edita.
 3. **Serie**, **informe de un auditor distinto** de quien corrió el rig, y **firma del propietario**. Recién
    después se mergea el PR C, con su autorización.
