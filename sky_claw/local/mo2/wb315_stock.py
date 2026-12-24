@@ -416,32 +416,33 @@ async def sesion_mo2_para_loot(
     mo = raiz / "instances" / ident / "mo2"
     preorder = raiz / "preorder"
     env_base = preorder if preorder.is_dir() else raiz / "runs" / ident
-    log_dir = lab.ruta_de_sesion(raiz / "reports" / f"loot-mo2-{ticket.lanzamiento}")
-    log_dir.mkdir(parents=True, exist_ok=False)
-    async with broker.prestamo_etapa6(construir=True), broker.hold_instance_ownership():
-        cerrar = broker.cierre_para_recuperacion()
-        if broker.quarantine_reason:
-            raise ValueError(f"cuarentena pendiente en la instancia stock: {broker.quarantine_reason}")
-        proc = await tx.fenced_io(
-            _lanzar_mo2_stock,
-            env_base,
-            mo,
-            log_dir,
-            broker.descriptor_path,
-            ticket,
-            perfil,
-            consulta=None,
-            usar_entorno_sesion=False,
-        )
-        try:
-            await _esperar_bridge_o_salida(broker, proc, timeout=90.0)
-            yield ticket
-        finally:
-            await tx.fenced_task(cerrar())
-            if proc.poll() is None and not broker.quarantine_reason:
-                await tx.fenced_io(port.cerrar_lanzador, proc, ticket)
-            elif proc.poll() is None:
-                raise RuntimeError("MO2 original quedó abierto con cuarentena activa; requiere intervención manual")
+    with port.vincular(sesion):
+        log_dir = lab.ruta_de_sesion(raiz / "controller" / "logs" / f"loot-mo2-{ticket.lanzamiento}")
+        log_dir.mkdir(parents=True, exist_ok=False)
+        async with broker.prestamo_etapa6(construir=True), broker.hold_instance_ownership():
+            cerrar = broker.cierre_para_recuperacion()
+            if broker.quarantine_reason:
+                raise ValueError(f"cuarentena pendiente en la instancia stock: {broker.quarantine_reason}")
+            proc = await tx.fenced_io(
+                _lanzar_mo2_stock,
+                env_base,
+                mo,
+                log_dir,
+                broker.descriptor_path,
+                ticket,
+                perfil,
+                consulta=None,
+                usar_entorno_sesion=False,
+            )
+            try:
+                await _esperar_bridge_o_salida(broker, proc, timeout=90.0)
+                yield ticket
+            finally:
+                await tx.fenced_task(cerrar())
+                if proc.poll() is None and not broker.quarantine_reason:
+                    await tx.fenced_io(port.cerrar_lanzador, proc, ticket)
+                elif proc.poll() is None:
+                    raise RuntimeError("MO2 original quedó abierto con cuarentena activa; requiere intervención manual")
 
 
 async def asentar_mo2_post_loot(raiz: Path, ident: str, perfil: str, broker: VfsExecutionBroker) -> None:
@@ -451,7 +452,7 @@ async def asentar_mo2_post_loot(raiz: Path, ident: str, perfil: str, broker: Vfs
     orden_antes = await tx.fenced_io(perfiles.leer_orden, carpeta_perfil)
     modlist_antes = await tx.fenced_io(lab.digest, carpeta_perfil / "modlist.txt")
     async with sesion_mo2_para_loot(raiz, ident, perfil, broker):
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(1.5)
     orden_despues = await tx.fenced_io(perfiles.leer_orden, carpeta_perfil)
     modlist_despues = await tx.fenced_io(lab.digest, carpeta_perfil / "modlist.txt")
     if orden_despues != orden_antes or modlist_despues != modlist_antes:

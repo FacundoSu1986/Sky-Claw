@@ -158,3 +158,79 @@ async def test_asentar_mo2_post_loot_verifica_orden_y_modlist(tmp_path: Path, mo
     monkeypatch.setattr(stock, "sesion_mo2_para_loot", sesion_mutante)
     with pytest.raises(ValueError, match="alteró"):
         await stock.asentar_mo2_post_loot(raiz, ident, "Bosque", MagicMock())
+
+
+async def test_sesion_mo2_para_loot_vincula_sesion_y_escribe_en_controller_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reproduce e2e58b: ruta_de_sesion exige port.vincular(sesion) y logs fuera de reports/."""
+    import contextlib
+
+    raiz, ident = _preparar_copia_sellada(tmp_path)
+    mo = raiz / "instances" / ident / "mo2"
+    (mo / "plugins/skyclaw_bridge").mkdir(parents=True)
+    (raiz / "controller/logs").mkdir(parents=True)
+    (raiz / "preorder").mkdir(parents=True)
+    lanzamiento = str(uuid4())
+    ticket = vista_stock.SalidaStock(raiz, ident, lanzamiento, "Bosque")
+    sesion = stock.port.Sesion(raiz, ident, ticket, "s" * 64)
+
+    monkeypatch.setattr(stock, "admitir", lambda r, i, p, c: sesion)
+
+    def falso_comprobar(m: Path, d: Path):
+        cfg_p = m / "plugins/skyclaw_bridge/bridge_config.json"
+        return cfg_p, (json.loads(cfg_p.read_text("utf-8")) if cfg_p.is_file() else {})
+
+    monkeypatch.setattr(stock, "_comprobar_bridge", falso_comprobar)
+
+    cerrados: list[str] = []
+    lanzados: list[Path] = []
+    espera_ok = {"ok": False}
+
+    class FalsoBroker:
+        quarantine_reason = None
+        descriptor_path = raiz / "controller/desc.json"
+
+        @contextlib.asynccontextmanager
+        async def prestamo_etapa6(self, *, construir: bool):
+            assert construir is True
+            yield
+
+        @contextlib.asynccontextmanager
+        async def hold_instance_ownership(self):
+            yield
+
+        def cierre_para_recuperacion(self):
+            async def cerrar():
+                cerrados.append("broker")
+
+            return cerrar
+
+        async def wait_until_ready(self, *, timeout: float = 90.0):
+            espera_ok["ok"] = True
+
+    class FalsoProc:
+        returncode = 0
+
+        def poll(self):
+            return None
+
+    def falso_popen(argv, *, cwd, env, stdin, stdout, stderr, creationflags):
+        # Debe correr con la sesión vinculada y log bajo controller/logs/.
+        assert stock.port.actual() is sesion
+        lanzados.append(Path(stdout.name))
+        return FalsoProc()
+
+    monkeypatch.setattr(stock.subprocess, "Popen", falso_popen)
+    monkeypatch.setattr(stock.port, "cerrar_lanzador", lambda proc, tk: cerrados.append("mo2"))
+
+    async with stock.sesion_mo2_para_loot(raiz, ident, "Bosque", FalsoBroker()) as obtenido:
+        assert obtenido is ticket
+        assert espera_ok["ok"] is True
+        assert stock.port.actual() is sesion
+
+    assert stock.port.actual() is None
+    assert cerrados == ["broker", "mo2"]
+    assert len(lanzados) == 1
+    assert lanzados[0].parent == raiz / "controller" / "logs" / f"loot-mo2-{lanzamiento}"
+    assert (mo / "plugins/skyclaw_bridge/bridge_config.json").is_file()
