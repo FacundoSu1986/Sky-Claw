@@ -8,15 +8,17 @@ implementación (``bodyslide_lanzador``).
 
 Propiedad: *solo el fence del broker convierte ``LANZADO`` en ``TERMINAL``*. ``submit``
 devuelve solo después de ``worker_exit`` con el Job vacío; cualquier excepción que vete el
-rollback (``exception_forbids_rollback``: teardown fallido, bridge perdido, timeout sin
-terminalidad) es :class:`TerminalidadDesconocidaError` y el runner no restaura. La salida
-de ese HOLD es del operador (``--mode bodyslide-recovery``).
+rollback (``exception_forbids_rollback``: teardown fallido, bridge perdido —el broker corta a
+~30 s, sin esperar el plazo del build—, timeout sin terminalidad) es
+:class:`TerminalidadDesconocidaError` y el runner no restaura. La salida de ese HOLD es del
+operador (``--mode bodyslide-recovery``).
 
 **Dormido:** la barrera ``bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA`` sigue en
 ``False``; el único sitio productivo que llama a :func:`resolve_bodyslide_lanzador` es el
 registry (ancla AST en ``tests/test_brokered_bodyslide.py``) y recibe la guardia fail-closed.
-Pendiente: censo de procesos (D8). Desde 2d-2c-2a el destino brokered es el staging de la corrida (2d-1), hermano de
-``mods/`` y fuera del ``Data`` virtual; el worker lo deriva con el ``run_id`` del pedido.
+El censo de procesos (D8) lo hace el runner, no el lanzador. Desde 2d-2c-2a el destino brokered
+es el staging de la corrida (2d-1), hermano de ``mods/`` y fuera del ``Data`` virtual; el worker
+lo deriva con el ``run_id`` del pedido.
 """
 
 from __future__ import annotations
