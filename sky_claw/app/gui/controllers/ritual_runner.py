@@ -1804,10 +1804,10 @@ def _guardar_eleccion(store: ReactiveStore, tab_id: str, entrada: dict[str, Any]
 
 
 def construccion_bodyslide_habilitada() -> bool:
-    """``True`` solo con la barrera de contención alta: el único camino que construye con ``-p`` verificado.
+    """``True`` solo con la barrera de contención alta, el único caso en que el servicio construye.
 
-    Con la barrera baja, el runner rechaza un preset explícito antes del spawn (camino legacy, brief PR 4 §3 «Alcance de
-    D-I»): la vista no le pide al operador una aprobación que la corrida no puede honrar, y solo ofrece guardar.
+    Con la barrera baja el servicio no lanza nada: la vista no le pide al operador una aprobación que la corrida no puede
+    honrar, y solo ofrece guardar.
     """
     from sky_claw.local.tools import bodyslide_service
 

@@ -38,10 +38,11 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+from sky_claw.app.db.rollback_veto import mark_confirmed_terminality, mark_unknown_terminality
 from sky_claw.app.security.links import exigir_contencion_fisica, iter_archivos_propios
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools._process import run_capture
+from sky_claw.local.tools.bodyslide_binarios import versiones_probadas
 from sky_claw.local.tools.bodyslide_config import (
     BodySlideConfigPreconditionError,
     calcular_config_sembrada,
@@ -142,7 +143,12 @@ _ARCHIVOS_DE_CONFIGURACION = ARCHIVOS_JOURNALEADOS
 
 
 class BodySlideExecutionError(Exception):
-    pass
+    """BodySlide no se pudo lanzar o no terminó a tiempo.
+
+    La que sale de ``run_batch`` lleva ``mark_confirmed_terminality``: no hay un BodySlide vivo de esa
+    corrida, así que el servicio puede descartar su staging. Sin esa prueba el runner no la levanta:
+    devuelve ``HOLD_TERMINALITY_UNKNOWN`` o propaga la cancelación vetada.
+    """
 
 
 class BodySlideTimeoutError(BodySlideExecutionError):
@@ -611,8 +617,9 @@ class BodySlideRunner:
         Destino (2d-2c-2a): sin ``staging`` es el legacy ``<game>/BodySlide_Output/<grupo>``. Con
         ``staging`` (2d-1, lo crea y lo retiene el servicio) el destino, la raíz del confinamiento
         del argv y el ``OutputDataPath`` sembrado son EXACTAMENTE ``staging.salida``, y el pedido
-        lleva su ``run_id`` para que el worker VFS derive la misma ruta. Dormido: solo lo pide el
-        servicio con la barrera alta.
+        lleva su ``run_id`` para que el worker VFS derive la misma ruta. El único llamador productivo
+        (el servicio) pasa siempre ``staging``; el destino legacy queda como valor por defecto del runner
+        aislado (ancla: ``test_el_unico_llamador_productivo_de_run_batch_pasa_el_staging``).
 
         ``seleccion`` (4c-1c, D-N5): plan con los ganadores de las claves en conflicto. Si declara
         ``OutputChoice``, se compone ``BuildSelection.xml`` (el del operador + los ganadores), se
@@ -653,9 +660,9 @@ class BodySlideRunner:
             logger.error("BodySlide aborted: quiet capability unverified (quiet_verified is not set)")
             return resultado_de_fallo(
                 "CAPABILITY_UNKNOWN",
-                "Quiet capability unverified — no se lanza el build autónomo. "
-                "Verify the BodySlide binary against the upstream (v6.2.0+) or use the "
-                "interactive GUI path.",
+                "No se construyó nada: este BodySlide.exe no es uno de los que se probaron con Sky-Claw "
+                f"(versión {versiones_probadas()}). Instalá esa versión de BodySlide and Outfit Studio o "
+                "construí desde el propio BodySlide.",
             )
 
         # 1b) El staging DEBE estar determinado — la raíz administrada que
@@ -966,9 +973,11 @@ class BodySlideRunner:
                 raise
             except TerminalidadDesconocidaError as exc:
                 message = (
-                    f"BodySlide se lanzó y no hay prueba de que haya terminado ({exc}). La config NO se "
-                    "restaura: el journal queda en LANZADO hasta que el operador confirme la terminalidad "
-                    "(--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal)."
+                    f"BodySlide se lanzó y Sky-Claw no puede confirmar que haya terminado ({exc}). No se publicó "
+                    "nada y la configuración de BodySlide todavía no se restauró. Para volver a construir: cerrá "
+                    "Sky-Claw, MO2 y BodySlide, y confirmalo con estos dos comandos (cada uno pide que escribas qué "
+                    "verificaste): `--mode vfs-quarantine --vfs-quarantine-action release` y "
+                    "`--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal`."
                 )
                 logger.error("BodySlide: %s", message)
                 resultado = resultado_de_fallo("HOLD_TERMINALITY_UNKNOWN", message)
@@ -976,11 +985,15 @@ class BodySlideRunner:
             except TimeoutError as exc:
                 terminal = True
                 logger.error("BodySlide execution timed out.")
-                raise BodySlideTimeoutError(self.config.timeout_seconds) from exc
+                vencida = BodySlideTimeoutError(self.config.timeout_seconds)
+                mark_confirmed_terminality(vencida)
+                raise vencida from exc
             except Exception as e:
                 terminal = True
                 logger.error(f"BodySlide execution failed: {e}")
-                raise BodySlideExecutionError(f"Failed to execute BodySlide: {e}") from e
+                fallida = BodySlideExecutionError(f"No se pudo ejecutar BodySlide: {e}")
+                mark_confirmed_terminality(fallida)
+                raise fallida from e
             terminal = True
             stdout, stderr, return_code = salida.stdout, salida.stderr, salida.return_code
             # D8: el nuestro ya terminó, así que el que siga vivo se abrió durante la corrida.

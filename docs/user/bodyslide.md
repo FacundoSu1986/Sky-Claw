@@ -1,0 +1,98 @@
+# Armar cuerpos con BodySlide
+
+> **Audiencia:** usuarios de Sky-Claw con Mod Organizer 2.
+>
+> **Estado:** Implementado. La construcción desde la ventana y desde el agente
+> está pendiente de validar en un rig real
+> ([preregistro](../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md)).
+>
+> **Fuentes canónicas:** `sky_claw/local/tools/bodyslide_service.py`,
+> `sky_claw/local/tools/bodyslide_binarios.py`,
+> `sky_claw/local/tools/bodyslide_salida.py` y
+> `sky_claw/local/tools/bodyslide_cableado.py`.
+>
+> **Última verificación:** 2026-12-24 sobre `origin/main` `c0a550c9` más este cambio.
+
+## Preparación, una sola vez
+
+1. **BodySlide and Outfit Studio 6.2.0**, instalado como mod en MO2. Es la única
+   versión probada: con otra, Sky-Claw no construye y te lo dice.
+2. **El puente con MO2.** Con MO2 cerrado:
+
+   ```powershell
+   .\SkyClawApp.exe --mode install-vfs-bridge --mo2-root "D:\MO2Portable"
+   ```
+
+   Si al abrir MO2 Sky-Claw no se conecta, mirá la sección `[pluginBlacklist]`
+   de `ModOrganizer.ini`: no tiene que figurar `plugin_python` ni el puente.
+3. **Dos mods vacíos en MO2** (clic derecho en la lista → *Create empty mod*),
+   con estos nombres exactos:
+
+   | Mod | Para qué | ¿Habilitado? |
+   |---|---|---|
+   | `Sky-Claw BodySlide Output` | Ahí quedan los cuerpos y la ropa construidos | Sí |
+   | `Sky-Claw BodySlide Scratch` | Recibe los archivos sueltos que escribe BodySlide, como su log | No hace falta |
+
+4. Poné `Sky-Claw BodySlide Output` **debajo** de los mods de cuerpo y de ropa en
+   la lista de MO2, para que gane sobre ellos.
+
+## Construir desde la ventana
+
+1. Abrí MO2 y dejalo abierto. Cerrá BodySlide y Outfit Studio.
+2. En el Panel, entrá a **Forjar Cuerpos**.
+3. Elegí el grupo y el preset.
+4. Si dos prendas del grupo escriben la misma malla, elegí cuál gana.
+5. Tocá **Guardar y forjar** y aprobá la solicitud.
+
+La elección queda guardada para la próxima vez.
+
+## Construir desde el agente
+
+Pedíselo en el chat, por ejemplo: «armá los cuerpos del grupo CBBE con
+BodySlide». Si el grupo no tiene un preset guardado, te pregunta cuál usar. Pide
+aprobación antes de construir, salvo en el chat de la ventana con «Modo local»
+prendido.
+
+## Qué cuida Sky-Claw
+
+- Construye en una carpeta aparte y pasa el resultado al mod de salida solo si
+  está completo. Si algo falla antes, tu mod de salida queda como estaba.
+- Deja la configuración de BodySlide como la tenías.
+- Solo reemplaza archivos que construyó. **No guardes ni edites nada dentro de
+  `Sky-Claw BodySlide Output`:** si encuentra algo que no es suyo, no lo pisa y
+  no construye.
+
+## Si no construye
+
+El mensaje dice qué falta. Los más comunes:
+
+| Qué dice | Qué hacer |
+|---|---|
+| Que cierres BodySlide u Outfit Studio | Cerralos y volvé a intentar |
+| Que falta un mod, o que está deshabilitado | Crealo o habilitalo en MO2 (F5 actualiza la lista) |
+| Que tu `BodySlide.exe` no es uno de los probados | Instalá la 6.2.0 |
+| Que hay un conflicto en el grupo | Elegí qué prenda gana en **Forjar Cuerpos** |
+| Que otro mod tapa lo construido | Bajá `Sky-Claw BodySlide Output` en la lista de MO2 |
+
+### Si MO2 se cerró mientras construía
+
+**No cierres MO2 mientras construye.** Si se cierra, Sky-Claw corta a los 30
+segundos, no publica nada y no vuelve a construir hasta que confirmes que
+BodySlide terminó. Cerrá Sky-Claw, MO2 y BodySlide, fijate en el Administrador
+de tareas que no quede ninguno abierto y corré estos dos comandos, con tu
+carpeta de MO2:
+
+```powershell
+$que = "Cerre todo; el Administrador de tareas no muestra BodySlide"
+.\SkyClawApp.exe --mode vfs-quarantine --mo2-root "D:\MO2Portable" --vfs-quarantine-action release --vfs-evidence $que
+.\SkyClawApp.exe --mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal --bodyslide-evidence $que
+```
+
+Al volver a abrir Sky-Claw, la configuración de BodySlide se restaura sola. El
+detalle está en la [referencia de CLI](../api/cli_ref.md).
+
+## Límites
+
+- La física de los archivos `.tri` no se verifica: el resultado lo avisa.
+- Dos grupos que escriben la misma malla no se combinan: el segundo no se publica.
+- Si abrís y cerrás BodySlide durante la construcción, Sky-Claw puede no notarlo.

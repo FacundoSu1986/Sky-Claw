@@ -1656,7 +1656,7 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
         return
     ui.label("Outfits que escriben la misma malla: elegí cuál gana en cada una.").style(texto)
     if not vista["construccion_habilitada"]:
-        ui.label("La elección se guarda y se va a usar cuando BodySlide se active.").style(
+        ui.label("La elección se guarda para cuando construir desde Sky-Claw esté habilitado.").style(
             texto + " font-size:11.5px; color:#8a8270;"
         )
     on_ganador = _BODYSLIDE_CALLBACKS.get("ganador")
@@ -1760,9 +1760,9 @@ def _bodyslide_eleccion_panel() -> None:
                             ),
                         )
                     else:
-                        ui.label("Forjar desde Sky-Claw se habilita con la activación de BodySlide.").style(
-                            texto + " font-size:11.5px; color:#8a8270;"
-                        )
+                        ui.label(
+                            "Construir desde Sky-Claw no está habilitado en esta versión: solo se guarda la elección."
+                        ).style(texto + " font-size:11.5px; color:#8a8270;")
             _bodyslide_choques(vista, texto)
         x = ui.element("button").props('aria-label="Cerrar la elección de BodySlide"').classes("sc-dismiss")
         x.on(

@@ -80,9 +80,11 @@ def test_quiet_sale_del_registro_y_no_de_la_config(tmp_path: pathlib.Path) -> No
 
 
 def test_con_la_barrera_baja_el_runner_no_puede_lanzar(tmp_path: pathlib.Path) -> None:
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
     registry, _ = _registry(tmp_path, broker=MagicMock())
-    assert isinstance(_runner(registry).config.lanzador, VfsRequiredBodySlideLanzador)  # type: ignore[attr-defined]
+    (tmp_path / "mo2" / "mods" / MOD_SCRATCH_DE_BODYSLIDE).mkdir()
+    with patch.object(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", False):
+        lanzador = _runner(registry).config.lanzador  # type: ignore[attr-defined]
+    assert isinstance(lanzador, VfsRequiredBodySlideLanzador)
 
 
 def test_con_la_barrera_alta_el_runner_lanza_bajo_mo2(tmp_path: pathlib.Path) -> None:

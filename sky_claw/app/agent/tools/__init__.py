@@ -457,7 +457,7 @@ class AsyncToolRegistry:
 
         Lee el ``config_path`` del registry en cada llamada, no el ``local_cfg`` vivo: la GUI pudo
         guardar otro grupo después de que este objeto se construyó. Sin ruta no hay lector y el
-        servicio, con la barrera alta, falla cerrado.
+        servicio falla cerrado.
         """
         if self._config_path is None:
             return None

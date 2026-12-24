@@ -23,6 +23,7 @@ import ast
 import asyncio
 import json
 import pathlib
+import re
 from typing import Any
 
 import pytest
@@ -150,6 +151,31 @@ async def test_la_tabla_de_terminalidad(tmp_path: pathlib.Path, desenlace: str) 
 
     # Assert
     assert observado == TABLA_DE_TERMINALIDAD[desenlace]
+
+
+async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_construir(tmp_path: pathlib.Path) -> None:
+    """Perder el bridge deja DOS trabas: la instancia MO2 en cuarentena y el journal en ``LANZADO``.
+
+    El mensaje nombraba solo la segunda: con esa sola, la próxima construcción volvía a rechazarse. Cada comando que
+    nombra tiene que existir en la CLI: se parsea, no se compara texto.
+    """
+    from sky_claw.__main__ import _build_parser
+
+    destino = _destino(tmp_path)
+    exe = tmp_path / "BodySlide" / "BodySlide.exe"
+    runner = _runner(tmp_path, _Lanzador("terminalidad_desconocida", destino, exe))
+
+    resultado = await runner.run_batch("CBBE", str(destino), manifest=_MANIFIESTO)
+
+    mensaje = resultado.message
+    pasos = {tuple(p.split()) for p in re.findall(r"`([^`]+)`", mensaje)}
+    assert pasos == {
+        ("--mode", "vfs-quarantine", "--vfs-quarantine-action", "release"),
+        ("--mode", "bodyslide-recovery", "--bodyslide-recovery-action", "confirm-terminal"),
+    }
+    for paso in pasos:
+        assert _build_parser().parse_args(list(paso)).mode == paso[1]
+    assert "cerrá Sky-Claw" in mensaje
 
 
 def test_la_tabla_enumera_todos_los_desenlaces_del_contrato() -> None:

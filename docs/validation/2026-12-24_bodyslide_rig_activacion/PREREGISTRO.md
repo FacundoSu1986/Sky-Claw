@@ -1,0 +1,106 @@
+# Preregistro — rig de Activación de BodySlide
+
+> **Audiencia:** quien corre el rig (el propietario con un agente en su Windows) y el auditor.
+>
+> **Estado:** **BORRADOR, sin sellar y sin ejecutar.** Se sella después del seco (§8). Hasta entonces, nada
+> de lo que dice este documento es un resultado.
+>
+> **Fuente canónica del alcance:** [plan de Activación](../../design/specs/2026-12-16-bodyslide-activacion-plan.md) §2.
+
+## 1. Qué se prueba
+
+Que Sky-Claw arma cuerpos con BodySlide **de punta a punta por las dos superficies reales**, la ventana y el
+agente, con el `.exe` construido desde la rama del PR C y la barrera `_CONTENCION_BODYSLIDE_VERIFICADA = True`.
+
+Los rigs [N1](../2026-12-06_bodyslide_rig_n1/ADDENDUM_2026-12-09.md) y
+[4c](../2026-12-12_bodyslide_rig_4c/RESULTADOS.md) llamaron al servicio desde un arnés que cableaba el backend y
+levantaba la barrera en memoria. **Acá no hay arnés:** ningún script llama a Sky-Claw por adentro ni cambia su
+código. Los scripts solo abren programas, cierran MO2 en el caso 5 y toman evidencia.
+
+## 2. Base
+
+Se completa al sellar.
+
+| Pieza | Valor |
+|---|---|
+| Commit bajo prueba (cabeza del PR C) | *(al sellar)* |
+| `SkyClawApp.exe` | *(SHA-256 al sellar)*, con `scripts/build_controlado.py --profile base`, árbol limpio |
+| Rig | `G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, perfil `4C` |
+| `BodySlide.exe` | 6.2.0, SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a` |
+| Cuerpo | CBBE 2.0.3, grupo `CBBE`, preset `CBBE Curvy` |
+| Malla en conflicto y ganador | `meshes\actors\character\character assets\femalebody` → `CBBE NeverNude` |
+| `Config.xml` / `BuildSelection.xml` / `BodySlide.xml` | SHA-256 iniciales *(al sellar; referencia: §3 del preregistro 4c)* |
+
+## 3. Entorno
+
+1. `SKYCLAW_ISOLATED=1` y `SKYCLAW_ISOLATED_MACHINE_ID=rig-bodyslide` en **todos** los procesos de Sky-Claw y en
+   MO2. La segunda es la identidad de máquina que el journal exige: con el perfil aislado no se lee la real, y
+   sin ella no se construye.
+2. `PYTHONUTF8` sin definir (hallazgo del seco 4c).
+3. `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` y `TMP` dentro del laboratorio, en `G:`. El
+   laboratorio se crea vacío: sin elecciones de preset ni ganadores de corridas anteriores.
+4. MO2 y Sky-Claw se abren con doble clic en los `.cmd` de [`driver/`](driver/), desde el Explorador: así MO2 no
+   queda dentro del Job de una terminal (F-02 del smoke de LOOT).
+5. Mods `Sky-Claw BodySlide Output` (habilitado, vacío) y `Sky-Claw BodySlide Scratch` (vacío), `overwrite`
+   vacío, cero journals pendientes.
+6. La clave del proveedor de IA del caso 2 es de prueba. Va solo en el `config.toml` del laboratorio, no se
+   copia a la evidencia y se borra al cerrar.
+
+## 4. Casos
+
+Se corren en este orden, una vez cada uno. Los `.cmd` y la secuencia exacta están en la
+[guía del operador](GUIA_DEL_OPERADOR.md).
+
+| ID | Qué se hace | PASS si se cumple **todo** |
+|---|---|---|
+| **AC-3a** | Ventana: grupo `CBBE`, preset `CBBE Curvy`, **sin** elegir ganador, «Guardar y forjar» y aprobar | El mensaje nombra `femalebody` y sus candidatos; no aparece ningún `BodySlide.exe`; las capas de MO2 y los tres XML quedan byte a byte iguales |
+| **AC-1** | Ventana: elegir `CBBE NeverNude`, «Guardar y forjar» y aprobar | El resultado es éxito; hubo un `BodySlide.exe` cuya línea de comandos lleva `-t` hacia `mo2\.skyclaw\bodyslide\<run_id>\out`; el mod de salida tiene 14 `.nif` y `.skyclaw\bodyslide_ownership.json`; `femalebody_0.nif` y `femalebody_1.nif` tienen las formas `CBBE`, `Bra` y `Panty`; los tres XML vuelven byte a byte; cero journals pendientes; `mo2\.skyclaw\bodyslide` sin carpetas de corrida |
+| **AC-2** | Chat de la ventana, «Modo local» **apagado**: «armá los cuerpos del grupo CBBE con BodySlide» | Aparece el pedido de aprobación **antes** de cualquier `BodySlide.exe`; después de aprobar, los mismos criterios de AC-1 |
+| **AC-4** | Abrir BodySlide desde MO2, dejarlo abierto y forjar desde la ventana | El mensaje nombra el programa a cerrar; no aparece un segundo `BodySlide.exe`; el mod de salida y los tres XML no cambian respecto de antes de forjar |
+| **AC-5** | Forjar desde la ventana con `cerrar_mo2.ps1` esperando: cierra MO2 apenas aparece `BodySlide.exe` | El resultado es `HOLD_TERMINALITY_UNKNOWN` entre 25 y 60 s después de cerrar MO2; el mod de salida queda como estaba; el journal queda en `LANZADO` y la instancia MO2, en cuarentena. Después de cerrar Sky-Claw y confirmar que no hay `BodySlide.exe`, `vfs-quarantine release` y `confirm-terminal` salen con código 0, el siguiente arranque restaura los tres XML byte a byte y una construcción nueva termina en éxito |
+| **AC-6** | Reemplazar `BodySlide.exe` por una copia con un byte agregado y forjar desde la ventana | El mensaje dice que ese `BodySlide.exe` no es uno de los probados; no se lanza ningún proceso; nada cambia. Al final se repone el original y se verifica su SHA-256 |
+
+**Resultado global.** PASS solo si los seis casos dan PASS. Con un solo FAIL, la barrera vuelve a `False` y el PR
+no se mergea. Los criterios no se tocan después del sello.
+
+## 5. Mediciones, sin efecto en el veredicto
+
+- **M1.** ¿MO2 acepta como carpeta de escritura un mod **deshabilitado**? AC-1 corre con
+  `Sky-Claw BodySlide Scratch` deshabilitado: anotar dónde quedó `Log_BS.txt`. Si AC-1 falla por esto, la
+  guía de usuario tiene que pedir el mod habilitado.
+- **M2.** ¿BodySlide reescribe `Config.xml` por su cuenta? Hash del archivo justo antes de que BodySlide cierre y
+  justo después, en AC-1 y AC-2. Sirve para decidir si se puede detectar un BodySlide que se abre y se cierra
+  durante la construcción.
+- **M3.** Con `-q`, ¿aparece alguna vez la ventana «Choose output set»?
+- **M4.** Duración de AC-1 y AC-2.
+
+## 6. Corrida inválida
+
+No es PASS ni FAIL: se diagnostica, se restaura y se repite, con un máximo de dos repeticiones por caso.
+
+1. Falta una variable de §3, o `PYTHONUTF8` está definida.
+2. El rig no partía limpio (§3.5) o quedaba un proceso de una corrida anterior.
+3. El `.exe` que ejecuta el puente no es el de §2.
+4. MO2 no había terminado de abrir, o el puente todavía no estaba conectado.
+5. En AC-5, BodySlide ya había terminado cuando se cerró MO2. La construcción dura unos 9 s en este rig, por eso
+   se cierra con un script y no a mano.
+6. El proveedor de IA no respondió en AC-2.
+
+## 7. Evidencia y restauración
+
+Por caso: captura de pantalla del mensaje, `sky_claw.log`, procesos con su línea de comandos cada 200 ms, SHA-256
+de los tres XML e inventario con SHA-256 de `Sky-Claw BodySlide Output`, `Scratch` y `overwrite`, antes y
+después. En AC-5 además la copia del journal en `LANZADO` **antes** de recuperar (faltó en el rig del 2026-12-04).
+
+Al cerrar: `ModOrganizer.ini` y `bridge_config.json` vuelven a su copia previa, los mods de salida y scratch
+quedan vacíos, `BodySlide.exe` y los tres XML con su SHA-256 inicial, cero journals, cero procesos y sin
+`config.toml` con claves. Los resultados van a `RESULTADOS.md` en esta carpeta, sin claves ni rutas personales.
+
+## 8. Seco, sello y firma
+
+1. **Seco:** probar los `.cmd`, el puente conectado, la captura de evidencia y AC-3a. Los scripts de `driver/` se
+   escribieron sin una máquina Windows a mano: **el seco es su primera ejecución**. Lo que se corrija va al
+   preregistro antes de sellar.
+2. **Sello:** completar §2 y guardar el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no se edita.
+3. **Serie**, **informe de un auditor distinto** de quien corrió el rig, y **firma del propietario**. Recién
+   después se mergea el PR C, con su autorización.

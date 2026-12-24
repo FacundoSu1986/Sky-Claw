@@ -1,6 +1,7 @@
 # BodySlide — plan de Activación
 
-Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **PR A (#1217) y PR B hechos y dormidos; falta PR C**.
+Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **PR A (#1217) y PR B (#1244)
+mergeados; PR C en borrador, a la espera del rig, la auditoría y la firma** (§8).
 Antecedentes: [brief de PR 2](2026-11-23-bodyslide-pr2-concepts-brief.md) (D3, D7, D8, C5, §9),
 [brief de 4c](2026-12-09-bodyslide-pr4c-brief.md) y la fila de BodySlide en
 [`pending_ooda_status.md`](../../pending_ooda_status.md).
@@ -96,8 +97,8 @@ aplicar nada:
 | Ruta de Skyrim inexistente sustituida por la instalación de MO2 (`_runner_game_path`) | Real | Sin `Data` del juego el resolver devuelve la guardia fail-closed, y `lanzar` lo repite |
 | D7: un exe con dos enlaces físicos pasaba | Real | `es_binario_atestiguado` y `lanzar` exigen archivo regular, sin enlaces y `nlink == 1` |
 | D7: un exe pisado por otro de mayor prioridad en el perfil | 🟡 Diferido (PR B/C) | No se demostró que corra un binario desconocido: el worker re-hashea el exe **virtual** y lo compara con el hash del job, así que falla cerrado. Falta adelantar el rechazo en la previa con el ganador físico (`indexar_ganadores`) |
-| Carpetas de staging que quedan tras un rechazo previo al spawn | 🟡 Diferido (PR C) | Es el servicio, que conserva el staging mientras no haya un resultado con terminalidad probada (`conservar_staging`). Un rechazo anterior al spawn sí prueba que nada se lanzó: decidirlo es cambiar esa regla y va con la Activación, no en un PR dormido |
-| El rig con `SKYCLAW_ISOLATED=1` no puede construir | 🟡 Decisión del propietario antes del PR C | `identidad_de_maquina()` devuelve `None` bajo aislamiento (lo dice su docstring) y sin identidad la corrida no empieza. El rig 4c usó una identidad sintética. Opciones: inyectar una identidad de rig por variable de entorno, o exentar esa lectura como la de `CurrentInstance`. Hasta decidirlo, el §2 de este plan no puede cumplirse tal cual |
+| Carpetas de staging que quedan tras un rechazo previo al spawn | Resuelto en el PR C (§8) | Era el servicio, que conserva el staging mientras no haya un resultado con terminalidad probada (`conservar_staging`). Un rechazo anterior al spawn sí prueba que nada se lanzó: decidirlo es cambiar esa regla y va con la Activación, no en un PR dormido |
+| El rig con `SKYCLAW_ISOLATED=1` no puede construir | Resuelto en el PR C (§8), decisión del propietario del 2026-12-24 | `identidad_de_maquina()` devolvía `None` bajo aislamiento (lo dice su docstring) y sin identidad la corrida no empieza. El rig 4c usó una identidad sintética. Opciones: inyectar una identidad de rig por variable de entorno, o exentar esa lectura como la de `CurrentInstance`. Hasta decidirlo, el §2 de este plan no puede cumplirse tal cual |
 
 Además queda sin medir en el rig si MO2 acepta como «overwrite personalizado» un mod deshabilitado en el
 perfil: hoy solo se exige que la carpeta exista y sea propia.
@@ -132,3 +133,31 @@ las demás herramientas.
   así ningún acceso a la máquina real queda exento y el usuario final no nota nada.
 
 **No verificado:** Windows con MO2 y BodySlide reales. El proceso de A9 es un sustituto real con ese nombre.
+
+## 8. PR C, tal como quedó (2026-12-24, sin mergear)
+
+| Qué | Dónde | Qué cambia |
+|---|---|---|
+| Barrera en `True` | `bodyslide_service.py` | La ventana y el agente construyen. Con la barrera baja el servicio rechaza todo sin leer presets ni lanzar: ya no hay un camino legacy detrás |
+| Camino legacy retirado | `BodySlidePipelineService.ejecutar` | Un solo camino: exige destino y preset, y el único éxito es `PUBLISHED`. `SUCCESS` queda como éxito del runner, nunca del servicio |
+| Identidad de máquina en el rig | `aislamiento.maquina_del_perfil_aislado` | La declara `SKYCLAW_ISOLATED_MACHINE_ID`, solo con `SKYCLAW_ISOLATED=1`. Queda con el prefijo `aislada:` para que un journal del rig y uno real nunca se crucen |
+| Staging tras un rechazo previo al spawn | `bodyslide_service.py` y `bodyslide_runner.py` | Se borra solo si el runner probó que no queda un BodySlide vivo (`mark_confirmed_terminality`). El veto de rollback le gana |
+| Mensajes | Runner, mod de salida y ventana | Dicen qué hacer: crear o habilitar el mod, instalar la 6.2.0, los dos pasos para seguir después de un `HOLD` |
+
+**Hallazgo al escribir la guía:** cerrar MO2 a mitad deja **dos** trabas, el journal en `LANZADO` y la instancia
+MO2 en cuarentena del broker. El mensaje nombraba solo la primera. Ahora nombra las dos.
+
+**Rig:** [preregistro](../../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md) en borrador y
+[guía del operador](../../validation/2026-12-24_bodyslide_rig_activacion/GUIA_DEL_OPERADOR.md). La construcción dura unos
+9 s en ese rig, así que el caso 5 cierra MO2 con un script.
+
+**Límites (🟡):**
+
+- El runner conserva su destino por defecto `<juego>/BodySlide_Output/<grupo>` para usarlo aislado. El único
+  llamador productivo pasa siempre el staging; lo ancla un censo por AST.
+- D7, exe pisado por otro mod del perfil: sigue fallando cerrado en el worker, no antes.
+- Un BodySlide abierto y cerrado durante la construcción no se detecta. El rig mide si BodySlide reescribe
+  `Config.xml` (M2), que es lo que hace falta para decidirlo.
+- `recuperar_todos` y `confirm-terminal` no miran el censo de procesos.
+- Seguir después de un `HOLD` pide dos comandos. Un botón en la ventana sería más simple: queda para después.
+- El usuario crea a mano los dos mods de MO2. Que los cree Sky-Claw es una mejora aparte.

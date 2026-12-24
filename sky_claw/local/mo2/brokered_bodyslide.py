@@ -1,4 +1,4 @@
-"""BodySlide bajo MO2/USVFS (PR 2c-2b): lanzador brokered DORMIDO.
+"""BodySlide bajo MO2/USVFS (PR 2c-2b): el lanzador brokered.
 
 Forma de ``brokered_synthesis``: un selector explícito de backend (``standalone`` |
 ``brokered``), sin fallback, y un guard que falla cerrado. A diferencia de Synthesis, acá no
@@ -13,9 +13,9 @@ rollback (``exception_forbids_rollback``: teardown fallido, bridge perdido —el
 :class:`TerminalidadDesconocidaError` y el runner no restaura. La salida de ese HOLD es del
 operador (``--mode bodyslide-recovery``).
 
-**Dormido:** la barrera ``bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA`` sigue en
-``False``; el único sitio productivo que llama a :func:`resolve_bodyslide_lanzador` es el
-registry (ancla AST en ``tests/test_brokered_bodyslide.py``) y recibe la guardia fail-closed.
+**Activo (Activación, PR C):** el único sitio productivo que llama a :func:`resolve_bodyslide_lanzador`
+es el registry (ancla AST en ``tests/test_brokered_bodyslide.py``). Si se baja la barrera
+``bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA``, recibe la guardia fail-closed.
 El censo de procesos (D8) lo hace el runner, no el lanzador. Desde 2d-2c-2a el destino brokered
 es el staging de la corrida (2d-1), hermano de ``mods/`` y fuera del ``Data`` virtual; el worker
 lo deriva con el ``run_id`` del pedido.
@@ -56,9 +56,8 @@ BODYSLIDE_BACKEND_BROKERED = "brokered"
 _BACKENDS_VALIDOS: frozenset[str] = frozenset({BODYSLIDE_BACKEND_STANDALONE, BODYSLIDE_BACKEND_BROKERED})
 
 _MOTIVO_DEL_HOLD = (
-    "el backend 'brokered' de BodySlide está dormido: la barrera _CONTENCION_BODYSLIDE_VERIFICADA sigue en False "
-    "(activación solo con PR 3, el rig real y la firma del propietario, brief §13.2 C5). No se lanza nada y no hay "
-    "fallback a standalone."
+    "la barrera _CONTENCION_BODYSLIDE_VERIFICADA está baja: construir con BodySlide no está habilitado en esta "
+    "versión. No se lanza nada y no hay fallback a standalone."
 )
 
 _BLOQUE = 1024 * 1024
@@ -212,7 +211,7 @@ class BrokeredBodySlideLanzador:
         if pedido.exe.name.casefold() not in BODYSLIDE_EXECUTABLE_NAMES:
             raise RuntimeError(f"ejecutable incompatible con BodySlide brokered: {pedido.exe.name}")
         if pedido.run_id is None:
-            # 2d-2c-2a: brokered solo existe con la barrera alta, y entonces el destino es el staging de
+            # 2d-2c-2a: el destino brokered es siempre el staging de
             # la corrida. Sin run_id el worker no puede derivarlo: error común, no se lanzó nada.
             raise RuntimeError("BodySlide brokered exige el staging de la corrida (run_id): no se lanza")
         # D7: archivo regular, sin enlaces y con un solo enlace físico; y el entorno que se validó al resolver

@@ -17,6 +17,10 @@ La propiedad: *el aislamiento solo protege si TODOS los accesos participan*. Por
 * **descubrimiento de la máquina real** (``AutoDetector`` y ``EnvironmentScanner``): consultan ``perfil_aislado()`` y
   devuelven «no encontrado». Una ruta que el perfil fijó en su config sigue valiendo: se apaga el descubrimiento, no la
   configuración.
+* **identidad de la máquina** (``bodyslide_journal.identidad_de_maquina``): no se lee, pero sin ella ningún journal se
+  abre y un rig aislado no podía construir. El rig DECLARA una con ``SKYCLAW_ISOLATED_MACHINE_ID``
+  (``maquina_del_perfil_aislado``). Sin el perfil aislado la variable se ignora: en el uso normal la identidad sale
+  siempre de la máquina.
 
 Se instala el backend que FALLA y no el nulo (``keyring.backends.null``) a propósito: con el nulo ``set_password``
 «funciona» sin guardar nada y ``Config._load_from_keyring`` creería haber migrado el secreto al keyring y lo BORRARÍA del
@@ -55,6 +59,16 @@ ENV_PERFIL_AISLADO = "SKYCLAW_ISOLATED"
 #: («ture») no puede dejar al proceso tocando la máquina real (fail-closed).
 _VALORES_QUE_LO_APAGAN = frozenset({"", "0", "false", "no", "off", "n", "f"})
 
+#: Identidad de máquina que declara el arnés o el rig. Solo se lee con el perfil aislado.
+ENV_MAQUINA_AISLADA = "SKYCLAW_ISOLATED_MACHINE_ID"
+
+#: Antepuesto a la identidad declarada: así nunca coincide con la de una máquina real (un ``MachineGuid`` o un
+#: ``machine-id`` no llevan ``:``) y ninguno de los dos perfiles restaura un journal del otro.
+PREFIJO_DE_MAQUINA_AISLADA = "aislada:"
+
+_LARGO_MAXIMO_DE_MAQUINA = 64
+_CARACTERES_DE_MAQUINA = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
 
 def perfil_aislado() -> bool:
     """¿Este proceso corre con el perfil aislado? Sin la variable (o con un valor «apagado») es ``False``."""
@@ -62,6 +76,26 @@ def perfil_aislado() -> bool:
     if valor is None:
         return False
     return valor.strip().casefold() not in _VALORES_QUE_LO_APAGAN
+
+
+def maquina_del_perfil_aislado() -> str | None:
+    """La identidad de máquina que declaró el rig, con su prefijo; ``None`` si no hay o no es válida (fail-closed).
+
+    Sin el perfil aislado es siempre ``None``: la variable no puede suplantar la identidad de la máquina en el uso normal.
+    """
+    if not perfil_aislado():
+        return None
+    valor = os.environ.get(ENV_MAQUINA_AISLADA, "").strip()
+    if not valor:
+        return None
+    if len(valor) > _LARGO_MAXIMO_DE_MAQUINA or not _CARACTERES_DE_MAQUINA.issuperset(valor):
+        logger.error(
+            "%s no es válida: admite hasta %d letras, números, puntos o guiones. Se trata como si no estuviera.",
+            ENV_MAQUINA_AISLADA,
+            _LARGO_MAXIMO_DE_MAQUINA,
+        )
+        return None
+    return PREFIJO_DE_MAQUINA_AISLADA + valor
 
 
 def mensaje_de_claves_con_perfil_aislado(superficie: str, config_path: str | os.PathLike[str] | None) -> str:

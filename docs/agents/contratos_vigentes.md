@@ -109,7 +109,12 @@ accesos participan*. Todo acceso al keyring pasa por el backend global (`sky_cla
 instala uno solo) y lo anclan los censos por AST de `tests/test_aislamiento_perfil.py`: los módulos
 que importan `keyring` o `winreg` están congelados por igualdad, ninguno instancia un backend propio
 y toda llamada sobrevive a un backend que falla. Un módulo nuevo que toque keyring o lea el registro
-rompe el ancla hasta que se decide su receta. **Excepción abierta:** la lectura de solo lectura de
+rompe el ancla hasta que se decide su receta. **Identidad de máquina:** el journal de BodySlide no se
+abre sin una, y con el perfil aislado `MachineGuid` no se lee. El rig la declara con
+`SKYCLAW_ISOLATED_MACHINE_ID` (`maquina_del_perfil_aislado`): letras, números, puntos o guiones, hasta
+64. Queda con el prefijo `aislada:`, que ninguna identidad real lleva, así que un journal del rig nunca se
+restaura en el uso normal ni al revés; sin el perfil aislado la variable se ignora. Anclas en
+`tests/test_bodyslide_journal.py`. **Excepción abierta:** la lectura de solo lectura de
 `HKCU\...\CurrentInstance` de `mo2_instance.py` (la identidad de la instancia de MO2 que el runtime
 congelado compara) **no** se aísla: figura como «exento» en el censo y la decisión de aislarla sigue
 abierta. **El hook del paquete no importa `keyring`**: solo fija
