@@ -51,7 +51,7 @@ Antes de cada uno decile al agente «voy con AC-…» y esperá su OK. Después 
 | **AC-3a** | **Forjar Cuerpos** → grupo `CBBE` → preset `CBBE Curvy` → **Guardar y forjar** → aprobar. **No** elijas ganador | No construye y te dice qué prendas chocan |
 | **AC-1** | Lo mismo, pero antes elegí `CBBE NeverNude` como ganador | Construye (unos 10 segundos) y dice que salió bien |
 | **AC-2** | En el chat, con «Modo local» **apagado**: `armá los cuerpos del grupo CBBE con BodySlide` | Te pide permiso, aprobás y construye |
-| **AC-4** | Abrí BodySlide desde MO2, dejalo abierto y forjá desde la ventana. Después cerralo | No construye y te pide que cierres BodySlide |
+| **AC-4** | Abrí BodySlide desde MO2, dejalo abierto y forjá desde la ventana. Cerralo recién cuando el agente te diga que ya tomó la evidencia | No construye y te pide que cierres BodySlide |
 | **AC-5** | El agente corre `cerrar_mo2.ps1`. Forjá desde la ventana. MO2 se cierra solo: **es a propósito** | En menos de un minuto avisa que no pudo confirmar cómo terminó |
 | **AC-6** | El agente cambia el `BodySlide.exe` de prueba por una copia alterada. Forjá desde la ventana | No construye y dice que ese BodySlide no es uno de los probados |
 
