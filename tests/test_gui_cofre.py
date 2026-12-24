@@ -189,6 +189,33 @@ async def test_una_lectura_fallida_quita_las_acciones_y_no_muestra_detalles_inte
     assert all("mensaje interno" not in texto for texto in textos)
 
 
+@pytest.mark.parametrize("nueva", [OSError("sin disco"), _estado("El cofre necesita revisión", ())])
+async def test_actualizar_quita_el_resultado_de_la_revision_anterior(ui_cofre, nueva):
+    ui, etiquetas, botones = ui_cofre
+    sellado = _estado("Cofre sellado", ("abrir", "verificar"))
+    cofre.crear_tarjeta_cofre(
+        AsyncMock(side_effect=[sellado, sellado, nueva]), AsyncMock(return_value="El cofre está intacto.")
+    )
+    await ui.timer.call_args.args[1]()
+    await botones["Verificar el cofre"].clic()
+    assert "El cofre está intacto." in [etiqueta.text for etiqueta in etiquetas]
+
+    await botones["Actualizar estado"].clic()
+
+    assert "El cofre está intacto." not in [etiqueta.text for etiqueta in etiquetas]
+
+
+async def test_un_pedido_fallido_conserva_su_aviso_aunque_falle_la_lectura(ui_cofre):
+    ui, etiquetas, botones = ui_cofre
+    leer = AsyncMock(side_effect=[_estado("Cofre preparado", ("sellar",)), OSError("sin disco")])
+    cofre.crear_tarjeta_cofre(leer, AsyncMock(side_effect=OSError("sin red")))
+    await ui.timer.call_args.args[1]()
+
+    await botones["Sellar"].clic()
+
+    assert "No se pudo solicitar el paso. Revisá el estado del cofre." in [etiqueta.text for etiqueta in etiquetas]
+
+
 async def test_la_configuracion_inicial_pide_las_cinco_carpetas_y_actualiza_la_tarjeta(ui_cofre):
     ui, etiquetas, botones = ui_cofre
     leer = AsyncMock(

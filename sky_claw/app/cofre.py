@@ -31,6 +31,7 @@ from sky_claw.local.frozen_runtime.effective_runtime import (
     assess_effective_runtime,
     desired_runtime_from_storage,
     leer_game_path_de_mo2,
+    probe_mo2_instance_identity,
 )
 from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError, RuntimeSetupError
 from sky_claw.local.frozen_runtime.provisioning import verificar_runtime_setup
@@ -138,6 +139,12 @@ def _opciones_del_cofre(
         raise ConfiguracionCofreError(
             "Ese MO2 arranca Skyrim desde Steam o desde una carpeta que no existe. Por ahora el cofre necesita "
             "un MO2 que ya use una carpeta separada de Steam."
+        )
+    # El sellado exige lo mismo. Comprobarlo recién ahí llega después de copiar Skyrim dos veces.
+    if not probe_mo2_instance_identity(mo2).is_active:
+        raise ConfiguracionCofreError(
+            "Esa carpeta no es la instancia global que MO2 tiene activa. Abrí esa instancia en MO2, cerralo y volvé a "
+            "intentarlo. Por ahora el cofre no admite un MO2 portable."
         )
     if origen == copia.resolve():
         raise ConfiguracionCofreError("Indicá una copia de Skyrim con SKSE distinta de la carpeta que usa MO2.")
@@ -311,7 +318,11 @@ def _estado_en_disco(
                 detalle=f"Skyrim {version_candidata} está listo. Sellá el cofre para que MO2 arranque desde ahí.",
             )
 
-    from sky_claw.local.frozen_runtime.cofre_preparacion import CopiaEnCursoError, CopiaInterrumpidaError
+    from sky_claw.local.frozen_runtime.cofre_preparacion import (
+        CopiaEnCursoError,
+        CopiaInterrumpidaError,
+        RegistroInterrumpidoError,
+    )
 
     try:
         paso = preparacion.siguiente_paso() if preparacion and deseado.clone_id != objetivo.clone_id else None
@@ -328,6 +339,15 @@ def _estado_en_disco(
             detalle=(
                 f"Una copia de Skyrim quedó a medias. Borrá esto y actualizá el estado para retomarla: "
                 f"{' y '.join(map(str, exc.restos))}. Antes fijate que no hayas guardado nada tuyo ahí."
+            ),
+        )
+    except RegistroInterrumpidoError as exc:
+        return replace(
+            estado,
+            estado=estado.estado if version_guardada else "Registro incompleto",
+            detalle=(
+                f"Un registro del cofre quedó a medias. Actualizá el estado y, si el aviso sigue, mové este archivo "
+                f"a otra carpeta para repetir el paso: {exc.ruta}"
             ),
         )
     if paso:

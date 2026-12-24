@@ -56,6 +56,9 @@ from sky_claw.local.runtime_vault.inventory import inventory_tree
 from sky_claw.local.runtime_vault.models import InventoryError
 from sky_claw.local.runtime_vault.verification import tree_digest_from_files
 
+#: SHA-256 en hexadecimal.
+_LARGO_HUELLA = 64
+
 
 class PreparacionCofreError(FrozenRuntimeError):
     """No se puede continuar con una preparación incompleta o ambigua."""
@@ -71,6 +74,14 @@ class CopiaInterrumpidaError(PreparacionCofreError):
     def __init__(self, restos: tuple[Path, ...]) -> None:
         self.restos = restos
         super().__init__(f"Una copia de Skyrim quedó a medias en: {', '.join(map(str, restos))}")
+
+
+class RegistroInterrumpidoError(PreparacionCofreError):
+    """La escritura de un registro se cortó. Se conserva: apartarlo lo decide el propietario."""
+
+    def __init__(self, ruta: Path) -> None:
+        self.ruta = ruta
+        super().__init__(f"Un registro del cofre quedó a medias: {ruta}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +124,21 @@ def _archivo_presente(ruta: Path) -> bool:
     if not stat.S_ISREG(observado.st_mode) or observado.st_nlink != 1:
         raise PreparacionCofreError(f"El registro del cofre no es un archivo independiente: {ruta}")
     return True
+
+
+def _exigir_json_completo(ruta: Path) -> None:
+    """Un JSON cortado a la mitad nunca es válido. Un contenido completo pero ajeno sigue otro camino."""
+    try:
+        json.loads(ruta.read_bytes())
+    except ValueError as exc:
+        raise RegistroInterrumpidoError(ruta) from exc
+
+
+def _exigir_huella_completa(ruta: Path) -> None:
+    with ruta.open("rb") as registro:
+        contenido = registro.read(_LARGO_HUELLA + 1)
+    if len(contenido.strip()) < _LARGO_HUELLA:
+        raise RegistroInterrumpidoError(ruta)
 
 
 def _se_solapan(primera: Path, segunda: Path) -> bool:
@@ -167,6 +193,7 @@ class CofrePreparacion:
     def _fuente_aprobada(self, rutas: tuple[Path, ...]) -> _EvidenciaFuente | None:
         if not _archivo_presente(self._registro_fuente):
             return None
+        _exigir_json_completo(self._registro_fuente)
         try:
             recibo = json.loads(self._registro_fuente.read_bytes())
             if not isinstance(recibo, dict) or recibo.get("paso") != "A3":
@@ -218,7 +245,10 @@ class CofrePreparacion:
         if fuente is None:
             return "A3"
         if not _archivo_presente(self.approved_stock_reference_digest_file):
+            if _archivo_presente(self.stock_reference_file):
+                _exigir_json_completo(self.stock_reference_file)
             return "A1"
+        _exigir_huella_completa(self.approved_stock_reference_digest_file)
         referencia = self._referencia_aprobada()
         if (
             fuente.arbol != referencia.expected_tree.digest

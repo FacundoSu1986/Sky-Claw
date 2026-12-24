@@ -54,7 +54,9 @@ Elegí **Usar estas carpetas** para guardarlas. Conviene tener 38 GB libres en e
 disco del cofre y 17 GB en el de la carpeta de arranque; si es el mismo disco, 55 GB.
 
 Si tu MO2 todavía arranca Skyrim desde la carpeta de Steam, el cofre no lo
-admite por ahora: primero tiene que usar una carpeta aparte.
+admite por ahora: primero tiene que usar una carpeta aparte. Tampoco admite un
+MO2 portable ni una instancia que no sea la activa; la tarjeta lo comprueba antes
+de guardar las ubicaciones.
 
 1. Elegí **Preparar el cofre** y aprobá el paso en tu chat privado de Telegram.
    Usá **Actualizar estado** al terminar. La tarjeta muestra el próximo paso
@@ -75,7 +77,8 @@ comprobación completa antes de pedirte la aprobación.
 
 No cierres Sky-Claw mientras copia Skyrim. Si la copia se corta, la tarjeta dice
 qué carpeta quedó a medias. Fijate que no haya nada tuyo ahí, borrala y elegí
-**Actualizar estado** para retomar desde ese paso.
+**Actualizar estado** para retomar desde ese paso. Si lo que quedó a medias es un
+registro, muestra qué archivo tenés que mover a otra carpeta para repetir el paso.
 
 Si se interrumpe el sellado, la tarjeta muestra el estado guardado y las
 acciones de recuperación disponibles. Las operaciones que requieren comprobar

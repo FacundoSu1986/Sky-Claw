@@ -12,7 +12,12 @@ import pytest
 from sky_claw.app import cofre
 from sky_claw.app.comms.golden_master_hitl import ObjetivoTransicionGoldenMaster
 from sky_claw.local.frozen_runtime.autorizacion_hitl_transicion import EstadoDurable
-from sky_claw.local.frozen_runtime.effective_runtime.models import DesiredRuntime
+from sky_claw.local.frozen_runtime.effective_runtime.models import (
+    DesiredRuntime,
+    Mo2InstanceIdentityObservation,
+    Mo2InstanceIdentityState,
+    Mo2RegistryState,
+)
 
 
 @pytest.fixture
@@ -97,6 +102,14 @@ async def test_sellar_solo_tras_verificar_copia_y_evidencia(tarjeta, monkeypatch
     telegram.solicitar_desde_cofre.assert_awaited_once_with("sellar")
 
 
+def _identidad_mo2(monkeypatch, estado: Mo2InstanceIdentityState) -> None:
+    monkeypatch.setattr(
+        cofre,
+        "probe_mo2_instance_identity",
+        lambda ruta, **_: Mo2InstanceIdentityObservation(estado, str(ruta), Mo2RegistryState.OBSERVED),
+    )
+
+
 @pytest.mark.parametrize("origen", ["manual", "steam", "ausente"])
 async def test_configurar_cofre_solo_guarda_rutas_admitidas_y_no_provisiona(tarjeta, tmp_path, monkeypatch, origen):
     _, telegram, _, _ = tarjeta
@@ -110,6 +123,7 @@ async def test_configurar_cofre_solo_guarda_rutas_admitidas_y_no_provisiona(tarj
         ruta_mo2.mkdir()
     ini.write_text(f"[General]\ngamePath={ruta_mo2.as_posix()}\n", encoding="utf-8")
     monkeypatch.setattr(cofre, "discover_managed_source", lambda **kwargs: SimpleNamespace(source=True))
+    _identidad_mo2(monkeypatch, Mo2InstanceIdentityState.ACTIVE_GLOBAL)
     validar = Mock()
     monkeypatch.setattr(
         cofre, "resolver_preparacion_cofre", lambda objetivo: SimpleNamespace(validar_configuracion=validar)
@@ -137,6 +151,54 @@ async def test_configurar_cofre_solo_guarda_rutas_admitidas_y_no_provisiona(tarj
     assert not tuple(carpetas["carpeta_cofre"].iterdir())
     assert not tuple(carpetas["carpeta_arranque"].iterdir())
     telegram.solicitar_desde_cofre.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "identidad", [e for e in Mo2InstanceIdentityState if e is not Mo2InstanceIdentityState.ACTIVE_GLOBAL]
+)
+async def test_configurar_rechaza_el_mo2_que_el_sellado_no_admitiria(tmp_path, monkeypatch, identidad):
+    """Sellar exige la instancia global activa: enterarse ahí es después de copiar Skyrim dos veces."""
+    carpetas = {}
+    for campo in ("copia_skyrim", "carpeta_cofre", "carpeta_arranque", "carpeta_steam", "instancia_mo2"):
+        carpetas[campo] = tmp_path / campo
+        carpetas[campo].mkdir()
+    juego = tmp_path / "juego-manual"
+    juego.mkdir()
+    (carpetas["instancia_mo2"] / "modorganizer.ini").write_text(
+        f"[General]\ngamePath={juego.as_posix()}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(cofre, "discover_managed_source", lambda **kwargs: SimpleNamespace(source=True))
+    monkeypatch.setattr(
+        cofre, "resolver_preparacion_cofre", lambda objetivo: SimpleNamespace(validar_configuracion=Mock())
+    )
+    monkeypatch.setattr(
+        cofre,
+        "probe_mo2_instance_identity",
+        lambda ruta, **_: Mo2InstanceIdentityObservation(identidad, str(ruta), Mo2RegistryState.OBSERVED),
+        raising=False,
+    )
+    guardar = AsyncMock()
+    controlador = cofre.ControladorCofre(lambda: None, lambda: None, configurar=guardar)
+
+    mensaje = await controlador.configurar(**{campo: str(ruta) for campo, ruta in carpetas.items()})
+
+    guardar.assert_not_awaited()
+    assert "instancia global" in mensaje
+
+
+async def test_un_registro_cortado_muestra_que_archivo_apartar(tarjeta, tmp_path):
+    from sky_claw.local.frozen_runtime.cofre_preparacion import RegistroInterrumpidoError
+
+    objetivo, telegram, _, _ = tarjeta
+    registro = tmp_path / "referencia.json"
+    preparacion = SimpleNamespace(siguiente_paso=Mock(side_effect=RegistroInterrumpidoError(registro)))
+    controlador = cofre.ControladorCofre(lambda: objetivo, lambda: telegram, lambda: preparacion)
+
+    visual = await controlador.estado()
+
+    assert visual.estado == "Registro incompleto"
+    assert str(registro) in visual.detalle
+    assert visual.acciones == ()
 
 
 async def test_la_configuracion_guardada_actualiza_el_coordinador_y_sobrevive_al_reinicio(tmp_path, monkeypatch):

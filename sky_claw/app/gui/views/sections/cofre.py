@@ -99,6 +99,8 @@ def crear_tarjeta_cofre(
         if ocupado:
             return
         ocupado = True
+        # El resultado de la última acción no describe lo que se está por leer.
+        aviso.text = ""
         actualizar_botones()
         try:
             await leer_estado()

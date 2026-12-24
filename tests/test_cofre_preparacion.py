@@ -16,6 +16,7 @@ from sky_claw.local.frozen_runtime.cofre_preparacion import (
     CopiaEnCursoError,
     CopiaInterrumpidaError,
     PreparacionCofreError,
+    RegistroInterrumpidoError,
 )
 from sky_claw.local.frozen_runtime.errors import IdentidadPropietarioNoVerificadaError, RuntimeSetupError
 from sky_claw.local.frozen_runtime.owner_consent import IdentidadPropietario, verificar_identidad_telegram
@@ -364,3 +365,47 @@ def test_no_le_quita_el_lock_a_un_proceso_vivo(
         ajeno.assert_owned()
 
     assert preparacion.siguiente_paso() == paso
+
+
+@pytest.mark.parametrize("fraccion", [0, 0.5])
+@pytest.mark.parametrize(("paso", "publicado"), [("A3", 0), ("A1", 1), ("A1", 2)])
+def test_un_registro_cortado_se_nombra_y_despues_se_puede_retomar(
+    preparacion: CofrePreparacion,
+    propietario: IdentidadPropietario,
+    paso: str,
+    publicado: int,
+    fraccion: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cubre los tres registros de nombre fijo: recibo de A3, referencia y huella aprobada de A1."""
+    _llegar_a(preparacion, propietario, paso)
+    propuesta = preparacion.proponer(paso)
+    escribir = cofre_preparacion.escribir_evidencia_cofre
+    escritos: list[Path] = []
+
+    def cortar_en_el_registro(ruta: Path, contenido: str) -> None:
+        escritos.append(ruta)
+        if len(escritos) <= publicado:
+            escribir(ruta, contenido)
+            return
+        ruta.write_text(contenido[: int(len(contenido) * fraccion)], encoding="utf-8")
+        raise _Corte
+
+    with monkeypatch.context() as parche:
+        parche.setattr(cofre_preparacion, "escribir_evidencia_cofre", cortar_en_el_registro)
+        with pytest.raises(_Corte):
+            preparacion.ejecutar(propuesta, propietario)
+    antes = _archivos(preparacion.stock_reference_file.parent)
+
+    with pytest.raises(RegistroInterrumpidoError) as corte:
+        preparacion.siguiente_paso()
+
+    assert corte.value.ruta == escritos[-1]
+    assert str(escritos[-1]) in str(corte.value)
+    assert _archivos(preparacion.stock_reference_file.parent) == antes
+
+    corte.value.ruta.rename(corte.value.ruta.with_suffix(".apartado"))
+    for pendiente in _PASOS[_PASOS.index(paso) :]:
+        assert preparacion.siguiente_paso() == pendiente
+        preparacion.ejecutar(preparacion.proponer(pendiente), propietario)
+    assert preparacion.siguiente_paso() is None
