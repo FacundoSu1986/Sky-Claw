@@ -30,6 +30,11 @@ La restauración es reintentable: si falla, el journal queda durable en
 ``RESTAURACION_FALLIDA`` y el próximo arranque repite la clasificación; un archivo ya
 restaurado se clasifica como original y no se vuelve a escribir.
 
+**Salida del tercero:** ``CONCURRENT_MODIFICATION`` se repite en cada arranque, así que la cierra el
+operador (``autorizar_restauracion_por_operador``): copia lo actual en ``directorio_de_copias`` y recién
+entonces lo registra como esperado. El reconciliador sigue siendo el único que restaura, con las pruebas de
+arriba. ``diagnosticar_pendiente`` dice cuál es la salida de un journal pendiente (``QUE_HACER``).
+
 **Fuera de alcance (PR 2c):** plazo de la siembra, escritura del marcador de
 cuarentena y la evidencia de terminalidad del broker (``worker_exit``). El estado
 ``SIEMBRA_INDETERMINADA`` y el marcador existen acá para que 2c los use sin rediseñar
@@ -95,6 +100,7 @@ MAX_BYTES_POR_ARCHIVO: Final[int] = 4 * 1024 * 1024
 _MAX_BYTES_DEL_JOURNAL: Final[int] = 8 * MAX_BYTES_POR_ARCHIVO
 _MAX_ESPERADOS: Final[int] = 4
 NOMBRE_DEL_MARCADOR_DE_CUARENTENA: Final[str] = "bodyslide-meshes.cuarentena.json"
+NOMBRE_DEL_DIRECTORIO_DE_COPIAS: Final[str] = "copias"
 
 _HEX32: Final = re.compile(r"[0-9a-f]{32}")
 _HEX64: Final = re.compile(r"[0-9a-f]{64}")
@@ -179,6 +185,52 @@ class Veredicto(enum.StrEnum):
     HOLD_CUARENTENA = "HOLD_CUARENTENA"
 
 
+class SalidaDelPendiente(enum.StrEnum):
+    """Qué cierra un journal pendiente. Congelada en ``tests/test_bodyslide_restaurar_original.py``."""
+
+    REABRIR = "REABRIR"
+    LIBERAR_CUARENTENA = "LIBERAR_CUARENTENA"
+    CONFIRMAR_TERMINALIDAD = "CONFIRMAR_TERMINALIDAD"
+    RESTAURAR_ORIGINAL = "RESTAURAR_ORIGINAL"
+    QUITAR_ENLACE = "QUITAR_ENLACE"
+    PEDIR_AYUDA = "PEDIR_AYUDA"
+
+
+_MODO_DEL_OPERADOR: Final[str] = "--mode bodyslide-recovery --bodyslide-recovery-action"
+
+#: Lo que lee el usuario, después de «Para volver a construir: ». El ancla sigue cada texto hasta cerrar el journal.
+QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
+    {
+        SalidaDelPendiente.REABRIR: (
+            "cerrá Sky-Claw y volvé a abrirlo. Al arrancar restaura sola la configuración de BodySlide."
+        ),
+        SalidaDelPendiente.LIBERAR_CUARENTENA: (
+            f"cerrá Sky-Claw y BodySlide, corré `{_MODO_DEL_OPERADOR} release-quarantine` (pide que escribas qué "
+            "verificaste) y volvé a abrir Sky-Claw."
+        ),
+        SalidaDelPendiente.CONFIRMAR_TERMINALIDAD: (
+            "cerrá Sky-Claw, MO2 y BodySlide, y confirmalo con estos dos comandos (cada uno pide que escribas qué "
+            "verificaste): `--mode vfs-quarantine --vfs-quarantine-action release` y "
+            f"`{_MODO_DEL_OPERADOR} confirm-terminal`. Después volvé a abrir Sky-Claw."
+        ),
+        SalidaDelPendiente.RESTAURAR_ORIGINAL: (
+            "la configuración de BodySlide cambió después de esa construcción y Sky-Claw no la pisa sin tu permiso. "
+            f"Cerrá Sky-Claw y BodySlide, corré `{_MODO_DEL_OPERADOR} restore-original` (pide que escribas qué "
+            "verificaste) y volvé a abrir Sky-Claw: guarda una copia de la configuración actual y repone la que "
+            "tenías antes de construir."
+        ),
+        SalidaDelPendiente.QUITAR_ENLACE: (
+            "un archivo de configuración de BodySlide es un enlace o no es un archivo normal. Reemplazalo por un "
+            "archivo normal, o sacalo de la carpeta, y volvé a abrir Sky-Claw."
+        ),
+        SalidaDelPendiente.PEDIR_AYUDA: (
+            "el registro de esa construcción está dañado o es de otra PC, y ningún comando lo cierra. No borres nada "
+            "y pedí ayuda con este mensaje."
+        ),
+    }
+)
+
+
 class JournalError(Exception):
     """Base de los errores del journal: la transacción no puede seguir sin violar la propiedad."""
 
@@ -232,6 +284,28 @@ class InformeDeRecuperacion:
     journal: pathlib.Path
     detalle: str = ""
     restaurados: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticoDelPendiente:
+    """Qué cierra un journal pendiente y por qué. Es una lectura: no autoriza ni escribe nada."""
+
+    salida: SalidaDelPendiente
+    detalle: str = ""
+
+    @property
+    def que_hacer(self) -> str:
+        """El texto para el usuario, con el detalle: «pedí ayuda con este mensaje» necesita que esté."""
+        return QUE_HACER[self.salida] + (f" Detalle: {self.detalle}" if self.detalle else "")
+
+
+@dataclass(frozen=True, slots=True)
+class RestauracionAutorizada:
+    """Qué autorizó el operador. Sin ``ajenos`` no hizo falta autorizar nada y no se escribió nada."""
+
+    run_id: str
+    ajenos: tuple[str, ...] = ()
+    copia: pathlib.Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -581,11 +655,11 @@ def _tipo_de_enlace(ruta: pathlib.Path) -> str | None:
     return link_kind_or_raise(ruta)
 
 
-def _huella_actual(destino: pathlib.Path) -> str:
-    """SHA-256 del archivo, ``AUSENTE`` si no existe. Un enlace o algo que no es archivo es ajeno."""
+def _contenido_actual(destino: pathlib.Path) -> bytes | None:
+    """Bytes del archivo, ``None`` si no existe. Un enlace o algo que no es archivo es ajeno."""
     tipo = _tipo_de_enlace(destino)
     if tipo == AUSENTE:
-        return AUSENTE
+        return None
     if tipo is not None:
         raise ModificacionConcurrenteError(f"'{destino.name}' es un enlace")
     fd = os.open(destino, os.O_RDONLY | _O_BINARY | _O_NOFOLLOW)
@@ -596,9 +670,18 @@ def _huella_actual(destino: pathlib.Path) -> str:
         if estado.st_size > MAX_BYTES_POR_ARCHIVO:
             raise ModificacionConcurrenteError(f"'{destino.name}' excede el tamaño de una config de BodySlide")
         with os.fdopen(fd, "rb", closefd=False) as archivo:
-            return _sha256(archivo.read(MAX_BYTES_POR_ARCHIVO + 1))
+            return archivo.read(MAX_BYTES_POR_ARCHIVO + 1)
     finally:
         os.close(fd)
+
+
+def _huella_de(contenido: bytes | None) -> str:
+    return AUSENTE if contenido is None else _sha256(contenido)
+
+
+def _huella_actual(destino: pathlib.Path) -> str:
+    """SHA-256 del archivo, ``AUSENTE`` si no existe."""
+    return _huella_de(_contenido_actual(destino))
 
 
 def _leer_original(destino: pathlib.Path) -> bytes | None:
@@ -668,6 +751,11 @@ class AlmacenDeJournal:
     def marcador_de_cuarentena(self) -> pathlib.Path:
         """Marcador persistente de cuarentena del recurso (lo escribe PR 2c; acá sólo se respeta)."""
         return self.directorio / NOMBRE_DEL_MARCADOR_DE_CUARENTENA
+
+    @property
+    def directorio_de_copias(self) -> pathlib.Path:
+        """Copias de config del usuario, una carpeta por restauración autorizada. Sky-Claw no las borra."""
+        return self.directorio / NOMBRE_DEL_DIRECTORIO_DE_COPIAS
 
     def ruta_de(self, instancia: str) -> pathlib.Path:
         if _HEX32.fullmatch(instancia) is None:
@@ -1042,6 +1130,12 @@ class TransaccionDeConfig:
         informe, self._documento = _restaurar(self._almacen, self._ruta, self._documento, self._exe_dir)
         return informe
 
+    def diagnosticar(self) -> DiagnosticoDelPendiente:
+        """Qué cierra este journal si la corrida termina sin poder restaurar."""
+        return diagnosticar_pendiente(
+            self._ruta, almacen=self._almacen, maquina=self._documento.maquina, exe_dir=self._exe_dir
+        )
+
     def abortar_sin_mutar(self) -> InformeDeRecuperacion:
         """Cierra un journal que nunca llegó a sembrar (precondición fallida antes de escribir)."""
         if self.estado is not _E.PREPARADO:
@@ -1168,6 +1262,10 @@ def _retirar_cuarentena(almacen: AlmacenDeJournal, *, solo_de: str | None = None
 
 class TerminalidadNoRegistrableError(JournalError):
     """El operador pidió registrar la terminalidad y falta otra prueba: el journal queda intacto."""
+
+
+class RestauracionNoAutorizableError(JournalError):
+    """El operador pidió volver a los originales y falta una prueba: no se escribió nada."""
 
 
 class SiembraColgadaError(JournalError):
@@ -1351,6 +1449,43 @@ def _hold(veredicto: Veredicto, ruta: pathlib.Path, detalle: str) -> InformeDeRe
     return InformeDeRecuperacion(veredicto, ruta, detalle)
 
 
+def _prueba_que_falta(
+    documento: DocumentoDeJournal,
+    *,
+    almacen: AlmacenDeJournal,
+    identidad_actual: IdentidadDeEjecucion | None,
+    exe_dir: pathlib.Path,
+    vivacidad: Callable[[int, float], OwnerLiveness],
+) -> tuple[Veredicto, str] | None:
+    """La primera prueba que falta para tocar la config, o ``None`` si están todas menos los bytes.
+
+    Una sola implementación para el reconciliador y para el operador que autoriza la restauración: el
+    operador no puede saltearse una prueba que el arranque exige.
+    """
+    if (
+        identidad_actual is None
+        or not identidad_actual.maquina
+        or (documento.maquina, documento.instancia) != (identidad_actual.maquina, identidad_actual.instancia)
+    ):
+        return Veredicto.HOLD_IDENTIDAD, "máquina o instancia distinta o desconocida"
+    if cuarentena_activa(almacen):
+        return Veredicto.HOLD_CUARENTENA, "el recurso bodyslide-meshes está en cuarentena"
+    vida = vivacidad(documento.duenio_pid, documento.duenio_creado)
+    if vida is OwnerLiveness.ALIVE:
+        return Veredicto.HOLD_MUTACION_EN_VUELO, f"el dueño (pid {documento.duenio_pid}) sigue vivo"
+    if vida is not OwnerLiveness.DEAD:
+        return Veredicto.HOLD_TERMINALITY_UNKNOWN, "no se pudo determinar si el dueño terminó"
+    motivo = _ruta_confiable(documento, exe_dir)
+    if motivo is not None:
+        return Veredicto.HOLD_RUTA_NO_CONFIABLE, motivo
+    if documento.estado is _E.LANZADO:
+        return (
+            Veredicto.HOLD_TERMINALITY_UNKNOWN,
+            "la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)",
+        )
+    return None
+
+
 def recuperar_journal(
     ruta: pathlib.Path,
     *,
@@ -1367,28 +1502,12 @@ def recuperar_journal(
     except JournalCorruptoError as exc:
         return _hold(Veredicto.HOLD_JOURNAL_CORRUPTO, ruta, str(exc))
 
-    if (
-        identidad_actual is None
-        or not identidad_actual.maquina
-        or (documento.maquina, documento.instancia) != (identidad_actual.maquina, identidad_actual.instancia)
-    ):
-        return _hold(Veredicto.HOLD_IDENTIDAD, ruta, "máquina o instancia distinta o desconocida")
-    if cuarentena_activa(almacen):
-        return _hold(Veredicto.HOLD_CUARENTENA, ruta, "el recurso bodyslide-meshes está en cuarentena")
-    vida = vivacidad(documento.duenio_pid, documento.duenio_creado)
-    if vida is OwnerLiveness.ALIVE:
-        return _hold(Veredicto.HOLD_MUTACION_EN_VUELO, ruta, f"el dueño (pid {documento.duenio_pid}) sigue vivo")
-    if vida is not OwnerLiveness.DEAD:
-        return _hold(Veredicto.HOLD_TERMINALITY_UNKNOWN, ruta, "no se pudo determinar si el dueño terminó")
-    motivo = _ruta_confiable(documento, exe_dir)
-    if motivo is not None:
-        return _hold(Veredicto.HOLD_RUTA_NO_CONFIABLE, ruta, motivo)
-    if documento.estado is _E.LANZADO:
-        return _hold(
-            Veredicto.HOLD_TERMINALITY_UNKNOWN,
-            ruta,
-            "la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)",
-        )
+    falta = _prueba_que_falta(
+        documento, almacen=almacen, identidad_actual=identidad_actual, exe_dir=exe_dir, vivacidad=vivacidad
+    )
+    if falta is not None:
+        veredicto, detalle = falta
+        return _hold(veredicto, ruta, detalle)
 
     try:
         if documento.estado is _E.RESTAURADO:
@@ -1468,6 +1587,130 @@ def registrar_terminalidad_por_operador(
         evidencia.strip(),
     )
     return nuevo
+
+
+def _es_ajeno(archivo: ArchivoDelJournal, huella: str) -> bool:
+    """El mismo criterio con el que ``_restaurar`` frena: ni el original ni un contenido esperado."""
+    return huella != archivo.huella_original and huella not in archivo.esperados_sha256
+
+
+def diagnosticar_pendiente(
+    ruta: pathlib.Path, *, almacen: AlmacenDeJournal, maquina: str | None, exe_dir: pathlib.Path
+) -> DiagnosticoDelPendiente:
+    """Qué tiene que hacer el usuario para cerrar este journal. No escribe ni lanza.
+
+    No mira al dueño: todas las salidas empiezan por cerrar Sky-Claw, y la acción que corresponda vuelve a
+    exigir sus pruebas. ``REABRIR`` es la única que el reconciliador resuelve sin el usuario.
+    """
+    try:
+        documento = almacen.leer(ruta)
+    except JournalCorruptoError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.PEDIR_AYUDA, str(exc))
+    except OSError as exc:  # se cerró entretanto, o el disco no contestó: el arranque vuelve a mirar
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR, str(exc))
+    if documento.maquina != maquina:
+        return DiagnosticoDelPendiente(
+            SalidaDelPendiente.PEDIR_AYUDA, "el journal es de otra máquina o no se la conoce"
+        )
+    motivo = _ruta_confiable(documento, exe_dir)
+    if motivo is not None:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.PEDIR_AYUDA, motivo)
+    if cuarentena_activa(almacen):
+        return DiagnosticoDelPendiente(SalidaDelPendiente.LIBERAR_CUARENTENA)
+    if documento.estado is _E.LANZADO:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.CONFIRMAR_TERMINALIDAD)
+    if documento.estado is _E.RESTAURADO:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR)
+    try:
+        ajenos = [a.nombre for a in documento.archivos if _es_ajeno(a, _huella_actual(exe_dir / a.nombre))]
+    except ModificacionConcurrenteError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.QUITAR_ENLACE, str(exc))
+    except OSError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR, str(exc))
+    if ajenos:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.RESTAURAR_ORIGINAL, ", ".join(ajenos))
+    return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR)
+
+
+def _guardar_copia(almacen: AlmacenDeJournal, contenidos: Mapping[str, bytes]) -> pathlib.Path:
+    """Copia durable y releída, en una carpeta nueva: nunca pisa una copia anterior."""
+    almacen.asegurar_directorio()
+    raiz = almacen.directorio_de_copias
+    raiz.mkdir(exist_ok=True)
+    if _tipo_de_enlace(raiz) is not None or not raiz.is_dir():
+        raise PrecondicionDelJournalError(f"la carpeta de copias '{raiz}' no es una carpeta propia")
+    carpeta = raiz / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    carpeta.mkdir()
+    for nombre, contenido in contenidos.items():
+        _escribir_y_sincronizar(carpeta / nombre, contenido)
+        if _contenido_actual(carpeta / nombre) != contenido:
+            raise JournalError(f"la copia de '{nombre}' no quedó igual al original en '{carpeta}'")
+    _fsync_directorio(carpeta)
+    _fsync_directorio(raiz)
+    return carpeta
+
+
+def autorizar_restauracion_por_operador(
+    ruta: pathlib.Path,
+    *,
+    almacen: AlmacenDeJournal,
+    identidad_actual: IdentidadDeEjecucion | None,
+    exe_dir: pathlib.Path,
+    evidencia: str,
+    vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
+) -> RestauracionAutorizada:
+    """Salida de ``CONCURRENT_MODIFICATION``: el operador acepta volver a los originales (2026-12-24).
+
+    Orden: las mismas pruebas que el reconciliador, copia durable de todo lo que se va a reescribir y recién
+    entonces los bytes COPIADOS pasan a ser esperados. No restaura: lo hace el reconciliador en el próximo
+    arranque, y si un archivo cambió después de la copia vuelve a frenar. Usa ``RESTAURACION_FALLIDA``
+    («falta restaurar, con la terminalidad probada»), que ya se alcanza desde todo estado salvo ``LANZADO``:
+    ni el schema ni las transiciones cambian.
+
+    Raises:
+        ValueError: sin evidencia escrita.
+        FileNotFoundError: no hay journal.
+        JournalError: falta una prueba, el journal es corrupto o la copia no se pudo verificar. El journal
+            y la config quedan como estaban.
+        OSError: el disco falló; ídem.
+    """
+    if not evidencia.strip():
+        raise ValueError("autorizar la restauración exige evidencia del operador")
+    documento = almacen.leer(ruta)
+    falta = _prueba_que_falta(
+        documento, almacen=almacen, identidad_actual=identidad_actual, exe_dir=exe_dir, vivacidad=vivacidad
+    )
+    if falta is not None:
+        raise RestauracionNoAutorizableError(falta[1])
+    if documento.estado is _E.RESTAURADO:
+        return RestauracionAutorizada(documento.run_id)
+    actuales = {a.nombre: _contenido_actual(exe_dir / a.nombre) for a in documento.archivos}
+    ajenos = tuple(a.nombre for a in documento.archivos if _es_ajeno(a, _huella_de(actuales[a.nombre])))
+    if not ajenos:
+        return RestauracionAutorizada(documento.run_id)
+
+    a_copiar: dict[str, bytes] = {}
+    archivos = []
+    for archivo in documento.archivos:
+        contenido = actuales[archivo.nombre]
+        huella = _huella_de(contenido)
+        if contenido is not None and huella != archivo.huella_original:
+            a_copiar[archivo.nombre] = contenido
+        if archivo.nombre in ajenos:
+            # El tope es del schema: si no entran todos, se olvidan los más viejos (ya copiados o nuestros).
+            esperados = (*archivo.esperados_sha256, huella)[-_MAX_ESPERADOS:]
+            archivo = dataclasses.replace(archivo, esperados_sha256=esperados)
+        archivos.append(archivo)
+    copia = _guardar_copia(almacen, a_copiar) if a_copiar else None
+    _transicionar(almacen, ruta, documento, _E.RESTAURACION_FALLIDA, archivos=tuple(archivos))
+    logger.critical(
+        "BodySlide: el operador autorizó volver a la config anterior a la corrida %s (%s; copia en '%s'): %s",
+        documento.run_id,
+        ", ".join(ajenos),
+        copia if copia is not None else "ninguna: no había archivos que copiar",
+        evidencia.strip(),
+    )
+    return RestauracionAutorizada(documento.run_id, ajenos, copia)
 
 
 def recuperar_todos(

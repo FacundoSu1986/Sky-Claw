@@ -28,7 +28,12 @@ import pytest
 from sky_claw.local.tools import bodyslide_journal as bj
 from sky_claw.local.tools.bodyslide_config import calcular_config_sembrada, sembrar_config_de_bodyslide
 from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
-from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_instancia
+from sky_claw.local.tools.bodyslide_journal import (
+    AlmacenDeJournal,
+    EstadoDelJournal,
+    SalidaDelPendiente,
+    identidad_de_instancia,
+)
 from sky_claw.local.tools.bodyslide_runner import (
     BodySlideConfig,
     BodySlideRunner,
@@ -253,6 +258,65 @@ async def test_journal_pendiente_impide_una_corrida_nueva(tmp_path: pathlib.Path
     assert resultado.estado == "PRECONDITION_FAILED"
     assert run_capture.await_count == 0
     assert (exe.parent / "Config.xml").read_text(encoding="utf-8") == _CONFIG
+
+
+@pytest.mark.parametrize(
+    ("estado", "ajeno", "salida"),
+    [
+        (EstadoDelJournal.SEMBRADO, False, SalidaDelPendiente.REABRIR),
+        (EstadoDelJournal.LANZADO, False, SalidaDelPendiente.CONFIRMAR_TERMINALIDAD),
+        (EstadoDelJournal.SEMBRADO, True, SalidaDelPendiente.RESTAURAR_ORIGINAL),
+    ],
+)
+async def test_el_rechazo_por_journal_pendiente_dice_que_hacer(
+    tmp_path: pathlib.Path, estado: EstadoDelJournal, ajeno: bool, salida: SalidaDelPendiente
+) -> None:
+    """«La resuelve al arrancar» era falso para dos de los tres casos: el usuario quedaba sin salida."""
+    runner = _runner(tmp_path)
+    exe = runner.config.bodyslide_exe
+    almacen = runner.config.almacen_de_journal
+    assert almacen is not None
+    identidad = bj.identidad_actual(exe.parent)
+    assert identidad is not None
+    tx = bj.iniciar_transaccion(
+        almacen=almacen, identidad=identidad, exe_dir=exe.parent, bytes_sembrados=_CONFIG.encode() + b"<!-- s -->"
+    )
+    tx.sembrar()
+    if estado is EstadoDelJournal.LANZADO:
+        tx.marcar_lanzado()
+    if ajeno:
+        (exe.parent / "Config.xml").write_text(_CONFIG + "<!-- mio -->", encoding="utf-8")
+    run_capture = AsyncMock()
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture):
+        resultado = await _correr(runner, _destino(tmp_path))
+    assert resultado.estado == "PRECONDITION_FAILED"
+    assert bj.QUE_HACER[salida] in resultado.message
+    assert run_capture.await_count == 0
+
+
+async def test_una_config_cambiada_antes_de_restaurar_dice_que_hacer(tmp_path: pathlib.Path) -> None:
+    """Hermano del anterior: la corrida que DEJA el journal trabado también da la salida, no solo la siguiente."""
+    runner = _runner(tmp_path)
+    exe = runner.config.bodyslide_exe
+    destino = _destino(tmp_path)
+    observado: dict[str, object] = {"journal": _ruta_del_journal(runner)}
+    real = bj.TransaccionDeConfig.marcar_terminal
+
+    def _terminal_y_alguien_guarda(tx: bj.TransaccionDeConfig) -> None:
+        real(tx)
+        (exe.parent / "Config.xml").write_text(_CONFIG + "<!-- mio -->", encoding="utf-8")
+
+    with (
+        patch.object(bj.TransaccionDeConfig, "marcar_terminal", _terminal_y_alguien_guarda),
+        patch(
+            "sky_claw.local.tools.bodyslide_runner.run_capture",
+            AsyncMock(side_effect=_efecto_que_construye(destino, exe, observado)),
+        ),
+    ):
+        resultado = await _correr(runner, destino)
+    assert resultado.success is False
+    assert resultado.estado == "CONCURRENT_MODIFICATION"
+    assert bj.QUE_HACER[SalidaDelPendiente.RESTAURAR_ORIGINAL] in resultado.message
 
 
 async def test_sin_identidad_de_maquina_no_se_muta(tmp_path: pathlib.Path) -> None:

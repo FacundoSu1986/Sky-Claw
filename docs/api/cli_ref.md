@@ -33,8 +33,8 @@ ancla `tests/test_cli_help_defaults.py`.
 | `--vfs-timeout` | `30.0` segundos | Timeout del worker VFS |
 | `--vfs-quarantine-action` | `status` (default) o `release` | Solo `vfs-quarantine`: informar o liberar la cuarentena |
 | `--vfs-evidence` | vacío | Solo `vfs-quarantine release`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
-| `--bodyslide-recovery-action` | `status` (default), `release-quarantine` o `confirm-terminal` | Solo `bodyslide-recovery`: ver el estado, liberar la cuarentena del recurso o confirmar que una corrida lanzada terminó |
-| `--bodyslide-evidence` | vacío | Solo `bodyslide-recovery release-quarantine` y `confirm-terminal`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
+| `--bodyslide-recovery-action` | `status` (default), `release-quarantine`, `confirm-terminal` o `restore-original` | Solo `bodyslide-recovery`: ver el estado, liberar la cuarentena del recurso, confirmar que una corrida lanzada terminó o volver a la configuración de antes de construir |
+| `--bodyslide-evidence` | vacío | Solo `bodyslide-recovery`, en toda acción menos `status`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
 | `--bodyslide-exe` | config (`bodyslide_exe`) o vacío | Solo `bodyslide-recovery`: el ejecutable de la instalación de BodySlide |
 | `--cutover-action` | `status` (default), `provision`, `reservation-status` o `reservation-release` | Solo `load-order-cutover`: informar o habilitar el orden de carga de este usuario, o ver y recuperar una reserva pendiente |
 | `--reservation-token` | vacío | Solo `load-order-cutover reservation-release`: el token que muestra `reservation-status` |
@@ -128,20 +128,27 @@ Una corrida que no terminó limpia puede dejar la **reserva** del orden de carga
 Un rechazo sale con código `1` y el motivo. Ancla: `tests/test_recuperar_reserva_load_order.py`.
 
 `bodyslide-recovery` tampoco arranca el daemon: arrancarlo tomaría el recurso `bodyslide-meshes` que el operador
-está liberando. Cerrá Sky-Claw antes. Tres acciones:
+está liberando. Cerrá Sky-Claw antes. Cuatro acciones:
 
-- `status` muestra los journals de BodySlide y si el recurso está en cuarentena, sin escribir nada.
+- `status` muestra los journals de BodySlide, si el recurso está en cuarentena y qué hacer con el journal de esta
+  instalación, sin escribir nada.
 - `release-quarantine` retira la cuarentena del recurso (la escribe una siembra que se colgó).
 - `confirm-terminal` lleva el journal `LANZADO` de la instalación de `--bodyslide-exe` a `TERMINAL`: es la
   salida cuando el broker no pudo probar que BodySlide terminó. Exige además la misma máquina, la misma
   carpeta física y que el dueño de la corrida esté confirmado muerto.
+- `restore-original` es la salida cuando la configuración cambió después de la corrida: copia lo actual en
+  `bodyslide_journal/copias/<fecha>-<id>/`, dentro del estado de Sky-Claw (el mensaje da la ruta completa), y autoriza
+  volver a los originales. Exige las mismas pruebas que `confirm-terminal`, que la corrida haya terminado, que no haya
+  cuarentena y que BodySlide y Outfit Studio estén cerrados. Si nadie cambió nada, lo dice y no escribe. Sky-Claw no
+  borra las copias.
 
-Las dos últimas exigen `--bodyslide-evidence`. Ninguna restaura la configuración de BodySlide: la restaura
-el próximo arranque, si los archivos siguen siendo los que dejó la corrida. Después de `confirm-terminal`,
-`Config.xml` solo se restaura si sigue igual a lo que sembró Sky-Claw: si alguien lo editó, no se toca
-ningún archivo, el journal queda pendiente y no se lanza otra construcción; ninguna acción de este modo lo cierra. `BodySlide.xml` y `BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1`
-y el motivo en el log, sin cambiar nada. Anclas: `tests/test_bodyslide_operador.py` y
-`tests/test_bodyslide_terminalidad_operador.py`.
+Todas menos `status` exigen `--bodyslide-evidence`. Ninguna restaura la configuración de BodySlide: la restaura
+el próximo arranque, si los archivos siguen siendo los que dejó la corrida o los que copió `restore-original`. Después
+de `confirm-terminal`, `Config.xml` solo se restaura si sigue igual a lo que sembró Sky-Claw: si alguien lo editó, no
+se toca ningún archivo y no se lanza otra construcción hasta usar `restore-original`. `BodySlide.xml` y
+`BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1` y el motivo en el
+log, sin cambiar nada. Anclas: `tests/test_bodyslide_operador.py`, `tests/test_bodyslide_terminalidad_operador.py` y
+`tests/test_bodyslide_restaurar_original.py`.
 
 ## `--mode stage6` (experimental, solo VM de laboratorio)
 

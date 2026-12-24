@@ -6,8 +6,12 @@ Las dos salidas MANUALES del journal de BodySlide —liberar la cuarentena del r
 El propietario eligió (2026-11-25) darles una superficie CLI hermana de
 ``--mode vfs-quarantine``.
 
+La tercera salida, ``restore-original`` (propietario, 2026-12-24), es la del journal que el
+reconciliador no cierra nunca: alguien cambió la config después de la corrida. Guarda una copia
+de lo actual y autoriza volver a los originales.
+
 Propiedad: *el operador ve lo mismo que el reconciliador y solo cambia algo con evidencia
-escrita*. ``status`` no escribe; ``release-quarantine`` y ``confirm-terminal`` exigen
+escrita*. ``status`` no escribe y dice qué cierra cada journal; las acciones que escriben exigen
 evidencia, quedan en el log como CRITICAL y fallan cerradas, sin tocar el estado, ante
 cualquier prueba que falte. Ninguna restaura la config: eso lo hace el reconciliador en
 el próximo arranque, con sus propias pruebas.
@@ -26,6 +30,7 @@ import pathlib
 from typing import Final
 
 from sky_claw.local.tools import bodyslide_journal as bj
+from sky_claw.local.tools.bodyslide_procesos import CensoIlegibleError, describir, procesos_de_bodyslide
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +41,7 @@ class AccionDelOperador(enum.StrEnum):
     STATUS = "status"
     RELEASE_QUARANTINE = "release-quarantine"
     CONFIRM_TERMINAL = "confirm-terminal"
+    RESTORE_ORIGINAL = "restore-original"
 
 
 #: Los ``choices`` del parser salen de acá: una sola lista para la CLI y el módulo.
@@ -57,6 +63,8 @@ class JournalVisto:
     estado: str
     run_id: str | None
     de_esta_instalacion: bool
+    #: Qué lo cierra, en palabras del usuario. Vacío para un journal de otra instalación.
+    que_hacer: str = ""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -79,16 +87,21 @@ def _instancia_de(exe_dir: pathlib.Path | None) -> str | None:
         return None
 
 
-def _journals_vistos(almacen: bj.AlmacenDeJournal, instancia: str | None) -> tuple[JournalVisto, ...]:
+def _journals_vistos(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None) -> tuple[JournalVisto, ...]:
+    instancia = _instancia_de(exe_dir)
     vistos = []
     for ruta in almacen.listar():
         propio = instancia is not None and ruta.name == f"{instancia}.json"
+        que_hacer = ""
+        if propio and exe_dir is not None:
+            maquina = bj.identidad_de_maquina()
+            que_hacer = bj.diagnosticar_pendiente(ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir).que_hacer
         try:
             documento = almacen.leer(ruta)
         except (bj.JournalCorruptoError, OSError):
-            vistos.append(JournalVisto(ruta.name, ESTADO_CORRUPTO, None, propio))
+            vistos.append(JournalVisto(ruta.name, ESTADO_CORRUPTO, None, propio, que_hacer))
             continue
-        vistos.append(JournalVisto(ruta.name, documento.estado.value, documento.run_id, propio))
+        vistos.append(JournalVisto(ruta.name, documento.estado.value, documento.run_id, propio, que_hacer))
     return tuple(vistos)
 
 
@@ -100,7 +113,8 @@ def _exigir_evidencia(evidencia: str | None) -> str:
     return evidencia.strip()
 
 
-def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, evidencia: str) -> str:
+def _exigir_instalacion(exe_dir: pathlib.Path | None) -> tuple[pathlib.Path, bj.IdentidadDeEjecucion]:
+    """La carpeta de BodySlide y su identidad: sin ellas no se sabe a qué journal se refiere el operador."""
     if exe_dir is None:
         raise AccionDelOperadorRechazadaError(
             "no hay carpeta de BodySlide configurada (bodyslide_exe): sin ella no se puede probar la instalación"
@@ -111,6 +125,11 @@ def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | No
             "no se pudo establecer la identidad de la máquina o de la instalación de BodySlide "
             "(con SKYCLAW_ISOLATED=1 la declara SKYCLAW_ISOLATED_MACHINE_ID): sin ella no se registra nada"
         )
+    return exe_dir, identidad
+
+
+def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, evidencia: str) -> str:
+    exe_dir, identidad = _exigir_instalacion(exe_dir)
     ruta = almacen.ruta_de(identidad.instancia)
     try:
         documento = bj.registrar_terminalidad_por_operador(
@@ -128,14 +147,61 @@ def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | No
     )
 
 
+def _exigir_bodyslide_cerrado(exe: pathlib.Path) -> None:
+    """BodySlide reescribe su config al cerrarse: con uno abierto, la copia no sería lo último del usuario."""
+    try:
+        abiertos = procesos_de_bodyslide(exe)
+    except CensoIlegibleError as exc:
+        raise AccionDelOperadorRechazadaError(f"no se pudo comprobar que BodySlide esté cerrado ({exc})") from exc
+    if abiertos:
+        raise AccionDelOperadorRechazadaError(f"cerrá {describir(abiertos)} y volvé a intentar")
+
+
+def _restaurar_original(
+    almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str
+) -> tuple[bool, str]:
+    exe_dir, identidad = _exigir_instalacion(exe_dir)
+    _exigir_bodyslide_cerrado(exe if exe is not None else exe_dir / "BodySlide.exe")
+    ruta = almacen.ruta_de(identidad.instancia)
+    try:
+        autorizada = bj.autorizar_restauracion_por_operador(
+            ruta, almacen=almacen, identidad_actual=identidad, exe_dir=exe_dir, evidencia=evidencia
+        )
+    except FileNotFoundError as exc:
+        raise AccionDelOperadorRechazadaError("no hay journal de esta instalación de BodySlide") from exc
+    except bj.JournalCorruptoError as exc:
+        raise AccionDelOperadorRechazadaError(f"el journal no es válido (corrupto): {exc}") from exc
+    except bj.ModificacionConcurrenteError as exc:
+        raise AccionDelOperadorRechazadaError(f"{exc}: reemplazalo por un archivo normal y volvé a intentar") from exc
+    except bj.RestauracionNoAutorizableError as exc:
+        # La salida la da el mismo diagnóstico que ve el usuario en ``status`` y al construir.
+        pendiente = bj.diagnosticar_pendiente(ruta, almacen=almacen, maquina=identidad.maquina, exe_dir=exe_dir)
+        raise AccionDelOperadorRechazadaError(f"{exc}. Para seguir: {pendiente.que_hacer}") from exc
+    except (bj.JournalError, OSError, ValueError) as exc:
+        raise AccionDelOperadorRechazadaError(str(exc)) from exc
+    if not autorizada.ajenos:
+        return False, (
+            f"Corrida {autorizada.run_id}: nadie cambió la configuración de BodySlide después de construir; no hace "
+            "falta. Para terminar, abrí Sky-Claw: al arrancar la restaura sola."
+        )
+    copia = f"Copia de la actual: {autorizada.copia}. " if autorizada.copia is not None else ""
+    return True, (
+        f"Corrida {autorizada.run_id}: cambió {', '.join(autorizada.ajenos)}. {copia}Ahora abrí Sky-Claw antes que "
+        "BodySlide: al arrancar repone la configuración que tenías antes de construir."
+    )
+
+
 def ejecutar_accion_del_operador(
     accion: AccionDelOperador,
     *,
     almacen: bj.AlmacenDeJournal,
     exe_dir: pathlib.Path | None,
     evidencia: str | None,
+    exe: pathlib.Path | None = None,
 ) -> InformeDelOperador:
     """Ejecuta una acción del operador y devuelve lo que quedó.
+
+    ``exe`` solo sirve para reconocer un BodySlide abierto con otro nombre de archivo.
 
     Raises:
         AccionDelOperadorRechazadaError: falta una prueba; no se cambió nada.
@@ -153,10 +219,12 @@ def ejecutar_accion_del_operador(
     elif accion is AccionDelOperador.CONFIRM_TERMINAL:
         detalle = _confirmar_terminal(almacen, exe_dir, _exigir_evidencia(evidencia))
         cambio = True
+    elif accion is AccionDelOperador.RESTORE_ORIGINAL:
+        cambio, detalle = _restaurar_original(almacen, exe_dir, exe, _exigir_evidencia(evidencia))
     return InformeDelOperador(
         accion=accion,
         cuarentena_activa=bj.cuarentena_activa(almacen),
-        journals=_journals_vistos(almacen, _instancia_de(exe_dir)),
+        journals=_journals_vistos(almacen, exe_dir),
         cambio=cambio,
         detalle=detalle,
     )
